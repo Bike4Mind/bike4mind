@@ -85,19 +85,28 @@ tools, and without the media-generation tools unless the key also holds `ai:gene
 
 `registerBike4MindPrompts(server, ctx, { upstream })` claims `prompts/list` and `prompts/get`. Upstream prompts (the
 CLI's Briefcase prompts) are listed first, then the package's own, deduped by name. `registerBike4MindResources(server,
-ctx)` serves static docs. Both list only what `ctx`'s toolsets and scopes can use, and both must run before
-`server.connect()`.
+ctx)` serves static docs and the caller's own pages, read through `ctx.transport`. Both list only what `ctx`'s
+toolsets and scopes can use, and both must run before `server.connect()`.
 
-| Name                       | Kind                                                 | Listed when                        |
-| -------------------------- | ---------------------------------------------------- | ---------------------------------- |
-| `publish-live-artifact`    | prompt                                               | `publish_live_artifact` is visible |
-| `b4m://docs/publish-rules` | resource (text/markdown, `src/docs/publishRules.ts`) | `publish_live_artifact` is visible |
+| Name                                      | Kind                                                 | Listed when                              |
+| ----------------------------------------- | ---------------------------------------------------- | ---------------------------------------- |
+| `publish-live-artifact`                   | prompt                                               | `publish_live_artifact` is visible       |
+| `triage-comments`                         | prompt (`page`, `since`)                             | `live_artifacts` + `artifacts:publish`   |
+| `b4m://docs/publish-rules`                | resource (text/markdown, `src/docs/publishRules.ts`) | `publish_live_artifact` is visible       |
+| `b4m://live-artifact/{publicId}`          | resource template (JSON, `get_live_artifact`)        | `live_artifacts` + `artifacts:publish`   |
+| `b4m://live-artifact/{publicId}/comments` | resource template (JSON, the page's first 100)       | `live_artifacts` + `artifacts:publish`   |
+
+`resources/list` names both templates for the caller's 20 most recent pages; a failed page list lists none.
 
 ## Live Artifacts
 
 The `live_artifacts` toolset (scope `artifacts:publish`) publishes and manages pages over the published-pages API:
 `publish_live_artifact`, `stage_live_artifact_upload`, `update_live_artifact`, `manage_live_artifact_share_link` and
-`unpublish_live_artifact`.
+`unpublish_live_artifact`. It also reads them and triages their comments: `list_live_artifacts`, `get_live_artifact`,
+`list_live_artifact_comments` (one page, or the inbox across pages with `since`) and `reply_to_live_artifact_comment`.
+
+- Text other people wrote (comment bodies, author names, the pinned element's text, page source) is returned only in
+  `untrusted_*` fields.
 
 - Bytes move through `ctx.blobs`, never the transport. Every signed URL is host-checked (`assertBlobHost`) against
   `baseUrl`'s origin and the storage origins the host supplies, before it is used or handed out.

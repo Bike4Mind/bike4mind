@@ -1314,7 +1314,7 @@ function generateLocalStorageKeyPrefixes(packages) {
 
 // --- Generate API route stubs ---
 
-// Resolve a validated bare specifier (e.g. '@bike4mind/premium-optihashi/api/webhooks/qwork')
+// Resolve a validated bare specifier (e.g. '@bike4mind/premium-example/api/webhooks/hook')
 // declared by `pkg` back to the real source file on disk, via that package's own
 // `exports` map in its package.json - so we can inspect the source without executing it.
 // Returns null (never throws) for any shape this doesn't confidently recognize;
@@ -2214,7 +2214,7 @@ function generateWorkspaceSessionSettings(packages) {
 // resolve only because they live under apps/client, where the overlay package is linked into
 // the resolution scope. This file lives under packages/scripts, which declares only
 // @bike4mind/database - the overlay is NOT resolvable from its node_modules, so a bare
-// specifier fails to bundle ("Could not resolve @bike4mind/premium-optihashi/server/migrations"
+// specifier fails to bundle ("Could not resolve @bike4mind/premium-example/server/migrations"
 // when SST esbuild-bundles the DatabaseMigrator Lambda). A relative .ts source import resolves
 // by filesystem path regardless of linking, and esbuild/vitest transpile it inline.
 function generateMigrations(packages) {
@@ -2431,8 +2431,8 @@ const INFRA_RESOURCE_TARGETS = [
 const QUEUE_HELP_MAX = { description: 200, replayNote: 400, owner: 64 };
 const QUEUE_REPLAY_VALUES = ['safe', 'side-effects', 'unsafe'];
 
-// Version of the infra contract a package was written against. Absent means 1; core refuses a
-// package below its REQUIRED_CONTRACT_LEVEL (b4m-core/infra/src/contributions.ts) at config evaluation.
+// Version of the infra contract a package was written against. Absent means 1; core refuses a package
+// that contributes secrets below its REQUIRED_CONTRACT_LEVEL (b4m-core/infra/src/contributions.ts) at config evaluation.
 function readContractLevel(pkg) {
   const raw = pkg.contributions.contractLevel;
   if (raw === undefined) return 1;
@@ -2623,9 +2623,11 @@ function generateInfraResources(packages) {
       pkg.contributions.contractLevel === undefined
     )
       continue;
-    contractLevels.push(readContractLevel(pkg));
+    const level = readContractLevel(pkg);
     if (pkg.contributions.infraResources === undefined) continue;
     const { secrets, rotations, queues } = readInfraResources(pkg);
+    // The level gates the contributed-secrets contract, so a package that contributes none is not held to it.
+    if (secrets.length > 0) contractLevels.push(level);
     merged.secrets.push(...secrets);
     merged.rotations.push(...rotations);
     merged.queues.push(...queues);

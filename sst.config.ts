@@ -223,7 +223,9 @@ export default $config({
     // runtime from .sst/platform/. A relative .ts import is bundled+transpiled inline.
     // The generated file uses the same relative pattern for the same reason.
     const { contributeInfra } = await import('./infra/premium-generated/overwatch-infra.generated');
-    contributeInfra({
+    // A variable, not an inline literal: an overlay whose params type does not declare appFilesBucket yet
+    // would reject the extra key on a fresh object literal (excess-property check).
+    const overwatchInfraContext = {
       lambdaVpc,
       allSecrets,
       contributedSecrets,
@@ -233,7 +235,10 @@ export default $config({
       // stage without WAF), for overlay functions that read the WAF logs.
       wafReadPermissions,
       wafWebAclArn,
-    });
+      // For overlay functions that read or write app files.
+      appFilesBucket,
+    };
+    contributeInfra(overwatchInfraContext);
 
     // Bob premium infra. Same generated-glue pattern as the overlays above: a no-op when the
     // overlay is absent. Bob's infra uses the cluster and its run worker.
@@ -299,7 +304,7 @@ export default $config({
     // Stand the external instance-service up ONLY when its image has been published (ops
     // sets the OPTIHASHI_INSTANCE_SERVICE_IMAGE repo var). Until then, thread none of the
     // optional wiring so contributeOptiInfra skips the service and the Deploy graph stays
-    // valid on every stage. Activation is pure config (set the image var + token secrets) —
+    // valid on every stage. Activation is pure config (set the image var + the package's secrets),
     // no code change. Same external-image model as SUBSCRIBER_FANOUT_IMAGE.
     const instanceServiceWired = !!process.env.OPTIHASHI_INSTANCE_SERVICE_IMAGE;
     const optiInfraContext = {
@@ -313,10 +318,6 @@ export default $config({
             cluster,
             resolvedVpcId,
             isProductionScaleStage: PRODUCTION_STAGES.includes($app.stage),
-            instanceServiceSecrets: {
-              token: secrets.OPTIHASHI_INSTANCE_SERVICE_TOKEN,
-              tokenPrevious: secrets.OPTIHASHI_INSTANCE_SERVICE_TOKEN_PREVIOUS,
-            },
           }
         : {}),
     };

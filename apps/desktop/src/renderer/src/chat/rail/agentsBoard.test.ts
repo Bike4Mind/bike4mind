@@ -60,9 +60,6 @@ const SESSIONS = [
 const STATUSES = new Map<string, ChatSessionStatus>([
   ['asks', 'needs-action'],
   ['approve', 'needs-action'],
-  ['broke', 'needs-action'],
-  ['read', 'needs-action'],
-  ['older', 'needs-action'],
   ['side', 'needs-action'],
   ['busy', 'processing'],
   ['calm', 'done'],
@@ -70,6 +67,7 @@ const STATUSES = new Map<string, ChatSessionStatus>([
   ['shelved-a', 'needs-action'],
 ]);
 
+// The renderer's status map reads an unread finished reply as done (applyStatusEvents), so these have no entry above.
 const UNREAD = new Set(['broke', 'read', 'older']);
 
 const board = () => agentsBoard(SESSIONS, STATUSES, UNREAD);
@@ -89,7 +87,7 @@ describe('agentsBoard', () => {
 
   it('lists exactly the sessions the dock badge counts', () => {
     const rows = board().flatMap(group => group.entries).length;
-    expect(rows).toBe(needsYouBadgeCount(STATUSES, SESSIONS));
+    expect(rows).toBe(needsYouBadgeCount(STATUSES, SESSIONS, UNREAD));
   });
 
   it('leaves out running, settled and archived sessions, and anything under an archived one', () => {

@@ -4,7 +4,7 @@ import { COMMAND_TAG_ENV } from './commandTree';
 import { resolveGitBash } from './gitBash';
 import { wslCommand, wslCommandEnv, wslEnvNames, wslLocation } from '../../wsl/wslPath';
 import { resolveLoginShellVariables, resolveUserPath } from './userPath';
-import { sandboxAvailable, sandboxCommand, type SandboxedCommand } from './sandbox';
+import { protectedOnlyCommand, sandboxAvailable, sandboxCommand, type SandboxedCommand } from './sandbox';
 
 export const COMMAND_ENV = 'B4M_DESKTOP_COMMAND';
 
@@ -19,7 +19,7 @@ export async function launchCommand(
   roots: readonly string[],
   protectedPaths: readonly string[],
   cwd: string,
-  options: { sandboxed?: boolean } = {}
+  options: { sandboxed?: boolean; guarded?: boolean } = {}
 ): Promise<SandboxedCommand> {
   // Decided before approval by sandboxRouting.ts, which never picks the sandbox for a WSL folder or off macOS.
   if (options.sandboxed) {
@@ -29,6 +29,9 @@ export async function launchCommand(
     return sandboxCommand(command, roots, protectedPaths);
   }
   const wsl = wslLocation(cwd);
+  // A guarded command runs under a profile that denies writes to protected locations whatever path the command
+  // builds. Without sandbox-exec it runs unprofiled.
+  if (options.guarded && !wsl && sandboxAvailable()) return protectedOnlyCommand(command, protectedPaths);
   if (wsl) {
     // The distro's own bash, so the command gets Linux git, hooks, node_modules and toolchain.
     const enter = wslCommand(wsl, 'bash', []);

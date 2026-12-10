@@ -49,6 +49,7 @@ const SPEC_KEYS = [
   'profile',
   'tavern',
   'search',
+  'chatHistory',
   'dataLake',
   'skills',
   'credits',

@@ -42,8 +42,14 @@ const blockAfter = (file: string, marker: string) => {
 const WORKERS_SRC = ['apps', 'workers', 'src'].join('/');
 const worker = (handler: string) => `handler: '${WORKERS_SRC}/${handler}'`;
 
-const MAIL_SENDING_COMPUTE: { file: string; marker: string; sends: string }[] = [
-  { file: 'infra/web.ts', marker: 'new sst.aws.Nextjs(', sends: 'account, key, data lake and admin test notices' },
+// `permissionsMarker` is where the grants are declared when they are not inside the compute's own options.
+const MAIL_SENDING_COMPUTE: { file: string; marker: string; sends: string; permissionsMarker?: string }[] = [
+  {
+    file: 'infra/web.ts',
+    marker: 'new sst.aws.Nextjs(',
+    permissionsMarker: 'const webRuntimePermissions = [',
+    sends: 'account, key, data lake and admin test notices',
+  },
   { file: 'infra/emailMarketing.ts', marker: worker('queueHandlers/emailBatch.dispatch'), sends: 'email jobs' },
   { file: 'infra/queues.ts', marker: worker('queueHandlers/fabFileVectorize.dispatch'), sends: 'spend notices' },
   // Everything below records image moderation incidents, which alert the reviewers by mail.
@@ -74,11 +80,15 @@ describe('computes that queue mail link the event bus', () => {
   });
 
   // queuedMailer offloads an over-limit body to the app files bucket before publishing.
-  it.each(MAIL_SENDING_COMPUTE)('$marker in $file can write offloaded mail bodies', ({ file, marker }) => {
-    const block = blockAfter(file, marker);
-    expect(block).toContain('mailBodyEnvironment(appFilesBucket)');
-    expect(block).toContain('mailBodyPutPermission(appFilesBucket)');
-  });
+  it.each(MAIL_SENDING_COMPUTE)(
+    '$marker in $file can write offloaded mail bodies',
+    ({ file, marker, permissionsMarker }) => {
+      const block = blockAfter(file, marker);
+      expect(block).toContain('mailBodyEnvironment(appFilesBucket)');
+      const grants = permissionsMarker ? blockAfter(file, permissionsMarker) : block;
+      expect(grants).toContain('mailBodyPutPermission(appFilesBucket)');
+    }
+  );
 
   it('reads a link that lacks the bus as not linked', () => {
     // Pins the matcher: the push notification subscriber has a link and no bus in it.

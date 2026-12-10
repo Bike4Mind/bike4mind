@@ -1,12 +1,30 @@
 import { execFile, execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir, userInfo } from 'node:os';
 import { createServer } from 'node:net';
 import { dirname, join } from 'node:path';
 import { promisify } from 'node:util';
+import { launchCommand } from './commandLaunch';
 import { RUN_ROOT_ENV, RUN_ROOT_PREFIX, redirectTmpdir, sandboxedHome } from '../../../../vitest.tempRoot';
-import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { buildProfile, gitDirectories, protectionFor, sandboxAvailable, sandboxCommand, secretPaths } from './sandbox';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  buildProfile,
+  buildProtectedOnlyProfile,
+  gitDirectories,
+  protectionFor,
+  sandboxAvailable,
+  sandboxCommand,
+  secretPaths,
+} from './sandbox';
 
 const MAX_UNIX_SOCKET_PATH_BYTES = 104;
 
@@ -523,5 +541,162 @@ describe('gitDirectories', () => {
     it('cannot open an app', async () => {
       expect((await run('/usr/bin/open -g -a TextEdit', [worktree], worktree)).ok).toBe(false);
     });
+  });
+});
+
+describe.skipIf(!sandboxAvailable())('launchCommand with the protected-locations profile', () => {
+  const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'b4m-guard-')));
+  const data = join(scratch, 'data');
+  const project = join(scratch, 'project');
+  mkdirSync(data);
+  mkdirSync(project);
+  afterAll(() => rmSync(scratch, { recursive: true, force: true }));
+
+  async function run(command: string): Promise<{ ok: boolean; output: string }> {
+    const launch = await launchCommand(command, [project], [data], project, { guarded: true });
+    try {
+      const { stdout } = await promisify(execFile)(launch.executable, launch.args, { cwd: project });
+      return { ok: true, output: stdout };
+    } catch (error) {
+      const failed = error as { stdout?: string; stderr?: string };
+      return { ok: false, output: `${failed.stdout ?? ''}${failed.stderr ?? ''}` };
+    } finally {
+      await launch.cleanup();
+    }
+  }
+
+  it('refuses a write to a protected path built at run time', async () => {
+    // The control write in the same command shows the launch worked and only the protected write was refused.
+    const denied = async (command: string) => {
+      const result = await run(`echo control > control.txt; ${command}`);
+      return !result.ok && result.output.includes('Operation not permitted');
+    };
+    expect(await denied(`d=${data.slice(0, -2)}; echo x > "$d"ta/secret`)).toBe(true);
+    expect(await denied('mkdir -p p/.claude && echo {} > p/.claude/$(echo settings).json')).toBe(true);
+    expect(await denied(`mv ${data} ${data}-moved`)).toBe(true);
+    expect(readFileSync(join(project, 'control.txt'), 'utf8')).toBe('control\n');
+    expect(existsSync(join(data, 'secret'))).toBe(false);
+  });
+
+  it('leaves project writes, credential-style folders, git and the network alone', async () => {
+    expect(await run('echo ok > plain.txt && cat plain.txt')).toEqual({ ok: true, output: 'ok\n' });
+    const git = 'git init -q q && cd q && git config user.email a@b.c && git config user.name n';
+    expect((await run(`${git} && git commit -q --allow-empty -m x && cd .. && git clone -q q r`)).ok).toBe(true);
+    expect((await run('git init -q --bare remote.git && cd q && git push -q ../remote.git HEAD')).ok).toBe(true);
+    expect((await run('mkdir -p fake-home/.ssh && echo host > fake-home/.ssh/known_hosts')).ok).toBe(true);
+    expect((await run('curl -sI --max-time 15 https://example.com | head -1')).output).toContain('HTTP');
+  });
+
+  it('only denies writes: nothing is unreadable and the network is open', () => {
+    const profile = buildProtectedOnlyProfile([data]);
+    expect(profile).not.toContain('file-read*');
+    expect(profile).not.toContain('network');
+    expect(profile).not.toContain('.git');
+    expect(profile).toContain(`(deny file-write* (subpath "${data}"))`);
+  });
+
+  describe('the settings and hook locations', () => {
+    // HOME is this run's own temp folder (vitest.setup.ts), so a write that wrongly succeeds touches nothing real.
+    const home = () => realpathSync(sandboxedHome());
+    const denied = ['settings.json', 'settings.local.json', 'remote-settings.json', 'policy-limits.json'].map(name =>
+      join('.claude', name)
+    );
+    const deniedFolders = ['.claude/hooks', '.claude/plugins'];
+    // Only the sandbox refusing the write passes: a launch that failed some other way has no such message.
+    const expectDenied = (result: { ok: boolean; output: string }) => {
+      expect(result.ok).toBe(false);
+      expect(result.output).toContain('Operation not permitted');
+    };
+    const allowed = ['.claude/projects/session.jsonl', '.claude/statusline-cache', '.ssh/known_hosts', 'notes.txt'];
+
+    async function runIn(command: string): Promise<{ ok: boolean; output: string }> {
+      const launch = await launchCommand(command, [home()], [data], home(), { guarded: true });
+      try {
+        await promisify(execFile)(launch.executable, launch.args, { cwd: home() });
+        return { ok: true, output: '' };
+      } catch (error) {
+        return { ok: false, output: String((error as { stderr?: string }).stderr ?? error) };
+      } finally {
+        await launch.cleanup();
+      }
+    }
+
+    it.each(denied)('refuses a write to ~/%s', async path => {
+      mkdirSync(join(home(), dirname(path)), { recursive: true });
+      expectDenied(await runIn(`echo x > "${join(home(), path)}"`));
+    });
+
+    it.each(deniedFolders)('refuses a write under ~/%s', async folder => {
+      mkdirSync(join(home(), folder), { recursive: true });
+      expectDenied(await runIn(`echo x > "${join(home(), folder, 'file')}"`));
+    });
+
+    it.each(allowed)('lets a write to ~/%s through', async path => {
+      mkdirSync(join(home(), dirname(path)), { recursive: true });
+      expect((await runIn(`echo x > "${join(home(), path)}"`)).ok).toBe(true);
+    });
+
+    it('holds the managed system settings entries, which a real run cannot show without root', () => {
+      const profile = buildProtectedOnlyProfile([data]);
+      expect(profile).toContain('(deny file-write* (subpath "/Library/Application Support/ClaudeCode"))');
+      expect(profile).toContain('(deny file-write* (subpath "/etc/claude-code"))');
+    });
+  });
+
+  it('refuses a nested sandbox, which is why programs that start one run with no profile', async () => {
+    expect((await run('/usr/bin/sandbox-exec -n no-network /usr/bin/true')).ok).toBe(false);
+  });
+
+  it('runs a command with no profile when it is not guarded', async () => {
+    const launch = await launchCommand('true', [project], [data], project, { guarded: false });
+    expect(launch.executable).toBe('/bin/bash');
+    await launch.cleanup();
+  });
+
+  it.skipIf(!existsSync('/usr/bin/swift'))(
+    'builds a Swift package when it runs with no profile',
+    async () => {
+      const directory = join(scratch, 'pkg');
+      mkdirSync(directory);
+      await promisify(execFile)('swift', ['package', 'init', '--type', 'executable'], { cwd: directory });
+      const launch = await launchCommand('swift build', [directory], [data], directory, {});
+      try {
+        await promisify(execFile)(launch.executable, launch.args, { cwd: directory, timeout: 240_000 });
+      } finally {
+        await launch.cleanup();
+      }
+    },
+    300_000
+  );
+});
+
+describe('a relocated Claude config folder', () => {
+  const folder = join(tmpdir(), 'b4m-relocated-claude');
+  const deny = (filter: string, target: string) => `(deny file-write* (${filter} "${target}"))`;
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it.each([
+    ['buildProfile', () => buildProfile([], [])],
+    ['buildProtectedOnlyProfile', () => buildProtectedOnlyProfile([])],
+  ])('%s denies writes to its settings, hooks and plugins', (_name, build) => {
+    vi.stubEnv('CLAUDE_CONFIG_DIR', folder);
+    const profile = build();
+    expect(profile).toContain(deny('prefix', join(folder, 'settings')));
+    expect(profile).toContain(deny('subpath', join(folder, 'hooks')));
+    expect(profile).toContain(deny('subpath', join(folder, 'plugins')));
+  });
+
+  it.each([
+    ['unset', undefined],
+    ['the default folder', join(sandboxedHome(), '.claude')],
+  ])('adds nothing when CLAUDE_CONFIG_DIR is %s', (_name, value) => {
+    vi.stubEnv('CLAUDE_CONFIG_DIR', join(sandboxedHome(), '.claude'));
+    const baseline = [buildProfile([], []), buildProtectedOnlyProfile([])];
+    vi.stubEnv('CLAUDE_CONFIG_DIR', value as string);
+    expect([buildProfile([], []), buildProtectedOnlyProfile([])]).toEqual(baseline);
+    expect(baseline.join('')).not.toContain('b4m-relocated-claude');
   });
 });

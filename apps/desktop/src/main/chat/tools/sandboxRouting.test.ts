@@ -5,6 +5,8 @@ import {
   networkReason,
   rememberSandboxPlan,
   sandboxFailureNote,
+  nestingReason,
+  sandboxPlanFor,
   takeSandboxPlan,
 } from './sandboxRouting';
 import type { ShellScan } from './shellScan';
@@ -103,26 +105,90 @@ describe('sandbox plans', () => {
   const key = { sessionId: 's1', tool: 'bash_execute', cwd: '', command: 'ls' };
 
   it('carries the approval routing to the run, once', () => {
-    rememberSandboxPlan(key, false);
-    expect(takeSandboxPlan(key, true, false)).toBe(false);
+    rememberSandboxPlan(key, 'none');
+    expect(takeSandboxPlan(key, true, true)).toBe('none');
     // Consumed: an unrouted repeat falls back to the sandbox.
-    expect(takeSandboxPlan(key, true, false)).toBe(true);
+    expect(takeSandboxPlan(key, true, true)).toBe('full');
+    expect(takeSandboxPlan(key, false, true)).toBe('guard');
+    expect(takeSandboxPlan(key, false, false)).toBe('none');
   });
 
   it('keeps each call of a batch to its own routing when the same command appears twice', () => {
     const first = { ...key, command: 'gh run view 1', callId: 'call-1' };
     const second = { ...first, callId: 'call-2' };
-    rememberSandboxPlan(first, false);
-    rememberSandboxPlan(second, false);
-    expect(takeSandboxPlan(first, true, false)).toBe(false);
-    expect(takeSandboxPlan(second, true, false)).toBe(false);
+    rememberSandboxPlan(first, 'guard');
+    rememberSandboxPlan(second, 'none');
+    expect(takeSandboxPlan(first, true, true)).toBe('guard');
+    expect(takeSandboxPlan(second, true, true)).toBe('none');
   });
 
-  it('never sandboxes when the sandbox is not offered or the model asked to leave it', () => {
-    rememberSandboxPlan(key, true);
-    expect(takeSandboxPlan(key, false, false)).toBe(false);
-    rememberSandboxPlan(key, true);
-    expect(takeSandboxPlan(key, true, true)).toBe(false);
+  it('ignores the unsandboxed flag at the run: only the plan approval recorded decides', () => {
+    rememberSandboxPlan(key, 'full');
+    expect(takeSandboxPlan(key, true, true)).toBe('full');
+  });
+});
+
+describe('sandboxPlanFor', () => {
+  const base = { offered: true, guardable: true, leaves: false, routedOut: false, nesting: false };
+
+  it.each([
+    ['the full sandbox', base, 'full'],
+    ['a network call, which keeps only the guard', { ...base, routedOut: true }, 'guard'],
+    ['a call with the sandbox off', { ...base, offered: false }, 'guard'],
+    ['a call on a machine with no profile support', { ...base, offered: false, guardable: false }, 'none'],
+    ['an escape or a protected-location approval', { ...base, leaves: true }, 'none'],
+    ['a program that starts its own sandbox', { ...base, nesting: true }, 'none'],
+    ['the same with the sandbox off', { ...base, offered: false, nesting: true }, 'none'],
+  ] as const)('plans %s', (_label, options, expected) => {
+    expect(sandboxPlanFor(options)).toBe(expected);
+  });
+});
+
+describe('nestingReason', () => {
+  const scanOf = (...texts: string[]) => ({ commands: texts.map(text => ({ text })) }) as unknown as ShellScan;
+
+  it.each([
+    'swift build',
+    'xcodebuild -scheme App',
+    'nix build .#x',
+    'nix flake check',
+    'nix eval .#x',
+    'nix store gc',
+    'nix profile list',
+    'nix-build',
+    'nix-env -i x',
+    'nix-store --gc',
+    'darwin-rebuild switch',
+    'home-manager switch',
+    'bazel build //...',
+    'bazelisk test //...',
+    'FOO=1 /usr/bin/swift package resolve',
+  ])('routes %s out of both profiles', text => {
+    expect(nestingReason(scanOf(text))).not.toBeNull();
+    expect(nestingReason(scanOf('cd app', text))).not.toBeNull();
+  });
+
+  it.each([
+    'xcrun simctl list',
+    'sandbox-exec -n no-network true',
+    'nix-shell -p git',
+    'nix run .#x',
+    'nix develop',
+    'swift main.swift',
+    'swiftc main.swift',
+  ])('leaves %s under the guard', text => {
+    expect(nestingReason(scanOf(text))).toBeNull();
+  });
+
+  it('keeps the guard for the whole call when any part is something else', () => {
+    expect(nestingReason(scanOf('swift build', 'touch built'))).toBeNull();
+    expect(nestingReason(scanOf('echo hi', 'swift build'))).toBeNull();
+  });
+
+  it('does not match an ordinary or unreadable program', () => {
+    expect(nestingReason(scanOf('ls', 'git status'))).toBeNull();
+    expect(nestingReason(scanOf('$PROGRAM build', '"$X" run'))).toBeNull();
+    expect(nestingReason(scanOf())).toBeNull();
   });
 });
 

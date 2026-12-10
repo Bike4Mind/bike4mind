@@ -179,4 +179,139 @@ final class TranscriptViewModelTests: XCTestCase {
 
     XCTAssertEqual(model.turns.map(\.id), ["1", "2"])
   }
+
+  func testALoadMoreDroppedByARefreshIsNotAppendedAndTheNextPageLoadsOnItsOwn() async {
+    let api = FakeAPI()
+    let cache = SettledTranscriptCache()
+    await api.setQuestPages([
+      nil: Page(items: [Samples.quest("1")], nextCursor: "c2"),
+      "c2": Page(items: [Samples.quest("2")], nextCursor: nil),
+    ])
+    let model = TranscriptViewModel(sessionID: "s", api: api, pageSize: 1, cache: cache)
+    await model.load()
+    await api.holdQuestHistory(cursor: "c2")
+    let loadMore = Task { await model.loadMore() }
+    while await api.questCursors.count < 2 { await Task.yield() }
+
+    await api.setQuestPages([
+      nil: Page(items: [Samples.quest("9")], nextCursor: "r2"),
+      "r2": Page(items: [Samples.quest("10")], nextCursor: nil),
+    ])
+    await model.refresh()
+    XCTAssertEqual(model.turns.map(\.id), ["9"])
+    await api.releaseHeldQuestCursor()
+    await loadMore.value
+
+    XCTAssertEqual(model.turns.map(\.id), ["9", "10"])
+    XCTAssertNil(model.loadMoreError)
+    let cursors = await api.questCursors
+    XCTAssertEqual(cursors, [nil, "c2", nil, "r2"])
+    let cached = cache.load(sessionID: "s", pageSize: 1)?.pages.flatMap { $0.items.map(\.id) } ?? []
+    XCTAssertEqual(cached, ["9", "10"])
+  }
+
+  func testACancelledLoadMoreDroppedByARefreshRetriesOutsideItsTaskWithoutAnOfflineError() async {
+    let api = FakeAPI()
+    await api.setQuestPages([
+      nil: Page(items: [Samples.quest("1")], nextCursor: "c2"),
+      "c2": Page(items: [Samples.quest("2")], nextCursor: nil),
+    ])
+    let model = TranscriptViewModel(sessionID: "s", api: api, pageSize: 1)
+    await model.load()
+    await api.holdQuestHistory(cursor: "c2")
+    let loadMore = Task { await model.loadMore() }
+    while await api.questCursors.count < 2 { await Task.yield() }
+
+    await api.setQuestPages([
+      nil: Page(items: [Samples.quest("9")], nextCursor: "r2"),
+      "r2": Page(items: [Samples.quest("10")], nextCursor: nil),
+    ])
+    await model.refresh()
+    loadMore.cancel()
+    await api.releaseHeldQuestCursor()
+    await loadMore.value
+
+    await waitUntil("retried page") { await model.turns.map(\.id) == ["9", "10"] }
+    XCTAssertNil(model.loadMoreError)
+    let cursors = await api.questCursors
+    XCTAssertEqual(cursors, [nil, "c2", nil, "r2"])
+  }
+
+  func testACancelledLoadMoreReportsNoOfflineError() async {
+    let api = FakeAPI()
+    await api.setQuestPages([
+      nil: Page(items: [Samples.quest("1")], nextCursor: "c2"),
+      "c2": Page(items: [Samples.quest("2")], nextCursor: nil),
+    ])
+    let model = TranscriptViewModel(sessionID: "s", api: api, pageSize: 1)
+    await model.load()
+    await api.holdQuestHistory(cursor: "c2")
+    let loadMore = Task { await model.loadMore() }
+    while await api.questCursors.count < 2 { await Task.yield() }
+    loadMore.cancel()
+    await api.releaseHeldQuestCursor()
+    await loadMore.value
+
+    XCTAssertNil(model.loadMoreError)
+    XCTAssertEqual(model.turns.map(\.id), ["1"])
+  }
+
+  func testARetryDroppedByASecondRefreshRetriesOncePerRefresh() async {
+    let api = FakeAPI()
+    await api.setQuestPages([
+      nil: Page(items: [Samples.quest("1")], nextCursor: "c2"),
+      "c2": Page(items: [Samples.quest("2")], nextCursor: nil),
+    ])
+    let model = TranscriptViewModel(sessionID: "s", api: api, pageSize: 1)
+    await model.load()
+    await api.holdQuestHistory(cursor: "c2")
+    let loadMore = Task { await model.loadMore() }
+    while await api.questCursors.count < 2 { await Task.yield() }
+
+    await api.setQuestPages([
+      nil: Page(items: [Samples.quest("9")], nextCursor: "r2"),
+      "r2": Page(items: [Samples.quest("10")], nextCursor: nil),
+    ])
+    await model.refresh()
+    await api.holdQuestHistory(cursor: "r2")
+    await api.releaseHeldQuestCursor()
+    while await api.questCursors.count < 4 { await Task.yield() }
+
+    await api.setQuestPages([
+      nil: Page(items: [Samples.quest("20")], nextCursor: "s2"),
+      "s2": Page(items: [Samples.quest("21")], nextCursor: nil),
+    ])
+    await model.refresh()
+    await api.releaseHeldQuestCursor()
+    await loadMore.value
+
+    XCTAssertEqual(model.turns.map(\.id), ["20", "21"])
+    let cursors = await api.questCursors
+    XCTAssertEqual(cursors, [nil, "c2", nil, "r2", nil, "s2"])
+  }
+
+  func testALoadMoreAcceptedBeforeTheRefreshReplacesIsReFetchedNotLost() async {
+    let api = FakeAPI()
+    await api.setQuestPages([
+      nil: Page(items: [Samples.quest("1")], nextCursor: "c2"),
+      "c2": Page(items: [Samples.quest("2")], nextCursor: nil),
+    ])
+    let model = TranscriptViewModel(sessionID: "s", api: api, pageSize: 1)
+    await model.load()
+    await api.holdQuestHistory(cursor: "c2")
+    let loadMore = Task { await model.loadMore() }
+    while await api.questCursors.count < 2 { await Task.yield() }
+    await api.holdNextQuestHistory()
+    let refresh = Task { await model.refresh() }
+    while await api.questCursors.count < 3 { await Task.yield() }
+
+    await api.releaseHeldQuestCursor()
+    await loadMore.value
+    await api.releaseQuestHistory()
+    await refresh.value
+
+    XCTAssertEqual(model.turns.map(\.id), ["1", "2"])
+    let cursors = await api.questCursors
+    XCTAssertEqual(cursors, [nil, "c2", nil, "c2"])
+  }
 }

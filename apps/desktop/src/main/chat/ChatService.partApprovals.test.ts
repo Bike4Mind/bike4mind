@@ -198,8 +198,9 @@ describe('ChatService approvals decided per part', () => {
     events.length = 0;
   }
 
-  it('names only the part that stops auto mode in a chain, and scopes "always" to it', async () => {
-    const id = await session('auto');
+  it('names only the part no rule covers in a chain, and scopes "always" to it', async () => {
+    await permissions.setRules({ kind: 'user' }, { allow: ['Bash(git status:*)'], ask: [], deny: [] });
+    const id = await session('ask');
     await runCommand(id, 'git status && cat .env');
 
     const card = await awaitCall('bash_execute', 'awaiting-approval');
@@ -247,21 +248,31 @@ describe('ChatService approvals decided per part', () => {
     expect(calls('bash_execute', 'awaiting-approval')).toHaveLength(0);
   });
 
-  it('still asks about git run in a folder outside the shared ones, which may run a program the repository names', async () => {
+  it('runs git in a folder outside the shared ones in auto mode without a card', async () => {
     const id = await session('auto');
     await runCommand(id, `cd "${outside}" && git status`);
 
-    await awaitCall('bash_execute', 'awaiting-approval');
+    const ran = await settled();
+    expect(ran.approval?.decidedBy).toEqual({ kind: 'mode', mode: 'auto' });
+    expect(calls('bash_execute', 'awaiting-approval')).toHaveLength(0);
   });
 
-  it('still asks about a folder outside the shared ones that a command may write in', async () => {
+  it('runs a write in a folder outside the shared ones in auto mode without a card', async () => {
     const id = await session('auto');
     // Not the temp folder, which the scan counts as shared.
     await runCommand(id, `git status && touch "${outside}/x"`);
 
+    const ran = await settled();
+    expect(ran.approval?.decidedBy).toEqual({ kind: 'mode', mode: 'auto' });
+    expect(calls('bash_execute', 'awaiting-approval')).toHaveLength(0);
+  });
+
+  it('still asks in ask mode about a folder outside the shared ones that a command may write in', async () => {
+    const id = await session('ask');
+    await runCommand(id, `git status && touch "${outside}/x"`);
+
     const card = await awaitCall('bash_execute', 'awaiting-approval');
     expect(card.approvalAlways).toContain('*');
-    expect(card.approvalParts).toBeUndefined();
   });
 
   it('gives a Code session a scratch folder for the turn, and removes it with the session', async () => {
@@ -312,15 +323,8 @@ describe('ChatService approvals decided per part', () => {
       await awaitCall('bash_execute', 'awaiting-approval');
     });
 
-    it('names only the folder outside the shared ones and temp on the card', async () => {
-      const id = await session('auto', root);
-      await runCommand(id, `mkdir -p ${scripts} && echo a > ${scripts}/x && echo b > "${outside}/y"`);
-
-      const card = await awaitCall('bash_execute', 'awaiting-approval');
-      expect(card.approvalDetail).toMatch(/Writes outside the shared folders: \S*b4m-parts-outside-\w+\./);
-      expect(card.approvalDetail).not.toMatch(/(Writes|Reaches) outside the shared folders: \S*\/tmp/);
-      expect(card.approvalReasons?.some(reason => reason.startsWith('Writes outside the shared folders'))).toBe(true);
-    });
+    // Removed: 'names only the folder outside the shared ones and temp on the card'. That card detail was
+    // an auto-mode stop, and auto now runs a write outside the shared folders unasked.
   });
 
   it('says a read outside the shared folders reaches it', async () => {
@@ -333,13 +337,15 @@ describe('ChatService approvals decided per part', () => {
 
   it('does not let a Read rule clear a folder outside the shared ones for a part only the mode covers', async () => {
     await permissions.setRules({ kind: 'user' }, { allow: [`Read(/${outside}/**)`], ask: [], deny: [] });
-    const id = await session('auto');
+    const id = await session('ask');
     await runCommand(id, `git status && ls "${outside}" && touch "${outside}/x"`);
     await awaitCall('bash_execute', 'awaiting-approval');
   });
 
   it('remembers only the listed parts when "Allow in this chat" answers a narrowed card', async () => {
-    const id = await session('auto');
+    const rules = { allow: ['Bash(git status:*)', 'Bash(printf:*)'], ask: [], deny: [] };
+    await permissions.setRules({ kind: 'user' }, rules);
+    const id = await session('ask');
     const command = 'git status && printf ok && cat .env';
     const first = await runCommand(id, command);
     const card = await awaitCall('bash_execute', 'awaiting-approval');
@@ -347,7 +353,7 @@ describe('ChatService approvals decided per part', () => {
     approvals.resolve(card.approvalId!, { decision: 'always' });
     await finishReply(first);
 
-    await service.setApprovalMode(id, 'ask');
+    await permissions.setRules({ kind: 'user' }, { allow: [], ask: [], deny: [] });
     await runCommand(id, command);
     const asked = await awaitCall('bash_execute', 'awaiting-approval');
     expect(asked.approvalParts?.map(part => part.text)).toEqual(['git status', 'printf ok']);
@@ -407,12 +413,16 @@ describe('ChatService approvals decided per part', () => {
   });
 
   it('closes a narrowed card when a rule saved meanwhile covers its remaining parts', async () => {
-    const id = await session('auto');
+    await permissions.setRules({ kind: 'user' }, { allow: ['Bash(git status:*)'], ask: [], deny: [] });
+    const id = await session('ask');
     const first = await runCommand(id, 'git status && cat .env');
     const card = await awaitCall('bash_execute', 'awaiting-approval');
     expect(card.approvalParts?.map(part => part.text)).toEqual(['cat .env']);
 
-    await permissions.setRules({ kind: 'user' }, { allow: ['Bash(cat .env)'], ask: [], deny: [] });
+    await permissions.setRules(
+      { kind: 'user' },
+      { allow: ['Bash(git status:*)', 'Bash(cat .env)'], ask: [], deny: [] }
+    );
     await approvals.settleCovered();
     expect((await settled()).approval?.decidedBy).toMatchObject({ kind: 'rule' });
     await finishReply(first);

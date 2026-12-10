@@ -8,7 +8,7 @@ export type CompletionRunRole = (typeof COMPLETION_RUN_ROLES)[number];
 /**
  * What a run-attributed request was for, so spend can be split by category. `tool` is a paid tool call
  * (image, video, music, speech, sound) a run's session made, charged by its own route. `approval` is
- * Desktop's approval judge, a side call that rates one tool call (apps/desktop permissions/approvalJudge.ts).
+ * Desktop's approval judge, a side call that rates one tool call.
  */
 export const COMPLETION_RUN_PURPOSES = [
   'turn',

@@ -48,6 +48,11 @@ export interface IAnalyticsDailyByCountry {
   mau: Record<string, number>;
   /** The day's signup cohort by country; sums to `signups.legit` and `signups.suspected`. */
   signups: Record<string, { legit: number; suspected: number }>;
+  /**
+   * Paying subscriptions by their payer's country (the subscriber, or an organization's owner), as of the
+   * rollup run. Only recorded when the day that just ended is rolled up, since subscriptions keep no history.
+   */
+  paying?: Record<string, number>;
 }
 
 /** One row per UTC day: platform-wide activity and signup totals derived from analytics_user_days. */
@@ -129,6 +134,7 @@ const AnalyticsDailySchema = new Schema<IAnalyticsDailyDocument>(
         {
           mau: { type: Schema.Types.Mixed, default: {} },
           signups: { type: Schema.Types.Mixed, default: {} },
+          paying: { type: Schema.Types.Mixed, required: false },
         },
         { _id: false, minimize: false }
       ),
@@ -149,7 +155,12 @@ export class AnalyticsDailyRepository extends BaseRepository<IAnalyticsDailyDocu
   }
 
   async upsertDay(day: string, data: Omit<IAnalyticsDaily, 'day'>): Promise<void> {
-    await this.model.updateOne({ day }, { $set: { ...data, day } }, { upsert: true });
+    // byCountry is set per key so a re-roll that omits one (paying) keeps the stored value.
+    const { byCountry, ...rest } = data;
+    const countryFields = Object.fromEntries(
+      Object.entries(byCountry ?? {}).map(([key, value]) => [`byCountry.${key}`, value])
+    );
+    await this.model.updateOne({ day }, { $set: { ...rest, ...countryFields, day } }, { upsert: true });
   }
 }
 

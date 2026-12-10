@@ -373,7 +373,7 @@ describe('move-to-server-utils', () => {
     });
 
     it('warns about an overlay importer instead of rewriting it', () => {
-      const overlay = 'packages/premium/optihashi/server/f.ts';
+      const overlay = 'packages/premium/example/server/f.ts';
       write(overlay, "import { x } from '@server/memory/factCipher';\n");
 
       const { changed, warnings } = run(root, ['apps/client/server/memory/factCipher.ts']);

@@ -132,10 +132,6 @@ declare module "sst" {
       "type": "sst.sst.Secret"
       "value": string
     }
-    "GITHUB_ZAP_REF": {
-      "type": "sst.sst.Secret"
-      "value": string
-    }
     "GOOGLE_CLIENT_ID": {
       "type": "sst.sst.Secret"
       "value": string
@@ -305,10 +301,6 @@ declare module "sst" {
       "value": string
     }
     "SECOPS_PROWLER_INGEST_TOKEN": {
-      "type": "sst.sst.Secret"
-      "value": string
-    }
-    "SECOPS_ZAP_DISPATCH_TOKEN": {
       "type": "sst.sst.Secret"
       "value": string
     }

@@ -317,6 +317,11 @@ export interface IModerationHit {
   source: ModerationHitSource;
   /** The quest whose prompt was flagged, when available. */
   questId?: string;
+  /**
+   * Whether the hit counts toward escalation (see `isModerationStrike` in the services package).
+   * Absent on hits recorded before the field existed; those count.
+   */
+  strike?: boolean;
 }
 
 /**

@@ -1,11 +1,10 @@
+import { UnprocessableEntityError } from '@bike4mind/common';
 import { ANALYTICS_UNKNOWN_COUNTRY, AuthEventModel, User } from '@bike4mind/database';
+import { COUNTRY_CODE, NOT_A_COUNTRY, isCountryCode } from './countryCode';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const USER_BATCH = 1000;
 const OBJECT_ID = /^[a-f\d]{24}$/i;
-const COUNTRY_CODE = /^[A-Z]{2}$/;
-/** CloudFront sends XX when it cannot place a viewer; ZZ is the user-assigned "unknown" code. */
-const NOT_A_COUNTRY = ['XX', 'ZZ'];
 
 /** How far back a sign-in still decides a user's country; matches AuthEvent retention (AuthEventModel.ts). */
 export const COUNTRY_LOOKBACK_DAYS = 90;
@@ -14,7 +13,7 @@ export const COUNTRY_LOOKBACK_DAYS = 90;
 export const normalizeCountry = (value: unknown): string | null => {
   if (typeof value !== 'string') return null;
   const code = value.trim().toUpperCase();
-  return COUNTRY_CODE.test(code) && !NOT_A_COUNTRY.includes(code) ? code : null;
+  return isCountryCode(code) ? code : null;
 };
 
 /**
@@ -59,6 +58,42 @@ async function signupCountries(userIds: string[], { deadlineMs }: CountryOptions
     for (const row of rows) countries.set(String(row._id), row.signupMeta?.country);
   }
   return countries;
+}
+
+/** Cap on users the Country filter resolves; its ids feed one `_id` match document. */
+export const COUNTRY_FILTER_USERS_MAX = 50_000;
+
+/**
+ * Each user's last sign-in country within COUNTRY_LOOKBACK_DAYS, for users who have one. Users with
+ * no usable sign-in country are absent: the caller falls back to their signup country.
+ */
+export async function loginCountryUserIds(
+  now: Date,
+  maxTimeMS: number,
+  max = COUNTRY_FILTER_USERS_MAX
+): Promise<Map<string, string>> {
+  const since = new Date(now.getTime() - COUNTRY_LOOKBACK_DAYS * DAY_MS);
+  // The createdAt range is served by the retention index; the cross-user sort may spill to disk.
+  const rows = await AuthEventModel.aggregate<{ _id: string; country: string }>([
+    {
+      $match: {
+        type: 'login',
+        createdAt: { $gte: since, $lt: now },
+        country: { $regex: COUNTRY_CODE, $nin: [...NOT_A_COUNTRY] },
+      },
+    },
+    { $sort: { userId: 1, createdAt: -1 } },
+    { $group: { _id: '$userId', country: { $first: '$country' } } },
+    { $limit: max + 1 },
+  ])
+    .allowDiskUse(true)
+    .option({ maxTimeMS });
+  if (rows.length > max) {
+    throw new UnprocessableEntityError(
+      `More than ${max.toLocaleString('en-US')} users signed in during the last ${COUNTRY_LOOKBACK_DAYS} days, too many for the Country filter.`
+    );
+  }
+  return new Map(rows.map(row => [row._id, row.country]));
 }
 
 /** Each user's country (see userCountry) as of `asOf`: only sign-ins before it count. */

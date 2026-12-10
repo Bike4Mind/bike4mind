@@ -76,22 +76,12 @@ describe('apiKeyScopes catalog', () => {
     }
   });
 
-  it('registers both halves of the OptiHashi pair as separately mintable', () => {
-    expect(genericValues).toContain(ApiKeyScope.OPTIHASHI_READ);
-    expect(genericValues).toContain(ApiKeyScope.OPTIHASHI_COMPUTE);
-  });
-
   it('keeps every spend scope out of the read and read/write presets', () => {
     // The presets are built from the `:read`/`:write` suffixes (UserApiKeysTab), so a scope that
     // commissions billable work must not carry one - otherwise a "Read-only" or "Read & write" key
     // silently gains the ability to spend. Table, not one-off asserts, so a future spend scope
-    // (the way `datalake:query` joined `optihashi:compute`) has to be added here to pass.
-    const spendScopes = [
-      ApiKeyScope.OPTIHASHI_COMPUTE,
-      ApiKeyScope.DATALAKE_QUERY,
-      ApiKeyScope.AI_DECIDE,
-      ApiKeyScope.BOB_RUN,
-    ];
+    // (the way `bob:run` joined `datalake:query`) has to be added here to pass.
+    const spendScopes = [ApiKeyScope.DATALAKE_QUERY, ApiKeyScope.AI_DECIDE, ApiKeyScope.BOB_RUN];
     for (const scope of spendScopes) {
       expect(scope.endsWith(':read'), `${scope} must not end in :read`).toBe(false);
       expect(scope.endsWith(':write'), `${scope} must not end in :write`).toBe(false);
@@ -103,7 +93,7 @@ describe('apiKeyScopes catalog', () => {
     // which is the default selection for a new key - so every key minted through the
     // profile UI will carry this one. The suffix is deliberate, not incidental: the
     // surface behind it reads and nothing more, so it belongs in that preset, where
-    // `datalake:query` and `optihashi:compute` deliberately go unsuffixed to stay out.
+    // `datalake:query` and `bob:run` deliberately go unsuffixed to stay out.
     // If a tool reachable through the Overwatch MCP route ever mutates or spends, this
     // scope has to lose the suffix too - and the spend-scope table above will not catch
     // that, because it only iterates the scopes already listed in it.
@@ -112,7 +102,7 @@ describe('apiKeyScopes catalog', () => {
     // check that makes that true (`requestHasOverwatchAccess`) lives in the Overwatch
     // overlay package and has no implementation here, so this repo cannot test it and
     // this test does not claim to: it asserts only the catalog placement it can see.
-    // Same bargain `hearth:read` and `optihashi:read` already take.
+    // Same bargain `hearth:read` already takes.
     expect(genericValues).toContain(ApiKeyScope.OVERWATCH_READ);
     expect(ApiKeyScope.OVERWATCH_READ.endsWith(':read')).toBe(true);
   });
@@ -141,7 +131,7 @@ describe('apiKeyScopes catalog', () => {
 
   it('makes bob:run user-mintable but keeps it out of the read and read/write presets', () => {
     // The spend half: it spends the owner's credits and publishes a report as them, so,
-    // like optihashi:compute, it carries no suffix a preset is built from (the spend-scope
+    // like datalake:query, it carries no suffix a preset is built from (the spend-scope
     // table above pins that too) and is only ever picked by hand or by Full access.
     expect(genericValues).toContain(ApiKeyScope.BOB_RUN);
     expect(ApiKeyScope.BOB_RUN.endsWith(':read')).toBe(false);
@@ -241,14 +231,12 @@ describe('apiKeyScopes vs the shared CONFINED_API_KEY_SCOPES', () => {
 });
 
 const ALL_ACCESS: ApiKeyScopeAccess = {
-  hasOptiAccess: true,
   hasOverwatchAccess: true,
   hearthEnabled: true,
   bypass: true,
   entitlements: new Set(),
 };
 const NO_ACCESS: ApiKeyScopeAccess = {
-  hasOptiAccess: false,
   hasOverwatchAccess: false,
   hearthEnabled: false,
   bypass: false,
@@ -271,14 +259,16 @@ describe('genericApiKeyScopesFor', () => {
 
   it('drops only the gated product scopes without any product', () => {
     const values = genericApiKeyScopesFor(NO_ACCESS).map(s => s.value);
-    const gated = GENERIC_MODAL_API_KEY_SCOPES.filter(s => GATED_API_KEY_SCOPES[s.value as ApiKeyScope]);
+    // Contributed rows gate on requiredEntitlement, so they count when an overlay is linked.
+    const gated = GENERIC_MODAL_API_KEY_SCOPES.filter(
+      s => GATED_API_KEY_SCOPES[s.value as ApiKeyScope] || s.requiredEntitlement
+    );
     for (const { value } of gated) expect(values).not.toContain(value);
     expect(values).toHaveLength(GENERIC_MODAL_API_KEY_SCOPES.length - gated.length);
     expect(values).toContain(ApiKeyScope.ME_READ);
   });
 
   it.each([
-    ['hasOptiAccess', [ApiKeyScope.OPTIHASHI_READ, ApiKeyScope.OPTIHASHI_COMPUTE]],
     [
       'hasOverwatchAccess',
       [ApiKeyScope.OVERWATCH_READ, ApiKeyScope.MARKETING_REPORTS_READ, ApiKeyScope.MARKETING_REPORTS_WRITE],
@@ -311,20 +301,12 @@ describe('genericApiKeyScopesFor', () => {
     expect(genericApiKeyScopesFor({ ...ALL_ACCESS, bypass: false })).toBe(without);
   });
 
-  it('registers every optihashi:*, hearth:*, overwatch:* and marketing-reports:* catalog scope as gated', () => {
+  it('registers every hearth:*, overwatch:* and marketing-reports:* catalog scope as gated', () => {
     const productScopes = USER_API_KEY_SCOPES.map(s => s.value).filter(v =>
-      /^(optihashi|hearth|overwatch|marketing-reports):/.test(v)
+      /^(hearth|overwatch|marketing-reports):/.test(v)
     );
     expect(productScopes.length).toBeGreaterThan(0);
     for (const scope of productScopes) expect(GATED_API_KEY_SCOPES[scope as ApiKeyScope]).toBeDefined();
-  });
-
-  it('names no premium route paths in the premium scope docs', () => {
-    for (const scope of USER_API_KEY_SCOPES.filter(
-      s => GATED_API_KEY_SCOPES[s.value as ApiKeyScope] === 'hasOptiAccess'
-    )) {
-      for (const endpoint of scope.endpoints) expect(endpoint).not.toMatch(/\/api\//);
-    }
   });
 });
 

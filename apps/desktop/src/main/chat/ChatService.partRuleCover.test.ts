@@ -171,12 +171,8 @@ describe('ChatService rule and mode cover per part', () => {
     expect(ran.approval?.coveredParts).toEqual({ rule: [2], chat: [], mode: [0, 1] });
   });
 
-  it('asks about only the review part of a checked PR review when no rule covers it', async () => {
-    await run(REVIEW);
-
-    const card = await awaitCall('awaiting-approval');
-    expect(card.approvalParts?.map(part => part.text)).toEqual(['gh pr review 5 --approve --body x']);
-  });
+  // Removed: 'asks about only the review part of a checked PR review'. The card narrowed to the review part
+  // only in auto, which now runs an uncovered non-critical part unasked; ask mode lists every part.
 
   it('runs a reset followed by reads under a rule for the reset', async () => {
     await allow(['Bash(git reset *)']);
@@ -190,7 +186,7 @@ describe('ChatService rule and mode cover per part', () => {
 
   it('asks about a reset followed by reads when no rule covers the reset', async () => {
     await allow(['Bash(git log *)', 'Bash(gh run view *)']);
-    await run(RESET);
+    await run(RESET, 'ask');
 
     const card = await awaitCall('awaiting-approval');
     expect(card.approvalParts?.map(part => part.text)).toEqual(['git reset --hard HEAD']);
@@ -198,7 +194,7 @@ describe('ChatService rule and mode cover per part', () => {
 
   it('asks about a part that writes when no rule covers it, whatever covers the write beside it', async () => {
     await allow(['Bash(gh pr review *)']);
-    await run('gh pr review 5 --approve --body x && touch y');
+    await run('gh pr review 5 --approve --body x && touch y', 'ask');
 
     const card = await awaitCall('awaiting-approval');
     expect(card.approvalParts?.map(part => part.text)).toEqual(['touch y']);
@@ -210,7 +206,7 @@ describe('ChatService rule and mode cover per part', () => {
     ['has a part the scan cannot follow', 'gh pr review 5 --approve --body x && rm "$TARGET"'],
   ])('still asks about a script that %s', async (_, command) => {
     await allow(['Bash(gh pr review *)']);
-    await run(command);
+    await run(command, 'ask');
 
     await awaitCall('awaiting-approval');
   });

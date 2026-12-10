@@ -4,6 +4,15 @@ import { CreditHolderType, PENDING_FREE_CREDITS_TAG } from '@bike4mind/common';
 import { signupCreditsForEmail } from '@bike4mind/server-utils/lib/entitlements/registry';
 
 const { refreshSignupRiskScore } = vi.hoisted(() => ({ refreshSignupRiskScore: vi.fn(async () => undefined) }));
+// Product rows arrive only through an overlay contribution, so supply one that pays the staff
+// domain (seeded in vitest.setup.ts) a signup credit.
+vi.mock('@bike4mind/server-utils/premium-generated/premiumEntitlementGrants.generated', () => ({
+  premiumEntitlementGrants: {
+    internalStaffEntitlements: ['example:staff'],
+    signupCredits: [{ key: 'example:staff', credits: 250_000 }],
+  },
+}));
+
 vi.mock('@bike4mind/server-utils/auth/riskEvidence', () => ({
   requestRiskEvidenceRefresh: vi.fn(async () => 'queued'),
 }));
@@ -95,16 +104,11 @@ vi.mock('@bike4mind/services', () => ({
 
 import handler from '@pages/api/email/verify';
 
-// Our own internal staff domain - a real DOMAIN_GRANT_ROWS entry conferring the
-// single OptiHashi product tier, so the real registry sums to its signup credit total.
-// (The former Q/Work tier was folded into optihashi:pro, so this is now a
-// one-product grant, not two.)
+// Our own internal staff domain, granted the contributed staff key above.
 const DOMAIN_EMAIL = 'staff@bike4mind.com';
 const NON_DOMAIN_EMAIL = 'nobody@example.com';
 // Pinned literal (not derived from the registry, which would make the assertions circular):
-// the optihashi:pro grant pays 250,000. This path resolves the literal domain keys only (no
-// implication expansion), so the implied questmaster:pro credit is not in play here - the
-// implied-key de-dup is pinned in the registry test.
+// the contributed staff key pays 250,000.
 const EXPECTED_DOMAIN_CREDITS = 250_000;
 
 function makeReqRes() {
@@ -160,8 +164,7 @@ describe('/api/email/verify — domain-grant signup credits', () => {
 
   it('is a sanity check that the fixture domain actually confers the product credit sum', () => {
     // Guards the rest of the suite: if bike4mind.com ever stops conferring the
-    // product, these assertions would silently pass on 0 credits. Single-product
-    // (optihashi:pro) since the Q/Work tier fold; was 500_000 (two products).
+    // product, these assertions would silently pass on 0 credits.
     expect(signupCreditsForEmail(DOMAIN_EMAIL, true)).toBe(EXPECTED_DOMAIN_CREDITS);
   });
 
@@ -264,7 +267,7 @@ describe('/api/email/verify — domain-grant signup credits', () => {
     mockUser({ email: 'person@newpartner.com', tags: [] });
     mockPartnerGrant.mockResolvedValue({
       matched: true,
-      entitlements: new Set(['optihashi:pro']),
+      entitlements: new Set(['acme:pro']),
       signupCredits: 150_000,
     });
     const { req, res } = makeReqRes();
@@ -283,7 +286,7 @@ describe('/api/email/verify — domain-grant signup credits', () => {
     mockUser({ email: DOMAIN_EMAIL, tags: [] });
     mockPartnerGrant.mockResolvedValue({
       matched: true,
-      entitlements: new Set(['optihashi:pro']),
+      entitlements: new Set(['acme:pro']),
       signupCredits: 0,
     });
     const { req, res } = makeReqRes();

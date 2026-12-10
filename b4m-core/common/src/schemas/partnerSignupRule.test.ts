@@ -9,13 +9,13 @@ import {
 } from './partnerSignupRule';
 
 describe('createPartnerSignupRuleSchema', () => {
-  const base = { domain: 'partner.com', entitlements: ['optihashi:pro'], signupCredits: 150_000 };
+  const base = { domain: 'partner.com', entitlements: ['acme:pro'], signupCredits: 150_000 };
 
   it('accepts a valid rule and defaults enabled to true', () => {
     const parsed = createPartnerSignupRuleSchema.parse(base);
     expect(parsed.enabled).toBe(true);
     expect(parsed.domain).toBe('partner.com');
-    expect(parsed.entitlements).toEqual(['optihashi:pro']);
+    expect(parsed.entitlements).toEqual(['acme:pro']);
   });
 
   it('trims tags, keeps their case, and drops duplicates', () => {
@@ -83,10 +83,10 @@ describe('createPartnerSignupRuleSchema', () => {
     const parsed = createPartnerSignupRuleSchema.parse({
       ...base,
       domain: '  PARTNER.com ',
-      entitlements: ['OptiHashi:Pro'],
+      entitlements: ['Acme:Pro'],
     });
     expect(parsed.domain).toBe('partner.com');
-    expect(parsed.entitlements).toEqual(['optihashi:pro']);
+    expect(parsed.entitlements).toEqual(['acme:pro']);
   });
 
   it('accepts multi-label domains', () => {

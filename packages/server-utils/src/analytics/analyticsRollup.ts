@@ -13,6 +13,7 @@ import {
 import { ACTIVE_SOURCES, UNCLASSIFIED_SOURCE } from '@bike4mind/common';
 import { aiAccessDeniedMessage } from '@bike4mind/services/userService/accountState';
 import { countByCountry, resolveUserCountries, signupsByCountry } from './countryRollup';
+import { loadPayers, payingCountries } from './payingRollup';
 import { classifyRealSignups } from './realSignup';
 import { classifySignupWindow, isCountedUser, loadCountingContext, loadUserFlags } from './signupCohort';
 
@@ -203,6 +204,22 @@ async function windowCounts(day: string, current: InternalDayIds) {
 async function mauByCountry(day: string, monthIds: readonly string[]) {
   const countries = await resolveUserCountries(monthIds, dayBounds(day).end, { deadlineMs: QUERY_DEADLINE_MS });
   return countByCountry(monthIds, countries);
+}
+
+/**
+ * Subscriptions only hold their current state, so paying customers are recorded when the day that just
+ * ended is rolled up (as the revenue snapshot is), never when an older day is re-rolled or backfilled.
+ */
+export const isPayingSnapshotDay = (day: string, now: Date) => {
+  const lag = now.getTime() - dayBounds(day).end.getTime();
+  return lag >= 0 && lag < DAY_MS;
+};
+
+async function payingByCountryNow(now: Date) {
+  const payers = await loadPayers(QUERY_DEADLINE_MS);
+  const ids = [...new Set(payers.filter((payer): payer is string => payer !== null))];
+  const [ctx, users] = await Promise.all([loadCountingContext(), loadUserFlags(ids, QUERY_DEADLINE_MS)]);
+  return payingCountries(payers, now, { users, ctx, deadlineMs: QUERY_DEADLINE_MS });
 }
 
 /** Recomputes WAU/MAU for rolled-up days after `day`, whose windows include it. */
@@ -417,6 +434,7 @@ export async function rollupDay(day: string, options: RollupOptions = {}) {
   const internalIds = { day, userIds: internal.userIds };
   const { monthIds, wau, mau, api, internal: internalWindows } = await windowCounts(day, internalIds);
   const mauCountries = await mauByCountry(day, monthIds);
+  const payingSplit = isPayingSnapshotDay(day, computedAt) ? await payingByCountryNow(computedAt) : undefined;
   // The daily row is the backfill completion marker; leave it absent until all dependent windows refresh.
   await refreshLaterWindows(day, internalIds);
   await analyticsDailyRepository.upsertDay(day, {
@@ -435,7 +453,8 @@ export async function rollupDay(day: string, options: RollupOptions = {}) {
       userIds: internal.userIds,
       requestsBySource: toRecord(internal.bySource),
     },
-    byCountry: { mau: mauCountries, signups: signupCountries },
+    // upsertDay sets byCountry per key, so a re-roll without a paying snapshot keeps the recorded one.
+    byCountry: { mau: mauCountries, signups: signupCountries, ...(payingSplit ? { paying: payingSplit } : {}) },
     computedAt,
   });
   return { day, dau: activeCount, wau, mau, api: { dau: apiCount, ...api } };

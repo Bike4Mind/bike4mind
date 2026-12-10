@@ -1,4 +1,6 @@
 import { ContextNotices } from './ContextNotices';
+import type { SandboxRoute } from './permissions/approvalReasons';
+import { effectiveShellSandbox } from './ShellSandboxPreference';
 import {
   acceptTask,
   assertReportCoversCriteria,
@@ -38,9 +40,12 @@ import { NotAuthenticatedError, SessionRevokedError, type AuthenticatedApiClient
 import {
   COMPLETION_RUN_MAX_BUDGET_CREDITS,
   DEFAULT_PROMPT_CACHE_TTL,
+  DESKTOP_SHELL_RESULT_LIMIT,
+  DESKTOP_SHELL_TIMEOUT_MS,
   type CompletionRunAttribution,
   type PlanProgress,
   type PromptCacheTtl,
+  type SessionTurnDesktopShellEvent,
 } from '@bike4mind/common';
 import { localRunSettlement, type RunSpend } from '@shared/runSpend';
 import { readReplyStats } from '@shared/replyStats';
@@ -245,6 +250,9 @@ import { buildReplyStats } from './replyStats';
 import { loadDirectorBriefing, withDirectorContext } from './directedSession';
 import { ProductionsClient } from './productions/ProductionsClient';
 import { normalizeProductionId } from './SessionStore';
+import { userTypedText } from './typedUserText';
+import { RUN_HERE_PREAMBLE } from '@shared/runHere';
+import { isUserAuthored } from '@shared/threadRewind';
 import type { ProductionToolContext } from './tools/productionTools';
 import { devLog } from '../devlog/DevLogSink';
 import { CHAT_STREAM_TAG } from './devLogTag';
@@ -340,6 +348,7 @@ import {
 } from '@shared/webLinkedChat';
 import { webQuestMessageId } from '@shared/claudeImport';
 import {
+  desktopShellResultEndpoint,
   LinkedReplySlots,
   SessionTurnRequestError,
   sessionTurnsEndpoint,
@@ -392,21 +401,6 @@ import { describeToolInput, summarizeToolInput, type ApprovalLog } from './permi
 import type { ApprovalReasonCode, CodedReason } from './permissions/approvalReasons';
 import type { McpToolHints } from '@bike4mind/mcp';
 import { FLOOR_ASK_PREFIX, hardFloor } from './permissions/hardFloor';
-import {
-  DEFAULT_APPROVAL_JUDGE,
-  JudgeCache,
-  buildJudgeInput,
-  findRootChat,
-  judgeFailed,
-  judgeSeesWholeCall,
-  onlyTheAppMayAnswer,
-  pickJudgeModel,
-  runJudge,
-  type ApprovalJudgeSetting,
-  type JudgeRecord,
-} from './permissions/approvalJudge';
-import { JudgeBreaker, type JudgeEpoch } from './permissions/judgeBreaker';
-import { JudgeConnection, type JudgeRequestOptions } from './permissions/judgeConnection';
 import { resolveSubject } from './permissions/resolveSubject';
 import {
   CLAUDE_CODE_TOOLS,
@@ -416,6 +410,7 @@ import {
 } from './permissions/rules';
 import {
   capOutput,
+  capOutputMiddle,
   outputCapFor,
   type ApprovalAlways,
   type ApprovalOption,
@@ -469,14 +464,11 @@ import { importedHistoryNeedsCompaction, importedTurnAsText, isImportedToolTurn 
 /** The fields this client reads from `GET /api/settings/serverConfig`. */
 interface ServerTransportConfig {
   sseCompletionsUrl?: string;
-  approvalJudgeModel?: string;
 }
 
 /** What one serverConfig lookup yields. */
 interface ResolvedServerConfig {
   endpoint: string;
-  /** The server's ApprovalJudgeModel setting; absent from a server without it (pickJudgeModel reads that as `auto`). */
-  approvalJudgeModel?: string;
 }
 
 /**
@@ -629,6 +621,11 @@ type SendOptions = {
   };
   /** Only launchSpawned may consume the initial-turn reservation. */
   spawnSeed?: true;
+  /**
+   * The part of the text the person typed in this app's composer (the prompt minus any quote). Only a
+   * `turn/send` that carries it sets it; it is stored as ChatMessage.typedText.
+   */
+  typedText?: string;
   /** A taken queue entry must never fall back into the queue. */
   released?: ChatQueuedMessage;
   /** A spawned session inherits its parent's relay depth. */
@@ -885,13 +882,8 @@ export interface ChatServiceDeps {
    * @shared/turnExtensionSetting. Absent in tests, where a budget stop ends the turn as before.
    */
   turnExtensions?: () => Promise<number>;
-  /**
-   * The approval judge setting (permissions/approvalJudge.ts), read per call. Absent is `off`: the
-   * judge is never called.
-   */
-  approvalJudge?: () => Promise<ApprovalJudgeSetting>;
-  /** The Settings switch that runs shell commands in the macOS sandbox (tools/sandboxRouting.ts). Absent means off. */
-  shellSandbox?: () => Promise<boolean>;
+  /** The Settings switch that runs shell commands in the macOS sandbox (tools/sandboxRouting.ts): the user's explicit choice, or undefined when none (Approve for me then turns it on). Absent means off. */
+  shellSandbox?: () => Promise<boolean | undefined>;
   /** Diagnosis only: logs each round's phases. See createRoundProbe. */
   turnTiming?: boolean;
   /** Null whenever no session is usable, which is how a signed-out send is refused. */
@@ -1294,12 +1286,6 @@ export class ChatService {
    * the end of the conversation. An answer arriving after that describes a state that has gone.
    */
   private readonly suggesting = new Map<string, AbortController>();
-  /** Allow verdicts of the approval judge, per chat; see JudgeCache. */
-  private readonly judgeCache = new JudgeCache();
-  /** Where the judge stops deciding for the rest of a turn; see JudgeBreaker. */
-  private readonly judgeBreaker = new JudgeBreaker();
-  /** The judge's shared keep-alive connection to the completion endpoint; see JudgeConnection. */
-  private readonly judgeConnection = new JudgeConnection();
 
   /**
    * Spawned sessions with an autonomous turn running, and who to tell when it ends.
@@ -2283,6 +2269,7 @@ export class ChatService {
     // Folders the user clicked "Add folder" for in THIS conversation. A projectless Code session
     // takes these too: unlike the global grants, nobody shared them for some other conversation.
     const own = session.grantedDirectories ?? [];
+    if (isLinkedWebSession(session)) return { roots: own, listedRoots: own };
     // A Studio session runs nothing locally: no grant, global or its own, ever reaches its tools.
     if (session.mode === 'studio') return { roots: [], listedRoots: [] };
     const project = await this.repairBareWorkingDirectory(session);
@@ -3978,7 +3965,6 @@ export class ChatService {
     this.livePlans.delete(sessionId);
     this.contextNotices.forget(sessionId);
     this.clientToolsNoticed.delete(sessionId);
-    this.judgeBreaker.forget(sessionId);
     // Ahead of stop(), so a spawn still preparing reads this as the delete it is.
     if (this.launching.has(sessionId)) this.launchInterrupts.set(sessionId, 'deleted');
     this.stop(sessionId);
@@ -4255,7 +4241,7 @@ export class ChatService {
       return {
         ok: true,
         queued: true,
-        message: this.deps.queue.enqueue(sessionId, prompt, attachments, turnOptions.notes),
+        message: this.deps.queue.enqueue(sessionId, prompt, attachments, turnOptions.notes, options.typedText),
       };
     }
 
@@ -4357,6 +4343,7 @@ export class ChatService {
     report: (report: LinkedTurnReport) => void
   ): Promise<TurnOutcome> {
     const sessionId = session.id;
+    const storeScope = this.deps.store.scopeKey();
     const sourceId = session.importOrigin?.sourceId;
     const promptAt = new Date().toISOString();
     const slots = new LinkedReplySlots();
@@ -4365,6 +4352,10 @@ export class ChatService {
     let failed = false;
     let failedCode: string | undefined;
     let settled = false;
+    const shellCalls = new Map<string, Promise<void>>();
+    const shellResults: ChatToolCall[] = [];
+    const localShell = new AbortController();
+    const shellAvailable = !!this.deps.approvals;
     // Events are applied one after another: the prompt's store write must land before the reply's.
     let applying = Promise.resolve();
     const begin = (id: string): string => {
@@ -4384,6 +4375,7 @@ export class ChatService {
           content: slots.text,
           createdAt: new Date().toISOString(),
           model: session.model,
+          ...(shellResults.length ? { toolCalls: shellResults } : {}),
           ...changes,
         },
         { running }
@@ -4422,6 +4414,7 @@ export class ChatService {
           model: session.model,
           ...(organizationId ? { organization_id: organizationId } : {}),
           ...(uploaded.fileIds.length > 0 ? { message_file_ids: uploaded.fileIds } : {}),
+          ...(shellAvailable ? { desktop_shell: true as const } : {}),
           client_submitted_at: Date.parse(promptAt),
         },
         event => {
@@ -4445,7 +4438,28 @@ export class ChatService {
               if (added) this.emit({ type: 'delta', sessionId, messageId: replyId, text: added });
               return;
             }
+            if (event.type === 'desktop_shell' && shellAvailable && event.quest_id === questId && replyId && !settled) {
+              if (shellCalls.has(event.call_id)) return;
+              const task = this.runLinkedShell(
+                session,
+                replyId,
+                event,
+                storeScope,
+                api,
+                desktopShellResultEndpoint(endpoint),
+                AbortSignal.any([controller.signal, localShell.signal])
+              )
+                .then(call => {
+                  if (call) shellResults.push(call);
+                })
+                .catch((error: unknown) => {
+                  this.deps.logger.warn(`CHAT: could not finish a local shell request: ${String(error)}`);
+                });
+              shellCalls.set(event.call_id, task);
+              return;
+            }
             if (event.type === 'settled' && event.quest_id === questId) {
+              localShell.abort();
               settled = true;
               failed = event.failed;
               failedCode = event.error_code;
@@ -4455,6 +4469,8 @@ export class ChatService {
         stream.signal
       );
       await applying;
+      localShell.abort();
+      await Promise.all(shellCalls.values());
       if (!replyId) {
         if (controller.signal.aborted) {
           // Stopped before the POST went out, or the server ended it without a quest: nothing runs.
@@ -4483,10 +4499,19 @@ export class ChatService {
         stopReason !== undefined &&
         (stoppedQuest === null || !(await stopSessionTurn(api.getAxiosInstance(), sourceId, stoppedQuest)));
       await storeReply(stopReason ? { stopReason } : {}, stillRunning);
-      this.emit({ type: 'done', sessionId, messageId, content: slots.text, ...(stopReason ? { stopReason } : {}) });
+      this.emit({
+        type: 'done',
+        sessionId,
+        messageId,
+        content: slots.text,
+        ...(shellResults.length ? { toolCalls: shellResults } : {}),
+        ...(stopReason ? { stopReason } : {}),
+      });
       return stopReason ? 'aborted' : 'completed';
     } catch (err) {
       await applying.catch(() => undefined);
+      localShell.abort();
+      await Promise.all(shellCalls.values());
       const reason = err instanceof Error ? err.message : String(err);
       this.deps.logger.warn(`CHAT: linked web turn failed: ${reason}`);
       if (!replyId) {
@@ -4503,6 +4528,86 @@ export class ChatService {
       this.emit({ type: 'error', sessionId, messageId: replyId, message: reason });
       return 'failed';
     }
+  }
+
+  private async runLinkedShell(
+    session: ChatSession,
+    messageId: string,
+    event: SessionTurnDesktopShellEvent,
+    storeScope: string | null,
+    api: AuthenticatedApiClient,
+    resultEndpoint: string,
+    turnSignal: AbortSignal
+  ): Promise<ChatToolCall | undefined> {
+    const timeout = Math.min(DESKTOP_SHELL_TIMEOUT_MS, event.expires_at - Date.now());
+    if (timeout <= 0 || turnSignal.aborted) return;
+    const signal = AbortSignal.any([turnSignal, AbortSignal.timeout(timeout)]);
+    const current = await this.deps.store.get(session.id);
+    if (
+      signal.aborted ||
+      this.deps.store.scopeKey() !== storeScope ||
+      !current ||
+      !isLinkedWebSession(current) ||
+      current.importOrigin?.sourceId !== session.importOrigin?.sourceId
+    )
+      return;
+    const roots = current.grantedDirectories ?? [];
+    let call: ChatToolCall | undefined;
+    let output = 'Ask the user to share a folder in this Desktop chat with Add folder or /add-dir and wait for them.';
+    if (roots.length) {
+      [call] = await this.runTools(
+        [{ id: event.call_id, name: 'bash_execute', arguments: JSON.stringify(event.input) }],
+        {
+          roots,
+          workingDirectory: roots[0],
+          media: undefined,
+          host: undefined,
+          explore: undefined,
+          browser: undefined,
+          screen: undefined,
+          simulator: undefined,
+          model: undefined,
+          images: undefined,
+          memory: undefined,
+          skills: undefined,
+          web: undefined,
+          patchEdits: false,
+          ask: false,
+          attended: true,
+          isLoopTurn: false,
+          title: session.title,
+          linkedShellApproval: async () => {
+            const fresh = await this.deps.store.get(session.id);
+            if (
+              signal.aborted ||
+              this.deps.store.scopeKey() !== storeScope ||
+              !fresh ||
+              !isLinkedWebSession(fresh) ||
+              !roots.every(root => fresh.grantedDirectories?.includes(root))
+            )
+              throw new Error('The Desktop chat or its folder access changed before the command ran.');
+          },
+        },
+        session.id,
+        messageId,
+        signal
+      );
+      output = call.preview ?? call.error ?? 'The shell command returned no output.';
+    }
+    if (!signal.aborted && this.deps.store.scopeKey() === storeScope) {
+      try {
+        await api
+          .getAxiosInstance()
+          .post(
+            resultEndpoint,
+            { call_id: event.call_id, output: capOutputMiddle(output, DESKTOP_SHELL_RESULT_LIMIT) },
+            { signal }
+          );
+      } catch (error) {
+        if (!signal.aborted) this.deps.logger.warn(`CHAT: could not return the local shell result: ${String(error)}`);
+      }
+    }
+    return call;
   }
 
   /**
@@ -4737,6 +4842,18 @@ export class ChatService {
     // stateless completions endpoint under - the same compromise the spawned-session report
     // makes - but `system` and `relay` are what the thread and the wire read, so it is never
     // shown or replayed as something this user said.
+    // The one place a message gets `typedText`; a guard test fails if another appears.
+    const typedText = (options.typedText ?? released?.typedText)?.trim();
+    const typedHere =
+      !!typedText &&
+      // Every typed line is part of what is stored, so a claim of text the message does not carry marks nothing.
+      typedText.split('\n').every(line => content.includes(line)) &&
+      !released?.relay &&
+      !released?.automatic &&
+      !options.spawnSeed &&
+      !options.loop &&
+      !skill &&
+      !content.includes(RUN_HERE_PREAMBLE);
     const userMessage: ChatMessage = {
       id: randomUUID(),
       role: 'user',
@@ -4747,6 +4864,7 @@ export class ChatService {
         ? { system: true, automatic: released.automatic, display: automaticDisplay(released.automatic) }
         : {}),
       ...(options.spawnSeed ? { seed: true } : {}),
+      ...(typedHere ? { typedText } : {}),
       ...(attached.length > 0 ? { attachments: attached } : {}),
       ...(skill ? { skill } : {}),
       ...(notes?.length ? { notes: [...notes] } : {}),
@@ -5536,11 +5654,13 @@ export class ChatService {
   }
 
   /** Read per tool call, so turning the sandbox on or off applies to the next command. A failed read is off. */
-  private async shellSandboxOn(): Promise<boolean> {
+  private async shellSandboxOn(sessionId: string): Promise<boolean> {
     const read = this.deps.shellSandbox;
     if (!read) return false;
     try {
-      return (await read()) === true;
+      const choice = await read();
+      if (choice !== undefined) return choice;
+      return effectiveShellSandbox(choice, await this.deps.store.approvalMode(sessionId));
     } catch (error) {
       this.deps.logger.warn(`CHAT: could not read the shell sandbox setting: ${String(error)}`);
       return false;
@@ -7190,6 +7310,7 @@ export class ChatService {
       offered?: ReadonlySet<string>;
       /** Which project's permission rules apply. */
       permissions?: PermissionScopeKey;
+      linkedShellApproval?: () => Promise<void>;
     },
     sessionId: string,
     messageId: string,
@@ -7355,7 +7476,7 @@ export class ChatService {
           shareableUnderProtected: this.deps.shareableUnderProtected,
           protectedPaths: this.deps.protectedPaths,
           uncoverablePaths: this.deps.uncoverablePaths,
-          shellSandbox: await this.shellSandboxOn(),
+          shellSandbox: await this.shellSandboxOn(sessionId),
           sessionId,
           callId: call.id,
           background: this.deps.background,
@@ -7405,6 +7526,10 @@ export class ChatService {
             : {}),
           report,
           isStanding: key => !!this.deps.approvals?.isStanding(sessionId, key),
+          // Only Approve for me reads what the user typed (to waive the signed-in-site card), so the
+          // transcript is not loaded and parsed for every gated browser step in the other modes.
+          userText: async () =>
+            (await this.currentApprovalMode(sessionId)) === 'auto' ? userTypedText(this.deps.store, sessionId) : [],
         };
 
         // Asked BEFORE 'running' is announced, so the UI never shows a command as under way
@@ -7420,7 +7545,8 @@ export class ChatService {
           signal,
           looping,
           scope.directories,
-          scope.permissions
+          scope.permissions,
+          !!scope.linkedShellApproval
         ).finally(() => resumeClock?.());
         // Logged from the input the call settled with: an MCP config call's is masked by then.
         if (gated.approval) {
@@ -7432,9 +7558,8 @@ export class ChatService {
             askedFor: gated.askedFor ?? (tool.interactive ? ['interactive'] : undefined),
             reasonCodes: gated.reasonCodes,
             mcpHints: tool.mcpHints,
-            judgeShadow: gated.judgeShadow,
             sandboxed: gated.sandboxed,
-            judge: gated.judge,
+            sandboxRoute: gated.sandboxRoute,
           });
         }
         if (gated.settled) return gated.settled;
@@ -7452,6 +7577,7 @@ export class ChatService {
         const outcome = await untilStopped(
           (async () => {
             assertEvaluationTool(request.name);
+            if (scope.linkedShellApproval) await scope.linkedShellApproval();
             return tool.run(call.input, context);
           })(),
           signal,
@@ -8535,14 +8661,7 @@ export class ChatService {
     const known = new Set<string>();
     for (const message of caller?.messages ?? []) {
       if (message.relay?.fromSessionId) known.add(message.relay.fromSessionId);
-      if (
-        message.role === 'user' &&
-        !message.system &&
-        !message.seed &&
-        !message.skill &&
-        // Content, not a flag: a run-here task can merge into a queued typed message on its way in.
-        !message.content.includes(RUN_HERE_PREAMBLE)
-      ) {
+      if (isUserAuthored(message)) {
         for (const mention of findSessionMentions(message.content)) known.add(mention.sessionId);
       }
     }
@@ -9669,9 +9788,8 @@ export class ChatService {
       askedFor: readonly ApprovalReasonCode[] | undefined;
       reasonCodes: readonly ApprovalReasonCode[] | undefined;
       mcpHints?: McpToolHints;
-      judgeShadow?: Promise<JudgeRecord | undefined>;
       sandboxed?: boolean;
-      judge?: JudgeRecord;
+      sandboxRoute?: SandboxRoute;
     }
   ): void {
     const log = this.deps.approvalLog;
@@ -9687,8 +9805,6 @@ export class ChatService {
         this.deps.logger.warn(`PERMISSIONS: could not read the session title to log: ${String(error)}`);
         return null;
       });
-      // Bounded by the judge's own timeout; written on the same line as the user's answer so the two compare.
-      const judgeShadow = await details.judgeShadow;
       await log.append({
         ts: approval.decidedAt,
         sessionId,
@@ -9703,9 +9819,8 @@ export class ChatService {
         ...(askedFor ? { askedFor: [...askedFor] } : {}),
         ...(reasonCodes && reasonCodes.length > 0 ? { reasonCodes: [...reasonCodes] } : {}),
         ...(details.mcpHints ? { mcpHints: details.mcpHints } : {}),
-        ...(judgeShadow ? { judgeShadow } : {}),
         ...(details.sandboxed !== undefined ? { sandboxed: details.sandboxed } : {}),
-        ...(details.judge ? { judge: details.judge } : {}),
+        ...(details.sandboxRoute ? { sandboxRoute: details.sandboxRoute } : {}),
         approval,
       });
     })().catch((error: unknown) => this.deps.logger.warn(`PERMISSIONS: could not log an approval: ${String(error)}`));
@@ -9729,7 +9844,8 @@ export class ChatService {
     signal: AbortSignal,
     looping: boolean,
     directories: DirectoryTurn = { declined: [], granted: [] },
-    permissionScope: PermissionScopeKey = { project: null, workingDirectory: null }
+    permissionScope: PermissionScopeKey = { project: null, workingDirectory: null },
+    linkedShell = false
   ): Promise<ApprovalOutcome> {
     const gate = this.deps.approvals;
     if (!gate && !tool.interactive) return { input: call.input };
@@ -9794,7 +9910,6 @@ export class ChatService {
       return { ...refuseUnasked('denied', deniedMessage(decidedBy), decidedBy), reasonCodes: ['refused'] };
     }
     const floorStops = floor.kind === 'ask' ? floor.stops : [];
-    const floorHeld = floorStops.length > 0;
     // Interactive tools never reach the approval mode below, so no mode - "Approve for me" and
     // full access included - can answer a folder request on the user's behalf.
     if (tool.interactive && call.name === REQUEST_DIRECTORY_TOOL_NAME) {
@@ -9809,23 +9924,35 @@ export class ChatService {
     if (!gate) return { input: call.input };
 
     const askedByRule = verdict.decision === 'ask' ? `Asked because of the rule ${describeRule(verdict.rule)}.` : null;
-    if ((!gatedPrompt || gatedPrompt.catalogSkillRead) && !askedByRule) return { input: call.input };
+    if ((!gatedPrompt || gatedPrompt.catalogSkillRead) && !askedByRule && !linkedShell) return { input: call.input };
+    const selectedMode = await this.deps.store.approvalMode(sessionId);
+    const mode = linkedShell && selectedMode !== 'auto' ? 'ask' : selectedMode;
     let prompt: ApprovalPrompt = gatedPrompt ?? {
       detail: `${call.name} ${JSON.stringify(call.input)}`,
       key: `rule-ask\x00${call.name}\x00${JSON.stringify(call.input)}`,
     };
     if (askedByRule) prompt = { ...prompt, detail: `${prompt.detail}\n\n${askedByRule}` };
+    if (linkedShell) {
+      prompt = {
+        ...prompt,
+        detail: `${prompt.detail}\n\nCommand output is sent to the model in this synced chat.`,
+        allowOnce: true,
+        askInFull: mode === 'ask' || prompt.askInFull,
+        always: undefined,
+        alwaysCovers: undefined,
+      };
+    }
 
     // What an "Allow in this chat" is filed, looked up and revoked under.
     const allowanceKey = prompt.chatKey ?? prompt.key;
     // A redirect option is never offered as a standing answer, so it is never looked up as one
     // either - only the options that actually run the call can have been remembered.
     const runnable = (prompt.choice?.options ?? []).filter(option => !option.redirect);
-    const mode = await this.deps.store.approvalMode(sessionId);
-    if (mode === 'auto') this.prewarmJudgeConnection();
+    const floorHeld = floorStops.length > 0;
     const patterns = prompt.always?.commands.map(command => command.pattern);
     const reasonCodes = prompt.reasonCodes ? [...prompt.reasonCodes] : undefined;
     const sandboxed = prompt.sandboxed;
+    const sandboxRoute = prompt.sandboxRoute;
     // The same effectful call a third time in a row is not auto-approved by 'auto': the model is
     // more likely stuck than making progress, and this is the point to find out. It replaces only
     // the mode's own approval; an allow rule or "Allow in this chat" the user gave still runs it,
@@ -9836,7 +9963,7 @@ export class ChatService {
     // (opaque commands, outside folders, protected paths) - see PermissionRuleSet. Leaving the sandbox
     // is consented to on each call too: a rule written for the command's sandboxed runs says nothing about that.
     const escapesSandbox = prompt.reasonCodes?.includes('sandbox-escape') === true;
-    if (verdict.decision === 'allow' && !floorHeld && !escapesSandbox) {
+    if (verdict.decision === 'allow' && !floorHeld && !escapesSandbox && !linkedShell) {
       return {
         input: applyOption(call.input, runnable[0]),
         approval: approvalRecord('allowed', ruleDecider(verdict.rule)),
@@ -9844,6 +9971,7 @@ export class ChatService {
         patterns,
         reasonCodes,
         sandboxed,
+        sandboxRoute,
       };
     }
 
@@ -9900,6 +10028,7 @@ export class ChatService {
         patterns,
         reasonCodes,
         sandboxed,
+        sandboxRoute,
       };
     }
 
@@ -9916,9 +10045,35 @@ export class ChatService {
         patterns,
         reasonCodes,
         sandboxed,
+        sandboxRoute,
       };
     }
     const asked: AskedCard = parts ? narrowToParts(prompt, subject, parts) : { prompt, subject };
+
+    // Approve for me skips the signed-in-site card for a site the user typed. It comes after the deny rule,
+    // the floor, an ask rule and the repeat-call guard, so none of them is waived.
+    // The signed-in site is the card's only reason: any other reason on the prompt keeps the card.
+    if (
+      mode === 'auto' &&
+      prompt.namedSite &&
+      prompt.reasonCodes?.length === 1 &&
+      prompt.reasonCodes[0] === 'signed-in-site' &&
+      !askedByRule &&
+      !floorHeld &&
+      !stuck &&
+      !prompt.irreversible &&
+      !signal.aborted
+    ) {
+      return {
+        input: applyOption(call.input, runnable[0]),
+        approval: approvalRecord('allowed', { kind: 'named-site', host: prompt.namedSite }),
+        mode,
+        patterns,
+        reasonCodes,
+        sandboxed,
+        sandboxRoute,
+      };
+    }
 
     // Consulted AFTER tool.approval() ran, so a call that is refused outright - a path outside
     // every granted root - is still refused rather than waved through by a loose mode. A mode
@@ -9932,49 +10087,35 @@ export class ChatService {
         patterns,
         reasonCodes,
         sandboxed,
+        sandboxRoute,
       };
     }
 
-    // The judge's step: a call 'auto' would otherwise ask about that no rule, floor stop, loop or
-    // irreversible action holds. In shadow it runs beside the card and only its verdict is logged;
-    // when on, the card waits for it (bounded by JUDGE_TIMEOUT_MS) and an allow runs the call unasked.
-    const judgeEligible =
-      mode === 'auto' && !askedByRule && !floorHeld && !stuck && !prompt.irreversible && !onlyTheAppMayAnswer(prompt);
-    const judgeMode = judgeEligible ? await this.judgeSetting() : 'off';
-    const judgeShadow = judgeMode === 'shadow' ? this.judgeCall(sessionId, call, context, prompt, signal) : undefined;
-    let judge: JudgeRecord | undefined;
-    let approvalWhy: ChatToolCall['approvalWhy'] = floorHeld ? { by: 'floor', reason: floorStops[0][1] } : undefined;
-    if (judgeMode === 'on') {
-      const epoch = await this.judgeEpoch(sessionId);
-      if (epoch === null || !judgeSeesWholeCall(call.input)) {
-        approvalWhy = { by: 'unchecked', reason: JUDGE_UNCHECKED_REASON };
-      } else if (this.judgeBreaker.tripped(sessionId, epoch)) {
-        approvalWhy = { by: 'unchecked', reason: JUDGE_BREAKER_REASON };
-      } else {
-        // Counted before the await so parallel calls of one reply cannot all pass the cap together.
-        this.judgeBreaker.recordAllow(sessionId, epoch);
-        judge = await this.judgeCall(sessionId, call, context, prompt, signal);
-        const decidedBy = judge
-          ? judgeDecider(judge, this.deps.permissions ? everySessionRules(asked.subject, asked.prompt) : [])
-          : null;
-        if (judge && decidedBy && !signal.aborted) {
-          return {
-            input: applyOption(call.input, runnable[0]),
-            approval: approvalRecord('allowed', decidedBy),
-            mode,
-            patterns,
-            reasonCodes,
-            judge,
-          };
-        }
-        this.judgeBreaker.releaseAllow(sessionId, epoch);
-        approvalWhy =
-          judge && !judge.failure
-            ? { by: 'judge', reason: judge.reason }
-            : { by: 'unchecked', reason: JUDGE_UNCHECKED_REASON };
-      }
+    // Approve for me approves what is left here: a call the scan could not prove safe is not by itself a
+    // reason to ask. It still asks for what the checks above held (a floor
+    // stop, an ask rule, a repeated call, an irreversible step) and for a run outside the sandbox.
+    const asksInAuto =
+      prompt.reasonCodes?.some(code => code === 'sandbox-escape' || code === 'signed-in-site') === true;
+    if (
+      mode === 'auto' &&
+      !askedByRule &&
+      !floorHeld &&
+      !stuck &&
+      !prompt.irreversible &&
+      !asksInAuto &&
+      !signal.aborted
+    ) {
+      return {
+        input: applyOption(call.input, runnable[0]),
+        approval: approvalRecord('allowed', { kind: 'mode', mode }),
+        mode,
+        patterns,
+        reasonCodes,
+        sandboxed,
+      };
     }
 
+    const approvalWhy: ChatToolCall['approvalWhy'] = floorHeld ? { by: 'floor', reason: floorStops[0][1] } : undefined;
     const askedAlways = asked.prompt.always;
     // On a floor card "Allow in this chat" covers only this exact call (standingAnswer), so the card
     // offers no command pattern or shape it could never honour; folder grants still apply.
@@ -10038,7 +10179,8 @@ export class ChatService {
         ? { shown: prompt.alwaysCovers, full: prompt.alwaysCovers }
         : undefined;
     // An ask rule outranks any allow, so a rule saved from its card would never apply.
-    const everywhere = this.deps.permissions && !askedByRule ? everySessionRules(asked.subject, asked.prompt) : [];
+    const everywhere =
+      this.deps.permissions && !askedByRule && !linkedShell ? everySessionRules(asked.subject, asked.prompt) : [];
     const projectRoot =
       permissionScope.project && everywhere.length > 0
         ? ((await this.deps.permissions?.projectRoot?.(permissionScope.project).catch(() => null)) ?? null)
@@ -10226,19 +10368,13 @@ export class ChatService {
         patterns,
         askedFor: askedForCard,
         reasonCodes,
-        judgeShadow,
         sandboxed,
-        judge,
+        sandboxRoute,
       };
     }
 
     if (answer.decision === 'deny' || answer.decision === 'redirect') {
       const byUser = answer.decision === 'deny' && decidedBy.kind === 'user';
-      if (byUser) {
-        const epoch = await this.judgeEpoch(sessionId);
-        const batch = typeof answer.batch === 'string' && answer.batch ? answer.batch.slice(0, 100) : undefined;
-        if (epoch !== null) this.judgeBreaker.recordDenial(sessionId, epoch, batch);
-      }
       const note = byUser ? denyNote(answer.note) : '';
       const approval = approvalRecord('denied', decidedBy, card);
       const denied: ChatToolCall = {
@@ -10256,9 +10392,8 @@ export class ChatService {
         patterns,
         askedFor: askedForCard,
         reasonCodes,
-        judgeShadow,
         sandboxed,
-        judge,
+        sandboxRoute,
       };
     }
 
@@ -10269,9 +10404,8 @@ export class ChatService {
       patterns,
       askedFor: askedForCard,
       reasonCodes,
-      judgeShadow,
       sandboxed,
-      judge,
+      sandboxRoute,
     };
   }
 
@@ -10521,8 +10655,7 @@ export class ChatService {
     const kind = real ? await stat(real).catch(() => null) : null;
     if (real !== directory || !kind?.isDirectory()) return { ok: false };
     const session = await this.deps.store.get(sessionId);
-    // A synced web chat's turns run on the server, which cannot reach this machine's folders.
-    if (!session || isLinkedWebSession(session)) return { ok: false };
+    if (!session) return { ok: false };
     const updated =
       session.mode === 'code' && session.project
         ? await this.deps.store.addContextDirectory(sessionId, directory, expectedScope)
@@ -10590,17 +10723,13 @@ export class ChatService {
    * The mode is read from the store by the caller rather than from the session captured when
    * the turn started, so a user who lowers it mid-reply is obeyed by the very next tool call.
    *
-   * A hard-floor call (hardFloor.ts) never reaches here. Two exclusions still hold in every mode,
-   * 'full' included. An irreversible call is asked because there is nothing to undo it with, and an
-   * `askInFull` call is asked because Desktop cannot check it, or because its risk is someone
-   * else's - a signed-in site's. Deciding the agent may edit files and run the shell says nothing
-   * about whether the user wants a script run with their cookies on a site they happen to have open.
+   * A hard-floor call (hardFloor.ts) never reaches here, and an irreversible call is asked in every
+   * mode: there is nothing to undo it with. 'full' runs everything else, which is the rule of 'auto'
+   * minus its ask for a run outside the sandbox.
    *
-   * 'auto' follows opencode: everything runs except a call that names a reason to stop - a
-   * repeat of the last two calls, a read of a `.env` file, a write the scan sees, or a command's
-   * own words name, reach permission settings, or a folder outside the project the user has not
-   * allowed that the command may write in. Commands the scan cannot follow or parse ask in
-   * every mode.
+   * 'auto' (Approve for me) runs a call unless the hard floor, an ask rule, the repeat-call guard, an irreversible step
+   * or a run outside the sandbox holds it; `awaitApproval` decides that after this returns false, since
+   * a call a tool asks about by design (askInAuto) or whose folders are not yet allowed is not held here.
    */
   private autoApproves(
     mode: ChatApprovalMode,
@@ -10609,10 +10738,10 @@ export class ChatService {
     prompt: ApprovalPrompt,
     stuck: boolean
   ): boolean {
-    if (prompt.irreversible || prompt.askInFull) return false;
+    if (prompt.irreversible) return false;
     if (mode === 'ask') return false;
     if (mode === 'full') return true;
-    if (stuck || prompt.askInAuto) return false;
+    if (stuck || prompt.askInAuto || prompt.askInFull) return false;
     const directories = prompt.always ? askedDirectories(prompt.always, mode) : [];
     return (this.deps.approvals?.uncoveredDirectories(sessionId, directories) ?? directories).length === 0;
   }
@@ -10676,95 +10805,6 @@ export class ChatService {
     return this.deps.modelSettings.get(model);
   }
 
-  /** The approval judge setting, read per call; `off` when it is not wired or cannot be read. */
-  private async judgeSetting(): Promise<ApprovalJudgeSetting> {
-    try {
-      return (await this.deps.approvalJudge?.()) ?? DEFAULT_APPROVAL_JUDGE;
-    } catch (error) {
-      this.deps.logger.warn(`PERMISSIONS: could not read the approval judge setting: ${String(error)}`);
-      return 'off';
-    }
-  }
-
-  /** The chat's latest user message id: a new or edited one starts a new judge epoch (JudgeCache, JudgeBreaker). */
-  private async judgeEpoch(sessionId: string): Promise<JudgeEpoch | null> {
-    const session = await this.deps.store.get(sessionId).catch(() => null);
-    return session ? latestUserMessageId(session) : null;
-  }
-
-  /**
-   * Rates one call with the approval judge. Whether the verdict decides anything is the caller's
-   * choice (`shadow` only logs it, `on` acts on it). Never rejects: a failure is a record whose
-   * decision is `ask`, and undefined means the judge did not run at all.
-   *
-   * A conversation on a local model is never judged by a hosted one: its text stays on the machine.
-   */
-  private async judgeCall(
-    sessionId: string,
-    call: ChatToolCall,
-    context: ToolContext,
-    prompt: ApprovalPrompt,
-    signal: AbortSignal
-  ): Promise<JudgeRecord | undefined> {
-    try {
-      const session = await this.deps.store.get(sessionId);
-      if (!session) return undefined;
-      const turn = latestUserMessageId(session);
-      if (turn === null) return undefined;
-      // A spawned chat is judged against what the user typed in its root chat, so a new message
-      // there also starts a fresh set of cached allows. A local root's text never goes to a hosted
-      // judge: the child is then judged on its own messages, as a top-level chat is.
-      const found = await findRootChat(session, parentId => this.deps.store.get(parentId));
-      const root = found && isLocalModel(found.model) && !isLocalModel(session.model) ? null : found;
-      const epoch = root ? `${turn}\x00${latestUserMessageId(root) ?? ''}` : turn;
-      const key = JudgeCache.key(call, context.workingDirectory ?? null);
-      const cached = this.judgeCache.get(sessionId, epoch, key);
-      if (cached) return cached;
-      const model = isLocalModel(session.model) ? null : await this.judgeModel();
-      let attributed: AuxiliaryRun | undefined;
-      try {
-        attributed = model ? await this.auxiliaryRun(session, model, 'approval') : undefined;
-      } catch (error) {
-        this.deps.logger.debug(`PERMISSIONS: approval judge has no run for ${sessionId}: ${String(error)}`);
-        return judgeFailed('error', model, 0);
-      }
-      const api = this.deps.getApiClient();
-      const record = await runJudge({
-        model,
-        input: buildJudgeInput(session.messages, call, context, prompt.reasonCodes, root),
-        signal,
-        complete: async (request, judgeSignal, report) => {
-          let reply = '';
-          await this.streamAuxiliary(
-            api,
-            { ...request, tools: [] },
-            event => {
-              if (event.type === 'content') reply += event.text ?? '';
-            },
-            judgeSignal,
-            attributed,
-            this.judgeConnection.requestOptions(report ?? (() => undefined))
-          );
-          return reply;
-        },
-      });
-      this.judgeCache.remember(sessionId, epoch, key, record);
-      if (record.failure && record.failure !== 'unavailable') {
-        this.deps.logger.debug(`PERMISSIONS: approval judge ${record.failure} for ${call.name} in ${sessionId}`);
-      }
-      if (record.model && !record.cached) {
-        this.deps.logger.debug(
-          `PERMISSIONS: approval judge timing for ${call.name} in ${sessionId}: total ${record.ms} ms, ` +
-            `connect ${record.connectMs ?? 'n/a'} ms, first byte ${record.ttfbMs ?? 'n/a'} ms`
-        );
-      }
-      return record;
-    } catch (error) {
-      this.deps.logger.warn(`PERMISSIONS: approval judge did not run: ${String(error)}`);
-      return undefined;
-    }
-  }
-
   /**
    * Auxiliary generations honor the same device-local boundary as the main reply. A hosted one
    * made for an orchestrated session is billed under that session's run with `purpose`, so the
@@ -10775,8 +10815,7 @@ export class ChatService {
     request: CompletionRequest,
     onEvent: (event: CompletionStreamEvent) => void,
     signal: AbortSignal,
-    attributed?: AuxiliaryRun,
-    connection?: JudgeRequestOptions
+    attributed?: AuxiliaryRun
   ): Promise<void> {
     if (isLocalModel(request.model)) {
       const thinking = createThinkFilter();
@@ -10806,35 +10845,13 @@ export class ChatService {
           attribution ? { ...request, run: attribution } : request,
           onEvent,
           signal,
-          { ...payerOption(attributed?.payer), ...(connection ? { connection } : {}) }
+          payerOption(attributed?.payer)
         ),
       // A budgeted run keeps its id: re-minting would restart the budget at zero.
       () =>
         attributed && !attributed.budgeted ? this.forgetServerRun(attributed.session, attributed.run.runId) : undefined,
       { budgeted: attributed?.budgeted }
     );
-  }
-
-  /**
-   * Opens the judge's connection ahead of a call that may need it. Fire and forget: a failure of
-   * any kind (no sign-in, no lookup, no network) only means the judge connects for itself, so it
-   * can never delay or change a decision.
-   */
-  private prewarmJudgeConnection(): void {
-    void (async () => {
-      if ((await this.judgeSetting()) === 'off') return;
-      const api = this.deps.getApiClient();
-      if (!api) return;
-      const { endpoint } = await this.resolveServerConfig(api);
-      this.judgeConnection.warm(new URL(endpoint, api.getAxiosInstance().defaults.baseURL).href);
-    })().catch(() => undefined);
-  }
-
-  /** The model the deployment's ApprovalJudgeModel setting resolves to here, or null when none is usable. */
-  private async judgeModel(): Promise<string | null> {
-    const api = this.deps.getApiClient();
-    const chosen = api ? (await this.resolveServerConfig(api)).approvalJudgeModel : undefined;
-    return pickJudgeModel(this.deps.models?.cached() ?? (await this.listModels()).models, chosen);
   }
 
   /**
@@ -11032,16 +11049,14 @@ export class ChatService {
     try {
       const served = await api.get<ServerTransportConfig>('/api/settings/serverConfig');
       if (served?.sseCompletionsUrl) config.endpoint = served.sseCompletionsUrl;
-      if (typeof served?.approvalJudgeModel === 'string') config.approvalJudgeModel = served.approvalJudgeModel;
     } catch (err) {
       this.deps.logger.debug(
         `CHAT: serverConfig lookup failed, using ${DEFAULT_COMPLETIONS_PATH}: ${
           err instanceof Error ? err.message : 'unknown'
         }`
       );
-      // Uncached so the next call retries. '' names no judge model, so the judge asks instead of
-      // falling back to auto while the admin's choice is unknown.
-      return { ...config, approvalJudgeModel: '' };
+      // Uncached so the next call retries.
+      return config;
     }
 
     this.serverConfigCache = { environmentUrl, config };
@@ -12119,17 +12134,11 @@ interface ApprovalOutcome {
   askedFor?: ApprovalReasonCode[];
   /** Every reason code the tool's prompt carried, whether or not it stopped the call. For the approval log. */
   reasonCodes?: ApprovalReasonCode[];
-  /** The judge's verdict on a call it rated in shadow; logged only, it decides nothing. Never rejects. */
-  judgeShadow?: Promise<JudgeRecord | undefined>;
   /** Set for a shell command when the sandbox setting is on: whether it was routed into the sandbox. For the approval log. */
   sandboxed?: boolean;
-  /** The judge's verdict when it was on: it ran the call (decidedBy `judge`) or the card asked. */
-  judge?: JudgeRecord;
+  sandboxRoute?: SandboxRoute;
 }
 
-/** approvalWhy on a card the judge would have rated, had the breaker not stopped it for this turn. */
-const JUDGE_BREAKER_REASON = 'Asking for the rest of this turn.';
-const JUDGE_UNCHECKED_REASON = "Couldn't check this automatically.";
 /** A status line bash_execute appends after the command's output (shellTools.ts `formatSections`). */
 const SHELL_STATUS_LINE = /^\[(exit [^\]\n]*|timed out [^\n]*|killed by [^\n]*)\]$/gm;
 
@@ -12256,25 +12265,6 @@ function shownCard(
 ): { requestedAt: string; askedBecause?: string } | undefined {
   if (!answer.asked || !requestedAt) return undefined;
   return { requestedAt, ...(askedBecause ? { askedBecause } : {}) };
-}
-
-/** The decider for a judge allow, or null when the record does not allow the call. */
-function judgeDecider(record: JudgeRecord, rules: readonly string[]): ChatApprovalDecidedBy | null {
-  if (record.decision !== 'allow' || !record.model || !record.risk || !record.authorized) return null;
-  return {
-    kind: 'judge',
-    model: record.model,
-    risk: record.risk,
-    authorized: record.authorized,
-    reason: record.reason,
-    ms: record.ms,
-    cached: record.cached,
-    ...(rules.length > 0 ? { rules: [...rules] } : {}),
-  };
-}
-
-function latestUserMessageId(session: ChatSession): string | null {
-  return session.messages.findLast(message => message.role === 'user' && !message.system)?.id ?? null;
 }
 
 function ruleDecider(rule: CompiledRule): ChatApprovalDecidedBy {
@@ -12760,12 +12750,7 @@ function withNotes(message: ChatMessage, text: string): string {
 /** Longest edited prompt quoted back to the model; the child has the whole of it. */
 const EDITED_PROMPT_QUOTE_CHARS = 4000;
 
-/**
- * Opens a suggestion the user ran here. Suggestion prompts are written as briefs for a new
- * session, often "you are a worker delegated from...", and read alone they invite delegating again.
- */
-export const RUN_HERE_PREAMBLE =
-  '[I chose to run this suggested task here, in this conversation. Do the work yourself; do not hand it to another session.]';
+export { RUN_HERE_PREAMBLE };
 
 /** The note the model gets about one suggestion the user acted on. See reportSuggestionOutcomes. */
 export function describeSuggestionOutcome(suggestion: ChatSpawnSuggestion): string {

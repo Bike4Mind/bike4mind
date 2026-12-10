@@ -107,6 +107,35 @@ const NETWORK_SUBCOMMANDS = new Map<string, ReadonlySet<string>>([
   ['bundle', new Set(['install', 'update'])],
 ]);
 
+/**
+ * Programs that start an OS sandbox of their own. macOS refuses a second profile inside a first, so under either
+ * of ours they fail (a SwiftPM manifest, an Xcode build, a Nix build): a call made only of them runs with no
+ * profile, like a network program, and asks nothing for it. Any other part keeps the guard for the whole call.
+ */
+const NESTING_PROGRAMS = new Set([
+  'bazel',
+  'bazelisk',
+  'darwin-rebuild',
+  'home-manager',
+  'nix-build',
+  'nix-env',
+  'nix-store',
+  'xcodebuild',
+]);
+
+/**
+ * Subcommands that build in an OS sandbox of their own; the rest launch arbitrary programs and keep the guard:
+ * `nix run` and `nix develop`, and `swift <file>.swift` or `swiftc`, which compile or run code and start no sandbox
+ * of their own.
+ */
+const NESTING_SUBCOMMANDS = new Map<string, ReadonlySet<string>>([
+  ['nix', new Set(['build', 'flake', 'eval', 'store', 'profile'])],
+  ['swift', new Set(['build', 'test', 'run', 'package'])],
+]);
+
+/** Parts that move around without running anything, allowed beside a nesting program. */
+const NESTING_COMPANIONS = new Set(['cd']);
+
 /** Leading words that run the next word as the program. */
 const WRAPPERS = new Set(['command', 'env', 'exec', 'nice', 'nohup', 'time']);
 
@@ -157,6 +186,25 @@ export function networkReason(scan: ShellScan): string | null {
     if (reason) return reason;
   }
   return null;
+}
+
+/**
+ * The nesting program when EVERY sub-command of `scan` is one (or a `cd` beside them), else null. A part the scan
+ * could not read never matches, so such a call keeps the guard.
+ */
+export function nestingReason(scan: ShellScan): string | null {
+  let found: string | null = null;
+  for (const entry of scan.commands) {
+    const parsed = programOf(entry.text);
+    if (!parsed) return null;
+    if (NESTING_COMPANIONS.has(parsed.program)) continue;
+    const subcommands = NESTING_SUBCOMMANDS.get(parsed.program);
+    const sub = subcommands ? subcommandOf(parsed.program, parsed.args) : undefined;
+    const nests = subcommands ? sub !== undefined && subcommands.has(sub) : NESTING_PROGRAMS.has(parsed.program);
+    if (!nests) return null;
+    found ??= parsed.program;
+  }
+  return found;
 }
 
 /** The program a simple command runs and the words after it, past wrappers and `VAR=` assignments. */
@@ -215,6 +263,32 @@ export function gitUnread(scan: ShellScan): boolean {
   );
 }
 
+/** Whether the macOS profile machinery can wrap a command started in `cwd`: this machine has it and the folder is not WSL. */
+export function guardOffered(cwd: string): boolean {
+  return sandboxAvailable() && wslLocation(cwd) === null;
+}
+
+/**
+ * Which OS profile a call runs under: `full` (the sandbox), `guard` (only the protected-locations deny, sandbox.ts
+ * `protectedOnlyCommand`) or `none`. Decided at approval and read at the run, so the two cannot disagree.
+ */
+export type SandboxPlan = 'full' | 'guard' | 'none';
+
+export function sandboxPlanFor(options: {
+  /** The full sandbox is on for this call. */
+  offered: boolean;
+  guardable: boolean;
+  /** An `unsandboxed: true` that raised its card, or a call the user approved on a protected-location card. */
+  leaves: boolean;
+  /** Routed outside the full sandbox because it needs the network (or signs). */
+  routedOut: boolean;
+  nesting: boolean;
+}): SandboxPlan {
+  if (options.leaves || options.nesting) return 'none';
+  if (options.offered && !options.routedOut) return 'full';
+  return options.guardable ? 'guard' : 'none';
+}
+
 /** True when this session's commands may run under the sandbox at all: the setting is on and this machine has it. */
 export function sandboxOffered(context: Pick<ToolContext, 'shellSandbox'>, cwd: string): boolean {
   return context.shellSandbox === true && sandboxAvailable() && wslLocation(cwd) === null;
@@ -233,12 +307,12 @@ export const UNSANDBOXED_PROPERTIES = {
   [UNSANDBOXED_INPUT]: {
     type: 'boolean',
     description:
-      'Only when the sandbox is on and a command failed because of it: run it outside the sandbox. ' +
-      'The user is always asked first. Never set it on a first try.',
+      'Only when the sandbox, or the protected-locations profile, blocked a command the task needs: run it ' +
+      'outside them. The user is always asked first. Never set it on a first try.',
   },
   [UNSANDBOXED_REASON_INPUT]: {
     type: 'string',
-    description: 'With `unsandboxed`: what the sandbox blocked and why the command needs it, shown to the user.',
+    description: 'With `unsandboxed`: what was blocked and why the command needs it, shown to the user.',
   },
 } as const;
 
@@ -246,8 +320,8 @@ export const SANDBOX_DESCRIPTION =
   'When the user has turned on the sandbox, a command that does not plainly need the network runs in a ' +
   'macOS sandbox: it can write only inside the shared folders, their git folders and the temp folder, ' +
   'reach nothing beyond this computer, read no credential folders, and not open apps. Such a command ' +
-  'is approved more readily. If one fails because of the sandbox, call again with `unsandboxed: true` ' +
-  'and an `unsandboxed_reason`; the user is asked first.';
+  'is approved more readily. If a command fails because of the sandbox, or because it writes a protected ' +
+  'location the task needs, call again with `unsandboxed: true` and an `unsandboxed_reason`; the user is asked first.';
 
 /**
  * `callId` tells apart two identical commands approved in one batch, whose runs go concurrently; without it
@@ -256,30 +330,31 @@ export const SANDBOX_DESCRIPTION =
 type PlanKey = { sessionId?: string; callId?: string; tool: string; cwd: string; command: string };
 
 const MAX_PLANS = 256;
-const plans = new Map<string, boolean>();
+const plans = new Map<string, SandboxPlan>();
 
 function planKey({ sessionId, callId, tool, cwd, command }: PlanKey): string {
   return [sessionId ?? '', callId ?? '', tool, cwd, command].join('\x00');
 }
 
 /** Records approval's routing for the run that follows; the run reads it with `takeSandboxPlan`. */
-export function rememberSandboxPlan(key: PlanKey, sandboxed: boolean): void {
+export function rememberSandboxPlan(key: PlanKey, plan: SandboxPlan): void {
   const id = planKey(key);
   plans.delete(id);
-  plans.set(id, sandboxed);
+  plans.set(id, plan);
   if (plans.size > MAX_PLANS) plans.delete(plans.keys().next().value as string);
 }
 
 /**
- * Whether the approved call runs sandboxed. A call approval never routed (its record was dropped) runs
- * sandboxed whenever the sandbox is offered, since that is the reading every approval of it allowed for.
+ * The profile the approved call runs under. A call approval never routed (its record was dropped) runs in the
+ * full sandbox whenever it is offered, since that is the reading every approval of it allowed for, else guarded.
  */
-export function takeSandboxPlan(key: PlanKey, offered: boolean, unsandboxedRequested: boolean): boolean {
+export function takeSandboxPlan(key: PlanKey, offered: boolean, guardable: boolean): SandboxPlan {
   const id = planKey(key);
   const planned = plans.get(id);
   plans.delete(id);
-  if (!offered || unsandboxedRequested) return false;
-  return planned ?? true;
+  if (planned !== undefined) return planned;
+  if (offered) return 'full';
+  return guardable ? 'guard' : 'none';
 }
 
 const SANDBOX_SIGNS =

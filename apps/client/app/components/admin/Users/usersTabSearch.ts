@@ -2,6 +2,7 @@ import { ACQUISITION_FOLDED_FIELD_LIMIT } from '@bike4mind/server-utils/lib/subs
 import { ADMIN_TAB_PARAM, ADMIN_USERS_TAB_SLUG, USER_ID_PARAM } from '@bike4mind/common';
 import {
   ADMIN_USERS_PAGE_SIZES,
+  COUNTRY_FILTER_UNKNOWN,
   ADMIN_USERS_SORT_FIELDS,
   fromLegacyPlanFilter,
   isUtcDay,
@@ -19,6 +20,7 @@ import {
   USER_ACQUISITION_TOUCH_FILTERS,
   USER_ACQUISITION_WINDOW_FILTERS,
 } from '@bike4mind/server-utils/app/utils/adminUsersFilter';
+import { isCountryCode } from '@bike4mind/server-utils/analytics/countryCode';
 import { oneOf, parseObjectId, parsePage, parseStringList, toNumber } from '../adminSearchValues';
 import { USER_AI_VERDICT_FILTERS } from '@bike4mind/server-utils/app/utils/aiAdvisory';
 
@@ -67,6 +69,7 @@ export const USERS_FILTER_PARAMS = {
   createdFrom: 'createdFrom',
   createdTo: 'createdTo',
   verdict: 'verdict',
+  country: 'country',
   activeFrom: 'activeFrom',
   activeTo: 'activeTo',
   funnelStep: 'funnelStep',
@@ -135,6 +138,7 @@ export type UsersSearch = {
   createdFrom?: string;
   createdTo?: string;
   verdict?: UsersListView['verdict'];
+  country?: UsersListView['country'];
   activeFrom?: string;
   activeTo?: string;
   funnelStep?: UsersListView['funnelStep'];
@@ -171,6 +175,13 @@ export const parseDomain = (value: unknown): string | undefined => {
   if (typeof value !== 'string') return undefined;
   const domain = value.trim().toLowerCase();
   return /^[a-z0-9.-]{1,253}$/.test(domain) ? domain : undefined;
+};
+
+export const parseCountry = (value: unknown): string | undefined => {
+  if (typeof value !== 'string') return undefined;
+  if (value === COUNTRY_FILTER_UNKNOWN) return value;
+  const code = value.trim().toUpperCase();
+  return isCountryCode(code) ? code : undefined;
 };
 
 // The id is interpolated into `/api/users/<id>`, so only an ObjectId may come in from a link.
@@ -230,6 +241,7 @@ export const USERS_SEARCH_PARSERS: {
   createdFrom: parseInstant,
   createdTo: parseInstant,
   verdict: oneOf(USER_VERDICT_FILTERS),
+  country: parseCountry,
   activeFrom: parseUtcDay,
   activeTo: parseUtcDay,
   funnelStep: oneOf(USER_FUNNEL_STEP_FILTERS),
@@ -260,6 +272,7 @@ function filtersFromSearch(search: Record<string, unknown>): Pick<UsersListView,
     createdFrom: parseInstant(search.createdFrom),
     createdTo: parseInstant(search.createdTo),
     verdict: USERS_SEARCH_PARSERS.verdict(search.verdict),
+    country: parseCountry(search.country),
     activeFrom: parseUtcDay(search.activeFrom),
     activeTo: parseUtcDay(search.activeTo),
     funnelStep: USERS_SEARCH_PARSERS.funnelStep(search.funnelStep),
@@ -345,6 +358,7 @@ export function usersViewToSearch(params: UsersListView): Omit<UsersSearch, type
     createdFrom: parseInstant(params.createdFrom),
     createdTo: parseInstant(params.createdTo),
     verdict: params.verdict,
+    country: params.country,
     activeFrom: parseUtcDay(params.activeFrom),
     activeTo: parseUtcDay(params.activeTo),
     funnelStep: params.funnelStep,

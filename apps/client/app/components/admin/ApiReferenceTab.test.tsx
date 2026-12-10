@@ -3,13 +3,12 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
 import { getThemeConfig } from '@client/app/utils/themes';
-import { ApiKeyScope } from '@bike4mind/common';
+import { genericApiKeyScopesFor } from '@bike4mind/server-utils/app/constants/apiKeyScopes';
 import ApiReferenceTab from './ApiReferenceTab';
 
-const h = vi.hoisted(() => ({ hasOptiAccess: false }));
-vi.mock('@client/app/hooks/data/opti', () => ({ useOptiAccess: () => h.hasOptiAccess }));
+const h = vi.hoisted(() => ({ hasOverwatchAccess: false }));
 vi.mock('@client/app/hooks/data/productScopeAccess', () => ({
-  useOverwatchAccess: () => true,
+  useOverwatchAccess: () => h.hasOverwatchAccess,
   useHearthEnabled: () => true,
   useApiKeyScopeEntitlements: () => ({ bypass: false, entitlements: new Set<string>() }),
 }));
@@ -21,7 +20,7 @@ const TestWrapper = ({ children }: { children: React.ReactNode }) => (
 
 describe('ApiReferenceTab', () => {
   beforeEach(() => {
-    h.hasOptiAccess = false;
+    h.hasOverwatchAccess = false;
   });
 
   const showHandWritten = () => fireEvent.click(screen.getByTestId('api-reference-view-full'));
@@ -83,16 +82,26 @@ describe('ApiReferenceTab', () => {
     expect(screen.queryByTestId('api-reference-drift-banner')).toBeNull();
   });
 
-  it('lists the premium scopes in the scopes table only with Opti access', () => {
+  it('lists the product scopes in the scopes table only with product access', () => {
+    const offered = (hasOverwatchAccess: boolean) =>
+      genericApiKeyScopesFor({
+        hasOverwatchAccess,
+        hearthEnabled: true,
+        bypass: false,
+        entitlements: new Set(),
+      }).map(s => s.value as string);
+    const without = new Set(offered(false));
+    const premiumScope = offered(true).find(value => !without.has(value))!;
+    expect(premiumScope).toBeDefined();
     const { unmount } = render(<ApiReferenceTab />, { wrapper: TestWrapper });
     showHandWritten();
-    expect(screen.queryByText(ApiKeyScope.OPTIHASHI_READ)).toBeNull();
+    expect(screen.queryByText(premiumScope)).toBeNull();
     unmount();
 
-    h.hasOptiAccess = true;
+    h.hasOverwatchAccess = true;
     render(<ApiReferenceTab />, { wrapper: TestWrapper });
     showHandWritten();
-    expect(screen.getByText(ApiKeyScope.OPTIHASHI_READ)).toBeInTheDocument();
+    expect(screen.getByText(premiumScope)).toBeInTheDocument();
   });
 
   it('links to the interactive docs at /api/v1/docs in a new tab', () => {

@@ -51,7 +51,14 @@ import {
 import { optionalStringSearchValue } from '@client/app/utils/optionalStringSearchValue';
 import { parseObjectId } from './adminSearchValues';
 import { FEEDBACK_SEARCH_PARSERS, FEEDBACK_TAB_PARAMS, type FeedbackSearch } from './Feedback/feedbackTabSearch';
-import { USERS_SEARCH_PARSERS, USERS_TAB_PARAMS, type UsersSearch } from './Users/usersTabSearch';
+import {
+  DEFAULT_USERS_PARAMS,
+  USERS_SEARCH_PARSERS,
+  parseCountry,
+  USERS_TAB_PARAMS,
+  usersViewToSearch,
+  type UsersSearch,
+} from './Users/usersTabSearch';
 import {
   WEBHOOK_AUDIT_LOGS_SEARCH_PARSERS,
   WEBHOOK_AUDIT_LOGS_TAB_PARAMS,
@@ -245,4 +252,12 @@ export function adminSearchForTab(previous: Record<string, unknown>, slug: strin
     ALL_ADMIN_SEARCH_PARAMS.map(key => [key, kept.has(key) ? parseAdminSearchValue(key, previous) : undefined])
   ) as AdminSearch;
   return { ...search, [ADMIN_TAB_PARAM]: slug };
+}
+
+/** The `/admin` search for the Users tab filtered to one country (an ISO code or `unknown`), every other Users filter cleared. */
+export function usersCountrySearch(previous: Record<string, unknown>, country: string): AdminSearch {
+  return {
+    ...adminSearchForTab(previous, ADMIN_USERS_TAB_SLUG),
+    ...usersViewToSearch({ ...DEFAULT_USERS_PARAMS, country: parseCountry(country) }),
+  } as AdminSearch;
 }

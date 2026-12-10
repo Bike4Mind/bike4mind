@@ -38,7 +38,7 @@ function boundedIdentity(value, maxLength) {
 }
 
 /** Mirrors CREDITS_THRESHOLD in apps/client/e2e/helpers/slack.ts. */
-export const CREDITS_THRESHOLD = 60;
+export const CREDITS_THRESHOLD = 75;
 
 const MEDIA_KINDS = new Set(['screenshot', 'video', 'trace']);
 const SETUP_FILE = /\.setup\.ts$/;

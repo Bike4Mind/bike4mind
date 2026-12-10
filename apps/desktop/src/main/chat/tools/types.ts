@@ -7,6 +7,7 @@ import type {
   ModelViewState,
 } from '@shared/model3d';
 import type { SpawnOptions, TaskAction } from '@shared/orchestration';
+import type { SandboxRoute } from '../permissions/approvalReasons';
 import type { CustomCommand } from '@bike4mind/cli/skills';
 import type { VideoModel } from '@bike4mind/common';
 import type { McpToolHints } from '@bike4mind/mcp';
@@ -507,6 +508,11 @@ export interface ToolContext {
   approvedKey?: string;
   /** Whether the user said "always" to this key in this conversation. Absent outside the chat loop. */
   isStanding?(key: string): boolean;
+  /**
+   * What the user typed in this conversation, oldest first. Never page content, tool output, an
+   * attachment or a skill body: a tool that treats a site as named by the user reads only this.
+   */
+  userText?(): Promise<readonly string[]>;
 }
 
 /**
@@ -828,6 +834,11 @@ export interface ApprovalPrompt {
    */
   askInAuto?: true;
   /**
+   * Set on a signed-in-site card when the user's own typed messages name that site (the host). The tool still
+   * reports the ask; ChatService decides in Approve for me whether that naming waives it.
+   */
+  namedSite?: string;
+  /**
    * Repeating this exact call is not a sign the model is stuck: it only observes (a read-only shell
    * command, or `sleep N && <read-only command>` polling), so the repeat-call guard leaves it alone.
    */
@@ -836,6 +847,8 @@ export interface ApprovalPrompt {
   allowOnce?: true;
   /** A shell command that will run under the macOS sandbox, for the approval log. */
   sandboxed?: boolean;
+  /** Why a shell command was routed out of the sandbox, for the approval log. */
+  sandboxRoute?: SandboxRoute;
   /**
    * Asked in every mode, 'full' included, and so stronger than `askInAuto` - a call 'full' must
    * stop for is not one 'auto' may run. For a call whose risk is NOT the filesystem risk that
@@ -885,6 +898,8 @@ export interface ApprovalPart {
   words?: string;
   expanded?: string;
   opaque?: string;
+  /** A text-level part of a script the scan could not read (shellText.ts): a deny rule naming it asks instead. */
+  fromText?: true;
   /**
    * Why this part asks, and the most permissive mode that still asks: 'ask' only in "Ask for approval",
    * 'auto' there and in "Approve for me". Only set with `byPart` or `byPartWithRules`.

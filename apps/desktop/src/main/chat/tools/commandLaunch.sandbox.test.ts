@@ -6,6 +6,11 @@ import type { SandboxedCommand } from './sandbox';
 const host = vi.hoisted(() => ({ available: true }));
 vi.mock('./sandbox', () => ({
   sandboxAvailable: () => host.available,
+  protectedOnlyCommand: vi.fn(async (): Promise<SandboxedCommand> => ({
+    executable: '/usr/bin/sandbox-exec',
+    args: ['-f', 'guard.sb'],
+    cleanup: async () => undefined,
+  })),
   sandboxCommand: vi.fn(async (): Promise<SandboxedCommand> => ({
     executable: '/usr/bin/sandbox-exec',
     args: ['-f', 'profile.sb'],
@@ -40,17 +45,28 @@ describe('launchCommand with the sandbox routing', () => {
     expect(sandboxCommand).toHaveBeenCalledWith('echo hi', ['/work'], ['/work/.env']);
   });
 
-  it.skipIf(process.platform === 'win32')(
-    'launches plain bash when the command was not routed to the sandbox',
-    async () => {
-      const launch = await launchCommand('echo hi', ['/work'], [], '/work', { sandboxed: false });
-      const bare = await launchCommand('echo hi', ['/work'], [], '/work');
+  it('launches plain bash for a command with no profile', async () => {
+    const launch = await launchCommand('echo hi', ['/work'], [], '/work', { sandboxed: false, guarded: false });
+    const bare = await launchCommand('echo hi', ['/work'], [], '/work');
 
-      expect(launch.sandboxed).toBeUndefined();
-      expect(launch.executable).toBe('/bin/bash');
-      expect(bare.executable).toBe('/bin/bash');
-    }
-  );
+    expect(launch.sandboxed).toBeUndefined();
+    expect(launch.executable).toBe('/bin/bash');
+    expect(bare.executable).toBe('/bin/bash');
+  });
+
+  it('launches a guarded command under the protected-locations profile only', async () => {
+    const { protectedOnlyCommand } = await import('./sandbox');
+    const launch = await launchCommand('echo hi', ['/work'], ['/work/.env'], '/work', { guarded: true });
+
+    expect(launch.sandboxed).toBeUndefined();
+    expect(launch.args).toEqual(['-f', 'guard.sb']);
+    expect(protectedOnlyCommand).toHaveBeenCalledWith('echo hi', ['/work/.env']);
+  });
+
+  it('launches a guarded command as before when this machine has no sandbox-exec', async () => {
+    host.available = false;
+    expect((await launchCommand('echo hi', ['/work'], [], '/work', { guarded: true })).executable).toBe('/bin/bash');
+  });
 
   it('refuses rather than running outside when a routed command finds no sandbox', async () => {
     host.available = false;

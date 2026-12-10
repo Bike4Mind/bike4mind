@@ -106,7 +106,7 @@ const MOVED_MODULES = [
   {
     from: 'apps/client/server/security',
     to: 'apps/workers/src/security',
-    stems: ['alertProcessor', 'cloudScan'],
+    stems: ['alertProcessor'],
   },
   {
     from: 'apps/client/server/security/attackSimulation',
@@ -244,7 +244,6 @@ describe('directories and modules moved out of apps/client/server stay moved', (
         'apps/workers/src/security/alertProcessor.handler',
         // infra/cron.ts
         'apps/workers/src/security/attackSimulation/runner.handler',
-        'apps/workers/src/security/cloudScan.handler',
         // infra/mcp.ts, which no other moved handler lives in.
         'apps/workers/src/mcp/mcpCall.handler',
         // infra/agentExecutor.ts; the Lambda and the continuation subscriber share this export.

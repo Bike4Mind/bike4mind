@@ -1,4 +1,5 @@
 import { registerOrchestrationIpc } from './orchestrationIpc';
+import { registerShellSandboxIpc } from './shellSandboxIpc';
 import { createStudioDiagnostics } from './studio/StudioDiagnostics';
 import { registerStudio } from './studio/registerStudio';
 import { homedir } from 'node:os';
@@ -692,7 +693,13 @@ export function registerChat(
     changed: event => send(IPC_CHANNELS.studioChanged, event),
   });
   registerLibrary({ ipc: ipcMain, directory: userData, sessions: store, media, auth });
-  const productions = registerProductions({ ipc: ipcMain, sessions: store, media, auth });
+  const productions = registerProductions({
+    ipc: ipcMain,
+    sessions: store,
+    media,
+    auth,
+    reveal: path => shell.showItemInFolder(path),
+  });
   const directClient = () => {
     const api = auth.getSessionBoundApiClient();
     if (!api) throw new ProductionsError('signed-out', 'Sign in to direct a production.');
@@ -808,9 +815,7 @@ export function registerChat(
   ipcMain.handle(IPC_CHANNELS.chatSetTurnExtensions, (_event, extensions: unknown) =>
     runtime.turnExtensions.record(extensions)
   );
-  ipcMain.handle(IPC_CHANNELS.chatGetShellSandbox, () => runtime.shellSandbox.setting());
-  // Anything but `true` is saved as off.
-  ipcMain.handle(IPC_CHANNELS.chatSetShellSandbox, (_event, enabled: unknown) => runtime.shellSandbox.record(enabled));
+  registerShellSandboxIpc(ipcMain, runtime.shellSandbox);
   registerModelSettingsIpc(ipcMain, modelSettings, {
     offer: (modelId, draftTokens) => local.loadOffer(modelId, draftTokens),
     changed: modelSettingsChanged({

@@ -5,7 +5,13 @@ import {
   FEEDBACK_ID_PARAM,
   MODERATION_INCIDENT_ID_PARAM,
 } from '@bike4mind/common';
-import { ADMIN_GLOBAL_PARAMS, ADMIN_TAB_PARAMS, adminSearchForTab, parseAdminSearch } from './adminTabParams';
+import {
+  ADMIN_GLOBAL_PARAMS,
+  ADMIN_TAB_PARAMS,
+  adminSearchForTab,
+  parseAdminSearch,
+  usersCountrySearch,
+} from './adminTabParams';
 import { adminTabFromSlug } from './adminTabSlugs';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
@@ -378,6 +384,7 @@ describe('Security tab params', () => {
       securityScan: undefined,
       securityRange: undefined,
     });
+    expect(parseAdminSearch({ securityScan: 'cloud' }).securityScan).toBeUndefined();
   });
 
   it('accepts the abuse controls view', () => {
@@ -549,5 +556,13 @@ describe('sideApp param ownership', () => {
     const switched = adminSearchForTab(search, 'users');
     expect(switched.sideApp).toBeUndefined();
     expect(switched.creditTab).toBeUndefined();
+  });
+});
+
+describe('usersCountrySearch', () => {
+  it('opens the Users tab on one country with the previous tab and other Users filters cleared', () => {
+    const search = usersCountrySearch({ range: '30d', status: 'active', country: 'US' }, 'jp');
+    expect(search).toMatchObject({ tab: 'users', country: 'JP', status: undefined, range: undefined });
+    expect(parseAdminSearch(search).country).toBe('JP');
   });
 });
