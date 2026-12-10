@@ -377,7 +377,8 @@ export async function runOrgFeedbackSummary(
     }
     await OrgFeedbackSummaryJob.updateOne(
       { summaryJobId, requestedBy: userId, organizationId, status: { $ne: 'completed' } },
-      { status: 'completed', s3Key: key, activeKey: summaryJobId }
+      { status: 'completed', s3Key: key, activeKey: summaryJobId },
+      { runValidators: true }
     );
     await attempts.retire(summaryJobId);
   } catch (error) {
@@ -389,7 +390,8 @@ export async function runOrgFeedbackSummary(
       marked = await attempts.markFailed(
         { summaryJobId, requestedBy: userId, organizationId },
         errorMessage,
-        ownedToken
+        ownedToken,
+        attempt?.state === 'outcome_known'
       );
       if (marked && attempt?.state === 'outcome_known' && attempt.accounting !== 'pending' && attempt.outcome?.failure)
         await attempts.retire(summaryJobId);

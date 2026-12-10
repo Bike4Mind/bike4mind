@@ -322,3 +322,28 @@ it('does not downgrade completion when a stale registered delivery resumes after
   expect(h.complete).toHaveBeenCalledOnce();
   expect(h.upload).toHaveBeenCalledOnce();
 });
+
+it('does not let a pre-claim loser fail a winner with a durable outcome awaiting storage', async () => {
+  const stalledReport = Promise.withResolvers<unknown>();
+  const upload = Promise.withResolvers<void>();
+  h.report.mockImplementationOnce(() => stalledReport.promise);
+  h.upload.mockImplementationOnce(() => upload.promise);
+  const loserOutcome = run().catch(error => error);
+  await vi.waitFor(() => expect(h.report).toHaveBeenCalledOnce());
+  const winner = run();
+  await vi.waitFor(() => expect(h.upload).toHaveBeenCalledOnce());
+  expect(await attempts.get(message.summaryJobId)).toMatchObject({ state: 'outcome_known', accounting: 'recorded' });
+  stalledReport.reject(new Error('stale pre-claim report failed'));
+  expect(await loserOutcome).toMatchObject({ message: 'stale pre-claim report failed' });
+  expect(await OrgFeedbackSummaryJob.findOne({ summaryJobId: message.summaryJobId }).lean()).toMatchObject({
+    status: 'processing',
+    activeKey: 'active',
+  });
+  expect(h.progress.mock.calls.some(call => call[2].status === 'failed')).toBe(false);
+  upload.resolve();
+  await winner;
+  expect(h.complete).toHaveBeenCalledOnce();
+  expect(await OrgFeedbackSummaryJob.findOne({ summaryJobId: message.summaryJobId }).lean()).toMatchObject({
+    status: 'completed',
+  });
+});

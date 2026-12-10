@@ -411,12 +411,19 @@ export class OrgFeedbackSummaryAttemptStore {
   async markFailed(
     owner: { summaryJobId: string; requestedBy: string; organizationId: string },
     errorMessage: string,
-    dispatchToken?: string
+    dispatchToken?: string,
+    observedOutcome = false
   ): Promise<boolean> {
     return this.transaction(async session => {
       const attempt = await this.attempts().findOne({ _id: idFor('attempt', owner.summaryJobId) }, { session });
       if (attempt?.state === 'completed' || attempt?.state === 'erased') return false;
-      if (attempt?.state === 'dispatched' && attempt.dispatchToken !== dispatchToken) return false;
+      if (
+        attempt &&
+        (attempt.state === 'dispatched' || attempt.state === 'outcome_known') &&
+        attempt.dispatchToken !== dispatchToken &&
+        !(attempt.state === 'outcome_known' && observedOutcome)
+      )
+        return false;
       if (attempt) {
         if (attempt.requestedBy !== owner.requestedBy || attempt.organizationId !== owner.organizationId) return false;
         const unsent = attempt.state === 'registered';
