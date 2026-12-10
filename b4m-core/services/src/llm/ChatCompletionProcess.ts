@@ -84,6 +84,7 @@ import {
   type ThinkingVisibility,
   readOrgModelPolicy,
   createMutex,
+  ModerationThrottleError,
 } from '@bike4mind/common';
 import { fallbackThinkingVisibility } from '../thinkingVisibility';
 import { resolveUsageProject } from './usageProject';
@@ -101,7 +102,6 @@ import {
   HTTPError,
   NotFoundError,
   ForbiddenError,
-  ModerationThrottleError,
   OpenaiModerationsService,
   BedrockGuardrailsService,
   FlaggedContentError,
