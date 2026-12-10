@@ -4,6 +4,7 @@ import { renderHook } from '@testing-library/react';
 const h = vi.hoisted(() => ({
   navigate: vi.fn(),
   pathname: '/gears',
+  href: '/gears',
   setOpen: vi.fn(),
   post: vi.fn(),
   get: vi.fn(),
@@ -20,6 +21,13 @@ const h = vi.hoisted(() => ({
 
 vi.mock('@tanstack/react-router', () => ({
   useNavigate: () => h.navigate,
+  useRouter: () => ({
+    state: {
+      get location() {
+        return { href: h.href };
+      },
+    },
+  }),
   useRouterState: ({ select }: { select: (s: { location: { pathname: string } }) => string }) =>
     select({ location: { pathname: h.pathname } }),
 }));
@@ -46,6 +54,7 @@ beforeEach(() => {
   h.isFeatureEnabled.mockReturnValue(true);
   h.settings = { experimentalFeatures: { enableResearchMode: true } };
   h.pathname = '/gears';
+  h.href = '/gears';
 });
 
 describe('useGearCta', () => {
@@ -111,6 +120,20 @@ describe('useGearCta', () => {
       const { result } = renderHook(() => useGearCta());
       result.current({ ctaAction: 'latestnotebook#stamp:x' });
       expect(h.post).toHaveBeenCalledWith('/api/gears/stamp', { key: 'x' });
+    });
+
+    it('does not navigate when the user moved on before the lookup resolved', async () => {
+      let resolve!: (v: unknown) => void;
+      h.get.mockReturnValue(new Promise(r => (resolve = r)));
+      const { result } = renderHook(() => useGearCta());
+      result.current({ ctaAction: 'latestnotebook' });
+      h.href = '/projects';
+      resolve({ data: { data: [{ id: 'nb-1' }] } });
+      await vi.waitFor(() => expect(h.get).toHaveBeenCalled());
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(h.navigate).not.toHaveBeenCalled();
+      expect(h.toastInfo).not.toHaveBeenCalled();
     });
   });
 

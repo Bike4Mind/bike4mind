@@ -1,5 +1,5 @@
 import { toast } from 'sonner';
-import { useNavigate, useRouterState } from '@tanstack/react-router';
+import { useNavigate, useRouter, useRouterState } from '@tanstack/react-router';
 import { api } from '@client/app/contexts/ApiContext';
 import { useFileBrowser } from '@client/app/components/Files/Browser';
 import { openInNewTab } from '@client/app/utils/externalLinks';
@@ -13,6 +13,7 @@ import type { GearOpenFeature } from '@client/lib/gears/presentation';
 /** Runs a gear's ctaAction - see lib/gears/presentation.ts for the grammar. */
 export function useGearCta(onStamped?: () => void) {
   const navigate = useNavigate();
+  const router = useRouter();
   const { setOpen: setFileBrowserOpen } = useFileBrowser();
   const { isFeatureEnabled } = useAdminSettingsCache();
   const { settings: userSettings } = useUserSettings();
@@ -41,18 +42,23 @@ export function useGearCta(onStamped?: () => void) {
     }
     if (action === 'latestnotebook') {
       claimStamp();
+      const startHref = router.state.location.href;
+      // The user may have moved on while the lookup was in flight; don't pull them back.
+      const stillHere = () => router.state.location.href === startHref;
       void api
         .get('/api/sessions', { params: { pagination: { page: 1, limit: 1 } } })
         .then(res => {
+          if (!stillHere()) return;
           const id = (res.data as { data?: Array<{ id: string }> }).data?.[0]?.id;
           if (id) {
-            void navigate({ to: '/notebooks/$id', params: { id } } as never);
+            void navigate({ to: '/notebooks/$id', params: { id } });
             return;
           }
-          toast.info('You have no notebooks yet. Start a chat, then fork it from a message ... menu.');
+          toast.info('You have no notebooks yet. Start a chat, then use the ... menu on any message to fork it.');
           void navigate({ to: '/new' });
         })
         .catch(() => {
+          if (!stillHere()) return;
           toast.error('Could not load your notebooks. Try again in a moment.');
           void navigate({ to: '/new' });
         });
