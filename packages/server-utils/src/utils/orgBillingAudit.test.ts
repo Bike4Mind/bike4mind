@@ -48,7 +48,7 @@ describe('recordAdminNonMemberBilling', () => {
       action: 'org.billing.admin_non_member',
       target: { kind: 'organization', id: 'org1', displayName: 'Acme' },
       organizationId: 'org1',
-      summary: 'billed organization Acme as a non-member admin',
+      summary: 'named organization Acme as payer as a non-member admin',
     });
   });
 
