@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { Box, Button, CircularProgress, IconButton, Stack, Tooltip, Typography } from '@mui/joy';
+import AddCommentOutlinedIcon from '@mui/icons-material/AddCommentOutlined';
 import CloseIcon from '@mui/icons-material/Close';
+import OpenInNewIcon from '@mui/icons-material/OpenInNew';
 import { Link } from '@tanstack/react-router';
 import type { StudioCompositionResponse } from '@bike4mind/common';
 import { NotebookFilepondProvider } from '@client/app/components/Session/NotebookFilepondProvider';
@@ -86,24 +88,34 @@ const DirectChatPanel = ({ sessionId, composition, progress, isRunning, onExport
         <Typography level="title-sm" sx={{ flex: 1 }}>
           Direct chat
         </Typography>
-        <Button
-          size="sm"
-          variant="plain"
-          disabled={isRunning}
-          onClick={() => setNewChatOpen(true)}
-          data-testid="production-direct-chat-new-btn"
-        >
-          New Direct chat
-        </Button>
-        <Button
-          component={Link}
-          to={`/notebooks/${sessionId}`}
-          size="sm"
-          variant="plain"
-          data-testid="production-direct-chat-open-full-link"
-        >
-          Open full chat
-        </Button>
+        <Tooltip title="New Direct chat" disableInteractive>
+          <span>
+            <IconButton
+              size="sm"
+              variant="plain"
+              color="neutral"
+              disabled={isRunning}
+              onClick={() => setNewChatOpen(true)}
+              aria-label="New Direct chat"
+              data-testid="production-direct-chat-new-btn"
+            >
+              <AddCommentOutlinedIcon sx={{ fontSize: 16 }} />
+            </IconButton>
+          </span>
+        </Tooltip>
+        <Tooltip title="Open full chat" disableInteractive>
+          <IconButton
+            component={Link}
+            to={`/notebooks/${sessionId}`}
+            size="sm"
+            variant="plain"
+            color="neutral"
+            aria-label="Open full chat"
+            data-testid="production-direct-chat-open-full-link"
+          >
+            <OpenInNewIcon sx={{ fontSize: 16 }} />
+          </IconButton>
+        </Tooltip>
         <Tooltip title="Close chat" disableInteractive>
           <IconButton
             size="sm"

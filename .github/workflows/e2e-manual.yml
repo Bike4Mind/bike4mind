@@ -23,6 +23,7 @@ on:
           - Admin
           - Agents
           - Auth
+          - Chat History
           - Credits
           - Data Lake
           - Existing User Login
@@ -117,6 +118,7 @@ jobs:
             "Notebook Files")   ARGS="--project=notebook-files" ;;
             "Projects")         ARGS="--project=projects" ;;
             "Agents")           ARGS="--project=agents" ;;
+            "Chat History")     ARGS="--project=chat-history" ;;
             "Image Generation") ARGS="--project=image-gen" ;;
             "Profile")          ARGS="--project=profile" ;;
             "Tavern")           ARGS="--project=tavern" ;;

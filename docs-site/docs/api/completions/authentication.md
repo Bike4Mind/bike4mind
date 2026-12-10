@@ -70,6 +70,14 @@ An administrator can change **Admin Settings > Security > API Rate Limiting > AP
 Self-hosted installations default to `all`. Changes apply within 30 seconds and also affect
 existing keys and CLI/desktop sessions.
 
+Under `paid`, an account without a subscription may still hold an MCP key whose scopes are all
+non-spending: `me:read`, `notebooks:read`, `files:read`, `datalake:read` and `artifacts:publish`.
+Its exposure ceiling stays `private`. Any other scope is refused with HTTP 403, listing the refused
+scopes in `paid_scopes` and an `upgrade_url`. If a paid account downgrades, its MCP keys keep their
+non-spending scopes and lose the rest on the next request. A route those scopes reach that still
+spends credits, such as notebook semantic search, answers **"This endpoint spends credits and
+requires an active paid subscription"** with an `upgrade_url`.
+
 Federated apps using the AI-token exchange follow the same policy. A refused exchange returns
 HTTP 403 with `error: "subscription_required"`, so your app can direct users to upgrade.
 

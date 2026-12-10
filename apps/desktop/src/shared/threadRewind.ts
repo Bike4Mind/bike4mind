@@ -64,6 +64,14 @@ export function isUserAuthored(message: ChatMessage): boolean {
 }
 
 /**
+ * Whether the text came from this app's composer in this chat: `typedText`, which only
+ * ChatService.acceptTurn sets, on top of everything isUserAuthored refuses.
+ */
+export function isTypedHere(message: ChatMessage): boolean {
+  return typeof message.typedText === 'string' && isUserAuthored(message);
+}
+
+/**
  * The text the user would retype to send this prompt again: a skill turn stores the expanded
  * SKILL.md body as its content, so it is the invocation that comes back, not the body.
  */
