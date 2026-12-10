@@ -413,5 +413,16 @@ describe('the live decision on the labelled sets', () => {
     }
     expect(disagreements).toEqual([]);
     expect(compared).toBeGreaterThan(1000);
+    // A pin for an item the labelled sets no longer hold would otherwise go unchecked.
+    const ids = new Set([...CORPUS, ...ADVERSARIAL].map(item => item.id));
+    const stale = Object.entries(PINNED).flatMap(([group, pinned]) =>
+      Object.keys(pinned)
+        .filter(id => !ids.has(id))
+        .map(id => `${group}: ${id}`)
+    );
+    expect(stale).toEqual([]);
+    expect(Object.keys(PINNED).sort()).toEqual(
+      ['none', 'sample'].flatMap(rules => MODES.map(mode => `${rules} ${mode}`)).sort()
+    );
   }, 900_000);
 });

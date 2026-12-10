@@ -52,6 +52,8 @@ export interface CallDecision {
   standing: StandingApproval | null;
   /** The repeat-call guard applies: Approve for me, and a call that does more than observe. */
   stuck: boolean;
+  /** The named-site waiver may apply: the prompt names a site the user typed, and that site is its one reason to ask. */
+  namedSite: boolean;
 }
 
 export function decideCall(call: CallToDecide): CallDecision {
@@ -89,15 +91,16 @@ export function decideCall(call: CallToDecide): CallDecision {
   };
   const stuck = call.looping && mode === 'auto' && !prompt?.repeatSafe;
   const parts = withFloor(partsFromEffects(prompt, facts, call.name), floor);
+  // As on the card: the waiver applies only where the signed-in site is the prompt's one reason to ask.
+  const namedSite =
+    Boolean(prompt?.namedSite) && prompt?.reasonCodes?.length === 1 && prompt.reasonCodes[0] === 'signed-in-site';
   const decision = decide({
     mode,
     parts,
     looping: stuck,
-    // As on the card: the waiver applies only where the signed-in site is the prompt's one reason to ask.
-    namedSite:
-      Boolean(prompt?.namedSite) && prompt?.reasonCodes?.length === 1 && prompt.reasonCodes[0] === 'signed-in-site',
+    namedSite,
   });
-  return { decision, parts, verdict, floor, partRules, perPart, standing, stuck };
+  return { decision, parts, verdict, floor, partRules, perPart, standing, stuck, namedSite };
 }
 
 /**

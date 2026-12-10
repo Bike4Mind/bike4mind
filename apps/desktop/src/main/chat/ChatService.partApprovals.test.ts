@@ -15,7 +15,7 @@ import { PermissionRuleStore } from './permissions/PermissionRuleStore';
 import { PermissionService } from './permissions/PermissionService';
 import type { AccessStore } from './tools/AccessStore';
 import { ApprovalGate } from './tools/ApprovalGate';
-import { mainCheckoutOf } from './tools/shellTools';
+import { bashExecute, mainCheckoutOf } from './tools/shellTools';
 
 vi.mock('../git/hostGitArgs', async importOriginal =>
   (await import('./plainFolderGit.testHelper')).skipGitOutsideRepositories(await importOriginal())
@@ -352,8 +352,12 @@ describe('ChatService approvals decided per part', () => {
       approvals.resolve(card.approvalId!, { decision: 'always' });
       await finishReply(first);
 
+      const execute = vi.spyOn(bashExecute, 'run');
       await runCommand(id, 'export A=1 && printf ok');
-      await awaitCall('bash_execute', 'awaiting-approval');
+      const asked = await awaitCall('bash_execute', 'awaiting-approval');
+      expect(asked.status).toBe('awaiting-approval');
+      expect(asked.approvalId).toBeDefined();
+      expect(execute).not.toHaveBeenCalled();
     });
 
     it('asks when rules cover every part and only "Allow in this chat" covers the folder', async () => {
@@ -364,8 +368,12 @@ describe('ChatService approvals decided per part', () => {
       await finishReply(first);
 
       await permissions.setRules({ kind: 'user' }, { allow: ['Bash(export:*)', 'Bash(printf:*)'], ask: [], deny: [] });
+      const execute = vi.spyOn(bashExecute, 'run');
       await runCommand(id, `export A=1 && printf ok > "${outside}/x"`);
-      await awaitCall('bash_execute', 'awaiting-approval');
+      const asked = await awaitCall('bash_execute', 'awaiting-approval');
+      expect(asked.status).toBe('awaiting-approval');
+      expect(asked.approvalId).toBeDefined();
+      expect(execute).not.toHaveBeenCalled();
     });
   });
 

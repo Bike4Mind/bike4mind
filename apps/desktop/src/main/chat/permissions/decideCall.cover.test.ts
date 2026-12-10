@@ -76,24 +76,30 @@ describe('decideCall: cover for single sub-commands', () => {
 });
 
 describe('decideCall: a signed-in site the user named', () => {
-  const browse = (reasonCodes: ApprovalPrompt['reasonCodes']) =>
+  const browse = (reasonCodes: ApprovalPrompt['reasonCodes'], mode: 'ask' | 'auto' | 'full' = 'auto') =>
     decideCall({
       name: 'browser_click',
       prompt: { detail: 'click', key: 'click', namedSite: 'example.com', reasonCodes, effects: ['identity'] },
       subject: { tool: 'browser_click' } as unknown as PermissionSubject,
       rules: undefined,
       command: undefined,
-      mode: 'auto',
+      mode,
       looping: false,
       gate,
       sessionId: 's',
-    }).decision;
+    });
 
-  it('waives the card when the signed-in site is its only reason', () => {
-    expect(browse(['signed-in-site']).verdict).toBe('allow');
+  it('waives the card when the signed-in site is its only reason, and says so for the approval record', () => {
+    const decided = browse(['signed-in-site']);
+    expect(decided.decision.verdict).toBe('allow');
+    expect(decided.namedSite).toBe(true);
   });
 
-  it('keeps the card when the prompt carries another reason beside it', () => {
-    expect(browse(['signed-in-site', 'sandbox-escape']).verdict).toBe('ask');
+  it('keeps the card when the prompt carries another reason beside it, and names no waiver in any mode', () => {
+    expect(browse(['signed-in-site', 'sandbox-escape']).decision.verdict).toBe('ask');
+    for (const mode of ['ask', 'auto', 'full'] as const) {
+      // ChatService's allowedBy names the waiver only under this flag (the same condition the kernel used).
+      expect(browse(['signed-in-site', 'sandbox-escape'], mode).namedSite, mode).toBe(false);
+    }
   });
 });

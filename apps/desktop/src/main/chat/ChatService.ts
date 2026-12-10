@@ -12195,13 +12195,14 @@ interface AllowedBy {
  * A call decided part by part also records which sub-commands each kind of cover settled (ChatToolApproval.coveredParts).
  */
 function allowedBy(decided: CallDecision, prompt: ApprovalPrompt, mode: ChatApprovalMode): AllowedBy {
-  const { decision, parts, verdict, partRules, perPart, standing } = decided;
+  const { decision, parts, verdict, partRules, perPart, standing, namedSite } = decided;
   const steps = new Set(decision.parts.map(part => part.step));
   if (verdict.decision === 'allow' && steps.has('allow-rule')) return { decidedBy: ruleDecider(verdict.rule) };
   if (standing) return { decidedBy: { kind: 'chat-allowance' }, standing };
-  // A part reports the first of its allowed effects, so the waiver is read from the effects it carries.
+  // A part reports the first of its allowed effects, so the waiver is read from the effects it carries,
+  // under the condition decideCall gave the kernel (the signed-in site is the call's one reason to ask).
   const actsAsUser = parts.some(part => part.effects.includes('identity'));
-  if (mode === 'auto' && prompt.namedSite && actsAsUser) {
+  if (mode === 'auto' && namedSite && prompt.namedSite && actsAsUser) {
     return { decidedBy: { kind: 'named-site', host: prompt.namedSite } };
   }
   const commands = decision.parts.filter(part => part.kind === 'command');
