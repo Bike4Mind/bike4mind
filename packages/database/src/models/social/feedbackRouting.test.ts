@@ -212,16 +212,30 @@ describe('assignFeedback', () => {
   });
 
   it('lets only one caller win each escalation step, and stops when the report leaves New', async () => {
-    const id = await makeReport({ assigneeId: 'owner', assignedAt: new Date(0) });
+    const assignedAt = new Date(0);
+    const id = await makeReport({ assigneeId: 'owner', assignedAt });
     const now = new Date();
     const wins = await Promise.all([
-      claimEscalationStep(id, 'owner', 0, now),
-      claimEscalationStep(id, 'owner', 0, now),
+      claimEscalationStep(id, 'owner', assignedAt, 0, now),
+      claimEscalationStep(id, 'owner', assignedAt, 0, now),
     ]);
     expect(wins.filter(Boolean)).toHaveLength(1);
-    expect(await claimEscalationStep(id, 'someone-else', 1, now)).toBe(false);
+    expect(await claimEscalationStep(id, 'someone-else', assignedAt, 1, now)).toBe(false);
     await FeedbackModel.updateOne({ _id: id }, { status: FeedbackStatus.InProgress }, { runValidators: true });
-    expect(await claimEscalationStep(id, 'owner', 1, now)).toBe(false);
+    expect(await claimEscalationStep(id, 'owner', assignedAt, 1, now)).toBe(false);
     expect((await FeedbackModel.findById(id).lean())?.escalationLevel).toBe(1);
+  });
+
+  it('refuses a stale claim after a reopen or a reassign away and back restarted the clock', async () => {
+    const seenAt = new Date(0);
+    const id = await makeReport({ assigneeId: 'owner', assignedAt: seenAt });
+    // What a reopen to New, or reassigning back to the same owner, writes between read and claim.
+    await FeedbackModel.updateOne(
+      { _id: id },
+      { $set: { assignedAt: new Date(), escalationLevel: 0 }, $unset: { lastEscalatedAt: '' } },
+      { runValidators: true }
+    );
+    expect(await claimEscalationStep(id, 'owner', seenAt, 0, new Date())).toBe(false);
+    expect((await FeedbackModel.findById(id).lean())?.escalationLevel).toBe(0);
   });
 });

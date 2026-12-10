@@ -201,9 +201,9 @@ describe('runFeedbackEscalationSweep', () => {
     const result = await runFeedbackEscalationSweep(NOW);
     expect(result.escalated).toBe(3);
     expect(mocks.claim.mock.calls).toEqual([
-      ['r1', 'owner', 0, NOW],
-      ['r2', 'owner', 1, NOW],
-      ['r3', 'owner', 2, NOW],
+      ['r1', 'owner', hoursAgo(25), 0, NOW],
+      ['r2', 'owner', hoursAgo(49), 1, NOW],
+      ['r3', 'owner', hoursAgo(73), 2, NOW],
     ]);
     const steps = mocks.record.mock.calls.map(([entry]) => [entry.details.feedbackId, entry.changes[0].after]);
     expect(steps).toEqual([

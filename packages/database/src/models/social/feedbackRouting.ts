@@ -181,12 +181,14 @@ export function escalationDue(
 
 /**
  * Moves a report from `fromLevel` to `fromLevel + 1`, only if it is still New, still owned by
- * `assigneeId` and still at `fromLevel`. True means this caller won the step and must send it; two
- * overlapping sweeps can never both win, and a status change or reassign stops the ladder.
+ * `assigneeId`, still on the `assignedAt` clock the caller checked, and still at `fromLevel`. True
+ * means this caller won the step and must send it; two overlapping sweeps can never both win, and a
+ * status change stops the ladder, and a reassign or reopen (each moves `assignedAt`) voids a stale claim.
  */
 export async function claimEscalationStep(
   feedbackId: string,
   assigneeId: string,
+  assignedAt: Date,
   fromLevel: number,
   now: Date
 ): Promise<boolean> {
@@ -195,6 +197,7 @@ export async function claimEscalationStep(
       _id: feedbackId,
       status: FeedbackStatus.New,
       assigneeId,
+      assignedAt,
       // A report from before routing has no level stored; it counts as 0.
       ...(fromLevel === 0 ? { escalationLevel: { $in: [0, null] } } : { escalationLevel: fromLevel }),
     },

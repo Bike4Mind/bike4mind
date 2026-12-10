@@ -265,7 +265,7 @@ export async function runFeedbackEscalationSweep(now = new Date()) {
       severityById.get(feedbackId),
       now
     );
-    if (!step || !(await claimEscalationStep(feedbackId, assigneeId, level, now))) continue;
+    if (!step || !(await claimEscalationStep(feedbackId, assigneeId, report.assignedAt!, level, now))) continue;
     escalated++;
 
     const owner = team?.members.find(member => member.userId === assigneeId) ?? { userId: assigneeId };
