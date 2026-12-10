@@ -17,9 +17,12 @@ import {
   LegacyApiKeyCandidatePage,
   LegacyApiKeyCandidateQuery,
   MODERATION_EXCEPTION_CATEGORIES,
+  type MonthlySpendMeter,
+  monthlySpendPeriod,
   NotFoundError,
   OrgApiKeyGrant,
   PAYER_STANDINGS,
+  type UserApiKeySpendState,
 } from '@bike4mind/common';
 import BaseRepository from '@bike4mind/db-core';
 import { decryptAtRest, encryptAtRest } from '@bike4mind/utils/security';
@@ -130,12 +133,60 @@ class UserApiKeyRepository extends BaseRepository<IUserApiKeyDocument> implement
     );
   }
 
-  async incrementSpend(id: string, credits: number) {
+  async incrementSpend(id: string, credits: number, period: string = monthlySpendPeriod(new Date())) {
     // Reject NaN/Infinity/<=0: $inc coerces NaN to 0 silently, and a negative
     // amount would corrupt the accumulator. Atomic $inc is safe under
     // concurrent streams (no read-modify-write).
     if (!Number.isFinite(credits) || credits <= 0) return;
-    await this.model.updateOne({ _id: id }, { $inc: { 'usage.totalSpendCredits': credits } });
+    const lifetime = { 'usage.totalSpendCredits': credits };
+    // Two guarded writes instead of a read: add to this month's meter, else replace an older month's.
+    // A second pass covers a concurrent writer rolling the meter over between the two.
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      const sameMonth = await this.model.updateOne(
+        { _id: id, 'usage.monthSpend.period': period },
+        { $inc: { ...lifetime, 'usage.monthSpend.credits': credits } },
+        { runValidators: true }
+      );
+      if (sameMonth.matchedCount > 0) return;
+      const rolledOver = await this.model.updateOne(
+        { _id: id, 'usage.monthSpend.period': { $ne: period } },
+        { $inc: lifetime, $set: { 'usage.monthSpend': { period, credits } satisfies MonthlySpendMeter } },
+        { runValidators: true }
+      );
+      if (rolledOver.matchedCount > 0) return;
+    }
+  }
+
+  async findSpendState(id: string): Promise<UserApiKeySpendState | null> {
+    const key = await this.model
+      .findById(id)
+      .select('userId name monthlySpendCap usage.monthSpend metadata.createdFrom metadata.oauthClientId')
+      .lean<
+        Pick<IUserApiKeyDocument, 'userId' | 'name' | 'monthlySpendCap'> & {
+          usage?: { monthSpend?: MonthlySpendMeter };
+          metadata?: { createdFrom?: string; oauthClientId?: string };
+        }
+      >()
+      .exec();
+    if (!key) return null;
+    const oauthClientId = key.metadata?.createdFrom === 'oauth-exchange' ? key.metadata.oauthClientId : undefined;
+    return {
+      userId: key.userId,
+      name: key.name,
+      ...(key.monthlySpendCap !== undefined && key.monthlySpendCap !== null
+        ? { monthlySpendCap: key.monthlySpendCap }
+        : {}),
+      ...(key.usage?.monthSpend ? { monthSpend: key.usage.monthSpend } : {}),
+      ...(oauthClientId ? { oauthClientId } : {}),
+    };
+  }
+
+  async setMonthlySpendCap(id: string, monthlySpendCap: number | null) {
+    await this.model.updateOne(
+      { _id: id },
+      monthlySpendCap === null ? { $unset: { monthlySpendCap: 1 } } : { $set: { monthlySpendCap } },
+      { runValidators: true }
+    );
   }
 
   async setSpendCap(id: string, spendCap: number | null) {
@@ -616,6 +667,11 @@ const UserApiKeySchema = new mongoose.Schema<IUserApiKeyDocument, IUserApiKeyMod
       requestsThisMinute: { type: Number, default: 0 },
       // Cumulative settled spend in credits; written only by incrementSpend ($inc).
       totalSpendCredits: { type: Number, default: 0 },
+      // This UTC month's settled spend; written only by incrementSpend.
+      monthSpend: {
+        period: { type: String },
+        credits: { type: Number },
+      },
     },
     // Overwatch ingest: product this key is bound to (required when scopes includes OVERWATCH_INGEST_WRITE)
     productId: { type: String },
@@ -692,6 +748,8 @@ const UserApiKeySchema = new mongoose.Schema<IUserApiKeyDocument, IUserApiKeyMod
     // blocks all spend - enforcement must guard with `spendCap !== undefined`,
     // never a truthy check.
     spendCap: { type: Number, default: undefined },
+    // Owner-set monthly ceiling for an MCP key; absent = uncapped (see IUserApiKey.monthlySpendCap).
+    monthlySpendCap: { type: Number, default: undefined },
     // Admin-set prompt moderation exception; see IUserApiKey. select: false keeps the reason and
     // the acting admin out of every key payload, the owner's own listing included.
     moderationException: {

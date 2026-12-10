@@ -25,6 +25,18 @@ const m = vi.hoisted(() => ({
   findFreeze: vi.fn(async (..._args: unknown[]): Promise<unknown> => null),
 }));
 
+vi.mock('./keySpendMeter', () => ({
+  keySpendMeterDb: {
+    userApiKeys: {
+      findSpendState: vi.fn().mockResolvedValue(null),
+      incrementSpend: vi.fn().mockResolvedValue(undefined),
+    },
+    oauthGrants: {
+      findSpendState: vi.fn().mockResolvedValue(null),
+      incrementMonthlySpend: vi.fn().mockResolvedValue(undefined),
+    },
+  },
+}));
 vi.mock('@bike4mind/database', async () => ({
   ...(await import('../__tests__/pendingCreditHoldFake')).pendingCreditHoldFake,
   adminSettingsRepository: { findOne: m.findBySettingName },

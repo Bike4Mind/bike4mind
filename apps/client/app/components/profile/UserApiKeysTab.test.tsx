@@ -98,6 +98,7 @@ vi.mock('@client/app/hooks/data/userApiKeys', () => ({
   }),
   useRevokeUserApiKey: () => ({ mutate: h.revokeMutate, isPending: false }),
   useDeleteUserApiKey: () => ({ mutate: h.deleteMutate, isPending: false }),
+  useSetApiKeyMonthlySpendCap: () => ({ mutate: vi.fn(), mutateAsync: vi.fn(), isPending: false }),
   useBillingOrganizations: () => ({ data: h.billingOrgs, isLoading: false }),
   useApiKeyEligibility: () => ({ data: h.eligibility }),
   useRotateCallbackSigningSecret: ({

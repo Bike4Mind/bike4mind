@@ -38,6 +38,7 @@ import {
   usageEventRepository,
 } from '@bike4mind/database';
 import { userApiKeyRepository } from '@bike4mind/database/auth';
+import { keySpendMeterDb } from '@bike4mind/server-utils/billing/keySpendMeter';
 import { newAccountSpendCapAdaptersWithAlert } from '@bike4mind/server-utils/billing/newAccountSpendCapWithAlert';
 import { recordUserLimitEvent } from '@bike4mind/server-utils/billing/userLimitEvents';
 import { createAdminAssistantBudget } from '@bike4mind/server-utils/admin/ai/adminAssistantBudget';
@@ -141,6 +142,7 @@ export const getStaticOptions = () => {
       organizations: organizationRepository,
       spendFreezes: spendFreezeRepository,
       userApiKeys: userApiKeyRepository,
+      keySpend: keySpendMeterDb,
       mcpServers: mcpServerRepository,
       newAccountSpendCap: newAccountSpendCapAdaptersWithAlert,
       recordLimitEvent: recordUserLimitEvent,

@@ -2376,11 +2376,6 @@
       "count": 6
     }
   },
-  "apps/client/pages/api/oauth/grants/__tests__/[clientId].test.ts": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 5
-    }
-  },
   "apps/client/pages/api/oauth/grants/__tests__/index.test.ts": {
     "@typescript-eslint/no-explicit-any": {
       "count": 6
@@ -4619,7 +4614,7 @@
     }
   },
   "packages/database/src/models/auth/UserApiKeyModel.ts": {
-    "b4m/require-update-validators": { "count": 17 },
+    "b4m/require-update-validators": { "count": 16 },
     "@typescript-eslint/no-explicit-any": {
       "count": 1
     }

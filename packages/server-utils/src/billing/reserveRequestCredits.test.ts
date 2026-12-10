@@ -1,4 +1,4 @@
-import { CreditHolderType, isSpendFrozenError, type ISpendFreeze } from '@bike4mind/common';
+import { CreditHolderType, isSpendFrozenError, monthlySpendPeriod, type ISpendFreeze } from '@bike4mind/common';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const {
@@ -16,6 +16,7 @@ const {
   findActiveFreeze,
   claimBudget,
   releaseClaim,
+  keySpend,
 } = vi.hoisted(() => ({
   deductCredits: vi.fn(),
   userFindById: vi.fn(),
@@ -31,7 +32,12 @@ const {
   findActiveFreeze: vi.fn(),
   claimBudget: vi.fn(),
   releaseClaim: vi.fn(),
+  keySpend: {
+    userApiKeys: { findSpendState: vi.fn(), incrementSpend: vi.fn() },
+    oauthGrants: { findSpendState: vi.fn(), incrementMonthlySpend: vi.fn() },
+  },
 }));
+vi.mock('./keySpendMeter', () => ({ keySpendMeterDb: keySpend }));
 
 vi.mock('../utils/errors', () => ({
   BadRequestError: class BadRequestError extends Error {
@@ -832,6 +838,138 @@ describe('reserveRequestCredits', () => {
       expect(deductCredits).toHaveBeenCalledTimes(1);
     });
   });
+  describe('per-key monthly spend cap and meter', () => {
+    const keyInfo = { keyId: 'key-1', billingOwnerType: CreditHolderType.User };
+    const reserve = (apiKeyInfo?: unknown, enforceCredits = true) =>
+      reserveRequestCredits({
+        req: userReq(apiKeyInfo),
+        requiredCredits: 3,
+        enforceCredits,
+        featureLabel: 'embeddings',
+      });
+    const keyState = (monthlySpendCap: number | undefined, spent: number) => ({
+      name: 'ci key',
+      userId: 'u1',
+      monthlySpendCap,
+      monthSpend: { period: monthlySpendPeriod(new Date()), credits: spent },
+    });
+
+    beforeEach(() => {
+      keySpend.userApiKeys.findSpendState.mockResolvedValue(null);
+      keySpend.userApiKeys.incrementSpend.mockResolvedValue(undefined);
+      keySpend.oauthGrants.findSpendState.mockResolvedValue(null);
+      keySpend.oauthGrants.incrementMonthlySpend.mockResolvedValue(undefined);
+    });
+
+    it.each([true, false])('refuses a key at its cap before any hold (enforceCredits %s)', async enforceCredits => {
+      keySpend.userApiKeys.findSpendState.mockResolvedValue(keyState(100, 100));
+
+      const error = await reserve(keyInfo, enforceCredits).catch((err: unknown) => err);
+
+      expect(error).toMatchObject({ message: expect.stringContaining('monthly spend cap of 100 credits') });
+      expect(keySpend.userApiKeys.findSpendState).toHaveBeenCalledWith('key-1');
+      expect(userIncrement).not.toHaveBeenCalled();
+      expect(recordHold).not.toHaveBeenCalled();
+    });
+
+    it('reserves normally for a key with no cap', async () => {
+      keySpend.userApiKeys.findSpendState.mockResolvedValue(keyState(undefined, 5_000));
+
+      const reservation = await reserve(keyInfo);
+
+      expect(reservation.hold).not.toBeNull();
+      expect(recordHold).toHaveBeenCalledTimes(1);
+    });
+
+    it('reserves normally for a key under its cap', async () => {
+      keySpend.userApiKeys.findSpendState.mockResolvedValue(keyState(100, 99));
+
+      expect((await reserve(keyInfo)).hold).not.toBeNull();
+    });
+
+    it('does not consult the meter for a JWT caller', async () => {
+      await reserve();
+
+      expect(keySpend.userApiKeys.findSpendState).not.toHaveBeenCalled();
+    });
+
+    it('meters the charged credits against the request key once on settle', async () => {
+      const reservation = await reserve(keyInfo);
+
+      await reservation.settle(2, ledger);
+
+      expect(keySpend.userApiKeys.incrementSpend).toHaveBeenCalledExactlyOnceWith('key-1', 2, expect.any(String));
+    });
+
+    it('does not meter a repeat settle of the same pending hold', async () => {
+      const reservation = await reserve(keyInfo);
+      await reservation.settle(2, ledger);
+      keySpend.userApiKeys.incrementSpend.mockClear();
+
+      expect(await reservation.settle(2, ledger)).toBe(2);
+
+      expect(keySpend.userApiKeys.incrementSpend).not.toHaveBeenCalled();
+    });
+
+    it('does not meter when the sweep already refunded the hold', async () => {
+      const reservation = await reserve(keyInfo);
+      pendingHolds.clear();
+
+      expect(await reservation.settle(2, ledger)).toBe(0);
+
+      expect(keySpend.userApiKeys.incrementSpend).not.toHaveBeenCalled();
+    });
+
+    it('does not meter a JWT caller settle', async () => {
+      const reservation = await reserve();
+
+      await reservation.settle(2, ledger);
+
+      expect(keySpend.userApiKeys.incrementSpend).not.toHaveBeenCalled();
+    });
+
+    it('settles the charge even when the meter write fails', async () => {
+      keySpend.userApiKeys.incrementSpend.mockRejectedValue(new Error('meter down'));
+      const reservation = await reserve(keyInfo);
+
+      expect(await reservation.settle(2, ledger)).toBe(2);
+      expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('KEY_SPEND'), expect.anything());
+    });
+
+    describe('settleHeldCredits', () => {
+      const context = { featureLabel: 'batch transforms', logger: logger as never };
+      const keyedLedger: CreditLedgerEntry = { ...ledger, apiKeyId: 'key-1' };
+
+      it('meters a persisted hold once, and not again on a replayed settle', async () => {
+        const { hold } = await reserve(keyInfo);
+
+        expect(await settleHeldCredits(hold!, 2, keyedLedger, context)).toBe(2);
+        expect(keySpend.userApiKeys.incrementSpend).toHaveBeenCalledExactlyOnceWith('key-1', 2, expect.any(String));
+
+        keySpend.userApiKeys.incrementSpend.mockClear();
+        expect(await settleHeldCredits(hold!, 2, keyedLedger, context)).toBe(2);
+        expect(keySpend.userApiKeys.incrementSpend).not.toHaveBeenCalled();
+      });
+
+      it('meters a hold persisted before pending rows existed', async () => {
+        const { hold } = await reserve(keyInfo);
+        const { pendingHoldId: _pendingHoldId, ...legacy } = hold!;
+
+        await settleHeldCredits(legacy, 2, keyedLedger, context);
+
+        expect(keySpend.userApiKeys.incrementSpend).toHaveBeenCalledExactlyOnceWith('key-1', 2, expect.any(String));
+      });
+
+      it('meters nothing for an entry with no key', async () => {
+        const { hold } = await reserve();
+
+        await settleHeldCredits(hold!, 2, ledger, context);
+
+        expect(keySpend.userApiKeys.incrementSpend).not.toHaveBeenCalled();
+      });
+    });
+  });
+
   describe('a paid call attributed to a budgeted completion run', () => {
     const RUN_ID = '0b6f3c2e-7d4a-4f51-9a8e-2c1d5e6f7a80';
     const run = { runId: RUN_ID, role: 'worker' as const, purpose: 'tool' as const, taskId: 'task-a' };

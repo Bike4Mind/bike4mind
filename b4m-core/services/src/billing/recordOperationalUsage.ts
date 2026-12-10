@@ -24,6 +24,7 @@ import {
   type ActivePlanResolver,
   type OperationalBillingCheck,
 } from './isOperationalBillingEnabled';
+import { recordKeySpendSafely, type KeySpendMeterDb } from './keyMonthlySpendCap';
 import { usageEventStatusForFinish } from '../llm/earlyStopStamp';
 
 /** The non-chat AI spend this helper records: operational-model calls and query embeddings. */
@@ -125,6 +126,8 @@ export interface RecordOperationalUsageAdapters {
     adminSettings: Pick<IAdminSettingsRepository, 'findAll' | 'findBySettingNames'>;
     // Billing repos are all-or-nothing: the deduct path runs only when all three are present.
     // A caller that omits them (a host that does not bill) gets recorded-only.
+    /** Meters the debit against the request's API key (keyMonthlySpendCap.ts); wired where a key can spend. */
+    keySpend?: KeySpendMeterDb;
   } & Partial<OperationalBillingAdapters>;
   /** A request- or turn-scoped memo of the billing decision (memoizeOperationalBillingCheck). */
   billingCheck?: OperationalBillingCheck;
@@ -215,6 +218,7 @@ export async function recordOperationalUsage(
           { creditTransactions: db.creditTransactions, users: db.users, organizations: db.organizations },
           logger
         );
+        if (db.keySpend) await recordKeySpendSafely(params.apiKeyId, settled, db.keySpend, logger);
         creditsCharged = credits;
         writtenOffCredits = credits - settled;
         if (writtenOffCredits > 0) {

@@ -221,3 +221,41 @@ describe('OAuthGrantModel repository', () => {
     expect(active).toHaveLength(0);
   });
 });
+
+describe('OAuthGrantModel monthly spend meter and cap', () => {
+  const grant = (userId: string, clientId: string) =>
+    oauthGrantRepository.upsertGrant({ userId, clientId, scopes: ['openid'], source: 'authorize' });
+
+  it('meters spend per month and rolls the meter over in a new month', async () => {
+    await grant('s1', 'c1');
+    await oauthGrantRepository.incrementMonthlySpend('s1', 'c1', 10, '2026-11');
+    await oauthGrantRepository.incrementMonthlySpend('s1', 'c1', 4, '2026-12');
+    await oauthGrantRepository.incrementMonthlySpend('s1', 'c1', 6, '2026-12');
+
+    expect(await oauthGrantRepository.findSpendState('s1', 'c1')).toEqual({
+      monthSpend: { period: '2026-12', credits: 10 },
+    });
+  });
+
+  it('leaves updatedAt alone, since it is the approval time the Approved apps list shows', async () => {
+    const created = await grant('s2', 'c2');
+    await oauthGrantRepository.incrementMonthlySpend('s2', 'c2', 3, '2026-12');
+    await oauthGrantRepository.setMonthlySpendCap('s2', 'c2', 50);
+
+    const after = await OAuthGrantModel.findOne({ userId: 's2', clientId: 'c2' }).lean();
+    expect(after?.updatedAt).toEqual(created?.updatedAt);
+  });
+
+  it('sets and clears the cap on an active grant only', async () => {
+    await grant('s3', 'c3');
+    expect(await oauthGrantRepository.setMonthlySpendCap('s3', 'c3', 75)).toBe(true);
+    expect((await oauthGrantRepository.findSpendState('s3', 'c3'))?.monthlySpendCap).toBe(75);
+
+    expect(await oauthGrantRepository.setMonthlySpendCap('s3', 'c3', null)).toBe(true);
+    expect(await oauthGrantRepository.findSpendState('s3', 'c3')).toEqual({});
+
+    await oauthGrantRepository.revoke('s3', 'c3');
+    expect(await oauthGrantRepository.setMonthlySpendCap('s3', 'c3', 75)).toBe(false);
+    expect(await oauthGrantRepository.findSpendState('s3', 'c3')).toBeNull();
+  });
+});

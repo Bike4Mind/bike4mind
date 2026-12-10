@@ -60,6 +60,7 @@ export * from './ProviderInvoiceTypes';
 export * from './SpendReconciliationTypes';
 export * from './SpendMonitorTypes';
 export * from './SpendFreezeTypes';
+export * from './MonthlySpendCapTypes';
 export * from './StorageDriftTypes';
 export * from './CreditHolderTypes';
 export * from './CreditLotTypes';
