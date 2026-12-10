@@ -68,8 +68,8 @@ const SHADOW_DEDUPE_KEY_PREFIX = 'shadow-detection:signup-network';
  * The shadow-detection policy for a burst (shadowDetection.ts in @bike4mind/common). Every burst
  * would contain the latest account. v1 fired on the IP count alone; v2 needs a corroborating signal
  * below the uncorroborated IP threshold. v3: on a shared-egress ASN only a second-axis signal
- * (SHARED_EGRESS_CORROBORATIONS) corroborates and the hosting ASN threshold is skipped. Bump when the burst-to-action mapping changes, so
- * precision is measured per policy.
+ * (SHARED_EGRESS_CORROBORATIONS) corroborates and the hosting ASN threshold is skipped. Bump when
+ * the burst-to-action mapping changes, so precision is measured per policy.
  */
 export const SIGNUP_NETWORK_BURST_POLICY_VERSION = 3;
 
