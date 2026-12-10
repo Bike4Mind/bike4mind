@@ -12,9 +12,9 @@
  * timeout or retry policy is changing both.
  */
 
-import { randomUUID } from 'node:crypto';
 import {
   ChatModels,
+  ModelBackend,
   type ModelInfo,
   ORG_FEEDBACK_SUMMARY_JOB_TYPE,
   ORG_FEEDBACK_SUMMARY_TAG_LIMIT,
@@ -27,7 +27,11 @@ import {
   orgFeedbackReport,
 } from '@bike4mind/database';
 import { organizationRepository } from '@bike4mind/database/infra';
-import { createBoundedZeroCreditOperationalUsageStore } from '@bike4mind/database/zero-credit-operational-usage';
+import {
+  orgFeedbackSummaryAttemptStore as attempts,
+  OrgFeedbackSummaryRecoveryError,
+  type OrgFeedbackSummaryUsageFact,
+} from '@bike4mind/database/models/social/OrgFeedbackSummaryAttemptModel';
 import { S3Storage } from '@bike4mind/fab-pipeline';
 import {
   buildApiKeyTable,
@@ -38,7 +42,7 @@ import {
   type CompletionInfo,
 } from '@bike4mind/llm-adapters';
 import { Logger } from '@bike4mind/observability';
-import { apiKeyService, recordOperationalUsage } from '@bike4mind/services';
+import { apiKeyService } from '@bike4mind/services';
 import {
   latchUsage,
   priceCompletionUsage,
@@ -54,12 +58,11 @@ const DEFAULT_SUMMARY_MODEL = ChatModels.CLAUDE_5_5_HAIKU_BEDROCK;
 const SUMMARY_MAX_TOKENS = 2000;
 const SUMMARY_TIMEOUT_MS = 60_000;
 const MIN_SUMMARY_BUDGET_MS = 120_000;
-const USAGE_LOOKUP_TIMEOUT_MS = 10_000;
-const USAGE_WRITE_TIMEOUT_MS = 20_000;
+
+class SummaryDispatchBusyError extends Error {}
 
 export type CheckRunBudget = (minimumRemainingMs?: number) => void;
 type SummaryUsage = CompletionUsage & Pick<CompletionInfo, 'cacheWrite1hInputTokens' | 'stopReason'>;
-type SummaryOwner = Pick<OrgFeedbackSummaryMessage, 'organizationId' | 'userId'>;
 
 export const OrgFeedbackSummaryPayload = z.object({
   jobType: z.literal(ORG_FEEDBACK_SUMMARY_JOB_TYPE),
@@ -133,97 +136,13 @@ By day:
 ${bucketList(report.byDay.map(row => ({ key: row.day, count: row.count })))}`;
 }
 
-async function recordSummaryUsage({
-  requestId,
-  owner,
-  usage,
-  modelInfo,
-  latencyMs,
-  failed,
-  timedOut,
-  logger,
-}: {
-  requestId: string;
-  owner?: SummaryOwner;
-  usage: SummaryUsage;
-  modelInfo: ModelInfo;
-  latencyMs: number;
-  failed: boolean;
-  timedOut: boolean;
-  logger: Logger;
-}): Promise<void> {
-  const priced = priceCompletionUsage(modelInfo, usage);
-  const { inputTokens, outputTokens, cachedInputTokens, cacheWriteTokens } = priced;
-  if (inputTokens + outputTokens + cachedInputTokens + cacheWriteTokens <= 0) {
-    logger.warn('Organization feedback summary provider did not report token usage', { model: modelInfo.id });
-    return;
-  }
-  if (!owner) {
-    logger.warn('Organization feedback summary usage owner does not match the job');
-    return;
-  }
-
-  const store = createBoundedZeroCreditOperationalUsageStore({
-    lookupTimeoutMS: USAGE_LOOKUP_TIMEOUT_MS,
-    writeTimeoutMS: USAGE_WRITE_TIMEOUT_MS,
-  });
-  const [userResult, organizationResult] = await Promise.allSettled([
-    store.findUserById(owner.userId),
-    store.findOrganizationById(owner.organizationId),
-  ]);
-  if (userResult.status === 'rejected' || organizationResult.status === 'rejected') {
-    logger.warn('Could not look up organization feedback summary usage owner');
-    return;
-  }
-  const user = userResult.value;
-  const organization = organizationResult.value;
-  if (!user || !organization) {
-    logger.warn('Organization feedback summary usage owner is missing');
-    return;
-  }
-  if (failed) logger.warn('Recording reported usage after organization feedback summary provider failure');
-
-  await recordOperationalUsage(
-    {
-      requestId,
-      user,
-      organization,
-      feature: 'operations',
-      source: 'system',
-      bypassCreditBilling: true,
-      provider: modelInfo.backend,
-      model: modelInfo.id,
-      ...priced,
-      operation: 'org_feedback_summary',
-      finishReason: usage.stopReason,
-      latencyMs,
-    },
-    {
-      db: {
-        adminSettings: adminSettingsRepository,
-        usageEvents: {
-          record: async event => {
-            try {
-              const fields = timedOut ? timedOutCompletionUsageFields(priced) : undefined;
-              return await store.usageEvents.record({ ...event, ...fields });
-            } catch {
-              throw new Error('Organization feedback summary usage insert failed');
-            }
-          },
-        },
-      },
-      logger,
-    }
-  );
-}
-
 async function generateSummary(
   message: OrgFeedbackSummaryMessage,
-  owner: SummaryOwner | undefined,
   promptBody: string,
   model: string,
   checkBudget: CheckRunBudget,
-  logger: Logger
+  logger: Logger,
+  claimDispatch: (model: ModelInfo) => Promise<void>
 ) {
   const dbAdapters = {
     db: { apiKeys: apiKeyRepository, adminSettings: adminSettingsRepository },
@@ -234,9 +153,10 @@ async function generateSummary(
 
   const models = await getAvailableModels(apiKeyTable);
   const modelInfo = models.find(m => m.id === model);
-  // Unlike the quest export, where the summary is a bonus on top of a zip, the summary IS the
-  // product here - an unavailable model is a failed job, not a quieter success.
   if (!modelInfo) throw new Error(`Summary model ${model} is not available`);
+
+  if (![ModelBackend.Bedrock, ModelBackend.Anthropic, ModelBackend.OpenAI].includes(modelInfo.backend))
+    throw new Error('Summary model does not support single-attempt recording recovery');
 
   const llm = getLlmByModel(apiKeyTable, { modelInfo, logger, endUserId: message.userId });
   if (!llm) throw new Error(`Failed to initialize LLM for ${model}`);
@@ -259,14 +179,14 @@ Write 200-400 words covering:
   ];
 
   checkBudget(MIN_SUMMARY_BUDGET_MS);
-  const requestId = randomUUID();
+  await claimDispatch(modelInfo);
   const startedAt = performance.now();
   const controller = new AbortController();
   const timeoutError = new Error(`Summary generation timeout after ${SUMMARY_TIMEOUT_MS}ms`);
   const deadline = setTimeout(() => controller.abort(timeoutError), SUMMARY_TIMEOUT_MS);
   const usage: SummaryUsage = {};
   let responseText = '';
-  let failed = false;
+  let failure: unknown;
   let timedOut = false;
   try {
     await llm.complete(
@@ -276,7 +196,7 @@ Write 200-400 words covering:
         temperature: 0.3,
         maxTokens: SUMMARY_MAX_TOKENS,
         stream: false,
-        retryMode: 'abort-aware',
+        retryMode: 'single-attempt',
         abortSignal: controller.signal,
       },
       async (texts, info) => {
@@ -288,7 +208,7 @@ Write 200-400 words covering:
     );
     controller.signal.throwIfAborted();
   } catch (error) {
-    failed = true;
+    failure = error;
     const adapterTimeout = isLlmTimeoutError(error);
     timedOut = controller.signal.aborted || adapterTimeout;
     if ((adapterTimeout || error instanceof SafetyRefusalError) && error.usage) {
@@ -296,23 +216,31 @@ Write 200-400 words covering:
       latchUsage(usage, { ...counts, turnUsage: turnUsage?.slice() });
     }
     if (error instanceof SafetyRefusalError) usage.stopReason = 'refusal';
-    throw controller.signal.aborted ? timeoutError : error;
+    failure = controller.signal.aborted ? timeoutError : error;
   } finally {
     clearTimeout(deadline);
-    await recordSummaryUsage({
-      requestId,
-      owner,
-      usage,
-      modelInfo,
-      latencyMs: Math.round(performance.now() - startedAt),
-      failed,
-      timedOut,
-      logger,
-    }).catch(() => logger.warn('Could not record organization feedback summary usage', { model: modelInfo.id }));
   }
 
-  if (!responseText.trim()) throw new Error('Empty summary response from LLM');
-  return responseText.trim();
+  if (!failure && !responseText.trim()) failure = new Error('Empty summary response from LLM');
+  const priced = priceCompletionUsage(modelInfo, usage);
+  const hasUsage = priced.inputTokens + priced.outputTokens + priced.cachedInputTokens + priced.cacheWriteTokens > 0;
+  const fact: OrgFeedbackSummaryUsageFact | undefined = hasUsage
+    ? {
+        feature: 'operations',
+        source: 'system',
+        provider: modelInfo.backend,
+        model: modelInfo.id,
+        ...priced,
+        ...priced.priceStamp,
+        settledBasis: 'provider',
+        creditsCharged: 0,
+        status: usage.stopReason === 'refusal' ? 'refusal' : failure ? 'error' : 'ok',
+        latencyMs: Math.round(performance.now() - startedAt),
+        requestMeta: { operation: 'org_feedback_summary', stopReason: usage.stopReason?.slice(0, 64) },
+        ...(timedOut ? timedOutCompletionUsageFields(priced) : {}),
+      }
+    : undefined;
+  return { summary: responseText.trim(), usage: fact, failure };
 }
 
 export async function runOrgFeedbackSummary(
@@ -324,102 +252,158 @@ export async function runOrgFeedbackSummary(
   logger.updateMetadata({ handler: 'orgFeedbackSummary', summaryJobId, organizationId, userId });
 
   const job = await OrgFeedbackSummaryJob.findOne({ summaryJobId });
-  // The row is TTL'd, and a redelivery can outlive it. Nothing to report against, so swallow.
+  let attempt = await attempts.get(summaryJobId);
+  if (attempt?.state === 'erased') throw new OrgFeedbackSummaryRecoveryError('Summary attempt has been erased');
+  if (
+    attempt &&
+    attempt.state !== 'completed' &&
+    (attempt.organizationId !== organizationId || attempt.requestedBy !== userId)
+  )
+    throw new OrgFeedbackSummaryRecoveryError('Summary attempt owner does not match the message');
+  if (attempt?.state === 'outcome_known') attempt = await attempts.flushUsage(summaryJobId);
   if (!job) {
+    if (attempt?.state === 'outcome_known' && attempt.accounting !== 'pending') await attempts.retire(summaryJobId);
     logger.warn(`No summary job record for ${summaryJobId}; dropping message`);
     return;
   }
+  if (job.requestedBy !== userId || job.organizationId !== organizationId)
+    throw new OrgFeedbackSummaryRecoveryError('Summary job owner does not match the message');
   if (job.status === 'completed') {
-    logger.info(`Summary job ${summaryJobId} already completed; re-emitting completion`);
+    if (attempt?.state === 'outcome_known') await attempts.retire(summaryJobId);
     await sendProgress(userId, summaryJobId, organizationId, 'completed', 100);
     return;
   }
 
+  let ownedToken: string | undefined;
   try {
     checkBudget();
-    // A redelivery re-running a failed job works against a window that job already released, so
-    // the status moves without re-taking `activeKey`: a newer job may hold the window by now.
-    await OrgFeedbackSummaryJob.updateOne({ summaryJobId }, { status: 'processing' });
-    await sendProgress(userId, summaryJobId, organizationId, 'processing', 10);
-
-    const members = await organizationRepository.findMemberUserIds(organizationId);
-    const report = await orgFeedbackReport({
-      organizationId,
-      from: new Date(message.startDate),
-      to: new Date(message.endDate),
-      members,
-    });
-
-    await sendProgress(userId, summaryJobId, organizationId, 'processing', 40);
-    checkBudget();
-    const model = (await adminSettingsRepository.getSettingsValue('OrgFeedbackSummaryModel')) || DEFAULT_SUMMARY_MODEL;
-    const owner =
-      job.requestedBy === userId && job.organizationId === organizationId
-        ? { userId: job.requestedBy, organizationId: job.organizationId }
-        : undefined;
-    const summary = await generateSummary(message, owner, buildPrompt(report), model, checkBudget, logger);
-
-    const artifact: OrgFeedbackSummaryArtifact = {
-      summaryJobId,
-      organizationId,
-      range: report.range,
-      generatedAt: new Date().toISOString(),
-      model,
-      summary,
-      counts: {
-        totals: report.totals,
-        byDay: report.byDay,
-        bySubject: report.bySubject,
-        byType: report.byType,
-        byStatus: report.byStatus,
-        byTag: report.byTag,
-        byTagTruncated: report.byTagTruncated,
-      },
-    };
-
+    if (!attempt) {
+      if (job.status !== 'pending')
+        throw new OrgFeedbackSummaryRecoveryError(
+          'Legacy summary dispatch is unresolved; inference will not be repeated'
+        );
+      attempt = await attempts.register({ summaryJobId, requestedBy: userId, organizationId });
+    }
+    if (attempt.state === 'completed')
+      throw new OrgFeedbackSummaryRecoveryError('Summary attempt is terminal; inference will not be repeated');
+    if (
+      attempt.state === 'dispatched' &&
+      attempt.dispatchedAt &&
+      Date.now() - attempt.dispatchedAt.getTime() < MIN_SUMMARY_BUDGET_MS
+    )
+      throw new SummaryDispatchBusyError();
+    if (attempt.state === 'dispatched')
+      throw new OrgFeedbackSummaryRecoveryError('Provider outcome is unresolved; inference will not be repeated');
+    if (attempt.state === 'registered') {
+      await sendProgress(userId, summaryJobId, organizationId, 'processing', 10);
+      const members = await organizationRepository.findMemberUserIds(organizationId);
+      const report = await orgFeedbackReport({
+        organizationId,
+        from: new Date(message.startDate),
+        to: new Date(message.endDate),
+        members,
+      });
+      await sendProgress(userId, summaryJobId, organizationId, 'processing', 40);
+      const model =
+        (await adminSettingsRepository.getSettingsValue('OrgFeedbackSummaryModel')) || DEFAULT_SUMMARY_MODEL;
+      let token: string | null = null;
+      const generated = await generateSummary(
+        message,
+        buildPrompt(report),
+        model,
+        checkBudget,
+        logger,
+        async modelInfo => {
+          token = await attempts.claimDispatch(attempt!, modelInfo);
+          if (!token) throw new SummaryDispatchBusyError();
+          ownedToken = token;
+        }
+      );
+      const artifact: OrgFeedbackSummaryArtifact | undefined = generated.failure
+        ? undefined
+        : {
+            summaryJobId,
+            organizationId,
+            range: report.range,
+            generatedAt: new Date().toISOString(),
+            model,
+            summary: generated.summary,
+            counts: {
+              totals: report.totals,
+              byDay: report.byDay,
+              bySubject: report.bySubject,
+              byType: report.byType,
+              byStatus: report.byStatus,
+              byTag: report.byTag,
+              byTagTruncated: report.byTagTruncated,
+            },
+          };
+      try {
+        await attempts.stageOutcome(attempt, token!, {
+          usage: generated.usage,
+          artifact,
+          ...(generated.failure
+            ? {
+                failure: {
+                  name: generated.failure instanceof Error ? generated.failure.name : 'Error',
+                  message: generated.failure instanceof Error ? generated.failure.message : 'Unknown provider failure',
+                },
+              }
+            : {}),
+        });
+        attempt = await attempts.flushUsage(summaryJobId);
+      } catch (recordingError) {
+        if (generated.failure) {
+          logger.error('Summary provider failed with pending recording recovery');
+          throw generated.failure;
+        }
+        throw recordingError;
+      }
+      if (generated.failure) throw generated.failure;
+    }
+    if (attempt.outcome?.failure) {
+      const failure = new Error(attempt.outcome.failure.message);
+      failure.name = attempt.outcome.failure.name;
+      throw failure;
+    }
+    if (!attempt.outcome?.artifact) throw new OrgFeedbackSummaryRecoveryError('Summary outcome is unavailable');
     checkBudget();
     const key = summaryS3Key(organizationId, summaryJobId);
-    // Bucket name resolved from SST at runtime, never written down.
-    await new S3Storage(Resource.appFilesBucket.name).upload(JSON.stringify(artifact), key, {
-      ContentType: 'application/json',
-    });
-
-    // `activeKey` moves to the job's own id at every terminal state, which is what releases this
-    // (org, window) for a later re-run - see the model's note.
+    if (!attempt.artifactStored) {
+      await new S3Storage(Resource.appFilesBucket.name).upload(JSON.stringify(attempt.outcome.artifact), key, {
+        ContentType: 'application/json',
+      });
+      await attempts.markArtifactStored(summaryJobId);
+    }
     await OrgFeedbackSummaryJob.updateOne(
-      { summaryJobId },
+      { summaryJobId, requestedBy: userId, organizationId, status: { $ne: 'completed' } },
       { status: 'completed', s3Key: key, activeKey: summaryJobId }
     );
+    await attempts.retire(summaryJobId);
   } catch (error) {
+    if (error instanceof SummaryDispatchBusyError) return;
     const errorMessage = error instanceof Error ? error.message : 'Unknown error';
     logger.error(`Org feedback summary ${summaryJobId} failed: ${errorMessage}`);
-
-    // Each side-effect below is isolated: a rejection here must never replace `error`, or SQS
-    // retries and the DLQ see this secondary failure instead of the root cause. Both are attempted
-    // even if one throws, since a failed updateOne must not skip the progress frame the client is
-    // waiting on.
+    let marked = false;
     try {
-      await OrgFeedbackSummaryJob.updateOne(
-        { summaryJobId },
-        { status: 'failed', errorMessage, activeKey: summaryJobId }
+      marked = await attempts.markFailed(
+        { summaryJobId, requestedBy: userId, organizationId },
+        errorMessage,
+        ownedToken
       );
+      if (marked && attempt?.state === 'outcome_known' && attempt.accounting !== 'pending' && attempt.outcome?.failure)
+        await attempts.retire(summaryJobId);
     } catch (updateError) {
       logger.error(`Failed to mark summary job ${summaryJobId} as failed: ${String(updateError)}`);
     }
-
-    // Tell the waiting client before rethrowing: the rethrow hands the message back to SQS, and
-    // the retries plus the DLQ that follow are silent from the browser's side.
+    if (!marked) throw error;
     try {
       await sendProgress(userId, summaryJobId, organizationId, 'failed', 100, errorMessage);
     } catch (progressError) {
       logger.error(`Failed to send failure progress for summary job ${summaryJobId}: ${String(progressError)}`);
     }
-
     throw error;
   }
-
-  // Outside the failure boundary: the job is durably completed by this point, so a disconnected
-  // socket here must not rewrite it as failed or trigger an SQS retry of already-completed work.
   try {
     await sendProgress(userId, summaryJobId, organizationId, 'completed', 100);
   } catch (progressError) {
