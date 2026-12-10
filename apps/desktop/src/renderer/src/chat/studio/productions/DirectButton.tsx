@@ -280,19 +280,36 @@ export function useDirectLauncher({
   };
 }
 
-export function DirectButton({ launcher, disabled }: { launcher: DirectLauncher; disabled?: boolean }) {
+/** Opens the Direct panel, or closes it when `open`. */
+export function DirectButton({
+  launcher,
+  disabled,
+  open = false,
+  onClose,
+}: {
+  launcher: DirectLauncher;
+  disabled?: boolean;
+  open?: boolean;
+  onClose?: () => void;
+}) {
   return (
     <>
       <Button
         size="sm"
-        disabled={disabled}
+        variant={open ? 'soft' : 'solid'}
+        disabled={disabled && !open}
         loading={launcher.loading}
         startDecorator={<ClapperIcon />}
-        onClick={() => void launcher.open()}
-        sx={{ flexShrink: 0, bgcolor: studioColor('accent'), '&:hover': { bgcolor: studioColor('accent-hover') } }}
+        aria-pressed={open}
+        onClick={() => (open && onClose ? onClose() : void launcher.open())}
+        sx={
+          open
+            ? { flexShrink: 0 }
+            : { flexShrink: 0, bgcolor: studioColor('accent'), '&:hover': { bgcolor: studioColor('accent-hover') } }
+        }
         data-testid="studio-production-direct-btn"
       >
-        Direct with AI
+        Direct
       </Button>
       {launcher.error && (
         <Typography level="body-xs" sx={{ color: studioColor('danger') }} data-testid="studio-production-direct-error">

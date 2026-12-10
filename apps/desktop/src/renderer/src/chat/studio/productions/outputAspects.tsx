@@ -1,7 +1,7 @@
 import Box from '@mui/joy/Box';
 import Button from '@mui/joy/Button';
 import Tooltip from '@mui/joy/Tooltip';
-import type { StudioOutputAspectRatio } from '@bike4mind/common';
+import type { StudioOutputAspectRatio, StudioTimelineOutput } from '@bike4mind/common';
 import { studioColor } from '../design/studioTokens';
 
 type AspectInfo = { name: string; uses: string };
@@ -86,6 +86,102 @@ export function AspectLabel({
         {detail ? `${ratio} ${detail}` : ratio}
       </Box>
     </Box>
+  );
+}
+
+/** A multi-select size chip, glyph and ratio; the full name and pixel size are in its label and tooltip. */
+export function SizeChip({
+  ratio,
+  selected,
+  label,
+  tooltip,
+  onClick,
+  testId,
+  disabled,
+}: {
+  ratio: StudioOutputAspectRatio;
+  selected: boolean;
+  label: string;
+  tooltip: string;
+  onClick: () => void;
+  testId: string;
+  disabled?: boolean;
+}) {
+  return (
+    <Tooltip title={tooltip} size="sm" describeChild>
+      <Box component="span" sx={{ display: 'inline-flex' }}>
+        <Button
+          size="sm"
+          variant={selected ? 'soft' : 'outlined'}
+          color={selected ? 'primary' : 'neutral'}
+          aria-pressed={selected}
+          aria-label={label}
+          disabled={disabled}
+          onClick={onClick}
+          data-testid={testId}
+          sx={{
+            minHeight: 30,
+            px: 1,
+            border: '1px solid',
+            borderColor: selected ? studioColor('accent') : studioColor('hairline'),
+            color: selected ? studioColor('accent') : studioColor('text-secondary'),
+          }}
+        >
+          <AspectLabel ratio={ratio} named={false} />
+        </Button>
+      </Box>
+    </Tooltip>
+  );
+}
+
+/** The preview's corner tag: the size shown, and a click steps to the next selected size. */
+export function PreviewSizeTag({
+  outputs,
+  outputId,
+  onChange,
+}: {
+  outputs: readonly StudioTimelineOutput[];
+  outputId: string;
+  onChange: (outputId: string) => void;
+}) {
+  const index = Math.max(
+    0,
+    outputs.findIndex(output => output.id === outputId)
+  );
+  const current = outputs[index];
+  if (!current) return null;
+  const next = outputs[(index + 1) % outputs.length];
+  const cycles = outputs.length > 1;
+  return (
+    <Button
+      size="sm"
+      variant="solid"
+      color="neutral"
+      aria-label={
+        cycles
+          ? `Previewing ${aspectText(current.aspectRatio)}. Show ${aspectText(next.aspectRatio)}`
+          : `Previewing ${aspectText(current.aspectRatio)}`
+      }
+      onClick={() => cycles && onChange(next.id)}
+      startDecorator={<AspectGlyph ratio={current.aspectRatio} />}
+      data-testid="production-preview-size-tag"
+      data-aspect={current.aspectRatio}
+      sx={{
+        position: 'absolute',
+        top: 8,
+        right: 8,
+        zIndex: 2,
+        minHeight: 26,
+        px: 1,
+        fontSize: '12px',
+        bgcolor: 'rgba(0, 0, 0, 0.6)',
+        color: '#fff',
+        cursor: cycles ? 'pointer' : 'default',
+        '&:hover': { bgcolor: 'rgba(0, 0, 0, 0.75)' },
+      }}
+    >
+      Previewing {current.aspectRatio}
+    </Button>
   );
 }
 

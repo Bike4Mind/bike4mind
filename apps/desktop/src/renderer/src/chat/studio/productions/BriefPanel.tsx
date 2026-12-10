@@ -8,10 +8,10 @@ import {
   type StudioCompositionTemplate,
 } from '@bike4mind/common';
 import type { ProductionDetail, ProductionsApi } from '@shared/productions';
-import { FieldLabel, PlanningSection } from './FieldSaveStatus';
+import { FieldLabel, PlanningSection, useReportStatus } from './FieldSaveStatus';
 import { LibraryThumb } from './LibraryThumb';
 import { useLibraryPicker } from './LibraryPicker';
-import { useFieldAutosave } from './useFieldAutosave';
+import { useFieldAutosave, type FieldSaveStatus } from './useFieldAutosave';
 
 type BriefTextField = 'summary' | 'audience' | 'callToAction' | 'tone';
 
@@ -79,11 +79,13 @@ export function BriefPanel({
   detail,
   onSaved,
   paused = false,
+  onStatusChange,
 }: {
   api: Pick<ProductionsApi, 'updateBrief' | 'libraryImages' | 'image'>;
   detail: ProductionDetail;
   onSaved: (next: ProductionDetail) => void;
   paused?: boolean;
+  onStatusChange?: (status: FieldSaveStatus) => void;
 }) {
   const {
     value: brief,
@@ -98,6 +100,7 @@ export function BriefPanel({
     },
     paused
   );
+  useReportStatus(status, onStatusChange);
   const layout = BRIEF_LAYOUTS[detail.template] ?? AD_LAYOUT;
   const { pick, picker } = useLibraryPicker(api);
 
@@ -109,7 +112,7 @@ export function BriefPanel({
     });
 
   return (
-    <PlanningSection label="Brief" status={status} testId="production-brief-panel">
+    <PlanningSection label="Brief" testId="production-brief-panel">
       {layout.textFields.map(({ field, label, placeholder, maxLength }) => {
         const common = {
           size: 'sm' as const,

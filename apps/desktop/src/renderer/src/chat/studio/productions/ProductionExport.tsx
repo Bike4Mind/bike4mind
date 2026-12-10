@@ -41,10 +41,23 @@ const outputTooltip = (output: SizedOutput) =>
 
 const captionSx = { color: studioColor('text-muted'), whiteSpace: 'nowrap' } as const;
 
-function Section({ label, children, testId }: { label: string; children: ReactNode; testId: string }) {
+function Section({
+  label,
+  action,
+  children,
+  testId,
+}: {
+  label: string;
+  action?: ReactNode;
+  children: ReactNode;
+  testId: string;
+}) {
   return (
-    <Stack spacing={1.25} sx={{ ...studioPanelSx, p: 2 }} data-testid={testId}>
-      <Typography sx={studioMicroLabelSx}>{label}</Typography>
+    <Stack spacing={1.25} sx={{ ...studioPanelSx, p: 2, minWidth: 0 }} data-testid={testId}>
+      <Stack direction="row" alignItems="center" spacing={1} sx={{ minHeight: 28 }}>
+        <Typography sx={{ ...studioMicroLabelSx, flex: 1 }}>{label}</Typography>
+        {action}
+      </Stack>
       {children}
     </Stack>
   );
@@ -244,16 +257,15 @@ function RenderRow({
   );
 }
 
+/** The Export stage: the export form and the list of exports, side by side, stacking when narrow. */
 export function ExportPanel({
   api,
   detail,
   disabled,
-  label = 'Export',
 }: {
   api: ExportApi;
   detail: Pick<ProductionDetail, 'id' | 'outputs' | 'videoTracks'>;
   disabled: boolean;
-  label?: string;
 }) {
   const renders = useRenderJobs(api, detail.id);
   const [selected, setSelected] = useState<string[]>(() => detail.outputs.map(output => output.id));
@@ -268,17 +280,19 @@ export function ExportPanel({
   const collapsible = batches.length > 2;
   const [latest, ...earlier] = batches;
 
+  // A size dropped in the header since this panel opened is not exported.
+  const chosen = selected.filter(id => detail.outputs.some(output => output.id === id));
   const start = async () => {
     setStartError(null);
-    const result = await renders.start(selected);
+    const result = await renders.start(chosen);
     if (!result.ok) setStartError(result.message);
   };
   const toggle = (id: string) =>
     setSelected(previous => (previous.includes(id) ? previous.filter(other => other !== id) : [...previous, id]));
   const exportTitle =
-    selected.length === 0
+    chosen.length === 0
       ? 'Pick at least one size'
-      : `Export ${selected.length} ${selected.length === 1 ? 'size' : 'sizes'}`;
+      : `Export ${chosen.length} ${chosen.length === 1 ? 'size' : 'sizes'}`;
 
   const batchRows = (jobs: ProductionRenderJob[]) =>
     jobs.map(job => (
@@ -300,71 +314,81 @@ export function ExportPanel({
   );
 
   return (
-    <Section label={label} testId="studio-production-export">
-      <Stack direction="row" alignItems="center" spacing={1} useFlexGap flexWrap="wrap">
-        <Stack direction="row" spacing={0.75} role="group" aria-label="Export sizes">
-          {detail.outputs.map(output => {
-            const on = selected.includes(output.id);
-            return (
-              <Tooltip key={output.id} title={outputTooltip(output)} size="sm" describeChild>
-                <Button
-                  size="sm"
-                  variant={on ? 'soft' : 'outlined'}
-                  color={on ? 'primary' : 'neutral'}
-                  aria-pressed={on}
-                  aria-label={outputLabel(output)}
-                  onClick={() => toggle(output.id)}
-                  data-testid={`studio-production-output-${output.id}`}
-                  sx={{
-                    minHeight: 30,
-                    px: 1,
-                    border: '1px solid',
-                    borderColor: on ? studioColor('accent') : studioColor('hairline'),
-                    color: on ? studioColor('accent') : studioColor('text-secondary'),
-                  }}
-                >
-                  <AspectLabel ratio={output.aspectRatio} named={false} />
-                </Button>
-              </Tooltip>
-            );
-          })}
+    <Box
+      sx={{
+        display: 'grid',
+        gap: 2,
+        gridTemplateColumns: { xs: 'minmax(0, 1fr)', md: 'minmax(0, 1fr) minmax(0, 1fr)' },
+        alignItems: 'start',
+      }}
+      data-testid="studio-production-export"
+    >
+      <Section label="Export the cut" testId="studio-production-export-form">
+        <Stack direction="row" alignItems="center" spacing={1} useFlexGap flexWrap="wrap">
+          <Stack direction="row" spacing={0.75} role="group" aria-label="Export sizes">
+            {detail.outputs.map(output => {
+              const on = selected.includes(output.id);
+              return (
+                <Tooltip key={output.id} title={outputTooltip(output)} size="sm" describeChild>
+                  <Button
+                    size="sm"
+                    variant={on ? 'soft' : 'outlined'}
+                    color={on ? 'primary' : 'neutral'}
+                    aria-pressed={on}
+                    aria-label={outputLabel(output)}
+                    onClick={() => toggle(output.id)}
+                    data-testid={`studio-production-output-${output.id}`}
+                    sx={{
+                      minHeight: 30,
+                      px: 1,
+                      border: '1px solid',
+                      borderColor: on ? studioColor('accent') : studioColor('hairline'),
+                      color: on ? studioColor('accent') : studioColor('text-secondary'),
+                    }}
+                  >
+                    <AspectLabel ratio={output.aspectRatio} named={false} />
+                  </Button>
+                </Tooltip>
+              );
+            })}
+          </Stack>
+          <Tooltip title={exportTitle} size="sm">
+            {/* A disabled button gets no pointer events, so the wrapper carries the hover. */}
+            <Box component="span" sx={{ display: 'inline-flex', ml: 'auto' }}>
+              <Button
+                size="sm"
+                aria-label={exportTitle}
+                disabled={disabled || !hasClips || selected.length === 0}
+                loading={renders.starting}
+                onClick={() => void start()}
+                sx={{ bgcolor: studioColor('accent'), '&:hover': { bgcolor: studioColor('accent-hover') } }}
+                data-testid="studio-production-export-btn"
+              >
+                Export
+              </Button>
+            </Box>
+          </Tooltip>
         </Stack>
-        <Tooltip title={exportTitle} size="sm">
-          {/* A disabled button gets no pointer events, so the wrapper carries the hover. */}
-          <Box component="span" sx={{ display: 'inline-flex', ml: 'auto' }}>
-            <Button
-              size="sm"
-              aria-label={exportTitle}
-              disabled={disabled || !hasClips || selected.length === 0}
-              loading={renders.starting}
-              onClick={() => void start()}
-              sx={{ bgcolor: studioColor('accent'), '&:hover': { bgcolor: studioColor('accent-hover') } }}
-              data-testid="studio-production-export-btn"
-            >
-              Export
-            </Button>
-          </Box>
-        </Tooltip>
-      </Stack>
-      <Typography level="body-xs" sx={{ color: studioColor('text-muted') }}>
-        Billed per second of output. Refunded if an export fails.
-      </Typography>
-      {startError && (
-        <Typography level="body-sm" sx={{ color: studioColor('danger') }} data-testid="studio-production-export-error">
-          {startError}
+        <Typography level="body-xs" sx={{ color: studioColor('text-muted') }}>
+          Billed per second of output. Refunded if an export fails.
         </Typography>
-      )}
-      <Box sx={{ borderTop: `1px solid ${studioColor('hairline')}`, pt: 0.75 }}>
-        <Stack direction="row" alignItems="center" spacing={1} sx={{ minHeight: 28 }}>
+        {startError && (
           <Typography
-            level="body-xs"
-            sx={{ ...captionSx, flex: 1 }}
-            data-testid={!latest && renders.status !== 'loading' ? 'studio-production-renders-empty' : undefined}
+            level="body-sm"
+            sx={{ color: studioColor('danger') }}
+            data-testid="studio-production-export-error"
           >
-            {latest ? formatUpdated(latest[0].createdAt) : renders.status === 'loading' ? '' : 'No exports yet.'}
+            {startError}
           </Typography>
-          {renders.status === 'polling' && <CircularProgress size="sm" sx={{ '--CircularProgress-size': '14px' }} />}
-          {(renders.status === 'idle' || renders.status === 'stalled') && (
+        )}
+      </Section>
+      <Section
+        label="Exports"
+        testId="studio-production-renders"
+        action={
+          renders.status === 'polling' ? (
+            <CircularProgress size="sm" sx={{ '--CircularProgress-size': '14px' }} />
+          ) : renders.status === 'idle' || renders.status === 'stalled' ? (
             <IconAction
               label="Check exports again"
               onClick={renders.refresh}
@@ -372,36 +396,46 @@ export function ExportPanel({
             >
               <ReloadIcon />
             </IconAction>
-          )}
-        </Stack>
-        {renders.status === 'stalled' && (
-          <Typography level="body-xs" sx={captionSx} data-testid="studio-production-renders-stalled">
-            Still rendering. Stopped checking for now; the export keeps going.
-          </Typography>
-        )}
-        {renders.error && (
-          <Typography level="body-sm" sx={{ color: studioColor('danger') }}>
-            {renders.error.message}
-          </Typography>
-        )}
-        {renders.status === 'loading' && <CircularProgress size="sm" />}
-        {latest && batchRows(latest)}
-        {collapsible && (
-          <Button
-            size="sm"
-            variant="plain"
-            color="neutral"
-            startDecorator={<ChevronIcon open={showEarlier} />}
-            aria-expanded={showEarlier}
-            onClick={() => setShowEarlier(open => !open)}
-            sx={{ mt: 0.5, px: 0.5, color: studioColor('text-secondary') }}
-            data-testid="studio-production-renders-earlier-btn"
+          ) : null
+        }
+      >
+        <Box>
+          <Typography
+            level="body-xs"
+            sx={captionSx}
+            data-testid={!latest && renders.status !== 'loading' ? 'studio-production-renders-empty' : undefined}
           >
-            Earlier exports ({earlier.length})
-          </Button>
-        )}
-        {(!collapsible || showEarlier) && earlier.map(batch)}
-      </Box>
-    </Section>
+            {latest ? formatUpdated(latest[0].createdAt) : renders.status === 'loading' ? '' : 'No exports yet.'}
+          </Typography>
+          {renders.status === 'stalled' && (
+            <Typography level="body-xs" sx={captionSx} data-testid="studio-production-renders-stalled">
+              Still rendering. Stopped checking for now; the export keeps going.
+            </Typography>
+          )}
+          {renders.error && (
+            <Typography level="body-sm" sx={{ color: studioColor('danger') }}>
+              {renders.error.message}
+            </Typography>
+          )}
+          {renders.status === 'loading' && <CircularProgress size="sm" />}
+          {latest && batchRows(latest)}
+          {collapsible && (
+            <Button
+              size="sm"
+              variant="plain"
+              color="neutral"
+              startDecorator={<ChevronIcon open={showEarlier} />}
+              aria-expanded={showEarlier}
+              onClick={() => setShowEarlier(open => !open)}
+              sx={{ mt: 0.5, px: 0.5, color: studioColor('text-secondary') }}
+              data-testid="studio-production-renders-earlier-btn"
+            >
+              Earlier exports ({earlier.length})
+            </Button>
+          )}
+          {(!collapsible || showEarlier) && earlier.map(batch)}
+        </Box>
+      </Section>
+    </Box>
   );
 }

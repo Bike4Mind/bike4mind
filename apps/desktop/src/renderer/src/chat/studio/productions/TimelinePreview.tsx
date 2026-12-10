@@ -38,12 +38,12 @@ const SAME_SHAPE_TOLERANCE = 0.01;
 const Viewport = styled('div')({
   position: 'relative',
   width: '100%',
-  height: 'min(56vh, 540px)',
+  height: 'min(60vh, 600px)',
   minHeight: '220px',
   display: 'flex',
   alignItems: 'center',
   justifyContent: 'center',
-  background: studioColor('sunken'),
+  background: '#000',
   borderRadius: studioRadius('lg'),
   overflow: 'hidden',
 });
@@ -58,7 +58,8 @@ const Stage = styled('div')({
 
 const Layer = styled('div')({ position: 'absolute', inset: 0 });
 
-const ReframeControls = styled(Stack)({ position: 'absolute', top: 8, right: 8, zIndex: 1 });
+// Top left: the top right corner holds the preview's size tag.
+const ReframeControls = styled(Stack)({ position: 'absolute', top: 8, left: 8, zIndex: 1 });
 
 type PreviewProps = {
   timeline: StudioTimeline;

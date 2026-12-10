@@ -873,11 +873,11 @@ describe('StudioProductions', () => {
     const api = fakeApi();
     await openProduction(api);
     await typeInto(el('production-brief-audience-input') as HTMLInputElement, 'Commuters');
-    expect(el('production-brief-panel-save-status').dataset.status).toBe('pending');
+    expect(el('studio-production-save-status').textContent).toBe('Unsaved changes');
     expect(api.updateBrief).not.toHaveBeenCalled();
     await act(async () => vi.advanceTimersByTimeAsync(FIELD_AUTOSAVE_DELAY_MS));
     expect(api.updateBrief).toHaveBeenCalledWith({ id: ID, brief: { audience: 'Commuters' } });
-    expect(el('production-brief-panel-save-status').dataset.status).toBe('saved');
+    expect(el('studio-production-save-status').textContent).toBe('Saved');
   });
 
   it('shows a refused brief save as not saved', async () => {
@@ -891,9 +891,7 @@ describe('StudioProductions', () => {
     await openProduction(api);
     await typeInto(el('production-brief-audience-input') as HTMLInputElement, 'X');
     await act(async () => vi.advanceTimersByTimeAsync(FIELD_AUTOSAVE_DELAY_MS));
-    const status = el('production-brief-panel-save-status');
-    expect(status.dataset.status).toBe('error');
-    expect(status.textContent).toContain('no');
+    expect(el('studio-production-save-status').textContent).toBe('Not saved: Saving the brief failed: no');
   });
 
   it('picks a brand kit logo from the Library and saves the kit', async () => {

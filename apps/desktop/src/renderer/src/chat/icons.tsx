@@ -495,6 +495,16 @@ export function PauseIcon() {
   );
 }
 
+/** A spoken line: a speaker with one sound wave. */
+export function SpeakerIcon() {
+  return (
+    <Glyph>
+      <path d="M3 6.25h2.25L8.5 3.5v9L5.25 9.75H3z" />
+      <path d="M10.75 5.75a3.25 3.25 0 0 1 0 4.5" />
+    </Glyph>
+  );
+}
+
 /** Clear the finished list. Only ever offered beside tasks that have already ended. */
 export function TrashIcon() {
   return (

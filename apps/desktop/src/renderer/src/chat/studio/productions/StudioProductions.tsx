@@ -33,7 +33,16 @@ import { DirectPanel } from './DirectPanel';
 import { BrandKitPanel } from './BrandKitPanel';
 import { BriefPanel } from './BriefPanel';
 import { initialShortFilmBrief, ShortFilmBriefFields, shortFilmCreateFields } from './ShortFilmBriefFields';
-import { ProductionWorkspace } from './ProductionWorkspace';
+import { ProductionWorkspace, type WorkspaceHeaderParts } from './ProductionWorkspace';
+import {
+  onOpenProduction,
+  rememberedStage,
+  rememberStage,
+  takePendingProduction,
+  type ProductionStage,
+} from './productionNavigation';
+import type { AutosaveStatus } from './useAutosave';
+import type { FieldSaveStatus } from './useFieldAutosave';
 
 const templateLabel = (template: ProductionSummary['template']) =>
   STUDIO_COMPOSITION_TEMPLATE_DEFINITIONS[template]?.label ?? template;
@@ -582,6 +591,20 @@ function TitleField({
 
 const PLANNING_FIELDSET_STYLE = { border: 0, padding: 0, margin: 0, minWidth: 0 } as const;
 
+type AnyStatus = AutosaveStatus | FieldSaveStatus;
+
+/** One save state for the whole production: a problem first, then work in flight, else Saved. */
+const headerStatus = (statuses: AnyStatus[]): { text: string; danger: boolean } => {
+  if (statuses.some(status => status.kind === 'invalid'))
+    return { text: 'Fix the timeline issues to save', danger: true };
+  for (const status of statuses) {
+    if (status.kind === 'error') return { text: `Not saved: ${status.message}`, danger: true };
+  }
+  if (statuses.some(status => status.kind === 'saving')) return { text: 'Saving...', danger: false };
+  if (statuses.some(status => status.kind === 'pending')) return { text: 'Unsaved changes', danger: false };
+  return { text: 'Saved', danger: false };
+};
+
 function ProductionEditor({
   api,
   id,
@@ -659,6 +682,27 @@ function ProductionEditor({
       }
     : undefined;
   const launcher = useDirectLauncher({ productionId: id, onDirected: direct ?? (() => undefined) });
+  const [stage, setStage] = useState<ProductionStage | null>(() => rememberedStage(id) ?? null);
+  const changeStage = useCallback(
+    (next: ProductionStage) => {
+      rememberStage(id, next);
+      setStage(next);
+    },
+    [id]
+  );
+  useEffect(
+    () =>
+      onOpenProduction(request => {
+        if (request.id === id) setStage(request.stage);
+      }),
+    [id]
+  );
+  const [briefStatus, setBriefStatus] = useState<FieldSaveStatus>({ kind: 'saved' });
+  const [kitStatus, setKitStatus] = useState<FieldSaveStatus>({ kind: 'saved' });
+  const closeDirect = () => {
+    setDirectSessionId(null);
+    setPanelRunning(false);
+  };
 
   const saved = (next: ProductionDetail | null) => {
     if (next) onSaved(toSummary(next));
@@ -669,46 +713,73 @@ function ProductionEditor({
     saved(next);
   };
 
-  const header = (
-    <Stack direction="row" alignItems="center" spacing={1}>
-      <IconButton
-        size="sm"
-        variant="plain"
-        color="neutral"
-        aria-label="Back to Productions"
-        onClick={() => (unsaveable ? setLeaving(true) : onBack())}
-        data-testid="studio-production-back-btn"
-      >
-        <ArrowLeftIcon />
-      </IconButton>
-      {detail ? (
-        <TitleField
-          title={detail.title}
-          disabled={production.saving}
-          onRename={title => void production.rename(title).then(saved)}
-        />
-      ) : (
-        <Typography level="title-lg" sx={{ color: studioColor('text-strong') }}>
-          Production
-        </Typography>
-      )}
-      {detail && (
-        <Typography
-          level="body-xs"
-          sx={{ color: production.saveError ? studioColor('danger') : studioColor('text-muted'), flexShrink: 0 }}
-          data-testid="studio-production-save-status"
+  const renderHeader = (parts: WorkspaceHeaderParts | null) => {
+    const status = headerStatus([
+      ...(production.saving ? [{ kind: 'saving' } as const] : []),
+      ...(production.saveError ? [{ kind: 'error', message: production.saveError } as const] : []),
+      ...(parts ? [parts.status] : []),
+      briefStatus,
+      kitStatus,
+    ]);
+    return (
+      <Stack direction="row" alignItems="center" spacing={1} useFlexGap flexWrap="wrap">
+        <IconButton
+          size="sm"
+          variant="plain"
+          color="neutral"
+          aria-label="Back to Productions"
+          onClick={() => (unsaveable ? setLeaving(true) : onBack())}
+          data-testid="studio-production-back-btn"
         >
-          {production.saving ? 'Saving...' : production.saveError ? 'Not saved' : 'Saved'}
-        </Typography>
-      )}
-      {detail && direct && <DirectButton launcher={launcher} disabled={production.saving || panelRunning} />}
-    </Stack>
-  );
+          <ArrowLeftIcon />
+        </IconButton>
+        <Stack spacing={0.25} sx={{ flex: 1, minWidth: 0 }}>
+          <Stack direction="row" alignItems="center" spacing={1} sx={{ minWidth: 0 }}>
+            {detail ? (
+              <TitleField
+                title={detail.title}
+                disabled={production.saving}
+                onRename={title => void production.rename(title).then(saved)}
+              />
+            ) : (
+              <Typography level="title-lg" sx={{ color: studioColor('text-strong') }}>
+                Production
+              </Typography>
+            )}
+            {detail && (
+              <Typography
+                level="body-xs"
+                noWrap
+                sx={{ color: status.danger ? studioColor('danger') : studioColor('text-muted'), minWidth: 0 }}
+                data-testid="studio-production-save-status"
+              >
+                {status.text}
+              </Typography>
+            )}
+          </Stack>
+          {detail && (
+            <Typography level="body-xs" sx={{ color: studioColor('text-muted') }} data-testid="studio-production-meta">
+              {templateLabel(detail.template)}, {formatSeconds(parts?.durationMs ?? detail.durationMs)}
+            </Typography>
+          )}
+        </Stack>
+        {parts?.sizes}
+        {detail && direct && (
+          <DirectButton
+            launcher={launcher}
+            disabled={production.saving || panelRunning}
+            open={directSessionId !== null}
+            onClose={closeDirect}
+          />
+        )}
+      </Stack>
+    );
+  };
 
   if (production.error) {
     return (
       <Stack spacing={2} sx={{ maxWidth: 960, mx: 'auto' }}>
-        {header}
+        {renderHeader(null)}
         <ErrorState error={production.error} onRetry={production.reload} testIdPrefix="studio-production" />
       </Stack>
     );
@@ -716,7 +787,7 @@ function ProductionEditor({
   if (!detail) {
     return (
       <Stack spacing={2} sx={{ maxWidth: 960, mx: 'auto' }}>
-        {header}
+        {renderHeader(null)}
         <Stack alignItems="center" sx={{ mt: 6 }}>
           <CircularProgress size="sm" />
         </Stack>
@@ -725,20 +796,6 @@ function ProductionEditor({
   }
   const editor = (
     <Stack spacing={2} sx={{ maxWidth: 960, mx: 'auto', flex: 1, minWidth: 0 }} data-testid="studio-production-editor">
-      {header}
-      {directing && (
-        <Typography level="body-xs" sx={{ color: studioColor('text-muted') }} data-testid="studio-production-locked">
-          The director is changing this production; editing resumes when it finishes.
-        </Typography>
-      )}
-      <Typography level="body-xs" sx={{ color: studioColor('text-muted'), pl: 5 }}>
-        {templateLabel(detail.template)} - {formatSeconds(detail.durationMs)}
-      </Typography>
-      {production.saveError && (
-        <Typography level="body-sm" sx={{ color: studioColor('danger') }} data-testid="studio-production-save-error">
-          {production.saveError}
-        </Typography>
-      )}
       <ProductionWorkspace
         key={`workspace-${revision}`}
         api={api}
@@ -750,37 +807,69 @@ function ProductionEditor({
         onUnsaveableChange={setUnsaveable}
         onCopyCreated={onCopyCreated}
         onExitError={onExitError}
+        renderHeader={renderHeader}
+        stage={stage}
+        onStageChange={changeStage}
+        notices={
+          <>
+            {directing && (
+              <Typography
+                level="body-xs"
+                sx={{ color: studioColor('text-muted') }}
+                data-testid="studio-production-locked"
+              >
+                The director is changing this production; editing resumes when it finishes.
+              </Typography>
+            )}
+            {production.saveError && (
+              <Typography
+                level="body-sm"
+                sx={{ color: studioColor('danger') }}
+                data-testid="studio-production-save-error"
+              >
+                {production.saveError}
+              </Typography>
+            )}
+          </>
+        }
+        briefStage={length => (
+          <Stack spacing={2}>
+            {length}
+            <Box
+              sx={{
+                display: 'grid',
+                gap: 2,
+                gridTemplateColumns: { xs: '1fr', md: 'minmax(0, 1fr) minmax(0, 1fr)' },
+                alignItems: 'start',
+              }}
+            >
+              {/* A disabled fieldset locks every control inside: the panels remount when the director's change
+                  lands, so anything typed during the run would be thrown away. */}
+              <fieldset disabled={planningPaused} style={PLANNING_FIELDSET_STYLE}>
+                <BriefPanel
+                  key={`brief-${revision}`}
+                  api={api}
+                  detail={detail}
+                  onSaved={plannedSave}
+                  paused={planningPaused}
+                  onStatusChange={setBriefStatus}
+                />
+              </fieldset>
+              <fieldset disabled={planningPaused} style={PLANNING_FIELDSET_STYLE}>
+                <BrandKitPanel
+                  key={`kit-${revision}`}
+                  api={api}
+                  detail={detail}
+                  onSaved={plannedSave}
+                  paused={planningPaused}
+                  onStatusChange={setKitStatus}
+                />
+              </fieldset>
+            </Box>
+          </Stack>
+        )}
+        exportStage={<ExportPanel api={api} detail={detail} disabled={production.saving || editsUnsaved} />}
       />
-      <Box
-        sx={{
-          display: 'grid',
-          gap: 2,
-          gridTemplateColumns: { xs: '1fr', md: 'minmax(0, 1fr) minmax(0, 1fr)' },
-          alignItems: 'start',
-        }}
-      >
-        {/* A disabled fieldset locks every control inside: the panels remount when the director's change lands, so
-            anything typed during the run would be thrown away. */}
-        <fieldset disabled={planningPaused} style={PLANNING_FIELDSET_STYLE}>
-          <BriefPanel
-            key={`brief-${revision}`}
-            api={api}
-            detail={detail}
-            onSaved={plannedSave}
-            paused={planningPaused}
-          />
-        </fieldset>
-        <fieldset disabled={planningPaused} style={PLANNING_FIELDSET_STYLE}>
-          <BrandKitPanel
-            key={`kit-${revision}`}
-            api={api}
-            detail={detail}
-            onSaved={plannedSave}
-            paused={planningPaused}
-          />
-        </fieldset>
-      </Box>
-      <ExportPanel api={api} detail={detail} disabled={production.saving || editsUnsaved} />
       {leaving && <LeaveDialog onStay={() => setLeaving(false)} onDiscard={onBack} />}
     </Stack>
   );
@@ -796,10 +885,7 @@ function ProductionEditor({
         sessionId={directSessionId}
         onRunningChange={setPanelRunning}
         onProductionChanged={toolChanged}
-        onClose={() => {
-          setDirectSessionId(null);
-          setPanelRunning(false);
-        }}
+        onClose={closeDirect}
         onOpenInChat={onOpenInChat}
         onNewDirection={() => void launcher.open({ fresh: true })}
       />
@@ -855,6 +941,14 @@ export function StudioProductions({
   const [openId, setOpenId] = useState<string | null>(null);
   const [exitError, setExitError] = useState<string | null>(null);
   useEffect(() => setOpenId(null), [accountKey]);
+  useEffect(() => {
+    const pending = takePendingProduction();
+    if (pending) setOpenId(pending.id);
+    return onOpenProduction(request => {
+      takePendingProduction();
+      setOpenId(request.id);
+    });
+  }, []);
 
   return (
     <Box sx={{ color: studioColor('text') }} data-testid="studio-productions">

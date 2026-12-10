@@ -112,6 +112,7 @@ import { OpenPaneButtons, PanesMenu, type PaneControl } from './PanesMenu';
 import { paneDocument, sessionArtifacts, type SessionArtifact } from './sessionArtifacts';
 import { StudioPane } from './studio/StudioPane';
 import { StudioProductions } from './studio/productions/StudioProductions';
+import { onOpenProduction } from './studio/productions/productionNavigation';
 import type { StudioController } from './studio/controller';
 import { useStudioController } from './studio/useStudioController';
 import { studioPaneLayout } from './studio/layout';
@@ -790,6 +791,16 @@ export function ChatShell({
       markSessionViewed(sessionId);
     },
     [sessions, studioSelect]
+  );
+
+  // A cut card in any chat can ask for a production; the Productions tab picks the request up once mounted.
+  useEffect(
+    () =>
+      onOpenProduction(() => {
+        setStudioArea('productions');
+        setPlace('studio');
+      }),
+    []
   );
 
   const terminalOpen = !!activeId && terminalSessions.includes(activeId);

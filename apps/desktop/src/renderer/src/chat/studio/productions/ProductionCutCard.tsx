@@ -6,11 +6,11 @@ import Stack from '@mui/joy/Stack';
 import Typography from '@mui/joy/Typography';
 import { studioTimelineFileIds, type StudioTimeline } from '@bike4mind/common';
 import type { ChatToolCall } from '@shared/chat';
-import type { ProductionDetail, ProductionsEditingApi } from '@shared/productions';
+import type { ProductionsEditingApi } from '@shared/productions';
 import { ClapperIcon } from '../../icons';
 import { studioColor, studioPanelSx } from '../design/studioTokens';
-import { AspectButton, aspectTestId } from './outputAspects';
-import { ExportPanel, type ExportApi } from './ProductionExport';
+import { PreviewSizeTag } from './outputAspects';
+import { openProduction } from './productionNavigation';
 import { PlaybackTransport } from './ProductionWorkspace';
 import TimelinePreview from './TimelinePreview';
 import { usePlaybackClock } from './usePlaybackClock';
@@ -19,7 +19,7 @@ import { useProductionAssets, useProductionEditorState, useTimelineFiles } from 
 export const PRODUCTION_ASSEMBLE_TOOL_NAME = 'production_assemble';
 const PRODUCTION_ID = /^[a-f0-9]{24}$/i;
 
-export type CutApi = ExportApi & Pick<ProductionsEditingApi, 'editor' | 'asset' | 'onChanged'>;
+export type CutApi = Pick<ProductionsEditingApi, 'editor' | 'asset' | 'onChanged'>;
 
 /** The production a finished, successful production_assemble call laid out, or null. */
 export function assembledProductionId(call: Pick<ChatToolCall, 'name' | 'status' | 'input' | 'preview'>) {
@@ -28,30 +28,6 @@ export function assembledProductionId(call: Pick<ChatToolCall, 'name' | 'status'
   const id = call.input.compositionId;
   return typeof id === 'string' && PRODUCTION_ID.test(id) ? id.toLowerCase() : null;
 }
-
-const exportDetail = (
-  id: string,
-  timeline: StudioTimeline
-): Pick<ProductionDetail, 'id' | 'outputs' | 'videoTracks'> => ({
-  id,
-  outputs: timeline.outputs,
-  videoTracks: timeline.tracks.flatMap(track =>
-    track.kind === 'video'
-      ? [
-          {
-            id: track.id,
-            enabled: track.enabled,
-            clips: track.clips.map(clip => ({
-              id: clip.id,
-              label: '',
-              startMs: clip.startMs,
-              durationMs: clip.durationMs,
-            })),
-          },
-        ]
-      : []
-  ),
-});
 
 function CutPlayer({ api, timeline, syncs }: { api: CutApi; timeline: StudioTimeline; syncs: number }) {
   const fileIds = useMemo(() => studioTimelineFileIds(timeline), [timeline]);
@@ -69,7 +45,12 @@ function CutPlayer({ api, timeline, syncs }: { api: CutApi; timeline: StudioTime
   }
   return (
     <Stack spacing={1}>
-      <Box sx={{ '& [data-testid="production-preview"]': { height: 'min(40vh, 320px)', minHeight: 180 } }}>
+      <Box
+        sx={{
+          position: 'relative',
+          '& [data-testid="production-preview"]': { height: 'min(40vh, 320px)', minHeight: 180 },
+        }}
+      >
         <TimelinePreview
           timeline={timeline}
           output={output}
@@ -77,30 +58,10 @@ function CutPlayer({ api, timeline, syncs }: { api: CutApi; timeline: StudioTime
           clock={clock}
           onSourceDuration={reportDuration}
         />
+        <PreviewSizeTag outputs={timeline.outputs} outputId={output.id} onChange={setOutputId} />
       </Box>
-      <Stack direction="row" spacing={1.5} alignItems="center" flexWrap="wrap" useFlexGap>
+      <Stack direction="row" spacing={1.5} alignItems="center">
         <PlaybackTransport clock={clock} durationMs={timeline.durationMs} />
-        {timeline.outputs.length > 1 && (
-          <Stack
-            direction="row"
-            spacing={0.5}
-            flexWrap="wrap"
-            useFlexGap
-            role="group"
-            aria-label="Preview size"
-            sx={{ minWidth: 0 }}
-          >
-            {timeline.outputs.map(candidate => (
-              <AspectButton
-                key={candidate.id}
-                ratio={candidate.aspectRatio}
-                selected={candidate.id === output.id}
-                onClick={() => setOutputId(candidate.id)}
-                testId={`production-preview-size-${aspectTestId(candidate.aspectRatio)}`}
-              />
-            ))}
-          </Stack>
-        )}
       </Stack>
     </Stack>
   );
@@ -129,18 +90,36 @@ function CutBody({ api, id }: { api: CutApi; id: string }) {
     );
   }
   if (!editor.state) return <CircularProgress size="sm" />;
-  const { timeline } = editor.state;
   return (
-    <Stack spacing={1.5}>
-      <CutPlayer key={editor.version} api={api} timeline={timeline} syncs={editor.syncs} />
-      <ExportPanel api={api} detail={exportDetail(id, timeline)} disabled={false} label="Export the cut" />
+    <Stack spacing={1.25}>
+      <CutPlayer key={editor.version} api={api} timeline={editor.state.timeline} syncs={editor.syncs} />
+      <Stack direction="row" spacing={1} justifyContent="flex-end">
+        <Button
+          size="sm"
+          variant="plain"
+          color="neutral"
+          onClick={() => openProduction({ id, stage: 'edit' })}
+          data-testid="production-cut-open-editor-btn"
+        >
+          Open in editor
+        </Button>
+        <Button
+          size="sm"
+          onClick={() => openProduction({ id, stage: 'export' })}
+          sx={{ bgcolor: studioColor('accent'), '&:hover': { bgcolor: studioColor('accent-hover') } }}
+          data-testid="studio-production-export-btn"
+        >
+          Export
+        </Button>
+      </Stack>
     </Stack>
   );
 }
 
 /**
- * The finished cut under a production_assemble result: the timeline preview player, then the editor's Export flow.
- * Mounted once scrolled near, so a long history of cuts does not load every clip at once.
+ * The finished cut under a production_assemble result: the timeline preview player, with Export and Open in editor
+ * taking the user to the production's editor. Mounted once scrolled near, so a long history of cuts does not load
+ * every clip at once.
  */
 export function ProductionCutCard({
   call,
