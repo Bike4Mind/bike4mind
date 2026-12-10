@@ -16755,13 +16755,12 @@ describe('prompt moderation', () => {
 
   it('throws ModerationThrottleError when a throttled user is over the rate limit', async () => {
     wireModMocks({ openaiKey: 'demo-key', guardrailId: null });
-    (service as any).user = {
-      // any: user is private
-      ...(service as any).user,
+    const internals = service as unknown as { user: IUserDocument; cacheRepository: unknown };
+    internals.user = {
+      ...internals.user,
       moderation: { status: 'throttled', throttledUntil: new Date(Date.now() + 60_000) },
-    };
-    (service as any).cacheRepository = {
-      // any: cacheRepository is private
+    } as IUserDocument;
+    internals.cacheRepository = {
       tryIncrementWithinLimitFixedWindow: vi.fn().mockResolvedValue({ success: false }),
     };
 
