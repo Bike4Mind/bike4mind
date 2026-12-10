@@ -346,9 +346,15 @@ function WorkspaceBody({
       <Tabs
         value={shown}
         onChange={(_, value) => typeof value === 'string' && onStageChange(value as ProductionStage)}
-        sx={{ bgcolor: 'transparent' }}
+        sx={{ bgcolor: 'transparent', overflow: 'visible' }}
       >
-        <TabList size="sm" variant="plain" aria-label="Production stages" data-testid="production-stage-tabs">
+        <TabList
+          size="sm"
+          variant="plain"
+          aria-label="Production stages"
+          sx={{ overflow: 'visible', pb: '2px' }}
+          data-testid="production-stage-tabs"
+        >
           {PRODUCTION_STAGES.map(value => (
             <Tab key={value} value={value} data-testid={`production-stage-tab-${value}`}>
               {PRODUCTION_STAGE_LABELS[value]}

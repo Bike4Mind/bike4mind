@@ -120,7 +120,7 @@ export function SizeChip({
           onClick={onClick}
           data-testid={testId}
           sx={{
-            minHeight: 30,
+            minHeight: 32,
             px: 1,
             border: '1px solid',
             borderColor: selected ? studioColor('accent') : studioColor('hairline'),

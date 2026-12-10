@@ -304,8 +304,13 @@ export function DirectButton({
         onClick={() => (open && onClose ? onClose() : void launcher.open())}
         sx={
           open
-            ? { flexShrink: 0 }
-            : { flexShrink: 0, bgcolor: studioColor('accent'), '&:hover': { bgcolor: studioColor('accent-hover') } }
+            ? { flexShrink: 0, minHeight: 32 }
+            : {
+                flexShrink: 0,
+                minHeight: 32,
+                bgcolor: studioColor('accent'),
+                '&:hover': { bgcolor: studioColor('accent-hover') },
+              }
         }
         data-testid="studio-production-direct-btn"
       >

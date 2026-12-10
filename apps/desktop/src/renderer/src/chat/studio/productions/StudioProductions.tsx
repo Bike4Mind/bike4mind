@@ -582,14 +582,18 @@ function TitleField({
         if (event.key === 'Enter') (event.target as HTMLInputElement).blur();
         if (event.key === 'Escape') setDraft(title);
       }}
+      size="sm"
       slotProps={{ input: { maxLength: 200, 'aria-label': 'Production title' } }}
-      sx={{ flex: 1, minWidth: 0, fontWeight: 600 }}
+      sx={{ flex: 1, minWidth: 120, minHeight: HEADER_CONTROL_HEIGHT, fontWeight: 600 }}
       data-testid="studio-production-title-input"
     />
   );
 }
 
 const PLANNING_FIELDSET_STYLE = { border: 0, padding: 0, margin: 0, minWidth: 0 } as const;
+
+/** Shared by every header control so the row has one centre line (px). */
+const HEADER_CONTROL_HEIGHT = 32;
 
 type AnyStatus = AutosaveStatus | FieldSaveStatus;
 
@@ -722,55 +726,75 @@ function ProductionEditor({
       kitStatus,
     ]);
     return (
-      <Stack direction="row" alignItems="center" spacing={1} useFlexGap flexWrap="wrap">
-        <IconButton
-          size="sm"
-          variant="plain"
-          color="neutral"
-          aria-label="Back to Productions"
-          onClick={() => (unsaveable ? setLeaving(true) : onBack())}
-          data-testid="studio-production-back-btn"
-        >
-          <ArrowLeftIcon />
-        </IconButton>
-        <Stack spacing={0.25} sx={{ flex: 1, minWidth: 0 }}>
-          <Stack direction="row" alignItems="center" spacing={1} sx={{ minWidth: 0 }}>
-            {detail ? (
-              <TitleField
-                title={detail.title}
-                disabled={production.saving}
-                onRename={title => void production.rename(title).then(saved)}
-              />
-            ) : (
-              <Typography level="title-lg" sx={{ color: studioColor('text-strong') }}>
-                Production
-              </Typography>
-            )}
-            {detail && (
-              <Typography
-                level="body-xs"
-                noWrap
-                sx={{ color: status.danger ? studioColor('danger') : studioColor('text-muted'), minWidth: 0 }}
-                data-testid="studio-production-save-status"
-              >
-                {status.text}
-              </Typography>
-            )}
-          </Stack>
+      <Stack
+        direction="row"
+        alignItems="center"
+        columnGap={1.5}
+        rowGap={1}
+        useFlexGap
+        flexWrap="wrap"
+        data-testid="studio-production-header"
+      >
+        <Stack direction="row" alignItems="center" columnGap={1} useFlexGap sx={{ flex: '1 1 360px', minWidth: 0 }}>
+          <IconButton
+            size="sm"
+            variant="plain"
+            color="neutral"
+            aria-label="Back to Productions"
+            onClick={() => (unsaveable ? setLeaving(true) : onBack())}
+            sx={{ minHeight: HEADER_CONTROL_HEIGHT, minWidth: HEADER_CONTROL_HEIGHT, flexShrink: 0 }}
+            data-testid="studio-production-back-btn"
+          >
+            <ArrowLeftIcon />
+          </IconButton>
+          {detail ? (
+            <TitleField
+              title={detail.title}
+              disabled={production.saving}
+              onRename={title => void production.rename(title).then(saved)}
+            />
+          ) : (
+            <Typography level="title-lg" sx={{ flex: 1, color: studioColor('text-strong') }}>
+              Production
+            </Typography>
+          )}
           {detail && (
-            <Typography level="body-xs" sx={{ color: studioColor('text-muted') }} data-testid="studio-production-meta">
+            <Typography
+              level="body-xs"
+              noWrap
+              sx={{ color: studioColor('text-muted'), flexShrink: 0 }}
+              data-testid="studio-production-meta"
+            >
               {templateLabel(detail.template)}, {formatSeconds(parts?.durationMs ?? detail.durationMs)}
             </Typography>
           )}
+          {detail && (
+            <Typography
+              level="body-xs"
+              noWrap
+              sx={{
+                color: status.danger ? studioColor('danger') : studioColor('text-muted'),
+                minWidth: 0,
+                flexShrink: 1,
+              }}
+              data-testid="studio-production-save-status"
+            >
+              {status.text}
+            </Typography>
+          )}
         </Stack>
-        {parts?.sizes}
-        {detail && direct && (
-          <DirectButton
-            launcher={launcher}
-            disabled={production.saving || panelRunning}
-            open={directSessionId !== null}
-            onClose={closeDirect}
-          />
+        {(parts?.sizes || (detail && direct)) && (
+          <Stack direction="row" alignItems="center" columnGap={1.5} useFlexGap sx={{ flexShrink: 0, ml: 'auto' }}>
+            {parts?.sizes}
+            {detail && direct && (
+              <DirectButton
+                launcher={launcher}
+                disabled={production.saving || panelRunning}
+                open={directSessionId !== null}
+                onClose={closeDirect}
+              />
+            )}
+          </Stack>
         )}
       </Stack>
     );
