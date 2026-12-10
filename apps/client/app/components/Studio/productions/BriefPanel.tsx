@@ -1,4 +1,5 @@
-import { Button, Input, Stack } from '@mui/joy';
+import { useState, type ReactNode } from 'react';
+import { Input, Stack } from '@mui/joy';
 import {
   STUDIO_COMPOSITION_LIMITS,
   type StudioCompositionBrief,
@@ -6,10 +7,11 @@ import {
   type StudioCompositionTemplate,
 } from '@bike4mind/common';
 import { StudioPanel, StudioSectionLabel } from '../design/StudioPanel';
-import FieldSaveStatus from './FieldSaveStatus';
-import LibraryThumb from './LibraryThumb';
-import { useFieldAutosave } from './useFieldAutosave';
-import { useLibraryPicker } from './useLibraryPicker';
+import ProductPhotoField from './ProductPhotoField';
+import { useFieldAutosave, useReportDirty } from './useFieldAutosave';
+
+/** The dirty key of a product photo upload in flight; the editor holds Direct while it is set. */
+export const PRODUCT_PHOTO_UPLOAD_KEY = 'brief-product-photo';
 
 type BriefTextField = 'summary' | 'audience' | 'callToAction' | 'tone';
 
@@ -75,23 +77,23 @@ const withField = <Key extends keyof StudioCompositionBrief>(
  * The production's brief, shaped by its template: for an ad the one-line idea, who it is for, the call to action
  * and the product photo; for a short film its premise and tone.
  */
-const BriefPanel = ({ composition }: { composition: StudioCompositionResponse }) => {
-  const { value: brief, set, status } = useFieldAutosave(composition.id, 'brief', composition.brief);
+const BriefPanel = ({
+  composition,
+  length,
+}: {
+  composition: StudioCompositionResponse;
+  /** The timeline's Length field, placed after the text fields. */
+  length?: ReactNode;
+}) => {
+  const { value: brief, set } = useFieldAutosave(composition.id, 'brief', composition.brief);
   const layout = BRIEF_LAYOUTS[composition.template] ?? AD_LAYOUT;
-  const { pick, picker } = useLibraryPicker();
-
-  const pickProductPhoto = () =>
-    pick({
-      filter: { mode: 'locked', type: 'image' },
-      onPicked: ([file]) => file && set(current => withField(current, 'productFileId', file.id)),
-    });
+  // An upload in flight counts as unsaved, so Direct waits and closing the tab asks first.
+  const [photoUploading, setPhotoUploading] = useState(false);
+  useReportDirty(PRODUCT_PHOTO_UPLOAD_KEY, photoUploading);
 
   return (
     <StudioPanel testId="production-brief-panel" aria-label="Brief">
-      <Stack direction="row" alignItems="center">
-        <StudioSectionLabel>Brief</StudioSectionLabel>
-        <FieldSaveStatus status={status} testId="production-brief-save-status" />
-      </Stack>
+      <StudioSectionLabel>Brief</StudioSectionLabel>
       {layout.textFields.map(({ field, label, placeholder, maxLength }) => (
         <Stack key={field} spacing={0.5}>
           <StudioSectionLabel htmlFor={`production-brief-${field}`}>{label}</StudioSectionLabel>
@@ -105,29 +107,19 @@ const BriefPanel = ({ composition }: { composition: StudioCompositionResponse })
           />
         </Stack>
       ))}
+      {length && <Stack sx={{ maxWidth: 160 }}>{length}</Stack>}
       {layout.productPhoto && (
         <Stack spacing={0.5}>
           <StudioSectionLabel>Product photo</StudioSectionLabel>
-          <Stack direction="row" spacing={1} alignItems="center">
-            {brief.productFileId && (
-              <LibraryThumb
-                fileId={brief.productFileId}
-                testId="production-brief-product-photo"
-                onRemove={() => set(current => withField(current, 'productFileId', ''))}
-              />
-            )}
-            <Button
-              size="sm"
-              variant="outlined"
-              onClick={pickProductPhoto}
-              data-testid="production-brief-product-photo-btn"
-            >
-              {brief.productFileId ? 'Replace' : 'Choose from Library'}
-            </Button>
-          </Stack>
+          <ProductPhotoField
+            fileId={brief.productFileId ?? null}
+            pickLabels={{ empty: 'Choose from Library', set: 'Replace' }}
+            onChange={photo => set(current => withField(current, 'productFileId', photo?.id ?? ''))}
+            onBusyChange={setPhotoUploading}
+            testIdPrefix="production-brief-product-photo"
+          />
         </Stack>
       )}
-      {picker}
     </StudioPanel>
   );
 };
