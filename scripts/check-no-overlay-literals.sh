@@ -10,8 +10,9 @@
 # Entries are exact paths, or `re:<ERE>` for a full-path regex; blank lines and
 # lines starting with # are ignored.
 #
-# Third-party content that is not ours to change is skipped by SKIP_DIRS and
-# BENIGN_RE below instead of being allowlisted.
+# Two vendored bundles (SKIP_FILES) and a few known false-positive tokens
+# (BENIGN_RE, LOCK_BENIGN_RE) are exempted from the content scan below instead
+# of being allowlisted. A candidate file that cannot be read or stripped fails.
 #
 # Usage: check-no-overlay-literals.sh [--list]
 #   --list  print every tracked path that currently matches (after the skips),
@@ -26,38 +27,54 @@ PATTERN=$(printf '%s' "$PATTERN_B64" | base64 -d)
 ALLOWLIST="scripts/overlay-literals-allowlist.txt"
 
 # Content scan exclusions, kept here rather than in the allowlist (which may only
-# shrink). Path names are still checked everywhere, including inside SKIP_DIRS.
-# Vendored third-party bundles:
-SKIP_DIRS=(apps/client/public/scalar/ apps/client/public/static/lib/)
-# Known third-party / false-positive tokens, stripped before a file is re-tested,
-# so a real literal elsewhere in the same file still fails. The lockfile
-# integrity hashes are random base64 that can spell a short term. Root
-# pnpm-lock.yaml is also covered by scripts/check-no-overlay-lockfile.sh.
-BENIGN_RE='asn1-x509-post-quan[t]um|POT[I]ONQUEST|integrity: sha[0-9]+-[A-Za-z0-9+/=]+'
+# shrink). Path names are still checked everywhere, including for SKIP_FILES.
+# Vendored third-party bundles, exact paths:
+SKIP_FILES=(apps/client/public/scalar/scalar.standalone.js apps/client/public/static/lib/mathjs@11.x.js)
+# Known false-positive tokens (a third-party package name and a first-party env
+# var name), stripped before a file is re-tested, so a real literal elsewhere in
+# the same file still fails.
+BENIGN_RE='asn1-x509-post-quan[t]um|POT[I]ONQUEST'
+# pnpm-lock.yaml only: integrity hashes are random base64 that can spell a short
+# term. Anchored on the closing brace so text glued after a hash is not stripped.
+LOCK_BENIGN_RE='integrity: sha[0-9]+-[A-Za-z0-9+/]+=*[}]'
 
+# Prints each content-matching path. Fails closed: a candidate whose content
+# cannot be read, stripped or re-tested is printed as a match.
 content_matches() {
-  local excludes=() d path stripped
-  for d in ${SKIP_DIRS[@]+"${SKIP_DIRS[@]}"}; do excludes+=(":(exclude)$d"); done
-  { git grep -lIE -e "$PATTERN" -- . ${excludes[@]+"${excludes[@]}"} || true; } |
-    while IFS= read -r path; do
-      [ -z "$path" ] && continue
-      # Captured first: piping sed into `grep -q` can SIGPIPE sed and, under
-      # pipefail, read a real match as a miss.
-      stripped=$(sed -E "s#${BENIGN_RE}##g" "$path")
-      grep -qE -e "$PATTERN" <<< "$stripped" && printf '%s\n' "$path"
-    done || true
+  local excludes=() f path re stripped rc=0 list
+  for f in ${SKIP_FILES[@]+"${SKIP_FILES[@]}"}; do excludes+=(":(exclude,literal)$f"); done
+  list=$(mktemp)
+  # C locale throughout: in a UTF-8 locale, regex matching and BSD sed skip or
+  # reject bytes that are not valid UTF-8, which would drop a real match.
+  LC_ALL=C git -c core.quotePath=false grep -z -lIE -e "$PATTERN" -- . ${excludes[@]+"${excludes[@]}"} > "$list" || rc=$?
+  if [ "$rc" -gt 1 ]; then
+    rm -f "$list"
+    echo "ERROR: git grep failed with exit $rc" >&2
+    return 2
+  fi
+  while IFS= read -r -d '' path; do
+    re=$BENIGN_RE
+    case "$path" in pnpm-lock.yaml | */pnpm-lock.yaml) re+="|$LOCK_BENIGN_RE" ;; esac
+    if stripped=$(LC_ALL=C sed -E "s#${re}##g" "./$path"); then
+      rc=0
+      LC_ALL=C grep -qE -e "$PATTERN" <<< "$stripped" || rc=$?
+      [ "$rc" -eq 1 ] && continue
+    fi
+    printf '%s\n' "$path"
+  done < "$list"
+  rm -f "$list"
 }
 
 all_matches() {
-  {
-    content_matches
-    git ls-files | grep -E -e "$PATTERN" || true
-  } | sort -u
+  local content names
+  content=$(content_matches) || return
+  names=$(git -c core.quotePath=false ls-files | LC_ALL=C grep -E -e "$PATTERN" || true)
+  printf '%s\n%s\n' "$content" "$names" | grep -v '^$' | sort -u || true
 }
 
 if [ "${1:-}" = "--list" ]; then
   all_matches
-  exit 0
+  exit
 fi
 
 patterns=()

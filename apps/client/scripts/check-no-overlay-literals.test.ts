@@ -22,7 +22,12 @@ afterAll(() => {
 });
 
 // Runs the guard in a scratch git repo so it never inspects the real checkout.
-const runGuard = (files: Record<string, string>, allowlist: string[], args: string[] = []) => {
+const runGuard = (
+  files: Record<string, string | Buffer>,
+  allowlist: string[],
+  args: string[] = [],
+  env: NodeJS.ProcessEnv = process.env
+) => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'overlay-literals-'));
   tempDirs.push(root);
   fs.mkdirSync(path.join(root, 'scripts'));
@@ -35,7 +40,11 @@ const runGuard = (files: Record<string, string>, allowlist: string[], args: stri
   const git = (...a: string[]) => spawnSync('git', a, { cwd: root, encoding: 'utf8' });
   git('init', '-q');
   git('add', '-A');
-  const res = spawnSync('bash', ['scripts/check-no-overlay-literals.sh', ...args], { cwd: root, encoding: 'utf8' });
+  const res = spawnSync('bash', ['scripts/check-no-overlay-literals.sh', ...args], {
+    cwd: root,
+    encoding: 'utf8',
+    env,
+  });
   return { status: res.status, out: res.stdout + res.stderr };
 };
 
@@ -93,13 +102,22 @@ describe('check-no-overlay-literals.sh', () => {
     expect(partial.status).toBe(1);
   });
 
-  it('skips content inside a vendored dir but still fails the same literal elsewhere', () => {
+  it('skips content of the exact vendored bundles but still fails the same literal elsewhere', () => {
     const literal = `const x = '${WORD}';\n`;
-    expect(runGuard({ 'apps/client/public/scalar/s.js': literal }, ['# empty']).status).toBe(0);
-    expect(runGuard({ 'apps/client/public/static/lib/m.js': literal }, ['# empty']).status).toBe(0);
+    expect(runGuard({ 'apps/client/public/scalar/scalar.standalone.js': literal }, ['# empty']).status).toBe(0);
+    expect(runGuard({ 'apps/client/public/static/lib/mathjs@11.x.js': literal }, ['# empty']).status).toBe(0);
     const { status, out } = runGuard({ 'apps/client/public/s.js': literal }, ['# empty']);
     expect(status).toBe(1);
     expect(out).toContain('apps/client/public/s.js');
+  });
+
+  it('still scans other files next to the vendored bundles', () => {
+    const literal = `const x = '${WORD}';\n`;
+    for (const name of ['apps/client/public/scalar/README.md', 'apps/client/public/static/lib/d3@7.x.js']) {
+      const { status, out } = runGuard({ [name]: literal }, ['# empty']);
+      expect(status).toBe(1);
+      expect(out).toContain(name);
+    }
   });
 
   it('still fails a path-name match inside a vendored dir', () => {
@@ -129,9 +147,50 @@ describe('check-no-overlay-literals.sh', () => {
     expect(out).toContain('pnpm-lock.yaml');
   });
 
+  it('strips integrity hashes only in lockfiles', () => {
+    const line = `integrity: sha1-${WORD}}\n`;
+    expect(runGuard({ 'pnpm-lock.yaml': line }, ['# empty']).status).toBe(0);
+    const { status, out } = runGuard({ 'src/notes.txt': line }, ['# empty']);
+    expect(status).toBe(1);
+    expect(out).toContain('src/notes.txt');
+  });
+
+  it('does not strip a literal glued after a lockfile integrity hash', () => {
+    const { status } = runGuard({ 'pnpm-lock.yaml': `integrity: sha512-abc=${WORD}\n` }, ['# empty']);
+    expect(status).toBe(1);
+  });
+
+  it('fails a content match in a file with a non-ASCII path', () => {
+    const name = 'src/caf\u00e9.ts';
+    const { status, out } = runGuard({ [name]: `const x = '${WORD}';\n` }, ['# empty']);
+    expect(status).toBe(1);
+    expect(out).toContain(name);
+  });
+
+  it('fails a content match in a file that is not valid UTF-8', () => {
+    const latin1 = Buffer.from(`caf\u00e9 '${WORD}'\n`, 'latin1');
+    const { status, out } = runGuard({ 'src/latin1.txt': latin1 }, ['# empty']);
+    expect(status).toBe(1);
+    expect(out).toContain('src/latin1.txt');
+  });
+
+  it('fails closed when a candidate cannot be stripped', () => {
+    const realSed = spawnSync('sh', ['-c', 'command -v sed'], { encoding: 'utf8' }).stdout.trim();
+    const shimDir = fs.mkdtempSync(path.join(os.tmpdir(), 'overlay-literals-sed-'));
+    tempDirs.push(shimDir);
+    fs.writeFileSync(path.join(shimDir, 'sed'), `#!/bin/sh\ncase "$1" in -E) exit 4 ;; esac\nexec ${realSed} "$@"\n`, {
+      mode: 0o755,
+    });
+    const env = { ...process.env, PATH: `${shimDir}${path.delimiter}${process.env.PATH ?? ''}` };
+    const key = ['POT', 'ION', 'QUEST'].join('');
+    const { status, out } = runGuard({ 'src/secrets.ts': `${key}\n` }, ['# empty'], [], env);
+    expect(status).toBe(1);
+    expect(out).toContain('src/secrets.ts');
+  });
+
   it('--list omits skipped and benign-only files', () => {
     const files = {
-      'apps/client/public/scalar/s.js': `'${WORD}'\n`,
+      'apps/client/public/scalar/scalar.standalone.js': `'${WORD}'\n`,
       'src/secrets.ts': `${['POT', 'ION', 'QUEST'].join('')}\n`,
       'src/a.ts': `const x = '${WORD}';\n`,
     };
