@@ -13,6 +13,9 @@ const contents = vi.hoisted(() => {
   const state = {
     handlers: new Map<string, Handler[]>(),
     url: '',
+    /** The main frame's origin when it is not the url's, e.g. "null" on Chromium's error page. */
+    frameOrigin: undefined as string | undefined,
+    crashed: false,
     loadingMainFrame: false,
     /** Urls of the frames below the top one. */
     subframes: [] as string[],
@@ -79,8 +82,10 @@ vi.mock('electron', () => {
       isDestroyed: () => destroyed,
       getURL: () => contents.url,
       get mainFrame() {
-        return { framesInSubtree: [contents.url, ...contents.subframes].map(url => ({ url })) };
+        const origin = contents.frameOrigin ?? (URL.canParse(contents.url) ? new URL(contents.url).origin : 'null');
+        return { origin, framesInSubtree: [contents.url, ...contents.subframes].map(url => ({ url })) };
       },
+      isCrashed: () => contents.crashed,
       getTitle: () => 'Title',
       isLoading: () => contents.loadingMainFrame,
       isLoadingMainFrame: () => contents.loadingMainFrame,
@@ -225,9 +230,76 @@ describe('BrowserManager page deadlines', () => {
     contents.stops = 0;
     contents.load = () => Promise.resolve();
     contents.script = () => Promise.resolve(null);
+    contents.frameOrigin = undefined;
+    contents.crashed = false;
   });
   afterEach(() => {
     vi.useRealTimers();
+  });
+
+  const ELECTRON_THREW = new Error(
+    'Script failed to execute, this normally means an error was thrown. Check the renderer console for the error.'
+  );
+
+  it("fails a load that ended on Chromium's error page instead of reading it", async () => {
+    const page = await openPage();
+    contents.load = url => {
+      contents.url = url;
+      contents.frameOrigin = 'null';
+      contents.emit('did-fail-load', -102, 'ERR_CONNECTION_REFUSED', url, true);
+      return Promise.reject(new Error(`ERR_CONNECTION_REFUSED (-102) loading '${url}'`));
+    };
+
+    await expect(page.navigate('http://localhost:3005/login')).rejects.toThrow(
+      /^http:\/\/localhost:3005\/login could not be loaded: ERR_CONNECTION_REFUSED\. Load it again with browser_navigate/
+    );
+  });
+
+  it('names the failed load when a script finds the error page, and recovers once a load succeeds', async () => {
+    const page = await openPage();
+    contents.url = 'http://localhost:3005/login';
+    contents.frameOrigin = 'null';
+    contents.emit('did-fail-load', -102, 'ERR_CONNECTION_REFUSED', contents.url, true);
+    contents.script = () => Promise.reject(ELECTRON_THREW);
+
+    await expect(page.evaluate('1')).rejects.toThrow(
+      'There is no page to read: http://localhost:3005/login could not be loaded: ERR_CONNECTION_REFUSED. Load it again'
+    );
+
+    contents.load = url => {
+      contents.url = url;
+      contents.frameOrigin = undefined;
+      contents.emit('did-navigate', url, 200);
+      return Promise.resolve();
+    };
+    contents.script = () => Promise.resolve('read');
+    await expect(page.navigate('http://localhost:3005/login')).resolves.toMatchObject({ status: 200 });
+    await expect(page.evaluate('1')).resolves.toBe('read');
+  });
+
+  it('says a page crashed rather than passing on the opaque script error', async () => {
+    const page = await openPage();
+    contents.crashed = true;
+    contents.script = () => Promise.reject(ELECTRON_THREW);
+
+    await expect(page.snapshot(1000)).rejects.toThrow(/^The page crashed\. Load it again with browser_navigate/);
+  });
+
+  it('reports the origin guard plainly when Electron hides its message', async () => {
+    const page = await openPage();
+    contents.script = async () => {
+      contents.frameOrigin = 'https://mail.example.com';
+      throw ELECTRON_THREW;
+    };
+
+    await expect(page.evaluate('1')).rejects.toThrow(/changed origin before this step/);
+  });
+
+  it('passes on a script error from a page that is where it should be', async () => {
+    const page = await openPage();
+    contents.script = () => Promise.reject(ELECTRON_THREW);
+
+    await expect(page.evaluate('1')).rejects.toBe(ELECTRON_THREW);
   });
 
   /** Held until stop(), which is how Electron treats a script behind a load that never ends. */

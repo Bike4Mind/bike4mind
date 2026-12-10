@@ -60,6 +60,11 @@ const EVALUATE_TIMEOUT_MS = 30_000;
 /** How long a script held by a load gets to run once that load is stopped. Measured at under 10ms. */
 const STOP_RELEASE_MS = 2_000;
 const CAPTURE_TIMEOUT_MS = 15_000;
+/** How Electron words any exception a page script throws, whatever the exception said. */
+const ELECTRON_SCRIPT_THREW = 'Script failed to execute';
+const ORIGIN_CHANGED = 'The page changed origin before this step could run. Read the new page before retrying.';
+const LOAD_FAILED_HINT =
+  'Load it again with browser_navigate once it answers; if it is a local dev server, check that it is still running.';
 const CAPTURE_FAILED =
   'Could not capture a screenshot of this page. browser_snapshot still reads its text and elements; ' +
   "if a picture is needed, ask the user to open this conversation's browser pane, then try browser_screenshot again.";
@@ -469,6 +474,7 @@ class ElectronPage implements BrowserPage {
 
   async navigate(url: string): Promise<{ url: string; title: string; status?: number; stillLoading?: boolean }> {
     this.lastStatus = undefined;
+    this.lastError = '';
     const commitsBefore = this.commits;
     let loaded: unknown;
     try {
@@ -476,6 +482,9 @@ class ElectronPage implements BrowserPage {
     } catch (err) {
       // A redirect aborts the first load but still lands somewhere; only fail if it landed nowhere.
       if (!hasContent(this.currentUrl())) throw err;
+      // A load that failed outright (did-fail-load, never for an abort) leaves Chromium's error
+      // page under the url asked for, where no page script can run.
+      if (this.lastError) throw new Error(`${this.lastError}. ${LOAD_FAILED_HINT}`);
     }
     if (loaded === TIMED_OUT) {
       // Stopped rather than left running: Electron holds every page script until the main frame
@@ -527,8 +536,10 @@ class ElectronPage implements BrowserPage {
     const contents = this.contents;
     // Chromium may defer execution until a navigation finishes; bind the code to this call's origin.
     const origin = new URL(contents.getURL()).origin;
-    const guarded = `(() => { if (location.origin !== ${JSON.stringify(origin)}) throw new Error("The page changed origin before this step could run. Read the new page before retrying."); return (${code}); })()`;
-    const run = contents.executeJavaScript(guarded, userGesture) as Promise<T>;
+    const guarded = `(() => { if (location.origin !== ${JSON.stringify(origin)}) throw new Error(${JSON.stringify(ORIGIN_CHANGED)}); return (${code}); })()`;
+    const run = (contents.executeJavaScript(guarded, userGesture) as Promise<T>).catch((error: unknown) => {
+      throw this.scriptFailure(error, origin);
+    });
     const first = await within(run, timeoutMs);
     if (first !== TIMED_OUT) return first;
     if (!contents.isDestroyed() && contents.isLoadingMainFrame()) {
@@ -542,6 +553,25 @@ class ElectronPage implements BrowserPage {
         'running its own scripts. If this was an action it may still happen once the page recovers. ' +
         'Load the page again with browser_navigate, or try a different one.'
     );
+  }
+
+  /**
+   * Electron reports anything a page script throws as one opaque message. Said plainly instead
+   * when the page is not one a script can run in: crashed, Chromium's error page after a failed
+   * load (origin "null"), or another origin than the one the call was bound to.
+   */
+  private scriptFailure(error: unknown, origin: string): unknown {
+    if (!(error instanceof Error) || !error.message.startsWith(ELECTRON_SCRIPT_THREW)) return error;
+    const contents = this.webContents;
+    if (contents.isDestroyed()) return new Error('The browser was closed.');
+    if (contents.isCrashed()) return new Error(`The page crashed. ${LOAD_FAILED_HINT}`);
+    const frameOrigin = contents.mainFrame.origin;
+    if (frameOrigin === 'null') {
+      const reason = this.lastError || `${this.currentUrl()} did not load`;
+      return new Error(`There is no page to read: ${reason}. ${LOAD_FAILED_HINT}`);
+    }
+    if (frameOrigin !== origin) return new Error(ORIGIN_CHANGED);
+    return error;
   }
 
   async back(): Promise<void> {
