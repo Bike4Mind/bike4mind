@@ -22,8 +22,6 @@ apps/client/pages/api/sessions/[id]/__tests__/surface.test.ts
 apps/client/pages/api/sessions/[id]/chat/[messageId]/__tests__/fork.targetSurface.test.ts
 apps/client/pages/api/sessions/[id]/chat/[messageId]/__tests__/snip.targetSurface.test.ts
 apps/client/pages/api/v1/sessions/__tests__/create-surface-entitlement.test.ts
-apps/client/public/scalar/scalar.standalone.js
-apps/client/public/static/lib/mathjs@11.x.js
 apps/client/scripts/copy-highs-wasm.mjs
 apps/client/scripts/resolve-highs-wasm.mjs
 apps/client/server/dataLakes/resolveAccessibleLakes.test.ts
@@ -94,10 +92,7 @@ packages/scripts/src/selfhostParityPolicy.ts
 packages/server-utils/src/dataLakes/grantingLakes.test.ts
 packages/server-utils/src/utils/dlqRegistry.test.ts
 packages/server-utils/src/utils/dlqRegistry.ts
-pnpm-lock.yaml
 pnpm-workspace.yaml
 sst.config.ts
 apps/client/app/components/admin/__tests__/adminSettingsGrouping.test.ts
-apps/client/server/managers/systemSecretsManager.ts
-docs-site/pnpm-lock.yaml
 packages/scripts/migrate/migrations/20260911000000_drop-dead-feature-default-settings.ts

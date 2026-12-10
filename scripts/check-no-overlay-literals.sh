@@ -10,8 +10,12 @@
 # Entries are exact paths, or `re:<ERE>` for a full-path regex; blank lines and
 # lines starting with # are ignored.
 #
+# Third-party content that is not ours to change is skipped by SKIP_DIRS and
+# BENIGN_RE below instead of being allowlisted.
+#
 # Usage: check-no-overlay-literals.sh [--list]
-#   --list  print every tracked path that currently matches, one per line
+#   --list  print every tracked path that currently matches (after the skips),
+#           one per line
 
 set -euo pipefail
 
@@ -21,9 +25,32 @@ PATTERN_B64='KFtvT11bcFBdW3RUXVtpSV1baEhdW2FBXVtzU11baEhdW2lJXXxbcVFdW3VVXVthQV1
 PATTERN=$(printf '%s' "$PATTERN_B64" | base64 -d)
 ALLOWLIST="scripts/overlay-literals-allowlist.txt"
 
+# Content scan exclusions, kept here rather than in the allowlist (which may only
+# shrink). Path names are still checked everywhere, including inside SKIP_DIRS.
+# Vendored third-party bundles:
+SKIP_DIRS=(apps/client/public/scalar/ apps/client/public/static/lib/)
+# Known third-party / false-positive tokens, stripped before a file is re-tested,
+# so a real literal elsewhere in the same file still fails. The lockfile
+# integrity hashes are random base64 that can spell a short term. Root
+# pnpm-lock.yaml is also covered by scripts/check-no-overlay-lockfile.sh.
+BENIGN_RE='asn1-x509-post-quan[t]um|POT[I]ONQUEST|integrity: sha[0-9]+-[A-Za-z0-9+/=]+'
+
+content_matches() {
+  local excludes=() d path stripped
+  for d in ${SKIP_DIRS[@]+"${SKIP_DIRS[@]}"}; do excludes+=(":(exclude)$d"); done
+  { git grep -lIE -e "$PATTERN" -- . ${excludes[@]+"${excludes[@]}"} || true; } |
+    while IFS= read -r path; do
+      [ -z "$path" ] && continue
+      # Captured first: piping sed into `grep -q` can SIGPIPE sed and, under
+      # pipefail, read a real match as a miss.
+      stripped=$(sed -E "s#${BENIGN_RE}##g" "$path")
+      grep -qE -e "$PATTERN" <<< "$stripped" && printf '%s\n' "$path"
+    done || true
+}
+
 all_matches() {
   {
-    git grep -lIE -e "$PATTERN" -- . || true
+    content_matches
     git ls-files | grep -E -e "$PATTERN" || true
   } | sort -u
 }

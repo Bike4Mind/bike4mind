@@ -93,6 +93,53 @@ describe('check-no-overlay-literals.sh', () => {
     expect(partial.status).toBe(1);
   });
 
+  it('skips content inside a vendored dir but still fails the same literal elsewhere', () => {
+    const literal = `const x = '${WORD}';\n`;
+    expect(runGuard({ 'apps/client/public/scalar/s.js': literal }, ['# empty']).status).toBe(0);
+    expect(runGuard({ 'apps/client/public/static/lib/m.js': literal }, ['# empty']).status).toBe(0);
+    const { status, out } = runGuard({ 'apps/client/public/s.js': literal }, ['# empty']);
+    expect(status).toBe(1);
+    expect(out).toContain('apps/client/public/s.js');
+  });
+
+  it('still fails a path-name match inside a vendored dir', () => {
+    const name = `apps/client/public/scalar/${WORD}.js`;
+    const { status, out } = runGuard({ [name]: 'plain\n' }, ['# empty']);
+    expect(status).toBe(1);
+    expect(out).toContain(name);
+  });
+
+  it('passes files whose only matches are known third-party tokens', () => {
+    const dep = ['asn1-x509-post-', WORD].join('');
+    const key = ['POT', 'ION', 'QUEST_API_KEY'].join('');
+    const short = ['Q', 'Ubo'].join('');
+    const files = {
+      'pnpm-lock.yaml': `  '@peculiar/${dep}@2.10.0':\n`,
+      'src/secrets.ts': `  ${key}: {\n`,
+      'docs-site/pnpm-lock.yaml': `    resolution: {integrity: sha512-aS9s${short}D+9p/Q==}\n`,
+    };
+    expect(runGuard(files, ['# empty']).status).toBe(0);
+  });
+
+  it('fails a file that has a known token and a real literal on another line', () => {
+    const dep = ['asn1-x509-post-', WORD].join('');
+    const files = { 'pnpm-lock.yaml': `  '@peculiar/${dep}@2.10.0':\n  '@acme/${WORD}-sdk@1.0.0':\n` };
+    const { status, out } = runGuard(files, ['# empty']);
+    expect(status).toBe(1);
+    expect(out).toContain('pnpm-lock.yaml');
+  });
+
+  it('--list omits skipped and benign-only files', () => {
+    const files = {
+      'apps/client/public/scalar/s.js': `'${WORD}'\n`,
+      'src/secrets.ts': `${['POT', 'ION', 'QUEST'].join('')}\n`,
+      'src/a.ts': `const x = '${WORD}';\n`,
+    };
+    const { status, out } = runGuard(files, [], ['--list']);
+    expect(status).toBe(0);
+    expect(out.trim()).toBe('src/a.ts');
+  });
+
   it('--list prints matching paths without consulting the allowlist', () => {
     const { status, out } = runGuard({ 'src/a.ts': `const x = '${WORD}';\n`, 'b.txt': 'ok\n' }, [], ['--list']);
     expect(status).toBe(0);
