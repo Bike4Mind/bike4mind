@@ -22,6 +22,7 @@ import { gearsMenuDot, useGearsNavSignal } from '@client/app/hooks/useVisibleGea
 import { inviteBlue, rewardGreen } from '@client/app/components/common/gearRewardStyles';
 import { SessionHandoffButton } from '@client/app/components/Session/SessionHandoff';
 import { coachTopBar } from '@client/app/components/tutorial/coachCover';
+import TemporaryChatMarker from '@client/app/components/Session/TemporaryChatMarker';
 import TemporaryChatToggle from '@client/app/components/Session/TemporaryChatToggle';
 
 const NotebookHeader = () => {
@@ -139,6 +140,7 @@ const NotebookHeader = () => {
             className="notebook-header-buttons-container"
             sx={{ display: 'flex', alignItems: 'center', gap: 2, flexShrink: 0 }}
           >
+            <TemporaryChatMarker variant="icon" />
             <SearchBarWithToggle handleChange={setSearch} value={search} placeHolder={t('search')} />
             <SessionHandoffButton compact key={headerSession.id} sessionId={headerSession.id} />
 

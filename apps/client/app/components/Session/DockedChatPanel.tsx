@@ -5,6 +5,7 @@ import { Box, IconButton, Tooltip, Typography } from '@mui/joy';
 import CloseIcon from '@mui/icons-material/Close';
 import useSessionLayout, { setSessionLayout } from '@client/app/hooks/useSessionLayout';
 import ChatPanelControls, { chatHeaderToolButtonSx } from './ChatPanelControls';
+import TemporaryChatMarker from './TemporaryChatMarker';
 import type { GetCopyMarkdown } from './useCopySessionMarkdown';
 import { adminSurfaceExcludeProps } from '@client/app/utils/themes/customizations/adminSkin';
 
@@ -77,6 +78,7 @@ const DockedChatPanel: React.FC<DockedChatPanelProps> = ({ children, headerActio
               AI Chat
             </Typography>
           )}
+          <TemporaryChatMarker />
         </Box>
 
         <Box sx={{ display: 'flex', alignItems: 'center', gap: '8px' }}>

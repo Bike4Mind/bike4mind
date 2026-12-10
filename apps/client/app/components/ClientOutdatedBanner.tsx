@@ -4,6 +4,7 @@ import Box from '@mui/joy/Box';
 import Button from '@mui/joy/Button';
 import RefreshRounded from '@mui/icons-material/RefreshRounded';
 import { useClientOutdatedStore } from '@client/app/stores/useClientOutdatedStore';
+import { useTemporaryChatPillAnchor } from '@client/app/stores/useTemporaryChatPillAnchor';
 import { PRIMARY_GLASS_BORDER, primaryGlassFill } from '@client/app/components/common/primaryGlass';
 
 /**
@@ -13,6 +14,8 @@ import { PRIMARY_GLASS_BORDER, primaryGlassFill } from '@client/app/components/c
  */
 export const ClientOutdatedBanner = () => {
   const outdated = useClientOutdatedStore(state => state.outdated);
+  // A started temporary chat holds the top bar's centre with its pill; drop below it instead of covering it.
+  const pillAnchor = useTemporaryChatPillAnchor(state => state.anchor);
 
   if (!outdated) return null;
 
@@ -25,17 +28,20 @@ export const ClientOutdatedBanner = () => {
       data-testid="client-outdated-banner"
       sx={theme => ({
         position: 'fixed',
-        top: 12,
-        left: '50%',
+        top: pillAnchor ? pillAnchor.bottom + 8 : 12,
+        left: pillAnchor ? pillAnchor.centerX : '50%',
         transform: 'translateX(-50%)',
         zIndex: 10000,
         width: '100%',
         // Sized to the current label; recheck if the copy changes.
-        maxWidth: 270,
+        maxWidth: 263,
         display: 'flex',
         alignItems: 'center',
         py: 0.5,
-        px: 1.5,
+        pl: 1.5,
+        // Puts the Reload button as far from the right edge as from the top and bottom: 6px, from the
+        // 40px height around its 28px, less the 1px border.
+        pr: '5px',
         minHeight: 40,
         borderRadius: '12px',
         border: `1px solid ${PRIMARY_GLASS_BORDER}`,

@@ -25,6 +25,8 @@ import { useCopyToClipboard } from '@client/app/hooks/useCopyToClipboard';
 import { convertSessionToMarkdown } from '@client/app/utils/sessionMarkdownExport';
 import { SessionHandoffButton } from './SessionHandoff';
 import TemporaryChatToggle from './TemporaryChatToggle';
+import TemporaryChatMarker from './TemporaryChatMarker';
+import { isUserTemporaryChat } from './TemporaryChatPill';
 
 type SessionTopProps = {
   listClosed?: boolean;
@@ -38,6 +40,7 @@ type SessionTopProps = {
 
 const SessionTop: React.FC<SessionTopProps> = ({ enableSearch = true, onChatWidthToggle }) => {
   const { currentSession, currentSessionId } = useSessions();
+  const temporaryChat = isUserTemporaryChat(currentSession);
   const { data: cachedSession } = useGetSession(currentSessionId ?? null);
   const layout = useSessionLayout(s => s.layout);
   const { projectId } = useSearch({ strict: false }) as { projectId?: string };
@@ -85,6 +88,9 @@ const SessionTop: React.FC<SessionTopProps> = ({ enableSearch = true, onChatWidt
           justifyContent: 'space-between',
           alignItems: 'center',
           flexDirection: 'row',
+          // A temporary chat centres its pill: equal side tracks keep it on the row's centre, and when the
+          // row is tight they grow to their content, so the pill moves aside instead of covering a control.
+          ...(temporaryChat && { display: 'grid', gridTemplateColumns: '1fr auto 1fr', columnGap: 2 }),
           paddingRight: '0px',
           color: 'chatbox.topbarText',
           zIndex: 10000,
@@ -104,6 +110,7 @@ const SessionTop: React.FC<SessionTopProps> = ({ enableSearch = true, onChatWidt
           )}
           {currentSession && <SessionOwnerBadge session={currentSession} variant="full" />}
         </Box>
+        {temporaryChat && <TemporaryChatMarker reportAnchor />}
         {/* Opposite the Data Lakes pill on a new chat; it renders nothing where the choice cannot apply. */}
         {!currentSessionId && <TemporaryChatToggle />}
         {enableSearch && !!currentSession && (
@@ -111,6 +118,7 @@ const SessionTop: React.FC<SessionTopProps> = ({ enableSearch = true, onChatWidt
             sx={{
               display: { xs: 'none', sm: 'flex' }, // Hide on mobile, searchbar now in NotebookHeader
               alignItems: 'center',
+              justifySelf: 'end',
               gap: 1.5,
             }}
           >
