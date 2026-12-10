@@ -48,8 +48,8 @@ public struct LakesClient: LakesAPI {
   private struct FileReply: Decodable {
     let id: String
     let fileName: String
-    let mimeType: String
-    let fileSize: Double
+    let mimeType: String?
+    let fileSize: Double?
     let moderationStatus: String?
     let ingestionStatus: String?
     let downloadUrl: String?
@@ -91,7 +91,7 @@ public struct LakesClient: LakesAPI {
     let url = reply.downloadUrl.flatMap(URL.init(string:))
     let expiresAt = reply.downloadUrlExpiresAt.flatMap { try? LenientISO8601DateTranscoder().decode($0) }
     return LakeFileDownload(
-      fileID: reply.id, fileName: reply.fileName, mimeType: reply.mimeType,
+      fileID: reply.id, fileName: reply.fileName, mimeType: reply.mimeType ?? "",
       moderation: Self.moderation(reply.moderationStatus), url: url, expiresAt: url == nil ? nil : expiresAt)
   }
 
@@ -115,7 +115,7 @@ public struct LakesClient: LakesAPI {
 
   private static func file(_ reply: FileReply) -> LakeFile {
     LakeFile(
-      id: reply.id, fileName: reply.fileName, mimeType: reply.mimeType, fileSize: Int(reply.fileSize),
+      id: reply.id, fileName: reply.fileName, mimeType: reply.mimeType ?? "", fileSize: Int(reply.fileSize ?? 0),
       createdAt: reply.createdAt.flatMap { try? LenientISO8601DateTranscoder().decode($0) },
       moderation: moderation(reply.moderationStatus), ingestionStatus: reply.ingestionStatus ?? "not_ingested")
   }

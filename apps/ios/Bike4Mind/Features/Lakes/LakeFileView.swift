@@ -136,13 +136,15 @@ private struct LakeFileContent: View {
       ZoomableImageView(
         url: url, label: model.file.fileName, onLoaded: {},
         onFailure: {
-          // One refetch covers an expired URL; after that, fall back to Quick Look and share.
+          // One refetch covers an expired URL. A re-signed URL inside the signing window is identical, so
+          // nothing would reload it: that, or a second failure, falls back to Quick Look and share.
           guard !imageRetried else {
             imageFailed = true
             return
           }
           imageRetried = true
           await model.refreshURL()
+          if case .ready(_, let fresh) = model.phase, fresh == url { imageFailed = true }
         }
       )
       .accessibilityIdentifier("lake-file-image")

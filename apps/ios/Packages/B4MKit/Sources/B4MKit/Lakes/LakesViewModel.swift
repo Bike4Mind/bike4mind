@@ -76,6 +76,8 @@ public final class LakeFilesViewModel {
   @ObservationIgnored private let api: any LakesAPI
   @ObservationIgnored private let pageSize: Int
   @ObservationIgnored private var refreshTask: Task<Void, Never>?
+  /// Bumped by every refresh so a load-more that was already in flight cannot land on the new first page.
+  @ObservationIgnored private var generation = 0
 
   public init(lakeID: String, api: any LakesAPI, pageSize: Int = 50) {
     self.lakeID = lakeID
@@ -100,6 +102,7 @@ public final class LakeFilesViewModel {
 
   private func performRefresh() async {
     defer { refreshTask = nil }
+    generation += 1
     if files.isEmpty { state = .loading }
     do {
       let page = try await api.listLakeFiles(lakeID: lakeID, cursor: nil, limit: pageSize)
@@ -124,14 +127,17 @@ public final class LakeFilesViewModel {
     guard let cursor = pages.nextCursor, !isLoadingMore, refreshTask == nil else { return }
     isLoadingMore = true
     defer { isLoadingMore = false }
+    let started = generation
     do {
       let page = try await api.listLakeFiles(lakeID: lakeID, cursor: cursor, limit: pageSize)
+      guard started == generation else { return }
       pages.append(page)
       files = pages.items
       loadMoreError = nil
     } catch is CancellationError {
       return
     } catch {
+      guard started == generation else { return }
       loadMoreError = (error as? APIError) ?? .malformedResponse
     }
   }

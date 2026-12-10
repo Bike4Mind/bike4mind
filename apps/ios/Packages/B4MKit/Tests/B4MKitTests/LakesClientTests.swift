@@ -73,6 +73,17 @@ final class LakesClientTests: XCTestCase {
     XCTAssertNil(query(url, "cursor"))
   }
 
+  func testAFileMissingMimeTypeAndSizeStillDecodes() async throws {
+    let transport = FakeTransport { _ in
+      (200, Data(#"{"data":[{"id":"f1","file_name":"legacy.md"}],"next_cursor":null}"#.utf8))
+    }
+    let page = try await client(transport).listLakeFiles(lakeID: "l1", cursor: nil, limit: 50)
+    let legacy = try XCTUnwrap(page.items.first)
+    XCTAssertEqual(legacy.mimeType, "")
+    XCTAssertEqual(legacy.fileSize, 0)
+    XCTAssertEqual(legacy.kind, .markdown)
+  }
+
   func testFileDownloadParsesTheSignedURLAndExpiry() async throws {
     let transport = FakeTransport { _ in
       (

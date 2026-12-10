@@ -10,11 +10,18 @@ private actor FakeLakes: LakesAPI {
   private(set) var lakeCursors: [String?] = []
   private(set) var fileCursors: [String?] = []
   private(set) var downloadCalls = 0
+  private var heldCursor: String?
+  private var release: CheckedContinuation<Void, Never>?
 
   func setLakePages(_ pages: [String?: Page<LakeSummary>]) { lakePages = pages }
   func setFilePages(_ pages: [String?: Page<LakeFile>]) { filePages = pages }
   func setDownloads(_ downloads: [LakeFileDownload]) { self.downloads = downloads }
   func setFailure(_ failure: APIError?) { self.failure = failure }
+  func hold(cursor: String) { heldCursor = cursor }
+  func releaseHeld() {
+    release?.resume()
+    release = nil
+  }
 
   func listLakes(cursor: String?, limit: Int) async throws -> Page<LakeSummary> {
     lakeCursors.append(cursor)
@@ -29,6 +36,9 @@ private actor FakeLakes: LakesAPI {
 
   func listLakeFiles(lakeID: String, cursor: String?, limit: Int) async throws -> Page<LakeFile> {
     fileCursors.append(cursor)
+    if let cursor, cursor == heldCursor {
+      await withCheckedContinuation { release = $0 }
+    }
     if let failure { throw failure }
     return filePages[cursor] ?? Page(items: [], nextCursor: nil)
   }
@@ -157,6 +167,30 @@ final class LakesViewModelTests: XCTestCase {
     XCTAssertEqual(cursors, [nil, "c1"])
   }
 
+  func testALoadMoreInFlightDuringARefreshIsDropped() async {
+    let api = FakeLakes()
+    await api.setFilePages([
+      nil: Page(items: [file("1")], nextCursor: "c1"), "c1": Page(items: [file("2")], nextCursor: "c2"),
+    ])
+    let model = LakeFilesViewModel(lakeID: "l1", api: api)
+    await model.load()
+    await api.hold(cursor: "c1")
+    let loadMore = Task { await model.loadMore() }
+    while await api.fileCursors.count < 2 { await Task.yield() }
+
+    await api.setFilePages([nil: Page(items: [file("9")], nextCursor: "r1")])
+    await model.refresh()
+    await api.releaseHeld()
+    await loadMore.value
+
+    XCTAssertEqual(model.files.map(\.id), ["9"])
+    XCTAssertTrue(model.hasMore)
+    XCTAssertNil(model.loadMoreError)
+    await api.setFilePages([nil: Page(items: [file("9")], nextCursor: "r1"), "r1": Page(items: [file("10")], nextCursor: nil)])
+    await model.loadMore()
+    XCTAssertEqual(model.files.map(\.id), ["9", "10"])
+  }
+
   func testFileLoadMoreFailureKeepsRows() async {
     let api = FakeLakes()
     await api.setFilePages([nil: Page(items: [file("1")], nextCursor: "c1")])
@@ -190,7 +224,12 @@ final class LakesViewModelTests: XCTestCase {
     var calls = await api.downloadCalls
     XCTAssertEqual(calls, 1)
 
-    clock.date = clock.date.addingTimeInterval(300 - LakeFileViewModel.expiryMargin + 1)
+    clock.date = clock.date.addingTimeInterval(200)
+    _ = try await model.resolveURL()
+    calls = await api.downloadCalls
+    XCTAssertEqual(calls, 1)
+
+    clock.date = clock.date.addingTimeInterval(80)
     let refreshed = try await model.resolveURL()
     XCTAssertEqual(refreshed?.absoluteString, "https://x.test/2")
     calls = await api.downloadCalls
@@ -264,7 +303,7 @@ final class LakesViewModelTests: XCTestCase {
 
   func testDownloadOfAnUnscannedFileIsNotReady() async {
     let api = FakeLakes()
-    await api.setDownloads([download(url: nil, expiresAt: nil, moderation: .pending)])
+    await api.setDownloads([download(url: nil, expiresAt: nil, moderation: .unscanned)])
     let model = LakeFileViewModel(lakeID: "l1", file: file("f1"), api: api)
     do {
       _ = try await model.downloadFile(using: LakeFileDownloader(fetch: RecordingFetch(statuses: [200]).fetch))
