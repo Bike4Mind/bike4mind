@@ -46,6 +46,9 @@ describe('hard floor on a command the scan cannot read', () => {
     ['rm -rf ~/elsewhere', 'delete-outside-folders'],
     ['rm -rf "$TARGET"', 'delete-outside-folders'],
     ['wsl --unregister Ubuntu', 'wsl-management'],
+    ['wsl -d Ubuntu rm -rf ~', 'wsl-unnamed-distro'],
+    ['wsl ls', 'wsl-unnamed-distro'],
+    ['wsl --system ls', 'wsl-system-distro'],
     ['git -c "user.name=Jane Doe" push --force origin main', 'force-push'],
     ["git -C 'my repo' push -f origin main", 'force-push'],
     ['sh -c "git -c \'user.name=Jane Doe\' clean -fdx"', 'git-clean'],
@@ -58,6 +61,12 @@ describe('hard floor on a command the scan cannot read', () => {
     expect(await stops(`${PADDING}git status`)).toEqual([]);
     expect(await stops(`${PADDING}rm -rf build`)).toEqual([]);
     expect(await stops(`${PADDING}cat .env.example`)).toEqual([]);
+  });
+
+  it('does not hold a padded wsl --list, and holds the unpadded wsl run as the readable path does', async () => {
+    expect(await stops(`${PADDING}wsl --list`)).toEqual([]);
+    expect(await stops('wsl ls')).toContain('wsl-unnamed-distro');
+    expect(await stops('wsl --system ls')).toContain('wsl-system-distro');
   });
 });
 
