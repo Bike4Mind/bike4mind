@@ -36,7 +36,7 @@ Regenerate with `pnpm --filter @bike4mind/scripts api-routes:inventory`.
 
 ## Summary
 
-1423 routes: 189 contracted, 11 aliases of another route, 434 with no static caller in `apps/client/app`.
+1425 routes: 189 contracted, 11 aliases of another route, 436 with no static caller in `apps/client/app`.
 
 | Area | Routes | Contracted | jwt+key | jwt | optional | handler | No static caller |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -108,7 +108,7 @@ Regenerate with `pnpm --filter @bike4mind/scripts api-routes:inventory`.
 | model-hub | 1 | 0 | 0 | 0 | 0 | 1 | 1 |
 | models | 2 | 0 | 2 | 0 | 0 | 0 | 0 |
 | notebooks | 7 | 0 | 6 | 1 | 0 | 0 | 3 |
-| oauth | 14 | 0 | 1 | 4 | 0 | 9 | 9 |
+| oauth | 16 | 0 | 1 | 4 | 0 | 11 | 11 |
 | ollama | 1 | 0 | 0 | 1 | 0 | 0 | 1 |
 | organization-library | 2 | 0 | 0 | 2 | 0 | 0 | 0 |
 | organizations | 74 | 0 | 25 | 50 | 0 | 0 | 5 |
@@ -1337,6 +1337,7 @@ Regenerate with `pnpm --filter @bike4mind/scripts api-routes:inventory`.
 | Route | Methods | Auth | Scopes | Permissions | Contract | Alias of | Callers |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | `/api/oauth/ai-token` | POST | handler | - | - | no | - | 0 |
+| `/api/oauth/authorization-server` | GET | handler | - | - | no | - | 0 |
 | `/api/oauth/code` | POST | jwt | - | - | no | - | 1: `routes/oauth/authorize.tsx` |
 | `/api/oauth/device/initiate` | POST | handler | - | - | no | - | 0 |
 | `/api/oauth/device/token` | POST | handler | - | - | no | - | 0 |
@@ -1347,6 +1348,7 @@ Regenerate with `pnpm --filter @bike4mind/scripts api-routes:inventory`.
 | `/api/oauth/grants/[clientId]` | DELETE | jwt | - | - | no | - | 1: `hooks/data/oauthGrants.ts` |
 | `/api/oauth/jwks` | GET | handler | - | - | no | - | 0 |
 | `/api/oauth/openid-configuration` | GET | handler | - | - | no | - | 0 |
+| `/api/oauth/protected-resource` | GET | handler | - | - | no | - | 0 |
 | `/api/oauth/refresh` | POST | handler | - | - | no | - | 0 |
 | `/api/oauth/token` | POST | handler | - | - | no | - | 0 |
 | `/api/oauth/userinfo` | GET | jwt+key | `admin:*`, `me:read` | - | no | - | 0 |
