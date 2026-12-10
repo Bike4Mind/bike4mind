@@ -964,10 +964,6 @@ export const selfhostParityPolicy: readonly ParityPolicyEntry[] = [
     '77189040e671528984cff4b4757e28ca0d661a8e8215c70eb12d14eb021fc69f'
   ),
   broker(
-    'queue:infra/cloudScanDeadLetter.ts:cloudSecurityScanDlq',
-    'ebb4d665a7729e8eeb32f3e0230f05cdc2ed1a459808e761e14f28e85502fa83'
-  ),
-  broker(
     'queue:infra/apiProbeDetectorDeadLetter.ts:apiProbeDetectorDlq',
     '140899e5b0b073d0e57b8353215bab0e047fd5458b964a2a5d759174d3383008'
   ),
@@ -1041,11 +1037,6 @@ export const selfhostParityPolicy: readonly ParityPolicyEntry[] = [
   hostedOnly(
     'schedule:infra/cron.ts:attackSimulationCron',
     '71d4faa97adf27b88847a5b1ef48769b3414cf0b6a500e596839a8aef4fb6661',
-    'Inspects the hosted cloud account or dispatches hosted CI; not applicable to a portable deployment.'
-  ),
-  hostedOnly(
-    'schedule:infra/cron.ts:CloudSecurityScan',
-    '65df1174757bfcf9cc0c3d915c91997199c6d68252aa1f5f56c474af6c8cbf19',
     'Inspects the hosted cloud account or dispatches hosted CI; not applicable to a portable deployment.'
   ),
   gap(
@@ -1270,11 +1261,6 @@ export const selfhostParityPolicy: readonly ParityPolicyEntry[] = [
     'schedule:infra/cron.ts:secretRotationNotifier',
     'b08cb8fcd66c894b02b20d6c8608c976aa487af8acf7b81fac81bb7f57d680ab'
   ),
-  hostedOnly(
-    'schedule:infra/cron.ts:securityScanScheduler',
-    'cd3deb3220e1886a4a4c86ae5f308e3c78caf1529560a678127a5de1db3a832d',
-    'Inspects the hosted cloud account or dispatches hosted CI; not applicable to a portable deployment.'
-  ),
   gap('schedule:infra/cron.ts:signupRiskSweep', 'db9c9387c5f1324ea40f0395e555f25eb973d9e2b1604cebf01245fc52f14035', [
     'cloudwatch:PutMetricData',
     'import:@aws-sdk/client-cloudwatch',
@@ -1408,7 +1394,7 @@ export const selfhostParityPolicy: readonly ParityPolicyEntry[] = [
   ),
   gap(
     'service:infra/chatCompletion.ts:ChatCompletion',
-    '27c774f60050b897d3d5bd31f81da7b45d7790477d45df94856ff4068cb9d9dd',
+    'b2aa99fd104b32bdf76505de711b3be96906c86243d88f9cdb96d090ec32f4d0',
     [
       'bedrock:*',
       'cloudwatch:PutMetricData',

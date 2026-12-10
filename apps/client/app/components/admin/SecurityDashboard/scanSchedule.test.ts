@@ -1,11 +1,17 @@
 import { describe, expect, it } from 'vitest';
-import { nextWeeklyRun, PROWLER_SCHEDULE } from './scanSchedule';
+import { nextWeeklyRun, PROWLER_SCHEDULE, ZAP_SCHEDULE } from './scanSchedule';
 
 const next = (now: string) => nextWeeklyRun(PROWLER_SCHEDULE, new Date(now)).toISOString();
 
 describe('PROWLER_SCHEDULE', () => {
   it('is Monday at 03:43 UTC', () => {
     expect(PROWLER_SCHEDULE).toEqual({ weekday: 1, hour: 3, minute: 43 });
+  });
+});
+
+describe('ZAP_SCHEDULE', () => {
+  it('is Sunday at 02:00 UTC', () => {
+    expect(ZAP_SCHEDULE).toEqual({ weekday: 0, hour: 2, minute: 0 });
   });
 });
 

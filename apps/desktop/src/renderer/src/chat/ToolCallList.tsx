@@ -40,6 +40,7 @@ import { McpServerRequestCard } from './McpServerRequestCard';
 import { CaretDownIcon, ChevronIcon } from './icons';
 import { MediaAttachments } from './MediaAttachment';
 import { QuestionCard, QuestionSummary } from './QuestionCard';
+import { signedInSiteOf } from '@shared/signedInSite';
 import { VideoJobsForCall } from './VideoJobCard';
 import { WebResultCount, WebToolDetail, useWebSearchHits } from './WebResults';
 import {
@@ -200,6 +201,12 @@ function ruleScope(rule: string): string {
   return `${rule} (${rule === 'WebFetch' ? 'every site' : 'every call'})`;
 }
 
+/** The hosts of a card whose rules are all saved signed-in sites, else null. */
+function siteHosts(rules: readonly string[]): string | null {
+  const hosts = rules.map(signedInSiteOf);
+  return hosts.length > 0 && hosts.every(host => host !== null) ? hosts.join(', ') : null;
+}
+
 function AlwaysScopeLine({ call }: { call: ChatToolCall }) {
   return (
     <Typography
@@ -219,7 +226,9 @@ function AlwaysScopeLine({ call }: { call: ChatToolCall }) {
       )}
       {call.approvalRules && call.approvalRules.length > 0 && (
         <span data-testid="chat-tool-approval-rules">
-          {` "Always allow" saves ${call.approvalRules.map(ruleScope).join(', ')} to Settings > Permissions, so no session asks again.`}
+          {siteHosts(call.approvalRules)
+            ? ` "Always allow this site" saves ${siteHosts(call.approvalRules)} to Settings > Permissions, so no session asks again.`
+            : ` "Always allow" saves ${call.approvalRules.map(ruleScope).join(', ')} to Settings > Permissions, so no session asks again.`}
         </span>
       )}
     </Typography>
@@ -496,7 +505,7 @@ function ApprovalPrompt({
                         onClick={() => onRespond(approvalId, { decision: 'always', everywhere: true })}
                         data-testid="chat-tool-approve-everywhere"
                       >
-                        Always allow
+                        {siteHosts(call.approvalRules) ? 'Always allow this site' : 'Always allow'}
                       </MenuItem>
                     )}
                   </Menu>
@@ -588,7 +597,7 @@ function newBatchId(): string {
  *
  * Every answer here is once or deny; a standing "always" stays on the single card, where its
  * scope line says what it covers. A footer click stamps the same `batch` id on every answer it
- * sends, so the judge breaker counts it as one denial. `othersWaiting` counts calls waiting in
+ * sends, so those answers can be told from separate clicks. `othersWaiting` counts calls waiting in
  * the same round outside this card, which "Allow all" does not reach.
  */
 function ApprovalBatchCard({

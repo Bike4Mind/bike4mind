@@ -9,7 +9,7 @@ import { ApiKeyScope } from '@bike4mind/common';
 
 export type SecurityCheckStatus = 'pass' | 'warning' | 'fail' | 'disabled';
 
-export type SecurityCheckId = 'web' | 'cloud';
+export type SecurityCheckId = 'web';
 
 export interface SecurityCheckSummary {
   id: SecurityCheckId;
@@ -38,7 +38,7 @@ export interface SecurityDashboardOverviewResponse {
 
 /**
  * Admin Security Dashboard Overview API.
- * Aggregates the latest scan snapshots (web/cloud) into a single overview.
+ * Aggregates the latest scan snapshots into a single overview.
  */
 const handler = adminApi({
   adminPermissions: { GET: 'support:read' },
@@ -59,8 +59,6 @@ const handler = adminApi({
   };
 
   const webSnapshot = await securityDashboardSnapshotRepository.findLatestByStageAndScanType(stage, 'web-owasp');
-
-  const cloudSnapshot = await securityDashboardSnapshotRepository.findLatestByStageAndScanType(stage, 'cloud');
 
   const makeCheckFromSnapshot = (
     id: SecurityCheckId,
@@ -109,10 +107,7 @@ const handler = adminApi({
     };
   };
 
-  const checks: SecurityCheckSummary[] = [
-    makeCheckFromSnapshot('web', 'Website Security', webSnapshot),
-    makeCheckFromSnapshot('cloud', 'Cloud Security', cloudSnapshot),
-  ];
+  const checks: SecurityCheckSummary[] = [makeCheckFromSnapshot('web', 'Website Security', webSnapshot)];
 
   const enabledChecks = checks.filter(c => c.enabled && typeof c.score === 'number');
   const totalChecks = checks.length;

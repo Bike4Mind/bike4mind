@@ -92,7 +92,7 @@ describe('describeLastFiling', () => {
 describe('filingSourceLabel', () => {
   it('names the scan a source belongs to, and leaves an unknown source as is', () => {
     expect(filingSourceLabel('web-owasp')).toBe('Website');
-    expect(filingSourceLabel('cloud')).toBe('Cloud scans');
+    expect(filingSourceLabel('cloud')).toBe('Prowler');
     expect(filingSourceLabel('active-defense')).toBe('Active defense');
     expect(filingSourceLabel('something-new')).toBe('something-new');
     expect(filingSourceLabel('constructor')).toBe('constructor');
@@ -110,8 +110,7 @@ describe('latestFilingRun', () => {
     expect(latestFilingRun(runs, 'web')?.startedAt).toBe('2026-11-17T11:00:00.000Z');
   });
 
-  it('gives cloud baseline and Prowler the same run, since both file as cloud', () => {
-    expect(latestFilingRun(runs, 'cloud')).toBe(runs[0]);
+  it('gives Prowler the run filed under the cloud source', () => {
     expect(latestFilingRun(runs, 'prowler')).toBe(runs[0]);
   });
 

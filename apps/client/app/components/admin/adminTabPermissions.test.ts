@@ -303,7 +303,6 @@ const TAB_ROUTES: ReadonlyArray<[AdminTab, readonly string[]]> = [
     [
       'GET admin/security-dashboard/overview.ts',
       'GET admin/security-dashboard/web.ts',
-      'GET admin/security-dashboard/cloud.ts',
       'GET admin/security-dashboard/cloud-prowler.ts',
       'GET admin/security-dashboard/waf-traffic.ts',
       'GET admin/security-dashboard/waf-blocked-requests.ts',
@@ -311,8 +310,6 @@ const TAB_ROUTES: ReadonlyArray<[AdminTab, readonly string[]]> = [
       'GET admin/security-dashboard/incident-signals.ts',
       'GET admin/security-dashboard/incident-state.ts',
       'GET admin/security-dashboard/attack-simulation.ts',
-      'GET admin/security-scan-schedule/[scanType].ts',
-      'GET admin/security-scan-schedules/index.ts',
       'GET admin/signup-anomaly.ts',
       'GET admin/signup-timeseries.ts',
     ],

@@ -56,7 +56,6 @@ import { registerWatch } from './watch';
 import { registerWindowTheme } from './windowTheme';
 import { registerSessionHandoff } from './handoff';
 import { runLiveEvaluation } from './chat/liveEvaluation';
-import { runJudgeEvaluation } from './chat/permissions/judgeEval/liveRun';
 
 // electron-vite sets this in dev only; a packaged build loads the renderer off disk.
 const rendererDevUrl = process.env.ELECTRON_RENDERER_URL;
@@ -529,19 +528,6 @@ void app.whenReady().then(async () => {
       ).catch((error: unknown) => console.warn('EVALUATION: stopped; inspect the local evaluation report.', error)),
     (error: unknown) => console.error('Auth restore failed at startup', error)
   );
-  // Opt-in, spends credits: the approval judge eval (permissions/judgeEval/README.md). Quits when done.
-  const judgeEvalConfig = process.argv
-    .find(argument => argument.startsWith('--approval-judge-eval='))
-    ?.split('=')
-    .slice(1)
-    .join('=');
-  if (judgeEvalConfig) {
-    void authReady
-      .then(() => runJudgeEvaluation(auth, judgeEvalConfig))
-      .catch((error: unknown) => console.warn('JUDGE EVAL: stopped.', error))
-      .finally(() => app.quit());
-  }
-
   app.on('activate', () => {
     if (appWindows().length === 0) createWindow();
   });
