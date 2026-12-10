@@ -6413,6 +6413,43 @@ function statementWithWordsAfterRedirect(node: Node): Node | null {
   return null;
 }
 
+/** Shells whose `-c` string the scan reads as bash; any other shell's string stays unread. */
+const SCANNED_SHELLS = new Set(['sh', 'bash', 'dash']);
+
+/** Shell options that take the next word as their value. */
+const SHELL_VALUED_OPTIONS = new Set(['-o', '+o', '-O', '+O', '--rcfile', '--init-file']);
+
+/**
+ * The script `run` executes from its words, `args` being the words after it: the joined words of `eval`, or the
+ * string of `sh -c`. Null when that script is built at run time or is not bash syntax; undefined when `run` takes no
+ * script from its words.
+ */
+function nestedShellScript(run: string, args: readonly string[]): string | null | undefined {
+  if (run === 'eval') {
+    const parts = args.map(staticWord);
+    return parts.every((part): part is string => part !== null) ? parts.join(' ') : null;
+  }
+  if (!XARGS_SHELLS.has(run)) return undefined;
+  // `-c` counts only among the options; after the first operand (a script file) it is that script's argument.
+  let given = false;
+  let at = 0;
+  for (; at < args.length; at++) {
+    const word = unquote(args[at] as string);
+    if (word === '--') {
+      at++;
+      break;
+    }
+    if (!/^[-+]/.test(word)) break;
+    if (/^-[A-Za-z]*c/.test(word)) given = true;
+    else if (SHELL_VALUED_OPTIONS.has(word)) at++;
+  }
+  if (!given) return undefined;
+  if (!SCANNED_SHELLS.has(run)) return null;
+  // The string is the first word after the options.
+  const script = args[at];
+  return script === undefined ? null : staticWord(script);
+}
+
 /** Options handing an interpreter (named without a version suffix) its code inline: `python3 -c`, `node -e`, `perl -pe`. */
 const INLINE_CODE_OPTIONS = new Map<string, RegExp>([
   ['python', /^-[A-Za-z]*c/],
@@ -9247,6 +9284,10 @@ export async function scanShell(
       ) {
         unreadOperands++;
       }
+      const nested = nestedShellScript(run, runArgs);
+      let nestedWrites = false;
+      if (nested !== undefined) nestedWrites = await foldNestedScript(nested);
+      else if (runsInlineCode(run, runArgs.map(unquote), node)) unreadOperands++;
       for (const output of effects.outputs) {
         noteWrite(output);
         await check(output, state.cwd);
@@ -9518,6 +9559,7 @@ export async function scanShell(
         assigns ||
         arithmetic ||
         writes ||
+        nestedWrites ||
         inPlace.files.length > 0 ||
         inPlace.trees.length > 0 ||
         !onlyReads(tokens)
@@ -10211,6 +10253,36 @@ export async function scanShell(
         configWrites.push({ id, path: join(place, '.git', 'config') });
         for (const name of nested) configWrites.push({ id, path: join(place, name, '.git', 'config') });
       }
+    };
+
+    /**
+     * Scans a script a command hands a shell, from where that command runs, and adds what it names and writes to this
+     * scan; true when it writes. One the scan cannot follow, or cannot read at all (null), leaves the command unread.
+     * The script starts with no variables of this one bound, as a child shell sees only exported ones.
+     */
+    const foldNestedScript = async (script: string | null): Promise<boolean> => {
+      const inner = script === null || state.lost ? null : await scanShell(script, state.cwd, roots);
+      if (
+        inner === null ||
+        inner.unread ||
+        inner.unreadScript ||
+        inner.gitProgram !== undefined ||
+        inner.gitSigningRisk ||
+        inner.commands.some(entry => entry.unread || entry.gitUnlisted)
+      ) {
+        unreadOperands++;
+        return true;
+      }
+      for (const path of inner.paths ?? []) addPath(path);
+      for (const path of inner.writes) writes.add(path);
+      for (const path of inner.writtenTrees) writtenTrees.add(path);
+      for (const path of inner.writtenPlaces ?? []) writtenPlaces.add(path);
+      for (const path of inner.envFiles) envFiles.add(path);
+      for (const path of inner.directories) directories.add(path);
+      for (const place of inner.ungranted) ungranted.add(place);
+      for (const folder of inner.globFolders ?? []) globFolders.add(folder);
+      for (const folder of inner.dotlessGlobFolders ?? []) dotlessGlobFolders.add(folder);
+      return !inner.readOnly;
     };
 
     const redirect = async (node: Node): Promise<void> => {
