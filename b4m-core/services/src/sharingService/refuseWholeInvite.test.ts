@@ -7,7 +7,7 @@ describe('sharingService - refuseWholeInvite', () => {
   const user = { id: 'user-1', email: 'me@example.com', isAdmin: false } as any;
 
   let db: {
-    invites: { findById: Mock; findByToken: Mock; refusePendingRecipient: Mock; closeInvite: Mock };
+    invites: { findById: Mock; findByToken: Mock; refusePendingRecipient: Mock; closeInvite: Mock; markRevoked: Mock };
     fabFiles: { shareable: { findShareAccessById: Mock } };
     sessions: { shareable: { findShareAccessById: Mock } };
     projects: { shareable: { findShareAccessById: Mock } };
@@ -23,6 +23,7 @@ describe('sharingService - refuseWholeInvite', () => {
         findByToken: vi.fn().mockResolvedValue(null),
         refusePendingRecipient: vi.fn(async (id: string) => ({ id })),
         closeInvite: vi.fn(async (id: string) => ({ id })),
+        markRevoked: vi.fn(async (id: string) => ({ id, revokedAt: new Date() })),
       },
       fabFiles: { shareable: { findShareAccessById: vi.fn() } },
       sessions: { shareable: { findShareAccessById: vi.fn() } },
@@ -106,6 +107,7 @@ describe('sharingService - refuseWholeInvite', () => {
 
     expect(db.fabFiles.shareable.findShareAccessById).toHaveBeenCalledWith(user, 'doc-1');
     expect(db.invites.closeInvite.mock.calls).toStrictEqual([['65a1f77bcf86cd7994390001']]);
+    expect(db.invites.markRevoked).not.toHaveBeenCalled();
   });
 
   it('denies a random holder of a link invite id who lacks share authority (the other half of the defect)', async () => {
@@ -141,9 +143,11 @@ describe('sharingService - refuseWholeInvite', () => {
     db.invites.findById.mockResolvedValueOnce(invite).mockResolvedValueOnce({ ...invite });
     db.fabFiles.shareable.findShareAccessById.mockResolvedValue({ id: 'doc-1' });
 
-    await refuseWholeInvite(user, { id: '65a1f77bcf86cd7994390001' }, { db } as any);
+    const result = await refuseWholeInvite(user, { id: '65a1f77bcf86cd7994390001' }, { db } as any);
 
     expect(db.invites.closeInvite.mock.calls).toStrictEqual([['65a1f77bcf86cd7994390001']]);
+    expect(db.invites.markRevoked.mock.calls).toStrictEqual([['65a1f77bcf86cd7994390001']]);
+    expect(result?.revokedAt).toBeInstanceOf(Date);
   });
 
   // The other half of the same pair: the id opening this door grants nothing on its own.
