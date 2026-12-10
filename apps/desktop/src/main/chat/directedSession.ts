@@ -29,7 +29,8 @@ export async function loadDirectorBriefing(
  * handing back between steps.
  */
 export const DIRECT_ONE_TURN_RULE =
-  'Carry the work through to production_assemble in this one turn: production_storyboard, ' +
+  'When a message asks for a new or changed cut, carry the work through to production_assemble in this one ' +
+  'turn: production_storyboard, ' +
   'production_generate_shot, production_add_audio (unless every sound step is off), then production_assemble. ' +
   'Never stop part way to ask whether to continue, and never end the turn while a tool reports jobs still ' +
   'running; call it again with the same arguments instead. An approval card for a paid step is answered inside ' +

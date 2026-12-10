@@ -14,7 +14,7 @@ describe('directed session', () => {
 
   it('tells the director to run the whole pipeline in one turn', () => {
     const content = String(withDirectorContext({ role: 'system', content: 'base' }, ID, undefined).content);
-    expect(content).toContain('in this one turn');
+    expect(content).toMatch(/When a message asks for a new or changed cut, carry the work .* in this one\s+turn/);
     expect(content).toMatch(/never end the turn while a tool reports jobs still running/i);
   });
 
