@@ -156,7 +156,7 @@ function messageOf(error: unknown): string {
 
 /** The lead of an outcome message when a save failed this run and none has worked since, else empty. */
 function saveFailure(state: MarketingRunScratch): string {
-  return state.saveError === undefined ? '' : `A draft failed to save: ${state.saveError}. `;
+  return state.saveError === undefined ? '' : `A draft failed to save: ${state.saveError.replace(/\.\s*$/, '')}. `;
 }
 
 function newRunId(now: Date): string {
@@ -695,6 +695,14 @@ export class MarketingRunner implements MarketingGrants {
     // Every listed commit handled: the newest listed one, which is head unless the list was capped.
     const handledUpTo = commitsNewestFirst[0] ?? state.headSha;
     if (handledUpTo !== undefined && cursorSha === handledUpTo) {
+      // A save that failed is not a skip: the run is retried with backoff and the cursor stays put.
+      if (state.saveError !== undefined) {
+        return {
+          ...base,
+          kind: 'failed',
+          message: `${saveFailure(state)}${state.skipped.length} other item(s) skipped.${unfinished}`,
+        };
+      }
       return { ...base, kind: 'skipped', ...cursor, message: `${state.skipped.length} item(s) skipped, none saved.` };
     }
     return {

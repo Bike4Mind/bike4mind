@@ -535,6 +535,36 @@ describe('MarketingRunner', () => {
       });
     });
 
+    it('records a run whose save failed as failed, save error first, even when it skipped every other candidate', async () => {
+      const id = await ready(notes);
+      await runner.makePosts(id);
+      const grant = runner.grantFor(lastSession());
+      if (!grant) throw new Error('no grant');
+      grant.state.headSha = SHA_NEW;
+      grant.state.candidates = [
+        { kind: 'commit', sha: SHA_NEW, title: 'New', prNumber: null, bodyExcerpt: '', diffstat: '' },
+        { kind: 'commit', sha: SHA_OLD, title: 'Old', prNumber: null, bodyExcerpt: '', diffstat: '' },
+      ];
+      grant.state.skipped = [
+        { ref: SHA_NEW, reason: 'Internal' },
+        { ref: SHA_OLD, reason: 'Internal' },
+      ];
+      grant.state.saveError = 'the videos could not be stored (HTTP 400). Do not retry the save in this run.';
+
+      runner.services()?.runFinished(grant);
+      await settle();
+
+      const product = store.current().products[id];
+      expect(product?.lastRun).toMatchObject({
+        outcome: 'failed',
+        message:
+          'A draft failed to save: the videos could not be stored (HTTP 400). Do not retry the save in this run. ' +
+          '2 other item(s) skipped.',
+      });
+      expect(product?.ledger.cursorSha).toBeUndefined();
+      expect(product?.ledger.backoffUntil).toBeDefined();
+    });
+
     it('stops a finished run whose turn is still open after the grace period', async () => {
       const id = await ready(notes);
       await runner.makePosts(id);
