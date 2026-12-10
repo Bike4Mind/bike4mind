@@ -1299,10 +1299,15 @@ export interface ISessionRepository extends IBaseRepository<ISessionDocument> {
     createdAfter: Date
   ) => Promise<ISessionDocument | null>;
   /**
-   * Ids of temporary sessions (deleted or not) created before `createdBefore`, oldest first, at most
-   * `limit`. Feeds the temporary-session cleanup job.
+   * Ids of temporary sessions due for erasure, oldest first, at most `limit`: the admin assistant's
+   * and those created through the public API once created before `createdBefore`, and any other once
+   * it is deleted (closed by its user) or was last updated before `idleBefore`. Never a held one.
+   * Feeds the temporary-session cleanup job.
    */
-  findExpiredTemporarySessionIds: (createdBefore: Date, limit: number) => Promise<string[]>;
+  findExpiredTemporarySessionIds: (
+    cutoffs: { createdBefore: Date; idleBefore: Date; closedBefore: Date; excludeIds?: string[] },
+    limit: number
+  ) => Promise<string[]>;
 
   /**
    * Find all sessions by IDs

@@ -69,9 +69,18 @@ const serwist = new Serwist({
 // fragment. Registered BEFORE `serwist.addEventListeners()` so it runs first.
 //
 // The Turnstile, analytics and ad-pixel origins take the same exit (see bypassesServiceWorker).
+//
+// So do keepalive requests, sent while their page unloads (a temporary chat's DELETE on close, see
+// hooks/useCloseTemporaryChat.ts): the worker's re-fetch could be dropped with the page, while the
+// browser's own keepalive fetch outlives it.
 self.addEventListener('fetch', (event: FetchEvent) => {
   const dest = event.request.destination;
-  if (dest === 'worker' || dest === 'sharedworker' || bypassesServiceWorker(new URL(event.request.url))) {
+  if (
+    event.request.keepalive ||
+    dest === 'worker' ||
+    dest === 'sharedworker' ||
+    bypassesServiceWorker(new URL(event.request.url))
+  ) {
     event.stopImmediatePropagation();
   }
 });

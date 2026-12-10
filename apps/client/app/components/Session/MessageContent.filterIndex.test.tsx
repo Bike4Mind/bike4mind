@@ -128,7 +128,7 @@ const turnAt = (index: number, totalMessages: number) => (
   </TestWrapper>
 );
 
-// Notebook search hides earlier turns, which shifts a surviving turn's index in the list.
+// The pinned-only filter hides earlier turns, which shifts a surviving turn's index in the list.
 it('keeps a loaded prompt image when filtering moves the turn to another index', () => {
   const { rerender } = render(turnAt(1, 2));
   fireEvent.click(screen.getByTestId('prompt-image-load-btn'));

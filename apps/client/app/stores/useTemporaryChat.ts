@@ -6,13 +6,13 @@ interface TemporaryChatState {
   restored: boolean;
   setEnabled: (enabled: boolean) => void;
   reset: () => void;
-  /** Turns the switch back on after a creating send failed and returned the user to /new. */
+  /** Turns the choice back on after a creating send failed and returned the user to /new. */
   restore: () => void;
   clearRestored: () => void;
 }
 
 /**
- * The /new composer's Temporary chat switch. Read once, at the send that creates the session; it has
+ * The new chat's Temporary chat choice (TemporaryChatToggle). Read once, at the send that creates the session; it has
  * no effect on a session that already exists. Reset once that session is minted or the user leaves
  * /new, so the next new chat starts as an ordinary notebook.
  */

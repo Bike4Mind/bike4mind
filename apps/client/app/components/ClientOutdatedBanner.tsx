@@ -3,10 +3,10 @@
 import Box from '@mui/joy/Box';
 import Button from '@mui/joy/Button';
 import RefreshRounded from '@mui/icons-material/RefreshRounded';
+import { reloadKeepingTemporaryChat } from '@client/app/utils/reloadKeepingTemporaryChat';
 import { useClientOutdatedStore } from '@client/app/stores/useClientOutdatedStore';
-
-/** Alpha of the primary-channel fill behind the label; contrast.test.ts gates the label against it. */
-export const OUTDATED_PILL_TINT = 0.16;
+import { useTemporaryChatPillAnchor } from '@client/app/stores/useTemporaryChatPillAnchor';
+import { PRIMARY_GLASS_BORDER, primaryGlassFill } from '@client/app/components/common/primaryGlass';
 
 /**
  * Shown once an API response reports a deploy this page load predates. Deliberately persistent and
@@ -15,6 +15,8 @@ export const OUTDATED_PILL_TINT = 0.16;
  */
 export const ClientOutdatedBanner = () => {
   const outdated = useClientOutdatedStore(state => state.outdated);
+  // A started temporary chat holds the top bar's centre with its pill; drop below it instead of covering it.
+  const pillAnchor = useTemporaryChatPillAnchor(state => state.anchor);
 
   if (!outdated) return null;
 
@@ -27,21 +29,24 @@ export const ClientOutdatedBanner = () => {
       data-testid="client-outdated-banner"
       sx={theme => ({
         position: 'fixed',
-        top: 12,
-        left: '50%',
+        top: pillAnchor ? pillAnchor.bottom + 8 : 12,
+        left: pillAnchor ? pillAnchor.centerX : '50%',
         transform: 'translateX(-50%)',
         zIndex: 10000,
         width: '100%',
         // Sized to the current label; recheck if the copy changes.
-        maxWidth: 270,
+        maxWidth: 263,
         display: 'flex',
         alignItems: 'center',
         py: 0.5,
-        px: 1.5,
+        pl: 1.5,
+        // Puts the Reload button as far from the right edge as from the top and bottom: 6px, from the
+        // 40px height around its 28px, less the 1px border.
+        pr: '5px',
         minHeight: 40,
         borderRadius: '12px',
-        border: '1px solid rgba(var(--joy-palette-primary-mainChannel) / 0.6)',
-        bgcolor: `rgba(var(--joy-palette-primary-mainChannel) / ${OUTDATED_PILL_TINT})`,
+        border: `1px solid ${PRIMARY_GLASS_BORDER}`,
+        bgcolor: primaryGlassFill(),
         backdropFilter: 'blur(16px)',
         color: 'text.primary',
         [theme.getColorSchemeSelector('dark')]: { color: 'common.white' },
@@ -57,7 +62,7 @@ export const ClientOutdatedBanner = () => {
         color="primary"
         variant="solid"
         data-testid="client-outdated-reload-btn"
-        onClick={() => window.location.reload()}
+        onClick={reloadKeepingTemporaryChat}
         sx={{ ml: 1.5, borderRadius: '8px', flexShrink: 0 }}
       >
         Reload

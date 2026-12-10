@@ -6,7 +6,6 @@ import { FC, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react
 import SessionBottom from './SessionBottom';
 import SessionMiddle from './SessionMiddle';
 import SessionTop from './SessionTop';
-import TemporaryChatMarker from './TemporaryChatMarker';
 import NotebookSplash from './NotebookSplash';
 import useSessionLayout, { type DefaultLayoutType } from '@client/app/hooks/useSessionLayout';
 import { useNotebookFilepond } from '@client/app/components/Session/NotebookFilepondProvider';
@@ -563,10 +562,6 @@ const SessionContainerBody: FC<SessionContainerBodyProps> = ({
                   <SessionTop listClosed={listClosed} onChatWidthToggle={setIsFullWidth} />
                 </Box>
               )}
-              {/* Outside the SessionTop wrapper: that wrapper is display:none below 600px. */}
-              {layout !== 'floatingChat' && layout !== 'dockRight' && layout !== 'dockBottom' && (
-                <TemporaryChatMarker />
-              )}
               {/* Skip rendering chat content when floatingChat/dock is active — FloatingChatWindow
                 or DockedChatPanel renders its own SessionMiddle + SessionBottom. Rendering duplicates
                 here causes the hidden editor's SyncValuePlugin to call selectEnd() on every keystroke,
@@ -666,7 +661,6 @@ const SessionContainerBody: FC<SessionContainerBodyProps> = ({
                   off the input divider since the input has no top padding. */}
               {/* px aligns the message/status content with the input row (SessionBottom
                   pads 16px) so nothing hugs the narrow docked/floating panel edges. */}
-              <TemporaryChatMarker />
               <Box sx={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column', px: '16px', pb: '24px' }}>
                 {!currentSessionId ? (
                   customSplash || <NotebookSplash />
@@ -739,7 +733,6 @@ const SessionContainerBody: FC<SessionContainerBodyProps> = ({
                   pads 16px) so nothing hugs the narrow docked/floating panel edges. minHeight,
                   not overflow hidden: the scroll-to-bottom button (SessionMiddle) hangs below
                   this pane into the status line and must stay visible. */}
-              <TemporaryChatMarker />
               <Box
                 sx={{
                   flex: 1,
