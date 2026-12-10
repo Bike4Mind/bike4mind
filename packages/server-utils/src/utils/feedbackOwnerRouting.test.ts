@@ -43,7 +43,10 @@ vi.mock('@bike4mind/database/models/social/FeedbackAiModel', () => ({
   FeedbackAiModel: { find: () => chain(() => []) },
 }));
 vi.mock('@bike4mind/database/models/social/FeedbackRoutingModel', () => ({
-  FeedbackRoutingTeamModel: { find: () => chain(() => mocks.teams) },
+  FeedbackRoutingTeamModel: {
+    find: () => chain(() => mocks.teams),
+    exists: async () => (mocks.teams.length > 0 ? { _id: 'any' } : null),
+  },
 }));
 vi.mock('@bike4mind/services/adminAuditService', () => ({ recordAdminAction: mocks.record }));
 vi.mock('@bike4mind/utils/settings', () => ({
@@ -213,6 +216,23 @@ describe('runFeedbackEscalationSweep', () => {
     expect(texts).toHaveLength(2);
     expect(texts[0]).toMatch(/^@owner Reminder/);
     expect(texts[1]).toMatch(/^@owner @mate /);
+  });
+
+  it('does not ping triage twice for a report its own triage team owns', async () => {
+    mocks.users = [{ _id: 'tri1', email: 'tri1@example.com', username: 'tri1' }];
+    mocks.owned = [{ ...report('r1', 2, 73), assigneeId: 'tri1', routingTeamId: undefined }];
+    expect((await runFeedbackEscalationSweep(NOW)).escalated).toBe(1);
+    expect(mocks.record.mock.calls[0][0].changes[0].after).toBe(3);
+    expect(mocks.publish).not.toHaveBeenCalled();
+    expect(mocks.post).not.toHaveBeenCalled();
+  });
+
+  it('skips assigning when no routing team exists yet', async () => {
+    mocks.teams = [];
+    mocks.unowned = [{ _id: 'fresh', createdAt: hoursAgo(1) }];
+    mocks.owned = [];
+    expect((await runFeedbackEscalationSweep(NOW)).assigned).toBe(0);
+    expect(mocks.assignFeedback).not.toHaveBeenCalled();
   });
 
   it('sends nothing for a step another run already claimed', async () => {

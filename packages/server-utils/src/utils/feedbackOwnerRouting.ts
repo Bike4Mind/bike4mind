@@ -213,15 +213,19 @@ const present = (team: RoutingTeam | undefined) => team?.members.filter(member =
  * leaves New drops out of the query and stops.
  */
 export async function runFeedbackEscalationSweep(now = new Date()) {
-  const unowned = await FeedbackModel.find({
-    status: FeedbackStatus.New,
-    assigneeId: { $exists: false },
-    createdAt: { $gte: new Date(now.getTime() - SWEEP_ASSIGN_WINDOW_DAYS * DAY_MS) },
-  })
-    .select('_id createdAt')
-    .sort({ createdAt: -1 })
-    .limit(SWEEP_ASSIGN_LIMIT)
-    .lean();
+  // Until an admin sets up a team, nothing can be assigned; skip the hourly retry of every report.
+  const routingConfigured = !!(await FeedbackRoutingTeamModel.exists({}));
+  const unowned = !routingConfigured
+    ? []
+    : await FeedbackModel.find({
+        status: FeedbackStatus.New,
+        assigneeId: { $exists: false },
+        createdAt: { $gte: new Date(now.getTime() - SWEEP_ASSIGN_WINDOW_DAYS * DAY_MS) },
+      })
+        .select('_id createdAt')
+        .sort({ createdAt: -1 })
+        .limit(SWEEP_ASSIGN_LIMIT)
+        .lean();
   let assigned = 0;
   for (const report of unowned) {
     const notify = now.getTime() - report.createdAt.getTime() <= SWEEP_NOTIFY_MAX_AGE_MS;
@@ -278,7 +282,9 @@ export async function runFeedbackEscalationSweep(now = new Date()) {
       summary: `escalation step ${step}: ${['', 'reminded the owner', 'pinged the team', 'sent to triage'][step]}`,
       changes: [{ field: 'escalationLevel', before: level, after: step }],
     });
-    if (recipients.length > 0) {
+    // A report whose own team is triage already reached triage at step 2; don't ping them twice.
+    const alreadySent = step === 3 && team === triage;
+    if (recipients.length > 0 && !alreadySent) {
       await sendOwnerNotice({ feedbackId, recipients, slackWebhookUrl, headline: STEP_HEADLINES[step] });
     }
   }
