@@ -192,6 +192,24 @@ describe('sessionStatus', () => {
       expect(next.has('a')).toBe(false);
     });
 
+    // Main sends an unopened finished reply as 'needs-action' + unreadReply; the user has nothing to act on.
+    it('reads an unread finished reply as done, not needs-action', () => {
+      const busy = applyStatusEvents(empty, [{ sessionId: 'a', status: 'processing' }]);
+      const next = applyStatusEvents(busy, [{ sessionId: 'a', status: 'needs-action', unreadReply: true }]);
+
+      expect(next.has('a')).toBe(false);
+      expect(applyStatusEvents(empty, [{ sessionId: 'a', status: 'needs-action', unreadReply: true }])).toBe(empty);
+    });
+
+    it('shows needs-action again when an approval follows an unread finished reply', () => {
+      const next = applyStatusEvents(empty, [
+        { sessionId: 'a', status: 'needs-action', unreadReply: true },
+        { sessionId: 'a', status: 'needs-action' },
+      ]);
+
+      expect(next.get('a')).toBe('needs-action');
+    });
+
     it('keeps sessions apart', () => {
       const next = applyStatusEvents(empty, [
         { sessionId: 'a', status: 'processing' },
