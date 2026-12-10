@@ -7,12 +7,15 @@ import { MAX_SESSION_SECONDS } from '@bike4mind/server-utils/voice/voiceSessionL
 import { randomUuid, type IChatHistoryItem } from '@bike4mind/common';
 import { playEndCue, playReadyCue, primeCallCues, releaseCallCues } from './callCues';
 import { addAgentLine, addUserLine, applyCorrection, type VoiceTurn } from './realtimeTurns';
+import { getPreferredVoiceId } from './realtimeVoices';
 import { createTurnWriter } from './turnWriter';
 
 interface SessionsResponse {
   sessionId: string;
   isNewSession: boolean;
   conversationToken: string;
+  /** The agent accepts a voice chosen for the call. */
+  voiceOverride?: boolean;
 }
 
 export type RealtimeVoicePhase = 'idle' | 'connecting' | 'connected' | 'error';
@@ -24,6 +27,12 @@ interface RealtimeVoiceState {
   /** Whether the agent is speaking or listening. */
   mode: Mode | null;
   muted: boolean;
+  /** The agent's voice is silenced; its answers still arrive as text. */
+  agentMuted: boolean;
+  /** Whether the agent takes a voice chosen by the caller. Known once a call has been provisioned. */
+  canPickVoice: boolean;
+  /** The voice this call was started with; null is the agent's own. */
+  callVoiceId: string | null;
   /** When the call went live; kept after a drop so the time it lasted can still be shown. */
   connectedAt: number | null;
   /** A live call was cut off by an error, as opposed to one that never got going. */
@@ -39,6 +48,9 @@ interface RealtimeVoiceState {
   /** Hangs up, if a call is up, and closes the call screen. */
   end: () => void;
   toggleMute: () => void;
+  toggleAgentMute: () => void;
+  /** Silences the call both ways while a voice sample plays, then restores the caller's own mutes. */
+  setSamplePlaying: (playing: boolean) => void;
   /** Says `text` to the agent as the caller. False when no call is live or the text is blank. */
   sendText: (text: string) => boolean;
   dismissDropped: () => void;
@@ -158,6 +170,9 @@ export const useRealtimeVoiceStore = create<RealtimeVoiceState>((set, get) => ({
   phase: 'idle',
   mode: null,
   muted: false,
+  agentMuted: false,
+  canPickVoice: false,
+  callVoiceId: null,
   connectedAt: null,
   dropped: false,
   droppedSessionId: null,
@@ -174,6 +189,8 @@ export const useRealtimeVoiceStore = create<RealtimeVoiceState>((set, get) => ({
       phase: 'connecting',
       mode: null,
       muted: false,
+      agentMuted: false,
+      callVoiceId: null,
       connectedAt: null,
       dropped: false,
       droppedSessionId: null,
@@ -200,11 +217,15 @@ export const useRealtimeVoiceStore = create<RealtimeVoiceState>((set, get) => ({
     liveSessionId = boot.sessionId;
     transcript = createTranscript(boot.sessionId);
     options?.onSessionResolved?.(boot.sessionId, boot.isNewSession);
+    // An agent that does not take the override refuses the whole call, so it is sent only when allowed.
+    const voiceId = boot.voiceOverride ? getPreferredVoiceId() : null;
+    set({ canPickVoice: boot.voiceOverride === true, callVoiceId: voiceId });
 
     try {
       const started = await Conversation.startSession({
         conversationToken: boot.conversationToken,
         connectionType: 'webrtc',
+        ...(voiceId ? { overrides: { tts: { voiceId } } } : {}),
         onConnect: () => {
           if (stale()) return;
           set({ phase: 'connected', connectedAt: Date.now() });
@@ -266,6 +287,8 @@ export const useRealtimeVoiceStore = create<RealtimeVoiceState>((set, get) => ({
       phase: 'idle',
       mode: null,
       muted: false,
+      agentMuted: false,
+      callVoiceId: null,
       connectedAt: null,
       dropped: false,
       droppedSessionId: null,
@@ -278,6 +301,19 @@ export const useRealtimeVoiceStore = create<RealtimeVoiceState>((set, get) => ({
     const muted = !get().muted;
     conversation.setMicMuted(muted);
     set({ muted });
+  },
+
+  toggleAgentMute: () => {
+    if (!conversation) return;
+    const agentMuted = !get().agentMuted;
+    conversation.setVolume({ volume: agentMuted ? 0 : 1 });
+    set({ agentMuted });
+  },
+
+  setSamplePlaying: playing => {
+    if (!conversation) return;
+    conversation.setMicMuted(playing || get().muted);
+    conversation.setVolume({ volume: playing || get().agentMuted ? 0 : 1 });
   },
 
   sendText: text => {

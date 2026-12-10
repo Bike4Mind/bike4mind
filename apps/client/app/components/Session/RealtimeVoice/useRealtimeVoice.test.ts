@@ -35,6 +35,7 @@ const activityUrl = (id: string) => `/api/voice/v2/sessions/${id}/activity`;
 const makeHandle = () => ({
   endSession: vi.fn().mockResolvedValue(undefined),
   setMicMuted: vi.fn(),
+  setVolume: vi.fn(),
   getInputVolume: () => 0.4,
   getOutputVolume: () => 0.8,
   sendUserMessage: vi.fn(),
@@ -259,6 +260,83 @@ describe('useRealtimeVoiceStore', () => {
     store.getState().toggleMute();
     expect(handle.setMicMuted).toHaveBeenLastCalledWith(false);
     expect(store.getState().muted).toBe(false);
+  });
+
+  it("silences and restores the agent's voice on the live call only", async () => {
+    store.getState().toggleAgentMute();
+    expect(store.getState().agentMuted).toBe(false);
+
+    await store.getState().start('nb-1');
+    store.getState().toggleAgentMute();
+    expect(handle.setVolume).toHaveBeenLastCalledWith({ volume: 0 });
+    expect(store.getState().agentMuted).toBe(true);
+
+    store.getState().toggleAgentMute();
+    expect(handle.setVolume).toHaveBeenLastCalledWith({ volume: 1 });
+    expect(store.getState().agentMuted).toBe(false);
+  });
+
+  it('starts every call with the agent audible', async () => {
+    await store.getState().start('nb-1');
+    store.getState().toggleAgentMute();
+    await store.getState().start('nb-1');
+    expect(store.getState().agentMuted).toBe(false);
+  });
+
+  it('silences both directions while a voice sample plays and restores what the caller had set', async () => {
+    await store.getState().start('nb-1');
+    store.getState().toggleMute();
+
+    store.getState().setSamplePlaying(true);
+    expect(handle.setMicMuted).toHaveBeenLastCalledWith(true);
+    expect(handle.setVolume).toHaveBeenLastCalledWith({ volume: 0 });
+
+    store.getState().setSamplePlaying(false);
+    expect(handle.setMicMuted).toHaveBeenLastCalledWith(true);
+    expect(handle.setVolume).toHaveBeenLastCalledWith({ volume: 1 });
+  });
+
+  describe('the chosen voice', () => {
+    const SARAH = 'EXAVITQu4vr4xnSDxMaL';
+    const provision = (voiceOverride: boolean | undefined) =>
+      h.post.mockImplementation(async (url: string) =>
+        url === SESSIONS
+          ? { data: { sessionId: 'nb-1', isNewSession: false, conversationToken: 'tok', voiceOverride } }
+          : { data: {} }
+      );
+    const choose = async (voiceId: string | null) =>
+      (await import('./realtimeVoices')).useRealtimeVoicePreference.getState().setVoiceId(voiceId);
+
+    afterEach(() => localStorage.clear());
+
+    it('is sent as an override when the agent takes one', async () => {
+      provision(true);
+      await choose(SARAH);
+      await store.getState().start('nb-1');
+
+      expect(callbacks()).toMatchObject({ overrides: { tts: { voiceId: SARAH } } });
+      expect(store.getState()).toMatchObject({ canPickVoice: true, callVoiceId: SARAH });
+    });
+
+    it.each([false, undefined])('is not sent when the agent does not take one (%s)', async voiceOverride => {
+      provision(voiceOverride);
+      await choose(SARAH);
+      await store.getState().start('nb-1');
+
+      expect(callbacks()).not.toHaveProperty('overrides');
+      expect(store.getState()).toMatchObject({ canPickVoice: false, callVoiceId: null });
+    });
+
+    it("sends nothing for the agent's own voice or one no longer offered", async () => {
+      provision(true);
+      await store.getState().start('nb-1');
+      expect(callbacks()).not.toHaveProperty('overrides');
+
+      await choose('gone-voice');
+      await store.getState().start('nb-1');
+      expect(callbacks()).not.toHaveProperty('overrides');
+      expect(store.getState().callVoiceId).toBeNull();
+    });
   });
 
   describe('call cues', () => {
