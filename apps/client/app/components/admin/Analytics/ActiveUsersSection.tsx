@@ -18,7 +18,7 @@ import type { ActiveUserCounts, ActiveUsersDay, AnalyticsOverview } from '@clien
 import { DataTable, SegmentedControl, type DataColumn } from '../shared';
 import { AnalyticsSection } from './AnalyticsSection';
 import { comparisonLine, formatCount, formatDayLabel } from './analyticsFormat';
-import { buildActiveUsersLineRows, pendingDaysBeforePartial } from './activeUsersLineRows';
+import { ANALYTICS_ROLLUP_UTC_TIME, buildActiveUsersLineRows, pendingDaysBeforePartial } from './activeUsersLineRows';
 import { isIsolatedPoint } from './isolatedPoint';
 
 type ActiveUsersMode = 'users' | 'surface';
@@ -146,10 +146,9 @@ export function ActiveUsersSection({ data, loading, error, onRetry, onShowDefaul
           compare && data ? `, ${comparisonLine(mau.value, mau.previous, data.window.completeDays)}` : ''
         }. UTC days; today is partial and dashed.`
       : 'UTC days; today is partial and dashed.';
-  // The 04:00 UTC time must stay in sync with the AnalyticsRollup schedule in infra/analyticsRollup.ts.
   const pendingNote =
     pendingDays.length > 0
-      ? ` No data yet for ${pendingDays.map(day => formatDayLabel(day)).join(', ')}: past days are filled in by a nightly job (04:00 UTC), so the dashed line skips to today until it runs.`
+      ? ` No data yet for ${pendingDays.map(day => formatDayLabel(day)).join(', ')}: past days are filled in by a nightly job (${ANALYTICS_ROLLUP_UTC_TIME}), so the dashed line skips to today until it runs.`
       : '';
   const ariaLabel =
     mode === 'users'
