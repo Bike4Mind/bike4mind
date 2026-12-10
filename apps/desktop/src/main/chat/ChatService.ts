@@ -242,6 +242,10 @@ import { compareSessionsForPage, pageSessions, type SessionPage, type SessionPag
 import { createPhaseTracker, RESPONDING, THINKING, WAITING } from './modelPhase';
 import { createRoundProbe, startRoundTimer, type RoundPhases } from './turnTiming';
 import { buildReplyStats } from './replyStats';
+import { loadDirectorBriefing, withDirectorContext } from './directedSession';
+import { ProductionsClient } from './productions/ProductionsClient';
+import { normalizeProductionId } from './SessionStore';
+import type { ProductionToolContext } from './tools/productionTools';
 import { devLog } from '../devlog/DevLogSink';
 import { CHAT_STREAM_TAG } from './devLogTag';
 import {
@@ -1804,6 +1808,12 @@ export class ChatService {
   async createSession(mode: Exclude<ChatSessionMode, 'code'> = 'chat'): Promise<ChatSessionSummary> {
     const catalog = await this.listModels();
     return this.deps.store.create(await this.startModel(catalog.models), mode === 'studio' ? { mode } : {});
+  }
+
+  /** A Chat session that directs a Studio production; see ChatSession.productionId. */
+  async createDirectedSession(productionId: string, title: string): Promise<ChatSessionSummary> {
+    const catalog = await this.listModels();
+    return this.deps.store.create(await this.startModel(catalog.models), { productionId, title });
   }
 
   /**
@@ -5673,6 +5683,18 @@ export class ChatService {
         ? { current: () => run, budgeted: runBudgeted, onRejected: dropRun, payer: attribution.payer }
         : undefined;
       const media = api ? this.buildMediaContext(api, mediaRun) : undefined;
+      const productionId = normalizeProductionId(session.productionId);
+      const production: ProductionToolContext | undefined =
+        api && productionId ? { compositionId: productionId, client: new ProductionsClient(api) } : undefined;
+      if (productionId && !production) {
+        this.deps.logger.warn(
+          `DIRECT: session ${sessionId} directs a production but is signed out; no director context.`
+        );
+      }
+      // Read per turn, so a brief or step change made in the editor reaches the next turn.
+      const directorBriefing = production
+        ? await loadDirectorBriefing(production, line => this.deps.logger.warn(line))
+        : undefined;
       // Set by a paid tool the run's budget refused. The round still records every call's
       // result, then the turn stops as a completion refusal would (pauseRunForBudget).
       const budgetStop: { error?: RunBudgetExhaustedError } = {};
@@ -5857,6 +5879,7 @@ export class ChatService {
               mcp: mcpTools.map(binding => binding.definition.schema),
               mcpServers: !!this.deps.mcp,
               pullRequest: session.mode === 'code' && !!this.deps.pullRequests,
+              production: !!production,
             });
       const toolsFor = (granted: readonly string[]) =>
         modelOption?.supportsTools === false ? [] : filterEvaluationTools(offeredTools(granted));
@@ -5969,29 +5992,39 @@ export class ChatService {
       // describes only those: naming a family it cannot call teaches the model to keep trying it.
       const offersMore = toolsSupported && !studio;
       const systemMessage = () =>
-        buildSystemMessage(
-          offersMore ? listedRoots : [],
-          toolsSupported && !!media,
-          offersMore && !!host,
-          offersMore && !!explore,
-          offersMore && this.deps.mcp ? mcpServers : null,
-          session.project,
-          this.deps.dependencies?.promptLines(session.id, { spawned: !!session.origin }) ?? [],
-          projectContext,
-          offersMore && !!browser,
-          patchEdits,
-          offersMore && !!memory,
-          offersMore ? skillsSection : '',
-          offersMore && ask,
-          session.model,
-          offersMore && !!web,
-          offersMore && !!screen,
-          offersMore && !!simulator,
-          orchestrating,
-          offersMore
+        withDirectorContext(
+          buildSystemMessage(
+            offersMore ? listedRoots : [],
+            toolsSupported && !!media,
+            offersMore && !!host,
+            offersMore && !!explore,
+            offersMore && this.deps.mcp ? mcpServers : null,
+            session.project,
+            this.deps.dependencies?.promptLines(session.id, { spawned: !!session.origin }) ?? [],
+            projectContext,
+            offersMore && !!browser,
+            patchEdits,
+            offersMore && !!memory,
+            offersMore ? skillsSection : '',
+            offersMore && ask,
+            session.model,
+            offersMore && !!web,
+            offersMore && !!screen,
+            offersMore && !!simulator,
+            orchestrating,
+            offersMore
+          ),
+          production && toolsSupported ? production.compositionId : undefined,
+          directorBriefing
         );
       wire.unshift(
-        deferred ? buildDeferredSystemMessage(session.project, projectContext, skillsSection) : systemMessage()
+        deferred
+          ? withDirectorContext(
+              buildDeferredSystemMessage(session.project, projectContext, skillsSection),
+              production ? production.compositionId : undefined,
+              directorBriefing
+            )
+          : systemMessage()
       );
       let overheadKey = '';
       let overhead: ContextSnapshot['overhead'] = [];
@@ -6381,6 +6414,7 @@ export class ChatService {
                 roots,
                 workingDirectory,
                 media,
+                production,
                 host,
                 explore,
                 browser,
@@ -7122,6 +7156,7 @@ export class ChatService {
       roots: readonly string[];
       workingDirectory: string | undefined;
       media: MediaContext | undefined;
+      production?: ProductionToolContext;
       host: HostContext | undefined;
       explore: ExploreContext | undefined;
       browser: BrowserContext | undefined;
@@ -7327,6 +7362,7 @@ export class ChatService {
           foreground: this.deps.foreground,
           ...(scope.clock ? { pauseTurnClock: scope.clock.pause } : {}),
           ...(media ? { media } : {}),
+          ...(scope.production ? { production: scope.production } : {}),
           ...(host ? { host } : {}),
           ...(explore ? { explore } : {}),
           ...(browser ? { browser } : {}),

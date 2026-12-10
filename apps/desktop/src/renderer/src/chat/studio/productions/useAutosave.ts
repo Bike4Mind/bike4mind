@@ -51,7 +51,8 @@ type AutosaveOptions = {
 /**
  * Saves `draft` a short pause after it stops changing. Saves go out one at a time, so an older draft never lands after
  * a newer one. A draft whose save failed is not retried until it changes, so an outage cannot loop. A dirty draft is
- * sent once more as the editor unmounts. `stored` is the value as loaded, so an untouched draft never saves.
+ * sent once more as the editor unmounts. `stored` is the value as loaded, so an untouched draft never saves; when it
+ * changes while the draft holds no edits, it becomes the new saved baseline (the caller swaps the draft to match).
  */
 export function useAutosave<T>(
   draft: T,
@@ -66,6 +67,16 @@ export function useAutosave<T>(
   const isDirty = draftJson !== savedJson;
   const isFailedDraft = failed?.json === draftJson;
   const canSave = !paused && !blocked && isDirty && !isFailedDraft;
+
+  const storedJson = useMemo(() => JSON.stringify(stored), [stored]);
+  const baseline = useRef(storedJson);
+  useEffect(() => {
+    if (baseline.current === storedJson) return;
+    baseline.current = storedJson;
+    if (isDirty) return;
+    setSavedJson(storedJson);
+    setFailed(null);
+  }, [storedJson, isDirty]);
 
   const sendRef = useRef(send);
   const onExitErrorRef = useRef(onExitError);
