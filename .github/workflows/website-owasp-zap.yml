@@ -36,10 +36,10 @@ jobs:
       ZAP_STAGE: ${{ github.event.inputs.stage }}
       ZAP_REASON: ${{ github.event.inputs.reason }}
       # Where to send summarized results
-      # production stage → production ingest URL
+      # production stage, or the weekly scheduled run → production ingest URL
       # PR stage (e.g. "pr5853") → PR preview host
       # Everything else (dev/staging/main) → shared ingest URL secret (staging)
-      LUMINA5_INGEST_URL: ${{ (github.event.inputs.stage == 'production' && format('{0}/api/admin/security-dashboard/web-owasp-ingest', vars.OWASP_ZAP_TARGET_PROD)) || (github.event.inputs.stage && startsWith(github.event.inputs.stage, 'pr') && format('https://app.{0}.{1}/api/admin/security-dashboard/web-owasp-ingest', github.event.inputs.stage, vars.PREVIEW_SERVER_DOMAIN)) || secrets.SECOPS_ZAP_INGEST_URL }}
+      LUMINA5_INGEST_URL: ${{ ((github.event_name == 'schedule' || github.event.inputs.stage == 'production') && format('{0}/api/admin/security-dashboard/web-owasp-ingest', vars.OWASP_ZAP_TARGET_PROD)) || (github.event.inputs.stage && startsWith(github.event.inputs.stage, 'pr') && format('https://app.{0}.{1}/api/admin/security-dashboard/web-owasp-ingest', github.event.inputs.stage, vars.PREVIEW_SERVER_DOMAIN)) || secrets.SECOPS_ZAP_INGEST_URL }}
       LUMINA5_INGEST_TOKEN: ${{ secrets.SECOPS_ZAP_INGEST_TOKEN }}
       # Optional: override report path if needed
       ZAP_JSON_REPORT_PATH: report_json.json
