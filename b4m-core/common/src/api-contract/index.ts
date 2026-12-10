@@ -157,6 +157,8 @@ export { getWhatsNewMediaContract, listWhatsNewContract } from './contracts/what
 export {
   listDataLakesContract,
   getDataLakeContract,
+  listDataLakeFilesContract,
+  getDataLakeFileDownloadContract,
   getDataLakeFileContract,
   addDataLakeFileContract,
   removeDataLakeFileContract,
@@ -225,6 +227,11 @@ export {
   updateProjectSystemPromptContract,
   removeProjectSystemPromptContract,
 } from './contracts/projectSharing.contract';
+export {
+  listSessionInvitesContract,
+  createSessionInviteContract,
+  revokeSessionInviteContract,
+} from './contracts/sessionSharing.contract';
 export {
   listAgentsContract,
   getAgentContract,

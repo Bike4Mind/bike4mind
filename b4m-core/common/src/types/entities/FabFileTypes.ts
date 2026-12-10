@@ -1340,6 +1340,16 @@ export interface IFabFileRepository extends IBaseRepository<IFabFileDocument> {
     options: { afterId?: string; limit: number }
   ): Promise<{ data: IFabFileDocument[]; hasMore: boolean }>;
   /**
+   * One ascending-by-`_id` page of a lake's live members (not deleted, not archived), resuming
+   * strictly after `afterId`. Same membership, liveness and session-summary exclusion as the Data
+   * Lake viewer's browse, so pending uploads are listed. Projects the summary fields plus the per-file index state
+   * `classifyIngestionStatus` reads. A malformed `afterId` returns an empty page.
+   */
+  findLakeMemberPage(
+    scope: DataLakeMembershipScope,
+    options: { afterId?: string; limit: number }
+  ): Promise<{ data: IFabFileDocument[]; hasMore: boolean }>;
+  /**
    * Existence only: which of these ids still resolve to a file. Projects `_id` and nothing else -
    * the alternative, `findAllByIds`, hydrates a full mongoose document per id (`tags`, `versions`,
    * Mixed `sourceMetadata` included) to answer a question about existence.

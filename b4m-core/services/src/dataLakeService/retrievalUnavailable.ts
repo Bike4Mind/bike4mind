@@ -170,7 +170,8 @@ function hasRetrievablePassage(file: Pick<IndexStateFile, 'chunkCount' | 'vector
 }
 
 /**
- * One lake member's public ingestion status (GET /api/v1/data-lakes/{id}/files/{file_id}). Built on
+ * One lake member's public ingestion status, as GET /api/v1/data-lakes/{id}/files and
+ * .../files/{file_id} report it. Built on
  * `partitionByIndexAvailability` and the same paused/indexing split as the report below, so the
  * status a caller polls always agrees with what search withholds for that file.
  */

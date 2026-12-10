@@ -60,6 +60,7 @@ describe('sharingService - cancelInvite authority', () => {
         findAllByDocumentId: vi.fn(async () => [anInvite()]),
         update: vi.fn(),
         cancelPendingRecipient: vi.fn(),
+        markRevoked: vi.fn(async (id: string) => ({ id, remaining: 0, revokedAt: new Date() })),
       },
       users: { findById: vi.fn() },
       sessions: { findByIdAndUserId: vi.fn(async () => null) },
@@ -181,6 +182,36 @@ describe('sharingService - cancelInvite authority', () => {
 
     expect(isLinkOnlyInvite(invite as any)).toBe(true);
     expect(invite.remaining).toBe(0);
+  });
+
+  describe('cancelling every invite on a session', () => {
+    beforeEach(() => {
+      db.sessions.findByIdAndUserId = vi.fn(async () => ({ id: DOC_ID }));
+    });
+
+    it('stamps a share link revoked and zeroes a named invite', async () => {
+      listInvites([
+        { ...aLinkInvite(), type: InviteType.Session, isLinkOnly: true },
+        { ...anInvite(), type: InviteType.Session, isLinkOnly: false },
+      ]);
+
+      const result = await cancel(InviteType.Session);
+
+      expect(db.invites.markRevoked).toHaveBeenCalledTimes(1);
+      expect(db.invites.markRevoked).toHaveBeenCalledWith('invite-2');
+      expect(db.invites.update).toHaveBeenCalledTimes(1);
+      expect(db.invites.update).toHaveBeenCalledWith({ id: 'invite-1', remaining: 0 });
+      expect(result.find(invite => invite.id === 'invite-2')?.revokedAt).toBeInstanceOf(Date);
+    });
+
+    it('does not stamp a pre-flag named invite', async () => {
+      listInvites([{ ...anInvite(), type: InviteType.Session }]);
+
+      await cancel(InviteType.Session);
+
+      expect(db.invites.markRevoked).not.toHaveBeenCalled();
+      expect(db.invites.update).toHaveBeenCalledWith({ id: 'invite-1', remaining: 0 });
+    });
   });
 
   it('rejects a project cancel from a caller with no share access, and performs no write', async () => {
