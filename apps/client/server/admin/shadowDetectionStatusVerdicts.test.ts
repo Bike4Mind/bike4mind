@@ -111,6 +111,35 @@ describe('gradeDetectionsForStatusChange', () => {
     expect(writeAudit).not.toHaveBeenCalled();
   });
 
+  it.each(['multiple_accounts', 'automated_misuse', 'payment_fraud'])(
+    'grades confirmed abuse when the suspension category is %s, whatever the audit note says',
+    async category => {
+      const graded = await run({ reason: 'Multiple accounts: self-declared alt', category });
+
+      expect(graded).toHaveLength(1);
+      expect(mockGradeForSuspension).toHaveBeenCalledExactlyOnceWith({
+        userId: USER_ID,
+        reviewerId: ADMIN_ID,
+        reason: 'Account suspended: Multiple accounts: self-declared alt',
+      });
+    }
+  );
+
+  it.each(['prohibited_content', 'terms_violation', null, undefined])(
+    'leaves detections alone when the category is %s and the note is not an abuse preset',
+    async category => {
+      expect(await run({ reason: 'Customer request', category })).toEqual([]);
+      expect(mockGradeForSuspension).not.toHaveBeenCalled();
+    }
+  );
+
+  it('does not grade a reinstatement as abuse because of a stale category', async () => {
+    await run({ wasSuspended: true, isSuspended: false, reason: 'Verified customer', category: 'multiple_accounts' });
+
+    expect(mockGradeForSuspension).not.toHaveBeenCalled();
+    expect(mockGradeForReinstatement).toHaveBeenCalledOnce();
+  });
+
   it('grades the account legitimate human use when it is reinstated', async () => {
     await run({ wasSuspended: true, isSuspended: false, reason: 'Suspended in error' });
 
