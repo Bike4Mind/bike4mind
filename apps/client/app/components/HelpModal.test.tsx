@@ -95,6 +95,13 @@ const submitFeedback = (content: string) => {
 };
 
 describe('HelpModal', () => {
+  it('titles the dialog for help and feedback, not as a welcome screen', () => {
+    renderModal();
+
+    expect(screen.getByTestId('help-modal-title')).toHaveTextContent('Help & Feedback');
+    expect(screen.queryByText(/Welcome/)).toBeNull();
+  });
+
   it('opens the Files Manager and closes the dialog from the files link', () => {
     renderModal();
 

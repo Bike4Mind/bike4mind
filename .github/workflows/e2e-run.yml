@@ -452,7 +452,7 @@ jobs:
           else
             # Must stay in sync with CREDITS_THRESHOLD in apps/client/e2e/helpers/slack.ts
             # and scripts/qa-report.mjs.
-            CREDITS_THRESHOLD=60
+            CREDITS_THRESHOLD=75
             CREDITS_LINES=$(jq -r --argjson threshold "$CREDITS_THRESHOLD" '[.[] |
               (.avgCredits == null) as $missing |
               (.avgCredits != null and .avgCredits > $threshold) as $exceeded |

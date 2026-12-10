@@ -100,6 +100,7 @@ export const createMockFabFileRepository = (): IFabFileRepository => ({
   findAllByIds: vi.fn(),
   findSharingGrantFilesBySession: vi.fn().mockResolvedValue([]),
   findPageByIds: vi.fn(),
+  findLakeMemberPage: vi.fn(),
   findExistingIdsByIds: vi.fn(),
   findExistingIdsIncludingDeletedByIds: vi.fn(),
   findCitableFieldsByIds: vi.fn(),

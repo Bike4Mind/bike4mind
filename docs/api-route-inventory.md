@@ -6,7 +6,8 @@ Every route under `apps/client/pages/api`, read statically from source. Use it t
 and deprecation candidates; the runtime code stays the source of truth. Endpoints served outside
 `pages/api` (Lambda routes such as `/api/ai/v1/completions`) and overlay routes are not listed.
 
-Regenerate with `pnpm --filter @bike4mind/scripts api-routes:inventory`.
+Regenerate with `pnpm --filter @bike4mind/scripts api-routes:inventory`, which also prints route counts per area. The counts
+are left out of this file so that branches adding different routes do not conflict on it.
 
 ## Columns
 
@@ -33,133 +34,6 @@ Regenerate with `pnpm --filter @bike4mind/scripts api-routes:inventory`.
   the generator cannot resolve are missed, so `0` means "no static caller found", not "unused".
   Other packages, the CLI and external API clients are not counted. A path that only the `/api` or
   `/api/v1` 404 catch-all would answer is listed under "Client paths with no route" instead.
-
-## Summary
-
-1423 routes: 189 contracted, 11 aliases of another route, 434 with no static caller in `apps/client/app`.
-
-| Area | Routes | Contracted | jwt+key | jwt | optional | handler | No static caller |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| [...unmatchedApiPath] | 1 | 0 | 0 | 0 | 0 | 1 | 1 |
-| [type] | 5 | 0 | 4 | 1 | 0 | 0 | 0 |
-| account | 1 | 0 | 0 | 1 | 0 | 0 | 0 |
-| activities | 1 | 0 | 1 | 0 | 0 | 0 | 0 |
-| admin | 424 | 0 | 195 | 222 | 0 | 7 | 88 |
-| agent-executions | 2 | 0 | 2 | 0 | 0 | 0 | 0 |
-| agent-quest | 1 | 0 | 0 | 0 | 0 | 1 | 1 |
-| agents | 10 | 0 | 10 | 0 | 0 | 0 | 0 |
-| ai | 21 | 4 | 12 | 8 | 0 | 1 | 8 |
-| analytics | 4 | 0 | 2 | 0 | 0 | 2 | 1 |
-| api-keys | 4 | 0 | 4 | 0 | 0 | 0 | 0 |
-| app-files | 7 | 0 | 6 | 0 | 0 | 1 | 3 |
-| artifact-sandbox | 1 | 0 | 0 | 0 | 0 | 1 | 0 |
-| artifacts | 7 | 0 | 6 | 1 | 0 | 0 | 1 |
-| auth | 37 | 0 | 7 | 19 | 0 | 11 | 7 |
-| blog | 6 | 0 | 6 | 0 | 0 | 0 | 0 |
-| blog-integration | 1 | 0 | 1 | 0 | 0 | 0 | 0 |
-| briefcase | 3 | 0 | 3 | 0 | 0 | 0 | 0 |
-| business-links | 5 | 0 | 5 | 0 | 0 | 0 | 0 |
-| callable-functions | 16 | 0 | 0 | 16 | 0 | 0 | 0 |
-| cc-bridge | 6 | 0 | 5 | 0 | 0 | 1 | 4 |
-| chat | 1 | 1 | 1 | 0 | 0 | 0 | 0 |
-| chat-completion-status | 1 | 0 | 1 | 0 | 0 | 0 | 0 |
-| credits | 2 | 0 | 1 | 1 | 0 | 0 | 0 |
-| data-lakes | 71 | 0 | 59 | 12 | 0 | 0 | 8 |
-| deep-agent | 5 | 0 | 3 | 2 | 0 | 0 | 0 |
-| documentation | 1 | 0 | 0 | 0 | 0 | 1 | 0 |
-| elabs | 4 | 0 | 4 | 0 | 0 | 0 | 0 |
-| email | 10 | 0 | 4 | 1 | 0 | 5 | 2 |
-| embed | 5 | 0 | 0 | 0 | 0 | 5 | 4 |
-| entitlements | 1 | 0 | 1 | 0 | 0 | 0 | 0 |
-| external-image | 1 | 0 | 1 | 0 | 0 | 0 | 0 |
-| fabfiles | 4 | 0 | 4 | 0 | 0 | 0 | 0 |
-| favorites | 1 | 0 | 1 | 0 | 0 | 0 | 0 |
-| feedback | 7 | 0 | 4 | 3 | 0 | 0 | 1 |
-| file-links | 1 | 0 | 0 | 0 | 0 | 1 | 1 |
-| files | 27 | 0 | 23 | 3 | 0 | 1 | 3 |
-| friends | 4 | 0 | 4 | 0 | 0 | 0 | 0 |
-| gears | 3 | 0 | 2 | 1 | 0 | 0 | 0 |
-| generated-content | 1 | 0 | 1 | 0 | 0 | 0 | 1 |
-| google-drive | 6 | 0 | 3 | 3 | 0 | 0 | 1 |
-| groups | 1 | 0 | 1 | 0 | 0 | 0 | 1 |
-| health | 1 | 0 | 0 | 0 | 0 | 1 | 1 |
-| hearth | 4 | 0 | 4 | 0 | 0 | 0 | 0 |
-| help | 8 | 0 | 7 | 0 | 1 | 0 | 0 |
-| identify | 1 | 0 | 1 | 0 | 0 | 0 | 0 |
-| image-jobs | 2 | 0 | 0 | 2 | 0 | 0 | 0 |
-| image-templates | 3 | 0 | 3 | 0 | 0 | 0 | 0 |
-| import-history | 1 | 0 | 1 | 0 | 0 | 0 | 0 |
-| import-history-jobs | 3 | 0 | 3 | 0 | 0 | 0 | 0 |
-| inbox | 5 | 0 | 5 | 0 | 0 | 0 | 0 |
-| integrations | 2 | 0 | 1 | 1 | 0 | 0 | 0 |
-| internal | 2 | 0 | 0 | 0 | 0 | 2 | 2 |
-| invites | 6 | 0 | 4 | 2 | 0 | 0 | 1 |
-| jupyter | 2 | 0 | 0 | 2 | 0 | 0 | 0 |
-| keep | 1 | 0 | 0 | 1 | 0 | 0 | 1 |
-| lattice | 7 | 0 | 7 | 0 | 0 | 0 | 0 |
-| logout | 1 | 0 | 1 | 0 | 0 | 0 | 0 |
-| mcp | 8 | 0 | 7 | 1 | 0 | 1 | 3 |
-| mcp-connections | 8 | 0 | 0 | 7 | 0 | 1 | 5 |
-| mcp-servers | 18 | 0 | 13 | 3 | 0 | 2 | 6 |
-| mementos | 7 | 0 | 7 | 0 | 0 | 0 | 0 |
-| memory | 4 | 0 | 2 | 2 | 0 | 0 | 3 |
-| modal-images | 1 | 0 | 0 | 0 | 0 | 1 | 1 |
-| modals | 4 | 0 | 4 | 0 | 0 | 0 | 0 |
-| model-hub | 1 | 0 | 0 | 0 | 0 | 1 | 1 |
-| models | 2 | 0 | 2 | 0 | 0 | 0 | 0 |
-| notebooks | 7 | 0 | 6 | 1 | 0 | 0 | 3 |
-| oauth | 14 | 0 | 1 | 4 | 0 | 9 | 9 |
-| ollama | 1 | 0 | 0 | 1 | 0 | 0 | 1 |
-| organization-library | 2 | 0 | 0 | 2 | 0 | 0 | 0 |
-| organizations | 74 | 0 | 25 | 50 | 0 | 0 | 5 |
-| otc | 3 | 0 | 0 | 0 | 0 | 3 | 0 |
-| overwatch | 2 | 0 | 2 | 0 | 0 | 0 | 2 |
-| partners | 3 | 0 | 1 | 2 | 0 | 0 | 1 |
-| personas | 1 | 0 | 0 | 0 | 0 | 1 | 1 |
-| ping | 1 | 0 | 0 | 0 | 0 | 1 | 1 |
-| preference-arena | 2 | 0 | 0 | 2 | 0 | 0 | 0 |
-| preview-sleep | 1 | 0 | 0 | 1 | 0 | 0 | 0 |
-| projects | 9 | 0 | 9 | 0 | 0 | 0 | 0 |
-| prompts | 4 | 0 | 4 | 0 | 0 | 0 | 0 |
-| publish | 23 | 0 | 11 | 1 | 7 | 4 | 12 |
-| pyodide-sandbox | 1 | 0 | 0 | 0 | 0 | 1 | 0 |
-| qa | 2 | 0 | 2 | 0 | 0 | 0 | 2 |
-| quests | 5 | 0 | 4 | 1 | 0 | 0 | 0 |
-| react-artifact-sandbox | 1 | 0 | 0 | 0 | 0 | 1 | 0 |
-| referrals | 3 | 0 | 0 | 2 | 0 | 1 | 1 |
-| reg-invites | 11 | 0 | 6 | 5 | 0 | 0 | 0 |
-| research | 8 | 0 | 8 | 0 | 0 | 0 | 1 |
-| roll | 1 | 0 | 1 | 0 | 0 | 0 | 0 |
-| search-image | 1 | 0 | 0 | 1 | 0 | 0 | 0 |
-| security | 5 | 0 | 4 | 1 | 0 | 0 | 1 |
-| sessions | 30 | 1 | 26 | 3 | 0 | 1 | 3 |
-| settings | 7 | 0 | 4 | 0 | 0 | 3 | 2 |
-| skills | 26 | 0 | 3 | 23 | 0 | 0 | 0 |
-| sky-greeting | 1 | 0 | 0 | 0 | 0 | 1 | 0 |
-| slack | 16 | 0 | 7 | 1 | 0 | 8 | 8 |
-| spaces | 13 | 0 | 0 | 13 | 0 | 0 | 9 |
-| sre | 12 | 0 | 11 | 0 | 0 | 1 | 1 |
-| status | 2 | 0 | 0 | 0 | 0 | 2 | 2 |
-| stripe | 5 | 0 | 2 | 2 | 0 | 1 | 1 |
-| studio | 8 | 0 | 0 | 8 | 0 | 0 | 0 |
-| subscribers | 5 | 0 | 4 | 0 | 0 | 1 | 0 |
-| subscriptions | 10 | 0 | 6 | 4 | 0 | 0 | 2 |
-| system-prompts | 1 | 0 | 1 | 0 | 0 | 0 | 0 |
-| test | 8 | 0 | 0 | 0 | 0 | 8 | 8 |
-| tools | 3 | 0 | 3 | 0 | 0 | 0 | 0 |
-| transforms | 2 | 0 | 2 | 0 | 0 | 0 | 2 |
-| turnstile | 1 | 0 | 0 | 0 | 0 | 1 | 0 |
-| tutorials | 6 | 0 | 0 | 6 | 0 | 0 | 6 |
-| usage | 2 | 0 | 1 | 0 | 0 | 1 | 1 |
-| user | 2 | 0 | 1 | 1 | 0 | 0 | 0 |
-| user-api-keys | 8 | 0 | 7 | 1 | 0 | 0 | 1 |
-| users | 36 | 0 | 27 | 9 | 0 | 0 | 5 |
-| v1 | 187 | 183 | 152 | 28 | 0 | 7 | 170 |
-| voice | 6 | 0 | 5 | 0 | 0 | 1 | 2 |
-| webhooks | 12 | 0 | 6 | 1 | 0 | 5 | 5 |
-| websocket | 1 | 0 | 0 | 1 | 0 | 0 | 0 |
-| well-known | 2 | 0 | 0 | 0 | 0 | 2 | 2 |
-| work-items | 4 | 0 | 4 | 0 | 0 | 0 | 4 |
 
 ## Routes
 
@@ -415,7 +289,6 @@ Regenerate with `pnpm --filter @bike4mind/scripts api-routes:inventory`.
 | `/api/admin/search` | GET | jwt | - | GET: `support:read` | no | - | 1: `components/admin/shared/useAdminEntitySearch.ts` |
 | `/api/admin/security-dashboard/attack-simulation` | GET | jwt+key | `admin:*` | GET: `support:read` | no | - | 1: `hooks/data/admin.ts` |
 | `/api/admin/security-dashboard/attack-simulation-ingest` | POST | handler | - | - | no | - | 0 |
-| `/api/admin/security-dashboard/cloud` | GET, POST | jwt+key | `admin:*` | GET: `support:read`; POST: `settings:manage` | no | - | 1: `hooks/data/admin.ts` |
 | `/api/admin/security-dashboard/cloud-prowler` | GET | jwt+key | `admin:*` | GET: `support:read` | no | - | 1: `hooks/data/admin.ts` |
 | `/api/admin/security-dashboard/cloud-prowler-ingest` | POST | handler | - | - | no | - | 0 |
 | `/api/admin/security-dashboard/incident-signals` | GET | jwt | - | GET: `support:read` | no | - | 1: `hooks/data/admin.ts` |
@@ -427,8 +300,6 @@ Regenerate with `pnpm --filter @bike4mind/scripts api-routes:inventory`.
 | `/api/admin/security-dashboard/waf-traffic` | GET | jwt+key | `admin:*` | GET: `support:read` | no | - | 1: `hooks/data/admin.ts` |
 | `/api/admin/security-dashboard/web` | GET | jwt+key | `admin:*` | GET: `support:read` | no | - | 1: `hooks/data/admin.ts` |
 | `/api/admin/security-dashboard/web-owasp-ingest` | POST | handler | - | - | no | - | 0 |
-| `/api/admin/security-scan-schedule/[scanType]` | GET, POST | jwt+key | `admin:*` | GET: `support:read`; POST: `settings:manage` | no | - | 1: `hooks/data/admin.ts` |
-| `/api/admin/security-scan-schedules` | GET | jwt+key | `admin:*` | GET: `support:read` | no | - | 1: `hooks/data/admin.ts` |
 | `/api/admin/session-usage` | GET | jwt+key | `admin:*` | - | no | - | 1: `components/admin/CreditAnalysis/hooks/useSessionUsage.ts` |
 | `/api/admin/sessions/[id]` | GET | jwt+key | `admin:*` | GET: `support:read` | no | - | 0 |
 | `/api/admin/sessions/[id]/quests` | GET | jwt+key | `admin:*` | GET: `support:read` | no | - | 0 |
@@ -1634,7 +1505,7 @@ Regenerate with `pnpm --filter @bike4mind/scripts api-routes:inventory`.
 
 | Route | Methods | Auth | Scopes | Permissions | Contract | Alias of | Callers |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| `/api/sessions` | GET, DELETE | jwt+key | `admin:*`, `notebooks:read`, `notebooks:write` | - | no | - | 3: `components/ProfileModal/SettingsTabContent/SlackIntegrationSection.tsx`, `hooks/data/sessions.ts`, `utils/sessionsAPICalls.ts` |
+| `/api/sessions` | GET, DELETE | jwt+key | `admin:*`, `notebooks:read`, `notebooks:write` | - | no | - | 4: `components/ProfileModal/SettingsTabContent/SlackIntegrationSection.tsx`, `hooks/data/sessions.ts`, `hooks/useGearCta.ts` +1 more |
 | `/api/sessions/[id]` | GET, PUT, DELETE | jwt+key | GET: `notebooks:read`, `notebooks:write`; PUT, DELETE: `notebooks:write` | - | yes | - | 3: `components/Knowledge/KnowledgeViewer.tsx`, `hooks/data/artifacts.ts`, `utils/sessionsAPICalls.ts` |
 | `/api/sessions/[id]/agents` | GET, POST, DELETE | jwt+key | - | - | no | - | 5: `components/Session/AISettings/AgentsSection.tsx`, `components/Session/AgentBench.tsx`, `contexts/SessionsContext.tsx` +2 more |
 | `/api/sessions/[id]/agents/[agentId]/config` | GET, PUT, DELETE | jwt+key | - | - | no | - | 1: `hooks/data/agentProactiveMessaging.ts` |
@@ -1991,7 +1862,9 @@ Regenerate with `pnpm --filter @bike4mind/scripts api-routes:inventory`.
 | `/api/v1/data-lakes/[id]` | GET | jwt+key | `datalake:query`, `datalake:read`, `datalake:write` | - | yes | - | 0 |
 | `/api/v1/data-lakes/[id]/config-history` | GET | jwt+key | `datalake:query`, `datalake:read`, `datalake:write` | - | yes | - | 0 |
 | `/api/v1/data-lakes/[id]/config-history/[event_id]/undo` | POST | jwt+key | `datalake:write` | - | yes | - | 0 |
+| `/api/v1/data-lakes/[id]/files` | GET | jwt+key | `datalake:query`, `datalake:read`, `datalake:write` | - | yes | - | 0 |
 | `/api/v1/data-lakes/[id]/files/[file_id]` | GET, POST, DELETE | jwt+key | GET: `datalake:query`, `datalake:read`, `datalake:write`; POST, DELETE: `datalake:write` | - | yes | - | 0 |
+| `/api/v1/data-lakes/[id]/files/[file_id]/download` | GET | jwt+key | `datalake:query`, `datalake:read`, `datalake:write` | - | yes | - | 0 |
 | `/api/v1/data-lakes/[id]/follow` | POST, DELETE | jwt+key | `datalake:write` | - | yes | - | 0 |
 | `/api/v1/data-lakes/[id]/proposals` | GET | jwt+key | `datalake:query`, `datalake:read`, `datalake:write` | - | yes | - | 0 |
 | `/api/v1/data-lakes/[id]/proposals/[proposal_id]` | POST | jwt+key | `datalake:write` | - | yes | - | 0 |
@@ -2102,6 +1975,8 @@ Regenerate with `pnpm --filter @bike4mind/scripts api-routes:inventory`.
 | `/api/v1/sessions/[id]` | GET | jwt+key | `notebooks:read`, `notebooks:write` | - | yes | - | 0 |
 | `/api/v1/sessions/[id]/clone` | POST | jwt+key | `notebooks:write` | - | yes | - | 0 |
 | `/api/v1/sessions/[id]/files` | GET | jwt+key | `notebooks:read`, `notebooks:write` | - | yes | - | 0 |
+| `/api/v1/sessions/[id]/invites` | GET, POST | jwt+key | GET: `notebooks:read`, `notebooks:write`; POST: `notebooks:write` | - | yes | - | 0 |
+| `/api/v1/sessions/[id]/invites/[invite_id]` | DELETE | jwt+key | `notebooks:write` | - | yes | - | 0 |
 | `/api/v1/sessions/[id]/messages/[messageId]` | GET, PUT, DELETE | jwt+key | GET: `notebooks:read`, `notebooks:write`; PUT, DELETE: `notebooks:write` | - | yes | - | 0 |
 | `/api/v1/sessions/[id]/quests` | GET | jwt+key | `notebooks:read`, `notebooks:write` | - | yes | - | 0 |
 | `/api/v1/sessions/semantic-search` | POST | jwt+key | `notebooks:read`, `notebooks:write` | - | yes | - | 0 |

@@ -2,7 +2,8 @@
  * Writes docs/api-route-inventory.md from the route files on disk. Analysis lives in
  * apiRouteInventory.ts and the document is assembled in apiRouteInventoryDocument.ts; this file only
  * writes the result. CI fails when the committed file differs from a fresh run (see
- * apiRouteInventoryDocument.test.ts).
+ * apiRouteInventoryDocument.test.ts). Route counts are printed here rather than written to the file,
+ * since a total in the file would make every pair of route-adding branches conflict.
  *
  *   pnpm --filter @bike4mind/scripts api-routes:inventory
  *   pnpm --filter @bike4mind/scripts api-routes:inventory --include-overlays --out /tmp/routes.md
@@ -37,8 +38,9 @@ function main(): void {
     throw new Error('--include-overlays lists private overlay routes; pass an --out path outside this public repo');
   }
 
-  writeFileSync(output, buildApiRouteInventory(values['include-overlays']));
-  console.log(`Wrote ${path.relative(ROOT, output) || output}`);
+  const { markdown, summary } = buildApiRouteInventory(values['include-overlays']);
+  writeFileSync(output, markdown);
+  console.log(`Wrote ${path.relative(ROOT, output) || output}\n\n${summary}`);
 }
 
 main();

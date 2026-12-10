@@ -1314,7 +1314,7 @@ function generateLocalStorageKeyPrefixes(packages) {
 
 // --- Generate API route stubs ---
 
-// Resolve a validated bare specifier (e.g. '@bike4mind/premium-optihashi/api/webhooks/qwork')
+// Resolve a validated bare specifier (e.g. '@bike4mind/premium-example/api/webhooks/hook')
 // declared by `pkg` back to the real source file on disk, via that package's own
 // `exports` map in its package.json - so we can inspect the source without executing it.
 // Returns null (never throws) for any shape this doesn't confidently recognize;
@@ -2214,7 +2214,7 @@ function generateWorkspaceSessionSettings(packages) {
 // resolve only because they live under apps/client, where the overlay package is linked into
 // the resolution scope. This file lives under packages/scripts, which declares only
 // @bike4mind/database - the overlay is NOT resolvable from its node_modules, so a bare
-// specifier fails to bundle ("Could not resolve @bike4mind/premium-optihashi/server/migrations"
+// specifier fails to bundle ("Could not resolve @bike4mind/premium-example/server/migrations"
 // when SST esbuild-bundles the DatabaseMigrator Lambda). A relative .ts source import resolves
 // by filesystem path regardless of linking, and esbuild/vitest transpile it inline.
 function generateMigrations(packages) {

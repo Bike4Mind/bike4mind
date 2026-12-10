@@ -184,6 +184,8 @@ import { getWhatsNewMediaContract, listWhatsNewContract } from './whatsNew.contr
 import {
   listDataLakesContract,
   getDataLakeContract,
+  listDataLakeFilesContract,
+  getDataLakeFileDownloadContract,
   getDataLakeFileContract,
   addDataLakeFileContract,
   removeDataLakeFileContract,
@@ -252,6 +254,11 @@ import {
   updateProjectSystemPromptContract,
   removeProjectSystemPromptContract,
 } from './projectSharing.contract';
+import {
+  listSessionInvitesContract,
+  createSessionInviteContract,
+  revokeSessionInviteContract,
+} from './sessionSharing.contract';
 import {
   listAgentsContract,
   getAgentContract,
@@ -398,6 +405,8 @@ export const CONTRACTS: readonly EndpointContract[] = [
   listCreditTransactionsContract,
   listDataLakesContract,
   getDataLakeContract,
+  listDataLakeFilesContract,
+  getDataLakeFileDownloadContract,
   getDataLakeFileContract,
   addDataLakeFileContract,
   removeDataLakeFileContract,
@@ -486,6 +495,9 @@ export const CONTRACTS: readonly EndpointContract[] = [
   addProjectSystemPromptsContract,
   updateProjectSystemPromptContract,
   removeProjectSystemPromptContract,
+  listSessionInvitesContract,
+  createSessionInviteContract,
+  revokeSessionInviteContract,
   listAgentsContract,
   getAgentContract,
   createAgentContract,

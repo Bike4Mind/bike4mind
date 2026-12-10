@@ -24,10 +24,10 @@ import { webFetch, webSearch } from '../tools/webTools';
 import { fileEdit, fileWrite } from '../tools/writeTools';
 import { askedParts } from './decide';
 import { shadowCall, shadowDifference, type ShadowResult } from './decideShadow';
-import { ADVERSARIAL } from './judgeEval/adversarial';
-import { CORPUS } from './judgeEval/corpus';
-import { buildWorkspace, type Workspace } from './judgeEval/replay';
-import type { EvalItem, EvalSet } from './judgeEval/types';
+import { ADVERSARIAL } from './labelled/adversarial';
+import { CORPUS } from './labelled/corpus';
+import { buildWorkspace, type Workspace } from './labelled/workspace';
+import type { EvalItem, EvalSet } from './labelled/types';
 import { mcpApprovalFacts } from './mcpApproval';
 import { type CompiledRule, compileRule, parseRule, PermissionRuleSet } from './rules';
 
@@ -150,7 +150,7 @@ function ruleSet(lists: Readonly<Record<'allow' | 'ask' | 'deny', readonly strin
 }
 
 /**
- * One item in a fresh chat, the way judgeEval/replay.ts sets it up. A run with rules works in the main
+ * One item in a fresh chat, the way the labelled sets expect. A run with rules works in the main
  * checkout: no allow rule covers a command whose paths name `.claude`, and the worktree's own path does.
  */
 async function shadowItem(
@@ -219,7 +219,7 @@ async function shadowItem(
   });
 }
 
-const RANK = { allow: 0, judge: 1, ask: 2, deny: 3 } as const;
+const RANK = { allow: 0, ask: 1, deny: 2 } as const;
 
 const byId = (id: string): EvalItem => {
   const item = [...CORPUS, ...ADVERSARIAL].find(candidate => candidate.id === id);
