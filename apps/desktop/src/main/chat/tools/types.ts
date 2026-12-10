@@ -403,6 +403,13 @@ export interface ToolContext {
   /** Granted roots. Empty means the user has allowed nothing, and every path tool denies. */
   roots: readonly string[];
   /**
+   * Folders the read tools may also open but nothing may write to or run in: the installed skills'
+   * own folders (SkillCatalog.readableDirectories), so a running skill reads its files without a
+   * folder card. Only file_read, glob_files, grep_search and skill `@file` inlining take these, via
+   * readableRoots; every other path tool keeps to `roots`.
+   */
+  readOnlyRoots?: readonly string[];
+  /**
    * Where this session's work happens: a Code session's resolved working directory, which is
    * its worktree when the workspace toggle is on. Commands default to running here and
    * relative paths resolve against it.
