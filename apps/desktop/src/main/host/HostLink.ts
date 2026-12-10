@@ -381,6 +381,13 @@ export class HostLink {
       return;
     }
     this.attempt += 1;
+    const { failure } = outcome;
+    // lose() has already logged a dropped connection.
+    if (failure.kind !== 'lost') {
+      this.options.log(
+        `HOST ${this.options.hostId}: attempt ${this.attempt} failed: ${failure.kind}: ${failure.detail}`
+      );
+    }
     const { tuning } = this.options;
     const delay = backoffDelay(this.attempt, tuning.backoff, this.options.random);
     // Armed even with no network: a short drop the online poll never saw must not strand the host.
@@ -389,15 +396,21 @@ export class HostLink {
       this.retryTimer = undefined;
       void this.run();
     }, delay);
-    // The local host needs no network, so only a remote one reports its absence.
+    // The local host needs no network, so only a remote one reports its absence. No lastFailure:
+    // without a network ssh's own error (a name that does not resolve) is expected and misleads.
     if (this.options.kind === 'remote' && !this.options.isOnline()) {
       this.setState({ status: 'offline', reason: 'noNetwork', lastSeenAt: this.lastSeenAt });
       return;
     }
     this.setState(
       this.attempt > tuning.offlineAfterAttempts
-        ? { status: 'offline', reason: 'unreachable', lastSeenAt: this.lastSeenAt }
-        : { status: 'reconnecting', attempt: this.attempt, nextRetryAt: this.options.now() + delay }
+        ? { status: 'offline', reason: 'unreachable', lastSeenAt: this.lastSeenAt, lastFailure: failure }
+        : {
+            status: 'reconnecting',
+            attempt: this.attempt,
+            nextRetryAt: this.options.now() + delay,
+            lastFailure: failure,
+          }
     );
   }
 

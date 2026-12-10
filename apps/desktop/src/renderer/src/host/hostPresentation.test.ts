@@ -14,6 +14,7 @@ import {
   hostBuildRelation,
   hostStatusView,
   primaryHostAction,
+  retryFailure,
   sendBlockAction,
   sendBlockedReason,
   updateAvailable,
@@ -357,6 +358,35 @@ describe('failure text', () => {
       'kex_exchange_identification: read: Connection reset'
     );
     expect(failureNextStep({ kind: 'nodeTooOld', detail: '', stderrTail: '' })).toBeNull();
+  });
+});
+
+describe('retryFailure', () => {
+  const unresolved = {
+    kind: 'sshFailed',
+    detail: 'ssh: Could not resolve hostname devbox',
+    stderrTail: 'ssh: Could not resolve hostname devbox: nodename nor servname provided',
+  } as const;
+  const blip = { kind: 'lost', detail: 'The host stopped answering', stderrTail: '' } as const;
+
+  it.each<[string, HostConnectionState, boolean]>([
+    ['a later retry', { status: 'reconnecting', attempt: 2, nextRetryAt: NOW, lastFailure: unresolved }, true],
+    [
+      'an unreachable host',
+      { status: 'offline', reason: 'unreachable', lastSeenAt: null, lastFailure: unresolved },
+      true,
+    ],
+    ['the first retry', { status: 'reconnecting', attempt: 1, nextRetryAt: NOW, lastFailure: unresolved }, false],
+    [
+      'a dropped connection with no stderr',
+      { status: 'reconnecting', attempt: 3, nextRetryAt: NOW, lastFailure: blip },
+      false,
+    ],
+    ['a retry with no failure recorded', { status: 'reconnecting', attempt: 3, nextRetryAt: NOW }, false],
+    ['a disconnected host', { status: 'offline', reason: 'disconnected', lastSeenAt: null }, false],
+    ['a failed host, which shows its own block', { status: 'failed', failure: unresolved }, false],
+  ])('for %s: %s', (_name, state, shown) => {
+    expect(retryFailure(state)).toEqual(shown ? unresolved : null);
   });
 });
 

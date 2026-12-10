@@ -229,6 +229,23 @@ function remoteRuntimeNextStep(failure: HostConnectFailure | HostInstallFailure)
   }
 }
 
+/** Retries before a retrying host shows why: the first is often a sleep or wake blip the next one fixes. */
+const RETRY_FAILURE_FIRST_ATTEMPT = 2;
+
+/**
+ * Why a host that keeps retrying failed its latest attempt, to show beside its status; null when
+ * there is nothing worth showing. A dropped connection with nothing on stderr says no more than
+ * the status does.
+ */
+export function retryFailure(state: HostConnectionState): HostConnectFailure | null {
+  if (state.status !== 'reconnecting' && state.status !== 'offline') return null;
+  const failure = state.lastFailure;
+  if (!failure) return null;
+  if (failure.kind === 'lost' && failure.stderrTail === '') return null;
+  if (state.status === 'reconnecting' && state.attempt < RETRY_FAILURE_FIRST_ATTEMPT) return null;
+  return failure;
+}
+
 export function hostStatusView(
   state: HostConnectionState,
   desktopVersion: string,

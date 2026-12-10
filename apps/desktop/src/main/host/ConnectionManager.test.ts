@@ -241,7 +241,12 @@ describe('ConnectionManager: connection states', () => {
   it('retries transient failures with capped exponential backoff, then shows the host offline', async () => {
     const { state, host } = setUp({ failures: Array.from({ length: 5 }, () => failure('sshFailed')) });
     await settle();
-    expect(state()).toEqual({ status: 'reconnecting', attempt: 1, nextRetryAt: Date.now() + 1_000 });
+    expect(state()).toEqual({
+      status: 'reconnecting',
+      attempt: 1,
+      nextRetryAt: Date.now() + 1_000,
+      lastFailure: failure('sshFailed'),
+    });
 
     const attemptsAfter = async (ms: number) => {
       await vi.advanceTimersByTimeAsync(ms);
@@ -249,12 +254,22 @@ describe('ConnectionManager: connection states', () => {
     };
     expect(await attemptsAfter(999)).toBe(1);
     expect(await attemptsAfter(1)).toBe(2);
-    expect(state()).toEqual({ status: 'reconnecting', attempt: 2, nextRetryAt: Date.now() + 2_000 });
+    expect(state()).toEqual({
+      status: 'reconnecting',
+      attempt: 2,
+      nextRetryAt: Date.now() + 2_000,
+      lastFailure: failure('sshFailed'),
+    });
     expect(await attemptsAfter(2_000)).toBe(3);
     expect(state()).toMatchObject({ status: 'reconnecting', attempt: 3 });
     expect(await attemptsAfter(4_000)).toBe(4);
     // Past offlineAfterAttempts the host shows as offline, and keeps retrying at the cap.
-    expect(state()).toEqual({ status: 'offline', reason: 'unreachable', lastSeenAt: null });
+    expect(state()).toEqual({
+      status: 'offline',
+      reason: 'unreachable',
+      lastSeenAt: null,
+      lastFailure: failure('sshFailed'),
+    });
     expect(await attemptsAfter(7_999)).toBe(4);
     expect(await attemptsAfter(1)).toBe(5);
     await vi.advanceTimersByTimeAsync(8_000);
@@ -280,6 +295,23 @@ describe('ConnectionManager: connection states', () => {
     expect(state()).toMatchObject({ status: 'connected' });
   });
 
+  it('keeps why the latest attempt failed while retrying, and drops it on a connect', async () => {
+    const resolveFailure: HostConnectFailure = {
+      kind: 'sshFailed',
+      detail: 'ssh: Could not resolve hostname devbox',
+      stderrTail: 'ssh: Could not resolve hostname devbox: nodename nor servname provided\n',
+    };
+    const { state, manager } = setUp({ failures: [failure('sshFailed'), resolveFailure] });
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(state()).toMatchObject({ status: 'reconnecting', attempt: 2, lastFailure: resolveFailure });
+
+    manager.disconnect('devbox');
+    expect(state()).not.toHaveProperty('lastFailure');
+    manager.connect('devbox');
+    await settle();
+    expect(state()).toMatchObject({ status: 'connected' });
+  });
+
   it('never shows the local host offline for want of network', async () => {
     const { state } = setUp({ kind: 'local', online: false, failures: [failure('lost')] });
     await settle();
@@ -299,7 +331,12 @@ describe('ConnectionManager: connection states', () => {
     manager.connect('devbox');
     await settle();
     expect(host.connectFailures).toHaveLength(0);
-    expect(state()).toEqual({ status: 'reconnecting', attempt: 1, nextRetryAt: Date.now() + 1_000 });
+    expect(state()).toEqual({
+      status: 'reconnecting',
+      attempt: 1,
+      nextRetryAt: Date.now() + 1_000,
+      lastFailure: failure('sshFailed'),
+    });
   });
 
   it('counts a connector that does not answer in time as a failed attempt, and closes what it opens late', async () => {
