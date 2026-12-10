@@ -608,6 +608,7 @@ describe('POST /api/oauth/ai-token — federated AI-token exchange', () => {
       'profile',
       'ai:generate openid',
       'ai:chat',
+      'acme:compute',
       'datalake:query',
       'admin:*',
       'embed:chat',

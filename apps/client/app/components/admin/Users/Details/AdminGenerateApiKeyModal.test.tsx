@@ -340,6 +340,10 @@ describe('AdminGenerateApiKeyModal - premium scopes', () => {
   const PREMIUM = offered(true).filter(value => !withoutOpti.has(value));
   const scopeRow = (value: string) => screen.queryByTestId(`admin-generate-key-scope-${value}`);
 
+  it('derives at least one premium scope', () => {
+    expect(PREMIUM.length).toBeGreaterThan(0);
+  });
+
   it('hides the premium scopes, and keeps Select All from granting them, without Opti access', () => {
     h.hasOptiAccess = false;
     renderModal();
