@@ -19,6 +19,13 @@ vi.mock('@client/app/components/Files/Browser', () => ({
   useFileBrowser: (selector: (s: unknown) => unknown) => selector({ setOpen: vi.fn() }),
 }));
 vi.mock('@client/app/premium-generated/premiumRoutes.generated', () => ({ premiumRoutes: [{ path: '/opti' }] }));
+// The contributed workspace takes the surface id the view registry files the suggested action under.
+vi.mock('@bike4mind/server-utils/premium-generated/premiumWorkspaceSurfaces.generated', async () => {
+  const { VIEW_REGISTRY, buildWorkspaceSurfaces } = await import('@bike4mind/common');
+  const { fixtureWorkspaceRow } = await import('@client/__tests__/fixtures/workspaceSurfaces');
+  const id = VIEW_REGISTRY.find(view => view.navigationType === 'action' && view.target === 'scheduling')!.surface!;
+  return { premiumWorkspaceSurfaces: buildWorkspaceSurfaces([fixtureWorkspaceRow({ id, routePrefix: `/${id}` })]) };
+});
 
 import NavigationButtons from './NavigationButtons';
 
