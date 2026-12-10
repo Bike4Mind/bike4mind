@@ -8,6 +8,7 @@ import {
 } from '@bike4mind/common';
 import type { ApiKeyHolder } from '@bike4mind/server-utils/billing/assertApiKeyOrgMembership';
 import { ForbiddenError } from '@bike4mind/server-utils/utils/errors';
+import type { BillingAuditTransport } from '@bike4mind/server-utils/utils/orgBillingAudit';
 import { apiKeyBillingOrgId, resolveApiKeyBillingOrg } from '@server/billing/apiKeyBillingOrg';
 import { findCallerCompletionRun, resolveCompletionRunCaller } from './callerCompletionRun';
 
@@ -23,9 +24,9 @@ export type PaidCallRun = {
   billingOrganizationId: string | null;
 };
 
-type PaidCallRequest = {
+type PaidCallRequest = BillingAuditTransport & {
   user?: ApiKeyHolder;
-  apiKeyInfo?: Pick<Express.ApiKeyInfo, 'billingOwnerType' | 'organizationId' | 'scopes'>;
+  apiKeyInfo?: Pick<Express.ApiKeyInfo, 'billingOwnerType' | 'organizationId' | 'scopes' | 'keyId'>;
 };
 
 /**
@@ -43,7 +44,7 @@ export async function resolvePaidCallRun(
 ): Promise<PaidCallRun | undefined> {
   if (!run) return undefined;
   if (!req.user) throw new UnauthorizedError('Sign in to charge a call to a completion run');
-  const stored = await findPaidCallRun(run.runId, req.user.id, req.apiKeyInfo, requestedOrganizationId);
+  const stored = await findPaidCallRun(run.runId, req.user.id, req.apiKeyInfo, requestedOrganizationId, req);
   const billingOrganizationId = stored.ownerType === CreditHolderType.Organization ? stored.ownerId : null;
   if (requestedOrganizationId !== undefined && requestedOrganizationId !== billingOrganizationId) {
     throw new ForbiddenError('This run bills a different account than the requested organization_id', {
@@ -72,7 +73,8 @@ async function findPaidCallRun(
   runId: string,
   userId: string,
   apiKeyInfo: PaidCallRequest['apiKeyInfo'],
-  requestedOrganizationId: string | null | undefined
+  requestedOrganizationId: string | null | undefined,
+  audit: BillingAuditTransport
 ) {
   try {
     return await findCallerCompletionRun(runId, {
@@ -81,7 +83,7 @@ async function findPaidCallRun(
     });
   } catch (error) {
     if (!(error instanceof NotFoundError) || apiKeyBillingOrgId(apiKeyInfo) || !requestedOrganizationId) throw error;
-    const caller = await resolveCompletionRunCaller({ userId, apiKeyInfo }, requestedOrganizationId);
+    const caller = await resolveCompletionRunCaller({ userId, apiKeyInfo }, requestedOrganizationId, audit);
     return findCallerCompletionRun(runId, caller);
   }
 }
