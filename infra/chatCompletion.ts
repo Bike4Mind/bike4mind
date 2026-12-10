@@ -614,7 +614,6 @@ if (!$dev) {
   // Public session turns endpoint (sessionTurns.contract.ts): an SSE stream of a turn run in this
   // service. A top-level path because routing is by prefix and Next serves /api/v1/sessions/*.
   router.route(`${routePrefix}/api/v1/turns`, originUrl);
-  router.route(`${routePrefix}/api/v1/turns/desktop-shell-result`, originUrl);
 
   // The shared preview load balancer's equivalent rule is owned with that load balancer.
   if (!sharedListenerTarget) {

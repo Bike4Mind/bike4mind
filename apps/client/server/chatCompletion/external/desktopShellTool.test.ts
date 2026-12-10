@@ -35,7 +35,8 @@ it('returns the signed-in desktop result to the waiting tool call', async () => 
   await expect(receiveDesktopShellResult(request.call_id, 'user', 'git version 2')).resolves.toBe(true);
   expect(db.updateOne).toHaveBeenCalledWith(
     expect.objectContaining({ 'result.userId': 'user', 'result.output': { $exists: false } }),
-    { $set: { 'result.output': 'git version 2' } }
+    { $set: { 'result.output': 'git version 2' } },
+    { runValidators: true }
   );
   await expect(pending).resolves.toBe('git version 2');
   expect(db.deleteOne).toHaveBeenCalledOnce();
@@ -73,7 +74,8 @@ it('receives results over HTTP for the signed-in user and rejects retries and AP
     expect((await reply()).status).toBe(404);
     expect(db.updateOne).toHaveBeenCalledWith(
       expect.objectContaining({ 'result.userId': 'user', 'result.output': { $exists: false } }),
-      { $set: { 'result.output': 'git version 2' } }
+      { $set: { 'result.output': 'git version 2' } },
+      { runValidators: true }
     );
     resolveAuth.mockResolvedValue({ method: 'apiKey', userId: 'user' });
     expect((await reply()).status).toBe(401);

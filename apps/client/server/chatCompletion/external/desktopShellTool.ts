@@ -89,7 +89,8 @@ export async function receiveDesktopShellResult(callId: string, userId: string, 
       'result.userId': userId,
       'result.output': { $exists: false },
     },
-    { $set: { 'result.output': output } }
+    { $set: { 'result.output': output } },
+    { runValidators: true }
   );
   return result.modifiedCount === 1;
 }
