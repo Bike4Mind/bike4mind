@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { Input, Stack } from '@mui/joy';
 import {
   STUDIO_COMPOSITION_LIMITS,
@@ -8,7 +8,7 @@ import {
 } from '@bike4mind/common';
 import { StudioPanel, StudioSectionLabel } from '../design/StudioPanel';
 import ProductPhotoField from './ProductPhotoField';
-import { useFieldAutosave } from './useFieldAutosave';
+import { useFieldAutosave, useReportDirty } from './useFieldAutosave';
 
 type BriefTextField = 'summary' | 'audience' | 'callToAction' | 'tone';
 
@@ -84,6 +84,9 @@ const BriefPanel = ({
 }) => {
   const { value: brief, set } = useFieldAutosave(composition.id, 'brief', composition.brief);
   const layout = BRIEF_LAYOUTS[composition.template] ?? AD_LAYOUT;
+  // An upload in flight counts as unsaved, so Direct waits and closing the tab asks first.
+  const [photoUploading, setPhotoUploading] = useState(false);
+  useReportDirty('brief-product-photo', photoUploading);
 
   return (
     <StudioPanel testId="production-brief-panel" aria-label="Brief">
@@ -109,6 +112,7 @@ const BriefPanel = ({
             fileId={brief.productFileId ?? null}
             pickLabels={{ empty: 'Choose from Library', set: 'Replace' }}
             onChange={photo => set(current => withField(current, 'productFileId', photo?.id ?? ''))}
+            onBusyChange={setPhotoUploading}
             testIdPrefix="production-brief-product-photo"
           />
         </Stack>

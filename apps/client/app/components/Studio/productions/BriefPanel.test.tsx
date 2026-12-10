@@ -11,11 +11,13 @@ const h = vi.hoisted(() => ({
   saved: [] as StudioCompositionBrief[],
   pick: vi.fn(),
   upload: vi.fn(),
+  reportDirty: vi.fn(),
 }));
 
 vi.mock('./useFieldAutosave', async () => {
   const { useState } = await import('react');
   return {
+    useReportDirty: h.reportDirty,
     useFieldAutosave: (_id: string, _field: string, initial: StudioCompositionBrief) => {
       const [value, setValue] = useState(initial);
       return {
@@ -148,10 +150,12 @@ describe('BriefPanel', () => {
     expect(await screen.findByTestId('production-brief-product-photo-upload-progress')).toHaveTextContent('50%');
     expect(screen.getByTestId('production-brief-product-photo-btn')).toBeDisabled();
     expect(h.upload.mock.calls[0][0]).toMatchObject({ fileName: 'shoe.png', mimeType: 'image/png' });
+    expect(h.reportDirty).toHaveBeenLastCalledWith('brief-product-photo', true);
 
     await act(async () => finish({ id: UPLOADED, fileName: 'shoe.png' }));
     await waitFor(() => expect(h.saved.at(-1)).toEqual({ productFileId: UPLOADED }));
     expect(screen.queryByTestId('production-brief-product-photo-upload-progress')).toBeNull();
+    expect(h.reportDirty).toHaveBeenLastCalledWith('brief-product-photo', false);
   });
 
   it('refuses a file that is not a png, jpg or webp image', () => {
