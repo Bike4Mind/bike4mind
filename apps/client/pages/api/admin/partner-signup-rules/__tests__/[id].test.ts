@@ -64,7 +64,7 @@ describe('/api/admin/partner-signup-rules/[id] — update (PUT)', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     repo.findById.mockResolvedValue(null);
-    repo.update.mockResolvedValue({ id: 'r1', domain: 'partner.com', entitlements: ['acme:pro'], enabled: true });
+    repo.update.mockResolvedValue({ id: 'r1', domain: 'partner.com', entitlements: ['meetings:pro'], enabled: true });
   });
 
   it('rejects a non-admin with 403 (ForbiddenError) and never writes', async () => {
@@ -133,10 +133,10 @@ describe('/api/admin/partner-signup-rules/[id] — update (PUT)', () => {
   });
 
   it('applies a valid entitlements update (200) and busts the cache', async () => {
-    const { req, res } = makeReqRes('PUT', { body: { entitlements: ['acme:pro'] } });
+    const { req, res } = makeReqRes('PUT', { body: { entitlements: ['meetings:pro'] } });
     await handlers.put(req, res);
     expect(res._getStatusCode()).toBe(200);
-    expect(repo.update).toHaveBeenCalledWith(expect.objectContaining({ id: 'r1', entitlements: ['acme:pro'] }));
+    expect(repo.update).toHaveBeenCalledWith(expect.objectContaining({ id: 'r1', entitlements: ['meetings:pro'] }));
     expect(invalidatePartnerRuleCache).toHaveBeenCalledTimes(1);
   });
 
@@ -196,7 +196,7 @@ describe('/api/admin/partner-signup-rules/[id] — update (PUT)', () => {
 });
 
 describe('/api/admin/partner-signup-rules/[id] - admin audit', () => {
-  const stored = { id: 'r1', domain: 'partner.com', entitlements: ['acme:pro'], enabled: true };
+  const stored = { id: 'r1', domain: 'partner.com', entitlements: ['meetings:pro'], enabled: true };
 
   beforeEach(() => {
     vi.clearAllMocks();
@@ -207,7 +207,7 @@ describe('/api/admin/partner-signup-rules/[id] - admin audit', () => {
   });
 
   it('records a strict .updated entry with the before/after diff of the sent fields', async () => {
-    const { req, res } = makeReqRes('PUT', { body: { enabled: false, entitlements: ['acme:pro'] } });
+    const { req, res } = makeReqRes('PUT', { body: { enabled: false, entitlements: ['meetings:pro'] } });
     await handlers.put(req, res);
     expect(res._getStatusCode()).toBe(200);
     expect(audit).toHaveBeenCalledTimes(1);
@@ -288,7 +288,7 @@ describe('/api/admin/partner-signup-rules/[id] - update (PUT) by an identity:man
   const plainStored = {
     id: 'r1',
     domain: 'partner.com',
-    entitlements: ['acme:pro'],
+    entitlements: ['meetings:pro'],
     signupCredits: 0,
     enabled: true,
   };

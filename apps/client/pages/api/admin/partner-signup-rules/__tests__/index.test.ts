@@ -61,7 +61,7 @@ function makeReqRes(method: string, over: ReqOverrides = {}) {
   return { req, res };
 }
 
-const validRule = { domain: 'partner.com', entitlements: ['acme:pro'], signupCredits: 150_000 };
+const validRule = { domain: 'partner.com', entitlements: ['meetings:pro'], signupCredits: 150_000 };
 
 describe('/api/admin/partner-signup-rules — create (POST)', () => {
   beforeEach(() => {
@@ -246,7 +246,7 @@ describe('/api/admin/partner-signup-rules - delegated admins (POST)', () => {
 
 describe('/api/admin/partner-signup-rules - create (POST) by an identity:manage delegate', () => {
   const delegate = { isAdmin: false, id: 'delegate-1', adminPermissions: ['identity:manage'] };
-  const plainRule = { domain: 'partner.com', entitlements: ['acme:pro'], signupCredits: 0 };
+  const plainRule = { domain: 'partner.com', entitlements: ['meetings:pro'], signupCredits: 0 };
 
   beforeEach(() => {
     vi.clearAllMocks();
