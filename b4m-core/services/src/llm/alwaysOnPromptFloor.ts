@@ -27,7 +27,11 @@ export function formatDateContext(now: Date, timeZone?: string): string {
   })}`;
 }
 
-/** Sources a plain, empty in-app turn always carries; alwaysOnPromptFloor.test.ts classifies every other source. */
+/**
+ * Worst-case sources a plain, non-admin turn carries ('viewRegistryAdmin' only on /admin paths);
+ * alwaysOnPromptFloor.test.ts classifies every other source. Not the same list as
+ * ALWAYS_ON_FLOOR_SOURCES (systemPromptSources.ts), which is the billing inventory.
+ */
 export const ALWAYS_ON_PROMPT_SOURCES = [
   'dateContext',
   'artifactEmission',

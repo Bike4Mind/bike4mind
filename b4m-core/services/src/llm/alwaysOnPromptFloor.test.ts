@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { AUTO_ADDED_TOOL_SCHEMA_CHARS, DATE_CONTEXT_PREFIX } from '@bike4mind/common';
+import { BUILDER_INJECTED_BLOCK_IDS, type BuilderInjectedBlockId } from '@bike4mind/utils';
 import { ALWAYS_ON_PROMPT_SOURCES, buildAlwaysOnPromptFloor, formatDateContext } from './alwaysOnPromptFloor';
 import { PROMPT_SOURCE_ORDER, type PromptSourceId } from './systemPromptSources';
 
@@ -27,6 +28,14 @@ const CONDITIONAL_SOURCES: Record<Exclude<PromptSourceId, (typeof ALWAYS_ON_PROM
   callerPrompt: 'a caller-supplied systemPrompt',
 };
 
+// The system blocks buildAndSortMessages prepends on its own, outside PromptSourceId. Both are gated
+// off by default settings, so neither counts toward the floor; if one ships on every turn, move it into
+// the floor and grow APP_PROMPT_TOKENS.
+const BUILDER_INJECTED_BLOCKS: Record<BuilderInjectedBlockId, string> = {
+  formatPrompt: 'the UseFormatPrompt admin setting, off by default',
+  imagePrompt: 'an image-generation turn',
+};
+
 const LONGEST_DATE = new Date('2026-09-30T12:00:00Z');
 
 describe('buildAlwaysOnPromptFloor', () => {
@@ -34,6 +43,10 @@ describe('buildAlwaysOnPromptFloor', () => {
     expect([...ALWAYS_ON_PROMPT_SOURCES, ...Object.keys(CONDITIONAL_SOURCES)].sort()).toEqual(
       [...PROMPT_SOURCE_ORDER].sort()
     );
+  });
+
+  it('classifies every builder-injected block', () => {
+    expect(Object.keys(BUILDER_INJECTED_BLOCKS).sort()).toEqual([...BUILDER_INJECTED_BLOCK_IDS].sort());
   });
 
   it('carries every always-on source on an /admin page', () => {
