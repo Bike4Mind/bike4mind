@@ -36,6 +36,10 @@ const TemporaryChatToggle: React.FC = () => {
           minHeight: '32px',
           borderRadius: '6px',
           '--Icon-fontSize': '20px',
+          // Switching on and off eases the glass in and out rather than swapping it.
+          transition: 'background-color 280ms ease, border-color 280ms ease',
+          '& svg': { transition: 'color 280ms ease' },
+          '@media (prefers-reduced-motion: reduce)': { transition: 'none', '& svg': { transition: 'none' } },
           // Joy's own outlined rules read these variables, so feeding them beats restating hover and press.
           // Joy paints aria-pressed="true" with the Active fill, so that one carries the resting glass.
           ...(enabled && {

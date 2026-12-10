@@ -223,4 +223,15 @@ describe('NotebookSplash with Temporary chat on', () => {
     expect(screen.queryByTestId('notebook-splash-temporary-intro')).not.toBeInTheDocument();
     expect(screen.getByTestId('notebook-splash-sky-greeting')).toBeInTheDocument();
   });
+  // A switch fades the new content in; the splash's first appearance does not animate.
+  it('fades the content in only after a switch, both ways', () => {
+    renderSplash();
+    expect(screen.getByTestId('notebook-splash-content')).not.toHaveAttribute('data-animated');
+
+    act(() => useTemporaryChat.getState().setEnabled(true));
+    expect(screen.getByTestId('notebook-splash-content')).toHaveAttribute('data-animated', 'true');
+
+    act(() => useTemporaryChat.getState().setEnabled(false));
+    expect(screen.getByTestId('notebook-splash-content')).toHaveAttribute('data-animated', 'true');
+  });
 });
