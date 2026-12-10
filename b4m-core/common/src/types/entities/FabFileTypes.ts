@@ -1507,7 +1507,7 @@ export interface IFabFileRepository extends IBaseRepository<IFabFileDocument> {
   /**
    * Count unique data-lake FILES (not tag occurrences) under the same scoping as
    * countDataLakeTagsByPrefix. Returns the combined unique total plus a per-prefix
-   * breakdown. Used to render truthful KB-article counts on the OptiHashi surfaces.
+   * breakdown. Used to render truthful KB-article counts on the /opti surfaces.
    */
   countDataLakeUniqueFilesByPrefix(
     userId: string,
