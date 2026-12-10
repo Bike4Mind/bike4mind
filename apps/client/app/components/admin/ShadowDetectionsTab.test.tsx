@@ -1936,6 +1936,17 @@ describe('ShadowDetectionsTab case brief', () => {
         expect(gradedBy()).toEqual({ items: [{ id: DETECTION_ID, expectedRevision: 4 }] });
       });
 
+      it('shows the note again when the box was re-ticked and the verdict then moved off confirmed abuse', async () => {
+        const dialog = await openDialog(campaignBrief());
+        fireEvent.click(within(dialog).getByTestId('shadow-detection-verdict-option-confirmed_abuse'));
+        const open = screen.getByTestId('shadow-detection-verdict-dialog');
+        fireEvent.click(within(open).getByTestId('shadow-detection-apply-campaign-checkbox'));
+        fireEvent.click(within(open).getByTestId('shadow-detection-apply-campaign-checkbox'));
+        fireEvent.click(within(open).getByTestId('shadow-detection-verdict-option-legitimate_human'));
+        expect(within(open).queryByTestId('shadow-detection-apply-campaign-checkbox')).toBeNull();
+        expect(within(open).getByTestId('shadow-detection-brief-cascade-note')).toBeTruthy();
+      });
+
       it('does not offer a member the brief left alone in the follow-up Record', async () => {
         m.bulkDetectionGrade = { graded: 1, notGraded: 1 };
         m.bulkMutateAsync.mockResolvedValue({ graded: [], conflicts: [], missing: [], failed: [] });
