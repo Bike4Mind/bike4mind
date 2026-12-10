@@ -37,7 +37,10 @@ vi.mock('@client/app/hooks/useFeatureEnabled', () => ({
 }));
 vi.mock('sonner', () => ({ toast: { error: (...args: unknown[]) => mockToastError(...args) } }));
 vi.mock('@tanstack/react-router', () => ({ useNavigate: () => mockNavigate }));
-vi.mock('@tanstack/react-query', () => ({ useQueryClient: () => ({}) }));
+vi.mock('@tanstack/react-query', () => ({
+  useQueryClient: () => ({ setQueryData: vi.fn(), invalidateQueries: vi.fn() }),
+  useQuery: () => ({ data: undefined, isError: false }),
+}));
 vi.mock('@client/app/utils/sessionsAPICalls', () => ({ generateNewSession: mockGenerateNewSession }));
 vi.mock('@client/app/hooks/data/sessions', () => ({ updateSessionsQueryData: vi.fn() }));
 vi.mock('@client/app/hooks/data/studioCompositions', () => ({
@@ -90,7 +93,8 @@ describe('DirectButton', () => {
   it('launches the director agent with the tools, composition id and product photo', async () => {
     openDialog();
     fireEvent.click(screen.getByTestId('production-direct-product-pick-btn'));
-    expect(await screen.findByTestId('production-direct-product-name')).toHaveTextContent('shoe.png');
+    expect(await screen.findByTestId('production-direct-product')).toHaveAttribute('data-file-id', 'file789');
+    expect(screen.getByTestId('production-direct-product-upload-btn')).toHaveTextContent('Upload a replacement');
     fireEvent.click(screen.getByTestId('production-direct-submit-btn'));
 
     await waitFor(() => expect(setProgrammaticLaunch).toHaveBeenCalledTimes(1));
@@ -115,7 +119,7 @@ describe('DirectButton', () => {
   it('omits the product line when none is picked and clears a picked one', async () => {
     openDialog();
     fireEvent.click(screen.getByTestId('production-direct-product-pick-btn'));
-    fireEvent.click(await screen.findByTestId('production-direct-product-clear-btn'));
+    fireEvent.click(await screen.findByTestId('production-direct-product-remove-btn'));
     fireEvent.click(screen.getByTestId('production-direct-submit-btn'));
 
     await waitFor(() => expect(setProgrammaticLaunch).toHaveBeenCalledTimes(1));
@@ -273,7 +277,7 @@ describe('DirectButton', () => {
     pickState.file = null;
     openDialog();
     fireEvent.click(screen.getByTestId('production-direct-product-pick-btn'));
-    expect(screen.queryByTestId('production-direct-product-name')).toBeNull();
+    expect(screen.queryByTestId('production-direct-product')).toBeNull();
   });
 
   it('closes the dialog on cancel', () => {

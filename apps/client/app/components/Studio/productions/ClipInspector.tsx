@@ -1,15 +1,4 @@
-import {
-  Button,
-  Checkbox,
-  FormControl,
-  FormLabel,
-  Option,
-  Select,
-  Slider,
-  Stack,
-  Textarea,
-  Typography,
-} from '@mui/joy';
+import { Button, Checkbox, FormControl, FormLabel, Option, Select, Slider, Stack, Textarea } from '@mui/joy';
 import {
   STUDIO_CAPTION_ALIGNMENTS,
   STUDIO_CAPTION_POSITIONS,
@@ -17,7 +6,7 @@ import {
   STUDIO_VIDEO_FIT_MODES,
   type StudioTimeline,
 } from '@bike4mind/common';
-import { StudioPanel, StudioSectionLabel } from '../design/StudioPanel';
+import { StudioSectionLabel } from '../design/StudioPanel';
 import SecondsField from './SecondsField';
 import { findClip, removeClip, updateClip, type StudioClipPatch } from './timelineEdits';
 import type { TimelineFile } from './useTimelineFiles';
@@ -31,28 +20,32 @@ type ClipInspectorProps = {
   files: ReadonlyMap<string, TimelineFile>;
   /** Probed source lengths by file id, for timing captions from a voice clip. */
   sourceDurationsMs?: ReadonlyMap<string, number>;
+  /** The clip's friendly name (shot title, track name); falls back to the file name. */
+  title?: string;
   onChange: (timeline: StudioTimeline) => void;
   onDeselect: () => void;
 };
 
 /** Edits the selected clip's timing, its audio (volume and fades) or its caption text and placement. */
-const ClipInspector = ({ timeline, clipId, files, sourceDurationsMs, onChange, onDeselect }: ClipInspectorProps) => {
+const ClipInspector = ({
+  timeline,
+  clipId,
+  files,
+  sourceDurationsMs,
+  title,
+  onChange,
+  onDeselect,
+}: ClipInspectorProps) => {
   const located = clipId ? findClip(timeline, clipId) : undefined;
-  if (!located) {
-    return (
-      <StudioPanel testId="production-inspector-empty">
-        <Typography level="body-sm">Select a clip on the timeline to edit it.</Typography>
-      </StudioPanel>
-    );
-  }
+  if (!located) return null;
   const { clip, track } = located;
   const patch = (fields: StudioClipPatch) => onChange(updateClip(timeline, clip.id, fields));
 
   return (
-    <StudioPanel testId="production-inspector">
+    <Stack spacing={1.5} sx={{ p: 2, minWidth: 0 }} data-testid="production-inspector">
       <Stack spacing={1.5}>
         <StudioSectionLabel>
-          {'fileId' in clip ? (files.get(clip.fileId)?.fileName ?? 'Clip') : 'Caption'}
+          {'fileId' in clip ? (title ?? files.get(clip.fileId)?.fileName ?? 'Clip') : 'Caption'}
         </StudioSectionLabel>
         <Stack direction="row" spacing={1}>
           <SecondsField
@@ -208,7 +201,7 @@ const ClipInspector = ({ timeline, clipId, files, sourceDurationsMs, onChange, o
           Remove clip
         </Button>
       </Stack>
-    </StudioPanel>
+    </Stack>
   );
 };
 
