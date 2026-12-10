@@ -1898,6 +1898,9 @@ describe('ShadowDetectionsTab case brief', () => {
         m.bulkDetectionGrade = { graded: 2, notGraded: 0 };
         const dialog = await openDialog(campaignBrief());
         expect(within(dialog).queryByTestId('shadow-detection-apply-campaign-checkbox')).toBeNull();
+        expect(within(dialog).getByTestId('shadow-detection-brief-cascade-note').textContent).toContain(
+          'also grades the 1 detection of the members it acts on'
+        );
         fireEvent.click(within(dialog).getByTestId('detection-case-brief-action-btn'));
         fireEvent.click(screen.getByTestId('bulk-dialog-stub-suspend'));
         expect(gradedBy()).toEqual({
@@ -1918,6 +1921,19 @@ describe('ShadowDetectionsTab case brief', () => {
         );
         const open = screen.getByTestId('shadow-detection-verdict-dialog');
         expect(within(open).getByTestId('shadow-detection-apply-campaign-checkbox')).toBeChecked();
+        expect(within(open).queryByTestId('shadow-detection-brief-cascade-note')).toBeNull();
+      });
+
+      it('leaves the members out of the brief action once the box is unticked, and drops the note', async () => {
+        m.bulkDetectionGrade = { graded: 1, notGraded: 0 };
+        const dialog = await openDialog(campaignBrief());
+        fireEvent.click(within(dialog).getByTestId('shadow-detection-verdict-option-confirmed_abuse'));
+        const open = screen.getByTestId('shadow-detection-verdict-dialog');
+        fireEvent.click(within(open).getByTestId('shadow-detection-apply-campaign-checkbox'));
+        expect(within(open).queryByTestId('shadow-detection-brief-cascade-note')).toBeNull();
+        fireEvent.click(within(open).getByTestId('detection-case-brief-action-btn'));
+        fireEvent.click(screen.getByTestId('bulk-dialog-stub-suspend'));
+        expect(gradedBy()).toEqual({ items: [{ id: DETECTION_ID, expectedRevision: 4 }] });
       });
 
       it('does not offer a member the brief left alone in the follow-up Record', async () => {
