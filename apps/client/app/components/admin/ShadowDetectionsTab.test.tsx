@@ -600,6 +600,28 @@ describe('ShadowDetectionsTab', () => {
     expect(screen.getByText('No conclusive verdicts yet')).toBeTruthy();
   });
 
+  it('renders a policy v3 signup burst strip beside v1', () => {
+    m.useShadowDetections.mockReturnValue(
+      queryResult(
+        list({
+          data: [
+            detection({
+              policyVersion: 3,
+              signals: [
+                { key: 'ipSignups', label: 'Self-serve signups from this IP', observed: 2, threshold: 1 },
+                { key: 'sharedEgress', label: 'Shared-egress network (carrier)', observed: 1, threshold: null },
+              ],
+            }),
+          ],
+          summary: [summaryRow(), summaryRow({ policyVersion: 3, recorded: 1 })],
+        })
+      )
+    );
+    renderTab();
+    expect(screen.getByTestId('shadow-detection-summary-signupNetworkBurst-v1')).toBeTruthy();
+    expect(screen.getByTestId('shadow-detection-summary-signupNetworkBurst-v3')).toBeTruthy();
+  });
+
   it('shows the empty state for the unreviewed filter', () => {
     m.useShadowDetections.mockReturnValue(queryResult(list({ data: [], summary: [] })));
     renderTab();
