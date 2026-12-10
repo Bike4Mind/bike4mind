@@ -46,6 +46,10 @@ export function ownerNoticeTargets(
   return { slackWebhookUrl: slack.kind === 'post' ? slack.webhookUrl : undefined, emails, real: false };
 }
 
+// ms. Short because this post sits in the POST /api/feedback request path, after the global
+// Slack post; a slow team webhook must not hold up every submission.
+const OWNER_SLACK_TIMEOUT_MS = 3_000;
+
 /** Emails and Slack-pings the owners of a report. Never throws: a failed notice must not fail the caller. */
 export async function sendOwnerNotice(notice: OwnerNotice): Promise<void> {
   try {
@@ -88,7 +92,7 @@ export async function sendOwnerNotice(notice: OwnerNotice): Promise<void> {
           await axios.post(
             url,
             { text: `${prefix}${mentions} ${notice.headline}${link ? `: <${link}|open the report>` : ''}` },
-            { headers: { 'Content-Type': 'application/json' }, timeout: 10_000 }
+            { headers: { 'Content-Type': 'application/json' }, timeout: OWNER_SLACK_TIMEOUT_MS }
           );
         })()
       );
