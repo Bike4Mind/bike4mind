@@ -424,13 +424,15 @@ describe('runLoopSchedulerTick', () => {
     expect(await reload(loop.id)).toMatchObject({ status: 'error', consecutiveFailures: MAX_CONSECUTIVE_FAILURES });
   });
 
-  it('tracks a dispatch_failed run that already has an execution doc', async () => {
+  it('tracks an unconfirmed dispatch_failed run without failing it', async () => {
     const loop = await createLoop();
+    const markFailed = vi.spyOn(agentExecutionRepository, 'markFailedIfActive').mockResolvedValue(true);
     h.startAgentExecution.mockResolvedValue({
       ok: false,
       reason: 'dispatch_failed',
       message: 'unconfirmed',
       executionId: 'exec-7',
+      dispatchUnconfirmed: true,
     });
 
     await runLoopSchedulerTick(NOW, logger);
@@ -438,6 +440,33 @@ describe('runLoopSchedulerTick', () => {
     const after = await reload(loop.id);
     expect(after).toMatchObject({ activeExecutionIds: ['exec-7'], lastExecutionId: 'exec-7' });
     expect(after.nextRunAt).toEqual(NOW);
+    expect(markFailed).not.toHaveBeenCalled();
+  });
+
+  it('fails a rejected dispatch_failed run at once so the next reconcile folds it as a failure', async () => {
+    const loop = await createLoop();
+    const markFailed = vi.spyOn(agentExecutionRepository, 'markFailedIfActive').mockImplementation((async (
+      id: string
+    ) => {
+      executions[id] = { status: 'failed', updatedAt: NOW, createdAt: NOW, completedAt: NOW };
+      return true;
+    }) as never);
+    h.startAgentExecution.mockResolvedValueOnce({
+      ok: false,
+      reason: 'dispatch_failed',
+      message: 'rejected',
+      executionId: 'exec-7',
+    });
+
+    await runLoopSchedulerTick(NOW, logger);
+    expect(markFailed).toHaveBeenCalledWith('exec-7', { message: 'rejected' });
+    expect((await reload(loop.id)).activeExecutionIds).toEqual(['exec-7']);
+
+    h.startAgentExecution.mockResolvedValue({ ok: false, reason: 'concurrent_limit', message: 'busy' });
+    await runLoopSchedulerTick(NOW, logger);
+    const after = await reload(loop.id);
+    expect(after.activeExecutionIds ?? []).toEqual([]);
+    expect(after.consecutiveFailures).toBe(1);
   });
 
   it('releases the lease when starting the run throws', async () => {

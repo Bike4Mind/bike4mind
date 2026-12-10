@@ -1330,6 +1330,14 @@ async function settleDispatch(
     // pending (a rejected invoke); either way track it rather than risk an overlapping run.
     // Reconcile folds it once terminal or stale, and the loop retries right after.
     // A multi-lane loop waits an interval, so a systemic invoke failure can't fill every lane with pending runs.
+    if (!result.dispatchUnconfirmed) {
+      // A rejected invoke never runs: fail it now so it neither holds a lane until stale nor counts as active.
+      await agentExecutionRepository
+        .markFailedIfActive(result.executionId, { message: result.message })
+        .catch(error =>
+          logger.warn('[Loops] Could not fail a rejected run', { executionId: result.executionId, error })
+        );
+    }
     const next = loopMaxConcurrent(loop) > 1 ? new Date(now.getTime() + loop.intervalMinutes * MINUTE_MS) : now;
     if (!(await recordDispatch(loop, ticket, result.executionId, next, undefined, logger))) return false;
     logger.warn(`[Loops] Dispatch of loop ${loop.id} unconfirmed; tracking ${result.executionId}`);
