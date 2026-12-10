@@ -52,15 +52,12 @@ describe('useRealtimeVoiceStore', () => {
   let store: typeof import('./useRealtimeVoice').useRealtimeVoiceStore;
   let getVolume: typeof import('./useRealtimeVoice').getRealtimeCallVolume;
   let handle: ReturnType<typeof makeHandle>;
-
-  let micTrack: { stop: ReturnType<typeof vi.fn> };
   let getUserMedia: ReturnType<typeof vi.fn>;
 
   beforeEach(async () => {
     vi.resetModules();
     vi.clearAllMocks();
-    micTrack = { stop: vi.fn() };
-    getUserMedia = vi.fn().mockResolvedValue({ getTracks: () => [micTrack] });
+    getUserMedia = vi.fn();
     Object.defineProperty(navigator, 'mediaDevices', { value: { getUserMedia }, configurable: true });
     handle = makeHandle();
     h.startSession.mockResolvedValue(handle);
@@ -105,8 +102,6 @@ describe('useRealtimeVoiceStore', () => {
       connectTimings: {
         settled: expect.any(Number),
         session: expect.any(Number),
-        mic1Start: expect.any(Number),
-        mic1Done: expect.any(Number),
         connected: expect.any(Number),
       },
     });
@@ -146,76 +141,12 @@ describe('useRealtimeVoiceStore', () => {
     });
   });
 
-  describe('microphone warm-up', () => {
-    it('opens the microphone at once, before the start request is answered', async () => {
-      let answer!: (value: unknown) => void;
-      h.post.mockImplementationOnce(() => new Promise(resolve => (answer = resolve)));
+  it('leaves opening the microphone to the SDK', async () => {
+    await store.getState().start('nb-1');
+    await flush();
 
-      const starting = store.getState().start('nb-1');
-      await flush();
-
-      expect(getUserMedia).toHaveBeenCalledWith({ audio: true });
-      expect(h.startSession).not.toHaveBeenCalled();
-      answer({ data: { sessionId: 'nb-1', isNewSession: false, conversationToken: 'tok' } });
-      await starting;
-      expect(h.startSession).toHaveBeenCalledTimes(1);
-    });
-
-    it('lets the warm-up go once the call is live', async () => {
-      await store.getState().start('nb-1');
-      await flush();
-      expect(micTrack.stop).not.toHaveBeenCalled();
-
-      callbacks().onConnect({ conversationId: 'conv-1' });
-      await flush();
-
-      expect(micTrack.stop).toHaveBeenCalledTimes(1);
-    });
-
-    it('lets the warm-up go when the call is ended while connecting', async () => {
-      await store.getState().start('nb-1');
-      await flush();
-
-      store.getState().end();
-      await flush();
-
-      expect(micTrack.stop).toHaveBeenCalledTimes(1);
-    });
-
-    it('lets the warm-up go when the call cannot start', async () => {
-      h.post.mockRejectedValueOnce({
-        isAxiosError: true,
-        response: { status: 422, data: { error: 'Out of Credits!' } },
-      });
-
-      await store.getState().start('nb-1');
-      await flush();
-
-      expect(micTrack.stop).toHaveBeenCalledTimes(1);
-    });
-
-    it('lets a warm-up go that lands after the call was ended', async () => {
-      let grant!: (stream: unknown) => void;
-      getUserMedia.mockImplementationOnce(() => new Promise(resolve => (grant = resolve)));
-      const starting = store.getState().start('nb-1');
-      store.getState().end();
-      await starting;
-
-      grant({ getTracks: () => [micTrack] });
-      await flush();
-
-      expect(micTrack.stop).toHaveBeenCalledTimes(1);
-    });
-
-    it('leaves a refused microphone for the call itself to report', async () => {
-      getUserMedia.mockRejectedValueOnce(Object.assign(new Error('denied'), { name: 'NotAllowedError' }));
-
-      await store.getState().start('nb-1');
-      await flush();
-
-      expect(h.startSession).toHaveBeenCalledTimes(1);
-      expect(store.getState().phase).toBe('connecting');
-    });
+    expect(getUserMedia).not.toHaveBeenCalled();
+    expect(h.startSession).toHaveBeenCalledTimes(1);
   });
 
   it('hangs up, settles the hold and closes the screen on end', async () => {
