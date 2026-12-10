@@ -62,6 +62,7 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
@@ -83,6 +84,12 @@ class VoiceConversationViewModel(
     /** The session this conversation created, when it started from a new chat. */
     var startedSessionId: String? = null
         private set
+
+    /** The session it created, if any; null until [end] is done. A state, so a screen rebuilt by a rotation still closes. */
+    data class Ended(val startedSessionId: String?)
+
+    private val mutableEnded = MutableStateFlow<Ended?>(null)
+    val ended: StateFlow<Ended?> = mutableEnded.asStateFlow()
 
     val state: StateFlow<VoiceConversationState> = conversation
         .flatMapLatest { it?.state ?: flowOf(VoiceConversationState(sessionId = sessionId)) }
@@ -120,17 +127,17 @@ class VoiceConversationViewModel(
     }
 
     /**
-     * Ends the conversation, then hands [onEnded] the session it created, if any. That waits for a first send still in
-     * flight, whose session would otherwise be lost.
+     * Ends the conversation, then sets [ended]. That waits for a first send still in flight, whose session would
+     * otherwise be lost.
      */
-    fun end(onEnded: (startedSessionId: String?) -> Unit) {
+    fun end() {
         if (closed) return
         closed = true
         startJob?.cancel()
         viewModelScope.launch {
             conversation.value?.stop()
             device.shutdown()
-            onEnded(startedSessionId)
+            mutableEnded.value = Ended(startedSessionId)
         }
     }
 
@@ -162,16 +169,17 @@ fun VoiceConversationRoute(graph: AppGraph, sessionId: String?, key: String, onC
     val model = viewModel(key = key) { VoiceConversationViewModel(graph, sessionId, voicePhrases(context), context.applicationContext) }
     val state by model.state.collectAsStateWithLifecycle()
     LaunchedEffect(model) { model.open() }
+    val ended by model.ended.collectAsStateWithLifecycle()
     val currentOnClose by rememberUpdatedState(onClose)
-    val close = { model.end { currentOnClose(it) } }
-    BackHandler { close() }
+    LaunchedEffect(ended) { ended?.let { currentOnClose(it.startedSessionId) } }
+    BackHandler { model.end() }
     VoiceConversationScreen(
         state = state,
         onMuted = model::setMuted,
         onStopReply = model::interrupt,
         onResume = model::resume,
         onRetry = model::start,
-        onEnd = close,
+        onEnd = model::end,
     )
 }
 
