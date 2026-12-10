@@ -30,6 +30,7 @@ import {
   MODERATION_REVIEW_STATUSES,
   MODERATION_SEVERE_CATEGORIES,
   MODERATION_WELFARE_CATEGORIES,
+  MODERATION_WELFARE_REVIEW_WINDOW_MS,
   ModerationReviewUser,
   ISignupRiskAutoApproval,
   ISignupRiskScore,
@@ -1906,10 +1907,11 @@ export class UserRepository extends BaseRepository<IUserDocument> implements IUs
   }
 
   /**
-   * The review list's membership: an escalated status, or a severe or welfare hit newer than the last
-   * admin decision. Must stay in sync with the flags set in findModerationReviewQueue().
+   * The review list's membership: an escalated status, a severe hit newer than the last admin decision, or a
+   * welfare hit newer than that and inside MODERATION_WELFARE_REVIEW_WINDOW_MS. Must stay in sync with the
+   * flags set in findModerationReviewQueue().
    */
-  private moderationReviewFilter() {
+  private moderationReviewFilter(now: Date = new Date()) {
     const lastStatusChange = { $ifNull: ['$moderation.statusChangedAt', new Date(0)] };
     // The newest retained hit in `categories` is after the last status change, so no admin has acted on it yet.
     const unreviewedHitIn = (categories: readonly string[]) => ({
@@ -1944,7 +1946,15 @@ export class UserRepository extends BaseRepository<IUserDocument> implements IUs
       $or: [
         { 'moderation.status': { $in: [...MODERATION_REVIEW_STATUSES] } },
         unreviewedHitIn(MODERATION_SEVERE_CATEGORIES),
-        unreviewedHitIn(MODERATION_WELFARE_CATEGORIES),
+        {
+          ...unreviewedHitIn(MODERATION_WELFARE_CATEGORIES),
+          'moderation.hits': {
+            $elemMatch: {
+              categories: { $in: [...MODERATION_WELFARE_CATEGORIES] },
+              at: { $gt: new Date(now.getTime() - MODERATION_WELFARE_REVIEW_WINDOW_MS) },
+            },
+          },
+        },
       ],
     };
   }
@@ -1954,8 +1964,9 @@ export class UserRepository extends BaseRepository<IUserDocument> implements IUs
   }
 
   async findModerationReviewQueue(limit: number): Promise<ModerationReviewUser[]> {
+    const now = new Date();
     const docs = await this.model
-      .find(this.moderationReviewFilter())
+      .find(this.moderationReviewFilter(now))
       .select('name email createdAt moderation')
       .sort({ 'moderation.lastHitAt': -1, _id: -1 })
       .limit(limit)
@@ -1964,11 +1975,10 @@ export class UserRepository extends BaseRepository<IUserDocument> implements IUs
     return docs.map(doc => {
       const moderation = doc.moderation as IUserModeration;
       const statusChangedAt = moderation.statusChangedAt ? new Date(moderation.statusChangedAt).getTime() : 0;
-      const unreviewedHitIn = (categories: readonly string[]) =>
+      const welfareSince = Math.max(statusChangedAt, now.getTime() - MODERATION_WELFARE_REVIEW_WINDOW_MS);
+      const unreviewedHitIn = (categories: readonly string[], since: number) =>
         (moderation.hits ?? []).some(
-          hit =>
-            new Date(hit.at).getTime() > statusChangedAt &&
-            hit.categories?.some(category => categories.includes(category))
+          hit => new Date(hit.at).getTime() > since && hit.categories?.some(category => categories.includes(category))
         );
       return {
         id: String(doc._id),
@@ -1976,8 +1986,8 @@ export class UserRepository extends BaseRepository<IUserDocument> implements IUs
         email: doc.email ?? null,
         createdAt: doc.createdAt ?? null,
         moderation,
-        hasUnreviewedSevereHit: unreviewedHitIn(MODERATION_SEVERE_CATEGORIES),
-        hasUnreviewedWelfareHit: unreviewedHitIn(MODERATION_WELFARE_CATEGORIES),
+        hasUnreviewedSevereHit: unreviewedHitIn(MODERATION_SEVERE_CATEGORIES, statusChangedAt),
+        hasUnreviewedWelfareHit: unreviewedHitIn(MODERATION_WELFARE_CATEGORIES, welfareSince),
       };
     });
   }

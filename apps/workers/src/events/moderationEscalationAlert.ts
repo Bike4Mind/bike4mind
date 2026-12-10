@@ -61,7 +61,7 @@ function titleOf(alert: ModerationEscalation): string {
 }
 
 /**
- * The Slack post for one escalation: the event, its categories, the 24h hit count, the account's age and
+ * The Slack post for one escalation: the event, its categories, the 24h strike count, the account's age and
  * funding, and admin links. No email, prompt text or quest id.
  */
 export function buildModerationEscalationMessage(input: ModerationEscalationMessageInput): SlackAlarmMessage {
@@ -90,14 +90,14 @@ export function buildModerationEscalationMessage(input: ModerationEscalationMess
     mention: input.mention,
     fields: [
       `*Categories*\n${escapeSlackText(categories)}`,
-      `*Hits in 24h*\n${alert.hitsInWindow}`,
+      `*Strikes in 24h*\n${alert.hitsInWindow}`,
       `*Account*\n${escapeSlackText(accountLine)}`,
       `*Flagged by*\n${MODERATION_SOURCE_LABELS[alert.source]}`,
     ],
     sections: sections.map(escapeSlackText),
     buttons,
     context: [escapeSlackText(stage), level === 'page' ? 'page' : 'warning', 'text-prompt moderation'],
-    summary: `${categories}; ${alert.hitsInWindow} hit(s) in 24h`,
+    summary: `${categories}; ${alert.hitsInWindow} strike(s) in 24h`,
   });
 }
 

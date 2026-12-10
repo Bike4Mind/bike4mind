@@ -9,7 +9,7 @@ import {
   isModerationStrike,
   moderationStrikeWarning,
 } from './moderationPolicy';
-import type { IModerationHit, UserModerationStatus } from '@bike4mind/common';
+import { MODERATION_WELFARE_REVIEW_WINDOW_MS, type IModerationHit, type UserModerationStatus } from '@bike4mind/common';
 
 const NOW = new Date('2026-07-03T12:00:00Z');
 const hoursAgo = (h: number) => new Date(NOW.getTime() - h * 60 * 60 * 1000);
@@ -448,6 +448,19 @@ describe('moderationPolicy - applyModerationHit bursts', () => {
     await users.setModerationStatus('user-1', 'active', { at: new Date(NOW.getTime() + 10 * 60_000) });
 
     const results = await burst(users, [scored(['self-harm/intent'], 0.9), scored(['self-harm'], 0.9)], 20);
+
+    expect(results.map(r => r.alert?.reasons ?? null)).toEqual([['welfare'], null]);
+  });
+
+  it('alerts welfare for a never-reviewed user whose only earlier self-harm hit is past the review window', async () => {
+    const users = memoryUsers();
+    users.moderation.hits.push({
+      at: new Date(NOW.getTime() - MODERATION_WELFARE_REVIEW_WINDOW_MS - 60_000),
+      categories: ['self-harm'],
+      source: 'openai',
+    });
+
+    const results = await burst(users, [scored(['self-harm'], 0.9), scored(['self-harm'], 0.9)]);
 
     expect(results.map(r => r.alert?.reasons ?? null)).toEqual([['welfare'], null]);
   });

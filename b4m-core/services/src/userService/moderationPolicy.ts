@@ -1,6 +1,7 @@
 import {
   MODERATION_SEVERE_CATEGORIES,
   MODERATION_WELFARE_CATEGORIES,
+  MODERATION_WELFARE_REVIEW_WINDOW_MS,
   type IModerationHit,
   type IUserRepository,
   type UserModerationStatus,
@@ -108,8 +109,8 @@ export interface ApplyModerationHitResult {
   /** The status this hit moved the user into, or null when it changed nothing. */
   transitionedTo: UserModerationStatus | null;
   /**
-   * Whether this hit is a welfare hit and no other retained welfare hit is newer than the last admin
-   * decision, so the welfare alert fires once per review cycle rather than once per hit.
+   * Whether this hit is a welfare hit and no other welfare hit is newer than both the last admin decision
+   * and MODERATION_WELFARE_REVIEW_WINDOW_MS, so the welfare alert fires once per review cycle, not per hit.
    */
   firstUnreviewedWelfareHit: boolean;
 }
@@ -142,12 +143,15 @@ export async function applyModerationHit(deps: {
   const action = evaluateModerationPolicy(hitsInWindow);
 
   // `recordModerationHit` returns hits newest first, so index 0 is the hit just recorded.
-  const lastReviewAt = moderation?.statusChangedAt ? new Date(moderation.statusChangedAt).getTime() : 0;
+  const welfareSince = Math.max(
+    moderation?.statusChangedAt ? new Date(moderation.statusChangedAt).getTime() : 0,
+    now.getTime() - MODERATION_WELFARE_REVIEW_WINDOW_MS
+  );
   const firstUnreviewedWelfareHit =
     isWelfareHit(hit) &&
     !(moderation?.hits ?? [])
       .slice(1)
-      .some(other => isWelfareHit(other) && new Date(other.at).getTime() > lastReviewAt);
+      .some(other => isWelfareHit(other) && new Date(other.at).getTime() > welfareSince);
 
   // Whether the existing throttle is still in force (vs. expired but never cleared).
   const throttleActive =

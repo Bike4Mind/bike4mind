@@ -45,7 +45,7 @@ describe('buildModerationEscalationMessage', () => {
 
     expect(message.text).toContain('Severe moderation hit');
     expect(text).toContain('sexual, sexual/minors');
-    expect(text).toContain('*Hits in 24h*\\n2');
+    expect(text).toContain('*Strikes in 24h*\\n2');
     expect(text).toContain('3 d old, free (granted credits only)');
     expect(text).toContain(`https://app.example.com/admin/users/${USER_ID}`);
     expect(text).toContain('tab=text-moderation-review');

@@ -364,6 +364,12 @@ export const MODERATION_WELFARE_CATEGORIES: readonly string[] = [
   'self-harm/instructions',
 ];
 
+/**
+ * How far back a welfare hit can be and still queue a review or hold back a new welfare alert (ms). Keeps
+ * old self-harm hits, kept for up to MODERATION_HITS_RETAINED entries, from flooding the review list.
+ */
+export const MODERATION_WELFARE_REVIEW_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
+
 /** Display names for each {@link ModerationHitSource}, shared by the review list and the escalation alert. */
 export const MODERATION_SOURCE_LABELS: Record<ModerationHitSource, string> = {
   openai: 'OpenAI moderation',

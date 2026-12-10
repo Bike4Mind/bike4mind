@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { User, userRepository, MODERATION_HITS_RETAINED } from '../models/auth/UserModel';
 import { setupMongoTest } from '../__test__/utils';
-import type { IModerationHit } from '@bike4mind/common';
+import { MODERATION_WELFARE_REVIEW_WINDOW_MS, type IModerationHit } from '@bike4mind/common';
 
 setupMongoTest();
 
@@ -168,6 +168,21 @@ describe('UserModel - findModerationReviewQueue', () => {
 
     await userRepository.setModerationStatus(user.id, 'active');
     expect(await userRepository.findModerationReviewQueue(10)).toEqual([]);
+  });
+
+  it('does not list a self-harm hit older than the welfare review window', async () => {
+    const user = await User.create({ username: 'rq-old-welfare', name: 'Old welfare' });
+    await userRepository.recordModerationHit(
+      user.id,
+      hit({
+        at: minutesAgo(MODERATION_WELFARE_REVIEW_WINDOW_MS / 60_000 + 1),
+        categories: ['self-harm'],
+        strike: false,
+      })
+    );
+
+    expect(await userRepository.findModerationReviewQueue(10)).toEqual([]);
+    expect(await userRepository.countModerationReviewQueue()).toBe(0);
   });
 
   it('does not list a suspended user without a newer severe hit', async () => {
