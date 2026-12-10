@@ -3,7 +3,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 const mocks = vi.hoisted(() => ({
   assignFeedback: vi.fn(),
   claim: vi.fn(),
-  unowned: [] as { _id: string }[],
+  unowned: [] as { _id: string; createdAt?: Date }[],
   owned: [] as Record<string, unknown>[],
   teams: [] as Record<string, unknown>[],
   publish: vi.fn(),
