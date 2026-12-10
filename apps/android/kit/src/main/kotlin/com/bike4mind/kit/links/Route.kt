@@ -20,6 +20,11 @@ sealed interface Route {
 
     data object Settings : Route
 
+    /** The data lakes list. */
+    data object Lakes : Route
+
+    data class Lake(val lakeId: String) : Route
+
     /** A Bike4Mind page with no native screen: opened in the browser rather than dropped. */
     data class Web(val url: String) : Route
 

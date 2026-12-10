@@ -12,7 +12,7 @@ import { ALL_KNOWN_API_KEY_SCOPE_VALUES } from '../app/constants/apiKeyScopes';
 
 /**
  * Env var naming the scopes whose route gates are still being rolled out, e.g.
- * `API_KEY_SCOPE_STAGING=optihashi:read,optihashi:compute`. Unset (the default)
+ * `API_KEY_SCOPE_STAGING=hearth:read,hearth:write`. Unset (the default)
  * means every declared `requiredScopes` gate enforces normally.
  *
  * This exists because declaring `requiredScopes` on a route that never had one

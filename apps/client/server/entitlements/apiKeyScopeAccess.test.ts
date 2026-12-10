@@ -44,7 +44,6 @@ describe('resolveApiKeyScopeAccess', () => {
   it('grants nothing to a plain user with no product entitlements and Hearth off', async () => {
     h.hearth = false;
     expect(await resolveApiKeyScopeAccess(req({ id: 'u1', tags: [] }))).toEqual({
-      hasOptiAccess: false,
       hasOverwatchAccess: false,
       hearthEnabled: false,
       bypass: false,
@@ -56,7 +55,6 @@ describe('resolveApiKeyScopeAccess', () => {
     h.entitlements = ['overwatch:pro'];
     const access = await resolveApiKeyScopeAccess(req({ id: 'u1', tags: [] }));
     expect(access.hasOverwatchAccess).toBe(true);
-    expect(access.hasOptiAccess).toBe(false);
     expect(access.entitlements).toEqual(new Set(['overwatch:pro']));
   });
 
@@ -66,7 +64,7 @@ describe('resolveApiKeyScopeAccess', () => {
       { id: 'd', tags: ['developer'] },
     ]) {
       const access = await resolveApiKeyScopeAccess(req(user));
-      expect(access.hasOptiAccess && access.hasOverwatchAccess && access.bypass).toBe(true);
+      expect(access.hasOverwatchAccess && access.bypass).toBe(true);
       expect(access.entitlements.size).toBe(0);
     }
     expect(h.getRequestEntitlements).not.toHaveBeenCalled();

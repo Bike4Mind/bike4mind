@@ -112,6 +112,7 @@ import { OpenPaneButtons, PanesMenu, type PaneControl } from './PanesMenu';
 import { paneDocument, sessionArtifacts, type SessionArtifact } from './sessionArtifacts';
 import { StudioPane } from './studio/StudioPane';
 import { StudioProductions } from './studio/productions/StudioProductions';
+import { onOpenProduction } from './studio/productions/productionNavigation';
 import type { StudioController } from './studio/controller';
 import { useStudioController } from './studio/useStudioController';
 import { studioPaneLayout } from './studio/layout';
@@ -559,8 +560,23 @@ export function ChatShell({
     }
     return ids;
   }, [sessions, statuses]);
+  // Mirrors directedSessionFor in main/chat/productions/registerDirect.ts: the newest unarchived one wins.
+  const directedSessions = useMemo(() => {
+    const newest = new Map<string, { id: string; updatedAt: string }>();
+    for (const session of sessions) {
+      if (!session.productionId || session.archived) continue;
+      const seen = newest.get(session.productionId);
+      if (!seen || session.updatedAt > seen.updatedAt) {
+        newest.set(session.productionId, { id: session.id, updatedAt: session.updatedAt });
+      }
+    }
+    return new Map([...newest].map(([productionId, session]) => [productionId, session.id]));
+  }, [sessions]);
   // Both derive from the pushed status feed and the session list, so they move with no polling.
-  const needsYou = useMemo(() => needsYouBadgeCount(statuses, sessions), [statuses, sessions]);
+  const needsYou = useMemo(
+    () => needsYouBadgeCount(statuses, sessions, unreadReplies),
+    [statuses, sessions, unreadReplies]
+  );
   const board = useMemo(() => agentsBoard(sessions, statuses, unreadReplies), [sessions, statuses, unreadReplies]);
   const [collapsed, setCollapsed] = useState(false);
   const glow = useAmbientGlow();
@@ -778,6 +794,16 @@ export function ChatShell({
       markSessionViewed(sessionId);
     },
     [sessions, studioSelect]
+  );
+
+  // A cut card in any chat can ask for a production; the Productions tab picks the request up once mounted.
+  useEffect(
+    () =>
+      onOpenProduction(() => {
+        setStudioArea('productions');
+        setPlace('studio');
+      }),
+    []
   );
 
   const terminalOpen = !!activeId && terminalSessions.includes(activeId);
@@ -1668,9 +1694,15 @@ export function ChatShell({
       // Cleared before the await so the row does not sit under the composer while the turn is
       // accepted; a rejected turn hands its text and files back through `returned`.
       if (!draftActive) draft.clear();
-      const accepted = await conversation.send(text, attached, undefined, () => {
-        if (activeIdRef.current === activeId) setLatestRequest(request => request + 1);
-      });
+      const accepted = await conversation.send(
+        text,
+        attached,
+        undefined,
+        () => {
+          if (activeIdRef.current === activeId) setLatestRequest(request => request + 1);
+        },
+        typed.trim()
+      );
       if (accepted && linkedWebChat && attached.length > 0) markWebUploadNoticeSeen();
       if (!accepted && draftActive && activeIdRef.current === activeId) fillComposer(typed);
       // Main knows something this window did not: reread so the banner and Send gate catch up.
@@ -2564,6 +2596,7 @@ export function ChatShell({
               onDirected={sendDirectedTurn}
               onOpenInChat={openDirectedInChat}
               directingProductionIds={directingProductionIds}
+              directedSessions={directedSessions}
             />
           }
           library={

@@ -23,6 +23,25 @@ const MAX_TURN_FILE_IDS = 100;
 
 const FileIdListSchema = z.array(z.string().min(1)).max(MAX_TURN_FILE_IDS);
 
+export const DESKTOP_SHELL_RESULT_PATH = '/api/v1/turns/desktop-shell-result';
+export const DESKTOP_SHELL_RESULT_LIMIT = 24_000;
+export const DESKTOP_SHELL_TIMEOUT_MS = 180_000;
+
+export const DesktopShellInputSchema = z.object({
+  command: z
+    .string()
+    .min(1)
+    .max(8_000)
+    .refine(command => command.trim().length > 0),
+  description: z.string().trim().min(1).max(240),
+  cwd: z.string().max(1_024).optional(),
+});
+
+export const DesktopShellResultSchema = z.object({
+  call_id: z.string().uuid(),
+  output: z.string().max(DESKTOP_SHELL_RESULT_LIMIT),
+});
+
 export const SessionTurnRequestSchema = z.object({
   session_id: z.string().min(1).describe('The session (notebook) to add the turn to. It must already exist.'),
   message: z.string().min(1).describe('The user message for this turn.'),
@@ -73,6 +92,7 @@ export const SessionTurnRequestSchema = z.object({
     .optional()
     .describe('Epoch ms when the client submitted the message, for the turn timing log.'),
   public_lakes: PublicLakeScopeSchema.optional().describe(PUBLIC_LAKES_RETRIEVAL_DESCRIPTION),
+  desktop_shell: z.literal(true).optional().describe('The sending desktop can handle approved local shell calls.'),
 });
 export type SessionTurnRequest = z.infer<typeof SessionTurnRequestSchema>;
 
@@ -127,12 +147,22 @@ const SessionTurnSettledEventSchema = z.object({
   error_code: z.enum(QUEST_OUTCOME_ERROR_CODES).optional(),
 });
 
+export const SessionTurnDesktopShellEventSchema = z.object({
+  type: z.literal('desktop_shell'),
+  quest_id: z.string(),
+  call_id: z.string().uuid(),
+  input: DesktopShellInputSchema,
+  expires_at: z.number().int(),
+});
+export type SessionTurnDesktopShellEvent = z.infer<typeof SessionTurnDesktopShellEventSchema>;
+
 export const SessionTurnStreamEventSchema = z.union([
   SessionTurnMetaEventSchema,
   SessionTurnStartedEventSchema,
   SessionTurnDeltaEventSchema,
   SessionTurnReplaceEventSchema,
   SessionTurnSettledEventSchema,
+  SessionTurnDesktopShellEventSchema,
   CompletionSseErrorEventSchema,
 ]);
 export type SessionTurnStreamEvent = z.infer<typeof SessionTurnStreamEventSchema>;

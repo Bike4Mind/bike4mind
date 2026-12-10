@@ -20,9 +20,9 @@ import {
   isOptionalDirectStep,
 } from '@shared/directSteps';
 import type { ProductionDirectApi, ProductionDirectState, ProductionsApi } from '@shared/productions';
+import { ClapperIcon } from '../../icons';
 import { studioColor } from '../design/studioTokens';
-import { LibraryThumb } from './LibraryThumb';
-import { useLibraryPicker } from './LibraryPicker';
+import { ProductPhotoField } from './ProductPhotoField';
 
 /** Opens a directed session beside the editor; `prompt` is its first turn, absent when continuing one. */
 export type OnDirected = (sessionId: string, prompt?: string) => void | Promise<void>;
@@ -104,7 +104,7 @@ export function useDirectLauncher({
   productionId: string;
   onDirected: OnDirected;
   api?: ProductionDirectApi;
-  library?: Pick<ProductionsApi, 'libraryImages' | 'image'>;
+  library?: Pick<ProductionsApi, 'libraryImages' | 'image' | 'uploadImage'>;
 }): DirectLauncher {
   const [dialog, setDialog] = useState<Dialog>({ status: 'closed' });
   const [brief, setBrief] = useState('');
@@ -112,7 +112,8 @@ export function useDirectLauncher({
   const [product, setProduct] = useState<{ id: string; fileName: string } | null>(null);
   const [starting, setStarting] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const { pick, picker } = useLibraryPicker(library);
+  // A start or close mid-upload would drop the photo, or set it into a dialog already gone.
+  const [photoBusy, setPhotoBusy] = useState(false);
 
   const open = async ({ fresh = false }: { fresh?: boolean } = {}) => {
     setError(null);
@@ -143,7 +144,7 @@ export function useDirectLauncher({
   };
 
   const close = () => {
-    if (!starting) setDialog({ status: 'closed' });
+    if (!starting && !photoBusy) setDialog({ status: 'closed' });
   };
 
   const start = async () => {
@@ -201,34 +202,23 @@ export function useDirectLauncher({
                 {isAd && (
                   <Stack spacing={0.75} data-testid="studio-production-direct-product">
                     <Typography level="title-sm">Product photo (optional)</Typography>
-                    <Stack direction="row" spacing={1} alignItems="center">
-                      {product && (
-                        <LibraryThumb
-                          api={library}
-                          fileId={product.id}
-                          label={product.fileName}
-                          size={48}
-                          onRemove={starting ? undefined : () => setProduct(null)}
-                          testId="studio-production-direct-product-thumb"
-                        />
-                      )}
-                      <Button
-                        size="sm"
-                        variant="outlined"
-                        color="neutral"
-                        disabled={starting}
-                        onClick={() =>
-                          pick({
-                            title: 'Choose the product photo',
-                            multiple: false,
-                            onPicked: ([image]) => image && setProduct({ id: image.id, fileName: image.fileName }),
-                          })
-                        }
-                        data-testid="studio-production-direct-product-btn"
-                      >
-                        {product ? 'Change photo' : 'Choose photo'}
-                      </Button>
-                    </Stack>
+                    <ProductPhotoField
+                      api={library}
+                      fileId={product?.id ?? null}
+                      label={product?.fileName ?? 'Product photo'}
+                      thumbSize={48}
+                      disabled={starting}
+                      pickLabels={{ empty: 'Choose photo', set: 'Change photo' }}
+                      onChange={setProduct}
+                      onBusyChange={setPhotoBusy}
+                      testIds={{
+                        thumb: 'studio-production-direct-product-thumb',
+                        pick: 'studio-production-direct-product-btn',
+                        upload: 'direct-dialog-product-photo-upload-btn',
+                        progress: 'direct-dialog-product-photo-upload-progress',
+                        error: 'direct-dialog-product-photo-upload-error',
+                      }}
+                    />
                   </Stack>
                 )}
                 <Typography level="body-xs" sx={{ color: studioColor('text-muted') }}>
@@ -248,7 +238,7 @@ export function useDirectLauncher({
             <DialogActions>
               <Button
                 loading={starting}
-                disabled={!brief.trim()}
+                disabled={!brief.trim() || photoBusy}
                 onClick={() => void start()}
                 data-testid="studio-production-direct-submit-btn"
               >
@@ -257,7 +247,7 @@ export function useDirectLauncher({
               <Button
                 variant="plain"
                 color="neutral"
-                disabled={starting}
+                disabled={starting || photoBusy}
                 onClick={close}
                 data-testid="studio-production-direct-cancel-btn"
               >
@@ -267,7 +257,6 @@ export function useDirectLauncher({
           </ModalDialog>
         </Modal>
       )}
-      {picker}
     </>
   );
 
@@ -279,18 +268,41 @@ export function useDirectLauncher({
   };
 }
 
-export function DirectButton({ launcher, disabled }: { launcher: DirectLauncher; disabled?: boolean }) {
+/** Opens the Direct panel, or closes it when `open`. */
+export function DirectButton({
+  launcher,
+  disabled,
+  open = false,
+  onClose,
+}: {
+  launcher: DirectLauncher;
+  disabled?: boolean;
+  open?: boolean;
+  onClose?: () => void;
+}) {
   return (
     <>
       <Button
         size="sm"
-        disabled={disabled}
+        variant={open ? 'soft' : 'solid'}
+        disabled={disabled && !open}
         loading={launcher.loading}
-        onClick={() => void launcher.open()}
-        sx={{ flexShrink: 0, bgcolor: studioColor('accent'), '&:hover': { bgcolor: studioColor('accent-hover') } }}
+        startDecorator={<ClapperIcon />}
+        aria-pressed={open}
+        onClick={() => (open && onClose ? onClose() : void launcher.open())}
+        sx={
+          open
+            ? { flexShrink: 0, minHeight: 32 }
+            : {
+                flexShrink: 0,
+                minHeight: 32,
+                bgcolor: studioColor('accent'),
+                '&:hover': { bgcolor: studioColor('accent-hover') },
+              }
+        }
         data-testid="studio-production-direct-btn"
       >
-        Direct with AI
+        Direct
       </Button>
       {launcher.error && (
         <Typography level="body-xs" sx={{ color: studioColor('danger') }} data-testid="studio-production-direct-error">

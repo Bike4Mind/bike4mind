@@ -72,8 +72,10 @@ final class DeepLinkRouterTests: XCTestCase {
     XCTAssertEqual(route("https://app.bike4mind.com"), .home)
     XCTAssertEqual(route("https://app.bike4mind.com/sessions"), .sessions)
     XCTAssertEqual(route("https://app.bike4mind.com/lakes"), .lakes)
-    let lakeURL = URL(string: "https://app.bike4mind.com/lakes/lake-1?tab=files")!
-    XCTAssertEqual(DeepLinkRouter.route(url: lakeURL), .web(lakeURL), "no native lake screen: keep the whole URL")
+    XCTAssertEqual(route("https://app.bike4mind.com/lakes/lake-1"), .lake(id: "lake-1"))
+    XCTAssertEqual(route("https://app.bike4mind.com/lakes/lake-1?tab=files"), .lake(id: "lake-1"), "query ignored")
+    let badLake = URL(string: "https://app.bike4mind.com/lakes/l%20ake")!
+    XCTAssertEqual(DeepLinkRouter.route(url: badLake), .web(badLake), "invalid id: keep the whole URL for the web")
     XCTAssertEqual(route("https://app.bike4mind.com/media/xyz"), .media)
     XCTAssertEqual(route("https://app.bike4mind.com/settings/notifications"), .settings)
   }

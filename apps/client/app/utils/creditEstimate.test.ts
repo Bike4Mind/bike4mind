@@ -12,6 +12,7 @@ import {
   usdToCredits,
 } from '@bike4mind/common';
 import { buildThinkingParams } from '@bike4mind/llm-adapters/model-sizing';
+import { buildAlwaysOnPromptFloor } from '@bike4mind/services/llm/alwaysOnPromptFloor';
 import {
   APP_PROMPT_TOKENS,
   estimateAnswerCount,
@@ -53,6 +54,18 @@ describe('typical answer size', () => {
     // The artifact block alone is thousands of tokens; an estimate that leaves it out undercounts every turn.
     expect(APP_PROMPT_TOKENS).toBeGreaterThan(ARTIFACT_EMISSION_PROMPT.length / 5);
     expect(TYPICAL_ANSWER_INPUT_TOKENS).toBe(APP_PROMPT_TOKENS + TYPICAL_PROMPT_TOKENS);
+  });
+
+  it("covers the server's always-on prompt floor, so the composer never admits a turn the server refuses", () => {
+    // Worst case for a non-admin: the longest en-US date line and the on-an-/admin-page nudge.
+    const floor = buildAlwaysOnPromptFloor({
+      now: new Date('2026-09-30T12:00:00Z'),
+      timeZone: 'UTC',
+      currentPath: '/admin',
+    });
+
+    // 4 chars per token, as APP_PROMPT_TOKENS is sized.
+    expect(APP_PROMPT_TOKENS * 4).toBeGreaterThanOrEqual(floor.chars);
   });
 });
 

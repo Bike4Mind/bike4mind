@@ -65,7 +65,7 @@ describe('effectOfCode', () => {
     expect(effectOfCode('protected-location', { auto: true, full: false })).toBe('guarded');
   });
 
-  it('reads the stops Full access and the judge share, and the ones only the user answers', () => {
+  it('reads the stops Approve for me and Full access share, and the ones only the user answers', () => {
     expect(effectOfCode('unfollowable', { auto: true, full: true })).toBe('unverifiable');
     expect(effectOfCode('sandbox-escape', { auto: true, full: true })).toBe('escape');
     expect(effectOfCode('git-signing', { auto: true, full: true })).toBe('consent');
@@ -172,7 +172,7 @@ describe('partsFromPrompt', () => {
       'bash_execute'
     );
     expect(asked.at(-1)).toMatchObject({ kind: 'call', effects: [], rule: { list: 'ask' } });
-    expect(decide({ mode: 'full', judge: 'off', parts: asked }).verdict).toBe('ask');
+    expect(decide({ mode: 'full', parts: asked }).verdict).toBe('ask');
   });
 
   it('clears a folder by rule only when rules cover every sub-command', () => {
@@ -228,7 +228,7 @@ describe('partsFromEffects', () => {
   it('numbers command parts by their place in the script, and decide keeps the number', () => {
     const parts = bothWays(shellPrompt([command('ls'), command('cat a')], [], { repeatSafe: true }));
     expect(parts.map(part => part.index)).toEqual([0, 1]);
-    expect(decide({ mode: 'ask', judge: 'off', parts }).parts.map(part => part.index)).toEqual([0, 1]);
+    expect(decide({ mode: 'ask', parts }).parts.map(part => part.index)).toEqual([0, 1]);
   });
 
   it('takes a sub-command effect from the part that reports it', () => {

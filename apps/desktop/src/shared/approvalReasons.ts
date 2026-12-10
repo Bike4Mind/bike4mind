@@ -51,7 +51,7 @@ export const APPROVAL_REASON_CODES = [
   'environment-dump',
   'pr-merge',
   'volume-delete',
-  // Effects a shell command reports that stop Approve for me but not Full access, for the judge to weigh
+  // Effects a shell command reports that stop Approve for me but not Full access
   // (permissions/shellEffects.ts).
   'outbound-write',
   'broad-cleanup',

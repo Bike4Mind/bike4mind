@@ -10,7 +10,7 @@ import Typography from '@mui/joy/Typography';
 import { LOCAL_HOST_ID } from '@shared/hostBridge';
 import type { HostEntry } from '@shared/hostConnection';
 import { useHostEntries } from '../host/hostRegistry';
-import { accountLine, hostAcceptsWork, hostBadgeText, hostStatusView } from '../host/hostPresentation';
+import { accountLine, hostAcceptsWork, hostBadgeText, hostStatusView, retryFailure } from '../host/hostPresentation';
 import { useHostRunningWork, type HostRunningCount } from '../host/useHostRunningWork';
 import { useNow } from '../host/useNow';
 import { useDesktopVersion } from '../host/useDesktopVersion';
@@ -58,6 +58,8 @@ function HostPanel({ entry, controller }: { entry: HostEntry; controller: Return
   // The panel only exists while open, so this asks the host once per opening.
   const running = useHostRunningWork(entry.hostId, entry.state.status === 'connected');
   const view = hostStatusView(entry.state, desktopVersion, now, entry.kind);
+  // One failure, one block: a running or failed host operation already says what went wrong.
+  const retrying = operation.status === 'running' || operation.status === 'failed' ? null : retryFailure(entry.state);
   const { state } = entry;
   return (
     <Stack spacing={1} sx={{ width: 280 }} data-testid="host-panel">
@@ -83,6 +85,16 @@ function HostPanel({ entry, controller }: { entry: HostEntry; controller: Return
       )}
       {state.status === 'failed' && (
         <HostErrorDetail failure={state.failure} hostKind={entry.kind} route={route} testId="host-panel-failure" />
+      )}
+      {retrying && (
+        <HostErrorDetail
+          failure={retrying}
+          hostKind={entry.kind}
+          color="warning"
+          // The failure may be another route's than the first, so no ssh command to reproduce it.
+          route={null}
+          testId="host-panel-retry-failure"
+        />
       )}
       <HostOperationNotice
         operation={operation}

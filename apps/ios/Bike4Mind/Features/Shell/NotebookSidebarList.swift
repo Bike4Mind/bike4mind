@@ -31,6 +31,9 @@ struct NotebookSidebarList: View {
               services.navigator.openArtifacts()
             }
           }
+          row("Lakes", symbol: "drop", id: "drawer-lakes-btn", item: .lakes) {
+            services.navigator.openLakes()
+          }
           notebooks
         }
         .padding(.horizontal, Tokens.Spacing.s + Tokens.Spacing.xs / 2)

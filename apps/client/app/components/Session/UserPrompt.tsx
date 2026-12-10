@@ -7,20 +7,9 @@ import ReactMarkdown, { ExtraProps } from 'react-markdown';
 import ErrorBoundary from '../common/ErrorBoundary';
 import ImageContainer from './ImageContainer';
 import { GetFileIcon } from '@client/app/utils/fabFileUtils';
-import {
-  FC,
-  memo,
-  useState,
-  useEffect,
-  useMemo,
-  useRef,
-  ComponentProps,
-  Children,
-  createContext,
-  useContext,
-} from 'react';
+import { FC, memo, useState, useEffect, useMemo, useRef, ComponentProps } from 'react';
 import { useMessageEditMode } from '@client/app/hooks/useMessageEditMode';
-import { highlightTextSearch } from '@client/app/components/GenAI/highlight';
+import { rehypeSearchHighlight } from '@client/app/components/GenAI/searchHighlight';
 import EditOutlinedIcon from '@mui/icons-material/EditOutlined';
 import KeyboardArrowDown from '@mui/icons-material/KeyboardArrowDown';
 import KeyboardArrowUp from '@mui/icons-material/KeyboardArrowUp';
@@ -122,12 +111,7 @@ const isCodeContent = (content: string): { isCode: boolean; language: string } =
   }
 };
 
-// Read through context so a new search term does not change the paragraph renderer's identity, which would
-// remount every paragraph, and with it any approved image inside one.
-const PromptSearchContext = createContext<string | undefined>(undefined);
-
 const PromptParagraph = ({ node, children, ...props }: ComponentProps<'p'> & ExtraProps) => {
-  const search = useContext(PromptSearchContext);
   if (!children) return null;
   // Check if this is the last paragraph in the parent
   const isLast =
@@ -136,13 +120,6 @@ const PromptParagraph = ({ node, children, ...props }: ComponentProps<'p'> & Ext
     Array.isArray((node as any).parent.children) &&
     (node as any).parent.children[(node as any).parent.children.length - 1] === node;
 
-  const processedChildren = Children.map(children, child => {
-    if (typeof child === 'string') {
-      return highlightTextSearch(child, search);
-    }
-    return child;
-  });
-
   return (
     <Typography
       component="p"
@@ -150,7 +127,7 @@ const PromptParagraph = ({ node, children, ...props }: ComponentProps<'p'> & Ext
       gutterBottom={false}
       sx={{ display: 'block', color: 'text.primary', mb: isLast ? '0 !important' : '8px !important' }}
     >
-      {processedChildren}
+      {children}
     </Typography>
   );
 };
@@ -189,7 +166,6 @@ const promptMarkdownComponents: Omit<Components, 'img'> = {
 };
 
 const remarkPlugins: PluggableList = [remarkBreaks, [remarkMath, { singleDollarTextMath: false }]];
-const rehypePlugins: PluggableList = [rehypeKatex];
 
 /**
  * Renders markdown or code content. The components map is memoized so a streaming re-render of
@@ -222,17 +198,18 @@ const PromptContent: FC<{
     }),
     []
   );
+  // Search marks are a tree transform rather than a renderer concern, so a new search term leaves the
+  // components map, and every element it renders, in place.
+  const rehypePlugins = useMemo<PluggableList>(() => [rehypeKatex, [rehypeSearchHighlight, { search }]], [search]);
 
   return isCode ? (
     <CodeBlockHeader code={content} language={language}>
-      <HighlightedCode code={content} language={language} />
+      <HighlightedCode code={content} language={language} search={search} />
     </CodeBlockHeader>
   ) : (
-    <PromptSearchContext.Provider value={search}>
-      <ReactMarkdown remarkPlugins={remarkPlugins} rehypePlugins={rehypePlugins} components={markdownComponents}>
-        {markdown}
-      </ReactMarkdown>
-    </PromptSearchContext.Provider>
+    <ReactMarkdown remarkPlugins={remarkPlugins} rehypePlugins={rehypePlugins} components={markdownComponents}>
+      {markdown}
+    </ReactMarkdown>
   );
 });
 PromptContent.displayName = 'PromptContent';

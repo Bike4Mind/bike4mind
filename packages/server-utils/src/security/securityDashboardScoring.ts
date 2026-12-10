@@ -9,7 +9,7 @@ export interface SecuritySeverityCounts {
   low: number;
 }
 
-export type SecurityCategoryId = 'web' | 'cloud';
+export type SecurityCategoryId = 'web';
 
 export const emptyCounts = (): SecuritySeverityCounts => ({ critical: 0, high: 0, medium: 0, low: 0 });
 
@@ -84,7 +84,7 @@ export function computeWebsiteScore(counts: SecuritySeverityCounts): number {
 }
 
 export function computeCategoryScoreAndCounts(
-  categoryId: SecurityCategoryId,
+  _categoryId: SecurityCategoryId,
   findings: Array<{
     severity?: string | null | undefined;
     metadata?: Record<string, unknown>;
@@ -92,12 +92,8 @@ export function computeCategoryScoreAndCounts(
     title?: string;
   }>
 ): { score: number; counts: SecuritySeverityCounts } {
-  if (categoryId === 'web') {
-    const counts = countBySeverity(findings);
-    return { score: computeWebsiteScore(counts), counts };
-  }
   const counts = countBySeverity(findings);
-  return { score: computeDeterministicScore(counts), counts };
+  return { score: computeWebsiteScore(counts), counts };
 }
 
 /**

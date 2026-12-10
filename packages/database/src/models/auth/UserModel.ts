@@ -335,6 +335,7 @@ const ModerationHitSchema = new Schema(
     categories: { type: [String], default: [] },
     source: { type: String, enum: ['openai', 'bedrock', 'provider'], required: true },
     questId: { type: String, required: false },
+    strike: { type: Boolean, required: false },
   },
   { _id: false }
 );

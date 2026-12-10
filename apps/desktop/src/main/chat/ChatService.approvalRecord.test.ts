@@ -1,10 +1,12 @@
+import { randomUUID } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { mkdtemp, realpath, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
 import type { AuthenticatedApiClient } from '@bike4mind/client-auth';
-import type { ChatApprovalMode, ChatStreamEvent, ChatToolCall } from '@shared/chat';
+import { RUN_HERE_PREAMBLE } from '@shared/runHere';
+import type { ChatApprovalMode, ChatMessage, ChatStreamEvent, ChatToolCall } from '@shared/chat';
 import type { PermissionList } from '@shared/permissions';
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 import { ChatService } from './ChatService';
@@ -26,6 +28,12 @@ const signedInPage = {
   currentUrl: () => 'about:blank',
   frameUrls: () => [],
   navigate: async (url: string) => ({ url, title: 'Mail' }),
+  snapshot: async () => ({
+    url: 'https://mail.example.com/',
+    title: 'Mail',
+    text: '[1] button "Add"',
+    truncated: false,
+  }),
   drainEvents: () => [],
   settle: async () => undefined,
   close: async () => undefined,
@@ -50,12 +58,13 @@ const CLAUDE_CODE_USER: RuleSource = { id: 'cc-user', label: 'Claude Code user',
 
 function ruleSet(
   lists: Partial<Record<PermissionList, string[]>>,
-  source: RuleSource = CLAUDE_CODE_USER
+  source: RuleSource = CLAUDE_CODE_USER,
+  native = true
 ): PermissionRuleSet {
   const compiled: CompiledRule[] = [];
   for (const [list, texts] of Object.entries(lists) as [PermissionList, string[]][]) {
     for (const text of texts) {
-      const parsed = parseRule(text, { native: true });
+      const parsed = parseRule(text, { native, list: list as PermissionList });
       if (!parsed.ok) throw new Error(parsed.reason);
       const rule = compileRule(parsed.rule, list, source, { home: '/nowhere', root: null, cwd: null });
       if (rule) compiled.push(rule);
@@ -694,6 +703,208 @@ describe('ChatService approval record', () => {
         expect((entry.askedFor ?? []).filter(each => CRITICALITY[each] === 'runs')).toEqual([]);
       }
     );
+
+    /** browser_navigate calls to the signed-in test site, after the user typed `said` in a fresh chat. */
+    async function openSignedInSite(
+      mode: ChatApprovalMode,
+      said: string,
+      ids: string[] = ['c1'],
+      existing?: { id: string },
+      typedText: string | undefined = said
+    ): Promise<void> {
+      const index = streams.length;
+      const created = existing ?? (await service.createSession());
+      await service.setApprovalMode(created.id, mode);
+      await service.send(created.id, said, [], typedText === undefined ? {} : { typedText });
+      await vi.waitUntil(() => streams.length === index + 1, { timeout: 5000, interval: 5 });
+      streams[index].write(
+        frame({
+          type: 'tool_use',
+          tools: ids.map(id => ({
+            id,
+            name: 'browser_navigate',
+            arguments: JSON.stringify({ url: 'https://mail.example.com/' }),
+          })),
+        })
+      );
+      streams[index].write(frame('[DONE]'));
+    }
+
+    const NAMED = 'check the inbox at mail.example.com';
+
+    it('opens a signed-in site the user typed the address of without a card in Approve for me, and records the host', async () => {
+      await openSignedInSite('auto', NAMED);
+      const done = await awaitCall('c1', 'done');
+      expect(calls('c1', 'awaiting-approval')).toHaveLength(0);
+      expect(done.approval?.decidedBy).toEqual({ kind: 'named-site', host: 'mail.example.com' });
+      expect(done.approval?.asked).toBe(false);
+    });
+
+    it('asks for a signed-in site the user never named', async () => {
+      await openSignedInSite('auto', 'check the inbox');
+      await awaitCall('c1', 'awaiting-approval');
+    });
+
+    /** A user-role message written straight to the store, as a source other than the composer would. */
+    const stored = (content: string, extra: Partial<ChatMessage> = {}): ChatMessage =>
+      ({ id: randomUUID(), role: 'user', content, createdAt: new Date().toISOString(), ...extra }) as ChatMessage;
+
+    const NAMING = 'open mail.example.com';
+    const relay = { fromSessionId: 'other', fromTitle: 'Other', hops: 1 };
+    // Messages stored with another flag set that refuse the site even when `typedText` is present, and one
+    // stored with no `typedText` (as before the field existed). Loop and imported messages are built by their
+    // real paths in ChatService.loop.test and claudeImport.test.
+    it.each<[string, Partial<ChatMessage>, string]>([
+      ['a message with no typedText, as stored before the field existed', {}, NAMING],
+      ['a seed brief', { typedText: NAMING, seed: true }, NAMING],
+      ['a relay', { typedText: NAMING, system: true, relay }, NAMING],
+      [
+        'an automatic turn',
+        { typedText: NAMING, system: true, automatic: { kind: 'background-exit', processIds: [], summary: 's' } },
+        NAMING,
+      ],
+      ['a run-here suggestion', { typedText: NAMING }, `${RUN_HERE_PREAMBLE}\n\n${NAMING}`],
+      ['a skill body', { typedText: NAMING, skill: { name: 's' } as ChatMessage['skill'] }, NAMING],
+    ])('asks when only %s names the site', async (_source, extra, content) => {
+      const created = await service.createSession();
+      await store.appendMessage(created.id, stored(content, extra));
+      await openSignedInSite('auto', 'check the inbox', ['c1'], created, undefined);
+      await awaitCall('c1', 'awaiting-approval');
+    });
+
+    it('asks when only the quote above a composer message names the site, and runs when the typed part does', async () => {
+      const quoted = (typed: string) => `Regarding:\n> ${NAMING}\n\n${typed}`;
+      await openSignedInSite('auto', quoted('check the inbox'), ['c1'], undefined, 'check the inbox');
+      await awaitCall('c1', 'awaiting-approval');
+      await openSignedInSite('auto', quoted(NAMING), ['c2'], undefined, NAMING);
+      expect((await awaitCall('c2', 'done')).approval?.decidedBy).toEqual({
+        kind: 'named-site',
+        host: 'mail.example.com',
+      });
+    });
+
+    it('runs when a composer message names the site', async () => {
+      await openSignedInSite('auto', NAMED);
+      const done = await awaitCall('c1', 'done');
+      expect(done.approval?.decidedBy).toEqual({ kind: 'named-site', host: 'mail.example.com' });
+    });
+
+    it('asks when only the title of a mentioned session names the site, and runs when the typed words do', async () => {
+      const mention = `@[Notes on mail.example.com](session:aaaaaaaa-0000-4000-8000-000000000001)`;
+      await openSignedInSite('auto', `see ${mention}`, ['c1']);
+      await awaitCall('c1', 'awaiting-approval');
+      await openSignedInSite('auto', `see ${mention} and ${NAMING}`, ['c2']);
+      await awaitCall('c2', 'done');
+    });
+
+    it('stores no typed part when the text does not carry it, or when it is empty', async () => {
+      const claimed = await service.createSession();
+      await service.send(claimed.id, 'hello', [], { typedText: 'open mail.example.com' });
+      await vi.waitUntil(() => streams.length >= 1, { timeout: 5000, interval: 5 });
+      const empty = await service.createSession();
+      await service.send(empty.id, 'hello', [], { typedText: '  ' });
+      await vi.waitUntil(() => streams.length >= 2, { timeout: 5000, interval: 5 });
+      const firstUser = async (id: string) => (await store.get(id))?.messages.find(message => message.role === 'user');
+      expect((await firstUser(claimed.id))?.typedText).toBeUndefined();
+      expect((await firstUser(empty.id))?.typedText).toBeUndefined();
+    });
+
+    it('stores the typed part on a send that carries it and on nothing else', async () => {
+      const created = await service.createSession();
+      await service.send(created.id, 'Regarding:\n> quoted\n\n  hello ', [], { typedText: '  hello ' });
+      await vi.waitUntil(() => streams.length >= 1, { timeout: 5000, interval: 5 });
+      const plain = await service.createSession();
+      await service.send(plain.id, 'hello');
+      await vi.waitUntil(() => streams.length >= 2, { timeout: 5000, interval: 5 });
+      const firstUser = async (id: string) => (await store.get(id))?.messages.find(message => message.role === 'user');
+      expect((await firstUser(created.id))?.typedText).toBe('hello');
+      expect((await firstUser(plain.id))?.typedText).toBeUndefined();
+    });
+
+    it('opens a named site for a sub-agent of the chat where the user named it, and asks for one they did not', async () => {
+      const parent = await service.createSession();
+      await store.appendMessage(parent.id, stored(NAMED, { typedText: NAMED }));
+      const child = await store.create(undefined, {
+        origin: { parentSessionId: parent.id, depth: 1, seedPrompt: 'brief' },
+      });
+      await openSignedInSite('auto', 'go', ['c1'], child);
+      const done = await awaitCall('c1', 'done');
+      expect(done.approval?.decidedBy).toEqual({ kind: 'named-site', host: 'mail.example.com' });
+
+      const stranger = await service.createSession();
+      await store.appendMessage(stranger.id, stored('check the inbox', { typedText: 'check the inbox' }));
+      const other = await store.create(undefined, {
+        origin: { parentSessionId: stranger.id, depth: 1, seedPrompt: NAMED },
+      });
+      await openSignedInSite('auto', 'go', ['c2'], other);
+      await awaitCall('c2', 'awaiting-approval');
+    });
+
+    it('asks in Ask mode for a named site, and opens it in Full access as a mode run', async () => {
+      await openSignedInSite('ask', NAMED);
+      await awaitCall('c1', 'awaiting-approval');
+      await openSignedInSite('full', NAMED, ['f1']);
+      const done = await awaitCall('f1', 'done');
+      expect(done.approval?.decidedBy).toEqual({ kind: 'mode', mode: 'full' });
+    });
+
+    it('asks again on the third identical open of a named site, because the repeat-call guard still applies', async () => {
+      await openSignedInSite('auto', NAMED, ['c1', 'c2', 'c3']);
+      await awaitCall('c3', 'awaiting-approval');
+      expect(calls('c1', 'awaiting-approval')).toHaveLength(0);
+    });
+
+    it('refuses a named site that a deny rule names, and asks when an ask rule names it', async () => {
+      rules = ruleSet({ deny: ['BrowserSite(domain:mail.example.com)'] });
+      await openSignedInSite('auto', NAMED);
+      await awaitCall('c1', 'denied');
+      rules = ruleSet({ ask: ['BrowserSite(domain:mail.example.com)'] });
+      await openSignedInSite('auto', NAMED, ['c2']);
+      await awaitCall('c2', 'awaiting-approval');
+    });
+
+    it('blocks a signed-in site that a Claude Code settings file denies, and asks for one it asks about', async () => {
+      rules = ruleSet({ deny: ['BrowserSite(domain:mail.example.com)'] }, CLAUDE_CODE_USER, false);
+      await openSignedInSite('auto', NAMED);
+      await awaitCall('c1', 'denied');
+      rules = ruleSet({ ask: ['BrowserSite(domain:mail.example.com)'] }, CLAUDE_CODE_USER, false);
+      await openSignedInSite('auto', NAMED, ['c2']);
+      await awaitCall('c2', 'awaiting-approval');
+    });
+
+    it('opens a signed-in site in a new chat once its site rule is saved, in every mode but a deny or ask rule', async () => {
+      rules = ruleSet({ allow: ['BrowserSite(domain:mail.example.com)'] });
+      await openSignedInSite('auto', 'check the inbox');
+      const done = await awaitCall('c1', 'done');
+      expect(calls('c1', 'awaiting-approval')).toHaveLength(0);
+      expect(done.approval?.decidedBy).toMatchObject({ kind: 'rule' });
+      await openSignedInSite('ask', 'check the inbox', ['c2']);
+      await awaitCall('c2', 'done');
+    });
+
+    it('asks again for a saved site once its rule is removed', async () => {
+      rules = ruleSet({ allow: ['BrowserSite(domain:mail.example.com)'] });
+      await openSignedInSite('auto', 'check the inbox');
+      await awaitCall('c1', 'done');
+      rules = ruleSet({});
+      await openSignedInSite('auto', 'check the inbox', ['c2']);
+      await awaitCall('c2', 'awaiting-approval');
+    });
+
+    it('still asks for a saved site when a deny or ask rule names it too', async () => {
+      rules = ruleSet({
+        allow: ['BrowserSite(domain:mail.example.com)'],
+        ask: ['BrowserSite(domain:mail.example.com)'],
+      });
+      await openSignedInSite('auto', 'check the inbox');
+      await awaitCall('c1', 'awaiting-approval');
+      rules = ruleSet({
+        allow: ['BrowserSite(domain:mail.example.com)'],
+        deny: ['BrowserSite(domain:mail.example.com)'],
+      });
+      await openSignedInSite('auto', 'check the inbox', ['c2']);
+      await awaitCall('c2', 'denied');
+    });
 
     it('refuses a refused command in Approve for me, as the table says', async () => {
       await run('auto', 'sudo ls');

@@ -642,6 +642,7 @@ const ShareDocumentModal = ({ id, onClose, type, open, name, users, ownerId, fil
         aria-labelledby={titleId}
         sx={{
           width: '660px',
+          maxWidth: '95vw',
           boxShadow: 'lg',
           padding: '0px',
         }}
@@ -666,23 +667,26 @@ const ShareDocumentModal = ({ id, onClose, type, open, name, users, ownerId, fil
         >
           <TabList
             variant="plain"
-            sx={{
+            sx={theme => ({
               fontSize: 'small',
               padding: '1em 2em',
               borderBottom: `1px solid ${brandAlpha[600][20]}`,
               borderColor: 'border.light',
               boxShadow: 'unset',
               gap: '5px',
-            }}
+              [theme.breakpoints.down('sm')]: { padding: '1em' },
+            })}
           >
             <Tooltip title={'By Users'}>
               <Tab
                 className="share-modal-tab"
-                sx={{
+                sx={theme => ({
                   width: '33.33%',
+                  minWidth: 0,
                   height: '35px',
                   borderRadius: '10px',
-                }}
+                  [theme.breakpoints.down('sm')]: { px: 0.5 },
+                })}
                 color="primary"
                 variant={'soft'}
               >
@@ -692,10 +696,12 @@ const ShareDocumentModal = ({ id, onClose, type, open, name, users, ownerId, fil
             <Tooltip title={linkBlockedReason || 'By Link'}>
               <Tab
                 data-testid="share-modal-link-tab"
-                sx={{
+                sx={theme => ({
                   width: '33.33%',
+                  minWidth: 0,
                   borderRadius: '10px',
-                }}
+                  [theme.breakpoints.down('sm')]: { px: 0.5 },
+                })}
                 color="primary"
                 variant={'soft'}
               >
@@ -704,10 +710,12 @@ const ShareDocumentModal = ({ id, onClose, type, open, name, users, ownerId, fil
             </Tooltip>
             <Tooltip title={'Via Email'}>
               <Tab
-                sx={{
+                sx={theme => ({
                   width: '33.33%',
+                  minWidth: 0,
                   borderRadius: '10px',
-                }}
+                  [theme.breakpoints.down('sm')]: { px: 0.5 },
+                })}
                 color="primary"
                 variant={'soft'}
               >
@@ -947,6 +955,7 @@ const ShareDocumentModal = ({ id, onClose, type, open, name, users, ownerId, fil
                 sx={theme => ({
                   backgroundColor: theme.palette.notebooklist.focusedBackground,
                   width: '500px',
+                  maxWidth: '100%',
                 })}
               >
                 Shared To
@@ -975,6 +984,7 @@ const ShareDocumentModal = ({ id, onClose, type, open, name, users, ownerId, fil
                         sx={theme => ({
                           backgroundColor: theme.palette.notebooklist.focusedBackground,
                           width: canSetMemberRole ? '100%' : '500px',
+                          [theme.breakpoints.down('sm')]: { width: 'auto', maxWidth: '100%' },
                         })}
                         endDecorator={
                           <ChipDelete
