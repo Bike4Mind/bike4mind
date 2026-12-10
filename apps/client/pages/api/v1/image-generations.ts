@@ -81,11 +81,7 @@ const handler = nextRouteForContract(generateImageContract).post(async (req, res
   // notebook. The run's headroom is checked later, in invoke, once the render's price is known.
   // A run bills the account it is bound to, so the charge lands where the run's usage read looks for it.
   // Otherwise an org-billed API key bills its org; null = personal, undefined = the caller's own org.
-  const paidRun = await resolvePaidCallRun(
-    { user: req.user, apiKeyInfo: req.apiKeyInfo },
-    requestedRun,
-    requestedOrgId
-  );
+  const paidRun = await resolvePaidCallRun(req, requestedRun, requestedOrgId);
   const effectiveOrgId = paidRun ? paidRun.billingOrganizationId : await resolveMediaBillingOrgId(req, requestedOrgId);
   // The worker's credit hold claims the run budget; this only refuses up front what cannot fit.
   const run: ImageGenerationRun | undefined = paidRun && {
