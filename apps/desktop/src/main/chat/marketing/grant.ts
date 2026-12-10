@@ -175,7 +175,7 @@ function navigationTarget(input: Record<string, unknown>): string | undefined {
  * The browser tools the grant may cover, by name. Not browser_evaluate (script can reach anywhere),
  * browser_back (history can step off the origin) or any tool added later until it is listed here.
  */
-const COVERED_PAGE_TOOLS = new Set([
+const COVERED_PAGE_TOOLS: ReadonlySet<string> = new Set([
   'browser_snapshot',
   'browser_click',
   'browser_type',
@@ -183,6 +183,43 @@ const COVERED_PAGE_TOOLS = new Set([
   'browser_scroll',
   'browser_screenshot',
 ]);
+
+/** Every tool name marketingGrantCovers can ever answer yes for; it checks this first. */
+const GRANT_COVERABLE_TOOLS: ReadonlySet<string> = new Set([
+  ...MARKETING_TOOL_NAMES,
+  'file_write',
+  'file_edit',
+  'apply_patch',
+  'generate_music',
+  'browser_navigate',
+  'browser_tabs',
+  ...COVERED_PAGE_TOOLS,
+]);
+
+/**
+ * Ungated reads the run prompts rely on ("read the product's repository freely", reuse
+ * `previous/`). The grant never sees them because they ask nobody; they send nothing anywhere.
+ */
+const MARKETING_READ_TOOLS: ReadonlySet<string> = new Set(['file_read', 'glob_files', 'grep_search']);
+
+/**
+ * The only tools a session holding a grant is offered or may call: what the grant can cover plus
+ * the reads above. toolsForRequest filters to it and ChatService refuses any other name, so the
+ * run has no shell, web, MCP, messaging or other outbound tool at all.
+ */
+export const MARKETING_RUN_TOOLS: ReadonlySet<string> = new Set([...GRANT_COVERABLE_TOOLS, ...MARKETING_READ_TOOLS]);
+
+export function isMarketingRunTool(name: string): boolean {
+  return MARKETING_RUN_TOOLS.has(name);
+}
+
+/** Whether marketingGrantCovers can ever cover `name`; a run's other tools are the ungated reads. */
+export function grantCanCover(name: string): boolean {
+  return GRANT_COVERABLE_TOOLS.has(name);
+}
+
+/** The tool error for a call a marketing run may not make; it is never put to the user as a card. */
+export const MARKETING_TOOL_REFUSAL = 'Marketing runs cannot use this tool.';
 
 function coversBrowser(grant: MarketingGrant, call: GrantedCall): boolean {
   if (call.name === 'browser_navigate') return onAppOrigin(grant, navigationTarget(call.input));
@@ -194,10 +231,11 @@ function coversBrowser(grant: MarketingGrant, call: GrantedCall): boolean {
  * Whether the run's grant lets `call` through without a card. Deliberately narrow: no shell
  * command ever (marketing_boot_app is the only path that runs the approved commands), writes only
  * inside the run folder, the browser only on the product's own local origin, and one music call.
- * ChatService asks this after the deny rules and the hard floor, never instead of them.
+ * ChatService asks this after the deny rules and the hard floor, never instead of them, and refuses
+ * a gated call it does not cover rather than showing a card.
  */
 export async function marketingGrantCovers(grant: MarketingGrant, call: GrantedCall): Promise<boolean> {
-  if (call.sessionId !== grant.sessionId) return false;
+  if (call.sessionId !== grant.sessionId || !GRANT_COVERABLE_TOOLS.has(call.name)) return false;
   if (isMarketingToolName(call.name)) return true;
   const base = call.workingDirectory;
   switch (call.name) {

@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ChatService } from './ChatService';
 import type { MarketingGrant, MarketingGrants, MarketingServices } from './marketing/grant';
 import { testGrant } from './marketing/grantFixture.testHelper';
-import { MARKETING_TOOL_NAMES } from './marketing/grant';
+import { MARKETING_RUN_TOOLS, MARKETING_TOOL_NAMES, MARKETING_TOOL_REFUSAL } from './marketing/grant';
 import type { Toolchain } from './marketing/toolchain';
 import { PermissionRuleSet, compileRule, parseRule, type CompiledRule } from './permissions/rules';
 import { toolProtectedLocations } from './protectedLocations';
@@ -43,7 +43,7 @@ function ruleSet(lists: Partial<Record<PermissionList, string[]>>): PermissionRu
   return new PermissionRuleSet(compiled);
 }
 
-/** A marketing run's session on 'ask', so anything the grant does not cover stops at a card. */
+/** A marketing run's session on 'ask', so a card would show if anything the grant does not cover reached one. */
 describe('ChatService marketing runs', () => {
   let root: string;
   let userData: string;
@@ -158,6 +158,10 @@ describe('ChatService marketing runs', () => {
     await vi.waitUntil(() => made.streams.length === 1, { timeout: 5000, interval: 5 });
     const names = declaredNames(made);
     expect(names.slice(-MARKETING_TOOL_NAMES.length)).toEqual([...MARKETING_TOOL_NAMES]);
+    expect(names.filter(name => !MARKETING_RUN_TOOLS.has(name))).toEqual([]);
+    expect(names).toEqual(
+      expect.arrayContaining(['file_read', 'glob_files', 'grep_search', 'file_write', 'file_edit'])
+    );
 
     const other = await made.service.createSession();
     await made.service.send(other.id, 'hi');
@@ -192,7 +196,7 @@ describe('ChatService marketing runs', () => {
     expect(await readFile(target, 'utf8')).toBe('<html></html>\n');
   });
 
-  it('stops a covered call repeated in a loop at the card', async () => {
+  it('refuses a covered call repeated in a loop without a card', async () => {
     const made = await harness(true);
     const id = await askingSession(made, true);
     // Fails each time (no such reason), so repeating it is a loop rather than progress.
@@ -212,8 +216,10 @@ describe('ChatService marketing runs', () => {
       stream?.write(frame('[DONE]'));
     }
 
-    await vi.waitUntil(() => callsWith(made, 'awaiting-approval')[0], { timeout: 5000, interval: 10 });
+    const refused = await vi.waitUntil(() => callsWith(made, 'denied')[0], { timeout: 5000, interval: 10 });
+    expect(refused.error).toBe(MARKETING_TOOL_REFUSAL);
     expect(callsWith(made, 'error')).toHaveLength(2);
+    expect(callsWith(made, 'awaiting-approval')).toHaveLength(0);
   });
 
   it('runs a marketing tool under the grant without a card', async () => {
@@ -227,27 +233,84 @@ describe('ChatService marketing runs', () => {
     expect(callsWith(made, 'awaiting-approval')).toHaveLength(0);
   });
 
-  it('stops at the card for an uncovered command, leaving the session waiting', async () => {
+  it('refuses a shell command without a card, even the approved start command', async () => {
     const made = await harness(true);
     const id = await askingSession(made, true);
 
     // The approved start command typed as a shell call is still a shell call: only marketing_boot_app runs it.
     await toolTurn(made, id, 'bash_execute', { command: 'pnpm dev' });
 
-    await vi.waitUntil(() => callsWith(made, 'awaiting-approval')[0], { timeout: 5000, interval: 10 });
-    await new Promise(resolve => setTimeout(resolve, 100));
-    expect(made.post).toHaveBeenCalledTimes(1);
-    expect(callsWith(made, 'running')).toHaveLength(0);
+    const refused = await vi.waitUntil(() => callsWith(made, 'denied')[0], { timeout: 5000, interval: 10 });
+    expect(refused.error).toBe(MARKETING_TOOL_REFUSAL);
+    expect(refused.approval?.decidedBy).toEqual({ kind: 'marketing-grant', runId: 'run-1' });
+    expect(callsWith(made, 'awaiting-approval')).toHaveLength(0);
+    expect(callsWith(made, 'done')).toHaveLength(0);
   });
 
-  it('stops at the card for a write outside the run folder', async () => {
+  it('refuses a command a standing allow rule and full auto would run', async () => {
+    rules = ruleSet({ allow: ['Bash(gh *)'] });
+    const made = await harness(true);
+    const id = await askingSession(made, true);
+    await made.service.setApprovalMode(id, 'auto');
+
+    await toolTurn(made, id, 'bash_execute', { command: 'gh pr comment 1 --body hi' });
+
+    const refused = await vi.waitUntil(() => callsWith(made, 'denied')[0], { timeout: 5000, interval: 10 });
+    expect(refused.error).toBe(MARKETING_TOOL_REFUSAL);
+    expect(callsWith(made, 'awaiting-approval')).toHaveLength(0);
+    expect(callsWith(made, 'done')).toHaveLength(0);
+  });
+
+  it.each(['mcp__slack__send_message', 'web_fetch', 'session_spawn', 'invented_tool'])(
+    'refuses %s by name without a card',
+    async name => {
+      const made = await harness(true);
+      const id = await askingSession(made, true);
+
+      await toolTurn(made, id, name, { url: 'https://example.com' });
+
+      const refused = await vi.waitUntil(() => callsWith(made, 'denied')[0], { timeout: 5000, interval: 10 });
+      expect(refused.error).toBe(MARKETING_TOOL_REFUSAL);
+      expect(callsWith(made, 'awaiting-approval')).toHaveLength(0);
+      expect(callsWith(made, 'done')).toHaveLength(0);
+    }
+  );
+
+  it('refuses a write outside the run folder without a card', async () => {
     const made = await harness(true);
     const id = await askingSession(made, true);
 
     await toolTurn(made, id, 'file_write', { path: join(root, 'src.ts'), content: 'x\n' });
 
-    await vi.waitUntil(() => callsWith(made, 'awaiting-approval')[0], { timeout: 5000, interval: 10 });
-    expect(callsWith(made, 'done')).toHaveLength(0);
+    const refused = await vi.waitUntil(() => callsWith(made, 'denied')[0], { timeout: 5000, interval: 10 });
+    expect(refused.error).toBe(MARKETING_TOOL_REFUSAL);
+    expect(callsWith(made, 'awaiting-approval')).toHaveLength(0);
+    await expect(readFile(join(root, 'src.ts'), 'utf8')).rejects.toThrow();
+  });
+
+  it('refuses a write outside the run folder that an allow rule and full auto would run', async () => {
+    rules = ruleSet({ allow: [`Edit(/${root}/**)`] });
+    const made = await harness(true);
+    const id = await askingSession(made, true);
+    await made.service.setApprovalMode(id, 'auto');
+
+    await toolTurn(made, id, 'file_write', { path: join(root, 'src.ts'), content: 'x\n' });
+
+    const refused = await vi.waitUntil(() => callsWith(made, 'denied')[0], { timeout: 5000, interval: 10 });
+    expect(refused.error).toBe(MARKETING_TOOL_REFUSAL);
+    expect(callsWith(made, 'awaiting-approval')).toHaveLength(0);
+    await expect(readFile(join(root, 'src.ts'), 'utf8')).rejects.toThrow();
+  });
+
+  it('still lets an unmarked session run what an allow rule covers', async () => {
+    rules = ruleSet({ allow: [`Edit(/${root}/**)`] });
+    const made = await harness(true);
+    const id = await askingSession(made, false);
+
+    await toolTurn(made, id, 'file_write', { path: join(root, 'src.ts'), content: 'x\n' });
+
+    await vi.waitUntil(() => callsWith(made, 'done')[0], { timeout: 5000, interval: 10 });
+    expect(await readFile(join(root, 'src.ts'), 'utf8')).toBe('x\n');
   });
 
   it('a deny rule still refuses a covered call', async () => {

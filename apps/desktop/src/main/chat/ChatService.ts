@@ -305,7 +305,14 @@ import { buildExploreContext, shouldOfferExplore } from './explore';
 import { MediaApiClient, type MediaRun } from './media/MediaApiClient';
 import type { BillingPayer } from '@shared/account';
 import { currentBillingPayer } from '../account/billingPayer';
-import { marketingGrantCovers, recordGrantUse, type MarketingGrants } from './marketing/grant';
+import {
+  MARKETING_TOOL_REFUSAL,
+  grantCanCover,
+  isMarketingRunTool,
+  marketingGrantCovers,
+  recordGrantUse,
+  type MarketingGrants,
+} from './marketing/grant';
 import { type MediaStore, parseMediaUrl } from './media/MediaStore';
 import { fitToolImage, MAX_TOOL_IMAGE_INPUT_BYTES, sniffImageType } from './tools/toolImages';
 import { withLateDenialNotes } from './tools/sandboxDenialRecord';
@@ -7399,6 +7406,20 @@ export class ChatService {
         const recordedInput = call.input;
         const looping = interactive ? false : this.doomLoop.record(sessionId, call.name, recordedInput);
 
+        // Before any lookup, so no MCP server, unoffered built-in or invented name reaches a card.
+        const marketingRun = this.deps.marketing?.grantFor(sessionId);
+        if (marketingRun && !isMarketingRunTool(request.name)) {
+          const refused: ChatToolCall = {
+            ...call,
+            status: 'denied',
+            error: MARKETING_TOOL_REFUSAL,
+            approval: approvalRecord('denied', { kind: 'marketing-grant', runId: marketingRun.runId }),
+          };
+          this.emit({ type: 'tool-start', sessionId, messageId, call });
+          this.emit({ type: 'tool-end', sessionId, messageId, call: refused });
+          return refused;
+        }
+
         // Built-ins are resolved FIRST and MCP tools only after, so no server can shadow one
         // even if the `mcp__` namespacing in mcp/names.ts were ever to let a name through.
         const tool = isOfferedEditTool(request.name, patchEdits)
@@ -9905,7 +9926,8 @@ export class ChatService {
     linkedShell = false
   ): Promise<ApprovalOutcome> {
     const gate = this.deps.approvals;
-    if (!gate && !tool.interactive) return { input: call.input };
+    const marketingGrant = this.deps.marketing?.grantFor(sessionId);
+    if (!gate && !tool.interactive && !marketingGrant) return { input: call.input };
     // Settles a call refused before any card was shown, recording what refused it.
     const refuseUnasked = (
       status: 'denied' | 'error',
@@ -9999,6 +10021,37 @@ export class ChatService {
       const decidedBy: ChatApprovalDecidedBy = { kind: 'floor', reason };
       return { ...refuseUnasked('denied', deniedMessage(decidedBy), decidedBy), reasonCodes: ['refused'] };
     }
+    // A marketing run runs unattended and must never reach a card or a standing answer (allow
+    // rules, "Allow in this chat", the mode). A tool the grant can cover runs only when it does,
+    // asked or not (a local navigation asks nobody); the run's reads run only when unasked.
+    if (marketingGrant) {
+      const { verdict, floor } = unmoded;
+      const floorHeld = floor.kind === 'ask' && floor.stops.length > 0;
+      const refuse = () =>
+        refuseUnasked('denied', MARKETING_TOOL_REFUSAL, { kind: 'marketing-grant', runId: marketingGrant.runId });
+      if (tool.interactive || verdict.decision === 'ask' || !isMarketingRunTool(call.name)) return refuse();
+      if (!grantCanCover(call.name)) return gatedPrompt ? refuse() : { input: call.input };
+      const repeating = looping && !!gatedPrompt && !gatedPrompt.repeatSafe;
+      if (floorHeld || gatedPrompt?.irreversible || repeating) return refuse();
+      const covered = await marketingGrantCovers(marketingGrant, {
+        sessionId,
+        name: call.name,
+        input: call.input,
+        ...(context.workingDirectory ? { workingDirectory: context.workingDirectory } : {}),
+        ...activePageUrl(context),
+      });
+      if (!covered) return refuse();
+      recordGrantUse(marketingGrant, call.name);
+      return {
+        input: applyOption(call.input, runnable[0]),
+        approval: approvalRecord('allowed', { kind: 'marketing-grant', runId: marketingGrant.runId }),
+        mode: await this.deps.store.approvalMode(sessionId),
+        patterns: gatedPrompt?.always?.commands.map(command => command.pattern),
+        reasonCodes: gatedPrompt?.reasonCodes ? [...gatedPrompt.reasonCodes] : undefined,
+        sandboxed: gatedPrompt?.sandboxed,
+        sandboxRoute: gatedPrompt?.sandboxRoute,
+      };
+    }
     // Interactive tools never reach the approval mode below, so no mode - "Approve for me" and
     // full access included - can answer a folder request on the user's behalf.
     if (tool.interactive && call.name === REQUEST_DIRECTORY_TOOL_NAME) {
@@ -10046,33 +10099,6 @@ export class ChatService {
     const reasonCodes = prompt.reasonCodes ? [...prompt.reasonCodes] : undefined;
     const sandboxed = prompt.sandboxed;
     const sandboxRoute = prompt.sandboxRoute;
-    // A marketing run's grant, after the deny rules, the floor and a matching allow rule, and before any
-    // standing answer. It never answers past an ask rule, a floor stop, an irreversible call or a repeated
-    // call (in any mode, since the grant stands in for the mode here): those still get a card.
-    const allowedByRule = decision.verdict === 'allow' && verdict.decision === 'allow';
-    const marketingGrant = allowedByRule ? undefined : this.deps.marketing?.grantFor(sessionId);
-    const repeating = looping && !prompt.repeatSafe;
-    if (marketingGrant && !askedByRule && !floorHeld && !prompt.irreversible && !repeating) {
-      const covered = await marketingGrantCovers(marketingGrant, {
-        sessionId,
-        name: call.name,
-        input: call.input,
-        ...(context.workingDirectory ? { workingDirectory: context.workingDirectory } : {}),
-        ...activePageUrl(context),
-      });
-      if (covered) {
-        recordGrantUse(marketingGrant, call.name);
-        return {
-          input: applyOption(call.input, runnable[0]),
-          approval: approvalRecord('allowed', { kind: 'marketing-grant', runId: marketingGrant.runId }),
-          mode,
-          patterns,
-          reasonCodes,
-          sandboxed,
-          sandboxRoute,
-        };
-      }
-    }
     const intrinsicAllowOnce = prompt.allowOnce;
     // A script decided part by part shows a card for only the parts that are asked.
     const { perPart } = decided;

@@ -3,7 +3,14 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { MAX_MUSIC_CALLS_PER_RUN } from './caps';
-import { marketingGrantCovers, recordGrantUse, type MarketingGrant } from './grant';
+import {
+  MARKETING_RUN_TOOLS,
+  grantCanCover,
+  isMarketingRunTool,
+  marketingGrantCovers,
+  recordGrantUse,
+  type MarketingGrant,
+} from './grant';
 import { TEST_APP_URL, testGrant } from './grantFixture.testHelper';
 
 function patch(...files: string[]): string {
@@ -159,5 +166,19 @@ describe('marketingGrantCovers', () => {
         workingDirectory: root,
       })
     ).toBe(false);
+  });
+
+  it('covers no tool outside the run tool set, and none of its reads', async () => {
+    for (const name of ['file_read', 'glob_files', 'grep_search']) {
+      expect(isMarketingRunTool(name)).toBe(true);
+      expect(grantCanCover(name)).toBe(false);
+      expect(await covers(name, { path: join(runFolder, 'x.txt') })).toBe(false);
+    }
+    for (const name of ['bash_execute', 'browser_evaluate', 'browser_back', 'generate_image', 'mcp_list_servers']) {
+      expect(isMarketingRunTool(name)).toBe(false);
+    }
+    for (const name of MARKETING_RUN_TOOLS) {
+      if (!grantCanCover(name)) expect(['file_read', 'glob_files', 'grep_search']).toContain(name);
+    }
   });
 });

@@ -368,7 +368,7 @@ export type ChatApprovalDecidedBy =
       /** The rules the card's "Always allow" would have saved for this call. */
       rules?: string[];
     }
-  /** Let through unasked by a product marketing run's grant (main/chat/marketing/grant.ts). */
+  /** A product marketing run's grant (main/chat/marketing/grant.ts): let through unasked, or refused unasked. */
   | { kind: 'marketing-grant'; runId: string }
   | { kind: 'system'; reason: ChatApprovalSystemReason; detail?: string };
 

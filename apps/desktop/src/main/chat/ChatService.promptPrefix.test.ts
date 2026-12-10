@@ -504,14 +504,46 @@ describe('marketing tools in the tool prefix', () => {
     ],
   };
 
-  it("marketing tools sort after every shared family; a non-marketing session's prefix bytes are unchanged", () => {
-    const before = JSON.stringify(toolsForRequest(everyFamily));
-    expect(JSON.stringify(toolsForRequest({ ...everyFamily, marketing: false }))).toBe(before);
+  it("a non-marketing session's tool list is unchanged by the flag", () => {
+    expect(JSON.stringify(toolsForRequest({ ...everyFamily, marketing: false }))).toBe(
+      JSON.stringify(toolsForRequest(everyFamily))
+    );
+  });
 
-    const marketing = toolsForRequest({ ...everyFamily, marketing: true });
-    const shared = toolsForRequest(everyFamily);
-    expect(JSON.stringify(marketing.slice(0, shared.length))).toBe(before);
-    expect(marketing.slice(shared.length).map(entry => entry.toolSchema.name)).toEqual([...MARKETING_TOOL_NAMES]);
+  it('offers a marketing session only the tools its grant can cover and its reads, marketing tools last', () => {
+    const names = toolsForRequest({ ...everyFamily, marketing: true }).map(entry => entry.toolSchema.name);
+    expect(names.slice(-MARKETING_TOOL_NAMES.length)).toEqual([...MARKETING_TOOL_NAMES]);
+    expect([...names].sort()).toEqual(
+      [
+        ...MARKETING_TOOL_NAMES,
+        'file_read',
+        'glob_files',
+        'grep_search',
+        'file_write',
+        'file_edit',
+        'generate_music',
+        'browser_navigate',
+        'browser_tabs',
+        'browser_snapshot',
+        'browser_click',
+        'browser_type',
+        'browser_press',
+        'browser_scroll',
+        'browser_screenshot',
+      ].sort()
+    );
+    for (const excluded of ['bash_execute', 'web_fetch', 'web_search', 'mcp__docs__search', 'session_spawn']) {
+      expect(names).not.toContain(excluded);
+    }
+    expect(names.filter(name => name.startsWith('mcp_'))).toEqual([]);
+  });
+
+  it('offers a patch model apply_patch, not file_edit, in a marketing session', () => {
+    const names = toolsForRequest({ ...everyFamily, modelId: 'gpt-5', marketing: true }).map(
+      entry => entry.toolSchema.name
+    );
+    expect(names).toContain('apply_patch');
+    expect(names).not.toContain('file_edit');
   });
 
   it('never offers marketing tools to a Studio session', () => {
