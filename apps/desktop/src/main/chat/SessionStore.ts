@@ -143,6 +143,13 @@ export interface CreateOptions {
   title?: string;
   /** A thread to start from: a local copy of a synced web chat (ChatService.continueAsLocalCopy). */
   messages?: readonly ChatMessage[];
+  /** Marks a directed session; see ChatSession.productionId. */
+  productionId?: string;
+}
+
+/** A production id as the compositions routes take it; anything else read back from a file is dropped. */
+export function normalizeProductionId(value: unknown): string | undefined {
+  return typeof value === 'string' && /^[a-f0-9]{24}$/.test(value) ? value : undefined;
 }
 
 /**
@@ -749,6 +756,7 @@ export class SessionStore implements SessionWritesStore, ChatAllowanceStore, App
         : {}),
       ...(options.workerSelection ? { workerSelection: modelSelectionSchema.parse(options.workerSelection) } : {}),
       ...(options.workerTask ? { workerTask: workerTaskSchema.parse(options.workerTask) } : {}),
+      ...(normalizeProductionId(options.productionId) ? { productionId: options.productionId } : {}),
       messages: options.messages ? structuredClone([...options.messages]) : [],
     };
     const family =
@@ -2119,6 +2127,7 @@ export class SessionStore implements SessionWritesStore, ChatAllowanceStore, App
     const orchestrationPolicy = rootPolicySchema.safeParse(parsed.orchestrationPolicy);
     const workerSelection = modelSelectionSchema.safeParse(parsed.workerSelection);
     const workerTask = workerTaskSchema.safeParse(parsed.workerTask);
+    const productionId = normalizeProductionId(parsed.productionId);
     for (const [field, result] of [
       ['orchestrationPolicy', orchestrationPolicy],
       ['workerSelection', workerSelection],
@@ -2168,6 +2177,7 @@ export class SessionStore implements SessionWritesStore, ChatAllowanceStore, App
         : {}),
       ...(parsed.archived ? { archived: true } : {}),
       ...(parsed.historyEnabled ? { historyEnabled: true } : {}),
+      ...(productionId ? { productionId } : {}),
       ...(orchestrationPolicy.success ? { orchestrationPolicy: orchestrationPolicy.data } : {}),
       ...(workerSelection.success ? { workerSelection: workerSelection.data } : {}),
       ...(workerTask.success ? { workerTask: workerTask.data } : {}),

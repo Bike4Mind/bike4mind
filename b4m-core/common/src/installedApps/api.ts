@@ -5,12 +5,12 @@ import { APP_BUNDLE_MAX_FILES, AppBundleDescriptorSchema } from './bundle';
 import { AppGrantedCapabilitySetSchema } from './capabilities';
 import { InstalledAppSchema } from './installRecord';
 import { AppBundlePathSchema } from './manifest';
-import { ArtifactVersionNumberSchema, IsoTimestampSchema, ObjectIdStringSchema } from './primitives';
+import { ArtifactIdStringSchema, ArtifactVersionNumberSchema, IsoTimestampSchema } from './primitives';
 
 // Request and response bodies for the installed-apps endpoints (installedApps.contract.ts).
 
 export const InstallAppRequestSchema = z.object({
-  artifact_id: ObjectIdStringSchema,
+  artifact_id: ArtifactIdStringSchema,
   /** The version the user reviewed; the install pins it and never silently moves to a later one. */
   artifact_version: ArtifactVersionNumberSchema,
   /**

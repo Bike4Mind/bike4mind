@@ -763,6 +763,158 @@ describe('buildDetectionCaseBrief: conservative guards', () => {
   });
 });
 
+describe('buildDetectionCaseBrief: active accounts left out of the action', () => {
+  const exclusions = (brief: DetectionCaseBrief) =>
+    brief.conclusion === 'likely_abuse' ? brief.excludedFromAction : undefined;
+
+  /** A case where two marked accounts share the device and the rest of the case shows each exclusion. */
+  const mixedCase = () =>
+    build([
+      account({
+        id: 'marked-a',
+        email: 'user-a+k3x9qz7w2m@gmail.com',
+        username: 'user_a',
+        name: 'Person-A',
+        minutesAfter: 0,
+        devices: [DEVICE],
+      }),
+      account({
+        id: 'marked-b',
+        email: 'user-b+p8d2mv5t1x@gmail.com',
+        username: 'user_b',
+        name: 'Person-B',
+        minutesAfter: 2,
+        devices: [DEVICE],
+      }),
+      account({
+        id: 'plain-on-device',
+        email: 'person.c@gmail.com',
+        username: 'person_c',
+        name: 'Person-C',
+        minutesAfter: 4,
+        devices: [DEVICE],
+      }),
+      account({
+        id: 'marked-off-device',
+        email: 'user-d+w7n4rq2z9k@gmail.com',
+        username: 'user_d',
+        name: 'Person-D',
+        minutesAfter: 5,
+        devices: [OTHER_DEVICE],
+        role: 'peer',
+      }),
+      account({
+        id: 'suspended-on-device',
+        email: 'person.e@gmail.com',
+        username: 'person_e',
+        name: 'Person-E',
+        minutesAfter: 6,
+        devices: [DEVICE],
+        status: 'suspended',
+      }),
+    ]);
+
+  it('lists every active account the suspend action leaves out, with the reason', () => {
+    const brief = mixedCase();
+    expect(brief.recommendedAction).toEqual({ kind: 'suspend', userIds: ['marked-a', 'marked-b'] });
+    expect(exclusions(brief)).toEqual([
+      { userId: 'plain-on-device', reason: 'no_own_evidence' },
+      { userId: 'marked-off-device', reason: 'not_device_linked' },
+    ]);
+  });
+
+  it('covers every active account between the action and the exclusions, and never lists an inactive one', () => {
+    const brief = mixedCase();
+    if (brief.conclusion !== 'likely_abuse' || brief.recommendedAction.kind === 'none') {
+      throw new Error('expected a likely-abuse brief with an account action');
+    }
+    const covered = [...brief.recommendedAction.userIds, ...brief.excludedFromAction.map(entry => entry.userId)];
+    expect(covered.sort()).toEqual(['marked-a', 'marked-b', 'marked-off-device', 'plain-on-device']);
+  });
+
+  it('counts a drained grant as evidence of its own', () => {
+    const brief = build([
+      account({
+        id: 'a',
+        email: 'user-a+k3x9qz7w2m@gmail.com',
+        username: 'user_a',
+        name: 'Person-A',
+        minutesAfter: 0,
+        devices: [DEVICE],
+      }),
+      account({
+        id: 'b',
+        email: 'user-b+p8d2mv5t1x@gmail.com',
+        username: 'user_b',
+        name: 'Person-B',
+        minutesAfter: 2,
+        devices: [DEVICE],
+      }),
+      account({
+        id: 'drained',
+        email: 'person.c@gmail.com',
+        username: 'person_c',
+        name: 'Person-C',
+        minutesAfter: 4,
+        devices: [DEVICE],
+        spent: 1500,
+      }),
+    ]);
+    expect(brief.recommendedAction).toEqual({ kind: 'suspend', userIds: ['a', 'b', 'drained'] });
+    expect(exclusions(brief)).toEqual([]);
+  });
+
+  it('lists an off-device active account left out of a domain block', () => {
+    const brief = build([
+      account({ id: 'a', email: 'a1@mailinator.com', username: 'a1', name: 'A', minutesAfter: 0, devices: [DEVICE] }),
+      account({ id: 'b', email: 'b2@mailinator.com', username: 'b2', name: 'B', minutesAfter: 2, devices: [DEVICE] }),
+      account({
+        id: 'peer',
+        email: 'c3@mailinator.com',
+        username: 'c3',
+        name: 'C',
+        minutesAfter: 3,
+        role: 'peer',
+      }),
+    ]);
+    expect(brief.recommendedAction).toEqual({ kind: 'block_domain', domain: 'mailinator.com', userIds: ['a', 'b'] });
+    expect(exclusions(brief)).toEqual([{ userId: 'peer', reason: 'not_device_linked' }]);
+  });
+
+  it('lists the active accounts when the recommendation names none to act on', () => {
+    const brief = build([
+      account({
+        id: 'a',
+        email: 'user-a+k3x9qz7w2m@gmail.com',
+        username: 'user_a',
+        name: 'Person-A',
+        minutesAfter: 0,
+        devices: [DEVICE],
+        status: 'suspended',
+      }),
+      account({
+        id: 'b',
+        email: 'user-b+p8d2mv5t1x@gmail.com',
+        username: 'user_b',
+        name: 'Person-B',
+        minutesAfter: 2,
+        devices: [DEVICE],
+        status: 'suspended',
+      }),
+      account({
+        id: 'peer',
+        email: 'person.c@gmail.com',
+        username: 'person_c',
+        name: 'Person-C',
+        minutesAfter: 3,
+        role: 'peer',
+      }),
+    ]);
+    expect(brief.recommendedAction).toEqual({ kind: 'none' });
+    expect(exclusions(brief)).toEqual([{ userId: 'peer', reason: 'not_device_linked' }]);
+  });
+});
+
 describe('accountShape', () => {
   it.each([
     ['user-a+k3x9qz7w2m@gmail.com', 'randomPlusTag', true],

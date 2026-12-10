@@ -24,6 +24,7 @@ import { lakeMembershipAuditDb } from '@bike4mind/server-utils/dataLakes/lakeMem
 import { getGeneratedCopyStore } from '@bike4mind/server-utils/files/generatedCopyStore';
 import { getFilesStorage } from '@bike4mind/server-utils/utils/storage/index';
 import { runGeneratedMediaPurge } from '@bike4mind/server-utils/sessions/purgeDeletedNotebookMedia';
+import { retireInstallsOfDeletedArtifacts } from '@bike4mind/server-utils/installedApps/installedAppAdapters';
 
 const DAY_MS = 86_400_000;
 export const TEMPORARY_SESSION_CLEANUP_BATCH = 50;
@@ -130,6 +131,10 @@ async function holdsContent(sessionId: string, userId: string): Promise<boolean>
 async function deleteSessionArtifacts(sessionId: string) {
   const artifactIds = (await Artifact.find({ sessionId }, { id: 1 }).lean()).map(row => row.id);
   if (artifactIds.length === 0) return;
+  // Marked deleted first, so an install still in progress rolls itself back (install.ts). Throws
+  // before any row goes, so the session stays and the next run retries it.
+  await Artifact.updateMany({ id: { $in: artifactIds } }, { $set: { deletedAt: new Date() } }, { runValidators: true });
+  await retireInstallsOfDeletedArtifacts(artifactIds);
   await ArtifactContent.deleteMany({ artifactId: { $in: artifactIds } });
   await ArtifactVersion.deleteMany({ artifactId: { $in: artifactIds } });
   await Artifact.deleteMany({ id: { $in: artifactIds } });

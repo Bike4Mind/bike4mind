@@ -7,8 +7,9 @@
  *   no model or a zero budget means no provider call.
  * - The platform accounting policy uses platform keys only and meters a platform budget and call
  *   cap; the assessed accounts' credits and personal keys are never touched.
- * - Results are cached per (detection, evidence hash, policy version, model); unknown results are
- *   retried a bounded number of times, then at most once a day.
+ * - Results are cached per (detection, evidence hash, policy version, model), the hash covering the
+ *   summary and the full account set; unknown results are retried a bounded number of times, then at
+ *   most once a day.
  * - A provider failure is stored as `unknown` with a diagnostic code, never as a judgment.
  * - Advisory only: nothing here writes to a user, an API key, credits, riskScore or reviewState. The
  *   sweep hands each judgment to an injected `afterAssessment` hook; automated containment
@@ -70,6 +71,7 @@ import {
   assessmentCacheKey,
   buildFeatureSummary,
   evidenceHash,
+  inSummaryOrder,
   rolloutBucket,
   type AssessedAccountSource,
 } from './featureSummary';
@@ -102,8 +104,9 @@ export const ABUSE_ASSESSMENT_QUESTION: DecisionQuestion = {
     'scripted signups), like legitimate automation (developers, API clients, agents, CI), or whether',
     'the evidence cannot separate the two. One shared signal alone (a datacenter network, a missing',
     'fingerprint, a fast first API key, quick interaction) is not enough for abuse; require several',
-    'independent signals. Missing or failed facts are unknown, not evidence either way. When in doubt,',
-    'answer insufficient_evidence.',
+    'independent signals. Missing or failed facts are unknown, not evidence either way. Answer',
+    'insufficient_evidence when the facts are missing, conflict, or show only one kind of signal; do not',
+    'abstain when several independent signals agree.',
     'Campaign evidence identifies which summarized members share each relationship and how many scanned',
     'accounts share it. Shared infrastructure, a fingerprint, or matching setup steps can also describe',
     'legitimate users; coordination alone does not establish abuse. Ignored relationships are not positive',
@@ -112,6 +115,13 @@ export const ABUSE_ASSESSMENT_QUESTION: DecisionQuestion = {
     'Account profile link counts include shared signup IPs, JA4 values and mail domains; these traits',
     'do not establish common ownership. Profile fields and stored evidence can describe the same event;',
     'do not count repeated representations as independent signals.',
+    "Group evidence (source linkedAccounts) counts how many of the detection's own accounts signed in from one",
+    'uncommon device (maxAccountsOnOneDevice, accountsOnSharedDevice); devices common across many networks are',
+    'already excluded. Unlike a shared network, fingerprint or mail domain, several accounts on one uncommon device',
+    'point to one operator. That ownership signal is independent of signup timing, onboarding steps and spend, so',
+    'combined with one of those it supports abuse. A household or a shared work machine can put two or three',
+    'accounts on one device, so a count of two or three needs more than one timing or onboarding signal beside it;',
+    'a larger count supports abuse with one. A null count is unknown, not zero.',
     'Request evidence covers only retained API-key logs, not all traffic. Some early authentication or',
     'scope refusals and other API surfaces are absent. Zero recorded admin requests or refusals does not',
     "prove none were attempted. A successful identity check reads the caller's own account and is not",
@@ -150,6 +160,7 @@ const REASON_QUESTION_TEXT: Record<AbuseAssessmentReasonKey, string> = {
   rushedOnboarding: 'The accounts turned on two-factor or started spending within minutes of signing up.',
   linkedAccounts:
     'The accounts share a signup network, fingerprint or mailbox with other accounts, or with blocked ones.',
+  sharedDevice: 'Several of the accounts signed in from the same uncommon device.',
   concentratedExpensiveSpend: 'Spend is concentrated on expensive models at a high rate soon after signup.',
   signupBurst: 'Several accounts signed up from one network within a short window.',
   ordinaryUse:
@@ -319,10 +330,11 @@ export type AbuseAssessmentDeps = {
 
 /** The pseudonymous summary for a detection, with group evidence when a producer supplies it. */
 export async function summarizeDetection(
-  detection: ShadowDetectionItem,
+  source: ShadowDetectionItem,
   logger: Logger,
   deps: AbuseAssessmentDeps = {}
 ): Promise<AbuseAssessmentFeatureSummary> {
+  const detection = inSummaryOrder(source);
   const keptIds = detection.userIds.slice(0, ABUSE_ASSESSMENT_MAX_ACCOUNTS);
   const [stored, profiles] = await Promise.all([
     userRepository.findRiskEvidenceSummaries(keptIds),
@@ -393,7 +405,7 @@ export async function assessShadowDetection({
     if (SELF_ASSESSED_SHADOW_DETECTORS.includes(detection.detector)) throw new AssessmentSkipped('self_assessed');
 
     const summary = await summarizeDetection(detection, logger, deps);
-    const hash = evidenceHash(summary);
+    const hash = evidenceHash(summary, detection.userIds);
     const cacheKey = assessmentCacheKey(detection.id, hash, model);
     const cached = await readCache(cacheKey);
     if (cached) return { status: 'assessed', cached: true, item: cached };

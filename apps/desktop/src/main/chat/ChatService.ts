@@ -242,6 +242,10 @@ import { compareSessionsForPage, pageSessions, type SessionPage, type SessionPag
 import { createPhaseTracker, RESPONDING, THINKING, WAITING } from './modelPhase';
 import { createRoundProbe, startRoundTimer, type RoundPhases } from './turnTiming';
 import { buildReplyStats } from './replyStats';
+import { loadDirectorBriefing, withDirectorContext } from './directedSession';
+import { ProductionsClient } from './productions/ProductionsClient';
+import { normalizeProductionId } from './SessionStore';
+import type { ProductionToolContext } from './tools/productionTools';
 import { devLog } from '../devlog/DevLogSink';
 import { CHAT_STREAM_TAG } from './devLogTag';
 import {
@@ -305,10 +309,13 @@ import { readableThinking } from './thinkingBlocks';
 import {
   carriedUserMessages,
   COMPACT_MAX_TOKENS,
+  LOCAL_COMPACT_MAX_TOKENS,
   compactRequestMessages,
   frameUserMessages,
   renderForSummary,
   sanitizeSummary,
+  TRANSCRIPT_CHARS,
+  transcriptCharsFor,
   verbatimTailLength,
 } from './compaction';
 import { pickTitleModel, sanitizeGeneratedTitle, TITLE_MAX_TOKENS, titleRequestMessages } from './sessionTitle';
@@ -673,9 +680,10 @@ const LOCAL_SUGGESTION_TIMEOUT_MS = 30_000;
  *
  * Generous where a title's is not: the user asked for this one and is watching it, the input is
  * a whole conversation rather than one sentence, and the alternative to waiting is the context
- * limit. Abandoning it changes nothing - see compactContext.
+ * limit. Abandoning it changes nothing - see compactContext. Sized for a full COMPACT_MAX_TOKENS
+ * reply from a large model, which can take two minutes on its own.
  */
-const COMPACT_TIMEOUT_MS = 120_000;
+const COMPACT_TIMEOUT_MS = 240_000;
 // A local summary reads most of the window, about 14k tokens on a 16k model: over two minutes of
 // CPU prefill. Stop cannot reach a compaction, so this stays the bound on the user's wait.
 const LOCAL_COMPACT_TIMEOUT_MS = 300_000;
@@ -1798,6 +1806,12 @@ export class ChatService {
   async createSession(mode: Exclude<ChatSessionMode, 'code'> = 'chat'): Promise<ChatSessionSummary> {
     const catalog = await this.listModels();
     return this.deps.store.create(await this.startModel(catalog.models), mode === 'studio' ? { mode } : {});
+  }
+
+  /** A Chat session that directs a Studio production; see ChatSession.productionId. */
+  async createDirectedSession(productionId: string, title: string): Promise<ChatSessionSummary> {
+    const catalog = await this.listModels();
+    return this.deps.store.create(await this.startModel(catalog.models), { productionId, title });
   }
 
   /**
@@ -5168,7 +5182,6 @@ export class ChatService {
     }
     const history = messagesSinceBoundary(session.messages);
     const window = await this.contextWindowOf(session.model);
-    const localWindow = isLocalModel(session.model) ? window : undefined;
     // The latest turns go across verbatim and the user's own words are carried by the app, so the
     // summary is the only part a model writes - see compaction.verbatimTailLength.
     const limit = effectiveContextLimit(window);
@@ -5179,21 +5192,28 @@ export class ChatService {
       ...(keep > 0 ? { keptFrom: session.messages[session.messages.length - keep]!.id } : {}),
       userMessages: carriedUserMessages(previous, summarised, limit),
     };
+    const local = isLocalModel(session.model);
+    const replyTokens = local ? LOCAL_COMPACT_MAX_TOKENS : COMPACT_MAX_TOKENS;
     let transcript = renderForSummary(
       summarised,
-      localWindow === undefined ? undefined : localTranscriptChars(localWindow, COMPACT_MAX_TOKENS)
+      local
+        ? // CPU prefill: a local summary keeps the fixed budget even on a large num_ctx.
+          window === undefined
+          ? TRANSCRIPT_CHARS
+          : Math.min(localTranscriptChars(window, replyTokens), TRANSCRIPT_CHARS)
+        : transcriptCharsFor(window)
     );
 
     const controller = new AbortController();
     let timer: NodeJS.Timeout | undefined;
     let answer = '';
+    let stopReason: string | undefined;
     try {
       const attributed = await this.auxiliaryRun(session, session.model, 'compaction');
-      timer = setTimeout(
-        () => controller.abort(),
-        isLocalModel(session.model) ? LOCAL_COMPACT_TIMEOUT_MS : COMPACT_TIMEOUT_MS
-      );
+      timer = setTimeout(() => controller.abort(), local ? LOCAL_COMPACT_TIMEOUT_MS : COMPACT_TIMEOUT_MS);
       for (let attempt = 0; ; attempt++) {
+        answer = '';
+        stopReason = undefined;
         try {
           await this.streamAuxiliary(
             api,
@@ -5204,23 +5224,33 @@ export class ChatService {
               model: session.model,
               messages: compactRequestMessages(transcript, focus, keep > 0),
               tools: [],
-              maxTokens: COMPACT_MAX_TOKENS,
+              maxTokens: replyTokens,
             },
             event => {
-              if (event.type === 'content') answer += event.text ?? '';
+              if (event.type !== 'content') return;
+              answer += event.text ?? '';
+              if (event.stopReason) stopReason = event.stopReason;
             },
             controller.signal,
             attributed
           );
           break;
         } catch (err) {
-          // One message cannot be trimmed by OllamaLocal, so the transcript shrinks by what Ollama
-          // measured: dense text such as CJK runs far fewer characters to a token than estimated.
-          if (!(err instanceof ContextOverflowError) || attempt === SUMMARY_SHRINK_RETRIES) throw err;
-          transcript = renderForSummary(
-            summarised,
-            shrunkTranscriptChars(transcript.length, err.tokens, err.limit, COMPACT_MAX_TOKENS)
-          );
+          if (attempt === SUMMARY_SHRINK_RETRIES) throw err;
+          if (err instanceof ContextOverflowError) {
+            // One message cannot be trimmed by OllamaLocal, so the transcript shrinks by what Ollama
+            // measured: dense text such as CJK runs far fewer characters to a token than estimated.
+            transcript = renderForSummary(
+              summarised,
+              shrunkTranscriptChars(transcript.length, err.tokens, err.limit, replyTokens)
+            );
+          } else if (!local && err instanceof Error && isContextOverflow(err) && transcript.length > TRANSCRIPT_CHARS) {
+            // transcriptCharsFor fills the window at an estimated 3 characters a token; denser text
+            // (JSON, non-Latin scripts) can run over it, so fall back to the budget that always fit.
+            transcript = renderForSummary(summarised, TRANSCRIPT_CHARS);
+          } else {
+            throw err;
+          }
         }
       }
     } catch (err) {
@@ -5231,7 +5261,10 @@ export class ChatService {
       clearTimeout(timer);
     }
 
-    const summary = sanitizeSummary(answer);
+    if (stopReason === 'max_tokens') {
+      this.deps.logger.warn(`CHAT: compaction summary for ${sessionId} hit its ${replyTokens}-token ceiling`);
+    }
+    const summary = sanitizeSummary(answer, stopReason);
     if (!summary) {
       return { ok: false, error: 'The summary came back empty, so nothing was changed. Try again.' };
     }
@@ -5648,6 +5681,18 @@ export class ChatService {
         ? { current: () => run, budgeted: runBudgeted, onRejected: dropRun, payer: attribution.payer }
         : undefined;
       const media = api ? this.buildMediaContext(api, mediaRun) : undefined;
+      const productionId = normalizeProductionId(session.productionId);
+      const production: ProductionToolContext | undefined =
+        api && productionId ? { compositionId: productionId, client: new ProductionsClient(api) } : undefined;
+      if (productionId && !production) {
+        this.deps.logger.warn(
+          `DIRECT: session ${sessionId} directs a production but is signed out; no director context.`
+        );
+      }
+      // Read per turn, so a brief or step change made in the editor reaches the next turn.
+      const directorBriefing = production
+        ? await loadDirectorBriefing(production, line => this.deps.logger.warn(line))
+        : undefined;
       // Set by a paid tool the run's budget refused. The round still records every call's
       // result, then the turn stops as a completion refusal would (pauseRunForBudget).
       const budgetStop: { error?: RunBudgetExhaustedError } = {};
@@ -5832,6 +5877,7 @@ export class ChatService {
               mcp: mcpTools.map(binding => binding.definition.schema),
               mcpServers: !!this.deps.mcp,
               pullRequest: session.mode === 'code' && !!this.deps.pullRequests,
+              production: !!production,
             });
       const toolsFor = (granted: readonly string[]) =>
         modelOption?.supportsTools === false ? [] : filterEvaluationTools(offeredTools(granted));
@@ -5944,29 +5990,39 @@ export class ChatService {
       // describes only those: naming a family it cannot call teaches the model to keep trying it.
       const offersMore = toolsSupported && !studio;
       const systemMessage = () =>
-        buildSystemMessage(
-          offersMore ? listedRoots : [],
-          toolsSupported && !!media,
-          offersMore && !!host,
-          offersMore && !!explore,
-          offersMore && this.deps.mcp ? mcpServers : null,
-          session.project,
-          this.deps.dependencies?.promptLines(session.id, { spawned: !!session.origin }) ?? [],
-          projectContext,
-          offersMore && !!browser,
-          patchEdits,
-          offersMore && !!memory,
-          offersMore ? skillsSection : '',
-          offersMore && ask,
-          session.model,
-          offersMore && !!web,
-          offersMore && !!screen,
-          offersMore && !!simulator,
-          orchestrating,
-          offersMore
+        withDirectorContext(
+          buildSystemMessage(
+            offersMore ? listedRoots : [],
+            toolsSupported && !!media,
+            offersMore && !!host,
+            offersMore && !!explore,
+            offersMore && this.deps.mcp ? mcpServers : null,
+            session.project,
+            this.deps.dependencies?.promptLines(session.id, { spawned: !!session.origin }) ?? [],
+            projectContext,
+            offersMore && !!browser,
+            patchEdits,
+            offersMore && !!memory,
+            offersMore ? skillsSection : '',
+            offersMore && ask,
+            session.model,
+            offersMore && !!web,
+            offersMore && !!screen,
+            offersMore && !!simulator,
+            orchestrating,
+            offersMore
+          ),
+          production && toolsSupported ? production.compositionId : undefined,
+          directorBriefing
         );
       wire.unshift(
-        deferred ? buildDeferredSystemMessage(session.project, projectContext, skillsSection) : systemMessage()
+        deferred
+          ? withDirectorContext(
+              buildDeferredSystemMessage(session.project, projectContext, skillsSection),
+              production ? production.compositionId : undefined,
+              directorBriefing
+            )
+          : systemMessage()
       );
       let overheadKey = '';
       let overhead: ContextSnapshot['overhead'] = [];
@@ -6356,6 +6412,7 @@ export class ChatService {
                 roots,
                 workingDirectory,
                 media,
+                production,
                 host,
                 explore,
                 browser,
@@ -7097,6 +7154,7 @@ export class ChatService {
       roots: readonly string[];
       workingDirectory: string | undefined;
       media: MediaContext | undefined;
+      production?: ProductionToolContext;
       host: HostContext | undefined;
       explore: ExploreContext | undefined;
       browser: BrowserContext | undefined;
@@ -7302,6 +7360,7 @@ export class ChatService {
           foreground: this.deps.foreground,
           ...(scope.clock ? { pauseTurnClock: scope.clock.pause } : {}),
           ...(media ? { media } : {}),
+          ...(scope.production ? { production: scope.production } : {}),
           ...(host ? { host } : {}),
           ...(explore ? { explore } : {}),
           ...(browser ? { browser } : {}),

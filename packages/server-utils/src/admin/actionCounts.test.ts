@@ -18,6 +18,7 @@ const m = vi.hoisted(() => ({
   getQueueAttributes: vi.fn(),
   getDlqRegistry: vi.fn(),
   loggerError: vi.fn(),
+  loggerWarn: vi.fn(),
   loadUnreviewedCaseBriefs: vi.fn(),
 }));
 
@@ -39,7 +40,7 @@ vi.mock('@bike4mind/database', () => ({
   countNewFeedback: m.countNewFeedback,
   oldestNewFeedbackAt: vi.fn(),
 }));
-vi.mock('@bike4mind/observability', () => ({ Logger: { error: m.loggerError } }));
+vi.mock('@bike4mind/observability', () => ({ Logger: { error: m.loggerError, warn: m.loggerWarn } }));
 vi.mock('../utils/dlqRegistry', () => ({
   getDlqRegistry: m.getDlqRegistry,
   getDlqUrl: (label: string) => `https://sqs.test/${label}`,
@@ -169,6 +170,41 @@ describe('computeAdminActionCounts failures and caps', () => {
       '[Admin] Action count failed',
       expect.objectContaining({ key: 'sreAgent', error: 'mongo down' })
     );
+  });
+
+  it('logs a Mongo time-limit failure at warn with the key and duration, not at error', async () => {
+    m.countFailed.mockRejectedValue(
+      Object.assign(new Error('operation exceeded time limit'), { code: 50, codeName: 'MaxTimeMSExpired' })
+    );
+
+    const counts = await computeAdminActionCounts(fullAdmin, 'admin', NOW);
+
+    expect(counts.sreAgent).toBeNull();
+    expect(m.loggerWarn).toHaveBeenCalledWith(
+      '[Admin] Action count timed out',
+      expect.objectContaining({ key: 'sreAgent', durationMs: expect.any(Number) })
+    );
+    expect(m.loggerError).not.toHaveBeenCalled();
+  });
+
+  it('logs a build that outlives its own budget at warn, not at error', async () => {
+    resetLikelyAbuseCountCacheForTests();
+    vi.useFakeTimers();
+    try {
+      m.loadUnreviewedCaseBriefs.mockReturnValue(new Promise(() => {}));
+
+      const pending = computeAdminActionCounts(fullAdmin, 'admin', NOW);
+      await vi.advanceTimersByTimeAsync(8_000);
+      await pending;
+
+      expect(m.loggerWarn).toHaveBeenCalledWith(
+        '[Admin] Action count timed out',
+        expect.objectContaining({ key: 'likelyAbuseDetections', durationMs: 8_000 })
+      );
+      expect(m.loggerError).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('passes the cap to every capped query', async () => {

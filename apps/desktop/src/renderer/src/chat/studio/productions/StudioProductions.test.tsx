@@ -13,8 +13,35 @@ import type {
   ProductionsResult,
 } from '@shared/productions';
 import { nextPollDelay, RENDER_POLL } from './renderPolling';
+import { addCaptionClip } from './timelineEdits';
 import { FIELD_AUTOSAVE_DELAY_MS } from './useFieldAutosave';
 import { StudioProductions } from './StudioProductions';
+
+vi.mock('./DirectPanel', () => ({
+  DirectPanel: ({
+    sessionId,
+    onRunningChange,
+    onProductionChanged,
+    onNewDirection,
+  }: {
+    sessionId: string;
+    onRunningChange: (running: boolean) => void;
+    onProductionChanged: () => void;
+    onNewDirection?: () => void;
+  }) => (
+    <div data-testid="studio-production-direct-panel" data-session={sessionId}>
+      <button data-testid="fake-direct-new" onClick={() => onNewDirection?.()} />
+      <button data-testid="fake-direct-run" onClick={() => onRunningChange(true)} />
+      <button
+        data-testid="fake-direct-finish"
+        onClick={() => {
+          onRunningChange(false);
+          onProductionChanged();
+        }}
+      />
+    </div>
+  ),
+}));
 
 // jsdom ships no matchMedia, and Joy's colour-scheme provider asks for one on mount.
 window.matchMedia ??= ((query: string) => ({
@@ -181,6 +208,297 @@ async function openProduction(api: ReturnType<typeof fakeApi>) {
   await act(async () => el(`studio-productions-row-${ID}`).click());
   await flush();
 }
+
+describe('Direct on the production page', () => {
+  const directState = {
+    session: null,
+    brief: 'A shoe ad',
+    template: 'ad_campaign' as const,
+    durationMs: 15_000,
+    steps: {},
+    pricing: { imageCredits: 10, videoModelIds: null, musicModelIds: null },
+  };
+
+  async function mountDirected(
+    api: ReturnType<typeof fakeApi>,
+    onDirected = vi.fn(),
+    session: { sessionId: string; title: string } | null = null
+  ) {
+    (window as unknown as { b4m: Record<string, unknown> }).b4m.productionDirect = {
+      state: vi.fn(async () => ok({ ...directState, session })),
+      start: vi.fn(async () => ok({ sessionId: 'directed', prompt: 'Direct this production: A shoe ad' })),
+    };
+    host = document.createElement('div');
+    document.body.appendChild(host);
+    root = createRoot(host);
+    await act(async () =>
+      root?.render(
+        <CssVarsProvider>
+          <StudioProductions api={api as unknown as FullApi} onDirected={onDirected} />
+        </CssVarsProvider>
+      )
+    );
+    await act(async () => el(`studio-productions-row-${ID}`).click());
+    await flush();
+    return onDirected;
+  }
+
+  it('stays on the production with the directed chat beside the editor', async () => {
+    const api = fakeApi();
+    const onDirected = await mountDirected(api);
+    await act(async () => el('studio-production-direct-btn').click());
+    await act(async () => el('studio-production-direct-submit-btn').click());
+    await flush();
+    expect(onDirected).toHaveBeenCalledWith('directed', 'Direct this production: A shoe ad');
+    expect(find('studio-production-editor')).not.toBeNull();
+    expect(el('studio-production-direct-panel').getAttribute('data-session')).toBe('directed');
+  });
+
+  it('opens the directed session beside the editor with no dialog when one exists', async () => {
+    const api = fakeApi();
+    const onDirected = await mountDirected(api, vi.fn(), { sessionId: 'live', title: 'Direct: shoe' });
+    await act(async () => el('studio-production-direct-btn').click());
+    await flush();
+    expect(find('studio-production-direct-dialog')).toBeNull();
+    expect(onDirected).toHaveBeenCalledWith('live', undefined);
+    expect(el('studio-production-direct-panel').getAttribute('data-session')).toBe('live');
+  });
+
+  it('opens the Direct dialog when no session is directing the production', async () => {
+    const api = fakeApi();
+    const onDirected = await mountDirected(api);
+    await act(async () => el('studio-production-direct-btn').click());
+    expect(find('studio-production-direct-dialog')).not.toBeNull();
+    expect(onDirected).not.toHaveBeenCalled();
+    expect(find('studio-production-direct-panel')).toBeNull();
+  });
+
+  it('starts a new direction from the panel through the Direct dialog', async () => {
+    const api = fakeApi();
+    const onDirected = await mountDirected(api, vi.fn(), { sessionId: 'live', title: 'Direct: shoe' });
+    await act(async () => el('studio-production-direct-btn').click());
+    await flush();
+    await act(async () => el('fake-direct-new').click());
+    await flush();
+    expect(find('studio-production-direct-dialog')).not.toBeNull();
+    await act(async () => el('studio-production-direct-submit-btn').click());
+    await flush();
+    expect(onDirected).toHaveBeenLastCalledWith('directed', 'Direct this production: A shoe ad');
+    expect(el('studio-production-direct-panel').getAttribute('data-session')).toBe('directed');
+  });
+
+  it('reopens the running directed session from the editor when its panel is closed', async () => {
+    const api = fakeApi();
+    const onDirected = vi.fn();
+    (window as unknown as { b4m: Record<string, unknown> }).b4m.productionDirect = {
+      state: vi.fn(async () => ok({ ...directState, session: { sessionId: 'live', title: 'Direct: shoe' } })),
+      start: vi.fn(),
+    };
+    host = document.createElement('div');
+    document.body.appendChild(host);
+    root = createRoot(host);
+    await act(async () =>
+      root?.render(
+        <CssVarsProvider>
+          <StudioProductions
+            api={api as unknown as FullApi}
+            onDirected={onDirected}
+            directingProductionIds={new Set([ID])}
+          />
+        </CssVarsProvider>
+      )
+    );
+    await act(async () => el(`studio-productions-row-${ID}`).click());
+    await flush();
+    expect(find('studio-production-direct-panel')).toBeNull();
+    await act(async () => el('studio-production-direct-btn').click());
+    await flush();
+    expect(onDirected).toHaveBeenCalledWith('live', undefined);
+    expect(el('studio-production-direct-panel').getAttribute('data-session')).toBe('live');
+  });
+
+  it('pauses the planning autosave while the director runs and reloads after it', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const api = fakeApi();
+    await mountDirected(api);
+    await act(async () => el('studio-production-direct-btn').click());
+    await act(async () => el('studio-production-direct-submit-btn').click());
+    await flush();
+    await act(async () => el('fake-direct-run').click());
+    expect(find('studio-production-locked')).not.toBeNull();
+    const input = el('production-brief-audience-input') as HTMLInputElement;
+    await typeInto(input.tagName === 'INPUT' ? input : (input.querySelector('input') as HTMLInputElement), 'Runners');
+    await act(async () => {
+      vi.advanceTimersByTime(FIELD_AUTOSAVE_DELAY_MS * 3);
+    });
+    expect(api.updateBrief).not.toHaveBeenCalled();
+    const loads = api.get.mock.calls.length;
+    api.get.mockImplementation(async () => ok(detail({ brief: { audience: 'From the director' } })));
+    await act(async () => el('fake-direct-finish').click());
+    await flush();
+    expect(api.get.mock.calls.length).toBeGreaterThan(loads);
+    expect(find('studio-production-locked')).toBeNull();
+    const after = el('production-brief-audience-input');
+    const field = after.tagName === 'INPUT' ? (after as HTMLInputElement) : after.querySelector('input');
+    expect(field?.value).toBe('From the director');
+    await act(async () => {
+      vi.advanceTimersByTime(FIELD_AUTOSAVE_DELAY_MS * 3);
+    });
+    expect(api.updateBrief).not.toHaveBeenCalled();
+  });
+
+  it('unlocks the planning fields when the reload after a director turn fails', async () => {
+    const api = fakeApi();
+    await mountDirected(api);
+    await act(async () => el('studio-production-direct-btn').click());
+    await act(async () => el('studio-production-direct-submit-btn').click());
+    await flush();
+    await act(async () => el('fake-direct-run').click());
+    api.get.mockImplementation(async () => ({ ok: false, error: { kind: 'failed', message: 'offline' } }));
+    await act(async () => el('fake-direct-finish').click());
+    await flush();
+    expect(el('production-brief-audience-input').matches(':disabled')).toBe(false);
+  });
+
+  it('stays locked while main reports a directed turn running, with no panel open, and reloads after', async () => {
+    const api = fakeApi();
+    host = document.createElement('div');
+    document.body.appendChild(host);
+    root = createRoot(host);
+    const render = (running: boolean) =>
+      act(async () =>
+        root?.render(
+          <CssVarsProvider>
+            <StudioProductions api={api as unknown as FullApi} directingProductionIds={new Set(running ? [ID] : [])} />
+          </CssVarsProvider>
+        )
+      );
+    await render(true);
+    await act(async () => el(`studio-productions-row-${ID}`).click());
+    await flush();
+    expect(find('studio-production-direct-panel')).toBeNull();
+    expect(el('production-brief-audience-input').matches(':disabled')).toBe(true);
+    const loads = api.get.mock.calls.length;
+    await render(false);
+    await flush();
+    expect(api.get.mock.calls.length).toBeGreaterThan(loads);
+    expect(el('production-brief-audience-input').matches(':disabled')).toBe(false);
+  });
+
+  async function mountWatching(api: ReturnType<typeof fakeApi>) {
+    let listener: ((event: { id: string }) => void) | null = null;
+    const watched = {
+      ...api,
+      onChanged: vi.fn((next: (event: { id: string }) => void) => {
+        listener = next;
+        return () => {
+          listener = null;
+        };
+      }),
+    };
+    host = document.createElement('div');
+    document.body.appendChild(host);
+    root = createRoot(host);
+    await act(async () =>
+      root?.render(
+        <CssVarsProvider>
+          <StudioProductions api={watched as unknown as FullApi} directingProductionIds={new Set([ID])} />
+        </CssVarsProvider>
+      )
+    );
+    await act(async () => el(`studio-productions-row-${ID}`).click());
+    await flush();
+    return async (id = ID) => {
+      await act(async () => listener?.({ id }));
+      await flush();
+      await flush();
+    };
+  }
+
+  it('refreshes the shots board and timeline after a director tool call, without leaving the page', async () => {
+    const NEW_TAKE = 'a'.repeat(24);
+    const api = fakeApi();
+    const toolEnded = await mountWatching(api);
+    expect(find('production-shot-s2')).toBeNull();
+    const workspace = el('production-workspace');
+    const added = addCaptionClip(defaultStudioTimeline('ad_campaign'), 'From the director');
+    api.editor.mockImplementation(async () =>
+      ok(
+        editorState({
+          shots: [
+            ...editorState().shots,
+            { id: 's2', title: 'Close up', prompt: 'A label', fileIds: [NEW_TAKE], chosenFileId: NEW_TAKE },
+          ],
+          timeline: added.timeline,
+          updatedAt: '2026-11-20T10:05:00.000Z',
+        })
+      )
+    );
+    await toolEnded('d'.repeat(24));
+    expect(find('production-shot-s2')).toBeNull();
+    await toolEnded();
+    expect(el('production-workspace')).toBe(workspace);
+    expect(el('production-shot-s2-take').querySelector('img')?.getAttribute('src')).toBe(
+      `b4m-media://productions-cache/${NEW_TAKE}.png`
+    );
+    expect(find(`production-clip-${added.clipId}`)).not.toBeNull();
+    expect(api.saveShots).not.toHaveBeenCalled();
+    expect(api.saveTimeline).not.toHaveBeenCalled();
+  });
+
+  it('loads the preview of a file that was still being saved at the previous tool call', async () => {
+    const NEW_TAKE = 'b'.repeat(24);
+    const api = fakeApi();
+    const toolEnded = await mountWatching(api);
+    let ready = false;
+    api.asset.mockImplementation(async ({ fileId }: { fileId: string }) =>
+      fileId === NEW_TAKE && !ready
+        ? { ok: false, error: { kind: 'not-ready', message: 'The file is still being saved.' } }
+        : ok({
+            id: fileId,
+            fileName: `${fileId.slice(0, 4)}.png`,
+            mimeType: 'image/png',
+            mediaKind: 'image' as const,
+            url: `b4m-media://productions-cache/${fileId}.png`,
+          })
+    );
+    api.editor.mockImplementation(async () =>
+      ok(
+        editorState({
+          shots: [
+            { id: 's1', title: 'Hero shot', prompt: 'A can on ice', fileIds: [NEW_TAKE], chosenFileId: NEW_TAKE },
+          ],
+          updatedAt: '2026-11-20T10:05:00.000Z',
+        })
+      )
+    );
+    await toolEnded();
+    expect(find('production-shot-s1-take-placeholder')).not.toBeNull();
+    ready = true;
+    await toolEnded();
+    expect(el('production-shot-s1-take').querySelector('img')?.getAttribute('src')).toBe(
+      `b4m-media://productions-cache/${NEW_TAKE}.png`
+    );
+  });
+
+  it('locks the brief and brand kit inputs while the director runs, so nothing typed is lost', async () => {
+    const api = fakeApi();
+    await mountDirected(api);
+    await act(async () => el('studio-production-direct-btn').click());
+    await act(async () => el('studio-production-direct-submit-btn').click());
+    await flush();
+    const audience = () => el('production-brief-audience-input');
+    const logoButton = () => el('production-brand-kit-logo-btn');
+    expect(audience().matches(':disabled')).toBe(false);
+    expect(logoButton().matches(':disabled')).toBe(false);
+    await act(async () => el('fake-direct-run').click());
+    expect(audience().matches(':disabled')).toBe(true);
+    expect(logoButton().matches(':disabled')).toBe(true);
+    await act(async () => el('fake-direct-finish').click());
+    await flush();
+    expect(audience().matches(':disabled')).toBe(false);
+  });
+});
 
 describe('nextPollDelay', () => {
   it('backs off from the initial delay to the cap', () => {
