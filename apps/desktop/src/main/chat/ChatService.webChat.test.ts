@@ -35,6 +35,7 @@ const webChat = (id: string, overrides: Partial<ChatSession> = {}): ChatSession 
 const skills = {
   get: async (_root: string | null, name: string) => (name === 'web-summary' ? { name } : null),
   forModel: async () => [{ name: 'web-summary' }],
+  readableDirectories: async () => [],
 } as unknown as SkillCatalog;
 
 describe('ChatService web chats', () => {

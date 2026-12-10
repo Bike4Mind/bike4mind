@@ -2272,7 +2272,7 @@ export class ChatService {
     // Folders the user clicked "Add folder" for in THIS conversation. A projectless Code session
     // takes these too: unlike the global grants, nobody shared them for some other conversation.
     const own = session.grantedDirectories ?? [];
-    if (isLinkedWebSession(session)) return { roots: own, listedRoots: own };
+    if (isLinkedWebSession(session)) return { roots: own, listedRoots: own, readOnlyRoots: [] };
     // A Studio session runs nothing locally: no grant, global or its own, ever reaches its tools.
     if (session.mode === 'studio') return { roots: [], listedRoots: [], readOnlyRoots: [] };
     const project = await this.repairBareWorkingDirectory(session);
@@ -4576,6 +4576,7 @@ export class ChatService {
         [{ id: event.call_id, name: 'bash_execute', arguments: JSON.stringify(event.input) }],
         {
           roots,
+          readOnlyRoots: [],
           workingDirectory: roots[0],
           media: undefined,
           host: undefined,
