@@ -5,6 +5,7 @@ import { ApiKeyStatus, CreditHolderType } from '@bike4mind/common';
 import {
   AbuseAssessmentModel,
   AnalyticsUserDay,
+  AuthEventModel,
   CreditTransaction,
   Organization,
   ShadowDetectionModel,
@@ -27,6 +28,7 @@ import {
   listAdminUsers,
 } from './listAdminUsers';
 import { planUserIds } from './adminUserPlans';
+import { loginCountryUserIds } from '../../analytics/countryRollup';
 
 vi.setConfig({ testTimeout: MONGO_TEST_TIMEOUT_MS, hookTimeout: MONGO_TEST_TIMEOUT_MS });
 
@@ -536,6 +538,49 @@ describe('plan from live subscriptions', () => {
     await expect(planUserIds(NOW, 10_000, 8)).rejects.toMatchObject({ statusCode: 422 });
     const ids = await planUserIds(NOW, 10_000, 9);
     expect([ids.paid.length, ids.comped.length]).toEqual([6, 3]);
+  });
+});
+
+describe('country filter', () => {
+  const seedLogin = (userId: string, country: string, daysAgo: number, type = 'login') =>
+    AuthEventModel.collection.insertOne({
+      userId,
+      type,
+      method: 'password',
+      country,
+      createdAt: new Date(NOW.getTime() - daysAgo * DAY),
+    });
+
+  const signupFrom = (country: string) => ({ country, capturedAt: NOW });
+
+  const namesFor = async (country: string) =>
+    (await listAdminUsers({ ...params, country }, viewer, { logError }, NOW)).users.map(user => user.name).sort();
+
+  const seed = async () => {
+    const jp = await seedUser('jp-login', { signupMeta: signupFrom('US') });
+    const stale = await seedUser('us-signup-old-login', { signupMeta: signupFrom('us') });
+    const noCountryLogin = await seedUser('us-signup-xx-login', { signupMeta: signupFrom(' US ') });
+    await seedUser('us-signup-only', { signupMeta: signupFrom('US') });
+    await seedUser('xx-signup', { signupMeta: signupFrom('XX') });
+    await seedUser('no-signup');
+    await seedLogin(String(jp._id), 'JP', 1);
+    await seedLogin(String(jp._id), 'US', 5);
+    await seedLogin(String(stale._id), 'JP', 120);
+    await seedLogin(String(noCountryLogin._id), 'XX', 1);
+    await seedLogin(String(noCountryLogin._id), 'US', 3, 'signup');
+  };
+
+  it('filters on the last sign-in country, else the signup country', async () => {
+    await seed();
+    expect(await namesFor('JP')).toEqual(['jp-login']);
+    expect(await namesFor('US')).toEqual(['us-signup-old-login', 'us-signup-only', 'us-signup-xx-login']);
+    expect(await namesFor('unknown')).toEqual(['no-signup', 'xx-signup']);
+  });
+
+  it('refuses a lookback holding more signed-in users than it can resolve', async () => {
+    await seed();
+    await expect(loginCountryUserIds(NOW, 10_000, 0)).rejects.toMatchObject({ statusCode: 422 });
+    expect([...(await loginCountryUserIds(NOW, 10_000, 1)).values()]).toEqual(['JP']);
   });
 });
 
