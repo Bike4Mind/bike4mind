@@ -35,6 +35,7 @@ import { LOOP_HELP, parseLoop, type LoopResult, type LoopStart, type LoopState }
 import { LoopScheduler, type LoopOutcome } from './LoopScheduler';
 import { TurnMarkers } from './turnMarkers';
 import { realpath, stat } from 'node:fs/promises';
+import { homedir } from 'node:os';
 import { resolve } from 'node:path';
 import { NotAuthenticatedError, SessionRevokedError, type AuthenticatedApiClient } from '@bike4mind/client-auth';
 import {
@@ -385,7 +386,7 @@ import { inspectDirectory, inspectDirectoryRequest } from './tools/requestDirect
 import { LOOP_TOOL_NAME } from './tools/loopTool';
 import type { BackgroundProcessRegistry } from './tools/BackgroundProcessRegistry';
 import { QUEST_COMPLETE_TOOL_NAME, SESSION_SPAWN_TOOL_NAME } from './tools/hostTools';
-import { isWithin } from './tools/paths';
+import { isNarrowReadOnlyRoot, isWithin, readableRoots } from './tools/paths';
 import { BackgroundWake } from './backgroundWake';
 import type { ForegroundCommandRegistry } from './tools/ForegroundCommandRegistry';
 import { projectName, relayHoldReason, resolveAgentName, resolveSessionRef } from './sessionRef';
@@ -2264,19 +2265,22 @@ export class ChatService {
     roots: readonly string[];
     /** `roots` less the worktrees of agents this session started; see AGENT_WORKTREE_LINES. */
     listedRoots: readonly string[];
+    /** Installed skill folders: readable, never writable (ToolContext.readOnlyRoots). */
+    readOnlyRoots: readonly string[];
     workingDirectory?: string;
   }> {
     // Folders the user clicked "Add folder" for in THIS conversation. A projectless Code session
     // takes these too: unlike the global grants, nobody shared them for some other conversation.
     const own = session.grantedDirectories ?? [];
-    if (isLinkedWebSession(session)) return { roots: own, listedRoots: own };
+    if (isLinkedWebSession(session)) return { roots: own, listedRoots: own, readOnlyRoots: [] };
     // A Studio session runs nothing locally: no grant, global or its own, ever reaches its tools.
-    if (session.mode === 'studio') return { roots: [], listedRoots: [] };
+    if (session.mode === 'studio') return { roots: [], listedRoots: [], readOnlyRoots: [] };
     const project = await this.repairBareWorkingDirectory(session);
+    const readOnlyRoots = await this.skillFolders(project?.workingDirectory ?? null);
     if (!project) {
       const global = session.mode === 'code' ? [] : await this.deps.access.list();
       const roots = union(global, own);
-      return { roots, listedRoots: roots };
+      return { roots, listedRoots: roots, readOnlyRoots };
     }
 
     const granted = await this.deps.access.list();
@@ -2288,8 +2292,21 @@ export class ChatService {
     return {
       roots,
       listedRoots: roots.filter(root => listed.has(root)),
+      readOnlyRoots,
       workingDirectory: project.workingDirectory,
     };
+  }
+
+  /**
+   * The installed skills' folders this session may read without asking. Keyed on the same root as
+   * the skills the model is offered, so it reads exactly those; a folder that is a link to
+   * somewhere broad or protected is left out (isNarrowReadOnlyRoot).
+   */
+  private async skillFolders(projectRoot: string | null): Promise<readonly string[]> {
+    const folders = (await this.deps.skills?.readableDirectories(projectRoot)) ?? [];
+    const protectedPaths = this.deps.protectedPaths ?? [];
+    const narrow = await Promise.all(folders.map(folder => isNarrowReadOnlyRoot(folder, protectedPaths, homedir())));
+    return folders.filter((_folder, index) => narrow[index]);
   }
 
   /**
@@ -4559,6 +4576,7 @@ export class ChatService {
         [{ id: event.call_id, name: 'bash_execute', arguments: JSON.stringify(event.input) }],
         {
           roots,
+          readOnlyRoots: [],
           workingDirectory: roots[0],
           media: undefined,
           host: undefined,
@@ -4774,7 +4792,7 @@ export class ChatService {
     let skill: ChatMessageSkill | undefined;
     if (invocation && skillCommand) {
       const scope = await this.resolveToolScope(existing);
-      const expanded = await expandSkill(skillCommand, invocation.args, scope.roots, scope.workingDirectory);
+      const expanded = await expandSkill(skillCommand, invocation.args, readableRoots(scope), scope.workingDirectory);
       if (!expanded.body.trim()) return { ok: false, error: `/${invocation.name} has an empty body.` };
       content = expanded.body;
       skill = {
@@ -5797,7 +5815,7 @@ export class ChatService {
       const attended = this.attendedTurns.has(sessionId);
       // One reading for the tool list, the prompt and the host (buildHostContext), so none disagree.
       const orchestrating = orchestratesAgents(session);
-      let { roots, listedRoots, workingDirectory } = await this.resolveToolScope(session);
+      let { roots, listedRoots, readOnlyRoots, workingDirectory } = await this.resolveToolScope(session);
       // Paid tools draw on the same run as the turn's completions; see MediaApiClient.withRun.
       const mediaRun: MediaRun | undefined = attribution
         ? { current: () => run, budgeted: runBudgeted, onRejected: dropRun, payer: attribution.payer }
@@ -6500,7 +6518,7 @@ export class ChatService {
           if (!current) return [];
           scopeVersion = version;
           const before = roots;
-          ({ roots, listedRoots, workingDirectory } = await this.resolveToolScope(current));
+          ({ roots, listedRoots, readOnlyRoots, workingDirectory } = await this.resolveToolScope(current));
           explore = exploreFor(roots);
           tools = requestTools();
           return describeRootChange(before, roots);
@@ -6532,6 +6550,7 @@ export class ChatService {
               requested,
               {
                 roots,
+                readOnlyRoots,
                 workingDirectory,
                 media,
                 production,
@@ -7274,6 +7293,7 @@ export class ChatService {
     requested: readonly RequestedTool[],
     scope: {
       roots: readonly string[];
+      readOnlyRoots: readonly string[];
       workingDirectory: string | undefined;
       media: MediaContext | undefined;
       production?: ProductionToolContext;
@@ -7318,6 +7338,7 @@ export class ChatService {
   ): Promise<ChatToolCall[]> {
     const {
       roots,
+      readOnlyRoots,
       workingDirectory,
       media,
       host,
@@ -7465,6 +7486,7 @@ export class ChatService {
 
         const context: ToolContext = {
           roots,
+          readOnlyRoots,
           workingDirectory,
           signal,
           beginWrite: () => {

@@ -104,6 +104,34 @@ export function isWithin(rootPath: string, candidatePath: string): boolean {
  * checked instead - that is what makes "create a file here" verifiable without creating it
  * first, while still resolving any symlinked parent along the way.
  */
+/**
+ * Whether `directory` may be a read-only root (ToolContext.readOnlyRoots), judged by its real path:
+ * an existing folder that is not the filesystem root, does not hold `home`, and neither lies in
+ * nor holds a protected path. Those roots are read without asking, so a skill folder that is a
+ * link to somewhere broad must not open that place up. The read tools check no protected paths of
+ * their own (only `roots` keep them out), which is why both directions are refused here.
+ */
+export async function isNarrowReadOnlyRoot(
+  directory: string,
+  protectedPaths: readonly string[],
+  home: string
+): Promise<boolean> {
+  const real = await realpath(directory).catch(() => null);
+  if (!real || parse(real).root === real || !(await stat(real)).isDirectory()) return false;
+  const realHome = await realpath(home).catch(() => resolve(home));
+  if (isWithin(real, realHome)) return false;
+  const realProtected = await Promise.all(protectedPaths.map(path => realpath(path).catch(() => resolve(path))));
+  return !realProtected.some(path => isWithin(real, path)) && !withinGuarded(realProtected, [real]);
+}
+
+/** The folders a READ may reach: the granted roots plus the read-only ones. Never pass this to a write. */
+export function readableRoots(context: {
+  roots: readonly string[];
+  readOnlyRoots?: readonly string[];
+}): readonly string[] {
+  return context.readOnlyRoots?.length ? [...context.roots, ...context.readOnlyRoots] : context.roots;
+}
+
 export async function resolveWithinRoots(
   requested: string,
   roots: readonly string[],

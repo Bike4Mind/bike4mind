@@ -469,6 +469,7 @@ class ChatControllerTest {
         val turn = chat.state.value.turns.single()
         assertEquals(QuestStatus.DONE, turn.status)
         assertEquals(ChatController.UNTRACKED_RUN_REPLY, turn.reply)
+        assertNull(turn.shareableReply)
     }
 
     @Test
