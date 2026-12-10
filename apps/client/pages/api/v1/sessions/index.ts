@@ -1,3 +1,4 @@
+import { premiumWorkspaceSurfaces } from '@bike4mind/server-utils/premium-generated/premiumWorkspaceSurfaces.generated';
 import { createSession } from '@bike4mind/services/sessionService/create';
 import { resolveLakeSessionDefaults } from '@bike4mind/services/sessionService/resolveLakeSessionDefaults';
 import { assertLakeAccess } from '@bike4mind/services/dataLakeService/assertLakeAccess';
@@ -98,8 +99,8 @@ export const createSessionRouter = nextRouteForContract(createSessionContract).p
   // it always has, so an unknown surface is deliberately left alone here.
   if (
     body.surface &&
-    getWorkspaceSurface(body.surface) &&
-    !canUseSurface(await surfaceAccessForRequest(req)(), body.surface)
+    getWorkspaceSurface(body.surface, premiumWorkspaceSurfaces) &&
+    !canUseSurface(await surfaceAccessForRequest(req)(), body.surface, premiumWorkspaceSurfaces)
   ) {
     throw new ForbiddenError('You do not have access to that workspace');
   }

@@ -1,3 +1,4 @@
+import { premiumWorkspaceSurfaces } from '@bike4mind/server-utils/premium-generated/premiumWorkspaceSurfaces.generated';
 import { useCallback } from 'react';
 import { toast } from 'sonner';
 import { useShallow } from 'zustand/react/shallow';
@@ -118,7 +119,8 @@ export function useLLMSettingsAssembly(): {
       deniedTools,
       sessionId,
     }: ResolveToolsParams): ResolveToolsResult => {
-      const visible = (tool: string) => !isToolHiddenBySurface(tool, hiddenSurfaces, activeSurface);
+      const visible = (tool: string) =>
+        !isToolHiddenBySurface(tool, hiddenSurfaces, activeSurface, premiumWorkspaceSurfaces);
       // Briefcase per-message tools override: a one-click prompt declares exactly
       // the tools its send must run with, for THIS message only - without mutating
       // the user's sticky tool selection. It short-circuits the Smart/Fast ladder

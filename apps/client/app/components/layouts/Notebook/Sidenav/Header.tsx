@@ -1,7 +1,7 @@
 import { useModalTrigger } from '@client/app/contexts/ModalTriggerContext';
 import { useAppVersion } from '@client/app/hooks/useAppVersion';
 import { openExternalLinkByKey } from '@client/app/utils/externalLinks';
-import { useOptiVisible } from '@client/app/hooks/data/opti';
+import { useLogoTargetWorkspace } from '@client/app/hooks/data/workspaceAccess';
 import { useTheme } from '@mui/joy/styles';
 import { gray } from '@client/app/utils/themes/colors';
 import CloseIcon from '@mui/icons-material/Close';
@@ -30,18 +30,16 @@ const SideNavHeader = () => {
   const { triggerModalByTag } = useModalTrigger();
   const appVersion = useAppVersion();
   const navigate = useNavigate();
-  // Entitlement-aware (admin/developer/OptiHashi Pro entitlement): the logo click
-  // routes tag-less email-domain grantees to /opti too, not just `Opti`-tagged users.
-  const isOptiUser = useOptiVisible();
+  // A contributed workspace may claim the logo; it opens that workspace for anyone who can see it.
+  const logoTarget = useLogoTargetWorkspace();
   const hasUnreadInbox = useInboxHasUnread();
   const setInboxOpen = useInbox(s => s.setOpen);
   const setInboxIndex = useInbox(s => s.setInboxIndex);
   const inboxLabel = hasUnreadInbox ? t('inbox.title_unread', 'Inbox, unread items') : t('inbox.title', 'Inbox');
 
   const handleLogoClick = () => {
-    if (isOptiUser) {
-      // @ts-expect-error - /opti is a premium route, not in static route tree
-      navigate({ to: '/opti' });
+    if (logoTarget) {
+      navigate({ href: logoTarget.routePrefix });
     } else {
       openExternalLinkByKey('website');
     }
@@ -67,7 +65,7 @@ const SideNavHeader = () => {
     >
       <AspectRatio className="notebook-sidenav-header-logo-container" ratio={1} sx={{ width: 32, height: 32 }}>
         <Tooltip
-          title={`${theme.branding.name} v${appVersion.data?.version} - ${isOptiUser ? 'Go to OptiHashi' : 'Click to visit website'}`}
+          title={`${theme.branding.name} v${appVersion.data?.version} - ${logoTarget ? `Go to ${logoTarget.primaryNav?.label ?? logoTarget.label}` : 'Click to visit website'}`}
         >
           <Box
             className="notebook-sidenav-header-logo"

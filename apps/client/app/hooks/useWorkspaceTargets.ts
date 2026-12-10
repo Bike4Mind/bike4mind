@@ -4,25 +4,21 @@ import {
   canUseSurface,
   getWorkspaceSurface,
   isSurfaceHidden,
-  OPTI_SURFACE,
   sessionPath,
-  WORKSPACE_SURFACES,
   type ISessionDocument,
   type SurfaceAccessUser,
   type WorkspaceSurface,
 } from '@bike4mind/common';
 import { useUser } from '@client/app/contexts/UserContext';
 import type { PremiumWorkspaceGrantDisplays } from '@client/app/premiumContract';
-import { premiumRoutes } from '@client/app/premium-generated/premiumRoutes.generated';
 import { premiumWorkspaceCopyEntitlements } from '@client/app/premium-generated/premiumWorkspaceCopyEntitlements.generated';
 import { premiumWorkspaceGrantDisplays } from '@client/app/premium-generated/premiumWorkspaceGrantDisplays.generated';
 import { useEntitlements } from '@client/app/hooks/data/entitlements';
 import { useHiddenSurfaceIds } from '@client/app/hooks/useHiddenSurfaces';
-import { useOptiAccess } from '@client/app/hooks/data/opti';
+import { surfaceRouteExists, useAccessibleWorkspaces } from '@client/app/hooks/data/workspaceAccess';
+import { premiumWorkspaceSurfaces } from '@bike4mind/server-utils/premium-generated/premiumWorkspaceSurfaces.generated';
 
-// A product surface ships only in builds that carry its route; offering one without it dead-ends.
-export const surfaceRouteExists = (surface: WorkspaceSurface): boolean =>
-  surface.id === null || premiumRoutes.some(route => route.path.startsWith(surface.routePrefix));
+export { surfaceRouteExists };
 
 const SESSION_ID_SLOT = '{sessionId}';
 
@@ -37,7 +33,7 @@ export function presentWorkspace(
   user: SurfaceAccessUser,
   displays: PremiumWorkspaceGrantDisplays = premiumWorkspaceGrantDisplays
 ): WorkspaceSurface {
-  if (surface.id === null || canUseSurface(user, surface.id)) return surface;
+  if (surface.id === null || canUseSurface(user, surface.id, premiumWorkspaceSurfaces)) return surface;
   const held = new Set((user.entitlements ?? []).map(key => key.trim().toLowerCase()));
   const display = displays[surface.id]?.find(entry => held.has(entry.key.trim().toLowerCase()));
   if (!display) return surface;
@@ -69,17 +65,18 @@ export function useWorkspacePresenter(): (surface: WorkspaceSurface) => Workspac
 }
 
 /**
- * Whether the current user can open a workspace: entitled, and this build ships its route. Opti is
- * gated by `useOptiAccess`, the predicate its sidebar row uses (it also honours the legacy tag).
+ * Whether the current user can open a workspace: entitled, and this build ships its route. A
+ * workspace's `accessTags` also open it, as they do for its sidebar row (`useAccessibleWorkspaces`).
  */
 function useCanOpenWorkspace(): (surface: WorkspaceSurface) => boolean {
   const accessUser = useSurfaceAccessUser();
-  const hasOptiAccess = useOptiAccess();
+  const accessible = useAccessibleWorkspaces();
   return useCallback(
     surface =>
       surfaceRouteExists(surface) &&
-      (surface.id === OPTI_SURFACE ? hasOptiAccess : canUseSurface(accessUser, surface.id)),
-    [accessUser, hasOptiAccess]
+      (canUseSurface(accessUser, surface.id, premiumWorkspaceSurfaces) ||
+        accessible.some(entry => entry.id === surface.id)),
+    [accessUser, accessible]
   );
 }
 
@@ -89,7 +86,7 @@ function useCanOpenWorkspace(): (surface: WorkspaceSurface) => boolean {
  */
 export function useHideableWorkspaces(): WorkspaceSurface[] {
   const canOpen = useCanOpenWorkspace();
-  return useMemo(() => WORKSPACE_SURFACES.filter(surface => surface.hideable && canOpen(surface)), [canOpen]);
+  return useMemo(() => premiumWorkspaceSurfaces.filter(surface => surface.hideable && canOpen(surface)), [canOpen]);
 }
 
 /**
@@ -100,7 +97,7 @@ export function useSessionHomeHref(): (session: Pick<ISessionDocument, 'id' | 's
   const canOpen = useCanOpenWorkspace();
   return useCallback(
     session => {
-      const registered = getWorkspaceSurface(session.surface);
+      const registered = getWorkspaceSurface(session.surface, premiumWorkspaceSurfaces);
       return registered && canOpen(registered) ? registered.sessionHref(session.id) : sessionPath(session.id);
     },
     [canOpen]
@@ -130,26 +127,28 @@ export function useWorkspaceTargets(session: Pick<ISessionDocument, 'surface' | 
   const hiddenSurfaces = useHiddenSurfaceIds();
 
   return useMemo<WorkspaceTargets>(() => {
-    const registered = session ? getWorkspaceSurface(session.surface) : undefined;
+    const registered = session ? getWorkspaceSurface(session.surface, premiumWorkspaceSurfaces) : undefined;
     // Only the current workspace can be one the user reaches through a grant alone; every other
     // target passes canUseSurface below, and presentWorkspace leaves those as registered.
     const current = registered && presentWorkspace(registered, accessUser);
     if (!session || !current?.movable) return { current, copyTargets: [], moveTargets: [] };
 
-    const others = WORKSPACE_SURFACES.filter(
+    const others = premiumWorkspaceSurfaces.filter(
       surface =>
         surface.id !== current.id &&
         surface.movable &&
         surfaceRouteExists(surface) &&
-        canUseSurface(accessUser, surface.id) &&
-        !isSurfaceHidden(hiddenSurfaces, surface.id)
+        canUseSurface(accessUser, surface.id, premiumWorkspaceSurfaces) &&
+        !isSurfaceHidden(hiddenSurfaces, surface.id, premiumWorkspaceSurfaces)
     );
     const isOwner = !!currentUser && session.userId === currentUser.id;
     // A copy into "current" is sent as a plain clone/fork (no explicit targetSurface), which the
     // server only inherits when the caller can copy within that workspace (use it, or hold a copy
     // grant for it) - offering it otherwise would check the box but silently land the copy in the
     // main list instead. Omit it in that case.
-    const copyTargets = canCopyWithinSurface(accessUser, current.id) ? [current, ...others] : others;
+    const copyTargets = canCopyWithinSurface(accessUser, current.id, premiumWorkspaceSurfaces)
+      ? [current, ...others]
+      : others;
     return { current, copyTargets, moveTargets: isOwner ? others : [] };
   }, [session, currentUser, accessUser, hiddenSurfaces]);
 }

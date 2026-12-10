@@ -1,3 +1,4 @@
+import { premiumWorkspaceSurfaces } from '@bike4mind/server-utils/premium-generated/premiumWorkspaceSurfaces.generated';
 import { sessionService } from '@bike4mind/services';
 import { sessionRepository } from '@bike4mind/database';
 import { ApiKeyScope, redactSessionForClient } from '@bike4mind/common';
@@ -28,6 +29,7 @@ const handler = baseApi({ requiredScopes: [ApiKeyScope.WRITE_NOTEBOOKS] }).patch
       {
         db: { sessions: sessionRepository },
         resolveSurfaceAccess: surfaceAccessForRequest(req),
+        workspaceSurfaces: premiumWorkspaceSurfaces,
         workspaceSessionSettings: premiumWorkspaceSessionSettings,
       }
     );

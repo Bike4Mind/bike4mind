@@ -1,4 +1,5 @@
-import { getWorkspaceSurface, WORKSPACE_SURFACES } from '@bike4mind/common';
+import { premiumWorkspaceSurfaces } from '@bike4mind/server-utils/premium-generated/premiumWorkspaceSurfaces.generated';
+import { getWorkspaceSurface } from '@bike4mind/common';
 import type { PremiumRouteDescriptor } from '@client/app/premiumContract';
 
 type HostingRoute = Pick<PremiumRouteDescriptor, 'path' | 'appShell' | 'hostsWorkspace'>;
@@ -22,11 +23,11 @@ export function matchesRoutePath(pathname: string, routePath: string): boolean {
  * workspace this repo does not register.
  */
 export function hostedWorkspaceAt(pathname: string, routes: readonly HostingRoute[]): string | null {
-  const own = WORKSPACE_SURFACES.find(surface => surface.id !== null && surface.routePrefix === pathname);
+  const own = premiumWorkspaceSurfaces.find(surface => surface.id !== null && surface.routePrefix === pathname);
   if (own?.id) return own.id;
   for (const route of routes) {
     if (!route.appShell || !route.hostsWorkspace || !matchesRoutePath(pathname, route.path)) continue;
-    const hosted = getWorkspaceSurface(route.hostsWorkspace);
+    const hosted = getWorkspaceSurface(route.hostsWorkspace, premiumWorkspaceSurfaces);
     if (hosted?.id) return hosted.id;
   }
   return null;

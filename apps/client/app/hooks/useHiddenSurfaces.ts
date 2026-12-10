@@ -1,3 +1,4 @@
+import { premiumWorkspaceSurfaces } from '@bike4mind/server-utils/premium-generated/premiumWorkspaceSurfaces.generated';
 import { useCallback } from 'react';
 import { getWorkspaceSurface, isSurfaceHidden, type SurfaceId } from '@bike4mind/common';
 import { useUser } from '@client/app/contexts/UserContext';
@@ -25,11 +26,14 @@ export function useHiddenSurfaces() {
   const hiddenSurfaces = useHiddenSurfaceIds();
   const { updatePreferences } = useUserSettings();
 
-  const isHidden = useCallback((id: SurfaceId) => isSurfaceHidden(hiddenSurfaces, id), [hiddenSurfaces]);
+  const isHidden = useCallback(
+    (id: SurfaceId) => isSurfaceHidden(hiddenSurfaces, id, premiumWorkspaceSurfaces),
+    [hiddenSurfaces]
+  );
 
   const setHidden = useCallback(
     (id: SurfaceId, hidden: boolean) => {
-      if (!id || getWorkspaceSurface(id)?.hideable !== true) return;
+      if (!id || getWorkspaceSurface(id, premiumWorkspaceSurfaces)?.hideable !== true) return;
       const others = hiddenSurfaces.filter(entry => entry !== id);
       const next = Array.from(new Set(hidden ? [...others, id] : others));
       updatePreferences({ hiddenSurfaces: next });

@@ -6,7 +6,6 @@ import { Fragment, ReactNode, useEffect, useRef, useState } from 'react';
 import FolderSharedIcon from '@mui/icons-material/FolderSharedOutlined';
 import SmartToyOutlinedIcon from '@mui/icons-material/SmartToyOutlined';
 import HubOutlinedIcon from '@mui/icons-material/HubOutlined';
-import TempleBuddhistOutlinedIcon from '@mui/icons-material/TempleBuddhistOutlined';
 import GroupsOutlinedIcon from '@mui/icons-material/GroupsOutlined';
 import CastleOutlinedIcon from '@mui/icons-material/CastleOutlined';
 import Diversity3OutlinedIcon from '@mui/icons-material/Diversity3Outlined';
@@ -28,7 +27,8 @@ import { useFeatureEnabled } from '@client/app/hooks/useFeatureEnabled';
 import { useSpacesEnabled } from '@client/app/hooks/useSpacesEnabled';
 import { useUser } from '@client/app/contexts/UserContext';
 import { userIsDeveloper } from '@client/app/utils/user';
-import { useOptiVisible } from '@client/app/hooks/data/opti';
+import { useVisibleWorkspaces } from '@client/app/hooks/data/workspaceAccess';
+import { WorkspaceIcon } from '@client/app/components/Session/workspaceIcons';
 import { useMeetingsAccess } from '@client/app/hooks/data/meetings';
 import { useCallableFunctionsEnabled } from '@client/app/hooks/data/callableFunctions';
 import { useFileBrowser } from '@client/app/components/Files/Browser';
@@ -100,7 +100,7 @@ type NavItem = {
 
 /**
  * Primary sidebar navigation - a vertical icon list (New Chat, Files Manager, Agents, Projects,
- * OptiHashi, Tavern). OptiHashi/Tavern keep the same entitlement gating as the footer menu, and
+ * contributed workspaces, Tavern). Workspaces and Tavern keep the same entitlement gating as the footer menu, and
  * Agents follows the `enableAgents` flag. The active row is highlighted by route (Files Manager
  * by the file-browser drawer's open state, since it isn't a route). Past MAX_NAV_ROWS rows, the
  * lowest-priority ones fold into a trailing More menu; the pinned rows never fold.
@@ -123,10 +123,10 @@ const SidenavNav = ({ section = 'all' }: { section?: 'pinned' | 'scroll' | 'all'
   const isAgentsEnabled = isFeatureEnabled('enableAgents');
   // Hidden until the authenticated settings land: EnableSpaces is not in the public projection.
   const { enabled: isSpacesEnabled } = useSpacesEnabled();
-  // Mirror the footer gating: entitlement-aware opti access (admin/developer/OptiHashi Pro, plus
-  // email-domain grantees) sees OptiHashi without flipping the feature flag, unless the user hid
-  // the workspace in Settings (display only; /opti itself stays reachable).
-  const isOptiEnabled = useOptiVisible();
+  // Contributed workspaces with a primary nav row, for users who can open them and have not hidden
+  // them in Settings (display only; the route itself stays reachable).
+  const visibleWorkspaces = useVisibleWorkspaces();
+  const navWorkspaces = visibleWorkspaces.filter(surface => surface.primaryNav);
   // /meetings is a codegen-mounted premium route. The hook folds the route-exists check in
   // with product access, so an open-core build has no row and no dead-end.
   const isMeetingsEnabled = useMeetingsAccess();
@@ -201,26 +201,21 @@ const SidenavNav = ({ section = 'all' }: { section?: 'pinned' | 'scroll' | 'all'
         navigate({ to: '/new' });
       },
     },
-    ...(isOptiEnabled
-      ? [
-          {
-            key: 'opti',
-            priority: 1,
-            label: 'OptiHashi',
-            icon: (
-              <NavIcon>
-                <TempleBuddhistOutlinedIcon sx={{ fontSize: '18px' }} />
-              </NavIcon>
-            ),
-            isActive: location.pathname.startsWith('/opti'),
-            onClick: () => {
-              closeOnMobile();
-              // @ts-expect-error - /opti is a premium route, not in static route tree
-              navigate({ to: '/opti' });
-            },
-          },
-        ]
-      : []),
+    ...navWorkspaces.map(surface => ({
+      key: surface.id as string,
+      priority: 1,
+      label: surface.primaryNav?.label ?? surface.label,
+      icon: (
+        <NavIcon>
+          <WorkspaceIcon iconKey={surface.iconKey} sx={{ fontSize: '18px' }} />
+        </NavIcon>
+      ),
+      isActive: location.pathname.startsWith(surface.routePrefix),
+      onClick: () => {
+        closeOnMobile();
+        navigate({ href: surface.routePrefix });
+      },
+    })),
     ...(isSpacesEnabled
       ? [
           {

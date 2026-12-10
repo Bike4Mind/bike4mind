@@ -1,3 +1,4 @@
+import { premiumWorkspaceSurfaces } from '@bike4mind/server-utils/premium-generated/premiumWorkspaceSurfaces.generated';
 import {
   agentRepository,
   questRepository,
@@ -55,6 +56,7 @@ const handler = baseApi().post(
                 req
               ),
             resolveSurfaceAccess: copySurfaceAccessForRequest(req),
+            workspaceSurfaces: premiumWorkspaceSurfaces,
             workspaceSessionSettings: premiumWorkspaceSessionSettings,
           }
         )

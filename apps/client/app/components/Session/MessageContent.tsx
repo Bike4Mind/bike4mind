@@ -1,3 +1,4 @@
+import { premiumWorkspaceSurfaces } from '@bike4mind/server-utils/premium-generated/premiumWorkspaceSurfaces.generated';
 import ConfirmActionModal from '@client/app/components/ConfirmActionModal';
 import CopyTextButton from '@client/app/components/Session/CopyTextButton';
 import { chatActionButtonSx } from '@client/app/components/Session/chatActionButtonSx';
@@ -557,7 +558,7 @@ const MessageContent: React.FC<ContentProps> = memo(
           ...(target ? { targetSurface: target.id } : {}),
         });
         // Open the fork in its home workspace; an unregistered or unshipped one keeps the notebook route.
-        const registered = getWorkspaceSurface(data?.surface);
+        const registered = getWorkspaceSurface(data?.surface, premiumWorkspaceSurfaces);
         const home = registered && presentWorkspace(registered);
         if (home && surfaceRouteExists(home) && data?.id) navigate({ href: home.sessionHref(data.id) });
         else navigate({ to: '/notebooks/$id', params: { id: data?.id || '' } });
