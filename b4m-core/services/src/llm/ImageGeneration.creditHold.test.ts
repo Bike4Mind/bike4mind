@@ -17,6 +17,10 @@ import type { ImageCreditHolds } from './imageCreditHolds';
 import { silentLogger } from '../__tests__/utils/testUtils';
 
 const notFrozen = { findActiveForSubject: async () => null };
+const noKeySpend = {
+  userApiKeys: { findSpendState: async () => null, incrementSpend: async () => undefined },
+  oauthGrants: { findSpendState: async () => null, incrementMonthlySpend: async () => undefined },
+};
 
 vi.mock('@bike4mind/llm-adapters', async importOriginal => ({
   ...(await importOriginal<typeof import('@bike4mind/llm-adapters')>()),
@@ -109,6 +113,7 @@ const makeService = (
     startImageGenerationProcess,
     db: {
       spendFreezes: notFrozen,
+      keySpend: noKeySpend,
       sessions: { findById: vi.fn(async (id: string) => ({ id })) },
       quests: {
         findById: vi.fn(async (id: string) => {

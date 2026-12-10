@@ -43,6 +43,7 @@ vi.mock('@client/app/hooks/data/userApiKeys', () => ({
   useBillingOrganizations: () => ({ data: [], isLoading: false }),
   useApiKeyEligibility: () => ({ data: { canCreate: true, message: null, refusedOrgIds: [] } }),
   useRotateCallbackSigningSecret: () => ({ mutate: vi.fn(), isPending: false }),
+  useSetApiKeyMonthlySpendCap: () => ({ mutate: vi.fn(), mutateAsync: vi.fn(), isPending: false }),
 }));
 vi.mock('@client/app/hooks/useCopyToClipboard', () => ({
   useCopyToClipboard: () => ({ copied: false, handleCopyToClipboard: vi.fn() }),

@@ -887,6 +887,21 @@ describe('reserveRequestCredits', () => {
       expect((await reserve(keyInfo)).hold).not.toBeNull();
     });
 
+    it('checks the cap once per request, so a later reservation is not refused for spend the request settled', async () => {
+      keySpend.userApiKeys.findSpendState.mockResolvedValue(keyState(1, 0));
+      const req = userReq(keyInfo);
+      const reserveOn = (request: typeof req) =>
+        reserveRequestCredits({ req: request, requiredCredits: 3, enforceCredits: true, featureLabel: 'embeddings' });
+
+      await (await reserveOn(req)).settle(5, ledger);
+      keySpend.userApiKeys.findSpendState.mockResolvedValue(keyState(1, 5));
+
+      expect((await reserveOn(req)).hold).not.toBeNull();
+      await expect(reserveOn(userReq(keyInfo))).rejects.toMatchObject({
+        message: expect.stringContaining('monthly spend cap of 1 credits'),
+      });
+    });
+
     it('does not consult the meter for a JWT caller', async () => {
       await reserve();
 

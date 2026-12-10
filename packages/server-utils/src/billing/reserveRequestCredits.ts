@@ -21,7 +21,10 @@ import { newAccountSpendCapAdaptersWithAlert } from './newAccountSpendCapWithAle
 import { recordInsufficientCredits } from './userLimitEvents';
 import { creditService } from '@bike4mind/services';
 import type { CreditLedgerEntry } from '@bike4mind/services/creditService';
-import { assertKeyMonthlySpendWithinCap, recordKeySpendSafely } from '@bike4mind/services/billing/keyMonthlySpendCap';
+import {
+  assertKeyMonthlySpendWithinCapOnce,
+  recordKeySpendSafely,
+} from '@bike4mind/services/billing/keyMonthlySpendCap';
 import { keySpendMeterDb } from './keySpendMeter';
 import type { ILogger } from '@bike4mind/observability';
 import { BadRequestError } from '../utils/errors';
@@ -161,7 +164,7 @@ export async function reserveRequestCredits({
     ),
     { db: { spendFreezes: spendFreezeRepository } }
   );
-  await assertKeyMonthlySpendWithinCap((req.apiKeyInfo ?? spendFreezeApiKey)?.keyId, keySpendMeterDb);
+  await assertKeyMonthlySpendWithinCapOnce(req, (req.apiKeyInfo ?? spendFreezeApiKey)?.keyId, keySpendMeterDb);
 
   // Daily cap check for free-tier accounts (no-op when enforceCredits is off).
   await checkFreeTierDailySpendCap({

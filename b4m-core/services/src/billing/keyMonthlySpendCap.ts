@@ -57,6 +57,23 @@ export async function assertKeyMonthlySpendWithinCap(
   if (grant) assertUnderCap(grant.monthlySpendCap, grant.monthSpend, period, 'This connected app');
 }
 
+const requestsPastKeyCapCheck = new WeakSet<object>();
+
+/**
+ * assertKeyMonthlySpendWithinCap, once per request object. The cap gates a request's start: a route that
+ * reserves several times (sessions/semantic-search expands, then embeds) must not refuse its own later
+ * calls for spend its first call already settled and metered.
+ */
+export async function assertKeyMonthlySpendWithinCapOnce(
+  request: object,
+  apiKeyId: string | null | undefined,
+  db: KeySpendMeterDb
+): Promise<void> {
+  if (requestsPastKeyCapCheck.has(request)) return;
+  await assertKeyMonthlySpendWithinCap(apiKeyId, db);
+  requestsPastKeyCapCheck.add(request);
+}
+
 /**
  * Adds settled credits to the key's meters (lifetime and this month), and to the grant's monthly meter for an
  * exchange key. Call with the same credits the site wrote to its ledger row, after that row is written.

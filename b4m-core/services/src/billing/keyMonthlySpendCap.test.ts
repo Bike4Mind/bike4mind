@@ -1,7 +1,13 @@
 import { describe, expect, it, vi } from 'vitest';
-import { getQuestErrorCode, type OAuthGrantSpendState, type UserApiKeySpendState } from '@bike4mind/common';
+import {
+  getQuestErrorCode,
+  monthlySpendPeriod,
+  type OAuthGrantSpendState,
+  type UserApiKeySpendState,
+} from '@bike4mind/common';
 import {
   assertKeyMonthlySpendWithinCap,
+  assertKeyMonthlySpendWithinCapOnce,
   recordKeySpend,
   recordKeySpendSafely,
   type KeySpendMeterDb,
@@ -134,5 +140,32 @@ describe('recordKeySpendSafely', () => {
       '[KEY_SPEND] Failed to record per-key spend',
       expect.objectContaining({ apiKeyId: 'key-1', credits: 5, error: 'mongo down' })
     );
+  });
+});
+
+describe('assertKeyMonthlySpendWithinCapOnce', () => {
+  it('checks the cap once per request object, so spend the request settled cannot refuse its own later calls', async () => {
+    const spent = (credits: number) =>
+      mcpKey({ monthlySpendCap: 1, monthSpend: { period: monthlySpendPeriod(new Date()), credits } });
+    const db = makeDb(spent(0));
+    const request = {};
+
+    await assertKeyMonthlySpendWithinCapOnce(request, 'key-1', db);
+    db.userApiKeys.findSpendState.mockResolvedValue(spent(5));
+
+    await expect(assertKeyMonthlySpendWithinCapOnce(request, 'key-1', db)).resolves.toBeUndefined();
+    expect(db.userApiKeys.findSpendState).toHaveBeenCalledTimes(1);
+    expect((await refusal(assertKeyMonthlySpendWithinCapOnce({}, 'key-1', db))).code).toBe('spend_cap_exceeded');
+  });
+
+  it('checks again on the same request after a refusal', async () => {
+    const db = makeDb(
+      mcpKey({ monthlySpendCap: 1, monthSpend: { period: monthlySpendPeriod(new Date()), credits: 5 } })
+    );
+    const request = {};
+
+    await refusal(assertKeyMonthlySpendWithinCapOnce(request, 'key-1', db));
+    await refusal(assertKeyMonthlySpendWithinCapOnce(request, 'key-1', db));
+    expect(db.userApiKeys.findSpendState).toHaveBeenCalledTimes(2);
   });
 });

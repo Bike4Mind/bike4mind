@@ -29,6 +29,7 @@ const m = vi.hoisted(() => ({
   refundEmbedding: vi.fn(),
   findOrg: vi.fn(),
   findFreeze: vi.fn(),
+  findKeySpendState: vi.fn(),
   meter: vi.fn(),
   settle: vi.fn(),
   reserveText: vi.fn(),
@@ -82,6 +83,12 @@ vi.mock('@bike4mind/database', () => ({
 }));
 const adminSettingsRepository = vi.hoisted(() => ({ getSettingsValue: async () => 'text-embedding-3-small' }));
 vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', () => ({ adminSettingsRepository }));
+vi.mock('@bike4mind/server-utils/billing/keySpendMeter', () => ({
+  keySpendMeterDb: {
+    userApiKeys: { findSpendState: m.findKeySpendState, incrementSpend: async () => undefined },
+    oauthGrants: { findSpendState: async () => null, incrementMonthlySpend: async () => undefined },
+  },
+}));
 vi.mock('@bike4mind/services/organizationService/orgAuthority', () => ({ isCurrentOrgMember: () => true }));
 vi.mock('@bike4mind/database/content', () => ({
   Quest: { find: () => ({ lean: async () => [{ sessionId: 's1', prompt: 'bike trip plans', reply: 'Go to Paris' }] }) },
@@ -203,6 +210,7 @@ beforeEach(() => {
   });
   m.findOrg.mockResolvedValue(null);
   m.findFreeze.mockResolvedValue(null);
+  m.findKeySpendState.mockResolvedValue(null);
   // Expansion reports 100/20 tokens, the re-rank 300/40.
   m.complete
     .mockImplementationOnce(async (_m, _msgs, _o, cb) => cb(['{}'], { inputTokens: 100, outputTokens: 20 }))
@@ -319,6 +327,24 @@ describe('POST /api/sessions/semantic-search metering', () => {
     expect(m.findFreeze).toHaveBeenCalledWith({ userId: 'u1', organizationId: null, apiKeyId: null });
     expect(m.complete).not.toHaveBeenCalled();
     expect(m.embed).not.toHaveBeenCalled();
+  });
+
+  it('refuses a key at its monthly cap with 422 spend_cap_exceeded before any provider call', async () => {
+    m.findKeySpendState.mockResolvedValue({
+      userId: 'u1',
+      name: 'k',
+      monthlySpendCap: 100,
+      monthSpend: { period: new Date().toISOString().slice(0, 7), credits: 100 },
+    });
+
+    await expect(call(100, undefined, { billingOwnerType: 'User', keyId: 'k1' })).rejects.toMatchObject({
+      statusCode: 422,
+      additionalInfo: { errorCode: 'spend_cap_exceeded' },
+    });
+    expect(m.findKeySpendState).toHaveBeenCalledWith('k1');
+    expect(m.complete).not.toHaveBeenCalled();
+    expect(m.embed).not.toHaveBeenCalled();
+    expect(m.reserveEmbedding).not.toHaveBeenCalled();
   });
 
   it('checks an org-billed key against its org, the key and its user', async () => {
