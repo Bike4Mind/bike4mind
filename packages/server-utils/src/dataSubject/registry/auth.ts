@@ -165,7 +165,7 @@ export const authHolders = {
   OAuthRefreshToken: {
     kind: 'holder',
     references: [{ path: 'userId', matchBy: 'userId', action: 'deleteDocument' }],
-    secretPaths: ['tokenHash'],
+    secretPaths: ['tokenHash', 'accessTokenHash'],
   },
   OrgDomainClaim: {
     kind: 'holder',
