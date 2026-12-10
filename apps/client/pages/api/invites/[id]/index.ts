@@ -95,6 +95,13 @@ const handler = baseApi()
       if (await isDisabledSpaceInviteKey(id)) throw new NotFoundError('Invite not found');
 
       const updatedInvite = await withTransaction(async () => {
+        // Judged before the cancel: closeInvite empties `pending`, which would make a pre-flag named
+        // invite read as link-only.
+        const before = await inviteRepository.findById(id);
+        const wasLinkOnly =
+          !!before &&
+          (before.type === InviteType.FabFile || before.type === InviteType.Session) &&
+          isLinkOnlyInvite(before);
         let cancelled = await sharingService.cancelInviteById(
           req.user,
           { id },
@@ -111,12 +118,8 @@ const handler = baseApi()
           }
         );
         // closeInvite alone leaves revokedAt unset; canViewInvite needs it to tell a share link's
-        // holder it was revoked. Same stamp as DELETE /api/v1/sessions/{id}/invites/{invite_id}.
-        if (
-          cancelled &&
-          (cancelled.type === InviteType.FabFile || cancelled.type === InviteType.Session) &&
-          isLinkOnlyInvite(cancelled)
-        ) {
+        // holder it was revoked. Same rule as DELETE /api/v1/sessions/{id}/invites/{invite_id}.
+        if (cancelled && wasLinkOnly) {
           cancelled = (await inviteRepository.markRevoked(cancelled.id)) ?? cancelled;
         }
         if (cancelled?.type === InviteType.Space) {

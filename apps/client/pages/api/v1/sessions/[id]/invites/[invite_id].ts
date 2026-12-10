@@ -2,7 +2,13 @@
  * DELETE /api/v1/sessions/{id}/invites/{invite_id} - the public twin of DELETE /api/invites/[id], scoped
  * to one session so an invite id from another document is a 404 rather than a cross-document cancel.
  */
-import { InviteEvents, InviteType, NotFoundError, revokeSessionInviteContract } from '@bike4mind/common';
+import {
+  InviteEvents,
+  InviteType,
+  isLinkOnlyInvite,
+  NotFoundError,
+  revokeSessionInviteContract,
+} from '@bike4mind/common';
 import {
   fabFileRepository,
   Group,
@@ -49,9 +55,10 @@ const revokeRoute = nextRouteForContract(revokeSessionInviteContract, {
         },
       }
     );
-    // closeInvite alone leaves revokedAt unset, and canViewInvite needs it to tell the link's holder
-    // it was revoked rather than that it does not exist.
-    await inviteRepository.markRevoked(invite.id);
+    // closeInvite alone leaves revokedAt unset, and canViewInvite needs it to tell a share link's holder
+    // it was revoked. Judged on the pre-cancel row: closeInvite empties `pending`, which would make a
+    // pre-flag named invite read as link-only. Same rule as DELETE /api/invites/[id].
+    if (isLinkOnlyInvite(invite)) await inviteRepository.markRevoked(invite.id);
   });
 
   try {

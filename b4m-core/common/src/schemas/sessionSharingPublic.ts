@@ -47,7 +47,9 @@ export const SessionInviteSchema = z.object({
   revoked_at: z
     .string()
     .nullable()
-    .describe('ISO 8601 timestamp of when the invite was revoked; `null` while it is live.'),
+    .describe(
+      'ISO 8601 timestamp of when the share link was revoked. `null` for a live invite, a named invite, and a link closed before revocation was recorded.'
+    ),
   created_at: z.string().nullable().describe('ISO 8601 timestamp.'),
 });
 export type SessionInvite = z.infer<typeof SessionInviteSchema>;

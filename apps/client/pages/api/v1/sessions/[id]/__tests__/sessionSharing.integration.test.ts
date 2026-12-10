@@ -294,6 +294,17 @@ describe('DELETE /api/v1/sessions/{id}/invites/{invite_id}', () => {
     expect(mockMarkRevoked).toHaveBeenCalledWith(INVITE_ID);
   });
 
+  it('closes a named invite without stamping revokedAt, judging a pre-flag row before the cancel', async () => {
+    const named = { pending: ['b@example.com'], accepted: [], refused: [] };
+    mockFindInviteById.mockResolvedValueOnce(invite(INVITE_ID, { isLinkOnly: false, recipients: named }));
+    expect((await calls.revoke())._getStatusCode()).toBe(204);
+    mockFindInviteById.mockResolvedValueOnce(invite(INVITE_ID, { isLinkOnly: undefined, recipients: named }));
+    expect((await calls.revoke())._getStatusCode()).toBe(204);
+
+    expect(mockCancelInviteById).toHaveBeenCalledTimes(2);
+    expect(mockMarkRevoked).not.toHaveBeenCalled();
+  });
+
   it('answers 404 for an invite of another session or another type, revoking nothing', async () => {
     mockFindInviteById.mockResolvedValueOnce(invite(INVITE_ID, { documentId: OTHER_SESSION_ID }));
     expect((await calls.revoke())._getStatusCode()).toBe(404);

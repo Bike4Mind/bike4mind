@@ -3,7 +3,7 @@ import { createMocks } from 'node-mocks-http';
 import mongoose from 'mongoose';
 import type { MongoMemoryReplSet } from 'mongodb-memory-server';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { Session, User, inviteRepository } from '@bike4mind/database';
+import { Invite, Session, User, inviteRepository } from '@bike4mind/database';
 // A replica set, not createMongoServer(): the revoke runs inside withTransaction, which a standalone mongod refuses.
 import {
   createMongoReplSet,
@@ -122,5 +122,48 @@ describe('session share link revoke (real mongod)', () => {
     expect(listed._getJSONData().data).toEqual([
       expect.objectContaining({ id: body.id, revoked_at: expect.any(String) }),
     ]);
+  });
+
+  async function ownerHolderAndLink() {
+    const ownerDoc = await User.create({ username: 'share-owner', name: 'Owner', email: 'owner@example.com' });
+    const holderDoc = await User.create({ username: 'link-holder', name: 'Holder', email: 'holder@example.com' });
+    const owner = (await User.findById(ownerDoc.id))!;
+    const holder = (await User.findById(holderDoc.id))!;
+    const session = await Session.create({
+      name: 'Notes',
+      userId: owner.id,
+      lastUpdated: new Date(),
+      firstCreated: new Date(),
+    });
+    const id = String(session.id);
+    const created = await call(invitesHandler, 'POST', owner, {
+      validated: { permissions: ['read'] },
+      validatedParams: { id },
+    });
+    expect(created.statusCode).toBe(200);
+    return { owner, holder, id, inviteId: created._getJSONData().id as string };
+  }
+
+  it('a link-only invite past its expiry reads as expired to the link holder', async () => {
+    const { holder, inviteId } = await ownerHolderAndLink();
+    await Invite.updateOne({ _id: inviteId }, { $set: { expiresAt: new Date(Date.now() - 60_000) } });
+
+    expect(await canViewInvite(holder, (await inviteRepository.findById(inviteId))!)).toBe('expired');
+  });
+
+  it.each([
+    ['a named invite', { $set: { isLinkOnly: false, 'recipients.pending': ['named@example.com'] } }],
+    ['a pre-flag named invite', { $set: { 'recipients.pending': ['named@example.com'] }, $unset: { isLinkOnly: 1 } }],
+  ])('%s revoked via the v1 DELETE is not stamped and stays denied to others', async (_label, update) => {
+    const { owner, holder, id, inviteId } = await ownerHolderAndLink();
+    await Invite.updateOne({ _id: inviteId }, update);
+
+    const revoked = await call(inviteHandler, 'DELETE', owner, { validatedParams: { id, invite_id: inviteId } });
+    expect(revoked.statusCode).toBe(204);
+
+    const stored = (await inviteRepository.findById(inviteId))!;
+    expect(stored.remaining).toBe(0);
+    expect(stored.revokedAt ?? null).toBeNull();
+    expect(await canViewInvite(holder, stored)).toBe('denied');
   });
 });
