@@ -7298,7 +7298,7 @@ export async function scanShell(
      * failed mktemp may have left the name empty, so `"$tmp/x"` would name `/x`.
      */
     const tempBindings = new Map<string, number>();
-    // Plain top-level `NAME=literal` assignments, bound in walk order so only later words see them.
+    // Plain top-level `NAME=value` assignments (bindLiteral), bound in walk order so only later words see them.
     const literalBindings = new Map<string, string>();
     // Variables set from a substitution that only reads from GitHub (readsGitHubHere): how many such sets the walk has
     // passed, and whether one may hold a value whose unquoted use bash splits or globs.
@@ -10194,8 +10194,9 @@ export async function scanShell(
 
     /**
      * Binds a top-level `NAME=VALUE` the script sets nowhere else, so a later `$NAME/x` reads as the path bash
-     * builds: a literal, a fresh temp file from mktemp (makesTempFile), names a lister prints (substitutionLister),
-     * or a line number (printsLineNumbers). A set the scan cannot pin (any other value, a second or conditional set,
+     * builds: a literal, a value built from literal text, `$PWD` and earlier bindings (composedValue), a fresh temp
+     * file from mktemp (makesTempFile), names a lister prints (substitutionLister), or a line number
+     * (printsLineNumbers). A set the scan cannot pin (any other value, a second or conditional set,
      * a subshell, unset, eval, sourcing, IFS) stays unbound, so a word using it stays unread.
      */
     const bindLiteral = (node: Node): void => {
