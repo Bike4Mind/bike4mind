@@ -595,7 +595,8 @@ export const DOMAIN_GRANTS: ReadonlyMap<string, readonly EntitlementKey[]> = new
 /**
  * Every entitlement key the registry recognizes as a grantable product, sorted - the union of
  * every grant source (price, comp-tag, email-domain, implied) via `allKnownEntitlementKeys`, so
- * there is one source of truth for "what products exist" (e.g. `libreoncology:pro`). New products surface here automatically as their rows are added above.
+ * there is one source of truth for "what products exist" (e.g. `libreoncology:pro`). New
+ * products surface here automatically as their rows are added above.
  * Admin surfaces that let an operator pick an entitlement to grant (LLM model gating, partner
  * signup rules) source their options from this so a typo can't persist a dead grant.
  */

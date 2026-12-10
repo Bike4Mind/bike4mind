@@ -365,8 +365,9 @@ const CUSTOMER_MINTED_CONFINED_SCOPES: readonly ApiKeyScope[] = [
 
 /**
  * Built-in scopes left out of the public API reference. An explicit list, not a rule: `admin:*`, the
- * confined integration scopes except the customer-minted `skills:read`, `slack:post`, `functions:invoke` and `functions:author`. Documentation only -
- * it never affects which scopes a key may hold or what the runtime accepts.
+ * confined integration scopes except the customer-minted `skills:read`, `slack:post`,
+ * `functions:invoke` and `functions:author`. Documentation only - it never affects which scopes a
+ * key may hold or what the runtime accepts.
  */
 export const UNDOCUMENTED_API_KEY_SCOPES: readonly ApiKeyScope[] = [
   ApiKeyScope.ADMIN,
