@@ -21,6 +21,7 @@ const effects = vi.hoisted(() => ({ files: vi.fn(), media: vi.fn() }));
 vi.mock('@bike4mind/server-utils/utils/storage/index', () => ({
   getFilesStorage: () => ({ delete: effects.files }),
   getGeneratedImageStorage: () => ({ delete: effects.media }),
+  getPublishedArtifactsStorage: () => ({ deletePrefixPermanently: async () => undefined }),
 }));
 import { cleanupExpiredTemporarySessions } from './temporarySessionCleanup';
 
