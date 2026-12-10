@@ -63,7 +63,7 @@ const h = vi.hoisted(() => ({
     callbackSigningSecret: 'whsec_rotated999',
     callbackSigningSecretCreatedAt: new Date('2026-03-01'),
   } as RotateCallbackSigningSecretResponse,
-  hasOptiAccess: false,
+  hasOverwatchAccess: true,
   scopeBypass: false,
   eligibility: { canCreate: true, message: null, refusedOrgIds: [] } as {
     canCreate: boolean;
@@ -74,12 +74,11 @@ const h = vi.hoisted(() => ({
   functionsEnabled: false,
 }));
 
-vi.mock('@client/app/hooks/data/opti', () => ({ useOptiAccess: () => h.hasOptiAccess }));
 vi.mock('@client/app/hooks/data/callableFunctions', () => ({
   useCallableFunctionsEnabled: () => h.functionsEnabled,
 }));
 vi.mock('@client/app/hooks/data/productScopeAccess', () => ({
-  useOverwatchAccess: () => true,
+  useOverwatchAccess: () => h.hasOverwatchAccess,
   useHearthEnabled: () => true,
   useApiKeyScopeEntitlements: () => ({ bypass: h.scopeBypass, entitlements: new Set<string>() }),
 }));
@@ -290,12 +289,12 @@ describe('UserApiKeysTab - Functions access level', () => {
   });
 
   it('keeps the Functions selection when the offered scopes change after it was picked', () => {
-    h.hasOptiAccess = false;
+    h.hasOverwatchAccess = true;
     try {
       const view = renderTab();
       fireEvent.click(screen.getByText('Create API Key'));
       fireEvent.click(functionsChip());
-      h.hasOptiAccess = true;
+      h.hasOverwatchAccess = false;
       view.rerender(
         <CssVarsProvider theme={appTheme}>
           <UserApiKeysTab />
@@ -311,7 +310,7 @@ describe('UserApiKeysTab - Functions access level', () => {
         ApiKeyScope.FUNCTIONS_INVOKE,
       ]);
     } finally {
-      h.hasOptiAccess = false;
+      h.hasOverwatchAccess = true;
     }
   });
 });
@@ -485,8 +484,8 @@ describe('UserApiKeysTab - API docs links', () => {
   });
 });
 
-describe('UserApiKeysTab - premium scopes', () => {
-  const PREMIUM = [ApiKeyScope.OPTIHASHI_READ, ApiKeyScope.OPTIHASHI_COMPUTE];
+describe('UserApiKeysTab - product scopes', () => {
+  const PREMIUM = [ApiKeyScope.OVERWATCH_READ, ApiKeyScope.MARKETING_REPORTS_READ, ApiKeyScope.MARKETING_REPORTS_WRITE];
   const openScopeDocs = () => {
     renderTab();
     fireEvent.click(screen.getByText('API Documentation'));
@@ -497,7 +496,7 @@ describe('UserApiKeysTab - premium scopes', () => {
 
   beforeEach(() => {
     h.keys = [activeKey];
-    h.hasOptiAccess = false;
+    h.hasOverwatchAccess = false;
     h.createMutate.mockClear();
   });
 
@@ -511,7 +510,7 @@ describe('UserApiKeysTab - premium scopes', () => {
     expect(routes).toContain('GET /api/sessions');
   });
 
-  it('keeps the premium scopes out of the New-Key modal and its Full access preset without Opti access', () => {
+  it('keeps the product scopes out of the New-Key modal and its Full access preset without Overwatch access', () => {
     renderTab();
     fireEvent.click(screen.getByText('Create API Key'));
     expect(screen.getByTestId(`api-key-scope-${ApiKeyScope.AI_CHAT}`)).toBeInTheDocument();
@@ -529,9 +528,9 @@ describe('UserApiKeysTab - premium scopes', () => {
     for (const scope of PREMIUM) expect(scopes).not.toContain(scope);
   });
 
-  it('re-seeds the Read-only default when Opti access resolves after mount', () => {
+  it('re-seeds the Read-only default when Overwatch access resolves after mount', () => {
     const view = renderTab();
-    h.hasOptiAccess = true;
+    h.hasOverwatchAccess = true;
     view.rerender(
       <CssVarsProvider theme={appTheme}>
         <UserApiKeysTab />
@@ -544,8 +543,8 @@ describe('UserApiKeysTab - premium scopes', () => {
     fireEvent.click(screen.getByTestId('api-key-create-btn'));
 
     const { scopes } = h.createMutate.mock.calls[0][0] as { scopes: ApiKeyScope[] };
-    expect(scopes).toContain(ApiKeyScope.OPTIHASHI_READ);
-    expect(scopes).not.toContain(ApiKeyScope.OPTIHASHI_COMPUTE);
+    expect(scopes).toContain(ApiKeyScope.OVERWATCH_READ);
+    expect(scopes).not.toContain(ApiKeyScope.MARKETING_REPORTS_WRITE);
   });
 
   const rerenderTab = (view: ReturnType<typeof renderTab>) =>
@@ -561,12 +560,12 @@ describe('UserApiKeysTab - premium scopes', () => {
     return (h.createMutate.mock.calls[0][0] as { scopes: ApiKeyScope[] }).scopes;
   };
 
-  it('drops the premium scopes from a Full access selection when Opti access is revoked', () => {
-    h.hasOptiAccess = true;
+  it('drops the product scopes from a Full access selection when Overwatch access is revoked', () => {
+    h.hasOverwatchAccess = true;
     const view = renderTab();
     fireEvent.click(screen.getByText('Create API Key'));
     fireEvent.click(screen.getByTestId('api-key-preset-full').querySelector('button')!);
-    h.hasOptiAccess = false;
+    h.hasOverwatchAccess = false;
     rerenderTab(view);
 
     const scopes = submitKey('Revoked key');
@@ -574,13 +573,13 @@ describe('UserApiKeysTab - premium scopes', () => {
     for (const scope of PREMIUM) expect(scopes).not.toContain(scope);
   });
 
-  it('drops the premium scopes from a custom selection when Opti access is revoked', () => {
-    h.hasOptiAccess = true;
+  it('drops the product scopes from a custom selection when Overwatch access is revoked', () => {
+    h.hasOverwatchAccess = true;
     const view = renderTab();
     fireEvent.click(screen.getByText('Create API Key'));
-    // Read-only plus one extra scope: a custom set that still holds optihashi:read.
+    // Read-only plus one extra scope: a custom set that still holds overwatch:read.
     fireEvent.click(screen.getByTestId(`api-key-scope-${ApiKeyScope.AI_CHAT}`).querySelector('button')!);
-    h.hasOptiAccess = false;
+    h.hasOverwatchAccess = false;
     rerenderTab(view);
 
     const scopes = submitKey('Revoked custom key');
@@ -588,11 +587,11 @@ describe('UserApiKeysTab - premium scopes', () => {
     for (const scope of PREMIUM) expect(scopes).not.toContain(scope);
   });
 
-  it('keeps a custom selection when Opti access resolves after the user picked scopes', () => {
+  it('keeps a custom selection when Overwatch access resolves after the user picked scopes', () => {
     const view = renderTab();
     fireEvent.click(screen.getByText('Create API Key'));
     fireEvent.click(screen.getByTestId(`api-key-scope-${ApiKeyScope.AI_CHAT}`).querySelector('button')!);
-    h.hasOptiAccess = true;
+    h.hasOverwatchAccess = true;
     rerenderTab(view);
 
     const scopes = submitKey('Custom key');
@@ -600,13 +599,13 @@ describe('UserApiKeysTab - premium scopes', () => {
     for (const scope of PREMIUM) expect(scopes).not.toContain(scope);
   });
 
-  it('leaves the premium scopes out of the scope docs without Opti access', () => {
+  it('leaves the product scopes out of the scope docs without Overwatch access', () => {
     openScopeDocs();
     for (const scope of PREMIUM) expect(screen.queryByText(scope)).toBeNull();
   });
 
-  it('documents the premium scopes with Opti access', () => {
-    h.hasOptiAccess = true;
+  it('documents the product scopes with Overwatch access', () => {
+    h.hasOverwatchAccess = true;
     openScopeDocs();
     for (const scope of PREMIUM) expect(screen.getByText(scope)).toBeInTheDocument();
   });
@@ -615,7 +614,7 @@ describe('UserApiKeysTab - premium scopes', () => {
 describe('UserApiKeysTab - Bob scopes', () => {
   beforeEach(() => {
     h.keys = [activeKey];
-    h.hasOptiAccess = false;
+    h.hasOverwatchAccess = true;
     h.createMutate.mockClear();
   });
 
@@ -657,7 +656,7 @@ describe('UserApiKeysTab - Bob scopes', () => {
 describe('UserApiKeysTab - skills:write', () => {
   beforeEach(() => {
     h.keys = [activeKey];
-    h.hasOptiAccess = false;
+    h.hasOverwatchAccess = true;
     h.createMutate.mockClear();
   });
 
@@ -701,7 +700,7 @@ describe('UserApiKeysTab - skills:write', () => {
 describe('UserApiKeysTab - artifacts:publish', () => {
   beforeEach(() => {
     h.keys = [activeKey];
-    h.hasOptiAccess = false;
+    h.hasOverwatchAccess = true;
     h.createMutate.mockClear();
   });
 
@@ -948,14 +947,14 @@ describe('UserApiKeysTab - MCP access level', () => {
   });
 
   it('keeps the MCP selection and its functions scope when the offered scopes change', () => {
-    h.hasOptiAccess = false;
+    h.hasOverwatchAccess = true;
     h.functionsEnabled = true;
     try {
       const view = renderTab();
       fireEvent.click(screen.getByText('Create API Key'));
       fireEvent.click(mcpChip());
       fireEvent.click(screen.getByTestId('api-key-mcp-functions-invoke-checkbox').querySelector('input')!);
-      h.hasOptiAccess = true;
+      h.hasOverwatchAccess = false;
       view.rerender(
         <CssVarsProvider theme={appTheme}>
           <UserApiKeysTab />
@@ -966,7 +965,7 @@ describe('UserApiKeysTab - MCP access level', () => {
       expect(sent.explicitScopeOnly).toBe(true);
       expect(sent.scopes).toContain(ApiKeyScope.FUNCTIONS_INVOKE);
     } finally {
-      h.hasOptiAccess = false;
+      h.hasOverwatchAccess = true;
       h.functionsEnabled = false;
     }
   });
@@ -1199,7 +1198,7 @@ describe('UserApiKeysTab - API key trust gate', () => {
 describe('UserApiKeysTab - personas:mint', () => {
   beforeEach(() => {
     h.keys = [activeKey];
-    h.hasOptiAccess = false;
+    h.hasOverwatchAccess = true;
     h.scopeBypass = true;
     h.eligibility = { canCreate: true, message: null, refusedOrgIds: [] };
     h.createMutate.mockClear();
@@ -1238,7 +1237,7 @@ describe('UserApiKeysTab - personas:mint', () => {
 describe('UserApiKeysTab - api-keys:manage', () => {
   beforeEach(() => {
     h.keys = [activeKey];
-    h.hasOptiAccess = false;
+    h.hasOverwatchAccess = true;
     h.eligibility = { canCreate: true, message: null, refusedOrgIds: [] };
     h.createMutate.mockClear();
   });

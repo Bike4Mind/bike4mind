@@ -57,7 +57,6 @@ const requireStepUp = vi.hoisted(() => vi.fn(async (_req?: unknown) => undefined
 vi.mock('@server/auth/stepUp', () => ({ requireStepUp }));
 const scopeAccess = vi.hoisted(() => ({
   current: {
-    hasOptiAccess: false,
     hasOverwatchAccess: false,
     hearthEnabled: false,
     bypass: true,

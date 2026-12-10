@@ -8,15 +8,10 @@
 apps/client/app/components/admin/SystemPromptEditor.tsx
 apps/client/app/components/layouts/Notebook/Sidenav/Header.tsx
 apps/client/app/components/layouts/Notebook/Sidenav/SidenavNav.tsx
-apps/client/app/components/profile/UserApiKeysTab.test.tsx
 apps/client/app/components/profile/UserApiKeysTab.tsx
-packages/server-utils/src/app/constants/apiKeyScopes.test.ts
-packages/server-utils/src/app/constants/apiKeyScopes.ts
 apps/client/app/hooks/data/opti.test.ts
 apps/client/app/hooks/data/opti.ts
 apps/client/app/sw.ts
-packages/server-utils/src/lib/entitlements/registry.test.ts
-packages/server-utils/src/lib/entitlements/registry.ts
 apps/client/next.config.mjs
 apps/client/pages/api/admin/integration-audit-logs/index.ts
 apps/client/pages/api/admin/system-prompts/__tests__/index.divergence.test.ts
@@ -33,9 +28,7 @@ apps/client/scripts/generate-premium-glue.mjs
 apps/client/scripts/resolve-highs-wasm.mjs
 apps/client/server/dataLakes/resolveAccessibleLakes.test.ts
 packages/server-utils/src/dataLakes/resolveRetrievalLakeScope.test.ts
-apps/client/server/entitlements/apiKeyScopeAccess.ts
 packages/server-utils/src/files/loadAccessibleFabFile.ts
-packages/server-utils/src/middlewares/apiKeyScopeGate.test.ts
 apps/client/server/rapidReply/resolveRapidModel.ts
 apps/client/server/skillMarket/scanRules.ts
 packages/server-utils/src/utils/invokeMcpHandler.test.ts
@@ -59,8 +52,6 @@ b4m-core/common/src/surfaces.ts
 b4m-core/common/src/types/entities/CreditTransactionTypes.ts
 b4m-core/common/src/types/entities/FabFileTypes.ts
 b4m-core/common/src/types/entities/SystemPromptTypes.ts
-b4m-core/common/src/types/entities/UserApiKeyTypes.test.ts
-b4m-core/common/src/types/entities/UserApiKeyTypes.ts
 b4m-core/infra/CHANGELOG.md
 b4m-core/llm-adapters/src/openaiBackend.responsesRouting.test.ts
 b4m-core/resource/src/manifestCoverage.repo.test.ts

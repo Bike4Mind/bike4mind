@@ -23,13 +23,12 @@ const h = vi.hoisted(() => ({
   // Records who the list was scoped to, so a regression back to the caller-scoped hook is caught
   // here rather than as a 400 at mint time (#2945).
   askedForUserId: undefined as string | undefined,
-  hasOptiAccess: true,
+  hasOverwatchAccess: true,
   bypass: false,
 }));
 
-vi.mock('@client/app/hooks/data/opti', () => ({ useOptiAccess: () => h.hasOptiAccess }));
 vi.mock('@client/app/hooks/data/productScopeAccess', () => ({
-  useOverwatchAccess: () => true,
+  useOverwatchAccess: () => h.hasOverwatchAccess,
   useHearthEnabled: () => true,
   useApiKeyScopeEntitlements: () => ({ bypass: h.bypass, entitlements: new Set<string>() }),
 }));
@@ -71,7 +70,7 @@ beforeEach(() => {
   h.lakesLoading = false;
   h.lakesError = false;
   h.askedForUserId = undefined;
-  h.hasOptiAccess = true;
+  h.hasOverwatchAccess = true;
   h.bypass = false;
   h.refetchLakes.mockClear();
   h.mutate.mockClear();
@@ -179,7 +178,6 @@ describe('AdminGenerateApiKeyModal - ingest scopes', () => {
   it('the generic counter ignores a selected ingest scope, and Select All replaces it', () => {
     renderModal();
     const offeredScopes = genericApiKeyScopesFor({
-      hasOptiAccess: true,
       hasOverwatchAccess: true,
       hearthEnabled: true,
       bypass: false,
@@ -327,32 +325,30 @@ describe('AdminGenerateApiKeyModal - reason for admin-provisioned scopes', () =>
   });
 });
 
-describe('AdminGenerateApiKeyModal - premium scopes', () => {
-  const offered = (hasOptiAccess: boolean) =>
+describe('AdminGenerateApiKeyModal - product scopes', () => {
+  const offered = (hasOverwatchAccess: boolean) =>
     genericApiKeyScopesFor({
-      hasOptiAccess,
-      hasOverwatchAccess: true,
+      hasOverwatchAccess,
       hearthEnabled: true,
       bypass: false,
       entitlements: new Set(),
     }).map(s => s.value as string);
-  const withoutOpti = new Set(offered(false));
-  const PREMIUM = offered(true).filter(value => !withoutOpti.has(value));
+  const withoutProduct = new Set(offered(false));
+  const PREMIUM = offered(true).filter(value => !withoutProduct.has(value));
   const scopeRow = (value: string) => screen.queryByTestId(`admin-generate-key-scope-${value}`);
 
-  it('derives at least one premium scope', () => {
+  it('derives at least one product scope', () => {
     expect(PREMIUM.length).toBeGreaterThan(0);
   });
 
-  it('hides the premium scopes, and keeps Select All from granting them, without Opti access', () => {
-    h.hasOptiAccess = false;
+  it('hides the product scopes, and keeps Select All from granting them, without Overwatch access', () => {
+    h.hasOverwatchAccess = false;
     renderModal();
     for (const scope of PREMIUM) expect(scopeRow(scope)).toBeNull();
 
     fireEvent.click(screen.getByText('Select All'));
     const offeredScopes = genericApiKeyScopesFor({
-      hasOptiAccess: false,
-      hasOverwatchAccess: true,
+      hasOverwatchAccess: false,
       hearthEnabled: true,
       bypass: false,
       entitlements: new Set(),
@@ -370,7 +366,7 @@ describe('AdminGenerateApiKeyModal - premium scopes', () => {
     else expect(scopeRow(ApiKeyScope.PERSONAS_MINT)).toBeNull();
   });
 
-  it('offers the premium scopes with Opti access', () => {
+  it('offers the product scopes with Overwatch access', () => {
     renderModal();
     for (const scope of PREMIUM) expect(scopeRow(scope)).not.toBeNull();
   });
@@ -379,7 +375,6 @@ describe('AdminGenerateApiKeyModal - premium scopes', () => {
 describe('platform companion scope count', () => {
   it('counts only displayed generic scopes while retaining the companion in the minted key', async () => {
     const offeredScopes = genericApiKeyScopesFor({
-      hasOptiAccess: true,
       hasOverwatchAccess: true,
       hearthEnabled: true,
       bypass: false,
