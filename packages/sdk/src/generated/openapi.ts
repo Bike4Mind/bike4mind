@@ -17847,7 +17847,7 @@ export interface components {
         uses_remaining: number;
         /** @description ISO 8601 timestamp; invites always expire. */
         expires_at: string | null;
-        /** @description ISO 8601 timestamp of when the invite was revoked; `null` while it is live. */
+        /** @description ISO 8601 timestamp of when the share link was revoked. `null` for a live invite, a named invite, and a link closed before revocation was recorded. */
         revoked_at: string | null;
         /** @description ISO 8601 timestamp. */
         created_at: string | null;
@@ -17879,7 +17879,7 @@ export interface components {
       uses_remaining: number;
       /** @description ISO 8601 timestamp; invites always expire. */
       expires_at: string | null;
-      /** @description ISO 8601 timestamp of when the invite was revoked; `null` while it is live. */
+      /** @description ISO 8601 timestamp of when the share link was revoked. `null` for a live invite, a named invite, and a link closed before revocation was recorded. */
       revoked_at: string | null;
       /** @description ISO 8601 timestamp. */
       created_at: string | null;
