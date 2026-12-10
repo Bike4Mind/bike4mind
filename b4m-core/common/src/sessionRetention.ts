@@ -6,9 +6,14 @@ import { ForbiddenError } from './errors';
  *
  * - `standard` (or absent, for every session older than this field): an ordinary notebook.
  * - `temporary`: works normally while open, but never appears in a notebook list or search, is
- *   never shared, published, exported, copied into another notebook or fed to memory or indexing,
- *   and is deleted TEMPORARY_SESSION_RETENTION_DAYS after creation by the temporary-session cleanup
- *   job (apps/workers/src/cron/temporarySessionCleanup.ts).
+ *   never shared, published, exported, copied into another notebook or fed to memory or indexing.
+ *   A user's temporary chat is deleted when it is closed: the web client sends DELETE as the chat is
+ *   left (useCloseTemporaryChat), which hides it at once, and the temporary-session cleanup job
+ *   (apps/workers/src/cron/temporarySessionCleanup.ts) then erases it. One never closed (a tab that
+ *   was killed) is erased after TEMPORARY_SESSION_IDLE_HOURS without activity. The admin
+ *   assistant's sessions, and those created through the public API (origin channel `api`, which
+ *   has no chat to close), keep the creation rule: erased TEMPORARY_SESSION_RETENTION_DAYS after
+ *   creation.
  *
  * The list/search exclusion is enforced in the Session model (temporarySessionPlugin in
  * packages/database), so a new listing is safe without knowing the mode exists. Writers that move
@@ -22,7 +27,11 @@ import { ForbiddenError } from './errors';
 export const SESSION_RETENTION_MODES = ['standard', 'temporary'] as const;
 export type SessionRetentionMode = (typeof SESSION_RETENTION_MODES)[number];
 
+/** The admin assistant's and the public API's; a user's temporary chat goes when it is closed. */
 export const TEMPORARY_SESSION_RETENTION_DAYS = 30;
+
+/** A user's temporary chat that was never closed is erased after this long without activity. */
+export const TEMPORARY_SESSION_IDLE_HOURS = 24;
 
 /**
  * A surface that reuses its latest temporary session (the admin assistant panel) stops reusing it

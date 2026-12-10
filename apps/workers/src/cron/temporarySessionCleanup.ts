@@ -1,4 +1,10 @@
-import { chargedBytes, FabFileSourceType, storageOwnerOf, TEMPORARY_SESSION_RETENTION_DAYS } from '@bike4mind/common';
+import {
+  chargedBytes,
+  FabFileSourceType,
+  storageOwnerOf,
+  TEMPORARY_SESSION_IDLE_HOURS,
+  TEMPORARY_SESSION_RETENTION_DAYS,
+} from '@bike4mind/common';
 import {
   Artifact,
   ArtifactContent,
@@ -26,15 +32,18 @@ import { getFilesStorage } from '@bike4mind/server-utils/utils/storage/index';
 import { runGeneratedMediaPurge } from '@bike4mind/server-utils/sessions/purgeDeletedNotebookMedia';
 import { retireInstallsOfDeletedArtifacts } from '@bike4mind/server-utils/installedApps/installedAppAdapters';
 
-const DAY_MS = 86_400_000;
+const HOUR_MS = 3_600_000;
+const DAY_MS = 24 * HOUR_MS;
 export const TEMPORARY_SESSION_CLEANUP_BATCH = 50;
 
 type CleanupOptions = { now?: Date; deadline?: number; logger?: Logger };
 
 /**
- * Hard-deletes temporary sessions (see b4m-core/common/src/sessionRetention.ts) created more than
- * TEMPORARY_SESSION_RETENTION_DAYS ago, with their messages, uploaded attachments and generated media.
- * Expiry runs from creation, not last activity, so a chat is never kept past 30 days by being reused.
+ * Hard-deletes temporary sessions (see b4m-core/common/src/sessionRetention.ts) with their messages,
+ * uploaded attachments and generated media: a user's once it is closed (the web client's DELETE has
+ * soft-deleted it) or TEMPORARY_SESSION_IDLE_HOURS after its last activity, and the admin assistant's
+ * and the public API's TEMPORARY_SESSION_RETENTION_DAYS after creation, so reuse never keeps one
+ * past that.
  * Tool-generated files (linked by `sourceMetadata.sessionId`) and artifacts (linked by
  * `Artifact.sessionId`) go with it. A legal hold on the session, or on any of its messages or files,
  * keeps the whole session; the sweep skips it. AdminAuditLog rows are a separate collection and are
@@ -46,8 +55,13 @@ export async function cleanupExpiredTemporarySessions({
   deadline = Date.now() + 60_000,
   logger = Logger.globalInstance,
 }: CleanupOptions = {}): Promise<{ deleted: number; failed: number }> {
-  const cutoff = new Date(now.getTime() - TEMPORARY_SESSION_RETENTION_DAYS * DAY_MS);
-  const ids = await sessionRepository.findExpiredTemporarySessionIds(cutoff, TEMPORARY_SESSION_CLEANUP_BATCH);
+  const ids = await sessionRepository.findExpiredTemporarySessionIds(
+    {
+      createdBefore: new Date(now.getTime() - TEMPORARY_SESSION_RETENTION_DAYS * DAY_MS),
+      idleBefore: new Date(now.getTime() - TEMPORARY_SESSION_IDLE_HOURS * HOUR_MS),
+    },
+    TEMPORARY_SESSION_CLEANUP_BATCH
+  );
   let deleted = 0;
   let failed = 0;
   for (const id of ids) {

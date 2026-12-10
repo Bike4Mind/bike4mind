@@ -50,6 +50,24 @@ async function notebook(createdAt: Date, retentionMode?: 'temporary') {
   return String(_id);
 }
 
+/** A user's own temporary chat (not the admin assistant's), last active at `updatedAt`. */
+async function userTemporaryChat(updatedAt: Date, extra: Record<string, unknown> = {}) {
+  const _id = new mongoose.Types.ObjectId();
+  await Session.collection.insertOne({
+    _id,
+    userId: ownerId,
+    name: 'disposable',
+    retentionMode: 'temporary',
+    users: [],
+    groups: [],
+    createdAt: updatedAt,
+    updatedAt,
+    deletedAt: null,
+    ...extra,
+  });
+  return String(_id);
+}
+
 async function message(sessionId: string, extra: Record<string, unknown> = {}) {
   await Quest.collection.insertOne({
     sessionId,
@@ -164,6 +182,60 @@ describe('cleanupExpiredTemporarySessions', () => {
     expect(await Quest.collection.countDocuments({ sessionId: standard })).toBe(1);
     expect(await AdminAuditLogModel.collection.countDocuments({})).toBe(1);
     expect(effects.media).not.toHaveBeenCalled();
+  });
+
+  // The web client soft-deletes a user's temporary chat as it is closed; the sweep erases it however new.
+  it("erases a user's temporary chat once it is closed, with its messages and files", async () => {
+    const closed = await userTemporaryChat(recent, { deletedAt: now });
+    await message(closed);
+    const fileId = await attachment(closed);
+
+    await expect(run()).resolves.toEqual({ deleted: 1, failed: 0 });
+
+    expect(await Session.collection.countDocuments({})).toBe(0);
+    expect(await Quest.collection.countDocuments({ sessionId: closed })).toBe(0);
+    expect(await FabFile.collection.findOne({ _id: fileId })).toMatchObject({ deletedAt: expect.any(Date) });
+  });
+
+  // A tab that was killed never sends the close, so an idle chat goes after TEMPORARY_SESSION_IDLE_HOURS.
+  it("erases a user's temporary chat left idle for a day, and keeps one in use", async () => {
+    const idle = await userTemporaryChat(new Date(now.getTime() - 25 * 3_600_000));
+    const inUse = await userTemporaryChat(new Date(now.getTime() - 3_600_000));
+
+    await expect(run()).resolves.toEqual({ deleted: 1, failed: 0 });
+
+    expect(await Session.collection.countDocuments({ _id: new mongoose.Types.ObjectId(idle) })).toBe(0);
+    expect(await Session.collection.countDocuments({ _id: new mongoose.Types.ObjectId(inUse) })).toBe(1);
+  });
+
+  // The public API has no chat to close, so its temporary sessions keep the 30 days from creation.
+  it('keeps a recent temporary session made through the public API, deleted or idle, until its 30 days', async () => {
+    const api = { origin: { channel: 'api', apiKeyId: 'key-1' } };
+    await userTemporaryChat(recent, { ...api, deletedAt: now });
+    await userTemporaryChat(new Date(now.getTime() - 25 * 3_600_000), api);
+    const old = await userTemporaryChat(expired, api);
+
+    await expect(run()).resolves.toEqual({ deleted: 1, failed: 0 });
+
+    expect(await Session.collection.countDocuments({})).toBe(2);
+    expect(await Session.collection.countDocuments({ _id: new mongoose.Types.ObjectId(old) })).toBe(0);
+  });
+
+  // The admin assistant keeps its own 30 days from creation, even once its session is deleted.
+  it("keeps the admin assistant's recent sessions, closed or idle", async () => {
+    const closed = await notebook(recent, 'temporary');
+    await Session.collection.updateOne({ _id: new mongoose.Types.ObjectId(closed) }, { $set: { deletedAt: now } });
+    await notebook(new Date(now.getTime() - 25 * 3_600_000), 'temporary');
+
+    await expect(run()).resolves.toEqual({ deleted: 0, failed: 0 });
+    expect(await Session.collection.countDocuments({})).toBe(2);
+  });
+
+  it('keeps a closed user temporary chat under a legal hold', async () => {
+    await userTemporaryChat(recent, { deletedAt: now, legalHold: true });
+
+    await expect(run()).resolves.toEqual({ deleted: 0, failed: 0 });
+    expect(await Session.collection.countDocuments({})).toBe(1);
   });
 
   it('keeps the session for the next run when its generated media could not be removed', async () => {

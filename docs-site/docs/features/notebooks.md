@@ -34,7 +34,7 @@ Turn on **Temporary chat** with the clock button in the top right corner of a ne
 - Does not appear in your notebook list or in search
 - Cannot be shared, exported, published, moved, or added to a project
 - Is not used for memory
-- Is deleted 30 days after it was started
+- Is deleted as soon as you close it: when you open another chat or a new one, leave the page, or close or reload the tab. It cannot be opened again from its link
 
 The button is not shown inside a project or in Data Lake mode.
 

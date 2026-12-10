@@ -32,6 +32,7 @@ import { NAV_DRAWER_Z_INDEX } from '@client/app/utils/navDrawerZIndex';
 import { routeHeading } from './routeHeading';
 import { useSignupGrantHeartbeat } from '@client/app/hooks/useSignupGrantHeartbeat';
 import { useTemporaryChatLifecycle } from '@client/app/hooks/useTemporaryChatLifecycle';
+import { useCloseTemporaryChat } from '@client/app/hooks/useCloseTemporaryChat';
 
 // Empty in the open-core build, where premiumRoutes is empty.
 const EDGE_TO_EDGE_PATHS = edgeToEdgePaths(premiumRoutes);
@@ -100,6 +101,7 @@ const NotebookLayout: FC<PropsWithChildren<NotebookLayoutProps>> = ({ children }
   useHelpKeyboardShortcut();
   useCommandPaletteShortcut();
   useTemporaryChatLifecycle();
+  useCloseTemporaryChat();
 
   // Mirrors useOptiAccess's route check: '/opti' only exists in overlay builds.
   const { pathname } = useLocation();

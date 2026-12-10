@@ -154,7 +154,8 @@ describe('temporary session repository selectors', () => {
     const expired = await insertTemporary(new Date('2026-01-01'));
     await insertTemporary(new Date('2026-01-02'), { legalHold: true });
 
-    expect(await sessionRepository.findExpiredTemporarySessionIds(new Date('2026-02-01'), 10)).toEqual([expired]);
+    const cutoffs = { createdBefore: new Date('2026-02-01'), idleBefore: new Date('2026-02-01') };
+    expect(await sessionRepository.findExpiredTemporarySessionIds(cutoffs, 10)).toEqual([expired]);
   });
 
   it('hands out the latest conversation only when it was created after the bound', async () => {
