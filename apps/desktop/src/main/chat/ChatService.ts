@@ -4722,6 +4722,7 @@ export class ChatService {
         ? { system: true, automatic: released.automatic, display: automaticDisplay(released.automatic) }
         : {}),
       ...(options.spawnSeed ? { seed: true } : {}),
+      ...(options.loop ? { untyped: true } : {}),
       ...(attached.length > 0 ? { attachments: attached } : {}),
       ...(skill ? { skill } : {}),
       ...(notes?.length ? { notes: [...notes] } : {}),

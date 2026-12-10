@@ -28,6 +28,7 @@ describe('userTypedText', () => {
       message('user', 'a relay', { system: true }),
       message('user', 'a skill body', { skill: { name: 's' } as ChatMessage['skill'] }),
       message('user', 'a seed brief', { seed: true }),
+      message('user', 'a loop prompt or an imported message', { untyped: true }),
       message('user', `${RUN_HERE_PREAMBLE}\n\nopen github.com`),
       message('user', `typed first\n\n${RUN_HERE_PREAMBLE}\n\nopen github.com`),
       message('user', 'a boundary marker', { boundary: { kind: 'clear' } as ChatMessage['boundary'] }),

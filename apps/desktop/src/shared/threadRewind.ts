@@ -60,7 +60,7 @@ export function isTypedPrompt(
  * typed message on its way in.
  */
 export function isUserAuthored(message: ChatMessage): boolean {
-  return isTypedPrompt(message) && !message.skill && !message.content.includes(RUN_HERE_PREAMBLE);
+  return isTypedPrompt(message) && !message.skill && !message.untyped && !message.content.includes(RUN_HERE_PREAMBLE);
 }
 
 /**

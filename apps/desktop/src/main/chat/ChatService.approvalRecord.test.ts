@@ -753,6 +753,13 @@ describe('ChatService approval record', () => {
       await awaitCall('c1', 'awaiting-approval');
     });
 
+    it('asks when only an untyped message (a loop prompt, an imported one) names the site', async () => {
+      const created = await service.createSession();
+      await store.appendMessage(created.id, typed('open mail.example.com', { untyped: true }));
+      await openSignedInSite('auto', 'check the inbox', ['c1'], created);
+      await awaitCall('c1', 'awaiting-approval');
+    });
+
     it('asks when only a run-here suggestion, which the model wrote, names the site', async () => {
       const created = await service.createSession();
       await store.appendMessage(created.id, typed(`${RUN_HERE_PREAMBLE}\n\nopen mail.example.com`));

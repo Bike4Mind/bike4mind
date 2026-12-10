@@ -96,7 +96,7 @@ export function mapConversation(raw: unknown): MappedConversation | null {
       const missing = notes.length > 0 ? `\n\n[Files not included in the export: ${notes.join(', ')}]` : '';
       const content = capOutput(`${text}${missing}`.trim(), MAX_IMPORTED_TEXT_CHARS);
       if (!content && !attachments.some(attachment => attachment.messageId === id)) return;
-      messages.push({ id, role: 'user', content, createdAt: at });
+      messages.push({ id, role: 'user', content, createdAt: at, untyped: true });
       if (!firstPrompt && text) firstPrompt = text;
       return;
     }
