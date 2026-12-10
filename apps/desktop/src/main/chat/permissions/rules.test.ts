@@ -92,6 +92,12 @@ describe('parseRule', () => {
       host: 'example.com',
       wildcard: true,
     });
+    expect(parsed('BrowserSite(domain:mail.example.com)').tools).toContain('browser_navigate');
+    expect(parsed('BrowserSite(domain:mail.example.com)').matcher).toEqual({
+      kind: 'domain',
+      host: 'mail.example.com',
+      wildcard: false,
+    });
     expect(parsed('mcp__My Server__search'.replace(' ', '-')).matcher).toEqual({
       kind: 'mcp',
       server: 'my-server',

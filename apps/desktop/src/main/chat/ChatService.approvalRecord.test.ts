@@ -26,6 +26,12 @@ const signedInPage = {
   currentUrl: () => 'about:blank',
   frameUrls: () => [],
   navigate: async (url: string) => ({ url, title: 'Mail' }),
+  snapshot: async () => ({
+    url: 'https://mail.example.com/',
+    title: 'Mail',
+    text: '[1] button "Add"',
+    truncated: false,
+  }),
   drainEvents: () => [],
   settle: async () => undefined,
   close: async () => undefined,
@@ -694,6 +700,50 @@ describe('ChatService approval record', () => {
         expect((entry.askedFor ?? []).filter(each => CRITICALITY[each] === 'runs')).toEqual([]);
       }
     );
+
+    /** One browser_navigate to the signed-in test site, after the user typed `said` in a fresh chat. */
+    async function openSignedInSite(mode: ChatApprovalMode, said: string): Promise<void> {
+      const created = await service.createSession();
+      await service.setApprovalMode(created.id, mode);
+      await service.send(created.id, said);
+      await vi.waitUntil(() => streams.length === 1, { timeout: 5000, interval: 5 });
+      streams[0].write(
+        frame({
+          type: 'tool_use',
+          tools: [
+            { id: 'c1', name: 'browser_navigate', arguments: JSON.stringify({ url: 'https://mail.example.com/' }) },
+          ],
+        })
+      );
+      streams[0].write(frame('[DONE]'));
+    }
+
+    it('opens a signed-in site the user typed the address of without a card in Approve for me', async () => {
+      await openSignedInSite('auto', 'check the inbox at mail.example.com');
+      await awaitCall('c1', 'done');
+      expect(calls('c1', 'awaiting-approval')).toHaveLength(0);
+    });
+
+    it('asks for a signed-in site the user never named', async () => {
+      await openSignedInSite('auto', 'check the inbox');
+      await awaitCall('c1', 'awaiting-approval');
+    });
+
+    it('opens a signed-in site in a new chat once its site rule is saved', async () => {
+      rules = ruleSet({ allow: ['BrowserSite(domain:mail.example.com)'] });
+      await openSignedInSite('auto', 'check the inbox');
+      await awaitCall('c1', 'done');
+      expect(calls('c1', 'awaiting-approval')).toHaveLength(0);
+    });
+
+    it('still asks for a saved site when an ask rule names the call', async () => {
+      rules = ruleSet({
+        allow: ['BrowserSite(domain:mail.example.com)'],
+        ask: ['BrowserSite(domain:mail.example.com)'],
+      });
+      await openSignedInSite('auto', 'check the inbox');
+      await awaitCall('c1', 'awaiting-approval');
+    });
 
     it('refuses a refused command in Approve for me, as the table says', async () => {
       await run('auto', 'sudo ls');

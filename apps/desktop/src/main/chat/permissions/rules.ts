@@ -35,6 +35,22 @@ export const CLAUDE_CODE_TOOLS: Readonly<Record<string, ToolMapping>> = {
   Write: { tools: ['file_write'], kind: 'path' },
   WebFetch: { tools: ['web_fetch'], kind: 'domain' },
   WebSearch: { tools: ['web_search'], kind: 'plain' },
+  // Desktop's own, saved by "Always allow" on the card for a site the user is signed in to.
+  BrowserSite: {
+    tools: [
+      'browser_navigate',
+      'browser_tabs',
+      'browser_snapshot',
+      'browser_click',
+      'browser_type',
+      'browser_press',
+      'browser_scroll',
+      'browser_back',
+      'browser_screenshot',
+      'browser_evaluate',
+    ],
+    kind: 'domain',
+  },
 };
 
 const DESKTOP_KIND = new Map<string, RuleKind>(
@@ -92,7 +108,7 @@ function shellMatcher(spec: string): RuleMatcher | string {
 }
 
 function domainMatcher(spec: string): RuleMatcher | string {
-  if (!spec.startsWith('domain:')) return 'WebFetch rules take domain:<host>, or no specifier for every site';
+  if (!spec.startsWith('domain:')) return 'Web rules take domain:<host>, or no specifier for every site';
   const host = spec.slice('domain:'.length).trim().toLowerCase();
   if (!host || /[/\s]/.test(host)) return 'not a host name';
   return host.startsWith('*.')

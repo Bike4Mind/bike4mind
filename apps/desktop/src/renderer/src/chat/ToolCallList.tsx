@@ -496,7 +496,9 @@ function ApprovalPrompt({
                         onClick={() => onRespond(approvalId, { decision: 'always', everywhere: true })}
                         data-testid="chat-tool-approve-everywhere"
                       >
-                        Always allow
+                        {call.approvalRules.every(rule => rule.startsWith('BrowserSite('))
+                          ? 'Always allow this site'
+                          : 'Always allow'}
                       </MenuItem>
                     )}
                   </Menu>

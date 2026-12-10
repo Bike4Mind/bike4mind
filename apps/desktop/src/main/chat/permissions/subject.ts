@@ -10,6 +10,8 @@ import { CLAUDE_CODE_TOOLS, type CompiledRule, NATIVE_NAME, type PermissionSubje
 const SHELL_TOOLS = new Set(CLAUDE_CODE_TOOLS.Bash.tools);
 const READ_TOOLS = new Set(CLAUDE_CODE_TOOLS.Read.tools);
 const EDIT_TOOLS = new Set(CLAUDE_CODE_TOOLS.Edit.tools);
+/** The approval key of acting as the user on a signed-in site (tools/browserTools.ts), followed by the origin. */
+const SIGNED_IN_KEY = 'browser-open-as-you:';
 const FETCH_TOOLS = new Set(CLAUDE_CODE_TOOLS.WebFetch.tools);
 
 interface CallLike {
@@ -94,7 +96,10 @@ export function permissionSubject(
     const host = hostOf(call.input.url);
     return { tool: call.name, ...(host ? { host } : {}), ...irreversible };
   }
-  return { tool: call.name, ...irreversible };
+  // A signed-in site's card is per site, so its rule is too: the host comes from the card's own key.
+  const signedInOrigin = prompt?.key.startsWith(SIGNED_IN_KEY) ? prompt.key.slice(SIGNED_IN_KEY.length) : undefined;
+  const signedInHost = hostOf(signedInOrigin);
+  return { tool: call.name, ...(signedInHost ? { host: signedInHost } : {}), ...irreversible };
 }
 
 /**
@@ -133,9 +138,11 @@ export function everySessionRules(subject: PermissionSubject, prompt: ApprovalPr
   if (SHELL_TOOLS.has(subject.tool) || READ_TOOLS.has(subject.tool) || EDIT_TOOLS.has(subject.tool)) return [];
   // An MCP call that reached here has no server to name, and `mcp__x` would read as a whole server.
   if (subject.tool.startsWith(MCP_TOOL_PREFIX) || !NATIVE_NAME.test(subject.tool)) return [];
-  // A browser card is per site, and a bare rule saved from an ordinary one would also skip the
-  // card for acting as the user on a signed-in site: an allow rule outranks askInFull.
-  if (subject.tool.startsWith('browser_')) return [];
+  // The card for a signed-in site saves a rule for that site alone. Any other browser card saves
+  // none: a bare rule would also skip the card for acting as the user on a signed-in site.
+  if (subject.tool.startsWith('browser_')) {
+    return subject.host && prompt.key.startsWith(SIGNED_IN_KEY) ? [`BrowserSite(domain:${subject.host})`] : [];
+  }
   return [subject.tool];
 }
 

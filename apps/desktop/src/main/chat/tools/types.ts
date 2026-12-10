@@ -507,6 +507,11 @@ export interface ToolContext {
   approvedKey?: string;
   /** Whether the user said "always" to this key in this conversation. Absent outside the chat loop. */
   isStanding?(key: string): boolean;
+  /**
+   * What the user typed in this conversation, oldest first. Never page content, tool output, an
+   * attachment or a skill body: a tool that treats a site as named by the user reads only this.
+   */
+  userText?(): Promise<readonly string[]>;
 }
 
 /**

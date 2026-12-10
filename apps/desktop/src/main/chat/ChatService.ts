@@ -7403,6 +7403,10 @@ export class ChatService {
             : {}),
           report,
           isStanding: key => !!this.deps.approvals?.isStanding(sessionId, key),
+          userText: async () =>
+            ((await this.deps.store.get(sessionId))?.messages ?? [])
+              .filter(message => message.role === 'user' && !message.system && !message.skill)
+              .map(message => message.content),
         };
 
         // Asked BEFORE 'running' is announced, so the UI never shows a command as under way
