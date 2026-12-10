@@ -339,6 +339,23 @@ export const MCP_FORBIDDEN_API_KEY_SCOPES: readonly ApiKeyScope[] = [
   ApiKeyScope.DATALAKE_SHARE,
 ];
 
+/**
+ * Scopes that spend no credits, so an owner without paid standing may hold them on an MCP key under the paid-only
+ * `apiKeyAccess` switch (apiKeyAccessGate.ts `resolveApiKeyAccessTier`). An allowlist: a scope added later needs paid
+ * standing until it is listed here on purpose.
+ */
+export const NON_SPENDING_API_KEY_SCOPES: readonly ApiKeyScope[] = [
+  ApiKeyScope.ME_READ,
+  ApiKeyScope.READ_NOTEBOOKS,
+  ApiKeyScope.READ_FILES,
+  ApiKeyScope.READ_PROJECTS,
+  ApiKeyScope.DATALAKE_READ,
+  ApiKeyScope.ARTIFACTS_PUBLISH,
+];
+
+export const isNonSpendingApiKeyScope = (scope: string): boolean =>
+  (NON_SPENDING_API_KEY_SCOPES as readonly string[]).includes(scope);
+
 /** Default lifetime of an MCP key when the minter sets no expiry. */
 export const MCP_API_KEY_DEFAULT_TTL_DAYS = 180;
 

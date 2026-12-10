@@ -11,6 +11,8 @@ import {
   MCP_API_KEY_SCOPES,
   MCP_FORBIDDEN_API_KEY_SCOPES,
   MCP_OPT_IN_API_KEY_SCOPES,
+  NON_SPENDING_API_KEY_SCOPES,
+  isNonSpendingApiKeyScope,
 } from './UserApiKeyTypes';
 
 /**
@@ -241,5 +243,36 @@ describe('MCP key scopes', () => {
     expect(MCP_API_KEY_SCOPES).toEqual(expect.arrayContaining([ApiKeyScope.DATALAKE_READ, ApiKeyScope.DATALAKE_QUERY]));
     const scopes = [ApiKeyScope.READ_NOTEBOOKS, ApiKeyScope.DATALAKE_READ, ApiKeyScope.DATALAKE_QUERY];
     expect(isMintableConfinedScopeSet(scopes, { explicitScopeOnly: true })).toBe(true);
+  });
+});
+
+describe('NON_SPENDING_API_KEY_SCOPES', () => {
+  it('lists the read and publish scopes an account without paid standing may hold', () => {
+    expect([...NON_SPENDING_API_KEY_SCOPES].sort()).toEqual(
+      [
+        ApiKeyScope.ME_READ,
+        ApiKeyScope.READ_NOTEBOOKS,
+        ApiKeyScope.READ_FILES,
+        ApiKeyScope.READ_PROJECTS,
+        ApiKeyScope.DATALAKE_READ,
+        ApiKeyScope.ARTIFACTS_PUBLISH,
+      ].sort()
+    );
+  });
+
+  it.each([
+    ApiKeyScope.AI_CHAT,
+    ApiKeyScope.AI_GENERATE,
+    ApiKeyScope.AI_DECIDE,
+    ApiKeyScope.DATALAKE_QUERY,
+    ApiKeyScope.WRITE_AGENTS,
+    ApiKeyScope.FUNCTIONS_INVOKE,
+    ApiKeyScope.FUNCTIONS_AUTHOR,
+  ])('treats %s as spending', scope => {
+    expect(isNonSpendingApiKeyScope(scope)).toBe(false);
+  });
+
+  it('treats an unknown scope as spending', () => {
+    expect(isNonSpendingApiKeyScope('future:scope')).toBe(false);
   });
 });

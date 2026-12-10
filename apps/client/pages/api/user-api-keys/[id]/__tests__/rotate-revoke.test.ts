@@ -15,6 +15,7 @@ const mockRefs = vi.hoisted(() => ({
 }));
 
 // A fresh chain per import so rotate and revoke capture their own handler.
+const mintedKeyShapeMock = vi.hoisted(() => vi.fn());
 const isApiKeyAccessAllowedMock = vi.hoisted(() =>
   vi.fn(async (_user: unknown, _billing?: unknown, _request?: unknown) => true)
 );
@@ -24,7 +25,8 @@ vi.mock('@bike4mind/server-utils/utils/apiKeyAccessGate', async () => {
   return {
     API_KEY_ACCESS_DENIED_MESSAGE: message,
     isApiKeyAccessAllowed: isApiKeyAccessAllowedMock,
-    assertApiKeyAccessAllowed: async (user: unknown, billing?: unknown, request?: unknown) => {
+    assertApiKeyMintAllowed: async (user: unknown, billing: unknown, key: unknown, request?: unknown) => {
+      mintedKeyShapeMock(key);
       if (!(await isApiKeyAccessAllowedMock(user, billing, request))) throw new ForbiddenError(message);
     },
   };
@@ -156,6 +158,22 @@ describe('POST /api/user-api-keys/[id]/rotate', () => {
     await mockRefs.rotateHandler!(req, res);
     expect(requireStepUp).not.toHaveBeenCalled();
     expect(res._getStatusCode()).toBe(200);
+  });
+
+  it("judges the rotation by the key's own scopes, MCP flag and ceiling", async () => {
+    resolveOwnedApiKey.mockResolvedValue({
+      id: 'key-1',
+      scopes: ['me:read', 'ai:chat'],
+      explicitScopeOnly: true,
+      exposureCeiling: 'public',
+    });
+    const { req, res } = post('key-1');
+    await mockRefs.rotateHandler!(req, res);
+    expect(mintedKeyShapeMock).toHaveBeenCalledWith({
+      scopes: ['me:read', 'ai:chat'],
+      explicitScopeOnly: true,
+      exposureCeiling: 'public',
+    });
   });
 
   it('threads the organizations adapter into rotateUserApiKey and returns 200', async () => {

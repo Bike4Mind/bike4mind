@@ -32,7 +32,12 @@ import {
   SCOPE_STAGING_ENV_VAR,
 } from '@bike4mind/server-utils/middlewares/apiKeyScopeGate';
 import { assertAccountStateUsable } from '@bike4mind/server-utils/auth/assertAccountStateUsable';
-import { API_KEY_ACCESS_DENIED_MESSAGE, isApiKeyAccessAllowed } from '@bike4mind/server-utils/utils/apiKeyAccessGate';
+import { API_KEY_ACCESS_DENIED_MESSAGE, resolveApiKeyAccessTier } from '@bike4mind/server-utils/utils/apiKeyAccessGate';
+import {
+  apiKeyUpgradeUrl,
+  narrowKeyToNonSpending,
+  paidScopesRefusal,
+} from '@bike4mind/server-utils/utils/apiKeyNonSpendingScopes';
 import { resolveRouteTemplate } from '@bike4mind/server-utils/utils/resolveRouteTemplate';
 import { recordSideAppRefusal } from '@bike4mind/server-utils/auth/sideAppRefusal';
 import { refuseIfSuspendedOwner } from '@bike4mind/server-utils/auth/suspendedApiKeyRefusal';
@@ -222,18 +227,18 @@ export const apiKeyAuth = (
       await resolveRoleAdminPermissions(user);
 
       // Must run before withholdAdminRole: admins bypass the paid-only switch.
-      if (
-        !(await isApiKeyAccessAllowed(
-          user,
-          {
-            billingOwnerType: validation.billingOwnerType,
-            organizationId: validation.organizationId,
-            createdByUserId: validation.createdByUserId,
-            oauthExchangeClientId: validation.oauthExchangeClientId,
-          },
-          req
-        ))
-      ) {
+      const accessTier = await resolveApiKeyAccessTier(
+        user,
+        {
+          billingOwnerType: validation.billingOwnerType,
+          organizationId: validation.organizationId,
+          createdByUserId: validation.createdByUserId,
+          oauthExchangeClientId: validation.oauthExchangeClientId,
+          explicitScopeOnly: validation.explicitScopeOnly,
+        },
+        req
+      );
+      if (accessTier === 'none') {
         req.logger?.warn('API key rejected: apiKeyAccess setting denies this owner', {
           keyId: validation.keyId,
           userId: validation.userId,
@@ -252,7 +257,33 @@ export const apiKeyAuth = (
             endpoint: endpointPath,
           });
         }
-        throw new ForbiddenError(API_KEY_ACCESS_DENIED_MESSAGE);
+        throw new ForbiddenError(API_KEY_ACCESS_DENIED_MESSAGE, { upgrade_url: apiKeyUpgradeUrl() });
+      }
+
+      // Without paid standing an MCP key keeps only its non-spending scopes, at a private ceiling, so a key minted
+      // before a downgrade stops spending on its next request. Everything downstream (route handlers, MCP tools,
+      // publish ceilings) reads the narrowed grant from req.apiKeyInfo.
+      let keyScopes = validation.scopes ?? [];
+      let keyExposureCeiling = validation.exposureCeiling;
+      if (accessTier === 'nonSpending') {
+        const narrowed = narrowKeyToNonSpending(keyScopes);
+        if (
+          decideScopeGate(requiredScopes, narrowed.scopes, staged, alsoRequiredScopes, { explicitScopeOnly: true })
+            .outcome !== 'allow'
+        ) {
+          const routeScopes = [...(requiredScopes ?? []), ...(alsoRequiredScopes ?? [])];
+          const refusedScopes = narrowed.paidScopes.filter(scope => routeScopes.includes(scope));
+          req.logger?.warn('API key rejected: scope requires paid standing', {
+            keyId: validation.keyId,
+            userId: validation.userId,
+            endpoint: endpointPath,
+            paidScopes: narrowed.paidScopes,
+          });
+          throw paidScopesRefusal(refusedScopes.length > 0 ? refusedScopes : narrowed.paidScopes);
+        }
+        keyScopes = narrowed.scopes;
+        keyExposureCeiling = narrowed.exposureCeiling;
+        res.setHeader(API_KEY_SCOPES_HEADER, keyScopes.join(','));
       }
 
       // Subscription trust uses the authenticated owner through the request memo. An API key has no
@@ -272,7 +303,7 @@ export const apiKeyAuth = (
       );
 
       // Admin authority over an API key comes from the key's scope, not from who minted it.
-      if (!apiKeyGrantsAdmin(validation.scopes)) withholdAdminRole(user);
+      if (!apiKeyGrantsAdmin(keyScopes)) withholdAdminRole(user);
 
       // An org-owned key reads org-shared content only through its own grants, resolved live here
       // and attached before the ability below is built from this user (orgApiKeyReach.ts).
@@ -287,7 +318,7 @@ export const apiKeyAuth = (
       req.apiKeyInfo = {
         keyId: validation.keyId!,
         userId: validation.userId,
-        scopes: validation.scopes!,
+        scopes: keyScopes,
         rateLimit,
         ownerUntrusted,
         unpaidAccountLimits,
@@ -299,7 +330,7 @@ export const apiKeyAuth = (
         createdAt: validation.createdAt,
         oauthExchangeClientId: validation.oauthExchangeClientId,
         explicitScopeOnly: validation.explicitScopeOnly,
-        exposureCeiling: validation.exposureCeiling,
+        exposureCeiling: keyExposureCeiling,
         payerStanding: validation.payerStanding,
       };
 
@@ -400,7 +431,7 @@ export const apiKeyAuth = (
 
       req.logger?.info(`API key authenticated user: ${user.id}`, {
         keyId: validation.keyId,
-        scopes: validation.scopes,
+        scopes: keyScopes,
         endpoint: endpointPath,
       });
 

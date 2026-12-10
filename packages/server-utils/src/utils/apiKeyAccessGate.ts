@@ -2,12 +2,20 @@ import {
   CreditHolderType,
   OAUTH_DEVICE_CLIENT_IDS,
   hasDeveloperUserTag,
+  isNonSpendingApiKeyScope,
   type AdminApiKeyAccess,
+  type ApiKeyExposureCeiling,
 } from '@bike4mind/common';
 import { oauthClientRepository } from '@bike4mind/database/models/auth/OAuthClientModel';
 import { adminSettingsRepository } from '@bike4mind/database/models/infra/ops/AdminSettingsModel';
 import { getSettingsMap, getSettingsValue } from '@bike4mind/utils/settings';
 import { ForbiddenError } from './errors';
+import {
+  apiKeyUpgradeUrl,
+  NON_SPENDING_ONLY_MESSAGE,
+  PAID_EXPOSURE_CEILING_MESSAGE,
+  paidScopesRefusal,
+} from './apiKeyNonSpendingScopes';
 import { SubscriptionOwnerType } from '../lib/subscriptions/types';
 import { subscriptionRepository } from '../models/Subscription';
 import { getActiveSubscriptionsForUser, type ActiveSubscriptionsRequest } from '../entitlements/activeSubscriptions';
@@ -190,6 +198,63 @@ export async function assertApiKeyAccessAllowed(
 ): Promise<void> {
   if (!(await isApiKeyAccessAllowed(user, billing, req))) {
     throw new ForbiddenError(API_KEY_ACCESS_DENIED_MESSAGE);
+  }
+}
+
+/**
+ * What an API key of this owner may do right now. `full`: every scope it holds. `nonSpending`: the paid-only
+ * switch refuses the owner, but an MCP key may still use its non-spending scopes
+ * (`NON_SPENDING_API_KEY_SCOPES`) with a private exposure ceiling. `none`: refused outright.
+ * `explicitScopeOnly` and `oauthExchangeClientId` are trusted key metadata, never request input.
+ */
+export type ApiKeyAccessTier = 'full' | 'nonSpending' | 'none';
+
+export type ApiKeyAccessTierRef = ApiKeyBillingRef & { explicitScopeOnly?: boolean };
+
+export async function resolveApiKeyAccessTier(
+  user: ApiKeyAccessUser,
+  key?: ApiKeyAccessTierRef,
+  req?: ActiveSubscriptionsRequest
+): Promise<ApiKeyAccessTier> {
+  if (await isApiKeyAccessAllowed(user, key, req)) return 'full';
+  // An exchange key's unpaid access is its OAuth client's call (`unpaidAccountsAllowed`), decided above.
+  if (!key?.explicitScopeOnly || key.oauthExchangeClientId) return 'none';
+  return (await readMode()) === 'paid' ? 'nonSpending' : 'none';
+}
+
+function accessDenied(message: string): ForbiddenError {
+  return new ForbiddenError(message, { upgrade_url: apiKeyUpgradeUrl() });
+}
+
+export type MintedKeyShape = {
+  scopes: readonly string[];
+  explicitScopeOnly?: boolean;
+  exposureCeiling?: ApiKeyExposureCeiling;
+};
+
+/**
+ * The mint half of the per-scope switch: a full-tier owner mints anything, a nonSpending one only an MCP key whose
+ * scopes are all non-spending and whose ceiling is private (absent defaults to private at mint). The request half
+ * is apiKeyAuth, through `narrowKeyToNonSpending` (apiKeyNonSpendingScopes.ts).
+ */
+export async function assertApiKeyMintAllowed(
+  user: ApiKeyAccessUser,
+  billing: ApiKeyBillingRef | undefined,
+  key: MintedKeyShape,
+  req?: ActiveSubscriptionsRequest
+): Promise<void> {
+  const tier = await resolveApiKeyAccessTier(user, { ...billing, explicitScopeOnly: key.explicitScopeOnly }, req);
+  if (tier === 'full') return;
+  if (tier === 'none') {
+    // Point a refused non-MCP mint at the MCP key it could still have.
+    const mcpKeyWouldPass = !key.explicitScopeOnly && !billing?.oauthExchangeClientId && (await readMode()) === 'paid';
+    throw accessDenied(mcpKeyWouldPass ? NON_SPENDING_ONLY_MESSAGE : API_KEY_ACCESS_DENIED_MESSAGE);
+  }
+
+  const paidScopes = key.scopes.filter(scope => !isNonSpendingApiKeyScope(scope));
+  if (paidScopes.length > 0) throw paidScopesRefusal(paidScopes);
+  if (key.exposureCeiling !== undefined && key.exposureCeiling !== 'private') {
+    throw accessDenied(PAID_EXPOSURE_CEILING_MESSAGE);
   }
 }
 

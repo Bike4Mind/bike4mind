@@ -30,7 +30,7 @@ import {
   isKnownApiKeyScope,
 } from '@bike4mind/server-utils/app/constants/apiKeyScopes';
 import { resolveApiKeyScopeAccess } from '@server/entitlements/apiKeyScopeAccess';
-import { assertApiKeyAccessAllowed } from '@bike4mind/server-utils/utils/apiKeyAccessGate';
+import { assertApiKeyMintAllowed } from '@bike4mind/server-utils/utils/apiKeyAccessGate';
 import { refreshSignupRiskScore } from '@server/auth/signupRiskScore';
 import { requireStepUp } from '@server/auth/stepUp';
 import { requestRiskEvidenceRefresh } from '@bike4mind/server-utils/auth/riskEvidence';
@@ -204,10 +204,12 @@ const handler = baseApi({
     }
 
     // The admin paid-only switch, after the org check so an unauthorized caller learns nothing
-    // about an org's plan. The same gate re-runs on every use of the key (apiKeyAuth).
-    await assertApiKeyAccessAllowed(
+    // about an org's plan. Without paid standing only a non-spending MCP key passes. The same
+    // gate re-runs on every use of the key (apiKeyAuth).
+    await assertApiKeyMintAllowed(
       req.user,
       organizationId ? { billingOwnerType: CreditHolderType.Organization, organizationId } : undefined,
+      { scopes: requestedScopes, explicitScopeOnly: explicitScopeOnly === true, exposureCeiling },
       req
     );
 

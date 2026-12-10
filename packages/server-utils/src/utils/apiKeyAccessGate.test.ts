@@ -38,6 +38,7 @@ const setMode = (mode: string | undefined) =>
   getSettingsMapMock.mockResolvedValue(mode === undefined ? {} : { apiKeyAccess: mode });
 
 let gate: typeof import('./apiKeyAccessGate');
+let nonSpending: typeof import('./apiKeyNonSpendingScopes');
 let plans: typeof import('../lib/userSubscriptions/constants');
 // Re-read after vi.resetModules(): this package inlines @bike4mind/common, so the gate throws the
 // fresh module's class and a top-level import would fail toBeInstanceOf.
@@ -53,6 +54,7 @@ beforeEach(async () => {
   findPlanHolderOrgIds.mockResolvedValue([]);
   findActiveSubscriptionsByOwners.mockResolvedValue([]);
   gate = await import('./apiKeyAccessGate');
+  nonSpending = await import('./apiKeyNonSpendingScopes');
   plans = await import('../lib/userSubscriptions/constants');
   ({ ForbiddenError } = await import('@bike4mind/common'));
 });
@@ -486,6 +488,98 @@ describe('assertApiKeyAccessAllowed', () => {
   it('resolves for a paying subscriber', async () => {
     findActiveUserSubscriptions.mockResolvedValue([{ priceId: plans.PROFESSIONAL_PRICE_ID }]);
     await expect(gate.assertApiKeyAccessAllowed(USER)).resolves.toBeUndefined();
+  });
+});
+
+const NON_SPENDING = ['me:read', 'notebooks:read', 'files:read', 'projects:read', 'datalake:read', 'artifacts:publish'];
+const SPENDING = ['ai:chat', 'ai:generate', 'ai:decide', 'datalake:query', 'agents:write', 'functions:invoke'];
+const payingUser = () => findActiveUserSubscriptions.mockResolvedValue([{ priceId: plans.PROFESSIONAL_PRICE_ID }]);
+
+describe('resolveApiKeyAccessTier', () => {
+  it('gives a paying owner the full tier', async () => {
+    payingUser();
+    expect(await gate.resolveApiKeyAccessTier(USER, { explicitScopeOnly: true })).toBe('full');
+  });
+
+  it('gives a free owner the non-spending tier on an MCP key under paid mode', async () => {
+    expect(await gate.resolveApiKeyAccessTier(USER, { explicitScopeOnly: true })).toBe('nonSpending');
+  });
+
+  it('refuses a free owner a non-MCP key', async () => {
+    expect(await gate.resolveApiKeyAccessTier(USER)).toBe('none');
+  });
+
+  it('refuses a free owner an MCP key when the switch is disabled', async () => {
+    setMode('disabled');
+    expect(await gate.resolveApiKeyAccessTier(USER, { explicitScopeOnly: true })).toBe('none');
+  });
+
+  it('leaves an exchange key to its OAuth client', async () => {
+    findByClientIds.mockResolvedValue(new Map([['client-1', { unpaidAccountsAllowed: false }]]));
+    expect(
+      await gate.resolveApiKeyAccessTier(USER, { explicitScopeOnly: true, oauthExchangeClientId: 'client-1' })
+    ).toBe('none');
+  });
+});
+
+describe('assertApiKeyMintAllowed', () => {
+  beforeEach(() => vi.stubEnv('APP_URL', ''));
+  afterEach(() => vi.unstubAllEnvs());
+  const refusal = (promise: Promise<void>) => promise.catch((error: unknown) => error);
+
+  it('lets a free owner mint an MCP key with every non-spending scope and a private ceiling', async () => {
+    await expect(
+      gate.assertApiKeyMintAllowed(USER, undefined, {
+        scopes: NON_SPENDING,
+        explicitScopeOnly: true,
+        exposureCeiling: 'private',
+      })
+    ).resolves.toBeUndefined();
+    await expect(
+      gate.assertApiKeyMintAllowed(USER, undefined, { scopes: ['me:read'], explicitScopeOnly: true })
+    ).resolves.toBeUndefined();
+  });
+
+  it.each(SPENDING)('refuses a free owner %s with the upgrade link', async scope => {
+    const error = await refusal(
+      gate.assertApiKeyMintAllowed(USER, undefined, { scopes: ['me:read', scope], explicitScopeOnly: true })
+    );
+    expect(error).toBeInstanceOf(ForbiddenError);
+    expect((error as InstanceType<typeof ForbiddenError>).additionalInfo).toEqual({
+      paid_scopes: [scope],
+      upgrade_url: '/subscribe',
+    });
+  });
+
+  it.each(['organization', 'public'] as const)('refuses a free owner a %s ceiling', async exposureCeiling => {
+    const error = await refusal(
+      gate.assertApiKeyMintAllowed(USER, undefined, { scopes: ['me:read'], explicitScopeOnly: true, exposureCeiling })
+    );
+    expect((error as Error).message).toBe(nonSpending.PAID_EXPOSURE_CEILING_MESSAGE);
+  });
+
+  it('points a free owner minting a non-MCP key at an MCP key', async () => {
+    const error = await refusal(gate.assertApiKeyMintAllowed(USER, undefined, { scopes: ['me:read'] }));
+    expect((error as Error).message).toBe(nonSpending.NON_SPENDING_ONLY_MESSAGE);
+  });
+
+  it('refuses everything when the switch is disabled', async () => {
+    setMode('disabled');
+    const error = await refusal(
+      gate.assertApiKeyMintAllowed(USER, undefined, { scopes: ['me:read'], explicitScopeOnly: true })
+    );
+    expect((error as Error).message).toBe(gate.API_KEY_ACCESS_DENIED_MESSAGE);
+  });
+
+  it('lets a paying owner mint spending scopes and a public ceiling', async () => {
+    payingUser();
+    await expect(
+      gate.assertApiKeyMintAllowed(USER, undefined, {
+        scopes: [...NON_SPENDING, ...SPENDING],
+        explicitScopeOnly: true,
+        exposureCeiling: 'public',
+      })
+    ).resolves.toBeUndefined();
   });
 });
 
