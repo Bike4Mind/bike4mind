@@ -2,7 +2,12 @@ package com.bike4mind.app.ui
 
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
+import android.os.TransactionTooLargeException
+import androidx.compose.ui.platform.ClipEntry
+import androidx.compose.ui.platform.Clipboard
+import androidx.compose.ui.platform.NativeClipboard
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.SemanticsNodeInteraction
@@ -15,9 +20,12 @@ import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
+import com.bike4mind.app.R
 import com.bike4mind.kit.chat.ChatState
 import com.bike4mind.kit.sessions.Quest
 import com.bike4mind.kit.sessions.QuestStatus
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -136,5 +144,45 @@ class MessageActionsTest {
         compose.onNodeWithTag("message-user").performTouchInput { longClick() }
         compose.onNodeWithTag("message-menu-copy").assertExists()
         compose.onAllNodesWithTag("message-menu-select").assertCountEquals(0)
+    }
+
+    @Test
+    fun aLegacyReplyWithNoStatusOffersCopyAndShare() {
+        show(status = QuestStatus.LEGACY)
+        assertEquals(listOf("Copy", "Share"), actionsOf("message-assistant").labels())
+    }
+
+    private val tooLarge = RuntimeException(TransactionTooLargeException())
+
+    private fun refusingActions(problems: MutableList<String>, clipboard: Clipboard = RefusingClipboard(tooLarge)) =
+        MessageActions(
+            object : ContextWrapper(app) {
+                override fun startActivity(intent: Intent?) = throw tooLarge
+            },
+            clipboard,
+            CoroutineScope(Dispatchers.Unconfined),
+        ) { problems += it }
+
+    @Test
+    fun aShareTheSystemRefusesBecomesAMessageNotACrash() {
+        val problems = mutableListOf<String>()
+        refusingActions(problems).share("x".repeat(10))
+        assertEquals(listOf(app.getString(R.string.message_too_large)), problems)
+    }
+
+    @Test
+    fun aCopyTheSystemRefusesBecomesAMessageNotACrash() {
+        val problems = mutableListOf<String>()
+        refusingActions(problems).copy("x".repeat(10))
+        assertEquals(listOf(app.getString(R.string.message_too_large)), problems)
+    }
+
+    private class RefusingClipboard(private val failure: RuntimeException) : Clipboard {
+        override val nativeClipboard: NativeClipboard
+            get() = RuntimeEnvironment.getApplication().getSystemService(ClipboardManager::class.java)
+
+        override suspend fun getClipEntry(): ClipEntry? = null
+
+        override suspend fun setClipEntry(clipEntry: ClipEntry?) = throw failure
     }
 }

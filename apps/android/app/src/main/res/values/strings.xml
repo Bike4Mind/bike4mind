@@ -70,6 +70,7 @@
     <string name="message_select_done">Done</string>
     <string name="message_actions_label">Show message actions</string>
     <string name="message_share_no_app">No app on this device can share text.</string>
+    <string name="message_too_large">This text is too long to copy or share.</string>
     <string name="chat_copied">Copied</string>
     <string name="chat_more_options">More options</string>
     <string name="transcript_copy">Copy transcript</string>

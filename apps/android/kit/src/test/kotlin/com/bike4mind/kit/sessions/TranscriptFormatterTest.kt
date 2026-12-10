@@ -35,24 +35,46 @@ class TranscriptFormatterTest {
             listOf(
                 quest("empty", "  "),
                 quest("none", null),
-                quest("failed", "partial", status = QuestStatus.STOPPED),
                 quest("errored", "boom", type = "error"),
+                quest("system", "note", type = "system"),
+                quest("oob", "aside", type = "oob"),
             ),
             partial = false,
         )
-        assertEquals("# T\n\nYou:\n\nempty\n\nYou:\n\nnone\n\nYou:\n\nfailed\n\nYou:\n\nerrored", text)
+        assertEquals(
+            "# T\n\nYou:\n\nempty\n\nYou:\n\nnone\n\nYou:\n\nerrored\n\nYou:\n\nsystem\n\nYou:\n\noob",
+            text,
+        )
     }
 
     @Test
-    fun turnsStillInFlightOrAwaitingApprovalAreLeftOutWhole() {
+    fun stoppedLegacyAndParkedTurnsAreExportedWithTheirReply() {
         val action = PendingAction("tool", emptyMap(), 0L)
+        val text = TranscriptFormatter.format(
+            "T",
+            listOf(
+                quest("stopped", "half", status = QuestStatus.STOPPED),
+                quest("old", "kept", status = QuestStatus.LEGACY),
+                quest("parked", "asked", pendingAction = action),
+                quest("spoken", "heard", type = "voice_transcript"),
+            ),
+            partial = false,
+        )
+        assertEquals(
+            "# T\n\nYou:\n\nstopped\n\nAssistant:\n\nhalf\n\nYou:\n\nold\n\nAssistant:\n\nkept" +
+                "\n\nYou:\n\nparked\n\nAssistant:\n\nasked\n\nYou:\n\nspoken\n\nAssistant:\n\nheard",
+            text,
+        )
+    }
+
+    @Test
+    fun turnsStillInFlightAreLeftOutWhole() {
         val text = TranscriptFormatter.format(
             "T",
             listOf(
                 quest("running", "so far", status = QuestStatus.RUNNING),
                 quest("pending", null, status = QuestStatus.PENDING),
                 quest("unknown", "x", status = QuestStatus.UNKNOWN),
-                quest("parked", "x", pendingAction = action),
             ),
             partial = false,
         )
@@ -98,9 +120,19 @@ class TranscriptFormatterTest {
     fun shareableReplyMatchesTheExportRule() {
         assertEquals("Hello", quest().shareableReply)
         assertNull(quest(status = QuestStatus.RUNNING).shareableReply)
-        assertNull(quest(status = QuestStatus.STOPPED).shareableReply)
+        assertNull(quest(status = QuestStatus.UNKNOWN).shareableReply)
+        assertNull(quest(type = "system").shareableReply)
         assertNull(quest(reply = " \n").shareableReply)
-        assertNull(quest(pendingAction = PendingAction("tool", emptyMap(), 0L)).shareableReply)
+        assertEquals("Hello", quest(status = QuestStatus.STOPPED).shareableReply)
+        assertEquals("Hello", quest(status = QuestStatus.LEGACY).shareableReply)
+        assertEquals("Hello", quest(pendingAction = PendingAction("tool", emptyMap(), 0L)).shareableReply)
+    }
+
+    @Test
+    fun theDefaultCapIsTheBinderSafeOne() {
+        val text = TranscriptFormatter.format("T", List(30) { quest("p$it", "x".repeat(2_000)) }, partial = false)
+        assertTrue(text.length <= TranscriptFormatter.MAX_CHARS)
+        assertTrue(TranscriptFormatter.PARTIAL_NOTE in text)
     }
 
     @Test

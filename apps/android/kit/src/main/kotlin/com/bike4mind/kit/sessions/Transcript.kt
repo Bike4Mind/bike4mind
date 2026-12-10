@@ -5,14 +5,21 @@ data class TranscriptExport(val title: String, val quests: List<Quest>, val part
 
 /**
  * Plain text for Copy/Share transcript: a `# <title>` heading, then `You:` / `Assistant:` sections with the
- * markdown kept as written. Must stay identical to the iOS TranscriptExport in apps/ios B4MKit Sessions, apart
- * from the partial line, which only this client writes.
+ * markdown kept as written. Shaped with the iOS TranscriptExport in apps/ios B4MKit Sessions (branch
+ * feat/ios-transcript-export until it merges); two differences: only this client writes the partial line, and a
+ * turn awaiting approval is exported here (see [Quest.settled]) where iOS leaves it out.
  */
 object TranscriptFormatter {
     const val PARTIAL_NOTE = "_Partial transcript: later messages are not included._"
 
-    /** [maxChars] keeps the text within what a clipboard entry or share intent can carry. */
-    fun format(title: String, quests: List<Quest>, partial: Boolean, maxChars: Int = 300_000): String {
+    /**
+     * A share intent carries the text about three times in one binder transaction (EXTRA_TEXT, the ClipData
+     * startActivity mirrors it into, and the chooser wrapping both), at 2 bytes a char: 50k chars is ~300 KB of
+     * the ~1 MB binder buffer.
+     */
+    const val MAX_CHARS = 50_000
+
+    fun format(title: String, quests: List<Quest>, partial: Boolean, maxChars: Int = MAX_CHARS): String {
         val heading = "# " + heading(title)
         val sections = quests.filter { it.settled }.flatMap { quest ->
             listOfNotNull(

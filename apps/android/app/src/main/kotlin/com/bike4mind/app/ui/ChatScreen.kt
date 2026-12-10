@@ -59,38 +59,14 @@ import com.bike4mind.app.capture.PickedFile
 import com.bike4mind.kit.capture.readyFileIds
 import com.bike4mind.kit.chat.ChatError
 import com.bike4mind.kit.feedback.Haptic
-import com.bike4mind.kit.sessions.TranscriptFormatter
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.launch
+import com.bike4mind.kit.sessions.TranscriptExporter
 
 class ChatViewModel(graph: AppGraph, sessionId: String?) : ViewModel() {
     val controller = graph.chat(sessionId, viewModelScope).also { it.start() }
-    private val sessions = graph.sessions
-    private val _transcriptBusy = MutableStateFlow(false)
-    val transcriptBusy: StateFlow<Boolean> = _transcriptBusy
+    val transcript = TranscriptExporter(viewModelScope) { graph.sessions.transcriptExport(it) }
     val attachments = graph.composerAttachments(viewModelScope)
     val dictation = graph.dictation(viewModelScope)
     internal val startedSession = StartedSessionLatch()
-
-    /** Fetches every turn from the server, past the ones the chat list has loaded, and formats them. */
-    fun exportTranscript(sessionId: String, onReady: (String) -> Unit, onFailed: () -> Unit) {
-        if (_transcriptBusy.value) return
-        _transcriptBusy.value = true
-        viewModelScope.launch {
-            try {
-                val export = sessions.transcriptExport(sessionId)
-                onReady(TranscriptFormatter.format(export.title, export.quests, export.partial))
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                onFailed()
-            } finally {
-                _transcriptBusy.value = false
-            }
-        }
-    }
 
     override fun onCleared() {
         controller.stop()
@@ -127,7 +103,8 @@ fun ChatScreen(
     val state by model.controller.state.collectAsStateWithLifecycle()
     val attachments by model.attachments.state.collectAsStateWithLifecycle()
     val dictation by model.dictation.state.collectAsStateWithLifecycle()
-    val transcriptBusy by model.transcriptBusy.collectAsStateWithLifecycle()
+    val transcriptBusy by model.transcript.busy.collectAsStateWithLifecycle()
+    val transcriptResult by model.transcript.result.collectAsStateWithLifecycle()
     var draft by rememberSaveable(stateSaver = TextFieldValue.Saver) { mutableStateOf(caretAtEnd(composeDraft.orEmpty())) }
     // Saved so a rotation does not pull the keyboard back up after the user dismissed it.
     var focusComposer by rememberSaveable { mutableStateOf(composeDraft != null) }
@@ -140,6 +117,17 @@ fun ChatScreen(
     }
     var problem by remember { mutableStateOf<String?>(null) }
     val messageActions = rememberMessageActions(onProblem = { problem = it })
+    val transcriptFailed = stringResource(R.string.transcript_load_failed)
+    val transcriptShareTitle = stringResource(R.string.transcript_share)
+    LaunchedEffect(transcriptResult) {
+        val result = transcriptResult ?: return@LaunchedEffect
+        when (result) {
+            is TranscriptExporter.Result.Ready ->
+                if (result.share) messageActions.share(result.text, transcriptShareTitle) else messageActions.copy(result.text)
+            TranscriptExporter.Result.Failed -> problem = transcriptFailed
+        }
+        model.transcript.consume(result)
+    }
     var offeredScan by remember { mutableStateOf<Pair<PickedFile, String>?>(null) }
     var handoff by remember { mutableStateOf<Pair<PickedFile, String>?>(null) }
     val list = rememberLazyListState()
@@ -174,12 +162,10 @@ fun ChatScreen(
                 },
                 actions = {
                     state.sessionId?.let { id ->
-                        val failed = stringResource(R.string.transcript_load_failed)
-                        val shareTitle = stringResource(R.string.transcript_share)
                         ChatOverflowMenu(
                             busy = transcriptBusy,
-                            onCopy = { model.exportTranscript(id, messageActions::copy) { problem = failed } },
-                            onShare = { model.exportTranscript(id, { messageActions.share(it, shareTitle) }) { problem = failed } },
+                            onCopy = { model.transcript.export(id, share = false) },
+                            onShare = { model.transcript.export(id, share = true) },
                         )
                     }
                 },

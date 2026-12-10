@@ -148,7 +148,7 @@ internal fun Turn(
                 modifier = Modifier.testTag("chat-failed-turn"),
                 retryTag = "chat-failed-turn-retry-btn",
             )
-            reply.isNullOrEmpty() && !turn.status.isTerminal -> PendingReplyIndicator()
+            reply.isNullOrEmpty() && !turn.settled -> PendingReplyIndicator()
             reply != null -> {
                 val shareable = turn.shareableReply
                 var selecting by rememberSaveable(turn.id) { mutableStateOf(false) }

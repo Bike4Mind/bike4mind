@@ -33,6 +33,7 @@ import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.semantics
 import com.bike4mind.app.R
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 
@@ -47,11 +48,21 @@ class MessageActions internal constructor(
     private val scope: CoroutineScope,
     private val onProblem: (String) -> Unit,
 ) {
+    // Text past the binder buffer fails as a RuntimeException wrapping TransactionTooLargeException.
     fun copy(text: String) {
-        scope.launch { clipboard.setClipEntry(ClipEntry(ClipData.newPlainText(context.getString(R.string.app_name), text))) }
-        // Android 13 and later confirm a copy themselves; a second announcement would double up.
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
-            Toast.makeText(context, R.string.chat_copied, Toast.LENGTH_SHORT).show()
+        scope.launch {
+            try {
+                clipboard.setClipEntry(ClipEntry(ClipData.newPlainText(context.getString(R.string.app_name), text)))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: RuntimeException) {
+                onProblem(context.getString(R.string.message_too_large))
+                return@launch
+            }
+            // Android 13 and later confirm a copy themselves; a second announcement would double up.
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+                Toast.makeText(context, R.string.chat_copied, Toast.LENGTH_SHORT).show()
+            }
         }
     }
 
@@ -60,6 +71,8 @@ class MessageActions internal constructor(
             context.startActivity(shareTextIntent(text, chooserTitle))
         } catch (_: ActivityNotFoundException) {
             onProblem(context.getString(R.string.message_share_no_app))
+        } catch (_: RuntimeException) {
+            onProblem(context.getString(R.string.message_too_large))
         }
     }
 }
