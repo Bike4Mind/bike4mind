@@ -380,6 +380,11 @@ export class ProductionsService {
     });
   }
 
+  /** A director tool call changed the production, so its list poster is read again. */
+  forgetPoster(id: string): void {
+    this.posters.delete(id);
+  }
+
   variation(request: ProductionVariation): Promise<ProductionsResult<ProductionDetail>> {
     return settle(async () => toDetail(await this.connect().productions.createFromBody(request.body)));
   }

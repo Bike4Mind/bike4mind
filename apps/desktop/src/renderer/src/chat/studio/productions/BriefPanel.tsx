@@ -78,20 +78,26 @@ export function BriefPanel({
   api,
   detail,
   onSaved,
+  paused = false,
 }: {
   api: Pick<ProductionsApi, 'updateBrief' | 'libraryImages' | 'image'>;
   detail: ProductionDetail;
   onSaved: (next: ProductionDetail) => void;
+  paused?: boolean;
 }) {
   const {
     value: brief,
     set,
     status,
-  } = useFieldAutosave(detail.brief, async next => {
-    const result = await api.updateBrief({ id: detail.id, brief: next });
-    if (result.ok) onSaved(result.value);
-    return result;
-  });
+  } = useFieldAutosave(
+    detail.brief,
+    async next => {
+      const result = await api.updateBrief({ id: detail.id, brief: next });
+      if (result.ok) onSaved(result.value);
+      return result;
+    },
+    paused
+  );
   const layout = BRIEF_LAYOUTS[detail.template] ?? AD_LAYOUT;
   const { pick, picker } = useLibraryPicker(api);
 
