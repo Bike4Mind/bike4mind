@@ -583,7 +583,9 @@ describe('keyless', () => {
       expect(res.headers['www-authenticate']).toBeUndefined();
       expect(res.json).toMatchObject({ jsonrpc: '2.0', id: 1, result: { isError: true } });
       const text = res.json.result.content[0].text as string;
-      expect(text).toContain('claude mcp add --transport http bike4mind https://localhost:3000/mcp --header');
+      expect(text).toContain(
+        'claude mcp add --transport http bike4mind https://localhost:3000/mcp --scope user --header'
+      );
       expect(mockRegister).not.toHaveBeenCalled();
     },
     60_000

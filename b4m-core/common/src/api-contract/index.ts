@@ -3,7 +3,11 @@ export * from './defineEndpoint';
 export * from './deprecation';
 export * from './clientVersion';
 export { chatContract } from './contracts/chat.contract';
-export { startAgentExecutionContract, getAgentExecutionContract } from './contracts/agentExecutions.contract';
+export {
+  startAgentExecutionContract,
+  getAgentExecutionContract,
+  cancelAgentExecutionContract,
+} from './contracts/agentExecutions.contract';
 export { sessionUpdateContract } from './contracts/sessionUpdate.contract';
 export { sessionGetContract } from './contracts/sessionGet.contract';
 export { sessionDeleteContract } from './contracts/sessionDelete.contract';

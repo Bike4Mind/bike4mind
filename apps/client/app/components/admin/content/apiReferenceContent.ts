@@ -141,7 +141,7 @@ the [generated API docs](/api/v1/docs) (raw spec: \`/api/v1/openapi.json\`, whic
 use to build a typed client). They are deliberately not repeated here, so the two cannot disagree.
 
 - Chat and quests: \`/api/chat\`, \`/api/v1/quests/{id}\`, \`/api/v1/quests/{id}/files\`,
-  \`/api/v1/agent-executions[/{id}]\`, \`/api/v1/delegations[/{id}]\`,
+  \`/api/v1/agent-executions[/{id}[/cancel]]\`, \`/api/v1/delegations[/{id}]\`,
   \`/api/v1/obligations\` (hand off, list), \`/api/v1/obligations/{id}\` (get, correct + confirm)
 - Sessions: \`/api/v1/sessions\`, \`/api/v1/sessions/{id}\`, \`/api/sessions/{id}\`, \`/api/v1/sessions/{id}/clone\`,
   \`/api/v1/sessions/{id}/files\`, \`/api/v1/sessions/semantic-search\`,
@@ -150,6 +150,8 @@ use to build a typed client). They are deliberately not repeated here, so the tw
   \`/api/v1/artifacts/{id}/versions[/{version}]\` (list, create, get), \`/api/v1/artifacts/search\`,
   \`/api/v1/artifacts/types\`, \`/api/v1/artifacts/{id}/publish\` (publish, unpublish),
   \`/api/v1/artifacts/{id}/republish\`
+- Installed apps (desktop, JWT only): \`/api/v1/installed-apps\` (install, list),
+  \`/api/v1/installed-apps/{appId}\` (revoke), \`/api/v1/installed-apps/{appId}/bundle\`
 - Published pages: \`/api/v1/published-pages\` (list), \`/api/v1/published-pages/uploads\` and
   \`.../uploads/{draft_id}/finalize\` (publish a bundle), \`/api/v1/published-pages/{public_id}\` (get, update,
   delete), \`.../{public_id}/share-links[/{link_id}]\`, \`.../{public_id}/restore\`,

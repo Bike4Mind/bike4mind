@@ -8,6 +8,7 @@ export const SENSITIVE_ROLE_PERMISSIONS = [
   'users:export',
   'logs:read_restricted',
   'orgs:manage',
+  'identity:manage',
 ] as const satisfies readonly AdminPermissionId[];
 
 export const isSensitivePermission = (id: AdminPermissionId): boolean =>

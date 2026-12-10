@@ -9,6 +9,7 @@ import {
   DEFAULT_DEVICE_LINK_CONFIG,
   evaluateDeviceLinks,
   liveDeviceLinkReaders,
+  measureDeviceNetworkSpread,
 } from '../autoContainment/deviceLinkEvaluation';
 import type { AbuseAssessmentGroupEvidenceSource } from './abuseAssessment';
 
@@ -16,7 +17,9 @@ import type { AbuseAssessmentGroupEvidenceSource } from './abuseAssessment';
  * Group evidence for an abuse assessment from what the detection's accounts signed up and paid with:
  * the accounts sharing their signup IP or card (and whether any is already blocked), an OAuth signup
  * that landed on another account's notebook, banned accounts used from the same uncommon device
- * (the ban-evasion device rule, autoContainment/deviceLinkEvaluation.ts, at the configured policy), the
+ * (the ban-evasion device rule, autoContainment/deviceLinkEvaluation.ts, at the configured policy), how
+ * many of the detection's own accounts signed in from one uncommon device (the same spread measure as
+ * the Detections case brief, ../detectionCaseBrief/loadCaseBriefs.ts, at the configured threshold), the
  * turn that settled furthest above its credit hold, and how and from what network they signed up.
  * Counts and flags only; members are referenced by the assessment's own refs, so no id, IP or email
  * reaches the provider.
@@ -24,7 +27,7 @@ import type { AbuseAssessmentGroupEvidenceSource } from './abuseAssessment';
 
 export const LINKED_ACCOUNT_EVIDENCE_SOURCE = 'linkedAccounts';
 /** Bump when a signal is added, removed or changes meaning. */
-export const LINKED_ACCOUNT_EVIDENCE_VERSION = 2;
+export const LINKED_ACCOUNT_EVIDENCE_VERSION = 3;
 
 const HOUR_MS = 60 * 60 * 1000;
 // How far back a settlement above its hold counts; young-account abuse lands within days.
@@ -39,6 +42,8 @@ export type LinkedAccountEvidenceDeps = {
   largestSettlementOverHold: typeof usageEventRepository.largestSettlementOverHold;
   /** Per member, the banned accounts it shares an uncommon, corroborated device with. */
   bannedDeviceLinks: (ids: string[]) => Promise<Map<string, { blockedUserId: string; hoursApart: number | null }[]>>;
+  /** For each uncommon device two or more of these accounts signed in from, the accounts on it. */
+  membersSharingDevices: (ids: string[]) => Promise<string[][]>;
   now: () => Date;
 };
 
@@ -63,8 +68,41 @@ export const liveLinkedAccountEvidenceDeps: LinkedAccountEvidenceDeps = {
     );
     return new Map([...results].map(([id, result]) => [id, result.linked ? result.matches : []]));
   },
+  membersSharingDevices: async ids => {
+    const [config, rows] = await Promise.all([loadAutoContainmentConfig(), loadDeviceLinkAccounts(ids)]);
+    const members = rows.map(row => ({ userId: row.userId, deviceKeys: userService.deviceKeysOf(row.devices) }));
+    const keys = new Set(groupMembersByDevice(members, () => false).keys());
+    if (keys.size === 0) return [];
+    const spread = await measureDeviceNetworkSpread(
+      rows.flatMap(row => row.devices),
+      keys,
+      config.deviceLinkCommonNetworks,
+      liveDeviceLinkReaders
+    );
+    return [
+      ...groupMembersByDevice(members, key => (spread.get(key) ?? 0) >= config.deviceLinkCommonNetworks).values(),
+    ];
+  },
   now: () => new Date(),
 };
+
+/**
+ * Device keys that two or more of the accounts signed in from, with the accounts on each. A common
+ * device (a stock phone or browser build seen across many networks) says nothing about ownership, so
+ * `isCommon` drops it; an unmeasured key reads as common (measureDeviceNetworkSpread).
+ */
+export function groupMembersByDevice(
+  members: readonly { userId: string; deviceKeys: readonly string[] }[],
+  isCommon: (key: string) => boolean
+): Map<string, string[]> {
+  const byKey = new Map<string, Set<string>>();
+  for (const { userId, deviceKeys } of members) {
+    for (const key of deviceKeys) byKey.set(key, (byKey.get(key) ?? new Set()).add(userId));
+  }
+  return new Map(
+    [...byKey].filter(([key, userIds]) => userIds.size >= 2 && !isCommon(key)).map(([key, ids]) => [key, [...ids]])
+  );
+}
 
 type Signal = AbuseAssessmentGroupEvidence['signals'][number];
 
@@ -125,6 +163,14 @@ export async function buildLinkedAccountEvidence(
       return null;
     });
 
+  const sharedDevices = await deps
+    .membersSharingDevices(ids)
+    .then(groups => groups.map(group => group.filter(id => members.has(id))))
+    .catch(error => {
+      Logger.warn('Shared-device evidence unavailable for the assessment', error);
+      return null;
+    });
+
   const signals: Signal[] = [
     { key: 'maxSameSignupIpAccounts', value: Math.max(0, ...signupIpLinks.map(links => links.length)) },
     {
@@ -145,6 +191,12 @@ export async function buildLinkedAccountEvidence(
     },
     // Hours between a member's signup and the closest banned account on the same device.
     { key: 'hoursToBannedSameDeviceAccount', value: deviceLinks && minOf(deviceLinks.map(match => match.hoursApart)) },
+    // The detection's own accounts on one uncommon device: the most on any one, and how many share any.
+    {
+      key: 'maxAccountsOnOneDevice',
+      value: sharedDevices && Math.max(0, ...sharedDevices.map(group => group.length)),
+    },
+    { key: 'accountsOnSharedDevice', value: sharedDevices && new Set(sharedDevices.flat()).size },
     {
       key: 'maxSettlementOverHoldRatio',
       value: settlements.length > 0 ? Math.round(Math.max(...settlements.map(s => s.ratio)) * 100) / 100 : null,

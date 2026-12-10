@@ -23,11 +23,49 @@ export function unreadShellParts(script: string): string[] {
 export const withoutQuotes = (part: string): string => part.replace(/["'\\]/g, '');
 
 /**
+ * `part` split into the words the shell passes on: quotes and backslashes removed, but a quoted word kept
+ * whole, so `git -C "my repo" push` reads `my repo` as -C's value rather than `repo` as git's subcommand.
+ * An unclosed quote runs to the end of the part.
+ */
+export function shellWords(part: string): string[] {
+  const words: string[] = [];
+  let word = '';
+  let inWord = false;
+  let quote: '"' | "'" | null = null;
+  for (let index = 0; index < part.length; index += 1) {
+    const char = part[index];
+    if (quote === "'") {
+      if (char === "'") quote = null;
+      else word += char;
+    } else if (char === '\\') {
+      index += 1;
+      word += part[index] ?? '';
+      inWord = true;
+    } else if (quote === '"') {
+      if (char === '"') quote = null;
+      else word += char;
+    } else if (char === '"' || char === "'") {
+      quote = char;
+      inWord = true;
+    } else if (/\s/.test(char)) {
+      if (inWord) words.push(word);
+      word = '';
+      inWord = false;
+    } else {
+      word += char;
+      inWord = true;
+    }
+  }
+  if (inWord) words.push(word);
+  return words;
+}
+
+/**
  * A part as the readable path names it to a rule: leading assignments and wrappers (`env X=1`, `nice`,
  * `command`) dropped, and git's global options (`git -C . push`) stepped past to the subcommand.
  */
 export function normalizedPart(part: string): string {
-  const { invoked } = commandWords(withoutQuotes(part));
+  const { invoked } = commandWords(shellWords(part));
   const subcommand = gitSubcommandIndex(invoked);
   const words = subcommand > 1 ? ['git', ...invoked.slice(subcommand)] : invoked;
   return words.join(' ');

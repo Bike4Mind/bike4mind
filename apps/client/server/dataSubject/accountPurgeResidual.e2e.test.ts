@@ -50,6 +50,7 @@ vi.mock('@bike4mind/server-utils/services/cdn/invalidateRouterCdn', async import
 vi.mock('@bike4mind/server-utils/utils/storage/index', async importOriginal => ({
   ...(await importOriginal<typeof import('@bike4mind/server-utils/utils/storage/index')>()),
   getGeneratedImageStorage: () => ({ deletePermanently: vi.fn(), deletePrefixPermanently: vi.fn() }),
+  getPublishedArtifactsStorage: () => ({ deletePermanently: vi.fn(), deletePrefixPermanently: vi.fn() }),
 }));
 vi.mock('@bike4mind/services', async importOriginal => {
   const actual = await importOriginal<typeof import('@bike4mind/services')>();

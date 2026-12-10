@@ -61,6 +61,18 @@ const detail = {
   openAlerts: [{ id: 'x1', rule: 'silent', openedAt: '2026-12-04T09:00:00.000Z', lastNotifiedAt: null }],
   lastCheck: {
     tickFinishedAt: '2026-12-04T10:04:00.000Z',
+    product: {
+      probeKey: 'product:acme',
+      result: {
+        at: '2026-12-04T10:03:00.000Z',
+        tier: 'admin',
+        outcome: 'skipped',
+        latencyMs: null,
+        statusCode: null,
+        errorClass: 'blocked_address',
+        errorDetail: null,
+      },
+    },
     results: [
       {
         siteKey: 'main',
@@ -157,6 +169,28 @@ describe('EcosystemView', () => {
     expect(screen.getByTestId('status-product-publish-dialog-confirm-btn')).toBeDisabled();
   });
 
+  it('blocks publishing a hub derived product until it runs on a component', async () => {
+    rows = [product({ hosting: 'hub', monitoring: 'derived', dependsOn: [], dependsOnSlugs: [] })];
+    renderView();
+    await openMenu();
+    fireEvent.click(await screen.findByTestId(`status-product-publish-${KEY}`));
+    expect(await screen.findByTestId('status-product-publish-dialog-hint')).toHaveTextContent(
+      'Add at least one component this product runs on'
+    );
+    expect(screen.getByTestId('status-product-publish-dialog-confirm-btn')).toBeDisabled();
+  });
+
+  it('hints the missing dependency once a hub derived product runs on nothing', async () => {
+    rows = [product({ hosting: 'hub', monitoring: 'derived', dependsOn: ['web'], dependsOnSlugs: ['web-app'] })];
+    renderView();
+    await openMenu();
+    fireEvent.click(await screen.findByTestId(`status-product-edit-${KEY}`));
+    const field = await screen.findByTestId('status-product-edit-dialog-dependsOn');
+    expect(screen.queryByTestId('status-product-edit-dialog-dependency-note')).toBeNull();
+    fireEvent.change(field, { target: { value: ' , ' } });
+    expect(await screen.findByTestId('status-product-edit-dialog-dependency-note')).toBeInTheDocument();
+  });
+
   it('lets a full admin complete the egress fields', async () => {
     user.currentUser = { isAdmin: true };
     postMock.mockResolvedValueOnce({ data: { product: product({ version: 2 }) } });
@@ -187,6 +221,8 @@ describe('EcosystemView', () => {
     expect(await within(drawer).findByTestId('status-product-alert-silent')).toHaveTextContent('Silent');
     expect(within(drawer).getByTestId('status-product-check-acme.contract')).toHaveTextContent('Failed');
     expect(within(drawer).getByTestId('status-product-check-table')).toHaveTextContent('HTTP 503 - 812 ms - http_503');
+    expect(within(drawer).getByTestId('status-product-check-product:acme')).toBeInTheDocument();
+    expect(within(drawer).getByTestId('status-product-check-table')).toHaveTextContent('blocked_address');
     expect(within(drawer).getByTestId('status-product-egress-card')).toBeInTheDocument();
   });
 

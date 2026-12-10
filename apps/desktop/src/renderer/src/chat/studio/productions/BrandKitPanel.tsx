@@ -55,20 +55,26 @@ export function BrandKitPanel({
   api,
   detail,
   onSaved,
+  paused = false,
 }: {
   api: Pick<ProductionsApi, 'updateBrandKit' | 'libraryImages' | 'image'>;
   detail: ProductionDetail;
   onSaved: (next: ProductionDetail) => void;
+  paused?: boolean;
 }) {
   const {
     value: kit,
     set,
     status,
-  } = useFieldAutosave(detail.brandKit, async next => {
-    const result = await api.updateBrandKit({ id: detail.id, brandKit: next });
-    if (result.ok) onSaved(result.value);
-    return result;
-  });
+  } = useFieldAutosave(
+    detail.brandKit,
+    async next => {
+      const result = await api.updateBrandKit({ id: detail.id, brandKit: next });
+      if (result.ok) onSaved(result.value);
+      return result;
+    },
+    paused
+  );
   const { pick, picker } = useLibraryPicker(api);
   const [newColor, setNewColor] = useState(DEFAULT_NEW_COLOR);
 

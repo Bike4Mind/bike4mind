@@ -46,6 +46,10 @@ describe('hard floor on a command the scan cannot read', () => {
     ['rm -rf ~/elsewhere', 'delete-outside-folders'],
     ['rm -rf "$TARGET"', 'delete-outside-folders'],
     ['wsl --unregister Ubuntu', 'wsl-management'],
+    ['git -c "user.name=Jane Doe" push --force origin main', 'force-push'],
+    ["git -C 'my repo' push -f origin main", 'force-push'],
+    ['sh -c "git -c \'user.name=Jane Doe\' clean -fdx"', 'git-clean'],
+    ['rm -rf "/tmp/b4m other dir"', 'delete-outside-folders'],
   ])('holds %j padded past the scan limit', async (command, code) => {
     expect(await stops(`${PADDING}${command}`)).toContain(code);
   });
@@ -61,6 +65,17 @@ describe('hard floor on eval in a command the scan reads', () => {
   it.each([
     ['eval "git clean -fdx"', 'git-clean'],
     ['eval "npm publish"', 'publish'],
+  ])('holds %s', async (command, code) => {
+    expect(await stops(command)).toContain(code);
+  });
+});
+
+describe('hard floor on a quoted git global option in a command the scan reads', () => {
+  it.each([
+    ['git -c "user.name=A B" push --force origin main', 'force-push'],
+    ["git -C 'my repo' push -f origin main", 'force-push'],
+    ['git -c "x=a b" clean -fdx', 'git-clean'],
+    ['git -c "x=a b" push --delete origin main', 'remote-delete'],
   ])('holds %s', async (command, code) => {
     expect(await stops(command)).toContain(code);
   });
