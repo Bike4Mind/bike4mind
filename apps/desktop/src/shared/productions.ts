@@ -194,6 +194,8 @@ export interface ProductionsApi extends ProductionsPlanningApi {
   render(request: ProductionRenderRequest): Promise<ProductionsResult<ProductionRenderJob[]>>;
   /** Download a finished render into the media folder (cached for the app run). */
   media(ref: ProductionFileRef): Promise<ProductionsResult<ProductionMedia>>;
+  /** Downloads a finished render if needed and shows it in the file manager. */
+  reveal(ref: ProductionFileRef): Promise<ProductionsResult<null>>;
 }
 
 export const RENDER_IN_FLIGHT_STATES: readonly GenerationJobState[] = ['pending', 'running', 'storing'];
@@ -273,6 +275,13 @@ export interface ProductionsPlanningApi {
   libraryImages(request: ProductionLibraryImagesRequest): Promise<ProductionsResult<ProductionLibraryImage[]>>;
   /** A Library image's local copy, or null while it is not downloadable. Cached for the app run. */
   image(ref: ProductionFileRef): Promise<ProductionsResult<ProductionMedia | null>>;
+  /** Picks a PNG, JPEG or WebP in the native dialog and uploads it to Files; null when cancelled. */
+  uploadImage?(): Promise<ProductionsResult<ProductionUploadedImage | null>>;
+}
+
+export interface ProductionUploadedImage {
+  fileId: string;
+  name: string;
 }
 
 /* --- Shots board and timeline editing --- */
