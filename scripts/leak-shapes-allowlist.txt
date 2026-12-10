@@ -42,3 +42,6 @@
 ^docs/superpowers/specs/2026-08-14-lake-systemprompt-copy-design\.md$
 ^docs/superpowers/specs/2026-08-14-membership-followups-design\.md$
 ^docs/superpowers/specs/2026-10-26-gears-discovery-modal-design\.md$
+
+# The consumer relay egress list: public provider prefixes matched against signup IPs by design.
+^b4m-core/services/src/userService/anonymizingRelays\.ts:

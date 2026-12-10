@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { AppIdSchema } from './appId';
 import { AppGrantedCapabilitySetSchema, type AppCapabilityKind } from './capabilities';
 import { APP_BRIDGE_API_VERSION, AppBridgeApiVersionSchema, AppManifestSchema } from './manifest';
-import { ArtifactVersionNumberSchema, ObjectIdStringSchema } from './primitives';
+import { ArtifactIdStringSchema, ArtifactVersionNumberSchema } from './primitives';
 
 /**
  * The page-facing bridge (`window.b4m`): request, response, progress and event envelopes between
@@ -43,7 +43,7 @@ export const AppBridgeHandshakeResultSchema = z.object({
 export const AppBridgeAppInfoResultSchema = z.object({
   appId: AppIdSchema,
   name: AppManifestSchema.shape.name,
-  artifactId: ObjectIdStringSchema,
+  artifactId: ArtifactIdStringSchema,
   artifactVersion: ArtifactVersionNumberSchema,
   /**
    * What the user GRANTED this install, with scopes; not what the manifest requested. Folder

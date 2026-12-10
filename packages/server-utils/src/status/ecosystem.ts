@@ -11,8 +11,9 @@ import {
   type StatusProductDoc,
   type StatusProductRuntime,
 } from '@bike4mind/common/status';
-import { StatusProduct, StatusSnapshot } from '@bike4mind/database';
+import { StatusProbeState, StatusProduct, StatusSnapshot } from '@bike4mind/database';
 import type { IntervalTickEntry } from './intervals';
+import type { ProductProbeView } from './productProbes';
 import { productBadgeKey, productUnfurlKey, type PublicFile } from './publish/types';
 
 const PRODUCT_FILE_PREFIX = 'ecosystem/products/';
@@ -47,12 +48,29 @@ export function deriveProductState(
 
 const isListed = (product: StatusProductDoc) => product.lifecycle === 'published' && !product.retiredAt;
 
-/** A derived product's sites run on the hub too, so they share its state; other monitoring modes have no signal yet. */
+const PROBED_MODES: readonly string[] = ['contract', 'static', 'alias'];
+
+/** A listed product with its stored probe state, when it is probed and has been run. */
+export type ListedProduct = StatusProductDoc & { probe?: ProductProbeView };
+
+/**
+ * A derived product's sites run on the hub too, so they share its state; a probed product and its sites
+ * take the product probe's state, unknown until it first runs.
+ */
 export function buildProductRuntimes(
-  products: readonly StatusProductDoc[],
+  products: readonly ListedProduct[],
   components: readonly StatusComponentRuntime[]
 ): StatusProductRuntime[] {
   return products.map(product => {
+    if (PROBED_MODES.includes(product.monitoring)) {
+      const state = product.probe?.state ?? 'unknown';
+      return {
+        product,
+        automaticState: state,
+        siteStates: Object.fromEntries(product.sites.map(site => [site.key, state])),
+        checks: product.probe?.checks ?? [],
+      };
+    }
     const derived = deriveProductState(product, components);
     if (!derived) {
       return { product, automaticState: product.monitoring === 'manual' ? 'operational' : 'unknown' };
@@ -66,27 +84,47 @@ export function buildProductRuntimes(
   });
 }
 
-/** History entries for listed derived products, from the raw dependency states. */
+/** History entries for listed products: derived ones from the raw dependency states, probed ones from their probe state. */
 export function productIntervalEntries(
   products: readonly StatusProductDoc[],
-  components: readonly StatusComponentRuntime[]
+  components: readonly StatusComponentRuntime[],
+  views: ReadonlyMap<string, ProductProbeView> = new Map()
 ): IntervalTickEntry[] {
   return products.filter(isListed).flatMap(product => {
-    const derived = deriveProductState(product, components);
-    return derived
-      ? [
-          {
-            componentKey: productIntervalKey(product.key),
-            monitoring: 'probed' as const,
-            state: derived.automaticState,
-          },
-        ]
-      : [];
+    const view = PROBED_MODES.includes(product.monitoring) ? views.get(product.key) : undefined;
+    const state = view?.state ?? deriveProductState(product, components)?.automaticState;
+    return state ? [{ componentKey: productIntervalKey(product.key), monitoring: 'probed' as const, state }] : [];
   });
 }
 
-export function loadListedProducts(): Promise<StatusProductDoc[]> {
-  return StatusProduct.find({ lifecycle: 'published', retiredAt: { $exists: false } }).lean<StatusProductDoc[]>();
+export async function loadListedProducts(): Promise<ListedProduct[]> {
+  const products = await StatusProduct.find({ lifecycle: 'published', retiredAt: { $exists: false } }).lean<
+    StatusProductDoc[]
+  >();
+  const probed = products.filter(product => PROBED_MODES.includes(product.monitoring));
+  if (probed.length === 0) return products;
+  const states = await StatusProbeState.find({
+    probeKey: { $in: probed.map(product => productIntervalKey(product.key)) },
+  })
+    .select('probeKey state lastChangeAt lastResultAt lastErrorClass checks')
+    .lean<(ProductProbeView & { probeKey: string })[]>();
+  const byKey = new Map(states.map(({ probeKey, ...view }) => [probeKey, view]));
+  return products.map(product => {
+    const probe = PROBED_MODES.includes(product.monitoring) ? byKey.get(productIntervalKey(product.key)) : undefined;
+    return probe ? { ...product, probe } : product;
+  });
+}
+
+/** Probed products as the auto-draft step reads them. An alias only mirrors probes that already raise their own drafts. */
+export function productDraftStates(
+  products: readonly StatusProductDoc[],
+  views: ReadonlyMap<string, ProductProbeView> = new Map()
+): { key: string; name: string; state: DisplayState }[] {
+  return products.filter(isListed).flatMap(product => {
+    const view =
+      product.monitoring === 'contract' || product.monitoring === 'static' ? views.get(product.key) : undefined;
+    return view ? [{ key: product.key, name: product.name, state: view.state }] : [];
+  });
 }
 
 export interface EcosystemFiles {
@@ -99,7 +137,7 @@ export interface EcosystemFiles {
 export function buildEcosystemFiles(input: {
   now: Date;
   seq: number;
-  products: readonly StatusProductDoc[];
+  products: readonly ListedProduct[];
   components: readonly StatusComponentRuntime[];
   /** The hub summary's own thresholds, so a product file and the hub agree on when it is stale. */
   staleness?: { staleAfterSeconds: number; hardStaleAfterSeconds: number };

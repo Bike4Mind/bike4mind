@@ -648,7 +648,8 @@ export const web = new sst.aws.Nextjs(
       ...callableFunctionSourceFetchForWeb.permissions,
       ...callableFunctionRuntimeForCallers.permissions,
       // Manual-tick stages run the status probes in this Lambda (admin run-checks), so they need the cron's reads.
-      ...(runsScheduledJobs ? [] : statusProbeAccess.permissions),
+      // The product token reads are attached as a managed policy below.
+      ...(runsScheduledJobs ? [] : statusProbeAccess.probeReads),
     ],
     environment: {
       ...mailBodyEnvironment(appFilesBucket),
@@ -918,5 +919,15 @@ if (web.nodes.server) {
   new aws.iam.RolePolicyAttachment('WebDlqScheduleRulePolicyAttachment', {
     role: web.nodes.server.nodes.role.name,
     policyArn: dlqScheduleRulePolicy.arn,
+  });
+}
+
+if (web.nodes.server && !runsScheduledJobs) {
+  const statusProductTokenPolicy = new aws.iam.Policy('WebStatusProductTokenPolicy', {
+    policy: aws.iam.getPolicyDocumentOutput({ statements: statusProbeAccess.productTokenReads }).json,
+  });
+  new aws.iam.RolePolicyAttachment('WebStatusProductTokenPolicyAttachment', {
+    role: web.nodes.server.nodes.role.name,
+    policyArn: statusProductTokenPolicy.arn,
   });
 }

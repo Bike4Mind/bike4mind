@@ -1953,8 +1953,12 @@ class AgentExecutionRepository extends BaseRepository<IAgentExecution> {
     return result.modifiedCount > 0;
   }
 
+  /** No-op on a run that already finished, so `abortedAt` never lands on a terminal run. */
   async setAbortFlag(id: string): Promise<void> {
-    await this.model.updateOne({ _id: id }, { $set: { abortedAt: new Date() } });
+    await this.model.updateOne(
+      { _id: id, status: { $in: ACTIVE_AGENT_EXECUTION_STATUSES } },
+      { $set: { abortedAt: new Date() } }
+    );
   }
 
   async checkAbortFlag(id: string): Promise<boolean> {

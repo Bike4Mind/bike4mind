@@ -90,4 +90,18 @@ describe('WhereUsersAreCard', () => {
     expect(hash).toBe('by-country');
     expect(search({ tab: 'dashboard' })).toMatchObject({ tab: 'analytics', range: '28d' });
   });
+
+  it('opens Users filtered to a country from its row', () => {
+    render(<WhereUsersAreCard byCountry={query(data())} range="7d" />, { wrapper: Wrapper });
+    const [firstRow] = screen.getAllByTestId(/^admin-dashboard-countries-row-/);
+    fireEvent.click(firstRow);
+    const [{ to, search }] = navigate.mock.lastCall as [
+      { to: string; search: (previous: Record<string, unknown>) => Record<string, unknown> },
+    ];
+    expect(to).toBe('/admin');
+    expect(search({ tab: 'dashboard' })).toMatchObject({
+      tab: 'users',
+      country: firstRow.dataset.testid?.replace('admin-dashboard-countries-row-', ''),
+    });
+  });
 });

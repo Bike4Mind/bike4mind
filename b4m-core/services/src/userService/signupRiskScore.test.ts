@@ -70,6 +70,7 @@ describe('scoreSignupRisk', () => {
     ['quickApiKey', { minutesToFirstApiKey: 5 }],
     ['fastSpend', { creditsSpentFirst24h: 5000 }],
     ['generatedLocalPart', { email: 'merlin28af6a@example.net' }],
+    ['anonymizingRelay', { anonymizingRelay: true }],
   ] as const)('adds the %s weight with a reason', (signal, facts) => {
     const result = scoreSignupRisk({ ...plain, ...facts }, scoring());
 

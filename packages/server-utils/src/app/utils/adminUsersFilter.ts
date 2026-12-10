@@ -1,5 +1,6 @@
 import { CREDITS_PAGE_READ, ForbiddenError, meetsAdminPermissionRequirement } from '@bike4mind/common';
 import { z } from 'zod';
+import { isCountryCode } from '../../analytics/countryCode';
 import { ACQUISITION_FOLDED_FIELD_LIMIT } from '../../lib/subscriptions/acquisitionLimits';
 import type { AdminUserListItem } from './adminUserProjection';
 import type { EmailDomainGroup } from './signupAnomaly';
@@ -48,6 +49,9 @@ export type UserFunnelStep = (typeof USER_FUNNEL_STEP_FILTERS)[number];
 export const USER_ACQUISITION_TOUCH_FILTERS = ['first', 'last'] as const;
 export const USER_ACQUISITION_WINDOW_FILTERS = ['7', '30', '90'] as const;
 const acquisitionPart = z.string().trim().min(1).max(ACQUISITION_FOLDED_FIELD_LIMIT);
+
+/** The Country filter's value for users with no usable sign-in or signup country (ANALYTICS_UNKNOWN_COUNTRY). */
+export const COUNTRY_FILTER_UNKNOWN = 'unknown';
 
 export const SIGNUP_CLIENT_ID_PATTERN = /^[A-Za-z0-9_-]{1,100}$/;
 
@@ -145,6 +149,11 @@ export const AdminUsersFilterFieldsSchema = z.object({
     .optional(),
   // Accounts that signed up through one OAuth client (its client id, b4m_<slug>_<8 hex>).
   signupClient: z.string().trim().regex(SIGNUP_CLIENT_ID_PATTERN, 'Not a valid client id').optional(),
+  // Where the user last signed in (last 90 days), else where they signed up: an ISO alpha-2 code or `unknown`.
+  country: z
+    .string()
+    .refine(value => value === COUNTRY_FILTER_UNKNOWN || isCountryCode(value), 'Not a country code')
+    .optional(),
   // UTC days with AI activity, both ends inclusive; set together.
   activeFrom: utcDay.optional(),
   activeTo: utcDay.optional(),

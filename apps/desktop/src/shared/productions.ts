@@ -3,8 +3,10 @@ import {
   STUDIO_COMPOSITION_TEMPLATES,
   STUDIO_OUTPUT_ASPECT_RATIOS,
   STUDIO_SHORT_FILM_LENGTHS_MS,
+  DirectorStepsSchema,
   StudioBrandKitSchema,
   StudioCompositionBriefSchema,
+  type DirectorSteps,
   type GenerationJobState,
   type StudioBrandKit,
   type StudioCompositionBrief,
@@ -22,6 +24,7 @@ import {
   type StudioCompositionResponse,
   type StudioFileMediaKind,
 } from '@bike4mind/common';
+import type { DirectPricing } from './directSteps';
 
 /**
  * The Studio place's Productions tab: the account's Studio compositions, read and edited over
@@ -198,6 +201,45 @@ export const RENDER_IN_FLIGHT_STATES: readonly GenerationJobState[] = ['pending'
 export const isRenderInFlight = (job: Pick<ProductionRenderJob, 'state'>): boolean =>
   RENDER_IN_FLIGHT_STATES.includes(job.state);
 
+// Direct (the AI director); see DirectButton.tsx and main/chat/productions/registerDirect.ts.
+export const productionDirectRequestSchema = z
+  .object({
+    id: productionIdSchema,
+    brief: z.string().trim().min(1).max(1000),
+    steps: DirectorStepsSchema.optional(),
+    productFileId: productionIdSchema.optional(),
+  })
+  .strict();
+export type ProductionDirectRequest = z.infer<typeof productionDirectRequestSchema>;
+
+export interface DirectedSessionRef {
+  sessionId: string;
+  title: string;
+}
+
+export interface ProductionDirectState {
+  /** The newest unarchived session already directing this production, to offer to continue. */
+  session: DirectedSessionRef | null;
+  /** The saved brief, to start the dialog from. */
+  brief: string;
+  template: StudioCompositionTemplate;
+  durationMs?: number;
+  /** The saved step choices; an unset step is on. */
+  steps: DirectorSteps;
+  pricing: DirectPricing;
+}
+
+export interface ProductionDirectStart {
+  sessionId: string;
+  /** The first turn to send, built as the web Direct launch builds it. */
+  prompt: string;
+}
+
+export interface ProductionDirectApi {
+  state(ref: ProductionRef): Promise<ProductionsResult<ProductionDirectState>>;
+  start(request: ProductionDirectRequest): Promise<ProductionsResult<ProductionDirectStart>>;
+}
+
 // Brief, brand kit and the Library image picker.
 
 export const productionBriefUpdateSchema = z
@@ -287,4 +329,10 @@ export interface ProductionsEditingApi {
   /** A Library file a clip or take uses, cached locally for preview (for the app run). */
   asset(ref: ProductionFileRef): Promise<ProductionsResult<ProductionAsset>>;
   speechScript(ref: ProductionFileRef): Promise<ProductionsResult<ProductionSpeechScript | null>>;
+  /** A director tool call changed a production outside the editor; returns the unsubscribe. */
+  onChanged?(listener: (event: ProductionChangedEvent) => void): () => void;
+}
+
+export interface ProductionChangedEvent {
+  id: string;
 }

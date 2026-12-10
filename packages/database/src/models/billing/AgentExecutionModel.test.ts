@@ -721,6 +721,20 @@ describe('AgentExecutionRepository', () => {
     });
   });
 
+  describe('setAbortFlag', () => {
+    it('flags an active run', async () => {
+      const exec = await agentExecutionRepository.create(makeBaseExecution({ status: 'running' }));
+      await agentExecutionRepository.setAbortFlag(exec.id);
+      expect(await agentExecutionRepository.checkAbortFlag(exec.id)).toBe(true);
+    });
+
+    it.each(['completed', 'failed', 'aborted'] as const)('leaves a %s run unflagged', async status => {
+      const exec = await agentExecutionRepository.create(makeBaseExecution({ status }));
+      await agentExecutionRepository.setAbortFlag(exec.id);
+      expect(await agentExecutionRepository.checkAbortFlag(exec.id)).toBe(false);
+    });
+  });
+
   describe('incrementSubagentHandoffCount', () => {
     it('increments the counter independently of lambdaInvocationCount', async () => {
       const exec = await agentExecutionRepository.create(makeBaseExecution({ lambdaInvocationCount: 2 }));

@@ -157,6 +157,15 @@ const api: DesktopApi = {
     variation: request => ipcRenderer.invoke(IPC_CHANNELS.productionsVariation, request),
     asset: ref => ipcRenderer.invoke(IPC_CHANNELS.productionsAsset, ref),
     speechScript: ref => ipcRenderer.invoke(IPC_CHANNELS.productionsSpeechScript, ref),
+    onChanged: listener => {
+      const handler = (_event: unknown, event: Parameters<typeof listener>[0]) => listener(event);
+      ipcRenderer.on(IPC_CHANNELS.productionsChanged, handler);
+      return () => ipcRenderer.removeListener(IPC_CHANNELS.productionsChanged, handler);
+    },
+  },
+  productionDirect: {
+    state: ref => ipcRenderer.invoke(IPC_CHANNELS.productionsDirectState, ref),
+    start: request => ipcRenderer.invoke(IPC_CHANNELS.productionsDirectStart, request),
   },
   studio: {
     get: sessionId => ipcRenderer.invoke(IPC_CHANNELS.studioGet, sessionId),
@@ -343,7 +352,7 @@ const api: DesktopApi = {
     getTurnExtensions: () => ipcRenderer.invoke(IPC_CHANNELS.chatGetTurnExtensions),
     setTurnExtensions: (extensions: number) => ipcRenderer.invoke(IPC_CHANNELS.chatSetTurnExtensions, extensions),
     getShellSandbox: () => ipcRenderer.invoke(IPC_CHANNELS.chatGetShellSandbox),
-    setShellSandbox: (enabled: boolean) => ipcRenderer.invoke(IPC_CHANNELS.chatSetShellSandbox, enabled),
+    setShellSandbox: (enabled: boolean | null) => ipcRenderer.invoke(IPC_CHANNELS.chatSetShellSandbox, enabled),
     getModelSettings: (modelId: string) => ipcRenderer.invoke(IPC_CHANNELS.chatGetModelSettings, modelId),
     getUnsupportedModelSettings: (modelId: string) =>
       ipcRenderer.invoke(IPC_CHANNELS.chatGetUnsupportedModelSettings, modelId),

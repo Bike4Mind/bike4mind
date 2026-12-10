@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createStatusHandler } from '@bike4mind/status-kit';
 import mongoose from 'mongoose';
 import {
   MAX_INCIDENT_UPDATES,
@@ -2529,6 +2530,240 @@ describe('ecosystem rows', () => {
       }
       expect(staged).toBe(0);
     });
+  });
+});
+
+describe('product probes', () => {
+  const createProduct = (overrides: Record<string, unknown> = {}) =>
+    StatusProduct.create({
+      key: 'acme',
+      publicSlug: 'acme',
+      name: 'Acme',
+      order: 0,
+      lifecycle: 'published',
+      hosting: 'external',
+      monitoring: 'contract',
+      egress: { checkUrl: 'https://status.acme.example/status', allowedHosts: ['acme.example'] },
+      createdBy: 'a'.repeat(24),
+      ...overrides,
+    });
+
+  it('runs a listed product under product:<key>, turns it major after two failing ticks and records its history', async () => {
+    await createProduct();
+    const checker = vi.fn(async () => ({ outcome: 'fail' as const, errorClass: 'http_500' }));
+    const deps: TickDeps = { productCheckers: { contract: checker } };
+
+    expect((await run({}, deps)).ran).toBe(true);
+    expect(await StatusProbeState.findOne({ probeKey: 'product:acme' }).lean()).toMatchObject({
+      componentKey: 'product:acme',
+      state: 'operational',
+      fails: 1,
+    });
+    advance(300_000);
+    await run({ now }, deps);
+
+    expect(checker).toHaveBeenCalledTimes(2);
+    expect(await StatusProbeState.findOne({ probeKey: 'product:acme' }).lean()).toMatchObject({
+      state: 'major_outage',
+    });
+    expect(await StatusProbeResult.countDocuments({ probeKey: 'product:acme', outcome: 'fail', tier: 'admin' })).toBe(
+      2
+    );
+    expect(
+      await StatusComponentInterval.findOne({ componentKey: 'product:acme' }).sort({ from: -1 }).lean()
+    ).toMatchObject({ state: 'major_outage' });
+  });
+
+  it('holds the outage behind an unknown reading in the stored state, so the next fail stays major', async () => {
+    await createProduct();
+    const unknown = { outcome: 'skipped' as const, unknown: true, errorClass: 'schema_mismatch' };
+    const fail = { outcome: 'fail' as const, errorClass: 'http_502' };
+    const results = [fail, fail, unknown, fail];
+    const deps: TickDeps = { productCheckers: { contract: vi.fn(async () => results.shift()!) } };
+    const stored = () => StatusProbeState.findOne({ probeKey: 'product:acme' }).lean();
+
+    await run({}, deps);
+    for (let i = 0; i < 2; i += 1) {
+      advance(300_000);
+      await run({ now }, deps);
+    }
+    expect(await stored()).toMatchObject({ state: 'unknown', heldState: 'major_outage' });
+    advance(300_000);
+    await run({ now }, deps);
+    const after = await stored();
+    expect(after).toMatchObject({ state: 'major_outage' });
+    expect(after?.heldState).toBeUndefined();
+  });
+
+  it('leaves a pending product alone and does not run a product again before it is due', async () => {
+    await createProduct({ key: 'draft', publicSlug: 'draft', lifecycle: 'pending' });
+    await createProduct();
+    const checker = vi.fn(async () => ({ outcome: 'ok' as const }));
+    const deps: TickDeps = { productCheckers: { contract: checker } };
+
+    await run({}, deps);
+    advance(60_000);
+    await run({ now }, deps);
+
+    expect(checker).toHaveBeenCalledTimes(1);
+    expect(await StatusProbeState.exists({ probeKey: 'product:draft' })).toBeNull();
+  });
+
+  it('checks a contract product against a real status-kit handler with the default checker', async () => {
+    await createProduct();
+    let down = false;
+    const handler = createStatusHandler({
+      cacheMs: 0,
+      checks: [{ name: 'api', critical: true, timeoutMs: 1000, run: () => (down ? 'down' : 'ok') }],
+    });
+    const deps: TickDeps = { productFetch: (url, init) => handler(new Request(url, init)) };
+
+    await run({}, deps);
+    expect(await StatusProbeResult.findOne({ probeKey: 'product:acme' }).lean()).toMatchObject({
+      outcome: 'ok',
+      statusCode: 200,
+    });
+    down = true;
+    for (let tick = 0; tick < 2; tick += 1) {
+      advance(300_000);
+      await run({ now }, deps);
+    }
+    expect(await StatusProbeState.findOne({ probeKey: 'product:acme' }).lean()).toMatchObject({
+      state: 'major_outage',
+    });
+  });
+
+  it('publishes the child checks of a contract product and clears them on an unknown reading', async () => {
+    await createProduct();
+    const handler = createStatusHandler({
+      cacheMs: 0,
+      detailToken: 'detail-token',
+      checks: [
+        { name: 'queue', critical: false, timeoutMs: 1000, run: () => 'ok' },
+        { name: 'api', critical: true, timeoutMs: 1000, run: () => 'ok' },
+      ],
+    });
+    const deps: TickDeps = {
+      productFetch: (url, init) => handler(new Request(url, init)),
+      resolveProductToken: async () => 'detail-token',
+    };
+    await StatusProduct.updateOne({ key: 'acme' }, { $set: { 'egress.credentialRef': 'acme' } });
+
+    await run({}, deps);
+    const checks = [
+      { name: 'api', state: 'operational' },
+      { name: 'queue', state: 'operational' },
+    ];
+    expect(await StatusProbeState.findOne({ probeKey: 'product:acme' }).lean()).toMatchObject({ checks });
+    const file = (await storedFile('ecosystem/products/acme.json')) as unknown as {
+      product: { state: string; checks: unknown };
+    } | null;
+    expect(file?.product).toMatchObject({ state: 'operational', checks });
+
+    advance(300_000);
+    await run({ now }, { ...deps, resolveProductToken: async () => null });
+    expect(await StatusProbeState.findOne({ probeKey: 'product:acme' }).lean()).toMatchObject({
+      state: 'unknown',
+      lastErrorClass: 'token_unavailable',
+      checks: [],
+    });
+  });
+
+  it('opens a separate auto-draft for an impaired product, apart from the hub draft of the same tick', async () => {
+    await createProduct();
+    outcomes['web-app'] = 'fail';
+    const deps: TickDeps = {
+      tickMode: 'manual',
+      productCheckers: {
+        contract: async () => ({ outcome: 'fail', errorClass: 'http_500', failImpact: 'major' }),
+      },
+    };
+
+    const first = await run({}, deps);
+
+    const drafts = await StatusIncident.find({ source: 'auto_draft' }).sort({ title: 1 }).lean();
+    expect(drafts.map(draft => draft.components.map(c => c.componentKey))).toEqual([['product:acme'], ['web-app']]);
+    expect(first).toMatchObject({ productProbesRun: 1, productDraftIncidentIds: [drafts[0].publicId] });
+    expect(drafts[0]).toMatchObject({
+      title: 'Investigating issues with Acme',
+      published: false,
+      detection: { probeKeys: ['product:acme'] },
+    });
+
+    advance(300_000);
+    await run({ now }, deps);
+    expect(await StatusIncident.countDocuments({ source: 'auto_draft' })).toBe(2);
+  });
+
+  const productDraft = () => StatusIncident.findOne({ 'components.componentKey': 'product:acme' }).lean();
+
+  it('discards a product draft an hour after its product stops being probed', async () => {
+    await createProduct();
+    const deps: TickDeps = {
+      tickMode: 'manual',
+      productCheckers: { contract: async () => ({ outcome: 'fail', errorClass: 'http_500' }) },
+    };
+    await run({}, deps);
+    expect(await productDraft()).toMatchObject({ published: false });
+
+    await StatusProduct.updateOne({ key: 'acme' }, { $set: { retiredAt: now } });
+    advance(60_000);
+    await run({ now }, deps);
+    expect((await productDraft())?.retracted).toBeUndefined();
+
+    advance(61 * 60_000);
+    await run({ now }, deps);
+    expect((await productDraft())?.retracted).toMatchObject({ by: 'system' });
+  });
+
+  it('leaves a product draft alone while the product list cannot be loaded', async () => {
+    await createProduct();
+    const deps: TickDeps = {
+      tickMode: 'manual',
+      productCheckers: { contract: async () => ({ outcome: 'fail', errorClass: 'http_500' }) },
+    };
+    await run({}, deps);
+    const find = vi.spyOn(StatusProduct, 'find').mockImplementation((() => {
+      throw new Error('product load failed');
+    }) as never);
+    try {
+      for (const step of [60_000, 61 * 60_000]) {
+        advance(step);
+        await run({ now }, deps);
+      }
+    } finally {
+      find.mockRestore();
+    }
+    const draft = await productDraft();
+    expect(draft?.retracted).toBeUndefined();
+    expect(draft?.internalNotes.map(note => note.body)).not.toContain('auto_draft.recovered');
+  });
+
+  it('leaves a product draft alone while the product phase fails', async () => {
+    await createProduct();
+    await run(
+      {},
+      { tickMode: 'manual', productCheckers: { contract: async () => ({ outcome: 'fail', errorClass: 'http_500' }) } }
+    );
+    const failing: TickDeps = {
+      tickMode: 'manual',
+      productCheckers: new Proxy({} as NonNullable<TickDeps['productCheckers']>, {
+        get: () => {
+          throw new Error('product phase failed');
+        },
+      }),
+    };
+    let last: Awaited<ReturnType<typeof run>> | undefined;
+    for (const step of [60_000, 61 * 60_000]) {
+      advance(step);
+      last = await run({ now }, failing);
+    }
+    expect(last).toMatchObject({
+      warnings: expect.arrayContaining([expect.stringMatching(/^product_probes_failed:/)]),
+    });
+    const draft = await productDraft();
+    expect(draft?.retracted).toBeUndefined();
+    expect(draft?.internalNotes.map(note => note.body)).not.toContain('auto_draft.recovered');
   });
 });
 
