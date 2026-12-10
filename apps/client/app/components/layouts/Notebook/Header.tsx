@@ -22,6 +22,7 @@ import { gearsMenuDot, useGearsNavSignal } from '@client/app/hooks/useVisibleGea
 import { inviteBlue, rewardGreen } from '@client/app/components/common/gearRewardStyles';
 import { SessionHandoffButton } from '@client/app/components/Session/SessionHandoff';
 import { coachTopBar } from '@client/app/components/tutorial/coachCover';
+import TemporaryChatToggle from '@client/app/components/Session/TemporaryChatToggle';
 
 const NotebookHeader = () => {
   const [openSideNav, setOpenSideNav, showMessageCounts] = useNotebookLayout(
@@ -170,7 +171,12 @@ const NotebookHeader = () => {
           </Typography>
           <Box sx={{ display: 'flex', justifyContent: 'flex-end', minWidth: '32px' }}>{pageAction}</Box>
         </>
-      ) : null}
+      ) : (
+        // A new chat: the Temporary chat button sits opposite the menu button (it renders nothing elsewhere).
+        <Box sx={{ ml: 'auto', display: 'flex' }}>
+          <TemporaryChatToggle />
+        </Box>
+      )}
     </Sheet>
   );
 };

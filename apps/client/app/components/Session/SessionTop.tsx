@@ -24,6 +24,7 @@ import type { IChatHistoryItemDocument } from '@bike4mind/common';
 import { useCopyToClipboard } from '@client/app/hooks/useCopyToClipboard';
 import { convertSessionToMarkdown } from '@client/app/utils/sessionMarkdownExport';
 import { SessionHandoffButton } from './SessionHandoff';
+import TemporaryChatToggle from './TemporaryChatToggle';
 
 type SessionTopProps = {
   listClosed?: boolean;
@@ -103,6 +104,8 @@ const SessionTop: React.FC<SessionTopProps> = ({ enableSearch = true, onChatWidt
           )}
           {currentSession && <SessionOwnerBadge session={currentSession} variant="full" />}
         </Box>
+        {/* Opposite the Data Lakes pill on a new chat; it renders nothing where the choice cannot apply. */}
+        {!currentSessionId && <TemporaryChatToggle />}
         {enableSearch && !!currentSession && (
           <Box
             sx={{

@@ -4,9 +4,7 @@ import Box from '@mui/joy/Box';
 import Button from '@mui/joy/Button';
 import RefreshRounded from '@mui/icons-material/RefreshRounded';
 import { useClientOutdatedStore } from '@client/app/stores/useClientOutdatedStore';
-
-/** Alpha of the primary-channel fill behind the label; contrast.test.ts gates the label against it. */
-export const OUTDATED_PILL_TINT = 0.16;
+import { PRIMARY_GLASS_BORDER, primaryGlassFill } from '@client/app/components/common/primaryGlass';
 
 /**
  * Shown once an API response reports a deploy this page load predates. Deliberately persistent and
@@ -40,8 +38,8 @@ export const ClientOutdatedBanner = () => {
         px: 1.5,
         minHeight: 40,
         borderRadius: '12px',
-        border: '1px solid rgba(var(--joy-palette-primary-mainChannel) / 0.6)',
-        bgcolor: `rgba(var(--joy-palette-primary-mainChannel) / ${OUTDATED_PILL_TINT})`,
+        border: `1px solid ${PRIMARY_GLASS_BORDER}`,
+        bgcolor: primaryGlassFill(),
         backdropFilter: 'blur(16px)',
         color: 'text.primary',
         [theme.getColorSchemeSelector('dark')]: { color: 'common.white' },

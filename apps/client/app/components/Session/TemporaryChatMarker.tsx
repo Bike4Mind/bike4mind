@@ -6,12 +6,12 @@ import { useTemporaryChat } from '@client/app/stores/useTemporaryChat';
 import TemporaryChatBanner from './TemporaryChatBanner';
 
 /**
- * Shows TemporaryChatBanner for an open temporary chat, or on /new while the switch is on.
+ * Shows TemporaryChatBanner for an open temporary chat, or on /new while the Temporary chat button is on.
  * Rendered by SessionContainer outside the SessionTop wrapper, which is hidden below 600px.
  */
 const TemporaryChatMarker: React.FC = () => {
   const { currentSession, currentSessionId } = useSessions();
-  // With no session yet this is /new, the only place the switch can be on (it resets on leaving).
+  // With no session yet this is /new, the only place the choice can be on (it resets on leaving).
   const temporaryChatOn = useTemporaryChat(s => s.enabled);
   if (!isTemporarySession(currentSession) && !(!currentSessionId && temporaryChatOn)) return null;
   return (

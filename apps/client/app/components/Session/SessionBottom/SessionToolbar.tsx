@@ -14,7 +14,6 @@ import { fixedIconSize } from './sessionBottomConstants';
 import { composerActionDarkFill } from './composerActionSx';
 import { getSendBlockedLabel, type SendBlockedReason } from './sendBlockedReason';
 import { useChatInput } from '@client/app/hooks/useChatInput';
-import TemporaryChatSwitch from './TemporaryChatSwitch';
 import { useTemporaryChat } from '@client/app/stores/useTemporaryChat';
 
 import AttachFileButton from '@client/app/components/Session/AttachFileButton';
@@ -202,8 +201,6 @@ export function SessionToolbar(props: SessionToolbarProps) {
                 />
               )}
 
-              <TemporaryChatSwitch />
-
               {/* In a collapsed row, while dictating or on a Voice v2 call, the voice status pill takes
                   this space (it stretches, see VoiceStatusPill), so the row keeps its width and nothing
                   shifts. Hidden, not unmounted: remounting would re-run its model hydration. */}
@@ -274,7 +271,7 @@ export function SessionToolbar(props: SessionToolbarProps) {
                   Gated by voiceV2Enabled admin setting; renders nothing otherwise.
                   Hidden once the composer has text so only the send button shows, and while a
                   prompt is being dictated so only the recording and its confirm button show, and while
-                  the Temporary chat switch is on and no call is live. */}
+                  the Temporary chat button is on and no call is live. */}
               {!recording &&
                 (!temporaryChatOn || voiceCallActive) &&
                 (!chatInputValue || chatInputValue.trim() === '') && (

@@ -8,6 +8,7 @@ import type { ISessionDocument } from '@bike4mind/common';
 const hoisted = vi.hoisted(() => ({
   currentSession: null as Partial<ISessionDocument> | null,
   cachedSession: undefined as Partial<ISessionDocument> | undefined,
+  pathname: '/notebooks/s1',
 }));
 
 vi.mock('./index', () => ({
@@ -22,7 +23,8 @@ vi.mock('@client/app/hooks/data/sessions', () => ({
   useGetSession: () => ({ data: hoisted.cachedSession }),
 }));
 vi.mock('@tanstack/react-router', () => ({
-  useRouter: () => ({ state: { location: { pathname: '/notebooks/s1' } } }),
+  useRouter: () => ({ state: { location: { pathname: hoisted.pathname } } }),
+  useLocation: () => ({ pathname: hoisted.pathname, search: {} }),
   useNavigate: () => vi.fn(),
 }));
 vi.mock('react-i18next', () => ({
@@ -55,6 +57,7 @@ describe('NotebookHeader (phone) session title', () => {
   beforeEach(() => {
     hoisted.currentSession = { id: 's1', name: 'New Notebook' };
     hoisted.cachedSession = undefined;
+    hoisted.pathname = '/notebooks/s1';
   });
 
   it('shows the auto-title from the session cache once it lands', () => {
@@ -81,5 +84,18 @@ describe('NotebookHeader', () => {
     render(<NotebookHeader />, { wrapper: Wrapper });
     const banner = screen.getByRole('banner');
     expect(within(banner).getByTestId('notebook-header-menu-btn')).toBeInTheDocument();
+  });
+
+  // SessionTop is hidden on phones, so on a new chat the Temporary chat button sits here, opposite the menu.
+  it('holds the Temporary chat button on a new chat only', () => {
+    hoisted.currentSession = null;
+    hoisted.pathname = '/new';
+    const { unmount } = render(<NotebookHeader />, { wrapper: Wrapper });
+    expect(within(screen.getByRole('banner')).getByTestId('temporary-chat-toggle-btn')).toBeInTheDocument();
+    unmount();
+
+    hoisted.pathname = '/projects';
+    render(<NotebookHeader />, { wrapper: Wrapper });
+    expect(screen.queryByTestId('temporary-chat-toggle-btn')).not.toBeInTheDocument();
   });
 });

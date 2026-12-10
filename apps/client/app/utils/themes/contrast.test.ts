@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { extendTheme } from '@mui/joy/styles';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
-import { OUTDATED_PILL_TINT } from '@client/app/components/ClientOutdatedBanner';
+import { PRIMARY_GLASS_TINT } from '@client/app/components/common/primaryGlass';
 import { environmentBannerPalette } from './admin';
 import { getThemeConfig } from './themePrimitives';
 
@@ -180,7 +180,7 @@ describe('outdated client pill contrast', () => {
     const palette = theme.colorSchemes[mode].palette as unknown as Palette;
     const tint = palette.primary.mainChannel.split(' ').map(Number);
     const body = parse(palette.background.body);
-    const fill = `rgb(${tint.map((c, i) => Math.round(c * OUTDATED_PILL_TINT + body[i] * (1 - OUTDATED_PILL_TINT))).join(', ')})`;
+    const fill = `rgb(${tint.map((c, i) => Math.round(c * PRIMARY_GLASS_TINT + body[i] * (1 - PRIMARY_GLASS_TINT))).join(', ')})`;
     // common.white is '#fff', which parse() does not take; the component's dark label is plain white.
     const label = mode === 'dark' ? '#FFFFFF' : palette.text.primary;
     expect(contrast(label, fill)).toBeGreaterThanOrEqual(AA_TEXT);

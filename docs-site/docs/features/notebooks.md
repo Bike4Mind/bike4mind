@@ -28,7 +28,7 @@ Your notebook is automatically saved and will appear in your sidebar for easy ac
 
 ### Temporary Chat
 
-Turn on **Temporary chat** next to the message box on a new notebook, before you send the first message. The chat then:
+Turn on **Temporary chat** with the clock button in the top right corner of a new notebook (on a phone, at the right of the top bar), before you send the first message. The chat then:
 
 - Works as usual while it is open, and uses credits as usual
 - Does not appear in your notebook list or in search
@@ -36,7 +36,7 @@ Turn on **Temporary chat** next to the message box on a new notebook, before you
 - Is not used for memory
 - Is deleted 30 days after it was started
 
-The switch is not shown inside a project or in Data Lake mode.
+The button is not shown inside a project or in Data Lake mode.
 
 ---
 
