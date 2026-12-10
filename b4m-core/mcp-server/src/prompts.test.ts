@@ -109,9 +109,9 @@ describe('registerBike4MindPrompts', () => {
     expect(text).toMatch(/thread_root_id when it is not null, else its id/);
     expect(text).toContain(
       'if wait_for_job reports done, call again with resolve: true for the comment, then for the ' +
-        "job's comment_id (your reply). If it reports cancelled, or failed for any reason but outcome_unknown, nothing was posted; " +
-        'leave the comment open. On outcome_unknown, check list_live_artifact_comments for your reply first, and ' +
-        'if it is there, resolve as on done.'
+        "job's comment_id (your reply). If it reports cancelled, nothing was posted; leave the comment open. " +
+        'If it reports failed or outcome_unknown, check list_live_artifact_comments for your reply first, and if it ' +
+        'is there, resolve as on done, otherwise leave the comment open.'
     );
   });
 

@@ -64,19 +64,20 @@ export const replyToLiveArtifactComment = defineTool({
           );
           replyId = (res.json as { id: string }).id;
         } catch (error) {
+          if (args.resolve === undefined) throw error;
           // The confirmed job posts the reply and returns its id as comment_id; that reply is open until resolved.
-          throw args.resolve === undefined
-            ? error
-            : withNote(
-                error,
-                args.resolve
-                  ? `resolve was not sent. If wait_for_job reports done, call again with resolve: true for comment_id ` +
-                      `${args.comment_id}, then again with resolve: true and comment_id set to the job's comment_id (the reply). ` +
-                      `If it reports cancelled, or failed for any reason but outcome_unknown, nothing was posted; leave the ` +
-                      `comment open. On outcome_unknown, check list_live_artifact_comments for the reply first, and if it ` +
-                      `is there, resolve as on done.`
-                  : `resolve was not sent; call again with resolve: false only once the reply is posted.`
-              );
+          throw withNote(
+            asStep(error),
+            !isConfirmation(error)
+              ? 'The reply was not posted and resolve was not sent.'
+              : args.resolve
+                ? `resolve was not sent. If wait_for_job reports done, call again with resolve: true for comment_id ` +
+                  `${args.comment_id}, then again with resolve: true and comment_id set to the job's comment_id (the reply). ` +
+                  `If it reports cancelled, nothing was posted; leave the comment open. If it reports failed or ` +
+                  `outcome_unknown, check list_live_artifact_comments for the reply first, and if it is there, resolve as ` +
+                  `on done, otherwise leave the comment open.`
+                : `resolve was not sent; call again with resolve: false only once the reply is posted.`
+          );
         }
       }
       const setResolved = async (commentId: string, resolved: boolean, action: string) =>

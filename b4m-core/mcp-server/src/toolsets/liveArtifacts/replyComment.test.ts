@@ -107,12 +107,25 @@ describe('reply_to_live_artifact_comment', () => {
     expect((res.structuredContent as { note: string }).note).toBe(
       `resolve was not sent. If wait_for_job reports done, call again with resolve: true for comment_id ${COMMENT}, ` +
         `then again with resolve: true and comment_id set to the job's comment_id (the reply). ` +
-        'If it reports cancelled, or failed for any reason but outcome_unknown, nothing was posted; leave the ' +
-        'comment open. On outcome_unknown, check list_live_artifact_comments for the reply first, and if it ' +
-        'is there, resolve as on done.'
+        'If it reports cancelled, nothing was posted; leave the comment open. If it reports failed or ' +
+        'outcome_unknown, check list_live_artifact_comments for the reply first, and if it is there, resolve as ' +
+        'on done, otherwise leave the comment open.'
     );
     expect(ops(dep)).not.toContain('updatePublishedPageComment');
   });
+
+  it.each([400, 403, 429])(
+    'a %i reply failure with resolve true says the reply was not posted, not wait_for_job',
+    async status => {
+      const dep = deployment();
+      dep.overrides.createPublishedPageComment = () => ({ status, headers: {}, json: { error: 'nope' } });
+      const res = await reply(dep, { reply: 'Thanks', resolve: true });
+      expect(res.isError).toBe(true);
+      expect(allText(res)).toContain('The reply was not posted and resolve was not sent.');
+      expect(allText(res)).not.toContain('wait_for_job');
+      expect(ops(dep)).not.toContain('updatePublishedPageComment');
+    }
+  );
 
   it('says to reopen only after the post when a reply with resolve false needs approval', async () => {
     const dep = deployment();
