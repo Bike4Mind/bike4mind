@@ -84,6 +84,7 @@ import {
   type ThinkingVisibility,
   readOrgModelPolicy,
   createMutex,
+  ModerationThrottleError,
 } from '@bike4mind/common';
 import { fallbackThinkingVisibility } from '../thinkingVisibility';
 import { resolveUsageProject } from './usageProject';
@@ -101,7 +102,6 @@ import {
   HTTPError,
   NotFoundError,
   ForbiddenError,
-  TooManyRequestsError,
   OpenaiModerationsService,
   BedrockGuardrailsService,
   FlaggedContentError,
@@ -3202,7 +3202,7 @@ export class ChatCompletionProcess {
             MODERATION_POLICY.throttleRateWindowMs
           );
           if (!success) {
-            throw new TooManyRequestsError(
+            throw new ModerationThrottleError(
               'Your account is temporarily rate-limited due to repeated content-policy violations. Please try again later.'
             );
           }

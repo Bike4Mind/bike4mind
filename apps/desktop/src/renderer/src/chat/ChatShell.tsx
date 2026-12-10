@@ -1694,9 +1694,15 @@ export function ChatShell({
       // Cleared before the await so the row does not sit under the composer while the turn is
       // accepted; a rejected turn hands its text and files back through `returned`.
       if (!draftActive) draft.clear();
-      const accepted = await conversation.send(text, attached, undefined, () => {
-        if (activeIdRef.current === activeId) setLatestRequest(request => request + 1);
-      });
+      const accepted = await conversation.send(
+        text,
+        attached,
+        undefined,
+        () => {
+          if (activeIdRef.current === activeId) setLatestRequest(request => request + 1);
+        },
+        typed.trim()
+      );
       if (accepted && linkedWebChat && attached.length > 0) markWebUploadNoticeSeen();
       if (!accepted && draftActive && activeIdRef.current === activeId) fillComposer(typed);
       // Main knows something this window did not: reread so the banner and Send gate catch up.
