@@ -6,6 +6,9 @@ const h = vi.hoisted(() => ({
   pathname: '/gears',
   setOpen: vi.fn(),
   post: vi.fn(),
+  get: vi.fn(),
+  toastInfo: vi.fn(),
+  toastError: vi.fn(),
   openInNewTab: vi.fn(),
   setLakeMode: vi.fn(),
   openModal: vi.fn(),
@@ -21,7 +24,8 @@ vi.mock('@tanstack/react-router', () => ({
     select({ location: { pathname: h.pathname } }),
 }));
 vi.mock('@client/app/components/Files/Browser', () => ({ useFileBrowser: () => ({ setOpen: h.setOpen }) }));
-vi.mock('@client/app/contexts/ApiContext', () => ({ api: { post: h.post } }));
+vi.mock('@client/app/contexts/ApiContext', () => ({ api: { post: h.post, get: h.get } }));
+vi.mock('sonner', () => ({ toast: { info: h.toastInfo, error: h.toastError } }));
 vi.mock('@client/app/utils/externalLinks', () => ({ openInNewTab: h.openInNewTab }));
 vi.mock('@client/app/hooks/useAdminSettingsCache', () => ({
   useAdminSettingsCache: () => ({ isFeatureEnabled: h.isFeatureEnabled }),
@@ -73,6 +77,41 @@ describe('useGearCta', () => {
     expect(() => result.current({ ctaAction: 'files#stamp:clidocs' })).not.toThrow();
     await new Promise(r => setTimeout(r, 0));
     expect(onStamped).not.toHaveBeenCalled();
+  });
+
+  describe('latestnotebook', () => {
+    it('opens the most recently updated notebook', async () => {
+      h.get.mockResolvedValue({ data: { data: [{ id: 'nb-1' }] } });
+      const { result } = renderHook(() => useGearCta());
+      result.current({ ctaAction: 'latestnotebook' });
+      await vi.waitFor(() => expect(h.navigate).toHaveBeenCalledWith({ to: '/notebooks/$id', params: { id: 'nb-1' } }));
+      expect(h.get).toHaveBeenCalledWith('/api/sessions', { params: { pagination: { page: 1, limit: 1 } } });
+      expect(h.toastInfo).not.toHaveBeenCalled();
+    });
+
+    it('lands on /new with a hint when the user has no notebooks', async () => {
+      h.get.mockResolvedValue({ data: { data: [] } });
+      const { result } = renderHook(() => useGearCta());
+      result.current({ ctaAction: 'latestnotebook' });
+      await vi.waitFor(() => expect(h.navigate).toHaveBeenCalledWith({ to: '/new' }));
+      expect(h.toastInfo).toHaveBeenCalled();
+    });
+
+    it('reports a failed lookup instead of claiming there are no notebooks', async () => {
+      h.get.mockRejectedValue(new Error('nope'));
+      const { result } = renderHook(() => useGearCta());
+      result.current({ ctaAction: 'latestnotebook' });
+      await vi.waitFor(() => expect(h.navigate).toHaveBeenCalledWith({ to: '/new' }));
+      expect(h.toastError).toHaveBeenCalled();
+      expect(h.toastInfo).not.toHaveBeenCalled();
+    });
+
+    it('claims a stamp when one is attached', async () => {
+      h.get.mockResolvedValue({ data: { data: [] } });
+      const { result } = renderHook(() => useGearCta());
+      result.current({ ctaAction: 'latestnotebook#stamp:x' });
+      expect(h.post).toHaveBeenCalledWith('/api/gears/stamp', { key: 'x' });
+    });
   });
 
   describe('open:<feature>', () => {
