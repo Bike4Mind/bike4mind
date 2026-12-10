@@ -25,9 +25,7 @@ export const highlightTextSearch = (node: ReactNode[] | string, search?: string)
     try {
       const parts = text.split(searchPattern);
       clearTimeout(timeout);
-      return parts.map((part, idx) =>
-        idx % 2 === 1 ? <mark key={`${idx}_${pidx}`}>{part}</mark> : part
-      );
+      return parts.map((part, idx) => (idx % 2 === 1 ? <mark key={`${idx}_${pidx}`}>{part}</mark> : part));
     } catch (error) {
       clearTimeout(timeout);
       console.error('Error during text highlighting:', error);
