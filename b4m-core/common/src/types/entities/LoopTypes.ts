@@ -623,8 +623,8 @@ export interface ILoopRepository extends IBaseRepository<ILoop> {
   setCapacityHolds(now: Date, skipIds: string[]): Promise<void>;
   /** Live loops with no lane active due at or before `before`, oldest first. */
   listPastDueLive(before: Date, limit: number): Promise<ILoop[]>;
-  /** Loops carrying an alarm, of `kinds` when given. */
-  listAlarmed(kinds?: LoopAlarmKind[]): Promise<ILoop[]>;
+  /** Loops carrying an alarm, of `kinds` when given: at most `limit`, longest-alarmed first. */
+  listAlarmed(limit: number, kinds?: LoopAlarmKind[]): Promise<ILoop[]>;
   /**
    * Sets the alarm while it still applies (a long run while it is an active run; an idle alarm while the loop is
    * live with no lane active), keeping `since` when the same alarm (kind, and run for long_run) is already set.

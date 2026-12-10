@@ -151,6 +151,8 @@ export async function handler(_event: never, context: Context) {
  * would leave a run the loop does not track, which a later dispatch duplicates.
  */
 export const DISPATCH_TIME_MARGIN_MS = 20_000;
+/** Lambda time left below which the trailing idle-alarm and notice sweeps wait for the next tick. */
+export const SWEEP_TIME_MARGIN_MS = 10_000;
 
 /** Lambda time left, in ms; absent outside a Lambda (tests, scripts). */
 export type RemainingTime = () => number;
@@ -218,9 +220,15 @@ export async function runLoopSchedulerTick(now: Date, logger: Logger, remainingM
   }
 
   // After the capacity holds, which it reads.
-  await raiseIdleAlarms(now, logger).catch(error => logger.error('[Loops] Idle alarm sweep failed', error as Error));
+  await raiseIdleAlarms(now, logger, remainingMs).catch(error =>
+    logger.error('[Loops] Idle alarm sweep failed', error as Error)
+  );
 
   // Last, so notices reflect this tick's state changes.
+  if (remainingMs && remainingMs() < SWEEP_TIME_MARGIN_MS) {
+    logger.warn('[Loops] Little Lambda time left; notice sync waits for the next tick');
+    return;
+  }
   await syncLoopNotices(logger).catch(error => logger.error('[Loops] Notice sync failed', error as Error));
 }
 
@@ -414,13 +422,17 @@ async function isStranded(ticket: IWorkItem, loop: ILoop, now: Date): Promise<bo
  * ticket), and clears the flag once that stops holding. No self-heal: such a loop is already due, so
  * something outside the scheduler's holds keeps it from running and its owner should look.
  */
-async function raiseIdleAlarms(now: Date, logger: Logger): Promise<void> {
+async function raiseIdleAlarms(now: Date, logger: Logger, remainingMs?: RemainingTime): Promise<void> {
   const [pastDue, alarmed] = await Promise.all([
     loopRepository.listPastDueLive(new Date(now.getTime() - LOOP_IDLE_ALARM_FLOOR_MIN * MINUTE_MS), MAX_LIVENESS_SWEEP),
-    loopRepository.listAlarmed(['idle_with_work']),
+    loopRepository.listAlarmed(MAX_LIVENESS_SWEEP, ['idle_with_work']),
   ]);
   const candidates = new Map([...alarmed, ...pastDue].map(loop => [loop.id, loop]));
   for (const loop of candidates.values()) {
+    if (remainingMs && remainingMs() < SWEEP_TIME_MARGIN_MS) {
+      logger.warn('[Loops] Little Lambda time left; the rest of the idle alarm sweep waits for the next tick');
+      return;
+    }
     try {
       // An untriaged ticket is work too: the loop's next run triages it.
       const ready =

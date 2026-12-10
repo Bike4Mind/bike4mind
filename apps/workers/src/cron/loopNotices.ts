@@ -20,6 +20,8 @@ export const MAX_URGENT_TICKETS_READ = 500;
 /** Loops needing their owner, and blocked loop tickets, the sweep reads per tick across all users. */
 export const MAX_NOTICE_LOOPS_READ = 1000;
 export const MAX_BLOCKED_TICKETS_READ = 1000;
+/** Alarmed loops the sweep reads per tick, longest-alarmed first. */
+export const MAX_ALARMED_LOOPS_READ = 1000;
 
 const STATUS_TITLES: Partial<Record<LoopStatus, string>> = {
   needs_you: 'needs you',
@@ -160,7 +162,7 @@ export function desiredLoopNotices(
  * the newest-first sort is in memory over those matches, bounded by MAX_NOTICE_LOOPS_READ), blocked loop
  * tickets (the partial {status, loopId} index, entered at status 'blocked'), p0/p1  loop tickets not closed (the
  * partial {priority, status} index, bounded by MAX_URGENT_TICKETS_READ), alarmed loops (the partial
- * {alarm.kind} index) and held `loop:` notices (the partial
+ * {alarm.kind} index, bounded by MAX_ALARMED_LOOPS_READ) and held `loop:` notices (the partial
  * unique sourceKey index, which `listKeyed` states `$exists` for). Live loops and open or closed tickets
  * are never read.
  */
@@ -184,7 +186,7 @@ export async function syncLoopNotices(logger: Logger): Promise<void> {
       { limit: MAX_BLOCKED_TICKETS_READ }
     ),
     inboxRepository.listKeyed(KEY_PREFIX),
-    loopRepository.listAlarmed(),
+    loopRepository.listAlarmed(MAX_ALARMED_LOOPS_READ),
     workItemRepository.listUrgentForLoops(MAX_URGENT_TICKETS_READ),
   ]);
   const candidates = [...new Map([...statusLoops, ...alarmed].map(loop => [loop.id, loop])).values()];
@@ -209,8 +211,10 @@ export async function syncLoopNotices(logger: Logger): Promise<void> {
   const urgentTruncated = urgent.length >= MAX_URGENT_TICKETS_READ;
   const loopsTruncated = statusLoops.length >= MAX_NOTICE_LOOPS_READ;
   const ticketsTruncated = tickets.length >= MAX_BLOCKED_TICKETS_READ;
+  const alarmsTruncated = alarmed.length >= MAX_ALARMED_LOOPS_READ;
   const keepUnread = (key: string) =>
     (urgentTruncated && key.endsWith(':stale')) ||
+    (alarmsTruncated && key.includes(':alarm:')) ||
     (loopsTruncated && (key.includes(':status:') || key.startsWith(`${KEY_PREFIX}user:`))) ||
     (ticketsTruncated && /:ticket:[^:]+$/.test(key));
   const stale = held

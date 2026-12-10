@@ -278,12 +278,12 @@ export class LoopRepository extends BaseRepository<ILoop> implements ILoopReposi
     return results.map(doc => doc.toJSON());
   }
 
-  async listAlarmed(kinds?: LoopAlarmKind[]): Promise<ILoop[]> {
+  async listAlarmed(limit: number, kinds?: LoopAlarmKind[]): Promise<ILoop[]> {
     // Both predicates are needed for the partial `alarm.kind` index; `alarm` alone scans the collection.
-    const results = await this.loopModel.find({
-      alarm: { $exists: true },
-      'alarm.kind': { $in: kinds ?? LOOP_ALARM_KINDS },
-    });
+    const results = await this.loopModel
+      .find({ alarm: { $exists: true }, 'alarm.kind': { $in: kinds ?? LOOP_ALARM_KINDS } })
+      .sort({ 'alarm.since': 1, _id: 1 })
+      .limit(limit);
     return results.map(doc => doc.toJSON());
   }
 

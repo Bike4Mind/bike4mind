@@ -24,7 +24,12 @@ vi.mock('@bike4mind/server-utils/utils/config', () => ({ Config: {} }));
 vi.mock('@bike4mind/server-utils/utils/startAgentExecution', () => ({ startAgentExecution: vi.fn() }));
 
 import { runLoopSchedulerTick, USER_BUDGET_PAUSE_REASON } from './loopScheduler';
-import { MAX_BLOCKED_TICKETS_READ, MAX_NOTICE_LOOPS_READ, MAX_URGENT_TICKETS_READ } from './loopNotices';
+import {
+  MAX_ALARMED_LOOPS_READ,
+  MAX_BLOCKED_TICKETS_READ,
+  MAX_NOTICE_LOOPS_READ,
+  MAX_URGENT_TICKETS_READ,
+} from './loopNotices';
 
 vi.setConfig({ testTimeout: MONGO_TEST_TIMEOUT_MS, hookTimeout: MONGO_TEST_TIMEOUT_MS });
 
@@ -155,6 +160,27 @@ describe('loop notices', () => {
     const read = find.mock.calls.findIndex(([, options]) => options?.limit === MAX_NOTICE_LOOPS_READ);
     const loops = await find.mock.results[read].value;
     expect(loops.map((loop: { id: string }) => loop.id)).toEqual([newer.id, older.id]);
+  });
+
+  it('keeps an open alarm notice while the alarmed-loop read is truncated', async () => {
+    const future = new Date(NOW.getTime() + 60_000);
+    const alarm = (executionId: string) => ({ kind: 'long_run', reason: 'Running long', since: NOW, executionId });
+    const first = await createLoop({ status: 'live', nextRunAt: future, alarm: alarm('exec-1') });
+    const other = await createLoop({ status: 'live', nextRunAt: future, alarm: alarm('exec-2') });
+    await tick();
+    expect((await openNotices()).map(n => n.sourceKey)).toContain(`loop:${first.id}:alarm:long_run`);
+
+    vi.spyOn(loopRepository, 'listAlarmed').mockResolvedValue(Array(MAX_ALARMED_LOOPS_READ).fill(other));
+    await tick();
+    expect((await openNotices()).map(n => n.sourceKey)).toContain(`loop:${first.id}:alarm:long_run`);
+  });
+
+  it('leaves the notice sweep to the next tick when little Lambda time is left', async () => {
+    await createLoop({ status: 'error', statusReason: 'Run failed 3 times' });
+    await runLoopSchedulerTick(NOW, logger, () => 5_000);
+    expect(await openNotices()).toHaveLength(0);
+    await tick();
+    expect(await openNotices()).toHaveLength(1);
   });
 
   it('writes nothing with EnableLoops off', async () => {

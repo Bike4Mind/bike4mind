@@ -656,13 +656,20 @@ describe('LoopRepository', () => {
       const idle = await create({ alarm: { kind: 'idle_with_work', reason: 'idle', since: now } });
       const long = await create({ alarm: { kind: 'long_run', reason: 'long', since: now, executionId: 'e' } });
       await create();
-      expect((await loopRepository.listAlarmed()).map(loop => loop.id).sort()).toEqual([idle.id, long.id].sort());
-      expect((await loopRepository.listAlarmed(['long_run'])).map(loop => loop.id)).toEqual([long.id]);
+      expect((await loopRepository.listAlarmed(10)).map(loop => loop.id).sort()).toEqual([idle.id, long.id].sort());
+      expect((await loopRepository.listAlarmed(10, ['long_run'])).map(loop => loop.id)).toEqual([long.id]);
 
       await loopRepository.clearAlarm(idle.id, 'long_run');
       expect((await loopRepository.findById(idle.id))?.alarm?.kind).toBe('idle_with_work');
       await loopRepository.clearAlarm(idle.id, 'idle_with_work');
       expect((await loopRepository.findById(idle.id))?.alarm).toBeUndefined();
+    });
+
+    it('listAlarmed returns the longest-alarmed loops first, up to the limit', async () => {
+      const newer = await create({ alarm: { kind: 'idle_with_work', reason: 'idle', since: now } });
+      const older = await create({ alarm: { kind: 'idle_with_work', reason: 'idle', since: earlier } });
+      expect((await loopRepository.listAlarmed(1)).map(loop => loop.id)).toEqual([older.id]);
+      expect((await loopRepository.listAlarmed(5)).map(loop => loop.id)).toEqual([older.id, newer.id]);
     });
 
     it('listPastDueLive returns live loops with no run, due by the cutoff, oldest first', async () => {
