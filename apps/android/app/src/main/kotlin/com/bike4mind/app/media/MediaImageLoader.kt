@@ -87,7 +87,11 @@ class MediaImageLoader(private val http: HttpClient, directory: File, environmen
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
         if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return@withContext null
         val options = BitmapFactory.Options().apply { inSampleSize = sampleSize(bounds.outWidth, bounds.outHeight, maxPx) }
-        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
+        try {
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
+        } catch (outOfMemory: OutOfMemoryError) {
+            throw ImageTooLargeException()
+        }
     }
 
     private fun save(bitmap: Bitmap, file: File) {
@@ -120,6 +124,9 @@ class MediaImageLoader(private val http: HttpClient, directory: File, environmen
         /** A decode may use up to this many times maxPx squared pixels, so a very wide image still fits the heap. */
         private const val PIXEL_HEADROOM = 8L
 
+        /** 80 MB of ARGB, under the roughly 100 MB a Canvas will draw in one bitmap. */
+        private const val MAX_DRAW_PIXELS = 20_000_000L
+
         /**
          * Whether any pixel is not fully opaque. [Bitmap.hasAlpha] only says the format has an alpha channel, which
          * every decoded RGBA PNG has, transparent or not. Reads one row at a time to keep the scan's memory small.
@@ -138,12 +145,13 @@ class MediaImageLoader(private val http: HttpClient, directory: File, environmen
 
         /**
          * The power-of-two decode step for a [width] x [height] image: as coarse as keeps both sides at least
-         * [maxPx], then coarser while the pixel count is still over budget.
+         * [maxPx], then coarser while the pixel count is still over budget or too large to draw.
          */
         fun sampleSize(width: Int, height: Int, maxPx: Int): Int {
             var sample = 1
             while (width / (sample * 2) >= maxPx && height / (sample * 2) >= maxPx) sample *= 2
             while ((width / sample).toLong() * (height / sample) > maxPx.toLong() * maxPx * PIXEL_HEADROOM) sample *= 2
+            while ((width / sample).toLong() * (height / sample) > MAX_DRAW_PIXELS) sample *= 2
             return sample
         }
     }

@@ -82,6 +82,22 @@ class LakeControllersTest {
     }
 
     @Test
+    fun aCursorHandedBackUnchangedEndsThePaging() = runTest {
+        val backend = FakeBackend(
+            lakes = listOf(lake("l")),
+            pages = mapOf(null to LakeFilePage(listOf(file("1")), "c1"), "c1" to LakeFilePage(listOf(file("2")), "c1")),
+        )
+        val detail = LakeDetailController("l", backend, this)
+
+        detail.load()
+        runCurrent()
+        detail.loadMore()
+        runCurrent()
+        assertEquals(listOf("1", "2"), detail.state.value.files.map { it.id })
+        assertEquals(false, detail.state.value.canLoadMore)
+    }
+
+    @Test
     fun loadMoreAppendsWithoutDuplicatesAndStopsAtTheLastPage() = runTest {
         val backend = FakeBackend(
             lakes = listOf(lake("l")),

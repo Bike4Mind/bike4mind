@@ -123,7 +123,9 @@ class LakeDetailController(private val lakeId: String, private val backend: Lake
                 // A file uploaded mid-paging can shift a row into the next page; it must not appear twice.
                 mutableState.update {
                     val seen = it.files.mapTo(HashSet()) { file -> file.id }
-                    it.copy(files = it.files + page.items.filter { file -> seen.add(file.id) }, nextCursor = page.nextCursor, loadingMore = false)
+                    // A cursor handed back unchanged would page forever, so it ends the list like the lake loop does.
+                    val next = page.nextCursor?.takeIf { next -> next != cursor }
+                    it.copy(files = it.files + page.items.filter { file -> seen.add(file.id) }, nextCursor = next, loadingMore = false)
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled

@@ -160,6 +160,12 @@ class MediaImageLoaderTest {
     }
 
     @Test
+    fun aFullSizeDecodeStaysUnderTheCanvasDrawLimit() {
+        val sample = MediaImageLoader.sampleSize(8000, 4000, MediaImageLoader.FULL_PX)
+        assertTrue((8000L / sample) * (4000 / sample) * 4 < 100_000_000L)
+    }
+
+    @Test
     fun aFullImageThatIsNotAnImageIsUnreadableNotOffline() {
         assertThrows(UnreadableImageException::class.java) { runBlocking { loader { "<html>".toByteArray() }.full("https://storage.test/x") } }
     }

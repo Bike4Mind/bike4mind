@@ -60,7 +60,7 @@ class LakeTempFilesTest {
     }
 
     @Test
-    fun aStoredTextIsCutWithoutReadingTheRestAndARefusalSurfacesItsStatus() = runBlocking {
+    fun aStoredTextIsCutAtTheLimitAndARefusalSurfacesItsStatus() = runBlocking {
         var served = "abcdef"
         var status = HttpStatusCode.OK
         val http = HttpClient(MockEngine { respond(served, status) })

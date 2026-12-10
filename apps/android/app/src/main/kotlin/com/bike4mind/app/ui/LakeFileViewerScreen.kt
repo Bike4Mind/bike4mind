@@ -73,6 +73,7 @@ import java.io.File
 import java.io.IOException
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -341,8 +342,13 @@ private class PdfDocument(file: File) {
 @Composable
 private fun PdfPages(file: File, onUnreadable: () -> Unit) {
     val document by produceState<PdfDocument?>(null, file) {
+        var opened: PdfDocument? = null
         value = try {
-            withContext(Dispatchers.IO) { PdfDocument(file) }
+            withContext(Dispatchers.IO) { PdfDocument(file).also { opened = it } }
+        } catch (cancelled: CancellationException) {
+            // Opened but never handed to DisposableEffect, so nothing else would close it.
+            withContext(NonCancellable) { opened?.close() }
+            throw cancelled
         } catch (failure: Exception) {
             // Corrupt or password-protected: offer another app instead.
             onUnreadable()
