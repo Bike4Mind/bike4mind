@@ -74,16 +74,14 @@ describe('classifyToolPermission', () => {
     expect(classifyToolPermission('mermaid_chart', [], [])).toBe('allowed');
   });
 
-  it('treats all five OptiHashi tools as always-safe', () => {
-    // Same risk surface (LLM/solver call + /opti-gated, undoable __uiSideEffect; no stored-data
-    // mutation or external call) - must stay grouped so agent mode doesn't auto-run one while
-    // pausing its twin, and so the autonomous decompose -> formulate -> solve/schedule loop isn't
-    // interrupted by an approval prompt at every step.
-    expect(classifyToolPermission('optihashi_decompose', [], [])).toBe('allowed');
-    expect(classifyToolPermission('optihashi_formulate', [], [])).toBe('allowed');
-    expect(classifyToolPermission('optihashi_edit_problem', [], [])).toBe('allowed');
-    expect(classifyToolPermission('optihashi_schedule', [], [])).toBe('allowed');
-    expect(classifyToolPermission('optihashi_solve', [], [])).toBe('allowed');
+  it('allows a contributed local tool and gates an unclassified one', async () => {
+    // Overlay tools reach the gate only through the contributed registry, never a core entry.
+    vi.resetModules();
+    const common = await import('@bike4mind/common');
+    common.registerContributedToolSideEffects({ fixture_contributed_tool: 'local' });
+    const { classifyToolPermission: classify } = await import('./toolPermissions');
+    expect(classify('fixture_contributed_tool', [], [])).toBe('allowed');
+    expect(classify('fixture_unclassified_tool', [], [])).toBe('needs_approval');
   });
 
   it('returns needs_approval for MCP tools', () => {

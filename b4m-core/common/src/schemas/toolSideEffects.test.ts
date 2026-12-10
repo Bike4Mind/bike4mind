@@ -38,17 +38,6 @@ describe('tool side-effect declarations', () => {
     expect(getToolSideEffects('mermaid_chart')).toBe('local');
   });
 
-  it('keeps all five OptiHashi tools on one class', () => {
-    const optihashi = [
-      'optihashi_decompose',
-      'optihashi_formulate',
-      'optihashi_edit_problem',
-      'optihashi_schedule',
-      'optihashi_solve',
-    ].map(getToolSideEffects);
-    expect(new Set(optihashi)).toEqual(new Set(['local']));
-  });
-
   it('classifies tools that mutate stored data or call out as `external`', () => {
     for (const tool of [
       'image_generation',
@@ -92,6 +81,17 @@ describe('contributed tool side effects registry', () => {
     expect(m.classifyToolPermission('fixture_tool', [], [])).toBe('allowed');
     expect(m.classifyToolPermission('fixture_writer', [], [])).toBe('needs_approval');
     expect(m.classifyToolPermission('fixture_unlisted', [], [])).toBe('needs_approval');
+  });
+
+  it('keeps a contributed tool group on one class', async () => {
+    const m = await load();
+    const group = ['fixture_a', 'fixture_b', 'fixture_c', 'fixture_d', 'fixture_e'];
+    for (const name of group) expect(m.getToolSideEffects(name), name).toBeUndefined();
+    const result = m.registerContributedToolSideEffects(Object.fromEntries(group.map(name => [name, 'local'])));
+    expect(result).toMatchObject({ registered: group, skippedDuplicates: [] });
+    expect(new Set(group.map(name => m.getToolSideEffects(name)))).toEqual(new Set(['local']));
+    for (const name of group) expect(m.classifyToolPermission(name, [], []), name).toBe('allowed');
+    expect(m.getToolSideEffects('fixture_f')).toBeUndefined();
   });
 
   it('keeps mcp tools gated even when a contribution names one', async () => {
