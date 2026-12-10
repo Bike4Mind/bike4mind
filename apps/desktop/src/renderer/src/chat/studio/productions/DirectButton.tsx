@@ -112,6 +112,8 @@ export function useDirectLauncher({
   const [product, setProduct] = useState<{ id: string; fileName: string } | null>(null);
   const [starting, setStarting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // A start or close mid-upload would drop the photo, or set it into a dialog already gone.
+  const [photoBusy, setPhotoBusy] = useState(false);
 
   const open = async ({ fresh = false }: { fresh?: boolean } = {}) => {
     setError(null);
@@ -142,7 +144,7 @@ export function useDirectLauncher({
   };
 
   const close = () => {
-    if (!starting) setDialog({ status: 'closed' });
+    if (!starting && !photoBusy) setDialog({ status: 'closed' });
   };
 
   const start = async () => {
@@ -208,6 +210,7 @@ export function useDirectLauncher({
                       disabled={starting}
                       pickLabels={{ empty: 'Choose photo', set: 'Change photo' }}
                       onChange={setProduct}
+                      onBusyChange={setPhotoBusy}
                       testIds={{
                         thumb: 'studio-production-direct-product-thumb',
                         pick: 'studio-production-direct-product-btn',
@@ -235,7 +238,7 @@ export function useDirectLauncher({
             <DialogActions>
               <Button
                 loading={starting}
-                disabled={!brief.trim()}
+                disabled={!brief.trim() || photoBusy}
                 onClick={() => void start()}
                 data-testid="studio-production-direct-submit-btn"
               >
@@ -244,7 +247,7 @@ export function useDirectLauncher({
               <Button
                 variant="plain"
                 color="neutral"
-                disabled={starting}
+                disabled={starting || photoBusy}
                 onClick={close}
                 data-testid="studio-production-direct-cancel-btn"
               >

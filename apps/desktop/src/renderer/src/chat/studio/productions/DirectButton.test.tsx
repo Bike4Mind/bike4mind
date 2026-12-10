@@ -222,13 +222,19 @@ describe('DirectButton', () => {
   it('shows progress while the photo uploads, then the error on failure', async () => {
     let finish: (value: ProductionsResult<null>) => void = () => {};
     const uploadImage = vi.fn(() => new Promise<ProductionsResult<null>>(resolve => (finish = resolve)));
-    await render(api(state()), vi.fn(), { ...library, uploadImage });
+    await render(api(state({ brief: 'x' })), vi.fn(), { ...library, uploadImage });
     await click('studio-production-direct-btn');
     await click('direct-dialog-product-photo-upload-btn');
     expect(byTestId('direct-dialog-product-photo-upload-progress')).not.toBeNull();
+    const submit = () => byTestId('studio-production-direct-submit-btn') as HTMLButtonElement;
+    const cancel = () => byTestId('studio-production-direct-cancel-btn') as HTMLButtonElement;
+    expect(submit().disabled).toBe(true);
+    expect(cancel().disabled).toBe(true);
     await act(async () => finish({ ok: false, error: { kind: 'failed', message: 'Too big' } }));
     expect(byTestId('direct-dialog-product-photo-upload-progress')).toBeNull();
     expect(byTestId('direct-dialog-product-photo-upload-error')?.textContent).toBe('Too big');
+    expect(submit().disabled).toBe(false);
+    expect(cancel().disabled).toBe(false);
     expect(byTestId('studio-production-direct-product-thumb')).toBeNull();
   });
 

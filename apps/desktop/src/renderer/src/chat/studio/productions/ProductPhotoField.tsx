@@ -19,6 +19,7 @@ export function ProductPhotoField({
   pickLabels,
   onChange,
   testIds,
+  onBusyChange,
 }: {
   api: Pick<ProductionsApi, 'libraryImages' | 'image' | 'uploadImage'>;
   fileId: string | null;
@@ -28,6 +29,7 @@ export function ProductPhotoField({
   pickLabels: { empty: string; set: string };
   onChange: (photo: { id: string; fileName: string } | null) => void;
   testIds: ProductPhotoTestIds;
+  onBusyChange?: (busy: boolean) => void;
 }) {
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -43,6 +45,7 @@ export function ProductPhotoField({
   const upload = async () => {
     if (!uploadImage) return;
     setUploading(true);
+    onBusyChange?.(true);
     setError(null);
     try {
       const result = await uploadImage();
@@ -52,6 +55,7 @@ export function ProductPhotoField({
       setError(cause instanceof Error ? cause.message : 'The upload failed.');
     } finally {
       setUploading(false);
+      onBusyChange?.(false);
     }
   };
 
