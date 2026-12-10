@@ -26,12 +26,13 @@ const assertUnderCap = (
   cap: number | undefined,
   meter: MonthlySpendMeter | undefined,
   period: string,
-  subject: string
+  subject: string,
+  settingsPlace: string
 ): void => {
   if (cap === undefined) return;
   if (creditsSpentInPeriod(meter, period) < cap) return;
   throw spendCapExceededError(
-    `${subject} has reached its monthly spend cap of ${cap.toLocaleString('en-US')} credits. Raise or clear the cap in API key settings to continue.`
+    `${subject} has reached its monthly spend cap of ${cap.toLocaleString('en-US')} credits. Raise or clear the cap in ${settingsPlace} to continue.`
   );
 };
 
@@ -51,10 +52,11 @@ export async function assertKeyMonthlySpendWithinCap(
   const key = await db.userApiKeys.findSpendState(apiKeyId);
   if (!key) return;
   const period = monthlySpendPeriod(now);
-  assertUnderCap(key.monthlySpendCap, key.monthSpend, period, `API key "${key.name}"`);
+  assertUnderCap(key.monthlySpendCap, key.monthSpend, period, `API key "${key.name}"`, 'API key settings');
   if (!key.oauthClientId) return;
   const grant = await db.oauthGrants.findSpendState(key.userId, key.oauthClientId);
-  if (grant) assertUnderCap(grant.monthlySpendCap, grant.monthSpend, period, 'This connected app');
+  if (grant)
+    assertUnderCap(grant.monthlySpendCap, grant.monthSpend, period, 'This connected app', 'Security > Approved apps');
 }
 
 const requestsPastKeyCapCheck = new WeakSet<object>();

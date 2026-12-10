@@ -68,6 +68,7 @@ describe('assertKeyMonthlySpendWithinCap', () => {
     expect(code).toBe('spend_cap_exceeded');
     expect(message).toContain('"Claude Code"');
     expect(message).toContain('500 credits');
+    expect(message).toContain('in API key settings');
   });
 
   it("reads last month's meter as zero spend", async () => {
@@ -88,6 +89,7 @@ describe('assertKeyMonthlySpendWithinCap', () => {
     const { code, message } = await refusal(assertKeyMonthlySpendWithinCap('key-1', db, NOW));
     expect(code).toBe('spend_cap_exceeded');
     expect(message).toContain('100 credits');
+    expect(message).toContain('in Security > Approved apps');
     expect(db.oauthGrants.findSpendState).toHaveBeenCalledWith('user-1', 'client-1');
   });
 
