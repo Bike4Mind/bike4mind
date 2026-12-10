@@ -28,9 +28,13 @@ const INLINE_PERMISSION_ENTRIES = [
 ];
 
 // About 20 statements of ~160 bytes each leaves the managed policy near half of its cap.
-const MAX_OPS_POLICY_ENTRIES = 20;
+const MAX_OPS_POLICY_STATEMENTS = 20;
+
+// wafReadPermissions is spread into the managed policy; its statement count is read from infra/waf.ts.
+const WAF_SPREAD = '...wafReadPermissions';
 
 const source = stripComments(readFileSync(new URL('../web.ts', import.meta.url), 'utf8'));
+const wafSource = stripComments(readFileSync(new URL('../waf.ts', import.meta.url), 'utf8'));
 
 /** Top-level entries of an array literal, split on depth-0 commas (no brackets inside string literals here). */
 function topLevelEntries(arrayLiteral: string): string[] {
@@ -87,10 +91,13 @@ describe('frontend server role policy size', () => {
     );
   });
 
-  it('keeps the managed ops policy within its entry budget', () => {
+  it('keeps the managed ops policy within its statement budget', () => {
     const declaration = soleMatch(source, /const webServerOpsPermissions = \[/g, 'webServerOpsPermissions');
     const entries = topLevelEntries(balanced(source, declaration.index, '[', ']'));
+    const wafDeclaration = soleMatch(wafSource, /export const wafReadPermissions = \[/g, 'wafReadPermissions');
+    const wafStatements = topLevelEntries(balanced(wafSource, wafDeclaration.index, '[', ']')).length;
+    const spreads = entries.filter(entry => entry === WAF_SPREAD).length;
 
-    expect(entries.length).toBeLessThanOrEqual(MAX_OPS_POLICY_ENTRIES);
+    expect(entries.length - spreads + spreads * wafStatements).toBeLessThanOrEqual(MAX_OPS_POLICY_STATEMENTS);
   });
 });
