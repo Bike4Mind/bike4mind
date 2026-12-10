@@ -4335,6 +4335,10 @@ FabFileSchema.index({ userId: 1, deletedAt: 1, fileName: 'text', updatedAt: -1 }
 // separate single-field `{ 'tags.name': 1 }` index is needed (dropped in a migration).
 FabFileSchema.index({ 'tags.name': 1, archivedAt: 1, deletedAt: 1 });
 
+// Serves findLakeMemberPage: each membership arm is a bounded `tags.name` range already in `_id`
+// order, so a page stops at its limit instead of sorting every live member of the lake.
+FabFileSchema.index({ 'tags.name': 1, _id: 1 });
+
 // Bounds the prefix arm of buildDataLakeMembershipFilter (see computeDataLakeStats above): that
 // query's userId conjunct is not covered by the index above, so without this one Mongo scans the
 // tag-prefix range across every user before filtering userId in memory.
