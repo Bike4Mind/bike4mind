@@ -235,7 +235,7 @@ export default $config({
       // stage without WAF), for overlay functions that read the WAF logs.
       wafReadPermissions,
       wafWebAclArn,
-      // The social publish cron streams composer videos from here to YouTube.
+      // For overlay functions that read or write app files.
       appFilesBucket,
     };
     contributeInfra(overwatchInfraContext);
