@@ -259,7 +259,10 @@ describe('genericApiKeyScopesFor', () => {
 
   it('drops only the gated product scopes without any product', () => {
     const values = genericApiKeyScopesFor(NO_ACCESS).map(s => s.value);
-    const gated = GENERIC_MODAL_API_KEY_SCOPES.filter(s => GATED_API_KEY_SCOPES[s.value as ApiKeyScope]);
+    // Contributed rows gate on requiredEntitlement, so they count when an overlay is linked.
+    const gated = GENERIC_MODAL_API_KEY_SCOPES.filter(
+      s => GATED_API_KEY_SCOPES[s.value as ApiKeyScope] || s.requiredEntitlement
+    );
     for (const { value } of gated) expect(values).not.toContain(value);
     expect(values).toHaveLength(GENERIC_MODAL_API_KEY_SCOPES.length - gated.length);
     expect(values).toContain(ApiKeyScope.ME_READ);
