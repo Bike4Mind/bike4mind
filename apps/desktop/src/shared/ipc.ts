@@ -1052,7 +1052,8 @@ export interface DesktopApi {
     /** Whether shell commands run in the macOS sandbox, and whether this machine has it. */
     getShellSandbox(): Promise<ShellSandboxSetting>;
     /** Answers with what was saved. */
-    setShellSandbox(enabled: boolean): Promise<ShellSandboxSetting>;
+    /** `null` clears the choice, so the sandbox follows the approval mode again. */
+    setShellSandbox(enabled: boolean | null): Promise<ShellSandboxSetting>;
     /** A device-side model's defaults from the Models screen; `{}` when none are set, null for an id that is not one. */
     getModelSettings(modelId: string): Promise<ModelSettings | null>;
     /** Values the settings file holds for this model that this version keeps but does not use. Null for an id that is not one. */

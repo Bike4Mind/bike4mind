@@ -33,7 +33,7 @@ import {
   type SandboxedCommand,
 } from './sandbox';
 import { folderReaches, namesSettingsPlace, shellReachesProtected } from '../permissions/rules';
-import type { ApprovalReasonCode } from '../permissions/approvalReasons';
+import type { ApprovalReasonCode, SandboxRoute } from '../permissions/approvalReasons';
 import type { Effect } from '../permissions/decide';
 import { effectOfCode, guardBesideEffects } from '../permissions/decideInputs';
 import { refusedShellCommand, shellFloorReasons, unreadShellFloor } from '../permissions/hardFloor';
@@ -45,7 +45,10 @@ import {
   gitUnread,
   networkReason,
   rememberSandboxPlan,
+  guardOffered,
+  nestingReason,
   requestsUnsandboxed,
+  sandboxPlanFor,
   SANDBOX_DESCRIPTION,
   sandboxFailureNote,
   sandboxOffered,
@@ -560,11 +563,22 @@ export async function shellApproval(
 
   const scan = await scanShell(command, startDirectory, context.roots).catch(() => null);
   const offered = sandboxOffered(context, startDirectory);
+  const guardable = guardOffered(startDirectory);
   const planKey = { sessionId: context.sessionId, callId: context.callId, tool, cwd, command };
   if (!scan) {
-    const escape = offered && requestsUnsandboxed(input);
+    // Leaving a profile, the full sandbox or only the guard, is consented to each time.
+    const escape = (offered || guardable) && requestsUnsandboxed(input);
     const sandboxed = offered && !escape;
-    rememberSandboxPlan(planKey, sandboxed);
+    rememberSandboxPlan(
+      planKey,
+      sandboxPlanFor({
+        offered,
+        guardable,
+        leaves: escape,
+        routedOut: false,
+        nesting: false,
+      })
+    );
     const unread = unreadApproval(tool, command, detail, escape ? escapeKey(key) : key, ungranted, [
       startDirectory,
       ...context.roots,
@@ -604,10 +618,22 @@ export async function shellApproval(
   const signingRisk = scan.gitSigningRisk === true || scan.commands.some(entry => entry.gitSigningRisk);
   // A command that plainly needs the network, or git that signs (the sandbox blocks the signing agent),
   // runs outside the sandbox, decided as it always was: signing already asks every time.
-  const routedOut = offered && (networkReason(scan) !== null || signingRisk);
-  const escape = offered && !routedOut && requestsUnsandboxed(input);
+  const nesting = nestingReason(scan);
+  const needsNetwork = offered && (networkReason(scan) !== null || signingRisk);
+  const routedOut = needsNetwork || nesting !== null;
+  const escape = (offered || guardable) && !routedOut && requestsUnsandboxed(input);
   const sandboxed = offered && !routedOut && !escape;
-  rememberSandboxPlan(planKey, sandboxed);
+  // Recorded whether or not the sandbox setting is on, so nesting routing can be counted.
+  const sandboxRoute: SandboxRoute | undefined =
+    nesting !== null ? 'nesting' : needsNetwork ? (signingRisk ? 'signing' : 'network') : undefined;
+  const planned = {
+    offered,
+    guardable,
+    leaves: escape,
+    routedOut: needsNetwork,
+    nesting: nesting !== null,
+  };
+  rememberSandboxPlan(planKey, sandboxPlanFor(planned));
   // Whether the sandbox settles what the scan could not follow.
   const contained = sandboxed && !gitUnread(scan);
 
@@ -635,6 +661,8 @@ export async function shellApproval(
         context.uncoverablePaths ?? [],
         spellings
       ));
+  // A call the user approves on a protected-location card is what they asked for: it runs with no profile.
+  if (writesProtected && !scan.readOnly) rememberSandboxPlan(planKey, sandboxPlanFor({ ...planned, leaves: true }));
   const secret = readsSecret(scan, protectedPaths, spellings);
   const writesWhileUnresolved = (context.unresolvedProtectedPaths?.length ?? 0) > 0 && !scan.readOnly;
   const unreachable = [...new Set([...ungranted, ...scan.ungranted])];
@@ -948,6 +976,7 @@ export async function shellApproval(
     // Leaving the sandbox is consented to each time, never remembered.
     ...(scriptCheckFailed || signingRisk || escape ? { allowOnce: true as const } : {}),
     ...(offered ? { sandboxed } : {}),
+    ...(sandboxRoute ? { sandboxRoute } : {}),
     ...(byPart ? { byPart: true as const } : {}),
     ...(byPartWithRules ? { byPartWithRules: true as const } : {}),
     always: {
@@ -1249,7 +1278,7 @@ export const bashExecute: ToolDefinition = {
     const requestedTimeout = optionalNumber(input, 'timeout');
     const timeoutMs = Math.min(Math.max(requestedTimeout ?? DEFAULT_TIMEOUT_MS, 1_000), MAX_TIMEOUT_MS);
 
-    const sandboxed = takeSandboxPlan(
+    const plan = takeSandboxPlan(
       {
         sessionId: context.sessionId,
         callId: context.callId,
@@ -1258,9 +1287,12 @@ export const bashExecute: ToolDefinition = {
         command,
       },
       sandboxOffered(context, cwd),
-      requestsUnsandboxed(input)
+      guardOffered(cwd)
     );
-    const launch = await launchCommand(command, context.roots, context.protectedPaths ?? [], cwd, { sandboxed });
+    const launch = await launchCommand(command, context.roots, context.protectedPaths ?? [], cwd, {
+      sandboxed: plan === 'full',
+      guarded: plan === 'guard',
+    });
     const startedAt = new Date().toISOString();
     let moved = false;
     try {

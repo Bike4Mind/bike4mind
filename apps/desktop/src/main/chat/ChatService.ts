@@ -1,4 +1,6 @@
 import { ContextNotices } from './ContextNotices';
+import type { SandboxRoute } from './permissions/approvalReasons';
+import { effectiveShellSandbox } from './ShellSandboxPreference';
 import {
   acceptTask,
   assertReportCoversCriteria,
@@ -888,8 +890,8 @@ export interface ChatServiceDeps {
    * judge is never called.
    */
   approvalJudge?: () => Promise<ApprovalJudgeSetting>;
-  /** The Settings switch that runs shell commands in the macOS sandbox (tools/sandboxRouting.ts). Absent means off. */
-  shellSandbox?: () => Promise<boolean>;
+  /** The Settings switch that runs shell commands in the macOS sandbox (tools/sandboxRouting.ts): the user's explicit choice, or undefined when none (Approve for me then turns it on). Absent means off. */
+  shellSandbox?: () => Promise<boolean | undefined>;
   /** Diagnosis only: logs each round's phases. See createRoundProbe. */
   turnTiming?: boolean;
   /** Null whenever no session is usable, which is how a signed-out send is refused. */
@@ -5534,11 +5536,13 @@ export class ChatService {
   }
 
   /** Read per tool call, so turning the sandbox on or off applies to the next command. A failed read is off. */
-  private async shellSandboxOn(): Promise<boolean> {
+  private async shellSandboxOn(sessionId: string): Promise<boolean> {
     const read = this.deps.shellSandbox;
     if (!read) return false;
     try {
-      return (await read()) === true;
+      const choice = await read();
+      if (choice !== undefined) return choice;
+      return effectiveShellSandbox(choice, await this.deps.store.approvalMode(sessionId));
     } catch (error) {
       this.deps.logger.warn(`CHAT: could not read the shell sandbox setting: ${String(error)}`);
       return false;
@@ -7353,7 +7357,7 @@ export class ChatService {
           shareableUnderProtected: this.deps.shareableUnderProtected,
           protectedPaths: this.deps.protectedPaths,
           uncoverablePaths: this.deps.uncoverablePaths,
-          shellSandbox: await this.shellSandboxOn(),
+          shellSandbox: await this.shellSandboxOn(sessionId),
           sessionId,
           callId: call.id,
           background: this.deps.background,
@@ -7432,6 +7436,7 @@ export class ChatService {
             mcpHints: tool.mcpHints,
             judgeShadow: gated.judgeShadow,
             sandboxed: gated.sandboxed,
+            sandboxRoute: gated.sandboxRoute,
             judge: gated.judge,
           });
         }
@@ -9669,6 +9674,7 @@ export class ChatService {
       mcpHints?: McpToolHints;
       judgeShadow?: Promise<JudgeRecord | undefined>;
       sandboxed?: boolean;
+      sandboxRoute?: SandboxRoute;
       judge?: JudgeRecord;
     }
   ): void {
@@ -9703,6 +9709,7 @@ export class ChatService {
         ...(details.mcpHints ? { mcpHints: details.mcpHints } : {}),
         ...(judgeShadow ? { judgeShadow } : {}),
         ...(details.sandboxed !== undefined ? { sandboxed: details.sandboxed } : {}),
+        ...(details.sandboxRoute ? { sandboxRoute: details.sandboxRoute } : {}),
         ...(details.judge ? { judge: details.judge } : {}),
         approval,
       });
@@ -9823,6 +9830,7 @@ export class ChatService {
     const patterns = prompt.always?.commands.map(command => command.pattern);
     const reasonCodes = prompt.reasonCodes ? [...prompt.reasonCodes] : undefined;
     const sandboxed = prompt.sandboxed;
+    const sandboxRoute = prompt.sandboxRoute;
     // The same effectful call a third time in a row is not auto-approved by 'auto': the model is
     // more likely stuck than making progress, and this is the point to find out. It replaces only
     // the mode's own approval; an allow rule or "Allow in this chat" the user gave still runs it,
@@ -9841,6 +9849,7 @@ export class ChatService {
         patterns,
         reasonCodes,
         sandboxed,
+        sandboxRoute,
       };
     }
 
@@ -9897,6 +9906,7 @@ export class ChatService {
         patterns,
         reasonCodes,
         sandboxed,
+        sandboxRoute,
       };
     }
 
@@ -9913,6 +9923,7 @@ export class ChatService {
         patterns,
         reasonCodes,
         sandboxed,
+        sandboxRoute,
       };
     }
     const asked: AskedCard = parts ? narrowToParts(prompt, subject, parts) : { prompt, subject };
@@ -9929,6 +9940,7 @@ export class ChatService {
         patterns,
         reasonCodes,
         sandboxed,
+        sandboxRoute,
       };
     }
 
@@ -10208,6 +10220,7 @@ export class ChatService {
         askedFor: askedForCard,
         reasonCodes,
         sandboxed,
+        sandboxRoute,
       };
     }
 
@@ -10231,6 +10244,7 @@ export class ChatService {
         askedFor: askedForCard,
         reasonCodes,
         sandboxed,
+        sandboxRoute,
       };
     }
 
@@ -10242,6 +10256,7 @@ export class ChatService {
       askedFor: askedForCard,
       reasonCodes,
       sandboxed,
+      sandboxRoute,
     };
   }
 
@@ -12089,6 +12104,7 @@ interface ApprovalOutcome {
   judgeShadow?: Promise<JudgeRecord | undefined>;
   /** Set for a shell command when the sandbox setting is on: whether it was routed into the sandbox. For the approval log. */
   sandboxed?: boolean;
+  sandboxRoute?: SandboxRoute;
   /** The judge's verdict when it was on: it ran the call (decidedBy `judge`) or the card asked. */
   judge?: JudgeRecord;
 }

@@ -1315,22 +1315,30 @@ a user ask rule; the same effectful call three times in a row; and a request to 
 Everything else runs, including a command Desktop cannot parse or fully follow, a `.env` read, signed git,
 outbound calls and a site you are signed in to. A command Desktop cannot parse still gets the floor and
 your ask rules applied to the text of each part, and a deny rule that names only a part asks. No AI check is consulted. Explicit user
-permission rules retain precedence.
+permission rules retain precedence. Unless the sandbox setting below is on, commands run as the user
+with only a small write-deny guard, so these checks are not filesystem confinement.
 
 "Full access" is a separate mode: it still asks for a command Desktop cannot follow and for a site you are
 signed in to, besides the hard floor and ask rules. Unless the sandbox setting below is on, commands
-run as the user without an OS sandbox, so these checks are not filesystem confinement.
+run as the user with only a small write-deny guard, so these checks are not filesystem confinement.
 
 (The approval judge module and its `B4M_DESKTOP_APPROVAL_JUDGE` and "Desktop Approval Judge Model" settings
 still exist until the module is removed; they do not settle any "Approve for me" stop.)
 
-On macOS, Settings -> Permissions -> "Run commands in a sandbox" (off by default) runs each shell
-command under `sandbox-exec`. The command can write only in the shared folders, their git folders and
+On macOS, Settings -> Permissions -> "Run commands in a sandbox" is Default, On or Off. Default is on in
+Approve for me and off in Ask and Full access; an explicit On or Off wins in every mode. When on, each shell
+command runs under `sandbox-exec`. The command can write only in the shared folders, their git folders and
 temp, git hooks and config stay read-only, and it reaches no other computer (loopback stays open).
 With the setting on, Approve for me no longer asks about commands Desktop cannot follow, except git it
 cannot read. A command that needs the network runs outside the sandbox under the rules above. The
 model can ask to run a command outside with `unsandboxed: true`; that always asks, in every mode and
 whatever allow rules match, and is never remembered.
+
+Every command that runs outside the full sandbox still runs under a small write-deny guard profile:
+it cannot write Desktop's own data, its permission and hook files, or the Claude settings files, and has
+no read, network or folder limits. Programs that start an OS sandbox of their own (`swift build`, `swift test`, `swift run`, `swift package`,
+`xcodebuild`, `nix build` commands, `nix-build`, `nix-env`, `nix-store`, `darwin-rebuild`, `home-manager`,
+`bazel`, `bazelisk`) run with no profile when every part of the call is one of them.
 
 Credit-spending tools follow the selected mode rather than a separate confirmation gate; spawn depth and concurrency
 limits remain. Protected paths and irreversible actions keep their own checks. Imported-cookie page content needs consent
