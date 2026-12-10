@@ -1024,6 +1024,12 @@ describe('POST /api/user-api-keys - paid-only access switch', () => {
     });
   });
 
+  it('judges a personal mint with no billing ref', async () => {
+    const { req, res } = post({ name: 'k', scopes: ['me:read'], explicitScopeOnly: true });
+    await mockRefs.postHandler!(req, res);
+    expect(isApiKeyAccessAllowedMock).toHaveBeenLastCalledWith(expect.objectContaining({ id: 'u1' }), undefined, req);
+  });
+
   it('treats a non-boolean MCP flag as a non-MCP key', async () => {
     mintedKeyShapeMock.mockClear();
     const { req, res } = post({ name: 'k', scopes: ['me:read'], explicitScopeOnly: 'true' });

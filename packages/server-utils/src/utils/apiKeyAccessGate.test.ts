@@ -514,6 +514,12 @@ describe('resolveApiKeyAccessTier', () => {
     expect(await gate.resolveApiKeyAccessTier(USER, { explicitScopeOnly: true })).toBe('none');
   });
 
+  it('judges an org-billed MCP key by the org plan', async () => {
+    expect(await gate.resolveApiKeyAccessTier(USER, { ...ORG_BILLING, explicitScopeOnly: true })).toBe('nonSpending');
+    findActiveSubscriptionsByOwners.mockResolvedValue([{ priceId: plans.TEAM_PLAN.priceId }]);
+    expect(await gate.resolveApiKeyAccessTier(USER, { ...ORG_BILLING, explicitScopeOnly: true })).toBe('full');
+  });
+
   it('leaves an exchange key to its OAuth client', async () => {
     findByClientIds.mockResolvedValue(new Map([['client-1', { unpaidAccountsAllowed: false }]]));
     expect(

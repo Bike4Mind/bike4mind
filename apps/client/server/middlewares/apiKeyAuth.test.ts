@@ -818,6 +818,40 @@ describe('apiKeyAuth per-scope paid switch on an MCP key', () => {
       expect((error as ForbiddenError).additionalInfo).toMatchObject({ paid_scopes: [ApiKeyScope.AI_CHAT] });
     });
 
+    it('still denies a route that names no scope', async () => {
+      const { passed, error } = await run(undefined, makeReq());
+      expect(passed).toBe(false);
+      expect(error?.message).toMatch(/Insufficient API key permissions/);
+    });
+
+    it('refuses an exchange key outright and records the refusal', async () => {
+      validateUserApiKeyMock.mockResolvedValueOnce({
+        isValid: true,
+        keyId: 'key-1',
+        userId: 'user-1',
+        scopes: [ApiKeyScope.ME_READ],
+        rateLimit: { requestsPerMinute: 60, requestsPerDay: 1000 },
+        billingOwnerType: CreditHolderType.User,
+        explicitScopeOnly: true,
+        oauthExchangeClientId: 'client-1',
+      });
+      const { passed, error } = await run([ApiKeyScope.ME_READ], makeReq());
+      expect(passed).toBe(false);
+      expect(error?.message).toBe('API keys require an active paid subscription');
+      expect(recordSideAppRefusalMock).toHaveBeenCalledWith(
+        expect.objectContaining({ reason: 'subscription_required' })
+      );
+    });
+
+    it('hands the tier resolver the key MCP flag and billing owner', async () => {
+      await run([ApiKeyScope.ME_READ], makeReq());
+      expect(isApiKeyAccessAllowedMock).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.objectContaining({ explicitScopeOnly: true, billingOwnerType: CreditHolderType.User }),
+        expect.anything()
+      );
+    });
+
     it('refuses a non-MCP key outright', async () => {
       validateUserApiKeyMock.mockResolvedValueOnce({
         isValid: true,
