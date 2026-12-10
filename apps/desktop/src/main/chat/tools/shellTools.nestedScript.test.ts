@@ -161,6 +161,16 @@ describe('a script passed to a nested shell or interpreter', () => {
       [],
     ],
     ["$CMD; bash -c 'echo x > ~/.claude/hooks/h'", ['outbound', 'unfollowable', 'settings-write-unfollowable'], []],
+    [
+      `for i in 1 2; do bash -c 'echo x > ~/settings.json'; export "HO""ME=$HOME/.claude"; done`,
+      ['outbound', 'settings-write-unfollowable'],
+      [],
+    ],
+    [
+      `while true; do bash -c 'echo x > ~/settings.json'; export "HO""ME=$HOME/.claude"; done`,
+      ['outbound', 'settings-write-unfollowable'],
+      [],
+    ],
   ])('holds a script it does not read that names a settings place: %s', async (command, codes, otherStops) => {
     expect((await scanShell(command, proj, [proj]))?.unreadCode).toBe(true);
     expect(await approval(command)).toEqual({ codes, stops: [...otherStops, 'settings-write-unfollowable'] });

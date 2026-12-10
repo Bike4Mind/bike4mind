@@ -235,6 +235,16 @@ describe('sessionScriptRun', () => {
     ]);
   });
 
+  it.each([
+    "true; bash -c 'echo y > run.sh; eval ./run.sh'",
+    "true; bash -c 'echo y > run.sh; eval bash run.sh'",
+    "true; bash -c 'echo y > run.sh; builtin eval ./run.sh'",
+    `true; sh -c "echo y > run.sh; eval ./run.sh"`,
+  ])('finds a file the same call writes and its -c string evals: %s', async command => {
+    const names = (await sessionScriptRun(command, root, session, [join(root, 'run.sh')]))?.names ?? [];
+    expect(names.some(name => name.endsWith('run.sh'))).toBe(true);
+  });
+
   it('only counts files the same session wrote', async () => {
     expect(await runs('bash setup.sh', 'another-session')).toBeNull();
   });

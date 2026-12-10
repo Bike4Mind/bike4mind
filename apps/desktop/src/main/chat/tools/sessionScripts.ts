@@ -672,7 +672,8 @@ async function scanScripts(
     if (runs) {
       // Behind a wrapper the program is not reliably the first word, so every word is a candidate.
       for (const word of operands) {
-        const skip = word === inlineScript ? ownWrites : undefined;
+        // `eval` in the string can run a file it just wrote, which the scan of the string does not find.
+        const skip = word === inlineScript && !/\beval\b/.test(word) ? ownWrites : undefined;
         for (const path of pathsIn(word)) await consider(path, from, false, skip);
       }
       for (const target of inputRedirects(node)) await consider(target, cwd);

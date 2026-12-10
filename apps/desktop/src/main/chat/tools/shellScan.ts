@@ -6436,13 +6436,16 @@ const PREVIOUS_FOLDER = /(?:^|[\s;&|(){}])cd\s+-(?=$|[\s;&|)}])|~[-+]|OLDPWD/;
 /** A plain unquoted shell name, the only form of a variable name the scan reads in a builtin that sets one. */
 const PLAIN_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
-/** Whether a builtin before `node` in its script sets a variable whose name the scan does not read (`setsUnreadName`). */
-function earlierUnreadName(node: Node): boolean {
+/**
+ * Whether a builtin anywhere in `node`'s script sets a variable whose name the scan does not read (`setsUnreadName`).
+ * Anywhere, not only before it: in a loop a later part runs before `node` on the next pass.
+ */
+function scriptSetsUnreadName(node: Node): boolean {
   let root = node;
   while (root.parent) root = root.parent;
   return root
     .descendantsOfType(['declaration_command', 'command'])
-    .some(other => other !== null && other.endIndex <= node.startIndex && setsUnreadName(other));
+    .some(other => other !== null && setsUnreadName(other));
 }
 
 /** `read` options that take the next word as their value; `-a` names an array. */
@@ -10394,7 +10397,7 @@ export async function scanShell(
         !INHERITED_PLACE_VARIABLES.test(command) &&
         !PREVIOUS_FOLDER.test(script) &&
         !commands.some(entry => entry.unread) &&
-        !earlierUnreadName(node);
+        !scriptSetsUnreadName(node);
       if (
         !followable ||
         inner === null ||
