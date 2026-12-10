@@ -21,7 +21,7 @@
 # NOTE: the internal working-docs tree (top-level docs/, formerly export-ignored
 # here) and rawScreenshots/ were moved OUT of the repo entirely for the freeze —
 # archived to the private cpo repo (cpo/lumina5-archive/), along with
-# the OptiHashi overlay's {VISION,IDEATION,EXTRACTION,BUILD_PLAN}.md and two stray
+# one premium overlay's {VISION,IDEATION,EXTRACTION,BUILD_PLAN}.md and two stray
 # internal plan docs. Physically absent, so no export-ignore entry is needed.
 
 # -- docs-site: the public docs site (docs.bike4mind.com) --

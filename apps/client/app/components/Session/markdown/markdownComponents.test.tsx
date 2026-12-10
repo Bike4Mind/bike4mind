@@ -9,7 +9,7 @@ import { createMarkdownComponents, NUM_CELL_CLASS, NUMTEXT_CELL_CLASS } from './
 
 const appTheme = extendTheme({ ...getThemeConfig() });
 
-const components = createMarkdownComponents({ highlightText: node => node });
+const components = createMarkdownComponents();
 
 const Body = ({ markdown }: { markdown: string }) => (
   <CssVarsProvider theme={appTheme}>
@@ -309,32 +309,5 @@ describe('column classification boundaries', () => {
     );
 
     expect(column(1).every(cell => cell.className === NUMTEXT_CELL_CLASS)).toBe(true);
-  });
-});
-
-describe('search highlighting', () => {
-  const marking = createMarkdownComponents({
-    highlightText: node => (typeof node === 'string' && node.includes('rig') ? <mark>{node}</mark> : node),
-  });
-
-  const Marked = ({ markdown }: { markdown: string }) => (
-    <CssVarsProvider theme={appTheme}>
-      <div data-testid="md-root">
-        <ReactMarkdown components={marking} remarkPlugins={[remarkGfm]}>
-          {markdown}
-        </ReactMarkdown>
-      </div>
-    </CssVarsProvider>
-  );
-
-  it('runs the highlighter over paragraph, header and body-cell text', () => {
-    render(
-      <Marked markdown={['the rig holds', '', '| rig | Hours |', '| --- | --- |', '| rig a | 91 |'].join('\n')} />
-    );
-
-    expect(root().querySelectorAll('mark').length).toBeGreaterThanOrEqual(3);
-    expect(root().querySelector('p mark')).not.toBeNull();
-    expect(root().querySelector('th mark')).not.toBeNull();
-    expect(root().querySelector('td mark')).not.toBeNull();
   });
 });

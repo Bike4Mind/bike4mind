@@ -263,8 +263,10 @@ import type { MusicToolConfig } from './tools/implementation/musicGeneration';
 import type { ImageToolConfig } from './tools/implementation/imageGeneration';
 import {
   applyModerationHit,
+  isModerationStrike,
   MODERATION_POLICY,
   moderationEscalationAlert,
+  moderationStrikeWarning,
   moderationThrottleKey,
   type ModerationEscalationAlert,
 } from '../userService/moderationPolicy';
@@ -3247,8 +3249,7 @@ export class ChatCompletionProcess {
             // must never mask the block, so its own failure is swallowed with a warning.
             // A flag the turn's key is excepted from does neither: the turn continues.
             if (!(await this.keyModerationExceptionApplies('openai', moderationError.categories, questId, logger))) {
-              await this.recordModerationHit('openai', moderationError.categories, questId, logger);
-              throw moderationError;
+              throw await this.recordPromptModerationHit('openai', moderationError, questId, logger);
             }
           }
           logger.info(
@@ -3265,8 +3266,7 @@ export class ChatCompletionProcess {
             } catch (moderationError) {
               if (!(moderationError instanceof FlaggedContentError)) throw moderationError;
               if (!(await this.keyModerationExceptionApplies('bedrock', moderationError.categories, questId, logger))) {
-                await this.recordModerationHit('bedrock', moderationError.categories, questId, logger);
-                throw moderationError;
+                throw await this.recordPromptModerationHit('bedrock', moderationError, questId, logger);
               }
             }
             logger.info(
@@ -9194,23 +9194,42 @@ When using tools that require file IDs (like edit_image), use the ID shown above
     };
   }
 
+  /**
+   * Records a blocked prompt's hit and returns the error to throw: the original, or a copy whose
+   * message warns how close the account is to being rate-limited.
+   */
+  private async recordPromptModerationHit(
+    source: 'openai' | 'bedrock',
+    flag: FlaggedContentError,
+    questId: string,
+    logger: Logger
+  ): Promise<FlaggedContentError> {
+    const warning = await this.recordModerationHit(source, flag.categories, questId, logger, flag.scores);
+    return warning ? new FlaggedContentError(`${flag.message}\n\n${warning}`, flag.categories, flag.scores) : flag;
+  }
+
+  /** Records the hit and escalates per the policy. Returns the strike warning for the user, if any. */
   private async recordModerationHit(
     source: ModerationHitSource,
     categories: string[],
     questId: string,
-    logger: Logger
-  ): Promise<void> {
+    logger: Logger,
+    scores?: Record<string, number>
+  ): Promise<string | null> {
     try {
-      const hit = { at: new Date(), categories, source, questId };
+      const hit = { at: new Date(), categories, source, questId, strike: isModerationStrike({ categories, scores }) };
       const decision = await applyModerationHit({ users: this.db.users, userId: this.user.id, hit });
       logger.warn(
         `[Moderation] User ${this.user.id} flagged by ${source}` +
           (categories.length ? ` (${categories.join(', ')})` : '') +
-          `; ${decision.hitsInWindow} hit(s) in window -> status ${decision.status}`
+          (hit.strike ? '' : ' [not a strike]') +
+          `; ${decision.hitsInWindow} strike(s) in window -> status ${decision.status}`
       );
       this.sendModerationEscalationAlert(moderationEscalationAlert(this.user.id, hit, decision), logger);
+      return moderationStrikeWarning(hit, decision);
     } catch (recordError) {
       logger.error(`[Moderation] Failed to record ${source} moderation hit for user ${this.user.id}:`, recordError);
+      return null;
     }
   }
 

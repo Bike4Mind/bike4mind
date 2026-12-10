@@ -24,12 +24,16 @@ export type HostOfflineReason = 'disconnected' | 'signedOut' | 'noNetwork' | 'un
  * or when the installed host cannot run at all.
  * A connected host of another version that still speaks this major stays `connected`; compare
  * `info.hostVersion` to show that an update is available.
+ *
+ * `lastFailure` on `reconnecting` and `offline` (`unreachable` only) is why the latest attempt
+ * failed, so the user sees the cause while Desktop keeps retrying. It lives only in the state, so
+ * any transition away from retrying drops it.
  */
 export type HostConnectionState =
   | { status: 'connecting' }
   | { status: 'connected'; info: HostInfo; latencyMs: number }
-  | { status: 'reconnecting'; attempt: number; nextRetryAt: number }
-  | { status: 'offline'; reason: HostOfflineReason; lastSeenAt: number | null }
+  | { status: 'reconnecting'; attempt: number; nextRetryAt: number; lastFailure?: HostConnectFailure }
+  | { status: 'offline'; reason: HostOfflineReason; lastSeenAt: number | null; lastFailure?: HostConnectFailure }
   | { status: 'needsInstall' }
   | { status: 'needsUpdate'; required: boolean }
   | { status: 'needsSignIn' }

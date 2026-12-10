@@ -85,41 +85,34 @@ const handler = baseApi()
 
     // Renewal charges carry none of the subscription's metadata, so the signup network rides on
     // the Customer, where Radar reads it as `::customer:signup_is_datacenter::` (riskMetadata.ts).
-    if (!req.user.stripeCustomerId) {
+    // Recreate the customer if there is none yet or Stripe no longer has it (missing or deleted).
+    let existing: Stripe.Customer | Stripe.DeletedCustomer | null = null;
+    let stripeCustomerId: string;
+    if (req.user.stripeCustomerId) {
+      try {
+        existing = await stripe.customers.retrieve(req.user.stripeCustomerId);
+      } catch (error) {
+        if (!(error instanceof Stripe.errors.StripeError && error.code === 'resource_missing')) {
+          throw error;
+        }
+      }
+    }
+    if (!existing || existing.deleted) {
       const customer = await createCustomer({
         email: req.user.email!,
         name: req.user.name!,
         type: CustomerType.User,
         metadata: signupNetworkMetadata(req.user),
       });
+      stripeCustomerId = customer.id;
       req.user.stripeCustomerId = customer.id;
       await userRepository.update({ id: req.user.id, stripeCustomerId: customer.id });
     } else {
-      // Recreate the customer if missing from Stripe (we recently switched Stripe accounts).
-      try {
-        const existing = await stripe.customers.retrieve(req.user.stripeCustomerId);
-        await backfillCustomerSignupMetadata(
-          {
-            customerId: req.user.stripeCustomerId,
-            user: req.user,
-            existingMetadata: existing.deleted ? null : existing.metadata,
-          },
-          req.logger
-        );
-      } catch (error) {
-        if (error instanceof Stripe.errors.StripeError && error.code === 'resource_missing') {
-          const customer = await createCustomer({
-            email: req.user.email!,
-            name: req.user.name!,
-            type: CustomerType.User,
-            metadata: signupNetworkMetadata(req.user),
-          });
-          req.user.stripeCustomerId = customer.id;
-          await userRepository.update({ id: req.user.id, stripeCustomerId: customer.id });
-        } else {
-          throw error;
-        }
-      }
+      stripeCustomerId = existing.id;
+      await backfillCustomerSignupMetadata(
+        { customerId: stripeCustomerId, user: req.user, existingMetadata: existing.metadata },
+        req.logger
+      );
     }
 
     const price = await retrievePrice(priceId);
@@ -127,16 +120,16 @@ const handler = baseApi()
 
     // The Mongo row above can be missing for a subscription Stripe is billing, so Stripe is the
     // authority. A failed Stripe read propagates: never open a checkout on an unverified customer.
-    await assertNoLiveSubscriptionForPlan(req.user.stripeCustomerId, checkoutPlan);
+    await assertNoLiveSubscriptionForPlan(stripeCustomerId, checkoutPlan);
 
     const threeDSecureOptions = await firstPurchaseCardOptions(
-      { stripeCustomerId: req.user.stripeCustomerId, accountCreatedAt: req.user.createdAt },
+      { stripeCustomerId, accountCreatedAt: req.user.createdAt },
       req.logger
     );
 
     const termsConsentParams = await termsConsentSessionParams(req.user.id);
 
-    await expireOpenCheckoutSessionsForPlan(req.user.stripeCustomerId, checkoutPlan, req.logger);
+    await expireOpenCheckoutSessionsForPlan(stripeCustomerId, checkoutPlan, req.logger);
 
     const session = await stripe.checkout.sessions.create({
       mode: 'subscription',
@@ -151,7 +144,7 @@ const handler = baseApi()
           quantity: 1,
         },
       ],
-      customer: req.user.stripeCustomerId,
+      customer: stripeCustomerId,
       // The individual-plan success redirect used to be a bare callbackUrl, so a
       // completed purchase came back indistinguishable from a cancel: no toast,
       // no cache invalidation, and no way to report revenue. `{CHECKOUT_SESSION_ID}`

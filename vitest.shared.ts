@@ -6,8 +6,8 @@ import { availableParallelism } from 'node:os';
  * By default each package's vitest sizes its worker pool to the full host core
  * count. When an orchestrator (`pnpm -r`, `turbo`) runs several packages at
  * once, that means `concurrent_packages x cores` workers competing for `cores`
- * CPUs, an N-fold oversubscription that starves CPU-bound suites (notably the
- * `@bike4mind/optihashi-engine` solver benchmarks) past their timeouts. Whether it bites
+ * CPUs, an N-fold oversubscription that starves CPU-bound suites (notably a
+ * premium overlay's solver benchmarks) past their timeouts. Whether it bites
  * is otherwise down to scheduling luck.
  *
  * `VITEST_MAX_WORKERS` lets the orchestrator hand each package a bounded slice

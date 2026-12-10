@@ -247,6 +247,9 @@ import { buildReplyStats } from './replyStats';
 import { loadDirectorBriefing, withDirectorContext } from './directedSession';
 import { ProductionsClient } from './productions/ProductionsClient';
 import { normalizeProductionId } from './SessionStore';
+import { userTypedText } from './typedUserText';
+import { RUN_HERE_PREAMBLE } from '@shared/runHere';
+import { isUserAuthored } from '@shared/threadRewind';
 import type { ProductionToolContext } from './tools/productionTools';
 import { devLog } from '../devlog/DevLogSink';
 import { CHAT_STREAM_TAG } from './devLogTag';
@@ -7379,6 +7382,10 @@ export class ChatService {
             : {}),
           report,
           isStanding: key => !!this.deps.approvals?.isStanding(sessionId, key),
+          // Only Approve for me reads what the user typed (to waive the signed-in-site card), so the
+          // transcript is not loaded and parsed for every gated browser step in the other modes.
+          userText: async () =>
+            (await this.currentApprovalMode(sessionId)) === 'auto' ? userTypedText(this.deps.store, sessionId) : [],
         };
 
         // Asked BEFORE 'running' is announced, so the UI never shows a command as under way
@@ -8508,14 +8515,7 @@ export class ChatService {
     const known = new Set<string>();
     for (const message of caller?.messages ?? []) {
       if (message.relay?.fromSessionId) known.add(message.relay.fromSessionId);
-      if (
-        message.role === 'user' &&
-        !message.system &&
-        !message.seed &&
-        !message.skill &&
-        // Content, not a flag: a run-here task can merge into a queued typed message on its way in.
-        !message.content.includes(RUN_HERE_PREAMBLE)
-      ) {
+      if (isUserAuthored(message)) {
         for (const mention of findSessionMentions(message.content)) known.add(mention.sessionId);
       }
     }
@@ -9891,6 +9891,31 @@ export class ChatService {
       };
     }
     const asked: AskedCard = parts ? narrowToParts(prompt, subject, parts) : { prompt, subject };
+
+    // Approve for me skips the signed-in-site card for a site the user typed. It comes after the deny rule,
+    // the floor, an ask rule and the repeat-call guard, so none of them is waived.
+    // The signed-in site is the card's only reason: any other reason on the prompt keeps the card.
+    if (
+      mode === 'auto' &&
+      prompt.namedSite &&
+      prompt.reasonCodes?.length === 1 &&
+      prompt.reasonCodes[0] === 'signed-in-site' &&
+      !askedByRule &&
+      !floorHeld &&
+      !stuck &&
+      !prompt.irreversible &&
+      !signal.aborted
+    ) {
+      return {
+        input: applyOption(call.input, runnable[0]),
+        approval: approvalRecord('allowed', { kind: 'named-site', host: prompt.namedSite }),
+        mode,
+        patterns,
+        reasonCodes,
+        sandboxed,
+        sandboxRoute,
+      };
+    }
 
     // Consulted AFTER tool.approval() ran, so a call that is refused outright - a path outside
     // every granted root - is still refused rather than waved through by a loose mode. A mode
@@ -12567,12 +12592,7 @@ function withNotes(message: ChatMessage, text: string): string {
 /** Longest edited prompt quoted back to the model; the child has the whole of it. */
 const EDITED_PROMPT_QUOTE_CHARS = 4000;
 
-/**
- * Opens a suggestion the user ran here. Suggestion prompts are written as briefs for a new
- * session, often "you are a worker delegated from...", and read alone they invite delegating again.
- */
-export const RUN_HERE_PREAMBLE =
-  '[I chose to run this suggested task here, in this conversation. Do the work yourself; do not hand it to another session.]';
+export { RUN_HERE_PREAMBLE };
 
 /** The note the model gets about one suggestion the user acted on. See reportSuggestionOutcomes. */
 export function describeSuggestionOutcome(suggestion: ChatSpawnSuggestion): string {

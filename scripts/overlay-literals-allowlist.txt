@@ -3,8 +3,6 @@
 # may only shrink; follow-on removals delete entries here.
 # Paths whose own name carries the literal use a re: entry with a [x] character
 # class so this file does not.
-.gitattributes
-.gitignore
 apps/client/app/components/admin/SystemPromptEditor.tsx
 apps/client/app/components/layouts/Notebook/Sidenav/Header.tsx
 apps/client/app/components/layouts/Notebook/Sidenav/SidenavNav.tsx
@@ -14,11 +12,9 @@ packages/server-utils/src/app/constants/apiKeyScopes.test.ts
 packages/server-utils/src/app/constants/apiKeyScopes.ts
 apps/client/app/hooks/data/opti.test.ts
 apps/client/app/hooks/data/opti.ts
-apps/client/app/sw.ts
 packages/server-utils/src/lib/entitlements/registry.test.ts
 packages/server-utils/src/lib/entitlements/registry.ts
 apps/client/next.config.mjs
-apps/client/pages/api/admin/integration-audit-logs/index.ts
 apps/client/pages/api/admin/system-prompts/__tests__/index.divergence.test.ts
 apps/client/pages/api/ai/rapid-reply.ts
 apps/client/pages/api/sessions/[id]/__tests__/clone.targetSurface.test.ts
@@ -26,10 +22,7 @@ apps/client/pages/api/sessions/[id]/__tests__/surface.test.ts
 apps/client/pages/api/sessions/[id]/chat/[messageId]/__tests__/fork.targetSurface.test.ts
 apps/client/pages/api/sessions/[id]/chat/[messageId]/__tests__/snip.targetSurface.test.ts
 apps/client/pages/api/v1/sessions/__tests__/create-surface-entitlement.test.ts
-apps/client/public/scalar/scalar.standalone.js
-apps/client/public/static/lib/mathjs@11.x.js
 apps/client/scripts/copy-highs-wasm.mjs
-apps/client/scripts/generate-premium-glue.mjs
 apps/client/scripts/resolve-highs-wasm.mjs
 apps/client/server/entitlements/apiKeyScopeAccess.ts
 packages/server-utils/src/files/loadAccessibleFabFile.ts
@@ -38,7 +31,6 @@ apps/client/server/rapidReply/resolveRapidModel.ts
 apps/client/server/skillMarket/scanRules.ts
 packages/server-utils/src/utils/invokeMcpHandler.test.ts
 packages/server-utils/src/utils/systemPrompts/defaults.ts
-apps/client/types/react-syntax-highlighter.d.ts
 apps/desktop/src/main/chat/approvalScope.test.ts
 apps/workers/src/queueHandlers/agentExecutor.buildFirstIterationQuery.test.ts
 apps/workers/src/queueHandlers/agentExecutor.sessionToolPolicy.test.ts
@@ -94,13 +86,7 @@ packages/database/src/models/infra/integrations/IntegrationAuditLogModel.ts
 packages/scripts/src/selfhostParityPolicy.ts
 packages/server-utils/src/utils/dlqRegistry.test.ts
 packages/server-utils/src/utils/dlqRegistry.ts
-pnpm-lock.yaml
 pnpm-workspace.yaml
-scripts/codemods/__tests__/move-to-server-utils.test.ts
 sst.config.ts
-vitest.shared.ts
 apps/client/app/components/admin/__tests__/adminSettingsGrouping.test.ts
-apps/client/server/managers/systemSecretsManager.ts
-docs-site/pnpm-lock.yaml
 packages/scripts/migrate/migrations/20260911000000_drop-dead-feature-default-settings.ts
-b4m-core/infra/src/__tests__/contributions.test.ts
