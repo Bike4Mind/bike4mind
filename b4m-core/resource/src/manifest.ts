@@ -35,7 +35,6 @@ export const DEFAULT_MANIFEST = {
   GITHUB_LAKE_APP_PRIVATE_KEY: { kind: 'secret', optional: true },
   GITHUB_LAKE_APP_SLUG: { kind: 'secret', optional: true },
   GITHUB_LAKE_APP_WEBHOOK_SECRET: { kind: 'secret', optional: true },
-  GITHUB_ZAP_REF: { kind: 'secret', optional: true },
   GOOGLE_CLIENT_ID: { kind: 'secret', optional: true },
   GOOGLE_CLIENT_SECRET: { kind: 'secret', optional: true },
   HMAC_SIGNING_SECRET: { kind: 'secret', optional: true },
@@ -65,7 +64,6 @@ export const DEFAULT_MANIFEST = {
   RELAY_TICKET_SIGNING_KEY: { kind: 'secret', optional: true },
   SECOPS_ATTACK_SIMULATION_INGEST_TOKEN: { kind: 'secret', optional: true },
   SECOPS_PROWLER_INGEST_TOKEN: { kind: 'secret', optional: true },
-  SECOPS_ZAP_DISPATCH_TOKEN: { kind: 'secret', optional: true },
   SECOPS_ZAP_INGEST_TOKEN: { kind: 'secret', optional: true },
   SECRET_ENCRYPTION_KEY: { kind: 'secret' },
   // Optional here so dev/local/self-host can run keyless; the key provider refuses to MINT a DEK on

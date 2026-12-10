@@ -31,7 +31,7 @@ describe('mcpApprovalFacts', () => {
   });
 
   it.each(['send_message', 'create_issue', 'update_page', 'run_query', 'echo', 'execute'])(
-    'asks in auto for an unmarked %s, as a fact the judge sees',
+    'asks in auto for an unmarked %s, as a fact the scan reports',
     name => {
       const facts = prompt(name);
       expect(facts.askInAuto).toBe(true);

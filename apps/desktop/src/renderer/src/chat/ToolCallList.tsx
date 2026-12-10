@@ -588,7 +588,7 @@ function newBatchId(): string {
  *
  * Every answer here is once or deny; a standing "always" stays on the single card, where its
  * scope line says what it covers. A footer click stamps the same `batch` id on every answer it
- * sends, so the judge breaker counts it as one denial. `othersWaiting` counts calls waiting in
+ * sends, so those answers can be told from separate clicks. `othersWaiting` counts calls waiting in
  * the same round outside this card, which "Allow all" does not reach.
  */
 function ApprovalBatchCard({

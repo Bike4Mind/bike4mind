@@ -9,7 +9,6 @@ import {
   type Effect,
   EFFECTS,
   MODE_TABLE,
-  settleJudge,
 } from './decide';
 
 const MODES: readonly ChatApprovalMode[] = ['ask', 'auto', 'full'];
@@ -21,8 +20,7 @@ const part = (effects: readonly Effect[], extra: Partial<DecisionPart> = {}): De
   ...extra,
 });
 
-const run = (parts: DecisionPart[], extra: Partial<DecisionInput> = {}) =>
-  decide({ mode: 'auto', judge: 'ready', parts, ...extra });
+const run = (parts: DecisionPart[], extra: Partial<DecisionInput> = {}) => decide({ mode: 'auto', parts, ...extra });
 
 const allow = { list: 'allow', text: 'Bash(x:*)' } as const;
 
@@ -39,7 +37,7 @@ describe('the mode table', () => {
   });
 
   it('never loosens from Ask to Approve for me to Full access for an effect a mode may decide', () => {
-    const rank = { allow: 0, judge: 1, ask: 2, deny: 3 };
+    const rank = { allow: 0, ask: 1, deny: 2 };
     for (const effect of EFFECTS) {
       const row = MODE_TABLE[effect];
       expect(rank[row.ask]).toBeGreaterThanOrEqual(rank[row.auto]);
@@ -128,7 +126,7 @@ describe('the decider order', () => {
 
   it('reports an ungated call as such', () => {
     expect(run([part([])], { mode: 'ask' }).parts[0]).toMatchObject({ verdict: 'allow', step: 'ungated' });
-    expect(decide({ mode: 'ask', judge: 'off', parts: [] }).verdict).toBe('allow');
+    expect(decide({ mode: 'ask', parts: [] }).verdict).toBe('allow');
   });
 });
 
@@ -143,7 +141,7 @@ describe('the repeat-call guard', () => {
   });
 });
 
-describe('Approve for me and Full access, which consult no judge', () => {
+describe('Approve for me and Full access', () => {
   it('runs every effect the floor and the sandbox do not hold, in both', () => {
     for (const effect of [
       'remote-write',
@@ -172,11 +170,6 @@ describe('Approve for me and Full access, which consult no judge', () => {
         expect(run([part(['remote-write']), part([effect])], { mode }).verdict).toBe('ask');
       }
     }
-  });
-
-  it('leaves a decision that is not waiting on a judge as it is', () => {
-    const decision = run([part(['write'])]);
-    expect(settleJudge(decision, 'allow')).toBe(decision);
   });
 });
 
