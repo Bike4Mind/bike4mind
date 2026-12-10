@@ -411,6 +411,9 @@ export interface IChatHistoryItem {
    */
   researchModeResults?: Array<{
     configurationId: string;
+    /** The configuration's requested model; absent on results saved before it was stored. */
+    model?: string;
+    label?: string;
     success: boolean;
     response?: string;
     error?: string;

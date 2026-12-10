@@ -1,209 +1,255 @@
-import React, { useState, useRef, useEffect, useCallback } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
-  Box,
-  Typography,
-  Stack,
-  Grid,
-  Chip,
-  IconButton,
-  Tooltip,
-  Tabs,
-  TabList,
-  Tab,
-  TabPanel,
   Accordion,
+  AccordionDetails,
   AccordionGroup,
   AccordionSummary,
-  AccordionDetails,
+  Box,
   Button,
+  Grid,
+  IconButton,
   Sheet,
+  Stack,
+  Tab,
+  TabList,
+  Tabs,
+  Tooltip,
+  Typography,
 } from '@mui/joy';
-import GridIcon from '@mui/icons-material/GridView';
-import TabsIcon from '@mui/icons-material/ViewList';
 import AccordionIcon from '@mui/icons-material/UnfoldMore';
+import CheckCircleIcon from '@mui/icons-material/CheckCircle';
+import ChevronLeftIcon from '@mui/icons-material/ChevronLeft';
+import ChevronRightIcon from '@mui/icons-material/ChevronRight';
 import CopyIcon from '@mui/icons-material/ContentCopy';
 import ExportIcon from '@mui/icons-material/Download';
+import FullscreenIcon from '@mui/icons-material/Fullscreen';
+import GridIcon from '@mui/icons-material/GridView';
+import MetricsIcon from '@mui/icons-material/Speed';
+import ScienceIcon from '@mui/icons-material/Science';
+import SettingsIcon from '@mui/icons-material/Settings';
 import SyncIcon from '@mui/icons-material/Sync';
 import SyncDisabledIcon from '@mui/icons-material/SyncDisabled';
-import MetricsIcon from '@mui/icons-material/Speed';
-import CheckCircleIcon from '@mui/icons-material/CheckCircle';
+import TabsIcon from '@mui/icons-material/Tab';
 import UncheckedIcon from '@mui/icons-material/RadioButtonUnchecked';
-import { IChatHistoryItem } from '@bike4mind/common';
-import PromptReplies from './PromptReplies';
-import ThoughtBubbles from './ThoughtBubbles';
-import { ResearchModeConfiguration } from '../../types/ResearchMode';
-// import { useUserSettings } from '../../contexts/UserSettingsContext'; // Future use
-import { useCopyToClipboard } from '../../hooks/useCopyToClipboard';
+import type { ChatModelName, IChatHistoryItem } from '@bike4mind/common';
 import { toast } from 'sonner';
-import SettingsIcon from '@mui/icons-material/Settings';
-import { extractThinking } from '@bike4mind/server-utils/shared/replyUtils';
-
-interface ResearchModeResult {
-  configurationId: string;
-  success: boolean;
-  response?: string;
-  error?: string;
-  completionInfo?: {
-    inputTokens: number;
-    outputTokens: number;
-  };
-}
+import type { ResearchModeConfiguration } from '../../types/ResearchMode';
+import { useCopyToClipboard } from '../../hooks/useCopyToClipboard';
+import ResearchCompareModal, { type CompareLayout } from './ResearchCompareModal';
+import ResearchResultCard, {
+  ResultName,
+  ResultStatusChip,
+  ResultStatusDot,
+  type ResultCardVariant,
+} from './ResearchResultCard';
+import {
+  GRID_GAP_PX,
+  arrowStep,
+  createScrollGroup,
+  finiteOrZero,
+  formatTokens,
+  gridColumnCount,
+  resolveResultNames,
+  resultStatus,
+  wrapIndex,
+  type ResearchModeResult,
+  type ResultEntry,
+  type ScrollGroup,
+} from './researchModeResults';
 
 interface ResearchModeResponseDisplayProps {
   quest: IChatHistoryItem;
   configurations: ResearchModeConfiguration[];
   results: ResearchModeResult[];
-  streamingResults?: Map<string, string>; // Real-time streaming data
+  streamingResults?: Map<string, string>;
+  /** Model id to its catalog display name; ids pass through without it. */
+  getModelDisplayName?: (modelId: string) => string;
   onExport?: (results: ResearchModeResult[]) => void;
   onSelectResponse?: (
     configId: string,
     response: string,
-    modelInfo: { model: string; label?: string }
+    modelInfo: { model?: string; label?: string }
   ) => Promise<void>;
-  onDeselectResponse?: () => Promise<void>; // Callback to deselect current response
-  selectedConfigId?: string; // Track which response was selected
-  onUseModel?: (config: ResearchModeConfiguration) => void; // Callback to adopt model settings
+  onDeselectResponse?: () => Promise<void>;
+  selectedConfigId?: string;
+  onUseModel?: (config: ResearchModeConfiguration) => void;
 }
 
-type ViewMode = 'grid' | 'tabs' | 'accordion';
+type ViewMode = 'tabs' | 'grid' | 'accordion';
+
+// Must match the attribute ChatHistory puts on the conversation scroller.
+const CHAT_PANE_SELECTOR = '[data-chat-pane]';
+const PANE_GUTTER_PX = 24;
+const MAX_GRID_COLUMN_PX = 720;
+
+interface PaneLayout {
+  width: number;
+  offset: number;
+  widened: boolean;
+}
+
+/**
+ * Measures the block's own column and, when asked, widens it to the chat pane around it (not the
+ * viewport), centered on the pane, so side panels keep their space and the page never scrolls
+ * sideways. Outside a chat pane, or when the pane is no wider than the column, it stays put.
+ */
+function usePaneLayout(anchorRef: React.RefObject<HTMLDivElement | null>, widen: boolean, maxWidth: number) {
+  const [layout, setLayout] = useState<PaneLayout>({ width: 0, offset: 0, widened: false });
+
+  useLayoutEffect(() => {
+    const anchor = anchorRef.current;
+    if (!anchor) return;
+    const pane = widen ? anchor.closest<HTMLElement>(CHAT_PANE_SELECTOR) : null;
+    const measure = () => {
+      const column = anchor.getBoundingClientRect();
+      let next: PaneLayout = { width: column.width, offset: 0, widened: false };
+      if (pane) {
+        const target = Math.floor(Math.min(pane.clientWidth - 2 * PANE_GUTTER_PX, maxWidth));
+        if (target > column.width) {
+          const paneLeft = pane.getBoundingClientRect().left + pane.clientLeft;
+          const left = paneLeft + (pane.clientWidth - target) / 2;
+          next = { width: target, offset: Math.round(left - column.left), widened: true };
+        }
+      }
+      setLayout(prev =>
+        prev.width === next.width && prev.offset === next.offset && prev.widened === next.widened ? prev : next
+      );
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(anchor);
+    if (pane) observer.observe(pane);
+    return () => observer.disconnect();
+  }, [anchorRef, widen, maxWidth]);
+
+  return layout;
+}
 
 export const ResearchModeResponseDisplay: React.FC<ResearchModeResponseDisplayProps> = ({
   quest,
   configurations,
   results,
   streamingResults: initialStreamingResults,
+  getModelDisplayName,
   onExport,
   onSelectResponse,
   onDeselectResponse,
   selectedConfigId,
   onUseModel,
 }) => {
-  // const { settings } = useUserSettings(); // Future use for user preferences
-  const [viewMode, setViewMode] = useState<ViewMode>('grid');
+  const [viewMode, setViewMode] = useState<ViewMode>('tabs');
   const [syncScrolling, setSyncScrolling] = useState(true);
   const [showMetrics, setShowMetrics] = useState(false);
-  const [streamingResults, setStreamingResults] = useState<Map<string, string>>(initialStreamingResults || new Map());
-  const [isSelecting, setIsSelecting] = useState(false); // Track selection state
-  const [loadingConfigId, setLoadingConfigId] = useState<string | null>(null); // Track which response is being processed
-  // Use quest ID to ensure scroll containers are unique per quest
-  const scrollContainerRefs = useRef<Map<string, HTMLDivElement>>(new Map());
+  const [streamingResults, setStreamingResults] = useState<Map<string, string>>(
+    () => initialStreamingResults ?? new Map()
+  );
+  const [activeIndex, setActiveIndex] = useState(0);
+  const [compare, setCompare] = useState<{ open: boolean; index: number; layout: CompareLayout }>({
+    open: false,
+    index: 0,
+    layout: 'side',
+  });
+  const [pending, setPending] = useState<{ run: number; questId?: string; configId: string; deselect: boolean }>();
+  const [inlineScroll] = useState(createScrollGroup);
+  const selectionRun = useRef(0);
+  const mountedRef = useRef(true);
+  const anchorRef = useRef<HTMLDivElement>(null);
   const { handleCopyToClipboard } = useCopyToClipboard();
 
-  // Filter results to only include those with actual data
-  const validResults = results || [];
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
-  // Listen for Research Mode streaming updates
   useEffect(() => {
     const handleResearchModeStream = (event: CustomEvent) => {
       const { questId, configurationId, streamedTexts } = event.detail;
-
-      // Only process events for this specific quest
-
       if (questId === quest.id && configurationId) {
         setStreamingResults(prev => {
-          const newResults = new Map(prev);
-          const currentText = newResults.get(configurationId) || '';
-          const newText = streamedTexts?.join('') || '';
-          newResults.set(configurationId, currentText + newText);
-          return newResults;
+          const next = new Map(prev);
+          next.set(configurationId, (next.get(configurationId) || '') + (streamedTexts?.join('') || ''));
+          return next;
         });
       }
     };
-
     window.addEventListener('research-mode-stream', handleResearchModeStream as EventListener);
-
-    return () => {
-      window.removeEventListener('research-mode-stream', handleResearchModeStream as EventListener);
-    };
+    return () => window.removeEventListener('research-mode-stream', handleResearchModeStream as EventListener);
   }, [quest.id]);
 
-  // Sync scrolling across all response containers (only for this quest)
-  const handleScroll = useCallback(
-    (configId: string, event: React.UIEvent<HTMLDivElement>) => {
-      if (!syncScrolling) return;
+  const entries = useMemo<ResultEntry[]>(() => {
+    const list = results ?? [];
+    const names = resolveResultNames(list, configurations, getModelDisplayName);
+    return list.map((result, index) => ({
+      ...names[index],
+      index,
+      configId: result.configurationId,
+      result,
+      status: resultStatus(result),
+      text: result.response || streamingResults.get(result.configurationId) || '',
+    }));
+  }, [results, configurations, getModelDisplayName, streamingResults]);
 
-      const scrollTop = event.currentTarget.scrollTop;
-      const scrollLeft = event.currentTarget.scrollLeft;
-
-      scrollContainerRefs.current.forEach((container, id) => {
-        if (id !== configId && container && id.startsWith(`${quest.id}-`)) {
-          container.scrollTop = scrollTop;
-          container.scrollLeft = scrollLeft;
-        }
-      });
-    },
-    [syncScrolling, quest.id]
+  const count = entries.length;
+  const active = wrapIndex(activeIndex, count);
+  const pane = usePaneLayout(
+    anchorRef,
+    viewMode === 'grid' && count > 1,
+    count * MAX_GRID_COLUMN_PX + (count - 1) * GRID_GAP_PX
   );
+  const columns = gridColumnCount(count, pane.width);
+  const loadingConfigId = pending && pending.questId === quest.id ? pending.configId : undefined;
+  const selectedEntry = entries.find(entry => entry.configId === selectedConfigId);
 
-  // Get configuration info by ID - fallback to result data if config not found
-  const getConfigInfo = (configId: string) => {
-    const config = configurations.find(config => config.id === configId);
-    if (config) return config;
-
-    // If config not found (e.g., it was deleted), create a minimal config from result
-    const result = validResults.find(r => r.configurationId === configId);
-    if (result) {
-      // Fallback for when configurations change between prompts
-      return {
-        id: configId,
-        enabled: true,
-        model: 'gpt-4' as any, // Fallback model when config is missing
-        label: `Config ${configId.slice(0, 8)}`,
-        parameters: {},
-      } as ResearchModeConfiguration;
-    }
-    return null;
-  };
-
-  // Get result by configuration ID
-  const getResult = (configId: string) => {
-    return results.find(result => result.configurationId === configId);
-  };
-
-  // Get streaming response for configuration
-  const getStreamingResponse = (configId: string) => {
-    return streamingResults?.get(configId) || '';
-  };
-
-  const calculateMetrics = () => {
-    const totalInputTokens = results.reduce((sum, result) => sum + (result.completionInfo?.inputTokens || 0), 0);
-    const totalOutputTokens = results.reduce((sum, result) => sum + (result.completionInfo?.outputTokens || 0), 0);
-    const successCount = results.filter(result => result.success).length;
-    const errorCount = results.filter(result => !result.success).length;
-
+  const metrics = useMemo(() => {
+    const totalInputTokens = entries.reduce((sum, e) => sum + finiteOrZero(e.result.completionInfo?.inputTokens), 0);
+    const totalOutputTokens = entries.reduce((sum, e) => sum + finiteOrZero(e.result.completionInfo?.outputTokens), 0);
+    const successCount = entries.filter(entry => entry.result.success).length;
     return {
       totalInputTokens,
       totalOutputTokens,
       totalTokens: totalInputTokens + totalOutputTokens,
       successCount,
-      errorCount,
-      configurations: results.length,
+      errorCount: count - successCount,
+      configurations: count,
     };
+  }, [entries, count]);
+
+  const copyEntry = (entry: ResultEntry) => {
+    handleCopyToClipboard(entry.text || entry.result.error || '');
+    toast.success('Response copied to clipboard');
   };
 
-  // Export comparison results
+  const handleCopyAll = () => {
+    const text = entries
+      .map(entry => {
+        const body = entry.status === 'stopped' ? `Error: ${entry.result.error || 'Unknown error'}` : entry.text;
+        return `## ${entry.name}\n\n${body}`;
+      })
+      .join('\n\n---\n\n');
+    handleCopyToClipboard(text);
+    toast.success('All responses copied to clipboard');
+  };
+
   const handleExport = () => {
     const exportData = {
-      quest: {
-        id: quest.id,
-        prompt: quest.prompt,
-        timestamp: quest.timestamp,
-      },
-      configurations: configurations.map(config => ({
-        id: config.id,
-        label: config.label || config.model,
-        model: config.model,
-        parameters: config.parameters,
+      quest: { id: quest.id, prompt: quest.prompt, timestamp: quest.timestamp },
+      configurations: entries.flatMap(({ config, name }) =>
+        config ? [{ id: config.id, label: name, model: config.model, parameters: config.parameters }] : []
+      ),
+      results: entries.map(entry => ({
+        configurationId: entry.configId,
+        name: entry.name,
+        model: entry.model,
+        label: entry.result.label ?? entry.config?.label,
+        parameters: entry.config?.parameters,
+        success: entry.result.success,
+        response: entry.result.response,
+        error: entry.result.error,
+        metrics: entry.result.completionInfo,
       })),
-      results: results.map(result => ({
-        configurationId: result.configurationId,
-        configuration: getConfigInfo(result.configurationId),
-        success: result.success,
-        response: result.response,
-        error: result.error,
-        metrics: result.completionInfo,
-      })),
-      metrics: calculateMetrics(),
+      metrics,
       exportedAt: new Date().toISOString(),
     };
 
@@ -221,435 +267,387 @@ export const ResearchModeResponseDisplay: React.FC<ResearchModeResponseDisplayPr
     onExport?.(results);
   };
 
-  // Copy all responses to clipboard
-  const handleCopyAll = () => {
-    const allResponses = results
-      .map(result => {
-        const config = getConfigInfo(result.configurationId);
-        const header = `## ${config?.label || config?.model || 'Unknown Model'}`;
-        const content = result.success ? result.response : `Error: ${result.error}`;
-        return `${header}\n\n${content}`;
-      })
-      .join('\n\n---\n\n');
-
-    handleCopyToClipboard(allResponses);
-    toast.success('All responses copied to clipboard');
+  const toggleSelection = async (entry: ResultEntry) => {
+    const response = entry.result.response;
+    const deselect = selectedConfigId === entry.configId;
+    if (loadingConfigId || !response || (deselect ? !onDeselectResponse : !onSelectResponse)) return;
+    const run = ++selectionRun.current;
+    setPending({ run, questId: quest.id, configId: entry.configId, deselect });
+    try {
+      if (deselect) await onDeselectResponse?.();
+      else await onSelectResponse?.(entry.configId, response, { model: entry.model, label: entry.name });
+    } catch (error) {
+      console.error('Error during selection/deselection:', error);
+    } finally {
+      // Only the run that set the flag clears it, and never after this result stopped being shown.
+      if (mountedRef.current) setPending(current => (current?.run === run ? undefined : current));
+    }
   };
 
-  // Render response content for a configuration
-  const renderResponseContent = (configId: string, className?: string) => {
-    const config = getConfigInfo(configId);
-    const result = getResult(configId);
-    const streamingText = getStreamingResponse(configId);
-
-    if (!config) return null;
-
-    // Extract thinking content from the response
-    const originalResponse = result?.response || streamingText || '';
-    const thinkingContent = extractThinking({ reply: originalResponse });
-
-    // Create a mock quest for each response to use with PromptReplies
-    const responseQuest: IChatHistoryItem = {
-      ...quest,
-      id: `${quest.id}-${configId}`,
-      // The turn's timing belongs to the parent quest; per-panel it would repeat N times under a synthetic id.
-      turnTiming: undefined,
-      reply: result?.response || streamingText || undefined,
-      replies: result?.response ? [result.response] : streamingText ? [streamingText] : [],
-      status: result?.success === false ? 'stopped' : streamingText ? 'running' : 'done',
-    };
-
-    return (
-      <Box
-        key={configId}
-        className={className}
-        sx={{
-          height: '100%',
-          overflow: 'auto',
-          border: '1px solid',
-          borderColor: 'divider',
-          borderRadius: 'sm',
-          position: 'relative',
-        }}
-        ref={(ref: HTMLDivElement | null) => {
-          if (ref) {
-            scrollContainerRefs.current.set(`${quest.id}-${configId}`, ref);
+  const renderActions = (entry: ResultEntry) => {
+    if (entry.status !== 'done' || !entry.result.response) return undefined;
+    const modelConfig: ResearchModeConfiguration | undefined =
+      entry.config ??
+      (entry.model
+        ? {
+            id: entry.configId,
+            enabled: true,
+            model: entry.model as ChatModelName,
+            label: entry.result.label,
+            parameters: {},
           }
-        }}
-        onScroll={e => handleScroll(`${quest.id}-${configId}`, e)}
-      >
-        {/* Configuration Header */}
-        <Sheet
-          sx={{
-            p: 2,
-            borderBottom: '1px solid',
-            borderColor: 'divider',
-            position: 'sticky',
-            top: 0,
-            zIndex: 1,
-            backgroundColor: 'background.surface',
-          }}
-        >
-          <Stack direction="row" alignItems="center" justifyContent="space-between">
-            <Stack direction="row" alignItems="center" spacing={1}>
-              <Typography level="title-sm" fontWeight="bold">
-                {config.label || config.model}
-              </Typography>
-              <Chip
-                variant={result?.success ? 'soft' : 'outlined'}
-                color={result?.success ? 'success' : 'danger'}
-                size="sm"
-              >
-                {result?.success ? 'Success' : 'Error'}
-              </Chip>
-            </Stack>
-
-            <Stack direction="row" spacing={0.5}>
-              <Tooltip title="Copy response">
-                <IconButton
-                  size="sm"
-                  variant="plain"
-                  onClick={() => {
-                    const text = result?.response || streamingText || result?.error || '';
-                    handleCopyToClipboard(text);
-                    toast.success('Response copied to clipboard');
-                  }}
-                >
-                  <CopyIcon fontSize="small" />
-                </IconButton>
-              </Tooltip>
-            </Stack>
-          </Stack>
-
-          {/* Configuration details */}
-          <Stack direction="row" spacing={1} sx={{ mt: 1 }}>
-            <Chip variant="outlined" size="sm">
-              {config.model}
-            </Chip>
-            {config.parameters.temperature && (
-              <Chip variant="outlined" size="sm">
-                T: {config.parameters.temperature}
-              </Chip>
-            )}
-            {config.parameters.maxTokens && (
-              <Chip variant="outlined" size="sm">
-                Max: {config.parameters.maxTokens}
-              </Chip>
-            )}
-            {result?.completionInfo && (
-              <Chip variant="outlined" size="sm" color="neutral">
-                {result.completionInfo.outputTokens} tokens
-              </Chip>
-            )}
-          </Stack>
-        </Sheet>
-
-        {/* Response Content */}
-        <Box sx={{ p: 2 }}>
-          {result?.success === false ? (
-            <Typography color="danger" level="body-sm">
-              Error: {result.error}
-            </Typography>
-          ) : (
-            <>
-              {/* Display thinking content if available - defaultFolded in research mode since there are multiple responses */}
-              {thinkingContent && (
-                <ThoughtBubbles content={thinkingContent} isStreaming={streamingText ? true : false} defaultFolded />
-              )}
-
-              <PromptReplies
-                messageData={responseQuest}
-                onSendMessage={async () => {}} // Disabled for Research Mode
-                showSyntaxHighlight={true}
-              />
-
-              {/* Selection and Use Model Buttons */}
-              {(onSelectResponse || onUseModel) && result?.response && (
-                <Box sx={{ mt: 2, display: 'flex', justifyContent: 'flex-end', gap: 1 }}>
-                  {onUseModel && (
-                    <Tooltip title="Apply this model and its settings as your default for future prompts">
-                      <Button
-                        size="sm"
-                        variant="outlined"
-                        color="neutral"
-                        startDecorator={<SettingsIcon />}
-                        onClick={() => {
-                          onUseModel(config);
-                          toast.success(`Now using ${config.label || config.model} as your default model`);
-                        }}
-                      >
-                        Use This Model
-                      </Button>
-                    </Tooltip>
-                  )}
-                  {onSelectResponse && (
-                    <Button
-                      size="sm"
-                      variant={selectedConfigId === configId ? 'solid' : 'outlined'}
-                      color={selectedConfigId === configId ? 'success' : 'primary'}
-                      startDecorator={selectedConfigId === configId ? <CheckCircleIcon /> : <UncheckedIcon />}
-                      onClick={async () => {
-                        if (loadingConfigId) return; // Prevent multiple clicks during loading
-
-                        setLoadingConfigId(configId);
-
-                        try {
-                          if (selectedConfigId === configId) {
-                            // Already selected, clicking again will deselect
-                            if (onDeselectResponse) {
-                              await onDeselectResponse();
-                              setIsSelecting(false);
-                            }
-                          } else {
-                            // Select this response
-                            if (onSelectResponse) {
-                              await onSelectResponse(configId, result.response!, {
-                                model: config.model,
-                                label: config.label,
-                              });
-                              setIsSelecting(true);
-                            }
-                          }
-                        } catch (error) {
-                          console.error('Error during selection/deselection:', error);
-                        } finally {
-                          setLoadingConfigId(null);
-                        }
-                      }}
-                      disabled={loadingConfigId !== null}
-                      loading={loadingConfigId === configId}
-                    >
-                      {loadingConfigId === configId
-                        ? selectedConfigId === configId
-                          ? 'Deselecting...'
-                          : 'Selecting...'
-                        : selectedConfigId === configId
-                          ? 'Selected (click to deselect)'
-                          : 'Select for Conversation'}
-                    </Button>
-                  )}
-                </Box>
-              )}
-            </>
-          )}
-        </Box>
-      </Box>
+        : undefined);
+    const useModel =
+      onUseModel && modelConfig
+        ? () => {
+            onUseModel(modelConfig);
+            toast.success(`Now using ${entry.name} as your default model`);
+          }
+        : undefined;
+    if (!useModel && !onSelectResponse) return undefined;
+    const selected = selectedConfigId === entry.configId;
+    const loading = loadingConfigId === entry.configId;
+    return (
+      <>
+        {useModel && (
+          <Tooltip title="Apply this model and its settings as your default for future prompts">
+            <Button
+              size="sm"
+              variant="outlined"
+              color="neutral"
+              startDecorator={<SettingsIcon />}
+              data-testid="research-result-use-model-btn"
+              onClick={useModel}
+            >
+              Use This Model
+            </Button>
+          </Tooltip>
+        )}
+        {onSelectResponse && (
+          <Button
+            size="sm"
+            variant={selected ? 'solid' : 'outlined'}
+            color={selected ? 'success' : 'primary'}
+            startDecorator={selected ? <CheckCircleIcon /> : <UncheckedIcon />}
+            aria-pressed={selected}
+            data-testid="research-result-select-btn"
+            onClick={() => toggleSelection(entry)}
+            disabled={!!loadingConfigId}
+            loading={loading}
+          >
+            {loading
+              ? pending?.deselect
+                ? 'Deselecting...'
+                : 'Selecting...'
+              : selected
+                ? 'Selected (click to deselect)'
+                : 'Select for Conversation'}
+          </Button>
+        )}
+      </>
     );
   };
 
-  const metrics = calculateMetrics();
+  const openCompare = (index: number, layout: CompareLayout) => setCompare({ open: true, index, layout });
+
+  const renderCard = (
+    entry: ResultEntry,
+    variant: ResultCardVariant,
+    scroll?: { group: ScrollGroup; sync: boolean }
+  ) => (
+    <ResearchResultCard
+      key={entry.configId}
+      entry={entry}
+      quest={quest}
+      variant={variant}
+      onCopy={() => copyEntry(entry)}
+      onExpand={variant === 'column' || variant === 'single' ? undefined : () => openCompare(entry.index, 'single')}
+      actions={renderActions(entry)}
+      scrollGroup={scroll?.group}
+      syncScroll={scroll?.sync}
+    />
+  );
+
+  const handleKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    if (viewMode !== 'tabs' || count < 2) return;
+    // The full-screen view is portaled but still bubbles here through React; the tab strip
+    // moves its own selection.
+    const target = event.target as Element;
+    if (!event.currentTarget.contains(target) || target.closest('[role="tablist"]')) return;
+    const step = arrowStep(event);
+    if (!step) return;
+    event.preventDefault();
+    setActiveIndex(wrapIndex(active + step, count));
+  };
+
+  const viewButton = (mode: ViewMode, title: string, icon: React.ReactNode) => (
+    <Tooltip title={title}>
+      <IconButton
+        size="sm"
+        variant={viewMode === mode ? 'solid' : 'outlined'}
+        aria-label={title}
+        aria-pressed={viewMode === mode}
+        data-testid={`research-results-view-${mode}-btn`}
+        onClick={() => setViewMode(mode)}
+      >
+        {icon}
+      </IconButton>
+    </Tooltip>
+  );
+
+  const activeEntry = entries[active];
 
   return (
-    <Box style={{ overflow: 'auto' }}>
-      {/* Control Bar */}
-      <Sheet sx={{ p: 2, mb: 2, borderRadius: 'sm' }}>
-        <Stack direction="row" alignItems="center" justifyContent="space-between">
-          <Stack direction="row" alignItems="center" spacing={2}>
-            <Typography level="title-md" startDecorator="🔬">
-              Research Mode Results ({validResults.length} configurations)
-            </Typography>
+    <Box ref={anchorRef} data-testid="research-results" sx={{ width: '100%', minWidth: 0 }}>
+      <Box
+        tabIndex={-1}
+        onKeyDown={handleKeyDown}
+        data-testid="research-results-block"
+        data-widened={pane.widened ? 'true' : undefined}
+        style={pane.widened ? { width: `${pane.width}px`, marginLeft: `${pane.offset}px` } : undefined}
+        sx={{ outline: 'none' }}
+      >
+        <Sheet variant="soft" sx={{ p: 1.5, mb: 1.5, borderRadius: 'md' }}>
+          <Stack direction="row" alignItems="center" justifyContent="space-between" useFlexGap flexWrap="wrap" gap={1}>
+            <Stack direction="row" alignItems="center" useFlexGap flexWrap="wrap" gap={1.5}>
+              <Typography level="title-md" startDecorator={<ScienceIcon />}>
+                Research Mode Results ({count} configuration{count === 1 ? '' : 's'})
+              </Typography>
+              <Stack direction="row" spacing={0.5}>
+                {viewButton('tabs', 'Tab View', <TabsIcon fontSize="small" />)}
+                {viewButton('grid', 'Grid View', <GridIcon fontSize="small" />)}
+                {viewButton('accordion', 'Accordion View', <AccordionIcon fontSize="small" />)}
+              </Stack>
+            </Stack>
 
-            <Stack direction="row" spacing={1}>
-              <Tooltip title="Grid View">
+            <Stack direction="row" alignItems="center" useFlexGap flexWrap="wrap" gap={1}>
+              {viewMode === 'grid' && count > 1 && (
+                <Tooltip title={syncScrolling ? 'Disable synchronized scrolling' : 'Enable synchronized scrolling'}>
+                  <IconButton
+                    size="sm"
+                    variant={syncScrolling ? 'solid' : 'outlined'}
+                    color={syncScrolling ? 'primary' : 'neutral'}
+                    aria-label="Synchronized scrolling"
+                    aria-pressed={syncScrolling}
+                    data-testid="research-results-sync-btn"
+                    onClick={() => setSyncScrolling(!syncScrolling)}
+                  >
+                    {syncScrolling ? <SyncIcon fontSize="small" /> : <SyncDisabledIcon fontSize="small" />}
+                  </IconButton>
+                </Tooltip>
+              )}
+              <Tooltip title="Show metrics">
                 <IconButton
                   size="sm"
-                  variant={viewMode === 'grid' ? 'solid' : 'outlined'}
-                  onClick={() => setViewMode('grid')}
+                  variant={showMetrics ? 'solid' : 'outlined'}
+                  aria-label="Show metrics"
+                  aria-pressed={showMetrics}
+                  data-testid="research-results-metrics-btn"
+                  onClick={() => setShowMetrics(!showMetrics)}
                 >
-                  <GridIcon fontSize="small" />
+                  <MetricsIcon fontSize="small" />
                 </IconButton>
               </Tooltip>
-              <Tooltip title="Tab View">
-                <IconButton
-                  size="sm"
-                  variant={viewMode === 'tabs' ? 'solid' : 'outlined'}
-                  onClick={() => setViewMode('tabs')}
-                >
-                  <TabsIcon fontSize="small" />
-                </IconButton>
-              </Tooltip>
-              <Tooltip title="Accordion View">
-                <IconButton
-                  size="sm"
-                  variant={viewMode === 'accordion' ? 'solid' : 'outlined'}
-                  onClick={() => setViewMode('accordion')}
-                >
-                  <AccordionIcon fontSize="small" />
-                </IconButton>
-              </Tooltip>
+              <Button
+                size="sm"
+                variant="outlined"
+                startDecorator={<FullscreenIcon />}
+                data-testid="research-results-fullscreen-btn"
+                disabled={count === 0}
+                onClick={() => openCompare(viewMode === 'tabs' ? active : 0, 'side')}
+              >
+                Full screen
+              </Button>
+              <Button
+                size="sm"
+                startDecorator={<CopyIcon />}
+                data-testid="research-results-copy-all-btn"
+                onClick={handleCopyAll}
+              >
+                Copy All
+              </Button>
+              <Button
+                size="sm"
+                startDecorator={<ExportIcon />}
+                data-testid="research-results-export-btn"
+                onClick={handleExport}
+              >
+                Export
+              </Button>
             </Stack>
           </Stack>
 
-          <Stack direction="row" alignItems="center" spacing={1}>
-            <Tooltip title={syncScrolling ? 'Disable synchronized scrolling' : 'Enable synchronized scrolling'}>
+          {selectedEntry && (
+            <Box
+              data-testid="research-results-selection-banner"
+              sx={{
+                mt: 1.5,
+                p: 1.5,
+                borderRadius: 'sm',
+                backgroundColor: 'success.softBg',
+                border: '1px solid',
+                borderColor: 'success.300',
+              }}
+            >
+              <Stack direction="row" alignItems="center" spacing={1}>
+                <CheckCircleIcon color="success" />
+                <Typography level="body-sm" color="success">
+                  {selectedEntry.name} selected. This response will be used to continue the conversation.
+                </Typography>
+              </Stack>
+            </Box>
+          )}
+
+          {showMetrics && (
+            <Box
+              data-testid="research-results-metrics"
+              sx={{ mt: 1.5, pt: 1.5, borderTop: '1px solid', borderColor: 'divider' }}
+            >
+              <Grid container spacing={2}>
+                <Grid xs={6} sm={3}>
+                  <Typography level="body-xs" sx={{ opacity: 0.7 }}>
+                    Total Tokens
+                  </Typography>
+                  <Typography level="title-sm">{metrics.totalTokens.toLocaleString()}</Typography>
+                </Grid>
+                <Grid xs={6} sm={3}>
+                  <Typography level="body-xs" sx={{ opacity: 0.7 }}>
+                    Success Rate
+                  </Typography>
+                  <Typography level="title-sm">
+                    {metrics.configurations > 0
+                      ? `${Math.round((metrics.successCount / metrics.configurations) * 100)}%`
+                      : '0%'}
+                  </Typography>
+                </Grid>
+                <Grid xs={6} sm={3}>
+                  <Typography level="body-xs" sx={{ opacity: 0.7 }}>
+                    Input Tokens
+                  </Typography>
+                  <Typography level="title-sm">{metrics.totalInputTokens.toLocaleString()}</Typography>
+                </Grid>
+                <Grid xs={6} sm={3}>
+                  <Typography level="body-xs" sx={{ opacity: 0.7 }}>
+                    Output Tokens
+                  </Typography>
+                  <Typography level="title-sm">{metrics.totalOutputTokens.toLocaleString()}</Typography>
+                </Grid>
+              </Grid>
+            </Box>
+          )}
+        </Sheet>
+
+        {viewMode === 'tabs' && activeEntry && (
+          <Box data-testid="research-results-focus">
+            <Stack direction="row" alignItems="center" spacing={1} sx={{ mb: 1.5 }}>
+              <Tabs
+                value={active}
+                onChange={(_, value) => typeof value === 'number' && setActiveIndex(value)}
+                selectionFollowsFocus
+                sx={{ flex: 1, minWidth: 0, bgcolor: 'transparent' }}
+              >
+                <TabList sx={{ overflowX: 'auto', flexWrap: 'nowrap', scrollbarWidth: 'thin' }}>
+                  {entries.map(entry => {
+                    const tokens = formatTokens(entry.result.completionInfo?.outputTokens);
+                    return (
+                      <Tab
+                        key={entry.configId}
+                        value={entry.index}
+                        data-testid="research-results-tab"
+                        data-index={entry.index}
+                        sx={{ flex: 'none', gap: 1, maxWidth: 320 }}
+                      >
+                        <ResultStatusDot status={entry.status} />
+                        <ResultName entry={entry} />
+                        {tokens && (
+                          <Typography level="body-xs" textColor="text.tertiary" sx={{ flex: 'none' }}>
+                            {tokens}
+                          </Typography>
+                        )}
+                      </Tab>
+                    );
+                  })}
+                </TabList>
+              </Tabs>
               <IconButton
                 size="sm"
-                variant={syncScrolling ? 'solid' : 'outlined'}
-                color={syncScrolling ? 'primary' : 'neutral'}
-                onClick={() => setSyncScrolling(!syncScrolling)}
+                variant="outlined"
+                aria-label="Previous result"
+                data-testid="research-results-prev-btn"
+                disabled={count < 2}
+                onClick={() => setActiveIndex(wrapIndex(active - 1, count))}
               >
-                {syncScrolling ? <SyncIcon fontSize="small" /> : <SyncDisabledIcon fontSize="small" />}
+                <ChevronLeftIcon />
               </IconButton>
-            </Tooltip>
-
-            <Tooltip title="Show metrics">
+              <Typography level="body-sm" data-testid="research-results-counter" sx={{ flex: 'none' }}>
+                {active + 1} / {count}
+              </Typography>
               <IconButton
                 size="sm"
-                variant={showMetrics ? 'solid' : 'outlined'}
-                onClick={() => setShowMetrics(!showMetrics)}
+                variant="outlined"
+                aria-label="Next result"
+                data-testid="research-results-next-btn"
+                disabled={count < 2}
+                onClick={() => setActiveIndex(wrapIndex(active + 1, count))}
               >
-                <MetricsIcon fontSize="small" />
+                <ChevronRightIcon />
               </IconButton>
-            </Tooltip>
+            </Stack>
+            {renderCard(activeEntry, 'focus')}
+          </Box>
+        )}
 
-            <Button size="sm" startDecorator={<CopyIcon />} onClick={handleCopyAll}>
-              Copy All
-            </Button>
-
-            <Button size="sm" startDecorator={<ExportIcon />} onClick={handleExport}>
-              Export
-            </Button>
-          </Stack>
-        </Stack>
-
-        {/* Selection Mode Indicator */}
-        {isSelecting && selectedConfigId && (
+        {viewMode === 'grid' && (
           <Box
+            data-testid="research-results-grid"
+            data-columns={columns}
             sx={{
-              mt: 2,
-              p: 2,
-              borderRadius: 'sm',
-              backgroundColor: 'success.softBg',
-              border: '1px solid',
-              borderColor: 'success.300',
+              display: 'grid',
+              gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))`,
+              gap: `${GRID_GAP_PX}px`,
             }}
           >
-            <Stack direction="row" alignItems="center" spacing={1}>
-              <CheckCircleIcon color="success" />
-              <Typography level="body-sm" color="success">
-                {(() => {
-                  const selectedConfig = getConfigInfo(selectedConfigId);
-                  return `${selectedConfig?.label || selectedConfig?.model || 'Response'} selected. This response will be used to continue the conversation.`;
-                })()}
-              </Typography>
-            </Stack>
+            {entries.map(entry => renderCard(entry, 'grid', { group: inlineScroll, sync: syncScrolling }))}
           </Box>
         )}
 
-        {/* Metrics Display */}
-        {showMetrics && (
-          <Box sx={{ mt: 2, pt: 2, borderTop: '1px solid', borderColor: 'divider' }}>
-            <Grid container spacing={2}>
-              <Grid xs={6} sm={3}>
-                <Typography level="body-xs" sx={{ opacity: 0.7 }}>
-                  Total Tokens
-                </Typography>
-                <Typography level="title-sm">{metrics.totalTokens.toLocaleString()}</Typography>
-              </Grid>
-              <Grid xs={6} sm={3}>
-                <Typography level="body-xs" sx={{ opacity: 0.7 }}>
-                  Success Rate
-                </Typography>
-                <Typography level="title-sm">
-                  {metrics.configurations > 0
-                    ? `${Math.round((metrics.successCount / metrics.configurations) * 100)}%`
-                    : '0%'}
-                </Typography>
-              </Grid>
-              <Grid xs={6} sm={3}>
-                <Typography level="body-xs" sx={{ opacity: 0.7 }}>
-                  Input Tokens
-                </Typography>
-                <Typography level="title-sm">{metrics.totalInputTokens.toLocaleString()}</Typography>
-              </Grid>
-              <Grid xs={6} sm={3}>
-                <Typography level="body-xs" sx={{ opacity: 0.7 }}>
-                  Output Tokens
-                </Typography>
-                <Typography level="title-sm">{metrics.totalOutputTokens.toLocaleString()}</Typography>
-              </Grid>
-            </Grid>
-          </Box>
-        )}
-      </Sheet>
-
-      {/* Response Display */}
-      {viewMode === 'grid' && (
-        <Grid container spacing={2} sx={{ height: '600px' }}>
-          {validResults.map(result => {
-            const config = getConfigInfo(result.configurationId);
-            if (!config) return null;
-            return (
-              <Grid key={result.configurationId} xs={12} sm={6} lg={validResults.length > 2 ? 6 : 12}>
-                {renderResponseContent(result.configurationId)}
-              </Grid>
-            );
-          })}
-        </Grid>
-      )}
-
-      {viewMode === 'tabs' && (
-        <Tabs defaultValue={validResults[0]?.configurationId}>
-          <TabList>
-            {validResults.map(result => {
-              const config = getConfigInfo(result.configurationId);
-              if (!config) return null;
+        {viewMode === 'accordion' && (
+          <AccordionGroup data-testid="research-results-accordion" variant="outlined" sx={{ borderRadius: 'md' }}>
+            {entries.map(entry => {
+              const tokens = formatTokens(entry.result.completionInfo?.outputTokens);
               return (
-                <Tab
-                  key={result.configurationId}
-                  value={result.configurationId}
-                  color={result.success ? 'primary' : 'danger'}
-                >
-                  {config.label || config.model}
-                  {result.completionInfo && (
-                    <Chip size="sm" variant="soft" sx={{ ml: 1 }}>
-                      {result.completionInfo.outputTokens}
-                    </Chip>
-                  )}
-                </Tab>
+                <Accordion key={entry.configId} defaultExpanded={entry.index === 0}>
+                  <AccordionSummary>
+                    <Stack direction="row" alignItems="center" spacing={1.5} sx={{ minWidth: 0 }}>
+                      <ResultName entry={entry} />
+                      <ResultStatusChip status={entry.status} />
+                      {tokens && (
+                        <Typography level="body-xs" textColor="text.tertiary">
+                          {tokens}
+                        </Typography>
+                      )}
+                    </Stack>
+                  </AccordionSummary>
+                  <AccordionDetails>{renderCard(entry, 'accordion')}</AccordionDetails>
+                </Accordion>
               );
             })}
-          </TabList>
-          {validResults.map(result => {
-            const config = getConfigInfo(result.configurationId);
-            if (!config) return null;
-            return (
-              <TabPanel key={result.configurationId} value={result.configurationId} sx={{ p: 0, mt: 2 }}>
-                <Box sx={{ height: '600px' }}>{renderResponseContent(result.configurationId)}</Box>
-              </TabPanel>
-            );
-          })}
-        </Tabs>
-      )}
+          </AccordionGroup>
+        )}
+      </Box>
 
-      {viewMode === 'accordion' && (
-        <AccordionGroup>
-          {validResults.map((result, index) => {
-            const config = getConfigInfo(result.configurationId);
-            if (!config) return null;
-            return (
-              <Accordion key={result.configurationId} defaultExpanded={index === 0}>
-                <AccordionSummary>
-                  <Stack direction="row" alignItems="center" spacing={2} sx={{ width: '100%' }}>
-                    <Typography level="title-sm">{config.label || config.model}</Typography>
-                    <Chip variant="soft" color={result.success ? 'success' : 'danger'} size="sm">
-                      {result.success ? 'Success' : 'Error'}
-                    </Chip>
-                    {result.completionInfo && (
-                      <Chip variant="outlined" size="sm">
-                        {result.completionInfo.outputTokens} tokens
-                      </Chip>
-                    )}
-                  </Stack>
-                </AccordionSummary>
-                <AccordionDetails>
-                  <Box sx={{ height: '400px' }}>{renderResponseContent(result.configurationId)}</Box>
-                </AccordionDetails>
-              </Accordion>
-            );
-          })}
-        </AccordionGroup>
-      )}
+      <ResearchCompareModal
+        open={compare.open}
+        entries={entries}
+        index={compare.index}
+        layout={compare.layout}
+        syncScrolling={syncScrolling}
+        onClose={() => setCompare(prev => ({ ...prev, open: false }))}
+        onIndexChange={index => setCompare(prev => ({ ...prev, index }))}
+        onLayoutChange={layout => setCompare(prev => ({ ...prev, layout }))}
+        onSyncScrollingChange={setSyncScrolling}
+        renderCard={renderCard}
+      />
     </Box>
   );
 };

@@ -390,6 +390,8 @@ export const StreamedChatCompletionAction = z.object({
         .array(
           z.object({
             configurationId: z.string(),
+            model: z.string().optional(),
+            label: z.string().optional(),
             success: z.boolean(),
             response: z.string().optional(),
             error: z.string().optional(),

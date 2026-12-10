@@ -742,11 +742,6 @@
       "count": 1
     }
   },
-  "apps/client/app/components/Session/ResearchModeResponseDisplay.tsx": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 1
-    }
-  },
   "apps/client/app/components/Session/SearchBar.tsx": {
     "@typescript-eslint/no-explicit-any": {
       "count": 1

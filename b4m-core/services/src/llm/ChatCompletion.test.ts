@@ -3849,10 +3849,10 @@ describe('ChatCompletionProcess', () => {
             model: RESEARCH_MODEL,
             success: true,
             response: 'Answer complete',
-            streamedChars: 'Answer complete'.length,
             completionInfo: undefined,
           },
         ]);
+        expect(mockQuest.researchModeResults[0]).not.toHaveProperty('streamedChars');
       });
 
       it('sends the relocated per-turn context to each configuration', async () => {

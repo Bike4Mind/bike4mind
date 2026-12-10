@@ -51,6 +51,11 @@ export interface PromptReplyProps {
   isExpandable?: boolean;
   messageId?: string;
   onEdit?: (newReply: string) => void;
+  /**
+   * One answer among several in a Research Mode comparison, keyed by a synthetic id: folds its
+   * thinking and leaves out the per-turn accessories and actions that would act on that id.
+   */
+  comparisonCard?: boolean;
 }
 
 export interface ReplyContainerProps {
@@ -112,6 +117,7 @@ export interface ReplyContainerProps {
   jupyterNotebook?: IChatHistoryItem['jupyterNotebook'];
   /** The notebook JSON content (from generate_jupyter_notebook tool) */
   notebookContent?: string;
+  comparisonCard?: boolean;
 }
 
 export interface CopyCodeButtonProps {

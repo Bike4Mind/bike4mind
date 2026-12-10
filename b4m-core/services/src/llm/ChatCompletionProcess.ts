@@ -5675,8 +5675,10 @@ export class ChatCompletionProcess {
         // Update quest with Research Mode results. A Stop makes the cancellation watcher
         // abort the controller, so the terminal status has to reflect that rather than
         // unconditionally claiming the turn finished.
-        // runModel stays server-side: the client only ever sees the requested model.
-        quest.researchModeResults = researchResults.map(({ runModel: _runModel, ...result }) => result);
+        // runModel and streamedChars stay server-side: the client only ever sees the requested model.
+        quest.researchModeResults = researchResults.map(
+          ({ runModel: _runModel, streamedChars: _streamedChars, ...result }) => result
+        );
         setTerminalQuestStatus(quest, successStatus());
 
         if (shadowSettings) {

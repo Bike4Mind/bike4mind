@@ -26,6 +26,7 @@ export interface ResearchModeResult {
   configurationId: string;
   /** The configuration's requested model, which its ledger row names; the only model the client sees. */
   model: string;
+  label?: string;
   /** The model that ran, when a restricted user's request was substituted; it prices the usage. */
   runModel?: string;
   success: boolean;
@@ -143,6 +144,7 @@ export class ResearchModeService {
         return {
           configurationId: configId,
           model: enabledConfigs[index].model,
+          label: enabledConfigs[index].label,
           success: false,
           streamedChars: 0,
           error: result.reason?.message || 'Unknown error',
@@ -165,7 +167,14 @@ export class ResearchModeService {
   ): Promise<ResearchModeResult> {
     // A Stop that landed before this configuration started must not reach the provider at all.
     if (abortSignal?.aborted) {
-      return { configurationId: config.id, model: config.model, success: false, streamedChars: 0, error: 'Cancelled' };
+      return {
+        configurationId: config.id,
+        model: config.model,
+        label: config.label,
+        success: false,
+        streamedChars: 0,
+        error: 'Cancelled',
+      };
     }
 
     // Kept outside the try so a configuration that fails mid-stream still reports what it streamed.
@@ -292,6 +301,7 @@ export class ResearchModeService {
       return {
         configurationId: config.id,
         model: config.model,
+        label: config.label,
         ...runModelField,
         success: true,
         response: finalResponse,
@@ -307,6 +317,7 @@ export class ResearchModeService {
         return {
           configurationId: config.id,
           model: config.model,
+          label: config.label,
           ...runModelField,
           success: false,
           streamedChars,
@@ -326,6 +337,7 @@ export class ResearchModeService {
       return {
         configurationId: config.id,
         model: config.model,
+        label: config.label,
         ...runModelField,
         success: false,
         streamedChars,

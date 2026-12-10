@@ -567,6 +567,7 @@ const PromptReplies: FC<PromptReplyProps> = ({
   search,
   isExpandable,
   onEdit,
+  comparisonCard,
 }) => {
   const replies = useMemo(() => extractReplies(messageData), [messageData]);
 
@@ -672,6 +673,7 @@ const PromptReplies: FC<PromptReplyProps> = ({
         replySessionId={messageData.sessionId}
         jupyterNotebook={messageData.jupyterNotebook}
         notebookContent={notebookContent}
+        comparisonCard={comparisonCard}
       />
     </>
   );
@@ -1304,6 +1306,7 @@ const ReplyContainer: FC<ReplyContainerProps> = ({
   replySessionId,
   jupyterNotebook,
   notebookContent,
+  comparisonCard = false,
 }) => {
   const { currentSessionId } = useSessions();
   const [isEditMode, setIsEditMode] = useState(false);
@@ -1728,12 +1731,18 @@ const ReplyContainer: FC<ReplyContainerProps> = ({
               the reply, so they follow whichever body this view rendered. Edit mode is the
               one body they are deliberately left out of. */}
           {retrievalCoverageNotice}
-          {completed && <ReplyAccessories questId={messageId} sessionId={currentSessionId ?? undefined} />}
+          {completed && !comparisonCard && (
+            <ReplyAccessories questId={messageId} sessionId={currentSessionId ?? undefined} />
+          )}
           {replyActions}
         </>
       ) : (
         <>
-          <ThoughtBubbles content={thought || ''} isStreaming={!completed} defaultFolded={isExpandable} />
+          <ThoughtBubbles
+            content={thought || ''}
+            isStreaming={!completed}
+            defaultFolded={isExpandable || comparisonCard}
+          />
           {deepResearchState && (
             <DeepResearchProgress
               activities={deepResearchState.activities}
@@ -1973,8 +1982,10 @@ const ReplyContainer: FC<ReplyContainerProps> = ({
                     )}
 
                     {retrievalCoverageNotice}
-                    {completed && <ReplyAccessories questId={messageId} sessionId={currentSessionId ?? undefined} />}
-                    {completed && <EnableWebSearchAction reply={cleanReply} />}
+                    {completed && !comparisonCard && (
+                      <ReplyAccessories questId={messageId} sessionId={currentSessionId ?? undefined} />
+                    )}
+                    {completed && !comparisonCard && <EnableWebSearchAction reply={cleanReply} />}
                     {replyActions}
                   </Typography>
                 </Box>
@@ -2040,7 +2051,7 @@ const ReplyContainer: FC<ReplyContainerProps> = ({
       {/* Not gated on `completed` either: during a stall the retries are the one thing worth reporting. */}
       <TurnTimingNotice questId={messageId} timing={turnTiming} />
 
-      {messageId && (
+      {messageId && !comparisonCard && (
         <UiSideEffectDispatcher
           effects={uiSideEffects}
           completed={completed}

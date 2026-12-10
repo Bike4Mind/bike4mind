@@ -29,6 +29,8 @@ const VirtuosoScroller = React.forwardRef<HTMLDivElement, React.HTMLAttributes<H
       <Box
         {...props}
         ref={ref}
+        // The pane a Research Mode grid may widen to (usePaneLayout in ResearchModeResponseDisplay).
+        data-chat-pane=""
         // A named region, not a live log: ReplyAnnouncer reads each reply once it completes.
         role="region"
         aria-label="Conversation"

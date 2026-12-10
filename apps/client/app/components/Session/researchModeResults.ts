@@ -1,0 +1,166 @@
+import type React from 'react';
+import type { IChatHistoryItem } from '@bike4mind/common';
+import type { ResearchModeConfiguration } from '../../types/ResearchMode';
+
+export type ResearchModeResult = NonNullable<IChatHistoryItem['researchModeResults']>[number];
+export type ResultStatus = 'done' | 'running' | 'stopped';
+
+export interface ResultName {
+  config?: ResearchModeConfiguration;
+  /** Absent only for a result saved before results named their model, whose config is gone too. */
+  model?: string;
+  /** The model's display name, else `Model N`. */
+  title: string;
+  /** A custom label that differs from the model, and whatever tells duplicate models apart. */
+  detail?: string;
+  /** Title and detail as one line, for text surfaces (copy, export, toasts). */
+  name: string;
+}
+
+export interface ResultEntry extends ResultName {
+  index: number;
+  configId: string;
+  result: ResearchModeResult;
+  status: ResultStatus;
+  text: string;
+}
+
+const PARAMETER_TAGS = [
+  ['temperature', 'T'],
+  ['maxTokens', 'Max'],
+  ['topP', 'Top P'],
+  ['presencePenalty', 'Presence'],
+  ['frequencyPenalty', 'Frequency'],
+] as const;
+
+const isFiniteNumber = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value);
+
+const sameText = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
+
+// The first parameter whose values tell every member of the group apart.
+function parameterTags(configs: (ResearchModeConfiguration | undefined)[]): string[] | undefined {
+  for (const [key, tag] of PARAMETER_TAGS) {
+    const values = configs.map(config => config?.parameters?.[key]);
+    if (values.every(isFiniteNumber) && new Set(values).size === values.length) {
+      return values.map(value => `${tag}: ${value}`);
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Names each result by its model. Results carry their model and label since they were persisted
+ * with them; older ones fall back to the client's current configuration of the same id.
+ */
+export function resolveResultNames(
+  results: ResearchModeResult[],
+  configurations: ResearchModeConfiguration[],
+  displayName: (modelId: string) => string = modelId => modelId
+): ResultName[] {
+  const base = results.map((result, index) => {
+    const config = configurations.find(candidate => candidate.id === result.configurationId);
+    const model = result.model || config?.model || undefined;
+    const title = model ? displayName(model) || model : `Model ${index + 1}`;
+    const label = (result.label || config?.label || '').trim();
+    const distinctLabel = label && !sameText(label, title) && !(model && sameText(label, model)) ? label : undefined;
+    return { config, model, title, label: distinctLabel };
+  });
+
+  const groups = new Map<string, number[]>();
+  base.forEach((entry, index) => {
+    const key = JSON.stringify([entry.title.toLowerCase(), entry.label?.toLowerCase() ?? '']);
+    groups.set(key, [...(groups.get(key) ?? []), index]);
+  });
+  const suffixes = new Map<number, string>();
+  for (const members of groups.values()) {
+    if (members.length < 2) continue;
+    const tags = parameterTags(members.map(index => base[index].config));
+    members.forEach((index, position) => suffixes.set(index, tags?.[position] ?? `#${position + 1}`));
+  }
+
+  return base.map(({ config, model, title, label }, index) => {
+    const detail = [label, suffixes.get(index)].filter(Boolean).join(', ') || undefined;
+    return { config, model, title, detail, name: detail ? `${title} (${detail})` : title };
+  });
+}
+
+export function resultStatus(result: ResearchModeResult | undefined): ResultStatus {
+  if (!result) return 'running';
+  return result.success ? 'done' : 'stopped';
+}
+
+export const MIN_GRID_COLUMN_PX = 420;
+export const GRID_GAP_PX = 16;
+
+/**
+ * Columns for the inline grid: as many as stay readable, using only counts that fill every row,
+ * so 4 results are 4 across or 2x2 and never 3+1.
+ */
+export function gridColumnCount(resultCount: number, width: number): number {
+  if (resultCount <= 1 || !Number.isFinite(width) || width <= 0) return 1;
+  for (let columns = Math.min(resultCount, 4); columns >= 2; columns--) {
+    if (resultCount % columns !== 0) continue;
+    if (columns * MIN_GRID_COLUMN_PX + (columns - 1) * GRID_GAP_PX <= width) return columns;
+  }
+  return 1;
+}
+
+export function formatTokens(value: number | undefined): string | undefined {
+  if (!isFiniteNumber(value) || value < 0) return undefined;
+  return `${Math.round(value).toLocaleString()} tokens`;
+}
+
+export const finiteOrZero = (value: unknown): number => (isFiniteNumber(value) ? value : 0);
+
+export const wrapIndex = (index: number, count: number): number => (count > 0 ? ((index % count) + count) % count : 0);
+
+function isTypingTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof Element)) return false;
+  return (
+    (target instanceof HTMLElement && target.isContentEditable) ||
+    !!target.closest('input, textarea, select, [contenteditable=""], [contenteditable="true"]')
+  );
+}
+
+/** The key pressed, unless it belongs to a text field or carries Ctrl, Alt or Meta. */
+export function plainKey(event: React.KeyboardEvent): string | undefined {
+  if (event.ctrlKey || event.altKey || event.metaKey || isTypingTarget(event.target)) return undefined;
+  return event.key;
+}
+
+export function arrowStep(event: React.KeyboardEvent): -1 | 1 | 0 {
+  const key = plainKey(event);
+  if (key === 'ArrowLeft') return -1;
+  if (key === 'ArrowRight') return 1;
+  return 0;
+}
+
+export interface ScrollGroup {
+  attach: (id: string, node: HTMLElement | null) => void;
+  scrolled: (id: string, source: HTMLElement, sync: boolean) => void;
+}
+
+/**
+ * Links the vertical scroll of the panes attached to it. Each surface owns its own group, so panes
+ * that are never on screen together (the inline grid and the full-screen view) never drive each other.
+ */
+export function createScrollGroup(): ScrollGroup {
+  const nodes = new Map<string, HTMLElement>();
+  // Panes whose next scroll event is the echo of a scroll this group applied.
+  const echoes = new Set<HTMLElement>();
+  return {
+    attach(id, node) {
+      if (node) nodes.set(id, node);
+      else nodes.delete(id);
+    },
+    scrolled(id, source, sync) {
+      if (echoes.delete(source) || !sync) return;
+      nodes.forEach((node, otherId) => {
+        if (otherId === id || node.scrollTop === source.scrollTop) return;
+        const before = node.scrollTop;
+        node.scrollTop = source.scrollTop;
+        if (node.scrollTop !== before) echoes.add(node);
+      });
+    },
+  };
+}

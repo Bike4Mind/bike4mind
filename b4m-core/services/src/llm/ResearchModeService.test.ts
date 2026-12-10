@@ -657,6 +657,81 @@ describe('ResearchModeService edge cases', () => {
   });
 });
 
+describe('ResearchModeService result identity', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  const labeled = (ids: string[]) => {
+    const mode = researchMode(ids);
+    mode.configurations.forEach(config => Object.assign(config, { label: `Label ${config.id}` }));
+    return mode;
+  };
+
+  it('names the requested model and label on a successful result', async () => {
+    useBackend(
+      vi.fn().mockImplementation(async (_model, _messages, _options, cb: CompletionCallback) => {
+        await cb(['done']);
+      })
+    );
+    const service = new ResearchModeService({}, modelInfos, logger);
+
+    const results = await service.processResearchMode(labeled(['a', 'b']), [], baseOptions, onStream);
+
+    expect(results.map(r => [r.configurationId, r.model, r.label, r.success])).toEqual([
+      ['a', 'model-a', 'Label a', true],
+      ['b', 'model-b', 'Label b', true],
+    ]);
+  });
+
+  it('names the model and label on a failed result', async () => {
+    useBackend(vi.fn().mockRejectedValue(new Error('provider down')));
+    const service = new ResearchModeService({}, modelInfos, logger);
+
+    const [result] = await service.processResearchMode(labeled(['a']), [], baseOptions, onStream);
+
+    expect(result).toMatchObject({ model: 'model-a', label: 'Label a', success: false, error: 'provider down' });
+  });
+
+  it('names the model and label on a configuration cancelled before it started', async () => {
+    const complete = vi.fn();
+    useBackend(complete);
+    const controller = new AbortController();
+    controller.abort();
+    const service = new ResearchModeService({}, modelInfos, logger);
+
+    const [result] = await service.processResearchMode(labeled(['a']), [], baseOptions, onStream, controller.signal);
+
+    expect(complete).not.toHaveBeenCalled();
+    expect(result).toMatchObject({ model: 'model-a', label: 'Label a', error: 'Cancelled' });
+  });
+
+  it('names the model and label on a configuration whose processing rejects outright', async () => {
+    useBackend(vi.fn().mockRejectedValue(new Error('provider down')));
+    const throwingLogger = {
+      ...logger,
+      error: vi.fn().mockImplementationOnce(() => {
+        throw new Error('logger down');
+      }),
+    };
+    const service = new ResearchModeService({}, modelInfos, throwingLogger);
+
+    const [result] = await service.processResearchMode(labeled(['a']), [], baseOptions, onStream);
+
+    expect(result).toMatchObject({ model: 'model-a', label: 'Label a', error: 'logger down' });
+  });
+
+  it('leaves the label unset for an unlabeled configuration', async () => {
+    useBackend(vi.fn().mockResolvedValue(undefined));
+    const service = new ResearchModeService({}, modelInfos, logger);
+
+    const [result] = await service.processResearchMode(researchMode(['a']), [], baseOptions, onStream);
+
+    expect(result.model).toBe('model-a');
+    expect(result.label).toBeUndefined();
+  });
+});
+
 describe('researchModeUsages', () => {
   const models = [{ id: 'model-a', name: 'A' }] as unknown as ModelInfo[];
 

@@ -999,6 +999,7 @@ const MessageContent: React.FC<ContentProps> = memo(
             quest={messageData}
             configurations={researchMode?.configurations || []}
             results={messageData.researchModeResults}
+            getModelDisplayName={getModelDisplayName}
             onExport={results => {
               console.log('Research Mode results exported:', results);
             }}
@@ -1032,7 +1033,7 @@ const MessageContent: React.FC<ContentProps> = memo(
                 }
               }
             }}
-            onSelectResponse={async (_configId, response, modelInfo) => {
+            onSelectResponse={async (configId, response, modelInfo) => {
               // Update the original message to show which response was selected
               if (messageData.id) {
                 try {
@@ -1047,7 +1048,9 @@ const MessageContent: React.FC<ContentProps> = memo(
                   });
 
                   // Find the selected research configuration to use its settings
-                  const selectedConfig = researchMode?.configurations?.find(config => config.model === modelInfo.model);
+                  const selectedConfig =
+                    researchMode?.configurations?.find(config => config.id === configId) ??
+                    researchMode?.configurations?.find(config => config.model === modelInfo.model);
 
                   // Disable Research Mode and switch to selected model/parameters
                   setLLM({
@@ -1055,7 +1058,7 @@ const MessageContent: React.FC<ContentProps> = memo(
                       ...researchMode,
                       enabled: false,
                     },
-                    model: modelInfo.model,
+                    ...(modelInfo.model ? { model: modelInfo.model } : {}),
                     ...(selectedConfig?.parameters && {
                       temperature: selectedConfig.parameters.temperature,
                       max_tokens: selectedConfig.parameters.maxTokens,
@@ -1066,7 +1069,9 @@ const MessageContent: React.FC<ContentProps> = memo(
                     }),
                   });
 
-                  toast.success(`Selected ${modelInfo.label || modelInfo.model} response. Research Mode disabled.`);
+                  toast.success(
+                    `Selected ${modelInfo.label || modelInfo.model || 'the'} response. Research Mode disabled.`
+                  );
 
                   queryClient.invalidateQueries({ queryKey: ['quests', 'session', sessionId] });
                 } catch (error) {
