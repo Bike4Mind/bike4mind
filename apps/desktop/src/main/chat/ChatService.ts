@@ -40,9 +40,12 @@ import { NotAuthenticatedError, SessionRevokedError, type AuthenticatedApiClient
 import {
   COMPLETION_RUN_MAX_BUDGET_CREDITS,
   DEFAULT_PROMPT_CACHE_TTL,
+  DESKTOP_SHELL_RESULT_LIMIT,
+  DESKTOP_SHELL_TIMEOUT_MS,
   type CompletionRunAttribution,
   type PlanProgress,
   type PromptCacheTtl,
+  type SessionTurnDesktopShellEvent,
 } from '@bike4mind/common';
 import { localRunSettlement, type RunSpend } from '@shared/runSpend';
 import { readReplyStats } from '@shared/replyStats';
@@ -345,6 +348,7 @@ import {
 } from '@shared/webLinkedChat';
 import { webQuestMessageId } from '@shared/claudeImport';
 import {
+  desktopShellResultEndpoint,
   LinkedReplySlots,
   SessionTurnRequestError,
   sessionTurnsEndpoint,
@@ -406,6 +410,7 @@ import {
 } from './permissions/rules';
 import {
   capOutput,
+  capOutputMiddle,
   outputCapFor,
   type ApprovalAlways,
   type ApprovalOption,
@@ -2259,6 +2264,7 @@ export class ChatService {
     // Folders the user clicked "Add folder" for in THIS conversation. A projectless Code session
     // takes these too: unlike the global grants, nobody shared them for some other conversation.
     const own = session.grantedDirectories ?? [];
+    if (isLinkedWebSession(session)) return { roots: own, listedRoots: own };
     // A Studio session runs nothing locally: no grant, global or its own, ever reaches its tools.
     if (session.mode === 'studio') return { roots: [], listedRoots: [] };
     const project = await this.repairBareWorkingDirectory(session);
@@ -4332,6 +4338,7 @@ export class ChatService {
     report: (report: LinkedTurnReport) => void
   ): Promise<TurnOutcome> {
     const sessionId = session.id;
+    const storeScope = this.deps.store.scopeKey();
     const sourceId = session.importOrigin?.sourceId;
     const promptAt = new Date().toISOString();
     const slots = new LinkedReplySlots();
@@ -4340,6 +4347,10 @@ export class ChatService {
     let failed = false;
     let failedCode: string | undefined;
     let settled = false;
+    const shellCalls = new Map<string, Promise<void>>();
+    const shellResults: ChatToolCall[] = [];
+    const localShell = new AbortController();
+    const shellAvailable = !!this.deps.approvals;
     // Events are applied one after another: the prompt's store write must land before the reply's.
     let applying = Promise.resolve();
     const begin = (id: string): string => {
@@ -4359,6 +4370,7 @@ export class ChatService {
           content: slots.text,
           createdAt: new Date().toISOString(),
           model: session.model,
+          ...(shellResults.length ? { toolCalls: shellResults } : {}),
           ...changes,
         },
         { running }
@@ -4397,6 +4409,7 @@ export class ChatService {
           model: session.model,
           ...(organizationId ? { organization_id: organizationId } : {}),
           ...(uploaded.fileIds.length > 0 ? { message_file_ids: uploaded.fileIds } : {}),
+          ...(shellAvailable ? { desktop_shell: true as const } : {}),
           client_submitted_at: Date.parse(promptAt),
         },
         event => {
@@ -4420,7 +4433,28 @@ export class ChatService {
               if (added) this.emit({ type: 'delta', sessionId, messageId: replyId, text: added });
               return;
             }
+            if (event.type === 'desktop_shell' && shellAvailable && event.quest_id === questId && replyId && !settled) {
+              if (shellCalls.has(event.call_id)) return;
+              const task = this.runLinkedShell(
+                session,
+                replyId,
+                event,
+                storeScope,
+                api,
+                desktopShellResultEndpoint(endpoint),
+                AbortSignal.any([controller.signal, localShell.signal])
+              )
+                .then(call => {
+                  if (call) shellResults.push(call);
+                })
+                .catch((error: unknown) => {
+                  this.deps.logger.warn(`CHAT: could not finish a local shell request: ${String(error)}`);
+                });
+              shellCalls.set(event.call_id, task);
+              return;
+            }
             if (event.type === 'settled' && event.quest_id === questId) {
+              localShell.abort();
               settled = true;
               failed = event.failed;
               failedCode = event.error_code;
@@ -4430,6 +4464,8 @@ export class ChatService {
         stream.signal
       );
       await applying;
+      localShell.abort();
+      await Promise.all(shellCalls.values());
       if (!replyId) {
         if (controller.signal.aborted) {
           // Stopped before the POST went out, or the server ended it without a quest: nothing runs.
@@ -4458,10 +4494,19 @@ export class ChatService {
         stopReason !== undefined &&
         (stoppedQuest === null || !(await stopSessionTurn(api.getAxiosInstance(), sourceId, stoppedQuest)));
       await storeReply(stopReason ? { stopReason } : {}, stillRunning);
-      this.emit({ type: 'done', sessionId, messageId, content: slots.text, ...(stopReason ? { stopReason } : {}) });
+      this.emit({
+        type: 'done',
+        sessionId,
+        messageId,
+        content: slots.text,
+        ...(shellResults.length ? { toolCalls: shellResults } : {}),
+        ...(stopReason ? { stopReason } : {}),
+      });
       return stopReason ? 'aborted' : 'completed';
     } catch (err) {
       await applying.catch(() => undefined);
+      localShell.abort();
+      await Promise.all(shellCalls.values());
       const reason = err instanceof Error ? err.message : String(err);
       this.deps.logger.warn(`CHAT: linked web turn failed: ${reason}`);
       if (!replyId) {
@@ -4478,6 +4523,86 @@ export class ChatService {
       this.emit({ type: 'error', sessionId, messageId: replyId, message: reason });
       return 'failed';
     }
+  }
+
+  private async runLinkedShell(
+    session: ChatSession,
+    messageId: string,
+    event: SessionTurnDesktopShellEvent,
+    storeScope: string | null,
+    api: AuthenticatedApiClient,
+    resultEndpoint: string,
+    turnSignal: AbortSignal
+  ): Promise<ChatToolCall | undefined> {
+    const timeout = Math.min(DESKTOP_SHELL_TIMEOUT_MS, event.expires_at - Date.now());
+    if (timeout <= 0 || turnSignal.aborted) return;
+    const signal = AbortSignal.any([turnSignal, AbortSignal.timeout(timeout)]);
+    const current = await this.deps.store.get(session.id);
+    if (
+      signal.aborted ||
+      this.deps.store.scopeKey() !== storeScope ||
+      !current ||
+      !isLinkedWebSession(current) ||
+      current.importOrigin?.sourceId !== session.importOrigin?.sourceId
+    )
+      return;
+    const roots = current.grantedDirectories ?? [];
+    let call: ChatToolCall | undefined;
+    let output = 'Ask the user to share a folder in this Desktop chat with Add folder or /add-dir and wait for them.';
+    if (roots.length) {
+      [call] = await this.runTools(
+        [{ id: event.call_id, name: 'bash_execute', arguments: JSON.stringify(event.input) }],
+        {
+          roots,
+          workingDirectory: roots[0],
+          media: undefined,
+          host: undefined,
+          explore: undefined,
+          browser: undefined,
+          screen: undefined,
+          simulator: undefined,
+          model: undefined,
+          images: undefined,
+          memory: undefined,
+          skills: undefined,
+          web: undefined,
+          patchEdits: false,
+          ask: false,
+          attended: true,
+          isLoopTurn: false,
+          title: session.title,
+          linkedShellApproval: async () => {
+            const fresh = await this.deps.store.get(session.id);
+            if (
+              signal.aborted ||
+              this.deps.store.scopeKey() !== storeScope ||
+              !fresh ||
+              !isLinkedWebSession(fresh) ||
+              !roots.every(root => fresh.grantedDirectories?.includes(root))
+            )
+              throw new Error('The Desktop chat or its folder access changed before the command ran.');
+          },
+        },
+        session.id,
+        messageId,
+        signal
+      );
+      output = call.preview ?? call.error ?? 'The shell command returned no output.';
+    }
+    if (!signal.aborted && this.deps.store.scopeKey() === storeScope) {
+      try {
+        await api
+          .getAxiosInstance()
+          .post(
+            resultEndpoint,
+            { call_id: event.call_id, output: capOutputMiddle(output, DESKTOP_SHELL_RESULT_LIMIT) },
+            { signal }
+          );
+      } catch (error) {
+        if (!signal.aborted) this.deps.logger.warn(`CHAT: could not return the local shell result: ${String(error)}`);
+      }
+    }
+    return call;
   }
 
   /**
@@ -7167,6 +7292,7 @@ export class ChatService {
       offered?: ReadonlySet<string>;
       /** Which project's permission rules apply. */
       permissions?: PermissionScopeKey;
+      linkedShellApproval?: () => Promise<void>;
     },
     sessionId: string,
     messageId: string,
@@ -7401,7 +7527,8 @@ export class ChatService {
           signal,
           looping,
           scope.directories,
-          scope.permissions
+          scope.permissions,
+          !!scope.linkedShellApproval
         ).finally(() => resumeClock?.());
         // Logged from the input the call settled with: an MCP config call's is masked by then.
         if (gated.approval) {
@@ -7432,6 +7559,7 @@ export class ChatService {
         const outcome = await untilStopped(
           (async () => {
             assertEvaluationTool(request.name);
+            if (scope.linkedShellApproval) await scope.linkedShellApproval();
             return tool.run(call.input, context);
           })(),
           signal,
@@ -9698,7 +9826,8 @@ export class ChatService {
     signal: AbortSignal,
     looping: boolean,
     directories: DirectoryTurn = { declined: [], granted: [] },
-    permissionScope: PermissionScopeKey = { project: null, workingDirectory: null }
+    permissionScope: PermissionScopeKey = { project: null, workingDirectory: null },
+    linkedShell = false
   ): Promise<ApprovalOutcome> {
     const gate = this.deps.approvals;
     if (!gate && !tool.interactive) return { input: call.input };
@@ -9777,19 +9906,30 @@ export class ChatService {
     if (!gate) return { input: call.input };
 
     const askedByRule = verdict.decision === 'ask' ? `Asked because of the rule ${describeRule(verdict.rule)}.` : null;
-    if ((!gatedPrompt || gatedPrompt.catalogSkillRead) && !askedByRule) return { input: call.input };
+    if ((!gatedPrompt || gatedPrompt.catalogSkillRead) && !askedByRule && !linkedShell) return { input: call.input };
+    const selectedMode = await this.deps.store.approvalMode(sessionId);
+    const mode = linkedShell && selectedMode !== 'auto' ? 'ask' : selectedMode;
     let prompt: ApprovalPrompt = gatedPrompt ?? {
       detail: `${call.name} ${JSON.stringify(call.input)}`,
       key: `rule-ask\x00${call.name}\x00${JSON.stringify(call.input)}`,
     };
     if (askedByRule) prompt = { ...prompt, detail: `${prompt.detail}\n\n${askedByRule}` };
+    if (linkedShell) {
+      prompt = {
+        ...prompt,
+        detail: `${prompt.detail}\n\nCommand output is sent to the model in this synced chat.`,
+        allowOnce: true,
+        askInFull: mode === 'ask' || prompt.askInFull,
+        always: undefined,
+        alwaysCovers: undefined,
+      };
+    }
 
     // What an "Allow in this chat" is filed, looked up and revoked under.
     const allowanceKey = prompt.chatKey ?? prompt.key;
     // A redirect option is never offered as a standing answer, so it is never looked up as one
     // either - only the options that actually run the call can have been remembered.
     const runnable = (prompt.choice?.options ?? []).filter(option => !option.redirect);
-    const mode = await this.deps.store.approvalMode(sessionId);
     const floorHeld = floorStops.length > 0;
     const patterns = prompt.always?.commands.map(command => command.pattern);
     const reasonCodes = prompt.reasonCodes ? [...prompt.reasonCodes] : undefined;
@@ -9805,7 +9945,7 @@ export class ChatService {
     // (opaque commands, outside folders, protected paths) - see PermissionRuleSet. Leaving the sandbox
     // is consented to on each call too: a rule written for the command's sandboxed runs says nothing about that.
     const escapesSandbox = prompt.reasonCodes?.includes('sandbox-escape') === true;
-    if (verdict.decision === 'allow' && !floorHeld && !escapesSandbox) {
+    if (verdict.decision === 'allow' && !floorHeld && !escapesSandbox && !linkedShell) {
       return {
         input: applyOption(call.input, runnable[0]),
         approval: approvalRecord('allowed', ruleDecider(verdict.rule)),
@@ -10021,7 +10161,8 @@ export class ChatService {
         ? { shown: prompt.alwaysCovers, full: prompt.alwaysCovers }
         : undefined;
     // An ask rule outranks any allow, so a rule saved from its card would never apply.
-    const everywhere = this.deps.permissions && !askedByRule ? everySessionRules(asked.subject, asked.prompt) : [];
+    const everywhere =
+      this.deps.permissions && !askedByRule && !linkedShell ? everySessionRules(asked.subject, asked.prompt) : [];
     const projectRoot =
       permissionScope.project && everywhere.length > 0
         ? ((await this.deps.permissions?.projectRoot?.(permissionScope.project).catch(() => null)) ?? null)
@@ -10496,8 +10637,7 @@ export class ChatService {
     const kind = real ? await stat(real).catch(() => null) : null;
     if (real !== directory || !kind?.isDirectory()) return { ok: false };
     const session = await this.deps.store.get(sessionId);
-    // A synced web chat's turns run on the server, which cannot reach this machine's folders.
-    if (!session || isLinkedWebSession(session)) return { ok: false };
+    if (!session) return { ok: false };
     const updated =
       session.mode === 'code' && session.project
         ? await this.deps.store.addContextDirectory(sessionId, directory, expectedScope)
