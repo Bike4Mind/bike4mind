@@ -116,7 +116,7 @@ export const revokeSessionInviteContract = defineEndpoint({
   summary: 'Revoke a session share link or invite',
   description:
     'Revokes an invite or share link made for a session you can share. The link can no longer be ' +
-    'accepted; access already granted through it is kept. Revoking an invite that is already revoked changes nothing and answers 204.',
+    'accepted; access already granted through it is kept. Revoking an invite that is already revoked keeps its original revocation time and answers 204.',
   tags: ['Sessions'],
   auth: 'apiKeyOrJwt',
   scopes: [ApiKeyScope.WRITE_NOTEBOOKS],

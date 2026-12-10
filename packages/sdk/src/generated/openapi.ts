@@ -3214,7 +3214,7 @@ export interface paths {
     post?: never;
     /**
      * Revoke a session share link or invite
-     * @description Revokes an invite or share link made for a session you can share. The link can no longer be accepted; access already granted through it is kept. Revoking an invite that is already revoked changes nothing and answers 204.
+     * @description Revokes an invite or share link made for a session you can share. The link can no longer be accepted; access already granted through it is kept. Revoking an invite that is already revoked keeps its original revocation time and answers 204.
      */
     delete: operations['revokeSessionInvite'];
     options?: never;
@@ -17868,7 +17868,7 @@ export interface components {
         }[];
         /** @description The message sent with the invite. */
         description: string | null;
-        /** @description True for a share link that names nobody and anyone holding it can redeem. */
+        /** @description True for a share link that names nobody and anyone holding it can redeem. A closed invite made before this flag was stored, whose named recipients were all still pending, also reads as true. */
         link_only: boolean;
         /** @description How many more times the invite can be accepted. */
         uses_remaining: number;
@@ -17900,7 +17900,7 @@ export interface components {
       }[];
       /** @description The message sent with the invite. */
       description: string | null;
-      /** @description True for a share link that names nobody and anyone holding it can redeem. */
+      /** @description True for a share link that names nobody and anyone holding it can redeem. A closed invite made before this flag was stored, whose named recipients were all still pending, also reads as true. */
       link_only: boolean;
       /** @description How many more times the invite can be accepted. */
       uses_remaining: number;

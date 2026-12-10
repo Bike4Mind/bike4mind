@@ -41,7 +41,11 @@ export const SessionInviteSchema = z.object({
     .array(z.object({ user_id: z.string(), name: z.string() }))
     .describe('Display names for the user ids listed in `recipients`.'),
   description: z.string().nullable().describe('The message sent with the invite.'),
-  link_only: z.boolean().describe('True for a share link that names nobody and anyone holding it can redeem.'),
+  link_only: z
+    .boolean()
+    .describe(
+      'True for a share link that names nobody and anyone holding it can redeem. A closed invite made before this flag was stored, whose named recipients were all still pending, also reads as true.'
+    ),
   uses_remaining: z.number().int().describe('How many more times the invite can be accepted.'),
   expires_at: z.string().nullable().describe('ISO 8601 timestamp; invites always expire.'),
   revoked_at: z

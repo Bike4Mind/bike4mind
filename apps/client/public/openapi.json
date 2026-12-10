@@ -39882,7 +39882,7 @@
                 },
                 "link_only": {
                   "type": "boolean",
-                  "description": "True for a share link that names nobody and anyone holding it can redeem."
+                  "description": "True for a share link that names nobody and anyone holding it can redeem. A closed invite made before this flag was stored, whose named recipients were all still pending, also reads as true."
                 },
                 "uses_remaining": {
                   "type": "integer",
@@ -40013,7 +40013,7 @@
           },
           "link_only": {
             "type": "boolean",
-            "description": "True for a share link that names nobody and anyone holding it can redeem."
+            "description": "True for a share link that names nobody and anyone holding it can redeem. A closed invite made before this flag was stored, whose named recipients were all still pending, also reads as true."
           },
           "uses_remaining": {
             "type": "integer",
@@ -130067,7 +130067,7 @@
       "delete": {
         "operationId": "revokeSessionInvite",
         "summary": "Revoke a session share link or invite",
-        "description": "Revokes an invite or share link made for a session you can share. The link can no longer be accepted; access already granted through it is kept. Revoking an invite that is already revoked changes nothing and answers 204.",
+        "description": "Revokes an invite or share link made for a session you can share. The link can no longer be accepted; access already granted through it is kept. Revoking an invite that is already revoked keeps its original revocation time and answers 204.",
         "tags": [
           "Sessions"
         ],
