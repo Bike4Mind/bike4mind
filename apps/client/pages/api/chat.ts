@@ -157,7 +157,7 @@ async function handleChat(
     organizationId = (await resolveRequestBillingOrgId(req, simplifiedRequest.organizationId)) ?? undefined;
   } else {
     organizationId = await resolveActiveOrg(req, simplifiedRequest.organizationId);
-    // resolveRequestBillingOrgId audits an admin naming a non-member org; this branch skips it.
+    // resolveActiveOrg does not audit; record an admin naming a non-member org, as resolveRequestBillingOrgId does.
     if (organizationId) await recordAdminNonMemberBilling(req, organizationId);
   }
 

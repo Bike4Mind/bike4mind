@@ -15,10 +15,11 @@ import { organizationRepository } from '@bike4mind/database/models/infra/admin/O
  * Admin rule: a platform admin may name any existing org, including as the payer of a request,
  * because acting on behalf of an org is a deliberate admin workflow shared with the non-billing
  * callers. That spend is recorded rather than blocked: the billing entry points
- * (resolveRequestBillingOrgId, resolveCompletionBillingOrgId) call `recordAdminNonMemberBilling`
- * (./orgBillingAudit) once this resolves, which writes an `org.billing.admin_non_member` audit entry
- * when the admin is not a member of the org. This resolver stays free of that write so its
- * scoping-only callers (data lakes, projects, sessions, artifacts) are unaffected.
+ * (resolveRequestBillingOrgId, resolveCompletionBillingOrgId, and chat.ts's session branch) call
+ * `recordAdminNonMemberBilling` (./orgBillingAudit) once this resolves, which writes an
+ * `org.billing.admin_non_member` audit entry when the admin is not a member of the org. This
+ * resolver stays free of that write so its scoping-only callers (data lakes, projects, sessions,
+ * artifacts) are unaffected.
  *
  * Returns the validated org id when the caller supplied one they belong to, or `undefined` when
  * none was supplied (personal scope - the default). For a non-admin, an org they can't access and
