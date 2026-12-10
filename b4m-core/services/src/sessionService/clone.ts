@@ -12,6 +12,7 @@ import {
   toPersistedSummaryTrigger,
   MAX_TOOL_CALLS_CEILING,
   type WorkspaceSessionSettingsTable,
+  type WorkspaceSurfaceTable,
   NotFoundError,
   secureParameters,
   assertSessionNotTemporary,
@@ -42,6 +43,8 @@ type CloneSessionAdapters = {
   };
   /** Required to honor `targetSurface`; without it a targeted clone is refused. */
   resolveSurfaceAccess?: ResolveSurfaceAccess;
+  /** The registered workspaces, so a targeted copy or move is checked against this build's table. */
+  workspaceSurfaces: WorkspaceSurfaceTable;
   /** Fields the source's workspace owns, dropped from the copy. */
   workspaceSessionSettings: WorkspaceSessionSettingsTable;
 } & CreateSessionAdapters;
@@ -67,7 +70,12 @@ export const cloneSession = async (
   // Hoisted above the clone params because the lake scope below keys on it for the same reason.
   const isOwner = session.userId === userId;
 
-  const surface = await resolveCopySurface(session.surface, targetSurface, adapters.resolveSurfaceAccess);
+  const surface = await resolveCopySurface(
+    session.surface,
+    targetSurface,
+    adapters.resolveSurfaceAccess,
+    adapters.workspaceSurfaces
+  );
 
   const buildCloneSession = {
     name: `Cloned ${session.name}`,
