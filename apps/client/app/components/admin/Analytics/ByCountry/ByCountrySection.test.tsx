@@ -85,6 +85,19 @@ describe('ByCountrySection', () => {
     expect(onMeasureChange).toHaveBeenCalledWith('signups');
   });
 
+  it('opens the users of a country, Unknown included, from its row', () => {
+    const onSelectCountry = vi.fn();
+    renderSection({ onSelectCountry });
+    fireEvent.click(screen.getByTestId('analytics-by-country-row-JP'));
+    fireEvent.click(screen.getByTestId('analytics-by-country-row-unknown'));
+    expect(onSelectCountry.mock.calls).toEqual([['JP'], ['unknown']]);
+  });
+
+  it('dates a paying customers split by its snapshot', () => {
+    renderSection({ measure: 'paying', data: data({ measure: 'paying', asOfDay: '2026-06-13' }) });
+    expect(screen.getByText(/of 10 paying customers \(as of /)).toBeInTheDocument();
+  });
+
   it('says the counts are missing instead of drawing zeros', () => {
     renderSection({ data: data({ total: null, countries: [], missingDays: ['2026-06-14'] }) });
     expect(screen.getByText('No country counts for this range yet')).toBeInTheDocument();

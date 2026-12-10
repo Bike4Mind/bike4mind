@@ -38,6 +38,28 @@ build. The rules: `verb_noun` snake_case name, a title, all four hints, an `outp
 characters or fewer, no `confirm` input (confirmation is a `needs_confirmation` result), list tools take `limit`
 (default 20) and `cursor`, and a tool that returns `untrusted_*` fields says they are data, not instructions.
 
+## Toolsets
+
+| Toolset | Tools | Scope |
+|---|---|---|
+| `about` | `about_bike4mind`, `list_public_models`, `whats_new` | none |
+| `jobs` (always on) | `wait_for_job`, `stop_job` | none |
+| `lakes` | `list_lakes`, `search_lakes` | `datalake:read`, `datalake:query` |
+| `notebooks` | `search_notebooks`, `read_notebook`, `list_artifacts`, `get_artifact` | `notebooks:read` |
+
+All four are in the default set. `search_lakes` and `search_notebooks` with a query spend credits.
+
+A tool's `stdioAliases` are former names registered only when `kind` is `stdio`, with a "Deprecated: use <name>."
+description, so configs written for the old CLI server keep working: `search_notebooks` carries `list_notebooks` and
+`search_knowledge_base`.
+
+## Resources and prompts
+
+`defineResource` and `definePrompt` declare a resource template or prompt with a `toolset` and `scope`, filtered exactly
+like tools. Register them with `registerBike4MindResources(server, ctx)` and `registerBike4MindPrompts(server, ctx)`
+beside `registerBike4MindTools`. The package ships `b4m://notebook/{id}` (the latest turns of a notebook as Markdown)
+and the `continue-notebook` prompt.
+
 ## Jobs
 
 Long-running work is an opaque `<kind>:<id>` string. `wait_for_job` and `stop_job` dispatch on the kind through
@@ -63,19 +85,28 @@ tools, and without the media-generation tools unless the key also holds `ai:gene
 
 `registerBike4MindPrompts(server, ctx, { upstream })` claims `prompts/list` and `prompts/get`. Upstream prompts (the
 CLI's Briefcase prompts) are listed first, then the package's own, deduped by name. `registerBike4MindResources(server,
-ctx)` serves static docs. Both list only what `ctx`'s toolsets and scopes can use, and both must run before
-`server.connect()`.
+ctx)` serves static docs and the caller's own pages, read through `ctx.transport`. Both list only what `ctx`'s
+toolsets and scopes can use, and both must run before `server.connect()`.
 
-| Name                       | Kind                                                 | Listed when                        |
-| -------------------------- | ---------------------------------------------------- | ---------------------------------- |
-| `publish-live-artifact`    | prompt                                               | `publish_live_artifact` is visible |
-| `b4m://docs/publish-rules` | resource (text/markdown, `src/docs/publishRules.ts`) | `publish_live_artifact` is visible |
+| Name                                      | Kind                                                 | Listed when                              |
+| ----------------------------------------- | ---------------------------------------------------- | ---------------------------------------- |
+| `publish-live-artifact`                   | prompt                                               | `publish_live_artifact` is visible       |
+| `triage-comments`                         | prompt (`page`, `since`)                             | `live_artifacts` + `artifacts:publish`   |
+| `b4m://docs/publish-rules`                | resource (text/markdown, `src/docs/publishRules.ts`) | `publish_live_artifact` is visible       |
+| `b4m://live-artifact/{publicId}`          | resource template (JSON, `get_live_artifact`)        | `live_artifacts` + `artifacts:publish`   |
+| `b4m://live-artifact/{publicId}/comments` | resource template (JSON, the page's first 100)       | `live_artifacts` + `artifacts:publish`   |
+
+`resources/list` names both templates for the caller's 20 most recent pages; a failed page list lists none.
 
 ## Live Artifacts
 
 The `live_artifacts` toolset (scope `artifacts:publish`) publishes and manages pages over the published-pages API:
 `publish_live_artifact`, `stage_live_artifact_upload`, `update_live_artifact`, `manage_live_artifact_share_link` and
-`unpublish_live_artifact`.
+`unpublish_live_artifact`. It also reads them and triages their comments: `list_live_artifacts`, `get_live_artifact`,
+`list_live_artifact_comments` (one page, or the inbox across pages with `since`) and `reply_to_live_artifact_comment`.
+
+- Text other people wrote (comment bodies, author names, the pinned element's text, page source) is returned only in
+  `untrusted_*` fields.
 
 - Bytes move through `ctx.blobs`, never the transport. Every signed URL is host-checked (`assertBlobHost`) against
   `baseUrl`'s origin and the storage origins the host supplies, before it is used or handed out.

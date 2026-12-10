@@ -271,6 +271,9 @@ importers:
       '@bike4mind/slack':
         specifier: workspace:*
         version: link:../../b4m-core/slack
+      '@bike4mind/status-kit':
+        specifier: workspace:*
+        version: link:../../b4m-core/status-kit
       '@bike4mind/status-ui':
         specifier: workspace:*
         version: link:../../packages/status-ui
@@ -1094,6 +1097,9 @@ importers:
       '@bike4mind/slack':
         specifier: workspace:*
         version: link:../../b4m-core/slack
+      '@bike4mind/status-kit':
+        specifier: workspace:*
+        version: link:../../b4m-core/status-kit
       '@bike4mind/utils':
         specifier: workspace:*
         version: link:../../b4m-core/utils
@@ -2612,6 +2618,9 @@ importers:
       '@bike4mind/slack':
         specifier: workspace:*
         version: link:../../b4m-core/slack
+      '@bike4mind/status-kit':
+        specifier: workspace:*
+        version: link:../../b4m-core/status-kit
       '@bike4mind/utils':
         specifier: workspace:*
         version: link:../../b4m-core/utils

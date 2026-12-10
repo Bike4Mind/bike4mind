@@ -29,7 +29,7 @@ export const aboutBike4mind = defineTool({
       app_url: base,
       get_a_key: `Sign in at ${base}, open Profile > API Keys and create a key. Some tools need a key with specific scopes and will say what is missing when called.`,
       install: {
-        claude_code_http: `claude mcp add --transport http bike4mind ${base}/mcp --header "Authorization: Bearer <your key>"`,
+        claude_code_http: `claude mcp add --transport http bike4mind ${base}/mcp --scope user --header 'Authorization: Bearer \${B4M_API_KEY}'`,
         stdio: 'b4m mcp serve',
       },
     });

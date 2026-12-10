@@ -33,6 +33,7 @@ const abuse = (headline: string): DetectionCaseBrief => ({
   conclusion: 'likely_abuse',
   recommendedVerdict: 'confirmed_abuse',
   recommendedAction: { kind: 'none' },
+  excludedFromAction: [],
 });
 const needsReview: DetectionCaseBrief = {
   ...base,

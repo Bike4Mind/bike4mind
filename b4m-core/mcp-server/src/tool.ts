@@ -22,6 +22,8 @@ export interface ToolDefinition<I extends z.ZodRawShape, O extends z.ZodRawShape
   annotations: ToolHints;
   inputSchema: I;
   outputSchema: O;
+  /** Former names still registered on stdio only, with a deprecation note, so existing stdio configs keep working. */
+  stdioAliases?: readonly string[];
   handler: (args: z.infer<z.ZodObject<I>>, ctx: ToolContext) => Promise<CallToolResult>;
 }
 
@@ -35,6 +37,7 @@ export interface Tool {
   annotations: ToolHints;
   inputSchema: z.ZodRawShape;
   outputSchema: z.ZodRawShape;
+  stdioAliases?: readonly string[];
   handler: (args: Record<string, unknown>, ctx: ToolContext) => Promise<CallToolResult>;
 }
 

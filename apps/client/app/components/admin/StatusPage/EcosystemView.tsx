@@ -39,6 +39,29 @@ import {
 
 const muted = { color: 'admin.inkMuted' } as const;
 
+type StatusDomain = NonNullable<StatusProduct['statusDomains']>[number];
+
+const STATUS_DOMAIN_REASON_LABELS: Record<string, string> = {
+  unreachable: 'Unreachable',
+  not_redirect: 'Not a redirect',
+  wrong_target: 'Wrong target',
+  missing_marker: 'Missing marker',
+  wrong_product: 'Wrong product',
+};
+
+function statusDomainChip(domain: StatusDomain): { tone: 'good' | 'warn' | 'neutral'; label: string } {
+  const check = domain.lastCheck;
+  if (domain.removedAt) {
+    if (!check) return { tone: 'neutral', label: 'Removed, not checked' };
+    return check.redirectsHere
+      ? { tone: 'warn', label: 'Removed, still redirects' }
+      : { tone: 'good', label: 'Removed' };
+  }
+  if (!check) return { tone: 'neutral', label: 'Not checked' };
+  if (check.verified) return { tone: 'good', label: 'Verified' };
+  return { tone: 'warn', label: STATUS_DOMAIN_REASON_LABELS[check.reason ?? ''] ?? 'Not verified' };
+}
+
 const Time = ({ iso, now }: { iso: string | null | undefined; now: number }) => {
   if (!iso) return <Dash />;
   const date = new Date(iso);
@@ -405,7 +428,10 @@ function ProductDrawer({
                   </Stack>
                   <DataTable<StatusProductProbeResult>
                     framed={false}
-                    rows={data.lastCheck.results}
+                    rows={[
+                      ...(data.lastCheck.product ? [{ siteKey: 'product', ...data.lastCheck.product }] : []),
+                      ...data.lastCheck.results,
+                    ]}
                     columns={resultColumns}
                     getRowId={row => `${row.siteKey}:${row.probeKey}`}
                     label="Last check results"
@@ -446,6 +472,26 @@ function ProductDrawer({
                     .filter(site => !site.retiredAt)
                     .map(site => `${site.name} (${site.url})`)
                     .join(', ') || null}
+                </Fact>
+                <Fact label="Status domains" data-testid="status-product-status-domains">
+                  {product.statusDomains?.length ? (
+                    <Stack gap={0.5}>
+                      {product.statusDomains.map(domain => (
+                        <Stack key={domain.host} direction="row" gap={1} alignItems="center" flexWrap="wrap">
+                          <Typography level="body-sm">{domain.host}</Typography>
+                          <StatusChip
+                            {...statusDomainChip(domain)}
+                            data-testid={`status-product-status-domain-${domain.host}`}
+                          />
+                          {domain.lastCheck?.detail && (
+                            <Typography level="body-xs" sx={muted}>
+                              {domain.lastCheck.detail}
+                            </Typography>
+                          )}
+                        </Stack>
+                      ))}
+                    </Stack>
+                  ) : null}
                 </Fact>
                 <Fact label="Connected app" data-testid="status-product-linked-client">
                   {product.linkedClientId}

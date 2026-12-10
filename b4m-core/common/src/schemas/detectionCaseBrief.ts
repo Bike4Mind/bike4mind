@@ -85,6 +85,20 @@ export const detectionCaseActionSchema = z.discriminatedUnion('kind', [
 ]);
 export type DetectionCaseAction = z.infer<typeof detectionCaseActionSchema>;
 
+/**
+ * Why an active account in a likely-abuse case is left out of its recommended action:
+ * - not_device_linked: it joined the case by signup network or timing, not by the shared device.
+ * - no_own_evidence: it shares the device but carries no farming marker and has not drained its grant.
+ */
+export const DETECTION_CASE_EXCLUSION_REASONS = ['not_device_linked', 'no_own_evidence'] as const;
+export type DetectionCaseExclusionReason = (typeof DETECTION_CASE_EXCLUSION_REASONS)[number];
+
+export const detectionCaseExclusionSchema = z.object({
+  userId: z.string(),
+  reason: z.enum(DETECTION_CASE_EXCLUSION_REASONS),
+});
+export type DetectionCaseExclusion = z.infer<typeof detectionCaseExclusionSchema>;
+
 /** An account's place in one case: whether the detection names it or it is a burst peer. */
 export const detectionCaseMemberSchema = z.object({
   userId: z.string(),
@@ -108,6 +122,8 @@ export const detectionCaseBriefSchema = z.discriminatedUnion('conclusion', [
     conclusion: z.literal('likely_abuse'),
     recommendedVerdict: z.literal('confirmed_abuse'),
     recommendedAction: detectionCaseActionSchema,
+    /** Every active account the recommended action leaves out, so the action never under-covers silently. */
+    excludedFromAction: z.array(detectionCaseExclusionSchema),
   }),
   z.object({
     ...briefBase,

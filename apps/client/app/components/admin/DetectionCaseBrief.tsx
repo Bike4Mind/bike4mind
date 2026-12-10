@@ -5,6 +5,8 @@ import {
   type DetectionCaseAction,
   type DetectionCaseBrief,
   type DetectionCaseConclusion,
+  type DetectionCaseExclusion,
+  type DetectionCaseExclusionReason,
   type DetectionCaseMember,
 } from '@bike4mind/common';
 import type { AdminStatusTone } from '@client/app/utils/themes/admin';
@@ -41,22 +43,41 @@ const muted = { color: 'admin.inkMuted' } as const;
 
 const accountsText = (count: number) => `${count.toLocaleString()} account${count === 1 ? '' : 's'}`;
 
-const actionText = (action: DetectionCaseAction): string => {
+/** The active accounts a likely-abuse brief leaves out of its recommended action; none otherwise. */
+export const excludedFromAction = (brief: DetectionCaseBrief): readonly DetectionCaseExclusion[] =>
+  brief.conclusion === 'likely_abuse' ? brief.excludedFromAction : [];
+
+/** "2 accounts", or "2 of 6 active accounts" when the brief leaves active accounts out. */
+const coveredText = (covered: number, excluded: number) => {
+  if (excluded === 0) return accountsText(covered);
+  const active = covered + excluded;
+  return `${covered.toLocaleString()} of ${active.toLocaleString()} active account${active === 1 ? '' : 's'}`;
+};
+
+const actionText = (action: DetectionCaseAction, excluded: number): string => {
   switch (action.kind) {
     case 'suspend':
-      return `suspend ${accountsText(action.userIds.length)}`;
+      return `suspend ${coveredText(action.userIds.length, excluded)}`;
     case 'block_domain':
-      return `block ${action.domain} and suspend its ${accountsText(action.userIds.length)}`;
+      return `block ${action.domain} and suspend ${excluded === 0 ? 'its ' : ''}${coveredText(action.userIds.length, excluded)}`;
     case 'none':
-      return 'no account action';
+      return excluded === 0 ? 'no account action' : `no account action; ${accountsText(excluded)} still active`;
   }
 };
 
-/** "Recommended: Confirmed abuse -> suspend 2 accounts", or how to proceed when no verdict is suggested. */
+/**
+ * "Recommended: Confirmed abuse -> suspend 2 of 6 active accounts", or how to proceed when no verdict is
+ * suggested. The count always shows the active accounts left out, which the section lists with reasons.
+ */
 export const recommendationText = (brief: DetectionCaseBrief): string =>
   brief.recommendedVerdict === null
     ? 'Recommended: review the accounts below before grading'
-    : `Recommended: ${VERDICT_LABELS[brief.recommendedVerdict]} -> ${actionText(brief.recommendedAction)}`;
+    : `Recommended: ${VERDICT_LABELS[brief.recommendedVerdict]} -> ${actionText(brief.recommendedAction, excludedFromAction(brief).length)}`;
+
+export const EXCLUSION_REASON_TEXT: Record<DetectionCaseExclusionReason, string> = {
+  not_device_linked: 'Not on the shared device; in this case by signup network or timing only',
+  no_own_evidence: 'On the shared device, but no farming marker of its own and its grant is not drained',
+};
 
 const PREFILL_REASON_COUNT = 3;
 /** Short enough to show whole in the reason field and in its "Recorded in the audit log as" line. */
@@ -245,6 +266,43 @@ const caseAccountColumns = (now: number): readonly DataColumn<CaseAccountLine>[]
 
 const noop = () => undefined;
 
+/** Each active account the recommended action leaves out, with why, so the count is never taken on trust. */
+const ExcludedAccounts: React.FC<{
+  exclusions: readonly DetectionCaseExclusion[];
+  accounts: ReadonlyMap<string, DetectionCaseAccountRow>;
+}> = ({ exclusions, accounts }) => {
+  if (exclusions.length === 0) return null;
+  return (
+    <Stack gap={0.5} data-testid="detection-case-brief-excluded">
+      <Typography level="body-sm" sx={{ color: 'admin.ink' }}>
+        Left out of the recommendation ({accountsText(exclusions.length)} still active); review each on its user page:
+      </Typography>
+      <List marker="disc" size="sm" sx={{ py: 0, '--ListItem-minHeight': '1.5rem' }}>
+        {exclusions.map(({ userId, reason }) => (
+          <ListItem key={userId} data-testid={`detection-case-brief-excluded-${userId}`}>
+            <Typography level="body-sm">
+              <Link
+                to="/admin/users/$userId"
+                params={{ userId }}
+                data-testid={`detection-case-brief-excluded-link-${userId}`}
+                style={{ textDecoration: 'none' }}
+              >
+                <Typography component="span" sx={{ color: 'admin.link' }}>
+                  {accounts.get(userId)?.maskedEmail ?? userId}
+                </Typography>
+              </Link>
+              <Typography component="span" sx={muted}>
+                {' - '}
+                {EXCLUSION_REASON_TEXT[reason]}
+              </Typography>
+            </Typography>
+          </ListItem>
+        ))}
+      </List>
+    </Stack>
+  );
+};
+
 /** The top of the review dialog: conclusion, reasons, every account in the case and the recommendation. */
 export const DetectionCaseBriefSection: React.FC<{
   brief: DetectionCaseBrief;
@@ -288,6 +346,7 @@ export const DetectionCaseBriefSection: React.FC<{
       <Typography level="body-sm" sx={{ color: 'admin.ink' }} data-testid="detection-case-brief-recommendation">
         {recommendationText(brief)}
       </Typography>
+      <ExcludedAccounts exclusions={excludedFromAction(brief)} accounts={accounts} />
       {action}
       <Typography level="body-xs" sx={muted}>
         {action

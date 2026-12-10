@@ -67,6 +67,24 @@ export const contentHolders = {
     kind: 'holder',
     references: [{ path: 'userId', matchBy: 'userId', action: 'deleteDocument' }],
   },
+  // An install goes with its owner. An organization admin who revoked or paused someone else's
+  // install, or a grant recorded by someone other than the owner, is only the actor on it.
+  InstalledApp: {
+    kind: 'holder',
+    references: [
+      { path: 'owner_id', matchBy: 'userId', action: 'deleteDocument' },
+      { path: 'status.revoked_by.user_id', matchBy: 'userId', action: 'anonymize' },
+      { path: 'status.disabled_by.user_id', matchBy: 'userId', action: 'anonymize' },
+      { path: 'grants.granted_by.user_id', matchBy: 'userId', action: 'anonymize' },
+    ],
+  },
+  // A bundle is one owner's built artifact content and is never shared across owners. Its stored
+  // files go first (they live under the owner's own storage prefix), then the record.
+  InstalledAppBundle: {
+    kind: 'holder',
+    beforeErasure: ['purgeUserInstalledAppFiles'],
+    references: [{ path: 'owner_id', matchBy: 'userId', action: 'deleteDocument' }],
+  },
   BriefcasePrompt: {
     kind: 'holder',
     references: [{ path: 'userId', matchBy: 'userId', action: 'deleteDocument' }],

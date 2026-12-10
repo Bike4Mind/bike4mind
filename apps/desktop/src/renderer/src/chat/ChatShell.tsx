@@ -109,7 +109,6 @@ import { SessionOverflowMenu } from './SessionOverflowMenu';
 import { useSessionCopy } from './useSessionCopy';
 import { PresenterPendingNotice } from './PresenterPendingNotice';
 import { OpenPaneButtons, PanesMenu, type PaneControl } from './PanesMenu';
-import { SessionArtifactsButton } from './SessionArtifactsButton';
 import { paneDocument, sessionArtifacts, type SessionArtifact } from './sessionArtifacts';
 import { StudioPane } from './studio/StudioPane';
 import { StudioProductions } from './studio/productions/StudioProductions';
@@ -550,6 +549,16 @@ export function ChatShell({
     loaded: statusesLoaded,
   } = useSessionStatusFeed();
   const prSummaries = usePrSummaries();
+  // From main's status feed, so the production editor stays locked while a directed turn runs even with its panel closed.
+  const directingProductionIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const session of sessions) {
+      if (!session.productionId) continue;
+      const status = statuses.get(session.id);
+      if (status === 'processing' || status === 'needs-action') ids.add(session.productionId);
+    }
+    return ids;
+  }, [sessions, statuses]);
   // Both derive from the pushed status feed and the session list, so they move with no polling.
   const needsYou = useMemo(() => needsYouBadgeCount(statuses, sessions), [statuses, sessions]);
   const board = useMemo(() => agentsBoard(sessions, statuses, unreadReplies), [sessions, statuses, unreadReplies]);
@@ -1159,10 +1168,12 @@ export function ChatShell({
   // composer out of the way until Exit or Escape. Never settles: its own header is already minimal.
   const fillWindow = useFillWindow(orchestrating && activeId !== null && screen === 'conversation' && inSessionPlace);
 
-  // Focus lands on the header toggle, the way back in, rather than on a dock that just hid.
   const closeDock = useCallback(() => {
     setDockOpen(false);
-    dockToggle.current?.focus();
+    const opener =
+      dockToggle.current ??
+      threadHost.current?.parentElement?.querySelector<HTMLButtonElement>('button[data-conversation-toggle]:enabled');
+    opener?.focus();
   }, [setDockOpen]);
   const parentReport = useMemo(
     () => (conversation.session?.id === activeId ? latestQuestReport(conversation.messages) : undefined),
@@ -1320,9 +1331,9 @@ export function ChatShell({
     setSelectedAgentId(null);
   }
   const selectedRosterId = viewerVisible && selectedAgentId && rosterIds.has(selectedAgentId) ? selectedAgentId : null;
-  const selectSidebarSession = useCallback(
+  const selectSessionInSurface = useCallback(
     (sessionId: string) => {
-      if (viewerVisible && rosterIds.has(sessionId)) {
+      if (inSessionPlace && viewerVisible && rosterIds.has(sessionId)) {
         wakeAmbient();
         setSelectedAgentId(sessionId);
         markSessionViewed(sessionId);
@@ -1345,7 +1356,7 @@ export function ChatShell({
       }
       selectSession(sessionId);
     },
-    [viewerVisible, rosterIds, wakeAmbient, selectSession, sessions, screen]
+    [inSessionPlace, viewerVisible, rosterIds, wakeAmbient, selectSession, sessions, screen]
   );
   const openNotice = ({ sessionId, rootId }: AttentionOpenEvent) => {
     // A notice outlives its session in the OS notification centre; a deleted one has nothing to open.
@@ -1895,6 +1906,25 @@ export function ChatShell({
     },
     [sessions, selectSession, markSessionStart, sessionDraft.start, setMode]
   );
+  /** Direct in the Productions editor: the editor shows the directed chat beside it; this sends its first turn. */
+  const sendDirectedTurn = useCallback(
+    async (sessionId: string, prompt?: string) => {
+      await reload();
+      if (!prompt) return;
+      const sent = await hostChat.sendMessage({ sessionId, text: prompt });
+      if (!sent.ok) throw new Error(sent.error);
+    },
+    [reload]
+  );
+  const openDirectedInChat = useCallback(
+    (sessionId: string) => {
+      setScreen('conversation');
+      setMode('chat');
+      setActiveId(sessionId);
+      markSessionViewed(sessionId);
+    },
+    [setMode]
+  );
   useEffect(() => {
     if (!pendingArtifactAttachment || pendingArtifactAttachment.sessionId !== activeId) return;
     setPendingArtifactAttachment(null);
@@ -2069,7 +2099,7 @@ export function ChatShell({
     <VideoJobsContext.Provider value={videoJobs}>
       <WebLinkContext.Provider value={openInBrowserPane}>
         <ArtifactBrowserContext.Provider value={openArtifactInBrowserPane}>
-          <SessionOpenerContext.Provider value={selectSession}>
+          <SessionOpenerContext.Provider value={selectSessionInSurface}>
             {/* Keyed so an open menu can never carry an image into another conversation,
             should a switch ever skip the `opening` gate that unmounts this today. */}
             <ImageMenuProvider
@@ -2260,11 +2290,11 @@ export function ChatShell({
       if (handledConversationClicks.current.has(event)) return;
       if (event.target instanceof Element && event.target.closest('[role="menu"], [role="listbox"], [role="dialog"]'))
         return;
-      closeDock();
+      setDockOpen(false);
     };
     window.addEventListener('click', onClick);
     return () => window.removeEventListener('click', onClick);
-  }, [sceneConversation, dockVisible, closeDock]);
+  }, [sceneConversation, dockVisible, setDockOpen]);
 
   return (
     <Box
@@ -2287,7 +2317,7 @@ export function ChatShell({
         // Fill window hides the dock and Exit brings it back as it was, so neither click closes it.
         if (event.target.closest('[data-fill-window-toggle]')) return;
         if (event.target.closest('[data-testid="chat-composer-input"]')) return;
-        closeDock();
+        setDockOpen(false);
       }}
     >
       <SpawnFailureToast />
@@ -2448,7 +2478,7 @@ export function ChatShell({
             unreadReplies={unreadReplies}
             collapsed={collapsed}
             onToggleCollapsed={() => setCollapsed(current => !current)}
-            onSelect={selectSidebarSession}
+            onSelect={selectSessionInSurface}
             onCreate={() => void onCreate()}
             onOpenMissionControl={() => setScreen('mission-control')}
             onCreateInProject={(hostId, directory) => void onCreateInProject(hostId, directory)}
@@ -2529,7 +2559,13 @@ export function ChatShell({
           controller={studio && studio.sessionId === studioSession.sessionId ? studio : undefined}
           ready={!!studioSession.sessionId}
           unavailableReason={studioPlaceReason}
-          productions={<StudioProductions />}
+          productions={
+            <StudioProductions
+              onDirected={sendDirectedTurn}
+              onOpenInChat={openDirectedInChat}
+              directingProductionIds={directingProductionIds}
+            />
+          }
           library={
             <LibraryMain
               filter="all"
@@ -2550,7 +2586,11 @@ export function ChatShell({
           onOpenInChat={openArtifactInChat}
         />
       ) : inAgents ? (
-        <AgentsPlace groups={board} onOpen={selectSession} onOpenMissionControl={() => setScreen('mission-control')} />
+        <AgentsPlace
+          groups={board}
+          onOpen={selectSessionInSurface}
+          onOpenMissionControl={() => setScreen('mission-control')}
+        />
       ) : inLibrary ? (
         <LibraryMain
           filter={libraryFilter}
@@ -2680,12 +2720,6 @@ export function ChatShell({
                       </IconButton>
                     </Tooltip>
                   )}
-                  {/* Inside the reading column, not out at the window edge: a popup opening from
-                  here cannot reach the pane, and one over the pane would be drawn behind the
-                  web page - see agentBrowser.ts. */}
-                  {capabilities.browser && (
-                    <SessionArtifactsButton artifacts={artifactsInSession} onOpen={openSessionArtifact} />
-                  )}
                   <OpenPaneButtons panes={paneControls} focusAfterClose={panesMenuButtonRef} />
                   <PanesMenu
                     buttonRef={panesMenuButtonRef}
@@ -2723,6 +2757,11 @@ export function ChatShell({
                   </Tooltip>
                   {persistedId && conversation.session?.id === persistedId && (
                     <SessionOverflowMenu
+                      artifactActions={
+                        capabilities.browser
+                          ? { artifacts: artifactsInSession, onOpen: openSessionArtifact }
+                          : undefined
+                      }
                       onCopy={kind =>
                         void sessionCopy.copy({ id: persistedId, model: conversation.session?.model ?? '' }, kind)
                       }

@@ -7,6 +7,7 @@ import type {
   ModelViewState,
 } from '@shared/model3d';
 import type { SpawnOptions, TaskAction } from '@shared/orchestration';
+import type { SandboxRoute } from '../permissions/approvalReasons';
 import type { CustomCommand } from '@bike4mind/cli/skills';
 import type { VideoModel } from '@bike4mind/common';
 import type { McpToolHints } from '@bike4mind/mcp';
@@ -40,9 +41,11 @@ import type { MediaApiClient } from '../media/MediaApiClient';
 import type { MediaStore } from '../media/MediaStore';
 import type { VideoJobScheduler } from '../media/VideoJobScheduler';
 import type { ApprovalReasonCode } from '../permissions/approvalReasons';
+import type { Effect } from '../permissions/decide';
 import type { BackgroundProcessRegistry } from './BackgroundProcessRegistry';
 import type { ForegroundCommandRegistry } from './ForegroundCommandRegistry';
 import type { WebSearchTurn } from './webSearchLimits';
+import type { ProductionToolContext } from './productionTools';
 
 /**
  * What the server-backed generation tools need, and nothing else.
@@ -449,6 +452,8 @@ export interface ToolContext {
   foreground?: ForegroundCommandRegistry;
   /** Absent when signed out, and in tests; the generation tools then refuse rather than run. */
   media?: MediaContext;
+  /** Set only in a directed session (ChatSession.productionId); the production tools refuse without it. */
+  production?: ProductionToolContext;
   /** Absent outside a Code session; the host-control tools are then not declared at all. */
   host?: HostContext;
   /** Absent in tests and when signed out; `explore` then refuses rather than runs. */
@@ -774,6 +779,8 @@ export interface SpawnSuggestionHost {
 export interface ApprovalPrompt {
   /** Shown to the user verbatim. */
   detail: string;
+  /** Effects that hold for the call as a whole, not for one sub-command. */
+  effects?: readonly Effect[];
   /** The shell scan verified a local read confined to skill folders in the session's catalog. */
   catalogSkillRead?: true;
   /**
@@ -830,6 +837,8 @@ export interface ApprovalPrompt {
   allowOnce?: true;
   /** A shell command that will run under the macOS sandbox, for the approval log. */
   sandboxed?: boolean;
+  /** Why a shell command was routed out of the sandbox, for the approval log. */
+  sandboxRoute?: SandboxRoute;
   /**
    * Asked in every mode, 'full' included, and so stronger than `askInAuto` - a call 'full' must
    * stop for is not one 'auto' may run. For a call whose risk is NOT the filesystem risk that
@@ -879,6 +888,8 @@ export interface ApprovalPart {
   words?: string;
   expanded?: string;
   opaque?: string;
+  /** A text-level part of a script the scan could not read (shellText.ts): a deny rule naming it asks instead. */
+  fromText?: true;
   /**
    * Why this part asks, and the most permissive mode that still asks: 'ask' only in "Ask for approval",
    * 'auto' there and in "Approve for me". Only set with `byPart` or `byPartWithRules`.
@@ -889,6 +900,8 @@ export interface ApprovalPart {
    * "Allow in this chat". `codes` are the reasons to stop auto it carries, empty for a part that only writes locally.
    */
   needsRule?: { codes: readonly ApprovalReasonCode[] };
+  /** What this sub-command does beyond a plain read or write; see permissions/decide.ts. */
+  effects?: readonly Effect[];
 }
 
 /** What makes a part ask: an "Allow in this chat" covers it only when given over every one of these. */

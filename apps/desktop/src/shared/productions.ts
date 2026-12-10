@@ -3,14 +3,28 @@ import {
   STUDIO_COMPOSITION_TEMPLATES,
   STUDIO_OUTPUT_ASPECT_RATIOS,
   STUDIO_SHORT_FILM_LENGTHS_MS,
+  DirectorStepsSchema,
   StudioBrandKitSchema,
   StudioCompositionBriefSchema,
+  type DirectorSteps,
   type GenerationJobState,
   type StudioBrandKit,
   type StudioCompositionBrief,
   type StudioCompositionTemplate,
   type StudioOutputAspectRatio,
 } from '@bike4mind/common';
+import {
+  ProductionActionSchema,
+  STUDIO_COMPOSITION_LIMITS,
+  StudioCompositionCreateInputSchema,
+  StudioShotSchema,
+  StudioTimelineSchema,
+  type ProductionActionResponse,
+  type SpeechWordTiming,
+  type StudioCompositionResponse,
+  type StudioFileMediaKind,
+} from '@bike4mind/common';
+import type { DirectPricing } from './directSteps';
 
 /**
  * The Studio place's Productions tab: the account's Studio compositions, read and edited over
@@ -187,6 +201,45 @@ export const RENDER_IN_FLIGHT_STATES: readonly GenerationJobState[] = ['pending'
 export const isRenderInFlight = (job: Pick<ProductionRenderJob, 'state'>): boolean =>
   RENDER_IN_FLIGHT_STATES.includes(job.state);
 
+// Direct (the AI director); see DirectButton.tsx and main/chat/productions/registerDirect.ts.
+export const productionDirectRequestSchema = z
+  .object({
+    id: productionIdSchema,
+    brief: z.string().trim().min(1).max(1000),
+    steps: DirectorStepsSchema.optional(),
+    productFileId: productionIdSchema.optional(),
+  })
+  .strict();
+export type ProductionDirectRequest = z.infer<typeof productionDirectRequestSchema>;
+
+export interface DirectedSessionRef {
+  sessionId: string;
+  title: string;
+}
+
+export interface ProductionDirectState {
+  /** The newest unarchived session already directing this production, to offer to continue. */
+  session: DirectedSessionRef | null;
+  /** The saved brief, to start the dialog from. */
+  brief: string;
+  template: StudioCompositionTemplate;
+  durationMs?: number;
+  /** The saved step choices; an unset step is on. */
+  steps: DirectorSteps;
+  pricing: DirectPricing;
+}
+
+export interface ProductionDirectStart {
+  sessionId: string;
+  /** The first turn to send, built as the web Direct launch builds it. */
+  prompt: string;
+}
+
+export interface ProductionDirectApi {
+  state(ref: ProductionRef): Promise<ProductionsResult<ProductionDirectState>>;
+  start(request: ProductionDirectRequest): Promise<ProductionsResult<ProductionDirectStart>>;
+}
+
 // Brief, brand kit and the Library image picker.
 
 export const productionBriefUpdateSchema = z
@@ -220,4 +273,66 @@ export interface ProductionsPlanningApi {
   libraryImages(request: ProductionLibraryImagesRequest): Promise<ProductionsResult<ProductionLibraryImage[]>>;
   /** A Library image's local copy, or null while it is not downloadable. Cached for the app run. */
   image(ref: ProductionFileRef): Promise<ProductionsResult<ProductionMedia | null>>;
+}
+
+/* --- Shots board and timeline editing --- */
+
+export const productionSaveTimelineSchema = z
+  .object({ id: productionIdSchema, timeline: StudioTimelineSchema })
+  .strict();
+export type ProductionSaveTimeline = z.infer<typeof productionSaveTimelineSchema>;
+
+export const productionSaveShotsSchema = z
+  .object({ id: productionIdSchema, shots: z.array(StudioShotSchema).max(STUDIO_COMPOSITION_LIMITS.shotsMax) })
+  .strict();
+export type ProductionSaveShots = z.infer<typeof productionSaveShotsSchema>;
+
+export const productionActionRequestSchema = z
+  .object({ id: productionIdSchema, action: ProductionActionSchema, runId: z.string().regex(/^[A-Za-z0-9-]{8,64}$/) })
+  .strict();
+export type ProductionActionCall = z.infer<typeof productionActionRequestSchema>;
+
+export const productionVariationSchema = z.object({ body: StudioCompositionCreateInputSchema }).strict();
+export type ProductionVariation = z.input<typeof productionVariationSchema>;
+
+/** The full production the editor works on; dates as ISO 8601 so it crosses IPC as plain data. */
+export type ProductionEditorState = Omit<StudioCompositionResponse, 'createdAt' | 'updatedAt'> & {
+  createdAt: string;
+  updatedAt: string;
+};
+
+export interface ProductionAsset {
+  id: string;
+  fileName: string;
+  mimeType: string;
+  mediaKind: StudioFileMediaKind;
+  /** A `b4m-media:` URL, or null when it cannot be previewed: blocked, not a playable type, or over the size cap. */
+  url: string | null;
+}
+
+export interface ProductionSpeechScript {
+  text: string;
+  truncated: boolean;
+  wordTimings?: SpeechWordTiming[];
+  durationMs?: number;
+}
+
+export interface ProductionsEditingApi {
+  editor(ref: ProductionRef): Promise<ProductionsResult<ProductionEditorState>>;
+  /** PATCH replaces the stored timeline whole with this one. */
+  saveTimeline(request: ProductionSaveTimeline): Promise<ProductionsResult<ProductionEditorState>>;
+  saveShots(request: ProductionSaveShots): Promise<ProductionsResult<ProductionEditorState>>;
+  /** One call of a one-click AI action; `pending` means call again with the same runId. */
+  action(request: ProductionActionCall): Promise<ProductionsResult<ProductionActionResponse>>;
+  /** Creates the hook-variation copy and answers with it. */
+  variation(request: ProductionVariation): Promise<ProductionsResult<ProductionDetail>>;
+  /** A Library file a clip or take uses, cached locally for preview (for the app run). */
+  asset(ref: ProductionFileRef): Promise<ProductionsResult<ProductionAsset>>;
+  speechScript(ref: ProductionFileRef): Promise<ProductionsResult<ProductionSpeechScript | null>>;
+  /** A director tool call changed a production outside the editor; returns the unsubscribe. */
+  onChanged?(listener: (event: ProductionChangedEvent) => void): () => void;
+}
+
+export interface ProductionChangedEvent {
+  id: string;
 }

@@ -262,6 +262,7 @@ export function createAppTools(deps: AppDriverDeps = DEFAULT_DEPS): ToolDefiniti
       key: approvalKey(app, ref, request),
       irreversible: true,
       askInFull: true,
+      effects: ['irreversible'],
     };
   }
 
@@ -368,6 +369,7 @@ export function createAppTools(deps: AppDriverDeps = DEFAULT_DEPS): ToolDefiniti
         reasons: [LAUNCH_ESCAPE_REASON],
         reasonCodes: ['sandbox-escape'],
         stopCodes: { auto: ['sandbox-escape'], full: ['sandbox-escape'] },
+        effects: ['escape'],
         askInAuto: true,
         askInFull: true,
         sandboxed: false,

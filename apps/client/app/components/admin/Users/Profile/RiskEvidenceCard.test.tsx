@@ -40,6 +40,14 @@ const buildView = (overrides: Partial<AdminRiskEvidenceView> = {}): AdminRiskEvi
       },
       edgeFingerprint: { status: 'missing', provenance: 'signup_request', reason: 'not_captured' },
       wafSignals: missing,
+      anonymizingRelay: {
+        status: 'observed',
+        provenance: 'signup_request',
+        value: { relay: true, provider: 'cloudflare_relay' },
+        sampleCount: 1,
+        latestAt: null,
+        truncated: false,
+      },
       authActivity: {
         status: 'observed',
         provenance: 'auth_events',
@@ -89,6 +97,15 @@ describe('RiskEvidenceCard', () => {
     expect(within(keys).getByText('read timed out')).toBeInTheDocument();
     expect(screen.getByTestId('risk-evidence-score')).toHaveTextContent('Signup score 40 (pending)');
     expect(screen.queryByTestId('risk-evidence-failure-alert')).not.toBeInTheDocument();
+  });
+
+  it('shows the privacy relay row with its provider', () => {
+    mockView(buildView());
+    renderCard();
+    const row = screen.getByTestId('risk-evidence-fact-anonymizingRelay');
+    expect(row).toHaveTextContent('Privacy relay');
+    expect(row).toHaveTextContent('relay: Yes');
+    expect(row).toHaveTextContent('provider: Cloudflare relay (WARP)');
   });
 
   it('shows the last refresh failure', () => {

@@ -1,6 +1,11 @@
 import type { z } from 'zod';
 import { BadRequestError, ConflictError, NotFoundError, assertFullAdmin, type AuditChange } from '@bike4mind/common';
-import type { ProductMonitoring, StatusProductDoc, StatusProductSiteDoc } from '@bike4mind/common/status';
+import type {
+  ProductMonitoring,
+  StatusProductDoc,
+  StatusProductDomainDoc,
+  StatusProductSiteDoc,
+} from '@bike4mind/common/status';
 import {
   OAuthClientModel,
   SideAppAlertState,
@@ -12,7 +17,10 @@ import {
   withTransaction,
   type IStatusProbeResultDoc,
 } from '@bike4mind/database';
+import { productIntervalKey } from '@bike4mind/server-utils/status/ecosystem';
 import { recordAdminActionFromRequest } from '@bike4mind/server-utils/utils/adminAudit';
+import { createStatusEnvironment } from '@bike4mind/server-utils/status/environment';
+import { canCheckStatusDomains, checkStatusDomain } from '@bike4mind/server-utils/status/statusDomains';
 import type {
   ProductCreateSchema,
   ProductEgressSchema,
@@ -70,6 +78,15 @@ const productTarget = (doc: Pick<StatusProductDoc, 'key' | 'name'>) => ({
 
 const needsEgress = (doc: Pick<StatusProductDoc, 'hosting' | 'monitoring' | 'egress'>): boolean =>
   doc.hosting === 'external' && PROBES_THE_PRODUCT.includes(doc.monitoring) && !doc.egress;
+
+/** A hub derived product takes its state only from dependsOn (deriveProductState, server-utils status/ecosystem.ts). */
+const lacksDependency = (doc: Pick<StatusProductDoc, 'hosting' | 'monitoring' | 'dependsOn'>): boolean =>
+  doc.hosting === 'hub' && doc.monitoring === 'derived' && (doc.dependsOn ?? []).length === 0;
+
+const dependencyRequired = () =>
+  new BadRequestError('A derived product needs at least one component it runs on', {
+    code: 'status_product_dependency_required',
+  });
 
 /** Egress is shown to those who can manage the status page; a support reader sees the rest. */
 function productView(req: StatusRequest, doc: StatusProductDoc) {
@@ -181,6 +198,66 @@ function storedSites(
   });
 }
 
+/**
+ * Hosts in `hosts` are live; a stored host left out keeps its record with `removedAt`, so the tick
+ * keeps checking it and retirement can refuse while it still redirects. A removed host whose last
+ * check after removal no longer redirected is dropped.
+ */
+function storedDomains(
+  hosts: readonly string[],
+  existing: readonly StatusProductDomainDoc[],
+  now: Date
+): StatusProductDomainDoc[] {
+  const previous = new Map(existing.map(domain => [domain.host, domain]));
+  const live = hosts.map(host => {
+    const { removedAt: _removedAt, ...kept } = previous.get(host) ?? { host, addedAt: now };
+    return kept;
+  });
+  const listed = new Set(hosts);
+  const removed = existing
+    .filter(domain => !listed.has(domain.host))
+    .map(domain => ({ ...domain, removedAt: domain.removedAt ?? now }))
+    .filter(domain => !(domain.lastCheck && domain.lastCheck.at > domain.removedAt && !domain.lastCheck.redirectsHere));
+  return [...live, ...removed];
+}
+
+const liveHosts = (domains: readonly StatusProductDomainDoc[] | undefined) =>
+  (domains ?? []).filter(domain => !domain.removedAt).map(domain => domain.host);
+const removedHosts = (domains: readonly StatusProductDomainDoc[] | undefined) =>
+  (domains ?? []).filter(domain => domain.removedAt).map(domain => domain.host);
+
+/** Retiring while a host still sends visitors to the product's page would strand them, so each must be taken down first. */
+async function refuseRedirectingDomains(doc: StatusProductDoc): Promise<void> {
+  const listed = liveHosts(doc.statusDomains);
+  if (listed.length > 0) {
+    throw new BadRequestError('Remove the status domains of this product before retiring it', {
+      code: 'status_product_domains_listed',
+      hosts: listed,
+    });
+  }
+  const removed = removedHosts(doc.statusDomains);
+  if (removed.length === 0) return;
+  const environment = createStatusEnvironment();
+  const statusPage = environment.page().statusPageUrl;
+  if (!canCheckStatusDomains(statusPage)) return;
+  const { vendorFetch } = environment.probes();
+  const checks = await Promise.all(
+    removed.map(host =>
+      checkStatusDomain(host, doc.publicSlug, { fetch: vendorFetch, statusPage }).catch(error => {
+        if (error instanceof TypeError) return null;
+        throw error;
+      })
+    )
+  );
+  const redirecting = removed.filter((_, index) => checks[index]?.redirectsHere);
+  if (redirecting.length > 0) {
+    throw new BadRequestError('A removed status domain still redirects to this product; take it down first', {
+      code: 'status_product_domain_redirecting',
+      hosts: redirecting,
+    });
+  }
+}
+
 const emptyAsUnset = (value: string | undefined) => (value === '' ? undefined : value);
 
 /** An unknown client id is a 400, so a typo never links a product to nothing. */
@@ -206,39 +283,42 @@ async function openClientAlerts(clientId: string | undefined) {
   }));
 }
 
-/** The newest stored result of each live site's probes, and when the status tick last finished. */
+function resultView(result: IStatusProbeResultDoc | null) {
+  return result
+    ? {
+        at: result.at,
+        tier: result.tier,
+        outcome: result.outcome,
+        latencyMs: result.latencyMs ?? null,
+        statusCode: result.statusCode ?? null,
+        errorClass: result.errorClass ?? null,
+        errorDetail: result.errorDetail ?? null,
+      }
+    : null;
+}
+
+const PROBED_PRODUCT_MODES: readonly string[] = ['contract', 'static', 'alias'];
+
+/**
+ * The newest stored result of each live site's probes and, for a probed product, of its own
+ * `product:<key>` check, and when the status tick last finished.
+ */
 async function lastCheck(product: StatusProductDoc) {
   const probes = product.sites
     .filter(site => !site.retiredAt)
     .flatMap(site => site.probeKeys.map(probeKey => ({ siteKey: site.key, probeKey })));
-  const [runState, results] = await Promise.all([
+  const productProbeKey = PROBED_PRODUCT_MODES.includes(product.monitoring) ? productIntervalKey(product.key) : null;
+  const newest = (probeKey: string) =>
+    StatusProbeResult.findOne({ probeKey }).sort({ at: -1 }).lean<IStatusProbeResultDoc>();
+  const [runState, results, productResult] = await Promise.all([
     StatusRunState.findOne({ _id: STATUS_RUN_STATE_ID }).select('lastFinishedAt').lean<{ lastFinishedAt?: Date }>(),
-    Promise.all(
-      probes.map(({ probeKey }) =>
-        StatusProbeResult.findOne({ probeKey }).sort({ at: -1 }).lean<IStatusProbeResultDoc>()
-      )
-    ),
+    Promise.all(probes.map(({ probeKey }) => newest(probeKey))),
+    productProbeKey ? newest(productProbeKey) : null,
   ]);
   return {
     tickFinishedAt: runState?.lastFinishedAt ?? null,
-    results: probes.map(({ siteKey, probeKey }, index) => {
-      const result = results[index];
-      return {
-        siteKey,
-        probeKey,
-        result: result
-          ? {
-              at: result.at,
-              tier: result.tier,
-              outcome: result.outcome,
-              latencyMs: result.latencyMs ?? null,
-              statusCode: result.statusCode ?? null,
-              errorClass: result.errorClass ?? null,
-              errorDetail: result.errorDetail ?? null,
-            }
-          : null,
-      };
-    }),
+    product: productProbeKey ? { probeKey: productProbeKey, result: resultView(productResult) } : null,
+    results: probes.map(({ siteKey, probeKey }, index) => ({ siteKey, probeKey, result: resultView(results[index]) })),
   };
 }
 
@@ -272,6 +352,7 @@ export async function getProductDetail(req: StatusRequest, key: string) {
 export async function createProduct(req: StatusRequest, input: Input<typeof ProductCreateSchema>) {
   const text = checkProductText(input, input.acknowledgedWarnings);
   const dependsOn = await resolveDependencies(input.dependsOn);
+  if (lacksDependency({ hosting: input.hosting, monitoring: input.monitoring, dependsOn })) throw dependencyRequired();
   const linkedClientId = await checkLinkedClient(input.linkedClientId);
   const now = new Date();
   try {
@@ -289,6 +370,7 @@ export async function createProduct(req: StatusRequest, input: Input<typeof Prod
           monitoring: input.monitoring,
           dependsOn,
           sites: storedSites(text.sites ?? [], [], now),
+          ...(input.statusDomains.length > 0 ? { statusDomains: storedDomains(input.statusDomains, [], now) } : {}),
           ownerIds: [...new Set(input.ownerIds)],
           linkedClientId,
           contactEmail: emptyAsUnset(input.contactEmail),
@@ -347,11 +429,21 @@ export async function patchProduct(req: StatusRequest, key: string, input: Input
     if (to === undefined) unset[field] = '';
     else set[field] = to;
   }
+  if (fields.statusDomains !== undefined) {
+    const domains = storedDomains(fields.statusDomains, before.statusDomains ?? [], new Date());
+    const from = liveHosts(before.statusDomains);
+    const to = liveHosts(domains);
+    if (JSON.stringify(from) !== JSON.stringify(to)) {
+      changes.push({ field: 'statusDomains', before: from, after: to });
+      set.statusDomains = domains;
+    }
+  }
   if (changes.length === 0) return { product: productView(req, before) };
 
+  const effective = { ...before, ...(set as Partial<StatusProductDoc>) };
+  if (lacksDependency(effective)) throw dependencyRequired();
   const published = before.lifecycle === 'published';
   if (published) {
-    const effective = { ...before, ...(set as Partial<StatusProductDoc>) };
     if (needsEgress(effective)) {
       throw new BadRequestError('This monitoring needs egress settings, which only a full administrator sets', {
         code: 'status_product_egress_required',
@@ -446,6 +538,12 @@ export async function publishProduct(req: StatusRequest, key: string, input: Inp
   const before = await loadForWrite(req, key, input.version);
   refuseRetired(before);
   if (before.lifecycle === 'published') throw new BadRequestError('The product is already published');
+  // Catalog sync can retire a component after the product was saved; deriveProductState skips retired ones.
+  const liveDependencies = await StatusComponent.find({
+    key: { $in: before.dependsOn ?? [] },
+    retiredAt: { $exists: false },
+  }).distinct('key');
+  if (lacksDependency({ ...before, dependsOn: liveDependencies })) throw dependencyRequired();
   if (needsEgress(before)) {
     throw new BadRequestError('A full administrator must set the egress settings before this product is published', {
       code: 'status_product_egress_required',
@@ -469,6 +567,7 @@ export async function publishProduct(req: StatusRequest, key: string, input: Inp
 export async function retireProduct(req: StatusRequest, key: string, input: Input<typeof ProductVersionReasonSchema>) {
   const before = await loadForWrite(req, key, input.version);
   refuseRetired(before);
+  await refuseRedirectingDomains(before);
   if (before.lifecycle === 'published') await requireStatusStepUp(req);
   const after = await withTransaction(async () => {
     const written = await bumpVersion(req, before, { $set: { retiredAt: new Date() } });

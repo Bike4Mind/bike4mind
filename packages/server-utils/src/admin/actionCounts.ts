@@ -111,10 +111,27 @@ async function buildLikelyAbuseTotal(): Promise<number | null> {
   return deviceBaselineFailed ? null : cases.filter(isLikelyAbuse).length;
 }
 
+class CountTimeoutError extends Error {
+  constructor(ms: number) {
+    super(`Timed out after ${ms}ms`);
+    this.name = 'CountTimeoutError';
+  }
+}
+
+const MONGO_MAX_TIME_MS_EXPIRED_CODE = 50;
+
+/** A slow count that ran out of budget, on our timer or on Mongo's maxTimeMS; the badge already degrades to null. */
+const isTimeBudgetExceeded = (error: unknown): boolean => {
+  if (error instanceof CountTimeoutError) return true;
+  if (typeof error !== 'object' || error === null) return false;
+  const { code, codeName } = error as { code?: unknown; codeName?: unknown };
+  return codeName === 'MaxTimeMSExpired' || code === MONGO_MAX_TIME_MS_EXPIRED_CODE;
+};
+
 function withTimeout<T>(work: Promise<T>, ms: number): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timeout = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new Error(`Timed out after ${ms}ms`)), ms);
+    timer = setTimeout(() => reject(new CountTimeoutError(ms)), ms);
   });
   return Promise.race([work, timeout]).finally(() => clearTimeout(timer));
 }
@@ -257,7 +274,9 @@ export async function computeAdminActionCounts(
 ): Promise<AdminActionCounts> {
   const keys = ADMIN_ACTION_COUNT_KEYS.filter(key => canSee(viewer, ADMIN_ACTION_COUNTERS[key].access));
   const context: AdminActionCountContext = { viewer, viewerUserId, now, cap: ADMIN_ACTION_COUNT_CAP };
+  const startedAt = Date.now();
   const results = await Promise.allSettled(keys.map(key => ADMIN_ACTION_COUNTERS[key].count(context)));
+  const durationMs = Date.now() - startedAt;
 
   const counts: AdminActionCounts = {};
   results.forEach((result, index) => {
@@ -266,10 +285,15 @@ export async function computeAdminActionCounts(
       counts[key] = result.value;
       return;
     }
-    Logger.error('[Admin] Action count failed', {
+    const details = {
       key,
       error: result.reason instanceof Error ? result.reason.message : String(result.reason),
-    });
+    };
+    if (isTimeBudgetExceeded(result.reason)) {
+      Logger.warn('[Admin] Action count timed out', { ...details, durationMs });
+    } else {
+      Logger.error('[Admin] Action count failed', details);
+    }
     counts[key] = null;
   });
   return counts;

@@ -33,8 +33,11 @@ import {
   type SandboxedCommand,
 } from './sandbox';
 import { folderReaches, namesSettingsPlace, shellReachesProtected } from '../permissions/rules';
-import type { ApprovalReasonCode } from '../permissions/approvalReasons';
-import { refusedShellCommand, shellFloorReasons } from '../permissions/hardFloor';
+import type { ApprovalReasonCode, SandboxRoute } from '../permissions/approvalReasons';
+import type { Effect } from '../permissions/decide';
+import { effectOfCode, guardBesideEffects } from '../permissions/decideInputs';
+import { refusedShellCommand, shellFloorReasons, unreadShellFloor } from '../permissions/hardFloor';
+import { unreadPartEntries } from '../permissions/shellText';
 import { shellEffectReasons } from '../permissions/shellEffects';
 import { commandShape, SHAPE_PLACEHOLDER } from './commandShape';
 import { impliedPushBranch } from './ownRepository';
@@ -42,7 +45,10 @@ import {
   gitUnread,
   networkReason,
   rememberSandboxPlan,
+  guardOffered,
+  nestingReason,
   requestsUnsandboxed,
+  sandboxPlanFor,
   SANDBOX_DESCRIPTION,
   sandboxFailureNote,
   sandboxOffered,
@@ -557,25 +563,53 @@ export async function shellApproval(
 
   const scan = await scanShell(command, startDirectory, context.roots).catch(() => null);
   const offered = sandboxOffered(context, startDirectory);
+  const guardable = guardOffered(startDirectory);
   const planKey = { sessionId: context.sessionId, callId: context.callId, tool, cwd, command };
   if (!scan) {
-    const escape = offered && requestsUnsandboxed(input);
+    // Leaving a profile, the full sandbox or only the guard, is consented to each time.
+    const escape = (offered || guardable) && requestsUnsandboxed(input);
     const sandboxed = offered && !escape;
-    rememberSandboxPlan(planKey, sandboxed);
+    rememberSandboxPlan(
+      planKey,
+      sandboxPlanFor({
+        offered,
+        guardable,
+        leaves: escape,
+        routedOut: false,
+        nesting: false,
+      })
+    );
     const unread = unreadApproval(tool, command, detail, escape ? escapeKey(key) : key, ungranted, [
       startDirectory,
       ...context.roots,
     ]);
     const escapeSentence = escape ? sandboxEscapeSentence(input) : null;
+    // A command that cannot be read at all can still name a permission or hook settings file.
+    const settingsSentence = namesSettingsPlace(command)
+      ? 'Names a permission or hook settings file in a command Desktop cannot read, so it may write there.'
+      : null;
+    // The hard floor does not depend on the scan: a command padded past the scan's limit, or one that does not
+    // parse, still asks when a part of its text is a floor item (`git push --force origin main`, `npm publish`).
+    const floorSentences = unreadShellFloor(command, { roots: context.roots, cwd: startDirectory });
+    const lead: { sentence: string; code: ApprovalReasonCode }[] = [
+      ...(escapeSentence ? [{ sentence: escapeSentence, code: 'sandbox-escape' as const }] : []),
+      ...(settingsSentence ? [{ sentence: settingsSentence, code: 'settings-write-unfollowable' as const }] : []),
+      ...floorSentences.map(([code, sentence]) => ({ sentence, code })),
+    ];
     return {
       ...unread,
       ...summary,
-      ...(escapeSentence
+      ...(lead.length > 0
         ? {
-            detail: [unread.detail, escapeSentence].join('\n\n'),
-            reasons: [escapeSentence, ...(unread.reasons ?? [])],
-            reasonCodes: ['sandbox-escape' as const, ...(unread.reasonCodes ?? [])],
-            allowOnce: true as const,
+            detail: [unread.detail, ...lead.map(entry => entry.sentence)].join('\n\n'),
+            reasons: [...lead.map(entry => entry.sentence), ...(unread.reasons ?? [])],
+            reasonCodes: [...lead.map(entry => entry.code), ...(unread.reasonCodes ?? [])],
+            effects: [
+              ...(escapeSentence ? ['escape' as const] : []),
+              ...(settingsSentence ? ['protected' as const] : []),
+              ...(unread.effects ?? []),
+            ],
+            ...(escapeSentence ? { allowOnce: true as const } : {}),
           }
         : {}),
       ...(offered ? { sandboxed } : {}),
@@ -584,10 +618,22 @@ export async function shellApproval(
   const signingRisk = scan.gitSigningRisk === true || scan.commands.some(entry => entry.gitSigningRisk);
   // A command that plainly needs the network, or git that signs (the sandbox blocks the signing agent),
   // runs outside the sandbox, decided as it always was: signing already asks every time.
-  const routedOut = offered && (networkReason(scan) !== null || signingRisk);
-  const escape = offered && !routedOut && requestsUnsandboxed(input);
+  const nesting = nestingReason(scan);
+  const needsNetwork = offered && (networkReason(scan) !== null || signingRisk);
+  const routedOut = needsNetwork || nesting !== null;
+  const escape = (offered || guardable) && !routedOut && requestsUnsandboxed(input);
   const sandboxed = offered && !routedOut && !escape;
-  rememberSandboxPlan(planKey, sandboxed);
+  // Recorded whether or not the sandbox setting is on, so nesting routing can be counted.
+  const sandboxRoute: SandboxRoute | undefined =
+    nesting !== null ? 'nesting' : needsNetwork ? (signingRisk ? 'signing' : 'network') : undefined;
+  const planned = {
+    offered,
+    guardable,
+    leaves: escape,
+    routedOut: needsNetwork,
+    nesting: nesting !== null,
+  };
+  rememberSandboxPlan(planKey, sandboxPlanFor(planned));
   // Whether the sandbox settles what the scan could not follow.
   const contained = sandboxed && !gitUnread(scan);
 
@@ -615,6 +661,8 @@ export async function shellApproval(
         context.uncoverablePaths ?? [],
         spellings
       ));
+  // A call the user approves on a protected-location card is what they asked for: it runs with no profile.
+  if (writesProtected && !scan.readOnly) rememberSandboxPlan(planKey, sandboxPlanFor({ ...planned, leaves: true }));
   const secret = readsSecret(scan, protectedPaths, spellings);
   const writesWhileUnresolved = (context.unresolvedProtectedPaths?.length ?? 0) > 0 && !scan.readOnly;
   const unreachable = [...new Set([...ungranted, ...scan.ungranted])];
@@ -864,6 +912,15 @@ export async function shellApproval(
     reasonList.every(reason => !reason.stopsAuto || partEffectCodes.has(reason.code));
   const reasons = reasonList.map(reason => reason.sentence);
   const codes = reasonList.map(reason => reason.code);
+  const partAsks = scan.commands.map((_, index) => (byPart || byPartWithRules ? parts[index] : undefined));
+  const needsRules = scan.commands.map(({ readOnly, unread, opaque, coverable }, index) => {
+    // The mode never covers a part the scan cannot read, or one whose rule pattern drops what it runs.
+    const modeCoverable = readOnly === true && !unread && !opaque && coverable;
+    return byPartWithRules && ((partEffects[index] ?? []).length > 0 || !modeCoverable);
+  });
+  // A part the tool vouches for as a readable read (see ApprovalPrompt.byPartWithRules).
+  const vouched = needsRules.map(needsRule => byPartWithRules && !needsRule);
+  const effects = shellEffects(reasonList, scan.commands, partAsks, vouched);
   const asks = scriptAsks || parts.some(ask => ask !== undefined && ask.mode !== 'ask');
   const catalogSkillRead = skillRead && !asks && !scriptAsksInFull;
   // A shape allowance stands only for a command whose one reason to ask is that the scan cannot follow it.
@@ -907,6 +964,7 @@ export async function shellApproval(
         }
       : {}),
     key: runKey,
+    ...(effects.call.length > 0 ? { effects: effects.call } : {}),
     ...(catalogSkillRead ? { catalogSkillRead: true as const } : {}),
     ...(asks ? { askInAuto: true as const } : {}),
     ...(scan.readOnly ? { repeatSafe: true as const } : {}),
@@ -918,16 +976,16 @@ export async function shellApproval(
     // Leaving the sandbox is consented to each time, never remembered.
     ...(scriptCheckFailed || signingRisk || escape ? { allowOnce: true as const } : {}),
     ...(offered ? { sandboxed } : {}),
+    ...(sandboxRoute ? { sandboxRoute } : {}),
     ...(byPart ? { byPart: true as const } : {}),
     ...(byPartWithRules ? { byPartWithRules: true as const } : {}),
     always: {
       namespace: tool,
-      commands: scan.commands.map(({ text, always, coverable, words, opaque, expanded, readOnly, unread }, index) => {
-        const ask = byPart || byPartWithRules ? parts[index] : undefined;
+      commands: scan.commands.map(({ text, always, coverable, words, opaque, expanded }, index) => {
+        const ask = partAsks[index];
         const codes = partEffects[index] ?? [];
-        // The mode never covers a part the scan cannot read, or one whose rule pattern drops what it runs.
-        const modeCoverable = readOnly === true && !unread && !opaque && coverable;
-        const needsRule = byPartWithRules && (codes.length > 0 || !modeCoverable);
+        const needsRule = needsRules[index];
+        const partEffectList = effects.commands[index] ?? [];
         return {
           text,
           pattern: always,
@@ -938,6 +996,7 @@ export async function shellApproval(
           ...(opaque ? { opaque } : {}),
           ...(ask ? { ask } : {}),
           ...(needsRule ? { needsRule: { codes } } : {}),
+          ...(partEffectList.length > 0 ? { effects: partEffectList } : {}),
         };
       }),
       directories: [...new Set([...directories, ...outside])],
@@ -963,6 +1022,52 @@ type ShellReason = {
   /** Stops 'auto' only through a part's own ask, which is decided part by part rather than for the script. */
   stopsAutoByPart: boolean;
 };
+
+/**
+ * The effects of a shell call, per sub-command and for the call as a whole (permissions/decide.ts).
+ * A reason a sub-command's own words give is that sub-command's; a part's `.env` ask is a secret read
+ * there; the rest of the reasons that stop a mode hold for the call. Must stay in step with what
+ * `partsFromPrompt` (permissions/decideInputs.ts) reads back from the codes.
+ */
+function shellEffects(
+  reasonList: readonly ShellReason[],
+  commands: readonly ShellCommand[],
+  partAsks: readonly (ApprovalPart['ask'] | undefined)[],
+  vouched: readonly boolean[]
+): { commands: Effect[][]; call: Effect[] } {
+  const effectOf = (code: ApprovalReasonCode): Effect | null =>
+    effectOfCode(code, {
+      auto: reasonList.some(reason => reason.code === code && (reason.stopsAuto || reason.stopsAutoByPart)),
+      full: reasonList.some(reason => reason.code === code && reason.stopsFull),
+    });
+  const placed = new Set<ApprovalReasonCode>();
+  const own = commands.map((entry, index) => {
+    // The words alone: a forced push and a delete outside the folders stay with the call (design section 6.1).
+    const words = [
+      ...shellFloorReasons({ commands: [{ words: entry.words }], envFiles: [], outbound: [], writes: [] }),
+      ...shellEffectReasons([entry]),
+    ]
+      .map(([code]) => code)
+      .filter(code => code !== 'force-push');
+    const effects: Effect[] = [];
+    for (const code of words) {
+      const effect = effectOf(code);
+      if (effect === null) continue;
+      placed.add(code);
+      effects.push(effect);
+    }
+    if (partAsks[index]) {
+      effects.push('secret-read');
+      placed.add('env-file-read');
+    }
+    return effects;
+  });
+  const call = [...new Set(reasonList.map(reason => reason.code))]
+    .filter(code => !placed.has(code))
+    .map(effectOf)
+    .filter((effect): effect is Effect => effect !== null);
+  return { commands: guardBesideEffects(own, vouched), call };
+}
 
 /** A run outside the sandbox is filed apart, so an "always" given to the same command sandboxed never covers it. */
 function escapeKey(key: string): string {
@@ -1016,22 +1121,24 @@ function unreadApproval(
       askInFull: true,
       reasons: ['Could not read this command, so where it acts cannot be checked.'],
       reasonCodes: ['unreadable'],
+      effects: ['unverifiable'],
       unchecked: true,
     };
   }
-  const reason =
-    'Could not read this command, so it may reach a WSL distro this project has no folder in. It asks each time.';
+  const reason = 'Could not read this command, so it may reach a WSL distro this project has no folder in.';
   return {
     detail: [detail, reason].join('\n\n'),
     reasons: [reason],
     reasonCodes: ['unreadable-wsl'],
+    effects: ['consent'],
     key,
     askInAuto: true,
     askInFull: true,
     unchecked: true,
     always: {
       namespace: tool,
-      commands: [{ text: command, pattern: command, coverable: false, words: command }],
+      // The parts of the text are listed so an ask or deny rule naming one still applies; none can be allowed.
+      commands: [{ text: command, pattern: command, coverable: false, words: command }, ...unreadPartEntries(command)],
       directories: [],
       paths: [],
       ungranted: [...ungranted, UNREAD_WSL_COMMAND],
@@ -1171,7 +1278,7 @@ export const bashExecute: ToolDefinition = {
     const requestedTimeout = optionalNumber(input, 'timeout');
     const timeoutMs = Math.min(Math.max(requestedTimeout ?? DEFAULT_TIMEOUT_MS, 1_000), MAX_TIMEOUT_MS);
 
-    const sandboxed = takeSandboxPlan(
+    const plan = takeSandboxPlan(
       {
         sessionId: context.sessionId,
         callId: context.callId,
@@ -1180,9 +1287,12 @@ export const bashExecute: ToolDefinition = {
         command,
       },
       sandboxOffered(context, cwd),
-      requestsUnsandboxed(input)
+      guardOffered(cwd)
     );
-    const launch = await launchCommand(command, context.roots, context.protectedPaths ?? [], cwd, { sandboxed });
+    const launch = await launchCommand(command, context.roots, context.protectedPaths ?? [], cwd, {
+      sandboxed: plan === 'full',
+      guarded: plan === 'guard',
+    });
     const startedAt = new Date().toISOString();
     let moved = false;
     try {

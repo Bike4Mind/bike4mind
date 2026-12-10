@@ -18,7 +18,7 @@ import { SUBSCRIPTION_PLANS } from '../lib/userSubscriptions/constants';
 const RULE = {
   id: 'rule-1',
   domain: 'partner.com',
-  entitlements: ['optihashi:pro'],
+  entitlements: ['acme:pro'],
   signupCredits: 150_000,
 };
 
@@ -51,7 +51,7 @@ describe('partnerRules resolver', () => {
     mockFindActiveRules.mockRejectedValueOnce(new Error('Temporary outage'));
     await expect(partnerEntitlementsForEmail('member@partner.com', true, { strict: true })).rejects.toThrow();
     await expect(partnerEntitlementsForEmail('member@partner.com', true, { strict: true })).resolves.toEqual(
-      new Set(['optihashi:pro'])
+      new Set(['acme:pro'])
     );
     await partnerEntitlementsForEmail('member@partner.com', true, { strict: true });
     expect(mockFindActiveRules).toHaveBeenCalledTimes(2);
@@ -66,7 +66,7 @@ describe('partnerRules resolver', () => {
       mockFindActiveRules.mockRejectedValueOnce(new Error('Refresh unavailable'));
       await expect(partnerEntitlementsForEmail('member@partner.com', true, { strict: true })).rejects.toThrow();
       await expect(partnerEntitlementsForEmail('member@partner.com', true, { strict: true })).resolves.toEqual(
-        new Set(['optihashi:pro'])
+        new Set(['acme:pro'])
       );
       expect(mockFindActiveRules).toHaveBeenCalledTimes(3);
     } finally {
@@ -83,7 +83,7 @@ describe('partnerRules resolver', () => {
 
   it('resolves entitlement keys for a verified matching domain', async () => {
     const keys = await partnerEntitlementsForEmail('someone@partner.com', true);
-    expect([...keys]).toEqual(['optihashi:pro']);
+    expect([...keys]).toEqual(['acme:pro']);
   });
 
   it('grants nothing when the email is unverified', async () => {
@@ -98,14 +98,14 @@ describe('partnerRules resolver', () => {
 
   it('matches the domain case-insensitively (substring after the last @)', async () => {
     const keys = await partnerEntitlementsForEmail('Someone@PARTNER.com', true);
-    expect([...keys]).toEqual(['optihashi:pro']);
+    expect([...keys]).toEqual(['acme:pro']);
   });
 
   it('signup grant reports matched=true with the per-rule credit amount', async () => {
     const grant = await partnerSignupGrantForEmail('a@partner.com', true);
     expect(grant.matched).toBe(true);
     expect(grant.signupCredits).toBe(150_000);
-    expect([...grant.entitlements]).toEqual(['optihashi:pro']);
+    expect([...grant.entitlements]).toEqual(['acme:pro']);
   });
 
   it('signup grant identifies the matched rule by id and normalized domain', async () => {

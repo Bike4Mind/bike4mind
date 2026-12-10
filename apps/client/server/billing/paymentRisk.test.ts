@@ -8,6 +8,8 @@ const mocks = vi.hoisted(() => ({
   recordStart: vi.fn(),
   recordOutcome: vi.fn(),
   countAccountsForCard: vi.fn(),
+  listAccountsForCard: vi.fn(),
+  findInternalIds: vi.fn(),
   countRecentCards: vi.fn(),
   chargesRetrieve: vi.fn(),
   postMessageToSlack: vi.fn(),
@@ -24,10 +26,15 @@ vi.mock('@bike4mind/database', () => ({
     recordStart: mocks.recordStart,
     recordOutcome: mocks.recordOutcome,
     countAccountsForCard: mocks.countAccountsForCard,
+    listAccountsForCard: mocks.listAccountsForCard,
     countRecentCards: mocks.countRecentCards,
   },
   shadowDetectionRepository: { record: mocks.recordShadowDetection },
   paymentRiskActionRepository: { claimStep: mocks.claimStep },
+}));
+vi.mock('@bike4mind/server-utils/security/internalActors', async importOriginal => ({
+  ...(await importOriginal<typeof import('@bike4mind/server-utils/security/internalActors')>()),
+  findInternalActorIds: mocks.findInternalIds,
 }));
 vi.mock('@bike4mind/utils', async importOriginal => ({
   ...(await importOriginal<typeof import('@bike4mind/utils')>()),
@@ -263,6 +270,8 @@ describe('screenPaymentOutcome', () => {
     mocks.findById.mockResolvedValue({ id: 'u1', createdAt: minutesAgo(1) });
     mocks.recordOutcome.mockResolvedValue({ attempt: recorded, changed: true });
     mocks.countAccountsForCard.mockResolvedValue(2);
+    mocks.listAccountsForCard.mockResolvedValue(['u1', 'u2']);
+    mocks.findInternalIds.mockResolvedValue(new Set());
     mocks.countRecentCards.mockResolvedValue({ userCards: 1, networkCards: 1 });
     mocks.emitMetric.mockReset();
     mocks.emitMetric.mockResolvedValue(undefined);
@@ -320,6 +329,39 @@ describe('screenPaymentOutcome', () => {
     expect(message).toContain('card used on 2 accounts');
     expect(message).toContain('100.00 USD');
     expect(message).not.toContain('fp_1');
+  });
+
+  it('records no detection for a card shared only by internal accounts', async () => {
+    mocks.findInternalIds.mockResolvedValue(new Set(['u1', 'u2']));
+
+    await screenPaymentOutcome(input, logger, now);
+
+    expect(mocks.recordShadowDetection).not.toHaveBeenCalled();
+  });
+
+  it('still records a card shared by an internal and an external account', async () => {
+    mocks.findInternalIds.mockResolvedValue(new Set(['u1']));
+
+    await screenPaymentOutcome(input, logger, now);
+
+    expect(mocks.recordShadowDetection).toHaveBeenCalledTimes(1);
+  });
+
+  it('still records when the internal-account lookup fails', async () => {
+    mocks.findInternalIds.mockRejectedValue(new Error('mongo down'));
+
+    await screenPaymentOutcome(input, logger, now);
+
+    expect(mocks.recordShadowDetection).toHaveBeenCalledTimes(1);
+  });
+
+  it('still records when the card history is too large to list', async () => {
+    mocks.listAccountsForCard.mockResolvedValue(null);
+    mocks.findInternalIds.mockResolvedValue(new Set(['u1']));
+
+    await screenPaymentOutcome(input, logger, now);
+
+    expect(mocks.recordShadowDetection).toHaveBeenCalledTimes(1);
   });
 
   it('records the alerted payment as a paymentRisk shadow detection with its Stripe ids', async () => {

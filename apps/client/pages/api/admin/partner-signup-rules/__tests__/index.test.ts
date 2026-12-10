@@ -61,7 +61,7 @@ function makeReqRes(method: string, over: ReqOverrides = {}) {
   return { req, res };
 }
 
-const validRule = { domain: 'partner.com', entitlements: ['optihashi:pro'], signupCredits: 150_000 };
+const validRule = { domain: 'partner.com', entitlements: ['meetings:pro'], signupCredits: 150_000 };
 
 describe('/api/admin/partner-signup-rules — create (POST)', () => {
   beforeEach(() => {
@@ -233,13 +233,50 @@ describe('/api/admin/partner-signup-rules - delegated admins (POST)', () => {
 
   it('refuses a settings:manage delegate with a 403 and never writes', async () => {
     const { req, res } = makeReqRes('POST', { user: DELEGATE, body: validRule });
-    await expect(handlers.post(req, res)).rejects.toThrow(/only full administrators/i);
+    await expect(handlers.post(req, res)).rejects.toThrow(/^Missing permission: identity:manage$/);
     expect(repo.create).not.toHaveBeenCalled();
   });
 
   it('lets a full admin create a rule with a managed tag', async () => {
-    const { req, res } = makeReqRes('POST', { body: { ...validRule, tags: ['optihashi:pro'] } });
+    const { req, res } = makeReqRes('POST', { body: { ...validRule, tags: ['acme:pro'] } });
     await handlers.post(req, res);
     expect(res._getStatusCode()).toBe(201);
+  });
+});
+
+describe('/api/admin/partner-signup-rules - create (POST) by an identity:manage delegate', () => {
+  const delegate = { isAdmin: false, id: 'delegate-1', adminPermissions: ['identity:manage'] };
+  const plainRule = { domain: 'partner.com', entitlements: ['meetings:pro'], signupCredits: 0 };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    repo.findByDomain.mockResolvedValue(null);
+    repo.create.mockResolvedValue({ id: 'r1', ...plainRule, enabled: true });
+  });
+
+  it('creates a rule that grants no credits, subscription, package or organization', async () => {
+    const { req, res } = makeReqRes('POST', { user: delegate, body: plainRule });
+    await handlers.post(req, res);
+    expect(res._getStatusCode()).toBe(201);
+    expect(repo.create).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    ['signup credits', { signupCredits: 100 }],
+    ['a subscription', { subscription: { priceId: SUBSCRIPTION_PLANS[0].priceId, durationMonths: 3 } }],
+    ['a grant package', { grantPackageId: 'pkg-1' }],
+    ['an organization', { organizationId: 'a'.repeat(24) }],
+  ])('refuses a rule that grants %s and never writes', async (label, extra) => {
+    const { req, res } = makeReqRes('POST', { user: delegate, body: { ...plainRule, ...extra } });
+    await expect(handlers.post(req, res)).rejects.toThrow(
+      new RegExp(`^Only full administrators can save a partner signup rule that grants ${label}$`)
+    );
+    expect(repo.create).not.toHaveBeenCalled();
+  });
+
+  it('lets a full admin create a rule that grants credits', async () => {
+    const { req, res } = makeReqRes('POST', { body: { ...plainRule, signupCredits: 100 } });
+    await handlers.post(req, res);
+    expect(repo.create).toHaveBeenCalledOnce();
   });
 });

@@ -3,16 +3,19 @@ import {
   createPartnerSignupRuleSchema,
   updatePartnerSignupRuleSchema,
   normalizeSignupRuleDomain,
+  PARTNER_RULE_FULL_ADMIN_FIELDS,
+  partnerRuleFullAdminFields,
+  partnerRuleFullAdminReason,
 } from './partnerSignupRule';
 
 describe('createPartnerSignupRuleSchema', () => {
-  const base = { domain: 'partner.com', entitlements: ['optihashi:pro'], signupCredits: 150_000 };
+  const base = { domain: 'partner.com', entitlements: ['acme:pro'], signupCredits: 150_000 };
 
   it('accepts a valid rule and defaults enabled to true', () => {
     const parsed = createPartnerSignupRuleSchema.parse(base);
     expect(parsed.enabled).toBe(true);
     expect(parsed.domain).toBe('partner.com');
-    expect(parsed.entitlements).toEqual(['optihashi:pro']);
+    expect(parsed.entitlements).toEqual(['acme:pro']);
   });
 
   it('trims tags, keeps their case, and drops duplicates', () => {
@@ -80,10 +83,10 @@ describe('createPartnerSignupRuleSchema', () => {
     const parsed = createPartnerSignupRuleSchema.parse({
       ...base,
       domain: '  PARTNER.com ',
-      entitlements: ['OptiHashi:Pro'],
+      entitlements: ['Acme:Pro'],
     });
     expect(parsed.domain).toBe('partner.com');
-    expect(parsed.entitlements).toEqual(['optihashi:pro']);
+    expect(parsed.entitlements).toEqual(['acme:pro']);
   });
 
   it('accepts multi-label domains', () => {
@@ -168,5 +171,28 @@ describe('updatePartnerSignupRuleSchema subscription', () => {
     expect(() =>
       updatePartnerSignupRuleSchema.parse({ subscription: { priceId: 'price_pro', durationMonths: 13 } })
     ).toThrow();
+  });
+});
+
+describe('partnerRuleFullAdminFields', () => {
+  it('reports nothing for a rule that grants nothing', () => {
+    expect(partnerRuleFullAdminFields({ signupCredits: 0 })).toEqual([]);
+    expect(
+      partnerRuleFullAdminFields({ signupCredits: 0, subscription: null, grantPackageId: null, organizationId: null })
+    ).toEqual([]);
+    expect(partnerRuleFullAdminReason({})).toBeNull();
+  });
+
+  it('reports each granting field, in list order', () => {
+    const rule = {
+      signupCredits: 1,
+      subscription: { priceId: 'price_x', durationMonths: 1 },
+      grantPackageId: 'pkg-1',
+      organizationId: 'a'.repeat(24),
+    };
+    expect(partnerRuleFullAdminFields(rule)).toEqual([...PARTNER_RULE_FULL_ADMIN_FIELDS]);
+    expect(partnerRuleFullAdminReason(rule)).toBe(
+      'Only full administrators can save a partner signup rule that grants signup credits, a subscription, a grant package, an organization'
+    );
   });
 });

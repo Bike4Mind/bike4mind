@@ -3,6 +3,12 @@
 Status: design with a working prototype. Nothing here is wired into the app: the prototype is
 imported only by its own tests. Decisions this document leaves open are marked **Undecided**.
 
+> **Superseded in part.** "Approve for me" no longer calls an AI judge: it asks only for a deny rule, the
+> hard floor, an ask rule, the repeat-call guard and a sandbox escape, and runs everything else. Every
+> judge cell, "Judge" decider and judge-settled outcome for Approve for me below describes the earlier
+> design; the mode tables in section 2 are current.
+
+
 Desktop decides, before every tool call, whether to run it, ask the user, or refuse it. That
 decision is correct today but hard to follow: it is spread over four files and steered by flags that
 interact. This document maps the current logic, proposes a single decision function over a small
@@ -38,7 +44,7 @@ today's prompt into its input) and `decideShadow.ts` (runs both orders side by s
 | Chat allowances | `ApprovalGate` | an answer for the exact call, remembered sub-command patterns, a remembered command shape, allowed folders |
 | Mode | the conversation | Ask, Approve for me (`auto`), Full access |
 | Repeat-call guard | `DoomLoopTracker` | the same effectful call three times in a row |
-| Judge | `permissions/approvalJudge.ts`, `judgeBreaker.ts` | allow or ask for a call Approve for me would otherwise ask about |
+| Judge | `permissions/approvalJudge.ts`, `judgeBreaker.ts` | not consulted by `awaitApproval` any more; Approve for me no longer calls it, and removing it is a follow-up |
 
 ### 2.2 Order
 
@@ -56,7 +62,7 @@ today's prompt into its input) and `decideShadow.ts` (runs both orders side by s
 | 7 | "Allow in this chat": the exact call; or every sub-command by pattern; or the command's shape. Skipped for `irreversible`, `allowOnce` and a call an ask rule names | runs |
 | 8 | Per part (`decideParts`), only when the prompt is `byPart` or `byPartWithRules`: each sub-command is covered by a rule, a pattern or the mode, and every outside folder is covered. A sub-command marked `needsRule` (it has a reason of its own, or the tool does not vouch for it as a readable read) is covered by a rule only | runs |
 | 9 | Mode (`autoApproves`) | see 2.3 |
-| 10 | Judge, in Approve for me only, and only when no rule, floor, loop or `irreversible` holds and `onlyTheAppMayAnswer` is false | allow runs the call; anything else asks |
+| 10 | Approve for me only, with no judge call: no ask rule, floor, loop or `irreversible` holds, and the call does not leave the sandbox (`sandbox-escape`). The critical list is in `permissions/criticalAsks.ts` | runs |
 | 11 | Card | the user answers |
 
 ### 2.3 Outcome of the mode step
@@ -65,10 +71,10 @@ today's prompt into its input) and `decideShadow.ts` (runs both orders side by s
 |---|---|---|---|
 | No prompt (a read the tool does not gate) | runs | runs | runs |
 | Prompt with no flag | asks | runs | runs |
-| A folder outside the granted ones that the command may write in | asks | judge | runs |
-| `askInAuto` only | asks | judge | runs |
-| `askInFull`, every Full access stop is one the judge may weigh, and `unchecked` | asks | judge | asks |
-| `askInFull` otherwise | asks | asks | asks |
+| A folder outside the granted ones that the command may write in | asks | runs | runs |
+| `askInAuto` only | asks | runs | runs |
+| `askInFull`, every Full access stop is one the judge may weigh, and `unchecked` | asks | runs | asks |
+| `askInFull` otherwise | asks | runs, unless it leaves the sandbox (step 10) | asks |
 | Held by the floor, or `irreversible` | asks | asks | asks |
 | Repeat-call guard fired and the call is not `repeatSafe` | - | asks | - |
 
@@ -76,9 +82,8 @@ today's prompt into its input) and `decideShadow.ts` (runs both orders side by s
 
 A reason belongs to the script, not to a sub-command, so one reason anywhere switches the whole
 script from step 8 to step 9. Which reasons stop which mode is decided per call inside
-`shellApproval`, read again by the floor (`stopCodes.full`), again by the judge
-(`JUDGED_FULL_STOPS`) and again when the card is worded (`modeAskReason`,
-`fullAccessStopReasons`). Three comments ask that these stay in sync. A change to one layer has to
+`shellApproval`, read again by the floor (`stopCodes.full`) and again when the card is worded
+(`modeAskReason`, `fullAccessStopReasons`). Comments ask that these stay in sync. A change to one layer has to
 be re-derived against the others, which is where the recent fixes went.
 
 ## 3. The model
@@ -110,6 +115,7 @@ The set is closed: a new reason to stop must be one of these or a deliberate add
 | `unverifiable` | The app cannot read what the command does | `unreadable`, `unfollowable`, `git-unlisted` |
 | `consent` | The risk is not one a mode is a decision about | `git-signing`, `unreadable-wsl`, `askInFull` with no floor code (a signed-in site) |
 | `escape` | Runs outside the sandbox the conversation is in | `sandbox-escape` |
+| `identity` | Acts as the user on a site they are signed in to; Approve for me and Ask mode ask once per site per chat, Full access runs | `signed-in-site` |
 | `protected` | A hard-floor item | every hard-floor code |
 | `irreversible` | Cannot be undone | `irreversible` |
 | `refused` | On the refuse list | `refused` |
@@ -246,6 +252,7 @@ to no effect. "Part" means the code can be placed on the sub-command that caused
 | `unreadable` | `unverifiable` | call |
 | `unreadable-wsl` | `consent` | call |
 | `sandbox-escape` | `escape`, `once` | call |
+| `signed-in-site` | `identity` | exact call |
 | `outside-folders` | `write-outside` | one folder part per folder |
 | `irreversible` | `irreversible` | call |
 | `delete-outside-folders` | `protected` | call |
@@ -285,7 +292,6 @@ gains a step and an effect per part and keeps the code as the finer label beneat
 | `irreversible` | the `irreversible` effect |
 | `allowOnce` | `once` on the part |
 | `repeatSafe` | the `read` effect |
-| `onlyTheAppMayAnswer`, `JUDGED_FULL_STOPS` | gone: the `judge` cells of the table |
 | `autoApproves`, `modeCovers`, `decideParts` | gone: `decide` |
 | `modeAskReason`, `fullAccessStopReasons`, `stoppingCodes` | gone: the card and the log read the asked parts |
 | `unchecked` | kept as a diagnostic for the log; no decision reads it |

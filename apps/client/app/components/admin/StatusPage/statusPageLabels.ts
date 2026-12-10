@@ -160,6 +160,10 @@ export const needsEgress = (product: Pick<StatusProduct, 'hosting' | 'monitoring
   (product.monitoring === 'contract' || product.monitoring === 'static') &&
   !product.egress;
 
+/** Mirrors `lacksDependency` in server/admin/statusPage/products.ts: such a product cannot be saved or published. */
+export const lacksDependency = (product: Pick<StatusProduct, 'hosting' | 'monitoring' | 'dependsOn'>): boolean =>
+  product.hosting === 'hub' && product.monitoring === 'derived' && (product.dependsOn ?? []).length === 0;
+
 export function productStateChip(product: Pick<StatusProduct, 'lifecycle' | 'retiredAt'>): {
   label: string;
   tone: AdminStatusTone;

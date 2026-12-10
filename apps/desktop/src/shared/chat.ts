@@ -1089,6 +1089,18 @@ export interface ChatContextBoundary {
   kind: 'clear' | 'compact';
   /** Set when the conversation compacted itself at its context limit rather than on `/compact`. */
   automatic?: boolean;
+  /**
+   * Compact only: the first of the latest turns kept verbatim instead of summarised. Those turns
+   * sit just before this marker in the message list and are sent right after it - see
+   * messagesSinceBoundary. Absent when nothing was kept.
+   */
+  keptFrom?: string;
+  /**
+   * Compact only: what the user typed before this point, verbatim and oldest first, carried
+   * forward from every earlier compaction. Written by the app, never by the summariser, so a
+   * standing instruction cannot be paraphrased away. See compaction.carriedUserMessages.
+   */
+  userMessages?: string[];
 }
 
 /** Index of the most recent boundary marker, or -1 when the conversation has none. */
@@ -1106,10 +1118,18 @@ export function lastBoundaryIndex(messages: readonly ChatMessage[]): number {
  * The marker is INCLUSIVE and a later boundary supersedes an earlier one, which is what makes
  * compacting a compacted conversation work without any bookkeeping: the scan only ever finds
  * the last marker, and everything the previous summary stood for is already behind it.
+ *
+ * A compaction that kept its latest turns (boundary.keptFrom) moves them to just after the
+ * marker: they come after the summary in time, and the summary does not cover them.
  */
 export function messagesSinceBoundary(messages: readonly ChatMessage[]): readonly ChatMessage[] {
   const index = lastBoundaryIndex(messages);
-  return index < 0 ? messages : messages.slice(index);
+  if (index < 0) return messages;
+  const marker = messages[index]!;
+  const keptFrom = marker.boundary?.keptFrom;
+  const kept = keptFrom === undefined ? -1 : messages.findIndex(message => message.id === keptFrom);
+  if (kept < 0 || kept >= index) return messages.slice(index);
+  return [marker, ...messages.slice(kept, index), ...messages.slice(index + 1)];
 }
 
 /** Which skill a user turn ran. See ChatMessage.skill. */
@@ -1527,6 +1547,8 @@ export type ChatApprovalMode = 'ask' | 'auto' | 'full';
 /** The Settings switch for running shell commands in the macOS sandbox; `available` is false off macOS. */
 export interface ShellSandboxSetting {
   enabled: boolean;
+  /** False until the user chooses; then Approve for me turns the sandbox on and other modes leave it off. */
+  explicit: boolean;
   available: boolean;
 }
 
@@ -1706,6 +1728,11 @@ interface ChatSessionMeta {
   archived?: boolean;
   /** Explicit consent to copy this session and its pages into the rebuildable local index. */
   historyEnabled?: boolean;
+  /**
+   * The Studio production this session directs (the Direct button). Every turn offers the production tools and
+   * carries the director context, as a web notebook with productionCompositionId does. Write-once, at creation.
+   */
+  productionId?: string;
 }
 
 /** A session without its messages - what the sidebar needs, so a long thread is not loaded to list it. */
