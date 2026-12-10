@@ -137,7 +137,7 @@ describe('metric adapters', () => {
         { model: 'model-x', avgCredits: 12.5, avgDuration: null, successRate: '2/2' },
         { model: 'model-y', avgCredits: null, avgDuration: null, successRate: '0/2' },
       ])
-    ).toEqual([{ kind: 'credits', model: 'model-x', value: 12.5, unit: 'credits', threshold: 60 }]);
+    ).toEqual([{ kind: 'credits', model: 'model-x', value: 12.5, unit: 'credits', threshold: 75 }]);
   });
 
   it('keeps the credits threshold in step with apps/client/e2e/helpers/slack.ts', () => {
