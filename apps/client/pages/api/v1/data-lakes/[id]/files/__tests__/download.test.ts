@@ -60,7 +60,9 @@ vi.mock('@bike4mind/server-utils/files/loadAccessibleFabFile', () => ({
   buildFabFileAdapter: () => ({ db: {}, storage: { generateSignedUrl: mockSign } }),
 }));
 vi.mock('@server/dataLakes/lakeMembershipWrite', () => ({ lakeAccessDb: {} }));
-vi.mock('@bike4mind/database', () => ({
+vi.mock('@bike4mind/database', async () => ({
+  isExcludedSessionSummary: (await vi.importActual<typeof import('@bike4mind/database')>('@bike4mind/database'))
+    .isExcludedSessionSummary,
   adminSettingsRepository: {},
   lakeAccessEventRepository: {},
   fabFileRepository: { findById: mockFindFile },
@@ -154,12 +156,14 @@ describe('GET /api/v1/data-lakes/{id}/files/{file_id}/download', () => {
     expect(body.download_url).toBeNull();
     expect(body.download_url_expires_at).toBeNull();
     expect(mockSign).not.toHaveBeenCalled();
+    expect(mockRecordAccess).not.toHaveBeenCalled();
   });
 
   it.each([
     ['not a member of this lake', memberFile({ tags: [{ name: 'datalake:other' }] })],
     ['deleted', memberFile({ deletedAt: new Date() })],
     ['archived', memberFile({ archivedAt: new Date() })],
+    ['an uncurated session summary', memberFile({ sessionId: 's1' })],
     ['missing', null],
   ])('answers 404 for a file that is %s, without signing', async (_label, file) => {
     mockFindFile.mockResolvedValueOnce(file);

@@ -54,6 +54,7 @@ import {
   buildFabFileSearchQuery,
   buildLakeArms,
   buildOwnershipConditions,
+  buildSessionSummaryExclusionFilter,
   escapeRegex,
   type FabFileSearchParams,
 } from '../../queries/fabFileSearchQuery';
@@ -1279,15 +1280,15 @@ export class FabFileRepository extends BaseRepository<IFabFileDocument> implemen
   }
 
   /**
-   * See IFabFileRepository.findLakeMemberPage. The membership filter is itself a top-level `$or`, so
-   * nothing here may spread a second one beside it.
+   * See IFabFileRepository.findLakeMemberPage. The membership filter and the browse's session-summary
+   * exclusion are each a top-level `$or`, so they are `$and`-ed; spreading both would drop one.
    */
   async findLakeMemberPage(scope: DataLakeMembershipScope, { afterId, limit }: { afterId?: string; limit: number }) {
     if (afterId !== undefined && !mongoose.isObjectIdOrHexString(afterId)) return { data: [], hasMore: false };
 
     const result = await this.fabFileModel
       .find({
-        ...buildDataLakeMembershipFilter(scope),
+        $and: [buildDataLakeMembershipFilter(scope), buildSessionSummaryExclusionFilter()],
         deletedAt: null,
         archivedAt: null,
         ...(afterId !== undefined && { _id: { $gt: convertId(afterId) } }),

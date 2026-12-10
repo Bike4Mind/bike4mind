@@ -1,7 +1,7 @@
 import type { AccessContext } from '@bike4mind/common';
 import type { Logger } from '@bike4mind/observability';
 import { dataLakeService } from '@bike4mind/services';
-import { fabFileRepository } from '@bike4mind/database';
+import { fabFileRepository, isExcludedSessionSummary } from '@bike4mind/database';
 import { NotFoundError } from '@bike4mind/server-utils/utils/errors';
 import { toObjectIdString } from '@bike4mind/server-utils/utils/objectId';
 import { lakeAccessDb } from './lakeMembershipWrite';
@@ -22,11 +22,13 @@ export function fileIdOrNotFound(rawFileId: string): string {
 export async function loadLakeMemberFile(lakeIdOrSlug: string, rawFileId: string, ctx: AccessContext, logger: Logger) {
   const lake = await dataLakeService.assertLakeAccess(lakeIdOrSlug, ctx, { db: lakeAccessDb, logger });
   const file = await fabFileRepository.findById(fileIdOrNotFound(rawFileId));
-  // Deleted and archived files are out of every search, so they are not members.
+  // Deleted, archived and uncurated session-summary files are out of the lake's browse and file list,
+  // so they are not members here either.
   const isMember =
     !!file &&
     !file.deletedAt &&
     !file.archivedAt &&
+    !isExcludedSessionSummary(file) &&
     dataLakeService.satisfiesMembershipScope(dataLakeService.resolveLakeMembershipScope(lake), file);
   if (!file || !isMember) throw new NotFoundError('File not found');
   return { lake, file };

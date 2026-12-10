@@ -1341,8 +1341,8 @@ export interface IFabFileRepository extends IBaseRepository<IFabFileDocument> {
   ): Promise<{ data: IFabFileDocument[]; hasMore: boolean }>;
   /**
    * One ascending-by-`_id` page of a lake's live members (not deleted, not archived), resuming
-   * strictly after `afterId`. Same membership and liveness as the Data Lake viewer's browse, so
-   * pending uploads are listed. Projects the summary fields plus the per-file index state
+   * strictly after `afterId`. Same membership, liveness and session-summary exclusion as the Data
+   * Lake viewer's browse, so pending uploads are listed. Projects the summary fields plus the per-file index state
    * `classifyIngestionStatus` reads. A malformed `afterId` returns an empty page.
    */
   findLakeMemberPage(

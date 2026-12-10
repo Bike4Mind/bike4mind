@@ -123,6 +123,7 @@ describe('GET /api/v1/data-lakes/{id}/files', () => {
       hasMore: true,
     });
     const first = await run({ limit: '2' });
+    expect(first.getHeader('Cache-Control')).toBe('private, no-store');
     expect(first._getStatusCode()).toBe(200);
     const body = first._getJSONData();
     expect(ListDataLakeFilesResponseSchema.safeParse(body).success).toBe(true);

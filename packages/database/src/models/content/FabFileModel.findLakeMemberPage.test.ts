@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { KnowledgeType, type DataLakeMembershipScope } from '@bike4mind/common';
 import { FabFile, fabFileRepository } from './FabFileModel';
+import { buildSessionSummaryExclusionFilter, isExcludedSessionSummary } from '../../queries/fabFileSearchQuery';
 import { setupMongoTest } from '../../__test__/utils';
 
 const CREATOR = 'creator-1';
@@ -45,6 +46,12 @@ const seedMembership = async () => {
   await makeFile({ fileName: 'deleted.txt', tags: ['datalake:books'], deleted: true });
   await makeFile({ fileName: 'archived.txt', tags: ['datalake:books'], archived: true });
   await makeFile({ fileName: 'other-lake.txt', tags: ['datalake:papers', 'papers:x'] });
+  await makeFile({ fileName: 'session.txt', tags: ['datalake:books'], extra: { sessionId: 'session-1' } });
+  await makeFile({
+    fileName: 'session-curated.txt',
+    tags: ['datalake:books', 'curated-notebook'],
+    extra: { sessionId: 'session-2' },
+  });
 };
 
 describe('FabFileRepository.findLakeMemberPage', () => {
@@ -55,7 +62,13 @@ describe('FabFileRepository.findLakeMemberPage', () => {
 
     const page = await fabFileRepository.findLakeMemberPage(owned, { limit: 50 });
 
-    expect(names(page)).toEqual(['meta-by-other.txt', 'meta.txt', 'pending.txt', 'prefix-owned.txt']);
+    expect(names(page)).toEqual([
+      'meta-by-other.txt',
+      'meta.txt',
+      'pending.txt',
+      'prefix-owned.txt',
+      'session-curated.txt',
+    ]);
     expect(page.hasMore).toBe(false);
   });
 
@@ -70,6 +83,7 @@ describe('FabFileRepository.findLakeMemberPage', () => {
       'pending.txt',
       'prefix-owned.txt',
       'prefix-stranger.txt',
+      'session-curated.txt',
     ]);
   });
 
@@ -148,5 +162,23 @@ describe('FabFileRepository.findLakeMemberPage', () => {
 
     expect(names(page)).toEqual(browse.data.map(f => f.fileName).sort());
     expect(page.data).toHaveLength(browse.total);
+  });
+
+  it('keeps isExcludedSessionSummary in step with the session-summary filter', async () => {
+    await makeFile({ fileName: 'no-session.txt' });
+    await makeFile({ fileName: 'null-session.txt', extra: { sessionId: null } });
+    await makeFile({ fileName: 'session.txt', tags: ['other'], extra: { sessionId: 'session-1' } });
+    await makeFile({ fileName: 'session-curated.txt', tags: ['curated-notebook'], extra: { sessionId: 'session-2' } });
+
+    const all = await FabFile.find({}).lean();
+    const kept = await FabFile.find(buildSessionSummaryExclusionFilter()).lean();
+
+    expect(kept.map(f => f.fileName).sort()).toEqual(['no-session.txt', 'null-session.txt', 'session-curated.txt']);
+    expect(
+      all
+        .filter(f => !isExcludedSessionSummary(f))
+        .map(f => f.fileName)
+        .sort()
+    ).toEqual(kept.map(f => f.fileName).sort());
   });
 });

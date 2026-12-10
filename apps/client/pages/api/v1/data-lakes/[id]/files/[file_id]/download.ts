@@ -32,24 +32,27 @@ const handler = nextRouteForContract(getDataLakeFileDownloadContract, {
       ctx,
       req.logger
     );
-    const signed = await fabFilesService.generateSignedUrl(file, buildFabFileAdapter(req));
+    const body = toPublicFile(await fabFilesService.generateSignedUrl(file, buildFabFileAdapter(req)));
 
-    // Best-effort: recordLakeAccessEvent never rethrows for a member read.
-    await dataLakeService.recordLakeAccessEvent(
-      lakeAccessEventRepository,
-      {
-        ...resolveAuditPrincipal(req.user, req.apiKeyInfo),
-        organizationId: normalizeId(req.user.organizationId),
-        resolvedLakeIds: [lake.id],
-        fileIds: [file.id],
-        surface: 'data-lake-api-v1-file-download',
-      },
-      req.logger,
-      adminSettingsRepository
-    );
+    // Audited only when a URL was issued: a file still moderating returns metadata the status GET
+    // already serves unaudited. Best-effort: recordLakeAccessEvent never rethrows for a member read.
+    if (body.download_url) {
+      await dataLakeService.recordLakeAccessEvent(
+        lakeAccessEventRepository,
+        {
+          ...resolveAuditPrincipal(req.user, req.apiKeyInfo),
+          organizationId: normalizeId(req.user.organizationId),
+          resolvedLakeIds: [lake.id],
+          fileIds: [file.id],
+          surface: 'data-lake-api-v1-file-download',
+        },
+        req.logger,
+        adminSettingsRepository
+      );
+    }
 
     res.setHeader('Cache-Control', 'private, no-store');
-    return res.json(toPublicFile(signed));
+    return res.json(body);
   });
 
 export default handler;

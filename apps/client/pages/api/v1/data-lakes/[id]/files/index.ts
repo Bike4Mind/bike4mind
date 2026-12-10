@@ -73,6 +73,7 @@ const handler = nextRouteForContract(listDataLakeFilesContract, {
       data,
       next_cursor: page.hasMore && lastId ? encodeCursor(cursorScope, String(lastId)) : null,
     };
+    res.setHeader('Cache-Control', 'private, no-store');
     return res.json(body);
   });
 
