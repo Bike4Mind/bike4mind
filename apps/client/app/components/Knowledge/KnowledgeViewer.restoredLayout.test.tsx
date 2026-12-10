@@ -277,6 +277,18 @@ describe('KnowledgeViewer pane restored on page load', () => {
     expect(screen.queryByTestId(RESTORING_TESTID)).toBeNull();
   });
 
+  it('keeps the empty state when the route names an optimistic notebook that will never be opened', async () => {
+    await reloadWithStoredLayout('vertical');
+    h.currentSessionId = null;
+    h.currentSession = null;
+
+    render(ui(settledClient('session-A'), { routeSessionId: 'optimistic-session-1' }));
+    await act(async () => {});
+
+    expect(screen.getByTestId(EMPTY_STATE_TESTID)).toBeTruthy();
+    expect(screen.queryByTestId(RESTORING_TESTID)).toBeNull();
+  });
+
   it('closes the pane once the sources settle with nothing, after the loading state', async () => {
     await reloadWithStoredLayout('vertical');
     h.currentSession = null;

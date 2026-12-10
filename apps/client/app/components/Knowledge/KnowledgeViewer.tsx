@@ -7,6 +7,7 @@ has a dedicated viewer; a retired in-chat QuestMaster plan tab shows the legacy 
 import HighlightedCode from '@client/app/components/common/HighlightedCode';
 import React, { useEffect, useMemo, useState, useCallback, useRef, useSyncExternalStore } from 'react';
 import { downloadData } from '@client/app/utils/download';
+import { isOptimisticId } from '@client/app/utils/llm';
 import { inlineBlessedScripts } from '@client/app/utils/inlineBlessedScripts';
 import {
   useSessions,
@@ -1529,8 +1530,10 @@ const KnowledgeViewer: React.FC<KnowledgeViewerProps> = ({
     // A restored pane waits on the notebook's sources (the auto-hide effect above clears the flag once
     // they settle), so show a spinner rather than claim the notebook is empty. Without a session id
     // nothing loads and the flag never clears, so that case keeps the empty state. On a reload the
-    // route id is known before the context's id, so it counts too.
-    const isRestoring = layoutRestoredOnLoad && autoHideOnEmpty && !!(currentSessionId ?? routeSessionId);
+    // route id is known before the context's id, so it counts too - except an optimistic id, which
+    // is never fetched or opened, so nothing would ever clear the flag.
+    const pendingRouteSessionId = isOptimisticId(routeSessionId) ? null : routeSessionId;
+    const isRestoring = layoutRestoredOnLoad && autoHideOnEmpty && !!(currentSessionId ?? pendingRouteSessionId);
     return (
       <Stack
         className="knowledge-viewer-container"
