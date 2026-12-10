@@ -22,6 +22,8 @@ vi.mock('@client/app/utils/grantPackageAPICalls', async importOriginal => ({
         totalCap: null,
         dailyCap: 10,
         redeemedTotal: 0,
+        entitlements: ['partner:pro'],
+        tags: ['spring-cohort'],
       },
     ],
     meta: { totalPages: 1 },
@@ -53,6 +55,17 @@ describe('ApplyPackageDialog', () => {
     expect(confirm()).toBeDisabled();
     pickReason();
     expect(confirm()).toBeEnabled();
+  });
+
+  it('shows what the picked package grants, in the picker and below it', async () => {
+    setup();
+    fireEvent.click(screen.getByTestId('apply-package-select'));
+    expect(await screen.findByTestId('apply-package-select-grants-pk1')).toHaveTextContent(
+      'Grants entitlements: partner:pro; tags: spring-cohort'
+    );
+    fireEvent.click(screen.getByTestId('apply-package-select-option-pk1'));
+    expect(await screen.findByTestId('apply-package-grants-entitlement-partner:pro')).toBeInTheDocument();
+    expect(screen.getByTestId('apply-package-grants-tag-spring-cohort')).toBeInTheDocument();
   });
 
   it('posts the package with the composed reason, then closes', async () => {

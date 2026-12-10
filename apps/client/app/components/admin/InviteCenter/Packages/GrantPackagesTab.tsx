@@ -17,6 +17,7 @@ import {
   type GrantPackageRow,
 } from '@client/app/utils/grantPackageAPICalls';
 import { getErrorMessage } from '@client/app/utils/error';
+import { GrantPackageGrants } from '../shared/GrantPackageGrants';
 import { GrantPackageFormModal } from './GrantPackageFormModal';
 import { capState } from './capState';
 
@@ -40,6 +41,44 @@ const columns: DataColumn<GrantPackageRow>[] = [
     ),
   },
   { id: 'credits', label: 'Credits', numeric: true, width: '5.5rem', render: row => formatCount(row.credits) },
+  {
+    id: 'grants',
+    label: 'Grants',
+    width: '14rem',
+    render: row => <GrantPackageGrants pkg={row} testId={`grant-package-grants-${row.id}`} />,
+  },
+  {
+    id: 'storage',
+    label: 'Storage',
+    numeric: true,
+    width: '6rem',
+    render: row => (
+      <span data-testid={`grant-package-storage-${row.id}`}>
+        {row.storageMb != null ? `${formatCount(row.storageMb)} MB` : 'Default'}
+      </span>
+    ),
+  },
+  {
+    id: 'landing',
+    label: 'Landing',
+    width: '9rem',
+    render: row => <span data-testid={`grant-package-landing-${row.id}`}>{row.landingPath || 'Default'}</span>,
+  },
+  {
+    id: 'assignable',
+    label: 'Assignable',
+    width: '8rem',
+    render: row =>
+      row.inviterDefaultPendingCap != null ? (
+        <Tooltip title="Can be assigned to inviters; each new assignment starts with this many open invites">
+          <Chip size="sm" variant="soft" color="success" data-testid={`grant-package-assignable-${row.id}`}>
+            Inviters: {formatCount(row.inviterDefaultPendingCap)}
+          </Chip>
+        </Tooltip>
+      ) : (
+        <span data-testid={`grant-package-not-assignable-${row.id}`}>-</span>
+      ),
+  },
   {
     id: 'total',
     label: 'Redeemed',
@@ -186,7 +225,7 @@ const GrantPackagesTab = ({ embedded = false }: { embedded?: boolean }) => {
         columns={columns}
         getRowId={row => row.id}
         label="Grant packages"
-        minWidth="72rem"
+        minWidth="116rem"
         loading={isPending}
         error={error ? getErrorMessage(error) : undefined}
         onRetry={() => void refetch()}

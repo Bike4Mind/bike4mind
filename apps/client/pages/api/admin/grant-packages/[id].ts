@@ -3,7 +3,14 @@ import { asyncHandler } from '@server/middlewares/asyncHandler';
 import { BadRequestError } from '@bike4mind/server-utils/utils/errors';
 import { NotFoundError } from '@bike4mind/utils';
 import { grantPackageRepository, withTransaction } from '@bike4mind/database';
-import { ApiKeyScope, updateGrantPackageSchema, updateRequiresGrantReason, type AuditChange } from '@bike4mind/common';
+import {
+  ApiKeyScope,
+  grantPackageUserTags,
+  updateGrantPackageSchema,
+  updateRequiresGrantReason,
+  type AuditChange,
+} from '@bike4mind/common';
+import { assertKnownEntitlements } from '@bike4mind/server-utils/entitlements/partnerRules';
 import {
   loadCreditGrantPolicy,
   parseAdminActionReason,
@@ -36,6 +43,7 @@ const handler = adminApi({
     } catch (error) {
       toBadRequest(error);
     }
+    if (data.entitlements) assertKnownEntitlements(data.entitlements);
 
     const stored = await grantPackageRepository.findById(id);
     if (!stored) throw new NotFoundError('Grant package not found');
@@ -61,10 +69,12 @@ const handler = adminApi({
 
     const updated = await withTransaction(async () => {
       // Read in the transaction, so a concurrent edit conflicts instead of being judged against a stale package.
-      if ('tags' in data) {
+      if ('tags' in data || 'entitlements' in data) {
         const current = await grantPackageRepository.findById(id);
-        assertCanChangeManagedTags(req.user, current?.tags, data.tags);
-        await assertCanChangeLakeGateTagsBetween(req.user, current?.tags, data.tags);
+        const before = grantPackageUserTags({ tags: current?.tags, entitlements: current?.entitlements });
+        const next = grantPackageUserTags({ ...current, ...data });
+        assertCanChangeManagedTags(req.user, before, next);
+        await assertCanChangeLakeGateTagsBetween(req.user, before, next);
       }
       const pkg = await grantPackageRepository.updatePackage(id, reason ? { ...data, reason } : data);
       if (!pkg) throw new NotFoundError('Grant package not found');

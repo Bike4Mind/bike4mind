@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import type { GrantPackageRefusalReason } from '../types/entities/GrantPackageTypes';
 import { sanitizeLandingPath } from '../utils/landingPath';
+import { entitlementKeysSchema } from './partnerSignupRule';
 
 export const MAX_INVITER_PENDING_CAP = 1000;
 
@@ -11,6 +12,8 @@ export const grantPackageInputSchema = z.object({
   credits: z.number().int().min(0),
   storageMb: z.number().int().min(1).nullable().optional(),
   tags: z.array(z.string().trim().min(1).max(100)).max(20).optional(),
+  /** Entitlement keys the invitee is granted; merged into the user's tags, which the resolver reads as keys. */
+  entitlements: entitlementKeysSchema.transform(keys => [...new Set(keys)]).optional(),
   totalCap: capSchema,
   dailyCap: capSchema,
   active: z.boolean().optional(),
@@ -46,6 +49,22 @@ export const grantPackageInviterCapConflict = (pkg: {
 export const GRANT_PACKAGE_CAPS_CONFLICT_MESSAGE = 'dailyCap: must not exceed totalCap';
 
 export type GrantPackageInput = z.infer<typeof grantPackageInputSchema>;
+
+/**
+ * The tags a package adds to an account: its tags, then its entitlement keys. Every apply path and the
+ * seed guard read this, so a package's entitlements are granted and checked wherever its tags are.
+ * Tags keep their exact spelling (role gates match exactly); a key already held as a tag in any case is
+ * not repeated, since the resolver compares case-folded.
+ */
+export const grantPackageUserTags = (pkg: {
+  tags?: readonly string[] | null;
+  entitlements?: readonly string[] | null;
+}): string[] => {
+  const tags = [...new Set((pkg.tags ?? []).map(tag => tag.trim()).filter(Boolean))];
+  const held = new Set(tags.map(tag => tag.toLowerCase()));
+  const keys = (pkg.entitlements ?? []).map(key => key.trim().toLowerCase()).filter(key => key && !held.has(key));
+  return [...tags, ...new Set(keys)];
+};
 
 /** Admin create body; `reason` is validated separately, since only a large grant requires one. */
 export const createGrantPackageSchema = grantPackageInputSchema.omit({ reason: true }).strict();

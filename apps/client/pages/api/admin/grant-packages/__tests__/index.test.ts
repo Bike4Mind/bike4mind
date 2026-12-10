@@ -48,6 +48,7 @@ vi.mock('@bike4mind/server-utils/utils/adminAudit', async importOriginal => ({
   }),
 }));
 
+import { KNOWN_ENTITLEMENT_KEYS } from '@bike4mind/server-utils/lib/entitlements/registry';
 import '@pages/api/admin/grant-packages/index';
 import '@pages/api/admin/grant-packages/[id]';
 
@@ -169,6 +170,39 @@ describe('/api/admin/grant-packages (POST) managed tags', () => {
     await handlers.post(req, res);
     expect(res._getStatusCode()).toBe(201);
     expect(repo.create).toHaveBeenCalledWith(expect.objectContaining({ tags: ['Developer'] }));
+  });
+});
+
+describe('/api/admin/grant-packages (POST) entitlements', () => {
+  const key = KNOWN_ENTITLEMENT_KEYS[0];
+  beforeEach(() => {
+    vi.clearAllMocks();
+    repo.create.mockImplementation(async input => ({ id: 'p1', redeemedTotal: 0, capHits: 0, active: true, ...input }));
+  });
+
+  it('stores and audits known entitlement keys from a full admin', async () => {
+    const { req, res } = makeReqRes('POST', {
+      body: { ...small, entitlements: [key.toUpperCase()], tags: ['cohort'] },
+    });
+    await handlers.post(req, res);
+    expect(res._getStatusCode()).toBe(201);
+    expect(repo.create).toHaveBeenCalledWith(expect.objectContaining({ entitlements: [key], tags: ['cohort'] }));
+    expect(audit).toHaveBeenCalledWith(
+      req,
+      expect.objectContaining({ details: expect.objectContaining({ entitlements: [key], tags: ['cohort'] }) })
+    );
+  });
+
+  it('refuses an unknown entitlement key with a 400 and never writes', async () => {
+    const { req, res } = makeReqRes('POST', { body: { ...small, entitlements: ['partner:typo'] } });
+    await expect(handlers.post(req, res)).rejects.toThrow(/Unknown entitlement key\(s\): partner:typo/);
+    expect(repo.create).not.toHaveBeenCalled();
+  });
+
+  it('refuses entitlement keys from a delegated admin, as managed tags', async () => {
+    const { req, res } = makeReqRes('POST', { user: DELEGATE, body: { ...small, entitlements: [key] } });
+    await expect(handlers.post(req, res)).rejects.toThrow(/full administrators/i);
+    expect(repo.create).not.toHaveBeenCalled();
   });
 });
 
@@ -356,6 +390,55 @@ describe('/api/admin/grant-packages/[id] (PATCH)', () => {
       body: { active: false },
     });
     await expect(handlers.patch(req, res)).rejects.toThrow(/missing permission/i);
+  });
+
+  describe('entitlements', () => {
+    const key = KNOWN_ENTITLEMENT_KEYS[0];
+
+    it('audits an entitlements change', async () => {
+      const { req, res } = makeReqRes('PATCH', { query: { id: 'p1' }, body: { entitlements: [key] } });
+      await handlers.patch(req, res);
+      expect(res._getStatusCode()).toBe(200);
+      expect(repo.updatePackage).toHaveBeenCalledWith('p1', { entitlements: [key] });
+      expect(audit).toHaveBeenCalledWith(
+        req,
+        expect.objectContaining({ changes: [{ field: 'entitlements', before: null, after: [key] }] })
+      );
+    });
+
+    it('refuses an unknown entitlement key before reading the package', async () => {
+      const { req, res } = makeReqRes('PATCH', { query: { id: 'p1' }, body: { entitlements: ['partner:typo'] } });
+      await expect(handlers.patch(req, res)).rejects.toThrow(/Unknown entitlement key/);
+      expect(repo.findById).not.toHaveBeenCalled();
+      expect(repo.updatePackage).not.toHaveBeenCalled();
+    });
+
+    it('refuses a delegated admin adding or removing an entitlement', async () => {
+      for (const [before, after] of [
+        [[], [key]],
+        [[key], []],
+      ]) {
+        repo.findById.mockResolvedValue({ ...stored, entitlements: before });
+        const { req, res } = makeReqRes('PATCH', {
+          user: DELEGATE,
+          query: { id: 'p1' },
+          body: { entitlements: after },
+        });
+        await expect(handlers.patch(req, res)).rejects.toThrow(/full administrators/i);
+      }
+      expect(repo.updatePackage).not.toHaveBeenCalled();
+    });
+
+    it('lets a delegated admin edit tags on a package whose entitlements stay the same', async () => {
+      repo.findById.mockResolvedValue({ ...stored, tags: ['beta-cohort'], entitlements: [key] });
+      const { req, res } = makeReqRes('PATCH', {
+        user: DELEGATE,
+        query: { id: 'p1' },
+        body: { tags: ['alpha-cohort'], entitlements: [key] },
+      });
+      await handlers.patch(req, res);
+      expect(res._getStatusCode()).toBe(200);
+    });
   });
 
   describe('managed tags', () => {
