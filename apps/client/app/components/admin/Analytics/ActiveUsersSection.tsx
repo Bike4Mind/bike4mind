@@ -18,6 +18,7 @@ import type { ActiveUserCounts, ActiveUsersDay, AnalyticsOverview } from '@clien
 import { DataTable, SegmentedControl, type DataColumn } from '../shared';
 import { AnalyticsSection } from './AnalyticsSection';
 import { comparisonLine, formatCount, formatDayLabel } from './analyticsFormat';
+import { buildActiveUsersLineRows, pendingDaysBeforePartial } from './activeUsersLineRows';
 import { isIsolatedPoint } from './isolatedPoint';
 
 type ActiveUsersMode = 'users' | 'surface';
@@ -122,27 +123,11 @@ export function ActiveUsersSection({ data, loading, error, onRetry, onShowDefaul
     [data]
   );
 
-  // The partial day gets its own dashed series, joined to the last complete day so the line runs on.
   const lineRows = useMemo(
-    () =>
-      days.map((day, index) => {
-        const next = days[index + 1];
-        const joinsPartial = !day.partial && next?.partial;
-        return {
-          label: formatDayLabel(day.day),
-          day: day.day,
-          mau: day.partial ? null : day.mau,
-          wau: day.partial ? null : day.wau,
-          dau: day.partial ? null : day.dau,
-          apiDau: day.apiDau,
-          mauPartial: day.partial || joinsPartial ? day.mau : null,
-          wauPartial: day.partial || joinsPartial ? day.wau : null,
-          dauPartial: day.partial || joinsPartial ? day.dau : null,
-          previousMau: day.previousMau ?? null,
-        };
-      }),
+    () => buildActiveUsersLineRows(days).map(row => ({ ...row, label: formatDayLabel(row.day) })),
     [days]
   );
+  const pendingDays = useMemo(() => pendingDaysBeforePartial(days), [days]);
   const surfaceRows = useMemo(
     () =>
       (data?.activeUsers.bySource ?? []).map(day => ({
@@ -161,9 +146,14 @@ export function ActiveUsersSection({ data, loading, error, onRetry, onShowDefaul
           compare && data ? `, ${comparisonLine(mau.value, mau.previous, data.window.completeDays)}` : ''
         }. UTC days; today is partial and dashed.`
       : 'UTC days; today is partial and dashed.';
+  // The 04:00 UTC time must stay in sync with the AnalyticsRollup schedule in infra/analyticsRollup.ts.
+  const pendingNote =
+    pendingDays.length > 0
+      ? ` No data yet for ${pendingDays.map(day => formatDayLabel(day)).join(', ')}: past days are filled in by a nightly job (04:00 UTC), so the dashed line skips to today until it runs.`
+      : '';
   const ariaLabel =
     mode === 'users'
-      ? `Line chart of daily, weekly and monthly active users per UTC day. ${caption}`
+      ? `Line chart of daily, weekly and monthly active users per UTC day. ${caption}${pendingNote}`
       : 'Stacked bar chart of AI requests per UTC day by surface.';
   const axisTick = { fontSize: 12, fill: admin.inkMuted };
   const sourceColor = (source: string) => {
@@ -174,9 +164,13 @@ export function ActiveUsersSection({ data, loading, error, onRetry, onShowDefaul
 
   const partialColor = (key: 'dau' | 'wau' | 'mau') =>
     key === 'mau' ? admin.accent : key === 'wau' ? admin.inkSecondary : admin.inkMuted;
-  const isolatedDot = (key: string, color: string) => {
+  // A partial series is drawn with connectNulls, so its point is only alone when it is the series' only point.
+  const isLonePartialPoint = (index: number, key: string) =>
+    lineRows[index]?.[key as keyof (typeof lineRows)[number]] != null &&
+    lineRows.filter(row => row[key as keyof typeof row] != null).length === 1;
+  const isolatedDot = (key: string, color: string, isAlone = isIsolatedPoint<(typeof lineRows)[number]>) => {
     const renderDot = ({ index, cx, cy }: { index: number; cx?: number; cy?: number }) =>
-      isIsolatedPoint(lineRows, index, key) && cx != null && cy != null ? (
+      isAlone(lineRows, index, key) && cx != null && cy != null ? (
         <circle
           key={`${key}-${index}`}
           cx={cx}
@@ -261,7 +255,10 @@ export function ActiveUsersSection({ data, loading, error, onRetry, onShowDefaul
                 stroke={partialColor(key)}
                 strokeDasharray={PARTIAL_DASH}
                 strokeWidth={key === 'mau' ? 2 : 1.5}
-                dot={isolatedDot(`${key}Partial`, partialColor(key))}
+                dot={isolatedDot(`${key}Partial`, partialColor(key), (_rows, index, dataKey) =>
+                  isLonePartialPoint(index, dataKey)
+                )}
+                connectNulls
                 isAnimationActive={false}
               />
             ))}
@@ -359,7 +356,9 @@ export function ActiveUsersSection({ data, loading, error, onRetry, onShowDefaul
   return (
     <AnalyticsSection
       title="Active users"
-      caption={mode === 'users' ? caption : 'AI requests per UTC day by surface; system traffic excluded.'}
+      caption={
+        mode === 'users' ? `${caption}${pendingNote}` : 'AI requests per UTC day by surface; system traffic excluded.'
+      }
       action={
         <SegmentedControl
           options={MODE_OPTIONS}
