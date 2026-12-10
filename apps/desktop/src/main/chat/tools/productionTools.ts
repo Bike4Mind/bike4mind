@@ -918,8 +918,8 @@ async function assemble(input: Record<string, unknown>, production: ProductionTo
     },
     ...(missing.length > 0 ? { shotsWithoutTakes: missing } : {}),
     next:
-      'Tell the user the cut is ready: they can play it and export it right here in the chat, or open it in ' +
-      'Studio > Productions. Say plainly what is missing or short: stills, voice lines a tool reported cut, and ' +
+      'Tell the user the cut is ready: they can play it right here in the chat, and Export opens it in ' +
+      'Studio > Productions to export. Say plainly what is missing or short: stills, voice lines a tool reported cut, and ' +
       'any part that failed.',
   });
 }

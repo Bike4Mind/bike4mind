@@ -34,8 +34,8 @@ export const DIRECT_ONE_TURN_RULE =
   'production_generate_shot, production_add_audio (unless every sound step is off), then production_assemble. ' +
   'Never stop part way to ask whether to continue, and never end the turn while a tool reports jobs still ' +
   'running; call it again with the same arguments instead. An approval card for a paid step is answered inside ' +
-  'the turn, so it is no reason to stop. Once production_assemble succeeds, the user can play and export the cut ' +
-  'right in the chat.';
+  'the turn, so it is no reason to stop. Once production_assemble succeeds, the user can play the cut ' +
+  'right in the chat, and its Export button opens the editor to export it.';
 
 /**
  * The system message with the director context appended to its per-session tail, after everything sessions share,
