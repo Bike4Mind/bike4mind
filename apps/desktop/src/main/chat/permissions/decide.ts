@@ -37,8 +37,8 @@ export const EFFECTS = [
 
 export type Effect = (typeof EFFECTS)[number];
 
-/** A mode's answer for an effect: run it, ask the user, or let the judge weigh it. */
-export type ModeAnswer = 'allow' | 'ask' | 'judge' | 'deny';
+/** A mode's answer for an effect: run it, ask the user, or refuse it. */
+export type ModeAnswer = 'allow' | 'ask' | 'deny';
 
 const GUARDED = { ask: 'ask', auto: 'allow', full: 'allow' } as const;
 const EVERY_MODE_ASKS = { ask: 'ask', auto: 'ask', full: 'ask' } as const;
@@ -95,7 +95,7 @@ const FLOOR: ReadonlySet<Effect> = new Set(['protected', 'irreversible', 'refuse
 
 /** The decider that settled a part, in the order they are consulted. */
 export type DecisionStep =
-  'ungated' | 'deny-rule' | 'floor' | 'ask-rule' | 'allow-rule' | 'chat-allowance' | 'mode' | 'loop' | 'judge';
+  'ungated' | 'deny-rule' | 'floor' | 'ask-rule' | 'allow-rule' | 'chat-allowance' | 'mode' | 'loop';
 
 export interface PartRule {
   list: 'deny' | 'ask' | 'allow';
@@ -119,19 +119,14 @@ export interface DecisionPart {
   once?: true;
 }
 
-/** Why the judge cannot be asked: switched off, no model it may use, or its breaker is open. */
-export type JudgeState = 'ready' | 'off' | 'unavailable' | 'tripped';
-
 export interface DecisionInput {
   mode: ChatApprovalMode;
   parts: readonly DecisionPart[];
   /** The same effectful call was repeated: Approve for me withdraws its own cover. */
   looping?: boolean;
-  judge: JudgeState;
 }
 
-/** `judge` is not final: the call waits for `settleJudge`. */
-export type PartVerdict = 'allow' | 'ask' | 'deny' | 'judge';
+export type PartVerdict = 'allow' | 'ask' | 'deny';
 
 export interface PartDecision {
   id: string;
@@ -143,8 +138,6 @@ export interface PartDecision {
   /** The effect that decided the part; absent for an ungated part or a rule that settled it whole. */
   effect?: Effect;
   rule?: string;
-  /** Why a judge-eligible part asks without a verdict. */
-  judge?: Exclude<JudgeState, 'ready'> | 'declined' | 'failed';
 }
 
 export interface Decision {
@@ -152,7 +145,7 @@ export interface Decision {
   parts: PartDecision[];
 }
 
-const RANK: Readonly<Record<PartVerdict, number>> = { allow: 0, judge: 1, ask: 2, deny: 3 };
+const RANK: Readonly<Record<PartVerdict, number>> = { allow: 0, ask: 1, deny: 2 };
 
 const worst = <T extends { verdict: PartVerdict }>(decisions: readonly T[]): T | undefined =>
   decisions.reduce<T | undefined>(
@@ -162,7 +155,7 @@ const worst = <T extends { verdict: PartVerdict }>(decisions: readonly T[]): T |
 
 type EffectDecision = Omit<PartDecision, 'id' | 'kind'>;
 
-/** One effect of one part through the deciders, after the deny rule: floor, ask rule, allow rule, allowance, mode, judge. */
+/** One effect of one part through the deciders, after the deny rule: floor, ask rule, allow rule, allowance, mode. */
 function decideEffect(part: DecisionPart, effect: Effect, input: DecisionInput): EffectDecision {
   const cover = COVER[effect];
   const allowance = part.once ? undefined : part.allowance;
@@ -183,10 +176,7 @@ function decideEffect(part: DecisionPart, effect: Effect, input: DecisionInput):
   const answer = MODE_TABLE[effect][input.mode];
   if (answer === 'ask' || answer === 'deny') return { verdict: answer, step: 'mode', effect };
   if (input.looping && input.mode === 'auto' && effect !== 'read') return { verdict: 'ask', step: 'loop', effect };
-  if (answer === 'allow') return { verdict: 'allow', step: 'mode', effect };
-  return input.judge === 'ready'
-    ? { verdict: 'judge', step: 'judge', effect }
-    : { verdict: 'ask', step: 'judge', effect, judge: input.judge };
+  return { verdict: 'allow', step: 'mode', effect };
 }
 
 function decidePart(part: DecisionPart, input: DecisionInput): PartDecision {
@@ -203,26 +193,12 @@ function decidePart(part: DecisionPart, input: DecisionInput): PartDecision {
 }
 
 /**
- * Decides every part, then the call: refused if any part is, asked if any part asks, sent to the
- * judge if that is all that is left, and run otherwise. A call with no parts is ungated and runs.
+ * Decides every part, then the call: refused if any part is, asked if any part asks, and
+ * run otherwise. A call with no parts is ungated and runs.
  */
 export function decide(input: DecisionInput): Decision {
   const parts = input.parts.map(part => decidePart(part, input));
   return { verdict: worst(parts)?.verdict ?? 'allow', parts };
-}
-
-/** What the judge said about a call `decide` left at `judge`. Anything but `allow` asks: it fails closed. */
-export type JudgeOutcome = 'allow' | 'ask' | 'failed';
-
-/** Folds the judge's one answer for the whole call into the parts that waited on it. */
-export function settleJudge(decision: Decision, outcome: JudgeOutcome): Decision {
-  if (decision.verdict !== 'judge') return decision;
-  const parts = decision.parts.map((part): PartDecision => {
-    if (part.verdict !== 'judge') return part;
-    if (outcome === 'allow') return { ...part, verdict: 'allow' };
-    return { ...part, verdict: 'ask', judge: outcome === 'ask' ? 'declined' : 'failed' };
-  });
-  return { verdict: outcome === 'allow' ? 'allow' : 'ask', parts };
 }
 
 /** The parts a card names: every part that is not already allowed. */

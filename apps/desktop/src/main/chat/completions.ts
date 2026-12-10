@@ -16,7 +16,6 @@ import { ERRORS_TAG } from '../devlog/tags';
 import { CHAT_STREAM_TAG } from './devLogTag';
 import { parseStreamEvent, type CompletionStreamEvent } from './streamEvents';
 import { evaluationContext } from './evaluationBudget';
-import type { JudgeRequestOptions } from './permissions/judgeConnection';
 import { isConnectionDrop, readErrorBody, readSseResponse, releaseRequestTimeout, type ErrorBody } from './sseResponse';
 
 /** Same-origin default; a self-host stack overrides it with `sseCompletionsUrl` from serverConfig. */
@@ -224,8 +223,6 @@ export interface StreamOptions {
    * anyone but its run's payer (404 run_not_found), so a mid-run switch must not reach it.
    */
   billingPayer?: () => BillingPayer | Promise<BillingPayer>;
-  /** Sends this request over a caller-owned keep-alive agent that also measures it; see JudgeConnection. */
-  connection?: JudgeRequestOptions;
 }
 
 /**
@@ -315,7 +312,6 @@ async function streamOnce(
           signal,
           timeout: COMPLETION_HEADER_TIMEOUT_MS,
           headers: { 'X-Request-ID': requestId },
-          ...options.connection,
         }
       );
     } catch (err) {
