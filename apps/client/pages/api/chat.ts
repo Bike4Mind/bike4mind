@@ -158,7 +158,7 @@ async function handleChat(
   } else {
     organizationId = await resolveActiveOrg(req, simplifiedRequest.organizationId);
     // resolveRequestBillingOrgId audits an admin naming a non-member org; this branch skips it.
-    if (organizationId && req.user.isAdmin) await recordAdminNonMemberBilling(req, organizationId);
+    if (organizationId) await recordAdminNonMemberBilling(req, organizationId);
   }
 
   // An explicit request model wins. Otherwise fall back to the admin default, which on a
