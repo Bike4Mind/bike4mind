@@ -340,11 +340,11 @@ beforeEach(() => {
 });
 
 // bike4mind.com is seeded as an internal-staff domain in vitest.setup.ts, so the real
-// registry confers optihashi:pro -> its signup-credit total for this address.
+// registry confers a product grant -> its signup-credit total for this address.
 const DOMAIN_EMAIL = 'newstaff@bike4mind.com';
 const NON_DOMAIN_EMAIL = 'nobody@example.com';
 // Pinned literal (not derived from the registry, which would make the assertions circular):
-// the optihashi:pro grant pays 250,000. This path resolves the literal domain keys only (no
+// the product grant pays 250,000. This path resolves the literal domain keys only (no
 // implication expansion), so the implied questmaster:pro credit is not in play here - the
 // implied-key de-dup is pinned in the registry test.
 const EXPECTED_DOMAIN_CREDITS = 250_000;
@@ -1199,7 +1199,7 @@ describe('/api/otc/verify — domain-grant signup credits (Register now flow)', 
     // rule is what fires.
     mockPartnerGrant.mockResolvedValue({
       matched: true,
-      entitlements: new Set(['optihashi:pro']),
+      entitlements: new Set(['acme:pro']),
       signupCredits: 150_000,
       tags: ['Partner'],
     });
@@ -1257,7 +1257,7 @@ describe('/api/otc/verify — domain-grant signup credits (Register now flow)', 
     // the env amount - `matched` distinguishes "0 on purpose" from "no rule".
     mockPartnerGrant.mockResolvedValue({
       matched: true,
-      entitlements: new Set(['optihashi:pro']),
+      entitlements: new Set(['acme:pro']),
       signupCredits: 0,
       tags: [],
     });

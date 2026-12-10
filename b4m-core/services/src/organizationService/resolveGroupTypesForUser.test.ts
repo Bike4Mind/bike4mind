@@ -51,7 +51,7 @@ describe('resolveGroupTypesForUser (#1235)', () => {
   });
 
   it('drops a group whose type is not in the catalog (e.g. a retired type)', async () => {
-    const { adapters } = makeAdapters([group('g-sales', 'sales'), group('g-legacy', 'optihashi:compute')]);
+    const { adapters } = makeAdapters([group('g-sales', 'sales'), group('g-legacy', 'retired:type')]);
     await expect(
       resolveGroupTypesForUser({ user: user(['g-sales', 'g-legacy']), organizationId: ORG }, adapters)
     ).resolves.toEqual(['sales']);
