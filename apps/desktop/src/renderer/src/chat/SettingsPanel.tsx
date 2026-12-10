@@ -41,7 +41,14 @@ import {
 } from './PrAutomationDefaultsSettings';
 import type { PrAutomationDefaults, PrDefaultKey } from '@shared/prAutomationDefaults';
 import { TurnExtensionsSettings, turnExtensionsSummary, useTurnExtensions } from './TurnExtensionsSettings';
-import { shellSandboxSummary, useShellSandbox } from './ShellSandboxSetting';
+import {
+  SHELL_SANDBOX_CHOICES,
+  shellSandboxChoice,
+  shellSandboxStored,
+  shellSandboxSummary,
+  useShellSandbox,
+  type ShellSandboxChoice,
+} from './ShellSandboxSetting';
 import type { ShellSandboxSetting } from '@shared/chat';
 import type { CuratedListSettings as CuratedListSettingsState } from '@shared/models';
 import { CuratedListSettings, curatedListSummary, useCuratedListSettings } from './CuratedListSettings';
@@ -692,7 +699,7 @@ function permissionsEntry(
 
 function shellSandboxEntry(
   setting: ShellSandboxSetting | null,
-  onChange: (enabled: boolean) => void,
+  onChange: (enabled: boolean | null) => void,
   error: string | null
 ): ConfigEntry {
   return {
@@ -704,15 +711,27 @@ function shellSandboxEntry(
       'Agent shell commands that do not need the network run in a macOS sandbox: they write only inside your shared folders and temp, cannot reach other computers directly or read credential folders, and Approve for me runs them without asking. Servers on this computer, such as a dev server or a local proxy, stay reachable, so a local proxy can still pass traffic on. A command that needs more asks you first.',
     control: (
       <Box>
-        <Switch
+        <Select
           size="sm"
-          checked={setting?.enabled ?? false}
+          value={shellSandboxChoice(setting)}
           disabled={!setting?.available}
-          onChange={event => onChange(event.target.checked)}
-          slotProps={{
-            input: { 'aria-label': 'Run commands in a sandbox', 'data-testid': 'settings-shell-sandbox-switch' },
+          onChange={(_event, next: ShellSandboxChoice | null) => {
+            if (next) onChange(shellSandboxStored(next));
           }}
-        />
+          slotProps={{ button: { 'aria-label': 'Run commands in a sandbox' } }}
+          data-testid="settings-shell-sandbox-select"
+          sx={{ minWidth: 220 }}
+        >
+          {SHELL_SANDBOX_CHOICES.map(choice => (
+            <Option
+              key={choice.value}
+              value={choice.value}
+              data-testid={`settings-shell-sandbox-${choice.value}-option`}
+            >
+              {choice.label}
+            </Option>
+          ))}
+        </Select>
         {error ? (
           <Typography level="body-xs" color="danger" sx={{ mt: 1 }}>
             {error}

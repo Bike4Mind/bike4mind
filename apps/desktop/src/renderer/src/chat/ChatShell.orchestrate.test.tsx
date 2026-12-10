@@ -540,6 +540,49 @@ describe('orchestrate mode in the chat shell', () => {
     expect(window.localStorage.getItem(`b4m.orchestrator.view.${PARENT.id}`)).toBe('tavern');
   });
 
+  it('selects the agent in the current scene when its sub-session link is clicked', async () => {
+    window.localStorage.setItem(INTRO_SEEN_KEY, '1');
+    window.localStorage.setItem(`b4m.orchestrator.view.${PARENT.id}`, 'tavern');
+    parentMessages = [
+      {
+        id: 'child-report',
+        role: 'user',
+        system: true,
+        content: 'The agent finished.',
+        createdAt: CHILD.updatedAt,
+        childReport: { sessionId: CHILD.id, title: CHILD.title, outcome: 'finished' },
+      },
+    ];
+    await openParent();
+    await enterOrchestrate();
+    const stage = el('orchestrator-stage');
+
+    await act(async () => el('child-session-row-open-link').click());
+
+    expect(el('orchestrator-stage')).toBe(stage);
+    expect(el('chat-session-title').textContent).toBe(PARENT.title);
+    expect(el('orchestrator-peek-drawer').textContent).toContain(CHILD.title);
+    expect(highlightedTitle()).toBe(CHILD.title);
+  });
+
+  it("opens an agent from the Agents board in its root's remembered scene", async () => {
+    window.localStorage.setItem(INTRO_SEEN_KEY, '1');
+    window.localStorage.setItem(`b4m.orchestrator.view.${PARENT.id}`, 'tavern');
+    statusSnapshot = [{ sessionId: CHILD.id, status: 'needs-action', unreadReply: true }];
+    await openParent();
+    await enterOrchestrate();
+    await act(async () => el('place-rail-agents-btn').click());
+
+    expect(el('agents-place-group-finished').textContent).toContain(CHILD.title);
+    await act(async () => el(`agents-place-entry-${CHILD.id}`).click());
+
+    expect(query('agents-place')).toBeNull();
+    expect(el('chat-session-title').textContent).toBe(PARENT.title);
+    expect(query(`orchestrator-tavern-agent-${CHILD.id}`)).not.toBeNull();
+    expect(el('orchestrator-peek-drawer').textContent).toContain(CHILD.title);
+    expect(highlightedTitle()).toBe(CHILD.title);
+  });
+
   it('navigates to descendants normally after Show agents is closed, and from another screen', async () => {
     window.localStorage.setItem(INTRO_SEEN_KEY, '1');
     await openParent();

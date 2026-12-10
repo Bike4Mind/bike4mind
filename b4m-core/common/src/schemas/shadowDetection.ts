@@ -30,6 +30,8 @@ export const SHADOW_DETECTORS = [
   'scriptedGrantDrain',
   /** An actor the API probe detector reported (apps/workers/src/cron/apiProbeDetector.ts). */
   'apiProbe',
+  /** A self-serve free account that turned on 2FA and minted an API key soon after signup, with no non-API use. */
+  'fastKeyFarming',
 ] as const;
 export type ShadowDetector = (typeof SHADOW_DETECTORS)[number];
 
