@@ -33,7 +33,7 @@ jobs:
     env:
       # Optional overrides passed from workflow_dispatch
       ZAP_TARGET_URL: ${{ github.event.inputs.target }}
-      ZAP_STAGE: ${{ github.event.inputs.stage }}
+      ZAP_STAGE: ${{ github.event_name == 'schedule' && 'production' || github.event.inputs.stage }}
       ZAP_REASON: ${{ github.event.inputs.reason }}
       # Where to send summarized results
       # production stage, or the weekly scheduled run → production ingest URL
