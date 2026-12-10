@@ -1,0 +1,42 @@
+import { isAbsolute } from 'node:path';
+import type { IpcMain } from 'electron';
+import type { SandboxNetworkListScope } from '@shared/chat';
+import { IPC_CHANNELS } from '@shared/ipc';
+import type { SandboxNetworkStore } from './SandboxNetworkStore';
+
+function scopeOf(value: unknown): SandboxNetworkListScope {
+  if (value === 'user' || value === 'project') return value;
+  throw new Error('Unknown sandbox network list.');
+}
+
+function hostOf(value: unknown): string {
+  if (typeof value === 'string') return value;
+  throw new Error('Enter a host name.');
+}
+
+/** A project list is keyed by an absolute folder path; anything else is refused before it is stored. */
+function projectOf(scope: SandboxNetworkListScope, value: unknown): string | undefined {
+  if (scope === 'user') return undefined;
+  if (typeof value === 'string' && isAbsolute(value)) return value;
+  throw new Error('Choose a project folder.');
+}
+
+/**
+ * The Settings section's channels. Only this main-process handler writes the allowlist store; no tool,
+ * MCP server or model output reaches it.
+ */
+export function registerSandboxNetworkIpc(ipcMain: Pick<IpcMain, 'handle'>, store: SandboxNetworkStore): void {
+  ipcMain.handle(IPC_CHANNELS.chatGetSandboxNetwork, () => store.settings());
+  ipcMain.handle(IPC_CHANNELS.chatSetSandboxNetwork, async (_event, enabled: unknown) => {
+    await store.setEnabled(typeof enabled === 'boolean' ? enabled : null);
+    return store.settings();
+  });
+  ipcMain.handle(IPC_CHANNELS.chatAddSandboxHost, (_event, scope: unknown, host: unknown, project: unknown) => {
+    const list = scopeOf(scope);
+    return store.add(list, hostOf(host), projectOf(list, project));
+  });
+  ipcMain.handle(IPC_CHANNELS.chatRemoveSandboxHost, (_event, scope: unknown, host: unknown, project: unknown) => {
+    const list = scopeOf(scope);
+    return store.remove(list, hostOf(host), projectOf(list, project));
+  });
+}

@@ -74,6 +74,8 @@ import type {
   SpawnSuggestionResult,
   StartSpawnSuggestionRequest,
   StartSideChatRequest,
+  SandboxNetworkListScope,
+  SandboxNetworkSettings,
   ShellSandboxSetting,
   StartSideChatResult,
   ToolAccessState,
@@ -283,6 +285,11 @@ export const IPC_CHANNELS = {
   /** Runs agent shell commands in the macOS sandbox; see main/chat/ShellSandboxPreference. */
   chatGetShellSandbox: 'chat:get-shell-sandbox',
   chatSetShellSandbox: 'chat:set-shell-sandbox',
+  /** Host allowlist for network inside the sandbox; see main/chat/SandboxNetworkStore. */
+  chatGetSandboxNetwork: 'chat:get-sandbox-network',
+  chatSetSandboxNetwork: 'chat:set-sandbox-network',
+  chatAddSandboxHost: 'chat:add-sandbox-host',
+  chatRemoveSandboxHost: 'chat:remove-sandbox-host',
   chatGetModelSettings: 'chat:get-model-settings',
   chatGetUnsupportedModelSettings: 'chat:get-unsupported-model-settings',
   chatSetModelSettings: 'chat:set-model-settings',
@@ -1056,6 +1063,13 @@ export interface DesktopApi {
     /** Answers with what was saved. */
     /** `null` clears the choice, so the sandbox follows the approval mode again. */
     setShellSandbox(enabled: boolean | null): Promise<ShellSandboxSetting>;
+    /** The sandbox network allowlist additions and the `sandboxNetwork` preference. */
+    getSandboxNetwork(): Promise<SandboxNetworkSettings>;
+    /** `null` returns the preference to the build's default. */
+    setSandboxNetwork(enabled: boolean | null): Promise<SandboxNetworkSettings>;
+    /** Rejects with the reason when the host is not a valid name. `project` is required for the project list. */
+    addSandboxHost(scope: SandboxNetworkListScope, host: string, project?: string): Promise<SandboxNetworkSettings>;
+    removeSandboxHost(scope: SandboxNetworkListScope, host: string, project?: string): Promise<SandboxNetworkSettings>;
     /** A device-side model's defaults from the Models screen; `{}` when none are set, null for an id that is not one. */
     getModelSettings(modelId: string): Promise<ModelSettings | null>;
     /** Values the settings file holds for this model that this version keeps but does not use. Null for an id that is not one. */
