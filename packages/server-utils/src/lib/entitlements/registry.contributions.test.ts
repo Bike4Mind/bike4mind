@@ -83,7 +83,7 @@ describe('registry resolution with contributed rows', () => {
   });
 
   it.each([false, true])(
-    'keeps external grants on an overlapping staff domain (contribution: %s)',
+    'keeps only the external grant on an overlapping staff domain (contribution: %s)',
     async contributed => {
       vi.stubEnv('NEXT_PUBLIC_INTERNAL_STAFF_DOMAINS', 'staff.example.com');
       vi.stubEnv(
@@ -91,11 +91,11 @@ describe('registry resolution with contributed rows', () => {
         JSON.stringify([{ domain: 'staff.example.com', entitlements: ['external:pro'] }])
       );
       const registry = await loadRegistry(contributed ? CONTRIBUTION : {});
-      const expected = contributed ? ['external:pro', 'example:staff'] : ['external:pro'];
+      const keys = registry.entitlementsForEmail('a@staff.example.com', true);
 
-      expect([...registry.entitlementsForEmail('a@staff.example.com', true)]).toEqual(expected);
+      expect([...keys]).toEqual(['external:pro']);
       expect(registry.entitlementsForEmail('a@staff.example.com', false).size).toBe(0);
-      expect(registry.signupCreditsForKeys(expected)).toBe(contributed ? 1000 : 0);
+      expect(registry.signupCreditsForKeys(keys)).toBe(0);
       expect(registry.__registryRows.domainGrantRows.filter(row => row.domain === 'staff.example.com')).toHaveLength(1);
     }
   );

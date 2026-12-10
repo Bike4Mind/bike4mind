@@ -26,14 +26,14 @@ Keys and tags must be lowercase, trimmed strings matching
 `[a-z0-9][a-z0-9:_-]*`. `base`, `customer`, `pending-free-credits`, and the
 `datalake:`, `embed:`, and `source:` prefixes are reserved. Lists cannot be empty.
 Contributions must add new territory: built-in tags and keys, including keys
-configured through price and external-domain rows, remain owned by core.
+configured through price rows, remain owned by core. A key an external-domain row
+names may still be contributed.
 
 Implications must be reachable from a contributed tag grant or staff key; chains
 and grounded cycles are supported. Signup credits must use a contributed staff
 key and be whole numbers from 1 through 250000. The staff-domain grant applies to
-verified email addresses on `NEXT_PUBLIC_INTERNAL_STAFF_DOMAINS`, including domains also
-listed in `NEXT_PUBLIC_PREMIUM_DOMAIN_GRANTS`. Existing external grants remain
-intact. Signup credits use the existing one-time signup-domain grant path; a
+verified email addresses on `NEXT_PUBLIC_INTERNAL_STAFF_DOMAINS`. A domain also
+listed in `NEXT_PUBLIC_PREMIUM_DOMAIN_GRANTS` keeps only its external grant. Signup credits use the existing one-time signup-domain grant path; a
 matching database partner rule takes precedence over that registry fallback.
 
 Accepted keys appear in the entitlement catalog, admin Product Access, and

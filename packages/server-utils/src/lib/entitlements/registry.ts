@@ -278,6 +278,9 @@ const INTERNAL_STAFF_ENTITLEMENTS: EntitlementKey[] = [];
  * adds signup credits on its own; and a directly conferred key that another
  * held key implies counts zero, so a bundle pays once.
  *
+ * Core itself confers `questmaster:pro` through no domain row, so its credits pay only on a
+ * domain an env domain row (NEXT_PUBLIC_PREMIUM_DOMAIN_GRANTS) gives that key.
+ *
  * [DELETION-FOOTPRINT] Each entry leaves with its product on extraction.
  */
 const SIGNUP_CREDIT_ROWS: ReadonlyArray<{ key: EntitlementKey; credits: number }> = [
@@ -347,7 +350,7 @@ export function isReservedContributionKey(key: string): boolean {
 }
 
 export interface MergeContributedRowsOptions {
-  /** Keys core grants outside `builtIn` (price and env domain rows); a contribution may not grant them. */
+  /** Keys core grants outside `builtIn` (price rows); a contribution may not grant them. */
   otherCoreKeys?: Iterable<string>;
   /** Called once per contributed row or key that was dropped, with the reason. */
   onReject?: (reason: string) => void;
@@ -526,20 +529,10 @@ if (REJECTED_CONTRIBUTIONS.length > 0) {
   Logger.warn(`[entitlements] dropped contributed registry rows: ${REJECTED_CONTRIBUTIONS.join('; ')}`);
 }
 
-const CONTRIBUTED_STAFF_KEYS = REGISTRY_ROWS.internalStaffEntitlements.filter(
-  key => !BUILT_IN_ROWS.internalStaffEntitlements.includes(key)
-);
-const INTERNAL_STAFF_DOMAIN_SET = new Set(INTERNAL_STAFF_DOMAINS);
-
 const DOMAIN_GRANT_ROWS: DomainGrantRow[] = [
-  // Preserve external-row precedence for built-in keys, while still applying staff contributions
-  // when a domain is configured in both lists.
-  ...EXTERNAL_DOMAIN_GRANT_ROWS.map(row => ({
-    ...row,
-    entitlements: INTERNAL_STAFF_DOMAIN_SET.has(row.domain)
-      ? [...new Set([...row.entitlements, ...CONTRIBUTED_STAFF_KEYS])]
-      : row.entitlements,
-  })),
+  // A domain configured in both lists keeps its external row as is: no staff key is added to it,
+  // so it gains none of their signup credits either.
+  ...EXTERNAL_DOMAIN_GRANT_ROWS,
   // Internal staff domains -> same grant as external customer staff, sourced from
   // env (above) so no B4M-account-tied literal ships in open-core code. De-duplicated
   // against the external rows (structurally, via EXTERNAL_GRANT_DOMAINS) so an env
