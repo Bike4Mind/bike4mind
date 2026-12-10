@@ -346,6 +346,10 @@ describe('SecurityDashboard scan panel headers', () => {
     renderPage();
     expect(screen.queryByTestId('web-security-schedule-toggle')).not.toBeInTheDocument();
     expect(screen.getByTestId('web-security-run-scan-link')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('scan-summary-stub-prowler'));
+    expect(screen.queryByTestId('web-security-schedule-toggle')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Weekly automated scan')).not.toBeInTheDocument();
   });
 });
 
