@@ -114,6 +114,26 @@ describe('buildModerationEscalationMessage', () => {
     expect(textOf(message)).toContain('reach out with support resources');
   });
 
+  it('keeps the severe title and page level and adds the welfare line when both apply', () => {
+    const message = buildModerationEscalationMessage({
+      alert: { ...severeAlert, reasons: ['severe_category', 'welfare'], categories: ['sexual/minors', 'self-harm'] },
+      account: null,
+      stage: 'production',
+      appUrl: 'https://app.example.com',
+    });
+    const severe = buildModerationEscalationMessage({
+      alert: severeAlert,
+      account: null,
+      stage: 'production',
+      appUrl: 'https://app.example.com',
+    });
+
+    expect(message.text).toContain('Severe moderation hit');
+    expect(textOf(message)).toContain('Review this user now');
+    expect(textOf(message)).toContain('reach out with support resources');
+    expect(message.attachments?.[0].color).toEqual(severe.attachments?.[0].color);
+  });
+
   it('names the flagging source and omits the buttons without an app url', () => {
     const message = buildModerationEscalationMessage({
       alert: { ...severeAlert, source: 'provider' },

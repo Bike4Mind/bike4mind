@@ -565,8 +565,9 @@ export const TelemetryEvents = {
 };
 
 export const ModerationEvents = {
-  // A user entering suspend_pending, any severe-category hit, or a first self-harm hit since the last review. Published fire-and-forget from the
-  // chat path; apps/workers/src/events/moderationEscalationAlert.ts posts it to the abuse alarm channel.
+  // A user entering suspend_pending, any severe-category hit, or a first self-harm hit since the last
+  // review. Published fire-and-forget from the chat path;
+  // apps/workers/src/events/moderationEscalationAlert.ts posts it to the abuse alarm channel.
   // Mirrors ModerationEscalationAlert in b4m-core/services/src/userService/moderationPolicy.ts.
   Escalation: event(
     'moderation.escalation',
