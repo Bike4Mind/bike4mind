@@ -4,7 +4,12 @@ import { timingSafeEqual } from 'crypto';
 import express, { type Express, type NextFunction, type Request, type Response } from 'express';
 import type { IncomingMessage } from 'http';
 import { Resource } from 'sst';
-import { isUnconfiguredSecret, stripChoicesFromReplies, visibleReplyText } from '@bike4mind/common';
+import {
+  ModerationThrottleError,
+  isUnconfiguredSecret,
+  stripChoicesFromReplies,
+  visibleReplyText,
+} from '@bike4mind/common';
 import { questRepository } from '@bike4mind/database';
 import { QuestStartBodySchema } from '@bike4mind/services/llm';
 import { Logger, describeErrorCause } from '@bike4mind/observability';
@@ -68,6 +73,9 @@ export async function handleQuestProcessingFailure(
   if (err instanceof FlaggedContentError) {
     // A moderation refusal is an expected user outcome, already logged once at warn by the
     // moderation service (promptModeration in @bike4mind/utils); logging it again here would page.
+  } else if (err instanceof ModerationThrottleError) {
+    // The moderation throttle's 429 is an expected policy outcome, not a processing failure.
+    logger.warn('Quest processing ended by the moderation throttle', { error: errorMessage });
   } else if (isExpectedCompletionError(err)) {
     logger.warn('Quest processing ended with an expected provider error', { error: errorMessage });
   } else {

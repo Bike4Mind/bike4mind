@@ -101,7 +101,7 @@ import {
   HTTPError,
   NotFoundError,
   ForbiddenError,
-  TooManyRequestsError,
+  ModerationThrottleError,
   OpenaiModerationsService,
   BedrockGuardrailsService,
   FlaggedContentError,
@@ -3198,7 +3198,7 @@ export class ChatCompletionProcess {
             MODERATION_POLICY.throttleRateWindowMs
           );
           if (!success) {
-            throw new TooManyRequestsError(
+            throw new ModerationThrottleError(
               'Your account is temporarily rate-limited due to repeated content-policy violations. Please try again later.'
             );
           }

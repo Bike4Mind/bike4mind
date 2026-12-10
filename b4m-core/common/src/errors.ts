@@ -371,6 +371,17 @@ export class TooManyRequestsError extends HTTPError {
 }
 
 /**
+ * 429 from the content-moderation throttle. An expected, user-facing policy outcome, distinct
+ * from a provider rate limit so failure handling can classify it by type, not message text.
+ */
+export class ModerationThrottleError extends TooManyRequestsError {
+  constructor(message?: string, additionalInfo?: Record<string, unknown>) {
+    super(message, additionalInfo);
+    this.name = 'ModerationThrottleError';
+  }
+}
+
+/**
  * 426: the request declared (X-Client-Name + X-Client-Version) a client build older than
  * the minimum configured for that client. The body names the minimum so the client can
  * tell its user exactly what to install (CONVENTIONS.md section 9).
