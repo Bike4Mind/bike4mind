@@ -113,7 +113,11 @@ export function BriefPanel({
     pick({
       title: 'Choose the product photo',
       multiple: false,
-      onPicked: ([image]) => image && set(current => withField(current, 'productFileId', image.id)),
+      onPicked: ([image]) => {
+        if (!image) return;
+        setUploadError(null);
+        set(current => withField(current, 'productFileId', image.id));
+      },
     });
 
   const uploadProductPhoto = async () => {
