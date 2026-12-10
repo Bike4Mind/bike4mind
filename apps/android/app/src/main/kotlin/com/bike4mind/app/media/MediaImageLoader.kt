@@ -12,6 +12,7 @@ import io.ktor.client.request.get
 import io.ktor.client.statement.readRawBytes
 import io.ktor.http.isSuccess
 import java.io.File
+import com.bike4mind.kit.media.StorageHttpException
 import java.io.IOException
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CancellationException
@@ -81,7 +82,7 @@ class MediaImageLoader(private val http: HttpClient, directory: File, environmen
 
     private suspend fun download(url: String): ByteArray {
         val response = http.get(url)
-        if (!response.status.isSuccess()) throw IOException("Storage answered HTTP ${response.status.value}")
+        if (!response.status.isSuccess()) throw StorageHttpException(response.status.value)
         return response.readRawBytes()
     }
 

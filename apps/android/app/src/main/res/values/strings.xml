@@ -568,6 +568,17 @@
     <string name="lake_empty_body">Files added to this data lake in Bike4Mind will appear here.</string>
     <string name="lake_summary">%1$s, %2$s</string>
     <string name="lake_file_row_description">%1$s, %2$s</string>
+    <string name="lake_file_processing_title">Still being checked</string>
+    <string name="lake_file_processing_body">This file was added recently and is still being checked. Try again in a moment.</string>
+    <string name="lake_file_open_failed">Couldn\'t open this file</string>
+    <string name="lake_file_pdf_unreadable">This PDF can\'t be shown here. It may be protected with a password.</string>
+    <string name="lake_file_truncated">Showing the first 1 MB of this file.</string>
+    <string name="lake_file_external_title">Opens in another app</string>
+    <string name="lake_file_external_body">This kind of file opens in an app on your device.</string>
+    <string name="lake_file_open_externally">Open in another app</string>
+    <string name="lake_file_no_app">No app on this device can open this file.</string>
+    <string name="lake_file_page">Page %1$d of %2$d</string>
+    <string name="lake_file_zoom_hint">%1$s. Pinch to zoom, double-tap to reset.</string>
     <string name="lakes_error_offline">Couldn\'t reach Bike4Mind. Check your connection and try again.</string>
     <string name="lakes_error_not_found">This data lake is no longer available to you.</string>
     <string name="lakes_error_rate_limited">Too many requests. Try again in a moment.</string>

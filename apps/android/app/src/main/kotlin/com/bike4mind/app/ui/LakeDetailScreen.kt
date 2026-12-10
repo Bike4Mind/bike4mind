@@ -2,6 +2,7 @@ package com.bike4mind.app.ui
 
 import android.text.format.DateUtils
 import android.text.format.Formatter
+import androidx.activity.compose.BackHandler
 import androidx.annotation.DrawableRes
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -28,6 +29,9 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -61,6 +65,14 @@ fun LakeDetailScreen(graph: AppGraph, lakeId: String, onBack: () -> Unit) {
     val controller = model.controller
     val state by controller.state.collectAsStateWithLifecycle()
     val listState = rememberLazyListState()
+    var openFileId by rememberSaveable { mutableStateOf<String?>(null) }
+
+    // A file id restored after process death finds no row until page 1 reloads; the list shows meanwhile.
+    openFileId?.let { id -> state.files.firstOrNull { it.id == id } }?.let { file ->
+        BackHandler { openFileId = null }
+        LakeFileViewerScreen(graph = graph, lakeId = lakeId, file = file, onBack = { openFileId = null })
+        return
+    }
 
     Scaffold(
         topBar = {
@@ -75,7 +87,7 @@ fun LakeDetailScreen(graph: AppGraph, lakeId: String, onBack: () -> Unit) {
             onRefresh = controller::refresh,
             onLoadMore = controller::loadMore,
             onRetryLoadMore = controller::retryLoadMore,
-            onOpen = null,
+            onOpen = { openFileId = it.id },
             listState = listState,
             modifier = Modifier.padding(padding),
         )

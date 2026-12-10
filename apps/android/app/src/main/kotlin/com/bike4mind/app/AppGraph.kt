@@ -62,6 +62,7 @@ import com.bike4mind.kit.chat.ChatSendWire
 import com.bike4mind.kit.chat.LiveChatBackend
 import com.bike4mind.kit.credits.CreditsController
 import com.bike4mind.kit.environment.ServerEnvironment
+import com.bike4mind.app.lakes.LakeTempFiles
 import com.bike4mind.kit.lakes.LakeDetailController
 import com.bike4mind.kit.lakes.LakeDownloads
 import com.bike4mind.kit.lakes.LakeListController
@@ -207,6 +208,16 @@ class AppGraph(context: Context, val environment: ServerEnvironment) {
     val lakes: LakesBackend = LakesWire(environment, http)
     val lakeDownloads = LakeDownloads(lakes)
 
+    val lakeTempFiles = LakeTempFiles(appContext.cacheDir)
+    private val lakeFilesScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    /** Lake file bytes from a presigned URL; through [storageHttp] so the bearer token never goes to storage. */
+    suspend fun downloadLakeFile(url: String, target: File) = downloadStorageFile(storageHttp, url, target)
+
+    fun discardLakeTempFiles() {
+        lakeFilesScope.launch { lakeTempFiles.clear() }
+    }
+
     fun lakeList(scope: CoroutineScope) = LakeListController(lakes, scope)
 
     fun lakeDetail(id: String, scope: CoroutineScope) = LakeDetailController(id, lakes, scope)
@@ -297,8 +308,10 @@ class AppGraph(context: Context, val environment: ServerEnvironment) {
         studioModels.invalidate()
         generationReset.await()
         mediaImages.clear()
+        lakeDownloads.clear()
         withContext(Dispatchers.IO) {
             mediaExports.deleteRecursively()
+            lakeTempFiles.clear()
             // A poll or fetch still in flight would write the last account's data back after the reset.
             agentRunMonitor.stopAll()
             widgetScope.coroutineContext.job.children.forEach { it.cancelAndJoin() }

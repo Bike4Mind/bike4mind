@@ -79,6 +79,8 @@ fun AppRoot(
     }
 
     LaunchedEffect(graph) {
+        // Left behind by a process that died with a lake file open.
+        graph.discardLakeTempFiles()
         graph.session.restore()
         restored = true
     }
@@ -255,12 +257,16 @@ fun AppRoot(
                 ArtifactListScreen(graph = graph, onBack = { openArtifacts = false })
             }
             openLakes != null -> ScreenScope(key = Screen.Lakes(graph)) {
-                BackHandler { openLakes = null }
+                val closeLakes = {
+                    openLakes = null
+                    graph.discardLakeTempFiles()
+                }
+                BackHandler(onBack = closeLakes)
                 LakeListScreen(
                     graph = graph,
                     openLakeId = openLakes?.takeIf { it != LAKE_LIST },
                     onOpenLake = { openLakes = it ?: LAKE_LIST },
-                    onBack = { openLakes = null },
+                    onBack = closeLakes,
                 )
             }
             openStudio -> ScreenScope(key = Screen.Studio(graph)) {
