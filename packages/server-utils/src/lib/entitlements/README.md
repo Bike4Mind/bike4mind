@@ -33,8 +33,10 @@ Implications must be reachable from a contributed tag grant or staff key; chains
 and grounded cycles are supported. Signup credits must use a contributed staff
 key and be whole numbers from 1 through 250000. The staff-domain grant applies to
 verified email addresses on `NEXT_PUBLIC_INTERNAL_STAFF_DOMAINS`. A domain also
-listed in `NEXT_PUBLIC_PREMIUM_DOMAIN_GRANTS` keeps only its external grant. Signup credits use the existing one-time signup-domain grant path; a
-matching database partner rule takes precedence over that registry fallback.
+listed in `NEXT_PUBLIC_PREMIUM_DOMAIN_GRANTS` keeps only its external grant: no
+contributed staff key or its signup credits are added there. Signup credits use
+the existing one-time signup-domain grant path; a matching database partner rule
+takes precedence over that registry fallback.
 
 Accepted keys appear in the entitlement catalog, admin Product Access, and
 partner-rule validation. A tag-granted key has a Product Access grant/revoke
