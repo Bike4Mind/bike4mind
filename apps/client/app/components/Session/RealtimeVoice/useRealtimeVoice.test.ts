@@ -88,6 +88,23 @@ describe('useRealtimeVoiceStore', () => {
     expect(getVolume('input')).toBe(0.4);
   });
 
+  it('reports how long the connect steps took with the first beat only', async () => {
+    vi.useFakeTimers();
+    await store.getState().start('nb-1');
+    callbacks().onConnect({ conversationId: 'conv-1' });
+    await vi.advanceTimersByTimeAsync(30_000);
+
+    const [first, second] = postsTo(activityUrl('nb-1')).map(call => call[1]);
+    expect(first).toEqual({
+      connectTimings: {
+        settled: expect.any(Number),
+        session: expect.any(Number),
+        connected: expect.any(Number),
+      },
+    });
+    expect(second).toEqual({});
+  });
+
   it('hangs up, settles the hold and closes the screen on end', async () => {
     await store.getState().start('nb-1');
     callbacks().onConnect({ conversationId: 'conv-1' });

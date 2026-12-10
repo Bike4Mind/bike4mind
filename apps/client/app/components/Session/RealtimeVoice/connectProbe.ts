@@ -1,0 +1,107 @@
+import type { ConnectStep, ConnectTimings } from '@bike4mind/server-utils/voice/connectTimings';
+
+// Times the steps of connecting a call. Most of them happen inside the provider's SDK, so the probe
+// watches the browser APIs the SDK goes through. It only observes: every call is passed on
+// unchanged, and the APIs are put back when the probe ends.
+
+interface Probe {
+  startedAt: number;
+  timings: ConnectTimings;
+  restore: Array<() => void>;
+}
+
+let active: Probe | null = null;
+
+function markOn(probe: Probe, step: ConnectStep): void {
+  if (active !== probe || probe.timings[step] !== undefined) return;
+  probe.timings[step] = Math.round(performance.now() - probe.startedAt);
+}
+
+function watchMicrophone(probe: Probe): void {
+  const devices = typeof navigator === 'undefined' ? undefined : navigator.mediaDevices;
+  if (!devices?.getUserMedia) return;
+  const native = devices.getUserMedia;
+  const ownedByInstance = Object.hasOwn(devices, 'getUserMedia');
+  let requests = 0;
+  const watched: MediaDevices['getUserMedia'] = constraints => {
+    const request = ++requests;
+    if (request === 1) markOn(probe, 'mic1Start');
+    if (request === 2) markOn(probe, 'mic2Start');
+    const result = native.call(devices, constraints);
+    result.then(
+      () => {
+        if (request === 1) markOn(probe, 'mic1Done');
+        if (request === 2) markOn(probe, 'mic2Done');
+      },
+      () => {}
+    );
+    return result;
+  };
+  devices.getUserMedia = watched;
+  probe.restore.push(() => {
+    if (devices.getUserMedia !== watched) return;
+    if (ownedByInstance) devices.getUserMedia = native;
+    else Reflect.deleteProperty(devices, 'getUserMedia');
+  });
+}
+
+function watchPeerConnections(probe: Probe): void {
+  if (typeof RTCPeerConnection === 'undefined') return;
+  const proto = RTCPeerConnection.prototype;
+  const nativeCreateOffer = proto.createOffer;
+  const nativeSetRemoteDescription = proto.setRemoteDescription;
+  const watching = new WeakSet<RTCPeerConnection>();
+  const watch = (connection: RTCPeerConnection) => {
+    if (watching.has(connection)) return;
+    watching.add(connection);
+    connection.addEventListener('iceconnectionstatechange', () => {
+      const state = connection.iceConnectionState;
+      if (state === 'connected' || state === 'completed') markOn(probe, 'ice');
+    });
+    connection.addEventListener('connectionstatechange', () => {
+      if (connection.connectionState === 'connected') markOn(probe, 'media');
+    });
+  };
+  const createOffer = function (this: RTCPeerConnection, ...args: Parameters<typeof nativeCreateOffer>) {
+    markOn(probe, 'offer');
+    watch(this);
+    return Reflect.apply(nativeCreateOffer, this, args);
+  } as typeof nativeCreateOffer;
+  const setRemoteDescription = function (
+    this: RTCPeerConnection,
+    ...args: Parameters<typeof nativeSetRemoteDescription>
+  ) {
+    markOn(probe, 'signal');
+    watch(this);
+    return Reflect.apply(nativeSetRemoteDescription, this, args);
+  } as typeof nativeSetRemoteDescription;
+  proto.createOffer = createOffer;
+  proto.setRemoteDescription = setRemoteDescription;
+  probe.restore.push(() => {
+    if (proto.createOffer === createOffer) proto.createOffer = nativeCreateOffer;
+    if (proto.setRemoteDescription === setRemoteDescription) proto.setRemoteDescription = nativeSetRemoteDescription;
+  });
+}
+
+/** Starts timing a call's connect from now. Ends the probe of an earlier call, if one is running. */
+export function beginConnectProbe(): void {
+  endConnectProbe();
+  const probe: Probe = { startedAt: performance.now(), timings: {}, restore: [] };
+  active = probe;
+  watchMicrophone(probe);
+  watchPeerConnections(probe);
+}
+
+/** Records that `step` was reached now. Only the first time counts. */
+export function markConnectStep(step: ConnectStep): void {
+  if (active) markOn(active, step);
+}
+
+/** Stops the probe and returns the steps it timed, in ms since it began; null when none is running. */
+export function endConnectProbe(): ConnectTimings | null {
+  const probe = active;
+  if (!probe) return null;
+  active = null;
+  probe.restore.forEach(restore => restore());
+  return probe.timings;
+}

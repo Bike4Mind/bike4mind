@@ -1,0 +1,136 @@
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { beginConnectProbe, endConnectProbe, markConnectStep } from './connectProbe';
+
+class FakePeerConnection extends EventTarget {
+  iceConnectionState = 'new';
+  connectionState = 'new';
+  createOffer() {
+    return Promise.resolve({ type: 'offer', sdp: '' });
+  }
+  setRemoteDescription() {
+    return Promise.resolve();
+  }
+}
+
+describe('connectProbe', () => {
+  let clock: number;
+  let getUserMedia: ReturnType<typeof vi.fn>;
+  const nativeCreateOffer = FakePeerConnection.prototype.createOffer;
+  const nativeSetRemoteDescription = FakePeerConnection.prototype.setRemoteDescription;
+
+  beforeEach(() => {
+    clock = 1000;
+    vi.spyOn(performance, 'now').mockImplementation(() => clock);
+    getUserMedia = vi.fn().mockResolvedValue({});
+    vi.stubGlobal('navigator', { mediaDevices: { getUserMedia } });
+    vi.stubGlobal('RTCPeerConnection', FakePeerConnection);
+  });
+
+  afterEach(() => {
+    endConnectProbe();
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it('reports each marked step in ms since the probe began', () => {
+    beginConnectProbe();
+    clock = 1250;
+    markConnectStep('session');
+    clock = 3100;
+    markConnectStep('connected');
+
+    expect(endConnectProbe()).toEqual({ session: 250, connected: 2100 });
+  });
+
+  it('keeps the first time a step was reached', () => {
+    beginConnectProbe();
+    clock = 1100;
+    markConnectStep('session');
+    clock = 1900;
+    markConnectStep('session');
+
+    expect(endConnectProbe()).toEqual({ session: 100 });
+  });
+
+  it('times the microphone requests the SDK makes, and passes them through', async () => {
+    beginConnectProbe();
+    clock = 1300;
+    const first = navigator.mediaDevices.getUserMedia({ audio: true });
+    clock = 1700;
+    await first;
+    clock = 1800;
+    const second = navigator.mediaDevices.getUserMedia({ audio: true });
+    clock = 1820;
+    await second;
+
+    expect(getUserMedia).toHaveBeenCalledTimes(2);
+    expect(getUserMedia).toHaveBeenCalledWith({ audio: true });
+    expect(endConnectProbe()).toEqual({ mic1Start: 300, mic1Done: 700, mic2Start: 800, mic2Done: 820 });
+  });
+
+  it('does not swallow a refused microphone request', async () => {
+    const refusal = Object.assign(new Error('denied'), { name: 'NotAllowedError' });
+    getUserMedia.mockRejectedValue(refusal);
+    beginConnectProbe();
+
+    await expect(navigator.mediaDevices.getUserMedia({ audio: true })).rejects.toBe(refusal);
+    expect(endConnectProbe()).toEqual({ mic1Start: 0 });
+  });
+
+  it('times the media connection through its offer, answer and states', async () => {
+    beginConnectProbe();
+    const pc = new FakePeerConnection() as unknown as RTCPeerConnection & FakePeerConnection;
+    clock = 1400;
+    await pc.createOffer();
+    clock = 1650;
+    await pc.setRemoteDescription({ type: 'answer', sdp: '' });
+    clock = 1800;
+    pc.iceConnectionState = 'connected';
+    pc.dispatchEvent(new Event('iceconnectionstatechange'));
+    clock = 2100;
+    pc.connectionState = 'connected';
+    pc.dispatchEvent(new Event('connectionstatechange'));
+
+    expect(endConnectProbe()).toEqual({ offer: 400, signal: 650, ice: 800, media: 1100 });
+  });
+
+  it('puts the browser APIs back when it ends', () => {
+    beginConnectProbe();
+    expect(navigator.mediaDevices.getUserMedia).not.toBe(getUserMedia);
+
+    endConnectProbe();
+
+    expect(navigator.mediaDevices.getUserMedia).toBe(getUserMedia);
+    expect(FakePeerConnection.prototype.createOffer).toBe(nativeCreateOffer);
+    expect(FakePeerConnection.prototype.setRemoteDescription).toBe(nativeSetRemoteDescription);
+  });
+
+  it('ends the previous probe when a new one begins', () => {
+    beginConnectProbe();
+    clock = 1500;
+    markConnectStep('session');
+    beginConnectProbe();
+    clock = 1600;
+    markConnectStep('connected');
+
+    expect(endConnectProbe()).toEqual({ connected: 100 });
+    expect(navigator.mediaDevices.getUserMedia).toBe(getUserMedia);
+  });
+
+  it('reports nothing when no probe is running', () => {
+    markConnectStep('session');
+
+    expect(endConnectProbe()).toBeNull();
+  });
+
+  it('works where the browser has no microphone or WebRTC API', () => {
+    vi.stubGlobal('navigator', {});
+    vi.stubGlobal('RTCPeerConnection', undefined);
+
+    beginConnectProbe();
+    clock = 1010;
+    markConnectStep('session');
+
+    expect(endConnectProbe()).toEqual({ session: 10 });
+  });
+});

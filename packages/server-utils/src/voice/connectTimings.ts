@@ -1,0 +1,25 @@
+// The steps of connecting a realtime voice call, in the order they are normally reached. The
+// browser reports when each was reached, in ms since the call button was pressed
+// (apps/client/app/components/Session/RealtimeVoice/connectProbe.ts), and
+// POST /api/voice/v2/sessions/{id}/activity logs what it reports.
+export const CONNECT_STEPS = [
+  // The previous call on this tab finished settling.
+  'settled',
+  // Our server answered with the call's token.
+  'session',
+  'mic1Start',
+  'mic1Done',
+  'mic2Start',
+  'mic2Done',
+  // The browser began building the media connection.
+  'offer',
+  // The provider answered over its signaling channel.
+  'signal',
+  'ice',
+  'media',
+  // The call went live.
+  'connected',
+] as const;
+
+export type ConnectStep = (typeof CONNECT_STEPS)[number];
+export type ConnectTimings = Partial<Record<ConnectStep, number>>;

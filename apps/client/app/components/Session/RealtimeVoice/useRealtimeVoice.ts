@@ -5,7 +5,9 @@ import axios from 'axios';
 import { api } from '@client/app/contexts/ApiContext';
 import { MAX_SESSION_SECONDS } from '@bike4mind/server-utils/voice/voiceSessionLimits';
 import { randomUuid, type IChatHistoryItem } from '@bike4mind/common';
+import type { ConnectTimings } from '@bike4mind/server-utils/voice/connectTimings';
 import { playEndCue, playReadyCue, primeCallCues, releaseCallCues } from './callCues';
+import { beginConnectProbe, endConnectProbe, markConnectStep } from './connectProbe';
 import { addAgentLine, addUserLine, applyCorrection, type VoiceTurn } from './realtimeTurns';
 import { getPreferredVoiceId } from './realtimeVoices';
 import { createTurnWriter } from './turnWriter';
@@ -88,8 +90,9 @@ function settle(sessionId: string | null): void {
   settled = settled.then(() => api.post(`/api/voice/v2/sessions/${sessionId}/end`, {})).catch(() => {});
 }
 
-function reportActivity(sessionId: string): void {
-  api.post(`/api/voice/v2/sessions/${sessionId}/activity`, {}).catch(() => {});
+function reportActivity(sessionId: string, connectTimings?: ConnectTimings | null): void {
+  const body = connectTimings ? { connectTimings } : {};
+  api.post(`/api/voice/v2/sessions/${sessionId}/activity`, body).catch(() => {});
 }
 
 type SavedTurnListener = (sessionId: string, quest: IChatHistoryItem) => void;
@@ -134,6 +137,7 @@ function createTranscript(sessionId: string): Transcript {
 /** Closes the transport, stops the timers and settles the hold of whatever call is up. */
 function hangUp(): void {
   generation++;
+  endConnectProbe();
   transcript = null;
   if (heartbeatTimer) clearInterval(heartbeatTimer);
   if (capTimer) clearTimeout(capTimer);
@@ -182,6 +186,7 @@ export const useRealtimeVoiceStore = create<RealtimeVoiceState>((set, get) => ({
     // Before the first await, while the click that started the call still counts as a gesture.
     primeCallCues();
     hangUp();
+    beginConnectProbe();
     const mine = generation;
     const stale = () => mine !== generation;
     set({
@@ -201,12 +206,15 @@ export const useRealtimeVoiceStore = create<RealtimeVoiceState>((set, get) => ({
     try {
       await settled;
       if (stale()) return;
+      markConnectStep('settled');
       const res = await api.post<SessionsResponse>('/api/voice/realtime/sessions', {
         sessionId,
       });
       boot = res.data;
     } catch (err) {
-      if (!stale()) set({ phase: 'error', errorMessage: formatStartError(err) });
+      if (stale()) return;
+      endConnectProbe();
+      set({ phase: 'error', errorMessage: formatStartError(err) });
       return;
     }
     // Hung up while the request was out: the hold it opened still has to be settled.
@@ -214,6 +222,7 @@ export const useRealtimeVoiceStore = create<RealtimeVoiceState>((set, get) => ({
       settle(boot.sessionId);
       return;
     }
+    markConnectStep('session');
     liveSessionId = boot.sessionId;
     transcript = createTranscript(boot.sessionId);
     options?.onSessionResolved?.(boot.sessionId, boot.isNewSession);
@@ -229,7 +238,8 @@ export const useRealtimeVoiceStore = create<RealtimeVoiceState>((set, get) => ({
         onConnect: () => {
           if (stale()) return;
           set({ phase: 'connected', connectedAt: Date.now() });
-          reportActivity(boot.sessionId);
+          markConnectStep('connected');
+          reportActivity(boot.sessionId, endConnectProbe());
           heartbeatTimer = setInterval(() => reportActivity(boot.sessionId), VOICE_HEARTBEAT_MS);
           // The hold covers a call this long and no longer.
           capTimer = setTimeout(() => get().end(), MAX_SESSION_SECONDS * 1000);
