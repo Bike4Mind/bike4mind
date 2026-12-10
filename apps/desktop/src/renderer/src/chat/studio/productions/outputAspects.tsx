@@ -59,15 +59,30 @@ export function AspectGlyph({ ratio }: { ratio: StudioOutputAspectRatio }) {
 }
 
 /** Glyph, name and ratio for a size that is listed rather than toggled; `detail` follows the ratio. */
-export function AspectLabel({ ratio, detail }: { ratio: StudioOutputAspectRatio; detail?: string }) {
+export function AspectLabel({
+  ratio,
+  detail,
+  named = true,
+}: {
+  ratio: StudioOutputAspectRatio;
+  detail?: string;
+  named?: boolean;
+}) {
   return (
     <Box
       component="span"
       sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.75, minWidth: 0, whiteSpace: 'nowrap' }}
     >
       <AspectGlyph ratio={ratio} />
-      <span>{OUTPUT_ASPECT_INFO[ratio].name}</span>
-      <Box component="span" sx={{ opacity: 0.7, fontSize: '0.85em', fontVariantNumeric: 'tabular-nums' }}>
+      {named && <span>{OUTPUT_ASPECT_INFO[ratio].name}</span>}
+      <Box
+        component="span"
+        sx={
+          named
+            ? { opacity: 0.7, fontSize: '0.85em', fontVariantNumeric: 'tabular-nums' }
+            : { fontVariantNumeric: 'tabular-nums' }
+        }
+      >
         {detail ? `${ratio} ${detail}` : ratio}
       </Box>
     </Box>

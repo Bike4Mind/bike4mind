@@ -14,7 +14,7 @@ import {
   type ProductionsApi,
 } from '@shared/productions';
 import { studioColor, studioMicroLabelSx, studioPanelSx, studioRadius } from '../design/studioTokens';
-import { AspectLabel, aspectTooltip } from './outputAspects';
+import { AspectLabel, aspectText, aspectTooltip } from './outputAspects';
 import { useRenderMedia } from './useProductions';
 import { useRenderJobs } from './useRenderJobs';
 
@@ -218,8 +218,11 @@ export function ExportPanel({
           <Checkbox
             key={output.id}
             size="sm"
-            label={<AspectLabel ratio={output.aspectRatio} detail={`(${output.width}x${output.height})`} />}
-            title={aspectTooltip(output.aspectRatio)}
+            label={<AspectLabel ratio={output.aspectRatio} named={false} />}
+            title={`${aspectTooltip(output.aspectRatio)} (${output.width}x${output.height})`}
+            slotProps={{
+              input: { 'aria-label': `${aspectText(output.aspectRatio)} (${output.width}x${output.height})` },
+            }}
             checked={selected.includes(output.id)}
             onChange={event =>
               setSelected(previous =>

@@ -2,8 +2,10 @@ import { useCallback, useEffect, useMemo, useRef, useState, type SetStateAction 
 import Box from '@mui/joy/Box';
 import Button from '@mui/joy/Button';
 import CircularProgress from '@mui/joy/CircularProgress';
+import IconButton from '@mui/joy/IconButton';
 import Slider from '@mui/joy/Slider';
 import Stack from '@mui/joy/Stack';
+import Tooltip from '@mui/joy/Tooltip';
 import Typography from '@mui/joy/Typography';
 import {
   STUDIO_OUTPUT_ASPECT_RATIOS,
@@ -15,6 +17,7 @@ import {
   type StudioTimeline,
 } from '@bike4mind/common';
 import type { ProductionDetail, ProductionEditorState, ProductionsEditingApi } from '@shared/productions';
+import { PauseIcon, PlayIcon } from '../../icons';
 import { studioColor, studioMicroLabelSx, studioPanelSx } from '../design/studioTokens';
 import { ClipInspector } from './ClipInspector';
 import { HookVariationButton } from './HookVariationButton';
@@ -70,11 +73,21 @@ const combinedStatus = (timeline: AutosaveStatus, shots: AutosaveStatus): Autosa
 // Play/pause, timecode and seek: the only controls here that re-render on every clock tick.
 export function PlaybackTransport({ clock, durationMs }: { clock: PlaybackClock; durationMs: number }) {
   const timeMs = usePlaybackTime(clock);
+  const label = clock.isPlaying ? 'Pause' : 'Play';
   return (
     <>
-      <Button size="sm" data-testid="production-play-btn" onClick={clock.isPlaying ? clock.pause : clock.play}>
-        {clock.isPlaying ? 'Pause' : 'Play'}
-      </Button>
+      <Tooltip title={label} size="sm">
+        <IconButton
+          size="sm"
+          variant="solid"
+          color="primary"
+          aria-label={label}
+          data-testid="production-play-btn"
+          onClick={clock.isPlaying ? clock.pause : clock.play}
+        >
+          {clock.isPlaying ? <PauseIcon /> : <PlayIcon />}
+        </IconButton>
+      </Tooltip>
       <Typography level="body-sm" data-testid="production-timecode" sx={{ fontVariantNumeric: 'tabular-nums' }}>
         {formatTimecode(timeMs)} / {formatTimecode(durationMs)}
       </Typography>

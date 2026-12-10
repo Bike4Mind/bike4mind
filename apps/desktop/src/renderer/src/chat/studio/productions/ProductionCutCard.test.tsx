@@ -131,7 +131,14 @@ describe('ProductionCutCard', () => {
     await render(api);
     expect(api.editor).toHaveBeenCalledWith({ id: ID });
     expect(find('production-preview')).not.toBeNull();
-    expect(find('production-play-btn')).not.toBeNull();
+    expect(find('production-play-btn')?.getAttribute('aria-label')).toBe('Play');
+    expect(find('production-play-btn')?.textContent).toBe('');
+    expect(find('production-play-btn')?.querySelector('svg')).not.toBeNull();
+    const exportSize = find('studio-production-output-out-16x9');
+    expect(exportSize?.textContent).toBe('16:9');
+    expect(exportSize?.getAttribute('title')).toBe('Landscape 16:9 - YouTube, TV (1920x1080)');
+    expect(exportSize?.querySelector('input')?.getAttribute('aria-label')).toBe('Landscape 16:9 (1920x1080)');
+    expect(exportSize?.querySelector('[data-testid="aspect-glyph-16x9"]')).not.toBeNull();
     expect(find('production-seek-slider')).not.toBeNull();
     expect(find('production-preview-size-9x16')?.getAttribute('aria-label')).toBe('Vertical 9:16');
     expect(find('production-preview-size-9x16')?.querySelector('[data-testid="aspect-glyph-9x16"]')).not.toBeNull();

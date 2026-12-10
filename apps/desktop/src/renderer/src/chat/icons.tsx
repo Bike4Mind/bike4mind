@@ -478,6 +478,23 @@ export function StopIcon() {
   );
 }
 
+export function PlayIcon() {
+  return (
+    <Glyph>
+      <path d="M5 3.25v9.5L12.5 8z" fill="currentColor" />
+    </Glyph>
+  );
+}
+
+export function PauseIcon() {
+  return (
+    <Glyph>
+      <rect x="4" y="3.5" width="2.75" height="9" rx="0.6" fill="currentColor" stroke="none" />
+      <rect x="9.25" y="3.5" width="2.75" height="9" rx="0.6" fill="currentColor" stroke="none" />
+    </Glyph>
+  );
+}
+
 /** Clear the finished list. Only ever offered beside tasks that have already ended. */
 export function TrashIcon() {
   return (
