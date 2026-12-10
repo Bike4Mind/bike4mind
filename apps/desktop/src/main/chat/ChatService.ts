@@ -9901,25 +9901,23 @@ export class ChatService {
       const message = `Cannot resolve permission paths: ${String(error)}`;
       return refuseUnasked('denied', message, { kind: 'system', reason: 'error', detail: message });
     }
-    const selectedMode = await this.deps.store.approvalMode(sessionId);
-    // A shell call in a web-synced chat sends its output to the model there: only Approve for me runs it
-    // unasked, and it is decided once each time, so no allow rule or chat answer covers it.
-    const mode = linkedShell && selectedMode !== 'auto' ? 'ask' : selectedMode;
     const fallbackPrompt: ApprovalPrompt = {
       detail: `${call.name} ${JSON.stringify(call.input)}`,
       key: `rule-ask\x00${call.name}\x00${JSON.stringify(call.input)}`,
     };
+    // A shell call in a web-synced chat sends its output to the model there: only Approve for me runs it
+    // unasked, and it is decided once each time, so no allow rule or chat answer covers it.
     const decisionPrompt: ApprovalPrompt | undefined = linkedShell
       ? { ...(gatedPrompt ?? fallbackPrompt), allowOnce: true, always: undefined, alwaysCovers: undefined }
       : gatedPrompt;
     // A redirect option is never offered as a standing answer, so it is never looked up as one
     // either - only the options that actually run the call can have been remembered.
     const runnable = (gatedPrompt?.choice?.options ?? []).filter(option => !option.redirect);
-    // This conversation's "Allow in this chat" answers, kept from an earlier launch.
-    if (gate && gatedPrompt) await gate.ready(sessionId);
-    // The mode is read once per call and kept for a recheck, so a card is reconsidered on what changed
-    // while it waited (rules, chat answers), not on a mode switch.
-    const decideNow = (currentRules: PermissionRuleSet | undefined, currentSubject: PermissionSubject): CallDecision =>
+    const decideIn = (
+      mode: ChatApprovalMode,
+      currentRules: PermissionRuleSet | undefined,
+      currentSubject: PermissionSubject
+    ): CallDecision =>
       decideCall({
         name: call.name,
         prompt: decisionPrompt,
@@ -9933,9 +9931,12 @@ export class ChatService {
         optionIds: runnable.map(option => option.id),
         allowRules: !linkedShell,
       });
-    const decided = decideNow(rules, subject);
-    const { decision, verdict, floor, stuck } = decided;
-    if (decision.verdict === 'deny') {
+    // What no mode changes is settled before the mode is read, with no await in between, so the calls of one
+    // round that need no card start in the order they came: a deny rule or a floor refusal, an interactive
+    // tool's own card, and a call no tool gates that runs.
+    const unmoded = decideIn('ask', rules, subject);
+    if (unmoded.decision.verdict === 'deny') {
+      const { verdict, floor } = unmoded;
       if (verdict.decision === 'deny') {
         return refuseUnasked('denied', denyRuleMessage(verdict.rule), ruleDecider(verdict.rule));
       }
@@ -9943,7 +9944,6 @@ export class ChatService {
       const decidedBy: ChatApprovalDecidedBy = { kind: 'floor', reason };
       return { ...refuseUnasked('denied', deniedMessage(decidedBy), decidedBy), reasonCodes: ['refused'] };
     }
-    const floorStops = floor.kind === 'ask' ? floor.stops : [];
     // Interactive tools never reach the approval mode below, so no mode - "Approve for me" and
     // full access included - can answer a folder request on the user's behalf.
     if (tool.interactive && call.name === REQUEST_DIRECTORY_TOOL_NAME) {
@@ -9957,9 +9957,21 @@ export class ChatService {
     if (tool.interactive) return this.awaitAnswer(call, sessionId, messageId, signal);
     if (!gate) return { input: call.input };
     // A call no tool gates that the decision runs leaves no approval record.
-    if (decision.verdict === 'allow' && !linkedShell && (!gatedPrompt || gatedPrompt.catalogSkillRead)) {
+    if (unmoded.decision.verdict === 'allow' && !linkedShell && (!gatedPrompt || gatedPrompt.catalogSkillRead)) {
       return { input: call.input };
     }
+
+    const selectedMode = await this.deps.store.approvalMode(sessionId);
+    const mode = linkedShell && selectedMode !== 'auto' ? 'ask' : selectedMode;
+    // This conversation's "Allow in this chat" answers, kept from an earlier launch.
+    if (gatedPrompt) await gate.ready(sessionId);
+    // The mode is read once per call and kept for a recheck, so a card is reconsidered on what changed
+    // while it waited (rules, chat answers), not on a mode switch.
+    const decideNow = (currentRules: PermissionRuleSet | undefined, currentSubject: PermissionSubject): CallDecision =>
+      decideIn(mode, currentRules, currentSubject);
+    const decided = decideNow(rules, subject);
+    const { decision, verdict, floor, stuck } = decided;
+    const floorStops = floor.kind === 'ask' ? floor.stops : [];
 
     const askedByRule = verdict.decision === 'ask' ? `Asked because of the rule ${describeRule(verdict.rule)}.` : null;
     let prompt: ApprovalPrompt = decisionPrompt ?? fallbackPrompt;
