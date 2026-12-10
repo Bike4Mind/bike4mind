@@ -320,6 +320,7 @@ export function registerExternalRoutes(app: Express, track: (p: Promise<void>) =
         apiKeyInfo,
         requestedOrgId: body.organization_id,
         userId,
+        audit: req,
       });
 
       const run = body.run
