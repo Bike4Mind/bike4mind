@@ -13,4 +13,8 @@ describe('docs/api-route-inventory.md', () => {
       `${DEFAULT_OUTPUT} is stale. Run: pnpm --filter @bike4mind/scripts api-routes:inventory`
     ).toBe(true);
   });
+
+  it('returns the per-area summary the generator prints', () => {
+    expect(buildApiRouteInventory().summary).toMatch(/^\d+ routes: \d+ contracted, /);
+  });
 });
