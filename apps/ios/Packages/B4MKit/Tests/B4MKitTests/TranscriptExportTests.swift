@@ -48,6 +48,14 @@ final class TranscriptExportTests: XCTestCase {
     XCTAssertEqual(TranscriptExport.closingOpenFence("~~~\r\na\r\n~~~"), "~~~\r\na\r\n~~~")
   }
 
+  func testOnlyCommonMarkLineEndingsStartAFenceLine() {
+    for separator in ["\u{2028}", "\u{2029}", "\u{85}", "\u{0B}", "\u{0C}"] {
+      let text = "See" + separator + "```swift"
+      XCTAssertEqual(TranscriptExport.closingOpenFence(text), text)
+    }
+    XCTAssertEqual(TranscriptExport.closingOpenFence("See\r```"), "See\r```\n```")
+  }
+
   func testBacktickRunWithABacktickInItsInfoStringIsNotAFence() {
     XCTAssertEqual(TranscriptExport.closingOpenFence("```x``` is inline"), "```x``` is inline")
     XCTAssertEqual(TranscriptExport.closingOpenFence("~~~x~~~\ncode"), "~~~x~~~\ncode\n~~~")

@@ -372,6 +372,25 @@ final class TranscriptViewModelTests: XCTestCase {
     XCTAssertEqual(cursors, [nil, "c2", "c3"])
   }
 
+  func testLoadAllSurvivesARefreshThatRunsWhileItsPageIsInFlight() async throws {
+    let api = FakeAPI()
+    await api.setQuestPages(threePages())
+    let model = TranscriptViewModel(sessionID: "s", api: api, pageSize: 1)
+    await model.load()
+    await api.holdNextQuestHistory()
+    let task = Task { await model.loadAll() }
+    await eventually { await api.questCursors.count == 2 }
+
+    await model.refresh()
+    await api.releaseQuestHistory()
+    let complete = await task.value
+
+    XCTAssertTrue(complete)
+    XCTAssertEqual(model.turns.map(\.id), ["1", "2", "3"])
+    let cursors = await api.questCursors
+    XCTAssertEqual(cursors, [nil, "c2", nil, "c3"])
+  }
+
   func testLoadAllStopsOnAPageThatRepeatsItsCursor() async throws {
     let api = FakeAPI()
     await api.setQuestPages([

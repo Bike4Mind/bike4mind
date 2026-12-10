@@ -50,8 +50,10 @@ public enum TranscriptExport {
   /// fence is closed with the same marker it opened with.
   static func closingOpenFence(_ text: String) -> String {
     var open: (marker: Character, length: Int)?
-    // `isNewline`, not "\n": a CRLF pair is a single Character, so splitting on "\n" never splits it.
-    for line in text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline) {
+    // CommonMark line endings only: a CRLF pair is one Character, and `isNewline` would also split on
+    // U+2028/NEL/VT/FF, which renderers keep inside a line, so a "```" after one is no fence.
+    let lines = text.split(omittingEmptySubsequences: false) { $0 == "\n" || $0 == "\r\n" || $0 == "\r" }
+    for line in lines {
       guard let fence = fence(in: line) else { continue }
       if let current = open {
         let isCloser =
