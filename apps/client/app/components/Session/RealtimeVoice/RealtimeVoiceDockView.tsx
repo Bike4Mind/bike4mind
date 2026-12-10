@@ -89,16 +89,30 @@ const Backdrop = styled('div')({
   [OPEN]: { opacity: 1, transition: 'opacity 420ms ease' },
 });
 
-// Runs to the bottom of the large viewport, so on mobile Safari (with viewport-fit=cover) the light
-// reaches under the floating toolbar to the screen's bottom edge.
 const GlowClip = styled('div')({
-  position: 'fixed',
+  position: 'absolute',
   left: 0,
   right: 0,
-  top: 0,
-  height: '100lvh',
+  bottom: 0,
+  height: 340,
   overflow: 'hidden',
-  pointerEvents: 'none',
+  // Fades out toward the bottom edge: the browser bar below is a flat color, and light running
+  // into it reads as a seam. The glow seems to come from behind the pill instead.
+  maskImage: 'linear-gradient(to top, transparent 0, #000 80px)',
+  WebkitMaskImage: 'linear-gradient(to top, transparent 0, #000 80px)',
+});
+
+// Keeps the last pixels at the bottom edge the composer's color, so the glow does not tint the browser bar.
+const EdgeBand = styled('div')({
+  position: 'absolute',
+  left: 0,
+  right: 0,
+  bottom: 0,
+  height: 12,
+  background: 'linear-gradient(to top, var(--joy-palette-background-panel) 5px, transparent)',
+  opacity: 0,
+  transition: 'opacity 240ms ease',
+  [OPEN]: { opacity: 1, transition: 'opacity 420ms ease' },
 });
 
 const GlowLift = styled('div')({
@@ -110,10 +124,11 @@ const GlowLift = styled('div')({
   transition: 'opacity 200ms ease, transform 300ms ease',
   [OPEN]: {
     opacity: 'var(--dock-glow)',
-    transform: 'none',
+    // Raised so the brightest part sits behind the pill, above the faded bottom edge.
+    transform: 'translate3d(0, -40px, 0)',
     transition: `opacity 700ms ease 100ms, transform 900ms ${SPRING} 80ms`,
   },
-  [REDUCED]: { transform: 'none' },
+  [REDUCED]: { transform: 'translate3d(0, -40px, 0)' },
 });
 
 const glass = {
@@ -412,6 +427,7 @@ export function RealtimeVoiceDockView({
             </SettingsButton>
           )}
         </Row>
+        <EdgeBand />
       </Root>
       {voice && (
         <RealtimeVoiceSheet

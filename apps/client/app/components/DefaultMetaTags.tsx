@@ -42,17 +42,12 @@ const DefaultMetaTags = () => {
       meta.content = content;
     };
 
-    let viewport = document.querySelector<HTMLMetaElement>('meta[name="viewport"]');
-    if (!viewport) {
-      viewport = document.createElement('meta');
+    if (!document.querySelector('meta[name="viewport"]')) {
+      const viewport = document.createElement('meta');
       viewport.name = 'viewport';
       viewport.content = 'minimum-scale=1, initial-scale=1, width=device-width';
       document.head.appendChild(viewport);
     }
-    // In a mobile Safari tab this lets fixed layers (a voice call's glow) reach under the floating
-    // toolbar. An installed app keeps its insets, so its content stays clear of the status bar.
-    const standalone = window.matchMedia?.('(display-mode: standalone)').matches;
-    if (!standalone && !viewport.content.includes('viewport-fit')) viewport.content += ', viewport-fit=cover';
 
     const favicon = document.querySelector('link[rel="icon"]') as HTMLLinkElement;
     if (favicon && logoUrl) {
