@@ -133,7 +133,8 @@ describe('ProductionCutCard', () => {
     expect(find('production-preview')).not.toBeNull();
     expect(find('production-play-btn')).not.toBeNull();
     expect(find('production-seek-slider')).not.toBeNull();
-    expect(find('production-preview-size-9x16')).not.toBeNull();
+    expect(find('production-preview-size-9x16')?.getAttribute('aria-label')).toBe('Vertical 9:16');
+    expect(find('production-preview-size-9x16')?.querySelector('[data-testid="aspect-glyph-9x16"]')).not.toBeNull();
     expect(find('studio-production-export-btn')).not.toBeNull();
     await act(async () => find('production-preview-size-9x16')?.click());
     expect(find('production-preview')?.getAttribute('data-aspect')).toBe('9:16');

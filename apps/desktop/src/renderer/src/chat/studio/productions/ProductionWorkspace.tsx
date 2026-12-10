@@ -18,6 +18,7 @@ import type { ProductionDetail, ProductionEditorState, ProductionsEditingApi } f
 import { studioColor, studioMicroLabelSx, studioPanelSx } from '../design/studioTokens';
 import { ClipInspector } from './ClipInspector';
 import { HookVariationButton } from './HookVariationButton';
+import { AspectButton, aspectTestId } from './outputAspects';
 import { SecondsField } from './SecondsField';
 import { shotTimelineFileId } from './shotListEdits';
 import { ShotsBoard } from './ShotsBoard';
@@ -254,26 +255,19 @@ function WorkspaceBody({
           testId="production-length-input"
           onCommit={durationMs => setTimeline(current => setTimelineDuration(current, durationMs))}
         />
-        <Stack spacing={0.5}>
+        <Stack spacing={0.5} sx={{ minWidth: 0 }}>
           <Typography sx={studioMicroLabelSx}>Output sizes</Typography>
-          <Stack direction="row" spacing={0.5}>
-            {STUDIO_OUTPUT_ASPECT_RATIOS.map(aspectRatio => {
-              const selected = timeline.outputs.some(candidate => candidate.aspectRatio === aspectRatio);
-              return (
-                <Button
-                  key={aspectRatio}
-                  size="sm"
-                  variant={selected ? 'soft' : 'plain'}
-                  color={selected ? 'primary' : 'neutral'}
-                  aria-pressed={selected}
-                  disabled={paused}
-                  onClick={() => setTimeline(current => toggleOutput(current, aspectRatio))}
-                  data-testid={`production-output-toggle-${aspectRatio.replace(':', 'x')}`}
-                >
-                  {aspectRatio}
-                </Button>
-              );
-            })}
+          <Stack direction="row" spacing={0.5} flexWrap="wrap" useFlexGap role="group" aria-label="Output sizes">
+            {STUDIO_OUTPUT_ASPECT_RATIOS.map(aspectRatio => (
+              <AspectButton
+                key={aspectRatio}
+                ratio={aspectRatio}
+                selected={timeline.outputs.some(candidate => candidate.aspectRatio === aspectRatio)}
+                disabled={paused}
+                onClick={() => setTimeline(current => toggleOutput(current, aspectRatio))}
+                testId={`production-output-toggle-${aspectTestId(aspectRatio)}`}
+              />
+            ))}
           </Stack>
         </Stack>
         <HookVariationButton api={api} source={source} disabled={paused || dirty} onCreated={onCopyCreated} />
@@ -326,19 +320,15 @@ function WorkspaceBody({
           />
           <Stack direction="row" spacing={2} alignItems="center" flexWrap="wrap" useFlexGap>
             <PlaybackTransport clock={clock} durationMs={timeline.durationMs} />
-            <Stack direction="row" spacing={0.5} role="group" aria-label="Preview size">
+            <Stack direction="row" spacing={0.5} flexWrap="wrap" useFlexGap role="group" aria-label="Preview size">
               {timeline.outputs.map(candidate => (
-                <Button
+                <AspectButton
                   key={candidate.id}
-                  size="sm"
-                  variant={candidate.id === output.id ? 'soft' : 'plain'}
-                  color="neutral"
-                  aria-pressed={candidate.id === output.id}
+                  ratio={candidate.aspectRatio}
+                  selected={candidate.id === output.id}
                   onClick={() => setOutputId(candidate.id)}
-                  data-testid={`production-preview-size-${candidate.aspectRatio.replace(':', 'x')}`}
-                >
-                  {candidate.aspectRatio}
-                </Button>
+                  testId={`production-preview-size-${aspectTestId(candidate.aspectRatio)}`}
+                />
               ))}
             </Stack>
           </Stack>

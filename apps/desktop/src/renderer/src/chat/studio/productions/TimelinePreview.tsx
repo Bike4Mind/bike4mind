@@ -16,6 +16,7 @@ import {
 } from '@bike4mind/common';
 import { studioColor, studioRadius } from '../design/studioTokens';
 import CropEditor from './CropEditor';
+import { aspectText } from './outputAspects';
 import {
   activeCaptionsAt,
   clipFadeGain,
@@ -166,7 +167,7 @@ const TimelinePreview = ({
               aria-pressed={Boolean(reframing)}
               onClick={() => (reframing ? setReframeClipId(null) : startReframe(reframable.clip))}
             >
-              {reframing ? 'Done' : `Reframe ${output.aspectRatio}`}
+              {reframing ? 'Done' : `Reframe ${aspectText(output.aspectRatio)}`}
             </Button>
           )}
         </ReframeControls>
@@ -412,7 +413,7 @@ const ReframeLayer = ({
       <CropEditor
         rect={shown}
         heightPerWidth={aspectOf(sourceSize) / aspectOf(output)}
-        label={`Framing for ${output.aspectRatio}`}
+        label={`Framing for ${aspectText(output.aspectRatio)}`}
         onChange={rect => onCropChange(clip.id, rect)}
       />
     </Layer>

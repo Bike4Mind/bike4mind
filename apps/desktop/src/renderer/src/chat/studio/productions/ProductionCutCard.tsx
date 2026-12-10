@@ -9,6 +9,7 @@ import type { ChatToolCall } from '@shared/chat';
 import type { ProductionDetail, ProductionsEditingApi } from '@shared/productions';
 import { ClapperIcon } from '../../icons';
 import { studioColor, studioPanelSx } from '../design/studioTokens';
+import { AspectButton, aspectTestId } from './outputAspects';
 import { ExportPanel, type ExportApi } from './ProductionExport';
 import { PlaybackTransport } from './ProductionWorkspace';
 import TimelinePreview from './TimelinePreview';
@@ -80,19 +81,23 @@ function CutPlayer({ api, timeline, syncs }: { api: CutApi; timeline: StudioTime
       <Stack direction="row" spacing={1.5} alignItems="center" flexWrap="wrap" useFlexGap>
         <PlaybackTransport clock={clock} durationMs={timeline.durationMs} />
         {timeline.outputs.length > 1 && (
-          <Stack direction="row" spacing={0.5} role="group" aria-label="Preview size">
+          <Stack
+            direction="row"
+            spacing={0.5}
+            flexWrap="wrap"
+            useFlexGap
+            role="group"
+            aria-label="Preview size"
+            sx={{ minWidth: 0 }}
+          >
             {timeline.outputs.map(candidate => (
-              <Button
+              <AspectButton
                 key={candidate.id}
-                size="sm"
-                variant={candidate.id === output.id ? 'soft' : 'plain'}
-                color="neutral"
-                aria-pressed={candidate.id === output.id}
+                ratio={candidate.aspectRatio}
+                selected={candidate.id === output.id}
                 onClick={() => setOutputId(candidate.id)}
-                data-testid={`production-preview-size-${candidate.aspectRatio.replace(':', 'x')}`}
-              >
-                {candidate.aspectRatio}
-              </Button>
+                testId={`production-preview-size-${aspectTestId(candidate.aspectRatio)}`}
+              />
             ))}
           </Stack>
         )}

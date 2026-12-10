@@ -14,6 +14,7 @@ import {
   type ProductionsApi,
 } from '@shared/productions';
 import { studioColor, studioMicroLabelSx, studioPanelSx, studioRadius } from '../design/studioTokens';
+import { AspectLabel, aspectTooltip } from './outputAspects';
 import { useRenderMedia } from './useProductions';
 import { useRenderJobs } from './useRenderJobs';
 
@@ -134,7 +135,7 @@ function RenderRow({
     <Stack spacing={0.75} sx={{ py: 1 }} data-testid={`studio-production-render-${job.id}`}>
       <Stack direction="row" alignItems="center" spacing={1}>
         <Typography level="body-sm" sx={{ color: studioColor('text-strong'), minWidth: 120 }}>
-          {job.output.aspectRatio} ({job.output.width}x{job.output.height})
+          <AspectLabel ratio={job.output.aspectRatio} detail={`(${job.output.width}x${job.output.height})`} />
         </Typography>
         <StateChip state={job.state} />
         <Box sx={{ flex: 1 }} />
@@ -217,7 +218,8 @@ export function ExportPanel({
           <Checkbox
             key={output.id}
             size="sm"
-            label={`${output.aspectRatio} (${output.width}x${output.height})`}
+            label={<AspectLabel ratio={output.aspectRatio} detail={`(${output.width}x${output.height})`} />}
+            title={aspectTooltip(output.aspectRatio)}
             checked={selected.includes(output.id)}
             onChange={event =>
               setSelected(previous =>
