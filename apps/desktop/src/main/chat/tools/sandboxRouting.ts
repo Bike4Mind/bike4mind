@@ -120,13 +120,13 @@ const NESTING_PROGRAMS = new Set([
   'nix-build',
   'nix-env',
   'nix-store',
-  'swiftc',
   'xcodebuild',
 ]);
 
 /**
  * Subcommands that build in an OS sandbox of their own; the rest launch arbitrary programs and keep the guard:
- * `nix run` and `nix develop`, and `swift <file>.swift`, which runs a script and starts no sandbox of its own.
+ * `nix run` and `nix develop`, and `swift <file>.swift` or `swiftc`, which compile or run code and start no sandbox
+ * of their own.
  */
 const NESTING_SUBCOMMANDS = new Map<string, ReadonlySet<string>>([
   ['nix', new Set(['build', 'flake', 'eval', 'store', 'profile'])],

@@ -149,7 +149,6 @@ describe('nestingReason', () => {
 
   it.each([
     'swift build',
-    'swiftc main.swift',
     'xcodebuild -scheme App',
     'nix build .#x',
     'nix flake check',
@@ -176,6 +175,7 @@ describe('nestingReason', () => {
     'nix run .#x',
     'nix develop',
     'swift main.swift',
+    'swiftc main.swift',
   ])('leaves %s under the guard', text => {
     expect(nestingReason(scanOf(text))).toBeNull();
   });
