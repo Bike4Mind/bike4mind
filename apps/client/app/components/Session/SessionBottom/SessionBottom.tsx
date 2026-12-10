@@ -1004,6 +1004,8 @@ const SessionBottom = forwardRef<HTMLDivElement, Props>(({ enableFileAttachments
             backgroundColor: 'background.panel',
             pointerEvents: 'none',
             zIndex: 11,
+            // A call's glow runs to the bottom edge instead.
+            [`html[${CALL_DOCK_ATTR}] &`]: { display: 'none' },
           }}
         />
       )}
