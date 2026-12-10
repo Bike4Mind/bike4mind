@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
+import { useIsMobile } from '@client/app/hooks/useIsMobile';
 import { formatElapsed, getCallBarKind, getLiveState, type CallBarKind } from './callBarState';
 import { RealtimeVoiceCallBarView } from './RealtimeVoiceCallBarView';
 import { isRealtimeCallActive, useRealtimeVoiceStore } from './useRealtimeVoice';
@@ -61,6 +62,7 @@ export const RealtimeVoiceCallBar: React.FC<RealtimeVoiceCallBarProps> = ({ curr
   const dismissDropped = useRealtimeVoiceStore(s => s.dismissDropped);
   const { startCall, creditsModal } = useStartRealtimeCall(currentSessionId);
   const kind = getCallBarKind(phase, dropped);
+  const isMobile = useIsMobile();
 
   // Ticks only while live, so a dropped call holds the time it lasted.
   const [now, setNow] = useState(() => Date.now());
@@ -86,6 +88,7 @@ export const RealtimeVoiceCallBar: React.FC<RealtimeVoiceCallBarProps> = ({ curr
         onSend={() => sendComposerTextIntoCall(text, onTextSent)}
         onCallAgain={startCall}
         onDismiss={dismissDropped}
+        isMobile={isMobile}
       />
       {creditsModal}
     </>

@@ -3,6 +3,7 @@ import GraphicEq from '@mui/icons-material/GraphicEq';
 import React, { useId } from 'react';
 import { estimateElevenLabsConversationalCost } from '@bike4mind/voice';
 import { useGetSettingsValue } from '@client/app/hooks/data/settings';
+import { useIsMobile } from '@client/app/hooks/useIsMobile';
 import { visuallyHidden } from '@client/app/utils/a11yStyles';
 import { toolbarIconSx } from '@client/app/components/Session/toolbarIconSx';
 import { HOLD_CREDITS, useStartRealtimeCall } from './useStartRealtimeCall';
@@ -25,6 +26,7 @@ const RealtimeVoiceButton: React.FC<RealtimeVoiceButtonProps> = ({ currentSessio
   const enabled = useGetSettingsValue('voiceRealtimeEnabled');
   const { needsCredits, startCall, creditsModal } = useStartRealtimeCall(currentSessionId);
   const hintId = useId();
+  const isMobile = useIsMobile();
 
   if (!enabled) return null;
 
@@ -52,6 +54,7 @@ const RealtimeVoiceButton: React.FC<RealtimeVoiceButtonProps> = ({ currentSessio
           data-testid="realtime-voice-btn"
           aria-label={START_LABEL}
           aria-describedby={hintId}
+          sx={isMobile ? { width: 38 } : undefined}
         >
           <GraphicEq sx={toolbarIconSx()} />
           <Box component="span" id={hintId} sx={visuallyHidden}>

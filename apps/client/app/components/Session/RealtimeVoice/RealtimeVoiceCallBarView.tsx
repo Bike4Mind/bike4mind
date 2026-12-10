@@ -25,6 +25,7 @@ export interface RealtimeVoiceCallBarViewProps {
   onSend: () => void;
   onCallAgain: () => void;
   onDismiss: () => void;
+  isMobile?: boolean;
 }
 
 const LISTENING = 'oklch(0.74 0.14 248)';
@@ -74,6 +75,7 @@ export function RealtimeVoiceCallBarView({
   onSend,
   onCallAgain,
   onDismiss,
+  isMobile = false,
 }: RealtimeVoiceCallBarViewProps) {
   const [rearming, setRearming] = useState(false);
   const prevHasText = useRef(hasText);
@@ -171,7 +173,10 @@ export function RealtimeVoiceCallBarView({
           </IconButton>
         </>
       ) : (
-        <>
+        <Box
+          data-testid="realtime-voice-call-actions"
+          sx={{ display: 'flex', alignItems: 'center', gap: isMobile ? '12px' : 1 }}
+        >
           <IconButton
             data-testid="realtime-voice-call-mute-btn"
             aria-label={isMuted ? 'Unmute' : 'Mute'}
@@ -211,7 +216,7 @@ export function RealtimeVoiceCallBarView({
               <CallEnd sx={{ fontSize: 18 }} />
             </IconButton>
           )}
-        </>
+        </Box>
       )}
     </Box>
   );

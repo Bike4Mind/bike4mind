@@ -56,6 +56,11 @@ describe('RealtimeVoiceCallBarView', () => {
     expect(screen.getByTestId('realtime-voice-bar-orb')).toHaveAttribute('data-state', liveState);
   });
 
+  it('spaces mute and end 12px apart on phones', () => {
+    renderBar({ isMobile: true });
+    expect(screen.getByTestId('realtime-voice-call-actions')).toHaveStyle({ gap: '12px' });
+  });
+
   it('shows the elapsed time while live', () => {
     renderBar();
     expect(screen.getByTestId('realtime-voice-call-elapsed')).toHaveTextContent('00:12');
