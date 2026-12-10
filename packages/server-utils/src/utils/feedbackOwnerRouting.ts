@@ -1,6 +1,7 @@
 import { classifyStage, type AdminAuditAction, type AuditChange } from '@bike4mind/common';
 import { Logger } from '@bike4mind/observability';
 import { getSettingsMap, getSettingsValue } from '@bike4mind/utils/settings';
+import { escapeHtml } from '@bike4mind/utils/escapeHtml';
 import { adminSettingsRepository } from '@bike4mind/database/models/infra/ops/AdminSettingsModel';
 import { adminAuditLogRepository } from '@bike4mind/database/models/infra/admin/AdminAuditLogModel';
 import { User } from '@bike4mind/database/models/auth/UserModel';
@@ -104,9 +105,6 @@ export async function sendOwnerNotice(notice: OwnerNotice): Promise<void> {
     Logger.error('[feedback-routing] owner notice failed', { feedbackId: notice.feedbackId, error });
   }
 }
-
-const escapeHtml = (value: string) =>
-  value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
 /** A system-actor entry in the report's history panel. Best-effort, like the catalogue says. */
 export async function auditFeedbackRouting(input: {

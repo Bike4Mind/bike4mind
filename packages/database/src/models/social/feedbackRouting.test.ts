@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, beforeEach, vi } from 'vitest';
 import type { MongoMemoryServer } from 'mongodb-memory-server';
 import mongoose from 'mongoose';
 import { FeedbackStatus, FeedbackType, type IFeedbackRoutingRule } from '@bike4mind/common';
@@ -138,6 +138,25 @@ describe('assignFeedback', () => {
     expect(saved).toMatchObject({ assigneeId: staffer, routingTeamId: String(team._id), escalationLevel: 0 });
     const updatedTeam = await FeedbackRoutingTeamModel.findById(team._id).lean();
     expect(updatedTeam?.members[0].lastAssignedAt).toBeInstanceOf(Date);
+  });
+
+  it('still returns the assignment when the round-robin bookkeeping fails', async () => {
+    const staffer = await makeUser(true);
+    await FeedbackRoutingTeamModel.create({ name: 'Triage', isTriage: true, members: [{ userId: staffer }] });
+    const spy = vi
+      .spyOn(FeedbackRoutingTeamModel, 'updateOne')
+      .mockImplementationOnce(() => Promise.reject(new Error('down')) as never);
+    expect(await assignFeedback(await makeReport())).toMatchObject({ assigneeId: staffer });
+    spy.mockRestore();
+  });
+
+  it('allows only one triage team', async () => {
+    await FeedbackRoutingTeamModel.createIndexes();
+    await FeedbackRoutingTeamModel.create({ name: 'A', isTriage: true, members: [] });
+    await FeedbackRoutingTeamModel.create({ name: 'B', isTriage: false, members: [] });
+    await expect(FeedbackRoutingTeamModel.create({ name: 'C', isTriage: true, members: [] })).rejects.toThrow(
+      /duplicate key/
+    );
   });
 
   it('falls back to triage when no rule matches or the team has no staff present', async () => {

@@ -27,7 +27,7 @@ const handler = adminApi({ auth: 'jwtOnly', adminPermissions: { PATCH: 'users:mo
     const result = await withTransaction(async () => {
       const current = await FeedbackModel.findById(id).select('userId assigneeId').lean();
       if (!current) throw new NotFoundError('Feedback not found');
-      if (current.assigneeId === assigneeId) return { changed: false };
+      if (current.assigneeId === assigneeId) return { changed: false, team: null };
       const entry = await recordAdminActionFromRequest(req, {
         action: 'feedback.reassigned',
         target: await userAuditTarget(current.userId),
@@ -37,17 +37,22 @@ const handler = adminApi({ auth: 'jwtOnly', adminPermissions: { PATCH: 'users:mo
         details: { feedbackId: id },
       });
       if (!entry) throw new Error('Feedback reassignment requires an audit entry');
+      // The new owner's own team runs the escalation ladder from here; with none, the triage team does.
+      const team = await FeedbackRoutingTeamModel.findOne({ 'members.userId': assigneeId }).lean();
       await FeedbackModel.updateOne(
         { _id: id },
-        { $set: { assigneeId, assignedAt, escalationLevel: 0 }, $unset: { lastEscalatedAt: '' } },
+        {
+          $set: { assigneeId, assignedAt, escalationLevel: 0, ...(team ? { routingTeamId: String(team._id) } : {}) },
+          $unset: { lastEscalatedAt: '', routingRuleId: '', ...(team ? {} : { routingTeamId: '' }) },
+        },
         { runValidators: true }
       );
-      return { changed: true };
+      return { changed: true, team };
     });
 
     if (result.changed) {
       // The new owner's own team channel, when they are on one, so the mention lands where they look.
-      const team = await FeedbackRoutingTeamModel.findOne({ 'members.userId': assigneeId }).lean();
+      const team = result.team;
       const member = team?.members.find(m => m.userId === assigneeId);
       await sendOwnerNotice({
         feedbackId: id,

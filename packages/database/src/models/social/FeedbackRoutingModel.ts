@@ -25,8 +25,7 @@ const teamSchema = new Schema<IFeedbackRoutingTeamDocument>(
       },
     ],
     slackWebhookUrl: { type: String, required: false },
-    // One triage team at most; the routing route enforces it, since a partial unique index on a
-    // boolean would make flipping the flag between two teams a two-step dance.
+    // One triage team at most: the partial unique index below, plus the routing route clearing the old flag first.
     isTriage: { type: Boolean, required: true, default: false },
     escalationHours: {
       remind: { type: Number, required: true, default: FEEDBACK_ESCALATION_DEFAULT_HOURS.remind },
@@ -37,7 +36,10 @@ const teamSchema = new Schema<IFeedbackRoutingTeamDocument>(
   { timestamps: true, toJSON: { virtuals: true }, toObject: { virtuals: true } }
 );
 
-teamSchema.index({ isTriage: 1 }, { name: 'feedbackRoutingTeam_isTriage' });
+teamSchema.index(
+  { isTriage: 1 },
+  { name: 'feedbackRoutingTeam_isTriage', unique: true, partialFilterExpression: { isTriage: true } }
+);
 
 const ruleSchema = new Schema<IFeedbackRoutingRuleDocument>(
   {

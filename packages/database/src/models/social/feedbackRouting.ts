@@ -5,6 +5,7 @@ import {
   type IFeedbackRoutingRule,
   type IFeedbackRoutingTeam,
 } from '@bike4mind/common';
+import { Logger } from '@bike4mind/observability';
 import { FeedbackModel } from './FeedbackModel';
 import { FeedbackAiModel } from './FeedbackAiModel';
 import { FeedbackRoutingRuleModel, FeedbackRoutingTeamModel } from './FeedbackRoutingModel';
@@ -100,7 +101,7 @@ export interface FeedbackAssignment {
  * when the matched team has nobody present). Null when the report is not New, already has an owner,
  * or no team can take it. The write is conditional on "still unowned", so concurrent callers (create,
  * the sweep, the backfill) can never double-assign. Writes nothing else: audit and notify are the
- * caller's (server-utils feedbackRouting/routeFeedback.ts).
+ * caller's (server-utils utils/feedbackOwnerRouting.ts).
  */
 export async function assignFeedback(feedbackId: string, now = new Date()): Promise<FeedbackAssignment | null> {
   const feedback = await FeedbackModel.findById(feedbackId)
@@ -142,10 +143,11 @@ export async function assignFeedback(feedbackId: string, now = new Date()): Prom
     { runValidators: true }
   );
   if (modifiedCount === 0) return null;
+  // A soft round-robin hint: if it fails the report is still owned, so the caller must still audit and notify.
   await FeedbackRoutingTeamModel.updateOne(
     { _id: team._id, 'members.userId': member.userId },
     { $set: { 'members.$.lastAssignedAt': now } },
     { runValidators: true }
-  );
+  ).catch(error => Logger.error('[feedback-routing] could not record the round-robin pick', { error }));
   return { assigneeId: member.userId, member, team, ruleId, assignedAt: now, reporterUserId: feedback.userId };
 }

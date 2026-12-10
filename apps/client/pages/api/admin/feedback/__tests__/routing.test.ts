@@ -10,6 +10,7 @@ const mocks = vi.hoisted(() => ({
   teamCreate: vi.fn(),
   teamUpdateMany: vi.fn(),
   teamFindById: vi.fn(),
+  teamUpdateOne: vi.fn(),
   teamDelete: vi.fn(),
   ruleExists: vi.fn(),
   audit: vi.fn(),
@@ -39,6 +40,7 @@ vi.mock('@bike4mind/database', () => ({
     findById: () => ({ lean: mocks.teamFindById }),
     create: mocks.teamCreate,
     updateMany: mocks.teamUpdateMany,
+    updateOne: mocks.teamUpdateOne,
     deleteOne: mocks.teamDelete,
   },
   FeedbackRoutingRuleModel: { find: () => query([]), exists: mocks.ruleExists },
@@ -96,13 +98,23 @@ describe('/api/admin/feedback/routing', () => {
       members: [{ userId: STAFF, away: false }],
     });
     expect(mocks.teamUpdateMany).toHaveBeenCalledWith(
-      { _id: { $ne: TEAM }, isTriage: true },
+      { isTriage: true },
       { $set: { isTriage: false } },
       { runValidators: true }
     );
+    // Cleared before the save, so the partial unique index never sees two triage teams.
+    expect(mocks.teamUpdateMany.mock.invocationCallOrder[0]).toBeLessThan(mocks.teamCreate.mock.invocationCallOrder[0]);
     const entry = mocks.audit.mock.calls[0][1];
     expect(entry.action).toBe('feedback.routing_changed');
     expect(JSON.stringify(entry)).not.toContain('secret');
+  });
+
+  it('will not take the triage flag off the triage team', async () => {
+    mocks.teamFindById.mockResolvedValue({ name: 'Triage', isTriage: true, members: [] });
+    await expect(call('POST', { body: { ...team({ isTriage: false }), id: TEAM } })).rejects.toMatchObject({
+      statusCode: 400,
+    });
+    expect(mocks.teamUpdateOne).not.toHaveBeenCalled();
   });
 
   it('refuses non-staff members and non-Slack webhooks', async () => {

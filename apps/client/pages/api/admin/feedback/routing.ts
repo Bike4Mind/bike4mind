@@ -119,20 +119,24 @@ const handler = adminApi({
           ...data,
           members: members.map(m => ({ ...m, lastAssignedAt: lastPicked.get(m.userId) })),
         };
-        const saved = id
-          ? await FeedbackRoutingTeamModel.findByIdAndUpdate(
-              id,
-              { $set: doc, ...(doc.slackWebhookUrl ? {} : { $unset: { slackWebhookUrl: '' } }) },
-              { new: true, runValidators: true }
-            )
-          : await FeedbackRoutingTeamModel.create(doc);
-        // One triage team: making this one triage moves the flag off any other.
+        if (before?.isTriage && !data.isTriage) throw new BadRequestError('Make another team the triage team first');
+        // One triage team: making this one triage moves the flag off any other. Cleared first, because a
+        // partial unique index on isTriage also rejects a concurrent save that would leave two.
         if (data.isTriage) {
           await FeedbackRoutingTeamModel.updateMany(
-            { _id: { $ne: saved!._id }, isTriage: true },
+            { ...(id ? { _id: { $ne: id } } : {}), isTriage: true },
             { $set: { isTriage: false } },
             { runValidators: true }
           );
+        }
+        if (id) {
+          await FeedbackRoutingTeamModel.updateOne(
+            { _id: id },
+            { $set: doc, ...(doc.slackWebhookUrl ? {} : { $unset: { slackWebhookUrl: '' } }) },
+            { runValidators: true }
+          );
+        } else {
+          await FeedbackRoutingTeamModel.create(doc);
         }
         // The webhook URL is a credential: the audit says whether one is set, never what it is.
         const redact = (team: typeof data | null) =>
@@ -140,7 +144,7 @@ const handler = adminApi({
         await audit(req, `${id ? 'edited' : 'added'} feedback team ${data.name}`, redact(before), redact(data));
       } else {
         const data = parsed.data.data;
-        if (!isValidObjectId(data.teamId) || !(await FeedbackRoutingTeamModel.exists({ _id: data.teamId }))) {
+        if (!(await FeedbackRoutingTeamModel.exists({ _id: data.teamId }))) {
           throw new BadRequestError('Choose an existing team');
         }
         const before = id ? await FeedbackRoutingRuleModel.findById(id).lean() : null;

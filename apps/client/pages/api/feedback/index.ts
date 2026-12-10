@@ -89,14 +89,13 @@ export const FEEDBACK_LIST_FIELDS = [
   'subject',
   'helpContext',
   'clientContext',
-  'assigneeId',
-  'assignedAt',
-  'escalationLevel',
   'sessionId',
   'questId',
   'createdAt',
   'updatedAt',
 ].join(' ');
+// Who owns a report and how far it escalated is staff-only.
+const FEEDBACK_ADMIN_LIST_FIELDS = `${FEEDBACK_LIST_FIELDS} assigneeId assignedAt escalationLevel`;
 
 /**
  * Query contract for the feedback list. Every filter keys off a field #1864 indexed
@@ -330,7 +329,7 @@ const handler = baseApi()
 
     const [items, total, organizationFacet] = await Promise.all([
       FeedbackModel.find(filter)
-        .select(FEEDBACK_LIST_FIELDS)
+        .select(req.user?.isAdmin === true ? FEEDBACK_ADMIN_LIST_FIELDS : FEEDBACK_LIST_FIELDS)
         .sort({ createdAt: query.sort === 'asc' ? 1 : -1 })
         .skip((query.page - 1) * query.limit)
         .limit(query.limit),

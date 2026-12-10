@@ -63,6 +63,7 @@ beforeEach(() => {
   mocks.updateOne.mockResolvedValue({ matchedCount: 1 });
   mocks.audit.mockResolvedValue({ id: 'audit1' });
   mocks.teamFindOne.mockResolvedValue({
+    _id: 'team1',
     slackWebhookUrl: 'https://hooks.slack.com/services/x',
     members: [{ userId: STAFF, slackMemberId: 'U1', away: false }],
   });
@@ -74,9 +75,9 @@ describe('PATCH /api/admin/feedback/[id]/assignee', () => {
     expect(res._getStatusCode()).toBe(200);
     const [filter, update] = mocks.updateOne.mock.calls[0];
     expect(filter).toEqual({ _id: FEEDBACK_ID });
-    expect(update.$set).toMatchObject({ assigneeId: STAFF, escalationLevel: 0 });
+    expect(update.$set).toMatchObject({ assigneeId: STAFF, escalationLevel: 0, routingTeamId: 'team1' });
     expect(update.$set.assignedAt).toBeInstanceOf(Date);
-    expect(update.$unset).toEqual({ lastEscalatedAt: '' });
+    expect(update.$unset).toEqual({ lastEscalatedAt: '', routingRuleId: '' });
     expect(mocks.audit.mock.calls[0][1]).toMatchObject({
       action: 'feedback.reassigned',
       changes: [{ field: 'assigneeId', before: 'old', after: STAFF }],
@@ -85,6 +86,14 @@ describe('PATCH /api/admin/feedback/[id]/assignee', () => {
     expect(mocks.notify).toHaveBeenCalledWith(
       expect.objectContaining({ recipients: [{ userId: STAFF, slackMemberId: 'U1' }] })
     );
+  });
+
+  it('hands the escalation ladder to triage when the new owner is on no team', async () => {
+    mocks.teamFindOne.mockResolvedValue(null);
+    await call({ assigneeId: STAFF });
+    const [, update] = mocks.updateOne.mock.calls[0];
+    expect(update.$set.routingTeamId).toBeUndefined();
+    expect(update.$unset).toEqual({ lastEscalatedAt: '', routingRuleId: '', routingTeamId: '' });
   });
 
   it('refuses a non-staff assignee', async () => {
