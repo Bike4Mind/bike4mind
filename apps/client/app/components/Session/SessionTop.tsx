@@ -82,7 +82,6 @@ const SessionTop: React.FC<SessionTopProps> = ({ onChatWidthToggle }) => {
       >
         <Box sx={{ display: 'flex', alignItems: 'center', gap: 2 }}>
           <DataLakeToggle />
-          {currentSessionId && <SessionHandoffButton key={currentSessionId} sessionId={currentSessionId} />}
           {project && (
             <Breadcrumbs
               items={[
@@ -109,6 +108,7 @@ const SessionTop: React.FC<SessionTopProps> = ({ onChatWidthToggle }) => {
             {/* Background subagent indicator — hidden when count is 0, so this
                 slot collapses cleanly for the typical non-orchestration session. */}
             <BackgroundAgentBadge sessionId={currentSessionId} />
+            {currentSessionId && <SessionHandoffButton key={currentSessionId} sessionId={currentSessionId} />}
             <ChatSettingsMenu
               onCopyMarkdown={handleCopyMarkdown}
               showPinnedOnly={showPinnedOnly}
