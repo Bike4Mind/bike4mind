@@ -39,7 +39,8 @@ const assertUnderCap = (
  * Pre-flight: throws the 422 `spend_cap_exceeded` error naming the cap when the key, or the OAuth grant an
  * exchange key spends under, has already settled its monthly cap. A key without either cap passes untouched,
  * and so does a request with no key. A backstop, not exact: concurrent requests can each pass and settle past
- * the cap, bounded by the key's rate limit.
+ * the cap, bounded by the key's rate limit. A failed read propagates (fails closed), like the spend-freeze
+ * read beside it: every caller already depends on the same database for the work itself.
  */
 export async function assertKeyMonthlySpendWithinCap(
   apiKeyId: string | null | undefined,

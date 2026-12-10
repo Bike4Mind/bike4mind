@@ -110,6 +110,17 @@ describe('UserApiKeyRepository monthly spend meter', () => {
     expect(loaded?.usage.totalSpendCredits).toBe(43);
   });
 
+  it('never lets a charge stamped with the previous month wipe a meter already rolled forward', async () => {
+    const created = await createKey();
+    await userApiKeyRepository.incrementSpend(created.id, 7, '2026-12');
+    await userApiKeyRepository.incrementSpend(created.id, 4, '2026-11');
+
+    const state = await userApiKeyRepository.findSpendState(created.id);
+    expect(state?.monthSpend).toEqual({ period: '2026-12', credits: 7 });
+    const loaded = await UserApiKey.findById(created.id);
+    expect(loaded?.usage.totalSpendCredits).toBe(11);
+  });
+
   it('counts every concurrent charge once across a month rollover', async () => {
     const created = await createKey();
     await userApiKeyRepository.incrementSpend(created.id, 100, '2026-11');

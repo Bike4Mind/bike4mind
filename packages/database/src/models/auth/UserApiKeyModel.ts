@@ -141,6 +141,8 @@ class UserApiKeyRepository extends BaseRepository<IUserApiKeyDocument> implement
     const lifetime = { 'usage.totalSpendCredits': credits };
     // Two guarded writes instead of a read: add to this month's meter, else replace an older month's.
     // A second pass covers a concurrent writer rolling the meter over between the two.
+    // The rollover only replaces an older month (or no meter), so a writer that read the clock just before
+    // UTC midnight can never wipe a meter another writer already rolled forward.
     for (let attempt = 0; attempt < 2; attempt += 1) {
       const sameMonth = await this.model.updateOne(
         { _id: id, 'usage.monthSpend.period': period },
@@ -149,12 +151,14 @@ class UserApiKeyRepository extends BaseRepository<IUserApiKeyDocument> implement
       );
       if (sameMonth.matchedCount > 0) return;
       const rolledOver = await this.model.updateOne(
-        { _id: id, 'usage.monthSpend.period': { $ne: period } },
+        { _id: id, 'usage.monthSpend.period': { $not: { $gte: period } } },
         { $inc: lifetime, $set: { 'usage.monthSpend': { period, credits } satisfies MonthlySpendMeter } },
         { runValidators: true }
       );
       if (rolledOver.matchedCount > 0) return;
     }
+    // A charge stamped with a month the meter has already left still counts toward the lifetime total.
+    await this.model.updateOne({ _id: id }, { $inc: lifetime }, { runValidators: true });
   }
 
   async findSpendState(id: string): Promise<UserApiKeySpendState | null> {

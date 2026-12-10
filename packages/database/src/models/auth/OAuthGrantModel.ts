@@ -153,7 +153,7 @@ class OAuthGrantRepository extends BaseRepository<IOAuthGrantDocument> implement
       );
       if (sameMonth.matchedCount > 0) return;
       const rolledOver = await this.model.updateOne(
-        { ...active, 'monthSpend.period': { $ne: period } },
+        { ...active, 'monthSpend.period': { $not: { $gte: period } } },
         { $set: { monthSpend: { period, credits } } },
         { timestamps: false, runValidators: true }
       );

@@ -117,6 +117,8 @@ export type OperationalBillingAdapters = {
   organizations: IOrganizationRepository;
   /** Enables the free-tier carve-out (see isOperationalBillingEnabled); absent, only the toggle bills. */
   activePlans?: ActivePlanResolver;
+  /** Meters the debit against the request's API key (keyMonthlySpendCap.ts); wired where a key can spend. */
+  keySpend?: KeySpendMeterDb;
 };
 
 export interface RecordOperationalUsageAdapters {
@@ -126,8 +128,6 @@ export interface RecordOperationalUsageAdapters {
     adminSettings: Pick<IAdminSettingsRepository, 'findAll' | 'findBySettingNames'>;
     // Billing repos are all-or-nothing: the deduct path runs only when all three are present.
     // A caller that omits them (a host that does not bill) gets recorded-only.
-    /** Meters the debit against the request's API key (keyMonthlySpendCap.ts); wired where a key can spend. */
-    keySpend?: KeySpendMeterDb;
   } & Partial<OperationalBillingAdapters>;
   /** A request- or turn-scoped memo of the billing decision (memoizeOperationalBillingCheck). */
   billingCheck?: OperationalBillingCheck;

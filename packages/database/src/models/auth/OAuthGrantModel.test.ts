@@ -231,6 +231,8 @@ describe('OAuthGrantModel monthly spend meter and cap', () => {
     await oauthGrantRepository.incrementMonthlySpend('s1', 'c1', 10, '2026-11');
     await oauthGrantRepository.incrementMonthlySpend('s1', 'c1', 4, '2026-12');
     await oauthGrantRepository.incrementMonthlySpend('s1', 'c1', 6, '2026-12');
+    // A late charge stamped with the month already left does not wipe the new month.
+    await oauthGrantRepository.incrementMonthlySpend('s1', 'c1', 99, '2026-11');
 
     expect(await oauthGrantRepository.findSpendState('s1', 'c1')).toEqual({
       monthSpend: { period: '2026-12', credits: 10 },

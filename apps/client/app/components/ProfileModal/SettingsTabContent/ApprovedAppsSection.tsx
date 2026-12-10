@@ -104,7 +104,7 @@ const ApprovedAppsSection: React.FC = () => {
                     ))}
                   </Box>
                   <Typography level="body-xs" sx={{ mt: 0.5 }} data-testid={`approved-app-spend-${grant.clientId}`}>
-                    {formatMonthlySpend(grant.monthSpentCredits, grant.monthlySpendCap)}
+                    {formatMonthlySpend(grant.monthSpentCredits ?? 0, grant.monthlySpendCap)}
                     {grant.monthlySpendCap === null && ' \u00b7 no monthly cap'}
                   </Typography>
                 </Box>

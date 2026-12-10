@@ -48,7 +48,7 @@ describe('MonthlySpendCapModal', () => {
     expect(onSave).toHaveBeenCalledWith(null);
   });
 
-  it.each(['0', '-5', '1.5'])('refuses %s as a cap', value => {
+  it.each(['0', '-5', '1.5', '1e3'])('refuses %s as a cap', value => {
     const onSave = renderModal(null);
     fireEvent.change(input(), { target: { value } });
     expect(save()).toBeDisabled();

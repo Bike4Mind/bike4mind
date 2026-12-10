@@ -26,6 +26,8 @@ import {
   withTransaction,
 } from '@bike4mind/database';
 import { sessionService } from '@bike4mind/services';
+import { recordKeySpendSafely } from '@bike4mind/services/billing/keyMonthlySpendCap';
+import { keySpendMeterDb } from '@bike4mind/server-utils/billing/keySpendMeter';
 import { connectionHoldsScope } from '@server/websocket/connectionScope';
 import { REALTIME_VOICE_RESERVE_USD, realtimeCreditsFloor } from '@bike4mind/server-utils/voice/voiceSessionLimits';
 import {
@@ -271,6 +273,9 @@ export const func = withWebSocketContext<APIGatewayProxyWebsocketEventV2>(async 
     }
     actualCredits = closed.credits;
   }
+
+  // After the commit, with what the ledger row carries; a replayed frame returned above, so it never meters twice.
+  await recordKeySpendSafely(session.voiceHoldApiKeyId, actualCredits, keySpendMeterDb, logger);
 
   if (shortfall > 0) {
     // The balance is now zero, so the exhausted notice below ends the call.

@@ -25,8 +25,9 @@ export const formatMonthlySpend = (spentCredits: number, cap: number | null | un
 const parseCap = (raw: string): number | null | 'invalid' => {
   const trimmed = raw.trim();
   if (trimmed === '') return null;
+  if (!/^\d+$/.test(trimmed)) return 'invalid';
   const value = Number(trimmed);
-  return Number.isInteger(value) && value > 0 && value <= MONTHLY_SPEND_CAP_MAX_CREDITS ? value : 'invalid';
+  return value > 0 && value <= MONTHLY_SPEND_CAP_MAX_CREDITS ? value : 'invalid';
 };
 
 type MonthlySpendCapModalProps = {
