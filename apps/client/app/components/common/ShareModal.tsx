@@ -954,6 +954,7 @@ const ShareDocumentModal = ({ id, onClose, type, open, name, users, ownerId, fil
                 size="md"
                 sx={theme => ({
                   backgroundColor: theme.palette.notebooklist.focusedBackground,
+                  flexShrink: 0,
                 })}
               >
                 Shared To
