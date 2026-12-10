@@ -4,6 +4,7 @@ import {
   CODE_CLOCK_SKEW_MS,
   CODE_POLL_INTERVAL_MS,
   DEFAULT_CODE_WAIT_MS,
+  PAGE_POLL_INTERVAL_MS,
   performEmailCodeLogin,
   type EmailCodeLoginInput,
 } from './emailCodeLogin';
@@ -89,7 +90,13 @@ function fakeMailpit(mailbox: Mailbox, clock: ReturnType<typeof fakeClock>): typ
   }) as typeof fetch;
 }
 
-type CodePage = BrowserPage & { url: string; submits: number; signedIn: boolean };
+type CodePage = BrowserPage & {
+  url: string;
+  submits: number;
+  signedIn: boolean;
+  bannerOpen: boolean;
+  snapshots: number;
+};
 type TypeInput = {
   ref: string;
   kind: 'type';
@@ -116,6 +123,12 @@ interface PageOptions {
   noClearSiteData?: boolean;
   onEmailSubmit?: () => void;
   codeForm?: TypeInput[];
+  /** Snapshots of the login page that show a blank page before the email form renders. */
+  blankSnapshots?: number;
+  /** A consent banner covers the form until its decline button is clicked. */
+  consentBanner?: boolean;
+  /** Snapshots after the email submit that show no code field yet. */
+  blankCodeSnapshots?: number;
   fill?: (ref: string, text: string) => Promise<string>;
 }
 
@@ -124,6 +137,8 @@ function codePage(options: PageOptions = {}): CodePage {
     url: '',
     submits: 0,
     signedIn: options.signedInRedirect !== undefined,
+    bannerOpen: options.consentBanner ?? false,
+    snapshots: 0,
     currentUrl: () => page.url,
     frameUrls: () => [page.url],
     navigate: vi.fn(async (url: string) => {
@@ -132,22 +147,39 @@ function codePage(options: PageOptions = {}): CodePage {
     }),
     stop: vi.fn(),
     back: vi.fn(async () => undefined),
-    snapshot: vi.fn(async () => ({
-      url: page.url,
-      title: 'Sign in',
-      text: '',
-      truncated: false,
-      model: {
+    snapshot: vi.fn(async () => {
+      page.snapshots += 1;
+      const loginPhase = page.submits === 0;
+      const blank = loginPhase
+        ? page.snapshots <= (options.blankSnapshots ?? 0) || page.bannerOpen
+        : page.snapshots <= (options.blankCodeSnapshots ?? 0);
+      const form = loginPhase ? EMAIL_FORM : (options.codeForm ?? CODE_FORM);
+      const banner = page.bannerOpen
+        ? [
+            { ref: '8', kind: 'click' as const, element: 'button', label: 'Accept all' },
+            { ref: '9', kind: 'click' as const, element: 'button', label: 'Decline' },
+          ]
+        : [];
+      return {
         url: page.url,
         title: 'Sign in',
-        capturedAt: '2026-12-07T00:00:00.000Z',
-        blocks: [],
-        actions: page.submits === 0 ? EMAIL_FORM : (options.codeForm ?? CODE_FORM),
-        claims: [],
+        text: blank ? 'Compiling /login ...' : '',
         truncated: false,
-      },
-    })),
-    click: vi.fn(async () => ''),
+        model: {
+          url: page.url,
+          title: 'Sign in',
+          capturedAt: '2026-12-07T00:00:00.000Z',
+          blocks: [],
+          actions: blank ? banner : form,
+          claims: [],
+          truncated: false,
+        },
+      };
+    }),
+    click: vi.fn(async (ref: string) => {
+      if (ref === '9') page.bannerOpen = false;
+      return '';
+    }),
     scroll: vi.fn(async () => ''),
     fill: vi.fn(options.fill ?? (async () => 'filled')),
     press: vi.fn(async () => {
@@ -493,7 +525,46 @@ describe('performEmailCodeLogin', () => {
 
     const noField = setup({ codeForm: [], deliver: codeMail() });
     const missing = await failureOf(performEmailCodeLogin(noField.page, noField.input));
-    expect(missing.message).toBe('Login failed: no code field after submitting the email');
+    expect(missing.message).toMatch(/^Login failed: no code field after submitting the email on the login page after /);
+  });
+
+  it('waits for an email field that renders only after the dev server compiled the page', async () => {
+    const harness = setup({ deliver: codeMail(), blankSnapshots: 4 });
+
+    await performEmailCodeLogin(harness.page, harness.input);
+
+    expect(harness.page.snapshot).toHaveBeenCalledTimes(6);
+    expect(harness.sleep).toHaveBeenCalledWith(PAGE_POLL_INTERVAL_MS, expect.any(AbortSignal));
+    expect(harness.page.fill).toHaveBeenNthCalledWith(1, '2', EMAIL);
+  });
+
+  it('declines a consent banner covering the form and never accepts it', async () => {
+    const harness = setup({ deliver: codeMail(), consentBanner: true });
+
+    await performEmailCodeLogin(harness.page, harness.input);
+
+    expect(harness.page.click).toHaveBeenCalledTimes(1);
+    expect(harness.page.click).toHaveBeenCalledWith('9');
+    expect(harness.page.fill).toHaveBeenNthCalledWith(1, '2', EMAIL);
+  });
+
+  it('says where the page was and what it showed when the email field never appears', async () => {
+    const harness = setup({ blankSnapshots: 1000 });
+
+    const failure = await failureOf(performEmailCodeLogin(harness.page, { ...harness.input, pageReadyMs: 10_000 }));
+
+    expect(failure.message).toBe(
+      'Login failed: no email field on the login page after 10 s; the page at http://localhost:4100/login showed "Compiling /login ..."'
+    );
+    expect(harness.mailbox.searches).toBe(1);
+  });
+
+  it('waits for a code field that renders late', async () => {
+    const harness = setup({ deliver: codeMail(), blankCodeSnapshots: 5 });
+
+    await performEmailCodeLogin(harness.page, harness.input);
+
+    expect(harness.page.fill).toHaveBeenNthCalledWith(2, '5', CODE);
   });
 
   it('reports a sign-in that stays on the code page', async () => {

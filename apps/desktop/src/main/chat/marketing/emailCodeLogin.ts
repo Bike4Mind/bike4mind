@@ -1,3 +1,4 @@
+import type { BrowserSnapshot } from '@shared/browserPage';
 import type { BrowserPage } from '../tools/types';
 import { delay, LOGIN_SETTLE_MS, LOGIN_SNAPSHOT_CHARS, resolveOnAppOrigin, sameOrigin, USER_INPUT_TYPES } from './boot';
 import { extractCode, type MailboxClient, type MailboxMessage } from './mailbox';
@@ -6,6 +7,12 @@ import { extractCode, type MailboxClient, type MailboxMessage } from './mailbox'
 export const DEFAULT_CODE_WAIT_MS = 120_000;
 /** Wait before each mailbox check, in ms. */
 export const CODE_POLL_INTERVAL_MS = 1500;
+/** How long the login page may take to show its email field, in ms, when the caller sets none; a dev server compiles the route first. */
+export const DEFAULT_PAGE_READY_MS = 90_000;
+/** Wait between snapshots while a page is not ready, in ms. */
+export const PAGE_POLL_INTERVAL_MS = 1500;
+/** How much visible text an error quotes from a page that never showed its field. */
+const PAGE_EXCERPT_CHARS = 200;
 /** With an empty mailbox, a message counts as new if it arrived no earlier than this before the submit, in ms. */
 export const CODE_CLOCK_SKEW_MS = 5000;
 
@@ -41,6 +48,8 @@ export interface EmailCodeLoginInput {
   emailEnv?: string;
   /** The whole wait for the code, in ms; DEFAULT_CODE_WAIT_MS when unset. */
   codeWaitMs?: number;
+  /** How long each of the email and code fields may take to appear, in ms; DEFAULT_PAGE_READY_MS when unset. */
+  pageReadyMs?: number;
   signal: AbortSignal;
   sleep?: (ms: number, signal: AbortSignal) => Promise<void>;
   now?: () => number;
@@ -50,13 +59,70 @@ export interface EmailCodeLoginInput {
 
 type TypeAction = { ref: string; label: string; inputType?: string; maxLength?: number };
 
-async function inputsOnApp(page: BrowserPage, loginUrl: string): Promise<{ url: string; inputs: TypeAction[] }> {
-  const snapshot = await page.snapshot(LOGIN_SNAPSHOT_CHARS);
-  if (!sameOrigin(snapshot.url, loginUrl)) throw new Error("Login failed: the login page left the app's own origin");
-  const inputs = snapshot.model.actions.flatMap(action =>
-    action.kind === 'type' && action.element === 'input' ? [action] : []
-  );
-  return { url: snapshot.url, inputs };
+type PageAction = BrowserSnapshot['model']['actions'][number];
+
+const CONSENT_DECLINE = /^(decline|reject|refuse|deny|necessary only|only necessary|essential only|only essential)\b/i;
+
+/** A cookie or consent banner's decline button; accepting is never an option. */
+function consentDecline(snapshot: BrowserSnapshot): PageAction | undefined {
+  return snapshot.model.actions.find(action => action.kind === 'click' && CONSENT_DECLINE.test(action.label.trim()));
+}
+
+function pageExcerpt(snapshot: BrowserSnapshot): string {
+  const text = snapshot.text.replace(/\s+/g, ' ').trim();
+  if (!text) return 'no visible text';
+  return `"${text.slice(0, PAGE_EXCERPT_CHARS)}"`;
+}
+
+interface PageWait<T> {
+  /** What is awaited, for the timeout message, e.g. "an email field". */
+  what: string;
+  /** The wanted thing in these inputs, or a falsy value while it is not there yet. */
+  find: (inputs: TypeAction[]) => T | null | undefined;
+}
+
+/**
+ * Polls the login page until `wait.find` matches, declining a consent banner that may be covering
+ * it. A page still compiling or rendering is patient work, so the budget is generous; on timeout
+ * the error says where the page was and what it showed.
+ */
+async function waitOnApp<T>(
+  page: BrowserPage,
+  input: EmailCodeLoginInput,
+  loginUrl: string,
+  wait: PageWait<T>
+): Promise<{ url: string; found: T }> {
+  const budgetMs = input.pageReadyMs ?? DEFAULT_PAGE_READY_MS;
+  const deadline = (input.deadline ?? AbortSignal.timeout)(budgetMs);
+  const bound = AbortSignal.any([input.signal, deadline]);
+  const sleep = input.sleep ?? delay;
+  for (;;) {
+    const snapshot = await page.snapshot(LOGIN_SNAPSHOT_CHARS);
+    if (!sameOrigin(snapshot.url, loginUrl)) throw new Error("Login failed: the login page left the app's own origin");
+    const inputs = snapshot.model.actions.flatMap(action =>
+      action.kind === 'type' && action.element === 'input' ? [action] : []
+    );
+    const found = wait.find(inputs);
+    if (found) return { url: snapshot.url, found };
+    const banner = consentDecline(snapshot);
+    if (banner) {
+      // A banner that vanished between snapshot and click is harmless; the next poll sees the page as it is.
+      await page.click(banner.ref).catch(() => undefined);
+    }
+    if (deadline.aborted) {
+      const at = new URL(snapshot.url);
+      throw new Error(
+        `Login failed: no ${wait.what} on the login page after ${budgetMs / 1000} s; the page at ${at.origin}${at.pathname} showed ${pageExcerpt(snapshot)}`
+      );
+    }
+    try {
+      await sleep(PAGE_POLL_INTERVAL_MS, bound);
+    } catch (error) {
+      input.signal.throwIfAborted();
+      if (!deadline.aborted) throw error;
+    }
+    input.signal.throwIfAborted();
+  }
 }
 
 function isCodeCandidate(input: TypeAction): boolean {
@@ -240,9 +306,10 @@ async function signInWithCode(
   signal.throwIfAborted();
 
   await openLoginPage(page, loginUrl);
-  const emailPage = await inputsOnApp(page, loginUrl);
-  const emailField = emailPage.inputs.find(action => USER_INPUT_TYPES.has(action.inputType ?? ''));
-  if (!emailField) throw new Error('Login failed: no email field on the login page');
+  const { found: emailField } = await waitOnApp(page, input, loginUrl, {
+    what: 'email field',
+    find: inputs => inputs.find(action => USER_INPUT_TYPES.has(action.inputType ?? '')),
+  });
   assertOnApp();
   await page.fill(emailField.ref, email);
   const baseline = baselineOf(existing, now());
@@ -263,9 +330,14 @@ async function signInWithCode(
   });
   secrets.push(code);
 
-  const codePage = await inputsOnApp(page, loginUrl);
-  const targets = codeTargets(codePage.inputs, input.codeLength);
-  if (targets.length === 0) throw new Error('Login failed: no code field after submitting the email');
+  const codePage = await waitOnApp(page, input, loginUrl, {
+    what: 'code field after submitting the email',
+    find: inputs => {
+      const found = codeTargets(inputs, input.codeLength);
+      return found.length > 0 ? found : null;
+    },
+  });
+  const targets = codePage.found;
   const digits = targets.length === 1 ? [code] : [...code];
   for (const [index, target] of targets.entries()) {
     assertOnApp();
