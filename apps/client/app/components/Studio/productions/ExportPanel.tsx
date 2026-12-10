@@ -1,4 +1,4 @@
-import { useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import {
   Alert,
@@ -252,6 +252,14 @@ const ExportsList = ({ compositionId }: { compositionId: string }) => {
 export const ExportPanel = ({ compositionId, timeline, canExport }: ExportPanelProps) => {
   // Ids the user turned off; every size picked in the header starts selected, including one added later.
   const [deselected, setDeselected] = useState<ReadonlySet<string>>(new Set());
+  // A size removed in the header comes back selected if it is added again.
+  useEffect(() => {
+    const ids = new Set(timeline.outputs.map(output => output.id));
+    setDeselected(previous => {
+      const next = new Set([...previous].filter(id => ids.has(id)));
+      return next.size === previous.size ? previous : next;
+    });
+  }, [timeline.outputs]);
   const pricing = useRenderPricing();
   const create = useCreateStudioRenders(compositionId);
 
