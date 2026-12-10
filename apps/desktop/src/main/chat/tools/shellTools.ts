@@ -36,7 +36,8 @@ import { folderReaches, namesSettingsPlace, shellReachesProtected } from '../per
 import type { ApprovalReasonCode, SandboxRoute } from '../permissions/approvalReasons';
 import type { Effect } from '../permissions/decide';
 import { effectOfCode, guardBesideEffects } from '../permissions/decideInputs';
-import { refusedShellCommand, shellFloorReasons } from '../permissions/hardFloor';
+import { refusedShellCommand, shellFloorReasons, unreadShellFloor } from '../permissions/hardFloor';
+import { unreadPartEntries } from '../permissions/shellText';
 import { shellEffectReasons } from '../permissions/shellEffects';
 import { commandShape, SHAPE_PLACEHOLDER } from './commandShape';
 import { impliedPushBranch } from './ownRepository';
@@ -583,16 +584,32 @@ export async function shellApproval(
       ...context.roots,
     ]);
     const escapeSentence = escape ? sandboxEscapeSentence(input) : null;
+    // A command that cannot be read at all can still name a permission or hook settings file.
+    const settingsSentence = namesSettingsPlace(command)
+      ? 'Names a permission or hook settings file in a command Desktop cannot read, so it may write there.'
+      : null;
+    // The hard floor does not depend on the scan: a command padded past the scan's limit, or one that does not
+    // parse, still asks when a part of its text is a floor item (`git push --force origin main`, `npm publish`).
+    const floorSentences = unreadShellFloor(command, { roots: context.roots, cwd: startDirectory });
+    const lead: { sentence: string; code: ApprovalReasonCode }[] = [
+      ...(escapeSentence ? [{ sentence: escapeSentence, code: 'sandbox-escape' as const }] : []),
+      ...(settingsSentence ? [{ sentence: settingsSentence, code: 'settings-write-unfollowable' as const }] : []),
+      ...floorSentences.map(([code, sentence]) => ({ sentence, code })),
+    ];
     return {
       ...unread,
       ...summary,
-      ...(escapeSentence
+      ...(lead.length > 0
         ? {
-            detail: [unread.detail, escapeSentence].join('\n\n'),
-            reasons: [escapeSentence, ...(unread.reasons ?? [])],
-            reasonCodes: ['sandbox-escape' as const, ...(unread.reasonCodes ?? [])],
-            effects: ['escape' as const, ...(unread.effects ?? [])],
-            allowOnce: true as const,
+            detail: [unread.detail, ...lead.map(entry => entry.sentence)].join('\n\n'),
+            reasons: [...lead.map(entry => entry.sentence), ...(unread.reasons ?? [])],
+            reasonCodes: [...lead.map(entry => entry.code), ...(unread.reasonCodes ?? [])],
+            effects: [
+              ...(escapeSentence ? ['escape' as const] : []),
+              ...(settingsSentence ? ['protected' as const] : []),
+              ...(unread.effects ?? []),
+            ],
+            ...(escapeSentence ? { allowOnce: true as const } : {}),
           }
         : {}),
       ...(offered ? { sandboxed } : {}),
@@ -1108,8 +1125,7 @@ function unreadApproval(
       unchecked: true,
     };
   }
-  const reason =
-    'Could not read this command, so it may reach a WSL distro this project has no folder in. It asks each time.';
+  const reason = 'Could not read this command, so it may reach a WSL distro this project has no folder in.';
   return {
     detail: [detail, reason].join('\n\n'),
     reasons: [reason],
@@ -1121,7 +1137,8 @@ function unreadApproval(
     unchecked: true,
     always: {
       namespace: tool,
-      commands: [{ text: command, pattern: command, coverable: false, words: command }],
+      // The parts of the text are listed so an ask or deny rule naming one still applies; none can be allowed.
+      commands: [{ text: command, pattern: command, coverable: false, words: command }, ...unreadPartEntries(command)],
       directories: [],
       paths: [],
       ungranted: [...ungranted, UNREAD_WSL_COMMAND],

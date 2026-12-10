@@ -206,7 +206,7 @@ describe('ChatService with an MCP server', () => {
     expect(toolEvents('awaiting-approval')).toHaveLength(0);
   }, 30_000);
 
-  it('asks in "Approve for me" about an MCP tool its server does not mark read-only', async () => {
+  it('runs an MCP tool its server does not mark read-only in "Approve for me" without asking', async () => {
     const { id } = await service.createSession();
     await service.setApprovalMode(id, 'auto');
     await service.send(id, 'run it');
@@ -220,8 +220,11 @@ describe('ChatService with an MCP server', () => {
     );
     streams[0].write(frame('[DONE]'));
 
-    expect(await pendingApprovalId()).toBeTruthy();
-    expect(toolEvents('running')).toHaveLength(0);
+    await vi.waitUntil(() => events.find(event => event.type === 'tool-end' && event.call.id === 'call_1'), {
+      timeout: 10_000,
+      interval: 5,
+    });
+    expect(toolEvents('awaiting-approval')).toHaveLength(0);
   }, 30_000);
 
   it('feeds an approved MCP tool result back into the turn', async () => {

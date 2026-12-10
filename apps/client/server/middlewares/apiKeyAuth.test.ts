@@ -115,13 +115,13 @@ describe('apiKeyAuth scope gate', () => {
   });
 
   it('403s a key that holds none of the required scopes', async () => {
-    const { passed, error } = await run([ApiKeyScope.OPTIHASHI_COMPUTE], makeReq());
+    const { passed, error } = await run([ApiKeyScope.AI_GENERATE], makeReq());
     expect(passed).toBe(false);
     expect(error?.message).toMatch(/Insufficient API key permissions/);
     // errorHandler spreads additionalInfo into the body, so this is what the caller reads.
     // Exact match: the key's held scope (AI_CHAT) must not appear.
     expect(error).toBeInstanceOf(ForbiddenError);
-    expect((error as ForbiddenError).additionalInfo).toEqual({ required_scopes: [ApiKeyScope.OPTIHASHI_COMPUTE] });
+    expect((error as ForbiddenError).additionalInfo).toEqual({ required_scopes: [ApiKeyScope.AI_GENERATE] });
   });
 
   it('tells a key its own scopes, on the scope 403 as on an admitted call, and nothing for a key that fails', async () => {
@@ -150,21 +150,21 @@ describe('apiKeyAuth scope gate', () => {
       isValid: true,
       keyId: 'key-1',
       userId: 'user-1',
-      scopes: [ApiKeyScope.OPTIHASHI_COMPUTE],
+      scopes: [ApiKeyScope.AI_GENERATE],
       rateLimit: { requestsPerMinute: 60, requestsPerDay: 1000 },
     });
-    expect((await run([ApiKeyScope.OPTIHASHI_COMPUTE], makeReq())).passed).toBe(true);
+    expect((await run([ApiKeyScope.AI_GENERATE], makeReq())).passed).toBe(true);
   });
 
   it('admits and logs a miss while the required scope is staged', async () => {
-    process.env[SCOPE_STAGING_ENV_VAR] = ApiKeyScope.OPTIHASHI_COMPUTE;
+    process.env[SCOPE_STAGING_ENV_VAR] = ApiKeyScope.AI_GENERATE;
     const req = makeReq();
 
-    expect((await run([ApiKeyScope.OPTIHASHI_COMPUTE], req)).passed).toBe(true);
+    expect((await run([ApiKeyScope.AI_GENERATE], req)).passed).toBe(true);
     // The log line is the re-mint backlog, so it must carry the key id.
     expect(req.logger.warn).toHaveBeenCalledWith(
       'API key scope check missed but staged - allowing',
-      expect.objectContaining({ keyId: 'key-1', requiredScopes: [ApiKeyScope.OPTIHASHI_COMPUTE] })
+      expect.objectContaining({ keyId: 'key-1', requiredScopes: [ApiKeyScope.AI_GENERATE] })
     );
   });
 
@@ -284,16 +284,16 @@ describe('apiKeyAuth scope gate', () => {
 
   it('403s on a missing alsoRequiredScopes entry even though the OR list matches', async () => {
     const req = makeReq();
-    const { passed, error } = await run([ApiKeyScope.AI_CHAT], req, [ApiKeyScope.OPTIHASHI_COMPUTE]);
+    const { passed, error } = await run([ApiKeyScope.AI_CHAT], req, [ApiKeyScope.AI_GENERATE]);
     expect(passed).toBe(false);
     expect(error?.message).toMatch(/Insufficient API key permissions/);
     expect((error as ForbiddenError).additionalInfo).toEqual({
       required_scopes: [ApiKeyScope.AI_CHAT],
-      also_required_scopes: [ApiKeyScope.OPTIHASHI_COMPUTE],
+      also_required_scopes: [ApiKeyScope.AI_GENERATE],
     });
     expect(req.logger.warn).toHaveBeenCalledWith(
       'API key scope check failed',
-      expect.objectContaining({ alsoRequiredScopes: [ApiKeyScope.OPTIHASHI_COMPUTE] })
+      expect.objectContaining({ alsoRequiredScopes: [ApiKeyScope.AI_GENERATE] })
     );
   });
 
@@ -302,10 +302,10 @@ describe('apiKeyAuth scope gate', () => {
       isValid: true,
       keyId: 'key-1',
       userId: 'user-1',
-      scopes: [ApiKeyScope.AI_CHAT, ApiKeyScope.OPTIHASHI_COMPUTE],
+      scopes: [ApiKeyScope.AI_CHAT, ApiKeyScope.AI_GENERATE],
       rateLimit: { requestsPerMinute: 60, requestsPerDay: 1000 },
     });
-    expect((await run([ApiKeyScope.AI_CHAT], makeReq(), [ApiKeyScope.OPTIHASHI_COMPUTE])).passed).toBe(true);
+    expect((await run([ApiKeyScope.AI_CHAT], makeReq(), [ApiKeyScope.AI_GENERATE])).passed).toBe(true);
   });
 });
 

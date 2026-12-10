@@ -1443,7 +1443,7 @@ describe('verifyCallback - partner domain grant on OAuth signup', () => {
     mockCreate.mockImplementationOnce(async (doc: Record<string, unknown>) => ({ _id: 'new-id', ...doc }));
     mockPartnerGrant.mockResolvedValue({
       matched: true,
-      entitlements: new Set(['optihashi:pro']),
+      entitlements: new Set(['acme:pro']),
       signupCredits: 1000,
       organizationId: 'org-1',
     });
@@ -1535,7 +1535,7 @@ describe('verifyCallback - pending free credits on account link', () => {
   it('applies the verified domain grant when the link promotes emailVerified on a partner domain', async () => {
     mockPartnerGrant.mockResolvedValue({
       matched: true,
-      entitlements: new Set(['optihashi:pro']),
+      entitlements: new Set(['acme:pro']),
       signupCredits: 1000,
       organizationId: 'org-1',
     });

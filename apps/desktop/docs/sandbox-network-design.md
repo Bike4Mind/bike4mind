@@ -1,0 +1,377 @@
+# Network inside the shell sandbox
+
+Design for issue #9975. Status: proposed, no production change yet. Sibling of
+[approval-decision-design.md](./approval-decision-design.md). This work does not edit that
+document. The definition of "contained" in section 5 is carried into it by the decision kernel
+switch (#9892).
+
+## 1. Summary
+
+Today a command that needs the network is routed outside the macOS sandbox. This design runs
+most of those commands inside it. The sandbox keeps allowing loopback only. The app runs a small
+filtering proxy on loopback, points the command at it through the usual proxy environment
+variables, and the proxy connects only to hosts on an allowlist.
+
+- **Mechanism:** an HTTP proxy in the Electron main process on `127.0.0.1`, handling plain HTTP
+  and `CONNECT` tunnels, with no TLS interception. The current profile already allows outbound
+  loopback, so the profile needs no new network rule.
+- **Allowlist:** built-in defaults (git hosts, package registries, the project's own git remote
+  host), plus user and per-project additions kept in the app's data folder, never in the repo.
+- **Not proxy-aware programs** (plain `ssh`, database drivers, `ping`, Docker, cloud CLIs whose
+  credentials the sandbox guards, JVM build tools) keep routing outside, as today.
+- **Git over ssh** to a listed host is rewritten to https for the call, so it uses the same
+  proxy and credential helper.
+- **Approvals:** no change to which calls ask.
+- **Gain: containment.** On the measured logs, 47% of shell calls made with the sandbox on were
+  routed outside for network. Under the default allowlist, 76% of those would run inside, or 99.6%
+  with the ssh-to-https rewrite (section 3).
+
+## 2. How commands are routed today
+
+All paths are under `apps/desktop/src/main/chat/`.
+
+- `tools/sandboxRouting.ts`, `networkReason(scan)`, flags a command as needing the network when
+  any part:
+  - names a program in `NETWORK_PROGRAMS` (`gh`, `curl`, `npx`, `ssh`, `aws`, `docker` and others);
+  - uses a sub-command in `NETWORK_SUBCOMMANDS` (`git fetch/pull/push/clone/ls-remote/...`, package
+    installs for npm, pnpm, yarn, bun, pip, uv, poetry, cargo, go, swift, composer and bundle);
+  - is an outbound send the scan found (`rsync`, `socat`), or clones another computer's tree.
+- `nestingReason(scan)` flags a call made only of programs that start their own sandbox (`nix`,
+  `xcodebuild`, `swift build` and others). macOS cannot nest a second one, so such a call gets no
+  profile.
+- `tools/shellTools.ts` sets `routedOut` when the sandbox is offered and the command needs the
+  network or would sign with git. `sandboxPlanFor` then picks the protected-locations profile (or no
+  profile) instead of the full one. The log records `sandboxRoute: 'network' | 'signing' |
+  'nesting'` (`permissions/approvalReasons.ts`, `SandboxRoute`).
+- A routed-out command is decided as an ordinary call on that route. It does not raise
+  `sandbox-escape`. That code is raised only when the model sets `unsandboxed: true` on a call that
+  was not already routed out, for example after a sandboxed run failed.
+- `tools/sandbox.ts`, `buildProfile`, writes the Seatbelt profile run through
+  `/usr/bin/sandbox-exec`:
+  - `(deny network*)`, then allow bind and inbound on `localhost`, and outbound to
+    `localhost:*` except ports 22 and 5900;
+  - allow Unix sockets under the shared roots and the profile's own folder;
+  - DNS goes through a socket outside those rules, so a name outside the computer does not resolve.
+- `tools/commandLaunch.ts`, `commandEnv`, drops `SSH_AUTH_SOCK` and `TMUX*` for a sandboxed run and
+  sets `B4M_DESKTOP_SANDBOX=1`. `SandboxedCommand.env` exists but is unused today.
+- The full profile keeps writes to the roots, their git folders and temp, and keeps the guarded
+  folders unreadable (`~/.ssh`, `~/.aws`, `~/.config/gcloud`, keychains, Claude credentials and
+  settings, the app's data folder).
+
+## 3. Measurement
+
+Source: the app's own approval logs (`approval-log.jsonl`) from Canary and dev builds, 2026-12-02 to
+2026-12-10, shell calls in Approve for me with the sandbox setting on. Today's `scanShell`,
+`networkReason` and `nestingReason` were re-run on every logged command. The re-run routing matched
+the logged routing for every call. The set is larger than the one quoted in the issue (1,019 calls),
+but has the same shape.
+
+| | Issue | This replay |
+|---|---|---|
+| Shell calls with the sandbox on | 353 | 1,182 |
+| Routed outside for network | 181 (51%) | 561 (47%) |
+| Stopped for a card: routed out / ran inside | 18% / 8% | 18% / 8% |
+
+How the 561 would fare under the default allowlist in section 4.3:
+
+| | Without ssh support | With the ssh-to-https rewrite (4.5) |
+|---|---|---|
+| Stays inside (proxy-aware, listed host, credentials available) | 424 (76%) | 559 (99.6%) |
+| Needs a host not on the default list | 2 | 2 |
+| Not proxy-aware, stays outside | 135 (all git over ssh) | 0 |
+
+- By program: `gh` 403 (72%), `git` 106 (`fetch`, `push`, `ls-remote`, `clone`), `pnpm install` 28,
+  `npx` 19, one `curl`, one `./gradlew`.
+- Hosts: almost all are `github.com`, `api.github.com` or `registry.npmjs.org`. The two outside the
+  list were a deployment preview host (`curl`) and the Gradle/Maven hosts (`./gradlew`). `./gradlew`
+  stays outside anyway (section 4.6).
+- All 135 git-over-ssh calls went to `github.com`, which the rewrite in 4.5 covers.
+- Caveats:
+  - One user and mostly one repo dominate this set, so it overstates `gh`. Users who work with
+    `ssh`, databases or cloud CLIs will see more calls stay outside.
+  - 261 commands carry redacted segments and were classified from their visible parts.
+  - `gh run view --log`, `pnpm install` and `npx` can reach hosts beyond the ones visible here, such
+    as artifact storage, release downloads and browser CDNs. Section 4.3 lists them.
+
+## 4. Design
+
+### 4.1 Where the proxy runs
+
+- In the Electron main process, as one module (`tools/sandboxProxy.ts`), started on first use. It
+  listens on `127.0.0.1` on a port the OS assigns, refusing 22 and 5900. Nothing listens on other
+  interfaces.
+- Each sandboxed launch gets a per-call credential in the proxy URL
+  (`http://call-<random>:x@127.0.0.1:<port>`). The proxy maps it to the session, call id and
+  project, which drive the per-project list and the log. A request without a known credential
+  gets `407`. The credential lives only for the call (foreground) or the process (`bash_background`).
+- One proxy serves all windows and sessions. If it fails to start, sandboxed commands route
+  outside as today, and the log says why.
+
+### 4.2 What the command sees
+
+`sandboxCommand` sets `SandboxedCommand.env`:
+
+- `HTTPS_PROXY`, `HTTP_PROXY`, `ALL_PROXY`, and their lowercase forms, set to the proxy URL;
+  `NO_PROXY=localhost,127.0.0.1,::1`, so dev servers and tests keep working.
+- `npm_config_proxy` and `npm_config_https_proxy`, for npm-family tools that read only these.
+- `GIT_CONFIG_COUNT` entries for `http.proxy`, the credential helper (4.7) and the ssh-to-https
+  rewrite (4.5).
+- `B4M_DESKTOP_SANDBOX_NETWORK=1`, so the failure note can say network runs through the proxy.
+
+The network rules of the profile are unchanged in steps 1 to 6: outbound loopback is already
+allowed, and names outside the computer still do not resolve. So a program that ignores the proxy
+variables fails fast with "could not resolve host" rather than reaching the network. The only
+profile change is the write denial in 4.3. The optional agent-socket route in 4.5 adds a socket
+rule, and only if it ships.
+
+### 4.3 The allowlist
+
+The list is matched on host name (exact, or `*.` suffix) plus port. Port 443 is allowed by default,
+and port 80 only for plain-HTTP hosts on the list.
+
+Defaults, shipped in code and shown read-only in Settings:
+
+- GitHub: `github.com`, `api.github.com`, `codeload.github.com`, `*.githubusercontent.com`,
+  `ghcr.io`, `pkg-containers.githubusercontent.com`, and the Actions log and artifact storage hosts
+  that `gh run view --log` follows (verify the exact names in step 1).
+- Other git hosts: `gitlab.com`, `bitbucket.org`.
+- Registries: `registry.npmjs.org`, `registry.yarnpkg.com`, `pypi.org`, `files.pythonhosted.org`,
+  `crates.io`, `index.crates.io`, `static.crates.io`, `proxy.golang.org`, `sum.golang.org`,
+  `rubygems.org`, `formulae.brew.sh`.
+- The host of each git remote of the project, read by the main process from the project's git
+  config at session start (https or ssh form).
+
+Additions:
+
+- **User list:** Settings > Approvals > "Sandbox network". Hosts added here apply to every project.
+- **Project list:** kept in the app's data folder, keyed by project path. It is never read from a
+  file in the repo, because the sandboxed command could write that file.
+- **Storage is a protected location:** both lists live in the app's data folder (the Electron
+  userData folder, for example `sandbox-network.json`). The full profile already denies reads and
+  writes there. The protected-locations profile gains a write denial for the same folder, so no
+  shell command on a route that carries a profile can change the lists. The routes with no profile
+  (a nesting call, an `unsandboxed: true` retry, and Full access with the sandbox off) can still
+  write the file, which would let a command add a host for later sandboxed calls. How to close
+  this is an open design question for step 2 (for example keep the lists where a plain shell write
+  cannot reach, or have the main process verify them against a stored hash).
+- **From a refusal:** when the proxy refuses a host, the tool result names it, and the chat shows
+  an "Allow <host> for this project" action.
+  - The action runs in the main process only, never as a model tool call.
+  - It shows the exact host in ASCII, and in punycode for an internationalized name.
+  - It offers only the host the proxy refused, never a value taken from other model output.
+
+**Decision (v1):** a host not on the list gets `403` with a one-line body naming the host. The
+call is logged, and the sandboxed command fails. The model may retry with `unsandboxed: true`.
+That retry is a `sandbox-escape` call and follows the mode table unchanged: it asks in Ask mode
+and Approve for me, and runs in Full access. No new prompt kind is added.
+
+### 4.4 HTTP and HTTPS
+
+- **`CONNECT host:port`** (HTTPS, and any TLS client honouring the variables): the proxy checks the
+  host and port against the list, resolves the name itself, and opens a byte tunnel. No TLS
+  interception and no certificate injection, so certificate pinning and client certificates keep
+  working.
+- **Plain HTTP** (absolute-form request): the same host check, then the request is forwarded. The
+  proxy drops `Proxy-Authorization` before forwarding.
+- **Resolved addresses:** after resolving a listed name, the proxy refuses loopback, link-local and
+  private ranges unless the user listed that exact host. An IP literal is refused unless listed.
+- **Limits:** idle timeout, a cap on concurrent tunnels per call, and no request body inspection.
+
+### 4.5 Git and ssh
+
+- **Git over https:** honours the proxy variables. Credentials come from 4.7.
+- **Git over ssh to a listed git host (first choice): rewrite to https for the call.**
+  - The per-call git config sets `url.https://<host>/.insteadOf=git@<host>:` and
+    `url.https://<host>/.insteadOf=ssh://git@<host>/` for each listed git host.
+  - The call then goes through the proxy and the credential helper in 4.7. It needs no agent socket
+    and no key files in the sandbox, and nothing in the user's git config or remotes changes.
+  - It applies only where an https credential is available (today: GitHub hosts through `gh`).
+    For other ssh remotes, the call keeps routing outside.
+- **Agent-socket route (later, separate step, only if the rewrite cannot cover a real case):**
+  - `ssh` would run with a `ProxyCommand` that makes a `CONNECT host:22` to the proxy, with port 22
+    allowed only for listed git hosts. macOS `/usr/bin/nc` cannot send `Proxy-Authorization`, so
+    this route must also decide how the proxy authenticates that connection (for example a
+    per-call port that skips the credential check, or a small shipped helper), and 4.1's rule that
+    a request with no known credential gets 407 would need the matching carve-out.
+  - `UserKnownHostsFile` would point at an app-managed file, and the call would get `SSH_AUTH_SOCK`.
+  - What it adds, in design terms: one more socket path in the profile, through which the call can
+    ask the agent to sign with any loaded key. Connections remain limited to listed git hosts on
+    port 22.
+- **Plain `ssh`, `scp`, `sftp`, `rsync` over ssh:** stay routed outside. Their destinations are
+  arbitrary hosts, and they are the usual way to reach the user's own servers.
+
+### 4.6 Routing order
+
+`networkReason` splits into two outcomes: "proxyable" runs sandboxed with the proxy, and "not
+proxyable" routes outside exactly as today. The routing tables are applied in this order:
+
+1. **Nesting:** a call made only of nesting programs gets no profile. Unchanged.
+2. **Signing:** a call that would sign with git routes outside with the protected-locations
+   profile. Unchanged.
+3. **Not proxyable:** if any part needs a program from the list below, the call routes outside
+   with the protected-locations profile. Unchanged.
+4. **Mixed:** a call with both proxyable and not-proxyable network parts is handled as step 3. It
+   routes outside and keeps the protected-locations profile.
+5. **Proxyable:** a call whose network parts are all proxyable runs under the full profile with
+   the proxy.
+6. **No network:** runs under the full profile. Unchanged.
+
+Not proxyable:
+
+- Raw or non-HTTP clients: `ssh`, `scp`, `sftp`, `telnet`, `nc`, `ncat`, `netcat`, `socat`, `ping`,
+  `ping6`, `dig`, `host`, `nslookup`, `traceroute`, `whois`, `ftp`, database CLIs and drivers.
+- Daemons reached over a socket the profile does not allow: `docker`, `podman`.
+- Tools whose credentials live in guarded folders: `aws`, `gcloud`, `gsutil`, `az`, and
+  `terraform`, `tofu`, `pulumi` (provider credentials), `kubectl`, `helm`.
+- JVM tools that ignore the proxy variables: `gradle`, `gradlew`, `mvn`.
+- Git over ssh to a host the rewrite in 4.5 does not cover.
+
+Everything else in `NETWORK_PROGRAMS` and `NETWORK_SUBCOMMANDS` becomes proxyable, including `gh`,
+`curl`, `wget`, `npx` and the package managers.
+
+### 4.7 Credentials
+
+The full profile keeps the keychains, `~/.ssh`, `~/.aws` and `~/.config/gcloud` unreadable. The
+network commands that run inside get only what they need:
+
+| Need | Grant |
+|---|---|
+| `gh` | `GH_TOKEN`, read once per session by the main process (`gh auth token`). |
+| Git over https to a GitHub host, including rewritten ssh remotes | `GIT_CONFIG_*` sets `credential.helper` to `!gh auth git-credential` for GitHub hosts, which reads `GH_TOKEN`. No keychain access. |
+| npm-family registries | `~/.npmrc` is already readable. Private registry hosts need a user or project list entry. |
+| Cloud CLIs | None. They keep routing outside (4.6). |
+
+**Decision:** `GH_TOKEN` is placed in the environment of a proxied call only when the scan names
+`gh` or a GitHub https remote, including a rewritten one. It is the same token a call routed outside
+can use. It is never set for a call that has an unread sub-command.
+
+### 4.8 What is logged
+
+- **Per connection**, appended to `sandbox-network-log.jsonl` in the data folder (mode 0600, rotated
+  like the approval log): time, session, call id, host, port, kind (`connect` or `http`),
+  `allowed` or the refusal reason, bytes each way, duration. For plain HTTP it logs the method,
+  never the path or headers.
+- **Per call:** the approval log entry gains `sandboxRoute: 'proxy'` for proxied calls, and
+  `networkHosts: [{ host, allowed }]` once the call ends. Reason codes stay append-only.
+- **The tool result** of a call that hit a refusal names the refused hosts, so the model does not
+  have to guess from an error message.
+
+## 5. Fit with the approval redesign
+
+- **Policy (#8929 decision record).** In Approve for me, these ask:
+  - a deny rule;
+  - the hard floor;
+  - an ask rule;
+  - the loop guard;
+  - `sandbox-escape`;
+  - a signed-in site, once per site per chat.
+
+  Everything else runs, including network sends.
+- **Hard floor.** Every hard-floor code is computed from the scan and applies unchanged to a
+  proxied call. The network-related ones include `force-push`, `remote-delete`, `publish`, `pr-merge`
+  and `credential-outbound`.
+- **No change to which calls ask.** A routed-out network command is not a `sandbox-escape` call, so
+  it already runs in Approve for me without a prompt. In each mode:
+  - Ask mode asks as before.
+  - Approve for me runs proxied calls inside instead of routing them outside.
+  - Full access: the sandbox is off unless the user turns it on. When on, the same routing applies,
+    and a `sandbox-escape` retry runs without asking, as today.
+- **Prompts removed directly** are the `sandbox-escape` retries a model makes after a sandboxed run
+  fails for lack of network. Over the measured window there were 21 `sandbox-escape` asks. Nearly
+  all were local work (git commits, migrations, test runs), and at most two came from network.
+  Expect a small direct drop.
+- **Gain: containment.** With the proxy, 76% of the network-routed calls (99.6% with the rewrite)
+  run under the full profile: writes confined to the roots, the guarded folders unreadable, and
+  network limited to listed hosts.
+- **Effects and routes stay separate.** In the decision kernel, an effect says what a call does
+  (`remote-write`, `foreign-code`, `unverifiable` and others) and is computed from the scan. The
+  route (full sandbox, proxied, protected-locations only, none) is a fact about where the call runs.
+  - A proxied call keeps every scan effect and reason code it has today. That includes `outbound`,
+    `outbound-write`, `remote-package` and `remote-clone`.
+  - "Contained" is a property of the route. It settles only `unverifiable` and write-location
+    questions.
+  - For the proxied route, "contained" means: writes land only where a plain write may, no
+    protected location is writable, and network reaches only listed hosts through the app's proxy.
+  - No new effect is added.
+
+## 6. Answers to the issue's questions
+
+1. **Mechanism:** loopback HTTP and `CONNECT` proxy in the main process, set through proxy
+   environment variables. Network rules in the profile are unchanged (4.1, 4.2).
+2. **Host list:** defaults in code, plus user and per-project lists in the protected data folder.
+   Never a repo file. An unlisted host fails, and the retry follows the `sandbox-escape` row of the
+   mode table (4.3).
+3. **Programs that ignore the proxy:** route outside as today, chosen before launch. Any that
+   slip through fail with "could not resolve host" plus the sandbox failure note (4.6).
+4. **Credentials:** `GH_TOKEN` and a gh credential helper for GitHub calls, the ssh-to-https rewrite
+   for GitHub ssh remotes, nothing for cloud CLIs (4.5, 4.7).
+5. **Approval change:** no change to which calls ask. A proxied call keeps every effect and reason
+   code. "Contained" stays a route property (5).
+6. **Platforms:** section 8.
+7. **Default on:** the sandbox is already on by default for Approve for me on macOS (#9984).
+   Whether the proxy preference defaults to on in stable builds is for the maintainer to decide,
+   after the prerelease measurement in step 7.
+
+## 7. Risks
+
+- **Sends to listed hosts:** a proxied command can send data to a listed host, for example a gist
+  or an issue comment. The hard floor still asks for its codes on every route.
+- **Hidden extra hosts:** package installs reach hosts the scan cannot see (postinstall downloads,
+  browser binaries). Those fail inside the sandbox, and the user adds the host or the model
+  retries outside. Measure the refusal rate on Canary before widening the defaults.
+- **Token in the environment:** `GH_TOKEN` is visible to every program in the call. It is set only
+  under the decision in 4.7, and the call reaches only listed hosts.
+- **Allowlist file on no-profile routes:** a call on a route with no profile can write the
+  allowlist file and add a host for later sandboxed calls. Step 2 of section 9 must close this.
+- **Proxy availability:** if the proxy is down, calls route outside as today, logged. A sandboxed
+  command never has unfiltered network.
+- **Performance:** one extra loopback hop per connection. Tunnels are byte copies, so there is no
+  TLS cost.
+- **sandbox-exec deprecation:** unchanged from #8953. If it disappears, the sandbox is not offered
+  and none of this applies.
+
+## 8. Platforms
+
+- **macOS:** this design.
+- **Linux (follow-up):** bubblewrap with `--unshare-net`, plus a Unix socket bound into the
+  namespace and bridged to the same proxy, the approach other agent CLIs use. The proxy module and
+  allowlist are shared. Only the launcher differs.
+- **Windows:** no sandbox today. Setting proxy variables alone enforces nothing, so Windows keeps
+  today's behaviour until it has a sandbox.
+
+## 9. Steps
+
+Each step is its own PR. Steps 1 to 3 change nothing a user sees.
+
+1. **Proxy module:** `tools/sandboxProxy.ts` with `CONNECT`, plain HTTP, host and port matching,
+   per-call credentials, address-range refusal and the connection log. Unit tests against local
+   servers. Not wired to launches.
+2. **Allowlist store and Settings:**
+   - defaults, the user list and the per-project list in the data folder;
+   - a write denial for that folder in the protected-locations profile;
+   - git-remote host discovery;
+   - Settings > Approvals > "Sandbox network", with read-only defaults and editable additions;
+   - all behind a preference that is off on stable and on in prerelease builds.
+3. **Routing split:** `networkReason` returns proxyable or not proxyable, applied in the order of
+   4.6, with tests over the existing routing cases. With the preference off, both still route
+   outside.
+4. **Launch wiring:**
+   - `sandboxCommand` sets the proxy environment (4.2), and proxyable calls run under the full
+     profile when the preference is on;
+   - log `sandboxRoute: 'proxy'` and `networkHosts`;
+   - update the sandbox tool description and failure note to name refused hosts;
+   - Darwin-only exec tests: a listed host via `curl` works, an unlisted host is refused, `nc` to a
+     raw port fails.
+5. **Credentials and ssh-to-https rewrite:** `GH_TOKEN` under the decision in 4.7, the gh credential
+   helper, and the `insteadOf` rewrite for listed GitHub hosts. Darwin exec tests for `gh api`, and
+   for `git ls-remote` against both an https and an ssh remote.
+6. **Refusal action:** "Allow <host> for this project", main process only, per 4.3.
+7. **Prerelease measurement:**
+   - Re-run the section 3 replay on Canary logs.
+   - Report the inside and outside split, refusals by host, and `sandbox-escape` retries after a
+     refusal.
+   - Whether the preference defaults to on in stable is for the maintainer to decide on these
+     numbers.
+8. **Agent-socket route (only if needed):** shipped only if step 7 shows ssh remotes the rewrite
+   cannot cover (4.5).
+9. **Linux launcher (separate issue):** bubblewrap and the socket bridge (section 8).
