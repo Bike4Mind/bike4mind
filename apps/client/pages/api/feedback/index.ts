@@ -358,7 +358,7 @@ const handler = baseApi()
     );
 
     return res.json({
-      items: await hydrateFeedbackText(items.map(toRedactedFeedback)),
+      items: await hydrateFeedbackText(items.map(item => toRedactedFeedback(item, req.user?.isAdmin === true))),
       total,
       page: query.page,
       limit: query.limit,
