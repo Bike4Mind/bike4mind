@@ -10,12 +10,10 @@ import type {
   IssueFilingStatus,
   SecurityDashboardOverview,
   SecurityDashboardProwlerSnapshot,
-  SecurityScanSchedules,
 } from '@client/app/hooks/data/admin';
 
 const mocks = vi.hoisted(() => ({
   overview: vi.fn(),
-  schedules: vi.fn(),
   prowler: vi.fn(),
   attack: vi.fn(),
   filing: vi.fn(),
@@ -26,7 +24,6 @@ const mocks = vi.hoisted(() => ({
 }));
 vi.mock('@client/app/hooks/data/admin', () => ({
   useSecurityDashboardOverview: mocks.overview,
-  useSecurityScanSchedules: mocks.schedules,
   useSecurityDashboardProwler: mocks.prowler,
   useAttackSimulationData: mocks.attack,
   useIssueFilingStatus: mocks.filing,
@@ -63,10 +60,6 @@ const overview: SecurityDashboardOverview = {
       lastCheckedAt: '2026-11-01T12:00:00.000Z',
     },
   ],
-};
-
-const schedules: SecurityScanSchedules = {
-  web: { enabled: true, dayOfWeek: 0, timeOfDay: '02:00', nextRunAt: '2026-11-05T12:00:00.000Z' },
 };
 
 const prowler: SecurityDashboardProwlerSnapshot = {
@@ -138,7 +131,6 @@ describe('ScanSummaryTable', () => {
   beforeEach(() => {
     vi.useFakeTimers({ now: NOW, toFake: ['Date'] });
     mocks.overview.mockReturnValue({ data: overview, isError: false, refetch: vi.fn() });
-    mocks.schedules.mockReturnValue({ data: schedules, refetch: vi.fn() });
     mocks.prowler.mockReturnValue({ data: prowler, isLoading: false, isError: false, refetch: vi.fn() });
     mocks.attack.mockReturnValue({ data: attack, isLoading: false, isError: false, refetch: vi.fn() });
     mocks.filing.mockReturnValue({ data: filing, isError: false, refetch: vi.fn() });
@@ -156,7 +148,7 @@ describe('ScanSummaryTable', () => {
     expect(row('web')).toHaveTextContent('Website');
     expect(screen.queryByRole('columnheader', { name: 'Status' })).not.toBeInTheDocument();
     expect(screen.getByTestId('security-scans-summary-web-findings-high')).toHaveTextContent('2 high');
-    expect(screen.getByTestId('security-scans-summary-web-next')).toHaveTextContent('Scheduled in 3 days');
+    expect(screen.getByTestId('security-scans-summary-web-next')).toHaveTextContent('Scheduled in 6 days');
     expect(screen.queryByTestId('security-scans-summary-cloud-row')).not.toBeInTheDocument();
 
     expect(screen.getByTestId('security-scans-summary-prowler-findings')).toHaveTextContent(/^None$/);
@@ -275,17 +267,12 @@ describe('ScanSummaryTable', () => {
     expect(screen.getByTestId('security-scans-summary-web-status')).toHaveTextContent('Unavailable');
   });
 
-  it('says the schedule is unavailable, rather than showing none, when the schedules failed to load', () => {
-    mocks.schedules.mockReturnValue({ data: undefined, isError: true, refetch: vi.fn() });
+  it('shows the website next run from its fixed weekly slot, with no updating bar when idle', () => {
     renderTable();
-    expect(screen.getByTestId('security-scans-summary-web-next')).toHaveTextContent('Schedule unavailable');
-    expect(screen.getByTestId('security-scans-summary-prowler-next')).toHaveTextContent('Scheduled in 7 days');
-  });
-
-  it('skeletons the web next run, and hides the updating bar, until the schedules arrive', () => {
-    mocks.schedules.mockReturnValue({ data: undefined, isError: false, isFetching: true, refetch: vi.fn() });
-    renderTable();
-    expect(screen.queryByTestId('security-scans-summary-web-next')).not.toBeInTheDocument();
+    expect(screen.getByTestId('security-scans-summary-web-next')).toHaveAttribute(
+      'datetime',
+      '2026-11-08T02:00:00.000Z'
+    );
     expect(screen.getByTestId('security-scans-summary-web-run-link')).toBeInTheDocument();
     expect(screen.getByTestId('security-scans-summary-active-defense-run-btn')).toBeInTheDocument();
     expect(screen.queryByTestId('security-scans-summary-updating')).not.toBeInTheDocument();

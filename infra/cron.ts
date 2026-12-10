@@ -845,33 +845,6 @@ if (integrationHealthCheckCron && integrationHealthCheckDeadLetter) {
   integrationHealthCheckDeadLetter.allowRules([$util.output(integrationHealthCheckCron)]);
 }
 
-/**
- * Security Scan Scheduler
- * Checks for scheduled security scans and triggers them via GitHub Actions.
- *
- * Schedule: Every hour
- * Scans are configured to run every Sunday at 2AM UTC by default.
- * Supports website security scans.
- *
- * Enabled for production and dev environments only.
- */
-const securityScanSchedulerCron = runsScheduledJobs
-  ? new sst.aws.Cron('securityScanScheduler', {
-      schedule: 'rate(1 hour)', // Check every hour
-      function: {
-        vpc: lambdaVpc,
-        handler: 'apps/workers/src/cron/securityScanScheduler.handler',
-        runtime: 'nodejs24.x',
-        link: [...allSecrets],
-        timeout: '5 minutes',
-        memory: '512 MB',
-        environment: {
-          ...DEFAULT_LAMBDA_ENVIRONMENT,
-        },
-      },
-    })
-  : undefined;
-
 // Deep Agent Wake Scheduler — scans for agents whose next wake is due
 // (handoff.nextWakeAt <= now) and enqueues a wake per agent.
 const deepAgentWakeCron = runsScheduledJobs
@@ -1783,7 +1756,6 @@ export {
   agentProactiveMessageCron,
   emailCampaignSchedulerCron,
   integrationHealthCheckCron,
-  securityScanSchedulerCron,
   deepAgentWakeCron,
   dataLakeResearchScheduleCron,
   telemetryCleanupCron,

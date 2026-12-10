@@ -9,7 +9,7 @@ import { WafTrafficOverview } from './SecurityDashboard/WafTrafficOverview';
 import ActiveDefenseTab from './SecurityDashboard/ActiveDefenseTab';
 import { AbuseControlsView } from './SecurityDashboard/AbuseControlsView';
 import { IncidentView } from './SecurityDashboard/IncidentView';
-import { LastRunFact, ScanFact, ScanPanelHeader, WeeklyScheduleToggle } from './SecurityDashboard/ScanPanelHeader';
+import { LastRunFact, ScanFact, ScanPanelHeader } from './SecurityDashboard/ScanPanelHeader';
 import { RunScanControl, useScanRunners, type ScanRunner } from './SecurityDashboard/scanRunners';
 import { ScanSummaryTable } from './SecurityDashboard/ScanSummaryTable';
 import { SecurityFindingsTable, type SecurityFindingRow } from './SecurityDashboard/SecurityFindingsTable';
@@ -126,7 +126,6 @@ const WebScanPanel = ({ runner }: PanelProps) => {
             </>
           )}
         </ScanPanelHeader>
-        <WeeklyScheduleToggle scanType="web" testId="web-security-schedule-toggle" />
       </Stack>
       {snapshot ? (
         <FindingsCard

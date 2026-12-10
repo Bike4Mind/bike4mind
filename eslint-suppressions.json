@@ -1640,16 +1640,6 @@
       "count": 1
     }
   },
-  "apps/client/pages/api/admin/security-scan-schedule/[scanType].ts": {
-    "b4m/no-raw-entity-response": {
-      "count": 1
-    }
-  },
-  "apps/client/pages/api/admin/security-scan-schedule/__tests__/scanType.test.ts": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 4
-    }
-  },
   "apps/client/pages/api/admin/slack-app/__tests__/create.test.ts": {
     "@typescript-eslint/no-explicit-any": {
       "count": 11
