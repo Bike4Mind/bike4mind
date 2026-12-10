@@ -12,14 +12,18 @@ const WEBHOOK_URL = process.env.SLACK_WEBHOOK_URL_SLOW_RESPONSES || '';
  *
  * - One run cold, one warm (warmup.setup.ts's warm has aged past the 5m
  *   prompt-cache TTL): run 1 re-pays the cache write and run 2 reads it back.
- *   Claude Opus 5.5 measures 112-117 cold and 5-6 warm, so the average lands
- *   at 59-61. That must pass.
+ *   Claude Opus 5.5 measures 112-117 cold and 5-6 warm, and notebook.spec.ts
+ *   rounds the mean, so the average lands at 59-62. That must pass.
  * - Both runs cold (~115 on Opus 5.5) means warmup is not working at all.
  *   That must fail.
  *
- * 75 passes the first with ~14 credits of headroom and fails the second.
+ * 75 passes the first with ~13 credits of headroom and fails the second.
  * Warm runs of every monitored model sit far below it (Opus 5.5 5-6,
  * GPT-5.6 Sol 7-8).
+ *
+ * Both bands are measured on Opus 5.5 only. GPT-5.6 Sol's cold cost has not
+ * been re-measured since #9620 narrowed this prompt's tool set, so a warmup
+ * failure that hits GPT-5.6 Sol alone is not guaranteed to cross this ceiling.
  *
  * Re-derive it from those two bands when the monitored models change; do not
  * just raise it to fit a new number. A credit figure mixes prompt size with

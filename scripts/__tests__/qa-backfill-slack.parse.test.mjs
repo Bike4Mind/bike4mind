@@ -26,7 +26,7 @@ describe('parseSlackPost: E2E', () => {
       // Same threshold as the CI ingest (CREDITS_THRESHOLD), not the 30 the post prints.
       metrics: [
         { kind: 'credits', model: 'model-x', value: 12.5, unit: 'credits', threshold: 75 },
-        { kind: 'credits', model: 'Model Y Mini', value: 75, unit: 'credits', threshold: 75 },
+        { kind: 'credits', model: 'Model Y Mini', value: 95, unit: 'credits', threshold: 75 },
       ],
       external_run_id: `slack-${CHANNEL}-1790000000.000100`,
       tests: [],
