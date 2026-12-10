@@ -342,6 +342,33 @@ describe('ChatService approvals decided per part', () => {
     await awaitCall('bash_execute', 'awaiting-approval');
   });
 
+  describe('a script the scan does not decide part by part', () => {
+    // Setting a variable keeps the scan from deciding the script part by part, so the call is settled whole.
+    it('asks when a rule covers one part and "Allow in this chat" another', async () => {
+      await permissions.setRules({ kind: 'user' }, { allow: ['Bash(printf:*)'], ask: [], deny: [] });
+      const id = await session('ask');
+      const first = await runCommand(id, 'export A=1');
+      const card = await awaitCall('bash_execute', 'awaiting-approval');
+      approvals.resolve(card.approvalId!, { decision: 'always' });
+      await finishReply(first);
+
+      await runCommand(id, 'export A=1 && printf ok');
+      await awaitCall('bash_execute', 'awaiting-approval');
+    });
+
+    it('asks when rules cover every part and only "Allow in this chat" covers the folder', async () => {
+      const id = await session('ask');
+      const first = await runCommand(id, `touch "${outside}/y"`);
+      const card = await awaitCall('bash_execute', 'awaiting-approval');
+      approvals.resolve(card.approvalId!, { decision: 'always' });
+      await finishReply(first);
+
+      await permissions.setRules({ kind: 'user' }, { allow: ['Bash(export:*)', 'Bash(printf:*)'], ask: [], deny: [] });
+      await runCommand(id, `export A=1 && printf ok > "${outside}/x"`);
+      await awaitCall('bash_execute', 'awaiting-approval');
+    });
+  });
+
   it('remembers only the listed parts when "Allow in this chat" answers a narrowed card', async () => {
     const rules = { allow: ['Bash(git status:*)', 'Bash(printf:*)'], ask: [], deny: [] };
     await permissions.setRules({ kind: 'user' }, rules);

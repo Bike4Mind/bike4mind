@@ -9980,17 +9980,11 @@ export class ChatService {
     const sandboxed = prompt.sandboxed;
     const sandboxRoute = prompt.sandboxRoute;
     const intrinsicAllowOnce = prompt.allowOnce;
-    // A script with no reason to ask that holds for all of it shows a card for only the parts that are asked.
-    const always = prompt.always;
-    const perPart =
-      !(prompt.irreversible || prompt.allowOnce || askedByRule || floorHeld) &&
-      (prompt.byPart || prompt.byPartWithRules) === true &&
-      always !== undefined &&
-      always.commands.length > 0 &&
-      !always.ungranted?.length;
+    // A script decided part by part shows a card for only the parts that are asked.
+    const { perPart } = decided;
 
     if (decision.verdict === 'allow') {
-      const allowed = allowedBy(decided, prompt, mode, perPart);
+      const allowed = allowedBy(decided, prompt, mode);
       // An aborted turn does not run a call on the mode's own say-so; the card below settles it as stopped.
       const byModeAlone = allowed.decidedBy.kind === 'mode' || allowed.decidedBy.kind === 'named-site';
       if (!(signal.aborted && mode === 'auto' && byModeAlone)) {
@@ -10144,7 +10138,7 @@ export class ChatService {
             }
             if (prompt.irreversible || intrinsicAllowOnce || askedByRule || again.decision.verdict !== 'allow')
               return null;
-            const allowed = allowedBy(again, prompt, mode, perPart);
+            const allowed = allowedBy(again, prompt, mode);
             // Only a rule or a chat answer that appeared while the card waited settles it.
             if (allowed.decidedBy.kind === 'mode' || allowed.decidedBy.kind === 'named-site') return null;
             coveredBy = allowed.decidedBy;
@@ -12186,10 +12180,10 @@ interface AllowedBy {
  * What the approval record names as having let an allowed call run, from the steps `decide` settled its
  * parts at: a rule for the whole call, a chat answer for this exact call, the named-site waiver, a chat
  * answer for its parts, a rule for a part, then the mode.
- * `perPart` adds which sub-commands each kind of cover settled (ChatToolApproval.coveredParts).
+ * A call decided part by part also records which sub-commands each kind of cover settled (ChatToolApproval.coveredParts).
  */
-function allowedBy(decided: CallDecision, prompt: ApprovalPrompt, mode: ChatApprovalMode, perPart: boolean): AllowedBy {
-  const { decision, parts, verdict, partRules, standing } = decided;
+function allowedBy(decided: CallDecision, prompt: ApprovalPrompt, mode: ChatApprovalMode): AllowedBy {
+  const { decision, parts, verdict, partRules, perPart, standing } = decided;
   const steps = new Set(decision.parts.map(part => part.step));
   if (verdict.decision === 'allow' && steps.has('allow-rule')) return { decidedBy: ruleDecider(verdict.rule) };
   if (standing) return { decidedBy: { kind: 'chat-allowance' }, standing };

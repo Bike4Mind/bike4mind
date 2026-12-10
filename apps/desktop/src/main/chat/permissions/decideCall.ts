@@ -40,8 +40,14 @@ export interface CallDecision {
   /** The rule that settles the call as a whole, if any. */
   verdict: PermissionVerdict;
   floor: FloorVerdict;
-  /** The allow rule covering each sub-command, in order. */
+  /** The allow rule covering each sub-command, in order; null unless the call is decided part by part. */
   partRules: (CompiledRule | null)[] | null;
+  /**
+   * The scan vouches for deciding this shell call part by part (`byPart` / `byPartWithRules`), and nothing that
+   * holds for the call as a whole (irreversible, once only, an ask rule, the floor) rules that out. Only then do
+   * per-part rules and remembered patterns cover single sub-commands; otherwise the call is settled whole.
+   */
+  perPart: boolean;
   /** The "Allow in this chat" answer given for this exact call, with the option it picked. */
   standing: StandingApproval | null;
   /** The repeat-call guard applies: Approve for me, and a call that does more than observe. */
@@ -53,17 +59,30 @@ export function decideCall(call: CallToDecide): CallDecision {
   const evaluated: PermissionVerdict = rules?.size ? rules.evaluate(subject) : { decision: null };
   const allowRules = call.allowRules !== false;
   const verdict: PermissionVerdict = !allowRules && evaluated.decision === 'allow' ? { decision: null } : evaluated;
-  const partRules = rules?.size && allowRules ? rules.shellParts(subject) : null;
   const floor = hardFloor(prompt, call.command);
   const always = prompt?.always;
+  const perPart =
+    prompt !== undefined &&
+    !(prompt.irreversible || prompt.allowOnce) &&
+    verdict.decision !== 'ask' &&
+    floor.kind !== 'ask' &&
+    (prompt.byPart || prompt.byPartWithRules) === true &&
+    always !== undefined &&
+    always.commands.length > 0 &&
+    !always.ungranted?.length;
+  const partRules = perPart && rules?.size && allowRules ? rules.shellParts(subject) : null;
   const patterns = always && gate ? gate.allowedPatterns(sessionId, always.namespace) : [];
+  // A call settled whole is covered by patterns only when every sub-command is, and the scan found no reason to ask.
+  const everyCommandAllowed = Boolean(
+    !perPart && always && gate && !prompt?.askInAuto && floor.kind !== 'ask' && gate.coversCommands(sessionId, always)
+  );
   const standing = prompt && gate ? gate.isStanding(sessionId, prompt.chatKey ?? prompt.key, call.optionIds) : null;
   const facts: GateFacts = {
     verdict: verdict.decision ? { list: verdict.decision, text: verdict.rule.text } : null,
     partRules: partRules ? partRules.map(rule => rule?.text ?? null) : null,
     ruleCoversFolder: directory => rules?.coversFolder(directory) ?? false,
     standing: standing !== null,
-    patternAllows: part => partAllowed(patterns, part),
+    patternAllows: part => (perPart ? partAllowed(patterns, part) : everyCommandAllowed),
     shapeAllowed: Boolean(always?.shape && gate?.coversShape(sessionId, always.namespace, always.shape)),
     folderAllowed: directory => (gate ? gate.uncoveredDirectories(sessionId, [directory]).length === 0 : false),
     refused: floor.kind === 'refuse',
@@ -76,7 +95,7 @@ export function decideCall(call: CallToDecide): CallDecision {
     looping: stuck,
     namedSite: Boolean(prompt?.namedSite),
   });
-  return { decision, parts, verdict, floor, partRules, standing, stuck };
+  return { decision, parts, verdict, floor, partRules, perPart, standing, stuck };
 }
 
 /**

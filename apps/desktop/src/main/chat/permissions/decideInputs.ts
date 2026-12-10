@@ -47,7 +47,7 @@ export function effectOfCode(code: ApprovalReasonCode, stops: { auto: boolean; f
 export interface GateFacts {
   /** `PermissionRuleSet.evaluate`: the one rule that settles the call as a whole, if any. */
   verdict: PartRule | null;
-  /** `PermissionRuleSet.shellParts`: the allow rule covering each sub-command, in order. */
+  /** `PermissionRuleSet.shellParts`: the allow rule covering each sub-command, in order; null for a call settled whole. */
   partRules: readonly (string | null)[] | null;
   /** `PermissionRuleSet.coversFolder`. */
   ruleCoversFolder: (directory: string) => boolean;
@@ -112,8 +112,11 @@ function buildParts(prompt: ApprovalPrompt, facts: GateFacts, tool: string, repo
   const once = prompt.allowOnce ? ({ once: true } as const) : {};
   const blocking = wholeRule && wholeRule.list !== 'allow' ? wholeRule : undefined;
   const commands = prompt.always?.commands ?? [];
+  // A call settled whole has no per-part rules: an allow rule for the whole call covers each of its sub-commands.
+  const wholeAllow = wholeRule?.list === 'allow' ? wholeRule.text : undefined;
+  const commandRules = commands.map((_, index) => (facts.partRules ? facts.partRules[index] : wholeAllow) ?? null);
   const parts: DecisionPart[] = commands.map((command, index) => {
-    const rule = facts.partRules?.[index];
+    const rule = commandRules[index];
     const allowance = facts.standing
       ? 'exact'
       : facts.patternAllows(command)
@@ -132,7 +135,7 @@ function buildParts(prompt: ApprovalPrompt, facts: GateFacts, tool: string, repo
     };
   });
 
-  const everyCommandByRule = commands.length > 0 && commands.every((_, index) => facts.partRules?.[index]);
+  const everyCommandByRule = commands.length > 0 && commandRules.every(rule => rule !== null);
   const written = prompt.always?.writtenDirectories ?? prompt.always?.directories ?? [];
   for (const directory of prompt.always?.directories ?? []) {
     // A Read or Edit rule clears a folder only for a call that rules allow whole, as PermissionRuleSet.allowing does.
