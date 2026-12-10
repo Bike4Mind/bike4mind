@@ -1703,6 +1703,7 @@ describe('ShadowDetectionsTab case brief', () => {
     ],
     recommendedVerdict: 'confirmed_abuse' as const,
     recommendedAction: { kind: 'suspend' as const, userIds: [FIRST, SECOND] },
+    excludedFromAction: [],
   };
   const withBrief = (brief: ShadowDetectionListResponse['briefs'][number]['brief']) =>
     list({
