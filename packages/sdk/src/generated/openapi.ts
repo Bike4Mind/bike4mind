@@ -5707,6 +5707,19 @@ export interface components {
         }
       | {
           /** @enum {string} */
+          type: 'desktop_shell';
+          quest_id: string;
+          /** Format: uuid */
+          call_id: string;
+          input: {
+            command: string;
+            description: string;
+            cwd?: string;
+          };
+          expires_at: number;
+        }
+      | {
+          /** @enum {string} */
           type: 'error';
           message: string;
           requestId?: string;
@@ -5830,6 +5843,11 @@ export interface components {
        * @enum {string}
        */
       public_lakes?: 'all' | 'followed';
+      /**
+       * @description The sending desktop can handle approved local shell calls.
+       * @enum {boolean}
+       */
+      desktop_shell?: true;
     };
     /**
      * @example {
