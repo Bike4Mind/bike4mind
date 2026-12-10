@@ -56,6 +56,15 @@ describe('resolveDeprecatedModelId', () => {
       expect(resolveDeprecatedModelId('gpt-5')).toBe('gpt-6.2-sol');
     });
 
+    it('keeps Gemini 4 Argon until Google shuts it down, then sends it to Carbon', () => {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      vi.setSystemTime(new Date('2026-12-14T23:59:59Z'));
+      expect(resolveDeprecatedModelId('gemini-4-argon')).toBe('gemini-4-argon');
+
+      vi.setSystemTime(new Date('2026-12-15T00:00:00Z'));
+      expect(resolveDeprecatedModelId('gemini-4-argon')).toBe('gemini-4-carbon');
+    });
+
     it('never holds an id with no table entry, whatever the date', () => {
       vi.useFakeTimers({ toFake: ['Date'] });
       vi.setSystemTime(new Date('2020-01-01T00:00:00Z'));

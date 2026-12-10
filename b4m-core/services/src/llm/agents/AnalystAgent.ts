@@ -6,7 +6,7 @@ export const AnalystAgent = (config?: ServerAgentConfig): ServerAgentDefinition 
   description:
     'Data analysis, pattern recognition, metrics, and business insights. Delegate when users ask for analysis, trends, metrics, or data-driven questions.',
   model: config?.model ?? ChatModels.CLAUDE_5_5_SONNET_BEDROCK,
-  fallbackModels: [ChatModels.CLAUDE_4_6_SONNET, ChatModels.GPT6_2_SOL, ChatModels.GPT6_LUNA],
+  fallbackModels: [ChatModels.CLAUDE_4_6_SONNET, ChatModels.GPT6_1_TERRA, ChatModels.GPT6_LUNA],
   defaultThoroughness: config?.defaultThoroughness ?? 'medium',
   maxIterations: { quick: 3, medium: 5, very_thorough: 15 },
   deniedTools: [

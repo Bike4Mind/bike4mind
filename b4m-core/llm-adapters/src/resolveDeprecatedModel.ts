@@ -109,7 +109,8 @@ export const DEPRECATED_MODEL_MAP: Record<string, string> = {
   // Discontinued upstream by Moonshot: api.moonshot.ai no longer serves kimi-k2.5, so a pinned
   // session hard-fails without this. K2.6, the first successor, is now deprecated too. K2.7 Code
   // is the cheapest current direct Kimi ($0.95/$4 against k2.5's $0.60/$3 per 1M, k2.6's price)
-  // that keeps the family, the 256K context, vision and tools. Its thinking cannot be turned off.
+  // that keeps the family, the 256K context, vision and tools. Its thinking cannot be turned off, so a
+  // session that ran k2.5 with thinking off now also pays for reasoning tokens.
   'kimi-k2.5': 'kimi-k2.7-code',
   // Grok 3 Mini, the cheaper budget target this used to name, is now deprecated in the catalog,
   // so Grok 4.5 is the only current xAI reasoning model left. It is a raise over Grok 3 Mini
