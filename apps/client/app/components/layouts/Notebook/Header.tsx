@@ -54,6 +54,8 @@ const NotebookHeader = () => {
         borderBottom: `1px solid ${mode === 'dark' ? gray[800] : gray[200]}`,
         boxShadow: mode === 'dark' ? '0px 4px 10px 0px #0E12141A' : '0px 2px 10px 0px #0F131505',
         backgroundColor: theme => theme.palette.background.surface2,
+        // Every button in the bar carries an 18px icon, a step under Joy's 20px for size sm.
+        '& .MuiIconButton-root': { '--Icon-fontSize': '18px' },
       }}
     >
       <IconButton
@@ -131,7 +133,7 @@ const NotebookHeader = () => {
               color="primary"
               size="sm"
             >
-              <MapsUgcOutlinedIcon fontSize="small" />
+              <MapsUgcOutlinedIcon />
             </IconButton>
           </Box>
         </Box>
