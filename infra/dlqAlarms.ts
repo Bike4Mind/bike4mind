@@ -105,7 +105,6 @@ import { imageModerationReviewSweepDeadLetter } from './imageModerationReviewSwe
 import { dlqTriageSweepDeadLetter } from './dlqTriageSweepDeadLetter';
 import { dlqTriageEvidencePermissions, dlqTriagePermissions, dlqTriageRoleNames } from './dlqTriagePermissions';
 import { refusedRequestRuleName, type RefusedRequestRuleKind } from './refusedRequestRules';
-import { cloudSecurityScanDeadLetter } from './cloudScanDeadLetter';
 import { callableFunctionRuntime, createCallableFunctionRuntimeAlarms } from './callableFunctionRuntime';
 import { serviceHealthAlarmTopic } from './serviceHealthAlarms';
 
@@ -784,13 +783,6 @@ if (isMonitoredStage) {
       queue: dataRetentionEnforcementDeadLetter.queue,
     });
   }
-
-  createDlqAlarms({
-    label: 'cloud-security-scan',
-    displayName: 'Cloud Security Scan',
-    application: 'Security',
-    queue: cloudSecurityScanDeadLetter.queue,
-  });
 
   // S3 invokes the Lambda directly; the registry exposes this DLQ without a replay destination.
   createDlqAlarms({

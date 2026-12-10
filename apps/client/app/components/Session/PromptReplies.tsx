@@ -11,7 +11,6 @@ import React, {
   useState,
   useRef,
   useEffect,
-  ReactNode,
   useMemo,
   useContext,
   createContext,
@@ -30,7 +29,7 @@ import {
 import './markdown/observatory.css';
 import { useMessageEditMode } from '@client/app/hooks/useMessageEditMode';
 import ErrorBoundary from '@client/app/components/common/ErrorBoundary';
-import { highlightTextSearch } from '@client/app/components/GenAI/highlight';
+import { rehypeSearchHighlight } from '@client/app/components/GenAI/searchHighlight';
 import LegacyQuestMasterNote from '@client/app/components/GenAI/LegacyQuestMasterNote';
 import { isLegacyQuestMasterMessage } from '@client/app/components/GenAI/legacyQuestMasterPlan';
 import { useUserSettings } from '@client/app/contexts/UserSettingsContext';
@@ -166,7 +165,6 @@ const SearchResultCardsInReply: FC<{ content: string }> = ({ content }) => {
 };
 
 const NO_CITABLES: readonly CitableSource[] = [];
-const REPLY_REHYPE_PLUGINS: ReactMarkdownOptions['rehypePlugins'] = [rehypeKatex];
 
 // The web_search places of the reply being rendered, keyed by place id - the only source of map
 // pins. Context for the same identity-stability reason as ReplyCompleteContext above.
@@ -1384,16 +1382,15 @@ const ReplyContainer: FC<ReplyContainerProps> = ({
     }
   }, [editingMessageId, editTarget, messageId, clearEdit]);
 
-  const highlightText = useCallback(
-    (node: ReactNode[] | string) => {
-      return highlightTextSearch(node, search);
-    },
-    [search]
-  );
-
   // The reply's react-markdown override map. Everything not listed there renders
   // as a bare semantic tag and is styled by observatory.css.
-  const markdownComponents = useMemo(() => createMarkdownComponents({ highlightText }), [highlightText]);
+  const markdownComponents = useMemo(() => createMarkdownComponents(), []);
+  // Search marks are a tree transform, so a new search term leaves replyComponents (and every
+  // element it renders, including an approved inline image) in place.
+  const replyRehypePlugins = useMemo(
+    (): ReactMarkdownOptions['rehypePlugins'] => [rehypeKatex, [rehypeSearchHighlight, { search }]],
+    [search]
+  );
 
   const viewerAvailable = useArtifactViewerAvailable();
   const codeComponent = useMemo(() => createCodeComponent({ viewerAvailable }), [viewerAvailable]);
@@ -1961,7 +1958,7 @@ const ReplyContainer: FC<ReplyContainerProps> = ({
                                     streaming={streaming}
                                     components={replyComponents}
                                     remarkPlugins={replyRemarkPlugins}
-                                    rehypePlugins={REPLY_REHYPE_PLUGINS}
+                                    rehypePlugins={replyRehypePlugins}
                                     remarkRehypeOptions={replyRemarkRehypeOptions}
                                   />
                                 </ReplyCitablesContext.Provider>

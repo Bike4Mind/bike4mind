@@ -394,19 +394,6 @@ import { describeToolInput, summarizeToolInput, type ApprovalLog } from './permi
 import type { ApprovalReasonCode, CodedReason } from './permissions/approvalReasons';
 import type { McpToolHints } from '@bike4mind/mcp';
 import { FLOOR_ASK_PREFIX, hardFloor } from './permissions/hardFloor';
-import {
-  DEFAULT_APPROVAL_JUDGE,
-  JudgeCache,
-  buildJudgeInput,
-  findRootChat,
-  judgeFailed,
-  pickJudgeModel,
-  runJudge,
-  type ApprovalJudgeSetting,
-  type JudgeRecord,
-} from './permissions/approvalJudge';
-import { JudgeBreaker, type JudgeEpoch } from './permissions/judgeBreaker';
-import { JudgeConnection, type JudgeRequestOptions } from './permissions/judgeConnection';
 import { resolveSubject } from './permissions/resolveSubject';
 import {
   CLAUDE_CODE_TOOLS,
@@ -469,14 +456,11 @@ import { importedHistoryNeedsCompaction, importedTurnAsText, isImportedToolTurn 
 /** The fields this client reads from `GET /api/settings/serverConfig`. */
 interface ServerTransportConfig {
   sseCompletionsUrl?: string;
-  approvalJudgeModel?: string;
 }
 
 /** What one serverConfig lookup yields. */
 interface ResolvedServerConfig {
   endpoint: string;
-  /** The server's ApprovalJudgeModel setting; absent from a server without it (pickJudgeModel reads that as `auto`). */
-  approvalJudgeModel?: string;
 }
 
 /**
@@ -885,11 +869,6 @@ export interface ChatServiceDeps {
    * @shared/turnExtensionSetting. Absent in tests, where a budget stop ends the turn as before.
    */
   turnExtensions?: () => Promise<number>;
-  /**
-   * The approval judge setting (permissions/approvalJudge.ts), read per call. Absent is `off`: the
-   * judge is never called.
-   */
-  approvalJudge?: () => Promise<ApprovalJudgeSetting>;
   /** The Settings switch that runs shell commands in the macOS sandbox (tools/sandboxRouting.ts): the user's explicit choice, or undefined when none (Approve for me then turns it on). Absent means off. */
   shellSandbox?: () => Promise<boolean | undefined>;
   /** Diagnosis only: logs each round's phases. See createRoundProbe. */
@@ -1294,12 +1273,6 @@ export class ChatService {
    * the end of the conversation. An answer arriving after that describes a state that has gone.
    */
   private readonly suggesting = new Map<string, AbortController>();
-  /** Allow verdicts of the approval judge, per chat; see JudgeCache. */
-  private readonly judgeCache = new JudgeCache();
-  /** Where the judge stops deciding for the rest of a turn; see JudgeBreaker. */
-  private readonly judgeBreaker = new JudgeBreaker();
-  /** The judge's shared keep-alive connection to the completion endpoint; see JudgeConnection. */
-  private readonly judgeConnection = new JudgeConnection();
 
   /**
    * Spawned sessions with an autonomous turn running, and who to tell when it ends.
@@ -3978,7 +3951,6 @@ export class ChatService {
     this.livePlans.delete(sessionId);
     this.contextNotices.forget(sessionId);
     this.clientToolsNoticed.delete(sessionId);
-    this.judgeBreaker.forget(sessionId);
     // Ahead of stop(), so a spawn still preparing reads this as the delete it is.
     if (this.launching.has(sessionId)) this.launchInterrupts.set(sessionId, 'deleted');
     this.stop(sessionId);
@@ -7434,10 +7406,8 @@ export class ChatService {
             askedFor: gated.askedFor ?? (tool.interactive ? ['interactive'] : undefined),
             reasonCodes: gated.reasonCodes,
             mcpHints: tool.mcpHints,
-            judgeShadow: gated.judgeShadow,
             sandboxed: gated.sandboxed,
             sandboxRoute: gated.sandboxRoute,
-            judge: gated.judge,
           });
         }
         if (gated.settled) return gated.settled;
@@ -9672,10 +9642,8 @@ export class ChatService {
       askedFor: readonly ApprovalReasonCode[] | undefined;
       reasonCodes: readonly ApprovalReasonCode[] | undefined;
       mcpHints?: McpToolHints;
-      judgeShadow?: Promise<JudgeRecord | undefined>;
       sandboxed?: boolean;
       sandboxRoute?: SandboxRoute;
-      judge?: JudgeRecord;
     }
   ): void {
     const log = this.deps.approvalLog;
@@ -9691,8 +9659,6 @@ export class ChatService {
         this.deps.logger.warn(`PERMISSIONS: could not read the session title to log: ${String(error)}`);
         return null;
       });
-      // Bounded by the judge's own timeout; written on the same line as the user's answer so the two compare.
-      const judgeShadow = await details.judgeShadow;
       await log.append({
         ts: approval.decidedAt,
         sessionId,
@@ -9707,10 +9673,8 @@ export class ChatService {
         ...(askedFor ? { askedFor: [...askedFor] } : {}),
         ...(reasonCodes && reasonCodes.length > 0 ? { reasonCodes: [...reasonCodes] } : {}),
         ...(details.mcpHints ? { mcpHints: details.mcpHints } : {}),
-        ...(judgeShadow ? { judgeShadow } : {}),
         ...(details.sandboxed !== undefined ? { sandboxed: details.sandboxed } : {}),
         ...(details.sandboxRoute ? { sandboxRoute: details.sandboxRoute } : {}),
-        ...(details.judge ? { judge: details.judge } : {}),
         approval,
       });
     })().catch((error: unknown) => this.deps.logger.warn(`PERMISSIONS: could not log an approval: ${String(error)}`));
@@ -9944,8 +9908,8 @@ export class ChatService {
       };
     }
 
-    // Approve for me approves: no judge is consulted. What is left here is a call the scan could not prove
-    // safe, which is not by itself a reason to ask. It still asks for what the checks above held (a floor
+    // Approve for me approves what is left here: a call the scan could not prove safe is not by itself a
+    // reason to ask. It still asks for what the checks above held (a floor
     // stop, an ask rule, a repeated call, an irreversible step) and for a run outside the sandbox.
     const asksInAuto =
       prompt.reasonCodes?.some(code => code === 'sandbox-escape' || code === 'signed-in-site') === true;
@@ -10658,95 +10622,6 @@ export class ChatService {
     return this.deps.modelSettings.get(model);
   }
 
-  /** The approval judge setting, read per call; `off` when it is not wired or cannot be read. */
-  private async judgeSetting(): Promise<ApprovalJudgeSetting> {
-    try {
-      return (await this.deps.approvalJudge?.()) ?? DEFAULT_APPROVAL_JUDGE;
-    } catch (error) {
-      this.deps.logger.warn(`PERMISSIONS: could not read the approval judge setting: ${String(error)}`);
-      return 'off';
-    }
-  }
-
-  /** The chat's latest user message id: a new or edited one starts a new judge epoch (JudgeCache, JudgeBreaker). */
-  private async judgeEpoch(sessionId: string): Promise<JudgeEpoch | null> {
-    const session = await this.deps.store.get(sessionId).catch(() => null);
-    return session ? latestUserMessageId(session) : null;
-  }
-
-  /**
-   * Rates one call with the approval judge. Whether the verdict decides anything is the caller's
-   * choice (`shadow` only logs it, `on` acts on it). Never rejects: a failure is a record whose
-   * decision is `ask`, and undefined means the judge did not run at all.
-   *
-   * A conversation on a local model is never judged by a hosted one: its text stays on the machine.
-   */
-  private async judgeCall(
-    sessionId: string,
-    call: ChatToolCall,
-    context: ToolContext,
-    prompt: ApprovalPrompt,
-    signal: AbortSignal
-  ): Promise<JudgeRecord | undefined> {
-    try {
-      const session = await this.deps.store.get(sessionId);
-      if (!session) return undefined;
-      const turn = latestUserMessageId(session);
-      if (turn === null) return undefined;
-      // A spawned chat is judged against what the user typed in its root chat, so a new message
-      // there also starts a fresh set of cached allows. A local root's text never goes to a hosted
-      // judge: the child is then judged on its own messages, as a top-level chat is.
-      const found = await findRootChat(session, parentId => this.deps.store.get(parentId));
-      const root = found && isLocalModel(found.model) && !isLocalModel(session.model) ? null : found;
-      const epoch = root ? `${turn}\x00${latestUserMessageId(root) ?? ''}` : turn;
-      const key = JudgeCache.key(call, context.workingDirectory ?? null);
-      const cached = this.judgeCache.get(sessionId, epoch, key);
-      if (cached) return cached;
-      const model = isLocalModel(session.model) ? null : await this.judgeModel();
-      let attributed: AuxiliaryRun | undefined;
-      try {
-        attributed = model ? await this.auxiliaryRun(session, model, 'approval') : undefined;
-      } catch (error) {
-        this.deps.logger.debug(`PERMISSIONS: approval judge has no run for ${sessionId}: ${String(error)}`);
-        return judgeFailed('error', model, 0);
-      }
-      const api = this.deps.getApiClient();
-      const record = await runJudge({
-        model,
-        input: buildJudgeInput(session.messages, call, context, prompt.reasonCodes, root),
-        signal,
-        complete: async (request, judgeSignal, report) => {
-          let reply = '';
-          await this.streamAuxiliary(
-            api,
-            { ...request, tools: [] },
-            event => {
-              if (event.type === 'content') reply += event.text ?? '';
-            },
-            judgeSignal,
-            attributed,
-            this.judgeConnection.requestOptions(report ?? (() => undefined))
-          );
-          return reply;
-        },
-      });
-      this.judgeCache.remember(sessionId, epoch, key, record);
-      if (record.failure && record.failure !== 'unavailable') {
-        this.deps.logger.debug(`PERMISSIONS: approval judge ${record.failure} for ${call.name} in ${sessionId}`);
-      }
-      if (record.model && !record.cached) {
-        this.deps.logger.debug(
-          `PERMISSIONS: approval judge timing for ${call.name} in ${sessionId}: total ${record.ms} ms, ` +
-            `connect ${record.connectMs ?? 'n/a'} ms, first byte ${record.ttfbMs ?? 'n/a'} ms`
-        );
-      }
-      return record;
-    } catch (error) {
-      this.deps.logger.warn(`PERMISSIONS: approval judge did not run: ${String(error)}`);
-      return undefined;
-    }
-  }
-
   /**
    * Auxiliary generations honor the same device-local boundary as the main reply. A hosted one
    * made for an orchestrated session is billed under that session's run with `purpose`, so the
@@ -10757,8 +10632,7 @@ export class ChatService {
     request: CompletionRequest,
     onEvent: (event: CompletionStreamEvent) => void,
     signal: AbortSignal,
-    attributed?: AuxiliaryRun,
-    connection?: JudgeRequestOptions
+    attributed?: AuxiliaryRun
   ): Promise<void> {
     if (isLocalModel(request.model)) {
       const thinking = createThinkFilter();
@@ -10788,35 +10662,13 @@ export class ChatService {
           attribution ? { ...request, run: attribution } : request,
           onEvent,
           signal,
-          { ...payerOption(attributed?.payer), ...(connection ? { connection } : {}) }
+          payerOption(attributed?.payer)
         ),
       // A budgeted run keeps its id: re-minting would restart the budget at zero.
       () =>
         attributed && !attributed.budgeted ? this.forgetServerRun(attributed.session, attributed.run.runId) : undefined,
       { budgeted: attributed?.budgeted }
     );
-  }
-
-  /**
-   * Opens the judge's connection ahead of a call that may need it. Fire and forget: a failure of
-   * any kind (no sign-in, no lookup, no network) only means the judge connects for itself, so it
-   * can never delay or change a decision.
-   */
-  private prewarmJudgeConnection(): void {
-    void (async () => {
-      if ((await this.judgeSetting()) === 'off') return;
-      const api = this.deps.getApiClient();
-      if (!api) return;
-      const { endpoint } = await this.resolveServerConfig(api);
-      this.judgeConnection.warm(new URL(endpoint, api.getAxiosInstance().defaults.baseURL).href);
-    })().catch(() => undefined);
-  }
-
-  /** The model the deployment's ApprovalJudgeModel setting resolves to here, or null when none is usable. */
-  private async judgeModel(): Promise<string | null> {
-    const api = this.deps.getApiClient();
-    const chosen = api ? (await this.resolveServerConfig(api)).approvalJudgeModel : undefined;
-    return pickJudgeModel(this.deps.models?.cached() ?? (await this.listModels()).models, chosen);
   }
 
   /**
@@ -11014,16 +10866,14 @@ export class ChatService {
     try {
       const served = await api.get<ServerTransportConfig>('/api/settings/serverConfig');
       if (served?.sseCompletionsUrl) config.endpoint = served.sseCompletionsUrl;
-      if (typeof served?.approvalJudgeModel === 'string') config.approvalJudgeModel = served.approvalJudgeModel;
     } catch (err) {
       this.deps.logger.debug(
         `CHAT: serverConfig lookup failed, using ${DEFAULT_COMPLETIONS_PATH}: ${
           err instanceof Error ? err.message : 'unknown'
         }`
       );
-      // Uncached so the next call retries. '' names no judge model, so the judge asks instead of
-      // falling back to auto while the admin's choice is unknown.
-      return { ...config, approvalJudgeModel: '' };
+      // Uncached so the next call retries.
+      return config;
     }
 
     this.serverConfigCache = { environmentUrl, config };
@@ -12101,13 +11951,9 @@ interface ApprovalOutcome {
   askedFor?: ApprovalReasonCode[];
   /** Every reason code the tool's prompt carried, whether or not it stopped the call. For the approval log. */
   reasonCodes?: ApprovalReasonCode[];
-  /** The judge's verdict on a call it rated in shadow; logged only, it decides nothing. Never rejects. */
-  judgeShadow?: Promise<JudgeRecord | undefined>;
   /** Set for a shell command when the sandbox setting is on: whether it was routed into the sandbox. For the approval log. */
   sandboxed?: boolean;
   sandboxRoute?: SandboxRoute;
-  /** The judge's verdict when it was on: it ran the call (decidedBy `judge`) or the card asked. */
-  judge?: JudgeRecord;
 }
 
 /** A status line bash_execute appends after the command's output (shellTools.ts `formatSections`). */
@@ -12236,10 +12082,6 @@ function shownCard(
 ): { requestedAt: string; askedBecause?: string } | undefined {
   if (!answer.asked || !requestedAt) return undefined;
   return { requestedAt, ...(askedBecause ? { askedBecause } : {}) };
-}
-
-function latestUserMessageId(session: ChatSession): string | null {
-  return session.messages.findLast(message => message.role === 'user' && !message.system)?.id ?? null;
 }
 
 function ruleDecider(rule: CompiledRule): ChatApprovalDecidedBy {
