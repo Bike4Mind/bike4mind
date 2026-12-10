@@ -10177,6 +10177,20 @@ export async function scanShell(
      * or a line number (printsLineNumbers). A set the scan cannot pin (any other value, a second or conditional set,
      * a subshell, unset, eval, sourcing, IFS) stays unbound, so a word using it stays unread.
      */
+    /**
+     * What an assignment value made only of literal text, `$PWD`/`${PWD}` and variables bound earlier (literalBindings)
+     * is, as one plain word; null for anything else (substitution, tilde, glob, another expansion, a temp-file name).
+     */
+    const composedValue = (text: string): string | null => {
+      if (!/^"?[\w./+@${}-]+"?$/.test(text) || !text.includes('$')) return null;
+      for (const name of tempBindings.keys()) if (text.includes(name)) return null;
+      const resolved = operandWords(text, scope());
+      const [word] = resolved ?? [];
+      if (resolved?.length !== 1 || word === undefined || word.expandAt !== null || word.glob.includes(true))
+        return null;
+      return LITERAL_VALUE.test(word.text) ? word.text : null;
+    };
+
     const bindLiteral = (node: Node): void => {
       if (node.type !== 'variable_assignment' || !runsFirst(node)) return;
       if (branching > 0 || sourced || state.lost || MAY_UNBIND.test(gateText)) return;
@@ -10188,6 +10202,11 @@ export async function scanShell(
       if (sets.length !== 1 || sets[0]?.uncertainOrder || sets[0]?.prefixOf !== undefined) return;
       if (LITERAL_VALUE.test(value.text)) {
         literalBindings.set(name.text, value.text);
+        return;
+      }
+      const composed = composedValue(value.text);
+      if (composed !== null) {
+        literalBindings.set(name.text, composed);
         return;
       }
       const [quoted] = value.type === 'string' ? value.namedChildren : [];
