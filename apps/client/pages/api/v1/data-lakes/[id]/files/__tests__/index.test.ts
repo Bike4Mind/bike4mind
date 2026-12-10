@@ -5,7 +5,7 @@
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createMocks } from 'node-mocks-http';
-import { DATA_LAKES, ListDataLakeFilesResponseSchema, NotFoundError } from '@bike4mind/common';
+import { ApiErrorSchema, DATA_LAKES, ListDataLakeFilesResponseSchema, NotFoundError } from '@bike4mind/common';
 
 const { mockAssertLakeAccess, mockFindPage, mockRecordAccess, mockFeatureEnabled } = vi.hoisted(() => ({
   mockAssertLakeAccess: vi.fn(),
@@ -75,6 +75,7 @@ vi.mock('@bike4mind/services', async importOriginal => {
 });
 
 const { default: handler } = await import('@pages/api/v1/data-lakes/[id]/files/index');
+const { default: errorHandler } = await import('@server/middlewares/errorHandler');
 
 const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() };
 
@@ -159,8 +160,17 @@ describe('GET /api/v1/data-lakes/{id}/files', () => {
     expect(mockFindPage).not.toHaveBeenCalled();
   });
 
-  it('rejects an empty-string cursor at the query schema', async () => {
-    await expect(run({ cursor: '' })).rejects.toMatchObject({ name: 'ZodError' });
+  it('answers an empty-string cursor with the 422 error envelope, not a 500', async () => {
+    const { req, res } = createMocks({ method: 'GET', query: { id: 'handbook', cursor: '' } });
+    Object.assign(req, { user: { id: 'u1' }, logger });
+    // baseApi is stubbed, so hand the rejection to the real errorHandler the way baseApi's onError does.
+    await handler(req as never, res as never).catch((err: unknown) =>
+      errorHandler(err as never, req as never, res as never)
+    );
+
+    expect(res._getStatusCode()).toBe(422);
+    expect(ApiErrorSchema.safeParse(res._getJSONData()).success).toBe(true);
+    expect(res._getJSONData().error).toMatch(/cursor/);
     expect(mockFindPage).not.toHaveBeenCalled();
   });
 

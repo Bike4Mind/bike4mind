@@ -28,6 +28,7 @@ import {
   SPEND_FROZEN_FORBIDDEN_NOTE,
 } from '../../schemas/chat';
 import { PaginationQuerySchema } from '../../schemas/pagination';
+import { FileResponseSchema } from '../../schemas/publicFile';
 
 /**
  * The integrator-facing subset of the data-lake API. Each route is a `/api/v1` twin of an SPA route
@@ -168,6 +169,34 @@ export const getDataLakeFileContract = defineEndpoint({
   emitsRateLimitHeaders: true,
   responses: {
     200: { description: 'The member file and its ingestion state.', schema: DataLakeFileResponseSchema },
+    403: {
+      description: `The API key holds none of \`datalake:read\`, \`datalake:write\` or \`datalake:query\`, ${FEATURE_DISABLED_NOTE}.`,
+      schema: ScopeForbiddenErrorSchema,
+    },
+    404: { description: FILE_NOT_FOUND, schema: ApiErrorSchema },
+    429: { description: 'Per-user rate limit exceeded.', schema: ApiErrorSchema },
+  },
+  codeSample: { authToken: 'b4m_live_<key>', streaming: false, body: {} },
+});
+
+export const getDataLakeFileDownloadContract = defineEndpoint({
+  method: 'get',
+  path: '/api/v1/data-lakes/{id}/files/{file_id}/download',
+  operationId: 'getDataLakeFileDownload',
+  summary: 'Get a data lake file download URL',
+  description:
+    'Returns a lake member file with a short-lived signed `download_url`, for any caller who can read the ' +
+    'lake, including files another member uploaded. `download_url` and `download_url_expires_at` are ' +
+    '`null` until the file has passed upload moderation (`moderation_status` is `clean`); poll again ' +
+    'later for a file still being scanned. Request a fresh URL rather than storing one: it stops working ' +
+    'at `download_url_expires_at`.',
+  tags: ['Data Lakes'],
+  auth: 'apiKeyOrJwt',
+  scopes: DATA_LAKE_READ_API_KEY_SCOPES,
+  pathParams: DataLakeFileParamSchema,
+  emitsRateLimitHeaders: true,
+  responses: {
+    200: { description: 'The member file, with a download URL once it is downloadable.', schema: FileResponseSchema },
     403: {
       description: `The API key holds none of \`datalake:read\`, \`datalake:write\` or \`datalake:query\`, ${FEATURE_DISABLED_NOTE}.`,
       schema: ScopeForbiddenErrorSchema,
