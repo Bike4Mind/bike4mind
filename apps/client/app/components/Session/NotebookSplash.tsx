@@ -22,6 +22,8 @@ import { brandAlpha, gray } from '@client/app/utils/themes/colors';
 import { APP_NAME } from '@client/config/general';
 import { useUserSettings } from '@client/app/contexts/UserSettingsContext';
 import NewUserWelcome from './NewUserWelcome';
+import TemporaryChatIntro from './TemporaryChatIntro';
+import { useTemporaryChat } from '@client/app/stores/useTemporaryChat';
 
 // Sky-greeting lines (body-md level); the box that holds them reserves their height from these.
 const SKY_LINE_FONT_SIZE = '13px';
@@ -540,6 +542,9 @@ const NotebookSplash: React.FC = () => {
   const { currentUser } = useUser();
   const { settings } = useUserSettings();
   const isMobile = useIsMobile();
+  const temporaryChatOn = useTemporaryChat(s => s.enabled);
+  // A temporary chat gets a clean screen: its intro alone, without the welcome card or prompt cards.
+  const showCards = settings.showSplashCards && !temporaryChatOn;
   const setChatInputValue = useChatInput(s => s.setChatInputValue);
   const queryClient = useQueryClient();
 
@@ -757,130 +762,137 @@ const NotebookSplash: React.FC = () => {
         flexDirection: 'column',
         justifyContent: 'flex-start',
         alignItems: 'center',
-        pt: settings.showSplashCards ? SPLASH_TOP_OFFSET : SPLASH_TOP_OFFSET_CENTRED,
+        pt: showCards ? SPLASH_TOP_OFFSET : SPLASH_TOP_OFFSET_CENTRED,
         pb: { xs: 3, sm: 4 },
         px: { xs: 2, sm: 4 },
         gap: { xs: 3, sm: 3 },
       }}
     >
-      {/* Header: Logo + Greeting */}
-      <Box
-        sx={{
-          display: 'flex',
-          flexDirection: 'column',
-          alignItems: 'center',
-          gap: { xs: 1.5, sm: 2 },
-          textAlign: 'center',
-        }}
-      >
-        <Tooltip
-          title="Shake for new connections"
-          variant="soft"
-          placement="top"
-          disableHoverListener={allSessions.length < 2 || isMobile}
-          disableFocusListener={allSessions.length < 2 || isMobile}
-          disableTouchListener
-        >
+      {temporaryChatOn ? (
+        <TemporaryChatIntro isMobile={isMobile} />
+      ) : (
+        <>
+          {/* Header: Logo + Greeting */}
           <Box
-            onClick={handleLogoClick}
             sx={{
-              position: 'relative',
-              width: isMobile ? '48px' : '64px',
-              height: isMobile ? '48px' : '64px',
-              flexShrink: 0,
-              cursor: allSessions.length >= 2 ? 'pointer' : 'default',
-              transition: 'transform 0.2s ease',
-              animation: isShaking ? `${shakeAnimation} 0.5s ease-in-out` : 'none',
-              '&:hover':
-                allSessions.length >= 2
-                  ? {
-                      transform: 'scale(1.1)',
-                    }
-                  : {},
-              '&:active':
-                allSessions.length >= 2
-                  ? {
-                      transform: 'scale(0.95)',
-                    }
-                  : {},
+              display: 'flex',
+              flexDirection: 'column',
+              alignItems: 'center',
+              gap: { xs: 1.5, sm: 2 },
+              textAlign: 'center',
             }}
           >
-            {customLogoUrl ? (
-              <img
-                src={logoSrc}
-                alt="Logo"
-                loading="eager"
-                style={{
-                  width: '100%',
-                  height: '100%',
-                  objectFit: 'contain',
+            <Tooltip
+              title="Shake for new connections"
+              variant="soft"
+              placement="top"
+              disableHoverListener={allSessions.length < 2 || isMobile}
+              disableFocusListener={allSessions.length < 2 || isMobile}
+              disableTouchListener
+            >
+              <Box
+                onClick={handleLogoClick}
+                sx={{
+                  position: 'relative',
+                  width: isMobile ? '48px' : '64px',
+                  height: isMobile ? '48px' : '64px',
+                  flexShrink: 0,
+                  cursor: allSessions.length >= 2 ? 'pointer' : 'default',
+                  transition: 'transform 0.2s ease',
+                  animation: isShaking ? `${shakeAnimation} 0.5s ease-in-out` : 'none',
+                  '&:hover':
+                    allSessions.length >= 2
+                      ? {
+                          transform: 'scale(1.1)',
+                        }
+                      : {},
+                  '&:active':
+                    allSessions.length >= 2
+                      ? {
+                          transform: 'scale(0.95)',
+                        }
+                      : {},
                 }}
-              />
-            ) : (
-              <NextImage src={logoSrc} alt={APP_NAME ? `${APP_NAME} Logo` : 'Logo'} priority fill />
-            )}
+              >
+                {customLogoUrl ? (
+                  <img
+                    src={logoSrc}
+                    alt="Logo"
+                    loading="eager"
+                    style={{
+                      width: '100%',
+                      height: '100%',
+                      objectFit: 'contain',
+                    }}
+                  />
+                ) : (
+                  <NextImage src={logoSrc} alt={APP_NAME ? `${APP_NAME} Logo` : 'Logo'} priority fill />
+                )}
+              </Box>
+            </Tooltip>
+
+            <Box>
+              <Typography
+                level={isMobile ? 'h3' : 'h2'}
+                sx={{
+                  color: 'text.primary',
+                  fontWeight: 500,
+                }}
+              >
+                {greeting}
+              </Typography>
+
+              {/* Sky Greeting - Astronomy Info */}
+              <Box
+                data-testid="notebook-splash-sky-greeting"
+                aria-hidden={skyGreeting ? undefined : true}
+                sx={theme => ({
+                  mt: 1.5,
+                  // Reserved from first paint: a block arriving late would push the welcome card below it down.
+                  // Must match the lines' size, line height and gap.
+                  minHeight: `calc(${isMobile ? SKY_LINES_RESERVED.mobile : SKY_LINES_RESERVED.desktop} * ${SKY_LINE_FONT_SIZE} * ${theme.typography['body-md'].lineHeight} + ${theme.spacing(SKY_LINE_GAP)})`,
+                })}
+              >
+                {skyGreeting && (
+                  <>
+                    <Typography
+                      level="body-md"
+                      sx={{
+                        color: 'text.primary',
+                        fontSize: SKY_LINE_FONT_SIZE,
+                      }}
+                    >
+                      {skyGreeting.moon.emoji} {skyGreeting.moon.phase} ({skyGreeting.moon.illumination}% illuminated)
+                      {skyGreeting.moon.daysToFullMoon <= 3 && (
+                        <>
+                          {' '}
+                          &bull; {skyGreeting.moon.nextFullMoonName} in {Math.round(skyGreeting.moon.daysToFullMoon)}{' '}
+                          days
+                        </>
+                      )}
+                    </Typography>
+                    <Typography
+                      level="body-md"
+                      sx={{
+                        color: 'text.tertiary',
+                        fontSize: SKY_LINE_FONT_SIZE,
+                        mt: SKY_LINE_GAP,
+                      }}
+                    >
+                      {skyGreeting.planet}
+                    </Typography>
+                  </>
+                )}
+              </Box>
+            </Box>
           </Box>
-        </Tooltip>
 
-        <Box>
-          <Typography
-            level={isMobile ? 'h3' : 'h2'}
-            sx={{
-              color: 'text.primary',
-              fontWeight: 500,
-            }}
-          >
-            {greeting}
-          </Typography>
-
-          {/* Sky Greeting - Astronomy Info */}
-          <Box
-            data-testid="notebook-splash-sky-greeting"
-            aria-hidden={skyGreeting ? undefined : true}
-            sx={theme => ({
-              mt: 1.5,
-              // Reserved from first paint: a block arriving late would push the welcome card below it down.
-              // Must match the lines' size, line height and gap.
-              minHeight: `calc(${isMobile ? SKY_LINES_RESERVED.mobile : SKY_LINES_RESERVED.desktop} * ${SKY_LINE_FONT_SIZE} * ${theme.typography['body-md'].lineHeight} + ${theme.spacing(SKY_LINE_GAP)})`,
-            })}
-          >
-            {skyGreeting && (
-              <>
-                <Typography
-                  level="body-md"
-                  sx={{
-                    color: 'text.primary',
-                    fontSize: SKY_LINE_FONT_SIZE,
-                  }}
-                >
-                  {skyGreeting.moon.emoji} {skyGreeting.moon.phase} ({skyGreeting.moon.illumination}% illuminated)
-                  {skyGreeting.moon.daysToFullMoon <= 3 && (
-                    <>
-                      {' '}
-                      &bull; {skyGreeting.moon.nextFullMoonName} in {Math.round(skyGreeting.moon.daysToFullMoon)} days
-                    </>
-                  )}
-                </Typography>
-                <Typography
-                  level="body-md"
-                  sx={{
-                    color: 'text.tertiary',
-                    fontSize: SKY_LINE_FONT_SIZE,
-                    mt: SKY_LINE_GAP,
-                  }}
-                >
-                  {skyGreeting.planet}
-                </Typography>
-              </>
-            )}
-          </Box>
-        </Box>
-      </Box>
-
-      <NewUserWelcome />
+          <NewUserWelcome />
+        </>
+      )}
 
       {/* Prompt Cards */}
-      {settings.showSplashCards &&
+      {showCards &&
         (() => {
           // Map each card slot type to its card definition
           const cardForSlot = (slot: CardSlotType): SplashCardProps => {

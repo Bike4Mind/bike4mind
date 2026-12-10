@@ -1,11 +1,13 @@
 import React from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { act, render, screen, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
 import { getThemeConfig } from '@client/app/utils/themes';
 import type { SkyGreetingResponse } from '@client/pages/api/sky-greeting/index';
 import NotebookSplash from './NotebookSplash';
+import { TEMPORARY_CHAT_INTRO_TEXT } from './TemporaryChatIntro';
+import { useTemporaryChat } from '@client/app/stores/useTemporaryChat';
 
 const apiGet = vi.fn();
 const isMobile = vi.fn(() => false);
@@ -177,5 +179,48 @@ describe('NotebookSplash column', () => {
     const header = screen.getByTestId('notebook-splash-sky-greeting');
     const welcome = screen.getByTestId('new-user-welcome');
     expect(header.compareDocumentPosition(welcome) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+});
+
+describe('NotebookSplash with Temporary chat on', () => {
+  beforeEach(() => {
+    apiGet.mockReset();
+    apiGet.mockReturnValue(new Promise(() => undefined));
+    isMobile.mockReturnValue(false);
+    splashSettings.showSplashCards = true;
+    useTemporaryChat.getState().reset();
+  });
+
+  it('shows the temporary chat intro in place of the logo, greeting, welcome card and prompt cards', () => {
+    useTemporaryChat.getState().setEnabled(true);
+    renderSplash();
+
+    const intro = screen.getByTestId('notebook-splash-temporary-intro');
+    expect(intro).toHaveTextContent('Temporary chat');
+    expect(intro).toHaveTextContent(TEMPORARY_CHAT_INTRO_TEXT);
+    expect(screen.queryByTestId('notebook-splash-sky-greeting')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('new-user-welcome')).not.toBeInTheDocument();
+  });
+
+  // The intro is alone on the screen, so it takes the centred offset even when the prompt cards are on.
+  it('centres the intro whatever the prompt-card setting', () => {
+    useTemporaryChat.getState().setEnabled(true);
+    renderSplash();
+
+    const column = screen.getByTestId('notebook-splash-column');
+    const css = [...document.querySelectorAll('style')].map(tag => tag.textContent ?? '').join('');
+    const paddingTop = [...column.classList]
+      .map(cls => css.match(new RegExp(`\\.${cls}\\{[^}]*?padding-top:([^;}]+)`))?.[1])
+      .find(Boolean);
+    expect(paddingTop).toBe('max(calc(16px + 8vh), calc(50vh - 200px))');
+  });
+
+  it('brings the greeting back once the button is turned off', () => {
+    useTemporaryChat.getState().setEnabled(true);
+    renderSplash();
+    act(() => useTemporaryChat.getState().setEnabled(false));
+
+    expect(screen.queryByTestId('notebook-splash-temporary-intro')).not.toBeInTheDocument();
+    expect(screen.getByTestId('notebook-splash-sky-greeting')).toBeInTheDocument();
   });
 });

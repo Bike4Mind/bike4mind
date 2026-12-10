@@ -43,13 +43,11 @@ describe('TemporaryChatMarker', () => {
     expect(screen.queryByTestId('temporary-chat-marker')).not.toBeInTheDocument();
   });
 
-  it('marks a new chat only while the switch is on', () => {
-    const { unmount } = wrap();
-    expect(screen.queryByTestId('temporary-chat-marker')).not.toBeInTheDocument();
-    unmount();
+  // On /new the splash explains the choice (TemporaryChatIntro), so the banner stays out of the way.
+  it('leaves a new chat to the splash even while the button is on', () => {
     useTemporaryChat.getState().setEnabled(true);
     wrap();
-    expect(screen.getByTestId('temporary-chat-marker')).toBeInTheDocument();
+    expect(screen.queryByTestId('temporary-chat-marker')).not.toBeInTheDocument();
   });
 
   // SessionContainer pulls in the whole session provider tree, so pin the placement from source:
