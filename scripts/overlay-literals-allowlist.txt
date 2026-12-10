@@ -105,11 +105,8 @@ docs/superpowers/specs/2026-08-11-datalake-remove-auto-attach-design.md
 infra/__tests__/ecsSecretsWiring.test.ts
 re:infra/__tests__/o[p]tihashiRunCompletionQueue\.test\.ts
 infra/__tests__/toolRuntimeAssets.test.ts
-infra/agentExecutor.ts
-infra/chatCompletion.ts
 infra/dlqAlarms.ts
 infra/queues.ts
-infra/secrets.ts
 infra/toolRuntimeAssets.ts
 infra/web.ts
 packages/cli/README.md
