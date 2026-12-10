@@ -4313,6 +4313,57 @@
               "type": {
                 "type": "string",
                 "enum": [
+                  "desktop_shell"
+                ]
+              },
+              "quest_id": {
+                "type": "string"
+              },
+              "call_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "input": {
+                "type": "object",
+                "properties": {
+                  "command": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 8000
+                  },
+                  "description": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 240
+                  },
+                  "cwd": {
+                    "type": "string",
+                    "maxLength": 1024
+                  }
+                },
+                "required": [
+                  "command",
+                  "description"
+                ]
+              },
+              "expires_at": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "type",
+              "quest_id",
+              "call_id",
+              "input",
+              "expires_at"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
                   "error"
                 ]
               },
@@ -4586,6 +4637,13 @@
               "followed"
             ],
             "description": "Which public lakes unscoped lake retrieval may read for an API-key caller. `all` (the default) keeps every public lake; `followed` keeps only public lakes you follow (`POST /api/v1/data-lakes/{id}/follow`). Lakes you own or reach through an organization, share or plan are never dropped. Ignored for a signed-in browser session. While lake following is switched off on the deployment there is no follow set, so `followed` behaves as `all`."
+          },
+          "desktop_shell": {
+            "type": "boolean",
+            "enum": [
+              true
+            ],
+            "description": "The sending desktop can handle approved local shell calls."
           }
         },
         "required": [

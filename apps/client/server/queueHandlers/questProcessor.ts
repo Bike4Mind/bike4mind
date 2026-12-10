@@ -72,6 +72,7 @@ import { resolveThinkingVisibility } from '@bike4mind/server-utils/utils/thinkin
 import { operationalBillingAdapters } from '@bike4mind/server-utils/billing/operationalBilling';
 import { accessibleBy } from '@casl/mongoose';
 import { IUserDocument, Permission, SPEND_FROZEN_ERROR_CODE, isSpendFrozenError } from '@bike4mind/common';
+import type { ICompletionOptionTools } from '@bike4mind/llm-adapters';
 import { LLMEvents, SessionEvents } from '@bike4mind/server-utils/utils/eventBus';
 import {
   getSharedTokenizer,
@@ -311,12 +312,13 @@ export const getImageJobsResolver = (apiKeyId: string | undefined) =>
 export type ProcessQuestOptions = {
   /** Sink for the turn's websocket frames; see IChatCompletionServiceOptions.clientMessageSender. */
   clientMessageSender?: ClientFrameSender;
+  desktopShellTool?: (getTurnSignal: () => AbortSignal | undefined) => ICompletionOptionTools;
 };
 
 export async function processQuest(
   params: z.infer<typeof QuestStartBodySchema>,
   logger: Logger,
-  { clientMessageSender }: ProcessQuestOptions = {}
+  { clientMessageSender, desktopShellTool }: ProcessQuestOptions = {}
 ): Promise<void> {
   const handlerStartTime = Date.now();
   logger.debug('Quest processor start');
@@ -491,6 +493,7 @@ export async function processQuest(
       body: requestBody,
       logger,
       externalTools,
+      desktopShellTool,
       contributedToolNames: premiumLlmToolNames,
       videoToolConfigResolver: getVideoToolConfigResolver(params.apiKeyId, user.id),
       musicToolConfigResolver: getMusicToolConfigResolver(params.apiKeyId, user.id),

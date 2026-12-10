@@ -1105,7 +1105,9 @@ export interface ConversationController {
     text: string,
     attachments?: readonly ChatAttachment[],
     notes?: readonly string[],
-    onQueued?: () => void
+    onQueued?: () => void,
+    /** What the person typed, for a send from the composer; see SendMessageRequest.typedText. */
+    typedText?: string
   ) => Promise<boolean>;
   /** Device-local: move a conversation whose model is not installed to the one a send would use. */
   settleLocalModel: () => Promise<void>;
@@ -1789,7 +1791,8 @@ export function useConversation(
       text: string,
       attachments: readonly ChatAttachment[] = [],
       notes: readonly string[] = [],
-      onQueued?: () => void
+      onQueued?: () => void,
+      typedText?: string
     ): Promise<boolean> => {
       if (!sessionId) return true;
       const prompt = text.trim();
@@ -1838,6 +1841,7 @@ export function useConversation(
           text: prompt,
           ...(attachments.length > 0 ? { attachments: [...attachments] } : {}),
           ...(notes.length > 0 ? { notes: [...notes] } : {}),
+          ...(typedText !== undefined ? { typedText } : {}),
         })
         .finally(() => {
           if (!goingOut) return;
@@ -2052,17 +2056,6 @@ export function useConversation(
   const shareDirectory = useCallback(
     async (path: string | undefined, confirm: boolean, target = sessionId, keep = false) => {
       if (!target) return;
-      if (session?.id === target && isLinkedWebSession(session)) {
-        setLocalCopy({
-          sessionId: target,
-          reason: 'folder',
-          replay: async copyId => {
-            const shared = await window.b4m.chat.addContextDirectory(copyId, path);
-            return shared.status === 'refused' ? shared.error : null;
-          },
-        });
-        return;
-      }
       const result = await window.b4m.chat.addContextDirectory(target, path);
       if (result.status === 'cancelled') return;
       const stillOpen = activeSessionId.current === target && resetFor.current === target;
@@ -2082,7 +2075,7 @@ export function useConversation(
       if (stillOpen) setNotice(said);
       else if (keep) return said;
     },
-    [sessionId, session, applySummary]
+    [sessionId, applySummary]
   );
 
   /**

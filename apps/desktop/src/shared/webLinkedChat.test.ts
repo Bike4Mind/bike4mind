@@ -34,6 +34,10 @@ describe('isLinkedWebSend', () => {
     expect(isLinkedWebSend(webChat(), plain)).toBe(true);
   });
 
+  it('stays synced after sharing a folder with Desktop', () => {
+    expect(isLinkedWebSend(webChat({ grantedDirectories: ['/tmp/x'] }), plain)).toBe(true);
+  });
+
   it.each([
     [
       'Claude Code imports',
@@ -54,7 +58,6 @@ describe('isLinkedWebSend', () => {
       'web chats holding a locally written message',
       { messages: [{ id: 'local-1', role: 'user' as const, content: 'hi', createdAt: '' }] },
     ],
-    ['chats with folders shared to local tools', { grantedDirectories: ['/tmp/x'] }],
     ['orchestrated chats', { orchestrate: true }],
     ['sessions that were never imported', { importOrigin: undefined }],
     ['chats on a model served from this machine', { model: 'local:ollama:llama3' }],
@@ -146,6 +149,7 @@ describe('isLinkedChatBusy', () => {
 describe('isUnsentWebChat', () => {
   it('is a synced web chat with no message yet', () => {
     expect(isUnsentWebChat(webChat({ messages: [] }))).toBe(true);
+    expect(isUnsentWebChat(webChat({ messages: [], grantedDirectories: ['/repo'] }))).toBe(true);
   });
 
   it('is not one once a message is stored', () => {
@@ -154,7 +158,6 @@ describe('isUnsentWebChat', () => {
 
   it('is not one that is no longer synced, even when empty', () => {
     expect(isUnsentWebChat(webChat({ messages: [], orchestrate: true }))).toBe(false);
-    expect(isUnsentWebChat(webChat({ messages: [], grantedDirectories: ['/repo'] }))).toBe(false);
     expect(isUnsentWebChat(webChat({ messages: [], mode: 'code' }))).toBe(false);
   });
 
