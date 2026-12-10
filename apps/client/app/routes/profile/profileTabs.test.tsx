@@ -281,7 +281,7 @@ describe('ProfilePage tab strip', () => {
   });
 
   it('treats Object.prototype names and non-string ?tab= values as unknown', () => {
-    for (const tab of ['constructor', 'toString', 42]) {
+    for (const tab of ['constructor', 'toString', 42, 0, false, null]) {
       vi.clearAllMocks();
       searchValue = { tab };
       const { unmount } = renderPage();

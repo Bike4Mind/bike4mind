@@ -84,16 +84,19 @@ const LEGACY_SETTINGS_REDIRECTS: Record<string, string> = {
 
 const KNOWN_TABS = new Set<string>(Object.values(ProfileTab));
 
-/**
- * True for a `?tab=` value that is neither a current tab nor a legacy value the redirect effect rewrites.
- * The legacy literals must stay in sync with that effect.
- */
+const LEGACY_ADMIN_TAB = 'admin-settings';
+const LEGACY_CREDIT_TAB = 'credit-analysis';
+
+/** True for a `?tab=` value that is neither a current tab nor a legacy value the redirect effect rewrites. */
 const isUnknownTab = (tab: unknown): boolean =>
   tab !== undefined &&
-  !KNOWN_TABS.has(tab as string) &&
-  tab !== 'admin-settings' &&
-  tab !== 'credit-analysis' &&
-  !Object.hasOwn(LEGACY_SETTINGS_REDIRECTS, tab as string);
+  (typeof tab !== 'string' ||
+    !(
+      KNOWN_TABS.has(tab) ||
+      tab === LEGACY_ADMIN_TAB ||
+      tab === LEGACY_CREDIT_TAB ||
+      Object.hasOwn(LEGACY_SETTINGS_REDIRECTS, tab)
+    ));
 
 /**
  * Tab text label: hidden on phones unless the tab is active, so the current section is named
@@ -145,15 +148,15 @@ const ProfilePage = () => {
 
   // Redirect legacy tab values to their new homes (see LEGACY_SETTINGS_REDIRECTS).
   useEffect(() => {
-    if (!rawTab) return;
-    if (rawTab === 'admin-settings') {
+    if (rawTab === undefined || rawTab === '') return;
+    if (rawTab === LEGACY_ADMIN_TAB) {
       navigate({ to: '/admin', search: { tab: adminTabToSlug(AdminTab.AdminSettings) }, replace: true });
       return;
     }
     // Credit Usage was promoted to its own top-level tab: redirect the legacy
     // top-level alias (`?tab=credit-analysis`) and the old Settings->Billing sub-tab
     // (`?tab=settings&subtab=billing`) to it.
-    if (rawTab === 'credit-analysis' || (rawTab === ProfileTab.Settings && rawSubtab === 'billing')) {
+    if (rawTab === LEGACY_CREDIT_TAB || (rawTab === ProfileTab.Settings && rawSubtab === 'billing')) {
       navigate({ to: '/profile', search: { tab: ProfileTab.Usage }, replace: true });
       return;
     }
