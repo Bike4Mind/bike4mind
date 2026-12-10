@@ -132,7 +132,8 @@ private struct LakeFileContent: View {
 
   @ViewBuilder
   private func ready(kind: LakeFileKind, url: URL) -> some View {
-    if kind == .image, !imageFailed {
+    // The image viewer buffers the whole body, so an image over the download cap takes the capped Quick Look path.
+    if kind == .image, !imageFailed, model.file.fileSize <= LakeFileDownloader.maxDownloadBytes {
       ZoomableImageView(
         url: url, label: model.file.fileName, onLoaded: {},
         onFailure: {

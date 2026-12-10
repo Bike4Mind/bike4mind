@@ -186,7 +186,9 @@ final class LakesViewModelTests: XCTestCase {
     XCTAssertEqual(model.files.map(\.id), ["9"])
     XCTAssertTrue(model.hasMore)
     XCTAssertNil(model.loadMoreError)
-    await api.setFilePages([nil: Page(items: [file("9")], nextCursor: "r1"), "r1": Page(items: [file("10")], nextCursor: nil)])
+    await api.setFilePages([
+      nil: Page(items: [file("9")], nextCursor: "r1"), "r1": Page(items: [file("10")], nextCursor: nil),
+    ])
     await model.loadMore()
     XCTAssertEqual(model.files.map(\.id), ["9", "10"])
   }
