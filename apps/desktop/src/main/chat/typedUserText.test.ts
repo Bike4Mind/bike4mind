@@ -27,6 +27,11 @@ describe('userTypedText', () => {
       message('user', 'a relay', { system: true }),
       message('user', 'a skill body', { skill: { name: 's' } as ChatMessage['skill'] }),
       message('user', 'a seed brief', { seed: true }),
+      message('user', 'a boundary marker', { boundary: { kind: 'clear' } as ChatMessage['boundary'] }),
+      message('user', 'a relay', { relay: { fromSessionId: 'x', fromTitle: 't', hops: 1 } as ChatMessage['relay'] }),
+      message('user', 'an automatic turn', {
+        automatic: { kind: 'background-exit', processIds: [], summary: 's' } as ChatMessage['automatic'],
+      }),
       message('user', 'typed two'),
     ]);
     expect(await userTypedText(storeOf(chat), 'root')).toEqual(['typed one', 'typed two']);

@@ -1,10 +1,11 @@
+import { randomUUID } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { mkdtemp, realpath, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
 import type { AuthenticatedApiClient } from '@bike4mind/client-auth';
-import type { ChatApprovalMode, ChatStreamEvent, ChatToolCall } from '@shared/chat';
+import type { ChatApprovalMode, ChatMessage, ChatStreamEvent, ChatToolCall } from '@shared/chat';
 import type { PermissionList } from '@shared/permissions';
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 import { ChatService } from './ChatService';
@@ -702,9 +703,14 @@ describe('ChatService approval record', () => {
     );
 
     /** browser_navigate calls to the signed-in test site, after the user typed `said` in a fresh chat. */
-    async function openSignedInSite(mode: ChatApprovalMode, said: string, ids: string[] = ['c1']): Promise<void> {
+    async function openSignedInSite(
+      mode: ChatApprovalMode,
+      said: string,
+      ids: string[] = ['c1'],
+      existing?: { id: string }
+    ): Promise<void> {
       const index = streams.length;
-      const created = await service.createSession();
+      const created = existing ?? (await service.createSession());
       await service.setApprovalMode(created.id, mode);
       await service.send(created.id, said);
       await vi.waitUntil(() => streams.length === index + 1, { timeout: 5000, interval: 5 });
@@ -734,6 +740,35 @@ describe('ChatService approval record', () => {
     it('asks for a signed-in site the user never named', async () => {
       await openSignedInSite('auto', 'check the inbox');
       await awaitCall('c1', 'awaiting-approval');
+    });
+
+    const typed = (content: string, extra: Partial<ChatMessage> = {}): ChatMessage =>
+      ({ id: randomUUID(), role: 'user', content, createdAt: new Date().toISOString(), ...extra }) as ChatMessage;
+
+    it('asks when only a seed brief names the site', async () => {
+      const created = await service.createSession();
+      await store.appendMessage(created.id, typed('open mail.example.com', { seed: true }));
+      await openSignedInSite('auto', 'check the inbox', ['c1'], created);
+      await awaitCall('c1', 'awaiting-approval');
+    });
+
+    it('opens a named site for a sub-agent of the chat where the user named it, and asks for one they did not', async () => {
+      const parent = await service.createSession();
+      await store.appendMessage(parent.id, typed(NAMED));
+      const child = await store.create(undefined, {
+        origin: { parentSessionId: parent.id, depth: 1, seedPrompt: 'brief' },
+      });
+      await openSignedInSite('auto', 'go', ['c1'], child);
+      const done = await awaitCall('c1', 'done');
+      expect(done.approval?.decidedBy).toEqual({ kind: 'named-site', host: 'mail.example.com' });
+
+      const stranger = await service.createSession();
+      await store.appendMessage(stranger.id, typed('check the inbox'));
+      const other = await store.create(undefined, {
+        origin: { parentSessionId: stranger.id, depth: 1, seedPrompt: NAMED },
+      });
+      await openSignedInSite('auto', 'go', ['c2'], other);
+      await awaitCall('c2', 'awaiting-approval');
     });
 
     it('asks in Ask mode for a named site, and opens it in Full access as a mode run', async () => {

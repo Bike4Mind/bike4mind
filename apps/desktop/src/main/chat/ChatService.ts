@@ -9930,15 +9930,14 @@ export class ChatService {
     }
     const asked: AskedCard = parts ? narrowToParts(prompt, subject, parts) : { prompt, subject };
 
-    // Consulted AFTER tool.approval() ran, so a call that is refused outright - a path outside
-    // every granted root - is still refused rather than waved through by a loose mode. A mode
-    // loose enough to skip the question takes the card's primary action, which is the one the
-    // user would have been shown pre-selected.
     // Approve for me skips the signed-in-site card for a site the user typed. It comes after the deny rule,
     // the floor, an ask rule and the repeat-call guard, so none of them is waived.
+    // The signed-in site is the card's only reason: any other reason on the prompt keeps the card.
     if (
       mode === 'auto' &&
       prompt.namedSite &&
+      prompt.reasonCodes?.length === 1 &&
+      prompt.reasonCodes[0] === 'signed-in-site' &&
       !askedByRule &&
       !floorHeld &&
       !stuck &&
@@ -9956,6 +9955,10 @@ export class ChatService {
       };
     }
 
+    // Consulted AFTER tool.approval() ran, so a call that is refused outright - a path outside
+    // every granted root - is still refused rather than waved through by a loose mode. A mode
+    // loose enough to skip the question takes the card's primary action, which is the one the
+    // user would have been shown pre-selected.
     if (!askedByRule && !floorHeld && this.autoApproves(mode, sessionId, call, prompt, stuck)) {
       return {
         input: applyOption(call.input, runnable[0]),

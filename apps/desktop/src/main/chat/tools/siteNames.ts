@@ -24,7 +24,7 @@ const URL_IN_TEXT = /\bhttps?:\/\/[^\s<>"')]+/gi;
  * A host written without a scheme. Not one inside another address (after / = ? & # : or a dot), not an
  * e-mail address's domain (after @), and not a user part (before @).
  */
-const HOST_IN_TEXT = /(?<![\w@.\/=?&#:-])((?:[a-z0-9-]+\.)+[a-z]{2,})(?![\w@-])/gi;
+const HOST_IN_TEXT = /(?<![\p{L}\p{N}_@.\/=?&#:-])((?:[a-z0-9-]+\.)+[a-z]{2,})(?![\p{L}\p{N}_@-])/giu;
 
 function bare(host: string): string {
   return host.toLowerCase().replace(/^www\./, '');
@@ -44,7 +44,10 @@ export function userNamesSite(texts: readonly string[], origin: string): boolean
   }
   const knownNames = Object.entries(SITE_NAMES)
     .filter(([, host]) => bare(host) === hostname)
-    .map(([name]) => new RegExp(`(?<![\\w@.\\/=?&#:-])${escapePattern(name)}(?![\\w-]|\\.\\w)`, 'i'));
+    .map(
+      ([name]) =>
+        new RegExp(`(?<![\\p{L}\\p{N}_@.\\/=?&#:-])${escapePattern(name)}(?![\\p{L}\\p{N}_-]|\\.[\\p{L}\\p{N}_])`, 'iu')
+    );
   return texts.some(text => {
     const hosts: string[] = [];
     const withoutUrls = text.replace(URL_IN_TEXT, token => {

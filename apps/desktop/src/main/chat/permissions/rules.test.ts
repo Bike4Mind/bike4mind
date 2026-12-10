@@ -1008,13 +1008,17 @@ describe('PermissionRuleSet', () => {
 });
 
 describe('a BrowserSite rule with no site', () => {
-  it.each(['BrowserSite', 'BrowserSite(*)'])('is refused as an allow rule: %s', text => {
-    const parsed = parseRule(text, { native: true, list: 'allow' });
-    expect(parsed).toEqual({ ok: false, reason: expect.stringContaining('BrowserSite(domain:<host>)') });
-  });
+  it.each(['BrowserSite', 'BrowserSite(*)', 'BrowserSite(domain:*)', 'BrowserSite(domain:*.com)'])(
+    'is refused as an allow rule: %s',
+    text => {
+      const parsed = parseRule(text, { native: true, list: 'allow' });
+      expect(parsed).toEqual({ ok: false, reason: expect.stringContaining('BrowserSite(domain:<host>)') });
+    }
+  );
 
   it.each(['deny', 'ask'] as const)('stays valid as a %s rule', list => {
     expect(parseRule('BrowserSite', { native: true, list }).ok).toBe(true);
     expect(parseRule('BrowserSite(*)', { native: true, list }).ok).toBe(true);
+    expect(parseRule('BrowserSite(domain:*.com)', { native: true, list }).ok).toBe(true);
   });
 });

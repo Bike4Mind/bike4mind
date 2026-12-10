@@ -42,7 +42,9 @@ function typedMessages(session: ChatSession | null): string[] {
         !message.skill &&
         !message.seed &&
         !message.relay &&
-        !message.automatic
+        !message.automatic &&
+        !message.boundary &&
+        !message.sideChatOf
     )
     .map(message => message.content);
 }

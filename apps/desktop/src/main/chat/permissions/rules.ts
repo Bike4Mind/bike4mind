@@ -107,6 +107,14 @@ function shellMatcher(spec: string): RuleMatcher | string {
   };
 }
 
+/** No specifier, `*`, `domain:*`, or a wildcard over a single label such as `domain:*.com`: no one site. */
+function coversEverySite(spec: string | undefined): boolean {
+  if (spec === undefined || spec === '*') return true;
+  const host = spec.startsWith('domain:') ? spec.slice('domain:'.length).trim().toLowerCase() : null;
+  if (host === null) return false;
+  return host === '*' || (host.startsWith('*.') && !host.slice(2).includes('.'));
+}
+
 /** The rule name a signed-in-site card saves (permissions/subject.ts). */
 export const BROWSER_SITE_RULE = 'BrowserSite';
 
@@ -160,8 +168,8 @@ export function parseRule(
     return { ok: false, reason: `no desktop tool for ${name}` };
   }
   // An allow rule for every signed-in site is never what a card saved; a deny or ask rule of that shape is fine.
-  if (name === BROWSER_SITE_RULE && (spec === undefined || spec === '*') && options.list === 'allow') {
-    return { ok: false, reason: `${name} allow rules name a site: ${name}(domain:<host>)` };
+  if (name === BROWSER_SITE_RULE && options.list === 'allow' && coversEverySite(spec)) {
+    return { ok: false, reason: `${name} allow rules name one site or a subdomain wildcard: ${name}(domain:<host>)` };
   }
   if (spec === undefined || spec === '*')
     return { ok: true, rule: { text: trimmed, tools: mapping.tools, matcher: { kind: 'any' } } };

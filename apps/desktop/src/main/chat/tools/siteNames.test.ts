@@ -12,6 +12,8 @@ describe('userNamesSite', () => {
     [['open https://linear.app/team'], 'https://linear.app'],
     [['open notion.so'], 'https://notion.so'],
     [['open https://github.com@evil.example/'], 'https://evil.example'],
+    [['please open github.com.'], 'https://github.com'],
+    [['Is github.com down?'], 'https://github.com'],
   ])('counts %j as naming %s', (texts, origin) => {
     expect(userNamesSite(texts, origin)).toBe(true);
   });
@@ -24,6 +26,9 @@ describe('userNamesSite', () => {
     [['gmail'], 'https://mail.evil.example'],
     [[], 'https://github.com'],
     [['github'], 'not a url'],
+    [['open github.com'], 'https://github.com.'],
+    [['open g\u0456thub.com'], 'https://github.com'],
+    [['open github\u00e9.com'], 'https://github.com'],
     [['look at https://evil.example/?next=github.com'], 'https://github.com'],
     [['look at https://evil.example/github.com/x#github.com'], 'https://github.com'],
     [['look at evil.example/?next=github.com'], 'https://github.com'],
