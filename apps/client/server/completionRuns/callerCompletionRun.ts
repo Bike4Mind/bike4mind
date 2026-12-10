@@ -11,6 +11,7 @@ import {
   type CompletionRunOwnerType,
   type ICompletionRun,
 } from '@bike4mind/database/models/billing/CompletionRunModel';
+import type { BillingAuditTransport } from '@bike4mind/server-utils/utils/orgBillingAudit';
 import { resolveCompletionBillingOrgId } from '@server/billing/resolveCompletionBillingOrgId';
 
 /** Who is calling a completion-run route: the user, and the organization an org-billed API key draws on. */
@@ -25,10 +26,14 @@ export async function resolveCompletionRunCaller(
   {
     userId,
     apiKeyInfo,
-  }: { userId: string; apiKeyInfo?: Pick<Express.ApiKeyInfo, 'billingOwnerType' | 'organizationId' | 'scopes'> },
-  requestedOrgId: string | null | undefined
+  }: {
+    userId: string;
+    apiKeyInfo?: Pick<Express.ApiKeyInfo, 'billingOwnerType' | 'organizationId' | 'scopes' | 'keyId'>;
+  },
+  requestedOrgId: string | null | undefined,
+  audit: BillingAuditTransport | null
 ): Promise<CompletionRunCaller> {
-  const billingOrganizationId = await resolveCompletionBillingOrgId({ apiKeyInfo, requestedOrgId, userId });
+  const billingOrganizationId = await resolveCompletionBillingOrgId({ apiKeyInfo, requestedOrgId, userId, audit });
   return { userId, billingOrganizationId };
 }
 
