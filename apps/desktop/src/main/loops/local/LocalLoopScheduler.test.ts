@@ -982,6 +982,22 @@ describe('LocalLoopScheduler', () => {
       );
     });
 
+    it('starts nothing when the machine suspends while a pass is under way', async () => {
+      const sleepy = new LocalLoopScheduler({
+        ...schedulerDeps(),
+        machine: async () => {
+          sleepy.suspend(new Date());
+          return { sample, settings: { runOnBattery: true } };
+        },
+      });
+      make();
+      ticket('a');
+      sleepy.start();
+      await settle();
+      expect(chat.turns).toEqual([]);
+      sleepy.stop();
+    });
+
     it('re-queues a run that errors just after a wake, without feeding the error streak', async () => {
       make();
       const t = ticket('a');

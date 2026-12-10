@@ -395,7 +395,8 @@ export class LocalLoopScheduler {
     this.paced.delete(loop.id);
     const allLoopsCap = this.deps.allLoopsCap();
     for (;;) {
-      if (!this.running || generation !== this.generation) return undefined;
+      // A suspend can land during any await of this pass.
+      if (!this.running || generation !== this.generation || this.asleepAt !== undefined) return undefined;
       const fresh = store.loop(loop.id);
       if (!fresh || fresh.status !== 'live' || fresh.cappedUntil) return undefined;
       const mine = [...this.lanes.values()].filter(lane => lane.run.loopId === loop.id);
