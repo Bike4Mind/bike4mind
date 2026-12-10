@@ -27,6 +27,10 @@ import { assertCanChangeManagedTags } from '@client/lib/entitlements/managedUser
 import { assertCanChangeLakeGateTagsBetween } from '@server/admin/lakeGateTags';
 import { z } from 'zod';
 
+// Documents written before an array field existed read back without it; that is not a change from [].
+const ARRAY_FIELDS: ReadonlySet<string> = new Set(['tags', 'entitlements']);
+const auditValue = (field: string, value: unknown): unknown => value ?? (ARRAY_FIELDS.has(field) ? [] : null);
+
 const handler = adminApi({
   adminPermissions: { PATCH: 'settings:manage' },
   auth: 'jwtOnly',
@@ -43,10 +47,13 @@ const handler = adminApi({
     } catch (error) {
       toBadRequest(error);
     }
-    if (data.entitlements) assertKnownEntitlements(data.entitlements);
-
     const stored = await grantPackageRepository.findById(id);
     if (!stored) throw new NotFoundError('Grant package not found');
+    // Only added keys are checked, so a key later retired from the registry does not block every save.
+    if (data.entitlements) {
+      const held = new Set(stored.entitlements ?? []);
+      assertKnownEntitlements(data.entitlements.filter(key => !held.has(key)));
+    }
     // Judged on the package as it will be after the edit, so a removed cap or raised amount counts.
     // Not atomic with the write: two concurrent admin edits are each judged against the pre-edit package.
     const after = { ...stored, ...data };
@@ -56,7 +63,7 @@ const handler = adminApi({
     const reason = reasonRequired ? parseAdminActionReason(rawReason) : undefined;
 
     const changedFields = (Object.keys(data) as (keyof typeof data)[]).filter(
-      field => JSON.stringify(stored[field] ?? null) !== JSON.stringify(data[field] ?? null)
+      field => JSON.stringify(auditValue(field, stored[field])) !== JSON.stringify(auditValue(field, data[field]))
     );
 
     assertCanEditAssignablePayout(req, stored, after, changedFields);
@@ -80,7 +87,7 @@ const handler = adminApi({
       if (!pkg) throw new NotFoundError('Grant package not found');
       const changes: AuditChange[] = changedFields.map(field => ({
         field,
-        before: stored[field] ?? null,
+        before: auditValue(field, stored[field]),
         after: pkg[field] ?? null,
       }));
       await recordAdminActionFromRequest(req, {

@@ -402,15 +402,34 @@ describe('/api/admin/grant-packages/[id] (PATCH)', () => {
       expect(repo.updatePackage).toHaveBeenCalledWith('p1', { entitlements: [key] });
       expect(audit).toHaveBeenCalledWith(
         req,
-        expect.objectContaining({ changes: [{ field: 'entitlements', before: null, after: [key] }] })
+        expect.objectContaining({ changes: [{ field: 'entitlements', before: [], after: [key] }] })
       );
     });
 
-    it('refuses an unknown entitlement key before reading the package', async () => {
+    it('refuses an added unknown entitlement key and never writes', async () => {
       const { req, res } = makeReqRes('PATCH', { query: { id: 'p1' }, body: { entitlements: ['partner:typo'] } });
       await expect(handlers.patch(req, res)).rejects.toThrow(/Unknown entitlement key/);
-      expect(repo.findById).not.toHaveBeenCalled();
       expect(repo.updatePackage).not.toHaveBeenCalled();
+    });
+
+    it('keeps a stored key the registry no longer knows, so other fields still save', async () => {
+      repo.findById.mockResolvedValue({ ...stored, entitlements: ['partner:retired'] });
+      const { req, res } = makeReqRes('PATCH', {
+        query: { id: 'p1' },
+        body: { name: 'Renamed', entitlements: ['partner:retired'] },
+      });
+      await handlers.patch(req, res);
+      expect(res._getStatusCode()).toBe(200);
+      expect(repo.updatePackage).toHaveBeenCalledWith('p1', expect.objectContaining({ name: 'Renamed' }));
+    });
+
+    it('treats a missing entitlements field as empty, so an unchanged save writes nothing', async () => {
+      expect(stored).not.toHaveProperty('entitlements');
+      const { req, res } = makeReqRes('PATCH', { query: { id: 'p1' }, body: { entitlements: [] } });
+      await handlers.patch(req, res);
+      expect(res._getStatusCode()).toBe(200);
+      expect(repo.updatePackage).not.toHaveBeenCalled();
+      expect(audit).not.toHaveBeenCalled();
     });
 
     it('refuses a delegated admin adding or removing an entitlement', async () => {
