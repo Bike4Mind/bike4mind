@@ -1,6 +1,7 @@
 /**
  * Which credential the hosted MCP endpoint (pages/api/mcp/index.ts) takes: an MCP key (`explicitScopeOnly`) sent as
- * `Authorization: Bearer b4m_...`, and nothing else. Each refusal says how to get one. A request with no credential at
+ * `Authorization: Bearer b4m_...`, or a connector access token from OAuth sign-in (`Bearer b4mc_...`,
+ * server/auth/mcpConnector), and nothing else. Each refusal says how to get one. A request with no credential at
  * all may still discover the server and call the `about` tools (isKeylessRequest).
  */
 import type { IncomingHttpHeaders } from 'node:http';
@@ -16,8 +17,10 @@ export const CREDENTIAL_MESSAGES = {
   expired: `This MCP key has expired. ${MCP_KEY_HELP}`,
   invalid: `This MCP key is not valid: it may be revoked, disabled or mistyped. ${MCP_KEY_HELP}`,
   refused: `This MCP key was refused. Check that the key and the account that owns it are active. ${MCP_KEY_HELP}`,
+  connectorToken: 'This Bike4Mind sign-in has expired or was revoked. Reconnect Bike4Mind in your MCP client.',
   keylessToolCall: (baseUrl: string) =>
-    'This tool needs a Bike4Mind MCP key. Create one under Profile > API Keys, set it as B4M_API_KEY, then add the ' +
+    'This tool needs you to sign in to Bike4Mind, or a Bike4Mind MCP key. To use a key, create one under Profile > ' +
+    'API Keys, set it as B4M_API_KEY, then add the ' +
     `server, e.g. for Claude Code: claude mcp add --transport http bike4mind ${baseUrl}/mcp --scope user ` +
     "--header 'Authorization: Bearer ${B4M_API_KEY}'.",
 } as const;
@@ -25,7 +28,10 @@ export const CREDENTIAL_MESSAGES = {
 // Query names a client might put a key under. Refused rather than ignored, so a key in a URL is never accepted.
 const URL_KEY_PARAMS = ['api_key', 'apikey', 'key', 'token', 'access_token'];
 
-const BEARER_KEY = /^Bearer\s+b4m_\w+$/i;
+const BEARER_KEY = /^Bearer\s+(?:b4m_\w+|b4mc_[\w-]+\.[\w-]+)$/i;
+
+/** Prefix of `req.apiKeyFailureReason` for a refused connector token (middlewares/connectorGrantAuth.ts). */
+export const CONNECTOR_TOKEN_FAILURE_PREFIX = 'connector_token:';
 
 type CredentialCarrier = { headers: IncomingHttpHeaders; query?: Record<string, unknown> };
 
@@ -112,6 +118,7 @@ export const isMcpKey = (info: KeyInfo | undefined): boolean =>
  * not its kind.
  */
 export function chainRefusalMessage(reason: string | undefined): string {
+  if (reason?.startsWith(CONNECTOR_TOKEN_FAILURE_PREFIX)) return CREDENTIAL_MESSAGES.connectorToken;
   if (reason === 'expired') return CREDENTIAL_MESSAGES.expired;
   return reason ? CREDENTIAL_MESSAGES.invalid : CREDENTIAL_MESSAGES.refused;
 }

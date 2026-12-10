@@ -17,11 +17,15 @@ import { PKCE_S256_CHALLENGE_RE } from '@server/auth/pkce';
 import { decideConsent } from '@server/auth/oauthConsent';
 import { logOAuthError } from '@server/auth/oauthErrorLog';
 import { creditOAuthSignup } from '@server/analytics/oauthSignupCredit';
+import { isClientMetadataDocumentUrl } from '@server/auth/mcpConnector/clientMetadataDocument';
+import { authorizeConnector, resolveDocumentClient } from '@server/auth/mcpConnector/authorize';
+import { oauthIssuer } from '@server/auth/mcpConnector/resource';
 
 const RequestSchema = z.object({
   client_id: z.string(),
   redirect_uri: z.string().url(),
-  scope: z.string().default('openid email profile'),
+  // Defaults to the identity scopes for a relying party; a connector's default is its own (mcpConnector/authorize.ts).
+  scope: z.string().optional(),
   state: z.string().optional(),
   // PKCE is optional - confidential clients (e.g. Cognito) omit these. When present, the S256
   // challenge must be a 43-char base64url SHA-256 digest (RFC 7636), validated at the boundary.
@@ -35,7 +39,11 @@ const RequestSchema = z.object({
   consent: z.boolean().optional(),
   // OIDC prompt: 'consent' forces the screen even when a grant already covers the scopes.
   prompt: z.string().optional(),
+  // RFC 8707: only an MCP connector may name a resource, and it must be the MCP endpoint.
+  resource: z.string().optional(),
 });
+
+const DEFAULT_SCOPE = 'openid email profile';
 
 const handler = baseApi({ auth: 'jwtOnly' }).post(async (req, res) => {
   const user = (req as any).user;
@@ -53,7 +61,13 @@ const handler = baseApi({ auth: 'jwtOnly' }).post(async (req, res) => {
     return res.status(400).json({ error: 'invalid_request', error_description: parsed.error.message });
   }
 
-  const { client_id, redirect_uri, scope, code_challenge, code_challenge_method, nonce, consent, prompt } = parsed.data;
+  const { client_id, redirect_uri, code_challenge, code_challenge_method, nonce, consent, prompt, resource } =
+    parsed.data;
+  // RFC 9207: every authorization response names its issuer, so a client talking to several servers can tell them apart.
+  const iss = oauthIssuer();
+  // `prompt` is a space-delimited set (OIDC Core 3.1.2.1), so e.g. `prompt=login consent` must still force consent -
+  // a bare `=== 'consent'` would skip it.
+  const forceConsent = (prompt?.split(/\s+/).filter(Boolean) ?? []).includes('consent');
 
   // Discovery advertises only S256, so a code_challenge without an explicit code_challenge_method=S256
   // is rejected rather than silently treated as S256 (RFC 7636 4.3): the client and server must agree
@@ -66,6 +80,27 @@ const handler = baseApi({ auth: 'jwtOnly' }).post(async (req, res) => {
     });
   }
 
+  const connectorParams = {
+    userId: user.id,
+    redirectUri: redirect_uri,
+    scope: parsed.data.scope,
+    resource,
+    codeChallenge: code_challenge,
+    consent,
+    forceConsent,
+  };
+
+  // An MCP connector identified by a Client ID Metadata Document: the URL is fetched (only for a signed-in user) and
+  // the redirect_uri checked against it.
+  if (isClientMetadataDocumentUrl(client_id)) {
+    const resolved = await resolveDocumentClient(client_id, redirect_uri);
+    if ('error' in resolved) {
+      logError('unauthorized_client', 400);
+      return res.status(400).json({ error: 'unauthorized_client', error_description: resolved.error });
+    }
+    return authorizeConnector(res, { ...connectorParams, client: resolved.client }, logError);
+  }
+
   const client = await validateClient(client_id, redirect_uri);
   if (!client) {
     logError('unauthorized_client', 400);
@@ -73,6 +108,18 @@ const handler = baseApi({ auth: 'jwtOnly' }).post(async (req, res) => {
       .status(400)
       .json({ error: 'unauthorized_client', error_description: 'Unknown client or redirect_uri mismatch' });
   }
+  if (client.clientType === 'mcp-connector') {
+    const connector = { clientId: client.clientId, name: client.name, redirectUris: client.redirectUris };
+    return authorizeConnector(res, { ...connectorParams, client: connector }, logError);
+  }
+  // Only a connector may ask for the MCP resource (or any resource); first-party and relying-party tokens never reach it.
+  if (resource !== undefined) {
+    logError('invalid_target', 400);
+    return res
+      .status(400)
+      .json({ error: 'invalid_target', error_description: 'This client may not request a resource', iss });
+  }
+  const scope = parsed.data.scope ?? DEFAULT_SCOPE;
 
   // Reject a challenge-less authorization for a public client (RFC 7636 4.4.1)
   // so the token endpoint never has to redeem a downgraded, PKCE-less code.
@@ -114,14 +161,12 @@ const handler = baseApi({ auth: 'jwtOnly' }).post(async (req, res) => {
       requestedScopes,
       grantedScopes: grant?.scopes ?? null,
       consentGiven: consent === true,
-      // `prompt` is a space-delimited set (OIDC Core 3.1.2.1), so e.g. `prompt=login consent` must
-      // still force consent - a bare `=== 'consent'` would skip it.
-      forceConsent: (prompt?.split(/\s+/).filter(Boolean) ?? []).includes('consent'),
+      forceConsent,
     });
 
     if (decision === 'consent_required') {
       // Interactive signal to the authorize page: render the Allow/Deny screen. No code minted.
-      return res.json({ consent_required: true, client_name: client.name, scopes: requestedScopes });
+      return res.json({ consent_required: true, client_name: client.name, scopes: requestedScopes, iss });
     }
 
     if (consent === true) {
@@ -149,7 +194,7 @@ const handler = baseApi({ auth: 'jwtOnly' }).post(async (req, res) => {
   // An account created to sign in to this client is credited to the client's product. Never throws.
   await creditOAuthSignup({ req, userId: user.id, client });
 
-  return res.json({ code });
+  return res.json({ code, iss });
 });
 
 export const config = { api: { externalResolver: true } };
