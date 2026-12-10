@@ -23,10 +23,11 @@ const migration: MigrationFile = {
       { settingName: SETTING_NAME, $and: [{ [FIELD]: OLD }, { [FIELD]: { $ne: NEW } }] },
       { $set: { [`${FIELD}.$`]: NEW } }
     );
+    // `as never`: the collection is untyped (`Document`), and `$pull` does not typecheck against it.
     // update-validators-off: same native string removal inside the Mixed settingValue.
     const pulled = await AdminSettings.collection.updateOne(
       { settingName: SETTING_NAME, [FIELD]: { $all: [OLD, NEW] } },
-      { $pull: { [FIELD]: OLD } }
+      { $pull: { [FIELD]: OLD } } as never
     );
     console.log(
       `[swap-intent-classifier-nano-fallback] swapped nano in ${swapped.modifiedCount}, dropped it from ${pulled.modifiedCount} row(s)`
