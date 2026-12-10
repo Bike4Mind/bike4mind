@@ -52,6 +52,7 @@ import {
   loopLaneLimits,
   p2RunsLeft,
   PRIORITIES_OVER_P2_CAP,
+  userLoopsBudgetHolds,
 } from '@bike4mind/server-utils/utils/loopBudget';
 import { pushLoopChanged } from '@bike4mind/server-utils/utils/loopDispatch';
 import { fireStageTriggers } from '@bike4mind/server-utils/utils/loopHandoff';
@@ -1081,6 +1082,7 @@ async function dispatchLoop(
   let onlyPriorities: WorkItemPriority[] | undefined;
   let result: Awaited<ReturnType<typeof startAgentExecution>>;
   let creditCap: number | undefined;
+  const race = { lost: false };
   try {
     const userLanes = await loopRepository.countLanesForUser(loop.userId);
     if (userLanes >= lanes.lanesPerUser) {
@@ -1192,7 +1194,7 @@ async function dispatchLoop(
           loopAttempt: ticket.runCount,
         }),
         ...(escalated && { escalated: true }),
-        beforeDispatch: recordPendingRun(loop),
+        beforeDispatch: recordPendingRun(loop, now, admission.iterationCredits, race),
       },
       logger
     );
@@ -1205,6 +1207,7 @@ async function dispatchLoop(
   }
 
   const executionId = result.ok || result.reason === 'dispatch_failed' ? result.executionId : undefined;
+  if (race.lost) return withdrawRacedRun(loop, ticket, executionId, logger);
   if (ticket && !executionId) await releaseTicket(ticket, logger);
   const more = index >= 0 && claimable(loop, ready.slice(index + 1), onlyPriorities).length > 0;
   return settleDispatch(loop, ticket, result, now, logger, more);
@@ -1225,6 +1228,7 @@ async function dispatchTriage(
 ): Promise<LaneOpened> {
   const model = loop.triageModel ?? loop.model;
   let result: Awaited<ReturnType<typeof startAgentExecution>>;
+  const race = { lost: false };
   try {
     const admission = await admit(loop, model, now, logger);
     if (!admission) return false;
@@ -1244,13 +1248,21 @@ async function dispatchTriage(
         loopRunKind: 'triage',
         triageWorkItemIds: untriaged.map(ticket => ticket.id),
         ...(admission.creditCap !== undefined && { creditCap: admission.creditCap }),
-        beforeDispatch: recordPendingRun(loop),
+        beforeDispatch: recordPendingRun(loop, now, admission.iterationCredits, race),
       },
       logger
     );
   } catch (error) {
     await loopRepository.releaseLease(loop.id);
     throw error;
+  }
+  if (race.lost) {
+    return withdrawRacedRun(
+      loop,
+      null,
+      !result.ok && result.reason === 'dispatch_failed' ? result.executionId : undefined,
+      logger
+    );
   }
   return settleDispatch(loop, null, result, now, logger, more);
 }
@@ -1266,10 +1278,42 @@ function nextScheduledRunAt(loop: ILoop, now: Date): Date | null {
   return fromDue > now ? fromDue : fromNow;
 }
 
-/** Puts the created run on the loop under its claim before the executor is invoked; refuses it if the claim lapsed. */
-function recordPendingRun(loop: ILoop): ((executionId: string) => Promise<boolean>) | undefined {
+/**
+ * Puts the created run on the loop under its claim before the executor is invoked. Refuses it if the claim lapsed,
+ * or, setting `race.lost`, if a concurrent dispatch of the owner's loops took the all-loops budget meanwhile.
+ */
+function recordPendingRun(
+  loop: ILoop,
+  now: Date,
+  iterationCredits: number,
+  race: { lost: boolean }
+): (executionId: string) => Promise<boolean> {
   const lease = loop.leaseUntil;
-  return lease ? executionId => loopRepository.recordPendingExecution(loop.id, executionId, lease) : undefined;
+  return async executionId => {
+    if (!(await userLoopsBudgetHolds(loop.userId, now, iterationCredits))) {
+      race.lost = true;
+      return false;
+    }
+    return !lease || loopRepository.recordPendingExecution(loop.id, executionId, lease);
+  };
+}
+
+/** A run refused on the all-loops budget re-check was never invoked: fail it, free its ticket, leave the loop due. */
+async function withdrawRacedRun(
+  loop: ILoop,
+  ticket: IWorkItem | null,
+  executionId: string | undefined,
+  logger: Logger
+): Promise<false> {
+  if (executionId) {
+    await agentExecutionRepository
+      .markFailedIfActive(executionId, { message: 'Run start was withdrawn.', failureReason: 'abandoned' })
+      .catch(error => logger.warn('[Loops] Could not fail a withdrawn run', { executionId, error }));
+  }
+  if (ticket) await releaseTicket(ticket, logger);
+  await loopRepository.releaseLease(loop.id);
+  logger.info(`[Loops] Loop ${loop.id} not started: another dispatch took the all-loops budget; retrying next tick`);
+  return false;
 }
 
 /**

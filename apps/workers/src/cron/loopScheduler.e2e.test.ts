@@ -408,6 +408,30 @@ describe('runLoopSchedulerTick', () => {
     expect((await reload(loop.id)).activeExecutionIds ?? []).toEqual([]);
   });
 
+  it('withdraws a run when a concurrent dispatch took the all-loops budget after admission', async () => {
+    const loop = await createLoop();
+    vi.mocked(adminSettingsRepository.getSettingsValue).mockImplementation((async (key: string) =>
+      key === 'EnableLoops' ? true : key === 'LoopsDailyCreditsPerUser' ? 50 : undefined) as never);
+    // Admission reads 0 spent; by the re-check another loop's run has reserved most of the cap.
+    vi.spyOn(agentExecutionRepository, 'sumLoopCreditsForUser').mockResolvedValueOnce(0).mockResolvedValue(90);
+    const markFailed = vi.spyOn(agentExecutionRepository, 'markFailedIfActive').mockResolvedValue(true);
+    let allowed: boolean | undefined;
+    h.startAgentExecution.mockImplementation(async (input: { beforeDispatch?: (id: string) => Promise<boolean> }) => {
+      allowed = await input.beforeDispatch?.('exec-1');
+      return { ok: false, reason: 'dispatch_failed', message: 'Run start was withdrawn.', executionId: 'exec-1' };
+    });
+
+    await runLoopSchedulerTick(NOW, logger);
+
+    expect(allowed).toBe(false);
+    expect(markFailed).toHaveBeenCalledWith('exec-1', expect.objectContaining({ failureReason: 'abandoned' }));
+    const after = await reload(loop.id);
+    expect(after.activeExecutionIds ?? []).toEqual([]);
+    expect(after.consecutiveFailures ?? 0).toBe(0);
+    expect(after.leaseUntil).toBeUndefined();
+    expect(after).toMatchObject({ status: 'live', nextRunAt: PAST });
+  });
+
   it(`counts a start that failed before any run as a failure, stopping the loop after ${MAX_CONSECUTIVE_FAILURES}`, async () => {
     const loop = await createLoop();
     h.startAgentExecution.mockResolvedValue({ ok: false, reason: 'dispatch_failed', message: 'not configured' });
