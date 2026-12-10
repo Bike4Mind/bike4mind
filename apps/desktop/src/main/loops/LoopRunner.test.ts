@@ -644,6 +644,13 @@ describe('LoopRunner merges', () => {
     expect(h.github.merge).not.toHaveBeenCalled();
   });
 
+  it('keeps the default hold labels when the claim serves none', async () => {
+    await started({ mergePolicy: 'green-ci', guards: { holdLabels: [] } });
+    h.setLabels(['hold']);
+    await expect(h.runner.merge('s1', PR)).rejects.toThrow(/"hold"/);
+    expect(h.github.merge).not.toHaveBeenCalled();
+  });
+
   it("blocks with GitHub's reason when GitHub refuses the merge", async () => {
     await started();
     h.github.merge.mockRejectedValue(new Error('Base branch was modified'));

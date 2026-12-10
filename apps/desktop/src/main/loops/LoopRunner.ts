@@ -11,7 +11,7 @@ import { parsePullRequestUrl, type PrRef } from '@shared/pullRequest';
 import type { AutomaticTurnResult } from '../chat/ChatService';
 import type { GhRunner } from '../pr/gh';
 import { admit, hardFloorBreached, laneCapFor, nextIdleDelay, type MachineSample } from './budget';
-import { localSmokeOnly, type SmokeDeps } from './guards';
+import { localSmokeOnly, stricterGuards, type SmokeDeps } from './guards';
 import {
   LeaseLost,
   USER_WIDE_REFUSALS,
@@ -415,7 +415,7 @@ export class LoopRunner {
   /** After a merge: the stage's deploy workflow, then its smoke check. Either failing blocks the ticket. */
   private async postTurnChecks(lane: Lane, answer: string): Promise<Outcome> {
     const { guards, webSmokeCommand } = localSmokeOnly(
-      lane.claim.stage.guards ?? lane.policy.guards,
+      stricterGuards(lane.claim.stage.guards, lane.policy.guards),
       lane.policy.guards
     );
     const checked = await afterMergeChecks(
@@ -457,13 +457,12 @@ export class LoopRunner {
       throw new Error(`${reason} The ticket is handed to the user; stop here.`);
     };
 
-    const guards = lane.claim.stage.guards ?? lane.policy.guards;
     const session = await this.deps.chat.getSession(sessionId);
     const result = await mergeLoopPr({ github: this.deps.github, gh: this.deps.gh }, ref, {
       repo: lane.policy.repo ?? lane.policy.repoHint?.toLowerCase(),
       headBranch: session?.project?.workspaceBranch,
       mergePolicy: lane.claim.stage.mergePolicy,
-      ...(guards?.holdLabels ? { holdLabels: guards.holdLabels } : {}),
+      holdLabels: stricterGuards(lane.claim.stage.guards, lane.policy.guards).holdLabels,
     });
     if (!result.ok) return blocked(result.reason);
     lane.merged = result.merged;

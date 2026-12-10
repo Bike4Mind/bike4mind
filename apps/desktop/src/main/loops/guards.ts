@@ -36,6 +36,22 @@ export function loopRunnerToolRefusal(
 }
 
 /**
+ * A claim's guards, never looser than this Mac's policy: hold labels add to the defaults and the policy's,
+ * and a deploy or smoke check the claim leaves out is kept from the policy.
+ */
+export function stricterGuards(
+  claimed: LoopStageGuards | undefined,
+  local: LoopStageGuards | undefined
+): LoopStageGuards {
+  const holdLabels = [
+    ...new Set([...DEFAULT_HOLD_LABELS, ...(local?.holdLabels ?? []), ...(claimed?.holdLabels ?? [])]),
+  ];
+  const deployWorkflow = claimed?.deployWorkflow ?? local?.deployWorkflow;
+  const smoke = claimed?.smoke ?? local?.smoke;
+  return { holdLabels, ...(deployWorkflow ? { deployWorkflow } : {}), ...(smoke ? { smoke } : {}) };
+}
+
+/**
  * A web loop's guards with any smoke command not named by this Mac's own policy taken out (returned as
  * `webSmokeCommand`). runSmoke exec()s a command outside the approval mode, and a claim's stage guards stay
  * editable on the web after the user approved the loop here. URL smokes pass through.

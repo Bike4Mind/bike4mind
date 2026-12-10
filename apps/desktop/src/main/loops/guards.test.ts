@@ -1,7 +1,16 @@
 import { describe, expect, it } from 'vitest';
+import { DEFAULT_HOLD_LABELS } from '@shared/loopRunner';
 import { check, REF, snapshot } from '../pr/prTestSupport';
 import type { GhRunner } from '../pr/gh';
-import { localSmokeOnly, loopRunnerToolRefusal, mergeDecision, repoSlug, runDeployCheck, runSmoke } from './guards';
+import {
+  localSmokeOnly,
+  loopRunnerToolRefusal,
+  mergeDecision,
+  repoSlug,
+  runDeployCheck,
+  runSmoke,
+  stricterGuards,
+} from './guards';
 
 const green = (overrides = {}) =>
   snapshot({
@@ -30,6 +39,21 @@ describe('loopRunnerToolRefusal', () => {
       /may not message another conversation/
     );
     expect(loopRunnerToolRefusal('set_session_pull_request', {})).not.toBeNull();
+  });
+});
+
+describe('stricterGuards', () => {
+  it('adds hold labels to the defaults and keeps checks the claim leaves out', () => {
+    const local = { holdLabels: ['frozen'], deployWorkflow: 'deploy.yml', smoke: { url: 'https://x.test/health' } };
+    expect(stricterGuards({ holdLabels: [] }, local)).toEqual({
+      holdLabels: [...DEFAULT_HOLD_LABELS, 'frozen'],
+      deployWorkflow: 'deploy.yml',
+      smoke: { url: 'https://x.test/health' },
+    });
+    expect(stricterGuards({ holdLabels: ['wip'], deployWorkflow: 'ship.yml' }, undefined)).toEqual({
+      holdLabels: [...DEFAULT_HOLD_LABELS, 'wip'],
+      deployWorkflow: 'ship.yml',
+    });
   });
 });
 
