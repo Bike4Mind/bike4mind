@@ -96,7 +96,7 @@ broad opt-in scopes only.
 
 Where a surface both reads state and commissions billable work, give it two scopes,
 not one. A key that only reads is then _structurally_ unable to spend - which is what
-lets an agent hold one. `optihashi:read` / `optihashi:compute` is the reference pair;
+lets an agent hold one. `hearth:read` / `hearth:write` is one such pair;
 `datalake:read` / `datalake:query` (semantic-search, rlm-answer) is the same split for
 data lakes, and `bob:read` / `bob:run` (site reads, comparisons and re-checks) for Bob.
 
@@ -188,7 +188,7 @@ Rules:
 rolling out:
 
 ```
-API_KEY_SCOPE_STAGING=optihashi:read,optihashi:compute
+API_KEY_SCOPE_STAGING=hearth:read,hearth:write
 ```
 
 It reaches the API Lambda through `infra/web.ts`, so setting it takes a deploy of the

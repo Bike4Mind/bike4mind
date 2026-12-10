@@ -328,7 +328,16 @@ describe('AdminGenerateApiKeyModal - reason for admin-provisioned scopes', () =>
 });
 
 describe('AdminGenerateApiKeyModal - premium scopes', () => {
-  const PREMIUM = [ApiKeyScope.OPTIHASHI_READ, ApiKeyScope.OPTIHASHI_COMPUTE];
+  const offered = (hasOptiAccess: boolean) =>
+    genericApiKeyScopesFor({
+      hasOptiAccess,
+      hasOverwatchAccess: true,
+      hearthEnabled: true,
+      bypass: false,
+      entitlements: new Set(),
+    }).map(s => s.value as string);
+  const withoutOpti = new Set(offered(false));
+  const PREMIUM = offered(true).filter(value => !withoutOpti.has(value));
   const scopeRow = (value: string) => screen.queryByTestId(`admin-generate-key-scope-${value}`);
 
   it('hides the premium scopes, and keeps Select All from granting them, without Opti access', () => {

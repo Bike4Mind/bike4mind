@@ -61,7 +61,7 @@ function makeReqRes(method: string, over: ReqOverrides = {}) {
   return { req, res };
 }
 
-const validRule = { domain: 'partner.com', entitlements: ['optihashi:pro'], signupCredits: 150_000 };
+const validRule = { domain: 'partner.com', entitlements: ['acme:pro'], signupCredits: 150_000 };
 
 describe('/api/admin/partner-signup-rules — create (POST)', () => {
   beforeEach(() => {
@@ -238,7 +238,7 @@ describe('/api/admin/partner-signup-rules - delegated admins (POST)', () => {
   });
 
   it('lets a full admin create a rule with a managed tag', async () => {
-    const { req, res } = makeReqRes('POST', { body: { ...validRule, tags: ['optihashi:pro'] } });
+    const { req, res } = makeReqRes('POST', { body: { ...validRule, tags: ['acme:pro'] } });
     await handlers.post(req, res);
     expect(res._getStatusCode()).toBe(201);
   });
@@ -246,7 +246,7 @@ describe('/api/admin/partner-signup-rules - delegated admins (POST)', () => {
 
 describe('/api/admin/partner-signup-rules - create (POST) by an identity:manage delegate', () => {
   const delegate = { isAdmin: false, id: 'delegate-1', adminPermissions: ['identity:manage'] };
-  const plainRule = { domain: 'partner.com', entitlements: ['optihashi:pro'], signupCredits: 0 };
+  const plainRule = { domain: 'partner.com', entitlements: ['acme:pro'], signupCredits: 0 };
 
   beforeEach(() => {
     vi.clearAllMocks();

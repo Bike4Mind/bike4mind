@@ -796,7 +796,7 @@ describe('POST /api/user-api-keys - product scope entitlement', () => {
     };
   });
 
-  it.each(['hearth:read', 'overwatch:read', 'marketing-reports:write', 'optihashi:compute'])(
+  it.each(['hearth:read', 'overwatch:read', 'marketing-reports:write'])(
     'refuses %s to a user without that product and never calls the service',
     async scope => {
       const { req, res } = post({ name: 'k', scopes: ['me:read', scope] });
