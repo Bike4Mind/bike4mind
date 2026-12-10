@@ -13,6 +13,7 @@ import {
   DataLakeResourceSchema,
   DataLakeSearchRequestSchema,
   DataLakeSearchResponseSchema,
+  ListDataLakeFilesResponseSchema,
   ListDataLakesQuerySchema,
   ListDataLakesResponseSchema,
   ListPublicDataLakesQuerySchema,
@@ -26,6 +27,7 @@ import {
   ScopeForbiddenErrorSchema,
   SPEND_FROZEN_FORBIDDEN_NOTE,
 } from '../../schemas/chat';
+import { PaginationQuerySchema } from '../../schemas/pagination';
 
 /**
  * The integrator-facing subset of the data-lake API. Each route is a `/api/v1` twin of an SPA route
@@ -108,6 +110,41 @@ export const getDataLakeContract = defineEndpoint({
 const FILE_NOT_FOUND =
   'The lake is not visible to the caller, or the file does not exist, was deleted, or is not a current ' +
   'member of this lake. All of these are one 404, so neither lake nor file ids can be probed.';
+
+export const listDataLakeFilesContract = defineEndpoint({
+  method: 'get',
+  path: '/api/v1/data-lakes/{id}/files',
+  operationId: 'listDataLakeFiles',
+  summary: 'List data lake files',
+  description:
+    "Lists a lake's current member files: the same files the Data Lake viewer shows for it, including " +
+    'uploads still awaiting moderation. Deleted and archived files are not listed. Each item is a file ' +
+    'summary plus its `ingestion_status` (see Get a data lake file for what each status means); no ' +
+    'download URL is included. Cursor-paginated (see the pagination convention): pass `next_cursor` ' +
+    'back as `cursor` until it is `null`.',
+  tags: ['Data Lakes'],
+  auth: 'apiKeyOrJwt',
+  scopes: DATA_LAKE_READ_API_KEY_SCOPES,
+  pathParams: DataLakeIdParamSchema,
+  queryParams: PaginationQuerySchema,
+  emitsRateLimitHeaders: true,
+  responses: {
+    200: { description: 'One page of member files, ordered by `id`.', schema: ListDataLakeFilesResponseSchema },
+    403: {
+      description: `The API key holds none of \`datalake:read\`, \`datalake:write\` or \`datalake:query\`, ${FEATURE_DISABLED_NOTE}.`,
+      schema: ScopeForbiddenErrorSchema,
+    },
+    404: { description: NOT_VISIBLE_LAKE, schema: ApiErrorSchema },
+    422: {
+      description:
+        '`limit` is out of range, or `cursor` is malformed or was issued by a different endpoint or lake. A ' +
+        'cursor is opaque: pass back exactly the `next_cursor` you were given.',
+      schema: ApiErrorSchema,
+    },
+    429: { description: 'Per-user rate limit exceeded.', schema: ApiErrorSchema },
+  },
+  codeSample: { authToken: 'b4m_live_<key>', streaming: false, body: {} },
+});
 
 export const getDataLakeFileContract = defineEndpoint({
   method: 'get',

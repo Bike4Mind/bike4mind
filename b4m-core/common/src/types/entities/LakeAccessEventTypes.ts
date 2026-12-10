@@ -59,6 +59,8 @@ export const LAKE_ACCESS_SURFACES = [
   'data-lake-api-v1-search',
   // The public v1 proposals list; the SPA reads the same rows under 'data-lake-proposals'.
   'data-lake-api-v1-proposals',
+  // The public v1 member-file list (GET /api/v1/data-lakes/{id}/files).
+  'data-lake-api-v1-files',
   'data-lake-articles',
   'data-lake-public-browse',
   'data-lake-sync-delta',
