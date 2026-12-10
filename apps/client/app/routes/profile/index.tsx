@@ -82,6 +82,19 @@ const LEGACY_SETTINGS_REDIRECTS: Record<string, string> = {
   mementos: 'mementos',
 };
 
+const KNOWN_TABS = new Set<string>(Object.values(ProfileTab));
+
+/**
+ * True for a `?tab=` value that is neither a current tab nor a legacy value the redirect effect rewrites.
+ * The legacy literals must stay in sync with that effect.
+ */
+const isUnknownTab = (tab: unknown): boolean =>
+  tab !== undefined &&
+  !KNOWN_TABS.has(tab as string) &&
+  tab !== 'admin-settings' &&
+  tab !== 'credit-analysis' &&
+  !Object.hasOwn(LEGACY_SETTINGS_REDIRECTS, tab as string);
+
 /**
  * Tab text label: hidden on phones unless the tab is active, so the current section is named
  * while the other tabs stay icon-only. The phone cap fits the longest label (Live Artifacts,
@@ -111,7 +124,8 @@ const ProfilePage = () => {
   const rawTab = (search as { tab?: string })?.tab;
   const rawSubtab = (search as { subtab?: string })?.subtab;
   const rawSection = (search as { section?: string })?.section;
-  const activeTab = rawTab || ProfileTab.Profile;
+  const unknownTab = isUnknownTab(rawTab);
+  const activeTab = unknownTab ? ProfileTab.Profile : rawTab || ProfileTab.Profile;
   const tabListRef = useRef<HTMLDivElement>(null);
   const { t } = useTranslation();
   const { data: friendRequests } = useGetFriendRequests(currentUser?.id);
@@ -148,11 +162,15 @@ const ProfilePage = () => {
       navigate({ to: '/profile', search: { tab: ProfileTab.Security }, replace: true });
       return;
     }
-    const subtab = LEGACY_SETTINGS_REDIRECTS[rawTab];
+    if (unknownTab) {
+      navigate({ to: '/profile', search: { tab: ProfileTab.Profile }, replace: true });
+      return;
+    }
+    const subtab = Object.hasOwn(LEGACY_SETTINGS_REDIRECTS, rawTab) ? LEGACY_SETTINGS_REDIRECTS[rawTab] : undefined;
     if (subtab) {
       navigate({ to: '/profile', search: { tab: ProfileTab.Settings, subtab }, replace: true });
     }
-  }, [rawTab, rawSubtab, rawSection, navigate]);
+  }, [rawTab, rawSubtab, rawSection, unknownTab, navigate]);
 
   const profileName = currentUser?.name || currentUser?.username;
   useDocumentTitle(profileName ? `${profileName}'s Profile` : 'Profile');
