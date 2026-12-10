@@ -190,6 +190,27 @@ describe('AgentExecutionRepository', () => {
     it('returns nothing for no loops', async () => {
       expect(await agentExecutionRepository.sumCreditsByLoop([], [])).toEqual({});
     });
+
+    it('also counts a run from before `since` that is still in flight when reserving', async () => {
+      const since = new Date(Date.now() - 60_000);
+      const yesterday = new Date(since.getTime() - 3_600_000);
+      const runAt = async (status: 'running' | 'completed', totalCreditsUsed: number) => {
+        const run = await agentExecutionRepository.create(
+          makeBaseExecution({ sessionId: 'sa', loopId: 'loopA', userId: 'u1', status, totalCreditsUsed })
+        );
+        await AgentExecutionModel.collection.updateOne(
+          { _id: new mongoose.Types.ObjectId(run.id) },
+          { $set: { createdAt: yesterday } }
+        );
+      };
+      await runAt('running', 8);
+      await runAt('completed', 100);
+
+      expect(await agentExecutionRepository.sumCreditsByLoop(['loopA'], ['sa'], since)).toEqual({});
+      expect(await agentExecutionRepository.sumCreditsByLoop(['loopA'], ['sa'], since, true)).toEqual({ loopA: 8 });
+      expect(await agentExecutionRepository.sumLoopCreditsForUser('u1', since)).toBe(0);
+      expect(await agentExecutionRepository.sumLoopCreditsForUser('u1', since, true)).toBe(8);
+    });
   });
 
   describe('sumLoopCreditsForUser', () => {

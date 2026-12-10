@@ -1302,6 +1302,12 @@ const LOOP_PARKED = { status: 'paused', loopId: { $exists: true }, pendingGate: 
 const NOT_LOOP_PARKED = { $nor: [LOOP_PARKED, { runner: 'desktop' }] };
 
 /** A run's credits, or its `creditCap` while it is still in flight and that is higher (a budget reservation). */
+/** Created since `since`, or with `inFlight` also any run still active (each branch has its own index). */
+const sinceOrInFlight = (since: Date, inFlight: boolean) =>
+  inFlight
+    ? { $or: [{ createdAt: { $gte: since } }, { status: { $in: [...ACTIVE_AGENT_EXECUTION_STATUSES] } }] }
+    : { createdAt: { $gte: since } };
+
 const RESERVED_CREDITS = {
   $cond: [
     { $in: ['$status', [...ACTIVE_AGENT_EXECUTION_STATUSES]] },
@@ -1383,7 +1389,7 @@ class AgentExecutionRepository extends BaseRepository<IAgentExecution> {
    * Credits per loop over its top-level runs, keyed by loop id. Sync children roll up into their parent;
    * background children carry no loopId, so they are not counted. `sessionIds` are the loops' notebooks:
    * they narrow the scan to the {sessionId, status} index, while `loopId` leaves out any chat a user starts
-   * by hand in a loop's notebook. With `since`, only runs created since then count, so a run that crosses
+   * by hand in a loop's notebook. With `since`, only runs created since then count, so a finished run that crossed
    * midnight counts toward the day it started. `reserveInFlight` as in `sumLoopCreditsForUser`: a loop's
    * desktop runs run in parallel with each other and with its cloud run.
    */
@@ -1400,7 +1406,7 @@ class AgentExecutionRepository extends BaseRepository<IAgentExecution> {
           sessionId: { $in: sessionIds },
           loopId: { $in: loopIds },
           parentExecutionId: null,
-          ...(since && { createdAt: { $gte: since } }),
+          ...(since && sinceOrInFlight(since, reserveInFlight)),
         },
       },
       { $group: { _id: '$loopId', credits: { $sum: reserveInFlight ? RESERVED_CREDITS : '$totalCreditsUsed' } } },
@@ -1411,12 +1417,20 @@ class AgentExecutionRepository extends BaseRepository<IAgentExecution> {
   /**
    * Credits over all of a user's top-level loop runs created since `since`. Served by the
    * { userId, createdAt } index. `reserveInFlight` counts a run still in flight at its `creditCap` when
-   * that is higher, so parallel capped runs cannot each be admitted against the same remaining budget.
+   * that is higher, so parallel capped runs cannot each be admitted against the same remaining budget, and
+   * counts one started before `since` too, so a run still spending across midnight is never outside both days.
    */
   async sumLoopCreditsForUser(userId: string, since: Date, reserveInFlight = false): Promise<number> {
     const credits = reserveInFlight ? RESERVED_CREDITS : '$totalCreditsUsed';
     const [row] = await this.model.aggregate<{ credits: number }>([
-      { $match: { userId, createdAt: { $gte: since }, loopId: { $exists: true }, parentExecutionId: null } },
+      {
+        $match: {
+          userId,
+          loopId: { $exists: true },
+          parentExecutionId: null,
+          ...sinceOrInFlight(since, reserveInFlight),
+        },
+      },
       { $group: { _id: null, credits: { $sum: credits } } },
     ]);
     return row?.credits ?? 0;
