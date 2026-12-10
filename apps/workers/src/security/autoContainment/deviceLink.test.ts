@@ -5,7 +5,6 @@ vi.mock('@bike4mind/database', () => ({
   adminSettingsRepository: {},
   cacheRepository: {},
   shadowDetectionRepository: {},
-  countSignupsWithFingerprint: vi.fn(),
   findBannedDeviceLinkAccounts: vi.fn(),
   findDeviceBaselineAccounts: vi.fn(),
   loadDeviceLinkAccounts: vi.fn(),
