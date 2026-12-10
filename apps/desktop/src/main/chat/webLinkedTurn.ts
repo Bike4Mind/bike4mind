@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { isAxiosError, type AxiosInstance, type AxiosResponse } from 'axios';
 import {
+  DESKTOP_SHELL_RESULT_PATH,
   SessionTurnStreamEventSchema,
   visibleReplyText,
   type SessionTurnRequest,
@@ -26,6 +27,10 @@ export function sessionTurnsEndpoint(completionsEndpoint: string): string {
     return `${completionsEndpoint.slice(0, -DEFAULT_COMPLETIONS_PATH.length)}${SESSION_TURNS_PATH}`;
   }
   return SESSION_TURNS_PATH;
+}
+
+export function desktopShellResultEndpoint(completionsEndpoint: string): string {
+  return sessionTurnsEndpoint(completionsEndpoint).replace(/\/api\/v1\/turns$/, DESKTOP_SHELL_RESULT_PATH);
 }
 
 /** The server refused the turn before streaming it: the JSON error's own words and status. */
