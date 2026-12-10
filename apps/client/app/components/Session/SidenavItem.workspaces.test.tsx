@@ -125,7 +125,7 @@ describe.each([
 
     const items = [
       screen.getByTestId('session-menu-clone-into-main'),
-      screen.getByTestId('session-menu-clone-into-opti'),
+      screen.getByTestId('session-menu-clone-into-acme'),
     ];
     expect(items[0].compareDocumentPosition(items[1]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(screen.queryByTestId('sidenav-item-menuitem-clone')).not.toBeInTheDocument();
@@ -148,7 +148,7 @@ describe.each([
     renderAndOpenMenu(location);
     openSubmenu('session-menu-clone-into');
 
-    fireEvent.click(screen.getByTestId('session-menu-clone-into-opti'));
+    fireEvent.click(screen.getByTestId('session-menu-clone-into-acme'));
 
     expect(h.clone.mutate).toHaveBeenCalledWith({ sessionId: 'session-1', targetSurface: FIXTURE_WORKSPACE_ID });
   });
@@ -165,7 +165,7 @@ describe.each([
     renderAndOpenMenu(location);
     openSubmenu('session-menu-move-to');
 
-    fireEvent.click(screen.getByTestId('session-menu-move-to-opti'));
+    fireEvent.click(screen.getByTestId('session-menu-move-to-acme'));
     expect(h.move.mutateAsync).not.toHaveBeenCalled();
     expect(screen.getByTestId('move-session-modal')).toHaveTextContent('will be hidden until you move it back');
     expect(screen.getByTestId('move-session-modal')).toHaveTextContent('People it is shared with will see it move');
@@ -175,14 +175,14 @@ describe.each([
     await waitFor(() =>
       expect(h.move.mutateAsync).toHaveBeenCalledWith({ sessionId: 'session-1', targetSurface: FIXTURE_WORKSPACE_ID })
     );
-    await waitFor(() => expect(h.navigate).toHaveBeenCalledWith({ href: '/opti?mode=canvas&session=session-1' }));
+    await waitFor(() => expect(h.navigate).toHaveBeenCalledWith({ href: '/acme?mode=canvas&session=session-1' }));
   });
 
   it('does nothing when the move is cancelled', async () => {
     renderAndOpenMenu(location);
     openSubmenu('session-menu-move-to');
 
-    fireEvent.click(screen.getByTestId('session-menu-move-to-opti'));
+    fireEvent.click(screen.getByTestId('session-menu-move-to-acme'));
     fireEvent.click(screen.getByTestId('move-session-modal-cancel-btn'));
 
     await waitFor(() => expect(screen.queryByTestId('move-session-modal')).not.toBeInTheDocument());

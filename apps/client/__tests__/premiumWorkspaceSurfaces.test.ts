@@ -128,6 +128,7 @@ describe('premium workspace surfaces codegen', () => {
     ['a multi-line label', [{ ...ROW, label: 'Ac\nme' }], /label must be/],
     ['a route prefix with a query', [{ ...ROW, routePrefix: '/acme?x=1' }], /routePrefix/],
     ['an off-origin route prefix', [{ ...ROW, routePrefix: '//evil.example' }], /routePrefix/],
+    ['a route prefix under /admin', [{ ...ROW, routePrefix: '/Admin/acme' }], /under \/admin/],
     ['an href without the session slot', [{ ...ROW, sessionHref: '/acme' }], /sessionHref/],
     ['an href with two session slots', [{ ...ROW, sessionHref: '/acme/{sessionId}/{sessionId}' }], /sessionHref/],
     ['an off-origin href', [{ ...ROW, sessionHref: 'https://evil.example/{sessionId}' }], /sessionHref/],

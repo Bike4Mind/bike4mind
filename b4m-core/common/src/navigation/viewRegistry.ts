@@ -27,7 +27,7 @@ export interface NavigableView {
   requiresAdmin?: boolean;
   /**
    * Workspace surface an `action` view leads into, when it is not part of the main app. Registered
-   * workspace ids come from `WORKSPACE_SURFACES`; the client uses this to tell whether a suggested
+   * workspace ids come from the workspace table (`buildWorkspaceSurfaces`); the client uses this to tell whether a suggested
    * action opens a workspace the user hid.
    */
   surface?: string;

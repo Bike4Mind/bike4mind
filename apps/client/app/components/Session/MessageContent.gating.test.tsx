@@ -897,7 +897,7 @@ describe('MessageContent actions menu - Fork into', () => {
 
     expect(screen.getByTestId('message-menu-fork-into-label')).toHaveTextContent('Fork into');
     expect(screen.getByTestId('message-menu-fork-into-main')).toBeInTheDocument();
-    expect(screen.getByTestId('message-menu-fork-into-opti')).toBeInTheDocument();
+    expect(screen.getByTestId('message-menu-fork-into-acme')).toBeInTheDocument();
     expect(screen.queryByTestId('message-menu-fork')).not.toBeInTheDocument();
   });
 

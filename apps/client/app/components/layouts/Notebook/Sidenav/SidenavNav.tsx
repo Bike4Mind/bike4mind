@@ -27,7 +27,7 @@ import { useFeatureEnabled } from '@client/app/hooks/useFeatureEnabled';
 import { useSpacesEnabled } from '@client/app/hooks/useSpacesEnabled';
 import { useUser } from '@client/app/contexts/UserContext';
 import { userIsDeveloper } from '@client/app/utils/user';
-import { useVisibleWorkspaces } from '@client/app/hooks/data/workspaceAccess';
+import { isUnderRoutePrefix, useVisibleWorkspaces } from '@client/app/hooks/data/workspaceAccess';
 import { WorkspaceIcon } from '@client/app/components/Session/workspaceIcons';
 import { useMeetingsAccess } from '@client/app/hooks/data/meetings';
 import { useCallableFunctionsEnabled } from '@client/app/hooks/data/callableFunctions';
@@ -210,7 +210,7 @@ const SidenavNav = ({ section = 'all' }: { section?: 'pinned' | 'scroll' | 'all'
           <WorkspaceIcon iconKey={surface.iconKey} sx={{ fontSize: '18px' }} />
         </NavIcon>
       ),
-      isActive: location.pathname.startsWith(surface.routePrefix),
+      isActive: isUnderRoutePrefix(location.pathname, surface.routePrefix),
       onClick: () => {
         closeOnMobile();
         navigate({ href: surface.routePrefix });

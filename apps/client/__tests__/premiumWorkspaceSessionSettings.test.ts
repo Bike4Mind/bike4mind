@@ -114,19 +114,24 @@ describe('premium workspace session settings', () => {
     expect(out).toContain('= defineWorkspaceSessionSettingsTable({');
   });
 
-  it('accepts every workspace id registered in WORKSPACE_SURFACES', () => {
-    expect(REGISTERED.length).toBeGreaterThan(0);
-    writeOverlay('registered', {
-      workspaceSessionSettingsExport: Object.fromEntries(
-        REGISTERED.map(id => [id, `@bike4mind/premium-registered/${id}`])
-      ),
+  it('accepts a workspace id the package contributes as a workspace surface', () => {
+    writeOverlay('contributed', {
+      workspaceSurfaces: [
+        {
+          id: 'acme',
+          label: 'Acme',
+          iconKey: 'acme',
+          routePrefix: '/acme',
+          sessionHref: '/acme?mode=canvas&session={sessionId}',
+          requiredEntitlement: 'acme:pro',
+          movable: true,
+          hideable: true,
+        },
+      ],
+      workspaceSessionSettingsExport: { acme: '@bike4mind/premium-contributed/settings' },
     });
 
-    const out = generate();
-
-    REGISTERED.forEach((id, i) => {
-      expect(out).toContain(`"${id}": settings${i},`);
-    });
+    expect(generate()).toContain('"acme": settings0,');
   });
 
   it('rejects a workspace id that is not a registered surface', () => {

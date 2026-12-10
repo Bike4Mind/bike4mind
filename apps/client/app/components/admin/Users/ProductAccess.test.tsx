@@ -5,7 +5,11 @@ import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
 import { getThemeConfig } from '@client/app/utils/themes';
 import ProductAccess from './ProductAccess';
 import type { IUserDocument } from '@bike4mind/common';
-import { FIXTURE_WORKSPACE_ENTITLEMENT as KEY } from '@client/__tests__/fixtures/workspaceSurfaces';
+import { IMPLIED_ENTITLEMENTS } from '@bike4mind/server-utils/lib/entitlements/registry';
+
+// The registry key that implies questmaster:pro; the implied-row tests depend on that edge.
+const KEY = [...IMPLIED_ENTITLEMENTS].find(([, implied]) => implied.includes('questmaster:pro'))?.[0];
+if (!KEY) throw new Error('no registry key implies questmaster:pro');
 
 const mockProductAccess = vi.fn();
 

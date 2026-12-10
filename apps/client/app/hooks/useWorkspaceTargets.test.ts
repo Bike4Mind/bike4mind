@@ -5,7 +5,7 @@ import { getWorkspaceSurface } from '@bike4mind/common';
 const h = vi.hoisted(() => ({
   user: { currentUser: { id: 'user-1', tags: [] as string[] }, isAdmin: false } as Record<string, unknown>,
   entitlements: [] as string[],
-  routes: [{ path: '/opti' }] as { path: string }[],
+  routes: [{ path: '/acme' }] as { path: string }[],
 }));
 
 vi.mock('@client/app/contexts/UserContext', () => ({
@@ -35,7 +35,7 @@ describe('useWorkspaceTargets', () => {
   beforeEach(() => {
     h.user = { currentUser: { id: 'user-1', tags: [] }, isAdmin: false };
     h.entitlements = [WORKSPACE_ENTITLEMENT];
-    h.routes = [{ path: '/opti' }];
+    h.routes = [{ path: '/acme' }];
   });
 
   it('offers an entitled owner every workspace to copy into and the others to move to', () => {
@@ -103,7 +103,7 @@ describe('useWorkspaceTargets with a hidden workspace', () => {
       isAdmin: false,
     };
     h.entitlements = [WORKSPACE_ENTITLEMENT];
-    h.routes = [{ path: '/opti' }];
+    h.routes = [{ path: '/acme' }];
   });
 
   it('does not list a hidden surface as a move or copy target', () => {
@@ -133,7 +133,7 @@ describe('useHideableWorkspaces', () => {
   beforeEach(() => {
     h.user = { currentUser: { id: 'user-1', tags: [] }, isAdmin: false };
     h.entitlements = [WORKSPACE_ENTITLEMENT];
-    h.routes = [{ path: '/opti' }];
+    h.routes = [{ path: '/acme' }];
   });
 
   it("lists an entitled user's hideable workspaces, never the main list", () => {
@@ -161,7 +161,7 @@ describe('useSessionHomeHref', () => {
   beforeEach(() => {
     h.user = { currentUser: { id: 'user-1', tags: [] }, isAdmin: false };
     h.entitlements = [WORKSPACE_ENTITLEMENT];
-    h.routes = [{ path: '/opti' }];
+    h.routes = [{ path: '/acme' }];
   });
 
   const hrefFor = (surface?: string) => renderHook(() => useSessionHomeHref()).result.current({ id: 's 1', surface });

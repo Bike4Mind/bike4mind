@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { WORKSPACE_SURFACES } from '@bike4mind/common';
+import { CORE_WORKSPACE_SURFACES } from '@bike4mind/common';
 import type { PremiumRouteDescriptor } from './premiumContract';
 import { isAdminExtPath } from './components/admin/adminExtPath';
 import { partitionPremiumRoutes } from './premiumRoutePartition';
@@ -206,8 +206,8 @@ describe('isAdminExtPath', () => {
 });
 
 describe('the admin URL space', () => {
-  it('holds no registered workspace route, so no workspace lookup by path prefix can match an admin page', () => {
-    for (const surface of WORKSPACE_SURFACES) {
+  it('holds no core workspace route (the generator rejects a contributed one there), so no workspace lookup by path prefix can match an admin page', () => {
+    for (const surface of CORE_WORKSPACE_SURFACES) {
       expect(isAdminExtPath(surface.routePrefix)).toBe(false);
       expect(surface.routePrefix.toLowerCase().startsWith('/admin')).toBe(false);
     }

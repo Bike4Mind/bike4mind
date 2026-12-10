@@ -743,6 +743,8 @@ function readWorkspaceSurface(entry, pkg) {
   if (typeof routePrefix !== 'string' || !ROUTE_PREFIX_RE.test(routePrefix)) {
     throw fail(`routePrefix ${JSON.stringify(routePrefix)} must be a same-origin path with no query`);
   }
+  // Admin pages are matched by path prefix too; a workspace there would claim them.
+  if (/^\/admin(\/|$)/i.test(routePrefix)) throw fail('routePrefix must not sit under /admin');
   if (
     typeof sessionHref !== 'string' ||
     sessionHref.split(SESSION_ID_SLOT).length !== 2 ||

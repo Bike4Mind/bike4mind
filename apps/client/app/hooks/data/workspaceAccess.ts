@@ -1,5 +1,5 @@
 import { useMemo } from 'react';
-import { getWorkspaceSurface, isSurfaceHidden, type WorkspaceSurface } from '@bike4mind/common';
+import { isSurfaceHidden, type WorkspaceSurface } from '@bike4mind/common';
 import { premiumWorkspaceSurfaces } from '@bike4mind/server-utils/premium-generated/premiumWorkspaceSurfaces.generated';
 import { useUser } from '@client/app/contexts/UserContext';
 import { premiumRoutes } from '@client/app/premium-generated/premiumRoutes.generated';
@@ -7,9 +7,13 @@ import { useHiddenSurfaceIds } from '@client/app/hooks/useHiddenSurfaces';
 import { userIsDeveloper } from '@client/app/utils/user';
 import { useEntitlements } from './entitlements';
 
+/** Whether `path` is `prefix` or below it, so `/acme` does not also claim `/acme-labs`. */
+export const isUnderRoutePrefix = (path: string, prefix: string): boolean =>
+  path === prefix || path.startsWith(`${prefix}/`);
+
 // A product surface ships only in builds that carry its route; offering one without it dead-ends.
 export const surfaceRouteExists = (surface: WorkspaceSurface): boolean =>
-  surface.id === null || premiumRoutes.some(route => route.path.startsWith(surface.routePrefix));
+  surface.id === null || premiumRoutes.some(route => isUnderRoutePrefix(route.path, surface.routePrefix));
 
 const normalize = (value: string) => value.trim().toLowerCase();
 
@@ -70,6 +74,3 @@ export function useWorkspaceVisible(id: string): boolean {
 export function useLogoTargetWorkspace(): WorkspaceSurface | undefined {
   return useVisibleWorkspaces().find(surface => surface.primaryNav?.logoTarget);
 }
-
-/** The registered entry for `id`, from this build's workspace table. */
-export const workspaceSurface = (id: string | null | undefined) => getWorkspaceSurface(id, premiumWorkspaceSurfaces);
