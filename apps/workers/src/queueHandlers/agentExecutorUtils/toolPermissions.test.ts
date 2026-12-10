@@ -75,7 +75,6 @@ describe('classifyToolPermission', () => {
   });
 
   it('allows a contributed local tool and gates an unclassified one', async () => {
-    // Overlay tools reach the gate only through the contributed registry, never a core entry.
     vi.resetModules();
     const common = await import('@bike4mind/common');
     common.registerContributedToolSideEffects({ fixture_contributed_tool: 'local' });
