@@ -518,6 +518,23 @@ describe('MarketingRunner', () => {
       expect(store.current().products[id]?.lastRun?.outcome).toBe('saved');
     });
 
+    it('names the failed save when a run saved nothing, whatever else it skipped', async () => {
+      const id = await ready(notes);
+      await runner.makePosts(id);
+      const grant = runner.grantFor(lastSession());
+      if (!grant) throw new Error('no grant');
+      grant.state.saveError = 'upload failed with HTTP 500';
+      grant.state.skipped.push({ ref: 'abc', reason: 'internal_only: bump' });
+
+      runner.services()?.runFinished(grant);
+      await settle();
+
+      expect(store.current().products[id]?.lastRun).toMatchObject({
+        outcome: 'failed',
+        message: expect.stringMatching(/^A draft failed to save: upload failed with HTTP 500\. The run finished/),
+      });
+    });
+
     it('stops a finished run whose turn is still open after the grace period', async () => {
       const id = await ready(notes);
       await runner.makePosts(id);

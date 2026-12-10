@@ -43,6 +43,7 @@ import {
   emptyRunScratch,
   type MarketingGrant,
   type MarketingGrants,
+  type MarketingRunScratch,
   type MarketingServices,
 } from './grant';
 import { productIdFor, type MarketingRunRecord, type MarketingStore, type MarketingStoreState } from './MarketingStore';
@@ -151,6 +152,11 @@ const refuse = (message: string): { ok: false; message: string } => ({ ok: false
 
 function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+/** The lead of an outcome message when a save failed this run and none has worked since, else empty. */
+function saveFailure(state: MarketingRunScratch): string {
+  return state.saveError === undefined ? '' : `A draft failed to save: ${state.saveError}. `;
 }
 
 function newRunId(now: Date): string {
@@ -666,7 +672,11 @@ export class MarketingRunner implements MarketingGrants {
     if (run.redo) {
       return state.savedAny
         ? { ...base, kind: 'saved' }
-        : { ...base, kind: 'failed', message: `The redo finished without saving a draft.${unfinished}` };
+        : {
+            ...base,
+            kind: 'failed',
+            message: `${saveFailure(state)}The redo finished without saving a draft.${unfinished}`,
+          };
     }
     const commitsNewestFirst = (state.candidates ?? []).flatMap(candidate =>
       candidate.kind === 'commit' ? [candidate.sha] : []
@@ -687,7 +697,7 @@ export class MarketingRunner implements MarketingGrants {
     return {
       ...base,
       kind: 'failed',
-      message: `The run finished without saving a draft or giving a reason to skip every candidate.${unfinished}`,
+      message: `${saveFailure(state)}The run finished without saving a draft or giving a reason to skip every candidate.${unfinished}`,
     };
   }
 

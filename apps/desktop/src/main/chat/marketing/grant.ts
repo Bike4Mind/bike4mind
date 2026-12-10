@@ -38,6 +38,8 @@ export type MarketingRunScratch = {
   /** Commit shas of the drafts saved this run, for decideCursor. */
   savedShas: string[];
   skipped: { ref: string; reason: string }[];
+  /** The latest marketing_save_draft failure this run, scrubbed; cleared by the next save that works. */
+  saveError?: string;
   bootedProcessId?: string;
   /** Set on a redo run; cleared once the redo is saved. */
   supersedes?: { id: string; depth: number; note: string };

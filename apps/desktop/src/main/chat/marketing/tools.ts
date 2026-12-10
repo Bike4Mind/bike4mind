@@ -33,6 +33,7 @@ const NAME_PATTERN = /^[a-z0-9-]{1,40}$/;
 const SKIP_REASONS = ['not_marketable', 'duplicate', 'internal_only', 'other'] as const;
 // F4: an item held back by the daily cap is not skipped; it stays for the next run.
 const CAP_WORDING = /\b(daily|cap|caps|capped|quota|limit|limits)\b/i;
+const isHeldBackByCap = (note: string) => CAP_WORDING.test(note);
 
 class MarketingToolError extends Error {}
 
@@ -559,24 +560,32 @@ export const marketingSaveDraft = marketingTool(
       ),
     };
     const costCredits = marketing.sessionCredits();
-    const { productionId } = await saveDraft(
-      {
-        files: marketing.files,
-        productions: marketing.productions,
-        store: marketing.store,
-        now: marketing.now ?? (() => new Date()),
-        maxDraftsPerDay: grant.brand.cadence?.maxDraftsPerDay ?? PRODUCT_MARKETING_DEFAULT_MAX_DRAFTS_PER_DAY,
-      },
-      {
-        productId: grant.productId,
-        productName: grant.productName,
-        runId: grant.runId,
-        runFolder: grant.runFolder,
-        ...(grant.state.supersedes ? { supersedes: grant.state.supersedes } : {}),
-        ...(costCredits === undefined ? {} : { costCredits }),
-      },
-      draft
-    );
+    let productionId: string;
+    try {
+      ({ productionId } = await saveDraft(
+        {
+          files: marketing.files,
+          productions: marketing.productions,
+          store: marketing.store,
+          now: marketing.now ?? (() => new Date()),
+          maxDraftsPerDay: grant.brand.cadence?.maxDraftsPerDay ?? PRODUCT_MARKETING_DEFAULT_MAX_DRAFTS_PER_DAY,
+        },
+        {
+          productId: grant.productId,
+          productName: grant.productName,
+          runId: grant.runId,
+          runFolder: grant.runFolder,
+          ...(grant.state.supersedes ? { supersedes: grant.state.supersedes } : {}),
+          ...(costCredits === undefined ? {} : { costCredits }),
+        },
+        draft
+      ));
+    } catch (error) {
+      // The runner words the run's outcome from this when the model then skips the rest and finishes.
+      grant.state.saveError = await scrub(error, grant);
+      throw error;
+    }
+    delete grant.state.saveError;
     grant.state.savedAny = true;
     if (parsed.item.kind === 'commit') grant.state.savedShas.push(parsed.item.sha.toLowerCase());
     delete grant.state.supersedes;
@@ -584,28 +593,28 @@ export const marketingSaveDraft = marketingTool(
   }
 );
 
-const finishInput = z
+const skippedEntry = z
   .object({
-    skipped: z
-      .array(
-        z
-          .object({
-            ref: z.string().trim().min(1).max(200),
-            reason: z.enum(SKIP_REASONS),
-            note: z
-              .string()
-              .trim()
-              .min(1)
-              .max(300)
-              .refine(note => !CAP_WORDING.test(note), {
-                message: 'An item held back by the daily cap is not skipped; leave it for the next run',
-              }),
-          })
-          .strict()
-      )
-      .max(100),
+    ref: z.string().trim().min(1).max(200),
+    reason: z.enum(SKIP_REASONS),
+    note: z.string().trim().min(1).max(300),
   })
   .strict();
+
+const finishInput = z.object({ skipped: z.array(skippedEntry).max(100) }).strict();
+
+/**
+ * An entry whose note blames the daily cap is not a skip: the item stays for the next run, so it is
+ * dropped here rather than failing the whole call and costing the model its finish.
+ */
+function withoutCapHeldBack(skipped: readonly z.infer<typeof skippedEntry>[]): {
+  kept: z.infer<typeof skippedEntry>[];
+  dropped: string[];
+} {
+  const kept = skipped.filter(entry => !isHeldBackByCap(entry.note));
+  const dropped = skipped.filter(entry => isHeldBackByCap(entry.note)).map(entry => entry.ref);
+  return { kept, dropped };
+}
 
 export const marketingFinishRun = marketingTool(
   schema(
@@ -630,7 +639,7 @@ export const marketingFinishRun = marketingTool(
   ),
   'Finish the marketing run',
   async (input, { grant, runFinished }) => {
-    const { skipped } = parseInput(finishInput, input);
+    const { kept: skipped, dropped } = withoutCapHeldBack(parseInput(finishInput, input).skipped);
     grant.state.skipped.push(...skipped.map(entry => ({ ref: entry.ref, reason: `${entry.reason}: ${entry.note}` })));
     const commits = (grant.state.candidates ?? []).flatMap(candidate =>
       candidate.kind === 'commit' ? [candidate.sha] : []
@@ -644,9 +653,13 @@ export const marketingFinishRun = marketingTool(
     const cursor = cursorSha ? `The cursor can move to ${cursorSha}.` : 'The cursor stays where it is.';
     grant.state.finished = true;
     runFinished(grant);
+    const droppedNote =
+      dropped.length > 0
+        ? ` Not recorded as skipped, because the daily cap holds an item back for the next run rather than skipping it: ${dropped.join(', ')}.`
+        : '';
     return (
       `Run finished: ${grant.state.savedShas.length} commit draft(s) saved, ${grant.state.skipped.length} item(s) ` +
-      `skipped. ${cursor} The run has ended: write a short summary and call no more tools.`
+      `skipped.${droppedNote} ${cursor} The run has ended: write a short summary and call no more tools.`
     );
   }
 );

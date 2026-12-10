@@ -617,6 +617,18 @@ describe('marketing tools', () => {
       expect(grant.state.savedShas).toEqual([SHA_NEW]);
     });
 
+    it('keeps the failure for the runner and clears it when a later save works', async () => {
+      create.mockRejectedValueOnce(new Error('server said no'));
+      const input = await draftInput();
+
+      await expect(run('marketing_save_draft', input)).rejects.toThrow(/server said no/);
+      expect(grant.state.saveError).toContain('server said no');
+      expect(grant.state.savedAny).toBe(false);
+
+      await run('marketing_save_draft', input);
+      expect(grant.state.saveError).toBeUndefined();
+    });
+
     it('refuses an absolute path or a parent segment before uploading anything', async () => {
       const input = await draftInput();
       const absolute = { ...input, scenes: [{ title: 'Hook', screenshots: [join(root, 'secret.png')] }] };
@@ -672,15 +684,26 @@ describe('marketing tools', () => {
       await expect(async () => tool('marketing_render').approval?.({}, context())).rejects.toThrow(/has finished/);
     });
 
-    it('refuses a skip without a reason, and one blamed on the daily cap', async () => {
+    it('refuses a skip without a reason or note', async () => {
       await expect(run('marketing_finish_run', { skipped: [{ ref: SHA_OLD, note: 'meh' }] })).rejects.toThrow();
-      await expect(
-        run('marketing_finish_run', { skipped: [{ ref: SHA_OLD, reason: 'other', note: 'Daily cap reached' }] })
-      ).rejects.toThrow(/next run/);
       await expect(
         run('marketing_finish_run', { skipped: [{ ref: SHA_OLD, reason: 'other', note: '   ' }] })
       ).rejects.toThrow();
       expect(grant.state.skipped).toEqual([]);
+    });
+
+    it('drops an entry held back by the daily cap, keeps the rest and says which was dropped', async () => {
+      const text = await run('marketing_finish_run', {
+        skipped: [
+          { ref: SHA_OLD, reason: 'other', note: 'Daily cap reached' },
+          { ref: 'Folders', reason: 'duplicate', note: 'Already posted' },
+        ],
+      });
+
+      expect(grant.state.skipped).toEqual([{ ref: 'Folders', reason: 'duplicate: Already posted' }]);
+      expect(text).toContain('1 item(s) skipped.');
+      expect(text).toContain(`daily cap holds an item back for the next run rather than skipping it: ${SHA_OLD}.`);
+      expect(grant.state.finished).toBe(true);
     });
   });
 });
