@@ -8,7 +8,6 @@
 apps/client/app/components/admin/SystemPromptEditor.tsx
 apps/client/app/components/layouts/Notebook/Sidenav/Header.tsx
 apps/client/app/components/layouts/Notebook/Sidenav/SidenavNav.tsx
-apps/client/app/components/profile/UserApiKeysTab.tsx
 apps/client/app/hooks/data/opti.test.ts
 apps/client/app/hooks/data/opti.ts
 apps/client/app/sw.ts
