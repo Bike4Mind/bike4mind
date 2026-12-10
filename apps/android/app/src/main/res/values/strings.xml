@@ -66,6 +66,8 @@
     <string name="chat_reply_pending_label">Generating a reply</string>
     <string name="message_action_copy">Copy</string>
     <string name="message_action_share">Share</string>
+    <string name="message_action_select">Select text</string>
+    <string name="message_select_done">Done</string>
     <string name="message_actions_label">Show message actions</string>
     <string name="message_share_no_app">No app on this device can share text.</string>
     <string name="chat_copied">Copied</string>

@@ -21,12 +21,17 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
@@ -144,8 +149,26 @@ internal fun Turn(
                 retryTag = "chat-failed-turn-retry-btn",
             )
             reply.isNullOrEmpty() && !turn.status.isTerminal -> PendingReplyIndicator()
-            reply != null -> MessageActionsBox(turn.shareableReply, actions) {
-                MarkdownReply(reply, Modifier.testTag("message-assistant"))
+            reply != null -> {
+                val shareable = turn.shareableReply
+                var selecting by rememberSaveable(turn.id) { mutableStateOf(false) }
+                LaunchedEffect(shareable) { if (shareable == null) selecting = false }
+                // A SelectionContainer claims long-press on every text node, so it is a mode the menu opens,
+                // not always on: the menu's own gesture steps aside while it is active.
+                MessageActionsBox(shareable, actions, onSelectText = { selecting = true }, longPress = !selecting) {
+                    if (selecting) {
+                        SelectionContainer(Modifier.testTag("message-selection")) {
+                            MarkdownReply(reply, Modifier.testTag("message-assistant"))
+                        }
+                    } else {
+                        MarkdownReply(reply, Modifier.testTag("message-assistant"))
+                    }
+                }
+                if (selecting) {
+                    TextButton(onClick = { selecting = false }, modifier = Modifier.testTag("message-select-done")) {
+                        Text(stringResource(R.string.message_select_done))
+                    }
+                }
             }
         }
         turn.pendingAction?.let { action ->

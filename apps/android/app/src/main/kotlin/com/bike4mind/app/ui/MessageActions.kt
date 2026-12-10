@@ -75,13 +75,16 @@ fun rememberMessageActions(onProblem: (String) -> Unit = {}): MessageActions {
 
 /**
  * Long-press (or the TalkBack actions) on [content] offers Copy and Share for [text]. A null [text] leaves
- * [content] untouched: no gesture, no actions, as for a reply still streaming.
+ * [content] untouched: no gesture, no actions, as for a reply still streaming. A non-null [onSelectText] adds
+ * a Select text item; [longPress] false drops only the gesture, so a SelectionContainer inside can own it.
  */
 @Composable
 internal fun MessageActionsBox(
     text: String?,
     actions: MessageActions,
     modifier: Modifier = Modifier,
+    onSelectText: (() -> Unit)? = null,
+    longPress: Boolean = true,
     content: @Composable () -> Unit,
 ) {
     if (text == null) {
@@ -97,12 +100,18 @@ internal fun MessageActionsBox(
     // and links inside the content still take their own taps first.
     Box(
         modifier
-            .pointerInput(text) {
-                detectTapGestures(onLongPress = {
-                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                    expanded = true
-                })
-            }
+            .then(
+                if (longPress) {
+                    Modifier.pointerInput(text) {
+                        detectTapGestures(onLongPress = {
+                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                            expanded = true
+                        })
+                    }
+                } else {
+                    Modifier
+                },
+            )
             .semantics {
                 customActions = listOf(
                     CustomAccessibilityAction(copyLabel) { actions.copy(text); true },
@@ -123,6 +132,13 @@ internal fun MessageActionsBox(
                 onClick = { expanded = false; actions.share(text) },
                 modifier = Modifier.testTag("message-menu-share"),
             )
+            if (onSelectText != null) {
+                DropdownMenuItem(
+                    text = { Text(stringResource(R.string.message_action_select)) },
+                    onClick = { expanded = false; onSelectText() },
+                    modifier = Modifier.testTag("message-menu-select"),
+                )
+            }
         }
     }
 }

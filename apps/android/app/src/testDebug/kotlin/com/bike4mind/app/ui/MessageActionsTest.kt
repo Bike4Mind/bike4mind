@@ -112,4 +112,29 @@ class MessageActionsTest {
         compose.onNodeWithTag("message-assistant").performTouchInput { longClick() }
         compose.onNodeWithTag("message-menu-copy").assertExists()
     }
+
+    @Test
+    fun selectTextHandsLongPressToTheSelectionUntilDone() {
+        show()
+        compose.onNodeWithTag("message-assistant").performTouchInput { longClick() }
+        compose.onNodeWithTag("message-menu-select").performClick()
+        compose.onNodeWithTag("message-selection").assertExists()
+        compose.onNodeWithTag("message-assistant").performTouchInput { longClick() }
+        compose.onAllNodesWithTag("message-menu-copy").assertCountEquals(0)
+        assertEquals(listOf("Copy", "Share"), actionsOf("message-assistant").labels())
+
+        compose.onNodeWithTag("message-select-done").performClick()
+        compose.onAllNodesWithTag("message-selection").assertCountEquals(0)
+        compose.onAllNodesWithTag("message-select-done").assertCountEquals(0)
+        compose.onNodeWithTag("message-assistant").performTouchInput { longClick() }
+        compose.onNodeWithTag("message-menu-copy").assertExists()
+    }
+
+    @Test
+    fun onlyTheReplyMenuOffersSelectText() {
+        show()
+        compose.onNodeWithTag("message-user").performTouchInput { longClick() }
+        compose.onNodeWithTag("message-menu-copy").assertExists()
+        compose.onAllNodesWithTag("message-menu-select").assertCountEquals(0)
+    }
 }
