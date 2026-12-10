@@ -3170,7 +3170,7 @@ export const SYSTEM_DISTRO = 'the WSL system distro';
 export const WSL_MANAGEMENT = 'a wsl option that manages WSL itself';
 
 /** wsl's options that run a command in a distro; any other, such as `--shutdown`, manages WSL itself. */
-const WSL_RUNS = new Set([
+export const WSL_RUNS: ReadonlySet<string> = new Set([
   'd',
   'u',
   'e',

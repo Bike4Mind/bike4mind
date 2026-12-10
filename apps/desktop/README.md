@@ -1314,7 +1314,7 @@ container volumes, protected or unresolved settings and folders, WSL reaches, an
 a user ask rule; the same effectful call three times in a row; and a request to run outside the sandbox.
 Everything else runs, including a command Desktop cannot parse or fully follow, a `.env` read, signed git,
 outbound calls and a site you are signed in to. A command Desktop cannot parse still gets the floor and
-your ask and deny rules applied to the text of each part. No AI check is consulted. Explicit user
+your ask rules applied to the text of each part, and a deny rule that names only a part asks. No AI check is consulted. Explicit user
 permission rules retain precedence.
 
 "Full access" is a separate mode: it still asks for a command Desktop cannot follow and for a site you are

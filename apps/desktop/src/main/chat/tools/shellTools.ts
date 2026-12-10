@@ -36,8 +36,8 @@ import { folderReaches, namesSettingsPlace, shellReachesProtected } from '../per
 import type { ApprovalReasonCode } from '../permissions/approvalReasons';
 import type { Effect } from '../permissions/decide';
 import { effectOfCode, guardBesideEffects } from '../permissions/decideInputs';
-import { refusedShellCommand, shellFloorReasons } from '../permissions/hardFloor';
-import { unreadShellParts, withoutQuotes } from '../permissions/shellText';
+import { refusedShellCommand, shellFloorReasons, unreadShellFloor } from '../permissions/hardFloor';
+import { unreadPartEntries } from '../permissions/shellText';
 import { shellEffectReasons } from '../permissions/shellEffects';
 import { commandShape, SHAPE_PLACEHOLDER } from './commandShape';
 import { impliedPushBranch } from './ownRepository';
@@ -576,12 +576,7 @@ export async function shellApproval(
       : null;
     // The hard floor does not depend on the scan: a command padded past the scan's limit, or one that does not
     // parse, still asks when a part of its text is a floor item (`git push --force origin main`, `npm publish`).
-    const floorSentences = shellFloorReasons({
-      commands: unreadShellParts(command).map(part => ({ words: withoutQuotes(part) })),
-      envFiles: [],
-      outbound: [],
-      writes: [],
-    });
+    const floorSentences = unreadShellFloor(command, { roots: context.roots, cwd: startDirectory });
     const lead: { sentence: string; code: ApprovalReasonCode }[] = [
       ...(escapeSentence ? [{ sentence: escapeSentence, code: 'sandbox-escape' as const }] : []),
       ...(settingsSentence ? [{ sentence: settingsSentence, code: 'settings-write-unfollowable' as const }] : []),
@@ -1114,15 +1109,7 @@ function unreadApproval(
     always: {
       namespace: tool,
       // The parts of the text are listed so an ask or deny rule naming one still applies; none can be allowed.
-      commands: [
-        { text: command, pattern: command, coverable: false, words: command },
-        ...unreadShellParts(command).map(part => ({
-          text: part,
-          pattern: part,
-          coverable: false,
-          words: withoutQuotes(part),
-        })),
-      ],
+      commands: [{ text: command, pattern: command, coverable: false, words: command }, ...unreadPartEntries(command)],
       directories: [],
       paths: [],
       ungranted: [...ungranted, UNREAD_WSL_COMMAND],

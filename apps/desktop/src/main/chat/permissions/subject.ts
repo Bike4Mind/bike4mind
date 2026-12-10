@@ -4,7 +4,7 @@ import type { ApprovalPrompt } from '../tools/types';
 import { requiresExactShellRule } from '../tools/shellScan';
 import { MCP_TOOL_PREFIX } from '../mcp/names';
 import { hardFloor } from './hardFloor';
-import { unreadShellParts, withoutQuotes } from './shellText';
+import { unreadPartEntries } from './shellText';
 import { CLAUDE_CODE_TOOLS, type CompiledRule, NATIVE_NAME, type PermissionSubject, cleanToolName } from './rules';
 
 const SHELL_TOOLS = new Set(CLAUDE_CODE_TOOLS.Bash.tools);
@@ -50,11 +50,11 @@ export function permissionSubject(
   if (SHELL_TOOLS.has(call.name)) {
     const script = text(call.input.command) ?? '';
     // A script the scan could not parse is one opaque command that no allow rule can cover. Its text-level
-    // parts are listed too, so an ask or deny rule naming one of them still applies: a rule is anchored to
-    // the start of a command, and `cd x && git push` would otherwise slip past `Bash(git push:*)`.
+    // parts are listed too, so an ask rule naming one still applies: a rule is anchored to the start of a
+    // command, and `cd x && git push` would otherwise slip past `Bash(git push:*)`.
     const commands = prompt?.always?.commands ?? [
       { text: script, words: script, coverable: false },
-      ...unreadShellParts(script).map(part => ({ text: part, words: withoutQuotes(part), coverable: false })),
+      ...unreadPartEntries(script).map(({ text, words, fromText }) => ({ text, words, coverable: false, fromText })),
     ];
     return {
       tool: call.name,

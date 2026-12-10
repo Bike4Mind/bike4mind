@@ -1,4 +1,5 @@
-import { basename } from 'node:path';
+import { homedir } from 'node:os';
+import { basename, isAbsolute, relative, resolve } from 'node:path';
 import {
   commandWords,
   CONTAINER_CLIS,
@@ -9,6 +10,8 @@ import {
   VALUED_PACKAGE_OPTIONS,
 } from './commandWords';
 import type { ApprovalPrompt } from '../tools/types';
+import { WSL_RUNS } from '../tools/shellScan';
+import { nestedScript, unreadShellParts, withoutQuotes } from './shellText';
 import type { ApprovalReasonCode, CodedReason } from './approvalReasons';
 
 /**
@@ -145,7 +148,7 @@ export type ShellFloorFacts = {
  * The shell-only floor items, as reasons the shell reports as stopping every mode. Each part is
  * read on its own words, so `npm test && npm publish` is held for the publish.
  */
-export function shellFloorReasons(facts: ShellFloorFacts): CodedReason[] {
+export function shellFloorReasons(facts: ShellFloorFacts, depth = 0): CodedReason[] {
   const reasons: CodedReason[] = [];
   const add = (code: ApprovalReasonCode, sentence: string): void => {
     if (!reasons.some(([existing]) => existing === code)) reasons.push([code, sentence]);
@@ -175,8 +178,117 @@ export function shellFloorReasons(facts: ShellFloorFacts): CodedReason[] {
     if (deletesContainerData(words)) {
       add('volume-delete', 'Deletes container volumes, whose data cannot be brought back.');
     }
+    // `eval "npm publish"` and `sh -c 'git clean -fdx'` run their argument as a script: read it the same way.
+    const nested = depth < MAX_NESTING ? nestedScript(words) : null;
+    if (nested) {
+      const commands = unreadShellParts(nested).map(part => ({ words: withoutQuotes(part) }));
+      for (const [code, sentence] of shellFloorReasons(
+        { commands, envFiles: [], outbound: [], writes: [] },
+        depth + 1
+      )) {
+        add(code, sentence);
+      }
+    }
   }
   return reasons;
+}
+
+/** How many `eval` or `sh -c` layers the floor reads into; a real chain is one or two deep. */
+const MAX_NESTING = 3;
+
+/** Programs whose plain use sends data off this computer, for a command the scan could not read. */
+const NETWORK_PROGRAMS: ReadonlySet<string> = new Set([
+  'curl',
+  'wget',
+  'nc',
+  'ncat',
+  'netcat',
+  'socat',
+  'ssh',
+  'scp',
+  'sftp',
+  'rsync',
+  'ftp',
+  'telnet',
+  'http',
+  'https',
+  'xh',
+]);
+
+/** A redirect or `tee` and the file it writes (`> .env`, `>>.env.local`, `tee -a .env`). */
+const WRITE_TARGET = /(?:\d*>>?|\btee(?:\s+-a)?)\s*([^\s;|&<>()]+)/g;
+/** A `.env` file named anywhere in the text. */
+const ENV_NAME = /(?:^|[\s"'=/<>])(\.env(?:\.[\w.-]+)?)(?=$|[\s"';|&)])/g;
+
+/** Where a command the scan could not read runs, to place what it deletes. */
+export type UnreadPlace = { roots: readonly string[]; cwd: string };
+
+/**
+ * The floor items a command the scan could not read names in its text, so the floor holds without the scan
+ * (a command padded past the scan's limit, or one that does not parse). It reads more widely than the scan:
+ * a false hit only asks, on a command that already could not be checked.
+ */
+export function unreadShellFloor(command: string, place: UnreadPlace): CodedReason[] {
+  const parts = unreadShellParts(command);
+  const programs = parts.map(part => commandWords(withoutQuotes(part)).words);
+  const reasons = shellFloorReasons({
+    commands: parts.map((part, index) => ({
+      words: withoutQuotes(part),
+      ...(deletesOutsideByText(programs[index], place) ? { deletesOutside: true as const } : {}),
+    })),
+    envFiles: [...command.matchAll(ENV_NAME)].map(match => match[1]).filter(isCredentialFile),
+    outbound: programs.map(words => words[0] ?? '').filter(program => NETWORK_PROGRAMS.has(program)),
+    writes: [...withoutQuotes(command).matchAll(WRITE_TARGET)].map(match => match[1]),
+  });
+  // Read on the raw words: the scan's wrapper list steps past `wsl` to the command it runs.
+  const rawWords = parts.map(part =>
+    withoutQuotes(part)
+      .trim()
+      .split(/\s+/)
+      .filter(word => !/^[A-Za-z_]\w*=/.test(word))
+  );
+  if (rawWords.some(managesWsl) && !reasons.some(([code]) => code === 'wsl-management')) {
+    reasons.push(['wsl-management', 'Runs a wsl option that manages WSL itself, such as --unregister or --shutdown.']);
+  }
+  return reasons;
+}
+
+/** `rm -r` or `rm -f` naming a path outside the shared folders, or one the text cannot place (`$DIR`, a glob). */
+function deletesOutsideByText(words: readonly string[], place: UnreadPlace): boolean {
+  if (words[0] !== 'rm') return false;
+  const forceful = words
+    .slice(1)
+    .some(word => /^-[a-zA-Z]*[rRf]/.test(word) || word === '--recursive' || word === '--force');
+  if (!forceful) return false;
+  return words
+    .slice(1)
+    .filter(word => !word.startsWith('-'))
+    .some(target => {
+      if (/[$*?[{`]/.test(target)) return true;
+      const absolute = target.startsWith('~')
+        ? resolve(homedir(), target.slice(1).replace(/^\//, ''))
+        : resolve(place.cwd, target);
+      return !place.roots.some(root => {
+        const inside = relative(root, absolute);
+        return inside === '' || (!inside.startsWith('..') && !isAbsolute(inside));
+      });
+    });
+}
+
+/** `wslconfig`, or `wsl` with an option of its own that is not one of those that run a command in a distro. */
+function managesWsl(words: readonly string[]): boolean {
+  const program = (words[0] ?? '').toLowerCase().replace(/\.exe$/, '');
+  if (program === 'wslconfig') return true;
+  if (program !== 'wsl') return false;
+  for (let index = 1; index < words.length; index += 1) {
+    const word = words[index];
+    if (word === '--' || !word.startsWith('-')) return false;
+    const [name, value] = word.replace(/^-+/, '').split('=', 2);
+    if (!WSL_RUNS.has(name)) return true;
+    if (name === 'e' || name === 'exec') return false;
+    if (value === undefined && name !== 'system') index += 1;
+  }
+  return false;
 }
 
 function isCredentialFile(path: string): boolean {

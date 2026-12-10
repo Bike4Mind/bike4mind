@@ -13,11 +13,19 @@ import { CapabilityLedger } from './capabilities/CapabilityLedger';
 import { revokeSessionCapability } from './capabilities/approvalCapabilities';
 import type { ApprovalLogEntry } from './permissions/ApprovalLog';
 import { summarizeApprovals } from './permissions/approvalSummary';
+import { APPROVAL_REASON_CODES } from './permissions/approvalReasons';
+import { CRITICALITY } from './permissions/criticalAsks';
 import { PermissionRuleSet, compileRule, parseRule, type CompiledRule, type RuleSource } from './permissions/rules';
 import type { AccessStore } from './tools/AccessStore';
 import { ApprovalGate } from './tools/ApprovalGate';
 import { bashExecute } from './tools/shellTools';
 import * as shellScanner from './tools/shellScan';
+
+const host = vi.hoisted(() => ({ shellSandbox: false }));
+vi.mock('./tools/sandbox', async importOriginal => ({
+  ...(await importOriginal<typeof import('./tools/sandbox')>()),
+  sandboxAvailable: () => true,
+}));
 
 vi.mock('../git/hostGitArgs', async importOriginal =>
   (await import('./plainFolderGit.testHelper')).skipGitOutsideRepositories(await importOriginal())
@@ -113,10 +121,12 @@ describe('ChatService approval record', () => {
         }) as unknown as AuthenticatedApiClient,
       getEnvironmentUrl: () => 'http://localhost:3000',
       emit: event => testEvents.push(event),
+      shellSandbox: async () => host.shellSandbox,
     });
   });
 
   afterEach(() => {
+    host.shellSandbox = false;
     service.dispose();
     for (const stream of streams) stream.end();
     vi.restoreAllMocks();
@@ -579,6 +589,80 @@ describe('ChatService approval record', () => {
       const { entry } = await askedAndLogged('c3');
       expect(entry.askedFor).toEqual(['loop']);
       expect(entry.approval.askedBecause).toContain('repeated');
+    });
+
+    /**
+     * The `asks` class of criticalAsks.ts, driven through the real decision: each code has a call that Approve
+     * for me asks about for that code, and a code added to the class fails here until it has one. `interactive`
+     * is the one exception: a tool that asks by design is answered on its own card, never by the approval path.
+     */
+    const ASKS_IN_AUTO: Readonly<Record<string, () => Promise<string>>> = {
+      'ask-rule': async () => {
+        rules = ruleSet({ ask: ['Bash(touch:*)'] });
+        await run('auto', 'touch made.txt');
+        return 'c1';
+      },
+      'sandbox-escape': async () => {
+        host.shellSandbox = true;
+        const created = await service.createSession();
+        await service.setApprovalMode(created.id, 'auto');
+        await service.send(created.id, 'go');
+        await vi.waitUntil(() => streams.length === 1, { timeout: 5000, interval: 5 });
+        streams[0].write(
+          frame({
+            type: 'tool_use',
+            tools: [
+              {
+                id: 'c1',
+                name: 'bash_execute',
+                arguments: JSON.stringify({ command: 'wc -l notes.txt', cwd: root, unsandboxed: true }),
+              },
+            ],
+          })
+        );
+        streams[0].write(frame('[DONE]'));
+        return 'c1';
+      },
+      loop: async () => {
+        const created = await service.createSession();
+        await service.setApprovalMode(created.id, 'auto');
+        await service.send(created.id, 'go');
+        await vi.waitUntil(() => streams.length === 1, { timeout: 5000, interval: 5 });
+        streams[0].write(
+          frame({
+            type: 'tool_use',
+            tools: ['c1', 'c2', 'c3'].map(id => ({
+              id,
+              name: 'bash_execute',
+              arguments: JSON.stringify({ command: 'touch again.txt', cwd: root }),
+            })),
+          })
+        );
+        streams[0].write(frame('[DONE]'));
+        return 'c3';
+      },
+    };
+
+    it('has a driven call for every code the critical table classes as asks', () => {
+      const asks = APPROVAL_REASON_CODES.filter(code => CRITICALITY[code] === 'asks' && code !== 'interactive');
+      expect(Object.keys(ASKS_IN_AUTO).sort()).toEqual([...asks].sort());
+    });
+
+    it.each(Object.keys(ASKS_IN_AUTO))(
+      'asks in Approve for me for %s, and for no code the table says runs',
+      async code => {
+        const id = await ASKS_IN_AUTO[code]();
+        const { entry } = await askedAndLogged(id);
+        expect(entry.askedFor).toContain(code);
+        expect((entry.askedFor ?? []).filter(each => CRITICALITY[each] === 'runs')).toEqual([]);
+      }
+    );
+
+    it('refuses a refused command in Approve for me, as the table says', async () => {
+      await run('auto', 'sudo ls');
+      const denied = await awaitCall('c1', 'denied');
+      expect(denied.approval?.decidedBy).toMatchObject({ kind: 'floor' });
+      expect(CRITICALITY.refused).toBe('refuses');
     });
 
     it('leaves context-only codes out of askedFor when a critical check stopped Approve for me', async () => {

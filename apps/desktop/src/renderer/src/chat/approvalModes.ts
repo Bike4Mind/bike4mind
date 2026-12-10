@@ -1,3 +1,4 @@
+import type { ApprovalReasonCode } from '@shared/approvalReasons';
 import type { ChatApprovalMode } from '@shared/chat';
 
 /**
@@ -50,7 +51,7 @@ export const APPROVAL_MODE_OPTIONS: readonly ApprovalModeOption[] = [
  * What "Approve for me" asks about every time: one phrase per hard-floor reason code (the codes of
  * `permissions/hardFloor.ts`, kept complete by ApprovalChoice.test.tsx).
  */
-export const APPROVAL_ALWAYS_ASK: Readonly<Record<string, string>> = {
+export const APPROVAL_ALWAYS_ASK: Readonly<Partial<Record<ApprovalReasonCode, string>>> = {
   'protected-location': 'a command that reaches a location Desktop protects',
   'settings-write-unfollowable': 'a command that may write permission or hook settings',
   'protected-unresolved': 'a write while Desktop cannot resolve a protected folder',

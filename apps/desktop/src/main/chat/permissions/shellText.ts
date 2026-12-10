@@ -1,15 +1,64 @@
+import type { ApprovalPart } from '../tools/types';
+import { commandWords, gitSubcommandIndex } from './commandWords';
+
+/** Shell keywords and grouping words that can open a part without being its program (`then npm publish`). */
+const LEADING_KEYWORDS = /^(?:(?:then|do|else|elif|if|while|until|!|\{)(?:\s+|$))+/;
+
 /**
  * A text-level split of a shell command the scan could not read (parse failure, deadline, or longer
- * than the scan accepts), so the floor and the user's ask and deny rules can still see each part.
- * It knows nothing of quoting or nesting: a part may carry a stray quote, so callers also try the
- * quote-stripped form. It over-matches on purpose, since a false hit only asks.
+ * than the scan accepts), so the floor and the user's ask rules can still see each part. It knows
+ * nothing of quoting: a quoted `;` splits too, and a part may carry a stray quote, so callers also
+ * try the quote-stripped form. A false part can only make a call ask, never run or be refused:
+ * rules.ts turns a deny rule that names only a text part into an ask.
  */
 export function unreadShellParts(script: string): string[] {
   return script
+    .replace(/\\\r?\n/g, ' ')
     .split(/&&|\|\||\$\(|[;&|\n`()]/)
-    .map(part => part.trim())
+    .map(part => part.trim().replace(LEADING_KEYWORDS, ''))
     .filter(part => part.length > 0);
 }
 
 /** `part` as the shell would read it once its quotes and backslashes are removed. */
 export const withoutQuotes = (part: string): string => part.replace(/["'\\]/g, '');
+
+/**
+ * A part as the readable path names it to a rule: leading assignments and wrappers (`env X=1`, `nice`,
+ * `command`) dropped, and git's global options (`git -C . push`) stepped past to the subcommand.
+ */
+export function normalizedPart(part: string): string {
+  const { invoked } = commandWords(withoutQuotes(part));
+  const subcommand = gitSubcommandIndex(invoked);
+  const words = subcommand > 1 ? ['git', ...invoked.slice(subcommand)] : invoked;
+  return words.join(' ');
+}
+
+const SHELLS: ReadonlySet<string> = new Set(['sh', 'bash', 'zsh', 'dash', 'ksh', 'fish']);
+
+/** The script an `eval` or a shell's `-c` runs, as text, or null when `words` is neither. */
+export function nestedScript(words: readonly string[]): string | null {
+  if (words[0] === 'eval') return words.slice(1).join(' ');
+  if (!SHELLS.has(words[0] ?? '')) return null;
+  const option = words.findIndex((word, index) => index > 0 && /^-[a-z]*c[a-z]*$/.test(word));
+  return option > 0 ? words.slice(option + 1).join(' ') : null;
+}
+
+/**
+ * What a rule sees of an unreadable script beside the whole of it: each text part as written and as the
+ * readable path would name it (see normalizedPart). None is coverable, so no allow rule covers the script.
+ */
+export function unreadPartEntries(script: string): ApprovalPart[] {
+  const seen = new Set<string>([script]);
+  const entries: ApprovalPart[] = [];
+  for (const part of unreadShellParts(script)) {
+    for (const [text, words] of [
+      [part, withoutQuotes(part)],
+      [normalizedPart(part), normalizedPart(part)],
+    ]) {
+      if (text.length === 0 || seen.has(text)) continue;
+      seen.add(text);
+      entries.push({ text, pattern: text, coverable: false, words, fromText: true });
+    }
+  }
+  return entries;
+}
