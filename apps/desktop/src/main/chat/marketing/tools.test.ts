@@ -252,7 +252,7 @@ describe('marketing tools', () => {
       expect(text).not.toContain('demo@acme-notes.test');
     });
 
-    it('stops the app and redacts the credentials when sign-in fails', async () => {
+    it('keeps the app running for the run and redacts the credentials when sign-in fails', async () => {
       grant.brand = testBrand({
         run: { start: 'pnpm dev', url: TEST_APP_URL },
         login: { kind: 'form', path: '/login', userEnv: 'APP_USER', passwordEnv: 'APP_PASSWORD' },
@@ -266,8 +266,9 @@ describe('marketing tools', () => {
       const message = await failure.catch((error: Error) => error.message);
       expect(message).not.toContain(PASSWORD);
       expect(message).not.toContain(root);
-      expect(background.kill).toHaveBeenCalledWith('proc-1', 'session-1');
-      expect(grant.state.bootedProcessId).toBeUndefined();
+      expect(message).toContain(`The app is still running at ${TEST_APP_URL}`);
+      expect(background.kill).not.toHaveBeenCalled();
+      expect(grant.state.bootedProcessId).toBe('proc-1');
     });
 
     it('refuses sign-in when a credential is missing, naming only the variable', async () => {
@@ -280,7 +281,7 @@ describe('marketing tools', () => {
 
       await expect(run('marketing_boot_app', {})).rejects.toThrow(/APP_PASSWORD/);
       expect(vi.mocked(performFormLogin)).not.toHaveBeenCalled();
-      expect(background.kill).toHaveBeenCalledWith('proc-1', 'session-1');
+      expect(background.kill).not.toHaveBeenCalled();
     });
 
     describe('email-code login', () => {
@@ -325,14 +326,15 @@ describe('marketing tools', () => {
         expect(text).not.toContain(EMAIL);
       });
 
-      it('stops the app and redacts the email when sign-in fails', async () => {
+      it('keeps the app running and redacts the email when sign-in fails', async () => {
         vi.mocked(performEmailCodeLogin).mockRejectedValue(new Error(`Login failed for ${EMAIL}`));
 
         const message = await run('marketing_boot_app', {}).catch((error: Error) => error.message);
 
         expect(message).toMatch(/Login failed/);
         expect(message).not.toContain(EMAIL);
-        expect(background.kill).toHaveBeenCalledWith('proc-1', 'session-1');
+        expect(message).toContain('still running');
+        expect(background.kill).not.toHaveBeenCalled();
       });
 
       it('refuses sign-in when the email variable is missing, naming only the variable', async () => {
@@ -342,7 +344,7 @@ describe('marketing tools', () => {
           'Sign-in is set up but APP_EMAIL is not set in .env or .env.local.'
         );
         expect(vi.mocked(performEmailCodeLogin)).not.toHaveBeenCalled();
-        expect(background.kill).toHaveBeenCalledWith('proc-1', 'session-1');
+        expect(background.kill).not.toHaveBeenCalled();
       });
     });
 
@@ -472,6 +474,15 @@ describe('marketing tools', () => {
         aspect: '9:16',
       });
       expect(JSON.parse(text)).toMatchObject({ video: 'out/9x16.mp4', poster: 'out/9x16.jpg', durationMs: 20_000 });
+    });
+
+    it('says the paths are relative to the run folder and names the exact files', async () => {
+      const text = await run('marketing_render', { composition_dir: 'comp-9x16', aspect: '9:16' });
+
+      const { paths } = JSON.parse(text) as { paths: string };
+      expect(paths).toContain('Relative to the run folder, not to comp-9x16');
+      expect(paths).toContain(join(runFolder, 'out', '9x16.mp4'));
+      expect(paths).toContain(join(runFolder, 'out', '9x16.jpg'));
     });
 
     it('refuses an absolute or parent-relative composition path before rendering', async () => {

@@ -242,15 +242,6 @@ function approvedCommandRunner(marketing: MarketingToolContext): RunCommand {
   };
 }
 
-async function stopApp(context: ToolContext, grant: MarketingGrant, processId: string): Promise<void> {
-  delete grant.state.bootedProcessId;
-  try {
-    await context.background?.kill(processId, grant.sessionId);
-  } catch {
-    console.warn(`MARKETING: could not stop the app process ${processId}`);
-  }
-}
-
 type BrandLogin = MarketingGrant['brand']['login'];
 
 function missingEnvError(names: readonly string[], env: Record<string, string | undefined>): MarketingToolError | null {
@@ -293,8 +284,11 @@ async function performLogin(
   });
 }
 
-/** Signs in as the brand file's login says; the credential values never reach the result or an error. */
-async function signIn(marketing: MarketingToolContext, context: ToolContext, processId: string): Promise<boolean> {
+/**
+ * Signs in as the brand file's login says; the credential values never reach the result or an error.
+ * A failed sign-in leaves the app running (the run's teardown stops it) so the run can still use it.
+ */
+async function signIn(marketing: MarketingToolContext, context: ToolContext): Promise<boolean> {
   const { grant } = marketing;
   const login = grant.brand.login;
   if (login.kind === 'none') return false;
@@ -307,8 +301,11 @@ async function signIn(marketing: MarketingToolContext, context: ToolContext, pro
     await performLogin(await requirePage(context), login, env, grant.brand.run.url, context.signal);
     return true;
   } catch (error) {
-    await stopApp(context, grant, processId);
-    throw new MarketingToolError(await scrub(error, grant, secrets));
+    const reason = await scrub(error, grant, secrets);
+    throw new MarketingToolError(
+      `${reason}\nThe app is still running at ${grant.brand.run.url}, signed out. Open its pages with ` +
+        'browser_navigate: sign in there if a page needs it, or capture pages that need no sign-in.'
+    );
   }
 }
 
@@ -343,7 +340,7 @@ export const marketingBootApp = marketingTool(
       signal: context.signal,
     });
     grant.state.bootedProcessId = started.processId;
-    const signedIn = await signIn(marketing, context, started.processId);
+    const signedIn = await signIn(marketing, context);
     return `The app is running at ${started.url}${signedIn ? ' and signed in' : ''}. Open its pages with browser_navigate, then capture them with marketing_capture.`;
   }
 );
@@ -443,7 +440,8 @@ const renderInput = z.object({ composition_dir: runPathSchema, aspect: z.enum(AS
 export const marketingRender = marketingTool(
   schema(
     'marketing_render',
-    'Check, then render one Hyperframes composition in the run folder to out/<aspect>.mp4 with a poster frame. ' +
+    'Check, then render one Hyperframes composition to out/<aspect>.mp4 with a poster frame, both in the run ' +
+      "folder's own out/ folder (not inside the composition folder). " +
       'Its check counts as a check; only a render that passed the check and started uses one of the renders.',
     {
       composition_dir: { type: 'string', description: 'The composition folder, relative to the run folder.' },
@@ -473,9 +471,14 @@ export const marketingRender = marketingTool(
     } catch (error) {
       throw new MarketingToolError(`${messageOf(error)}\n${budgetLine(grant)}`);
     }
+    const video = toRunRelative(grant, cut.videoPath);
+    const poster = toRunRelative(grant, cut.posterPath);
     return JSON.stringify({
-      video: toRunRelative(grant, cut.videoPath),
-      poster: toRunRelative(grant, cut.posterPath),
+      video,
+      poster,
+      paths:
+        `Relative to the run folder, not to ${parsed.composition_dir}: the files are ${cut.videoPath} and ` +
+        `${cut.posterPath}. Pass "${video}" and "${poster}" to marketing_save_draft as they are.`,
       durationMs: cut.durationMs,
       bytes: cut.bytes,
       budget: budgetLine(grant),

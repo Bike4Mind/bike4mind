@@ -578,6 +578,59 @@ describe('performEmailCodeLogin', () => {
     await expect(performEmailCodeLogin(harness.page, harness.input)).rejects.toThrow('still on the login page');
   });
 
+  it('waits for an app that leaves the code page only after its verify request answers', async () => {
+    let pollsAfterCode = 0;
+    const harness = setup({
+      deliver: codeMail(),
+      sleep: async ms => {
+        harness.clock.advance(ms);
+        if (harness.page.submits < 2) return;
+        pollsAfterCode += 1;
+        if (pollsAfterCode === 4) harness.page.url = `${APP_URL}/notes`;
+      },
+    });
+    vi.mocked(harness.page.press).mockImplementation(async () => {
+      harness.page.submits += 1;
+      harness.page.url = `${APP_URL}/login/verify`;
+      if (harness.page.submits === 1)
+        harness.mailbox.messages.push({ ...codeMail(), Created: harness.clock.now() + 1000 });
+    });
+
+    await performEmailCodeLogin(harness.page, harness.input);
+
+    expect(pollsAfterCode).toBe(4);
+    expect(harness.sleep).toHaveBeenLastCalledWith(PAGE_POLL_INTERVAL_MS, expect.any(AbortSignal));
+  });
+
+  it('says what the page showed when it never leaves the code page', async () => {
+    const harness = setup();
+    vi.mocked(harness.page.press).mockImplementation(async () => {
+      harness.page.submits += 1;
+      harness.page.url = `${APP_URL}/login/verify`;
+      if (harness.page.submits === 1) harness.mailbox.messages.push({ ...codeMail(), Created: START + 1000 });
+    });
+    vi.mocked(harness.page.snapshot).mockImplementation(async () => ({
+      url: harness.page.url,
+      title: 'Sign in',
+      text: `Invalid code for ${EMAIL}`,
+      truncated: false,
+      model: {
+        url: harness.page.url,
+        title: 'Sign in',
+        capturedAt: '2026-12-07T00:00:00.000Z',
+        blocks: [],
+        actions: CODE_FORM,
+        claims: [],
+        truncated: false,
+      },
+    }));
+
+    const error = await failureOf(performEmailCodeLogin(harness.page, harness.input));
+
+    expect(error.message).toMatch(/still on the login page 90 s after entering the code; it showed "Invalid code for/);
+    expect(error.message).not.toContain(EMAIL);
+  });
+
   it('stops polling when the signal aborts', async () => {
     const controller = new AbortController();
     let sleeps = 0;

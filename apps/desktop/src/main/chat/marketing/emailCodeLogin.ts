@@ -95,7 +95,6 @@ async function waitOnApp<T>(
   const budgetMs = input.pageReadyMs ?? DEFAULT_PAGE_READY_MS;
   const deadline = (input.deadline ?? AbortSignal.timeout)(budgetMs);
   const bound = AbortSignal.any([input.signal, deadline]);
-  const sleep = input.sleep ?? delay;
   for (;;) {
     const snapshot = await page.snapshot(LOGIN_SNAPSHOT_CHARS);
     if (!sameOrigin(snapshot.url, loginUrl)) throw new Error("Login failed: the login page left the app's own origin");
@@ -115,13 +114,58 @@ async function waitOnApp<T>(
         `Login failed: no ${wait.what} on the login page after ${budgetMs / 1000} s; the page at ${at.origin}${at.pathname} showed ${pageExcerpt(snapshot)}`
       );
     }
-    try {
-      await sleep(PAGE_POLL_INTERVAL_MS, bound);
-    } catch (error) {
-      input.signal.throwIfAborted();
-      if (!deadline.aborted) throw error;
-    }
+    await pollPause(input, deadline, bound);
+  }
+}
+
+/** One poll interval; a deadline cutting it short is the caller's to report, an abort is thrown. */
+async function pollPause(input: EmailCodeLoginInput, deadline: AbortSignal, bound: AbortSignal): Promise<void> {
+  try {
+    await (input.sleep ?? delay)(PAGE_POLL_INTERVAL_MS, bound);
+  } catch (error) {
     input.signal.throwIfAborted();
+    if (!deadline.aborted) throw error;
+  }
+  input.signal.throwIfAborted();
+}
+
+async function excerptOf(page: BrowserPage): Promise<string> {
+  try {
+    return pageExcerpt(await page.snapshot(LOGIN_SNAPSHOT_CHARS));
+  } catch {
+    return 'nothing that could be read';
+  }
+}
+
+/**
+ * Waits for the app to leave the login and code pages once the code is submitted. Network quiet
+ * right after the submit says nothing: the verify request may not have started yet, and a dev
+ * server compiles its route on first use, so the url is polled instead.
+ */
+async function waitForLanding(
+  page: BrowserPage,
+  input: EmailCodeLoginInput,
+  signInPaths: ReadonlySet<string>
+): Promise<void> {
+  const budgetMs = input.pageReadyMs ?? DEFAULT_PAGE_READY_MS;
+  const deadline = (input.deadline ?? AbortSignal.timeout)(budgetMs);
+  const bound = AbortSignal.any([input.signal, deadline]);
+  for (;;) {
+    if (!signInPaths.has(pathOf(page.currentUrl()))) return;
+    if (deadline.aborted) {
+      throw new Error(
+        `Login failed: still on the login page ${budgetMs / 1000} s after entering the code; it showed ${await excerptOf(page)}`
+      );
+    }
+    await pollPause(input, deadline, bound);
+  }
+}
+
+function pathOf(url: string): string {
+  try {
+    return new URL(url).pathname;
+  } catch {
+    return '';
   }
 }
 
@@ -345,9 +389,5 @@ async function signInWithCode(
   }
   await page.press('Enter');
   await page.settle(LOGIN_SETTLE_MS);
-
-  const landed = new URL(page.currentUrl()).pathname;
-  if (landed === new URL(loginUrl).pathname || landed === new URL(codePage.url).pathname) {
-    throw new Error('Login failed: still on the login page');
-  }
+  await waitForLanding(page, input, new Set([pathOf(loginUrl), pathOf(codePage.url)]));
 }
