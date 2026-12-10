@@ -123,6 +123,36 @@ vi.mock('@bike4mind/database', () => ({
     },
   },
 }));
+// settleVoiceHold imports these from their own modules: hand it the root mock's objects, as before.
+vi.mock('@bike4mind/db-core', async importOriginal => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  withTransaction: (await import('@bike4mind/database')).withTransaction,
+}));
+vi.mock('@bike4mind/database/models/auth/SessionModel', async importOriginal => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  sessionRepository: (await import('@bike4mind/database')).sessionRepository,
+}));
+vi.mock('@bike4mind/database/models/auth/UserModel', async importOriginal => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  userRepository: (await import('@bike4mind/database')).userRepository,
+}));
+vi.mock('@bike4mind/database/models/billing/CreditTransactionModel', async importOriginal => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  creditTransactionRepository: (await import('@bike4mind/database')).creditTransactionRepository,
+}));
+vi.mock('@bike4mind/database/models/billing/UsageEventModel', async importOriginal => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  usageEventRepository: (await import('@bike4mind/database')).usageEventRepository,
+}));
+vi.mock('@bike4mind/database/models/billing/exchangeAttribution', async importOriginal => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  warmExchangeAttribution: (await import('@bike4mind/database')).warmExchangeAttribution,
+}));
+vi.mock('@bike4mind/database/models/billing/newAccountSpendCapAdapters', async importOriginal => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  // The root mock has none, so the settle path sees none, as before.
+  newAccountSpendCapAdapters: undefined,
+}));
 
 import { adminSettingsRepository } from '@bike4mind/database';
 import { func } from './voiceSessionEnded';

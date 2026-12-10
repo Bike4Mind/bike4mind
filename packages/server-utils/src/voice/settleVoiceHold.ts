@@ -4,17 +4,15 @@ import {
   ELEVENLABS_AGENT_USD_PER_MINUTE,
   type ISpendFreezeRepository,
 } from '@bike4mind/common';
-import {
-  creditTransactionRepository,
-  newAccountSpendCapAdapters,
-  sessionRepository,
-  usageEventRepository,
-  userRepository,
-  warmExchangeAttribution,
-  withTransaction,
-} from '@bike4mind/database';
+import { creditTransactionRepository } from '@bike4mind/database/models/billing/CreditTransactionModel';
+import { newAccountSpendCapAdapters } from '@bike4mind/database/models/billing/newAccountSpendCapAdapters';
+import { sessionRepository } from '@bike4mind/database/models/auth/SessionModel';
+import { usageEventRepository } from '@bike4mind/database/models/billing/UsageEventModel';
+import { userRepository } from '@bike4mind/database/models/auth/UserModel';
+import { warmExchangeAttribution } from '@bike4mind/database/models/billing/exchangeAttribution';
+import { withTransaction } from '@bike4mind/db-core';
 import { Logger } from '@bike4mind/observability';
-import { creditService } from '@bike4mind/services';
+import * as creditService from '@bike4mind/services/creditService';
 import { spendFreezeSubjectForRequest } from '../billing/spendFreezeSubject';
 import { creditsForElapsed, realtimeCreditsFloor } from './voiceSessionLimits';
 

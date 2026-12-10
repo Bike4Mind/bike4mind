@@ -370,6 +370,8 @@ const HOT_ROUTES: Array<[string, string[], FirstUseAllowance[]?]> = [
   ['apps/client/pages/api/user-api-keys/index.ts', []],
   ['apps/client/pages/api/usage/index.ts', []],
   ['apps/client/pages/api/referrals/summary.ts', []],
+  // Starting a realtime voice call: its load time is time the caller waits before the call connects.
+  ['apps/client/pages/api/voice/realtime/sessions.ts', []],
   // Shared modules that many routes import for one helper: the pinned fetch and the LLM backends load at first use.
   ['packages/server-utils/src/utils/ssrfProtection.ts', []],
   ['packages/server-utils/src/services/operationsModelService.ts', []],

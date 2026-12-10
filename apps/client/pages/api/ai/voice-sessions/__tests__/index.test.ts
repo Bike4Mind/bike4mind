@@ -69,6 +69,45 @@ vi.mock('@bike4mind/database', () => ({
     personalSpendSince: async () => [],
   },
 }));
+// settleVoiceHold imports these from their own modules: hand it the root mock's objects, as before.
+vi.mock('@bike4mind/db-core', async importOriginal => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  withTransaction: (await import('@bike4mind/database')).withTransaction,
+}));
+vi.mock('@bike4mind/database/models/auth/SessionModel', async importOriginal => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  sessionRepository: (await import('@bike4mind/database')).sessionRepository,
+}));
+vi.mock('@bike4mind/database/models/auth/UserModel', async importOriginal => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  userRepository: (await import('@bike4mind/database')).userRepository,
+}));
+vi.mock('@bike4mind/database/models/billing/CreditTransactionModel', async importOriginal => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  creditTransactionRepository: (await import('@bike4mind/database')).creditTransactionRepository,
+}));
+vi.mock('@bike4mind/database/models/billing/UsageEventModel', async importOriginal => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  // The root mock has none, so the settle path sees none, as before.
+  usageEventRepository: undefined,
+}));
+vi.mock('@bike4mind/database/models/billing/exchangeAttribution', async importOriginal => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  warmExchangeAttribution: (await import('@bike4mind/database')).warmExchangeAttribution,
+}));
+vi.mock('@bike4mind/database/models/billing/newAccountSpendCapAdapters', async importOriginal => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  newAccountSpendCapAdapters: (await import('@bike4mind/database')).newAccountSpendCapAdapters,
+}));
+// The route's own freeze check stays real; only the caps reserveVoiceHold runs come from the root mock.
+vi.mock('@bike4mind/services/creditService', async importOriginal => {
+  const { creditService } = await import('@bike4mind/services');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    assertNewAccountSpendWithinCap: creditService.assertNewAccountSpendWithinCap,
+    assertInterventionSpendAllowed: creditService.assertInterventionSpendAllowed,
+  };
+});
 
 vi.mock('@bike4mind/services', () => ({
   apiKeyService: { getEffectiveApiKey: (...a: unknown[]) => mockGetEffectiveApiKey(...a) },

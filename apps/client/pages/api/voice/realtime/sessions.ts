@@ -9,24 +9,22 @@
  * stale hold sweep. The gates below mirror ../../v1/voice/sessions/index.ts and must stay in
  * step with it.
  */
-import {
-  adminSettingsRepository,
-  agentRepository,
-  fabFileRepository,
-  projectRepository,
-  sessionRepository,
-  spendFreezeRepository,
-} from '@bike4mind/database';
+import { adminSettingsRepository } from '@bike4mind/database/models/infra/ops/AdminSettingsModel';
+import { agentRepository } from '@bike4mind/database/models/ai/AgentModel';
+import { fabFileRepository } from '@bike4mind/database/models/content/FabFileModel';
+import { projectRepository } from '@bike4mind/database/models/content/ProjectModel';
+import { sessionRepository } from '@bike4mind/database/models/auth/SessionModel';
+import { spendFreezeRepository } from '@bike4mind/database/models/billing/SpendFreezeModel';
 import { CONVERSATIONAL_VOICE_MODEL_ID, insufficientCreditsError } from '@bike4mind/common';
 import { assertSpendNotFrozen } from '@bike4mind/services/creditService';
 import {
   billedOrganizationIdForFreeze,
   spendFreezeSubjectForRequest,
 } from '@bike4mind/server-utils/billing/spendFreezeSubject';
-import { getSettingsMap, getSettingsValue } from '@bike4mind/utils';
+import { getSettingsMap, getSettingsValue } from '@bike4mind/utils/settings';
 import { estimateElevenLabsConversationalCost } from '@bike4mind/voice';
 import { baseApi } from '@server/middlewares/baseApi';
-import { createModelAdmission } from '@bike4mind/server-utils/billing/meterPlatformCompletion';
+import { createModelAdmission } from '@bike4mind/server-utils/billing/modelAdmission';
 import {
   BadGatewayError,
   BadRequestError,
@@ -147,9 +145,9 @@ const handler = baseApi({ auth: 'jwtOnly' }).post<Request>(async (req, res) => {
   // The credit hold lives on a notebook, so a call started outside one gets its own. Made only
   // now, so a refused call leaves no empty notebook behind.
   if (!session) {
-    // Loaded only on this branch: it is the heaviest import here and most calls start in a notebook.
-    const { sessionService } = await import('@bike4mind/services');
-    session = await sessionService.createSession(
+    // Loaded only on this branch: most calls start in a notebook.
+    const { createSession } = await import('@bike4mind/services/sessionService/create');
+    session = await createSession(
       user,
       { name: 'Voice call' },
       {

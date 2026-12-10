@@ -30,28 +30,28 @@ vi.mock('@server/middlewares/baseApi', () => {
   };
   return { baseApi: () => chain };
 });
-vi.mock('@bike4mind/database', () => ({
-  adminSettingsRepository: {},
-  agentRepository: {},
-  fabFileRepository: {},
-  projectRepository: {},
-  spendFreezeRepository: {},
+vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', () => ({ adminSettingsRepository: {} }));
+vi.mock('@bike4mind/database/models/ai/AgentModel', () => ({ agentRepository: {} }));
+vi.mock('@bike4mind/database/models/content/FabFileModel', () => ({ fabFileRepository: {} }));
+vi.mock('@bike4mind/database/models/content/ProjectModel', () => ({ projectRepository: {} }));
+vi.mock('@bike4mind/database/models/billing/SpendFreezeModel', () => ({ spendFreezeRepository: {} }));
+vi.mock('@bike4mind/database/models/auth/SessionModel', () => ({
   sessionRepository: { findByIdAndUserId: h.findSession, countActiveVoiceSessionsByUserId: h.activeCalls },
 }));
-vi.mock('@bike4mind/services', () => ({ sessionService: { createSession: h.createSession } }));
+vi.mock('@bike4mind/services/sessionService/create', () => ({ createSession: h.createSession }));
 vi.mock('@bike4mind/services/creditService', () => ({ assertSpendNotFrozen: h.frozen }));
 vi.mock('@bike4mind/server-utils/billing/spendFreezeSubject', () => ({
   billedOrganizationIdForFreeze: () => null,
   spendFreezeSubjectForRequest: () => ({}),
 }));
-vi.mock('@bike4mind/utils', () => ({
+vi.mock('@bike4mind/utils/settings', () => ({
   getSettingsMap: vi.fn().mockResolvedValue({}),
   getSettingsValue: (name: string) => h.settings[name],
 }));
 vi.mock('@bike4mind/voice', () => ({
   estimateElevenLabsConversationalCost: () => ({ creditsToReserve: 100 }),
 }));
-vi.mock('@bike4mind/server-utils/billing/meterPlatformCompletion', () => ({
+vi.mock('@bike4mind/server-utils/billing/modelAdmission', () => ({
   createModelAdmission: vi.fn(async () => ({ assert: h.admissionAssert })),
 }));
 vi.mock('@bike4mind/server-utils/voice/settleVoiceHold', () => ({
