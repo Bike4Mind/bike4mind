@@ -406,6 +406,125 @@ const sourceQueueUrls = new sst.Linkable('sourceQueueUrls', {
   }),
 });
 
+// Frontend server grants attached as a customer-managed policy (WebServerOpsPolicy below) rather than inlined.
+// IAM caps the sum of a role's inline policies at 10,240 bytes, and every resource ARN in them carries the stage
+// name, so a longer stage name alone can push the inline policy over. A managed policy has its own 6,144-character
+// cap. Put new grants here; the budgets for both are pinned in infra/__tests__/webServerRolePolicySize.test.ts.
+const webServerOpsPermissions = [
+  {
+    // Image content moderation: /api/chat?wait=true and /api/opti run the tool loop
+    // inline in this Lambda, so the image_generation/edit_image tools' moderation gate calls
+    // DetectModerationLabels here. Without this the gate fails closed and breaks image gen.
+    actions: ['rekognition:DetectModerationLabels'],
+    resources: ['*'],
+  },
+  {
+    actions: [
+      'transcribe:StartTranscriptionJob',
+      'transcribe:GetTranscriptionJob',
+      'transcribe:ListTranscriptionJobs',
+      'transcribe:DeleteTranscriptionJob',
+    ],
+    resources: ['*'],
+  },
+  {
+    actions: [
+      'cloudtrail:LookupEvents',
+      'cloudtrail:GetTrail',
+      'cloudtrail:DescribeTrails',
+      'cloudtrail:GetTrailStatus',
+      'cloudtrail:GetEventSelectors',
+      'config:DescribeConfigRules',
+      'config:GetComplianceSummaryByConfigRule',
+      'config:GetComplianceDetailsByConfigRule',
+      'config:DescribeConfigurationRecorders',
+      'config:DescribeDeliveryChannels',
+    ],
+    resources: ['*'],
+  },
+  {
+    // Invoked by name through the lambdaFunctionNames Linkable: admin "Run now" for the attack
+    // simulation and model discovery, QuestMaster node dispatch, the admin test email, and
+    // React artifact transpilation. The other functions this Lambda invokes (mcpHandler,
+    // remoteMcpHandler, the two import-complete functions) are linked to the frontend and carry their
+    // own invoke grant.
+    actions: ['lambda:InvokeFunction'],
+    resources: [
+      attackSimulationFunction.arn,
+      modelDiscoveryFunction.arn,
+      cloudSecurityScanFunction.arn,
+      agentExecutor.arn,
+      emailSendSubscription.nodes.function.apply(fn => fn.arn),
+      reactArtifactTranspiler.arn,
+    ],
+  },
+  {
+    // Read-only account-level summary used by CloudSecurityScan to verify root MFA status.
+    actions: ['iam:GetAccountSummary'],
+    resources: ['*'],
+  },
+  {
+    // Cloud Security Scan: S3 baseline controls (public access block + encryption check).
+    actions: ['s3:ListAllMyBuckets', 's3:GetBucketPublicAccessBlock', 's3:GetEncryptionConfiguration'],
+    resources: ['*'],
+  },
+  {
+    // Cloud Security Scan: open security group detection.
+    actions: ['ec2:DescribeSecurityGroups'],
+    resources: ['*'],
+  },
+  {
+    // Cloud Security Scan: IAM users without MFA (credential report) + wildcard policy detection.
+    actions: ['iam:GenerateCredentialReport', 'iam:GetCredentialReport', 'iam:ListPolicies', 'iam:GetPolicyVersion'],
+    resources: ['*'],
+  },
+  {
+    // Cloud Security Scan: Secrets Manager rotation check.
+    actions: ['secretsmanager:ListSecrets'],
+    resources: ['*'],
+  },
+  {
+    // Admin DLQ "View logs": finds the Lambda consumers of a source queue. ListEventSourceMappings
+    // has no resource-level permissions, so it cannot be scoped. GetFunctionConfiguration is
+    // granted per consumer by dlqConsumerLogsPolicy below and per dead-letter rule target in
+    // infra/webDlqFunctionLogs.ts.
+    actions: ['lambda:ListEventSourceMappings'],
+    resources: ['*'],
+  },
+  {
+    // CloudFront cache invalidation for What's New modal edit/delete
+    actions: ['cloudfront:CreateInvalidation'],
+    resources: [
+      $interpolate`arn:${aws.getPartitionOutput().partition}:cloudfront::${aws.getCallerIdentityOutput().accountId}:distribution/${router.distributionID}`,
+    ],
+  },
+  {
+    // Read-only CloudFront GetDistribution access used by WAF Traffic/Logs Insights
+    // to retrieve the WebACL ARN attached to the Router distribution.
+    // Scoped to the Router distribution specifically: the only distribution queried for WebACL ARN discovery.
+    actions: ['cloudfront:GetDistribution'],
+    resources: [
+      $interpolate`arn:${aws.getPartitionOutput().partition}:cloudfront::${aws.getCallerIdentityOutput().accountId}:distribution/${router.distributionID}`,
+    ],
+  },
+  {
+    // Read-only CloudWatch metrics for the WAF Traffic panel and the incident view; neither action is resource-scopable.
+    actions: ['cloudwatch:GetMetricData', 'cloudwatch:ListMetrics'],
+    resources: ['*'],
+  },
+  ...wafReadPermissions,
+  // Incident view: lists this stage's alarms by name prefix.
+  { actions: ['cloudwatch:DescribeAlarms'], resources: ['*'] },
+  // Incident view: reads the router WebACL's rules and the size of each IP set they reference.
+  { actions: ['wafv2:GetWebACL'], resources: [wafQueryWebAclArn] },
+  {
+    actions: ['wafv2:GetIPSet'],
+    resources: [
+      $interpolate`arn:${aws.getPartitionOutput().partition}:wafv2:us-east-1:${aws.getCallerIdentityOutput().accountId}:global/ipset/*/*`,
+    ],
+  },
+];
+
 // Coupled to the `next` version in apps/client/package.json. next >=16.3.8 keys the response
 // cache by a scoped route-cache key; OpenNext <4.1.7 seeds and looks up the bare pathname, so
 // every prerendered route misses and runs its handler in the Lambda (e.g. /serwist/sw.js 500s).
@@ -497,84 +616,7 @@ export const web = new sst.aws.Nextjs(
         resources: ['*'],
       },
       {
-        // Image content moderation: /api/chat?wait=true and /api/opti run the tool loop
-        // inline in this Lambda, so the image_generation/edit_image tools' moderation gate calls
-        // DetectModerationLabels here. Without this the gate fails closed and breaks image gen.
-        actions: ['rekognition:DetectModerationLabels'],
-        resources: ['*'],
-      },
-      {
-        actions: [
-          'transcribe:StartTranscriptionJob',
-          'transcribe:GetTranscriptionJob',
-          'transcribe:ListTranscriptionJobs',
-          'transcribe:DeleteTranscriptionJob',
-        ],
-        resources: ['*'],
-      },
-      {
-        actions: [
-          'cloudtrail:LookupEvents',
-          'cloudtrail:GetTrail',
-          'cloudtrail:DescribeTrails',
-          'cloudtrail:GetTrailStatus',
-          'cloudtrail:GetEventSelectors',
-          'config:DescribeConfigRules',
-          'config:GetComplianceSummaryByConfigRule',
-          'config:GetComplianceDetailsByConfigRule',
-          'config:DescribeConfigurationRecorders',
-          'config:DescribeDeliveryChannels',
-        ],
-        resources: ['*'],
-      },
-      {
-        // Invoked by name through the lambdaFunctionNames Linkable: admin "Run now" for the attack
-        // simulation and model discovery, QuestMaster node dispatch, the admin test email, and
-        // React artifact transpilation. The other functions this Lambda invokes (mcpHandler,
-        // remoteMcpHandler, the two import-complete functions) are linked above and carry their
-        // own invoke grant.
-        actions: ['lambda:InvokeFunction'],
-        resources: [
-          attackSimulationFunction.arn,
-          modelDiscoveryFunction.arn,
-          cloudSecurityScanFunction.arn,
-          agentExecutor.arn,
-          emailSendSubscription.nodes.function.apply(fn => fn.arn),
-          reactArtifactTranspiler.arn,
-        ],
-      },
-      {
         actions: ['events:PutEvents'],
-        resources: ['*'],
-      },
-      {
-        // Read-only account-level summary used by CloudSecurityScan to verify root MFA status.
-        actions: ['iam:GetAccountSummary'],
-        resources: ['*'],
-      },
-      {
-        // Cloud Security Scan — S3 baseline controls (public access block + encryption check).
-        actions: ['s3:ListAllMyBuckets', 's3:GetBucketPublicAccessBlock', 's3:GetEncryptionConfiguration'],
-        resources: ['*'],
-      },
-      {
-        // Cloud Security Scan — open security group detection.
-        actions: ['ec2:DescribeSecurityGroups'],
-        resources: ['*'],
-      },
-      {
-        // Cloud Security Scan — IAM users without MFA (credential report) + wildcard policy detection.
-        actions: [
-          'iam:GenerateCredentialReport',
-          'iam:GetCredentialReport',
-          'iam:ListPolicies',
-          'iam:GetPolicyVersion',
-        ],
-        resources: ['*'],
-      },
-      {
-        // Cloud Security Scan — Secrets Manager rotation check.
-        actions: ['secretsmanager:ListSecrets'],
         resources: ['*'],
       },
       {
@@ -597,46 +639,6 @@ export const web = new sst.aws.Nextjs(
           'sqs:SendMessage',
         ],
         resources: [stageQueueArns, ...(dlqAlarmHandlerDlq ? [dlqAlarmHandlerDlq.arn] : [])],
-      },
-      {
-        // Admin DLQ "View logs": finds the Lambda consumers of a source queue. ListEventSourceMappings
-        // has no resource-level permissions, so it cannot be scoped. GetFunctionConfiguration is
-        // granted per consumer by dlqConsumerLogsPolicy below and per dead-letter rule target in
-        // infra/webDlqFunctionLogs.ts.
-        actions: ['lambda:ListEventSourceMappings'],
-        resources: ['*'],
-      },
-      {
-        // CloudFront cache invalidation for What's New modal edit/delete
-        actions: ['cloudfront:CreateInvalidation'],
-        resources: [
-          $interpolate`arn:aws:cloudfront::${aws.getCallerIdentityOutput().accountId}:distribution/${router.distributionID}`,
-        ],
-      },
-      {
-        // Read-only CloudFront GetDistribution access used by WAF Traffic/Logs Insights
-        // to retrieve the WebACL ARN attached to the Router distribution.
-        // Scoped to the Router distribution specifically — the only distribution queried for WebACL ARN discovery.
-        actions: ['cloudfront:GetDistribution'],
-        resources: [
-          $interpolate`arn:aws:cloudfront::${aws.getCallerIdentityOutput().accountId}:distribution/${router.distributionID}`,
-        ],
-      },
-      {
-        // Read-only CloudWatch metrics for the WAF Traffic panel and the incident view; neither action is resource-scopable.
-        actions: ['cloudwatch:GetMetricData', 'cloudwatch:ListMetrics'],
-        resources: ['*'],
-      },
-      ...wafReadPermissions,
-      // Incident view: lists this stage's alarms by name prefix.
-      { actions: ['cloudwatch:DescribeAlarms'], resources: ['*'] },
-      // Incident view: reads the router WebACL's rules and the size of each IP set they reference.
-      { actions: ['wafv2:GetWebACL'], resources: [wafQueryWebAclArn] },
-      {
-        actions: ['wafv2:GetIPSet'],
-        resources: [
-          $interpolate`arn:${aws.getPartitionOutput().partition}:wafv2:us-east-1:${aws.getCallerIdentityOutput().accountId}:global/ipset/*/*`,
-        ],
       },
       ...providerFederation.permissions,
       // The dispatcher for callable functions: it stores data files and signs the runtime's read links. The bucket
@@ -891,6 +893,13 @@ export const dlqConsumerFunctionArns = [
 ].flatMap(subscription => (subscription ? [subscription.nodes.function.arn] : []));
 
 if (web.nodes.server) {
+  const webServerOpsPolicy = new aws.iam.Policy('WebServerOpsPolicy', {
+    policy: aws.iam.getPolicyDocumentOutput({ statements: webServerOpsPermissions }).json,
+  });
+  new aws.iam.RolePolicyAttachment('WebServerOpsPolicyAttachment', {
+    role: web.nodes.server.nodes.role.name,
+    policyArn: webServerOpsPolicy.arn,
+  });
   const dlqConsumerLogsPolicy = new aws.iam.Policy('WebDlqConsumerLogsPolicy', {
     policy: aws.iam.getPolicyDocumentOutput({
       statements: [{ actions: ['lambda:GetFunctionConfiguration'], resources: dlqConsumerFunctionArns }],
