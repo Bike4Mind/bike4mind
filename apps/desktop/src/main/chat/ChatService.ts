@@ -10501,10 +10501,9 @@ export class ChatService {
    * The mode is read from the store by the caller rather than from the session captured when
    * the turn started, so a user who lowers it mid-reply is obeyed by the very next tool call.
    *
-   * A hard-floor call (hardFloor.ts) never reaches here. An irreversible call is asked in every mode
-   * because there is nothing to undo it with. An `askInFull` call is asked in Ask mode and Full access
-   * and settled in Approve for me by the checks in `awaitApproval` (floor, ask rule, repeat guard,
-   * sandbox escape): the tool could not check it, or its risk is someone else's, as with a signed-in site.
+   * A hard-floor call (hardFloor.ts) never reaches here, and an irreversible call is asked in every
+   * mode: there is nothing to undo it with. 'full' runs everything else, which is the rule of 'auto'
+   * minus its ask for a run outside the sandbox.
    *
    * 'auto' (Approve for me) runs a call unless the hard floor, an ask rule, the repeat-call guard, an irreversible step
    * or a run outside the sandbox holds it; `awaitApproval` decides that after this returns false, since
@@ -10517,10 +10516,10 @@ export class ChatService {
     prompt: ApprovalPrompt,
     stuck: boolean
   ): boolean {
-    if (prompt.irreversible || prompt.askInFull) return false;
+    if (prompt.irreversible) return false;
     if (mode === 'ask') return false;
     if (mode === 'full') return true;
-    if (stuck || prompt.askInAuto) return false;
+    if (stuck || prompt.askInAuto || prompt.askInFull) return false;
     const directories = prompt.always ? askedDirectories(prompt.always, mode) : [];
     return (this.deps.approvals?.uncoveredDirectories(sessionId, directories) ?? directories).length === 0;
   }

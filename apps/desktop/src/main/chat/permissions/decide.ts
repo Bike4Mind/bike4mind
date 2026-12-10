@@ -39,7 +39,7 @@ export type Effect = (typeof EFFECTS)[number];
 /** A mode's answer for an effect: run it, ask the user, or let the judge weigh it. */
 export type ModeAnswer = 'allow' | 'ask' | 'judge' | 'deny';
 
-const GUARDED = { ask: 'ask', auto: 'judge', full: 'allow' } as const;
+const GUARDED = { ask: 'ask', auto: 'allow', full: 'allow' } as const;
 const EVERY_MODE_ASKS = { ask: 'ask', auto: 'ask', full: 'ask' } as const;
 
 /** The whole mode policy: one row per effect. */
@@ -52,9 +52,9 @@ export const MODE_TABLE: Readonly<Record<Effect, Readonly<Record<ChatApprovalMod
   discard: GUARDED,
   'foreign-code': GUARDED,
   guarded: GUARDED,
-  unverifiable: { ask: 'ask', auto: 'judge', full: 'ask' },
-  consent: EVERY_MODE_ASKS,
-  escape: EVERY_MODE_ASKS,
+  unverifiable: GUARDED,
+  consent: GUARDED,
+  escape: { ask: 'ask', auto: 'ask', full: 'allow' },
   protected: EVERY_MODE_ASKS,
   irreversible: EVERY_MODE_ASKS,
   refused: { ask: 'deny', auto: 'deny', full: 'deny' },

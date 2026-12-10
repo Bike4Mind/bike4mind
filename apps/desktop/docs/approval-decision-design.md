@@ -82,9 +82,8 @@ today's prompt into its input) and `decideShadow.ts` (runs both orders side by s
 
 A reason belongs to the script, not to a sub-command, so one reason anywhere switches the whole
 script from step 8 to step 9. Which reasons stop which mode is decided per call inside
-`shellApproval`, read again by the floor (`stopCodes.full`), again by the judge
-(`JUDGED_FULL_STOPS`) and again when the card is worded (`modeAskReason`,
-`fullAccessStopReasons`). Three comments ask that these stay in sync. A change to one layer has to
+`shellApproval`, read again by the floor (`stopCodes.full`) and again when the card is worded
+(`modeAskReason`, `fullAccessStopReasons`). Comments ask that these stay in sync. A change to one layer has to
 be re-derived against the others, which is where the recent fixes went.
 
 ## 3. The model
@@ -291,7 +290,6 @@ gains a step and an effect per part and keeps the code as the finer label beneat
 | `irreversible` | the `irreversible` effect |
 | `allowOnce` | `once` on the part |
 | `repeatSafe` | the `read` effect |
-| `onlyTheAppMayAnswer`, `JUDGED_FULL_STOPS` | gone: the `judge` cells of the table |
 | `autoApproves`, `modeCovers`, `decideParts` | gone: `decide` |
 | `modeAskReason`, `fullAccessStopReasons`, `stoppingCodes` | gone: the card and the log read the asked parts |
 | `unchecked` | kept as a diagnostic for the log; no decision reads it |

@@ -241,19 +241,10 @@ describe('ChatService approval record', () => {
     expect(bashExecute.run).toHaveBeenCalledTimes(2);
   });
 
-  it('does not reuse an unsigned chat allowance for signing in full', async () => {
+  it('runs a signing commit in full without asking, whatever the chat allowance covered', async () => {
     await signAfterAllowance('full');
-    const second = await vi.waitUntil(() => calls('c2', 'awaiting-approval')[0] ?? calls('c2', 'done')[0], {
-      timeout: 5000,
-      interval: 10,
-    });
-    expect(second.status).toBe('awaiting-approval');
-    expect(second.approvalDetail).toContain('commit.gpgsign');
-    expect(second.approvalOnceOnly).toBe(true);
-    expect(bashExecute.run).toHaveBeenCalledTimes(1);
-    approvals.resolve(second.approvalId!, { decision: 'once' });
-    const done = await awaitCall('c2', 'done');
-    expect(done.approval?.decidedBy).toEqual({ kind: 'user', answer: 'once' });
+    const second = await awaitCall('c2', 'done');
+    expect(second.approval).toMatchObject({ outcome: 'allowed', asked: false });
     expect(bashExecute.run).toHaveBeenCalledTimes(2);
   });
 
@@ -475,13 +466,12 @@ describe('ChatService approval record', () => {
       expect(entry.approval.askedBecause).toContain('Reaches a location Desktop protects');
     });
 
-    it('names why it asked about a command Desktop could not read, on the card too', async () => {
+    it('runs a command Desktop could not read without asking in full', async () => {
       vi.spyOn(shellScanner, 'scanShell').mockResolvedValue(null);
       await run('full', 'ls notes.txt');
-      const { card, entry } = await askedAndLogged('c1');
-      expect(card.approvalDetail).toContain('Could not read this command');
-      expect(entry.approval.askedBecause).toContain('Could not read this command');
-      expect(entry.approval.askedBecause).toContain('This tool asks in every mode. Tool checks:');
+      const done = await awaitCall('c1', 'done');
+      expect(done.approval).toMatchObject({ outcome: 'allowed', asked: false });
+      expect(calls('c1', 'awaiting-approval')).toHaveLength(0);
     });
 
     it('adds no Full access reason in ask mode', async () => {

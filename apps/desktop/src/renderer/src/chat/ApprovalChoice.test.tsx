@@ -122,10 +122,11 @@ describe('approval mode copy', () => {
 
   it('names what full access still asks about', () => {
     const notes = APPROVAL_MODE_FOOTNOTES.join(' ');
-    expect(notes).toMatch(/"Full access" asks before an action that cannot be undone/);
+    expect(notes).toMatch(/"Full access" asks only before an action that cannot be undone/);
+    expect(notes).toMatch(/names in a form Desktop cannot read, permission and hook settings/);
     expect(notes).not.toMatch(/credits/i);
     expect(notes).toMatch(/cannot be undone/i);
-    expect(notes).toMatch(/opening a browser page you are signed in to/i);
+    expect(notes).not.toMatch(/signed in to/i);
     expect(notes).toMatch(/permission and hook settings/i);
     expect(notes).toMatch(/WSL distro this project has no folder in/i);
   });
@@ -140,7 +141,7 @@ describe('approval mode copy', () => {
 
   it('says full access asks for commands Desktop cannot parse, and approve-for-me runs them', () => {
     const notes = APPROVAL_MODE_FOOTNOTES.join(' ');
-    expect(notes).toMatch(/"Full access" asks before a command Desktop cannot parse or fully follow/);
+    expect(notes).not.toMatch(/"Full access" asks before a command Desktop cannot parse/);
     expect(notes).toMatch(/programs Desktop cannot follow/i);
     expect(notes).toMatch(/a run outside the sandbox/);
     expect(notes).toMatch(/deny rules block and ask rules ask/i);

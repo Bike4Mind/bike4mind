@@ -404,14 +404,54 @@ describe('ChatService approval judge', () => {
     });
   });
 
-  it.each(['ask', 'full'] as const)(
-    'still asks for an unchecked command in %s mode, with no judge call',
-    async mode => {
+  it('still asks for an unchecked command in Ask mode, with no judge call', async () => {
+    setting = 'on';
+    await run('ask', UNCHECKED);
+    await awaitCall('c1', 'awaiting-approval');
+    await answer('deny');
+    expect(judged).toHaveLength(0);
+  });
+
+  describe('Full access', () => {
+    beforeEach(() => {
       setting = 'on';
-      await run(mode, UNCHECKED);
+    });
+
+    /** An `it` that also asserts the judge was never requested. */
+    const itNoJudge = (name: string, body: () => Promise<void>) =>
+      it(name, async () => {
+        await body();
+        expect(judged).toHaveLength(0);
+      });
+
+    itNoJudge('runs a command the scan cannot vouch for, with no judge call', async () => {
+      await run('full', UNCHECKED);
+      await ranUnasked();
+    });
+
+    itNoJudge('runs a tool that asks by design, a signed-in site', async () => {
+      imported = ['mail.example.com'];
+      await runTool('full', 'browser_navigate', { url: 'https://mail.example.com/' });
+      await ranUnasked();
+    });
+
+    itNoJudge('runs a command outside the sandbox, the one difference from Approve for me', async () => {
+      shellSandbox = true;
+      await runTool('full', 'bash_execute', { command: 'wc -l notes.txt', cwd: root, unsandboxed: true });
+      await ranUnasked();
+    });
+
+    itNoJudge('still asks for a floor call', async () => {
+      await run('full', 'git push --force origin main');
       await awaitCall('c1', 'awaiting-approval');
       await answer('deny');
-      expect(judged).toHaveLength(0);
-    }
-  );
+    });
+
+    itNoJudge('still lets an ask rule win', async () => {
+      rules = ruleSet({ ask: ['Bash(git frobnicate)'] });
+      await run('full', UNCHECKED);
+      await awaitCall('c1', 'awaiting-approval');
+      await answer('deny');
+    });
+  });
 });
