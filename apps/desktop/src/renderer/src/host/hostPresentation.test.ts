@@ -89,6 +89,20 @@ describe('hostActions', () => {
       },
       ['reviewHostKey', 'remove'],
     ],
+    [
+      'retrying past an unknown host key',
+      {
+        status: 'reconnecting',
+        attempt: 2,
+        nextRetryAt: NOW,
+        lastFailure: {
+          kind: 'sshFailed',
+          detail: 'Host key verification failed.',
+          stderrTail: 'No ED25519 host key is known for devbox and you have requested strict checking.\n',
+        },
+      },
+      ['reviewHostKey', 'reconnect', 'disconnect', 'uninstall'],
+    ],
   ])('%s', (_name, state, expected) => {
     expect(hostActions(remote(state), '2.0.0')).toEqual(expected);
   });
@@ -367,7 +381,7 @@ describe('retryFailure', () => {
     detail: 'ssh: Could not resolve hostname devbox',
     stderrTail: 'ssh: Could not resolve hostname devbox: nodename nor servname provided',
   } as const;
-  const blip = { kind: 'lost', detail: 'The host stopped answering', stderrTail: '' } as const;
+  const timedOut = { kind: 'lost', detail: 'connect timed out after 60000 ms', stderrTail: '' } as const;
 
   it.each<[string, HostConnectionState, boolean]>([
     ['a later retry', { status: 'reconnecting', attempt: 2, nextRetryAt: NOW, lastFailure: unresolved }, true],
@@ -377,16 +391,13 @@ describe('retryFailure', () => {
       true,
     ],
     ['the first retry', { status: 'reconnecting', attempt: 1, nextRetryAt: NOW, lastFailure: unresolved }, false],
-    [
-      'a dropped connection with no stderr',
-      { status: 'reconnecting', attempt: 3, nextRetryAt: NOW, lastFailure: blip },
-      false,
-    ],
+    ['a connect that timed out', { status: 'reconnecting', attempt: 3, nextRetryAt: NOW, lastFailure: timedOut }, true],
     ['a retry with no failure recorded', { status: 'reconnecting', attempt: 3, nextRetryAt: NOW }, false],
     ['a disconnected host', { status: 'offline', reason: 'disconnected', lastSeenAt: null }, false],
     ['a failed host, which shows its own block', { status: 'failed', failure: unresolved }, false],
   ])('for %s: %s', (_name, state, shown) => {
-    expect(retryFailure(state)).toEqual(shown ? unresolved : null);
+    const recorded = state.status === 'reconnecting' || state.status === 'offline' ? state.lastFailure : undefined;
+    expect(retryFailure(state)).toEqual(shown ? recorded : null);
   });
 });
 

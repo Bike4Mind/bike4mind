@@ -372,22 +372,25 @@ export class HostLink {
   private lose(detail: string): void {
     this.options.log(`HOST ${this.options.hostId}: connection lost: ${detail}`);
     this.dropControl();
-    this.fail({ retry: true, failure: { kind: 'lost', detail, stderrTail: '' } });
+    // A drop says no more than Reconnecting does, and is often a sleep or wake the next try fixes.
+    this.fail({ retry: true, failure: { kind: 'lost', detail, stderrTail: '' } }, { record: false });
   }
 
-  private fail(outcome: ConnectOutcome): void {
+  /** `record`: whether the failure is kept on the retrying state, for the user to see why. */
+  private fail(outcome: ConnectOutcome, { record = true } = {}): void {
     if (!outcome.retry) {
       this.setState(outcome.state);
       return;
     }
     this.attempt += 1;
     const { failure } = outcome;
-    // lose() has already logged a dropped connection.
-    if (failure.kind !== 'lost') {
+    // lose() has already logged its drop.
+    if (record) {
       this.options.log(
         `HOST ${this.options.hostId}: attempt ${this.attempt} failed: ${failure.kind}: ${failure.detail}`
       );
     }
+    const lastFailure = record ? { lastFailure: failure } : {};
     const { tuning } = this.options;
     const delay = backoffDelay(this.attempt, tuning.backoff, this.options.random);
     // Armed even with no network: a short drop the online poll never saw must not strand the host.
@@ -404,13 +407,8 @@ export class HostLink {
     }
     this.setState(
       this.attempt > tuning.offlineAfterAttempts
-        ? { status: 'offline', reason: 'unreachable', lastSeenAt: this.lastSeenAt, lastFailure: failure }
-        : {
-            status: 'reconnecting',
-            attempt: this.attempt,
-            nextRetryAt: this.options.now() + delay,
-            lastFailure: failure,
-          }
+        ? { status: 'offline', reason: 'unreachable', lastSeenAt: this.lastSeenAt, ...lastFailure }
+        : { status: 'reconnecting', attempt: this.attempt, nextRetryAt: this.options.now() + delay, ...lastFailure }
     );
   }
 

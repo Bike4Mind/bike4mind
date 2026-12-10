@@ -81,8 +81,10 @@ function setUp(options: SetUpOptions = {}) {
   const accountListeners = new Set<(account: HostAccount) => void>();
   const wakeListeners = new Set<() => void>();
   const onlineListeners = new Set<() => void>();
+  const logs: string[] = [];
   const manager = new ConnectionManager({
     client: CLIENT,
+    log: message => logs.push(message),
     account: {
       current: () => account,
       onChanged: listener => {
@@ -120,6 +122,7 @@ function setUp(options: SetUpOptions = {}) {
     host,
     manager,
     history,
+    logs,
     state,
     setAccount(next: HostAccount) {
       account = next;
@@ -301,9 +304,12 @@ describe('ConnectionManager: connection states', () => {
       detail: 'ssh: Could not resolve hostname devbox',
       stderrTail: 'ssh: Could not resolve hostname devbox: nodename nor servname provided\n',
     };
-    const { state, manager } = setUp({ failures: [failure('sshFailed'), resolveFailure] });
+    const { state, manager, logs } = setUp({ failures: [failure('sshFailed'), resolveFailure] });
     await vi.advanceTimersByTimeAsync(1_000);
     expect(state()).toMatchObject({ status: 'reconnecting', attempt: 2, lastFailure: resolveFailure });
+    // One line per attempt, without the stderr tail.
+    expect(logs).toContain(`HOST devbox: attempt 2 failed: sshFailed: ${resolveFailure.detail}`);
+    expect(logs.join('\n')).not.toContain('nodename');
 
     manager.disconnect('devbox');
     expect(state()).not.toHaveProperty('lastFailure');
@@ -403,6 +409,8 @@ describe('ConnectionManager: connection states', () => {
     host.silent = true;
     await vi.advanceTimersByTimeAsync(TUNING.heartbeatMs + TUNING.requestTimeoutMs);
     expect(state()).toMatchObject({ status: 'reconnecting', attempt: 1 });
+    // A drop says no more than Reconnecting does, so it records no failure to show.
+    expect(state()).not.toHaveProperty('lastFailure');
     expect(host.connections[0].closedBy).toBe('client');
 
     host.silent = false;
