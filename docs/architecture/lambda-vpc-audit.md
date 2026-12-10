@@ -131,7 +131,6 @@ The four handlers declared in `infra/queues.ts` whose source is generated outsid
 | `apps/workers/src/cron/revenueSnapshot.handler` | `infra/cron.ts` | MongoDB; linked: `allSecrets` | Yes | Connects to MongoDB. |
 | `apps/workers/src/cron/scheduler.handler` | `infra/cron.ts` | MongoDB; linked: `allSecrets`, `researchEngineQueue`, `fabFileBucket`, `generatedImagesBucket` | Yes | Connects to MongoDB. |
 | `apps/workers/src/cron/secretRotationNotifier.handler` | `infra/cron.ts` | MongoDB; linked: `allSecrets` | Yes | Connects to MongoDB. Retires the expired JWT previous key and posts the quarterly access-review reminder. |
-| `apps/workers/src/cron/securityScanScheduler.handler` | `infra/cron.ts` | MongoDB; linked: `allSecrets` | Yes | Connects to MongoDB. |
 | `apps/workers/src/cron/sideAppHealthAlerts.handler` | `infra/sideAppHealthAlerts.ts` | MongoDB; linked: `allSecrets` | Yes | Connects to MongoDB. |
 | `apps/workers/src/cron/signupBaselineReport.handler` | `infra/cron.ts` | MongoDB; linked: `allSecrets` | Yes | Connects to MongoDB. |
 | `apps/workers/src/cron/signupDomainHoldTriage.handler` | `infra/cron.ts` | MongoDB; linked: `allSecrets` | Yes | Connects to MongoDB. |
@@ -229,5 +228,4 @@ The four handlers declared in `infra/queues.ts` whose source is generated outsid
 | `apps/workers/src/s3/objectCreated.func` | `infra/queues.ts` | MongoDB; linked: `allSecrets`, `websocketApi`, `fabFileChunkQueue`, `fabFileBucket` | Yes | Connects to MongoDB. |
 | `apps/workers/src/security/alertProcessor.handler` | `infra/securityAlerts.ts` | MongoDB; linked: `eventBus`, `allSecrets` | Yes | Connects to MongoDB. |
 | `apps/workers/src/security/attackSimulation/runner.handler` | `infra/cron.ts` | MongoDB; linked: `allSecrets` | Yes | Connects to MongoDB. |
-| `apps/workers/src/security/cloudScan.handler` | `infra/cron.ts` | MongoDB; linked: `allSecrets` | Yes | Connects to MongoDB. |
 | `apps/workers/src/security/secretsAtRestUnwrapProbe.handler` | `infra/secretsAtRestKeyAccess.ts` | KMS `Decrypt` through the NAT; linked: `SECRET_DATA_KEY_WRAPPED` | Yes | Proves a VPC-attached function reaches KMS and records `Decrypt` latency; kept in the VPC because that is the path under test. Manual invoke only. |

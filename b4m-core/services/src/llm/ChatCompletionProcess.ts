@@ -315,6 +315,7 @@ import {
 } from './systemPromptSources';
 import { buildSystemPromptText, type SystemPromptTextDisclosure } from './systemPromptDisclosure';
 import { buildViewRegistryAdminMessages } from './viewRegistryPrompt';
+import { formatDateContext } from './alwaysOnPromptFloor';
 import { vetPreauthorizedLakeIds } from '../dataLakeService/vetPreauthorizedLakeIds';
 import { vetReaderConsentDatalakeTags } from './vetReaderConsentDatalakeTags';
 import {
@@ -378,7 +379,6 @@ import {
   withCallableFunctions,
   HELP_CENTER_PROMPT,
   ABSTENTION_PROMPT,
-  DATE_CONTEXT_PREFIX,
   ELISION_WARNING,
   CONTEXT_WINDOW_SAFETY_BUFFER_TOKENS,
   DATA_LAKE_TOOL_NAMES,
@@ -4450,17 +4450,9 @@ export class ChatCompletionProcess {
       // preview - reads were absent/erratic across minute boundaries). Day granularity
       // keeps the prefix byte-stable for a full day (busts only at local midnight), mirroring
       // the daily-salt pattern already used for telemetry (dateKey = new Date().toISOString().split('T')[0]).
-      const now = new Date();
-      const dateFormatOptions: Intl.DateTimeFormatOptions = {
-        weekday: 'long',
-        year: 'numeric',
-        month: 'long',
-        day: 'numeric',
-        ...(userTimezone && { timeZone: userTimezone }),
-      };
       const dateTimeContext = {
         role: 'system' as const,
-        content: `${DATE_CONTEXT_PREFIX}${now.toLocaleDateString('en-US', dateFormatOptions)}`,
+        content: formatDateContext(new Date(), userTimezone),
       };
       logger.debug(`🕐 Date context (tz=${userTimezone || 'server'}): ${dateTimeContext.content}`);
 
@@ -4509,6 +4501,7 @@ export class ChatCompletionProcess {
 
       // Extracted so the overflow-guard safety net below can rebuild with a trimmed
       // history without duplicating this (long, order-sensitive) system/context block.
+      // Keep alwaysOnPromptFloor.ts in sync when a source here starts shipping on every turn.
       const taggedContextMessages = buildTaggedContextMessages({
         dateContext: [dateTimeContext], // Always provide current date/time awareness
         extraContext: extraContextMessages, // Extra context messages from external sources, at the top
