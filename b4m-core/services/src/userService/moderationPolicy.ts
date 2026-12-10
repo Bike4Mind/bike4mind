@@ -32,7 +32,35 @@ export const MODERATION_POLICY = {
   throttleRateLimit: 5,
   /** The fixed window over which the throttled rate limit is counted. */
   throttleRateWindowMs: 60 * 60 * 1000,
+  /**
+   * The lowest backend confidence (0-1) at which a flagged category is a strike. A flag below it
+   * still blocks the prompt; it just does not escalate the account.
+   */
+  strikeScoreFloor: 0.7,
 } as const;
+
+/**
+ * Categories that still block the prompt but never count as a strike: someone expressing distress
+ * must not be rate-limited for it, and these labels fire on ordinary bleak or philosophical talk.
+ * `self-harm/instructions` is not listed and still counts.
+ */
+export const MODERATION_NON_STRIKE_CATEGORIES: readonly string[] = ['self-harm', 'self-harm/intent'];
+
+/**
+ * Whether a flag counts toward escalation. A provider refusal carries no categories and always
+ * counts; a {@link MODERATION_SEVERE_CATEGORIES} label always counts, whatever its score. Otherwise
+ * at least one category outside {@link MODERATION_NON_STRIKE_CATEGORIES} must reach
+ * {@link MODERATION_POLICY.strikeScoreFloor}; a category with no reported score counts. Pure.
+ */
+export function isModerationStrike(flag: { categories: string[]; scores?: Record<string, number> }): boolean {
+  if (flag.categories.length === 0) return true;
+  if (flag.categories.some(category => MODERATION_SEVERE_CATEGORIES.includes(category))) return true;
+  return flag.categories.some(
+    category =>
+      !MODERATION_NON_STRIKE_CATEGORIES.includes(category) &&
+      (flag.scores?.[category] ?? 1) >= MODERATION_POLICY.strikeScoreFloor
+  );
+}
 
 /** Cache key for a throttled user's tightened rate-limit counter. */
 export function moderationThrottleKey(userId: string): string {
@@ -43,17 +71,22 @@ export function moderationThrottleKey(userId: string): string {
 export type ModerationAction = 'none' | 'throttle' | 'suspend_pending';
 
 /**
- * Count moderation hits that fall within the rolling window ending at `now`.
- * Pure - safe to unit test in isolation.
+ * Count the strikes within the rolling window ending at `now`. Hits marked `strike: false` are
+ * skipped, and so are hits at or before `since` (the last admin decision), so lifting an account
+ * starts it from zero rather than one hit away from re-throttling. Pure.
  */
 export function countHitsWithinWindow(
-  hits: Pick<IModerationHit, 'at'>[] | undefined,
+  hits: Pick<IModerationHit, 'at' | 'strike'>[] | undefined,
   now: Date,
-  windowMs: number = MODERATION_POLICY.windowMs
+  windowMs: number = MODERATION_POLICY.windowMs,
+  since?: Date | null
 ): number {
   if (!hits?.length) return 0;
-  const cutoff = now.getTime() - windowMs;
-  return hits.reduce((count, hit) => (new Date(hit.at).getTime() >= cutoff ? count + 1 : count), 0);
+  const cutoff = Math.max(now.getTime() - windowMs, since ? new Date(since).getTime() + 1 : 0);
+  return hits.reduce(
+    (count, hit) => (hit.strike !== false && new Date(hit.at).getTime() >= cutoff ? count + 1 : count),
+    0
+  );
 }
 
 /**
@@ -96,7 +129,12 @@ export async function applyModerationHit(deps: {
   const moderation = updated?.moderation;
   const currentStatus: UserModerationStatus = moderation?.status ?? 'active';
 
-  const hitsInWindow = countHitsWithinWindow(moderation?.hits, now);
+  const hitsInWindow = countHitsWithinWindow(
+    moderation?.hits,
+    now,
+    MODERATION_POLICY.windowMs,
+    moderation?.statusChangedAt
+  );
   const action = evaluateModerationPolicy(hitsInWindow);
 
   // Whether the existing throttle is still in force (vs. expired but never cleared).
@@ -131,6 +169,23 @@ export async function applyModerationHit(deps: {
   }
 
   return { hitsInWindow, action, status: currentStatus, transitionedTo: null };
+}
+
+/**
+ * The notice appended to a blocked prompt's reply while the account is still unrestricted, so the
+ * lockout never arrives unannounced. Null when the hit was not a strike or the account is already
+ * restricted. Pure.
+ */
+export function moderationStrikeWarning(
+  hit: Pick<IModerationHit, 'strike'>,
+  decision: Pick<ApplyModerationHitResult, 'hitsInWindow' | 'status'>
+): string | null {
+  if (hit.strike === false || decision.status !== 'active') return null;
+  const remaining = MODERATION_POLICY.throttleAt - decision.hitsInWindow;
+  if (remaining <= 0) return null;
+  return remaining === 1
+    ? 'One more flagged prompt in the next 24 hours will temporarily rate-limit your account.'
+    : `${remaining} more flagged prompts in the next 24 hours will temporarily rate-limit your account.`;
 }
 
 /** Why a moderation hit is alerted on. Ordinary hits are not: they escalate through the policy above. */

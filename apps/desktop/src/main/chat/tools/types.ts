@@ -508,6 +508,11 @@ export interface ToolContext {
   approvedKey?: string;
   /** Whether the user said "always" to this key in this conversation. Absent outside the chat loop. */
   isStanding?(key: string): boolean;
+  /**
+   * What the user typed in this conversation, oldest first. Never page content, tool output, an
+   * attachment or a skill body: a tool that treats a site as named by the user reads only this.
+   */
+  userText?(): Promise<readonly string[]>;
 }
 
 /**
@@ -828,6 +833,11 @@ export interface ApprovalPrompt {
    * project, a read of a `.env` file, or a write to protected settings.
    */
   askInAuto?: true;
+  /**
+   * Set on a signed-in-site card when the user's own typed messages name that site (the host). The tool still
+   * reports the ask; ChatService decides in Approve for me whether that naming waives it.
+   */
+  namedSite?: string;
   /**
    * Repeating this exact call is not a sign the model is stuck: it only observes (a read-only shell
    * command, or `sleep N && <read-only command>` polling), so the repeat-call guard leaves it alone.

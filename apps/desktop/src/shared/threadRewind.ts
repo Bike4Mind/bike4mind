@@ -1,5 +1,6 @@
 import type { ChatMessage, ChatToolCall } from './chat';
 import { modelEditSummary } from './modelEdit';
+import { RUN_HERE_PREAMBLE } from './runHere';
 
 /**
  * Rewinding a thread: editing a sent prompt (which drops it and every turn after it) and
@@ -50,6 +51,16 @@ export function isTypedPrompt(
     !message.sideChatOf &&
     !message.boundary
   );
+}
+
+/**
+ * Whether the user wrote this text, for a decision that trusts it (a site they named, a session they
+ * mentioned). Stricter than isTypedPrompt: a skill's expanded body and a run-here suggestion, whose
+ * text the model wrote, are not theirs. Content, not a flag: a run-here task can merge into a queued
+ * typed message on its way in.
+ */
+export function isUserAuthored(message: ChatMessage): boolean {
+  return isTypedPrompt(message) && !message.skill && !message.content.includes(RUN_HERE_PREAMBLE);
 }
 
 /**

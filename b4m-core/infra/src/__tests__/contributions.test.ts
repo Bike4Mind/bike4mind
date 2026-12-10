@@ -134,7 +134,7 @@ describe('partitionContributedQueues', () => {
     ['a core queue name', { name: 'imageGenerationQueue' }],
     ['a core DLQ name as its DLQ', { dlqName: 'imageGenerationDLQ' }],
     ['a core name in env form', { name: 'mongodbUri' }],
-    ['a core queue in another casing', { name: 'imageGenerationQUEUE' }],
+    ['a core queue in another casing', { name: 'imageGENERATIOnQueue' }],
     ['a contributed secret in env form', { name: 'exampleApiToken' }],
     ['a core DLQ label', { label: 'image-generation' }],
     ['an alarm-only core label', { label: 'fab-file-moderation' }],

@@ -42,6 +42,9 @@ class B4MApplication : Application() {
         AgentRunNotifications.createChannel(this)
         FcmClient.initialize(this)
         mutableGraph.value = AppGraph(this, environments.current())
+        // Left behind by a process that died with a lake file open. Here rather than in the UI, which a rotation
+        // re-creates while an external app may still be reading one of these files.
+        mutableGraph.value?.sweepLakeTempLeftovers()
         // A share the system stopped (an update, a reboot) carries on once the app runs again.
         val graph = mutableGraph.value
         scope.launch {

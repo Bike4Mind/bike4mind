@@ -31,7 +31,7 @@ Watches are manual: they do not send automatic alerts, run an AI assessment, cha
 
 Watches are available only to full administrators, because a watch shows each member's credits and suspension state. Delegated permissions such as `support:read` or `users:moderate` do not open, create or change a watch. Every change requires an audit reason.
 
-The Users tab is the primary interface for administering user accounts on the Bike4Mind platform. It is a single server-driven table with search, filters, built-in views, column sorting, grouping by email domain, and CSV export. The header shows the total number of accounts and how many were active this week.
+The Users tab is the primary interface for administering user accounts on the Bike4Mind platform. It is a single server-driven table with search, filters, built-in views, column sorting, grouping by email domain, and CSV export. The header shows the total number of accounts and how many were seen this week: accounts that took any signed-in action in the last 7 days, staff and test accounts included. This is a different count from weekly active users (WAU) on the Analytics page, which counts only accounts that made an AI request and leaves out staff and test accounts.
 
 The view, filters, sort, grouping, page, and page size are kept in the URL, so reloading the page or sharing the link restores the same list. The search text is not put in the URL, because it often holds an email address.
 

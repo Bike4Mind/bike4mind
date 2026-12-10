@@ -42,12 +42,13 @@ const appTheme = extendTheme({ ...getThemeConfig() });
 const queryClient = new QueryClient();
 const sendMessage = async () => {};
 
-const Reply = ({ text, status }: { text: string; status: string }) => (
+const Reply = ({ text, status, search }: { text: string; status: string; search?: string }) => (
   <QueryClientProvider client={queryClient}>
     <CssVarsProvider theme={appTheme}>
       <PromptReplies
         messageData={{ id: 'quest-r3', sessionId: 'session-1', replies: [text], status } as never}
         onSendMessage={sendMessage}
+        search={search}
       />
     </CssVarsProvider>
   </QueryClientProvider>
@@ -112,4 +113,24 @@ describe('PromptReplies keeps an approved image through completion when the repl
       expect(screen.getByTestId('reply-image-loaded')).toBeTruthy();
     }
   );
+});
+
+describe('PromptReplies search highlighting', () => {
+  it('marks a match in a heading, list item and bold text', () => {
+    const text = '# zebra facts\n\n- a zebra crossing\n\nA **zebra** runs.';
+    const { container } = render(<Reply text={text} status="done" search="zebra" />);
+    expect(container.querySelector('h1 mark')).toHaveTextContent('zebra');
+    expect(container.querySelector('li mark')).toHaveTextContent('zebra');
+    expect(container.querySelector('strong mark')).toHaveTextContent('zebra');
+  });
+
+  it('keeps an approved image mounted when the search term changes', () => {
+    const text = 'Here is the chart.\n\n![chart](https://example.com/c.png)\n\nIt shows growth.';
+    const { rerender, container } = render(<Reply text={text} status="done" />);
+    fireEvent.click(screen.getByTestId('reply-image-load-btn'));
+    const img = screen.getByTestId('reply-image-loaded');
+    rerender(<Reply text={text} status="done" search="chart" />);
+    expect(screen.getByTestId('reply-image-loaded')).toBe(img);
+    expect(container.querySelector('mark')).toHaveTextContent('chart');
+  });
 });

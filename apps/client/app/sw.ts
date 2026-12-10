@@ -60,7 +60,7 @@ const serwist = new Serwist({
 // the *response* URL - and a Response served from a cache (or any `respondWith`) has no
 // fragment. Serwist's `defaultCache` matches `/_next/static/**.js`, so if the SW answers
 // the worker-entrypoint fetch, the `#params=` config is stripped and the worker aborts
-// with "Uncaught Error: Missing worker bootstrap config" (breaks the OptiHashi solver race
+// with "Uncaught Error: Missing worker bootstrap config" (breaks the premium solver race
 // and the pyodide runner in prod, where the SW is active; dev has no SW so it works).
 //
 // Do NOT `respondWith` here - even a NetworkOnly response drops the fragment. Running

@@ -139,6 +139,24 @@ describe('everySessionRules', () => {
     ]);
   });
 
+  it('derives a rule for the one signed-in site a browser card names, and none for another browser card', () => {
+    const signedIn: ApprovalPrompt = {
+      detail: 'Open https://mail.example.com/ as your signed-in mail.example.com session',
+      key: 'browser-open-as-you:https://mail.example.com',
+      askInAuto: true,
+    };
+    expect(rulesFor('browser_navigate', { url: 'https://mail.example.com/' }, signedIn)).toEqual([
+      'BrowserSite(domain:mail.example.com)',
+    ]);
+    expect(
+      rulesFor(
+        'browser_navigate',
+        { url: 'https://docs.example.com' },
+        { detail: 'Open', key: 'browser-open:https://docs.example.com' }
+      )
+    ).toEqual([]);
+  });
+
   it('derives no rule for a command that reaches a distro no folder is in', () => {
     const prompt = shellPrompt([{ text: 'cat x', pattern: 'cat *', coverable: true }]);
     const unreachable = {
