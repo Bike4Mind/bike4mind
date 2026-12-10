@@ -201,6 +201,15 @@ describe('sessionStatus', () => {
       expect(applyStatusEvents(empty, [{ sessionId: 'a', status: 'needs-action', unreadReply: true }])).toBe(empty);
     });
 
+    it('shows needs-action again when an approval follows an unread finished reply', () => {
+      const next = applyStatusEvents(empty, [
+        { sessionId: 'a', status: 'needs-action', unreadReply: true },
+        { sessionId: 'a', status: 'needs-action' },
+      ]);
+
+      expect(next.get('a')).toBe('needs-action');
+    });
+
     it('keeps sessions apart', () => {
       const next = applyStatusEvents(empty, [
         { sessionId: 'a', status: 'processing' },
