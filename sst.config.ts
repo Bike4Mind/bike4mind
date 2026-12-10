@@ -223,7 +223,9 @@ export default $config({
     // runtime from .sst/platform/. A relative .ts import is bundled+transpiled inline.
     // The generated file uses the same relative pattern for the same reason.
     const { contributeInfra } = await import('./infra/premium-generated/overwatch-infra.generated');
-    contributeInfra({
+    // A variable, not an inline literal: an overlay whose params type does not declare appFilesBucket yet
+    // would reject the extra key on a fresh object literal (excess-property check).
+    const overwatchInfraContext = {
       lambdaVpc,
       allSecrets,
       contributedSecrets,
@@ -233,7 +235,10 @@ export default $config({
       // stage without WAF), for overlay functions that read the WAF logs.
       wafReadPermissions,
       wafWebAclArn,
-    });
+      // The social publish cron streams composer videos from here to YouTube.
+      appFilesBucket,
+    };
+    contributeInfra(overwatchInfraContext);
 
     // Bob premium infra. Same generated-glue pattern as the overlays above: a no-op when the
     // overlay is absent. Bob's infra uses the cluster and its run worker.
