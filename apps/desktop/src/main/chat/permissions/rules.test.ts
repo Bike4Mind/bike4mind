@@ -98,6 +98,7 @@ describe('parseRule', () => {
       host: 'mail.example.com',
       wildcard: false,
     });
+    expect(parseRule('BrowserSite(domain:*.example.com)', { list: 'allow' }).ok).toBe(true);
     expect(parsed('mcp__My Server__search'.replace(' ', '-')).matcher).toEqual({
       kind: 'mcp',
       server: 'my-server',
@@ -1003,5 +1004,17 @@ describe('PermissionRuleSet', () => {
   it('reports the rule that decided, with its source', () => {
     const verdict = set({ deny: ['Bash(rm:*)'] }).evaluate(shell('rm x', ['rm x']));
     expect(verdict).toMatchObject({ decision: 'deny', rule: { text: 'Bash(rm:*)', source: SOURCE } });
+  });
+});
+
+describe('a BrowserSite rule with no site', () => {
+  it.each(['BrowserSite', 'BrowserSite(*)'])('is refused as an allow rule: %s', text => {
+    const parsed = parseRule(text, { native: true, list: 'allow' });
+    expect(parsed).toEqual({ ok: false, reason: expect.stringContaining('BrowserSite(domain:<host>)') });
+  });
+
+  it.each(['deny', 'ask'] as const)('stays valid as a %s rule', list => {
+    expect(parseRule('BrowserSite', { native: true, list }).ok).toBe(true);
+    expect(parseRule('BrowserSite(*)', { native: true, list }).ok).toBe(true);
   });
 });

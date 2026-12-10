@@ -3,6 +3,7 @@ import { resolve } from 'node:path';
 import type { ApprovalPrompt } from '../tools/types';
 import { requiresExactShellRule } from '../tools/shellScan';
 import { MCP_TOOL_PREFIX } from '../mcp/names';
+import { signedInSiteRule } from '../../../shared/signedInSite';
 import { hardFloor } from './hardFloor';
 import { unreadPartEntries } from './shellText';
 import { CLAUDE_CODE_TOOLS, type CompiledRule, NATIVE_NAME, type PermissionSubject, cleanToolName } from './rules';
@@ -141,7 +142,7 @@ export function everySessionRules(subject: PermissionSubject, prompt: ApprovalPr
   // The card for a signed-in site saves a rule for that site alone. Any other browser card saves
   // none: a bare rule would also skip the card for acting as the user on a signed-in site.
   if (subject.tool.startsWith('browser_')) {
-    return subject.host && prompt.key.startsWith(SIGNED_IN_KEY) ? [`BrowserSite(domain:${subject.host})`] : [];
+    return subject.host && prompt.key.startsWith(SIGNED_IN_KEY) ? [signedInSiteRule(subject.host)] : [];
   }
   return [subject.tool];
 }

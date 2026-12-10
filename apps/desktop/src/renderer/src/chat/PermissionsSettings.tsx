@@ -35,6 +35,7 @@ import { hostChat } from '../host/hostChat';
 import { ChevronIcon } from './icons';
 import { thinScrollbarSx } from './layout';
 import { LOCAL_HOST_ID } from '@shared/hostBridge';
+import { signedInSiteOf } from '@shared/signedInSite';
 
 const LIST_LABEL: Record<PermissionList, string> = { allow: 'Allow', ask: 'Ask', deny: 'Deny' };
 const LIST_COLOR: Record<PermissionList, 'success' | 'warning' | 'danger'> = {
@@ -161,9 +162,20 @@ function RuleRow({
       />
       {draft === null ? (
         <Stack sx={{ flex: 1, minWidth: 0 }}>
-          <Typography level="body-sm" fontFamily="monospace" sx={{ overflowWrap: 'anywhere' }}>
-            {view.rule}
-          </Typography>
+          {signedInSiteOf(view.rule) ? (
+            <Stack direction="row" spacing={1} alignItems="center">
+              <Typography level="body-sm" fontFamily="monospace" sx={{ overflowWrap: 'anywhere' }}>
+                {signedInSiteOf(view.rule)}
+              </Typography>
+              <Chip size="sm" variant="soft" color="neutral" data-testid="permissions-rule-signed-in-site">
+                Signed-in site
+              </Chip>
+            </Stack>
+          ) : (
+            <Typography level="body-sm" fontFamily="monospace" sx={{ overflowWrap: 'anywhere' }}>
+              {view.rule}
+            </Typography>
+          )}
           {view.problem && (
             <Typography level="body-xs" color="danger" data-testid="permissions-rule-problem">
               Not applied: {view.problem}

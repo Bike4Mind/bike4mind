@@ -107,6 +107,9 @@ function shellMatcher(spec: string): RuleMatcher | string {
   };
 }
 
+/** The rule name a signed-in-site card saves (permissions/subject.ts). */
+export const BROWSER_SITE_RULE = 'BrowserSite';
+
 function domainMatcher(spec: string): RuleMatcher | string {
   if (!spec.startsWith('domain:')) return 'Web rules take domain:<host>, or no specifier for every site';
   const host = spec.slice('domain:'.length).trim().toLowerCase();
@@ -120,7 +123,10 @@ function domainMatcher(spec: string): RuleMatcher | string {
  * Parse one rule. `native` admits the desktop's own tool names (`session_spawn`) as well, which
  * only the desktop's own rules may use: in a Claude Code file such a name means nothing.
  */
-export function parseRule(text: string, options: { native?: boolean } = {}): ParseResult {
+export function parseRule(
+  text: string,
+  options: { native?: boolean; list?: 'allow' | 'ask' | 'deny' } = {}
+): ParseResult {
   const trimmed = text.trim();
   const shape = SHAPE.exec(trimmed);
   if (!shape) return { ok: false, reason: 'not a rule: expected Tool or Tool(specifier)' };
@@ -152,6 +158,10 @@ export function parseRule(text: string, options: { native?: boolean } = {}): Par
       return { ok: true, rule: { text: trimmed, tools: [name], matcher: { kind: 'any' } } };
     }
     return { ok: false, reason: `no desktop tool for ${name}` };
+  }
+  // An allow rule for every signed-in site is never what a card saved; a deny or ask rule of that shape is fine.
+  if (name === BROWSER_SITE_RULE && (spec === undefined || spec === '*') && options.list === 'allow') {
+    return { ok: false, reason: `${name} allow rules name a site: ${name}(domain:<host>)` };
   }
   if (spec === undefined || spec === '*')
     return { ok: true, rule: { text: trimmed, tools: mapping.tools, matcher: { kind: 'any' } } };

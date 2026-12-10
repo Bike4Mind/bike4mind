@@ -352,6 +352,8 @@ export type ChatApprovalDecidedBy =
   | { kind: 'chat-allowance' }
   /** Let through unasked by the conversation's approval mode. */
   | { kind: 'mode'; mode: ChatApprovalMode }
+  /** Approve for me opened a signed-in site the user's own messages name, so the usual card was not shown. */
+  | { kind: 'named-site'; host: string }
   /** Refused before any card by the hard floor (main/chat/permissions/hardFloor.ts); `reason` says why. */
   | { kind: 'floor'; reason: string }
   /** Let through unasked by the approval judge (main/chat/permissions/approvalJudge.ts), with its verdict. */

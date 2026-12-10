@@ -834,6 +834,11 @@ export interface ApprovalPrompt {
    */
   askInAuto?: true;
   /**
+   * Set on a signed-in-site card when the user's own typed messages name that site (the host). The tool still
+   * reports the ask; ChatService decides in Approve for me whether that naming waives it.
+   */
+  namedSite?: string;
+  /**
    * Repeating this exact call is not a sign the model is stuck: it only observes (a read-only shell
    * command, or `sleep N && <read-only command>` polling), so the repeat-call guard leaves it alone.
    */

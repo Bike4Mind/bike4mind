@@ -247,6 +247,7 @@ import { buildReplyStats } from './replyStats';
 import { loadDirectorBriefing, withDirectorContext } from './directedSession';
 import { ProductionsClient } from './productions/ProductionsClient';
 import { normalizeProductionId } from './SessionStore';
+import { userTypedText } from './typedUserText';
 import type { ProductionToolContext } from './tools/productionTools';
 import { devLog } from '../devlog/DevLogSink';
 import { CHAT_STREAM_TAG } from './devLogTag';
@@ -7407,10 +7408,7 @@ export class ChatService {
             : {}),
           report,
           isStanding: key => !!this.deps.approvals?.isStanding(sessionId, key),
-          userText: async () =>
-            ((await this.deps.store.get(sessionId))?.messages ?? [])
-              .filter(message => message.role === 'user' && !message.system && !message.skill)
-              .map(message => message.content),
+          userText: () => userTypedText(this.deps.store, sessionId),
         };
 
         // Asked BEFORE 'running' is announced, so the UI never shows a command as under way
@@ -9936,6 +9934,28 @@ export class ChatService {
     // every granted root - is still refused rather than waved through by a loose mode. A mode
     // loose enough to skip the question takes the card's primary action, which is the one the
     // user would have been shown pre-selected.
+    // Approve for me skips the signed-in-site card for a site the user typed. It comes after the deny rule,
+    // the floor, an ask rule and the repeat-call guard, so none of them is waived.
+    if (
+      mode === 'auto' &&
+      prompt.namedSite &&
+      !askedByRule &&
+      !floorHeld &&
+      !stuck &&
+      !prompt.irreversible &&
+      !signal.aborted
+    ) {
+      return {
+        input: applyOption(call.input, runnable[0]),
+        approval: approvalRecord('allowed', { kind: 'named-site', host: prompt.namedSite }),
+        mode,
+        patterns,
+        reasonCodes,
+        sandboxed,
+        sandboxRoute,
+      };
+    }
+
     if (!askedByRule && !floorHeld && this.autoApproves(mode, sessionId, call, prompt, stuck)) {
       return {
         input: applyOption(call.input, runnable[0]),

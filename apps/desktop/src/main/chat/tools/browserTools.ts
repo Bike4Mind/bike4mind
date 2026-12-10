@@ -80,18 +80,18 @@ function originOf(url: string): string {
 }
 
 /**
- * Opening a signed-in site: the one card for it, shared by browser_navigate and a new tab. A site the
- * user's own messages name needs no card: they sent the agent there.
+ * Opening a signed-in site: the one card for it, shared by browser_navigate and a new tab. It always
+ * reports the ask; when the user's own messages name the site it also carries the host, and Approve for
+ * me (ChatService.awaitApproval) is what waives the card for it.
  */
 async function readAsYouApproval(context: ToolContext, url: string, verb: string): Promise<ApprovalPrompt> {
-  const origin = new URL(url).origin;
-  const detail = `${verb} ${url} as your signed-in ${new URL(url).hostname} session`;
-  const key = `browser-open-as-you:${origin}`;
-  if (userNamesSite((await context.userText?.()) ?? [], origin)) return { detail, key };
+  const { origin, hostname } = new URL(url);
+  const named = userNamesSite((await context.userText?.()) ?? [], origin);
   return {
-    detail,
-    key,
-    reasons: [`${new URL(url).hostname} is a site you are signed in to, so this acts as you there.`],
+    detail: `${verb} ${url} as your signed-in ${hostname} session`,
+    key: `browser-open-as-you:${origin}`,
+    reasons: [`${hostname} is a site you are signed in to, so this acts as you there.`],
+    ...(named ? { namedSite: hostname } : {}),
     ...AS_THE_USER,
   };
 }

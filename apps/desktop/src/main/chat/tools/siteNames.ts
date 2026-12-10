@@ -3,23 +3,28 @@
  * user typed is ever passed in; page content, tool output and file contents are never sources.
  */
 
-/** Common names to the host that name opens. A bare domain or URL in the text needs no entry. */
+/**
+ * Common names to the host that name opens. A bare domain or URL in the text needs no entry. Names that are
+ * ordinary English words (linear, notion, slack, outlook) stay out: those sites count only as a domain or URL.
+ */
 export const SITE_NAMES: Readonly<Record<string, string>> = {
   github: 'github.com',
   gmail: 'mail.google.com',
   'google calendar': 'calendar.google.com',
   'google drive': 'drive.google.com',
   'google docs': 'docs.google.com',
-  slack: 'app.slack.com',
-  linear: 'linear.app',
-  notion: 'notion.so',
   figma: 'figma.com',
   linkedin: 'linkedin.com',
-  outlook: 'outlook.office.com',
 };
 
-/** A host written in the text, but not the domain of an e-mail address. */
-const HOST_IN_TEXT = /(?<![@\w.-])(?:https?:\/\/)?((?:[a-z0-9-]+\.)+[a-z]{2,})(?![\w-])/gi;
+/** A URL with a scheme: only its parsed hostname counts, never a host in its path, query or fragment. */
+const URL_IN_TEXT = /\bhttps?:\/\/[^\s<>"')]+/gi;
+
+/**
+ * A host written without a scheme. Not one inside another address (after / = ? & # : or a dot), not an
+ * e-mail address's domain (after @), and not a user part (before @).
+ */
+const HOST_IN_TEXT = /(?<![\w@.\/=?&#:-])((?:[a-z0-9-]+\.)+[a-z]{2,})(?![\w@-])/gi;
 
 function bare(host: string): string {
   return host.toLowerCase().replace(/^www\./, '');
@@ -39,10 +44,18 @@ export function userNamesSite(texts: readonly string[], origin: string): boolean
   }
   const knownNames = Object.entries(SITE_NAMES)
     .filter(([, host]) => bare(host) === hostname)
-    .map(([name]) => new RegExp(`(?<![\\w@.-])${escapePattern(name)}(?![\\w-]|\\.\\w)`, 'i'));
-  return texts.some(
-    text =>
-      [...text.matchAll(HOST_IN_TEXT)].some(match => bare(match[1]) === hostname) ||
-      knownNames.some(pattern => pattern.test(text))
-  );
+    .map(([name]) => new RegExp(`(?<![\\w@.\\/=?&#:-])${escapePattern(name)}(?![\\w-]|\\.\\w)`, 'i'));
+  return texts.some(text => {
+    const hosts: string[] = [];
+    const withoutUrls = text.replace(URL_IN_TEXT, token => {
+      try {
+        hosts.push(bare(new URL(token).hostname));
+      } catch {
+        // Not a URL: it names nothing.
+      }
+      return ' ';
+    });
+    hosts.push(...[...withoutUrls.matchAll(HOST_IN_TEXT)].map(match => bare(match[1])));
+    return hosts.includes(hostname) || knownNames.some(pattern => pattern.test(withoutUrls));
+  });
 }
