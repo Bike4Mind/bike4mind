@@ -64,6 +64,7 @@ const evidence = (overrides: { logins?: number; creditsSpent?: number } = {}): R
     },
     edgeFingerprint: { status: 'missing', provenance: 'signup_request', reason: 'not_captured' },
     wafSignals: { status: 'failed', provenance: 'signup_request', error: `lookup failed: ${INJECTION}` },
+    anonymizingRelay: { status: 'missing', provenance: 'signup_request', reason: 'not_captured' },
     authActivity: {
       status: 'observed',
       provenance: 'auth_events',

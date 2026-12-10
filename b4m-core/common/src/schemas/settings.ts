@@ -2133,6 +2133,7 @@ export const SIGNUP_RISK_SIGNALS = [
   'emailSubdomainBurst',
   'bannedEmailSubdomainSibling',
   'instantApiKey',
+  'anonymizingRelay',
 ] as const;
 export type SignupRiskSignal = (typeof SIGNUP_RISK_SIGNALS)[number];
 
@@ -2159,6 +2160,8 @@ export const SignupRiskScoringSchema = z
         emailSubdomainBurst: signupRiskWeight(30),
         bannedEmailSubdomainSibling: signupRiskWeight(30),
         instantApiKey: signupRiskWeight(20),
+        // Matched from our own relay egress list, so it applies wherever the signup IP or ASN is known.
+        anonymizingRelay: signupRiskWeight(15),
       })
       .strict()
       .prefault({}),
