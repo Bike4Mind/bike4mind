@@ -1,7 +1,8 @@
-import { Box, Button, Typography } from '@mui/joy';
+import { Box, Button, CircularProgress, Typography } from '@mui/joy';
 import SectionContainer from '@client/app/components/ProfileModal/SectionContainer';
 import { cardSurfaceSx } from '@client/app/components/ProfileModal/settingsStyles';
 import { useLakeDigestSubscriptions, useUnsubscribeLakeDigest } from '@client/app/hooks/data/dataLakes';
+import { useAccessToken } from '@client/app/hooks/useAccessToken';
 import { useFeatureFlags } from '@client/app/hooks/useAdminSettingsCache';
 
 const NO_ACCESS_LABEL = 'A lake you no longer have access to';
@@ -15,8 +16,9 @@ const LakeDigestSection = () => {
   const enabled = lakesEnabled && digestEnabled;
   const subscriptions = useLakeDigestSubscriptions(enabled);
   const unsubscribe = useUnsubscribeLakeDigest();
+  const impersonating = useAccessToken(s => s.impersonating);
 
-  if (!enabled) return null;
+  if (!enabled || impersonating) return null;
 
   const rows = subscriptions.data ?? [];
 
@@ -25,7 +27,13 @@ const LakeDigestSection = () => {
       title="Lake digests"
       subtitle="Lakes you get a daily email about when new files arrive. Turn one on from a lake's More menu."
     >
-      {rows.length === 0 ? (
+      {subscriptions.isPending ? (
+        <CircularProgress size="sm" data-testid="settings-lake-digest-loading" />
+      ) : subscriptions.isError ? (
+        <Typography level="body-sm" color="danger" data-testid="settings-lake-digest-error">
+          Could not load your lake digests.
+        </Typography>
+      ) : rows.length === 0 ? (
         <Typography level="body-sm" data-testid="settings-lake-digest-empty">
           You are not subscribed to any lake digests.
         </Typography>

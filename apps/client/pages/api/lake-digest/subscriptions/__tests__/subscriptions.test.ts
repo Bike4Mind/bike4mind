@@ -143,6 +143,11 @@ describe('DELETE /api/lake-digest/subscriptions/[lakeId]', () => {
     expect(res.json).toHaveBeenCalledWith({ data: { subscribed: false } });
   });
 
+  it('removes by the lowercase id when the route id is uppercase hex', async () => {
+    await h.handlers.delete(req({ query: { lakeId: 'ABCDEF'.repeat(4) } }), makeRes());
+    expect(h.unsubscribe).toHaveBeenCalledWith('user-a', 'abcdef'.repeat(4));
+  });
+
   it('answers a malformed id with 404 and skips the repository', async () => {
     const err = await h.handlers.delete(req({ query: { lakeId: 'nope' } }), makeRes()).catch((e: unknown) => e);
     expect(statusOf(err)).toBe(404);

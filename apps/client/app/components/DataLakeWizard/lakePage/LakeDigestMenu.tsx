@@ -5,14 +5,18 @@ import {
   useSubscribeLakeDigest,
   useUnsubscribeLakeDigest,
 } from '@client/app/hooks/data/dataLakes';
+import { useAccessToken } from '@client/app/hooks/useAccessToken';
 import { RowActionsMenu, RowMenuItem } from '@client/app/components/datalake/rowActionsMenu';
 
-/** The lake page's More menu: one toggle for the daily digest email. Render it only while EnableLakeDigest is on. */
+/** The lake page's More menu: one toggle for the daily digest email. Render it only while EnableLakeDigest is on. Renders nothing until the subscriptions load, and while impersonating. */
 export default function LakeDigestMenu({ lakeId, lakeName }: { lakeId: string; lakeName: string }) {
   const subscriptions = useLakeDigestSubscriptions();
   const subscribe = useSubscribeLakeDigest();
   const unsubscribe = useUnsubscribeLakeDigest();
+  const impersonating = useAccessToken(s => s.impersonating);
   const subscribed = !!subscriptions.data?.some(row => row.dataLakeId === lakeId);
+
+  if (impersonating || !subscriptions.isSuccess) return null;
 
   return (
     <RowActionsMenu testId="lake-page-more-menu" ariaLabel={`More options for ${lakeName}`}>

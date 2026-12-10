@@ -3,7 +3,7 @@ import { type MigrationFile } from './index';
 
 /**
  * Ensure the LakeDigestSubscription and LakeDigestClaim indexes exist: the unique (userId, dataLakeId)
- * and (userId, periodKey) keys, the per-lake and per-user lookups and the claim TTL. Migration rather
+ * and (userId, periodKey) keys, the per-lake lookup and the claim TTL. Migration rather
  * than autoIndex because autoIndex builds are fire-and-forget, so a failed unique build would go
  * unreported.
  */

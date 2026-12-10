@@ -69,7 +69,6 @@ export const LakeDigestSubscriptionSchema: Schema<ILakeDigestSubscription> = new
 
 LakeDigestSubscriptionSchema.index({ userId: 1, dataLakeId: 1 }, { unique: true });
 LakeDigestSubscriptionSchema.index({ dataLakeId: 1 });
-LakeDigestSubscriptionSchema.index({ userId: 1 });
 
 export const LakeDigestSubscription: ILakeDigestSubscriptionModel =
   (mongoose.models[ModelName] as unknown as ILakeDigestSubscriptionModel) ??

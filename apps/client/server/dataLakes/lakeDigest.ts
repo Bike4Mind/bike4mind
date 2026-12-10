@@ -7,7 +7,7 @@ import {
 } from '@bike4mind/database';
 import { dataLakeService } from '@bike4mind/services';
 import { isFeatureEnabled } from '@bike4mind/server-utils/middlewares/featureFlag';
-import { isValidObjectId } from '@bike4mind/server-utils/utils/objectId';
+import { isValidObjectId, toObjectIdString } from '@bike4mind/server-utils/utils/objectId';
 
 /**
  * Digest subscriptions behind /api/lake-digest/subscriptions. A subscription is the member
@@ -34,8 +34,9 @@ export interface LakeDigestSubscriptionView {
 export async function subscribeToLakeDigest(lakeId: string, ctx: AccessContext): Promise<ILakeDigestSubscription> {
   // One 404 for a malformed id, an unknown lake, a non-active lake and a lake the caller cannot read.
   const notFound = () => new NotFoundError('Data lake not found');
-  if (!isValidObjectId(lakeId)) throw notFound();
-  const lake = await dataLakeService.assertLakeAccessById(lakeId, ctx, {
+  const id = toObjectIdString(lakeId);
+  if (!id) throw notFound();
+  const lake = await dataLakeService.assertLakeAccessById(id, ctx, {
     db: {
       dataLakes: dataLakeRepository,
       dataLakeAccessGrants: dataLakeAccessGrantRepository,
@@ -48,8 +49,9 @@ export async function subscribeToLakeDigest(lakeId: string, ctx: AccessContext):
 
 /** Checks no lake access, so a user who lost access can still unsubscribe. A malformed id gets subscribe's 404. */
 export async function unsubscribeFromLakeDigest(userId: string, lakeId: string): Promise<void> {
-  if (!isValidObjectId(lakeId)) throw new NotFoundError('Data lake not found');
-  await lakeDigestSubscriptionRepository.unsubscribe(userId, lakeId);
+  const id = toObjectIdString(lakeId);
+  if (!id) throw new NotFoundError('Data lake not found');
+  await lakeDigestSubscriptionRepository.unsubscribe(userId, id);
 }
 
 /** The caller's subscriptions. `ctx` must be a member context; lake reads are batched, never per row. */

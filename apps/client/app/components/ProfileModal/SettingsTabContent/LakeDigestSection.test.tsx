@@ -9,6 +9,8 @@ const h = vi.hoisted(() => ({
   rows: [] as { dataLakeId: string; name: string | null; subscribedAt: string }[],
   mutate: vi.fn(),
   enabledArg: undefined as boolean | undefined,
+  status: 'success' as 'success' | 'pending' | 'error',
+  impersonating: false,
 }));
 
 vi.mock('@client/app/hooks/useAdminSettingsCache', () => ({
@@ -17,9 +19,17 @@ vi.mock('@client/app/hooks/useAdminSettingsCache', () => ({
 vi.mock('@client/app/hooks/data/dataLakes', () => ({
   useLakeDigestSubscriptions: (enabled?: boolean) => {
     h.enabledArg = enabled;
-    return { data: h.rows };
+    return {
+      data: h.status === 'success' ? h.rows : undefined,
+      isPending: h.status === 'pending',
+      isError: h.status === 'error',
+    };
   },
   useUnsubscribeLakeDigest: () => ({ mutate: h.mutate, isPending: false, variables: undefined }),
+}));
+
+vi.mock('@client/app/hooks/useAccessToken', () => ({
+  useAccessToken: (select: (s: { impersonating: boolean }) => unknown) => select({ impersonating: h.impersonating }),
 }));
 
 import LakeDigestSection from './LakeDigestSection';
@@ -34,6 +44,8 @@ describe('LakeDigestSection', () => {
     vi.clearAllMocks();
     h.flags = { EnableDataLakes: true, EnableLakeDigest: true };
     h.rows = [];
+    h.status = 'success';
+    h.impersonating = false;
   });
 
   it('renders nothing and reads nothing while EnableLakeDigest is off', () => {
@@ -48,6 +60,26 @@ describe('LakeDigestSection', () => {
     expect(screen.getByTestId('settings-lake-digest-empty')).toHaveTextContent(
       'You are not subscribed to any lake digests.'
     );
+  });
+
+  it('shows a loading indicator, not the empty state, while loading', () => {
+    h.status = 'pending';
+    render(<LakeDigestSection />, { wrapper: TestWrapper });
+    expect(screen.getByTestId('settings-lake-digest-loading')).toBeInTheDocument();
+    expect(screen.queryByTestId('settings-lake-digest-empty')).not.toBeInTheDocument();
+  });
+
+  it('shows the error line, not the empty state, when the load fails', () => {
+    h.status = 'error';
+    render(<LakeDigestSection />, { wrapper: TestWrapper });
+    expect(screen.getByTestId('settings-lake-digest-error')).toHaveTextContent('Could not load your lake digests.');
+    expect(screen.queryByTestId('settings-lake-digest-empty')).not.toBeInTheDocument();
+  });
+
+  it('renders nothing while impersonating', () => {
+    h.impersonating = true;
+    const { container } = render(<LakeDigestSection />, { wrapper: TestWrapper });
+    expect(container).toBeEmptyDOMElement();
   });
 
   it('names a readable lake and falls back for a null name', () => {
