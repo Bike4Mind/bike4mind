@@ -3,8 +3,8 @@ import type { ApprovalReasonCode } from './approvalReasons';
 /**
  * What Approve for me does for each approval reason code. Full access follows the
  * same table except for three `asks` codes that run there: `sandbox-escape`, `signed-in-site` and `loop` (the
- * repeat-call guard), since ChatService.autoApproves runs every Full access call the floor, an ask rule and an
- * irreversible step leave alone:
+ * repeat-call guard), since Full access runs every call the floor, an ask rule and an irreversible step
+ * leave alone (MODE_TABLE in decide.ts):
  * - `critical`: the hard floor (`FLOOR_CODES` in hardFloor.ts); asks every time.
  * - `asks`: the user's ask rule, the repeat-call guard, a run outside the sandbox, and tools whose card is the interaction itself.
  * - `refuses`: a command refused outright.

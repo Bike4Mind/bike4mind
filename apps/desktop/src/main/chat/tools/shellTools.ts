@@ -1026,8 +1026,8 @@ type ShellReason = {
 /**
  * The effects of a shell call, per sub-command and for the call as a whole (permissions/decide.ts).
  * A reason a sub-command's own words give is that sub-command's; a part's `.env` ask is a secret read
- * there; the rest of the reasons that stop a mode hold for the call. Must stay in step with what
- * `partsFromPrompt` (permissions/decideInputs.ts) reads back from the codes.
+ * there; the rest of the reasons that stop a mode hold for the call. `effectOfCode`
+ * (permissions/decideInputs.ts) gives the effect of each code.
  */
 function shellEffects(
   reasonList: readonly ShellReason[],

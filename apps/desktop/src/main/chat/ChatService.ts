@@ -10014,7 +10014,7 @@ export class ChatService {
 
     const approvalWhy: ChatToolCall['approvalWhy'] = floorHeld ? { by: 'floor', reason: floorStops[0][1] } : undefined;
     const askedAlways = asked.prompt.always;
-    // On a floor card "Allow in this chat" covers only this exact call (standingAnswer), so the card
+    // On a floor card "Allow in this chat" covers only this exact call (decide.ts COVER), so the card
     // offers no command pattern or shape it could never honour; folder grants still apply.
     const cardAlways = askedAlways && floorHeld ? exactCallScope(askedAlways) : askedAlways;
     const outsideReason = askedAlways
@@ -12079,8 +12079,8 @@ function stoppingCodes(prompt: ApprovalPrompt, mode: 'auto' | 'full'): ApprovalR
 }
 
 /**
- * Why Full access stops for a call that is not a hard-floor item: the same `askInFull` flag
- * `autoApproves` checks, with the tool's own words for it.
+ * The tool's own words for a Full access card that is not a hard-floor item, from its `askInFull`
+ * flag. Card text only: whether Full access asks is decided by decideCall.ts.
  */
 function fullAccessStopReasons(prompt: ApprovalPrompt): CodedReason[] {
   if (!prompt.askInFull) return [];

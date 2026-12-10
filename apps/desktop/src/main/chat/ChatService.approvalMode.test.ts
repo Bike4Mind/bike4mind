@@ -635,6 +635,21 @@ describe('ChatService approval modes', () => {
       expect(protectedDestination.askInFull).toBe(true);
     });
 
+    it.each([
+      ['auto', 'done'],
+      ['full', 'done'],
+      ['ask', 'awaiting-approval'],
+    ] as const)('decides a remote clone in %s mode as %s', async (mode, status) => {
+      const execute = vi.spyOn(bashExecute, 'run').mockResolvedValue('test execution');
+      await startTurn(mode);
+      streams[0].write(
+        toolTurn('c1', 'bash_execute', { command: 'git clone https://example.invalid/repo.git copy', cwd: root })
+      );
+      streams[0].write(frame('[DONE]'));
+      await awaitStatus(status);
+      expect(execute).toHaveBeenCalledTimes(status === 'done' ? 1 : 0);
+    });
+
     it('runs in full access without asking when an unread command may reach an ungranted WSL distro', async () => {
       // Exercise the real prompt and ChatService decision without requiring a running distro.
       vi.spyOn(bashExecute, 'run').mockResolvedValue('test execution');
