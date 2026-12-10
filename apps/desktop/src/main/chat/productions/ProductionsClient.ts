@@ -14,7 +14,6 @@ import {
   type StudioReview,
   type StudioReviewStatus,
   type StudioCompositionSummaryResponse,
-  type StudioCompositionTemplate,
   type StudioRenderJob,
   type StudioTimeline,
 } from '@bike4mind/common';
