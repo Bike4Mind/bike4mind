@@ -56,6 +56,8 @@ object TranscriptFormatter {
             val marker = rest.firstOrNull()?.takeIf { it == '`' || it == '~' } ?: continue
             val length = rest.takeWhile { it == marker }.length
             if (length < 3) continue
+            // CommonMark: a backtick run followed by another backtick on the line is inline code, not a fence.
+            if (marker == '`' && rest.substring(length).contains('`')) continue
             val current = open
             if (current == null) {
                 open = marker to length

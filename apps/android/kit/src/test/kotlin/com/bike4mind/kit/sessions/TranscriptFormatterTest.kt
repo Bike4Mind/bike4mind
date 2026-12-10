@@ -100,6 +100,12 @@ class TranscriptFormatterTest {
     }
 
     @Test
+    fun inlineCodeAtTheStartOfALineIsNotAFence() {
+        assertEquals("```npm test``` runs it.", TranscriptFormatter.closingOpenFence("```npm test``` runs it."))
+        assertEquals("~~~x~~~\ny\n~~~", TranscriptFormatter.closingOpenFence("~~~x~~~\ny"))
+    }
+
+    @Test
     fun thePartialLineFollowsTheHeadingOnlyWhenPartial() {
         val partial = TranscriptFormatter.format("T", listOf(quest()), partial = true)
         assertEquals("# T\n\n${TranscriptFormatter.PARTIAL_NOTE}\n\nYou:\n\nHi\n\nAssistant:\n\nHello", partial)
