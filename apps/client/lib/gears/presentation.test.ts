@@ -22,4 +22,9 @@ describe('GEAR_PRESENTATION', () => {
     expect(GEAR_PRESENTATION.datalakes.cta).toBe('Create a data lake');
     expect(GEAR_PRESENTATION.files.cta).toBe('Upload a file');
   });
+
+  it('sends the notebook gears to where forking and downloading live', () => {
+    expect(GEAR_PRESENTATION.forknotebook.ctaAction).toBe('latestnotebook');
+    expect(GEAR_PRESENTATION.downloadnotebook.ctaAction).toBe('navigate:/profile?tab=settings');
+  });
 });
