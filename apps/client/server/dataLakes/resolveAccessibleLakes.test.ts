@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { DATA_LAKES } from '@bike4mind/common';
 import type { EntitlementRequest } from '@bike4mind/server-utils/entitlements/index';
 
 // Hoisted so the vi.mock factories (hoisted above imports) can reference them.
@@ -62,23 +63,40 @@ describe('resolveAccessibleLakes', () => {
     // entitlement arm and browse lost a lake gated by requiredEntitlement alone - a lake
     // retrieval kept, inverting the documented "browse is the wider surface" invariant. This is
     // the assertion that discriminates: the old inline literal carried no keys at all.
-    mockGetRequestEntitlements.mockResolvedValue(['optihashi:pro']);
-    mockFindMembershipOrgIds.mockResolvedValue(['org1']);
+    // A test-only registry lake gated by tag OR entitlement, so the assertion does not depend on
+    // which key (if any) a shipped registry lake carries.
+    const fixtureLake = {
+      id: 'test-only-entitled-lake',
+      slug: 'test-only-entitled-lake',
+      name: 'Test-only entitled lake',
+      requiredUserTag: 'TestOnlyTag',
+      requiredEntitlement: 'meetings:pro',
+      fileTagPrefix: 'testonlyentitled:',
+      datalakeTag: 'datalake:test-only-entitled-lake',
+    };
+    DATA_LAKES.push(fixtureLake);
+    try {
+      mockGetRequestEntitlements.mockResolvedValue(['meetings:pro']);
+      mockFindMembershipOrgIds.mockResolvedValue(['org1']);
 
-    const lakes = await resolveAccessibleLakes(asReq({ id: 'u1', tags: [], organizationId: 'org1' }));
+      const lakes = await resolveAccessibleLakes(asReq({ id: 'u1', tags: [], organizationId: 'org1' }));
 
-    expect(mockListDataLakes).toHaveBeenCalledWith(
-      expect.objectContaining({
-        userId: 'u1',
-        isAdmin: false,
-        entitlementKeys: ['optihashi:pro'],
-        organizationIds: ['org1'],
-      }),
-      expect.anything()
-    );
-    // The same keys drive the static filter, so the two halves of the merge cannot disagree about
-    // what the caller holds - the built-in opti lake is entitlement-gated and needs no tag.
-    expect(lakes.map(l => l.id)).toContain('opti-knowledge');
+      expect(mockListDataLakes).toHaveBeenCalledWith(
+        expect.objectContaining({
+          userId: 'u1',
+          isAdmin: false,
+          entitlementKeys: ['meetings:pro'],
+          organizationIds: ['org1'],
+        }),
+        expect.anything()
+      );
+      // The same keys drive the static filter, so the two halves of the merge cannot disagree about
+      // what the caller holds - an entitlement-gated registry lake needs no tag.
+      expect(lakes.map(l => l.id)).toContain(fixtureLake.id);
+    } finally {
+      const idx = DATA_LAKES.indexOf(fixtureLake);
+      if (idx !== -1) DATA_LAKES.splice(idx, 1);
+    }
   });
 
   it('skips the entitlement read for an admin and takes the list-all path', async () => {

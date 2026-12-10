@@ -137,12 +137,15 @@ describe('metric adapters', () => {
         { model: 'model-x', avgCredits: 12.5, avgDuration: null, successRate: '2/2' },
         { model: 'model-y', avgCredits: null, avgDuration: null, successRate: '0/2' },
       ])
-    ).toEqual([{ kind: 'credits', model: 'model-x', value: 12.5, unit: 'credits', threshold: 60 }]);
+    ).toEqual([{ kind: 'credits', model: 'model-x', value: 12.5, unit: 'credits', threshold: 75 }]);
   });
 
-  it('keeps the credits threshold in step with apps/client/e2e/helpers/slack.ts', () => {
+  it('keeps the credits threshold in step with its two mirrors', () => {
     const slack = fs.readFileSync(path.join(here, '../../apps/client/e2e/helpers/slack.ts'), 'utf8');
     expect(slack).toMatch(new RegExp(`CREDITS_THRESHOLD\\s*=\\s*${CREDITS_THRESHOLD}\\b`));
+    // The workflow copy is the one that renders the check or cross in the Slack post.
+    const workflow = fs.readFileSync(path.join(here, '../../.github/workflows/e2e-run.yml'), 'utf8');
+    expect(workflow).toMatch(new RegExp(`^\\s*CREDITS_THRESHOLD=${CREDITS_THRESHOLD}\\b`, 'm'));
   });
 
   it('maps a latency results file and treats 0 as no data', () => {

@@ -205,6 +205,21 @@ describe('POST /api/admin/users/:userId/generate-api-key - contributed scope ent
     expect(mockCreateKey).toHaveBeenCalled();
   });
 
+  // A product scope moving from the built-in catalog to an overlay contribution moves from the
+  // first branch to the second: admins can no longer mint it for a target lacking the entitlement.
+  it('checks a contributed product scope against the target, unlike a built-in gated one', async () => {
+    const builtIn = post({ name: 'ow', scopes: ['overwatch:read'] });
+    await mockRefs.postHandler!(builtIn.req, builtIn.res);
+    expect(builtIn.res._getStatusCode()).toBe(201);
+    expect(mockResolveTargetAccess).not.toHaveBeenCalled();
+
+    const contributed = post({ name: 'acme', scopes: ['acme:read'] });
+    await expect(mockRefs.postHandler!(contributed.req, contributed.res)).rejects.toThrow(
+      /not available on the target account: acme:read/
+    );
+    expect(mockCreateKey).toHaveBeenCalledTimes(1);
+  });
+
   it('does not resolve the target access for built-in scopes only', async () => {
     const { req, res } = post({ name: 'plain', scopes: ['notebooks:read'] });
     await mockRefs.postHandler!(req, res);

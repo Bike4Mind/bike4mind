@@ -1,4 +1,3 @@
-import { cloudSecurityScanDeadLetter } from './cloudScanDeadLetter';
 import {
   appFilesBucket,
   fabFileBucket,
@@ -17,7 +16,7 @@ import {
   TEST_DECISION_PROVIDER_ENVIRONMENT,
   TEST_GENERATION_PROVIDER_ENVIRONMENT,
 } from './constants';
-import { attackSimulationFunction, modelDiscoveryFunction, cloudSecurityScanFunction } from './cron';
+import { attackSimulationFunction, modelDiscoveryFunction } from './cron';
 // web -> agentExecutor -> websocket is acyclic: websocket.ts deliberately does
 // not import agentExecutor (the agent_execute route is declared the other way
 // round to break exactly that cycle).
@@ -245,7 +244,6 @@ const dlqUrls = new sst.Linkable('dlqUrls', {
     ...stageScopedQueueUrls({
       // Contributed entries go first so a core key always wins.
       ...Object.fromEntries(Object.values(contributedQueues).map(({ spec, dlq }) => [spec.label, dlq.url])),
-      'cloud-security-scan': cloudSecurityScanDeadLetter.queue.url,
       'fab-file-vectorize': fabFileVectorizeQueueDLQ.url,
       'fab-file-chunk': fabFileChunkQueueDLQ.url,
       'generation-callback': generationCallbackQueueDLQ.url,
@@ -342,7 +340,6 @@ const dlqUrls = new sst.Linkable('dlqUrls', {
 const lambdaFunctionNames = new sst.Linkable('lambdaFunctionNames', {
   properties: {
     attackSimulation: attackSimulationFunction.name,
-    cloudSecurityScan: cloudSecurityScanFunction.name,
     // Admin "Run now" (pages/api/admin/model-discovery) invokes the same
     // function the discovery cron targets, with { trigger: 'manual' }.
     modelDiscovery: modelDiscoveryFunction.name,
@@ -450,7 +447,6 @@ const webRuntimePermissions = [
     resources: [
       attackSimulationFunction.arn,
       modelDiscoveryFunction.arn,
-      cloudSecurityScanFunction.arn,
       agentExecutor.arn,
       emailSendSubscription.nodes.function.apply(fn => fn.arn),
       reactArtifactTranspiler.arn,
@@ -505,49 +501,9 @@ const webRuntimePermissions = [
   ...callableFunctionRuntimeForCallers.permissions,
 ];
 
-// Admin and monitoring grants: the cloud security scan, the WAF and CloudWatch views, the incident
-// view and the status page signals.
+// Admin and monitoring grants: the WAF and CloudWatch views, the incident view and the status page
+// signals.
 const webAdminInsightPermissions = [
-  {
-    actions: [
-      'cloudtrail:LookupEvents',
-      'cloudtrail:GetTrail',
-      'cloudtrail:DescribeTrails',
-      'cloudtrail:GetTrailStatus',
-      'cloudtrail:GetEventSelectors',
-      'config:DescribeConfigRules',
-      'config:GetComplianceSummaryByConfigRule',
-      'config:GetComplianceDetailsByConfigRule',
-      'config:DescribeConfigurationRecorders',
-      'config:DescribeDeliveryChannels',
-    ],
-    resources: ['*'],
-  },
-  {
-    // Read-only account-level summary used by CloudSecurityScan to verify root MFA status.
-    actions: ['iam:GetAccountSummary'],
-    resources: ['*'],
-  },
-  {
-    // Cloud Security Scan - S3 baseline controls (public access block + encryption check).
-    actions: ['s3:ListAllMyBuckets', 's3:GetBucketPublicAccessBlock', 's3:GetEncryptionConfiguration'],
-    resources: ['*'],
-  },
-  {
-    // Cloud Security Scan - open security group detection.
-    actions: ['ec2:DescribeSecurityGroups'],
-    resources: ['*'],
-  },
-  {
-    // Cloud Security Scan - IAM users without MFA (credential report) + wildcard policy detection.
-    actions: ['iam:GenerateCredentialReport', 'iam:GetCredentialReport', 'iam:ListPolicies', 'iam:GetPolicyVersion'],
-    resources: ['*'],
-  },
-  {
-    // Cloud Security Scan - Secrets Manager rotation check.
-    actions: ['secretsmanager:ListSecrets'],
-    resources: ['*'],
-  },
   {
     // Read-only CloudFront GetDistribution access used by WAF Traffic/Logs Insights
     // to retrieve the WebACL ARN attached to the Router distribution.

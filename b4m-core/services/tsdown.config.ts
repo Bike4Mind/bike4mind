@@ -56,6 +56,8 @@ export default defineConfig({
     'src/sessionService/searchOwn.ts',
     'src/llm/refineText.ts',
     'src/llm/artifactGating.ts',
+    // Pure prompt-floor builder; the client credit-estimate test imports it from '@bike4mind/services/llm/alwaysOnPromptFloor'.
+    'src/llm/alwaysOnPromptFloor.ts',
     'src/llm/agents/ServerAgentStore.ts',
     'src/llm/tools/cliTools.ts',
     'src/llm/tools/index.ts',

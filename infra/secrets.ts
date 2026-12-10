@@ -133,9 +133,7 @@ export const secrets = {
   // Secrets for Website Security (OWASP ZAP) integration
   // Configure these per environment using `sst secret set` and mirror them
   // into the corresponding GitHub environment secrets.
-  SECOPS_ZAP_DISPATCH_TOKEN: new sst.Secret('SECOPS_ZAP_DISPATCH_TOKEN', 'not-configured'),
   SECOPS_ZAP_INGEST_TOKEN: new sst.Secret('SECOPS_ZAP_INGEST_TOKEN', 'not-configured'),
-  GITHUB_ZAP_REF: new sst.Secret('GITHUB_ZAP_REF', 'main'),
   // Secrets for Cloud Security (Prowler) integration
   // Configure these per environment using `sst secret set` and mirror them
   // into the corresponding GitHub environment secrets.

@@ -430,6 +430,16 @@
         "default": "./dist/llm/refineText.cjs"
       }
     },
+    "./llm/alwaysOnPromptFloor": {
+      "import": {
+        "types": "./dist/llm/alwaysOnPromptFloor.d.mts",
+        "default": "./dist/llm/alwaysOnPromptFloor.mjs"
+      },
+      "require": {
+        "types": "./dist/llm/alwaysOnPromptFloor.d.cts",
+        "default": "./dist/llm/alwaysOnPromptFloor.cjs"
+      }
+    },
     "./llm/artifactGating": {
       "import": {
         "types": "./dist/llm/artifactGating.d.mts",

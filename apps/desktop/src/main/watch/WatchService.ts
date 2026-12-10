@@ -7,7 +7,7 @@ import type {
   ChatToolCall,
   SessionBackgroundJobs,
 } from '@shared/chat';
-import { pendingCallsIn } from '@shared/needsYou';
+import { pendingCallsIn, shownStatus } from '@shared/needsYou';
 import {
   EMPTY_WATCH_SNAPSHOT,
   UNAVAILABLE_WATCH_SNAPSHOT,
@@ -93,11 +93,12 @@ export class WatchService {
     if (!this.hostUp) return;
     const previous = this.statuses.get(event.sessionId);
     this.applyStatus(event);
-    const waitingChanged = (previous === 'needs-action') !== (event.status === 'needs-action');
+    const status = shownStatus(event);
+    const waitingChanged = (previous === 'needs-action') !== (status === 'needs-action');
     this.enqueue(async () => {
       // A just-spawned agent reports a status before the list read below has ever seen it.
       await this.reloadSessions();
-      if (waitingChanged || event.status === 'needs-action') await this.readPending(event.sessionId);
+      if (waitingChanged || status === 'needs-action') await this.readPending(event.sessionId);
       this.rebuild();
     });
   }
@@ -202,13 +203,13 @@ export class WatchService {
 
   private applyStatus(event: ChatSessionStatusEvent): void {
     const previous = this.statuses.get(event.sessionId);
-    this.statuses.set(event.sessionId, event.status);
+    const status = shownStatus(event);
+    this.statuses.set(event.sessionId, status);
     if (event.background) this.background.set(event.sessionId, { ...event.background });
     else this.background.delete(event.sessionId);
-    if (event.status === 'processing' || event.status === 'needs-action') this.busySinceRebuild.add(event.sessionId);
-    if (event.status === 'needs-action' && previous !== 'needs-action')
-      this.needsYouSince.set(event.sessionId, this.now());
-    if (event.status !== 'needs-action') {
+    if (status === 'processing' || status === 'needs-action') this.busySinceRebuild.add(event.sessionId);
+    if (status === 'needs-action' && previous !== 'needs-action') this.needsYouSince.set(event.sessionId, this.now());
+    if (status !== 'needs-action') {
       this.needsYouSince.delete(event.sessionId);
       this.pending.delete(event.sessionId);
     }

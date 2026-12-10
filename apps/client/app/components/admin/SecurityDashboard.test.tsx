@@ -22,17 +22,12 @@ vi.mock('@client/app/hooks/data/admin', () => {
   const query = mocks.query;
   const mutation = { mutate: vi.fn(), isPending: false };
   return {
-    SECURITY_DASHBOARD_CLOUD_QUERY_KEY: ['admin', 'security-dashboard', 'cloud'],
     SECURITY_DASHBOARD_PROWLER_QUERY_KEY: ['admin', 'security-dashboard', 'cloud-prowler'],
     useSecurityDashboardWeb: () => query,
-    useSecurityDashboardCloud: () => query,
-    useRunCloudSecurityScan: () => mutation,
     useSecurityDashboardProwler: () => query,
     // The probes' run control waits for the last run before it enables, so it answers as loaded.
     useAttackSimulationData: () => ({ data: { runs: [], findings: [] }, isError: false }),
     useRunAttackSimulation: () => mutation,
-    useSecurityScanSchedule: () => ({ data: undefined }),
-    useUpdateSecurityScanSchedule: () => mutation,
   };
 });
 vi.mock('./SecurityDashboard/IncidentView', () => ({
@@ -59,7 +54,7 @@ vi.mock('./SecurityDashboard/ScanSummaryTable', () => ({
   }) => (
     <div data-testid="scan-summary-stub" data-active={activeScan} data-runner={runners[activeScan].label}>
       <button type="button" data-testid="scan-summary-stub-web" onClick={() => onSelect('web')} />
-      <button type="button" data-testid="scan-summary-stub-cloud" onClick={() => onSelect('cloud')} />
+      <button type="button" data-testid="scan-summary-stub-prowler" onClick={() => onSelect('prowler')} />
     </div>
   ),
 }));
@@ -139,11 +134,20 @@ describe('SecurityDashboard views', () => {
   });
 
   it('hands the summary table the same run controls the panels use', () => {
-    fakeAdminRouter.reset({ tab: 'security-dashboard', securityView: 'scans', securityScan: 'cloud' });
-    mocks.query.data = { status: 'pass', score: 90, findings: [], checkedAt: '2026-11-02T10:00:00.000Z' };
+    fakeAdminRouter.reset({ tab: 'security-dashboard', securityView: 'scans' });
     renderPage();
-    expect(screen.getByTestId('scan-summary-stub')).toHaveAttribute('data-runner', 'Run cloud baseline scan');
-    expect(screen.getByTestId('cloud-security-run-scan-btn')).toHaveAccessibleName('Run cloud baseline scan');
+    expect(screen.getByTestId('scan-summary-stub')).toHaveAttribute('data-runner', 'Start the website scan on GitHub');
+    expect(screen.getByTestId('web-security-run-scan-link')).toHaveAccessibleName(
+      'Start the website scan on GitHub (opens in a new tab)'
+    );
+  });
+
+  it('opens the website panel for a link to a scan type that no longer exists', () => {
+    fakeAdminRouter.reset({ tab: 'security-dashboard', securityView: 'scans', securityScan: 'cloud' });
+    renderPage();
+    expect(screen.getByTestId('scan-summary-stub')).toHaveAttribute('data-active', 'web');
+    expect(screen.getByTestId('security-scans-web-panel')).toBeInTheDocument();
+    expect(screen.queryByTestId('security-scans-cloud-panel')).not.toBeInTheDocument();
   });
 
   it('opens Admin settings on the Security section from the header', () => {
@@ -173,10 +177,10 @@ describe('SecurityDashboard views', () => {
     renderPage();
     expect(screen.getByTestId('security-scans-web-panel')).toBeInTheDocument();
 
-    fireEvent.click(screen.getByTestId('scan-summary-stub-cloud'));
-    expect(fakeAdminRouter.search).toMatchObject({ securityView: 'scans', securityScan: 'cloud' });
-    expect(screen.getByTestId('scan-summary-stub')).toHaveAttribute('data-active', 'cloud');
-    expect(screen.getByTestId('security-scans-cloud-panel')).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('scan-summary-stub-prowler'));
+    expect(fakeAdminRouter.search).toMatchObject({ securityView: 'scans', securityScan: 'prowler' });
+    expect(screen.getByTestId('scan-summary-stub')).toHaveAttribute('data-active', 'prowler');
+    expect(screen.getByTestId('security-scans-prowler-panel')).toBeInTheDocument();
     expect(screen.queryByTestId('security-scans-web-panel')).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByTestId('scan-summary-stub-web'));
@@ -235,7 +239,6 @@ describe('SecurityDashboard views', () => {
 
   it.each([
     ['web', 'Loading website scan'],
-    ['cloud', 'Loading cloud baseline'],
     ['prowler', 'Loading Prowler audit'],
   ] as const)('shows a labelled loading state on first load of the %s scan', (scan, label) => {
     fakeAdminRouter.reset({ tab: 'security-dashboard', securityView: 'scans', securityScan: scan });
@@ -248,7 +251,6 @@ describe('SecurityDashboard views', () => {
 
   it.each([
     ['web', { status: 'pass', findings: [], checkedAt: '2026-11-02T10:00:00.000Z' }],
-    ['cloud', { status: 'pass', findings: [], checkedAt: '2026-11-02T10:00:00.000Z' }],
     ['prowler', { status: 'pass', findings: [], checkedAt: '2026-11-02T10:00:00.000Z' }],
   ] as const)('shows an updating bar over the %s scan while it refetches', (scan, snapshot) => {
     fakeAdminRouter.reset({ tab: 'security-dashboard', securityView: 'scans', securityScan: scan });
@@ -272,12 +274,6 @@ describe('SecurityDashboard scan panel headers', () => {
       pills: 'web-security-findings-summary',
       lastRun: 'web-security-last-run',
       control: 'web-security-run-scan-link',
-    },
-    cloud: {
-      title: 'Cloud baseline',
-      pills: 'cloud-security-findings-summary',
-      lastRun: 'cloud-security-last-run',
-      control: 'cloud-security-run-scan-btn',
     },
     prowler: {
       title: 'Prowler',
@@ -308,12 +304,6 @@ describe('SecurityDashboard scan panel headers', () => {
       expect(header.getByTestId(control)).toBeInTheDocument();
     }
   );
-
-  it('runs the cloud baseline scan from its panel', () => {
-    fakeAdminRouter.reset({ tab: 'security-dashboard', securityView: 'scans', securityScan: 'cloud' });
-    renderPage();
-    expect(screen.getByTestId('cloud-security-run-scan-btn')).toHaveTextContent('Run scan');
-  });
 
   it('starts the website scan from its workflow page, opened in a new tab', () => {
     signIn({ isAdmin: false, adminPermissions: ['support:read'] });
@@ -351,30 +341,19 @@ describe('SecurityDashboard scan panel headers', () => {
     expect(screen.getByTestId('prowler-findings-summary')).toHaveTextContent('No findings');
   });
 
-  it('keeps the weekly schedule switch on the website and cloud baseline panels only', () => {
+  it('offers no schedule switch on the website panel, which runs on its own schedule', () => {
     fakeAdminRouter.reset({ tab: 'security-dashboard', securityView: 'scans' });
     renderPage();
-    expect(screen.getByTestId('web-security-schedule-toggle')).toBeInTheDocument();
-    expect(screen.getByTestId('web-security-schedule-toggle-detail')).toHaveTextContent('Every Sunday at 02:00 UTC.');
+    expect(screen.queryByTestId('web-security-schedule-toggle')).not.toBeInTheDocument();
+    expect(screen.getByTestId('web-security-run-scan-link')).toBeInTheDocument();
 
-    fireEvent.click(screen.getByTestId('scan-summary-stub-cloud'));
-    expect(screen.getByTestId('cloud-security-schedule-toggle')).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('scan-summary-stub-prowler'));
+    expect(screen.queryByTestId('web-security-schedule-toggle')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Weekly automated scan')).not.toBeInTheDocument();
   });
 });
 
 describe('SecurityDashboard write controls for a delegate', () => {
-  // The website scan starts on GitHub and Prowler runs on its own, so neither panel has a run control to gate.
-  const SCAN_CONTROLS = {
-    web: ['web-security-schedule-toggle'],
-    cloud: ['cloud-security-run-scan-btn', 'cloud-security-schedule-toggle'],
-  } as const;
-  const SNAPSHOT = { status: 'pass', findings: [], checkedAt: '2026-11-02T10:00:00.000Z' };
-  // A Joy Switch carries its testid on the root and the disabled flag on its input.
-  const isDisabled = (element: HTMLElement) =>
-    element.matches(':disabled') || element.querySelector('input')?.disabled === true;
-  const controlsFor = (scan: keyof typeof SCAN_CONTROLS) =>
-    SCAN_CONTROLS[scan].flatMap(testId => screen.queryAllByTestId(testId));
-
   beforeEach(() => {
     Object.assign(mocks.query, { data: undefined, isLoading: false, isFetching: false, isError: false });
   });
@@ -395,42 +374,5 @@ describe('SecurityDashboard write controls for a delegate', () => {
     renderPage();
     fireEvent.click(screen.getByTestId('security-dashboard-settings-btn'));
     expect(fakeAdminRouter.search).toEqual({ tab: 'admin-settings', section: 'security' });
-  });
-
-  // null is a scan that loaded with nothing recorded; undefined would still be loading.
-  describe.each([
-    ['no', null],
-    ['a loaded', SNAPSHOT],
-  ] as const)('with %s scan', (_state, data) => {
-    it.each(Object.keys(SCAN_CONTROLS) as (keyof typeof SCAN_CONTROLS)[])(
-      'disables the %s write controls for a support reader',
-      scan => {
-        mocks.query.data = data;
-        signIn({ isAdmin: false, adminPermissions: ['support:read'] });
-        fakeAdminRouter.reset({ tab: 'security-dashboard', securityView: 'scans', securityScan: scan });
-        renderPage();
-        const controls = controlsFor(scan);
-        expect(controls.length).toBeGreaterThan(0);
-        for (const control of controls) expect(isDisabled(control)).toBe(true);
-        expect(screen.getAllByTestId('admin-missing-permission-action')[0]).toHaveAttribute(
-          'aria-label',
-          expect.stringContaining('settings:manage')
-        );
-      }
-    );
-
-    it.each(Object.keys(SCAN_CONTROLS) as (keyof typeof SCAN_CONTROLS)[])(
-      'leaves the %s write controls enabled for a settings manager',
-      scan => {
-        mocks.query.data = data;
-        signIn({ isAdmin: false, adminPermissions: ['support:read', 'settings:manage'] });
-        fakeAdminRouter.reset({ tab: 'security-dashboard', securityView: 'scans', securityScan: scan });
-        renderPage();
-        const controls = controlsFor(scan);
-        expect(controls.length).toBeGreaterThan(0);
-        for (const control of controls) expect(isDisabled(control)).toBe(false);
-        expect(screen.queryByTestId('admin-missing-permission-action')).not.toBeInTheDocument();
-      }
-    );
   });
 });

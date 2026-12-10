@@ -132,7 +132,7 @@ vi.mock('@bike4mind/server-utils/integrations/stripe/stripe', () => ({
     webhooks: { constructEvent: (...args: unknown[]) => mockConstructEvent(...args) },
     charges: { retrieve: (...args: unknown[]) => mockStripeChargesRetrieve(...args) },
   },
-  customerExists: vi.fn(),
+  shouldKeepCustomer: vi.fn(),
   CustomerType: { User: 'user', Organization: 'organization' },
 }));
 

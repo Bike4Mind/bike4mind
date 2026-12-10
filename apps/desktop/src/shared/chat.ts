@@ -218,7 +218,7 @@ export interface ChatToolCall {
   approvalOnceOnly?: boolean;
   /**
    * Set with `approvalId` when the card asks for a reason the user may not expect: a hard-floor
-   * stop (`floor`), the approval judge's own verdict (`judge`), or a judge that could not or would
+   * stop (`floor`), a verdict recorded by an approval check (`judge`), or a check that could not or would
    * no longer rate the call (`unchecked`). `reason` is one sentence, ready to display.
    */
   approvalWhy?: { by: 'judge' | 'floor' | 'unchecked'; reason: string };
@@ -326,7 +326,7 @@ export interface ChatToolCall {
 /** Why a call settled without anyone deciding it: the card was closed out from under it. */
 export type ChatApprovalSystemReason = 'stopped' | 'conversation-deleted' | 'app-quit' | 'moved-on' | 'error';
 
-/** The approval judge's rating of a call; approvalJudge.ts parses its replies into these. */
+/** The rating carried by a `judge` decision on a log entry. */
 export type ChatJudgeRisk = 'low' | 'medium' | 'high';
 export type ChatJudgeAuthorization = 'explicit' | 'implied' | 'none';
 
@@ -352,9 +352,11 @@ export type ChatApprovalDecidedBy =
   | { kind: 'chat-allowance' }
   /** Let through unasked by the conversation's approval mode. */
   | { kind: 'mode'; mode: ChatApprovalMode }
+  /** Approve for me opened a signed-in site the user's own messages name, so the usual card was not shown. */
+  | { kind: 'named-site'; host: string }
   /** Refused before any card by the hard floor (main/chat/permissions/hardFloor.ts); `reason` says why. */
   | { kind: 'floor'; reason: string }
-  /** Let through unasked by the approval judge (main/chat/permissions/approvalJudge.ts), with its verdict. */
+  /** Read-only kind: renders a `judge` entry already in the approval log, with its verdict. Nothing writes it. */
   | {
       kind: 'judge';
       model: string;
@@ -486,7 +488,7 @@ export interface ChatApprovalAnswer {
   note?: string;
   /**
    * Set by a batched card on every answer one footer click sent, the same id on each, so the
-   * judge breaker counts that click as one denial rather than one per call.
+   * answers from one click can be told apart from separate clicks.
    */
   batch?: string;
 }

@@ -25,6 +25,19 @@ export async function loadDirectorBriefing(
 }
 
 /**
+ * Desktop only: Direct runs as one local turn, so the director carries the work through to the cut rather than
+ * handing back between steps.
+ */
+export const DIRECT_ONE_TURN_RULE =
+  'When a message asks for a new or changed cut, carry the work through to production_assemble in this one ' +
+  'turn: production_storyboard, ' +
+  'production_generate_shot, production_add_audio (unless every sound step is off), then production_assemble. ' +
+  'Never stop part way to ask whether to continue, and never end the turn while a tool reports jobs still ' +
+  'running; call it again with the same arguments instead. An approval card for a paid step is answered inside ' +
+  'the turn, so it is no reason to stop. Once production_assemble succeeds, the user can play the cut ' +
+  'right in the chat, and its Export button opens the editor to export it.';
+
+/**
  * The system message with the director context appended to its per-session tail, after everything sessions share,
  * so the cached prefix is untouched. Unchanged for an undirected session.
  */
@@ -36,6 +49,6 @@ export function withDirectorContext(
   if (!compositionId || typeof message.content !== 'string') return message;
   return {
     ...message,
-    content: `${message.content}\n\n${buildDirectorSystemContext(compositionId, briefing)}`,
+    content: `${message.content}\n\n${buildDirectorSystemContext(compositionId, briefing)} ${DIRECT_ONE_TURN_RULE}`,
   };
 }

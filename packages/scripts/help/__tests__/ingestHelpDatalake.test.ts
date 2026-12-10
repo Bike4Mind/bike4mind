@@ -225,15 +225,15 @@ describe('ingestHelpDatalake', () => {
   });
 
   it('deletes a member whose slug left the corpus, so it stops being retrievable', async () => {
-    writeCorpus([makeEntry('features/opti'), makeEntry('features/optihashi')], {
+    writeCorpus([makeEntry('features/opti'), makeEntry('features/optimizer')], {
       'features/opti': '## Old\n\nconsolidated away\n',
-      'features/optihashi': '## New\n\nthe survivor\n',
+      'features/optimizer': '## New\n\nthe survivor\n',
     });
     const h = makeHarness();
     await ingestHelpDatalake(h.deps, opts());
     expect(h.files).toHaveLength(2);
 
-    writeCorpus([makeEntry('features/optihashi')], {});
+    writeCorpus([makeEntry('features/optimizer')], {});
     const result = await ingestHelpDatalake(h.deps, opts());
 
     expect(result).toMatchObject({ publicEntries: 1, removed: 1, unchanged: 1, created: 0 });
@@ -243,9 +243,9 @@ describe('ingestHelpDatalake', () => {
   });
 
   it('deletes the file row before its chunks, so an interruption orphans chunks rather than stranding a file (#2583)', async () => {
-    writeCorpus([makeEntry('features/opti'), makeEntry('features/optihashi')], {
+    writeCorpus([makeEntry('features/opti'), makeEntry('features/optimizer')], {
       'features/opti': '## Old\n\nconsolidated away\n',
-      'features/optihashi': '## New\n\nthe survivor\n',
+      'features/optimizer': '## New\n\nthe survivor\n',
     });
     const h = makeHarness();
     await ingestHelpDatalake(h.deps, opts());
@@ -262,7 +262,7 @@ describe('ingestHelpDatalake', () => {
       order.push('chunks');
     });
 
-    writeCorpus([makeEntry('features/optihashi')], {});
+    writeCorpus([makeEntry('features/optimizer')], {});
     await ingestHelpDatalake(h.deps, opts());
 
     // The file goes first (#2583): an interruption between the two steps must strand only
@@ -274,9 +274,9 @@ describe('ingestHelpDatalake', () => {
   });
 
   it('leaves the withdrawn member already gone, not stranded with a stale chunk count, when the chunk delete is interrupted (#2583)', async () => {
-    writeCorpus([makeEntry('features/opti'), makeEntry('features/optihashi')], {
+    writeCorpus([makeEntry('features/opti'), makeEntry('features/optimizer')], {
       'features/opti': '## Old\n\nconsolidated away\n',
-      'features/optihashi': '## New\n\nthe survivor\n',
+      'features/optimizer': '## New\n\nthe survivor\n',
     });
     const h = makeHarness();
     await ingestHelpDatalake(h.deps, opts());
@@ -286,7 +286,7 @@ describe('ingestHelpDatalake', () => {
       throw new Error('simulated crash');
     });
 
-    writeCorpus([makeEntry('features/optihashi')], {});
+    writeCorpus([makeEntry('features/optimizer')], {});
     await expect(ingestHelpDatalake(h.deps, opts())).rejects.toThrow('simulated crash');
 
     expect(h.files.some(f => f.id === removedId)).toBe(false);

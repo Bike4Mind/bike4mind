@@ -35,6 +35,22 @@ export const CLAUDE_CODE_TOOLS: Readonly<Record<string, ToolMapping>> = {
   Write: { tools: ['file_write'], kind: 'path' },
   WebFetch: { tools: ['web_fetch'], kind: 'domain' },
   WebSearch: { tools: ['web_search'], kind: 'plain' },
+  // Desktop's own, saved by "Always allow" on the card for a site the user is signed in to.
+  BrowserSite: {
+    tools: [
+      'browser_navigate',
+      'browser_tabs',
+      'browser_snapshot',
+      'browser_click',
+      'browser_type',
+      'browser_press',
+      'browser_scroll',
+      'browser_back',
+      'browser_screenshot',
+      'browser_evaluate',
+    ],
+    kind: 'domain',
+  },
 };
 
 const DESKTOP_KIND = new Map<string, RuleKind>(
@@ -91,8 +107,27 @@ function shellMatcher(spec: string): RuleMatcher | string {
   };
 }
 
-function domainMatcher(spec: string): RuleMatcher | string {
-  if (!spec.startsWith('domain:')) return 'WebFetch rules take domain:<host>, or no specifier for every site';
+/**
+ * No specifier, `*`, `domain:*`, or a wildcard over a single label such as `domain:*.com`: no one site.
+ * This stops the shapes a card could never have saved, not every broad hand-typed rule: a wildcard over a
+ * multi-label suffix (`*.co.uk`, `*.github.io`) is accepted.
+ */
+function coversEverySite(spec: string | undefined): boolean {
+  if (spec === undefined || spec === '*') return true;
+  const host = spec.startsWith('domain:') ? spec.slice('domain:'.length).trim().toLowerCase() : null;
+  if (host === null) return false;
+  return host === '*' || (host.startsWith('*.') && !host.slice(2).includes('.'));
+}
+
+/** The rule name a signed-in-site card saves (permissions/subject.ts). */
+export const BROWSER_SITE_RULE = 'BrowserSite';
+
+function domainMatcher(spec: string, allowsEverySite = true): RuleMatcher | string {
+  if (!spec.startsWith('domain:')) {
+    return allowsEverySite
+      ? 'Web rules take domain:<host>, or no specifier for every site'
+      : 'Web rules take domain:<host>';
+  }
   const host = spec.slice('domain:'.length).trim().toLowerCase();
   if (!host || /[/\s]/.test(host)) return 'not a host name';
   return host.startsWith('*.')
@@ -104,7 +139,7 @@ function domainMatcher(spec: string): RuleMatcher | string {
  * Parse one rule. `native` admits the desktop's own tool names (`session_spawn`) as well, which
  * only the desktop's own rules may use: in a Claude Code file such a name means nothing.
  */
-export function parseRule(text: string, options: { native?: boolean } = {}): ParseResult {
+export function parseRule(text: string, options: { native?: boolean; list?: PermissionList } = {}): ParseResult {
   const trimmed = text.trim();
   const shape = SHAPE.exec(trimmed);
   if (!shape) return { ok: false, reason: 'not a rule: expected Tool or Tool(specifier)' };
@@ -137,6 +172,13 @@ export function parseRule(text: string, options: { native?: boolean } = {}): Par
     }
     return { ok: false, reason: `no desktop tool for ${name}` };
   }
+  // An allow rule for every signed-in site is never what a card saved; a deny or ask rule of that shape is fine.
+  if (name === BROWSER_SITE_RULE && options.list === 'allow' && coversEverySite(spec)) {
+    return { ok: false, reason: `${name} allow rules name one site or a subdomain wildcard: ${name}(domain:<host>)` };
+  }
+  if (name === BROWSER_SITE_RULE && !options.native) {
+    return { ok: false, reason: `${name} is Desktop's own rule: a Claude Code settings file cannot grant it` };
+  }
   if (spec === undefined || spec === '*')
     return { ok: true, rule: { text: trimmed, tools: mapping.tools, matcher: { kind: 'any' } } };
   if (spec.trim() === '') return { ok: false, reason: 'empty specifier' };
@@ -144,7 +186,11 @@ export function parseRule(text: string, options: { native?: boolean } = {}): Par
     case 'shell':
       return withMatcher(trimmed, mapping.tools, shellMatcher(spec));
     case 'domain':
-      return withMatcher(trimmed, mapping.tools, domainMatcher(spec));
+      return withMatcher(
+        trimmed,
+        mapping.tools,
+        domainMatcher(spec, !(name === BROWSER_SITE_RULE && options.list === 'allow'))
+      );
     case 'path':
       return { ok: true, rule: { text: trimmed, tools: mapping.tools, matcher: { kind: 'path', spec: spec.trim() } } };
     default:

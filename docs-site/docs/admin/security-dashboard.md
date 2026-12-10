@@ -11,7 +11,7 @@ The Security Dashboard is the first place to look when something seems wrong wit
 
 You open it from **Security** in the admin sidebar. A help button in the page header opens this article.
 
-A delegated admin with `support:read` can open the page and read every view. Running the cloud baseline scan, changing a scan schedule, running the probes and the **Security settings** button need `settings:manage`; without it they show disabled. The website scan starts on GitHub, where starting a run needs write access to the repository. **Review cluster** and the held signup grants **Open** button also show disabled, with the reason on hover: the user list is for full administrators only, and held signup grants need `credits:adjust`. Without `settings:manage` the Abuse controls view is read-only and shows only the default values. See [Delegated admin permissions](./delegated-permissions.md).
+A delegated admin with `support:read` can open the page and read every view. Running the probes and the **Security settings** button need `settings:manage`; without it they show disabled. The website scan starts on GitHub, where starting a run needs write access to the repository. **Review cluster** and the held signup grants **Open** button also show disabled, with the reason on hover: the user list is for full administrators only, and held signup grants need `credits:adjust`. Without `settings:manage` the Abuse controls view is read-only and shows only the default values. See [Delegated admin permissions](./delegated-permissions.md).
 
 ## Views
 
@@ -81,17 +81,17 @@ The firewall data loads only while this view is open.
 
 ### Summary
 
-A table at the top lists each scan type: **Website**, **Cloud baseline**, **Prowler** and **Active defense**. Each row shows:
+A table at the top lists each scan type: **Website**, **Prowler** and **Active defense**. Each row shows:
 
 | Column | Description |
 |--------|-------------|
 | **Last run** | How long ago the latest run happened, with the exact UTC time on hover. A **Stale** marker appears when the latest run is more than 30 days old, and a marker shows a run that is in progress or that failed |
 | **Findings** | One pill for each severity that has open findings, for example "2 high" and "5 medium". It reads "None" when nothing was found, and "Not run", "Disabled" or "Unavailable" when there is no result to show |
-| **Next run** | How you start the scan. **Cloud baseline** and **Active defense** have a **Run** button; during the cooldown it is replaced by the time until you can run the scan again, for example "Available in 21 hours". **Website** has a **Start on GitHub** link, which opens the scan's workflow page in a new tab so you can start the run there. The workflow does not know which deployment you came from. With its inputs left blank, it scans the site in the `OWASP_ZAP_TARGET` repository variable (the live site) and sends the result to the staging dashboard: to scan staging, set its **target** input to the staging URL, and to see the result on the production dashboard, set its **stage** input to `production`. **Prowler** has nothing to start: it runs weekly from an internal pipeline, every Monday at 03:43 UTC, so the cell reads "Runs weekly". A scan on a weekly schedule also shows when its next scheduled run starts |
+| **Next run** | How you start the scan. **Active defense** has a **Run** button; during the cooldown it is replaced by the time until you can run it again, for example "Available in 20 minutes". **Website** has a **Start on GitHub** link, which opens the scan's workflow page in a new tab so you can start an extra run there; the scan also runs on its own every Sunday at 02:00 UTC, and that run reports to the production dashboard. The workflow does not know which deployment you came from. When you start it with its inputs left blank, it scans the site in the `OWASP_ZAP_TARGET` repository variable (the live site) and sends the result to the staging dashboard: to scan staging, set its **target** input to the staging URL, and to see the result on the production dashboard, set its **stage** input to `production`. **Prowler** has nothing to start: it runs weekly from an internal pipeline, every Monday at 03:43 UTC, so the cell reads "Runs weekly". A scan on a weekly schedule also shows when its next scheduled run starts |
 
 Select a row to open that scan's panel below the table. The selected row is highlighted, and the open panel is kept in the page address.
 
-If the cloud baseline scan or the probes cannot be started, the reason stays under the table until you start them again.
+If the probes cannot be started, the reason stays under the table until you start them again.
 
 ### Scan panels
 
@@ -99,14 +99,13 @@ Every panel opens the same way: the scan's name, a line with its finding counts 
 
 | Panel | What it does |
 |-------|--------------|
-| **Website** | Results of the automated website vulnerability scan, with a link to start it on GitHub and a weekly schedule switch |
-| **Cloud baseline** | Baseline checks of the cloud account configuration, with a button to run them and a weekly schedule switch |
-| **Prowler** | Results of a deeper cloud account audit. It runs weekly from an internal pipeline, and the panel shows when the next run starts. Results appear here after each run |
+| **Website** | Results of the automated website vulnerability scan, with a link to start an extra run on GitHub. It runs weekly on its own, on Sundays at 02:00 UTC, and the result appears on the production dashboard |
+| **Prowler** | Results of a cloud account audit. It runs weekly from an internal pipeline, and the panel shows when the next run starts. Results appear here after each run |
 | **Active defense** | Live probes against the platform, the findings they reproduce, and the history of runs |
 
 ### Scan cooldowns
 
-After the cloud baseline scan or the probes run, the **Run** button is replaced by a message for a cooldown period. The message tells you how long remains before you can run them again. Turning a weekly schedule on or off takes effect right away.
+After the probes run, the **Run** button is replaced by a message for a cooldown period. The message tells you how long remains before you can run them again.
 
 ## Abuse controls view
 
@@ -130,7 +129,7 @@ Settings in this view also carry an **Abuse control** tag in the Settings tab, a
 
 - Start with the Incident view when something seems off, and compare the selected range with the 7 day view before you act.
 - Work the review queues from the **Queues** card rather than searching for each admin page.
-- Run the website and cloud scans after significant deployments to catch new issues early.
+- Run the website scan after significant deployments to catch new issues early.
 
 ---
 

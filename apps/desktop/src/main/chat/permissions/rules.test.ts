@@ -66,7 +66,10 @@ describe('parseRule', () => {
     expect(parsed('Write').tools).toEqual(['file_write']);
     expect(parsed('WebFetch').tools).toEqual(['web_fetch']);
     expect(parsed('WebSearch').tools).toEqual(['web_search']);
-    for (const [name, mapping] of Object.entries(CLAUDE_CODE_TOOLS)) expect(parsed(name).tools).toEqual(mapping.tools);
+    // BrowserSite is Desktop's own name in the table: it parses only as a native rule.
+    for (const [name, mapping] of Object.entries(CLAUDE_CODE_TOOLS)) {
+      expect(parsed(name, name === 'BrowserSite').tools).toEqual(mapping.tools);
+    }
   });
 
   it('reads both prefix forms and the exact form of a Bash rule', () => {
@@ -92,6 +95,13 @@ describe('parseRule', () => {
       host: 'example.com',
       wildcard: true,
     });
+    expect(parsed('BrowserSite(domain:mail.example.com)', true).tools).toContain('browser_navigate');
+    expect(parsed('BrowserSite(domain:mail.example.com)', true).matcher).toEqual({
+      kind: 'domain',
+      host: 'mail.example.com',
+      wildcard: false,
+    });
+    expect(parseRule('BrowserSite(domain:*.example.com)', { native: true, list: 'allow' }).ok).toBe(true);
     expect(parsed('mcp__My Server__search'.replace(' ', '-')).matcher).toEqual({
       kind: 'mcp',
       server: 'my-server',
@@ -997,5 +1007,31 @@ describe('PermissionRuleSet', () => {
   it('reports the rule that decided, with its source', () => {
     const verdict = set({ deny: ['Bash(rm:*)'] }).evaluate(shell('rm x', ['rm x']));
     expect(verdict).toMatchObject({ decision: 'deny', rule: { text: 'Bash(rm:*)', source: SOURCE } });
+  });
+});
+
+describe('a BrowserSite rule with no site', () => {
+  it.each(['BrowserSite', 'BrowserSite(*)', 'BrowserSite(domain:*)', 'BrowserSite(domain:*.com)'])(
+    'is refused as an allow rule: %s',
+    text => {
+      const parsed = parseRule(text, { native: true, list: 'allow' });
+      expect(parsed).toEqual({ ok: false, reason: expect.stringContaining('BrowserSite(domain:<host>)') });
+    }
+  );
+
+  it.each(['deny', 'ask'] as const)('stays valid as a %s rule', list => {
+    expect(parseRule('BrowserSite', { native: true, list }).ok).toBe(true);
+    expect(parseRule('BrowserSite(*)', { native: true, list }).ok).toBe(true);
+    expect(parseRule('BrowserSite(domain:*.com)', { native: true, list }).ok).toBe(true);
+  });
+
+  it('is refused when it comes from a Claude Code settings file, in any list', () => {
+    for (const list of ['allow', 'ask', 'deny'] as const) {
+      expect(parseRule('BrowserSite(domain:mail.example.com)', { list }).ok).toBe(false);
+    }
+  });
+
+  it('accepts a wildcard over a multi-label suffix, as documented on coversEverySite', () => {
+    expect(parseRule('BrowserSite(domain:*.co.uk)', { native: true, list: 'allow' }).ok).toBe(true);
   });
 });

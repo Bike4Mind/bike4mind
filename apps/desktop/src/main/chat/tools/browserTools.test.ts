@@ -215,6 +215,21 @@ describe('browser tools', () => {
       expect((await browserNavigate.approval!({ url: 'shop.example.com/cart' }, context)).askInFull).toBeUndefined();
     });
 
+    it('reports the ask for every site, and the host only when the user named it', async () => {
+      const unnamed = contextFor(fakePage(), ['shop.example.com']).context;
+      unnamed.userText = async () => ['please look at the cart'];
+      expect(await browserNavigate.approval!({ url: 'shop.example.com/cart' }, unnamed)).toMatchObject({
+        askInAuto: true,
+      });
+
+      const named = contextFor(fakePage(), ['shop.example.com']).context;
+      named.userText = async () => ['please look at the cart on shop.example.com'];
+      const prompt = await browserNavigate.approval!({ url: 'shop.example.com/cart' }, named);
+      expect(prompt).toMatchObject({ askInAuto: true, namedSite: 'shop.example.com' });
+      expect(prompt.key).toBe('browser-open-as-you:https://shop.example.com');
+      expect((await browserNavigate.approval!({ url: 'shop.example.com/cart' }, unnamed)).namedSite).toBeUndefined();
+    });
+
     it('does not ask again to act on, read or script an origin with standing consent', async () => {
       const { context } = contextFor(fakePage('https://shop.example.com/checkout'), ['shop.example.com']);
       context.isStanding = key => key === 'browser-open-as-you:https://shop.example.com';

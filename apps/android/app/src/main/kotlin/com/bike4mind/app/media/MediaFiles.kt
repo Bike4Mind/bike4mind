@@ -15,13 +15,17 @@ import com.bike4mind.kit.media.ExportedFile
 import com.bike4mind.kit.media.MediaKind
 import com.bike4mind.kit.media.StorageHttpException
 import com.bike4mind.kit.media.WriteException
+import io.ktor.client.statement.HttpResponse
 import io.ktor.client.HttpClient
 import io.ktor.client.request.prepareGet
 import io.ktor.client.statement.bodyAsChannel
+import io.ktor.http.contentLength
 import io.ktor.http.isSuccess
 import io.ktor.utils.io.jvm.javaio.toInputStream
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
+import java.io.InputStream
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -32,6 +36,30 @@ suspend fun downloadStorageFile(http: HttpClient, url: String, target: File) {
         withContext(Dispatchers.IO) {
             response.bodyAsChannel().toInputStream().use { input -> target.outputStream().use { input.copyTo(it) } }
         }
+    }
+}
+
+/**
+ * Streams a presigned storage URL into [read] without buffering the body first, so [read] decides how much of it
+ * is ever pulled off the network; [http] must carry no auth.
+ */
+suspend fun <T> readStorageStream(http: HttpClient, url: String, read: (HttpResponse, InputStream) -> T): T =
+    http.prepareGet(url).execute { response ->
+        if (!response.status.isSuccess()) throw StorageHttpException(response.status.value)
+        withContext(Dispatchers.IO) { response.bodyAsChannel().toInputStream().use { read(response, it) } }
+    }
+
+/** At most [maxBytes] of [input]; throws [ImageTooLargeException] when the body declares or holds more. */
+fun readCapped(response: HttpResponse, input: InputStream, maxBytes: Int): ByteArray {
+    val declared = response.contentLength()
+    if (declared != null && declared > maxBytes) throw ImageTooLargeException()
+    val out = ByteArrayOutputStream()
+    val buffer = ByteArray(64 * 1024)
+    while (true) {
+        val read = input.read(buffer)
+        if (read < 0) return out.toByteArray()
+        if (out.size() + read > maxBytes) throw ImageTooLargeException()
+        out.write(buffer, 0, read)
     }
 }
 

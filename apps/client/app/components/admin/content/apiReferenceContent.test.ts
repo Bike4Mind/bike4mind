@@ -50,11 +50,10 @@ describe('API reference scopes table', () => {
     }
   });
 
-  it('names no premium scope when built from the list offered without Opti access', () => {
-    const offered = (hasOptiAccess: boolean) =>
+  it('names no product scope when built from the list offered without product access', () => {
+    const offered = (hasOverwatchAccess: boolean) =>
       genericApiKeyScopesFor({
-        hasOptiAccess,
-        hasOverwatchAccess: false,
+        hasOverwatchAccess,
         hearthEnabled: false,
         bypass: false,
         entitlements: new Set(),
