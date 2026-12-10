@@ -1,5 +1,5 @@
 import { useSessions } from '@client/app/contexts/SessionsContext';
-import { Box, IconButton, Tooltip } from '@mui/joy';
+import { Box } from '@mui/joy';
 import Grid from '@mui/joy/Grid';
 import React, { useCallback, useState } from 'react';
 import { useSearch } from '@tanstack/react-router';
@@ -7,12 +7,6 @@ import { useGetProject } from '@client/app/hooks/data/projects';
 import { useGetSession } from '@client/app/hooks/data/sessions';
 import Breadcrumbs from '../common/Breadcrumbs';
 import { useNotebookSearch } from '@client/app/contexts/NotebookSearchContext';
-import PushPinIcon from '@mui/icons-material/PushPin';
-import PushPinOutlinedIcon from '@mui/icons-material/PushPinOutlined';
-import SyncAltIcon from '@mui/icons-material/SyncAlt';
-import HorizontalRuleIcon from '@mui/icons-material/HorizontalRule';
-import ContentCopyIcon from '@mui/icons-material/ContentCopy';
-import CheckIcon from '@mui/icons-material/Check';
 import SessionOwnerBadge from './SessionOwnerBadge';
 import DataLakeToggle from '@client/app/components/datalake/DataLakeToggle';
 import BackgroundAgentBadge from './AgentExecution/BackgroundAgentBadge';
@@ -22,6 +16,7 @@ import { useCopyToClipboard } from '@client/app/hooks/useCopyToClipboard';
 import { convertSessionToMarkdown } from '@client/app/utils/sessionMarkdownExport';
 import { SessionHandoffButton } from './SessionHandoff';
 import TemporaryChatToggle from './TemporaryChatToggle';
+import ChatSettingsMenu from './ChatSettingsMenu';
 import TemporaryChatMarker from './TemporaryChatMarker';
 import { isUserTemporaryChat } from './TemporaryChatPill';
 
@@ -39,7 +34,7 @@ const SessionTop: React.FC<SessionTopProps> = ({ onChatWidthToggle }) => {
   const { showPinnedOnly, setShowPinnedOnly } = useNotebookSearch();
   const [isFullWidth, setIsFullWidth] = useState(false);
   const queryClient = useQueryClient();
-  const { copied, handleCopyToClipboard } = useCopyToClipboard();
+  const { handleCopyToClipboard } = useCopyToClipboard({ showToast: true });
 
   const handleCopyMarkdown = useCallback(() => {
     if (!currentSessionId) return;
@@ -56,10 +51,9 @@ const SessionTop: React.FC<SessionTopProps> = ({ onChatWidthToggle }) => {
     handleCopyToClipboard(markdown);
   }, [currentSessionId, queryClient, handleCopyToClipboard]);
 
-  const handleWidthToggle = () => {
-    const newFullWidth = !isFullWidth;
-    setIsFullWidth(newFullWidth);
-    onChatWidthToggle?.(newFullWidth);
+  const handleWidthChange = (fullWidth: boolean) => {
+    setIsFullWidth(fullWidth);
+    onChatWidthToggle?.(fullWidth);
   };
 
   return (
@@ -115,57 +109,13 @@ const SessionTop: React.FC<SessionTopProps> = ({ onChatWidthToggle }) => {
             {/* Background subagent indicator — hidden when count is 0, so this
                 slot collapses cleanly for the typical non-orchestration session. */}
             <BackgroundAgentBadge sessionId={currentSessionId} />
-            <Tooltip title={copied ? 'Copied!' : 'Copy chat as Markdown'} disableInteractive>
-              <IconButton
-                variant="outlined"
-                color={copied ? 'success' : 'neutral'}
-                size="sm"
-                onClick={handleCopyMarkdown}
-                data-testid="session-top-copy-markdown"
-                aria-label="Copy chat as Markdown"
-                sx={{
-                  width: '32px',
-                  height: '32px',
-                  '--Icon-fontSize': '18px',
-                }}
-              >
-                {copied ? <CheckIcon /> : <ContentCopyIcon />}
-              </IconButton>
-            </Tooltip>
-            <Tooltip title={showPinnedOnly ? 'Show all replies' : 'Show only pinned replies'}>
-              <IconButton
-                variant={showPinnedOnly ? 'solid' : 'outlined'}
-                color={showPinnedOnly ? 'primary' : 'neutral'}
-                size="sm"
-                onClick={() => setShowPinnedOnly(!showPinnedOnly)}
-                aria-label={showPinnedOnly ? 'Show all replies' : 'Show only pinned replies'}
-                aria-pressed={showPinnedOnly}
-                sx={{
-                  width: '32px',
-                  height: '32px',
-                  '--Icon-fontSize': '18px',
-                }}
-              >
-                {showPinnedOnly ? <PushPinIcon /> : <PushPinOutlinedIcon />}
-              </IconButton>
-            </Tooltip>
-            <Tooltip title={isFullWidth ? 'Collapse Chat Width' : 'Expand Chat Width'}>
-              <IconButton
-                variant={isFullWidth ? 'solid' : 'outlined'}
-                color={isFullWidth ? 'primary' : 'neutral'}
-                size="sm"
-                onClick={handleWidthToggle}
-                aria-label="Toggle chat width"
-                aria-pressed={isFullWidth}
-                sx={{
-                  width: '32px',
-                  height: '32px',
-                  '--Icon-fontSize': '18px',
-                }}
-              >
-                {isFullWidth ? <HorizontalRuleIcon /> : <SyncAltIcon />}
-              </IconButton>
-            </Tooltip>
+            <ChatSettingsMenu
+              onCopyMarkdown={handleCopyMarkdown}
+              showPinnedOnly={showPinnedOnly}
+              onShowPinnedOnlyChange={setShowPinnedOnly}
+              fullWidth={isFullWidth}
+              onFullWidthChange={handleWidthChange}
+            />
           </Box>
         )}
       </Grid>
