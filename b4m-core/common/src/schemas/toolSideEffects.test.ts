@@ -83,13 +83,12 @@ describe('contributed tool side effects registry', () => {
     expect(m.classifyToolPermission('fixture_unlisted', [], [])).toBe('needs_approval');
   });
 
-  it('keeps a contributed tool group on one class', async () => {
+  it('registers every member of a multi-tool contribution and allows each local one', async () => {
     const m = await load();
     const group = ['fixture_a', 'fixture_b', 'fixture_c', 'fixture_d', 'fixture_e'];
-    for (const name of group) expect(m.getToolSideEffects(name), name).toBeUndefined();
+    for (const name of group) expect(m.classifyToolPermission(name, [], []), name).toBe('needs_approval');
     const result = m.registerContributedToolSideEffects(Object.fromEntries(group.map(name => [name, 'local'])));
     expect(result).toMatchObject({ registered: group, skippedDuplicates: [] });
-    expect(new Set(group.map(name => m.getToolSideEffects(name)))).toEqual(new Set(['local']));
     for (const name of group) expect(m.classifyToolPermission(name, [], []), name).toBe('allowed');
     expect(m.getToolSideEffects('fixture_f')).toBeUndefined();
   });

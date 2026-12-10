@@ -47,8 +47,8 @@
  * `apps/client` and cannot be imported here, so this case measures the rule ALONE - does the rule by
  * itself suppress arithmetic the retrieved content supplies the inputs for? That is the direction
  * that matters (a reword causing refusal), and a rule that does not suppress on its own will not
- * suppress with the router's explicit licence added. It is not a substitute for the private eval-harness
- * re-measurement the docblocks ask for before shipping a reword.
+ * suppress with the router's explicit licence added. It is not a substitute for the re-measurement in
+ * the private eval harness that the docblocks ask for before shipping a reword.
  */
 
 import type { PromptEvalCase } from '../harness';
