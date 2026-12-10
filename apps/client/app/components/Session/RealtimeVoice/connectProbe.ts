@@ -20,6 +20,12 @@ function markOn(probe: Probe, step: ConnectStep): void {
   probe.timings[step] = Math.round(performance.now() - probe.startedAt);
 }
 
+const MIC_STEPS: ReadonlyArray<readonly [ConnectStep, ConnectStep]> = [
+  ['mic1Start', 'mic1Done'],
+  ['mic2Start', 'mic2Done'],
+  ['mic3Start', 'mic3Done'],
+];
+
 function watchMicrophone(probe: Probe): void {
   const devices = typeof navigator === 'undefined' ? undefined : navigator.mediaDevices;
   if (!devices?.getUserMedia) return;
@@ -28,13 +34,12 @@ function watchMicrophone(probe: Probe): void {
   let requests = 0;
   const watched: MediaDevices['getUserMedia'] = constraints => {
     const request = ++requests;
-    if (request === 1) markOn(probe, 'mic1Start');
-    if (request === 2) markOn(probe, 'mic2Start');
+    const steps = MIC_STEPS[request - 1];
+    if (steps) markOn(probe, steps[0]);
     const result = native.call(devices, constraints);
     result.then(
       () => {
-        if (request === 1) markOn(probe, 'mic1Done');
-        if (request === 2) markOn(probe, 'mic2Done');
+        if (steps) markOn(probe, steps[1]);
       },
       () => {}
     );

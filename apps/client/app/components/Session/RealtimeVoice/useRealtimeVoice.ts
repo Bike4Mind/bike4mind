@@ -134,10 +134,29 @@ function createTranscript(sessionId: string): Transcript {
   };
 }
 
+// Opening the microphone takes a second or more on an iPhone. Opened with the click, that time
+// overlaps the start request; the SDK opens its own capture later, on a device already running,
+// and this one is let go once the call is live.
+let warmMic: Promise<MediaStream | null> | null = null;
+
+function warmMicrophone(): void {
+  const devices = typeof navigator === 'undefined' ? undefined : navigator.mediaDevices;
+  if (!devices?.getUserMedia) return;
+  // A refusal is left for the SDK's own request to report.
+  warmMic = devices.getUserMedia({ audio: true }).catch(() => null);
+}
+
+function releaseWarmMicrophone(): void {
+  const pending = warmMic;
+  warmMic = null;
+  void pending?.then(stream => stream?.getTracks().forEach(track => track.stop()));
+}
+
 /** Closes the transport, stops the timers and settles the hold of whatever call is up. */
 function hangUp(): void {
   generation++;
   endConnectProbe();
+  releaseWarmMicrophone();
   transcript = null;
   if (heartbeatTimer) clearInterval(heartbeatTimer);
   if (capTimer) clearTimeout(capTimer);
@@ -187,6 +206,7 @@ export const useRealtimeVoiceStore = create<RealtimeVoiceState>((set, get) => ({
     primeCallCues();
     hangUp();
     beginConnectProbe();
+    warmMicrophone();
     const mine = generation;
     const stale = () => mine !== generation;
     set({
@@ -214,6 +234,7 @@ export const useRealtimeVoiceStore = create<RealtimeVoiceState>((set, get) => ({
     } catch (err) {
       if (stale()) return;
       endConnectProbe();
+      releaseWarmMicrophone();
       set({ phase: 'error', errorMessage: formatStartError(err) });
       return;
     }
@@ -244,6 +265,7 @@ export const useRealtimeVoiceStore = create<RealtimeVoiceState>((set, get) => ({
           // Read only now: the browser files a request's timing a while after its response is handled.
           markSessionRequest('/api/voice/realtime/sessions');
           reportActivity(boot.sessionId, endConnectProbe());
+          releaseWarmMicrophone();
           heartbeatTimer = setInterval(() => reportActivity(boot.sessionId), VOICE_HEARTBEAT_MS);
           // The hold covers a call this long and no longer.
           capTimer = setTimeout(() => get().end(), MAX_SESSION_SECONDS * 1000);

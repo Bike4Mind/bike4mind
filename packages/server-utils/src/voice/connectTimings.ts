@@ -11,10 +11,14 @@ export const CONNECT_STEPS = [
   'sessionReceived',
   // Our server answered with the call's token.
   'session',
+  // Microphone requests in the order they were made: the warm-up opened with the click, then the
+  // SDK's own two.
   'mic1Start',
   'mic1Done',
   'mic2Start',
   'mic2Done',
+  'mic3Start',
+  'mic3Done',
   // The browser began building the media connection.
   'offer',
   // The provider answered over its signaling channel.
