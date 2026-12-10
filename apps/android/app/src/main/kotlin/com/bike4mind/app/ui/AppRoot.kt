@@ -79,8 +79,6 @@ fun AppRoot(
     }
 
     LaunchedEffect(graph) {
-        // Left behind by a process that died with a lake file open.
-        graph.discardLakeTempFiles()
         graph.session.restore()
         restored = true
     }

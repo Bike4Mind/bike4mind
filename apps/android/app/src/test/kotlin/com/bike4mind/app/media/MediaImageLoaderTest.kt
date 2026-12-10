@@ -16,10 +16,12 @@ import java.nio.file.Files
 import java.time.Instant
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -155,5 +157,16 @@ class MediaImageLoaderTest {
         // The short side alone would allow full size; the pixel budget (8 x 384 x 384) forces a coarser step.
         val sample = MediaImageLoader.sampleSize(20_000, 400, 384)
         assertTrue((20_000L / sample) * (400 / sample) <= 8L * 384 * 384)
+    }
+
+    @Test
+    fun aFullImageThatIsNotAnImageIsUnreadableNotOffline() {
+        assertThrows(UnreadableImageException::class.java) { runBlocking { loader { "<html>".toByteArray() }.full("https://storage.test/x") } }
+    }
+
+    @Test
+    fun aFullImageOverTheByteCapIsRefusedBeforeDecoding() {
+        val huge = ByteArray(MediaImageLoader.MAX_IMAGE_BYTES + 1)
+        assertThrows(ImageTooLargeException::class.java) { runBlocking { loader { huge }.full("https://storage.test/x") } }
     }
 }

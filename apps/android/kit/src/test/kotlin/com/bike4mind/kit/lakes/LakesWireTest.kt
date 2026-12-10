@@ -73,7 +73,7 @@ class LakesWireTest {
     @Test
     fun mapsEveryLakeFieldAndToleratesAnEmptyList() = runTest {
         val lake = wire(LAKE).getLake("l1")
-        assertEquals(Lake("l1", "Research", builtIn = true, fileCount = 3, totalSizeBytes = 2048, isPublic = false, canManage = true), lake)
+        assertEquals(Lake("l1", "Research", builtIn = true, fileCount = 3, totalSizeBytes = 2048, isPublic = false, canManage = false), lake)
         assertEquals(emptyList(), wire("""{"data":[],"next_cursor":null}""").listLakes())
     }
 
@@ -140,7 +140,7 @@ class LakesWireTest {
     private companion object {
         // Shaped like the dataLakes.contract.ts and files.contract.ts examples, plus fields this build ignores.
         const val LAKE = """{"id":"l1","name":"Research","slug":"research","datalake_tag":"research","description":null,
-            "organization_id":null,"is_public":false,"built_in":true,"can_manage":true,"status":"active","file_count":3,
+            "organization_id":null,"is_public":false,"built_in":true,"can_manage":false,"status":"active","file_count":3,
             "total_size_bytes":2048,"last_sync_at":null,"created_at":"2026-09-29T12:00:00.000Z","updated_at":null}"""
 
         const val FILE_PAGE = """{"data":[

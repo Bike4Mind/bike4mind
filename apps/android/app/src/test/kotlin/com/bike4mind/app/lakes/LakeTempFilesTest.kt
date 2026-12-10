@@ -45,9 +45,9 @@ class LakeTempFilesTest {
 
     @Test
     fun textIsCappedAndReportsTheCut() {
-        val file = File(cache, "t.txt").apply { writeText("abcdef") }
-        assertEquals("abc" to true, LakeTempFiles.readTextCapped(file, limit = 3))
-        assertEquals("abcdef" to false, LakeTempFiles.readTextCapped(file, limit = 6))
-        assertEquals("abcdef" to false, LakeTempFiles.readTextCapped(file, limit = 100))
+        fun read(limit: Int) = LakeTempFiles.readTextCapped("abcdef".byteInputStream(), limit)
+        assertEquals("abc" to true, read(3))
+        assertEquals("abcdef" to false, read(6))
+        assertEquals("abcdef" to false, read(100))
     }
 }

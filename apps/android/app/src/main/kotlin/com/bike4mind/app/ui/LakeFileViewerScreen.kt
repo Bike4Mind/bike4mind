@@ -7,6 +7,7 @@ import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.pdf.PdfRenderer
 import android.os.ParcelFileDescriptor
+import androidx.annotation.StringRes
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -61,6 +62,8 @@ import androidx.core.content.FileProvider
 import com.bike4mind.app.AppGraph
 import com.bike4mind.app.R
 import com.bike4mind.app.lakes.LakeTempFiles
+import com.bike4mind.app.media.ImageTooLargeException
+import com.bike4mind.app.media.UnreadableImageException
 import com.bike4mind.kit.lakes.LakeDownloadResult
 import com.bike4mind.kit.lakes.LakeError
 import com.bike4mind.kit.lakes.LakeFile
@@ -68,6 +71,7 @@ import com.bike4mind.kit.lakes.LakeFileKind
 import com.bike4mind.kit.media.StorageHttpException
 import java.io.File
 import java.io.IOException
+import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -79,7 +83,8 @@ import kotlinx.coroutines.withContext
 internal sealed interface LakeViewerState {
     data object Loading : LakeViewerState
     data object StillProcessing : LakeViewerState
-    data class Failed(val error: LakeError?, val external: File? = null) : LakeViewerState
+    /** [message] overrides the text for [error]; with neither, the PDF could not be drawn. */
+    data class Failed(val error: LakeError?, val external: File? = null, @StringRes val message: Int? = null) : LakeViewerState
     data class Text(val text: String, val truncated: Boolean, val markdown: Boolean) : LakeViewerState
     data class Picture(val bitmap: Bitmap) : LakeViewerState
     data class Pdf(val file: File) : LakeViewerState
@@ -99,7 +104,10 @@ fun LakeFileViewerScreen(graph: AppGraph, lakeId: String, file: LakeFile, onBack
     var attempt by remember { mutableIntStateOf(0) }
     var state by remember { mutableStateOf<LakeViewerState>(LakeViewerState.Loading) }
     val noApp = stringResource(R.string.lake_file_no_app)
+    // Read at dispose, so a copy handed to another app is not deleted while that app may still be reading it.
+    val handedOff = remember { mutableSetOf<File>() }
     val openExternally = { target: File ->
+        handedOff += target
         if (!openInOtherApp(context, target, file.mimeType)) scope.launch { snackbar.showSnackbar(noApp) }
     }
 
@@ -108,9 +116,9 @@ fun LakeFileViewerScreen(graph: AppGraph, lakeId: String, file: LakeFile, onBack
         state = loadLakeFile(graph, lakeId, file)
     }
     // A PDF copy exists only to be drawn here (or offered to another app when it cannot be); a file handed to
-    // another app stays until the lakes close, since that app may still be reading it.
+    // another app stays until the lakes close.
     val drawnCopy = (state as? LakeViewerState.Pdf)?.file ?: (state as? LakeViewerState.Failed)?.external
-    DisposableEffect(drawnCopy) { onDispose { drawnCopy?.delete() } }
+    DisposableEffect(drawnCopy) { onDispose { drawnCopy?.takeIf { it !in handedOff }?.delete() } }
 
     Scaffold(
         topBar = {
@@ -135,7 +143,11 @@ fun LakeFileViewerScreen(graph: AppGraph, lakeId: String, file: LakeFile, onBack
                     val error = shown.error
                     Notice(
                         title = stringResource(R.string.lake_file_open_failed),
-                        body = if (error != null) lakeErrorMessage(error) else stringResource(R.string.lake_file_pdf_unreadable),
+                        body = when {
+                            shown.message != null -> stringResource(shown.message)
+                            error != null -> lakeErrorMessage(error)
+                            else -> stringResource(R.string.lake_file_pdf_unreadable)
+                        },
                         tag = "lake-file-error",
                         liveRegion = LiveRegionMode.Assertive,
                         action = when {
@@ -183,6 +195,10 @@ private suspend fun loadLakeFile(graph: AppGraph, lakeId: String, file: LakeFile
             if (refused.status != 403 || refetched) return LakeViewerState.Failed(LakeError.Server(refused.status))
             graph.lakeDownloads.invalidate(lakeId, file.id)
             refetched = true
+        } catch (unreadable: UnreadableImageException) {
+            return LakeViewerState.Failed(null, message = R.string.lake_file_image_unreadable)
+        } catch (tooLarge: ImageTooLargeException) {
+            return LakeViewerState.Failed(null, message = R.string.lake_file_image_too_large)
         } catch (offline: IOException) {
             return LakeViewerState.Failed(LakeError.Offline)
         }
@@ -191,6 +207,10 @@ private suspend fun loadLakeFile(graph: AppGraph, lakeId: String, file: LakeFile
 
 private suspend fun fetch(graph: AppGraph, ready: LakeDownloadResult.Ready, kind: LakeFileKind): LakeViewerState {
     if (kind == LakeFileKind.IMAGE) return LakeViewerState.Picture(graph.mediaImages.full(ready.url))
+    if (kind == LakeFileKind.MARKDOWN || kind == LakeFileKind.TEXT) {
+        val (text, truncated) = graph.readLakeText(ready.url, LakeTempFiles.TEXT_LIMIT_BYTES)
+        return LakeViewerState.Text(text, truncated, markdown = kind == LakeFileKind.MARKDOWN)
+    }
     val target = withContext(Dispatchers.IO) { graph.lakeTempFiles.newFile(ready.file.id, ready.file.fileName) }
     try {
         graph.downloadLakeFile(ready.url, target)
@@ -199,10 +219,6 @@ private suspend fun fetch(graph: AppGraph, ready: LakeDownloadResult.Ready, kind
         throw failure
     }
     return when (kind) {
-        LakeFileKind.MARKDOWN, LakeFileKind.TEXT -> {
-            val (text, truncated) = withContext(Dispatchers.IO) { LakeTempFiles.readTextCapped(target).also { target.delete() } }
-            LakeViewerState.Text(text, truncated, markdown = kind == LakeFileKind.MARKDOWN)
-        }
         LakeFileKind.PDF -> LakeViewerState.Pdf(target)
         else -> LakeViewerState.External(target)
     }
@@ -211,13 +227,26 @@ private suspend fun fetch(graph: AppGraph, ready: LakeDownloadResult.Ready, kind
 private fun openInOtherApp(context: Context, file: File, mimeType: String): Boolean {
     val uri = FileProvider.getUriForFile(context, "${context.packageName}.files", file)
     val view = Intent(Intent.ACTION_VIEW)
-        .setDataAndType(uri, mimeType.ifBlank { "application/octet-stream" })
+        .setDataAndType(uri, externalMimeType(mimeType))
         .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
     return try {
         context.startActivity(Intent.createChooser(view, null).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         true
     } catch (missing: ActivityNotFoundException) {
         false
+    }
+}
+
+/**
+ * The type handed to other apps. A lake can be shared, so a type that would route a file to the package installer
+ * or a browser is downgraded to one that only viewers claim.
+ */
+internal fun externalMimeType(mimeType: String): String {
+    val type = mimeType.substringBefore(';').trim().lowercase()
+    return when {
+        type.isEmpty() || type == "application/vnd.android.package-archive" -> "application/octet-stream"
+        type == "text/html" || type == "application/xhtml+xml" -> "text/plain"
+        else -> type
     }
 }
 
@@ -292,8 +321,8 @@ private class PdfDocument(file: File) {
         if (closed) return null
         withContext(Dispatchers.IO) {
             renderer.openPage(index).use { page ->
-                val width = widthPx.coerceIn(1, MAX_PAGE_PX)
-                val bitmap = Bitmap.createBitmap(width, (width.toLong() * page.height / page.width).toInt().coerceAtLeast(1), Bitmap.Config.ARGB_8888)
+                val (width, height) = pageBitmapSize(page.width, page.height, widthPx)
+                val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
                 bitmap.eraseColor(Color.WHITE)
                 page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
                 bitmap
@@ -334,7 +363,16 @@ private fun PdfPages(file: File, onUnreadable: () -> Unit) {
         ) {
             items(opened.pageCount) { index ->
                 val description = stringResource(R.string.lake_file_page, index + 1, opened.pageCount)
-                val bitmap by produceState<Bitmap?>(null, opened, index, widthPx) { value = opened.render(index, widthPx) }
+                val bitmap by produceState<Bitmap?>(null, opened, index, widthPx) {
+                    value = try {
+                        opened.render(index, widthPx)
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (failure: Exception) {
+                        onUnreadable()
+                        null
+                    }
+                }
                 val page = bitmap
                 if (page == null) {
                     Box(modifier = Modifier.fillMaxWidth().aspectRatio(PAGE_ASPECT), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
@@ -342,7 +380,7 @@ private fun PdfPages(file: File, onUnreadable: () -> Unit) {
                     Image(
                         bitmap = page.asImageBitmap(),
                         contentDescription = description,
-                        modifier = Modifier.fillMaxWidth().aspectRatio(page.width.toFloat() / page.height),
+                        modifier = Modifier.fillMaxWidth().aspectRatio((page.width.toFloat() / page.height).coerceIn(MIN_PAGE_ASPECT, MAX_PAGE_ASPECT)),
                     )
                 }
             }
@@ -350,6 +388,18 @@ private fun PdfPages(file: File, onUnreadable: () -> Unit) {
     }
 }
 
+/**
+ * Bitmap size for a [pageWidth] x [pageHeight] point page drawn [widthPx] wide, neither side over MAX_PAGE_PX, so
+ * an extreme page size cannot exhaust the heap. Throws on a page with no area.
+ */
+internal fun pageBitmapSize(pageWidth: Int, pageHeight: Int, widthPx: Int): Pair<Int, Int> {
+    require(pageWidth > 0 && pageHeight > 0) { "Page has no area" }
+    val scale = minOf(widthPx.coerceAtLeast(1).toDouble() / pageWidth, MAX_PAGE_PX.toDouble() / pageWidth, MAX_PAGE_PX.toDouble() / pageHeight)
+    return (pageWidth * scale).roundToInt().coerceIn(1, MAX_PAGE_PX) to (pageHeight * scale).roundToInt().coerceIn(1, MAX_PAGE_PX)
+}
+
 private const val MAX_ZOOM = 5f
 private const val MAX_PAGE_PX = 2048
 private const val PAGE_ASPECT = 0.77f
+private const val MIN_PAGE_ASPECT = 0.05f
+private const val MAX_PAGE_ASPECT = 20f

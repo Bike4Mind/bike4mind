@@ -12,6 +12,7 @@ import com.bike4mind.app.capture.MediaAudioRecorder
 import com.bike4mind.app.media.MediaGallerySaver
 import com.bike4mind.app.media.MediaImageLoader
 import com.bike4mind.app.media.downloadStorageFile
+import com.bike4mind.app.media.readStorageStream
 import com.bike4mind.app.push.AgentRunNotifications
 import com.bike4mind.app.push.FcmClient
 import com.bike4mind.app.push.SharedPreferencesPushTokenMemory
@@ -213,6 +214,10 @@ class AppGraph(context: Context, val environment: ServerEnvironment) {
 
     /** Lake file bytes from a presigned URL; through [storageHttp] so the bearer token never goes to storage. */
     suspend fun downloadLakeFile(url: String, target: File) = downloadStorageFile(storageHttp, url, target)
+
+    /** The first [limit] bytes of a lake text file as UTF-8, and whether it was cut; the rest is never downloaded. */
+    suspend fun readLakeText(url: String, limit: Int): Pair<String, Boolean> =
+        readStorageStream(storageHttp, url) { _, input -> LakeTempFiles.readTextCapped(input, limit) }
 
     fun discardLakeTempFiles() {
         lakeFilesScope.launch { lakeTempFiles.clear() }

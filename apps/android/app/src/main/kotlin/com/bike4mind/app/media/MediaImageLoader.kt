@@ -8,11 +8,7 @@ import com.bike4mind.kit.environment.ServerEnvironment
 import com.bike4mind.kit.links.Route
 import com.bike4mind.kit.media.MediaItem
 import io.ktor.client.HttpClient
-import io.ktor.client.request.get
-import io.ktor.client.statement.readRawBytes
-import io.ktor.http.isSuccess
 import java.io.File
-import com.bike4mind.kit.media.StorageHttpException
 import java.io.IOException
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CancellationException
@@ -64,8 +60,11 @@ class MediaImageLoader(private val http: HttpClient, directory: File, environmen
         }
     }
 
-    /** The image at [url] at screen size. Throws when the URL no longer serves an image (it may have lapsed). */
-    suspend fun full(url: String): Bitmap = decode(download(url), FULL_PX) ?: throw IOException("Not a readable image")
+    /**
+     * The image at [url] at screen size. Throws [UnreadableImageException] when the bytes are not an image (the URL
+     * may have lapsed) and [ImageTooLargeException] past [MAX_IMAGE_BYTES].
+     */
+    suspend fun full(url: String): Bitmap = decode(download(url), FULL_PX) ?: throw UnreadableImageException()
 
     suspend fun clear() {
         generation.incrementAndGet()
@@ -80,11 +79,8 @@ class MediaImageLoader(private val http: HttpClient, directory: File, environmen
         if (generation.get() != started) memory.remove(id)
     }
 
-    private suspend fun download(url: String): ByteArray {
-        val response = http.get(url)
-        if (!response.status.isSuccess()) throw StorageHttpException(response.status.value)
-        return response.readRawBytes()
-    }
+    private suspend fun download(url: String): ByteArray =
+        readStorageStream(http, url) { response, input -> readCapped(response, input, MAX_IMAGE_BYTES) }
 
     private suspend fun decode(bytes: ByteArray, maxPx: Int): Bitmap? = withContext(Dispatchers.Default) {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
@@ -116,6 +112,9 @@ class MediaImageLoader(private val http: HttpClient, directory: File, environmen
 
         /** Large enough to zoom on a phone, small enough not to exhaust the heap on a camera-sized original. */
         const val FULL_PX = 2048
+
+        /** Encoded bytes held in memory before decoding; inSampleSize bounds only the decoded bitmap. */
+        const val MAX_IMAGE_BYTES = 32 * 1024 * 1024
         const val JPEG_QUALITY = 85
 
         /** A decode may use up to this many times maxPx squared pixels, so a very wide image still fits the heap. */
@@ -149,3 +148,9 @@ class MediaImageLoader(private val http: HttpClient, directory: File, environmen
         }
     }
 }
+
+/** The bytes at a storage URL decode to no image. */
+class UnreadableImageException : IOException("Not a readable image")
+
+/** An image too large to hold in memory for decoding. */
+class ImageTooLargeException : IOException("Image too large")

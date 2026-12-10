@@ -2,6 +2,7 @@ package com.bike4mind.app.lakes
 
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.InputStream
 import java.util.UUID
 
 /**
@@ -32,8 +33,8 @@ class LakeTempFiles(cacheDir: File) {
             return if (EXTENSION.matches(ext)) ext else "bin"
         }
 
-        /** Up to [limit] bytes of [file] as UTF-8, and whether more was left unread. */
-        fun readTextCapped(file: File, limit: Int = TEXT_LIMIT_BYTES): Pair<String, Boolean> = file.inputStream().use { input ->
+        /** Up to [limit] bytes of [input] as UTF-8, and whether more was left unread; the rest is never read. */
+        fun readTextCapped(input: InputStream, limit: Int = TEXT_LIMIT_BYTES): Pair<String, Boolean> {
             val out = ByteArrayOutputStream()
             val buffer = ByteArray(8 * 1024)
             while (out.size() < limit) {
@@ -41,7 +42,7 @@ class LakeTempFiles(cacheDir: File) {
                 if (read < 0) break
                 out.write(buffer, 0, read)
             }
-            out.toString(Charsets.UTF_8.name()) to (input.read() >= 0)
+            return out.toString(Charsets.UTF_8.name()) to (input.read() >= 0)
         }
 
         private val EXTENSION = Regex("[a-z0-9]{1,8}")

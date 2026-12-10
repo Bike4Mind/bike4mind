@@ -67,7 +67,11 @@ fun LakeDetailScreen(graph: AppGraph, lakeId: String, onBack: () -> Unit) {
     val listState = rememberLazyListState()
     var openFileId by rememberSaveable { mutableStateOf<String?>(null) }
 
-    // A file id restored after process death finds no row until page 1 reloads; the list shows meanwhile.
+    // A file id restored after process death finds no row until page 1 reloads, and is dropped if page 1 lacks it
+    // rather than popping the viewer open whenever a later page brings that file in.
+    LaunchedEffect(state.loaded) {
+        if (state.loaded && state.files.none { it.id == openFileId }) openFileId = null
+    }
     openFileId?.let { id -> state.files.firstOrNull { it.id == id } }?.let { file ->
         BackHandler { openFileId = null }
         LakeFileViewerScreen(graph = graph, lakeId = lakeId, file = file, onBack = { openFileId = null })

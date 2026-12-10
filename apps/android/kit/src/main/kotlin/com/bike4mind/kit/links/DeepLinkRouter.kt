@@ -5,7 +5,8 @@ import java.net.URISyntaxException
 
 /**
  * Maps Bike4Mind web URLs (app links, push `deepLink`s) to in-app routes. Pure, so the whole matrix is unit-tested.
- * Twin of apps/ios B4MKit/Links/DeepLinkRouter.swift; keep the path table in step with it.
+ * Twin of apps/ios B4MKit/Links/DeepLinkRouter.swift and kept in step with it, except /lakes/{id}, which opens a
+ * native lake here and still goes to the web on iOS.
  */
 object DeepLinkRouter {
     /** The only host the manifest claims for app links. */

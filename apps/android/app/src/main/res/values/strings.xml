@@ -571,6 +571,8 @@
     <string name="lake_file_processing_title">Still being checked</string>
     <string name="lake_file_processing_body">This file was added recently and is still being checked. Try again in a moment.</string>
     <string name="lake_file_open_failed">Couldn\'t open this file</string>
+    <string name="lake_file_image_unreadable">This image can\'t be shown here. The file may be damaged or in a format this device can\'t read.</string>
+    <string name="lake_file_image_too_large">This image is too large to show here.</string>
     <string name="lake_file_pdf_unreadable">This PDF can\'t be shown here. It may be protected with a password.</string>
     <string name="lake_file_truncated">Showing the first 1 MB of this file.</string>
     <string name="lake_file_external_title">Opens in another app</string>
