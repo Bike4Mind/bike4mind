@@ -1312,7 +1312,7 @@ shared folders, `git clean`, publishing, a force-push to a shared branch, a remo
 sent off this computer, writing `.env`, printing the whole environment, merging a pull request, deleting
 container volumes, protected or unresolved settings and folders, WSL reaches, an irreversible action);
 a user ask rule; the same effectful call three times in a row; a request to run outside the sandbox; and a site you are
-signed in to, which asks once per site per chat unless your own typed messages name it (by address, or a well-known name such as GitHub) or a saved "Always allow this site" rule covers it. Everything else runs, including a command Desktop cannot
+signed in to, which asks once per site per chat unless a message you typed in this chat's composer names it (by address, or a well-known name such as GitHub) or a saved "Always allow this site" rule covers it. Everything else runs, including a command Desktop cannot
 parse or fully follow, a `.env` read, signed git and outbound calls. A command Desktop cannot parse still gets the floor and
 your ask rules applied to the text of each part, and a deny rule that names only a part asks. No AI check is consulted. Explicit user
 permission rules retain precedence. Unless the sandbox setting below is on, commands run as the user

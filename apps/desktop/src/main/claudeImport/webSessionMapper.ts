@@ -143,7 +143,6 @@ export function mapQuests(quests: readonly unknown[], fallbackAt: string): Mappe
         role: 'user',
         content: capOutput(prompt, MAX_IMPORTED_TEXT_CHARS),
         createdAt: at,
-        untyped: true,
       });
     }
     const reply = replyOf(quest);

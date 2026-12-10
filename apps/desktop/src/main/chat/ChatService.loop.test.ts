@@ -93,11 +93,11 @@ describe('ChatService /loop', () => {
     ).toEqual(['check the job', 'check the job']);
   });
 
-  it('marks a loop prompt as not typed, so nothing that trusts typed text counts it', async () => {
+  it('does not mark a loop prompt as typed', async () => {
     expect((await service.loopCommand(id, '30s check the job')).ok).toBe(true);
     await waitForPosts(1);
     const user = (await store.get(id))?.messages.filter(message => message.role === 'user') ?? [];
-    expect(user.map(message => message.untyped)).toEqual([true]);
+    expect(user.map(message => message.typed)).toEqual([undefined]);
     await finish();
   });
 

@@ -67,7 +67,8 @@ describe('parseRule', () => {
     expect(parsed('WebFetch').tools).toEqual(['web_fetch']);
     expect(parsed('WebSearch').tools).toEqual(['web_search']);
     for (const [name, mapping] of Object.entries(CLAUDE_CODE_TOOLS)) {
-      expect(parsed(name).tools).toEqual(mapping.tools);
+      // BrowserSite is Desktop's own rule: it parses only as a native one.
+      expect(parsed(name, name === 'BrowserSite').tools).toEqual(mapping.tools);
     }
   });
 
@@ -1026,6 +1027,7 @@ describe('a BrowserSite rule with no site', () => {
 
   it('is refused as an allow from a Claude Code settings file, while its deny and ask stay in force', () => {
     expect(parseRule('BrowserSite(domain:mail.example.com)', { list: 'allow' }).ok).toBe(false);
+    expect(parseRule('BrowserSite(domain:mail.example.com)').ok).toBe(false);
     expect(parseRule('BrowserSite(domain:mail.example.com)', { list: 'ask' }).ok).toBe(true);
     expect(parseRule('BrowserSite(domain:mail.example.com)', { list: 'deny' }).ok).toBe(true);
   });

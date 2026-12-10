@@ -79,7 +79,8 @@ export class MessageQueue {
     sessionId: string,
     text: string,
     attachments: readonly ChatAttachment[] = [],
-    notes: readonly string[] = []
+    notes: readonly string[] = [],
+    fromComposer = false
   ): ChatQueuedMessage {
     const messages = this.list(sessionId);
     // The tail, and only if it is the user's own: a relay is never merged into, so typing
@@ -101,6 +102,9 @@ export class MessageQueue {
           ...(attachments.length > 0 ? { attachments: [...attachments] } : {}),
         };
 
+    // One line that is not the composer's keeps the whole entry from counting as typed.
+    if (pending ? pending.composer === true && fromComposer : fromComposer) merged.composer = true;
+    else delete merged.composer;
     if (mergedNotes.length > 0) merged.notes = mergedNotes;
     this.replace(sessionId, pending ? [...messages.slice(0, -1), merged] : [...messages, merged]);
     this.announce(sessionId);

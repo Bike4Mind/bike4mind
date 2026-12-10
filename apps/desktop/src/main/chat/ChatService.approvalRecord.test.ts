@@ -58,12 +58,13 @@ const CLAUDE_CODE_USER: RuleSource = { id: 'cc-user', label: 'Claude Code user',
 
 function ruleSet(
   lists: Partial<Record<PermissionList, string[]>>,
-  source: RuleSource = CLAUDE_CODE_USER
+  source: RuleSource = CLAUDE_CODE_USER,
+  native = true
 ): PermissionRuleSet {
   const compiled: CompiledRule[] = [];
   for (const [list, texts] of Object.entries(lists) as [PermissionList, string[]][]) {
     for (const text of texts) {
-      const parsed = parseRule(text, { native: true });
+      const parsed = parseRule(text, { native, list: list as PermissionList });
       if (!parsed.ok) throw new Error(parsed.reason);
       const rule = compileRule(parsed.rule, list, source, { home: '/nowhere', root: null, cwd: null });
       if (rule) compiled.push(rule);
@@ -713,7 +714,7 @@ describe('ChatService approval record', () => {
       const index = streams.length;
       const created = existing ?? (await service.createSession());
       await service.setApprovalMode(created.id, mode);
-      await service.send(created.id, said);
+      await service.send(created.id, said, [], { fromComposer: true });
       await vi.waitUntil(() => streams.length === index + 1, { timeout: 5000, interval: 5 });
       streams[index].write(
         frame({
@@ -743,33 +744,56 @@ describe('ChatService approval record', () => {
       await awaitCall('c1', 'awaiting-approval');
     });
 
-    const typed = (content: string, extra: Partial<ChatMessage> = {}): ChatMessage =>
+    /** A user-role message written straight to the store, as a source other than the composer would. */
+    const stored = (content: string, extra: Partial<ChatMessage> = {}): ChatMessage =>
       ({ id: randomUUID(), role: 'user', content, createdAt: new Date().toISOString(), ...extra }) as ChatMessage;
 
-    it('asks when only a seed brief names the site', async () => {
+    const NAMING = 'open mail.example.com';
+    const relay = { fromSessionId: 'other', fromTitle: 'Other', hops: 1 };
+    // Every source below names the site and none of it came from the composer's single `typed` build, so each
+    // asks. Marking one `typed: true` by hand checks that the other flags refuse it too.
+    it.each<[string, Partial<ChatMessage>, string]>([
+      ['a message with no mark, as stored before the mark existed', {}, NAMING],
+      ['a loop prompt (stored without the mark)', {}, NAMING],
+      ['an imported message (the mappers never set the mark)', {}, NAMING],
+      ['a seed brief', { typed: true, seed: true }, NAMING],
+      ['a relay', { typed: true, system: true, relay }, NAMING],
+      [
+        'an automatic turn',
+        { typed: true, system: true, automatic: { kind: 'background-exit', processIds: [], summary: 's' } },
+        NAMING,
+      ],
+      ['a run-here suggestion', { typed: true }, `${RUN_HERE_PREAMBLE}\n\n${NAMING}`],
+      ['a skill body', { typed: true, skill: { name: 's' } as ChatMessage['skill'] }, NAMING],
+    ])('asks when only %s names the site', async (_source, extra, content) => {
       const created = await service.createSession();
-      await store.appendMessage(created.id, typed('open mail.example.com', { seed: true }));
+      await store.appendMessage(created.id, stored(content, extra));
       await openSignedInSite('auto', 'check the inbox', ['c1'], created);
       await awaitCall('c1', 'awaiting-approval');
     });
 
-    it('asks when only an untyped message (a loop prompt, an imported one) names the site', async () => {
-      const created = await service.createSession();
-      await store.appendMessage(created.id, typed('open mail.example.com', { untyped: true }));
-      await openSignedInSite('auto', 'check the inbox', ['c1'], created);
-      await awaitCall('c1', 'awaiting-approval');
+    it('runs when a composer message names the site', async () => {
+      await openSignedInSite('auto', NAMED);
+      const done = await awaitCall('c1', 'done');
+      expect(done.approval?.decidedBy).toEqual({ kind: 'named-site', host: 'mail.example.com' });
     });
 
-    it('asks when only a run-here suggestion, which the model wrote, names the site', async () => {
+    it('marks a composer message `typed` and nothing the composer did not send', async () => {
       const created = await service.createSession();
-      await store.appendMessage(created.id, typed(`${RUN_HERE_PREAMBLE}\n\nopen mail.example.com`));
-      await openSignedInSite('auto', 'check the inbox', ['c1'], created);
-      await awaitCall('c1', 'awaiting-approval');
+      await service.send(created.id, 'hello', [], { fromComposer: true });
+      await vi.waitUntil(() => streams.length >= 1, { timeout: 5000, interval: 5 });
+      streams[streams.length - 1].write(frame('[DONE]'));
+      await vi.waitUntil(async () => !service.isSessionBusy(created.id), { timeout: 5000, interval: 5 });
+      const plain = await service.createSession();
+      await service.send(plain.id, 'hello');
+      await vi.waitUntil(() => streams.length >= 2, { timeout: 5000, interval: 5 });
+      expect((await store.get(created.id))?.messages.find(message => message.role === 'user')?.typed).toBe(true);
+      expect((await store.get(plain.id))?.messages.find(message => message.role === 'user')?.typed).toBeUndefined();
     });
 
     it('opens a named site for a sub-agent of the chat where the user named it, and asks for one they did not', async () => {
       const parent = await service.createSession();
-      await store.appendMessage(parent.id, typed(NAMED));
+      await store.appendMessage(parent.id, stored(NAMED, { typed: true }));
       const child = await store.create(undefined, {
         origin: { parentSessionId: parent.id, depth: 1, seedPrompt: 'brief' },
       });
@@ -778,7 +802,7 @@ describe('ChatService approval record', () => {
       expect(done.approval?.decidedBy).toEqual({ kind: 'named-site', host: 'mail.example.com' });
 
       const stranger = await service.createSession();
-      await store.appendMessage(stranger.id, typed('check the inbox'));
+      await store.appendMessage(stranger.id, stored('check the inbox', { typed: true }));
       const other = await store.create(undefined, {
         origin: { parentSessionId: stranger.id, depth: 1, seedPrompt: NAMED },
       });
@@ -805,6 +829,15 @@ describe('ChatService approval record', () => {
       await openSignedInSite('auto', NAMED);
       await awaitCall('c1', 'denied');
       rules = ruleSet({ ask: ['BrowserSite(domain:mail.example.com)'] });
+      await openSignedInSite('auto', NAMED, ['c2']);
+      await awaitCall('c2', 'awaiting-approval');
+    });
+
+    it('blocks a signed-in site that a Claude Code settings file denies, and asks for one it asks about', async () => {
+      rules = ruleSet({ deny: ['BrowserSite(domain:mail.example.com)'] }, CLAUDE_CODE_USER, false);
+      await openSignedInSite('auto', NAMED);
+      await awaitCall('c1', 'denied');
+      rules = ruleSet({ ask: ['BrowserSite(domain:mail.example.com)'] }, CLAUDE_CODE_USER, false);
       await openSignedInSite('auto', NAMED, ['c2']);
       await awaitCall('c2', 'awaiting-approval');
     });

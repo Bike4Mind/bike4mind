@@ -991,11 +991,11 @@ export interface ChatMessage {
    */
   seed?: true;
   /**
-   * Set on a user-role message nobody typed into this app's composer in this chat: a loop's prompt,
-   * or a message imported from another app or the web. Nothing that trusts what the user typed
-   * counts it (isUserAuthored).
+   * Set only on a user message whose text came from this app's composer in this chat (the single build
+   * in ChatService.acceptTurn). A named site is read only from these. A message stored without it, such
+   * as one from before the mark existed, counts for nothing there.
    */
-  untyped?: true;
+  typed?: true;
   /**
    * What the THREAD shows in place of `content`, on messages the app wrote rather than either
    * speaker.
@@ -2089,6 +2089,8 @@ export interface ChatQueuedMessage {
   /** Descriptors whose bytes are already on disk; they are held back from pruning while queued. */
   attachments?: ChatAttachment[];
   queuedAt: string;
+  /** Every line of this entry came from the composer; the message it becomes is marked `typed`. */
+  composer?: true;
   /**
    * Set when another conversation sent this rather than the user typing it. A relay never
    * merges with what the user is typing and never goes back to their composer; see

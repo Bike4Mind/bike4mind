@@ -60,7 +60,15 @@ export function isTypedPrompt(
  * typed message on its way in.
  */
 export function isUserAuthored(message: ChatMessage): boolean {
-  return isTypedPrompt(message) && !message.skill && !message.untyped && !message.content.includes(RUN_HERE_PREAMBLE);
+  return isTypedPrompt(message) && !message.skill && !message.content.includes(RUN_HERE_PREAMBLE);
+}
+
+/**
+ * Whether the text came from this app's composer in this chat: the `typed` mark, which only
+ * ChatService.acceptTurn sets, on top of everything isUserAuthored refuses.
+ */
+export function isTypedHere(message: ChatMessage): boolean {
+  return message.typed === true && isUserAuthored(message);
 }
 
 /**

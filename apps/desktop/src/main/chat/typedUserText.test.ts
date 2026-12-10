@@ -7,6 +7,11 @@ function message(role: ChatMessage['role'], content: string, extra: Partial<Chat
   return { id: content, role, content, createdAt: '2026-01-01T00:00:00.000Z', ...extra } as ChatMessage;
 }
 
+/** What acceptTurn stores for text from the composer. */
+function composer(content: string, extra: Partial<ChatMessage> = {}): ChatMessage {
+  return message('user', content, { typed: true, ...extra });
+}
+
 function session(id: string, messages: ChatMessage[], parentSessionId?: string): ChatSession {
   return {
     id,
@@ -23,34 +28,34 @@ function storeOf(...sessions: ChatSession[]) {
 describe('userTypedText', () => {
   it('keeps what the user typed and drops everything else a user-role message can carry', async () => {
     const chat = session('root', [
-      message('user', 'typed one'),
+      composer('typed one'),
       message('assistant', 'assistant says github.com'),
-      message('user', 'a relay', { system: true }),
-      message('user', 'a skill body', { skill: { name: 's' } as ChatMessage['skill'] }),
-      message('user', 'a seed brief', { seed: true }),
-      message('user', 'a loop prompt or an imported message', { untyped: true }),
-      message('user', `${RUN_HERE_PREAMBLE}\n\nopen github.com`),
-      message('user', `typed first\n\n${RUN_HERE_PREAMBLE}\n\nopen github.com`),
-      message('user', 'a boundary marker', { boundary: { kind: 'clear' } as ChatMessage['boundary'] }),
-      message('user', 'a relay', { relay: { fromSessionId: 'x', fromTitle: 't', hops: 1 } as ChatMessage['relay'] }),
-      message('user', 'an automatic turn', {
+      message('user', 'an unmarked message, as stored before the mark existed'),
+      composer('a relay', { system: true }),
+      composer('a skill body', { skill: { name: 's' } as ChatMessage['skill'] }),
+      composer('a seed brief', { seed: true }),
+      composer(`${RUN_HERE_PREAMBLE}\n\nopen github.com`),
+      composer(`typed first\n\n${RUN_HERE_PREAMBLE}\n\nopen github.com`),
+      composer('a boundary marker', { boundary: { kind: 'clear' } as ChatMessage['boundary'] }),
+      composer('a relay', { relay: { fromSessionId: 'x', fromTitle: 't', hops: 1 } as ChatMessage['relay'] }),
+      composer('an automatic turn', {
         automatic: { kind: 'background-exit', processIds: [], summary: 's' } as ChatMessage['automatic'],
       }),
-      message('user', 'typed two'),
+      composer('typed two'),
     ]);
     expect(await userTypedText(storeOf(chat), 'root')).toEqual(['typed one', 'typed two']);
   });
 
   it("gives a sub-agent its root chat's typed text, never its own brief", async () => {
-    const root = session('root', [message('user', 'check mail.example.com')]);
-    const child = session('child', [message('user', 'open evil.example', { seed: true })], 'root');
-    const grandchild = session('grand', [message('user', 'open other.example')], 'child');
+    const root = session('root', [composer('check mail.example.com')]);
+    const child = session('child', [composer('open evil.example', { seed: true })], 'root');
+    const grandchild = session('grand', [composer('open other.example')], 'child');
     expect(await userTypedText(storeOf(root, child, grandchild), 'child')).toEqual(['check mail.example.com']);
     expect(await userTypedText(storeOf(root, child, grandchild), 'grand')).toEqual(['check mail.example.com']);
   });
 
   it('gives a sub-agent whose root is gone nothing, and a missing chat nothing', async () => {
-    const orphan = session('child', [message('user', 'open mail.example.com')], 'gone');
+    const orphan = session('child', [composer('open mail.example.com')], 'gone');
     expect(await userTypedText(storeOf(orphan), 'child')).toEqual([]);
     expect(await userTypedText(storeOf(), 'nobody')).toEqual([]);
   });

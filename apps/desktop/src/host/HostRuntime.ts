@@ -475,6 +475,7 @@ export class HostRuntime {
   sendMessage(request: SendMessageRequest) {
     return this.service.send(request.sessionId, request.text, request.attachments, {
       notes: rendererNotes(request.notes),
+      fromComposer: true,
     });
   }
 
