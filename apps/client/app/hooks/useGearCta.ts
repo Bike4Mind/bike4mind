@@ -1,3 +1,4 @@
+import { toast } from 'sonner';
 import { useNavigate, useRouterState } from '@tanstack/react-router';
 import { api } from '@client/app/contexts/ApiContext';
 import { useFileBrowser } from '@client/app/components/Files/Browser';
@@ -36,6 +37,25 @@ export function useGearCta(onStamped?: () => void) {
     if (action.startsWith('external:')) {
       openInNewTab(action.slice('external:'.length));
       claimStamp();
+      return;
+    }
+    if (action === 'latestnotebook') {
+      claimStamp();
+      void api
+        .get('/api/sessions', { params: { pagination: { page: 1, limit: 1 } } })
+        .then(res => {
+          const id = (res.data as { data?: Array<{ id: string }> }).data?.[0]?.id;
+          if (id) {
+            void navigate({ to: '/notebooks/$id', params: { id } } as never);
+            return;
+          }
+          toast.info('You have no notebooks yet. Start a chat, then fork it from a message ... menu.');
+          void navigate({ to: '/new' });
+        })
+        .catch(() => {
+          toast.error('Could not load your notebooks. Try again in a moment.');
+          void navigate({ to: '/new' });
+        });
       return;
     }
     if (action.startsWith('open:')) {
