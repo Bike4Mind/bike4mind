@@ -9,7 +9,7 @@ type IconProps = ComponentProps<typeof ForumOutlinedIcon>;
 // Icon keys a contributed workspace may name; an unknown key draws the generic glyph.
 const WORKSPACE_ICONS: Readonly<Record<string, ComponentType<IconProps>>> = {
   notebook: ForumOutlinedIcon,
-  opti: TempleBuddhistOutlinedIcon,
+  temple: TempleBuddhistOutlinedIcon,
 };
 
 /** The glyph for a workspace, shared by the sidebar nav row and the clone/fork/move menus. */
