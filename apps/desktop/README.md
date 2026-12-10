@@ -1317,7 +1317,7 @@ container prune, a package fetched and run (`pnpm dlx`, `npx pkg@version`), and 
 changes (`git restore`, `git reset --hard`). Merging a pull request, deleting container volumes and an
 MCP tool whose name deletes ask in every mode, Full access included. Explicit user
 permission rules retain precedence. Unless the sandbox setting below is on, commands run as the user
-without an OS sandbox, so these checks are not filesystem confinement.
+with only a small write-deny guard, so these checks are not filesystem confinement.
 
 On Canary builds an AI check (the approval judge) settles some of those stops in Approve for me: a
 call no rule, hard-floor item or loop holds, such as a `.env` read or a command Desktop cannot
@@ -1329,13 +1329,20 @@ setting "Desktop Approval Judge Model" (default `auto`: Haiku 5.5 on Bedrock, th
 model the server does not offer makes those calls ask. Desktop reads the setting once per environment,
 so a change takes effect after a restart.
 
-On macOS, Settings -> Permissions -> "Run commands in a sandbox" (off by default) runs each shell
-command under `sandbox-exec`. The command can write only in the shared folders, their git folders and
+On macOS, Settings -> Permissions -> "Run commands in a sandbox" is Default, On or Off. Default is on in
+Approve for me and off in Ask and Full access; an explicit On or Off wins in every mode. When on, each shell
+command runs under `sandbox-exec`. The command can write only in the shared folders, their git folders and
 temp, git hooks and config stay read-only, and it reaches no other computer (loopback stays open).
 With the setting on, Approve for me no longer asks about commands Desktop cannot follow, except git it
 cannot read. A command that needs the network runs outside the sandbox under the rules above. The
 model can ask to run a command outside with `unsandboxed: true`; that always asks, in every mode and
 whatever allow rules match, and is never remembered.
+
+Every command that runs outside the full sandbox still runs under a small write-deny guard profile:
+it cannot write Desktop's own data, its permission and hook files, or the Claude settings files, and has
+no read, network or folder limits. Programs that start an OS sandbox of their own (`swift build`, `swift test`, `swift run`, `swift package`,
+`xcodebuild`, `nix build` commands, `nix-build`, `nix-env`, `nix-store`, `darwin-rebuild`, `home-manager`,
+`bazel`, `bazelisk`) run with no profile when every part of the call is one of them.
 
 Credit-spending tools follow the selected mode rather than a separate confirmation gate; spawn depth and concurrency
 limits remain. Protected paths and irreversible actions keep their own checks. Imported-cookie page content needs consent

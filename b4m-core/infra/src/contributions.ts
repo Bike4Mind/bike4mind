@@ -313,8 +313,8 @@ export function partitionContributedQueues(
   return result;
 }
 
-/** Lowest contract level core accepts from a contributing package; raise it when the contract changes shape. */
-export const REQUIRED_CONTRACT_LEVEL = 1;
+/** Lowest contract level core accepts from a package that contributes secrets (codegen records no level for others); raise it when that contract changes shape. */
+export const REQUIRED_CONTRACT_LEVEL = 3;
 
 /** Throws during stage evaluation when a package was written against an older contract. */
 export function assertContractLevels(levels: readonly number[] | undefined, required = REQUIRED_CONTRACT_LEVEL): void {
