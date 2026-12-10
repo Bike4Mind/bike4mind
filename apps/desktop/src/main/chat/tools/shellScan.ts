@@ -100,6 +100,8 @@ export interface ShellCommand {
    * stdin): the leading words that name that form. A permission rule covers it only by naming them.
    */
   opaque?: string;
+  /** The words of each part of a nested script this part runs (`bash -c`, `eval`), whose effects are this part's. */
+  nestedWords?: string[];
   /** This part has something the scan cannot follow; never set when the whole script is unread (`ShellScan.unreadScript`). */
   unread?: true;
   /** This part is unread solely because an earlier readable Git command changed refs. */
@@ -6422,8 +6424,17 @@ function statementWithWordsAfterRedirect(node: Node): Node | null {
 /** Shells whose `-c` string the scan reads as bash; any other shell's string stays unread. */
 const SCANNED_SHELLS = new Set(['sh', 'bash', 'dash']);
 
-/** Shell options that take the next word as their value. */
-const SHELL_VALUED_OPTIONS = new Set(['-o', '+o', '-O', '+O', '--rcfile', '--init-file']);
+/**
+ * A name a child shell takes from its parent that moves where `~`, `cd` or `cd -` lands. A script that sets one, in any
+ * form, leaves its nested scripts unread: the nested scan starts from the real home and folder.
+ */
+const INHERITED_PLACE_VARIABLES = /(?<![\w${])(?:HOME|CDPATH|OLDPWD|PWD)\b|\$\{(?:HOME|CDPATH|OLDPWD|PWD):?=/;
+
+/** A nested script that goes back to the previous folder (`cd -`, `~-`) or names the current one by `~+`. */
+const PREVIOUS_FOLDER = /(?:^|[\s;&|(){}])cd\s+-(?=$|[\s;&|)}])|~[-+]/;
+
+/** Long shell options that take the next word as their value. */
+const SHELL_VALUED_OPTIONS = new Set(['--rcfile', '--init-file']);
 
 /**
  * The script `run` executes from its words, `args` being the words after it: the joined words of `eval`, or the
@@ -6441,13 +6452,19 @@ function nestedShellScript(run: string, args: readonly string[]): string | null 
   let at = 0;
   for (; at < args.length; at++) {
     const word = unquote(args[at] as string);
-    if (word === '--') {
+    if (word === '--' || word === '-') {
       at++;
       break;
     }
     if (!/^[-+]/.test(word)) break;
-    if (/^-[A-Za-z]*c/.test(word)) given = true;
-    else if (SHELL_VALUED_OPTIONS.has(word)) at++;
+    if (word.startsWith('--')) {
+      if (SHELL_VALUED_OPTIONS.has(word)) at++;
+      continue;
+    }
+    const letters = [...word.slice(1)];
+    if (word.startsWith('-') && letters.includes('c')) given = true;
+    // Each `o` or `O` in a group takes the next word, in order: `-oc pipefail 'script'`.
+    at += letters.filter(letter => letter === 'o' || letter === 'O').length;
   }
   if (!given) return undefined;
   if (!SCANNED_SHELLS.has(run)) return null;
@@ -9292,9 +9309,13 @@ export async function scanShell(
         unreadOperands++;
       }
       const nested = nestedShellScript(run, runArgs);
-      let nestedWrites = false;
-      if (nested !== undefined) nestedWrites = await foldNestedScript(nested);
-      else if (!packageCommand([run, ...runArgs])?.unread && runsInlineCode(run, runArgs.map(unquote), node)) {
+      const nestedScan = nested === undefined ? null : await foldNestedScript(nested);
+      const nestedWrites = nestedScan !== null && !nestedScan.readOnly;
+      if (
+        nested === undefined &&
+        !packageCommand([run, ...runArgs])?.unread &&
+        runsInlineCode(run, runArgs.map(unquote), node)
+      ) {
         unreadCode = true;
       }
       for (const output of effects.outputs) {
@@ -9554,6 +9575,18 @@ export async function scanShell(
         };
         sends.push(send);
         entry.outbound = send;
+      }
+      // A nested script's parts are this part's: their effects (shellEffects.ts) and deletes are its own.
+      if (nestedScan) {
+        const nestedParts = nestedScan.commands;
+        if (nestedParts.length > 0) entry.nestedWords = nestedParts.map(nestedPart => nestedPart.words);
+        if (nestedParts.some(nestedPart => nestedPart.deletes)) {
+          entry.deletes = true;
+          if (part && nestedParts.every(nestedPart => !nestedPart.deletes || nestedPart.deletedPlaces)) {
+            part.places.push(...nestedParts.flatMap(nestedPart => nestedPart.deletedPlaces ?? []));
+            entry.deletedPlaces = part.places;
+          }
+        }
       }
       // wslconfig is the legacy tool for WSL itself (`/u` unregisters a distro, `/t` stops one).
       if (programName(unquote(withoutWrappers(tokens)[0] ?? '')) === 'wslconfig') ungranted.add(WSL_MANAGEMENT);
@@ -10278,8 +10311,10 @@ export async function scanShell(
      * scan; true when it writes. One the scan cannot follow, or cannot read at all (null), counts as unread code.
      * The script starts with no variables of this one bound, as a child shell sees only exported ones.
      */
-    const foldNestedScript = async (script: string | null): Promise<boolean> => {
-      const inner = script === null || state.lost ? null : await scanShell(script, state.cwd, roots);
+    const foldNestedScript = async (script: string | null): Promise<ShellScan | null> => {
+      const followable =
+        script !== null && !state.lost && !INHERITED_PLACE_VARIABLES.test(command) && !PREVIOUS_FOLDER.test(script);
+      const inner = followable ? await scanShell(script, state.cwd, roots) : null;
       if (
         inner === null ||
         inner.unread ||
@@ -10289,7 +10324,7 @@ export async function scanShell(
         inner.commands.some(entry => entry.unread || entry.gitUnlisted)
       ) {
         unreadCode = true;
-        return false;
+        return null;
       }
       if (inner.unreadCode) unreadCode = true;
       for (const path of inner.paths ?? []) addPath(path);
@@ -10301,7 +10336,9 @@ export async function scanShell(
       for (const place of inner.ungranted) ungranted.add(place);
       for (const folder of inner.globFolders ?? []) globFolders.add(folder);
       for (const folder of inner.dotlessGlobFolders ?? []) dotlessGlobFolders.add(folder);
-      return !inner.readOnly;
+      // The shell running it is already an outbound reason of its own when the script can send.
+      if (inner.potentialOutbound) potentialOutbound = true;
+      return inner;
     };
 
     const redirect = async (node: Node): Promise<void> => {

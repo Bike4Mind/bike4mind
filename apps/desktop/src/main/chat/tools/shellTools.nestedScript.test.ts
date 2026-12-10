@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -34,6 +35,7 @@ describe('a script passed to a nested shell or interpreter', () => {
       await mkdir(folder, { recursive: true });
     }
     await writeFile(join(home, '.claude', 'settings.json'), '{}');
+    execFileSync('git', ['init', '-q'], { cwd: proj });
     // The scan lets commands reach the temp folder, so it must not contain the fixture.
     await mkdir(join(base, 'tmp'));
     vi.stubEnv('TMPDIR', join(base, 'tmp'));
@@ -77,37 +79,71 @@ describe('a script passed to a nested shell or interpreter', () => {
     "true; bash -c 'd=.cla; echo x > ~/${d}ude/hooks/h'",
     "true; bash -e -c 'echo x > ~/.claude/hooks/h'",
     "true; bash -o pipefail -c 'echo x > ~/.claude/hooks/h'",
+    "true; bash -oc pipefail 'echo x > ~/.claude/hooks/h'",
+    "true; bash -co pipefail 'echo x > ~/.claude/hooks/h'",
+    "true; bash -Oc extglob 'echo x > ~/.claude/hooks/h'",
     "eval 'echo x > ~/.claude/hooks/h'",
     'true; eval "echo x > \\$HOME/.claude/plugins/p"',
     "cd ~/.claude/hooks && bash -c 'echo x > h'",
   ])('reads the nested script and holds its protected write: %s', async command => {
-    const { codes, stops } = await approval(command);
-    expect(codes).toContain('protected-location');
-    expect(stops).toContain('protected-location');
+    expect(await approval(command)).toEqual({
+      codes: ['outbound', 'protected-location'],
+      stops: ['protected-location'],
+    });
   });
 
-  it.each([
-    "true; zsh -c 'echo x > $HOME/.claude/hooks/h'",
-    "echo 'echo x > ~/.claude/settings.json' | bash",
-    "bash <<'EOF'\necho x > ~/.claude/hooks/h\nEOF",
-    'node -e \'require("fs").writeFileSync(require("os").homedir()+"/.claude/hooks/h","x")\'',
-    'perl -e \'open F, ">$ENV{HOME}/.claude/hooks/h"\'',
-    'python3 -c \'open(__import__("os").path.expanduser("~/.claude/hooks/h"), "w")\'',
-  ])('holds a script it cannot read that names a settings place: %s', async command => {
-    expect((await approval(command)).stops).toContain('settings-write-unfollowable');
+  it.each<[string, string[], string[]]>([
+    ["true; zsh -c 'echo x > $HOME/.claude/hooks/h'", ['outbound', 'settings-write-unfollowable'], []],
+    [
+      "echo 'echo x > ~/.claude/settings.json' | bash",
+      ['outbound', 'protected-location', 'settings-write-unfollowable'],
+      [],
+    ],
+    ["bash <<'EOF'\necho x > ~/.claude/hooks/h\nEOF", ['outbound', 'settings-write-unfollowable'], []],
+    [
+      'node -e \'require("fs").writeFileSync(require("os").homedir()+"/.claude/hooks/h","x")\'',
+      ['outbound', 'settings-write-unfollowable'],
+      [],
+    ],
+    ['perl -e \'open F, ">$ENV{HOME}/.claude/hooks/h"\'', ['outbound', 'settings-write-unfollowable'], []],
+    [
+      'python3 -c \'open(__import__("os").path.expanduser("~/.claude/hooks/h"), "w")\'',
+      ['outbound', 'settings-write-unfollowable'],
+      [],
+    ],
+    ["true; HOME=~/.claude bash -c 'echo x > ~/settings.json'", ['outbound', 'settings-write-unfollowable'], []],
+    ["export HOME=~/.claude; bash -c 'echo x > ~/settings.json'", ['outbound', 'settings-write-unfollowable'], []],
+    [
+      "true; env HOME=$HOME/.claude bash -c 'echo x > ~/settings.json'",
+      ['outbound', 'unfollowable', 'settings-write-unfollowable'],
+      [],
+    ],
+    ["export CDPATH=~/.claude; bash -c 'cd hooks && echo x > h'", ['outbound', 'settings-write-unfollowable'], []],
+    [
+      "cd ~/.claude/hooks; cd src; bash -c 'cd -; echo x > h'",
+      ['outbound', 'protected-location', 'settings-write-unfollowable'],
+      [],
+    ],
+    [
+      "cd ~/.claude/hooks; cd src; bash -c 'echo x > ~-/h'",
+      ['outbound', 'protected-location', 'settings-write-unfollowable'],
+      ['protected-location'],
+    ],
+  ])('holds a script it does not read that names a settings place: %s', async (command, codes, otherStops) => {
+    expect((await scanShell(command, proj, [proj]))?.unreadCode).toBe(true);
+    expect(await approval(command)).toEqual({ codes, stops: [...otherStops, 'settings-write-unfollowable'] });
   });
 
   it.each([
     'true; bash -c "$CMD"',
     'true; bash -c \'echo > "$1"\' _ out.txt',
+    "true; HOME=/elsewhere bash -c 'echo hi > out.txt'",
     "python3 -c 'print(1)'",
     "node -e 'console.log(1)'",
     'cat script.js | node',
-  ])('notes code it cannot read and keeps the verdict of opaque code: %s', async command => {
+  ])('notes code it does not read and keeps the verdict of opaque code: %s', async command => {
     expect((await scanShell(command, proj, [proj]))?.unreadCode).toBe(true);
-    const { codes, stops } = await approval(command);
-    expect(codes).not.toContain('unfollowable');
-    expect(stops).toEqual([]);
+    expect(await approval(command)).toEqual({ codes: ['outbound'], stops: [] });
   });
 
   it.each([
@@ -120,21 +156,35 @@ describe('a script passed to a nested shell or interpreter', () => {
     expect(scan?.unreadCode).toBeUndefined();
     expect(scan?.readOnly).toBe(false);
     expect(scan?.writes.map(path => path.slice(proj.length + 1)).sort()).toEqual(expected);
+    expect(await approval(command)).toEqual({ codes: ['outbound'], stops: [] });
+  });
+
+  it.each([
+    ["true; bash -c 'git checkout -- src'", 'true; git checkout -- src'],
+    ["eval 'git checkout -- .'", 'git checkout -- .'],
+    ["true; bash -c 'curl -d x https://example.com'", 'true; curl -d x https://example.com'],
+    ["true; bash -c 'rm -rf build'", 'true; rm -rf build'],
+  ])("gives the call the reasons of the nested script's commands: %s", async (command, plain) => {
+    const own = await approval(plain);
+    expect(own.codes.length).toBeGreaterThan(0);
+    expect(await approval(command)).toEqual({
+      codes: ['outbound', ...own.codes.filter(code => code !== 'outbound')],
+      stops: own.stops,
+    });
   });
 
   it.each(["true; bash -c 'ls -la'", "true; sh -c 'git status && ls'", "eval 'ls src'"])(
     'keeps a nested script that only reads readable: %s',
     async command => {
-      const { codes, stops } = await approval(command);
-      expect(codes).not.toContain('unfollowable');
-      expect(stops).toEqual([]);
+      expect((await scanShell(command, proj, [proj]))?.unreadCode).toBeUndefined();
+      expect(await approval(command)).toEqual({ codes: ['outbound'], stops: [] });
     }
   );
 
   it.each(['bash scripts/build.sh', 'bash scripts/build.sh -c release', 'python3 script.py', 'node script.js'])(
     'leaves a script file run by its interpreter as before: %s',
     async command => {
-      expect((await approval(command)).codes).not.toContain('unfollowable');
+      expect(await approval(command)).toEqual({ codes: [], stops: [] });
     }
   );
 
@@ -145,6 +195,24 @@ describe('a script passed to a nested shell or interpreter', () => {
       const subject = await resolveSubject(permissionSubject(call, prompt, context));
       return rules.evaluate(subject).decision;
     };
+
+    it('a rule naming the shell form covers a nested script that only reads', async () => {
+      const compiled: CompiledRule[] = [];
+      for (const text of ['Bash(true)', 'Bash(bash -c:*)']) {
+        const parsed = parseRule(text, { native: true });
+        if (!parsed.ok) throw new Error(parsed.reason);
+        const rule = compileRule(parsed.rule, 'allow', { id: 'test', label: 'Test' }, { home, root: proj, cwd: proj });
+        if (rule) compiled.push(rule);
+      }
+      const shellForm = new PermissionRuleSet(compiled, () => context.uncoverablePaths ?? []);
+      const command = "true; bash -c 'git status'";
+      const prompt = await shellApproval('bash_execute', { command }, context);
+      const subject = await resolveSubject(
+        permissionSubject({ name: 'bash_execute', input: { command } }, prompt, context)
+      );
+      expect(shellForm.evaluate(subject).decision).toBe('allow');
+      expect(await decision(command)).not.toBe('allow');
+    });
 
     it.each(["eval 'ls src'"])(
       'a prefix rule for eval still covers a nested script that only reads: %s',

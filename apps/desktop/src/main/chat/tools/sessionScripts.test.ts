@@ -216,6 +216,9 @@ describe('sessionScriptRun', () => {
     'diff <(cat run.sh) data.txt',
     'cat run.sh | sudo tee out.txt',
     'command -v ./run.sh',
+    "bash -c 'cat run.sh'",
+    "bash -c 'echo x > run.sh'",
+    "sh -c 'grep x setup.sh | wc -l'",
   ])('ignores %s', async command => {
     expect(await runs(command)).toBeNull();
   });

@@ -657,9 +657,15 @@ async function scanScripts(
     const runs = !TEST_RUNNERS.has(runner) && (wrapped || piped || INTERPRETER.test(name));
     // A launcher's own tool (`npx prettier src.ts`) only reads its operands; an interpreter runs them.
     const operands = wrapped ? tokens : args;
+    // A shell's `-c` string is scanned as a script below, so the files it only names are not runs.
+    const inline = SHELLS.test(name) ? args.findIndex(arg => /^[-+][a-z]*c[a-z]*$/.test(arg)) : -1;
+    const inlineScript = inline === -1 ? undefined : args[inline + 1];
     if (runs) {
       // Behind a wrapper the program is not reliably the first word, so every word is a candidate.
-      for (const word of operands) for (const path of pathsIn(word)) await consider(path, from);
+      for (const word of operands) {
+        if (word === inlineScript) continue;
+        for (const path of pathsIn(word)) await consider(path, from);
+      }
       for (const target of inputRedirects(node)) await consider(target, cwd);
     }
     if (runs || PROJECT_FILES.has(name)) {
@@ -668,10 +674,7 @@ async function scanScripts(
         for (const path of pathsIn(child.childForFieldName('value')?.text ?? '')) await consider(path, from);
       }
     }
-    const inline = SHELLS.test(name) ? args.findIndex(arg => /^[-+][a-z]*c[a-z]*$/.test(arg)) : -1;
-    if (inline !== -1 && args[inline + 1] !== undefined) {
-      await scanScripts(args[inline + 1], cwd, sessionId, found, hooks);
-    }
+    if (inlineScript !== undefined) await scanScripts(inlineScript, cwd, sessionId, found, hooks);
     const project = PROJECT_FILES.get(runner);
     if (project) {
       const named = [...directoryOptionValues(tokens.slice(start)), ...cwdOptionValues(args)];
