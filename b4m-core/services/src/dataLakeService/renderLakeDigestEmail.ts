@@ -1,0 +1,89 @@
+import { LAKE_DIGEST_UNSUBSCRIBE_PATH } from '@bike4mind/common';
+import { escapeHtml, wrapEmail } from '../notificationEmail';
+
+/** Files listed per lake before the section says "and N more". */
+export const LAKE_DIGEST_MAX_FILES_PER_SECTION = 10;
+
+export interface LakeDigestFile {
+  fileName: string;
+  /** Host of the page research found the file on, when it came from research. */
+  host?: string;
+}
+
+export interface LakeDigestSection {
+  lakeId: string;
+  lakeName: string;
+  /** Every new file in the section's window, newest first. */
+  files: LakeDigestFile[];
+  /** The feed read stopped before the start of the window, so `files` undercounts. */
+  capped: boolean;
+  /** Pending decisions the reader can act on. Set only for a lake the recipient manages. */
+  decisionsWaiting?: number;
+  unsubscribeToken: string;
+}
+
+export interface LakeDigestEmailInput {
+  appUrl: string;
+  sections: LakeDigestSection[];
+  /** Token for the footer link that stops every lake digest. */
+  unsubscribeAllToken: string;
+}
+
+const MAX_NAMES_CHARS = 200;
+
+const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
+
+const trimmed = (value: string) => (value.length > MAX_NAMES_CHARS ? `${value.slice(0, MAX_NAMES_CHARS)}...` : value);
+
+/**
+ * The one email a user gets per day. File names and sources come from the web, so every
+ * interpolated value is escaped. Spend, drop reasons and amounts never appear here: an email can
+ * be forwarded.
+ */
+export function renderLakeDigestEmail(input: LakeDigestEmailInput): { subject: string; html: string } {
+  const base = input.appUrl.replace(/\/+$/, '');
+  const unsubscribeUrl = (token: string) => `${base}${LAKE_DIGEST_UNSUBSCRIBE_PATH}#token=${encodeURIComponent(token)}`;
+
+  const sections = input.sections.map(section => {
+    const lakeUrl = `${base}/lakes/${encodeURIComponent(section.lakeId)}`;
+    const shown = section.files.slice(0, LAKE_DIGEST_MAX_FILES_PER_SECTION);
+    const hiddenCount = section.files.length - shown.length;
+    const headline = section.capped ? '200+ new files' : plural(section.files.length, 'new file', 'new files');
+
+    const items = shown
+      .map(file => {
+        const source = file.host ? ` <span style="color:#666">(${escapeHtml(trimmed(file.host))})</span>` : '';
+        return `<li>${escapeHtml(trimmed(file.fileName))}${source}</li>`;
+      })
+      .join('');
+    const more =
+      hiddenCount > 0 || section.capped
+        ? `<p><a href="${escapeHtml(`${lakeUrl}?tab=new`)}">${
+            hiddenCount > 0 ? `and ${hiddenCount} more` : 'See what is new'
+          }</a></p>`
+        : '';
+    const decisions =
+      section.decisionsWaiting && section.decisionsWaiting > 0
+        ? `<p><a href="${escapeHtml(`${lakeUrl}?tab=decisions`)}">${plural(
+            section.decisionsWaiting,
+            'item is',
+            'items are'
+          )} waiting for a decision</a></p>`
+        : '';
+
+    return (
+      `<h3><a href="${escapeHtml(lakeUrl)}">${escapeHtml(trimmed(section.lakeName))}</a>: ${escapeHtml(headline)}</h3>` +
+      `<ul>${items}</ul>${more}${decisions}` +
+      `<p style="font-size:12px"><a href="${escapeHtml(unsubscribeUrl(section.unsubscribeToken))}">Stop emails for this lake</a></p>`
+    );
+  });
+
+  const footer =
+    'You are receiving this because you turned on the daily digest for these data lakes. ' +
+    `<a href="${escapeHtml(unsubscribeUrl(input.unsubscribeAllToken))}">Stop all lake digests</a>`;
+
+  return {
+    subject: plural(input.sections.length, 'data lake has', 'data lakes have') + ' new files',
+    html: wrapEmail(`<p>Here is what was added to your data lakes.</p>${sections.join('')}`, footer),
+  };
+}

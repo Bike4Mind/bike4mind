@@ -314,6 +314,7 @@ export const createMockUserRepository = (): MockedObject<IUserRepository> =>
     findByIds: vi.fn(),
     findAdminTargetsByIds: vi.fn(),
     findActiveEmailsByIds: vi.fn(),
+    findDigestRecipientsByIds: vi.fn(),
     findByUsernameOrEmail: vi.fn(),
     findByIdWithPassword: vi.fn(),
     findByEmailVerificationToken: vi.fn(),

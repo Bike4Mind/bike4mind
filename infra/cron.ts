@@ -40,6 +40,7 @@ import { signupGrantHeldReleaseDeadLetter } from './signupGrantHeldReleaseDeadLe
 import { revenueSnapshotDeadLetter } from './revenueSnapshotDeadLetter';
 import { subscriptionReconciliationDeadLetter } from './subscriptionReconciliationDeadLetter';
 import { accountDeletionSweepDeadLetter } from './accountDeletionSweepDeadLetter';
+import { lakeDigestDeadLetter } from './lakeDigestDeadLetter';
 import { detectionClearCaseDigestDeadLetter } from './detectionClearCaseDigestDeadLetter';
 import './businessMetricAlerts';
 import './sideAppHealthAlerts';
@@ -1127,6 +1128,46 @@ const apiKeyExpiryReminder = runsScheduledJobs
     })
   : undefined;
 
+// Daily lake digest - 13:00 UTC; one email per subscribed user. A user's failure is counted in the
+// LakeDigest Failed metric, not thrown, so the DLQ only catches a run that dies outright (no retry).
+// Self-host twin: apps/workers/src/selfhost/lakeDigest.ts.
+const lakeDigest =
+  runsScheduledJobs && lakeDigestDeadLetter
+    ? new sst.aws.Cron('lakeDigest', {
+        schedule: 'cron(0 13 * * ? *)',
+        function: {
+          vpc: lambdaVpc,
+          handler: 'apps/workers/src/cron/lakeDigest.handler',
+          runtime: 'nodejs24.x',
+          timeout: '15 minutes',
+          retries: 0,
+          // eventBus: each digest is queued as an email.send event.
+          link: [...allSecrets, eventBus],
+          environment: {
+            ...mailBodyEnvironment(appFilesBucket),
+            ...DEFAULT_LAMBDA_ENVIRONMENT,
+            APP_URL: $dev ? 'http://localhost:3000' : appUrlForLambdaEnv(),
+          },
+          permissions: [
+            mailBodyPutPermission(appFilesBucket),
+            lakeDigestDeadLetter.sendPermission,
+            { actions: ['cloudwatch:PutMetricData'], resources: ['*'] },
+          ],
+          transform: lakeDigestDeadLetter.functionTarget,
+        },
+        transform: {
+          target: {
+            ...lakeDigestDeadLetter.ruleTarget.target,
+            input: undefined,
+          },
+        },
+      })
+    : undefined;
+
+if (lakeDigest && lakeDigestDeadLetter) {
+  lakeDigestDeadLetter.allowRules([$util.output(lakeDigest)]);
+}
+
 /**
  * Quest Timeout Sweep
  * Server-side backstop for quests stuck at `status: 'running'` past the
@@ -1751,6 +1792,7 @@ export {
   scheduleTaskCron,
   apiKeyBaselineCalculation,
   apiKeyExpiryReminder,
+  lakeDigest,
   usagePatternSignals,
   abuseAssessmentSweep,
   agentProactiveMessageCron,

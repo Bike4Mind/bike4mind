@@ -14,6 +14,12 @@ describe('LakeDigestClaimRepository', () => {
     expect(await LakeDigestClaim.countDocuments({})).toBe(1);
   });
 
+  it('lets exactly one of many concurrent claims for one user and period win', async () => {
+    const results = await Promise.all(Array.from({ length: 12 }, () => repo.claim('u1', '2026-12-10')));
+    expect(results.filter(Boolean)).toHaveLength(1);
+    expect(await LakeDigestClaim.countDocuments({})).toBe(1);
+  });
+
   it('keeps users and periods apart', async () => {
     expect(await repo.claim('u1', '2026-12-10')).toBe(true);
     expect(await repo.claim('u2', '2026-12-10')).toBe(true);

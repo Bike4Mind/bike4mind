@@ -35,6 +35,11 @@ export interface ListLakeFeedAdapters {
   };
 }
 
+export interface ListLakeFeedOptions {
+  /** 'reader' forces the reader view whoever the viewer is, for output that leaves the app (email). */
+  projection?: 'reader';
+}
+
 export type FeedLake = Pick<
   IDataLakeDocument,
   'id' | 'datalakeTag' | 'fileTagPrefix' | 'createdByUserId' | 'organizationId'
@@ -102,17 +107,18 @@ const byNewest = <T extends { key: Key }>(a: T, b: T): number => compareKeys(b.k
  * not deleted or archived. Those drops can empty a whole read, so a page fills in bounded rounds; a short page
  * then carries the scan frontier as its cursor, never stalling on a window of dropped rows.
  *
- * Projection is done here, so a reader's response never carries spend, drop reasons, declines,
+ * Projection is done here (`options.projection: 'reader'` forces the reader view), so a reader's response never carries spend, drop reasons, declines,
  * admission mode or the pending count.
  */
 export async function listLakeFeed(
   lake: FeedLake,
   viewer: LakeFeedViewer,
   page: { before?: LakeFeedCursor; limit?: number },
-  { db }: ListLakeFeedAdapters
+  { db }: ListLakeFeedAdapters,
+  options: ListLakeFeedOptions = {}
 ): Promise<LakeFeedPage> {
   if (isFallbackLake(lake)) return { items: [], hasMore: false };
-  const isManager = canManageLake(lake, viewer.ctx, viewer.grants);
+  const isManager = options.projection !== 'reader' && canManageLake(lake, viewer.ctx, viewer.grants);
   const limit = clampLakeFeedLimit(page.limit);
   const readLimit = limit + 1;
   const scope = resolveLakeMembershipScope(lake);
