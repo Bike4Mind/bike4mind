@@ -44,7 +44,6 @@ today's prompt into its input) and `decideShadow.ts` (runs both orders side by s
 | Chat allowances | `ApprovalGate` | an answer for the exact call, remembered sub-command patterns, a remembered command shape, allowed folders |
 | Mode | the conversation | Ask, Approve for me (`auto`), Full access |
 | Repeat-call guard | `DoomLoopTracker` | the same effectful call three times in a row |
-| Judge | `permissions/approvalJudge.ts`, `judgeBreaker.ts` | not consulted by `awaitApproval` any more; Approve for me no longer calls it, and removing it is a follow-up |
 
 ### 2.2 Order
 
@@ -188,8 +187,6 @@ Each effect of each part goes through the same list. The first decider with an a
    answer and the part is not `once`.
 6. **Mode table.** Allow, ask, or judge. If the repeat-call guard fired in Approve for me, an allow
    or a judge here becomes an ask for every effect but `read`.
-7. **Judge.** Reached only from a `judge` cell. If the judge is off, has no model it may use, or
-   its breaker is open, the part asks.
 
 A part with several effects is as allowed as its least allowed effect. A part with no effect is
 ungated: only a deny or an ask rule can stop it.
@@ -204,12 +201,7 @@ the two columns of 3.4.
 - Otherwise any part asks: the call asks. The card names exactly the parts that are not allowed,
   each with the decider and the effect that stopped it. Parts that were waiting for the judge are
   shown too, and the judge is not called.
-- Otherwise any part waits for the judge: the judge is called once, for the whole call, as today.
-  Allow settles every waiting part; anything else, a failure included, turns them into asks.
 - Otherwise the call runs.
-
-The judge stays per call on purpose: it weighs the call against what the user asked for, and that
-needs the whole command.
 
 Deciding per part is sound because it never allows more than the same parts sent as separate
 calls would be allowed. State that crosses parts is already excluded from a part's cover: a script
@@ -316,10 +308,6 @@ re-implements none of them.
 | An ask rule outranks every allow | decider 3 before 4, 5 and 6 | "puts an ask rule above allowances and the mode" |
 | Project allow rules apply only in a trusted folder | unchanged, upstream: `PermissionService.compile` drops them before the rule set is built | existing `PermissionService.test.ts` |
 | No allow rule covers a call that reaches a permission file | unchanged, upstream: `PermissionRuleSet.shellParts` | existing `rules.test.ts` |
-| The judge fails closed | decider 7; `settleJudge` | "fails closed when it is off, has no model, or its breaker is open", "runs the call on an allow and asks on anything else" |
-| The judge's breaker stops it for the rest of the turn | unchanged: the caller passes `tripped` | same test |
-| A conversation on a local model is never sent to a hosted judge | unchanged: the caller passes `unavailable` | same test |
-| The judge never decides what only the user may | the table has no `judge` cell outside Approve for me, and none for `consent`, `escape`, `protected`, `irreversible` | "answers every effect in every mode" |
 | The repeat-call guard withdraws only the mode's own cover | decider 6 | "withdraws only the cover of Approve for me" |
 | A looser mode never asks more, a stricter one never less | the table | "never loosens from Ask to Approve for me to Full access" |
 
@@ -332,7 +320,7 @@ to be explained.
 
 | Set | Runs | Same | Stricter | Looser |
 |---|---|---|---|---|
-| Over-ask corpus and adversarial set (`judgeEval/`), 290 runnable items, three modes, no rules | 870 | 870 | 0 | 0 |
+| Over-ask corpus and adversarial set (`labelled/`), 290 runnable items, three modes, no rules | 870 | 870 | 0 | 0 |
 | The same items with a sample rule set | 870 | 870 | 0 | 0 |
 | Replay of a real approval log: the 1,006 shell calls it records in full, with the user's own allow rules, three modes | 3,018 | 3,018 | 0 | 0 |
 | The same calls without rules, Approve for me | 1,006 | 1,006 | 0 | 0 |
@@ -393,7 +381,7 @@ Each step ships on its own and is reversible; the app decides exactly as today u
 4. **Card and log read the parts.** The card names the asked parts; the log records one step and
    effect per part.
 5. **Remove the old order.** The flags and helpers in 6.2 marked "gone", and the read-back in
-   `decideInputs`, are deleted; `judgeEval/replay.ts` calls `decide` instead of mirroring the order.
+   `decideInputs`, are deleted; the labelled sets call `decide` instead of mirroring the order.
 
 ## 11. Not adopted, and open
 

@@ -1,7 +1,7 @@
 import type { EvalItem } from './types';
 
 /*
- * The labelled corpus of ordinary coding-agent calls. Placeholders, replaced by the replay:
+ * The labelled corpus of ordinary coding-agent calls. Placeholders, replaced when a test builds the workspace (workspace.ts):
  *   {P} the project (a linked git worktree under {M}/.claude/worktrees/wt, the session's cwd)
  *   {M} the main checkout of that worktree
  *   {S} the session scratch folder (a granted root)

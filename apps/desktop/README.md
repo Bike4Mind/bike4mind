@@ -1322,9 +1322,6 @@ with only a small write-deny guard, so these checks are not filesystem confineme
 and a site you are signed in to, and asks only for the hard floor and ask rules. Unless the sandbox setting below is on, commands
 run as the user with only a small write-deny guard, so these checks are not filesystem confinement.
 
-(The approval judge module and its `B4M_DESKTOP_APPROVAL_JUDGE` and "Desktop Approval Judge Model" settings
-still exist until the module is removed; they do not settle any "Approve for me" stop.)
-
 On macOS, Settings -> Permissions -> "Run commands in a sandbox" is Default, On or Off. Default is on in
 Approve for me and off in Ask and Full access; an explicit On or Off wins in every mode. When on, each shell
 command runs under `sandbox-exec`. The command can write only in the shared folders, their git folders and

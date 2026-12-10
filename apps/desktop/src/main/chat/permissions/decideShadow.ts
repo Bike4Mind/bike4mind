@@ -14,8 +14,7 @@ import { permissionSubject } from './subject';
  * The shadow comparison for the decision prototype: one call through today's gate order and through
  * `decide`, on the same prompt, rules and chat allowances. Test support only.
  *
- * `legacyVerdict` mirrors ChatService.awaitApproval up to the point it would show a card or call
- * the judge, and must stay in sync with it until the migration in
+ * `legacyVerdict` mirrors ChatService.awaitApproval up to the point it would show a card, and must stay in sync with it until the migration in
  * apps/desktop/docs/approval-decision-design.md retires that order.
  */
 
@@ -106,7 +105,7 @@ function legacyVerdict(call: ShadowCall, gathered: Gathered): ShadowResult['lega
     if (open.length === 0 && uncovered(outside).length === 0) return { verdict: 'allow', by: 'parts' };
   }
 
-  // Neither mode consults a judge: both run what no rule, floor stop, loop or irreversible step holds, and
+  // Both modes run what no rule, floor stop, loop or irreversible step holds, and
   // Approve for me also asks for a run outside the sandbox and for a signed-in site.
   if (
     !askedByRule &&
@@ -170,7 +169,7 @@ export async function shadowCall(call: ShadowCall): Promise<ShadowResult | null>
   }
   const parts = facts.unread ? partsFromPrompt(prompt, facts, call.name) : readBack;
   const decideOn = (on: readonly DecisionPart[]): Decision =>
-    decide({ mode: call.mode, parts: on, looping: call.looping, judge: 'ready' });
+    decide({ mode: call.mode, parts: on, looping: call.looping });
   return {
     legacy: legacyVerdict(call, gathered),
     next: decideOn(parts),
@@ -184,7 +183,7 @@ export async function shadowCall(call: ShadowCall): Promise<ShadowResult | null>
 /** How the two orders differ on one call: `looser` is the only kind that could be a false allow. */
 export type ShadowDifference = 'same' | 'looser' | 'stricter';
 
-const RANK: Readonly<Record<PartVerdict, number>> = { allow: 0, judge: 1, ask: 2, deny: 3 };
+const RANK: Readonly<Record<PartVerdict, number>> = { allow: 0, ask: 1, deny: 2 };
 
 export function shadowDifference(result: ShadowResult): ShadowDifference {
   const [legacy, next] = [RANK[result.legacy.verdict], RANK[result.next.verdict]];
