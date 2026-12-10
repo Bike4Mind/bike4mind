@@ -302,8 +302,9 @@ describe('appendTranscript', () => {
   });
 });
 
-describe('SessionToolbar - dark send button fill', () => {
-  // Pins the dark override that matches the native sendButton role (design-tokens nativeTheme.ts).
+describe('SessionToolbar - send button fill', () => {
+  // Both modes keep Joy's primary solid fill and white glyph, the brand blue of the sidebar's New Chat
+  // icon. Must stay in sync with the native sendButton role (design-tokens nativeTheme.ts).
   const ModeWrapper = (mode: 'light' | 'dark'): React.FC<{ children: React.ReactNode }> => {
     const ModeProvider = ({ children }: { children: React.ReactNode }) => (
       <CssVarsProvider
@@ -317,92 +318,26 @@ describe('SessionToolbar - dark send button fill', () => {
     );
     return ModeProvider;
   };
-  const fill = () => getComputedStyle(screen.getByTestId('send-message-btn')).backgroundColor;
+  const send = () => getComputedStyle(screen.getByTestId('send-message-btn'));
 
-  it('fills the enabled button with the dark accent', () => {
-    render(<SessionToolbar {...baseProps} chatInputValue="hello" />, { wrapper: ModeWrapper('dark') });
-    expect(fill()).toBe('var(--joy-palette-reading-accent)');
-  });
-
-  it('keeps the disabled styling in dark mode', () => {
-    render(<SessionToolbar {...baseProps} chatInputValue="hello" sendBlockedReason="reconnecting" />, {
-      wrapper: ModeWrapper('dark'),
-    });
-    expect(fill()).toBe(
-      'var(--variant-solidDisabledBg, var(--joy-palette-primary-solidDisabledBg, var(--joy-palette-neutral-100, #F0F4F8)))'
+  it.each(['light', 'dark'] as const)('uses the primary solid fill and glyph in %s mode', mode => {
+    render(<SessionToolbar {...baseProps} chatInputValue="hello" />, { wrapper: ModeWrapper(mode) });
+    expect(send().backgroundColor).toBe('var(--variant-solidBg, var(--joy-palette-primary-solidBg, #0066C1))');
+    expect(send().color.toLowerCase()).toBe(
+      'var(--variant-solidcolor, var(--joy-palette-primary-solidcolor, #ffffff))'
     );
   });
 
-  it('leaves light mode on the primary solid fill', () => {
-    render(<SessionToolbar {...baseProps} chatInputValue="hello" />, { wrapper: ModeWrapper('light') });
-    expect(fill()).toBe('var(--variant-solidBg, var(--joy-palette-primary-solidBg, #0066C1))');
-  });
-
-  // getComputedStyle cannot see pseudo-classes, so check the emitted rules. Matched loosely so a
-  // stylis/Joy serialization change does not break it.
-  it('shades the fill on hover (hover-capable pointers only) and on press', () => {
-    render(<SessionToolbar {...baseProps} chatInputValue="hello" />, { wrapper: ModeWrapper('dark') });
-    const cls = [...screen.getByTestId('send-message-btn').classList].find(name => name.startsWith('css-'));
-    const css = Array.from(document.querySelectorAll('style'))
-      .map(style => style.textContent)
-      .join('\n');
-    const rule = (pseudo: string, percent: number) =>
-      new RegExp(
-        `\\.${cls}:not\\(:disabled\\):${pseudo}\\s*\\{[^}]*background-color:\\s*color-mix\\(in srgb,\\s*var\\(--joy-palette-reading-accent\\)\\s*${percent}%,\\s*black\\)`
-      );
-    expect(css).toMatch(rule('hover', 88));
-    expect(css).toMatch(rule('active', 78));
-    expect(css).toMatch(new RegExp(`@media \\(hover: ?hover\\)\\s*\\{[^{}]*\\.${cls}:not\\(:disabled\\):hover`));
-  });
-
-  it('draws the enabled glyph dark in dark mode and keeps Joy solid color otherwise', () => {
-    const color = () => getComputedStyle(screen.getByTestId('send-message-btn')).color;
-    const { unmount } = render(<SessionToolbar {...baseProps} chatInputValue="hello" />, {
-      wrapper: ModeWrapper('dark'),
-    });
-    expect(color()).toBe('var(--joy-palette-background-body)');
-    unmount();
-    render(<SessionToolbar {...baseProps} chatInputValue="hello" />, { wrapper: ModeWrapper('light') });
-    expect(color()).toBe('var(--variant-solidColor, var(--joy-palette-primary-solidColor, #FFFFFF))');
-  });
-
-  it('keeps the disabled glyph on Joy solid disabled color in dark mode', () => {
-    render(<SessionToolbar {...baseProps} chatInputValue="hello" sendBlockedReason="reconnecting" />, {
-      wrapper: ModeWrapper('dark'),
-    });
-    expect(getComputedStyle(screen.getByTestId('send-message-btn')).color).not.toBe(
-      'var(--joy-palette-background-body)'
-    );
-  });
-
-  it('paints the spinner arc dark on the enabled dark fill', () => {
-    render(<SessionToolbar {...baseProps} chatInputValue="hello" submitting />, { wrapper: ModeWrapper('dark') });
-    const cls = [...screen.getByTestId('send-message-btn').classList].find(name => name.startsWith('css-'));
-    const css = Array.from(document.querySelectorAll('style'))
-      .map(style => style.textContent)
-      .join('\n');
-    expect(css).toMatch(
-      new RegExp(
-        `\\.${cls}:not\\(:disabled\\) \\.MuiCircularProgress-root\\s*\\{[^}]*--CircularProgress-progressColor:\\s*var\\(--joy-palette-background-body\\)`
-      )
-    );
-    expect(css).toMatch(
-      new RegExp(
-        `\\.${cls}:not\\(:disabled\\) \\.MuiCircularProgress-root\\s*\\{[^}]*--CircularProgress-trackColor:\\s*transparent`
-      )
-    );
-  });
-
-  it('gives the recording confirm button the same dark fill, since it takes the same slot', () => {
+  it('gives the recording confirm button the same fill, since it takes the same slot', () => {
     render(<SessionToolbar {...baseProps} />, { wrapper: ModeWrapper('dark') });
     act(() => mocks.voiceRecordingStarts.at(-1)?.());
     expect(getComputedStyle(screen.getByTestId('voice-record-confirm-btn')).backgroundColor).toBe(
-      'var(--joy-palette-reading-accent)'
+      'var(--variant-solidBg, var(--joy-palette-primary-solidBg, #0066C1))'
     );
   });
 
-  // Ties the web fill to the native sendButton pin (nativeTheme.test.ts expects #61AFEF).
-  it('resolves the dark accent to the value the native sendButton role uses', () => {
-    expect(appTheme.colorSchemes.dark.palette.reading.accent.toLowerCase()).toBe('#61afef');
+  it('resolves the dark primary solid fill to the brand blue the native sendButton role uses', () => {
+    expect(appTheme.colorSchemes.dark.palette.primary.solidBg).toBe('var(--joy-palette-primary-500, #0B6BCB)');
+    expect(appTheme.colorSchemes.dark.palette.primary[500].toLowerCase()).toBe('#0b6bcb');
   });
 });

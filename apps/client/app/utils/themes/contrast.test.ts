@@ -188,13 +188,9 @@ describe('outdated client pill contrast', () => {
 });
 
 describe('composer action glyph contrast', () => {
-  // Fill and glyph from composerActionDarkFill; hover and press mix the accent with black.
-  it.each([100, 88, 78])('dark: the glyph reaches 3:1 on the accent at %i%%', percent => {
-    const palette = theme.colorSchemes.dark.palette as unknown as Palette;
-    const fill = `rgb(${parse(palette.reading.accent)
-      .slice(0, 3)
-      .map(c => Math.round((c * percent) / 100))
-      .join(', ')})`;
-    expect(contrast(palette.background.body, fill)).toBeGreaterThanOrEqual(AA_GRAPHICS);
+  // The send button keeps Joy's primary solid fill with a white glyph in both modes.
+  it.each(['light', 'dark'] as const)('%s: the white glyph reaches 3:1 on the primary solid fill', mode => {
+    const palette = theme.colorSchemes[mode].palette as unknown as Palette;
+    expect(contrast('#FFFFFF', palette.primary['500'])).toBeGreaterThanOrEqual(AA_GRAPHICS);
   });
 });
