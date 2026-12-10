@@ -9,10 +9,9 @@ public enum Route: Hashable, Sendable {
   /// The notebook list, pushed on the home screen.
   case sessions
   case session(id: String)
-  /// The Lakes root. There is no native lakes screen, so `AppNavigator` opens it on the web and leaves the stack alone.
+  /// The Lakes list, pushed on the home screen.
   case lakes
-  /// No native lake screen exists yet, so `AppNavigator` opens the lake on the web and leaves the stack alone.
-  /// `DeepLinkRouter` already sends lake links as `.web` with the original URL; this case is for other producers.
+  /// One lake's files, pushed above the Lakes list.
   case lake(id: String)
   /// The Studio gallery, pushed on the home screen (code name stays `media`).
   case media

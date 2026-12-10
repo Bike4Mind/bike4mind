@@ -94,20 +94,32 @@ final class AppNavigatorTests: XCTestCase {
     XCTAssertFalse(navigator.isShowing(.settings))
   }
 
-  func testLakesRouteOpensTheWebAndLeavesTheStackAlone() {
+  func testLakesRouteOpensTheNativeList() {
     let navigator = AppNavigator()
     navigator.apply(.media)
     navigator.apply(.lakes)
-    XCTAssertEqual(navigator.sessionPath, [.studio])
-    XCTAssertEqual(navigator.externalURL, URL(string: "https://app.bike4mind.com/lakes"))
+    XCTAssertEqual(navigator.sessionPath, [.lakes])
+    XCTAssertNil(navigator.externalURL)
+    XCTAssertTrue(navigator.isShowing(.lakes))
+    XCTAssertFalse(navigator.isShowing(.home))
+  }
+
+  func testLakeRoutePushesTheLakeAboveTheList() {
+    let navigator = AppNavigator()
+    navigator.apply(.lake(id: "l1"))
+    XCTAssertEqual(navigator.sessionPath, [.lakes, .lake(id: "l1")])
+    XCTAssertNil(navigator.externalURL)
+    XCTAssertTrue(navigator.isShowing(.lake(id: "l1")))
+    XCTAssertFalse(navigator.isShowing(.lake(id: "l2")))
     XCTAssertFalse(navigator.isShowing(.lakes))
   }
 
-  func testLakeRouteOpensTheLakeOnTheWebWithoutTouchingTheStack() {
+  func testLakeRouteWithAnInvalidIDIsIgnored() {
     let navigator = AppNavigator()
-    navigator.apply(.lake(id: "l1"))
-    XCTAssertTrue(navigator.sessionPath.isEmpty)
-    XCTAssertEqual(navigator.externalURL, URL(string: "https://app.bike4mind.com/lakes/l1"))
+    navigator.apply(.media)
+    navigator.apply(.lake(id: "../l1"))
+    XCTAssertEqual(navigator.sessionPath, [.studio])
+    XCTAssertNil(navigator.externalURL)
   }
 
   func testComposeRequestCarriesAKnownSessionName() {
@@ -143,7 +155,7 @@ final class AppNavigatorTests: XCTestCase {
 
   func testEveryRouteClosesTheDrawer() {
     let routes: [Route] = [
-      .home, .sessions, .settings, .media, .session(id: "s1"), .lakes,
+      .home, .sessions, .settings, .media, .session(id: "s1"), .lakes, .lake(id: "l1"),
       .compose(ComposeRequest(target: .newConversation)),
     ]
     for route in routes {
@@ -235,9 +247,11 @@ final class AppNavigatorTests: XCTestCase {
     let navigator = AppNavigator()
     navigator.apply(.compose(ComposeRequest(target: .session(id: "s1"), sessionName: "Old notebook")))
     navigator.apply(.lakes)
+    XCTAssertEqual(navigator.sessionPath, [.lakes])
     navigator.isDrawerOpen = true
     navigator.reset()
     XCTAssertTrue(navigator.isShowing(.home))
+    XCTAssertTrue(navigator.sessionPath.isEmpty)
     XCTAssertFalse(navigator.isDrawerOpen)
     XCTAssertNil(navigator.takeComposeRequest(forSession: "s1"))
     XCTAssertNil(navigator.externalURL)
@@ -275,9 +289,18 @@ final class AppNavigatorTests: XCTestCase {
   func testExternalRoutesKeepTheSelection() {
     let navigator = AppNavigator()
     navigator.apply(.media)
-    navigator.apply(.lakes)
-    navigator.apply(.lake(id: "l1"))
+    navigator.apply(.web(URL(string: "https://app.bike4mind.com/other")!))
     XCTAssertEqual(navigator.sidebarSelection, .studio)
+  }
+
+  func testLakeRoutesSelectTheLakesRow() {
+    let navigator = AppNavigator()
+    navigator.apply(.lake(id: "l1"))
+    XCTAssertEqual(navigator.sidebarSelection, .lakes)
+    navigator.apply(.home)
+    navigator.openLakes()
+    XCTAssertEqual(navigator.sidebarSelection, .lakes)
+    XCTAssertEqual(navigator.sessionPath, [.lakes])
   }
 
   func testSidebarSelectionFollowsTheDrawerRows() {

@@ -38,7 +38,7 @@ enum PhotosSaver {
 }
 
 /// The system share sheet for one local file.
-private struct ActivitySheet: UIViewControllerRepresentable {
+struct ActivitySheet: UIViewControllerRepresentable {
   let file: URL
 
   func makeUIViewController(context: Context) -> UIActivityViewController {
