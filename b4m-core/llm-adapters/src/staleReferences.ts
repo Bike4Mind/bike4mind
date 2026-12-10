@@ -138,10 +138,14 @@ export function checkStaleModelReferences(input: StaleReferenceInput): StaleMode
     if (problem) found.push({ surface, key, referencedId, problem });
   };
 
-  // A chain FOR a model switched off on purpose is kept for when it comes back, not a broken route.
   const disabledIds = new Set(input.models.filter(m => m.disabled).map(m => m.id));
   for (const [chainKey, chain] of Object.entries(input.fallbackChains ?? {})) {
-    if (!disabledIds.has(chainKey)) check('fallback-chain-key', chainKey, chainKey);
+    // A chain FOR a model switched off on purpose is kept for when it comes back, so its
+    // "not callable" verdict is noise. A key that is also sunset is a chain to migrate, and
+    // classify() reports retired/deprecated ahead of not-invocable, so that case still lands.
+    if (!(disabledIds.has(chainKey) && classify(chainKey) === 'not-invocable')) {
+      check('fallback-chain-key', chainKey, chainKey);
+    }
     for (const referencedId of chain) check('fallback-chain', chainKey, referencedId);
   }
 

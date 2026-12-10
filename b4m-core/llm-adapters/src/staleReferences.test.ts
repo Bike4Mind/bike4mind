@@ -74,6 +74,18 @@ describe('checkStaleModelReferences', () => {
     ]);
   });
 
+  it('still flags a chain keyed on a disabled model that is also sunset', () => {
+    const found = run({
+      models: [...MODELS, { id: 'paused-gone', disabled: true }],
+      lifecycles: new Map([...LIFECYCLES, ['paused-gone', { status: 'retired' }]]),
+      fallbackChains: { 'paused-gone': ['live-1'] },
+    });
+
+    expect(forSurface(found, 'fallback-chain-key')).toEqual([
+      { surface: 'fallback-chain-key', key: 'paused-gone', referencedId: 'paused-gone', problem: 'retired' },
+    ]);
+  });
+
   it('flags the generic default chain under its own surface', () => {
     const found = forSurface(run({ defaultChain: ['live-1', 'gone-1'] }), 'fallback-default');
     expect(found).toEqual([
