@@ -15,6 +15,13 @@ import {
   type StreamSnapshot,
 } from '../ai-latency-budget';
 
+/** Items of a message's More options menu (MessageContent.tsx) that ChatPage drives. */
+type MessageMenuItem =
+  | 'message-menu-edit'
+  | 'message-menu-try-again'
+  | 'message-menu-reprompt'
+  | 'message-menu-delete';
+
 export class ChatPage extends BasePage {
   readonly chatInput = this.page.getByTestId('lexical-chat-input-container');
   readonly sendButton = this.page.getByTestId('send-message-btn');
@@ -258,6 +265,83 @@ export class ChatPage extends BasePage {
       if (this.page.isClosed()) return;
       throw new StreamingTimeoutError(timeout, describeStall(snapshot));
     }
+  }
+
+  /** Every mounted AI message wrapper; the list is virtualized, so only near-viewport ones count. */
+  get aiMessages() {
+    return this.aiMessage;
+  }
+
+  /**
+   * Opens the More options menu on the newest message and clicks one of its `message-menu-*` items.
+   * The action row is only rendered once the turn has finished streaming, and only shown on hover.
+   */
+  async clickMessageMenuItem(item: MessageMenuItem) {
+    const message = this.aiMessage.last();
+    await message.hover();
+    await message.getByTestId('message-actions-menu-btn').click({ timeout: TIMEOUTS.VISIBLE });
+    // The menu renders in a portal, outside the message wrapper.
+    await this.page.getByTestId(item).click({ timeout: TIMEOUTS.ELEMENT_STATE });
+  }
+
+  /**
+   * Runs Try again (same quest, reply replaced in place) or Re-prompt (a new message) on the newest
+   * message and waits for the new reply to finish. Returns its text; the wording varies per run.
+   */
+  async rerunNewestMessage(
+    item: 'message-menu-try-again' | 'message-menu-reprompt',
+    timeout: number = TIMEOUTS.AI_RESPONSE
+  ): Promise<string> {
+    const previousResponse = await this.newestResponseText();
+    await this.clickMessageMenuItem(item);
+    await this.waitForStreamingComplete(timeout, previousResponse);
+    return this.newestResponseText();
+  }
+
+  /**
+   * Edits the newest message's prompt through the menu and sends it. Sending an edited prompt
+   * re-runs the same quest with the new text (MessageContent's UserPrompt onEdit), so this waits
+   * for the new reply too.
+   */
+  async editNewestPromptAndWaitForResponse(newPrompt: string, timeout: number = TIMEOUTS.AI_RESPONSE) {
+    const message = this.aiMessage.last();
+    const previousResponse = await this.newestResponseText();
+    await this.clickMessageMenuItem('message-menu-edit');
+    // getByRole skips the hidden, aria-hidden twin textarea Joy renders for autosizing.
+    const editor = message.getByRole('textbox');
+    await expect(editor).toBeVisible({ timeout: TIMEOUTS.ELEMENT_STATE });
+    await editor.fill(newPrompt);
+    await message.getByTestId('edit-mode-send-btn').click();
+    await this.waitForStreamingComplete(timeout, previousResponse);
+  }
+
+  /** Clicks the copy button on the newest reply. */
+  async copyNewestReply() {
+    const message = this.aiMessage.last();
+    await message.hover();
+    await message.getByTestId('message-copy-btn').click({ timeout: TIMEOUTS.VISIBLE });
+  }
+
+  /** Deletes the newest message through the menu and its "Delete Message?" confirmation. */
+  async deleteNewestMessage() {
+    await this.clickMessageMenuItem('message-menu-delete');
+    const dialog = this.page.getByRole('dialog').filter({ hasText: 'Delete Message?' });
+    await expect(dialog).toBeVisible({ timeout: TIMEOUTS.MODAL });
+    await dialog.getByTestId('confirm-modal-confirm-btn').click();
+    await expect(dialog).toBeHidden({ timeout: TIMEOUTS.MODAL });
+  }
+
+  /**
+   * Reloads the open chat. A goto, not page.reload(): only the fixture's wrapped goto re-seeds the
+   * memory-only access token (fixtures.ts), so a raw reload lands on the login page. Waits for a
+   * reply to mount, which is what makes a later "message is gone" count meaningful, so the chat
+   * must still hold at least one message.
+   */
+  async reloadChat() {
+    const { pathname, search } = new URL(this.page.url());
+    await this.page.goto(`${pathname}${search}`, { waitUntil: 'domcontentloaded' });
+    await this.dismissModals();
+    await expect(this.aiResponseRoot.last()).toBeVisible({ timeout: TIMEOUTS.ACTION });
   }
 
   async sendAndVerify(

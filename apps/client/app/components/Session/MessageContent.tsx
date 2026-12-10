@@ -1265,7 +1265,7 @@ const MessageContent: React.FC<ContentProps> = memo(
                   </Dropdown>
 
                   {/* Always visible primary action */}
-                  <CopyTextButton text={extractedReplies ? extractedReplies[0] : ''} />
+                  <CopyTextButton text={extractedReplies ? extractedReplies[0] : ''} testId="message-copy-btn" />
                   <DownloadMenu
                     content={extractedReplies ? extractedReplies[0] : ''}
                     fileName={`${messageData.id}.md`}
@@ -1316,7 +1316,7 @@ const MessageContent: React.FC<ContentProps> = memo(
                     </IconButton>
                   </Tooltip>
                   {/* The one action kept in the row: the most common thing done with an answer. */}
-                  <CopyTextButton text={extractedReplies ? extractedReplies[0] : ''} />
+                  <CopyTextButton text={extractedReplies ? extractedReplies[0] : ''} testId="message-copy-btn" />
                   {/* Reporting lives in the sheet; a reported answer keeps its orange mark here. */}
                   {!readOnly && isReported && reportButton}
 

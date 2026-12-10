@@ -1,4 +1,4 @@
-import { test } from './fixtures';
+import { expect, test } from './fixtures';
 import { TIMEOUTS } from './constants';
 import prompts from './fixtures/prompts.json';
 
@@ -111,5 +111,89 @@ test.describe('Prompts & AI Chat', () => {
       logic: query.answerLogic as 'or',
       selector: '[data-testid="ai-response-body"]',
     });
+  });
+
+  test.describe('Message actions', () => {
+    // Try again, Re-prompt and a prompt edit each run a new AI turn, so these check that a reply
+    // appears and finishes, not its wording. Each test sends one prompt and reuses that chat.
+
+    test('should try again, re-prompt and delete a message', async ({ navigationPage, chatPage, modelSelector }) => {
+      test.setTimeout(6 * TIMEOUTS.TEST);
+
+      await navigationPage.navigateToNewChat();
+      await modelSelector.selectTextModel('Claude Haiku 4.5', { disableSmartTools: true });
+      await chatPage.sendMessageAndWaitForResponse(prompts.capital.prompt);
+      await expect(chatPage.aiMessages).toHaveCount(1);
+
+      await test.step('Try again replaces the reply in the same message', async () => {
+        const reply = await chatPage.rerunNewestMessage('message-menu-try-again');
+        expect(reply.trim()).not.toBe('');
+        await expect(chatPage.aiMessages).toHaveCount(1);
+      });
+
+      await test.step('Re-prompt adds a new message with its own reply', async () => {
+        const reply = await chatPage.rerunNewestMessage('message-menu-reprompt');
+        expect(reply.trim()).not.toBe('');
+        await expect(chatPage.aiMessages).toHaveCount(2);
+      });
+
+      await test.step('Delete removes the message, also after a reload', async () => {
+        const deletedId = await chatPage.aiMessages.last().getAttribute('data-testid');
+        expect(deletedId).toMatch(/^message-/);
+        await chatPage.deleteNewestMessage();
+        await expect(chatPage.aiMessages).toHaveCount(1);
+
+        await chatPage.reloadChat();
+        await expect(chatPage.aiMessages).toHaveCount(1);
+        await expect(chatPage.page.getByTestId(deletedId!)).toHaveCount(0);
+      });
+    });
+
+    test('should copy a reply and edit its prompt', async ({
+      navigationPage,
+      chatPage,
+      modelSelector,
+      context,
+      browserName,
+    }) => {
+      test.setTimeout(5 * TIMEOUTS.TEST);
+
+      await navigationPage.navigateToNewChat();
+      await modelSelector.selectTextModel('Claude Haiku 4.5', { disableSmartTools: true });
+      await chatPage.sendMessageAndWaitForResponse(prompts.capital.prompt);
+
+      await test.step('Copy puts the reply on the clipboard', async () => {
+        if (browserName !== 'chromium') {
+          test.info().annotations.push({
+            type: 'skipped-step',
+            description: 'Clipboard read: clipboard-read permission can only be granted in Chromium',
+          });
+          return;
+        }
+        await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+        await chatPage.copyNewestReply();
+        await expect
+          .poll(() => chatPage.page.evaluate(() => navigator.clipboard.readText()), { timeout: TIMEOUTS.ELEMENT_STATE })
+          .toContain(prompts.capital.answer);
+      });
+
+      await test.step('Edit sends the edited prompt, and it stays after a reload', async () => {
+        const editedPrompt = prompts.movie.prompt;
+        await chatPage.editNewestPromptAndWaitForResponse(editedPrompt);
+
+        const message = chatPage.aiMessages.last();
+        await expect(message.getByText(editedPrompt).first()).toBeVisible();
+        await expect(message.getByText(prompts.capital.prompt)).toHaveCount(0);
+        await expect(chatPage.aiMessages).toHaveCount(1);
+
+        await chatPage.reloadChat();
+        await expect(chatPage.aiMessages.last().getByText(editedPrompt).first()).toBeVisible();
+        await expect(chatPage.page.getByText(prompts.capital.prompt)).toHaveCount(0);
+      });
+    });
+
+    // The menu's Edit opens the reply editor only for a message with no prompt (MessageContent's
+    // message-menu-edit); a normal chat turn always has one, so its reply cannot be edited from the UI.
+    test.fixme('should edit an AI reply', async () => {});
   });
 });
