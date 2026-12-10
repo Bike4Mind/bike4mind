@@ -1,99 +1,8 @@
 /**
- * GitHub Workflow Trigger Utilities
- *
- * Helper functions for triggering GitHub Actions workflows for security scans.
+ * Resolves the target URL for security scans.
  */
 
-import axios from 'axios';
-import { Resource } from 'sst';
-import { isPlaceholderValue, requireEnv } from '@bike4mind/common';
-
-export interface WorkflowInputs {
-  reason: string;
-  stage?: string;
-  target?: string;
-  [key: string]: string | undefined;
-}
-
-export interface TriggerWorkflowOptions {
-  workflowId: string;
-  inputs: WorkflowInputs;
-  repo?: string;
-  ref?: string;
-  token?: string;
-}
-
-/**
- * Trigger a GitHub Actions workflow via repository dispatch
- *
- * @param options - Workflow trigger options
- * @throws Error if token is not configured or if the API call fails
- *
- * @example
- * await triggerGitHubWorkflow({
- *   workflowId: 'website-owasp-zap.yml',
- *   inputs: {
- *     reason: 'scheduled-weekly',
- *     target: 'https://your-deployment.example.com',
- *     stage: 'production',
- *   },
- * });
- */
-export async function triggerGitHubWorkflow(options: TriggerWorkflowOptions): Promise<void> {
-  const {
-    workflowId,
-    inputs,
-    repo = process.env.GITHUB_REPO || 'MillionOnMars/lumina5',
-    ref = Resource.GITHUB_ZAP_REF?.value || process.env.GITHUB_ZAP_REF || 'main',
-    token = Resource.SECOPS_ZAP_DISPATCH_TOKEN?.value || process.env.SECOPS_ZAP_DISPATCH_TOKEN,
-  } = options;
-
-  // Validate token
-  if (!token || isPlaceholderValue(token)) {
-    throw new Error('GitHub token for triggering workflows is not configured');
-  }
-
-  // Validate workflow ID format
-  if (!workflowId.endsWith('.yml') && !workflowId.endsWith('.yaml')) {
-    throw new Error('Workflow ID must be a .yml or .yaml file');
-  }
-
-  try {
-    const response = await axios.post(
-      `https://api.github.com/repos/${repo}/actions/workflows/${workflowId}/dispatches`,
-      {
-        ref,
-        inputs,
-      },
-      {
-        headers: {
-          Authorization: `Bearer ${token}`,
-          'Content-Type': 'application/json',
-          Accept: 'application/vnd.github.v3+json',
-          'User-Agent': 'lumina5-security-scheduler',
-        },
-        timeout: 10000, // 10 second timeout
-      }
-    );
-
-    // GitHub returns 204 No Content on success
-    if (response.status !== 204) {
-      throw new Error(`Unexpected status code: ${response.status}`);
-    }
-  } catch (error) {
-    // Enhance error message with context
-    if (axios.isAxiosError(error)) {
-      const statusCode = error.response?.status;
-      const errorMessage = error.response?.data?.message || error.message;
-
-      throw new Error(
-        `Failed to trigger GitHub workflow: ${errorMessage} (status: ${statusCode || 'unknown'}, workflow: ${workflowId}, repo: ${repo})`
-      );
-    }
-
-    throw error;
-  }
-}
+import { requireEnv } from '@bike4mind/common';
 
 /**
  * Get the target URL for a security scan based on stage
@@ -125,18 +34,4 @@ export function getTargetUrlForStage(stage: string): string {
   }
 
   return `https://app.${requireEnv('SERVER_DOMAIN', process.env.SERVER_DOMAIN)}`;
-}
-
-/**
- * Map scan type to workflow file
- *
- * @param scanType - The type of security scan
- * @returns Workflow file name
- */
-export function getWorkflowIdForScanType(scanType: 'web'): string | null {
-  const workflowMap: Record<string, string> = {
-    web: 'website-owasp-zap.yml',
-  };
-
-  return workflowMap[scanType] || null;
 }
