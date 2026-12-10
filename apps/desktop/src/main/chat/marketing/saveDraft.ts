@@ -1,5 +1,5 @@
-import { readFile, realpath } from 'node:fs/promises';
-import { basename, sep } from 'node:path';
+import { readFile, realpath, writeFile } from 'node:fs/promises';
+import { basename, join, relative, sep } from 'node:path';
 import { z } from 'zod';
 import {
   PRODUCT_MARKETING_ANGLES,
@@ -13,7 +13,7 @@ import {
   type StudioDeliverable,
   type StudioShot,
 } from '@bike4mind/common';
-import type { FilesApiClient } from '../files/FilesApiClient';
+import { FileTooLargeError, type FilesApiClient } from '../files/FilesApiClient';
 import type { ProductionsClient } from '../productions/ProductionsClient';
 import { MAX_UPLOADS_PER_DRAFT, draftAllowed, redoAllowed } from './caps';
 import type { MarketingStore } from './MarketingStore';
@@ -23,6 +23,7 @@ const MAX_SCREENSHOTS_PER_SCENE = 20;
 const ASPECTS = ['9:16', '16:9'] as const;
 const FULL_COMMIT_SHA = /^[0-9a-fA-F]{40}$/;
 const SHORT_SHA_MIN = 7;
+const SAVE_ACTION = 'Saving the marketing draft';
 const runIdentitySchema = StudioCompositionSourceSchema.pick({ product: true, runId: true });
 
 const draftInputSchema = z.object({
@@ -89,6 +90,23 @@ export class SaveDraftRefusedError extends Error {
   }
 }
 
+/**
+ * A cut's video upload was refused or failed, so nothing was created. The rendered files stay in the
+ * run folder and the draft itself is kept beside them (`keptAt`, run-relative) for a later save.
+ */
+export class DraftVideosNotStoredError extends Error {
+  constructor(
+    detail: string,
+    readonly keptAt: string | undefined
+  ) {
+    super(
+      `${SAVE_ACTION} failed: the videos could not be stored (${detail}). The rendered cuts stay in the run folder` +
+        `${keptAt ? ` and the draft is kept in ${keptAt}` : ''}; do not retry the save in this run.`
+    );
+    this.name = 'DraftVideosNotStoredError';
+  }
+}
+
 const REFUSAL_TEXT = {
   'daily-cap': 'The daily draft cap for this product is reached.',
   'did-you-know-cap': 'This product already has its did-you-know draft for today.',
@@ -119,10 +137,79 @@ function assertAllowed(deps: SaveDraftDeps, run: SaveDraftRun, angle: ProductMar
   if (!decision.ok) throw new SaveDraftRefusedError(REFUSAL_TEXT[decision.reason]);
 }
 
+type ParsedDraft = z.output<typeof draftInputSchema>;
+
+function buildBody(
+  input: ParsedDraft,
+  run: SaveDraftRun,
+  shots: StudioShot[],
+  deliverables: StudioDeliverable[]
+): StudioCompositionCreateBody {
+  return {
+    title: input.title,
+    template: 'product_story',
+    brief: { summary: input.brief },
+    shots,
+    timeline: defaultStudioTimeline('product_story'),
+    review: { status: 'needs_review' },
+    source: {
+      kind: 'repo',
+      product: run.productName,
+      ...(input.item.kind === 'commit'
+        ? { commitSha: input.item.sha, ...(input.item.prNumber === null ? {} : { prNumber: input.item.prNumber }) }
+        : {}),
+      angle: input.angle,
+      footage: input.footage,
+      runId: run.runId,
+      ...(run.supersedes ? { supersedes: run.supersedes.id } : {}),
+      ...(run.costCredits === undefined ? {} : { costCredits: run.costCredits }),
+    },
+    deliverables,
+    socialCopy: input.socialCopy,
+  };
+}
+
+/** The error's text without the client's own "<action> failed: " lead, so it can be nested. */
+function withoutActionPrefix(error: unknown): string {
+  const message = error instanceof Error ? error.message : String(error);
+  return message.startsWith(`${SAVE_ACTION} failed: `)
+    ? message.slice(SAVE_ACTION.length + ' failed: '.length)
+    : message;
+}
+
 /**
- * Uploads a draft's stills and cuts, creates the needs_review product_story Production and records
- * the draft in the ledger. Caps and path/shape checks all run before the first upload; a failed
- * upload leaves earlier uploads orphaned (FilesApiClient has no delete) but creates nothing.
+ * Write a draft the server did not take into the run folder, so its copy and cut list survive for a
+ * later save. Returns the run-relative path, or undefined when even that write failed (logged).
+ */
+async function writeUnsavedDraft(
+  root: string,
+  now: Date,
+  run: SaveDraftRun,
+  draft: ParsedDraft & { error: string }
+): Promise<string | undefined> {
+  const name = `unsaved-draft-${now.toISOString().replace(/[:.]/g, '-')}.json`;
+  const record = {
+    productId: run.productId,
+    product: run.productName,
+    runId: run.runId,
+    ...(run.supersedes ? { supersedes: run.supersedes } : {}),
+    failedAt: now.toISOString(),
+    draft,
+  };
+  try {
+    await writeFile(join(root, name), `${JSON.stringify(record, null, 2)}\n`, { flag: 'wx' });
+    return name;
+  } catch (error) {
+    console.warn(`MARKETING: could not keep the unsaved draft in the run folder: ${String(error)}`);
+    return undefined;
+  }
+}
+
+/**
+ * Uploads a draft's cuts, posters and stills, creates the needs_review product_story Production and
+ * records the draft in the ledger. Caps and path/shape checks all run before the first upload; a
+ * failed upload or create leaves earlier uploads orphaned (FilesApiClient has no delete) but creates
+ * nothing, and keeps the draft as `unsaved-draft-*.json` in the run folder.
  */
 export async function saveDraft(
   deps: SaveDraftDeps,
@@ -157,55 +244,64 @@ export async function saveDraft(
 
   const upload = async (path: string, mimeType: string, purpose?: FileUploadPurpose): Promise<string> => {
     const bytes = await readFile(path);
-    const options = { action: 'Saving the marketing draft', ...(purpose && { purpose }) };
+    const options = { action: SAVE_ACTION, ...(purpose && { purpose }) };
     return (await deps.files.upload(basename(path), mimeType, bytes, options)).id;
   };
+  const keepDraft = (error: unknown): Promise<string | undefined> =>
+    writeUnsavedDraft(root, deps.now(), run, {
+      ...input,
+      scenes: input.scenes.map((scene, index) => ({
+        ...scene,
+        screenshots: (scenePaths[index] ?? []).map(path => relative(root, path)),
+      })),
+      cuts: input.cuts.map((cut, index) => ({
+        ...cut,
+        videoPath: relative(root, cutPaths[index]?.video ?? cut.videoPath),
+        posterPath: relative(root, cutPaths[index]?.poster ?? cut.posterPath),
+      })),
+      error: error instanceof Error ? error.message : String(error),
+    });
+
+  // The cuts go first: a server that will not store video then refuses before any still is uploaded.
+  const videoFileIds: string[] = [];
+  for (const paths of cutPaths) {
+    try {
+      // The server admits an mp4 only as a Studio deliverable.
+      videoFileIds.push(await upload(paths.video, 'video/mp4', 'studio_deliverable'));
+    } catch (error) {
+      const keptAt = await keepDraft(error);
+      if (error instanceof FileTooLargeError) throw error;
+      throw new DraftVideosNotStoredError(withoutActionPrefix(error), keptAt);
+    }
+  }
 
   const shots: StudioShot[] = [];
-  for (const [index, scene] of input.scenes.entries()) {
-    const fileIds: string[] = [];
-    for (const path of scenePaths[index] ?? []) fileIds.push(await upload(path, 'image/png'));
-    shots.push({
-      id: `scene-${index + 1}`,
-      title: scene.title,
-      ...(scene.voiceLine === undefined ? {} : { voiceLine: scene.voiceLine }),
-      fileIds,
-      ...(fileIds[0] === undefined ? {} : { chosenFileId: fileIds[0] }),
-    });
-  }
   const deliverables: StudioDeliverable[] = [];
-  for (const [index, cut] of input.cuts.entries()) {
-    const paths = cutPaths[index];
-    if (!paths) continue;
-    // The server admits an mp4 only as a Studio deliverable.
-    const fileId = await upload(paths.video, 'video/mp4', 'studio_deliverable');
-    const posterFileId = await upload(paths.poster, 'image/jpeg');
-    deliverables.push({ aspectRatio: cut.aspect, fileId, posterFileId, durationMs: cut.durationMs });
+  let created: { id: string };
+  try {
+    for (const [index, cut] of input.cuts.entries()) {
+      const paths = cutPaths[index];
+      const fileId = videoFileIds[index];
+      if (!paths || fileId === undefined) continue;
+      const posterFileId = await upload(paths.poster, 'image/jpeg');
+      deliverables.push({ aspectRatio: cut.aspect, fileId, posterFileId, durationMs: cut.durationMs });
+    }
+    for (const [index, scene] of input.scenes.entries()) {
+      const fileIds: string[] = [];
+      for (const path of scenePaths[index] ?? []) fileIds.push(await upload(path, 'image/png'));
+      shots.push({
+        id: `scene-${index + 1}`,
+        title: scene.title,
+        ...(scene.voiceLine === undefined ? {} : { voiceLine: scene.voiceLine }),
+        fileIds,
+        ...(fileIds[0] === undefined ? {} : { chosenFileId: fileIds[0] }),
+      });
+    }
+    created = await deps.productions.create(buildBody(input, run, shots, deliverables));
+  } catch (error) {
+    await keepDraft(error);
+    throw error;
   }
-
-  const body: StudioCompositionCreateBody = {
-    title: input.title,
-    template: 'product_story',
-    brief: { summary: input.brief },
-    shots,
-    timeline: defaultStudioTimeline('product_story'),
-    review: { status: 'needs_review' },
-    source: {
-      kind: 'repo',
-      product: run.productName,
-      ...(input.item.kind === 'commit'
-        ? { commitSha: input.item.sha, ...(input.item.prNumber === null ? {} : { prNumber: input.item.prNumber }) }
-        : {}),
-      angle: input.angle,
-      footage: input.footage,
-      runId: run.runId,
-      ...(run.supersedes ? { supersedes: run.supersedes.id } : {}),
-      ...(run.costCredits === undefined ? {} : { costCredits: run.costCredits }),
-    },
-    deliverables,
-    socialCopy: input.socialCopy,
-  };
-  const created = await deps.productions.create(body);
 
   await deps.store.appendDraft(run.productId, {
     productionId: created.id,

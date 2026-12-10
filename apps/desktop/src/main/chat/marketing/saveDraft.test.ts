@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -73,6 +73,16 @@ async function harness(overrides: { maxDraftsPerDay?: number } = {}): Promise<Ha
   };
 }
 
+async function unsavedDrafts(folder: string): Promise<string[]> {
+  return (await readdir(folder)).filter(name => name.startsWith('unsaved-draft-'));
+}
+
+async function readUnsavedDraft(folder: string): Promise<{ runId: string; draft: Record<string, unknown> }> {
+  const [name] = await unsavedDrafts(folder);
+  if (name === undefined) throw new Error('no unsaved draft was kept');
+  return JSON.parse(await readFile(join(folder, name), 'utf8')) as { runId: string; draft: Record<string, unknown> };
+}
+
 function ledgerDrafts(store: MarketingStore) {
   return store.current().products[PRODUCT]?.ledger.drafts ?? [];
 }
@@ -108,35 +118,37 @@ describe('saveDraft', () => {
         id: 'scene-1',
         title: 'Hook',
         voiceLine: 'Folders are here.',
-        fileIds: ['file-1', 'file-2'],
-        chosenFileId: 'file-1',
+        fileIds: ['file-5', 'file-6'],
+        chosenFileId: 'file-5',
       },
-      { id: 'scene-2', title: 'Detail', fileIds: ['file-3'], chosenFileId: 'file-3' },
+      { id: 'scene-2', title: 'Detail', fileIds: ['file-7'], chosenFileId: 'file-7' },
     ]);
     expect(body.deliverables).toEqual([
-      { aspectRatio: '9:16', fileId: 'file-4', posterFileId: 'file-5', durationMs: 20_000 },
-      { aspectRatio: '16:9', fileId: 'file-6', posterFileId: 'file-7', durationMs: 20_000 },
+      { aspectRatio: '9:16', fileId: 'file-1', posterFileId: 'file-3', durationMs: 20_000 },
+      { aspectRatio: '16:9', fileId: 'file-2', posterFileId: 'file-4', durationMs: 20_000 },
     ]);
     expect(body.timeline?.outputs.map(output => output.aspectRatio)).toEqual(['9:16', '16:9']);
+    // Videos first, so a server that will not store them refuses before anything else is uploaded.
     expect(h.upload.mock.calls.map(call => call[1])).toEqual([
-      'image/png',
-      'image/png',
-      'image/png',
+      'video/mp4',
       'video/mp4',
       'image/jpeg',
-      'video/mp4',
       'image/jpeg',
+      'image/png',
+      'image/png',
+      'image/png',
     ]);
     // Only the cuts opt in as Studio deliverables, which is what lets the server admit an mp4.
     expect(h.upload.mock.calls.map(call => (call[3] as { purpose?: string }).purpose)).toEqual([
-      undefined,
-      undefined,
-      undefined,
+      'studio_deliverable',
       'studio_deliverable',
       undefined,
-      'studio_deliverable',
+      undefined,
+      undefined,
+      undefined,
       undefined,
     ]);
+    expect(await unsavedDrafts(h.folder)).toEqual([]);
   });
 
   it('appends the ledger entry with the commit sha and depth 0', async () => {
@@ -338,6 +350,62 @@ describe('saveDraft', () => {
       limitBytes: 10 * 1024 * 1024,
     });
     expect(h.create).not.toHaveBeenCalled();
+    expect(ledgerDrafts(h.store)).toEqual([]);
+    expect(await unsavedDrafts(h.folder)).toHaveLength(1);
+  });
+
+  it('says the videos could not be stored, uploads nothing else and keeps the draft in the run folder', async () => {
+    h.upload.mockRejectedValueOnce(
+      new Error(
+        'Saving the marketing draft failed: File "v.mp4" has an unsupported file type (video/mp4). Supported types include documents.'
+      )
+    );
+
+    const failure = saveDraft(h.deps, h.run, h.input);
+    await expect(failure).rejects.toMatchObject({ name: 'DraftVideosNotStoredError' });
+    await expect(failure).rejects.toThrow(
+      /^Saving the marketing draft failed: the videos could not be stored \(File "v\.mp4" has an unsupported file type \(video\/mp4\)\. Supported types include documents\.\)\. The rendered cuts stay in the run folder and the draft is kept in unsaved-draft-2026-12-04T10-00-00-000Z\.json; do not retry the save in this run\.$/
+    );
+    expect(h.upload).toHaveBeenCalledTimes(1);
+    expect(h.create).not.toHaveBeenCalled();
+    expect(ledgerDrafts(h.store)).toEqual([]);
+
+    const kept = await readUnsavedDraft(h.folder);
+    expect(kept.runId).toBe('run-1');
+    expect(kept.draft).toMatchObject({
+      title: 'Acme Notes ships folders',
+      socialCopy: h.input.socialCopy,
+      brief: 'Folders landed.',
+      scenes: [
+        { title: 'Hook', screenshots: ['a.png', 'b.png'] },
+        { title: 'Detail', screenshots: ['c.png'] },
+      ],
+      cuts: [
+        { aspect: '9:16', videoPath: 'v.mp4', posterPath: 'v.jpg', durationMs: 20_000 },
+        { aspect: '16:9', videoPath: 'w.mp4', posterPath: 'w.jpg', durationMs: 20_000 },
+      ],
+    });
+    expect(kept.draft.error).toMatch(/unsupported file type/);
+  });
+
+  it('still says the videos could not be stored when the draft cannot be kept', async () => {
+    // A leftover with the same name makes the exclusive write fail; the save error must not change cause.
+    await writeFile(join(h.folder, 'unsaved-draft-2026-12-04T10-00-00-000Z.json'), 'earlier');
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    h.upload.mockRejectedValueOnce(new Error('HTTP 400'));
+
+    await expect(saveDraft(h.deps, h.run, h.input)).rejects.toThrow(
+      'Saving the marketing draft failed: the videos could not be stored (HTTP 400). The rendered cuts stay in the run folder; do not retry the save in this run.'
+    );
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('could not keep the unsaved draft'));
+    warn.mockRestore();
+  });
+
+  it('keeps the draft when the production create fails after the uploads', async () => {
+    h.create.mockRejectedValueOnce(new Error('Saving the production failed with HTTP 400.'));
+
+    await expect(saveDraft(h.deps, h.run, h.input)).rejects.toThrow('Saving the production failed with HTTP 400.');
+    expect((await readUnsavedDraft(h.folder)).draft.error).toBe('Saving the production failed with HTTP 400.');
     expect(ledgerDrafts(h.store)).toEqual([]);
   });
 
