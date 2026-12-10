@@ -336,7 +336,9 @@ describe('assertLakeAccess - hardcoded fallback lakes (no backing document)', ()
   });
 
   it('resolves opti-knowledge for a tag-less entitlement holder (any-of parity with the list path)', async () => {
-    const resolved = await assertLakeAccess('opti-knowledge', ctx({ entitlementKeys: ['optihashi:pro'] }), {
+    const entitlement = DATA_LAKES.find(l => l.slug === 'opti-knowledge')?.requiredEntitlement;
+    expect(entitlement).toBeTruthy();
+    const resolved = await assertLakeAccess('opti-knowledge', ctx({ entitlementKeys: [entitlement as string] }), {
       db: emptyDb(),
     });
     expect(resolved.id).toBe('opti-knowledge');

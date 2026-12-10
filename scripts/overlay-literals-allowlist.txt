@@ -31,8 +31,6 @@ apps/client/public/static/lib/mathjs@11.x.js
 apps/client/scripts/copy-highs-wasm.mjs
 apps/client/scripts/generate-premium-glue.mjs
 apps/client/scripts/resolve-highs-wasm.mjs
-apps/client/server/dataLakes/resolveAccessibleLakes.test.ts
-packages/server-utils/src/dataLakes/resolveRetrievalLakeScope.test.ts
 apps/client/server/entitlements/apiKeyScopeAccess.ts
 packages/server-utils/src/files/loadAccessibleFabFile.ts
 packages/server-utils/src/middlewares/apiKeyScopeGate.test.ts
@@ -64,7 +62,6 @@ b4m-core/common/src/types/entities/UserApiKeyTypes.ts
 b4m-core/infra/CHANGELOG.md
 b4m-core/llm-adapters/src/openaiBackend.responsesRouting.test.ts
 b4m-core/resource/src/manifestCoverage.repo.test.ts
-b4m-core/services/src/dataLakeService/dataLakeService.test.ts
 b4m-core/services/src/llm/evals/groundedNoInvention/cases.ts
 b4m-core/services/src/llm/evals/groundedNoInvention/README.md
 b4m-core/services/src/llm/prompts/index.ts
@@ -80,7 +77,6 @@ docs-site/docs/api/completions/examples/curl.md
 docs-site/docs/cli/index.md
 re:docs-site/docs/features/o[p]tihashi\.md
 docs-site/docusaurus.config.ts
-docs/superpowers/specs/2026-08-11-datalake-remove-auto-attach-design.md
 infra/__tests__/ecsSecretsWiring.test.ts
 re:infra/__tests__/o[p]tihashiRunCompletionQueue\.test\.ts
 infra/__tests__/toolRuntimeAssets.test.ts
@@ -95,9 +91,7 @@ packages/cli/src/mcp/solverTools.test.ts
 packages/cli/src/mcp/solverTools.ts
 packages/database/src/models/infra/integrations/__tests__/IntegrationAuditLogModel.test.ts
 packages/database/src/models/infra/integrations/IntegrationAuditLogModel.ts
-packages/scripts/help/__tests__/ingestHelpDatalake.test.ts
 packages/scripts/src/selfhostParityPolicy.ts
-packages/server-utils/src/dataLakes/grantingLakes.test.ts
 packages/server-utils/src/utils/dlqRegistry.test.ts
 packages/server-utils/src/utils/dlqRegistry.ts
 pnpm-lock.yaml

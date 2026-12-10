@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { DATA_LAKES } from '@bike4mind/common';
 import type { EntitlementRequest } from '@bike4mind/server-utils/entitlements/index';
 
 // Hoisted so the vi.mock factories (hoisted above imports) can reference them.
@@ -62,7 +63,9 @@ describe('resolveAccessibleLakes', () => {
     // entitlement arm and browse lost a lake gated by requiredEntitlement alone - a lake
     // retrieval kept, inverting the documented "browse is the wider surface" invariant. This is
     // the assertion that discriminates: the old inline literal carried no keys at all.
-    mockGetRequestEntitlements.mockResolvedValue(['optihashi:pro']);
+    const entitlement = DATA_LAKES.find(l => l.slug === 'opti-knowledge')?.requiredEntitlement;
+    expect(entitlement).toBeTruthy();
+    mockGetRequestEntitlements.mockResolvedValue([entitlement]);
     mockFindMembershipOrgIds.mockResolvedValue(['org1']);
 
     const lakes = await resolveAccessibleLakes(asReq({ id: 'u1', tags: [], organizationId: 'org1' }));
@@ -71,7 +74,7 @@ describe('resolveAccessibleLakes', () => {
       expect.objectContaining({
         userId: 'u1',
         isAdmin: false,
-        entitlementKeys: ['optihashi:pro'],
+        entitlementKeys: [entitlement],
         organizationIds: ['org1'],
       }),
       expect.anything()

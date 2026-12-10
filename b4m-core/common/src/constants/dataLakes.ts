@@ -701,7 +701,7 @@ export const DATA_LAKES: DataLakeConfig[] = [
     name: 'Optimization Knowledge Base',
     // OR-semantics: keep the legacy `Opti` tag AND add the entitlement, so
     // existing Opti-tagged users retain access while tag-less holders of
-    // `optihashi:pro` (domain-based entitlement grants, future subscribers) also match.
+    // the entitlement below (domain-based entitlement grants, future subscribers) also match.
     requiredUserTag: 'Opti',
     requiredEntitlement: 'optihashi:pro',
     fileTagPrefix: 'opti:',
