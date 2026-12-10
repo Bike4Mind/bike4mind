@@ -71,6 +71,10 @@
     <string name="message_actions_label">Show message actions</string>
     <string name="message_share_no_app">No app on this device can share text.</string>
     <string name="chat_copied">Copied</string>
+    <string name="chat_more_options">More options</string>
+    <string name="transcript_copy">Copy transcript</string>
+    <string name="transcript_share">Share transcript</string>
+    <string name="transcript_load_failed">Could not load the transcript. Try again.</string>
     <string name="chat_agent_toggle">Agent</string>
     <string name="chat_agent_placeholder">Describe a task for the agent</string>
     <string name="chat_agent_no_attachments">An agent run cannot take attachments. Remove them, or turn off Agent.</string>
