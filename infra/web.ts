@@ -207,6 +207,7 @@ import { mailBodyEnvironment, mailBodyPutPermission } from './mailBodyOffload';
 import { callableFunctionDataForWeb } from './callableFunctionData';
 import { previewSleepForWeb, previewSleepTargetsLink } from './previewSleep';
 import { statusEcsServicesLink, statusOpsSignalsForWeb } from './statusOpsSignals';
+import { compactIamPolicyJson } from './compactIamPolicy';
 import { checkLambdaEnvironmentSize, withoutEmptyValues } from './lambdaEnvironmentSize';
 import { callableFunctionSourceFetchForWeb } from './callableFunctionSourceFetch';
 import { callableFunctionRuntimeForCallers } from './callableFunctionRuntime';
@@ -821,6 +822,16 @@ export const web = new sst.aws.Nextjs(
               if (verdict.status === 'near-limit') console.warn(`::warning::${verdict.message}`);
               return environment;
             });
+          },
+          // The inline policy SST builds from link + permissions repeats the stage in every ARN and
+          // hits AWS's 10,240 byte cap on long stage names; merging same-shape statements shrinks it.
+          role: roleArgs => {
+            roleArgs.inlinePolicies = $output(roleArgs.inlinePolicies ?? []).apply(policies =>
+              policies.map(entry => ({
+                ...entry,
+                policy: typeof entry.policy === 'string' ? compactIamPolicyJson(entry.policy) : entry.policy,
+              }))
+            );
           },
         };
         // Loads the OpenNext bundle during Lambda init, ahead of the warmer's early return. Skipped in
