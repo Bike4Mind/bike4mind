@@ -355,6 +355,7 @@ export const SettingKeySchema = z.enum([
   'pythonArtifactDataOrigins',
   'EnableCallableFunctions',
   'EnableCallableFunctionsMcp',
+  'EnableInstalledApps',
   'CallableFunctionTimeLimitSeconds',
   'CallableFunctionPendingCallLimit',
   'CallableFunctionDataFileMaxMb',
@@ -2133,6 +2134,7 @@ export const SIGNUP_RISK_SIGNALS = [
   'emailSubdomainBurst',
   'bannedEmailSubdomainSibling',
   'instantApiKey',
+  'anonymizingRelay',
 ] as const;
 export type SignupRiskSignal = (typeof SIGNUP_RISK_SIGNALS)[number];
 
@@ -2159,6 +2161,8 @@ export const SignupRiskScoringSchema = z
         emailSubdomainBurst: signupRiskWeight(30),
         bannedEmailSubdomainSibling: signupRiskWeight(30),
         instantApiKey: signupRiskWeight(20),
+        // Matched from our own relay egress list, so it applies wherever the signup IP or ASN is known.
+        anonymizingRelay: signupRiskWeight(15),
       })
       .strict()
       .prefault({}),
@@ -2801,6 +2805,7 @@ export const API_SERVICE_GROUPS = {
       { key: 'CallableFunctionPendingCallLimit', order: 24.6 },
       { key: 'CallableFunctionDataFileMaxMb', order: 24.7 },
       { key: 'CallableFunctionDataTotalMaxMb', order: 24.8 },
+      { key: 'EnableInstalledApps', order: 24.9 },
       { key: 'EnableBriefcase', order: 25 },
       { key: 'EnableBriefcaseDefault', order: 26 },
       { key: 'EnableImageTemplates', order: 27 },
@@ -3866,6 +3871,19 @@ export const settingsMap = {
     order: 24,
     dependsOn: 'EnableCallableFunctions',
     // Read through resolveCallableFunctionsMcpEnabled in packages/server-utils, never as the raw platform value.
+    scope: { settableAt: [SettingScopeLevel.Organization] },
+  }),
+  EnableInstalledApps: makeBooleanSetting({
+    key: 'EnableInstalledApps',
+    name: 'Enable Installed Apps',
+    // Off until the desktop install UI ships.
+    defaultValue: false,
+    description:
+      "Lets people install an HTML or React artifact as a standalone app from the desktop app. Off: new installs are refused and existing installs are disabled until it is turned back on. Can be overridden per organization; an organization setting applies to installs of that organization's artifacts, and personal installs follow the platform value.",
+    category: 'Experimental',
+    group: API_SERVICE_GROUPS.EXPERIMENTAL.id,
+    order: 24.9,
+    // Read through installedAppService's feature gate, never as the raw platform value.
     scope: { settableAt: [SettingScopeLevel.Organization] },
   }),
   CallableFunctionTimeLimitSeconds: makeNumberSetting({

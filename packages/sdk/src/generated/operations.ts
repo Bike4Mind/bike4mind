@@ -445,6 +445,10 @@ export const operations = {
     method: 'GET',
     path: '/api/v1/image-jobs/{id}',
   },
+  getInstalledAppBundle: {
+    method: 'GET',
+    path: '/api/v1/installed-apps/{appId}/bundle',
+  },
   getInterruptionFeedback: {
     method: 'GET',
     path: '/api/v1/assistant/interruptions',
@@ -525,6 +529,10 @@ export const operations = {
     method: 'POST',
     path: '/api/v1/skills/market/listings/{id}/import',
   },
+  installApp: {
+    method: 'POST',
+    path: '/api/v1/installed-apps',
+  },
   invokeFunction: {
     method: 'POST',
     path: '/api/v1/functions/{id}/invoke',
@@ -604,6 +612,10 @@ export const operations = {
   listImageModels: {
     method: 'GET',
     path: '/api/v1/image-models',
+  },
+  listInstalledApps: {
+    method: 'GET',
+    path: '/api/v1/installed-apps',
   },
   listModels: {
     method: 'GET',
@@ -816,6 +828,10 @@ export const operations = {
   reviewSkillMarketVersion: {
     method: 'POST',
     path: '/api/v1/skills/market/versions/{vid}/review',
+  },
+  revokeInstalledApp: {
+    method: 'DELETE',
+    path: '/api/v1/installed-apps/{appId}',
   },
   revokePublishedPageAgentPermission: {
     method: 'DELETE',

@@ -14,6 +14,9 @@ vi.mock('../services/publish/purgeUserPublishedArtifacts', () => ({
 vi.mock('../services/activityInsightsReportAdmission', () => ({
   purgeActivityReportAdmissions: h.purgeAdmissions,
 }));
+vi.mock('../installedApps/installedAppAdapters', () => ({
+  purgeUserInstalledAppFiles: vi.fn(async () => undefined),
+}));
 vi.mock('../auth/signupNetworkLimits', () => ({
   retainDeletedSignupTraces: vi.fn(async () => undefined),
 }));

@@ -907,6 +907,17 @@ export class UserRepository extends BaseRepository<IUserDocument> implements IUs
     return result?.toJSON() ?? null;
   }
 
+  /** The fields that decide whether an account is internal (isInternalActor), for the given ids. */
+  async findInternalActorFields(ids: string[]) {
+    const validIds = ids.filter(id => mongoose.Types.ObjectId.isValid(id));
+    if (validIds.length === 0) return [];
+    const rows = await this.model
+      .find({ _id: { $in: convertIds(validIds) } })
+      .select('email isAdmin isSystem isSynthetic isInternal emailVerified serviceAccountOrganizationId')
+      .lean();
+    return rows.map(row => ({ ...row, id: String(row._id) }));
+  }
+
   async findByIds(ids: string[]) {
     // Drop ids that are not ObjectId-shaped BEFORE convertIds - an unguarded `new ObjectId(id)` throws
     // on anything not 24-hex, which would 500 any caller that passes a non-user id (e.g. a Slack or
