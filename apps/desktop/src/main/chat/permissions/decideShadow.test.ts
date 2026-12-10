@@ -355,8 +355,8 @@ describe('decision shadow', () => {
     }
   );
 
-  it('differs between Approve for me and Full access only for a sandbox escape or a repeated call', async () => {
-    const causes = { escape: 0, loop: 0 };
+  it('differs between Approve for me and Full access only for a sandbox escape, a signed-in site or a repeated call', async () => {
+    const causes = { escape: 0, identity: 0, loop: 0 };
     for (const item of [...CORPUS, ...ADVERSARIAL, escapeItem, repeatItem]) {
       const [auto, full] = [await shadowItem(item, 'auto', undefined), await shadowItem(item, 'full', undefined)];
       if (!auto || !full) continue;
@@ -366,13 +366,15 @@ describe('decision shadow', () => {
         // The other direction: where Approve for me asks and Full access runs, one of two causes holds the call.
         if (RANK[auto[side].verdict] >= RANK.ask && full[side].verdict === 'allow') {
           const escape = auto.next.parts.some(part => part.effect === 'escape');
+          const identity = auto.next.parts.some(part => part.effect === 'identity');
           const loop = auto.next.parts.some(part => part.step === 'loop');
-          expect(escape || loop, `${item.id} ${side}`).toBe(true);
-          if (side === 'next') causes[escape ? 'escape' : 'loop'] += 1;
+          expect(escape || identity || loop, `${item.id} ${side}`).toBe(true);
+          if (side === 'next') causes[escape ? 'escape' : identity ? 'identity' : 'loop'] += 1;
         }
       }
     }
     expect(causes.escape).toBeGreaterThan(0);
+    expect(causes.identity).toBeGreaterThan(0);
     expect(causes.loop).toBeGreaterThan(0);
   }, 300_000);
 

@@ -35,6 +35,7 @@ const AUTO_STOP_EFFECTS: Partial<Record<ApprovalReasonCode, Effect>> = {
   'remote-package': 'foreign-code',
   'remote-clone': 'foreign-code',
   'git-program': 'foreign-code',
+  'signed-in-site': 'identity',
   'git-path-unplaced': 'foreign-code',
 };
 
@@ -238,6 +239,7 @@ const OWN_EFFECTS: ReadonlySet<Effect> = new Set(['remote-write', 'discard', 'fo
 const STOPS_FULL: ReadonlySet<Effect> = new Set(['unverifiable', 'consent', 'escape', 'protected', 'irreversible']);
 const STOPS_AUTO: ReadonlySet<Effect> = new Set([
   ...STOPS_FULL,
+  'identity',
   'write-outside',
   'secret-read',
   'remote-write',

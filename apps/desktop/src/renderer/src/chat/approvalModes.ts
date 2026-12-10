@@ -35,7 +35,7 @@ export const APPROVAL_MODE_OPTIONS: readonly ApprovalModeOption[] = [
     mode: 'auto',
     label: 'Approve for me',
     description:
-      'Runs everything except the always-ask list, repeated calls, leaving the sandbox and what your ask rules name',
+      'Runs everything except the always-ask list, repeated calls, leaving the sandbox, a signed-in site (once per site) and what your ask rules name',
     tone: 'neutral',
   },
   {
@@ -87,7 +87,7 @@ export const APPROVAL_ALWAYS_ASK: Readonly<Partial<Record<ApprovalReasonCode, st
 export const APPROVAL_MODE_FOOTNOTES: readonly string[] = [
   'Commands run as you and are not confined to the folders you have shared; file edits are.',
   '"Approve for me" runs every other command and edit without asking, including builds, installs, downloads, programs Desktop cannot follow, and commands that write outside your folders, as you.',
-  `"Approve for me" asks before ${Object.values(APPROVAL_ALWAYS_ASK).join('; ')}; the same call made three times in a row; a run outside the sandbox; and anything your ask rules name.`,
+  `"Approve for me" asks before ${Object.values(APPROVAL_ALWAYS_ASK).join('; ')}; the same call made three times in a row; a run outside the sandbox; the first open of a signed-in site in a chat; and anything your ask rules name.`,
   'Your own permission rules still apply in every mode: deny rules block and ask rules ask.',
   'Deleting a conversation always asks, in every mode, because it cannot be undone.',
   'File edits into this app\'s own data folder or your credential folders such as ~/.ssh are refused in every mode. A command that writes one asks in "Approve for me".',

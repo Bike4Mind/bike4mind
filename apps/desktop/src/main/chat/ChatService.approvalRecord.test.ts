@@ -20,6 +20,17 @@ import type { AccessStore } from './tools/AccessStore';
 import { ApprovalGate } from './tools/ApprovalGate';
 import { bashExecute } from './tools/shellTools';
 import * as shellScanner from './tools/shellScan';
+import type { BrowserPage, BrowserProvider } from './tools/types';
+
+const signedInPage = {
+  currentUrl: () => 'about:blank',
+  frameUrls: () => [],
+  navigate: async (url: string) => ({ url, title: 'Mail' }),
+  drainEvents: () => [],
+  settle: async () => undefined,
+  close: async () => undefined,
+  stop: () => undefined,
+} as unknown as BrowserPage;
 
 const host = vi.hoisted(() => ({ shellSandbox: false }));
 vi.mock('./tools/sandbox', async importOriginal => ({
@@ -122,6 +133,16 @@ describe('ChatService approval record', () => {
       getEnvironmentUrl: () => 'http://localhost:3000',
       emit: event => testEvents.push(event),
       shellSandbox: async () => host.shellSandbox,
+      browser: {
+        context: () => ({
+          page: async () => signedInPage,
+          tabs: () => [],
+          newTab: async () => signedInPage,
+          keepScreenshot: () => undefined,
+          usesImportedCookies: (url: string) => new URL(url).hostname === 'mail.example.com',
+        }),
+        closeSession: async () => undefined,
+      } as unknown as BrowserProvider,
     });
   });
 
@@ -617,6 +638,22 @@ describe('ChatService approval record', () => {
                 name: 'bash_execute',
                 arguments: JSON.stringify({ command: 'wc -l notes.txt', cwd: root, unsandboxed: true }),
               },
+            ],
+          })
+        );
+        streams[0].write(frame('[DONE]'));
+        return 'c1';
+      },
+      'signed-in-site': async () => {
+        const created = await service.createSession();
+        await service.setApprovalMode(created.id, 'auto');
+        await service.send(created.id, 'go');
+        await vi.waitUntil(() => streams.length === 1, { timeout: 5000, interval: 5 });
+        streams[0].write(
+          frame({
+            type: 'tool_use',
+            tools: [
+              { id: 'c1', name: 'browser_navigate', arguments: JSON.stringify({ url: 'https://mail.example.com/' }) },
             ],
           })
         );

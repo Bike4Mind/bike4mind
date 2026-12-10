@@ -276,10 +276,11 @@ describe('ChatService approval judge', () => {
       await ranUnasked();
     });
 
-    itNoJudge('runs a tool that asks by design, a signed-in site', async () => {
+    itNoJudge('asks before opening a signed-in site', async () => {
       imported = ['mail.example.com'];
       await runTool('auto', 'browser_navigate', { url: 'https://mail.example.com/' });
-      await ranUnasked();
+      const entry = await answer('once');
+      expect(entry.askedFor).toContain('signed-in-site');
     });
 
     const CRITICAL: [string, string][] = [
@@ -429,7 +430,7 @@ describe('ChatService approval judge', () => {
       await ranUnasked();
     });
 
-    itNoJudge('runs a tool that asks by design, a signed-in site', async () => {
+    itNoJudge('opens a signed-in site without a card', async () => {
       imported = ['mail.example.com'];
       await runTool('full', 'browser_navigate', { url: 'https://mail.example.com/' });
       await ranUnasked();

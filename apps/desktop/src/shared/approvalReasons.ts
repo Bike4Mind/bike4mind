@@ -29,6 +29,8 @@ export const APPROVAL_REASON_CODES = [
   'unreadable-wsl',
   // A run outside the macOS sandbox the model asked for (sandboxRouting.ts).
   'sandbox-escape',
+  // Opening, reading or acting on a site the user is signed in to with imported cookies (browserTools.ts).
+  'signed-in-site',
   // The gate's own reasons (ChatService.awaitApproval).
   'ask-rule',
   'loop',
