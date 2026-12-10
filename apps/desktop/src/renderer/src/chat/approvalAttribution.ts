@@ -30,6 +30,9 @@ export function describeApproval(approval: ChatToolApproval): string | null {
     case 'judge':
       // A judge decision is only ever recorded as allowed, handled above.
       return null;
+    case 'named-site':
+      // Recorded only as allowed.
+      return null;
     case 'mode':
       // A mode decision is only ever recorded as allowed today.
       return 'Denied by the approval mode';
