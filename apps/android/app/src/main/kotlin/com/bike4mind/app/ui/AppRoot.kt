@@ -146,6 +146,8 @@ fun AppRoot(
                 showChat(null)
                 openSettings = SETTINGS
             }
+            // The lake screens land with the lakes UI; until then a lake link opens the chats list.
+            Route.Lakes, is Route.Lake -> showChat(null)
             is Route.Compose -> when (val landing = ComposeLanding.of(pending) { graph.sessions.list(limit = 1).sessions.firstOrNull()?.id }) {
                 is ComposeLanding.Chat -> showChat(landing.sessionId ?: NEW_CHAT, landing.draft)
                 ComposeLanding.Sessions -> showChat(null)

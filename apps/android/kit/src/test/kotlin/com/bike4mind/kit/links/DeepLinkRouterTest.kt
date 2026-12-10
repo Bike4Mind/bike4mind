@@ -73,10 +73,19 @@ class DeepLinkRouterTest {
     }
 
     @Test
+    fun lakeLinksOpenTheLakesScreensAndIgnoreTheTab() {
+        assertEquals(Route.Lakes, route("https://app.bike4mind.com/lakes"))
+        assertEquals(Route.Lakes, route("https://app.bike4mind.com/lakes/"))
+        assertEquals(Route.Lakes, route("https://app.bike4mind.com/LAKES"))
+        assertEquals(Route.Lake("abc"), route("https://app.bike4mind.com/lakes/abc?tab=files"))
+        val traversal = "https://app.bike4mind.com/lakes/..%2Fx"
+        assertEquals(Route.Web(traversal), route(traversal))
+    }
+
+    @Test
     fun pagesWithNoAndroidScreenOpenOnTheWeb() {
         for (url in listOf(
             "https://app.bike4mind.com/pricing",
-            "https://app.bike4mind.com/lakes/lake-1?tab=files",
         )) {
             assertEquals(Route.Web(url), route(url))
         }

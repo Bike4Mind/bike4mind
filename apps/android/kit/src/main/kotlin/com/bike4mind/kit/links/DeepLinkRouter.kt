@@ -38,7 +38,11 @@ object DeepLinkRouter {
             }
             "media" -> Route.Studio
             "settings" -> Route.Settings
-            // iOS has a lakes screen; Android does not yet.
+            "lakes" -> when {
+                id == null -> Route.Lakes
+                Route.isValidId(id) -> Route.Lake(id)
+                else -> Route.Web(url)
+            }
             else -> Route.Web(url)
         }
     }
