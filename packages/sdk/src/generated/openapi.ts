@@ -966,6 +966,70 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/api/v1/installed-apps': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * List installed apps
+     * @description Lists the caller's installs in every state (active, disabled and revoked), newest first, so a desktop client can reconcile its local cache. Authenticate with a JWT access token only: installing and running apps is a signed-in desktop feature, and API keys cannot call it.
+     */
+    get: operations['listInstalledApps'];
+    put?: never;
+    /**
+     * Install an artifact as an app
+     * @description Installs one version of an HTML or React artifact as an app for the caller and builds its bundle. The install pins `artifact_version`; later versions never replace it without a new consent. `grants` lists the capabilities the user approved, and each must be one the bundle's manifest requests, and every request left out is recorded as declined. An install belongs to the caller's organization when the artifact does, and is personal otherwise. Building the bundle happens inside this call: a version that cannot be built is a `422`, and a build that fails for a server-side reason is a `500`. Authenticate with a JWT access token only: installing and running apps is a signed-in desktop feature, and API keys cannot call it.
+     */
+    post: operations['installApp'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/installed-apps/{appId}': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    post?: never;
+    /**
+     * Revoke an installed app
+     * @description Revokes an install. Revoking is terminal and idempotent: the record stays, in the `revoked` state, so every device can see it and remove the app. The owner can revoke their own install; an organization admin can revoke any install in the organization. Authenticate with a JWT access token only: installing and running apps is a signed-in desktop feature, and API keys cannot call it.
+     */
+    delete: operations['revokeInstalledApp'];
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/installed-apps/{appId}/bundle': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Get an installed app's bundle
+     * @description Returns the immutable bundle the install pins: its descriptor (manifest, per-file hashes) and short-lived download URLs for its files. The URLs serve bytes as attachments, not pages; verify each file against its hash and serve it with its descriptor content type. Authenticate with a JWT access token only: installing and running apps is a signed-in desktop feature, and API keys cannot call it.
+     */
+    get: operations['getInstalledAppBundle'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/api/v1/remote-hosts/{hostId}': {
     parameters: {
       query?: never;
@@ -8851,6 +8915,639 @@ export interface components {
     unregisterPushTokenRequest: {
       token: string;
     };
+    installAppResponse201: {
+      app_id: string;
+      owner_id: string;
+      organization_id: string | null;
+      artifact_id: string;
+      artifact_version: number;
+      bundle_hash: string;
+      name: string;
+      description?: string;
+      grants: {
+        capability:
+          | {
+              /** @enum {string} */
+              kind: 'notifications';
+            }
+          | {
+              /** @enum {string} */
+              kind: 'tray';
+            }
+          | {
+              /** @enum {string} */
+              kind: 'global_shortcuts';
+            }
+          | {
+              /** @enum {string} */
+              kind: 'always_on_top';
+            }
+          | {
+              /** @enum {string} */
+              kind: 'llm';
+            }
+          | {
+              /** @enum {string} */
+              kind: 'connectors';
+              connector_ids: string[];
+            }
+          | {
+              /** @enum {string} */
+              kind: 'run_programs';
+              scope: {
+                /** @enum {string} */
+                type: 'unrestricted';
+              };
+            }
+          | {
+              /** @enum {string} */
+              kind: 'file_system';
+              /** @enum {string} */
+              access: 'read' | 'read_write';
+              roots: {
+                root_id: string;
+                label: string;
+              }[];
+            };
+        /** Format: date-time */
+        granted_at: string;
+        granted_by:
+          | {
+              /** @enum {string} */
+              kind: 'user';
+              user_id: string;
+            }
+          | {
+              /** @enum {string} */
+              kind: 'org_admin';
+              user_id: string;
+            }
+          | {
+              /** @enum {string} */
+              kind: 'system';
+            };
+        bundle_hash: string;
+      }[];
+      declined: {
+        capability:
+          | {
+              /** @enum {string} */
+              kind: 'notifications';
+            }
+          | {
+              /** @enum {string} */
+              kind: 'tray';
+            }
+          | {
+              /** @enum {string} */
+              kind: 'global_shortcuts';
+            }
+          | {
+              /** @enum {string} */
+              kind: 'always_on_top';
+            }
+          | {
+              /** @enum {string} */
+              kind: 'llm';
+            }
+          | {
+              /** @enum {string} */
+              kind: 'connectors';
+            }
+          | {
+              /** @enum {string} */
+              kind: 'run_programs';
+            }
+          | {
+              /** @enum {string} */
+              kind: 'file_system';
+              /** @enum {string} */
+              access: 'read' | 'read_write';
+            };
+        /** Format: date-time */
+        declined_at: string;
+        bundle_hash: string;
+      }[];
+      status:
+        | {
+            /** @enum {string} */
+            state: 'active';
+          }
+        | {
+            /** @enum {string} */
+            state: 'disabled';
+            /** @enum {string} */
+            reason: 'organization_setting' | 'platform_setting' | 'access_lost' | 'org_admin_request';
+            /** Format: date-time */
+            disabled_at: string;
+            disabled_by:
+              | {
+                  /** @enum {string} */
+                  kind: 'user';
+                  user_id: string;
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'org_admin';
+                  user_id: string;
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'system';
+                };
+          }
+        | {
+            /** @enum {string} */
+            state: 'revoked';
+            /** @enum {string} */
+            reason: 'user_request' | 'org_admin_request' | 'artifact_deleted' | 'policy';
+            /** Format: date-time */
+            revoked_at: string;
+            revoked_by:
+              | {
+                  /** @enum {string} */
+                  kind: 'user';
+                  user_id: string;
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'org_admin';
+                  user_id: string;
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'system';
+                };
+          };
+      /** Format: date-time */
+      created_at: string;
+      /** Format: date-time */
+      updated_at: string;
+    };
+    /**
+     * @example {
+     *       "artifact_id": "artifact_react_pomodoro-timer_1764547200000_1",
+     *       "artifact_version": 3,
+     *       "grants": []
+     *     }
+     */
+    installAppRequest: {
+      artifact_id: string;
+      artifact_version: number;
+      grants: (
+        | {
+            /** @enum {string} */
+            kind: 'notifications';
+          }
+        | {
+            /** @enum {string} */
+            kind: 'tray';
+          }
+        | {
+            /** @enum {string} */
+            kind: 'global_shortcuts';
+          }
+        | {
+            /** @enum {string} */
+            kind: 'always_on_top';
+          }
+        | {
+            /** @enum {string} */
+            kind: 'llm';
+          }
+        | {
+            /** @enum {string} */
+            kind: 'connectors';
+            connector_ids: string[];
+          }
+        | {
+            /** @enum {string} */
+            kind: 'run_programs';
+            scope: {
+              /** @enum {string} */
+              type: 'unrestricted';
+            };
+          }
+        | {
+            /** @enum {string} */
+            kind: 'file_system';
+            /** @enum {string} */
+            access: 'read' | 'read_write';
+            roots: {
+              root_id: string;
+              label: string;
+            }[];
+          }
+      )[];
+    };
+    listInstalledAppsResponse200: {
+      data: {
+        app_id: string;
+        owner_id: string;
+        organization_id: string | null;
+        artifact_id: string;
+        artifact_version: number;
+        bundle_hash: string;
+        name: string;
+        description?: string;
+        grants: {
+          capability:
+            | {
+                /** @enum {string} */
+                kind: 'notifications';
+              }
+            | {
+                /** @enum {string} */
+                kind: 'tray';
+              }
+            | {
+                /** @enum {string} */
+                kind: 'global_shortcuts';
+              }
+            | {
+                /** @enum {string} */
+                kind: 'always_on_top';
+              }
+            | {
+                /** @enum {string} */
+                kind: 'llm';
+              }
+            | {
+                /** @enum {string} */
+                kind: 'connectors';
+                connector_ids: string[];
+              }
+            | {
+                /** @enum {string} */
+                kind: 'run_programs';
+                scope: {
+                  /** @enum {string} */
+                  type: 'unrestricted';
+                };
+              }
+            | {
+                /** @enum {string} */
+                kind: 'file_system';
+                /** @enum {string} */
+                access: 'read' | 'read_write';
+                roots: {
+                  root_id: string;
+                  label: string;
+                }[];
+              };
+          /** Format: date-time */
+          granted_at: string;
+          granted_by:
+            | {
+                /** @enum {string} */
+                kind: 'user';
+                user_id: string;
+              }
+            | {
+                /** @enum {string} */
+                kind: 'org_admin';
+                user_id: string;
+              }
+            | {
+                /** @enum {string} */
+                kind: 'system';
+              };
+          bundle_hash: string;
+        }[];
+        declined: {
+          capability:
+            | {
+                /** @enum {string} */
+                kind: 'notifications';
+              }
+            | {
+                /** @enum {string} */
+                kind: 'tray';
+              }
+            | {
+                /** @enum {string} */
+                kind: 'global_shortcuts';
+              }
+            | {
+                /** @enum {string} */
+                kind: 'always_on_top';
+              }
+            | {
+                /** @enum {string} */
+                kind: 'llm';
+              }
+            | {
+                /** @enum {string} */
+                kind: 'connectors';
+              }
+            | {
+                /** @enum {string} */
+                kind: 'run_programs';
+              }
+            | {
+                /** @enum {string} */
+                kind: 'file_system';
+                /** @enum {string} */
+                access: 'read' | 'read_write';
+              };
+          /** Format: date-time */
+          declined_at: string;
+          bundle_hash: string;
+        }[];
+        status:
+          | {
+              /** @enum {string} */
+              state: 'active';
+            }
+          | {
+              /** @enum {string} */
+              state: 'disabled';
+              /** @enum {string} */
+              reason: 'organization_setting' | 'platform_setting' | 'access_lost' | 'org_admin_request';
+              /** Format: date-time */
+              disabled_at: string;
+              disabled_by:
+                | {
+                    /** @enum {string} */
+                    kind: 'user';
+                    user_id: string;
+                  }
+                | {
+                    /** @enum {string} */
+                    kind: 'org_admin';
+                    user_id: string;
+                  }
+                | {
+                    /** @enum {string} */
+                    kind: 'system';
+                  };
+            }
+          | {
+              /** @enum {string} */
+              state: 'revoked';
+              /** @enum {string} */
+              reason: 'user_request' | 'org_admin_request' | 'artifact_deleted' | 'policy';
+              /** Format: date-time */
+              revoked_at: string;
+              revoked_by:
+                | {
+                    /** @enum {string} */
+                    kind: 'user';
+                    user_id: string;
+                  }
+                | {
+                    /** @enum {string} */
+                    kind: 'org_admin';
+                    user_id: string;
+                  }
+                | {
+                    /** @enum {string} */
+                    kind: 'system';
+                  };
+            };
+        /** Format: date-time */
+        created_at: string;
+        /** Format: date-time */
+        updated_at: string;
+      }[];
+      next_cursor: string | null;
+    };
+    revokeInstalledAppResponse200: {
+      app_id: string;
+      owner_id: string;
+      organization_id: string | null;
+      artifact_id: string;
+      artifact_version: number;
+      bundle_hash: string;
+      name: string;
+      description?: string;
+      grants: {
+        capability:
+          | {
+              /** @enum {string} */
+              kind: 'notifications';
+            }
+          | {
+              /** @enum {string} */
+              kind: 'tray';
+            }
+          | {
+              /** @enum {string} */
+              kind: 'global_shortcuts';
+            }
+          | {
+              /** @enum {string} */
+              kind: 'always_on_top';
+            }
+          | {
+              /** @enum {string} */
+              kind: 'llm';
+            }
+          | {
+              /** @enum {string} */
+              kind: 'connectors';
+              connector_ids: string[];
+            }
+          | {
+              /** @enum {string} */
+              kind: 'run_programs';
+              scope: {
+                /** @enum {string} */
+                type: 'unrestricted';
+              };
+            }
+          | {
+              /** @enum {string} */
+              kind: 'file_system';
+              /** @enum {string} */
+              access: 'read' | 'read_write';
+              roots: {
+                root_id: string;
+                label: string;
+              }[];
+            };
+        /** Format: date-time */
+        granted_at: string;
+        granted_by:
+          | {
+              /** @enum {string} */
+              kind: 'user';
+              user_id: string;
+            }
+          | {
+              /** @enum {string} */
+              kind: 'org_admin';
+              user_id: string;
+            }
+          | {
+              /** @enum {string} */
+              kind: 'system';
+            };
+        bundle_hash: string;
+      }[];
+      declined: {
+        capability:
+          | {
+              /** @enum {string} */
+              kind: 'notifications';
+            }
+          | {
+              /** @enum {string} */
+              kind: 'tray';
+            }
+          | {
+              /** @enum {string} */
+              kind: 'global_shortcuts';
+            }
+          | {
+              /** @enum {string} */
+              kind: 'always_on_top';
+            }
+          | {
+              /** @enum {string} */
+              kind: 'llm';
+            }
+          | {
+              /** @enum {string} */
+              kind: 'connectors';
+            }
+          | {
+              /** @enum {string} */
+              kind: 'run_programs';
+            }
+          | {
+              /** @enum {string} */
+              kind: 'file_system';
+              /** @enum {string} */
+              access: 'read' | 'read_write';
+            };
+        /** Format: date-time */
+        declined_at: string;
+        bundle_hash: string;
+      }[];
+      status:
+        | {
+            /** @enum {string} */
+            state: 'active';
+          }
+        | {
+            /** @enum {string} */
+            state: 'disabled';
+            /** @enum {string} */
+            reason: 'organization_setting' | 'platform_setting' | 'access_lost' | 'org_admin_request';
+            /** Format: date-time */
+            disabled_at: string;
+            disabled_by:
+              | {
+                  /** @enum {string} */
+                  kind: 'user';
+                  user_id: string;
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'org_admin';
+                  user_id: string;
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'system';
+                };
+          }
+        | {
+            /** @enum {string} */
+            state: 'revoked';
+            /** @enum {string} */
+            reason: 'user_request' | 'org_admin_request' | 'artifact_deleted' | 'policy';
+            /** Format: date-time */
+            revoked_at: string;
+            revoked_by:
+              | {
+                  /** @enum {string} */
+                  kind: 'user';
+                  user_id: string;
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'org_admin';
+                  user_id: string;
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'system';
+                };
+          };
+      /** Format: date-time */
+      created_at: string;
+      /** Format: date-time */
+      updated_at: string;
+    };
+    getInstalledAppBundleResponse200: {
+      bundle: {
+        /** @enum {number} */
+        format_version: 1;
+        hash: string;
+        artifact_id: string;
+        artifact_version: number;
+        manifest: {
+          /** @enum {number} */
+          manifest_version: 1;
+          api_version: number;
+          name: string;
+          description?: string;
+          icon?: string;
+          entry: string;
+          capabilities: (
+            | {
+                /** @enum {string} */
+                kind: 'notifications';
+              }
+            | {
+                /** @enum {string} */
+                kind: 'tray';
+              }
+            | {
+                /** @enum {string} */
+                kind: 'global_shortcuts';
+              }
+            | {
+                /** @enum {string} */
+                kind: 'always_on_top';
+              }
+            | {
+                /** @enum {string} */
+                kind: 'llm';
+              }
+            | {
+                /** @enum {string} */
+                kind: 'connectors';
+              }
+            | {
+                /** @enum {string} */
+                kind: 'run_programs';
+              }
+            | {
+                /** @enum {string} */
+                kind: 'file_system';
+                /** @enum {string} */
+                access: 'read' | 'read_write';
+              }
+          )[];
+        };
+        files: {
+          path: string;
+          size: number;
+          hash: string;
+          content_type: string;
+        }[];
+      };
+      downloads: {
+        path: string;
+        /** Format: uri */
+        url: string;
+      }[];
+      /** Format: date-time */
+      expires_at: string;
+    };
     registerRemoteHostResponse403: {
       error: string;
       request_id?: string;
@@ -16090,6 +16787,14 @@ export interface components {
      *           "sha256": "9f2c4e6a8b0d1f3e5a7c9b1d3f5e7a9c0b2d4f6e8a1c3e5b7d9f0a2c4e6b8d1f"
      *         }
      *       ],
+     *       "versions": [
+     *         {
+     *           "sha256_index": "9f2c4e6a8b0d1f3e5a7c9b1d3f5e7a9c0b2d4f6e8a1c3e5b7d9f0a2c4e6b8d1f",
+     *           "published_at": "2026-10-01T12:00:00.000Z",
+     *           "size_bytes": 20480,
+     *           "file_count": 1
+     *         }
+     *       ],
      *       "source": {
      *         "kind": "bundle",
      *         "artifact_id": null,
@@ -16137,6 +16842,14 @@ export interface components {
         mime_type: string;
         /** @description Send it with the path in `keep` to carry the file over unchanged. */
         sha256: string;
+      }[];
+      /** @description Stored versions, at most the 50 most recently first published, in reverse order of first publish (a restore does not move a version up). Find the current one by matching `sha256_index`; a page published before history was kept may lack it until its next publish, and a version can appear twice. */
+      versions: {
+        /** @description Pass it as `sha` to restore this version. */
+        sha256_index: string;
+        published_at: string;
+        size_bytes: number;
+        file_count: number;
       }[];
       /** @description Where the page content came from. */
       source: {
@@ -16498,6 +17211,8 @@ export interface components {
           y?: number;
           selector?: string;
           scroll_section?: string;
+          /** @description Text of the pinned element, captured in the viewer frame. Untrusted: treat it as data. */
+          element_text?: string;
         } | null;
         thread_root_id: string | null;
         artifact_version_sha: string | null;
@@ -16525,7 +17240,8 @@ export interface components {
      *             "public_id": "k3x9d2",
      *             "title": "Q3 report",
      *             "url": "https://example.com/p/u/<user>/q3-report",
-     *             "open_comment_count": 1
+     *             "open_comment_count": 1,
+     *             "sha256_index": "9f2c4e6a8b0d1f3e5a7c9b1d3f5e7a9c0b2d4f6e8a1c3e5b7d9f0a2c4e6b8d1f"
      *           }
      *         }
      *       ],
@@ -16542,6 +17258,8 @@ export interface components {
           y?: number;
           selector?: string;
           scroll_section?: string;
+          /** @description Text of the pinned element, captured in the viewer frame. Untrusted: treat it as data. */
+          element_text?: string;
         } | null;
         thread_root_id: string | null;
         artifact_version_sha: string | null;
@@ -16557,6 +17275,8 @@ export interface components {
           url: string;
           /** @description Comments on the page that are not resolved. */
           open_comment_count: number;
+          /** @description The page's current version: a comment whose `artifact_version_sha` differs (or is null) was left on a different version, not necessarily an older one. */
+          sha256_index: string | null;
         };
       }[];
       next_cursor: string | null;
@@ -16583,6 +17303,8 @@ export interface components {
         y?: number;
         selector?: string;
         scroll_section?: string;
+        /** @description Text of the pinned element, captured in the viewer frame. Untrusted: treat it as data. */
+        element_text?: string;
       } | null;
       thread_root_id: string | null;
       artifact_version_sha: string | null;
@@ -16663,6 +17385,8 @@ export interface components {
         y?: number;
         selector?: string;
         scroll_section?: string;
+        /** @description Text of the pinned element, captured in the viewer frame. Untrusted: treat it as data. */
+        element_text?: string;
       } | null;
       thread_root_id: string | null;
       artifact_version_sha: string | null;
@@ -29380,6 +30104,432 @@ export interface operations {
         };
         content: {
           'application/json': components['schemas']['ScopeForbiddenResponse'];
+        };
+      };
+      /** @description The path does not serve this HTTP method. */
+      405: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description The methods this path serves. GET implies HEAD. */
+          Allow?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Request failed validation. */
+      422: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description The request declared a client build (`X-Client-Name` + `X-Client-Version`) older than the minimum this API still serves for that client. Upgrade to `minimum_version` or later. Never sent to a request that omits either header. */
+      426: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['UpgradeRequiredResponse'];
+        };
+      };
+      /** @description Per-user rate limit exceeded. */
+      429: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+    };
+  };
+  listInstalledApps: {
+    parameters: {
+      query?: {
+        limit?: number;
+        cursor?: string;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description One page of installs. */
+      200: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['listInstalledAppsResponse200'];
+        };
+      };
+      /** @description Missing or invalid JWT. */
+      401: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description The account is suspended (`errorCode: account_suspended`). */
+      403: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ScopeForbiddenResponse'];
+        };
+      };
+      /** @description The path does not serve this HTTP method. */
+      405: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description The methods this path serves. GET implies HEAD. */
+          Allow?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description The page cursor is invalid. */
+      422: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description The request declared a client build (`X-Client-Name` + `X-Client-Version`) older than the minimum this API still serves for that client. Upgrade to `minimum_version` or later. Never sent to a request that omits either header. */
+      426: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['UpgradeRequiredResponse'];
+        };
+      };
+      /** @description Per-user rate limit exceeded. */
+      429: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+    };
+  };
+  installApp: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['installAppRequest'];
+      };
+    };
+    responses: {
+      /** @description The new install. */
+      201: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['installAppResponse201'];
+        };
+      };
+      /** @description `grants` includes a capability the bundle's manifest does not request. */
+      400: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Missing or invalid JWT. */
+      401: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Installed apps are turned off for the scope the install would belong to (the platform, or the artifact's organization), or a requested capability needs an artifact the caller owns or that belongs to the caller's organization. */
+      403: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description No artifact with that id and version is visible to the caller. */
+      404: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description The path does not serve this HTTP method. */
+      405: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description The methods this path serves. GET implies HEAD. */
+          Allow?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description The caller already has an install of this artifact that is not revoked. A disabled install counts: it comes back when its condition ends, so a second one would split the app's data. Also returned when the caller already has the maximum number of live installs. */
+      409: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description The body is invalid, or the artifact version cannot be built into an app bundle (for example, its code does not compile). */
+      422: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description The request declared a client build (`X-Client-Name` + `X-Client-Version`) older than the minimum this API still serves for that client. Upgrade to `minimum_version` or later. Never sent to a request that omits either header. */
+      426: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['UpgradeRequiredResponse'];
+        };
+      };
+      /** @description Per-user rate limit exceeded. */
+      429: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+    };
+  };
+  revokeInstalledApp: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        appId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The install, now revoked. */
+      200: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['revokeInstalledAppResponse200'];
+        };
+      };
+      /** @description Missing or invalid JWT. */
+      401: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description The account is suspended (`errorCode: account_suspended`). */
+      403: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ScopeForbiddenResponse'];
+        };
+      };
+      /** @description No install with that id is visible to the caller. */
+      404: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description The path does not serve this HTTP method. */
+      405: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description The methods this path serves. GET implies HEAD. */
+          Allow?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Request failed validation. */
+      422: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description The request declared a client build (`X-Client-Name` + `X-Client-Version`) older than the minimum this API still serves for that client. Upgrade to `minimum_version` or later. Never sent to a request that omits either header. */
+      426: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['UpgradeRequiredResponse'];
+        };
+      };
+      /** @description Per-user rate limit exceeded. */
+      429: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+    };
+  };
+  getInstalledAppBundle: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        appId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The bundle and where to download its files. */
+      200: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['getInstalledAppBundleResponse200'];
+        };
+      };
+      /** @description Missing or invalid JWT. */
+      401: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description The install is revoked or disabled, or installed apps are turned off for its scope. */
+      403: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description No install with that id is visible to the caller. */
+      404: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
         };
       };
       /** @description The path does not serve this HTTP method. */

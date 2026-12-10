@@ -1,6 +1,6 @@
 {
   "name": "@bike4mind/server-utils",
-  "version": "0.0.34",
+  "version": "0.0.35",
   "private": true,
   "type": "module",
   "exports": {
@@ -40,6 +40,7 @@
     "@bike4mind/infra": "workspace:*",
     "@bike4mind/llm-adapters": "workspace:*",
     "@bike4mind/local-models": "workspace:*",
+    "@bike4mind/status-kit": "workspace:*",
     "@bike4mind/mcp": "workspace:*",
     "@bike4mind/memory": "workspace:*",
     "@bike4mind/observability": "workspace:*",
