@@ -22,8 +22,7 @@ import {
 import type { ProductionDirectApi, ProductionDirectState, ProductionsApi } from '@shared/productions';
 import { ClapperIcon } from '../../icons';
 import { studioColor } from '../design/studioTokens';
-import { LibraryThumb } from './LibraryThumb';
-import { useLibraryPicker } from './LibraryPicker';
+import { ProductPhotoField } from './ProductPhotoField';
 
 /** Opens a directed session beside the editor; `prompt` is its first turn, absent when continuing one. */
 export type OnDirected = (sessionId: string, prompt?: string) => void | Promise<void>;
@@ -105,7 +104,7 @@ export function useDirectLauncher({
   productionId: string;
   onDirected: OnDirected;
   api?: ProductionDirectApi;
-  library?: Pick<ProductionsApi, 'libraryImages' | 'image'>;
+  library?: Pick<ProductionsApi, 'libraryImages' | 'image' | 'uploadImage'>;
 }): DirectLauncher {
   const [dialog, setDialog] = useState<Dialog>({ status: 'closed' });
   const [brief, setBrief] = useState('');
@@ -113,7 +112,6 @@ export function useDirectLauncher({
   const [product, setProduct] = useState<{ id: string; fileName: string } | null>(null);
   const [starting, setStarting] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const { pick, picker } = useLibraryPicker(library);
 
   const open = async ({ fresh = false }: { fresh?: boolean } = {}) => {
     setError(null);
@@ -202,34 +200,22 @@ export function useDirectLauncher({
                 {isAd && (
                   <Stack spacing={0.75} data-testid="studio-production-direct-product">
                     <Typography level="title-sm">Product photo (optional)</Typography>
-                    <Stack direction="row" spacing={1} alignItems="center">
-                      {product && (
-                        <LibraryThumb
-                          api={library}
-                          fileId={product.id}
-                          label={product.fileName}
-                          size={48}
-                          onRemove={starting ? undefined : () => setProduct(null)}
-                          testId="studio-production-direct-product-thumb"
-                        />
-                      )}
-                      <Button
-                        size="sm"
-                        variant="outlined"
-                        color="neutral"
-                        disabled={starting}
-                        onClick={() =>
-                          pick({
-                            title: 'Choose the product photo',
-                            multiple: false,
-                            onPicked: ([image]) => image && setProduct({ id: image.id, fileName: image.fileName }),
-                          })
-                        }
-                        data-testid="studio-production-direct-product-btn"
-                      >
-                        {product ? 'Change photo' : 'Choose photo'}
-                      </Button>
-                    </Stack>
+                    <ProductPhotoField
+                      api={library}
+                      fileId={product?.id ?? null}
+                      label={product?.fileName ?? 'Product photo'}
+                      thumbSize={48}
+                      disabled={starting}
+                      pickLabels={{ empty: 'Choose photo', set: 'Change photo' }}
+                      onChange={setProduct}
+                      testIds={{
+                        thumb: 'studio-production-direct-product-thumb',
+                        pick: 'studio-production-direct-product-btn',
+                        upload: 'direct-dialog-product-photo-upload-btn',
+                        progress: 'direct-dialog-product-photo-upload-progress',
+                        error: 'direct-dialog-product-photo-upload-error',
+                      }}
+                    />
                   </Stack>
                 )}
                 <Typography level="body-xs" sx={{ color: studioColor('text-muted') }}>
@@ -268,7 +254,6 @@ export function useDirectLauncher({
           </ModalDialog>
         </Modal>
       )}
-      {picker}
     </>
   );
 

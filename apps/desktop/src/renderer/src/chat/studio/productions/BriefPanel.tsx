@@ -1,9 +1,6 @@
-import Button from '@mui/joy/Button';
 import Input from '@mui/joy/Input';
 import Stack from '@mui/joy/Stack';
 import Textarea from '@mui/joy/Textarea';
-import Typography from '@mui/joy/Typography';
-import { useState } from 'react';
 import {
   STUDIO_COMPOSITION_LIMITS,
   type StudioCompositionBrief,
@@ -11,9 +8,7 @@ import {
 } from '@bike4mind/common';
 import type { ProductionDetail, ProductionsApi } from '@shared/productions';
 import { FieldLabel, PlanningSection, useReportStatus } from './FieldSaveStatus';
-import { studioColor } from '../design/studioTokens';
-import { LibraryThumb } from './LibraryThumb';
-import { useLibraryPicker } from './LibraryPicker';
+import { ProductPhotoField } from './ProductPhotoField';
 import { useFieldAutosave, type FieldSaveStatus } from './useFieldAutosave';
 
 type BriefTextField = 'summary' | 'audience' | 'callToAction' | 'tone';
@@ -90,8 +85,6 @@ export function BriefPanel({
   paused?: boolean;
   onStatusChange?: (status: FieldSaveStatus) => void;
 }) {
-  const [uploading, setUploading] = useState(false);
-  const [uploadError, setUploadError] = useState<string | null>(null);
   const {
     value: brief,
     set,
@@ -107,36 +100,6 @@ export function BriefPanel({
   );
   useReportStatus(status, onStatusChange);
   const layout = BRIEF_LAYOUTS[detail.template] ?? AD_LAYOUT;
-  const { pick, picker } = useLibraryPicker(api);
-
-  const pickProductPhoto = () =>
-    pick({
-      title: 'Choose the product photo',
-      multiple: false,
-      onPicked: ([image]) => {
-        if (!image) return;
-        setUploadError(null);
-        set(current => withField(current, 'productFileId', image.id));
-      },
-    });
-
-  const uploadProductPhoto = async () => {
-    if (!api.uploadImage) return;
-    setUploading(true);
-    setUploadError(null);
-    try {
-      const result = await api.uploadImage();
-      if (!result.ok) setUploadError(result.error.message || 'The upload failed.');
-      else if (result.value) {
-        const { fileId } = result.value;
-        set(current => withField(current, 'productFileId', fileId));
-      }
-    } catch (error) {
-      setUploadError(error instanceof Error ? error.message : 'The upload failed.');
-    } finally {
-      setUploading(false);
-    }
-  };
 
   return (
     <PlanningSection label="Brief" testId="production-brief-panel">
@@ -182,61 +145,24 @@ export function BriefPanel({
       {layout.productPhoto && (
         <Stack spacing={0.5}>
           <FieldLabel>Product photo</FieldLabel>
-          <Stack direction="row" spacing={1.5} alignItems="center">
-            {brief.productFileId && (
-              <LibraryThumb
-                api={api}
-                fileId={brief.productFileId}
-                label="Product photo"
-                size={56}
-                onRemove={() => set(current => withField(current, 'productFileId', ''))}
-                testId="production-brief-product-photo"
-              />
-            )}
-            <Button
-              size="sm"
-              variant="outlined"
-              color="neutral"
-              onClick={pickProductPhoto}
-              data-testid="production-brief-product-photo-btn"
-            >
-              {brief.productFileId ? 'Replace' : 'Choose from Library'}
-            </Button>
-            {api.uploadImage && (
-              <Button
-                size="sm"
-                variant="outlined"
-                color="neutral"
-                loading={uploading}
-                disabled={paused}
-                onClick={() => void uploadProductPhoto()}
-                data-testid="brief-product-photo-upload-btn"
-              >
-                Upload from this computer
-              </Button>
-            )}
-          </Stack>
-          {uploading && (
-            <Typography
-              level="body-xs"
-              sx={{ color: studioColor('text-muted') }}
-              data-testid="brief-product-photo-upload-progress"
-            >
-              Uploading the photo...
-            </Typography>
-          )}
-          {uploadError && (
-            <Typography
-              level="body-xs"
-              sx={{ color: studioColor('danger') }}
-              data-testid="brief-product-photo-upload-error"
-            >
-              {uploadError}
-            </Typography>
-          )}
+          <ProductPhotoField
+            api={api}
+            fileId={brief.productFileId ?? null}
+            label="Product photo"
+            thumbSize={56}
+            disabled={paused}
+            pickLabels={{ empty: 'Choose from Library', set: 'Replace' }}
+            onChange={photo => set(current => withField(current, 'productFileId', photo?.id ?? ''))}
+            testIds={{
+              thumb: 'production-brief-product-photo',
+              pick: 'production-brief-product-photo-btn',
+              upload: 'brief-product-photo-upload-btn',
+              progress: 'brief-product-photo-upload-progress',
+              error: 'brief-product-photo-upload-error',
+            }}
+          />
         </Stack>
       )}
-      {picker}
     </PlanningSection>
   );
 }
