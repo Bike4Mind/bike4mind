@@ -2,6 +2,10 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
   assignFeedback: vi.fn(),
+  claim: vi.fn(),
+  unowned: [] as { _id: string }[],
+  owned: [] as Record<string, unknown>[],
+  teams: [] as Record<string, unknown>[],
   publish: vi.fn(),
   post: vi.fn(),
   record: vi.fn(),
@@ -16,7 +20,28 @@ vi.mock('@bike4mind/database/models/infra/admin/AdminAuditLogModel', () => ({ ad
 vi.mock('@bike4mind/database/models/auth/UserModel', () => ({
   User: { find: () => ({ select: () => ({ lean: async () => mocks.users }) }) },
 }));
-vi.mock('@bike4mind/database/models/social/feedbackRouting', () => ({ assignFeedback: mocks.assignFeedback }));
+vi.mock('@bike4mind/database/models/social/feedbackRouting', async importOriginal => ({
+  assignFeedback: mocks.assignFeedback,
+  claimEscalationStep: mocks.claim,
+  escalationDue: (await importOriginal<typeof import('@bike4mind/database/models/social/feedbackRouting')>())
+    .escalationDue,
+}));
+const chain = (rows: () => unknown[]) => {
+  const query = { select: () => query, sort: () => query, limit: () => query, lean: async () => rows() };
+  return query;
+};
+vi.mock('@bike4mind/database/models/social/FeedbackModel', () => ({
+  FeedbackModel: {
+    find: (filter: { assigneeId: { $exists: boolean } }) =>
+      chain(() => (filter.assigneeId.$exists ? mocks.owned : mocks.unowned)),
+  },
+}));
+vi.mock('@bike4mind/database/models/social/FeedbackAiModel', () => ({
+  FeedbackAiModel: { find: () => chain(() => []) },
+}));
+vi.mock('@bike4mind/database/models/social/FeedbackRoutingModel', () => ({
+  FeedbackRoutingTeamModel: { find: () => chain(() => mocks.teams) },
+}));
 vi.mock('@bike4mind/services/adminAuditService', () => ({ recordAdminAction: mocks.record }));
 vi.mock('@bike4mind/utils/settings', () => ({
   getSettingsMap: async () => mocks.settings,
@@ -31,7 +56,7 @@ vi.mock('./adminAudit', () => ({
 }));
 vi.mock('axios', () => ({ default: { post: mocks.post } }));
 
-import { routeNewFeedback, sendOwnerNotice } from './feedbackOwnerRouting';
+import { routeNewFeedback, runFeedbackEscalationSweep, sendOwnerNotice } from './feedbackOwnerRouting';
 
 const TEAM_HOOK = 'https://hooks.slack.com/services/team';
 const NONPROD_HOOK = 'https://hooks.slack.com/services/nonprod';
@@ -119,5 +144,87 @@ describe('routeNewFeedback', () => {
   it('returns null instead of throwing when assignment fails', async () => {
     mocks.assignFeedback.mockRejectedValue(new Error('db down'));
     expect(await routeNewFeedback('f1')).toBe(null);
+  });
+});
+
+describe('runFeedbackEscalationSweep', () => {
+  const NOW = new Date('2026-12-10T00:00:00Z');
+  const hoursAgo = (h: number) => new Date(NOW.getTime() - h * 3600_000);
+  const hours = { remind: 24, team: 48, triage: 72 };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.config.STAGE = 'production';
+    mocks.users = [];
+    mocks.unowned = [];
+    mocks.teams = [
+      {
+        _id: 'team',
+        name: 'Bugs',
+        isTriage: false,
+        escalationHours: hours,
+        slackWebhookUrl: TEAM_HOOK,
+        members: [
+          { userId: 'owner', away: false },
+          { userId: 'mate', away: false },
+          { userId: 'gone', away: true },
+        ],
+      },
+      {
+        _id: 'tri',
+        name: 'Triage',
+        isTriage: true,
+        escalationHours: hours,
+        members: [{ userId: 'tri1', away: false }],
+      },
+    ];
+    mocks.claim.mockResolvedValue(true);
+  });
+
+  const report = (id: string, level: number, age: number) => ({
+    _id: id,
+    userId: 'rep',
+    assigneeId: 'owner',
+    assignedAt: hoursAgo(age),
+    escalationLevel: level,
+    routingTeamId: 'team',
+  });
+
+  it('sends each due step to the right people, after claiming it', async () => {
+    mocks.owned = [report('r1', 0, 25), report('r2', 1, 49), report('r3', 2, 73), report('r4', 0, 2)];
+    const result = await runFeedbackEscalationSweep(NOW);
+    expect(result.escalated).toBe(3);
+    expect(mocks.claim.mock.calls).toEqual([
+      ['r1', 'owner', 0, NOW],
+      ['r2', 'owner', 1, NOW],
+      ['r3', 'owner', 2, NOW],
+    ]);
+    const steps = mocks.record.mock.calls.map(([entry]) => [entry.details.feedbackId, entry.changes[0].after]);
+    expect(steps).toEqual([
+      ['r1', 1],
+      ['r2', 2],
+      ['r3', 3],
+    ]);
+    // Step 1 pings the owner, step 2 the present team; the triage team has no channel here.
+    const texts = mocks.post.mock.calls.map(([, body]) => body.text as string);
+    expect(texts).toHaveLength(2);
+    expect(texts[0]).toMatch(/^@owner Reminder/);
+    expect(texts[1]).toMatch(/^@owner @mate /);
+  });
+
+  it('sends nothing for a step another run already claimed', async () => {
+    mocks.owned = [report('r1', 0, 25)];
+    mocks.claim.mockResolvedValue(false);
+    expect((await runFeedbackEscalationSweep(NOW)).escalated).toBe(0);
+    expect(mocks.record).not.toHaveBeenCalled();
+    expect(mocks.post).not.toHaveBeenCalled();
+  });
+
+  it('assigns recent unowned reports first', async () => {
+    mocks.unowned = [{ _id: 'u1' }];
+    mocks.owned = [];
+    mocks.assignFeedback.mockResolvedValue(null);
+    await runFeedbackEscalationSweep(NOW);
+    expect(mocks.assignFeedback).toHaveBeenCalledWith('u1');
   });
 });

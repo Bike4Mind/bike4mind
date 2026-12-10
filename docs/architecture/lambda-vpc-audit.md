@@ -110,6 +110,7 @@ The four handlers declared in `infra/queues.ts` whose source is generated outsid
 | `apps/workers/src/cron/disposableDomainRefresh.handler` | `infra/cron.ts` | MongoDB; linked: `allSecrets` | Yes | Connects to MongoDB. |
 | `apps/workers/src/cron/driveLakeResyncPoll.handler` | `infra/cron.ts` | MongoDB; linked: `allSecrets`, `driveLakeIngestQueue` | Yes | Connects to MongoDB. |
 | `apps/workers/src/cron/emailCampaignScheduler.handler` | `infra/cron.ts` | MongoDB; linked: `allSecrets`, `emailJobQueue` | Yes | Connects to MongoDB. |
+| `apps/workers/src/cron/feedbackEscalationSweep.handler` | `infra/feedbackEscalationSweep.ts` | MongoDB; linked: `allSecrets` | Yes | Connects to MongoDB. |
 | `apps/workers/src/cron/generationJobSweep.handler` | `infra/cron.ts` | MongoDB; linked: `allSecrets`, `generationJobQueue` | Yes | Connects to MongoDB. |
 | `apps/workers/src/cron/githubLakeReconcile.handler` | `infra/cron.ts` | MongoDB; linked: `allSecrets`, `githubLakeIngestQueue` | Yes | Connects to MongoDB. |
 | `apps/workers/src/cron/helpDatalakeIngest.handler` | `infra/cron.ts` | MongoDB; linked: `allSecrets` | Yes | Connects to MongoDB. |

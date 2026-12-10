@@ -703,6 +703,18 @@ const DLQ_REGISTRY = [
     staleWhen: 'superseded-schedule',
   },
   {
+    label: 'feedback-escalation-sweep',
+    displayName: 'Feedback Escalation Sweep',
+    application: 'Support',
+    sourceQueue: null,
+    replay: 'unsafe',
+    description: 'Retains failed feedback escalation sweep invocations for inspection.',
+    replayNote: 'No SQS replay destination; the next hourly run is the retry.',
+    owner: 'Support',
+    describe: noEntity,
+    staleWhen: 'superseded-schedule',
+  },
+  {
     label: 'spend-monitor',
     displayName: 'Spend Monitor',
     application: 'Billing',

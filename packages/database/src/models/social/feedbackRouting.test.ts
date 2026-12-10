@@ -5,7 +5,7 @@ import { FeedbackStatus, FeedbackType, type IFeedbackRoutingRule } from '@bike4m
 import { connectTestDB, disconnectTestDB, cleanupTestDB } from '../../__test__/utils';
 import { FeedbackModel } from './FeedbackModel';
 import { FeedbackRoutingRuleModel, FeedbackRoutingTeamModel } from './FeedbackRoutingModel';
-import { assignFeedback, matchRule, pickMember } from './feedbackRouting';
+import { assignFeedback, claimEscalationStep, escalationDue, matchRule, pickMember } from './feedbackRouting';
 import { User } from '../auth/UserModel';
 
 const rule = (fields: Partial<IFeedbackRoutingRule> & { order: number }) => ({
@@ -84,6 +84,30 @@ describe('pickMember', () => {
 
   it('returns undefined when nobody can take it', () => {
     expect(pickMember([{ userId: 'a', away: true }], new Map(), staff)).toBe(undefined);
+  });
+});
+
+describe('escalationDue', () => {
+  const hours = { remind: 24, team: 48, triage: 72 };
+  const assignedAt = new Date('2026-12-01T00:00:00Z');
+  const at = (h: number) => new Date(assignedAt.getTime() + h * 3600_000);
+
+  it('gives the next step once its hour has passed', () => {
+    expect(escalationDue({ assignedAt, escalationLevel: 0 }, hours, undefined, at(23.9))).toBe(null);
+    expect(escalationDue({ assignedAt, escalationLevel: 0 }, hours, undefined, at(24))).toBe(1);
+    expect(escalationDue({ assignedAt, escalationLevel: 1 }, hours, undefined, at(47))).toBe(null);
+    expect(escalationDue({ assignedAt, escalationLevel: 1 }, hours, undefined, at(48))).toBe(2);
+    expect(escalationDue({ assignedAt, escalationLevel: 2 }, hours, undefined, at(72))).toBe(3);
+    expect(escalationDue({ assignedAt, escalationLevel: 3 }, hours, undefined, at(500))).toBe(null);
+  });
+
+  it('moves one step at a time even when several are overdue', () => {
+    expect(escalationDue({ assignedAt }, hours, undefined, at(100))).toBe(1);
+  });
+
+  it('halves the hours for the top severity only', () => {
+    expect(escalationDue({ assignedAt }, hours, 'blocking', at(12))).toBe(1);
+    expect(escalationDue({ assignedAt }, hours, 'major', at(12))).toBe(null);
   });
 });
 
@@ -177,5 +201,19 @@ describe('assignFeedback', () => {
     const staffer = await makeUser(true);
     await FeedbackRoutingTeamModel.create({ name: 'Triage', isTriage: true, members: [{ userId: staffer }] });
     expect(await assignFeedback(await makeReport({ status: FeedbackStatus.Closed }))).toBe(null);
+  });
+
+  it('lets only one caller win each escalation step, and stops when the report leaves New', async () => {
+    const id = await makeReport({ assigneeId: 'owner', assignedAt: new Date(0) });
+    const now = new Date();
+    const wins = await Promise.all([
+      claimEscalationStep(id, 'owner', 0, now),
+      claimEscalationStep(id, 'owner', 0, now),
+    ]);
+    expect(wins.filter(Boolean)).toHaveLength(1);
+    expect(await claimEscalationStep(id, 'someone-else', 1, now)).toBe(false);
+    await FeedbackModel.updateOne({ _id: id }, { status: FeedbackStatus.InProgress }, { runValidators: true });
+    expect(await claimEscalationStep(id, 'owner', 1, now)).toBe(false);
+    expect((await FeedbackModel.findById(id).lean())?.escalationLevel).toBe(1);
   });
 });
