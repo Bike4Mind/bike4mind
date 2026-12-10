@@ -86,17 +86,21 @@ Any other tool call without a key returns a tool error that explains how to crea
 
 Tools are listed in alphabetical order. A key sees only the tools its scopes allow, so the list for your key can be shorter than this table.
 
-| Tool                              | Toolset          | Scope               | What it does                                                                                    |
-| --------------------------------- | ---------------- | ------------------- | ----------------------------------------------------------------------------------------------- |
+| Tool | Toolset | Scope | What it does |
+| --- | --- | --- | --- |
 | `about_bike4mind`                 | `about`          | none                | Explains what Bike4Mind is, how to get an MCP key and how to connect.                           |
 | `generate_image`                  | `generate`       | `ai:generate`       | Generates one image from a prompt and saves it to your Files. Spends credits.                   |
 | `get_artifact`                    | `notebooks`      | `notebooks:read`    | Reads one artifact and its content, the current version or one you name.                        |
+| `get_live_artifact` | `live_artifacts` | `artifacts:publish` | Reads one of your pages: settings, open comment count, versions, files and share-link view counts. |
 | `list_artifacts`                  | `notebooks`      | `notebooks:read`    | Lists the artifacts you own, newest first, or searches them by text.                            |
 | `list_lakes`                      | `lakes`          | `datalake:read`     | Lists the data lakes your key can reach.                                                        |
-| `list_public_models`              | `about`          | none to list        | Lists the AI models available, paginated. A call needs a key with `me:read`.                    |
+| `list_live_artifact_comments` | `live_artifacts` | `artifacts:publish` | Lists the comments on one page, or your inbox of comments across all your pages, paginated. |
+| `list_live_artifacts` | `live_artifacts` | `artifacts:publish` | Lists your published pages, paginated. |
+| `list_public_models`              | `about`          | none to list        | Lists the AI models available, paginated. A call needs a key with `me:read`, `ai:chat` or `ai:generate`.                    |
 | `manage_live_artifact_share_link` | `live_artifacts` | `artifacts:publish` | Lists, creates or revokes the no-sign-in share links of a page.                                 |
 | `publish_live_artifact`           | `live_artifacts` | `artifacts:publish` | Publishes a page, private by default, then reads it back and checks the served bytes.           |
 | `read_notebook`                   | `notebooks`      | `notebooks:read`    | Reads the turns of a notebook, newest first.                                                    |
+| `reply_to_live_artifact_comment` | `live_artifacts` | `artifacts:publish` | Replies to a comment on your page, resolves it or reopens it. |
 | `search_lakes`                    | `lakes`          | `datalake:query`    | Searches up to two data lakes for matching passages. Spends credits.                            |
 | `search_notebooks`                | `notebooks`      | `notebooks:read`    | Lists your notebooks, or ranks them against a query. A query spends credits.                    |
 | `send_message`                    | `chat`           | `ai:chat`           | Sends a message to an AI model and returns its reply. Spends credits.                           |
@@ -122,6 +126,12 @@ For a bundle too large to send inline, the client calls `stage_live_artifact_upl
 
 When you publish through MCP, the client also gets the `publish-live-artifact` prompt and the `b4m://docs/publish-rules` resource, which describe what a page may contain. They are listed only when `publish_live_artifact` is visible to your key.
 
+### Read and triage comments
+
+`list_live_artifacts` and `get_live_artifact` read your pages. `list_live_artifact_comments` lists the comments on one page, or without a page, your inbox across all your pages; pass `since` to catch up. `reply_to_live_artifact_comment` replies, resolves or reopens. With `resolve: true` it resolves your reply too. A reply on a page shared beyond your key's exposure ceiling waits for your confirmation. Comment text is returned in `untrusted_*` fields.
+
+The client also gets the `triage-comments` prompt, which walks through the comments and fixes them, and the `b4m://live-artifact/{publicId}` and `b4m://live-artifact/{publicId}/comments` resources. They are listed only when the tools they use are visible to your key.
+
 ### Share and unpublish
 
 `manage_live_artifact_share_link` lists a page's links, creates one or revokes one. A new link's URL is returned once and never shown again, so store it. The list shows only a four-character hint of each link.
@@ -140,9 +150,9 @@ The client also gets the `b4m://notebook/{id}` resource, the most recent turns o
 
 These tools spend your credits, so a key lists them only when you opted in to `ai:generate` or `ai:chat` when you created it.
 
-`generate_image` generates one image from a prompt with an image model from `list_public_models` and saves it to your Files. It returns the file id and a download URL that expires after about 15 minutes. Credits are reserved when the image starts and not charged if it fails, unless the image was rendered and then blocked.
+`generate_image` generates one image from a prompt with an image model from `list_public_models` and saves it to your Files. It returns the file id and a download URL that expires after about 15 minutes. Credits are reserved when the image starts and released if it fails or if the image is withheld after rendering. You are charged only when the provider blocks the request and bills for it.
 
-`send_message` sends a message to a model and returns the reply. Without `notebook_id` it starts a new notebook; pass the returned `notebook_id` to continue it. You can continue only notebooks you own. `enable_tools` lets the model use its built-in tools; web and research tools stay off over MCP.
+`send_message` sends a message to a model and returns the reply. Without `notebook_id` it starts a new notebook; pass the returned `notebook_id` to continue it. You can continue only notebooks you own. `enable_tools` lets the model use its built-in tools; web, research, blog and agent-delegation tools stay off over MCP, image-generation tools stay off unless the key holds `ai:generate`, and your own connected MCP servers are not used.
 
 Both wait up to `wait_seconds`, at most 25 seconds on the hosted endpoint. Work not finished by then comes back as a job: call `wait_for_job` to keep waiting or `stop_job` to stop it. For most models, an image can be cancelled only before it starts rendering.
 
@@ -162,7 +172,7 @@ https://app.bike4mind.com/mcp?toolsets=about,account,live_artifacts
 | `generate`       | `generate_image`                                                      |
 | `jobs`           | `wait_for_job`, `stop_job`. Always on.                                |
 | `lakes`          | `list_lakes`, `search_lakes`                                          |
-| `live_artifacts` | The five Live Artifact tools                                          |
+| `live_artifacts` | The nine Live Artifact tools                                          |
 | `notebooks`      | `search_notebooks`, `read_notebook`, `list_artifacts`, `get_artifact` |
 
 Separate ids with commas or spaces. `default` enables the default set and `all` enables every toolset. The default set is all eight toolsets. `generate` and `chat` are in it, but a key lists their tools only when it holds `ai:generate` or `ai:chat`. A request without a key lists every tool. An unknown id answers `400` and names the valid ids.
@@ -171,7 +181,7 @@ Separate ids with commas or spaces. `default` enables the default set and `all` 
 
 A tool is listed only when your key holds the scope it needs. The `about`, `account` and `jobs` tools need no scope, so every key lists them. The other tools need:
 
-- `artifacts:publish` for the five Live Artifact tools.
+- `artifacts:publish` for the nine Live Artifact tools.
 - `notebooks:read` for the `notebooks` tools, the notebook resource and the `continue-notebook` prompt.
 - `datalake:read` for `list_lakes`, and `datalake:query` for `search_lakes`.
 - `ai:generate` for `generate_image`, and `ai:chat` for `send_message`.

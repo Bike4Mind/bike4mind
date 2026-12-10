@@ -6,6 +6,7 @@ import type { AuthenticatedApiClient } from '@bike4mind/client-auth';
 import type { ChatStreamEvent } from '@shared/chat';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ChatService } from './ChatService';
+import { TRANSCRIPT_CHARS } from './compaction';
 import { MessageQueue } from './MessageQueue';
 import type { ModelCatalog } from './ModelCatalog';
 import { SessionStore } from './SessionStore';
@@ -307,6 +308,57 @@ describe('ChatService context boundaries', () => {
       );
       expect(marker?.boundary?.userMessages).toContain('now look at the second file');
     });
+  });
+
+  it('keeps a summary cut off at its ceiling, marked as cut off', async () => {
+    const id = await started();
+
+    const compacting = service.compactContext(id, '');
+    await vi.waitUntil(() => streams.length === 2, { timeout: 3000, interval: 5 });
+    streams[1].write(frame({ type: 'content', text: 'The user asked about wid', stopReason: 'max_tokens' }));
+    streams[1].write(frame('[DONE]'));
+    expect(await compacting).toMatchObject({ ok: true });
+
+    const marker = (await store.get(id))?.messages.at(-1);
+    expect(marker?.boundary).toEqual({ kind: 'compact', userMessages: ['tell me about widgets'] });
+    expect(marker?.content).toMatch(/^The user asked about wid\n\n\[This handoff note was cut off/);
+  });
+
+  it('gives a hosted summary the transcript budget its window allows, past the 120k fallback', async () => {
+    const id = await created();
+    for (let turn = 0; turn < 25; turn++) {
+      await service.send(id, `prompt ${turn} ${'x'.repeat(3000)}`);
+      await answer(turn, `reply ${turn} ${'y'.repeat(3000)}`);
+      await settled(turn + 1);
+    }
+
+    const compacting = service.compactContext(id, '');
+    await answer(25, 'The user sent many long prompts.');
+    expect(await compacting).toMatchObject({ ok: true });
+
+    const transcript = String(wire(25).at(-1)?.content);
+    expect(transcript.length).toBeGreaterThan(TRANSCRIPT_CHARS);
+    expect(transcript).not.toContain('omitted for length');
+  });
+
+  it('retries a hosted summary refused for length with the budget that always fits', async () => {
+    const id = await created();
+    for (let turn = 0; turn < 25; turn++) {
+      await service.send(id, `prompt ${turn} ${'x'.repeat(3000)}`);
+      await answer(turn, `reply ${turn} ${'y'.repeat(3000)}`);
+      await settled(turn + 1);
+    }
+
+    const compacting = service.compactContext(id, '');
+    await vi.waitUntil(() => streams.length === 26, { timeout: 3000, interval: 5 });
+    streams[25].destroy(new Error('prompt is too long: 213000 tokens > 200000 maximum'));
+    await answer(26, 'The user sent many long prompts.');
+    expect(await compacting).toMatchObject({ ok: true });
+
+    expect(String(wire(25).at(-1)?.content).length).toBeGreaterThan(TRANSCRIPT_CHARS);
+    const retried = String(wire(26).at(-1)?.content);
+    expect(retried).toContain('omitted for length');
+    expect(retried.length).toBeLessThan(TRANSCRIPT_CHARS + 1_000);
   });
 
   describe('automatic compaction', () => {

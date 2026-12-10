@@ -549,6 +549,16 @@ export function ChatShell({
     loaded: statusesLoaded,
   } = useSessionStatusFeed();
   const prSummaries = usePrSummaries();
+  // From main's status feed, so the production editor stays locked while a directed turn runs even with its panel closed.
+  const directingProductionIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const session of sessions) {
+      if (!session.productionId) continue;
+      const status = statuses.get(session.id);
+      if (status === 'processing' || status === 'needs-action') ids.add(session.productionId);
+    }
+    return ids;
+  }, [sessions, statuses]);
   // Both derive from the pushed status feed and the session list, so they move with no polling.
   const needsYou = useMemo(() => needsYouBadgeCount(statuses, sessions), [statuses, sessions]);
   const board = useMemo(() => agentsBoard(sessions, statuses, unreadReplies), [sessions, statuses, unreadReplies]);
@@ -1321,9 +1331,9 @@ export function ChatShell({
     setSelectedAgentId(null);
   }
   const selectedRosterId = viewerVisible && selectedAgentId && rosterIds.has(selectedAgentId) ? selectedAgentId : null;
-  const selectSidebarSession = useCallback(
+  const selectSessionInSurface = useCallback(
     (sessionId: string) => {
-      if (viewerVisible && rosterIds.has(sessionId)) {
+      if (inSessionPlace && viewerVisible && rosterIds.has(sessionId)) {
         wakeAmbient();
         setSelectedAgentId(sessionId);
         markSessionViewed(sessionId);
@@ -1346,7 +1356,7 @@ export function ChatShell({
       }
       selectSession(sessionId);
     },
-    [viewerVisible, rosterIds, wakeAmbient, selectSession, sessions, screen]
+    [inSessionPlace, viewerVisible, rosterIds, wakeAmbient, selectSession, sessions, screen]
   );
   const openNotice = ({ sessionId, rootId }: AttentionOpenEvent) => {
     // A notice outlives its session in the OS notification centre; a deleted one has nothing to open.
@@ -1896,6 +1906,25 @@ export function ChatShell({
     },
     [sessions, selectSession, markSessionStart, sessionDraft.start, setMode]
   );
+  /** Direct in the Productions editor: the editor shows the directed chat beside it; this sends its first turn. */
+  const sendDirectedTurn = useCallback(
+    async (sessionId: string, prompt?: string) => {
+      await reload();
+      if (!prompt) return;
+      const sent = await hostChat.sendMessage({ sessionId, text: prompt });
+      if (!sent.ok) throw new Error(sent.error);
+    },
+    [reload]
+  );
+  const openDirectedInChat = useCallback(
+    (sessionId: string) => {
+      setScreen('conversation');
+      setMode('chat');
+      setActiveId(sessionId);
+      markSessionViewed(sessionId);
+    },
+    [setMode]
+  );
   useEffect(() => {
     if (!pendingArtifactAttachment || pendingArtifactAttachment.sessionId !== activeId) return;
     setPendingArtifactAttachment(null);
@@ -2070,7 +2099,7 @@ export function ChatShell({
     <VideoJobsContext.Provider value={videoJobs}>
       <WebLinkContext.Provider value={openInBrowserPane}>
         <ArtifactBrowserContext.Provider value={openArtifactInBrowserPane}>
-          <SessionOpenerContext.Provider value={selectSession}>
+          <SessionOpenerContext.Provider value={selectSessionInSurface}>
             {/* Keyed so an open menu can never carry an image into another conversation,
             should a switch ever skip the `opening` gate that unmounts this today. */}
             <ImageMenuProvider
@@ -2449,7 +2478,7 @@ export function ChatShell({
             unreadReplies={unreadReplies}
             collapsed={collapsed}
             onToggleCollapsed={() => setCollapsed(current => !current)}
-            onSelect={selectSidebarSession}
+            onSelect={selectSessionInSurface}
             onCreate={() => void onCreate()}
             onOpenMissionControl={() => setScreen('mission-control')}
             onCreateInProject={(hostId, directory) => void onCreateInProject(hostId, directory)}
@@ -2530,7 +2559,13 @@ export function ChatShell({
           controller={studio && studio.sessionId === studioSession.sessionId ? studio : undefined}
           ready={!!studioSession.sessionId}
           unavailableReason={studioPlaceReason}
-          productions={<StudioProductions />}
+          productions={
+            <StudioProductions
+              onDirected={sendDirectedTurn}
+              onOpenInChat={openDirectedInChat}
+              directingProductionIds={directingProductionIds}
+            />
+          }
           library={
             <LibraryMain
               filter="all"
@@ -2551,7 +2586,11 @@ export function ChatShell({
           onOpenInChat={openArtifactInChat}
         />
       ) : inAgents ? (
-        <AgentsPlace groups={board} onOpen={selectSession} onOpenMissionControl={() => setScreen('mission-control')} />
+        <AgentsPlace
+          groups={board}
+          onOpen={selectSessionInSurface}
+          onOpenMissionControl={() => setScreen('mission-control')}
+        />
       ) : inLibrary ? (
         <LibraryMain
           filter={libraryFilter}

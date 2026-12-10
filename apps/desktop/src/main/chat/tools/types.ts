@@ -7,6 +7,7 @@ import type {
   ModelViewState,
 } from '@shared/model3d';
 import type { SpawnOptions, TaskAction } from '@shared/orchestration';
+import type { SandboxRoute } from '../permissions/approvalReasons';
 import type { CustomCommand } from '@bike4mind/cli/skills';
 import type { VideoModel } from '@bike4mind/common';
 import type { McpToolHints } from '@bike4mind/mcp';
@@ -44,6 +45,7 @@ import type { Effect } from '../permissions/decide';
 import type { BackgroundProcessRegistry } from './BackgroundProcessRegistry';
 import type { ForegroundCommandRegistry } from './ForegroundCommandRegistry';
 import type { WebSearchTurn } from './webSearchLimits';
+import type { ProductionToolContext } from './productionTools';
 
 /**
  * What the server-backed generation tools need, and nothing else.
@@ -450,6 +452,8 @@ export interface ToolContext {
   foreground?: ForegroundCommandRegistry;
   /** Absent when signed out, and in tests; the generation tools then refuse rather than run. */
   media?: MediaContext;
+  /** Set only in a directed session (ChatSession.productionId); the production tools refuse without it. */
+  production?: ProductionToolContext;
   /** Absent outside a Code session; the host-control tools are then not declared at all. */
   host?: HostContext;
   /** Absent in tests and when signed out; `explore` then refuses rather than runs. */
@@ -833,6 +837,8 @@ export interface ApprovalPrompt {
   allowOnce?: true;
   /** A shell command that will run under the macOS sandbox, for the approval log. */
   sandboxed?: boolean;
+  /** Why a shell command was routed out of the sandbox, for the approval log. */
+  sandboxRoute?: SandboxRoute;
   /**
    * Asked in every mode, 'full' included, and so stronger than `askInAuto` - a call 'full' must
    * stop for is not one 'auto' may run. For a call whose risk is NOT the filesystem risk that

@@ -4,7 +4,11 @@ import { render, screen, fireEvent, within, waitFor } from '@testing-library/rea
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
 import { getThemeConfig } from '@client/app/utils/themes';
 import { ApiKeyScope } from '@bike4mind/common';
-import type { CreateUserApiKeyResponse, RotateCallbackSigningSecretResponse } from '@client/app/hooks/data/userApiKeys';
+import type {
+  CreateUserApiKeyResponse,
+  RotateCallbackSigningSecretResponse,
+  RotateUserApiKeyResponse,
+} from '@client/app/hooks/data/userApiKeys';
 import UserApiKeysTab, { keyTestPath } from './UserApiKeysTab';
 
 /**
@@ -46,6 +50,12 @@ const h = vi.hoisted(() => ({
   revokeMutate: vi.fn(),
   createResult: { key: 'b4m_live_newkey123' } as Partial<CreateUserApiKeyResponse>,
   createMutate: vi.fn(),
+  rotateResult: {
+    id: 'key-1',
+    name: 'CI key',
+    keyPrefix: 'b4m_live_abc',
+    key: 'b4m_live_rotated456',
+  } as RotateUserApiKeyResponse,
   signingSecretMutate: vi.fn(),
   signingSecretResult: {
     id: 'key-1',
@@ -83,7 +93,10 @@ vi.mock('@client/app/hooks/data/userApiKeys', () => ({
     },
     isPending: false,
   }),
-  useRotateUserApiKey: () => ({ mutate: vi.fn(), isPending: false }),
+  useRotateUserApiKey: ({ onSuccess }: { onSuccess?: (result: RotateUserApiKeyResponse) => void } = {}) => ({
+    mutate: () => onSuccess?.(h.rotateResult),
+    isPending: false,
+  }),
   useRevokeUserApiKey: () => ({ mutate: h.revokeMutate, isPending: false }),
   useDeleteUserApiKey: () => ({ mutate: h.deleteMutate, isPending: false }),
   useBillingOrganizations: () => ({ data: h.billingOrgs, isLoading: false }),
@@ -962,6 +975,74 @@ describe('UserApiKeysTab - MCP access level', () => {
     h.keys = [{ ...activeKey, explicitScopeOnly: true, exposureCeiling: 'organization' }];
     renderTab();
     expect(screen.getByTestId('api-key-mcp-badge-key-1').textContent).toContain('organization');
+  });
+
+  describe('Claude Code connect snippet', () => {
+    const snippet = () => screen.queryByTestId('api-key-created-mcp-snippet');
+
+    afterEach(() => {
+      h.createResult = { key: 'b4m_live_newkey123' };
+    });
+
+    it('shows the hosted /mcp command for a new MCP key, at this origin, without repeating the key', () => {
+      h.createResult = { key: 'b4m_live_newkey123', scopes: [ApiKeyScope.ME_READ], explicitScopeOnly: true };
+      openModal();
+      submit();
+
+      const code = snippet()!.textContent!;
+      expect(code).toContain(`claude mcp add --transport http bike4mind ${window.location.origin}/mcp`);
+      expect(code).toContain("--header 'Authorization: Bearer ${B4M_API_KEY}'");
+      expect(code).not.toContain('b4m_live_newkey123');
+      expect(screen.getByTestId('api-key-created-snippet')).toBeInTheDocument();
+    });
+
+    it('tells a user who already added bike4mind what to do instead of re-adding', () => {
+      h.createResult = { key: 'b4m_live_newkey123', scopes: [ApiKeyScope.ME_READ], explicitScopeOnly: true };
+      openModal();
+      submit();
+
+      const hint = screen.getByTestId('api-key-created-mcp-snippet-hint').textContent!;
+      expect(hint).toContain('Already added bike4mind?');
+      expect(hint).toContain('claude mcp remove bike4mind --scope user');
+    });
+
+    it('does not carry the MCP flag from a created key into a later ordinary rotation', () => {
+      h.createResult = { key: 'b4m_live_newkey123', scopes: [ApiKeyScope.ME_READ], explicitScopeOnly: true };
+      openModal();
+      submit();
+      expect(snippet()).not.toBeNull();
+
+      fireEvent.click(screen.getByRole('button', { name: /Copied My Key/ }));
+      fireEvent.click(screen.getByRole('button', { name: 'Rotate key' }));
+
+      expect(screen.getByTestId('api-key-created-dialog')).toBeInTheDocument();
+      expect(snippet()).toBeNull();
+    });
+
+    it('omits it for a key that is not an MCP key', () => {
+      h.createResult = { key: 'b4m_live_newkey123', scopes: [ApiKeyScope.ME_READ] };
+      openModal();
+      submit();
+
+      expect(screen.getByTestId('api-key-created-dialog')).toBeInTheDocument();
+      expect(snippet()).toBeNull();
+    });
+
+    it('shows it after rotating an MCP key, reading the flag off the list', () => {
+      h.keys = [{ ...activeKey, explicitScopeOnly: true }];
+      renderTab();
+      fireEvent.click(screen.getByRole('button', { name: 'Rotate key' }));
+
+      expect(snippet()!.textContent).toContain(`${window.location.origin}/mcp`);
+    });
+
+    it('omits it after rotating an ordinary key', () => {
+      renderTab();
+      fireEvent.click(screen.getByRole('button', { name: 'Rotate key' }));
+
+      expect(screen.getByTestId('api-key-created-dialog')).toBeInTheDocument();
+      expect(snippet()).toBeNull();
+    });
   });
 });
 

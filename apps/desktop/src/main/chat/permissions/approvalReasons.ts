@@ -67,6 +67,9 @@ export const APPROVAL_REASON_CODES = [
   'unknown',
 ] as const;
 
+/** Why a shell call ran outside the full sandbox without asking (tools/sandboxRouting.ts). */
+export type SandboxRoute = 'network' | 'signing' | 'nesting';
+
 export type ApprovalReasonCode = (typeof APPROVAL_REASON_CODES)[number];
 
 /** A reason sentence and the code it is counted under. */

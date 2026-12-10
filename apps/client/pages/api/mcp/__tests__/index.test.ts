@@ -583,7 +583,9 @@ describe('keyless', () => {
       expect(res.headers['www-authenticate']).toBeUndefined();
       expect(res.json).toMatchObject({ jsonrpc: '2.0', id: 1, result: { isError: true } });
       const text = res.json.result.content[0].text as string;
-      expect(text).toContain('claude mcp add --transport http bike4mind https://localhost:3000/mcp --header');
+      expect(text).toContain(
+        'claude mcp add --transport http bike4mind https://localhost:3000/mcp --scope user --header'
+      );
       expect(mockRegister).not.toHaveBeenCalled();
     },
     60_000
@@ -741,11 +743,18 @@ describe('toolsets', () => {
 });
 
 describe('prompts and resources', () => {
-  it('(AC) lists the publish prompt and serves the publish rules', async () => {
+  it('(AC) lists the publish and triage prompts, the page templates, and serves the publish rules', async () => {
     const prompts = await post(rpc('prompts/list'));
     expect((prompts.json.result.prompts as { name: string }[]).map(p => p.name)).toEqual([
       'publish-live-artifact',
       'continue-notebook',
+      'triage-comments',
+    ]);
+    const templates = await post(rpc('resources/templates/list'));
+    expect((templates.json.result.resourceTemplates as { uriTemplate: string }[]).map(t => t.uriTemplate)).toEqual([
+      'b4m://live-artifact/{publicId}',
+      'b4m://live-artifact/{publicId}/comments',
+      'b4m://notebook/{id}',
     ]);
     const resources = await post(rpc('resources/list'));
     expect(resources.json.result.resources).toEqual([
@@ -807,9 +816,9 @@ describe('tool context', () => {
 describe('resources and prompts', () => {
   it('lists the notebook resource template and the continue-notebook prompt', async () => {
     const templates = await post(rpc('resources/templates/list'));
-    expect(templates.json.result.resourceTemplates).toEqual([
-      expect.objectContaining({ uriTemplate: 'b4m://notebook/{id}', mimeType: 'text/markdown' }),
-    ]);
+    expect(templates.json.result.resourceTemplates).toContainEqual(
+      expect.objectContaining({ uriTemplate: 'b4m://notebook/{id}', mimeType: 'text/markdown' })
+    );
     const prompts = await post(rpc('prompts/list'));
     expect((prompts.json.result.prompts as { name: string }[]).map(p => p.name)).toContain('continue-notebook');
   }, 60_000);

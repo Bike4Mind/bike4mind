@@ -1,6 +1,7 @@
 import { appendFile, mkdir, rename, stat } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import type { ChatApprovalMode, ChatToolApproval } from '@shared/chat';
+import type { SandboxRoute } from './approvalReasons';
 import { redact } from '../../devlog/redact';
 import type { McpToolHints } from '@bike4mind/mcp';
 import type { ApprovalReasonCode } from './approvalReasons';
@@ -36,6 +37,8 @@ export type ApprovalLogEntry = {
   judgeShadow?: JudgeRecord;
   /** Shell commands only, while the sandbox setting is on: whether this one was routed into the sandbox. */
   sandboxed?: boolean;
+  /** Why a call ran outside the full sandbox without asking: it needs the network, signs, or starts its own sandbox. */
+  sandboxRoute?: SandboxRoute;
   /** The approval judge's verdict when it was on and so decided: an allow ran the call, anything else asked. */
   judge?: JudgeRecord;
   approval: ChatToolApproval;

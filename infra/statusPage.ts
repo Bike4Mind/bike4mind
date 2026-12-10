@@ -27,7 +27,12 @@ if (statusTickDLQ) {
       retries: 0,
       concurrency: { reserved: 2 },
       link: [...allSecrets, chatCompletion],
-      permissions: [deadLetter.sendPermission, ...statusSnapshotAccess.tick, ...statusProbeAccess.permissions],
+      permissions: [
+        deadLetter.sendPermission,
+        ...statusSnapshotAccess.tick,
+        ...statusProbeAccess.probeReads,
+        ...statusProbeAccess.productTokenReads,
+      ],
       environment: {
         ...DEFAULT_LAMBDA_ENVIRONMENT,
         APP_URL: appUrlForLambdaEnv(),

@@ -363,6 +363,75 @@ export const EmbedOriginsSchema = z
     message: 'each embed origin must be an exact, normalized https origin',
   });
 
+// --- Share image (publisher-chosen link-card image) ---
+
+export const SHARE_IMAGE_URL_MAX_LENGTH = 2048;
+
+/**
+ * Whether a query string carries a signed-URL credential: S3/GCS presigned (`X-Amz-*`,
+ * `X-Goog-*`), CloudFront signed (`Signature` with `Expires`, `Policy` or `Key-Pair-Id`)
+ * or Azure SAS (`sig` with `se`). Keys are compared case-insensitively.
+ */
+function isSignedUrlQuery(params: URLSearchParams): boolean {
+  const keys = new Set([...params.keys()].map(k => k.toLowerCase()));
+  for (const key of keys) {
+    if (/^x-(amz|goog)-/.test(key)) return true;
+  }
+  if (keys.has('signature') && (keys.has('expires') || keys.has('policy') || keys.has('key-pair-id'))) return true;
+  return keys.has('sig') && keys.has('se');
+}
+
+/**
+ * Parse a publisher-supplied link-card image (og:image / twitter:image). Returns the
+ * normalized URL (fragment dropped), or null unless it is an absolute https URL on a real
+ * DNS host that an unfurler can fetch anonymously and cache:
+ *  - no userinfo, no IP literal or bare label;
+ *  - not a signed, expiring link (see isSignedUrlQuery): it expires and the card breaks;
+ *  - no `publish-thumbnails` path segment: artifact thumbnails are owner-only renders and
+ *    must never become a public card (apps/client/server/services/publish/thumbnailUrl.ts).
+ *    Must stay in sync with PUBLISH_THUMBNAIL_PREFIX in
+ *    packages/server-utils/src/utils/publishThumbnails.ts, which common cannot import.
+ * The serve route re-checks the stored value with this same function before emitting it.
+ */
+export function parseShareImageUrl(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > SHARE_IMAGE_URL_MAX_LENGTH) return null;
+  let url: URL;
+  try {
+    url = new URL(trimmed);
+  } catch {
+    return null;
+  }
+  if (url.protocol !== 'https:') return null;
+  if (url.username || url.password) return null;
+  const host = url.hostname;
+  if (host.startsWith('[') || /^\d+(\.\d+){3}$/.test(host)) return null;
+  const labels = host.split('.');
+  if (labels.length < 2 || !/[a-z]/.test(labels[labels.length - 1])) return null;
+  if (isSignedUrlQuery(url.searchParams)) return null;
+  let path: string;
+  try {
+    path = decodeURIComponent(url.pathname).toLowerCase();
+  } catch {
+    return null;
+  }
+  if (path.split('/').includes('publish-thumbnails')) return null;
+  url.hash = '';
+  const normalized = url.href;
+  if (normalized.length > SHARE_IMAGE_URL_MAX_LENGTH) return null;
+  return normalized;
+}
+
+/** A link-card image URL as a caller sends it. No `.transform()` (public request schemas forbid
+ *  one), so write sites store `parseShareImageUrl(value)`, the normalized form. */
+export const ShareImageUrlSchema = z
+  .string()
+  .max(SHARE_IMAGE_URL_MAX_LENGTH)
+  .refine(v => parseShareImageUrl(v) !== null, {
+    message:
+      'shareImageUrl must be an absolute https URL to a publicly reachable image (no signed or expiring links, no artifact thumbnails)',
+  });
+
 // ─── Moderation (abuse reporting + takedown) ───────────────────────
 
 /**
@@ -503,6 +572,9 @@ export const PublishedArtifactSchema = z.object({
 
   title: z.string().min(1).max(200),
   description: z.string().max(1000).optional(),
+  /** Link-card image for shared links; preferred over the deploy default (PUBLISH_SHARE_IMAGE_URL).
+   *  Stored normalized by parseShareImageUrl. */
+  shareImageUrl: ShareImageUrlSchema.optional(),
 
   /** Freeform owner-supplied labels, normalized by normalizePublishTags. Shares a vocabulary
    *  with AppFile tags (see GET /api/publish/tags) so one label means one thing across the app,
@@ -632,6 +704,8 @@ export const UploadUrlRequestSchema = z.object({
   slug: SlugSchema,
   title: z.string().min(1).max(200),
   description: z.string().max(1000).optional(),
+  /** Link-card image for shared links (see parseShareImageUrl). */
+  shareImageUrl: ShareImageUrlSchema.optional(),
   visibility: VisibilitySchema.optional(),
   /** Optional at publish time so a client that already knows its labels - the CLI publish
    *  skill - can set them in the same call instead of a follow-up PATCH. */

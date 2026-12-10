@@ -44,6 +44,10 @@ vi.mock('@bike4mind/database', () => ({
     rememberDecision: (...args: unknown[]) => mockRememberDecision(...args),
   },
 }));
+// The shared abort util imports the repository from its model subpath; hand it the mock above.
+vi.mock('@bike4mind/database/models/billing/AgentExecutionModel', async () => ({
+  agentExecutionRepository: (await import('@bike4mind/database')).agentExecutionRepository,
+}));
 
 vi.mock('@bike4mind/server-utils/websocket/utils', () => ({
   withWebSocketContext: vi.fn(
@@ -1038,13 +1042,8 @@ describe('WebSocket live activity settlement', () => {
     expect(endAgentRunLiveActivity).toHaveBeenCalledWith(execution, { status: 'stopped' }, noopLogger);
   });
 
-  it('reads the run again after setting the flag, so a handoff written in between is still aborted', async () => {
-    const handedOff = {
-      ...baseExecution,
-      status: 'awaiting_subagent',
-      waitingOnChild: { childExecutionId: 'child-1' },
-    };
-    mockFindById.mockResolvedValueOnce({ ...baseExecution, status: 'running' }).mockResolvedValueOnce(handedOff);
+  it('acknowledges an abort of a finished run without writing to it', async () => {
+    mockFindById.mockResolvedValue({ ...baseExecution, status: 'completed' });
     vi.mocked(verifyApiKey).mockRejectedValueOnce(new UnauthorizedError('JWT required'));
     vi.mocked(verifyJwtToken).mockResolvedValueOnce({ id: 'user-1' } as never);
     const handle = func as unknown as (event: unknown, context: unknown, logger: typeof noopLogger) => Promise<unknown>;
@@ -1061,39 +1060,14 @@ describe('WebSocket live activity settlement', () => {
       {} as never,
       noopLogger as never
     );
-    expect(agentExecutionRepository.markAborted).toHaveBeenCalledWith('exec-1');
-    expect(agentExecutionRepository.setAbortFlag).toHaveBeenCalledWith('child-1');
-  });
-
-  it('aborts parked DAG children only while they still hold the status that was read', async () => {
-    mockFindById
-      .mockResolvedValueOnce({ ...baseExecution, status: 'running' })
-      .mockResolvedValueOnce({ ...baseExecution, status: 'awaiting_dag_children', dagSpec: { nodes: [] } });
-    vi.mocked(agentExecutionRepository.findDagChildrenLean).mockResolvedValueOnce([
-      { _id: 'node-pending', status: 'pending' },
-      { _id: 'node-running', status: 'running' },
-    ] as never);
-    vi.mocked(verifyApiKey).mockRejectedValueOnce(new UnauthorizedError('JWT required'));
-    vi.mocked(verifyJwtToken).mockResolvedValueOnce({ id: 'user-1' } as never);
-    const handle = func as unknown as (event: unknown, context: unknown, logger: typeof noopLogger) => Promise<unknown>;
-    await handle(
-      {
-        body: JSON.stringify({
-          accessToken: 'token',
-          action: 'agent_execute',
-          command: 'abort',
-          executionId: 'exec-1',
-        }),
-        requestContext: { connectionId: 'conn-1', domainName: 'example.test', stage: 'test' },
-      } as never,
-      {} as never,
-      noopLogger as never
-    );
-    expect(agentExecutionRepository.setAbortFlag).toHaveBeenCalledWith('node-pending');
-    expect(agentExecutionRepository.setAbortFlag).toHaveBeenCalledWith('node-running');
-    expect(agentExecutionRepository.markAbortedIfStatus).toHaveBeenCalledWith('node-pending', ['pending']);
-    expect(agentExecutionRepository.markAbortedIfStatus).not.toHaveBeenCalledWith('node-running', expect.anything());
-    expect(agentExecutionRepository.markAborted).not.toHaveBeenCalledWith('node-pending');
+    const frames = mockApiGwSend.mock.calls.map(([sent]) => JSON.parse(sent.input.Data.toString()));
+    expect(frames).toContainEqual({
+      action: 'abort_acknowledged',
+      executionId: 'exec-1',
+      backgroundChildrenAborted: 0,
+    });
+    expect(agentExecutionRepository.setAbortFlag).not.toHaveBeenCalled();
+    expect(agentExecutionRepository.markAborted).not.toHaveBeenCalled();
   });
 
   it('aborts parked background children only while they still hold the status that was read', async () => {

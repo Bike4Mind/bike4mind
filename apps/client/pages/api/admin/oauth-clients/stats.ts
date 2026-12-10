@@ -4,7 +4,7 @@ import { ApiKeyScope } from '@bike4mind/common';
 
 const handler = adminApi({
   auth: 'jwtOnly',
-  adminPermissions: { GET: 'support:read' },
+  adminPermissions: { GET: ['support:read', 'identity:manage'] },
   requiredScopes: [ApiKeyScope.ADMIN],
 }).get(async (req, res) => {
   res.status(200).json(await getOAuthClientUsageStats());

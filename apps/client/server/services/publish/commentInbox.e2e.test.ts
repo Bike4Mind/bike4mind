@@ -91,8 +91,20 @@ describe('listCommentInbox (real database)', () => {
       title: 'Title mine',
       url: 'https://app.example.com/p/u/owner/s-mine',
       openCommentCount: 1,
+      sha256Index: null,
     });
     expect(result.hasMore).toBe(false);
+  });
+
+  it("gives each item its page's current version sha", async () => {
+    const sha = 'f'.repeat(64);
+    await page('mine', OWNER, { sha256Index: sha });
+    await comment('mine', { artifactVersionSha: 'a'.repeat(64) });
+
+    const [item] = (await inbox()).items;
+
+    expect(item.page.sha256Index).toBe(sha);
+    expect(item.comment.artifactVersionSha).toBe('a'.repeat(64));
   });
 
   it('does not show an admin the pages of other users', async () => {

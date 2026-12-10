@@ -163,6 +163,11 @@ export const ADMIN_PERMISSION_LABELS: Record<AdminPermissionId, { label: string;
     label: 'Manage organizations',
     description: 'Create organizations, manage their membership and administer Spaces.',
   },
+  'identity:manage': {
+    label: 'Manage identity',
+    description:
+      'View identity providers, OAuth clients and partner signup rules, edit existing OAuth clients and rotate their secrets, and create or edit partner signup rules that grant no credits, subscription, package or organization.',
+  },
   'credits:self_grant': {
     label: 'Self-grant credits',
     description: 'Add credits to their own account without a second admin approving. Super Admins hold it.',

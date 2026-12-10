@@ -1547,6 +1547,8 @@ export type ChatApprovalMode = 'ask' | 'auto' | 'full';
 /** The Settings switch for running shell commands in the macOS sandbox; `available` is false off macOS. */
 export interface ShellSandboxSetting {
   enabled: boolean;
+  /** False until the user chooses; then Approve for me turns the sandbox on and other modes leave it off. */
+  explicit: boolean;
   available: boolean;
 }
 
@@ -1726,6 +1728,11 @@ interface ChatSessionMeta {
   archived?: boolean;
   /** Explicit consent to copy this session and its pages into the rebuildable local index. */
   historyEnabled?: boolean;
+  /**
+   * The Studio production this session directs (the Direct button). Every turn offers the production tools and
+   * carries the director context, as a web notebook with productionCompositionId does. Write-once, at creation.
+   */
+  productionId?: string;
 }
 
 /** A session without its messages - what the sidebar needs, so a long thread is not loaded to list it. */

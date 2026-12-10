@@ -160,3 +160,45 @@ export const updatePartnerSignupRuleSchema = z
 
 export type CreatePartnerSignupRuleInput = z.infer<typeof createPartnerSignupRuleSchema>;
 export type UpdatePartnerSignupRuleInput = z.infer<typeof updatePartnerSignupRuleSchema>;
+
+/**
+ * Rule fields that give a matched account credits, a plan, a package or an org seat. A rule that sets any of
+ * them can be saved only by a full admin; an identity:manage delegate can save a rule without them.
+ * The admin routes (apps/client/pages/api/admin/partner-signup-rules) and the rule form both read this list.
+ */
+export const PARTNER_RULE_FULL_ADMIN_FIELDS = [
+  'signupCredits',
+  'subscription',
+  'grantPackageId',
+  'organizationId',
+] as const;
+export type PartnerRuleFullAdminField = (typeof PARTNER_RULE_FULL_ADMIN_FIELDS)[number];
+
+export const PARTNER_RULE_FULL_ADMIN_FIELD_LABELS: Readonly<Record<PartnerRuleFullAdminField, string>> = {
+  signupCredits: 'signup credits',
+  subscription: 'a subscription',
+  grantPackageId: 'a grant package',
+  organizationId: 'an organization',
+};
+
+type PartnerRuleGrantShape = {
+  signupCredits?: number | null;
+  subscription?: unknown;
+  grantPackageId?: string | null;
+  organizationId?: string | null;
+};
+
+/** The full-admin fields a rule sets; zero credits counts as unset. */
+export function partnerRuleFullAdminFields(rule: PartnerRuleGrantShape): PartnerRuleFullAdminField[] {
+  return PARTNER_RULE_FULL_ADMIN_FIELDS.filter(field =>
+    field === 'signupCredits' ? (rule.signupCredits ?? 0) > 0 : rule[field] != null
+  );
+}
+
+/** Why a non-full-admin cannot save this rule, or null when they can. */
+export function partnerRuleFullAdminReason(rule: PartnerRuleGrantShape): string | null {
+  const fields = partnerRuleFullAdminFields(rule);
+  if (fields.length === 0) return null;
+  const granted = fields.map(field => PARTNER_RULE_FULL_ADMIN_FIELD_LABELS[field]).join(', ');
+  return `Only full administrators can save a partner signup rule that grants ${granted}`;
+}

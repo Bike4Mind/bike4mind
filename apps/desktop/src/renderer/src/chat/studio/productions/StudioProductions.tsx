@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import Alert from '@mui/joy/Alert';
 import Box from '@mui/joy/Box';
 import Button from '@mui/joy/Button';
@@ -44,6 +44,8 @@ import {
   type ProductionsError,
 } from './useProductions';
 import { useRenderJobs } from './useRenderJobs';
+import { DirectButton, useDirectLauncher, type OnDirected } from './DirectButton';
+import { DirectPanel } from './DirectPanel';
 import { BrandKitPanel } from './BrandKitPanel';
 import { BriefPanel } from './BriefPanel';
 import { initialShortFilmBrief, ShortFilmBriefFields, shortFilmCreateFields } from './ShortFilmBriefFields';
@@ -855,6 +857,8 @@ function ExportPanel({
   );
 }
 
+const PLANNING_FIELDSET_STYLE = { border: 0, padding: 0, margin: 0, minWidth: 0 } as const;
+
 function ProductionEditor({
   api,
   id,
@@ -862,6 +866,9 @@ function ProductionEditor({
   onSaved,
   onCopyCreated,
   onExitError,
+  onDirected,
+  onOpenInChat,
+  directorRunning = false,
 }: {
   api: ProductionsApi & ProductionsEditingApi;
   id: string;
@@ -869,12 +876,60 @@ function ProductionEditor({
   onSaved: (summary: ProductionSummary) => void;
   onCopyCreated: (copy: ProductionDetail) => void;
   onExitError: (message: string) => void;
+  onDirected?: OnDirected;
+  onOpenInChat?: (sessionId: string) => void;
+  /** Main reports a turn open in a session directing this production, whether or not its panel is shown. */
+  directorRunning?: boolean;
 }) {
   const production = useProduction(api, id);
   const { detail, refresh } = production;
   const [editsUnsaved, setEditsUnsaved] = useState(false);
   const [unsaveable, setUnsaveable] = useState(false);
   const [leaving, setLeaving] = useState(false);
+  const [directSessionId, setDirectSessionId] = useState<string | null>(null);
+  const [panelRunning, setPanelRunning] = useState(false);
+  const directing = panelRunning || directorRunning;
+  // Bumped once the reload after a director change lands, so the drafts start again from what it saved; saves stay
+  // paused until that reload settles, or a draft typed during the run would overwrite the director's work.
+  const [revision, setRevision] = useState(0);
+  const [syncing, setSyncing] = useState(false);
+  const syncRun = useRef(0);
+  const productionChanged = useCallback(() => {
+    const run = ++syncRun.current;
+    setSyncing(true);
+    void refresh().then(next => {
+      if (run !== syncRun.current) return;
+      setSyncing(false);
+      if (next) setRevision(value => value + 1);
+    });
+  }, [refresh]);
+  const wasDirecting = useRef(directing);
+  useEffect(() => {
+    const was = wasDirecting.current;
+    wasDirecting.current = directing;
+    if (was && !directing) productionChanged();
+  }, [directing, productionChanged]);
+  // Each director tool call re-reads the editor in place; the full reload above waits for the turn to end.
+  const [syncSignal, setSyncSignal] = useState(0);
+  const toolChanged = useCallback(() => {
+    setSyncSignal(value => value + 1);
+    void refresh();
+  }, [refresh]);
+  useEffect(
+    () =>
+      api.onChanged?.(event => {
+        if (event.id === id) toolChanged();
+      }),
+    [api, id, toolChanged]
+  );
+  const planningPaused = directing || syncing;
+  const direct: OnDirected | undefined = onDirected
+    ? async (sessionId, prompt) => {
+        setDirectSessionId(sessionId);
+        await onDirected(sessionId, prompt);
+      }
+    : undefined;
+  const launcher = useDirectLauncher({ productionId: id, onDirected: direct ?? (() => undefined) });
 
   const saved = (next: ProductionDetail | null) => {
     if (next) onSaved(toSummary(next));
@@ -917,6 +972,7 @@ function ProductionEditor({
           {production.saving ? 'Saving...' : production.saveError ? 'Not saved' : 'Saved'}
         </Typography>
       )}
+      {detail && direct && <DirectButton launcher={launcher} disabled={production.saving || panelRunning} />}
     </Stack>
   );
 
@@ -938,9 +994,14 @@ function ProductionEditor({
       </Stack>
     );
   }
-  return (
-    <Stack spacing={2} sx={{ maxWidth: 960, mx: 'auto' }} data-testid="studio-production-editor">
+  const editor = (
+    <Stack spacing={2} sx={{ maxWidth: 960, mx: 'auto', flex: 1, minWidth: 0 }} data-testid="studio-production-editor">
       {header}
+      {directing && (
+        <Typography level="body-xs" sx={{ color: studioColor('text-muted') }} data-testid="studio-production-locked">
+          The director is changing this production; editing resumes when it finishes.
+        </Typography>
+      )}
       <Typography level="body-xs" sx={{ color: studioColor('text-muted'), pl: 5 }}>
         {templateLabel(detail.template)} - {formatSeconds(detail.durationMs)}
       </Typography>
@@ -950,8 +1011,11 @@ function ProductionEditor({
         </Typography>
       )}
       <ProductionWorkspace
+        key={`workspace-${revision}`}
         api={api}
         id={detail.id}
+        lockedByDirector={planningPaused}
+        syncSignal={syncSignal}
         onTimelineSaved={() => void refresh().then(saved)}
         onDirtyChange={setEditsUnsaved}
         onUnsaveableChange={setUnsaveable}
@@ -966,12 +1030,51 @@ function ProductionEditor({
           alignItems: 'start',
         }}
       >
-        <BriefPanel api={api} detail={detail} onSaved={plannedSave} />
-        <BrandKitPanel api={api} detail={detail} onSaved={plannedSave} />
+        {/* A disabled fieldset locks every control inside: the panels remount when the director's change lands, so
+            anything typed during the run would be thrown away. */}
+        <fieldset disabled={planningPaused} style={PLANNING_FIELDSET_STYLE}>
+          <BriefPanel
+            key={`brief-${revision}`}
+            api={api}
+            detail={detail}
+            onSaved={plannedSave}
+            paused={planningPaused}
+          />
+        </fieldset>
+        <fieldset disabled={planningPaused} style={PLANNING_FIELDSET_STYLE}>
+          <BrandKitPanel
+            key={`kit-${revision}`}
+            api={api}
+            detail={detail}
+            onSaved={plannedSave}
+            paused={planningPaused}
+          />
+        </fieldset>
       </Box>
       <ExportPanel api={api} detail={detail} disabled={production.saving || editsUnsaved} />
       {leaving && <LeaveDialog onStay={() => setLeaving(false)} onDiscard={onBack} />}
     </Stack>
+  );
+  if (!directSessionId) return editor;
+  return (
+    <Box
+      sx={{ display: 'flex', flexDirection: { xs: 'column', lg: 'row' }, alignItems: { lg: 'flex-start' }, gap: 2 }}
+      data-testid="studio-production-direct-layout"
+    >
+      {editor}
+      <DirectPanel
+        key={directSessionId}
+        sessionId={directSessionId}
+        onRunningChange={setPanelRunning}
+        onProductionChanged={toolChanged}
+        onClose={() => {
+          setDirectSessionId(null);
+          setPanelRunning(false);
+        }}
+        onOpenInChat={onOpenInChat}
+        onNewDirection={() => void launcher.open({ fresh: true })}
+      />
+    </Box>
   );
 }
 
@@ -1001,7 +1104,19 @@ function LeaveDialog({ onStay, onDiscard }: { onStay: () => void; onDiscard: () 
  * The Studio place's Productions tab: the account's productions, then one opened to edit its shots
  * and timeline, plan its brief and brand kit, and export it. Mirrors web Studio's list-then-editor flow.
  */
-export function StudioProductions({ api = window.b4m.productions }: { api?: ProductionsApi & ProductionsEditingApi }) {
+export function StudioProductions({
+  api = window.b4m.productions,
+  onDirected,
+  onOpenInChat,
+  directingProductionIds,
+}: {
+  api?: ProductionsApi & ProductionsEditingApi;
+  /** Sends a directed session's first turn; the editor shows its chat beside it. Without it there is no Direct. */
+  onDirected?: OnDirected;
+  onOpenInChat?: (sessionId: string) => void;
+  /** Productions with a directed session mid-turn, from main's session statuses. */
+  directingProductionIds?: ReadonlySet<string>;
+}) {
   const auth = useAuthState();
   const accountKey = `${auth?.environment.url ?? ''}:${auth?.user?.id ?? ''}:${auth?.status ?? ''}`;
   const list = useProductionList(api, accountKey);
@@ -1043,6 +1158,9 @@ export function StudioProductions({ api = window.b4m.productions }: { api?: Prod
             setOpenId(copy.id);
           }}
           onExitError={setExitError}
+          onDirected={onDirected}
+          onOpenInChat={onOpenInChat}
+          directorRunning={directingProductionIds?.has(openId) ?? false}
         />
       ) : (
         <ProductionsList

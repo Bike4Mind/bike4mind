@@ -6,6 +6,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
 import { OAUTH_CLIENT_MAX_ROLES, type OAuthClientView } from '@bike4mind/common';
 import { getThemeConfig } from '@client/app/utils/themes';
+import { useUser } from '@client/app/contexts/UserContext';
 
 const api = vi.hoisted(() => ({
   fetchOAuthClientRoles: vi.fn(),
@@ -51,7 +52,12 @@ const renderSection = () => {
 const pickReason = (modal: 'add' | 'remove') =>
   fireEvent.click(screen.getByTestId(`oauth-client-role-${modal}-modal-reason-input-preset-0`));
 
+type CurrentUser = ReturnType<typeof useUser.getState>['currentUser'];
+const signInAs = (user: { isAdmin: boolean; adminPermissions?: string[] }) =>
+  useUser.setState({ currentUser: user as CurrentUser });
+
 beforeEach(() => {
+  signInAs({ isAdmin: true });
   for (const fn of [...Object.values(api), toast.success, toast.error, onClose]) vi.mocked(fn).mockReset();
   api.fetchOAuthClientRoles.mockResolvedValue({
     roles: [admin, viewer],
@@ -197,5 +203,38 @@ describe('OAuthClientRolesSection', () => {
     await waitFor(() => expect(toast.error).toHaveBeenCalledWith('gone'));
     fireEvent.click(screen.getByTestId('oauth-client-role-remove-modal-cancel-btn'));
     await waitFor(() => expect(screen.queryByTestId('oauth-client-role-remove-modal')).not.toBeInTheDocument());
+  });
+});
+
+describe('OAuthClientRolesSection for a delegated admin', () => {
+  const expectBlocked = (control: HTMLElement) => {
+    expect(control.closest('[data-testid="admin-missing-permission-action"]')?.getAttribute('aria-label')).toBe(
+      'Missing permission: settings:manage'
+    );
+  };
+
+  it('blocks add and remove for identity:manage alone', async () => {
+    signInAs({ isAdmin: false, adminPermissions: ['identity:manage'] });
+    renderSection();
+    const add = screen.getByTestId('oauth-client-role-add-btn');
+    expectBlocked(add);
+    expect(add).toBeDisabled();
+
+    fireEvent.click(await screen.findByTestId('oauth-client-role-actions-admin'));
+    const remove = await screen.findByTestId('oauth-client-role-remove-admin');
+    expect(remove.getAttribute('aria-disabled')).toBe('true');
+    expectBlocked(remove);
+  });
+
+  it('enables add and remove with settings:manage', async () => {
+    signInAs({ isAdmin: false, adminPermissions: ['settings:manage'] });
+    renderSection();
+    await screen.findByTestId('oauth-client-role-row-admin');
+    expect(screen.getByTestId('oauth-client-role-add-btn')).toBeEnabled();
+
+    fireEvent.click(await screen.findByTestId('oauth-client-role-actions-admin'));
+    expect((await screen.findByTestId('oauth-client-role-remove-admin')).getAttribute('aria-disabled')).not.toBe(
+      'true'
+    );
   });
 });

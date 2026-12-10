@@ -112,6 +112,7 @@ import {
   PublishedPageUploadResourceSchema,
 } from '@bike4mind/common';
 import { HTTPError } from '@bike4mind/server-utils/utils/errors';
+import { PAGE_DETAIL_MAX_VERSIONS } from '@client/server/publish/publishedPageResource';
 import {
   ApiKeyScope,
   BILLING_ORGANIZATION_UNAVAILABLE_ERROR_CODE,
@@ -412,6 +413,41 @@ describe('published-pages routes', () => {
       source: { kind: 'bundle', artifact_id: 'art1', artifact_type: 'html' },
     });
     expect(JSON.stringify(body)).not.toMatch(/s1|f1|session|fab_?file/i);
+  });
+
+  it('lists stored versions newest first, and none when the doc has no history', async () => {
+    const [v1, v2] = ['c'.repeat(64), 'd'.repeat(64)];
+    const version = (sha256Index: string, day: number) => ({
+      sha256Index,
+      publishedAt: new Date(Date.UTC(2026, 9, day)),
+      publishedBy: 'u1',
+      size: { totalBytes: day * 10, fileCount: day },
+    });
+    mockGetPage.mockResolvedValueOnce({
+      artifact: { ...PAGE_DOC, sha256Index: v2, versions: [version(v1, 1), version(v2, 2)] },
+      isManager: true,
+    });
+    const body = (await getPage())._getJSONData();
+    expect(PublishedPageDetailSchema.safeParse(body).success).toBe(true);
+    expect(body.versions).toEqual([
+      { sha256_index: v2, published_at: '2026-10-02T00:00:00.000Z', size_bytes: 20, file_count: 2 },
+      { sha256_index: v1, published_at: '2026-10-01T00:00:00.000Z', size_bytes: 10, file_count: 1 },
+    ]);
+    expect(JSON.stringify(body.versions)).not.toContain('u1');
+    expect((await getPage())._getJSONData().versions).toEqual([]);
+  });
+
+  it('caps versions at the newest PAGE_DETAIL_MAX_VERSIONS', async () => {
+    const history = Array.from({ length: PAGE_DETAIL_MAX_VERSIONS + 5 }, (_, i) => ({
+      sha256Index: i.toString(16).padStart(64, '0'),
+      publishedAt: new Date(Date.UTC(2026, 0, 1, 0, i)),
+      size: { totalBytes: 1, fileCount: 1 },
+    }));
+    mockGetPage.mockResolvedValueOnce({ artifact: { ...PAGE_DOC, versions: history }, isManager: true });
+    const { versions } = (await getPage())._getJSONData() as { versions: { sha256_index: string }[] };
+    expect(versions).toHaveLength(PAGE_DETAIL_MAX_VERSIONS);
+    expect(versions[0].sha256_index).toBe(history.at(-1)!.sha256Index);
+    expect(versions.at(-1)!.sha256_index).toBe(history[5].sha256Index);
   });
 
   it('reports the artifact type of a doc built through the real model', async () => {
