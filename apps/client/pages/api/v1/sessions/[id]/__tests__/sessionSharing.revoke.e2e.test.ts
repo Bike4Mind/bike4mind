@@ -168,4 +168,63 @@ describe('session share link revoke (real mongod)', () => {
     expect(stored.revokedAt ?? null).toBeNull();
     expect(await canViewInvite(holder, stored)).toBe('denied');
   });
+
+  it('revoking the same invite twice is 204 both times and keeps the first revokedAt', async () => {
+    const { owner, id, inviteId } = await ownerHolderAndLink();
+    const args = { validatedParams: { id, invite_id: inviteId } };
+
+    expect((await call(inviteHandler, 'DELETE', owner, args)).statusCode).toBe(204);
+    const first = (await inviteRepository.findById(inviteId))!.revokedAt;
+    expect(first).toBeInstanceOf(Date);
+
+    expect((await call(inviteHandler, 'DELETE', owner, args)).statusCode).toBe(204);
+    expect((await inviteRepository.findById(inviteId))!.revokedAt).toEqual(first);
+  });
+
+  it('a non-owner with a share grant on the session can revoke its invite', async () => {
+    const { id, inviteId } = await ownerHolderAndLink();
+    const sharerDoc = await User.create({ username: 'sharer', name: 'Sharer', email: 'sharer@example.com' });
+    const sharer = (await User.findById(sharerDoc.id))!;
+    await Session.updateOne({ _id: id }, { $set: { users: [{ userId: sharer.id, permissions: ['read', 'share'] }] } });
+
+    const revoked = await call(inviteHandler, 'DELETE', sharer, { validatedParams: { id, invite_id: inviteId } });
+    expect(revoked.statusCode).toBe(204);
+    expect((await inviteRepository.findById(inviteId))!.remaining).toBe(0);
+  });
+
+  it('pages status=pending invites across two cursor pages without duplicates or other statuses', async () => {
+    const { owner, id } = await ownerHolderAndLink();
+    const makeInvite = async (recipients: { pending: string[]; accepted: string[] }) => {
+      const res = await call(invitesHandler, 'POST', owner, {
+        validated: { permissions: ['read'] },
+        validatedParams: { id },
+      });
+      const inviteId = res._getJSONData().id as string;
+      await Invite.updateOne({ _id: inviteId }, { $set: { recipients } });
+      return inviteId;
+    };
+    const pending = [
+      await makeInvite({ pending: ['a@example.com'], accepted: [] }),
+      await makeInvite({ pending: ['b@example.com'], accepted: [] }),
+      await makeInvite({ pending: ['c@example.com'], accepted: [] }),
+    ];
+    await makeInvite({ pending: [], accepted: ['d@example.com'] });
+
+    const list = async (cursor?: string) =>
+      (
+        await call(invitesHandler, 'GET', owner, {
+          validatedQuery: { limit: 2, status: 'pending', ...(cursor && { cursor }) },
+          validatedParams: { id },
+        })
+      )._getJSONData();
+    const page1 = await list();
+    expect(page1.data).toHaveLength(2);
+    expect(page1.next_cursor).toEqual(expect.any(String));
+    const page2 = await list(page1.next_cursor);
+    expect(page2.next_cursor).toBeNull();
+
+    const ids = [...page1.data, ...page2.data].map((i: { id: string }) => i.id);
+    expect(ids).toHaveLength(3);
+    expect([...ids].sort()).toEqual([...pending].sort());
+  });
 });
