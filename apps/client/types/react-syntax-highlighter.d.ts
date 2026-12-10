@@ -4,7 +4,7 @@
  * The package ships JS-only for /dist/cjs with no companion .d.ts, and
  * @types/react-syntax-highlighter types only the root entry — so a
  * `from 'react-syntax-highlighter/dist/cjs'` import trips TS7016 under `tsc`
- * (seen when the optihashi package type-checks apps/client files through its
+ * (seen when a premium overlay package type-checks apps/client files through its
  * @client/* paths). Re-export the root types for that sub-path to suppress it.
  *
  * Do NOT also declare `/dist/cjs/styles/prism`: @types already types the styles
