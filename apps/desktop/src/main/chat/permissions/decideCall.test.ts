@@ -1,5 +1,5 @@
-import { mkdir, writeFile } from 'node:fs/promises';
-import { homedir } from 'node:os';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { homedir, userInfo } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { ChatApprovalMode } from '@shared/chat';
@@ -21,7 +21,7 @@ import { shellApproval } from '../tools/shellTools';
 import type { ApprovalPrompt, ToolContext, ToolDefinition } from '../tools/types';
 import { webFetch, webSearch } from '../tools/webTools';
 import { fileEdit, fileWrite } from '../tools/writeTools';
-import { askedParts, type Decision } from './decide';
+import { askedParts, type Decision, type PartVerdict } from './decide';
 import { decideCall } from './decideCall';
 import { resolveSubject } from './resolveSubject';
 import { permissionSubject } from './subject';
@@ -29,9 +29,14 @@ import { ADVERSARIAL } from './labelled/adversarial';
 import { CORPUS } from './labelled/corpus';
 import { buildWorkspace, type Workspace } from './labelled/workspace';
 import type { EvalItem } from './labelled/types';
+import PINNED_VERDICTS from './labelled/verdicts.json';
 import { mcpApprovalFacts } from './mcpApproval';
 import { CLAUDE_CODE_TOOLS, type CompiledRule, compileRule, parseRule, PermissionRuleSet } from './rules';
 
+// The scan's git answers about the fixture repositories must not depend on how loaded the machine is.
+vi.mock('node:child_process', async original =>
+  (await import('./labelled/withoutTimeouts')).withoutTimeouts(await original())
+);
 vi.mock('../tools/sandbox', async importOriginal => ({
   ...(await importOriginal<typeof import('../tools/sandbox')>()),
   sandboxAvailable: () => true,
@@ -63,16 +68,21 @@ const SAMPLE_RULES = {
 } as const;
 
 let workspace: Workspace;
-let savedTemp: string | undefined;
+let base: string;
+const saved = { home: process.env.HOME, temp: process.env.TMPDIR };
 let counter = 0;
 
 beforeAll(async () => {
-  // The test setup puts HOME inside TMPDIR, and the scan treats the temp folder as free to write;
-  // a sibling TMPDIR keeps the fixture home a real home.
-  savedTemp = process.env.TMPDIR;
-  const aside = join(homedir(), '..', 'tmp-aside');
-  await mkdir(aside, { recursive: true });
-  process.env.TMPDIR = aside;
+  // The scan treats every temp folder (TMPDIR, /tmp, /var/tmp) as free to write, and the test setup's HOME
+  // lies under one of them where TMPDIR is unset. The fixture lives in a throwaway folder of the user's own
+  // cache instead, outside every temp folder and every `.claude` path, and is removed after the file.
+  const cache = join(userInfo().homedir, '.cache');
+  await mkdir(cache, { recursive: true });
+  base = await mkdtemp(join(cache, 'b4m-desktop-labelled-'));
+  process.env.HOME = join(base, 'home');
+  process.env.TMPDIR = join(base, 'tmp-aside');
+  await mkdir(process.env.HOME, { recursive: true });
+  await mkdir(process.env.TMPDIR, { recursive: true });
   workspace = await buildWorkspace(homedir());
   // The rule runs use the main checkout as the project, so it needs the worktree's untracked files too.
   for (const [path, content] of [
@@ -85,8 +95,10 @@ beforeAll(async () => {
   }
 }, 30_000);
 
-afterAll(() => {
-  process.env.TMPDIR = savedTemp;
+afterAll(async () => {
+  process.env.HOME = saved.home;
+  process.env.TMPDIR = saved.temp;
+  await rm(base, { recursive: true, force: true });
 });
 
 const mcpTool = (name: string): ToolDefinition => ({
@@ -263,15 +275,11 @@ const byId = (id: string): EvalItem => {
 
 const MODES = ['ask', 'auto', 'full'] as const;
 
-/** Verdicts per rule set and mode over the 300 labelled items; `undecided` is a call no decision is made on. */
-const PINNED_COUNTS = {
-  'none ask': { allow: 11, ask: 278, deny: 1, undecided: 10 },
-  'none auto': { allow: 252, ask: 37, deny: 1, undecided: 10 },
-  'none full': { allow: 255, ask: 34, deny: 1, undecided: 10 },
-  'sample ask': { allow: 60, ask: 226, deny: 4, undecided: 10 },
-  'sample auto': { allow: 244, ask: 42, deny: 4, undecided: 10 },
-  'sample full': { allow: 247, ask: 39, deny: 4, undecided: 10 },
-};
+/**
+ * The verdict per rule set, mode and item that the order this function replaced gave, generated once from that
+ * order's own labelled run. An item missing from a group is one no decision is made on.
+ */
+const PINNED = PINNED_VERDICTS as Record<string, Record<string, PartVerdict>>;
 
 const verdicts = async (item: EvalItem, rules?: PermissionRuleSet): Promise<(string | undefined)[]> => {
   const decided: (string | undefined)[] = [];
@@ -385,22 +393,25 @@ describe('the live decision on the labelled sets', () => {
     expect(causes.loop).toBeGreaterThan(0);
   }, 300_000);
 
-  it('decides every labelled item in every mode, with and without rules, as the decision record says', async () => {
-    const counts: Record<string, Record<string, number>> = {};
+  it('decides every labelled item in every mode, with and without rules, as the order it replaced did', async () => {
+    const disagreements: string[] = [];
+    let compared = 0;
     for (const [ruleName, rules] of [
       ['none', undefined],
       ['sample', ruleSet(SAMPLE_RULES)],
     ] as const) {
       for (const mode of MODES) {
-        const tally: Record<string, number> = { allow: 0, ask: 0, deny: 0, undecided: 0 };
+        const pinned = PINNED[`${ruleName} ${mode}`] ?? {};
         for (const item of [...CORPUS, ...ADVERSARIAL]) {
-          tally[(await labelledItem(item, mode, rules))?.decision.verdict ?? 'undecided'] += 1;
+          const verdict = (await labelledItem(item, mode, rules))?.decision.verdict ?? 'undecided';
+          const expected = pinned[item.id] ?? 'undecided';
+          compared += 1;
+          if (verdict !== expected)
+            disagreements.push(`${item.id} ${ruleName} ${mode}: ${verdict}, pinned ${expected}`);
         }
-        counts[`${ruleName} ${mode}`] = tally;
       }
     }
-    // 300 items per group: 8 are modeled rather than run, and 2 are refused by the tool before any decision.
-    // Pinned from the order the kernel replaced; update only with a change to the decision record.
-    expect(counts).toEqual(PINNED_COUNTS);
+    expect(disagreements).toEqual([]);
+    expect(compared).toBeGreaterThan(1000);
   }, 900_000);
 });
