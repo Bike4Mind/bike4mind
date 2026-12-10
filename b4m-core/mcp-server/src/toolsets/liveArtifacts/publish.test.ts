@@ -413,7 +413,10 @@ describe('publish_live_artifact: transfers', () => {
       result: { public_id: PUBLIC_ID, verified: false, sha256_index: sha(bytes) },
       note: expect.stringContaining('The page is published'),
     });
-    expect(dep.page()!.files.get('index.html')!.bytes).toEqual(bytes);
+    // Compare by hash: toEqual walks a 4 MiB array element by element and can outrun the test timeout.
+    const stored = dep.page()!.files.get('index.html')!.bytes;
+    expect(stored.byteLength).toBe(bytes.byteLength);
+    expect(sha(stored)).toBe(sha(bytes));
     expect(dep.writes.filter(op => op === 'finalizePublishedPage')).toHaveLength(1);
     expect(fetchImpl).toHaveBeenCalledOnce();
     expect((res.content as { text: string }[]).map(item => item.text).join(' ')).not.toMatch(
