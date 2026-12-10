@@ -45,8 +45,9 @@ import { isCommonSignupFingerprint } from '@bike4mind/server-utils/auth/commonFi
  * or anonymous-IP network, or an earlier signup on the IP that shares this one's JA4, mailbox or
  * (non-consumer) mail domain, has already spent credits or was deleted. On a shared-egress network
  * (relay or mobile carrier, sharedEgressAsns.ts) only SHARED_EGRESS_CORROBORATIONS count, since the
- * rest are common there: an uncommon shared JA4, a deleted or blocked sibling, or a sibling that
- * signed up within SIBLING_LOCKSTEP_MS of this one. The hosting ASN threshold does not apply there.
+ * rest are common there: an uncommon shared JA4, a shared mailbox, a deleted or blocked sibling, or
+ * a sibling that signed up within SIBLING_LOCKSTEP_MS of this one. The hosting ASN threshold does
+ * not apply there.
  */
 
 const MINUTE_MS = 60_000;

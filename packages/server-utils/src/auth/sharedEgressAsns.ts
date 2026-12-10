@@ -36,12 +36,13 @@ export function sharedEgressKindOf(asn: number | null | undefined): SharedEgress
 
 /**
  * The only signals that corroborate a same-IP signup burst on a shared-egress network: an uncommon
- * shared JA4 or lockstep timing ties the accounts beyond the IP, and a blocked or deleted account on
- * the IP is an outcome rare enough there to count. Read by the signup network burst policy
- * (apps/client/server/auth/signupNetworkAlerts.ts) and its replay.
+ * shared JA4, a shared mailbox or lockstep timing ties the accounts beyond the IP, and a blocked or
+ * deleted account on the IP is an outcome rare enough there to count. Read by the signup network
+ * burst policy (apps/client/server/auth/signupNetworkAlerts.ts) and its replay.
  */
 export const SHARED_EGRESS_CORROBORATIONS = [
   'sharedJa4',
+  'sharedMailbox',
   'siblingBlocked',
   'siblingDeleted',
   'siblingLockstep',

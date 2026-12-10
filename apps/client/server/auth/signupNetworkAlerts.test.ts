@@ -814,13 +814,13 @@ describe('signup network burst policy v3 on shared-egress networks', () => {
       counts: ipOnly,
       hosting: true,
       thresholds: THRESHOLDS,
-      corroboration: ['siblingSpent', 'sharedMailbox', 'sharedMailDomain'],
+      corroboration: ['siblingSpent', 'sharedMailDomain'],
       sharedEgress: 'carrier',
     });
     expect(bursts).toEqual([]);
   });
 
-  it.each(['sharedJa4', 'siblingBlocked', 'siblingDeleted', 'siblingLockstep'] as const)(
+  it.each(['sharedJa4', 'sharedMailbox', 'siblingBlocked', 'siblingDeleted', 'siblingLockstep'] as const)(
     'fires on a carrier pair corroborated by %s',
     signal => {
       const bursts = evaluateSignupNetworkBursts({
