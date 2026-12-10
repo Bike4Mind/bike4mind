@@ -123,7 +123,10 @@ export interface DecisionInput {
   parts: readonly DecisionPart[];
   /** The same effectful call was repeated: Approve for me withdraws its own cover. */
   looping?: boolean;
-  /** The signed-in site this call acts on is named in text the user typed in this chat. */
+  /**
+   * The signed-in site this call acts on is named in text the user typed in this chat, and acting on it
+   * is the call's only reason to ask. The waiver covers a part whose one guarded effect is `identity`.
+   */
   namedSite?: boolean;
 }
 
@@ -179,12 +182,16 @@ function decideEffect(part: DecisionPart, effect: Effect, input: DecisionInput):
   }
   if (input.mode === 'auto' && effect !== 'read' && input.looping) return { verdict: 'ask', step: 'loop', effect };
   // Acting on a signed-in site the user named runs in Approve for me; only the repeat-call guard above still asks.
-  if (input.mode === 'auto' && effect === 'identity' && input.namedSite) {
+  if (input.mode === 'auto' && effect === 'identity' && input.namedSite && onlyIdentity(part)) {
     return { verdict: 'allow', step: 'named-site', effect };
   }
   const answer = MODE_TABLE[effect][input.mode];
   return { verdict: answer, step: 'mode', effect };
 }
+
+/** A part whose effects beyond its base read or write are `identity` alone. */
+const onlyIdentity = (part: DecisionPart): boolean =>
+  part.effects.every(effect => effect === 'identity' || effect === 'read' || effect === 'write');
 
 function decidePart(part: DecisionPart, input: DecisionInput): PartDecision {
   const named = { id: part.id, kind: part.kind, ...(part.index !== undefined ? { index: part.index } : {}) };

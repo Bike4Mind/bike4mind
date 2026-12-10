@@ -93,7 +93,9 @@ export function decideCall(call: CallToDecide): CallDecision {
     mode,
     parts,
     looping: stuck,
-    namedSite: Boolean(prompt?.namedSite),
+    // As on the card: the waiver applies only where the signed-in site is the prompt's one reason to ask.
+    namedSite:
+      Boolean(prompt?.namedSite) && prompt?.reasonCodes?.length === 1 && prompt.reasonCodes[0] === 'signed-in-site',
   });
   return { decision, parts, verdict, floor, partRules, perPart, standing, stuck };
 }

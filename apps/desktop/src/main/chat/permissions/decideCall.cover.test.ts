@@ -74,3 +74,26 @@ describe('decideCall: cover for single sub-commands', () => {
     expect(decide({ ...PROMPT, askInAuto: true }).decision.verdict).toBe('ask');
   });
 });
+
+describe('decideCall: a signed-in site the user named', () => {
+  const browse = (reasonCodes: ApprovalPrompt['reasonCodes']) =>
+    decideCall({
+      name: 'browser_click',
+      prompt: { detail: 'click', key: 'click', namedSite: 'example.com', reasonCodes, effects: ['identity'] },
+      subject: { tool: 'browser_click' } as unknown as PermissionSubject,
+      rules: undefined,
+      command: undefined,
+      mode: 'auto',
+      looping: false,
+      gate,
+      sessionId: 's',
+    }).decision;
+
+  it('waives the card when the signed-in site is its only reason', () => {
+    expect(browse(['signed-in-site']).verdict).toBe('allow');
+  });
+
+  it('keeps the card when the prompt carries another reason beside it', () => {
+    expect(browse(['signed-in-site', 'sandbox-escape']).verdict).toBe('ask');
+  });
+});
