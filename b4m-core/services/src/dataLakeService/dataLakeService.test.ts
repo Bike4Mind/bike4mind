@@ -354,7 +354,8 @@ describe('assertLakeAccess - hardcoded fallback lakes (no backing document)', ()
       });
       expect(resolved.id).toBe(fixtureLake.id);
     } finally {
-      DATA_LAKES.splice(DATA_LAKES.indexOf(fixtureLake), 1);
+      const idx = DATA_LAKES.indexOf(fixtureLake);
+      if (idx !== -1) DATA_LAKES.splice(idx, 1);
     }
   });
 

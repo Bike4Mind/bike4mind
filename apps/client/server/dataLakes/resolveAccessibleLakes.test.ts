@@ -94,7 +94,8 @@ describe('resolveAccessibleLakes', () => {
       // what the caller holds - an entitlement-gated registry lake needs no tag.
       expect(lakes.map(l => l.id)).toContain(fixtureLake.id);
     } finally {
-      DATA_LAKES.splice(DATA_LAKES.indexOf(fixtureLake), 1);
+      const idx = DATA_LAKES.indexOf(fixtureLake);
+      if (idx !== -1) DATA_LAKES.splice(idx, 1);
     }
   });
 
