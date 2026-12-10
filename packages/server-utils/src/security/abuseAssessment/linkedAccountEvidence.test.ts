@@ -6,21 +6,26 @@ vi.mock('@bike4mind/database', () => ({
   usageEventRepository: {},
   userRepository: {},
 }));
-vi.mock('@bike4mind/services', () => ({ userService: {} }));
+vi.mock('@bike4mind/services', () => ({
+  // A device's key is its user agent here; the real normalization is userService's to test.
+  userService: { deviceKeysOf: (devices: { userAgent: string }[]) => [...new Set(devices.map(d => d.userAgent))] },
+}));
 vi.mock('../../billing/linkedAccounts', () => ({ findLinkedAccounts: vi.fn() }));
 vi.mock('../autoContainment/deviceLinkEvaluation', () => ({
   DEFAULT_DEVICE_LINK_CONFIG: { windowHours: 168, commonNetworks: 5 },
   evaluateDeviceLinks: vi.fn(),
   liveDeviceLinkReaders: {},
+  measureDeviceNetworkSpread: vi.fn(),
 }));
 vi.mock('../autoContainment/config', () => ({ loadAutoContainmentConfig: vi.fn() }));
 
 import type { LinkedAccount } from '../../billing/linkedAccounts';
 import { loadDeviceLinkAccounts } from '@bike4mind/database';
 import { loadAutoContainmentConfig } from '../autoContainment/config';
-import { evaluateDeviceLinks } from '../autoContainment/deviceLinkEvaluation';
+import { evaluateDeviceLinks, measureDeviceNetworkSpread } from '../autoContainment/deviceLinkEvaluation';
 import {
   buildLinkedAccountEvidence,
+  groupMembersByDevice,
   liveLinkedAccountEvidenceDeps,
   type LinkedAccountEvidenceDeps,
 } from './linkedAccountEvidence';
@@ -86,6 +91,8 @@ function makeDeps(overrides: Partial<LinkedAccountEvidenceDeps> = {}): LinkedAcc
         ],
         ['u2', [{ blockedUserId: 'banned-1', hoursApart: 30 }]],
       ]),
+    // An id outside the summarized accounts is not counted.
+    membersSharingDevices: async () => [['u1', 'u2', 'outsider']],
     now: () => NOW,
     ...overrides,
   };
@@ -100,7 +107,7 @@ describe('buildLinkedAccountEvidence', () => {
     );
     expect(evidence).toMatchObject({
       source: 'linkedAccounts',
-      version: 2,
+      version: 3,
       memberCount: 2,
       memberRefs: ['acct_1', 'acct_2'],
     });
@@ -113,6 +120,8 @@ describe('buildLinkedAccountEvidence', () => {
       landedOnBlockedAccountNotebook: true,
       sameDeviceBannedAccounts: 1,
       hoursToBannedSameDeviceAccount: 27,
+      maxAccountsOnOneDevice: 2,
+      accountsOnSharedDevice: 2,
       maxSettlementOverHoldRatio: 40,
       maxSettlementOverHoldCredits: 3_900,
       oauthSignups: 1,
@@ -125,13 +134,18 @@ describe('buildLinkedAccountEvidence', () => {
     const evidence = await buildLinkedAccountEvidence(
       ['u1', 'u2'],
       id => id,
-      makeDeps({ bannedDeviceLinks: async () => Promise.reject(new Error('read down')) })
+      makeDeps({
+        bannedDeviceLinks: async () => Promise.reject(new Error('read down')),
+        membersSharingDevices: async () => Promise.reject(new Error('read down')),
+      })
     );
     expect(signalsOf(evidence)).toMatchObject({
       maxSameSignupIpAccounts: 2,
       sameCardAccounts: 1,
       sameDeviceBannedAccounts: null,
       hoursToBannedSameDeviceAccount: null,
+      maxAccountsOnOneDevice: null,
+      accountsOnSharedDevice: null,
     });
   });
 
@@ -144,17 +158,35 @@ describe('buildLinkedAccountEvidence', () => {
         findLinkedAccounts: async () => [],
         largestSettlementOverHold: async () => ({}),
         bannedDeviceLinks: async () => new Map(),
+        membersSharingDevices: async () => [],
       })
     );
     expect(signalsOf(evidence)).toMatchObject({
       maxSameSignupIpAccounts: 0,
       sameDeviceBannedAccounts: 0,
+      maxAccountsOnOneDevice: 0,
+      accountsOnSharedDevice: 0,
       hoursToBannedSameDeviceAccount: null,
       hoursToBlockedSignupIpAccount: null,
       landedOnOtherAccountNotebook: false,
       maxSettlementOverHoldRatio: null,
       maxSettlementOverHoldCredits: null,
     });
+  });
+
+  it('counts the largest group on one device and every account on any shared device', async () => {
+    const ids = Array.from({ length: 13 }, (_, index) => `u${index + 1}`);
+    const evidence = await buildLinkedAccountEvidence(
+      ids,
+      id => id,
+      makeDeps({
+        findSignupLinkFacts: async requested => requested.map(id => fact({ id })),
+        findLinkedAccounts: async () => [],
+        membersSharingDevices: async requested => [requested.slice(0, 8), ['u9', 'u10']],
+      })
+    );
+    // Only the summarized accounts (ABUSE_ASSESSMENT_MAX_ACCOUNTS) are read.
+    expect(signalsOf(evidence)).toMatchObject({ maxAccountsOnOneDevice: 8, accountsOnSharedDevice: 10 });
   });
 
   it('returns null for a detection with no accounts', async () => {
@@ -190,5 +222,70 @@ describe('liveLinkedAccountEvidenceDeps.bannedDeviceLinks', () => {
       { windowHours: 168, commonNetworks: 7 },
       expect.anything()
     );
+  });
+});
+
+describe('groupMembersByDevice', () => {
+  const members = [
+    { userId: 'a', deviceKeys: ['rare', 'stock'] },
+    { userId: 'b', deviceKeys: ['rare', 'stock'] },
+    { userId: 'c', deviceKeys: ['stock', 'own'] },
+  ];
+
+  it('groups the accounts on each device two or more of them share', () => {
+    expect(groupMembersByDevice(members, () => false)).toEqual(
+      new Map([
+        ['rare', ['a', 'b']],
+        ['stock', ['a', 'b', 'c']],
+      ])
+    );
+  });
+
+  it('drops a common device, which says nothing about ownership', () => {
+    expect(groupMembersByDevice(members, key => key === 'stock')).toEqual(new Map([['rare', ['a', 'b']]]));
+  });
+});
+
+describe('liveLinkedAccountEvidenceDeps.membersSharingDevices', () => {
+  const configWith = (deviceLinkCommonNetworks: number) =>
+    ({ deviceLinkCommonNetworks }) as unknown as Awaited<ReturnType<typeof loadAutoContainmentConfig>>;
+  const row = (userId: string, ...userAgents: string[]) =>
+    ({
+      userId,
+      devices: userAgents.map(userAgent => ({ userAgent, screenResolution: null, devicePixelRatio: null })),
+    }) as unknown as Awaited<ReturnType<typeof loadDeviceLinkAccounts>>[number];
+
+  it('measures only shared devices and keeps those below the configured common-network threshold', async () => {
+    vi.mocked(loadAutoContainmentConfig).mockResolvedValueOnce(configWith(5));
+    vi.mocked(loadDeviceLinkAccounts).mockResolvedValueOnce([
+      row('u1', 'rare', 'stock', 'own'),
+      row('u2', 'rare', 'stock'),
+      row('u3', 'rare'),
+    ]);
+    vi.mocked(measureDeviceNetworkSpread).mockResolvedValueOnce(
+      new Map([
+        ['rare', 1],
+        ['stock', 5],
+      ])
+    );
+
+    const groups = await liveLinkedAccountEvidenceDeps.membersSharingDevices(['u1', 'u2', 'u3']);
+
+    expect(groups).toEqual([['u1', 'u2', 'u3']]);
+    expect(measureDeviceNetworkSpread).toHaveBeenLastCalledWith(
+      expect.any(Array),
+      new Set(['rare', 'stock']),
+      5,
+      expect.anything()
+    );
+  });
+
+  it('reads no baseline when no device is shared', async () => {
+    vi.mocked(loadAutoContainmentConfig).mockResolvedValueOnce(configWith(5));
+    vi.mocked(loadDeviceLinkAccounts).mockResolvedValueOnce([row('u1', 'a'), row('u2', 'b')]);
+    vi.mocked(measureDeviceNetworkSpread).mockClear();
+
+    expect(await liveLinkedAccountEvidenceDeps.membersSharingDevices(['u1', 'u2'])).toEqual([]);
+    expect(measureDeviceNetworkSpread).not.toHaveBeenCalled();
   });
 });
