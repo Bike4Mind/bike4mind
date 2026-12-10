@@ -80,6 +80,7 @@ import {
   MCP_API_KEY_RATE_LIMIT_DEFAULTS,
   MCP_API_KEY_SCOPES,
   MCP_OPT_IN_API_KEY_SCOPES,
+  isBuiltInApiKeyScope,
   type ApiKeyExposureCeiling,
 } from '@bike4mind/common';
 import {
@@ -130,7 +131,6 @@ const RESOURCE_LABELS: Record<string, string> = {
   projects: 'Projects',
   ai: 'AI',
   'marketing-reports': 'Marketing Reports',
-  optihashi: 'OptiHashi',
   me: 'Account',
   'api-keys': 'API Keys',
 };
@@ -149,6 +149,14 @@ const humanize = (s: string) =>
     .split('-')
     .map(w => w.charAt(0).toUpperCase() + w.slice(1))
     .join(' ');
+
+// A contributed row names its product in a "<Product>: <Action>" label, which keeps the
+// product's own casing that humanize() would lose.
+const contributedResourceLabel = (scope: ApiKeyScopeOption): string | undefined => {
+  if (isBuiltInApiKeyScope(scope.value)) return undefined;
+  const sep = scope.label.indexOf(': ');
+  return sep > 0 ? scope.label.slice(0, sep).trim() || undefined : undefined;
+};
 
 interface ScopeGroup {
   resource: string;
@@ -178,7 +186,7 @@ const buildScopeModel = (scopes: ApiKeyScopeOption[]): ScopeModel => {
     if (!groups.has(resource)) {
       groups.set(resource, {
         resource,
-        resourceLabel: RESOURCE_LABELS[resource] ?? humanize(resource),
+        resourceLabel: RESOURCE_LABELS[resource] ?? contributedResourceLabel(scope) ?? humanize(resource),
         scopes: [],
       });
     }
@@ -257,11 +265,12 @@ function NewKeyModal({ open, onClose, onSuccess }: NewKeyModalProps) {
   const [expirationDays, setExpirationDays] = useState<string>('never');
   const [editedRateLimits, setEditedRateLimits] = useState({ requestsPerMinute: false, requestsPerDay: false });
 
-  // Opti access can resolve after mount (entitlement fetch) or be revoked mid-session, so
-  // re-seed the selection whenever the offered scopes change: a preset selection follows
-  // its preset into the new model, and a custom one keeps the user's picks minus any scope
-  // no longer offered, so a hidden scope can't be submitted. An MCP or functions-only selection is kept
-  // as is: the functions scopes sit outside the offered model, and no MCP scope is gated.
+  // Scope access (a contributed row's requiredEntitlement, via the entitlement fetch) can
+  // resolve after mount or be revoked mid-session, so re-seed the selection whenever the
+  // offered scopes change: a preset selection follows its preset into the new model, and a
+  // custom one keeps the user's picks minus any scope no longer offered, so a hidden scope
+  // can't be submitted. An MCP or functions-only selection is kept as is: the functions scopes
+  // sit outside the offered model, and no MCP scope is gated.
   const [seededModel, setSeededModel] = useState(scopeModel);
   if (seededModel !== scopeModel) {
     const previousModel = seededModel;

@@ -6,7 +6,7 @@
  * adding rows here (no code): one PRICE row per Stripe price, optionally one
  * TAG_GRANTS row to remap its comp tag to the paid key.
  *
- * Boundary note: product-specific rows below (LibreOncology; OptiHashi) are
+ * Boundary note: product-specific rows below (e.g. LibreOncology) are
  * sanctioned cross-boundary data - this file is allowlisted in
  * scripts/libreoncology-core-allowlist.txt. External customer domain grants are
  * env-sourced (no customer identity in code). Rows marked
@@ -69,7 +69,7 @@ export const EMBED_WHITELABEL_ENTITLEMENT_KEY: EntitlementKey = 'embed:whitelabe
  * these to `admin-bypass` / `developer-bypass`, or it reports access the gate
  * won't actually confer. Must stay in sync with the enforcement side
  * (`server/entitlements/embedKeyEntitlement.ts` -> `embedKeyOwnerHasEntitlement`).
- * `embed:whitelabel` is the only such key today; the OptiHashi/Overwatch/Bob/Pi
+ * `embed:whitelabel` is the only such key today; the Overwatch/Bob/Pi and other product
  * entitlements are gated caller-scoped (via `requestHasEntitlement` / the client
  * gate, which DO bypass for admin/developer), so reporting the bypass for them is
  * correct and they are not members.
@@ -153,27 +153,6 @@ const TAG_GRANT_ROWS: TagGrantRow[] = [
   // identical to a real subscriber), so the bare tag confers no access. The LibreOncology
   // PRICE_STAGED_ROWS entry below STAYS - subscriptions (admin_grant and Stripe) are how the
   // entitlement is granted now. Re-adding a row here would resurrect the retired tag key.
-  // [DELETION-FOOTPRINT] OptiHashi comp grant: the existing `opti` access tag
-  // bridges to `optihashi:pro`, so every Opti-tagged user keeps access through
-  // the tag->entitlement cutover with no subscription (zero regression). The
-  // matching PRICE_ENTITLEMENTS row is deferred to the subscriptions phase (no
-  // OptiHashi Stripe price minted yet); the email-domain grant lives in
-  // DOMAIN_GRANT_ROWS below.
-  // The `opti` tag confers local OptiHashi access via `optihashi:pro` (solver
-  // race, problem/run CRUD, UI/routing).
-  { tag: 'opti', entitlements: ['optihashi:pro'] },
-  // The `optihashi:compute` / `optihashi:hardware` execution tiers used to be
-  // granted here via the `opti-compute` / `opti-hardware` tags. Retired (#1237):
-  // those tiers now resolve from org group membership (the overlay's group->
-  // capability map, #1178), so `optihashi:pro` is the single product-level grant
-  // and group membership decides what you reach within it. The tag rows were
-  // already inert in open core (no gate here ever read the keys).
-  // INTENDED CONSEQUENCE (deliberate, not a regression): removing the rows also
-  // drops `opti-compute` / `opti-hardware` from `allKnownEntitlementKeys()`, so
-  // the admin Users profile no longer classifies them as managed - a leftover
-  // `opti-compute` tag now renders as a removable custom-tag chip in the admin
-  // Users panel (with no Product Access control, because the tier is retired).
-  // That is how an operator strips the inert leftover.
   // [DELETION-FOOTPRINT] Overwatch comp grant: the `overwatch` tag bridges to
   // `overwatch:pro`. Admin-only gate was a stopgap before the entitlement model
   // existed (Open Core M0). No Stripe price yet; granted-only initially. Removed
@@ -202,16 +181,6 @@ const TAG_GRANT_ROWS: TagGrantRow[] = [
   // of by writing a tag straight into the user document, and so the partner-rules write
   // boundary stops rejecting it as unknown. Removed when the overlay is extracted.
   { tag: 'meetings', entitlements: ['meetings:pro'] },
-  // [DELETION-FOOTPRINT] Questmaster comp grant: the `questmaster-pro` tag bridges to
-  // `questmaster:pro`. No Stripe price. Every active paid subscription also grants it
-  // (SUBSCRIBER_ENTITLEMENT_KEYS in packages/server-utils/src/entitlements/paidStanding.ts).
-  // Listing it here puts the key in KNOWN_ENTITLEMENT_KEYS (admin Product Access + the
-  // partner-rules write boundary).
-  // Holders of `optihashi:pro` also get it via IMPLIED_ENTITLEMENT_ROWS below.
-  // NOT the bare `questmaster` tag: that is an existing cohort tag (Invite Center colors
-  // `QuestMaster`, see InviteCenter/shared/tagColors.ts), and tags match case-insensitively,
-  // so mapping it would silently grant the product to every cohort member.
-  { tag: 'questmaster-pro', entitlements: ['questmaster:pro'] },
   // Embed white-label: the `embed-whitelabel` tag bridges to `embed:whitelabel`,
   // which gates hiding the "Powered by" branding on the public embed widget
   // (epic #41 Phase D). Checked against the KEY OWNER (org billing owner), not
@@ -290,7 +259,7 @@ const INTERNAL_STAFF_DOMAINS: readonly string[] = parseInternalStaffDomains(
 const EXTERNAL_GRANT_DOMAINS = new Set(EXTERNAL_DOMAIN_GRANT_ROWS.map(row => row.domain));
 
 /** Entitlements internal staff domains confer - mirrors the external customer grant set. */
-const INTERNAL_STAFF_ENTITLEMENTS: EntitlementKey[] = ['optihashi:pro'];
+const INTERNAL_STAFF_ENTITLEMENTS: EntitlementKey[] = [];
 
 /**
  * Per-entitlement one-time signup credit grant. A domain-grant user (see
@@ -301,19 +270,20 @@ const INTERNAL_STAFF_ENTITLEMENTS: EntitlementKey[] = ['optihashi:pro'];
  * grant, and with NO cap.
  *
  * Keyed on the entitlement, not the domain: any domain (external customer or
- * internal staff) that confers `optihashi:pro` grants the matching credits
- * (250,000, ~$250 at the ~$0.001/credit package rate). Future product rows
- * inherit this automatically by adding a key here.
+ * internal staff) that confers a listed key grants its credits. Overlays add
+ * their own rows through premiumEntitlementGrants.
  *
  * Summed over the keys the domain confers DIRECTLY - implied entitlements
  * (IMPLIED_ENTITLEMENT_ROWS) are not expanded here, so an implication never
  * adds signup credits on its own; and a directly conferred key that another
- * held key implies counts zero, so {optihashi:pro, questmaster:pro} pays once.
+ * held key implies counts zero, so a bundle pays once.
+ *
+ * Core itself confers `questmaster:pro` through no domain row, so its credits pay only on a
+ * domain an env domain row (NEXT_PUBLIC_PREMIUM_DOMAIN_GRANTS) gives that key.
  *
  * [DELETION-FOOTPRINT] Each entry leaves with its product on extraction.
  */
 const SIGNUP_CREDIT_ROWS: ReadonlyArray<{ key: EntitlementKey; credits: number }> = [
-  { key: 'optihashi:pro', credits: 250_000 },
   { key: 'questmaster:pro', credits: 250_000 },
 ];
 
@@ -326,7 +296,7 @@ const SIGNUP_CREDIT_ROWS: ReadonlyArray<{ key: EntitlementKey; credits: number }
  *
  * [DELETION-FOOTPRINT] Each row leaves with its product on extraction.
  */
-const IMPLIED_ENTITLEMENT_ROWS: ImpliedEntitlementRow[] = [{ ifHeld: 'optihashi:pro', alsoGrant: ['questmaster:pro'] }];
+const IMPLIED_ENTITLEMENT_ROWS: ImpliedEntitlementRow[] = [];
 
 /** The registry rows an overlay can extend; price and domain rows stay env-sourced. */
 export interface ExtensibleRegistryRows {
@@ -380,7 +350,7 @@ export function isReservedContributionKey(key: string): boolean {
 }
 
 export interface MergeContributedRowsOptions {
-  /** Keys core grants outside `builtIn` (price and env domain rows); a contribution may not grant them. */
+  /** Keys core grants outside `builtIn` (price rows); a contribution may not grant them. */
   otherCoreKeys?: Iterable<string>;
   /** Called once per contributed row or key that was dropped, with the reason. */
   onReject?: (reason: string) => void;
@@ -542,11 +512,12 @@ const BUILT_IN_ROWS: ExtensibleRegistryRows = {
   internalStaffEntitlements: INTERNAL_STAFF_ENTITLEMENTS,
 };
 
-/** Keys core grants through price and env domain rows, outside the rows an overlay can extend. */
-const CORE_OTHER_KEYS: readonly EntitlementKey[] = [
-  ...PRICE_ENTITLEMENT_ROWS.flatMap(row => row.entitlements),
-  ...EXTERNAL_DOMAIN_GRANT_ROWS.flatMap(row => row.entitlements),
-];
+/**
+ * Keys core grants through price rows, outside the rows an overlay can extend. Env domain rows are
+ * left out: they are deploy config naming a product's key, so counting them would reject that
+ * product's own contributed rows in exactly the stages that set the env var.
+ */
+const CORE_OTHER_KEYS: readonly EntitlementKey[] = PRICE_ENTITLEMENT_ROWS.flatMap(row => row.entitlements);
 
 const REJECTED_CONTRIBUTIONS: string[] = [];
 
@@ -558,20 +529,10 @@ if (REJECTED_CONTRIBUTIONS.length > 0) {
   Logger.warn(`[entitlements] dropped contributed registry rows: ${REJECTED_CONTRIBUTIONS.join('; ')}`);
 }
 
-const CONTRIBUTED_STAFF_KEYS = REGISTRY_ROWS.internalStaffEntitlements.filter(
-  key => !BUILT_IN_ROWS.internalStaffEntitlements.includes(key)
-);
-const INTERNAL_STAFF_DOMAIN_SET = new Set(INTERNAL_STAFF_DOMAINS);
-
 const DOMAIN_GRANT_ROWS: DomainGrantRow[] = [
-  // Preserve external-row precedence for built-in keys, while still applying staff contributions
-  // when a domain is configured in both lists.
-  ...EXTERNAL_DOMAIN_GRANT_ROWS.map(row => ({
-    ...row,
-    entitlements: INTERNAL_STAFF_DOMAIN_SET.has(row.domain)
-      ? [...new Set([...row.entitlements, ...CONTRIBUTED_STAFF_KEYS])]
-      : row.entitlements,
-  })),
+  // A domain configured in both lists keeps its external row as is: no staff key is added to it,
+  // so it gains none of their signup credits either.
+  ...EXTERNAL_DOMAIN_GRANT_ROWS,
   // Internal staff domains -> same grant as external customer staff, sourced from
   // env (above) so no B4M-account-tied literal ships in open-core code. De-duplicated
   // against the external rows (structurally, via EXTERNAL_GRANT_DOMAINS) so an env
@@ -634,8 +595,8 @@ export const DOMAIN_GRANTS: ReadonlyMap<string, readonly EntitlementKey[]> = new
 /**
  * Every entitlement key the registry recognizes as a grantable product, sorted - the union of
  * every grant source (price, comp-tag, email-domain, implied) via `allKnownEntitlementKeys`, so
- * there is one source of truth for "what products exist" (e.g. `optihashi:pro`,
- * `libreoncology:pro`). New products surface here automatically as their rows are added above.
+ * there is one source of truth for "what products exist" (e.g. `libreoncology:pro`). New
+ * products surface here automatically as their rows are added above.
  * Admin surfaces that let an operator pick an entitlement to grant (LLM model gating, partner
  * signup rules) source their options from this so a typo can't persist a dead grant.
  */
@@ -770,8 +731,8 @@ export function signupCreditsForEmail(
  * Sum of the one-time signup credits for an already-resolved set of entitlement
  * keys (normalized and de-duplicated; keys with no configured amount contribute 0).
  * A key that ANOTHER key in the same set implies (IMPLIED_ENTITLEMENTS, through
- * chains) counts zero, so a bundle never pays twice: {optihashi:pro,
- * questmaster:pro} pays 250,000, the same as either alone. Unrelated products
+ * chains) counts zero, so a bundle never pays twice: a key and the key it
+ * implies pay the same as the implying key alone. Unrelated products
  * still sum. Lets a caller that already holds the resolved keys (e.g. the
  * email-verify handler, which also needs the key set for cache invalidation)
  * avoid re-resolving the email a second time.

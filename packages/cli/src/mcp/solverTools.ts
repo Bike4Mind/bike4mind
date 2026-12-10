@@ -1,12 +1,11 @@
 import { z } from 'zod';
-import { ApiKeyScope } from '@bike4mind/common';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { mapApiError, type B4mApiClient } from './b4mApiClient.js';
 import { errorResult, toResult } from './tools.js';
 import { logger } from '../utils/Logger.js';
 
 /** Both scopes the tools need; named in a 403 so callers know what to grant. */
-const REQUIRED_SCOPES = [ApiKeyScope.OPTIHASHI_READ, ApiKeyScope.OPTIHASHI_COMPUTE];
+const REQUIRED_SCOPES = ['optihashi:read', 'optihashi:compute'] as const;
 const SOLVER_SCOPES = REQUIRED_SCOPES.join(' and ');
 const SOLVER_DISCOVERY_TIMEOUT_MS = 5 * 1000;
 

@@ -10,7 +10,10 @@ vi.hoisted(() => {
 vi.mock('@bike4mind/server-utils/premium-generated/premiumEntitlementGrants.generated', () => ({
   premiumEntitlementGrants: {
     tagGrants: [{ tag: 'example-pro', entitlements: ['example:pro'] }],
-    impliedEntitlements: [{ ifHeld: 'example:pro', alsoGrant: ['example:addon'] }],
+    impliedEntitlements: [
+      { ifHeld: 'example:pro', alsoGrant: ['example:addon'] },
+      { ifHeld: 'example:pro', alsoGrant: ['questmaster:pro'] },
+    ],
     internalStaffEntitlements: ['example:staff'],
   },
 }));
@@ -60,6 +63,7 @@ vi.mock('@bike4mind/server-utils/entitlements/partnerRules', () => ({
   partnerEntitlementsForEmail: (...a: unknown[]) => mockPartnerKeys(...a),
 }));
 
+import { SUBSCRIPTION_PLANS_MAP } from '@bike4mind/server-utils/lib/userSubscriptions/constants';
 import handler from '../entitlements';
 
 type Row = { key: string; held: boolean; grantTag?: string; sources: { type: string; detail: string }[] };
@@ -127,5 +131,24 @@ describe('GET /api/admin/users/:userId/entitlements with contributed registry ro
       type: 'developer-bypass',
       detail: 'Developer tag',
     });
+  });
+
+  // questmaster:pro is listed only once a contributed row names it; a paid plan then holds it.
+  it('reports Questmaster as held through an active paid plan, with a subscription source', async () => {
+    const paidPriceId = Object.keys(SUBSCRIPTION_PLANS_MAP)[0];
+    expect(paidPriceId).toBeDefined();
+    mockSubs.mockResolvedValue([{ priceId: paidPriceId }]);
+    const rows = await report({});
+
+    expect(row(rows, 'questmaster:pro').held).toBe(true);
+    expect(row(rows, 'questmaster:pro').sources).toContainEqual({
+      type: 'subscription',
+      detail: 'Active paid subscription',
+    });
+  });
+
+  it('does not report Questmaster as held for a lapsed subscriber with no active rows', async () => {
+    const rows = await report({});
+    expect(row(rows, 'questmaster:pro').held).toBe(false);
   });
 });

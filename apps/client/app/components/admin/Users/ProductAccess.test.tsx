@@ -9,6 +9,21 @@ import { getWorkspaceSurface, OPTI_SURFACE, type IUserDocument } from '@bike4min
 const KEY = getWorkspaceSurface(OPTI_SURFACE)?.requiredEntitlement;
 if (!KEY) throw new Error('OPTI_SURFACE has no registered requiredEntitlement');
 
+// The product's tag, implication and staff rows ship from its overlay, so supply them here.
+vi.mock('@bike4mind/server-utils/premium-generated/premiumEntitlementGrants.generated', async () => {
+  const common = await vi.importActual<typeof import('@bike4mind/common')>('@bike4mind/common');
+  const key = common.getWorkspaceSurface(common.OPTI_SURFACE)?.requiredEntitlement ?? 'missing:key';
+  return {
+    premiumEntitlementGrants: {
+      tagGrants: [
+        { tag: 'opti', entitlements: [key] },
+        { tag: 'questmaster-pro', entitlements: ['questmaster:pro'] },
+      ],
+      impliedEntitlements: [{ ifHeld: key, alsoGrant: ['questmaster:pro'] }],
+    },
+  };
+});
+
 const mockProductAccess = vi.fn();
 
 vi.mock('@client/app/hooks/data/entitlements', async () => {
