@@ -99,7 +99,7 @@ describe('POST /api/voice/realtime/sessions', () => {
     h.findSession.mockResolvedValue({ id: SESSION_ID, voiceSessionStartedAt: null });
     h.activeCalls.mockResolvedValue(0);
     h.mintToken.mockResolvedValue('conv-token');
-    h.assertAgent.mockResolvedValue(undefined);
+    h.assertAgent.mockResolvedValue({ voiceOverride: false });
     h.reserve.mockResolvedValue(true);
   });
 
@@ -107,7 +107,12 @@ describe('POST /api/voice/realtime/sessions', () => {
     const res = await post();
 
     expect(res._getStatusCode()).toBe(200);
-    expect(res._getJSONData()).toEqual({ sessionId: SESSION_ID, isNewSession: false, conversationToken: 'conv-token' });
+    expect(res._getJSONData()).toEqual({
+      sessionId: SESSION_ID,
+      isNewSession: false,
+      conversationToken: 'conv-token',
+      voiceOverride: false,
+    });
     expect(h.findSession).toHaveBeenCalledWith(SESSION_ID, 'user-1');
     expect(h.mintToken).toHaveBeenCalledWith('el-key', 'agent-1');
     expect(h.assertAgent).toHaveBeenCalledWith('el-key', 'agent-1');
@@ -115,6 +120,15 @@ describe('POST /api/voice/realtime/sessions', () => {
     expect(h.reserve).toHaveBeenCalledWith(
       expect.objectContaining({ userId: 'user-1', sessionId: SESSION_ID, reservedCredits: 100, realtime: false })
     );
+  });
+
+  it('tells the browser the agent accepts a caller-chosen voice', async () => {
+    h.assertAgent.mockResolvedValue({ voiceOverride: true });
+
+    const res = await post();
+
+    expect(res._getStatusCode()).toBe(200);
+    expect(res._getJSONData()).toMatchObject({ voiceOverride: true });
   });
 
   it('settles a call left open on the notebook before reserving over it', async () => {

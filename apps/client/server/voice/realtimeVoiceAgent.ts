@@ -16,11 +16,19 @@ interface AgentConfigResponse {
     realtime_model?: string | null;
     conversation?: { max_duration_seconds?: number };
   };
-  platform_settings?: { auth?: { enable_auth?: boolean } };
+  platform_settings?: {
+    auth?: { enable_auth?: boolean };
+    overrides?: { conversation_config_override?: { tts?: { voice_id?: boolean } } };
+  };
+}
+
+export interface RealtimeAgentInfo {
+  /** The agent lets a call pick its own voice. */
+  voiceOverride: boolean;
 }
 
 // Agents that passed the check on this instance, by id, with when the pass expires.
-const readyUntil = new Map<string, number>();
+const readyUntil = new Map<string, { until: number; info: RealtimeAgentInfo }>();
 
 /** Clears the cached checks. For tests. */
 export function resetRealtimeAgentChecks(): void {
@@ -31,15 +39,16 @@ export function resetRealtimeAgentChecks(): void {
  * Throws RealtimeAgentNotReadyError unless the agent is one a realtime call may run on: in Realtime
  * voice mode, callable only with a token we mint, and capped at the length a credit hold covers
  * (the hold is the only thing that bounds what a call can cost us). A pass is remembered for a
- * while, so most calls skip the request.
+ * while, so most calls skip the request. Returns what the agent allows a call to change.
  */
 export async function assertRealtimeAgentReady(
   apiKey: string,
   agentId: string,
   fetchImpl: typeof fetch = fetch,
   now: number = Date.now()
-): Promise<void> {
-  if ((readyUntil.get(agentId) ?? 0) > now) return;
+): Promise<RealtimeAgentInfo> {
+  const cached = readyUntil.get(agentId);
+  if (cached && cached.until > now) return cached.info;
 
   const res = await fetchImpl(`${CONVAI_BASE}/agents/${encodeURIComponent(agentId)}`, {
     method: 'GET',
@@ -62,7 +71,11 @@ export async function assertRealtimeAgentReady(
       `agent allows conversations of ${maxDuration ?? 'unlimited'} seconds, more than ${MAX_SESSION_SECONDS}`
     );
   }
-  readyUntil.set(agentId, now + AGENT_CHECK_TTL_MS);
+  const info: RealtimeAgentInfo = {
+    voiceOverride: agent.platform_settings?.overrides?.conversation_config_override?.tts?.voice_id === true,
+  };
+  readyUntil.set(agentId, { until: now + AGENT_CHECK_TTL_MS, info });
+  return info;
 }
 
 /** Mints the short-lived token the browser connects a WebRTC call to the agent with. */

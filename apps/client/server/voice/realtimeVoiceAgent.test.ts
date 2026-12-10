@@ -14,12 +14,17 @@ const json = (body: unknown, status = 200) =>
     text: async () => JSON.stringify(body),
   }) as Response;
 
-const readyAgent = (over: { realtime?: string | null; auth?: boolean; maxDuration?: number } = {}) => ({
+const readyAgent = (
+  over: { realtime?: string | null; auth?: boolean; maxDuration?: number; voice?: boolean } = {}
+) => ({
   conversation_config: {
     realtime_model: 'realtime' in over ? over.realtime : 'eleven_realtime_v1_max',
     conversation: { max_duration_seconds: over.maxDuration ?? 300 },
   },
-  platform_settings: { auth: { enable_auth: over.auth ?? true } },
+  platform_settings: {
+    auth: { enable_auth: over.auth ?? true },
+    overrides: { conversation_config_override: { tts: { voice_id: over.voice ?? false } } },
+  },
 });
 
 describe('assertRealtimeAgentReady', () => {
@@ -27,7 +32,7 @@ describe('assertRealtimeAgentReady', () => {
 
   it('passes an authenticated Realtime agent capped at the hold length', async () => {
     const fetchImpl = vi.fn().mockResolvedValue(json(readyAgent()));
-    await expect(assertRealtimeAgentReady('key', 'agent-1', fetchImpl)).resolves.toBeUndefined();
+    await expect(assertRealtimeAgentReady('key', 'agent-1', fetchImpl)).resolves.toEqual({ voiceOverride: false });
     expect(fetchImpl).toHaveBeenCalledWith('https://api.elevenlabs.io/v1/convai/agents/agent-1', {
       method: 'GET',
       headers: { 'xi-api-key': 'key' },
@@ -44,6 +49,26 @@ describe('assertRealtimeAgentReady', () => {
     const check = assertRealtimeAgentReady('key', 'agent-1', fetchImpl);
     await expect(check).rejects.toBeInstanceOf(RealtimeAgentNotReadyError);
     await expect(check).rejects.toThrow(reason);
+  });
+
+  it('reports whether the agent lets a call pick its voice', async () => {
+    const on = vi.fn().mockResolvedValue(json(readyAgent({ voice: true })));
+    await expect(assertRealtimeAgentReady('key', 'agent-on', on)).resolves.toEqual({ voiceOverride: true });
+
+    const off = vi.fn().mockResolvedValue(json(readyAgent({ voice: false })));
+    await expect(assertRealtimeAgentReady('key', 'agent-off', off)).resolves.toEqual({ voiceOverride: false });
+
+    const missing = vi
+      .fn()
+      .mockResolvedValue(json({ ...readyAgent(), platform_settings: { auth: { enable_auth: true } } }));
+    await expect(assertRealtimeAgentReady('key', 'agent-none', missing)).resolves.toEqual({ voiceOverride: false });
+  });
+
+  it('returns the remembered voice setting on a cached pass without a request', async () => {
+    const fetchImpl = vi.fn().mockResolvedValue(json(readyAgent({ voice: true })));
+    await assertRealtimeAgentReady('key', 'agent-1', fetchImpl, 0);
+    await expect(assertRealtimeAgentReady('key', 'agent-1', fetchImpl, 1000)).resolves.toEqual({ voiceOverride: true });
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
   });
 
   it('refuses an agent the key cannot read', async () => {

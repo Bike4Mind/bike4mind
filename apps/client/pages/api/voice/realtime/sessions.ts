@@ -124,8 +124,9 @@ const handler = baseApi({ auth: 'jwtOnly' }).post<Request>(async (req, res) => {
   }
 
   let conversationToken: string;
+  let agentInfo: RealtimeAgentInfo;
   try {
-    [conversationToken] = await Promise.all([
+    [conversationToken, agentInfo] = await Promise.all([
       mintRealtimeConversationToken(apiKey, agentId),
       assertRealtimeAgentReady(apiKey, agentId),
     ]);
@@ -192,7 +193,12 @@ const handler = baseApi({ auth: 'jwtOnly' }).post<Request>(async (req, res) => {
 
   req.logger.info('[voice-realtime/sessions] provisioned', { sessionId: session.id, isNewSession: !sessionId });
 
-  return res.status(200).json({ sessionId: session.id, isNewSession: !sessionId, conversationToken });
+  return res.status(200).json({
+    sessionId: session.id,
+    isNewSession: !sessionId,
+    conversationToken,
+    voiceOverride: agentInfo.voiceOverride,
+  });
 });
 
 export default handler;
