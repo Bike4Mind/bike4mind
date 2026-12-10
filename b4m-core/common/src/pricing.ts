@@ -282,7 +282,7 @@ export const reservationOutputTokens = (requestedMaxTokens: number, reasonsWithi
  * Upper bound, in serialized characters, on the tool schemas every in-app chat turn carries before the
  * user enables anything (navigate_view and current_model_details, auto-added by ChatCompletionProcess).
  * The server counts them into the admission hold; the client's credit estimate cannot import the
- * schemas, so it counts this instead. autoAddedToolSchemaBudget.test.ts in services fails when they outgrow it.
+ * schemas, so it counts this instead. alwaysOnPromptFloor.test.ts in services fails when they outgrow it.
  */
 export const AUTO_ADDED_TOOL_SCHEMA_CHARS = 1_600;
 
