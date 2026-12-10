@@ -37,7 +37,7 @@ import { BLOCK_COPY_BUTTON_CLASS, CopyMessageButton, revealBlockCopyButtonSx } f
 import { DiffView } from './DiffView';
 import { DirectoryRequestCard } from './DirectoryRequestCard';
 import { McpServerRequestCard } from './McpServerRequestCard';
-import { CaretDownIcon, ChevronIcon } from './icons';
+import { CaretDownIcon, CheckIcon, ChevronIcon } from './icons';
 import { MediaAttachments } from './MediaAttachment';
 import { QuestionCard, QuestionSummary } from './QuestionCard';
 import { VideoJobsForCall } from './VideoJobCard';
@@ -975,6 +975,8 @@ function ToolGroupRow({ group, onMove }: { group: ToolCallGroup; onMove?: MoveCa
   // On the summary only when there is no ambiguity about which command it would move; a group
   // running several at once lists them, and each entry carries its own control instead.
   const movable = group.calls.filter(isMovable);
+  // A director's run reads as a list of finished steps.
+  const finishedStep = group.status === 'done' && group.calls.every(call => call.name.startsWith('production_'));
 
   return (
     <Box sx={{ borderLeft: '2px solid', borderColor: 'divider', pl: 1.25 }}>
@@ -1009,6 +1011,11 @@ function ToolGroupRow({ group, onMove }: { group: ToolCallGroup; onMove?: MoveCa
                 '--CircularProgress-progressThickness': '2px',
               }}
             />
+          )}
+          {finishedStep && (
+            <Box sx={{ display: 'flex', color: 'success.plainColor' }} data-testid="chat-tool-row-done-check">
+              <CheckIcon />
+            </Box>
           )}
           <Typography
             level="body-sm"
