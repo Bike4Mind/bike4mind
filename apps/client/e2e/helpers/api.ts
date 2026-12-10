@@ -215,7 +215,13 @@ export async function apiCreateThrowawayUser(
   // the free-tier rate limit and daily caps.
   options: Pick<
     Parameters<typeof apiCreateTestUser>[1],
-    'initialCredits' | 'includePredefinedTags' | 'emailVerified' | 'apiKeyTrustApproved' | 'mfaEnforcement' | 'mfa'
+    | 'initialCredits'
+    | 'includePredefinedTags'
+    | 'emailVerified'
+    | 'apiKeyTrustApproved'
+    | 'mfaEnforcement'
+    | 'mfa'
+    | 'acceptedPolicies'
   > = {}
 ) {
   const e2eId = getE2ETestId();
