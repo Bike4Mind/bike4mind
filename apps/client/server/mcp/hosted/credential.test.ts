@@ -1,10 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
+  chainRefusalMessage,
   CREDENTIAL_MESSAGES,
   isKeylessMethod,
   isKeylessRequest,
   KEYLESS_INITIALIZE_REFUSED_CLIENTS,
   refusesKeylessInitialize,
+  screenCredential,
 } from './credential';
 
 const rpc = (method: string, extra: Record<string, unknown> = { id: 1 }) => ({ jsonrpc: '2.0', method, ...extra });
@@ -92,5 +94,24 @@ describe('keyless tool-call guidance', () => {
     expect(text).toContain(
       "claude mcp add --transport http bike4mind https://app.example.com/mcp --scope user --header 'Authorization: Bearer ${B4M_API_KEY}'"
     );
+  });
+});
+
+describe('connector access tokens', () => {
+  const screen = (authorization: string) => screenCredential({ headers: { authorization } });
+
+  it('passes a Bearer connector token to the auth chain, as it does an MCP key', () => {
+    expect(screen('Bearer b4mc_fam-1.sec_ret')).toBeNull();
+    expect(screen('Bearer b4m_live_abc')).toBeNull();
+  });
+
+  it.each(['Bearer b4mc_', 'Bearer b4mc_fam1', 'Bearer b4mc_a.b.c', 'ApiKey b4mc_a.b'])('refuses %s', header => {
+    expect(screen(header)).toBe(CREDENTIAL_MESSAGES.notMcpKey);
+  });
+
+  it('words a refused connector token as a sign-in to redo, not a key to fix', () => {
+    expect(chainRefusalMessage('connector_token:revoked')).toBe(CREDENTIAL_MESSAGES.connectorToken);
+    expect(chainRefusalMessage('connector_token:expired')).toBe(CREDENTIAL_MESSAGES.connectorToken);
+    expect(chainRefusalMessage('expired')).toBe(CREDENTIAL_MESSAGES.expired);
   });
 });
