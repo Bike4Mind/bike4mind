@@ -39,6 +39,8 @@ can silently turn it into `none`.
   validators and pre-update hooks alike, and are not scanned.
 - Writers under `packages/database/src/models` only. Direct model writes in `apps/*` and `b4m-core/*` are
   not scanned.
+- Mongoose never runs update validators on an aggregation-pipeline update (an array update document), so such a
+  call is scanned as unvalidated even when it passes `runValidators`.
 - `$unset`, `$rename`, `$currentDate`, `$pull`, `$pullAll` and `$pop` store no caller-chosen value, so they
   are not counted. `$inc` and `$mul` are, with a computed (non-literal) result, as is a pipeline `'$field'`
   reference.
@@ -268,18 +270,18 @@ The table below remains the literal-update inventory, not proof that all databas
 | LakeFollow | `source` | enum | `ai/LakeFollowModel.ts#LakeFollowRepository.follow` | schema | `runValidators` | update call passes runValidators |
 | LakeMembershipDecision | `decision` | enum | `ai/LakeMembershipDecisionModel.ts#LakeMembershipDecisionRepository.upsertDecision` | schema | `runValidators` | update call passes runValidators |
 | LakeMembershipDecision | `source` | enum | `ai/LakeMembershipDecisionModel.ts#LakeMembershipDecisionRepository.upsertDecision` | schema | `runValidators` | update call passes runValidators |
-| Loop | `alarm.kind` | enum | `ai/LoopModel.ts#LoopRepository.foldRun` | schema | `runValidators` | update call passes runValidators |
-| Loop | `alarm.kind` | enum | `ai/LoopModel.ts#LoopRepository.markDispatched` | schema | `runValidators` | update call passes runValidators |
-| Loop | `alarm.kind` | enum | `ai/LoopModel.ts#LoopRepository.setAlarm` | schema | `runValidators` | update call passes runValidators |
+| Loop | `alarm.kind` | enum | `ai/LoopModel.ts#LoopRepository.foldRun` | repository-check | `packages/database/src/models/ai/LoopModel.ts#LoopRepository.foldRun` | Pipeline update (no validators): $cond keeps the stored alarm or removes it; stores no new value |
+| Loop | `alarm.kind` | enum | `ai/LoopModel.ts#LoopRepository.markDispatched` | repository-check | `packages/database/src/models/ai/LoopModel.ts#LoopRepository.markDispatched` | Pipeline update (no validators): $cond keeps the stored alarm or removes it; stores no new value |
+| Loop | `alarm.kind` | enum | `ai/LoopModel.ts#LoopRepository.setAlarm` | route-schema | `apps/workers/src/cron/loopScheduler.ts#raiseIdleAlarms` | Pipeline update (no validators); both callers, raiseIdleAlarms and raiseLongRun, pass the literals idle_with_work or long_run |
 | Loop | `hold.kind` | enum | `ai/LoopModel.ts#LoopRepository.deferUntil` | schema | `runValidators` | update call passes runValidators |
-| Loop | `hold.kind` | enum | `ai/LoopModel.ts#LoopRepository.foldRun` | schema | `runValidators` | update call passes runValidators |
+| Loop | `hold.kind` | enum | `ai/LoopModel.ts#LoopRepository.foldRun` | repository-check | `packages/database/src/models/ai/LoopModel.ts#LoopRepository.foldRun` | Pipeline update (no validators): $cond keeps the stored hold or removes it; stores no new value |
 | Loop | `hold.kind` | enum | `ai/LoopModel.ts#LoopRepository.holdForCapacity` | schema | `runValidators` | update call passes runValidators |
-| Loop | `hold.kind` | enum | `ai/LoopModel.ts#LoopRepository.markDispatched` | schema | `runValidators` | update call passes runValidators |
+| Loop | `hold.kind` | enum | `ai/LoopModel.ts#LoopRepository.markDispatched` | repository-check | `packages/database/src/models/ai/LoopModel.ts#LoopRepository.markDispatched` | Pipeline update (no validators): stores the $literal 'capacity' hold or $$REMOVE |
 | Loop | `hold.kind` | enum | `ai/LoopModel.ts#LoopRepository.setCapacityHolds` | schema | `runValidators` | update call passes runValidators |
 | Loop | `hold.limit` | enum | `ai/LoopModel.ts#LoopRepository.deferUntil` | schema | `runValidators` | update call passes runValidators |
-| Loop | `hold.limit` | enum | `ai/LoopModel.ts#LoopRepository.foldRun` | schema | `runValidators` | update call passes runValidators |
+| Loop | `hold.limit` | enum | `ai/LoopModel.ts#LoopRepository.foldRun` | repository-check | `packages/database/src/models/ai/LoopModel.ts#LoopRepository.foldRun` | Pipeline update (no validators): $cond keeps the stored hold or removes it; stores no new value |
 | Loop | `hold.limit` | enum | `ai/LoopModel.ts#LoopRepository.holdForCapacity` | schema | `runValidators` | update call passes runValidators |
-| Loop | `hold.limit` | enum | `ai/LoopModel.ts#LoopRepository.markDispatched` | schema | `runValidators` | update call passes runValidators |
+| Loop | `hold.limit` | enum | `ai/LoopModel.ts#LoopRepository.markDispatched` | repository-check | `packages/database/src/models/ai/LoopModel.ts#LoopRepository.markDispatched` | Pipeline update (no validators): stores the $literal 'loop' hold or $$REMOVE |
 | Loop | `hold.limit` | enum | `ai/LoopModel.ts#LoopRepository.setCapacityHolds` | schema | `runValidators` | update call passes runValidators |
 | Loop | `status` | enum | `ai/LoopModel.ts#LoopRepository.markErroredIfFailing` | schema | `runValidators` | update call passes runValidators |
 | Loop | `status` | enum | `ai/LoopModel.ts#LoopRepository.pauseAllLiveForUser` | schema | `runValidators` | update call passes runValidators |
