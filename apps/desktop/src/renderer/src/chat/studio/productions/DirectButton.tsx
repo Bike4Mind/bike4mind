@@ -20,6 +20,7 @@ import {
   isOptionalDirectStep,
 } from '@shared/directSteps';
 import type { ProductionDirectApi, ProductionDirectState, ProductionsApi } from '@shared/productions';
+import { ClapperIcon } from '../../icons';
 import { studioColor } from '../design/studioTokens';
 import { LibraryThumb } from './LibraryThumb';
 import { useLibraryPicker } from './LibraryPicker';
@@ -286,6 +287,7 @@ export function DirectButton({ launcher, disabled }: { launcher: DirectLauncher;
         size="sm"
         disabled={disabled}
         loading={launcher.loading}
+        startDecorator={<ClapperIcon />}
         onClick={() => void launcher.open()}
         sx={{ flexShrink: 0, bgcolor: studioColor('accent'), '&:hover': { bgcolor: studioColor('accent-hover') } }}
         data-testid="studio-production-direct-btn"

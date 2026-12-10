@@ -778,6 +778,17 @@ export function ImageIcon() {
   );
 }
 
+/** Direct, the AI director: a clapperboard. */
+export function ClapperIcon() {
+  return (
+    <Glyph>
+      <rect x="2.5" y="7" width="11" height="6.5" rx="1" />
+      <path d="M2.5 7 12.7 4a.8.8 0 0 1 1 .55l.3 1L3.1 8.8" />
+      <path d="M6 6l1.2 1.6M9.4 5l1.2 1.6" />
+    </Glyph>
+  );
+}
+
 /** Blank-chat suggestion: a film frame with a play triangle. */
 export function VideoIcon() {
   return (

@@ -41,6 +41,7 @@ import { CaretDownIcon, ChevronIcon } from './icons';
 import { MediaAttachments } from './MediaAttachment';
 import { QuestionCard, QuestionSummary } from './QuestionCard';
 import { VideoJobsForCall } from './VideoJobCard';
+import { PRODUCTION_ASSEMBLE_TOOL_NAME, ProductionCutCard } from './studio/productions/ProductionCutCard';
 import { WebResultCount, WebToolDetail, useWebSearchHits } from './WebResults';
 import {
   diffTotals,
@@ -1071,6 +1072,7 @@ function ToolGroupRow({ group, onMove }: { group: ToolCallGroup; onMove?: MoveCa
             />
           )}
           {call.name === GENERATE_VIDEO_TOOL_NAME && <VideoJobsForCall callId={call.id} />}
+          {call.name === PRODUCTION_ASSEMBLE_TOOL_NAME && call.status === 'done' && <ProductionCutCard call={call} />}
         </Box>
       ))}
     </Box>

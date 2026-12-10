@@ -220,6 +220,7 @@ export const IPC_CHANNELS = {
   productionsRenders: 'productions:renders',
   productionsRender: 'productions:render',
   productionsMedia: 'productions:media',
+  productionsReveal: 'productions:reveal',
   productionsDirectState: 'productions:direct-state',
   productionsDirectStart: 'productions:direct-start',
   productionsUpdateBrief: 'productions:update-brief',

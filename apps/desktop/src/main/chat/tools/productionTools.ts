@@ -57,7 +57,9 @@ export interface ProductionToolContext {
   pollMs?: number;
 }
 
-const DEFAULT_WAIT_MS = 240_000;
+// Long enough for a batch of clips, so one director turn runs storyboard to assemble without a string of re-calls
+// (identical re-calls in a row read as a stalled turn).
+const DEFAULT_WAIT_MS = 15 * 60_000;
 const DEFAULT_POLL_MS = 3_000;
 
 const pause = (ms: number, signal: AbortSignal): Promise<void> =>
@@ -89,6 +91,16 @@ async function reported(run: () => Promise<string>): Promise<string> {
   } catch (error) {
     if (error instanceof ProductionToolError) return `Error: ${error.message}`;
     throw error;
+  }
+}
+
+/** Waiting on server jobs is not the agent working, so it does not count toward the turn's time budget. */
+async function waitingOnJobs(context: ToolContext, run: () => Promise<string>): Promise<string> {
+  const resume = context.pauseTurnClock?.();
+  try {
+    return await reported(run);
+  } finally {
+    resume?.();
   }
 }
 
@@ -602,7 +614,7 @@ export const productionGenerateShotTool: ToolDefinition = {
   },
 
   run: (input, context) =>
-    reported(async () => {
+    waitingOnJobs(context, async () => {
       const production = requireProduction(input, context);
       const { client, compositionId } = production;
       const plan = await planShots(input, production);
@@ -707,8 +719,9 @@ export const productionGenerateShotTool: ToolDefinition = {
         ...(videoNote ? { note: videoNote } : {}),
         ...(stillRunning ? { pending: true } : {}),
         next: stillRunning
-          ? 'Some jobs are still running: call production_generate_shot again with the same arguments to wait for them.'
-          : 'Call production_add_audio, then production_assemble.',
+          ? 'Some jobs are still running: in this same turn, call production_generate_shot again with the same ' +
+            'arguments to wait for them. Do not end the turn or ask the user.'
+          : 'Call production_add_audio, then production_assemble, in this same turn.',
       });
     }),
 };
@@ -817,7 +830,7 @@ export const productionAddAudioTool: ToolDefinition = {
   },
 
   run: (input, context) =>
-    reported(async () => {
+    waitingOnJobs(context, async () => {
       const production = requireProduction(input, context);
       const plan = await planAudio(input, production);
       const deadline = Date.now() + (production.waitMs ?? DEFAULT_WAIT_MS);
@@ -854,8 +867,9 @@ export const productionAddAudioTool: ToolDefinition = {
         ...(notes.length > 0 ? { notes } : {}),
         ...(pending ? { pending: true } : {}),
         next: pending
-          ? 'Some audio is still rendering: call production_add_audio again with the same arguments to wait for it.'
-          : 'Call production_assemble to lay out the cut.',
+          ? 'Some audio is still rendering: in this same turn, call production_add_audio again with the same ' +
+            'arguments to wait for it. Do not end the turn or ask the user.'
+          : 'Call production_assemble to lay out the cut, in this same turn.',
       });
     }),
 };
@@ -904,8 +918,9 @@ async function assemble(input: Record<string, unknown>, production: ProductionTo
     },
     ...(missing.length > 0 ? { shotsWithoutTakes: missing } : {}),
     next:
-      'Tell the user the cut is on the timeline and ready to preview in Studio > Productions. Say plainly what is ' +
-      'missing or short: stills, voice lines a tool reported cut, and any part that failed.',
+      'Tell the user the cut is ready: they can play it and export it right here in the chat, or open it in ' +
+      'Studio > Productions. Say plainly what is missing or short: stills, voice lines a tool reported cut, and ' +
+      'any part that failed.',
   });
 }
 

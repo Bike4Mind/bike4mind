@@ -8,10 +8,13 @@ import type { ChatMessage } from '@shared/chat';
 import { hostChat } from '../../../host/hostChat';
 import { useHostSessionCapabilities } from '../../../host/sessionCapabilities';
 import { useSessionHost } from '../../../host/sessionHost';
-import { CloseIcon } from '../../icons';
+import { ClapperIcon, CloseIcon } from '../../icons';
 import { MessageThread } from '../../MessageThread';
 import { ReplyBox, useSessionMessages } from '../../orchestrator/AgentPeekDrawer';
 import { studioColor, studioPanelSx } from '../design/studioTokens';
+
+/** Wide enough for the cut player and its Export controls; the editor keeps the rest of a large window. */
+export const DIRECT_PANEL_WIDTH = 'clamp(440px, 38vw, 560px)';
 
 /** Counts the production tool calls that finished, so the editor reloads once per change the director made. */
 export const finishedProductionCalls = (messages: readonly ChatMessage[]): number =>
@@ -68,7 +71,7 @@ export function DirectPanel({
       data-testid="studio-production-direct-panel"
       sx={{
         ...studioPanelSx,
-        width: { xs: '100%', lg: 380 },
+        width: { xs: '100%', lg: DIRECT_PANEL_WIDTH },
         flexShrink: 0,
         height: { xs: 560, lg: 'calc(100vh - 160px)' },
         minHeight: 420,
@@ -81,6 +84,13 @@ export function DirectPanel({
       }}
     >
       <Stack direction="row" alignItems="center" spacing={1}>
+        <Box
+          component="span"
+          sx={{ display: 'inline-flex', color: studioColor('accent') }}
+          data-testid="studio-production-direct-icon"
+        >
+          <ClapperIcon />
+        </Box>
         <Typography level="title-sm" sx={{ flex: 1, color: studioColor('text-strong') }}>
           Direct
         </Typography>

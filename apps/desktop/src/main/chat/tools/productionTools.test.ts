@@ -281,6 +281,55 @@ describe('production tools', () => {
     expect(audio.notes.join(' ')).toMatch(/music is turned off/);
   });
 
+  it('runs storyboard to assemble in one pass, waiting out pending jobs with the turn clock paused', async () => {
+    const steps = { music: false, soundEffects: false };
+    const { client, context, current } = harness(composition({ directorSteps: steps } as never));
+    const pending = new Map<string, number>([['animate_shot', 2]]);
+    client.runAction.mockImplementation(async (_id, { action }) => {
+      const left = pending.get(action.kind) ?? 0;
+      if (left > 0) {
+        pending.set(action.kind, left - 1);
+        return { status: 'pending' as const };
+      }
+      if (action.kind === 'regenerate_shot') {
+        const shots = current().shots.map(entry => ({ ...entry, fileIds: [TAKE], chosenFileId: TAKE }));
+        await client.updateContent(ID, { shots } as never);
+      }
+      if (action.kind === 'animate_shot') {
+        const shots = current().shots.map(entry => ({ ...entry, fileIds: [TAKE, CLIP], clipFileId: CLIP }));
+        await client.updateContent(ID, { shots } as never);
+      }
+      return { status: 'done' as const };
+    });
+    const resume = vi.fn();
+    const pauseTurnClock = vi.fn(() => resume);
+    const ctx = { ...context, pauseTurnClock, production: { ...context.production!, waitMs: 60_000 } } as ToolContext;
+
+    await productionStoryboardTool.run(
+      {
+        compositionId: ID,
+        shots: [{ title: 'Hook', prompt: 'a runner at dawn', durationSeconds: 4, voiceLine: 'Go' }],
+      },
+      ctx
+    );
+    const shots = JSON.parse(await productionGenerateShotTool.run({ compositionId: ID }, ctx));
+    expect(shots.pending).toBeUndefined();
+    const audio = JSON.parse(await productionAddAudioTool.run({ compositionId: ID, music: { prompt: 'synth' } }, ctx));
+    expect(audio.pending).toBeUndefined();
+    const cut = JSON.parse(await productionAssembleTool.run({ compositionId: ID }, ctx));
+
+    expect(client.runAction.mock.calls.map(([, request]) => request.action.kind)).toEqual([
+      'regenerate_shot',
+      'animate_shot',
+      'animate_shot',
+      'animate_shot',
+      'regenerate_voiceover',
+    ]);
+    expect(cut).toMatchObject({ clips: 1, captions: 1 });
+    expect(pauseTurnClock).toHaveBeenCalledTimes(2);
+    expect(resume).toHaveBeenCalledTimes(2);
+  });
+
   it('lays out the cut from each shot picture with captions', async () => {
     const { current, context } = harness(
       composition({ shots: [shot({ fileIds: [TAKE, CLIP], chosenFileId: TAKE, clipFileId: CLIP, voiceLine: 'Go' })] })

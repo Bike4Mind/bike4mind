@@ -125,6 +125,11 @@ describe('DirectButton', () => {
     expect(byTestId('studio-production-direct-dialog')).toBeNull();
   });
 
+  it('carries the director icon on the button', async () => {
+    await render(api(state()));
+    expect(byTestId('studio-production-direct-btn')?.querySelector('svg')).not.toBeNull();
+  });
+
   it('shows the steps with the always-on ones locked, and the saved choices', async () => {
     await render(api(state({ steps: { voiceover: false } })));
     await click('studio-production-direct-btn');

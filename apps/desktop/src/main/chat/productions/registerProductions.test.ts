@@ -48,6 +48,7 @@ function setup() {
     media: vi
       .spyOn(ProductionsService.prototype, 'media')
       .mockResolvedValue({ ok: false, error: { kind: 'not-found', message: '' } }),
+    reveal: vi.spyOn(ProductionsService.prototype, 'reveal').mockResolvedValue({ ok: true, value: null }),
     updateBrief: vi
       .spyOn(ProductionsService.prototype, 'updateBrief')
       .mockResolvedValue({ ok: false, error: { kind: 'not-found', message: '' } }),
@@ -96,6 +97,7 @@ const valid: Array<[keyof ReturnType<typeof setup>['spies'], string, unknown]> =
   ['renders', IPC_CHANNELS.productionsRenders, { id: ID }],
   ['render', IPC_CHANNELS.productionsRender, { id: ID, outputIds: ['o1'] }],
   ['media', IPC_CHANNELS.productionsMedia, { fileId: ID }],
+  ['reveal', IPC_CHANNELS.productionsReveal, { fileId: ID }],
   [
     'create',
     IPC_CHANNELS.productionsCreate,

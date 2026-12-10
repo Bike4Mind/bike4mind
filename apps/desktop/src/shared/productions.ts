@@ -194,6 +194,8 @@ export interface ProductionsApi extends ProductionsPlanningApi {
   render(request: ProductionRenderRequest): Promise<ProductionsResult<ProductionRenderJob[]>>;
   /** Download a finished render into the media folder (cached for the app run). */
   media(ref: ProductionFileRef): Promise<ProductionsResult<ProductionMedia>>;
+  /** Downloads a finished render if needed and shows it in the file manager. */
+  reveal(ref: ProductionFileRef): Promise<ProductionsResult<null>>;
 }
 
 export const RENDER_IN_FLIGHT_STATES: readonly GenerationJobState[] = ['pending', 'running', 'storing'];

@@ -67,7 +67,7 @@ const combinedStatus = (timeline: AutosaveStatus, shots: AutosaveStatus): Autosa
 };
 
 // Play/pause, timecode and seek: the only controls here that re-render on every clock tick.
-function PlaybackTransport({ clock, durationMs }: { clock: PlaybackClock; durationMs: number }) {
+export function PlaybackTransport({ clock, durationMs }: { clock: PlaybackClock; durationMs: number }) {
   const timeMs = usePlaybackTime(clock);
   return (
     <>
