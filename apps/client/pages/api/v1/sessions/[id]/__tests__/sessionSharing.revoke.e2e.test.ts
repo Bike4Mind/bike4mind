@@ -8,6 +8,7 @@ import { Invite, Session, User, inviteRepository } from '@bike4mind/database';
 import {
   createMongoReplSet,
   MONGO_TEST_TIMEOUT_MS,
+  settleAutoIndexBuilds,
 } from '../../../../../../../../packages/database/src/__test__/createMongoServer';
 
 vi.setConfig({ testTimeout: MONGO_TEST_TIMEOUT_MS, hookTimeout: MONGO_TEST_TIMEOUT_MS });
@@ -58,10 +59,11 @@ let canViewInvite: typeof import('@server/managers/inviteManager').canViewInvite
 
 beforeAll(async () => {
   database = await createMongoReplSet();
-  await mongoose.connect(database.getUri());
+  await mongoose.connect(database.getUri(), { autoIndex: false });
   invitesHandler = (await import('../invites/index')).default;
   inviteHandler = (await import('../invites/[invite_id]')).default;
   ({ canViewInvite } = await import('@server/managers/inviteManager'));
+  await settleAutoIndexBuilds(mongoose);
 });
 
 beforeEach(async () => {
