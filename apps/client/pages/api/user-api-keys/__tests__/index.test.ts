@@ -158,6 +158,7 @@ const resolveApiKeyTrust = vi.hoisted(() => vi.fn().mockResolvedValue({ assessme
 vi.mock('@bike4mind/server-utils/utils/apiKeyTrust', () => ({ resolveApiKeyTrust }));
 
 import { ApiKeyScope, CreditHolderType } from '@bike4mind/common';
+import { genericApiKeyScopesFor } from '@bike4mind/server-utils/app/constants/apiKeyScopes';
 import { resolveApiKeyScopeAccess } from '@server/entitlements/apiKeyScopeAccess';
 import { requestRiskEvidenceRefresh } from '@bike4mind/server-utils/auth/riskEvidence';
 import '@pages/api/user-api-keys/index';
@@ -796,7 +797,22 @@ describe('POST /api/user-api-keys - product scope entitlement', () => {
     };
   });
 
-  it.each(['hearth:read', 'overwatch:read', 'marketing-reports:write', 'optihashi:compute'])(
+  // Scopes gated by the access flag alone, derived from the registry rather than named.
+  const offeredFor = (hasOptiAccess: boolean) =>
+    genericApiKeyScopesFor({
+      hasOptiAccess,
+      hasOverwatchAccess: true,
+      hearthEnabled: true,
+      bypass: false,
+      entitlements: new Set<string>(),
+    }).map(s => s.value as string);
+  const flagGated = offeredFor(true).filter(value => !offeredFor(false).includes(value));
+
+  it('derives at least one scope gated by the access flag', () => {
+    expect(flagGated.length).toBeGreaterThan(0);
+  });
+
+  it.each(['hearth:read', 'overwatch:read', 'marketing-reports:write', ...flagGated])(
     'refuses %s to a user without that product and never calls the service',
     async scope => {
       const { req, res } = post({ name: 'k', scopes: ['me:read', scope] });
