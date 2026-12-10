@@ -20,7 +20,9 @@ export const isAuditRequest = (req: object): req is AuditRequest => 'headers' in
 /**
  * Records a platform admin naming an organization they do not belong to as the payer of a request
  * (`org.billing.admin_non_member`), awaited before the spend: the catalogue entry is strict, so a failed
- * write fails the request. Call it with an org id `resolveActiveOrg` has already validated.
+ * write fails the request. It is written when the payer is resolved, so a request refused afterwards
+ * (insufficient credits, a spend freeze) still has its entry: it marks that the admin named the org, not
+ * that a charge landed. Call it with an org id `resolveActiveOrg` has already validated.
  *
  * Membership is `findMembershipOrgIds` (owner or a read/write ACL row), the same set the staff read
  * audit uses (`recordOrganizationRead`), so an admin who reaches an org only through a group is still
@@ -43,6 +45,6 @@ export async function recordAdminNonMemberBilling(req: AuditRequest, organizatio
     action: 'org.billing.admin_non_member',
     target: { kind: 'organization', id: organizationId, displayName: name },
     organizationId,
-    summary: `billed organization ${name} as a non-member admin`,
+    summary: `named organization ${name} as payer as a non-member admin`,
   });
 }
