@@ -484,7 +484,8 @@ describe('allKnownEntitlementKeys', () => {
     expect(new Set(known).size).toBe(known.length);
   });
 
-  // The real catalog may hold no implied row at all, so it cannot detect a dropped implied loop. Inject a key with no grant row of its own: it must still reach the catalog
+  // The real catalog may hold no implied row at all, so it cannot detect a dropped implied loop.
+  // Inject a key with no grant row of its own: it must still reach the catalog
   // (the Product Access / partner-rule option set) and pass the write-boundary check.
   it('includes a key that is only ever implied', () => {
     const implications = new Map([['x:a', ['only:implied']]]);

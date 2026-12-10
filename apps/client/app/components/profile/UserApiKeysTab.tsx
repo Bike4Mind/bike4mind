@@ -267,10 +267,10 @@ function NewKeyModal({ open, onClose, onSuccess }: NewKeyModalProps) {
 
   // Scope access (a contributed row's requiredEntitlement, via the entitlement fetch) can
   // resolve after mount or be revoked mid-session, so re-seed the selection whenever the
-  // offered scopes change: a preset selection follows
-  // its preset into the new model, and a custom one keeps the user's picks minus any scope
-  // no longer offered, so a hidden scope can't be submitted. An MCP or functions-only selection is kept
-  // as is: the functions scopes sit outside the offered model, and no MCP scope is gated.
+  // offered scopes change: a preset selection follows its preset into the new model, and a
+  // custom one keeps the user's picks minus any scope no longer offered, so a hidden scope
+  // can't be submitted. An MCP or functions-only selection is kept as is: the functions scopes
+  // sit outside the offered model, and no MCP scope is gated.
   const [seededModel, setSeededModel] = useState(scopeModel);
   if (seededModel !== scopeModel) {
     const previousModel = seededModel;
