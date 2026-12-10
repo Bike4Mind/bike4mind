@@ -275,6 +275,13 @@ export interface ProductionsPlanningApi {
   libraryImages(request: ProductionLibraryImagesRequest): Promise<ProductionsResult<ProductionLibraryImage[]>>;
   /** A Library image's local copy, or null while it is not downloadable. Cached for the app run. */
   image(ref: ProductionFileRef): Promise<ProductionsResult<ProductionMedia | null>>;
+  /** Picks a PNG, JPEG or WebP in the native dialog and uploads it to Files; null when cancelled. */
+  uploadImage?(): Promise<ProductionsResult<ProductionUploadedImage | null>>;
+}
+
+export interface ProductionUploadedImage {
+  fileId: string;
+  name: string;
 }
 
 /* --- Shots board and timeline editing --- */

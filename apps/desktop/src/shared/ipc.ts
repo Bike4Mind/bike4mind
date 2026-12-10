@@ -226,6 +226,7 @@ export const IPC_CHANNELS = {
   productionsUpdateBrief: 'productions:update-brief',
   productionsUpdateBrandKit: 'productions:update-brand-kit',
   productionsLibraryImages: 'productions:library-images',
+  productionsUploadImage: 'productions:upload-image',
   productionsImage: 'productions:image',
   productionsEditor: 'productions:editor',
   productionsSaveTimeline: 'productions:save-timeline',

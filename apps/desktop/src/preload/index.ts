@@ -150,6 +150,7 @@ const api: DesktopApi = {
     updateBrief: request => ipcRenderer.invoke(IPC_CHANNELS.productionsUpdateBrief, request),
     updateBrandKit: request => ipcRenderer.invoke(IPC_CHANNELS.productionsUpdateBrandKit, request),
     libraryImages: request => ipcRenderer.invoke(IPC_CHANNELS.productionsLibraryImages, request),
+    uploadImage: () => ipcRenderer.invoke(IPC_CHANNELS.productionsUploadImage),
     image: ref => ipcRenderer.invoke(IPC_CHANNELS.productionsImage, ref),
     editor: ref => ipcRenderer.invoke(IPC_CHANNELS.productionsEditor, ref),
     saveTimeline: request => ipcRenderer.invoke(IPC_CHANNELS.productionsSaveTimeline, request),
