@@ -64,7 +64,8 @@ private struct LakeFileContent: View {
         if let sharing { ActivitySheet(file: sharing) }
       }
       .alert(
-        "Couldn't share this file", isPresented: Binding(get: { shareError != nil }, set: { if !$0 { shareError = nil } })
+        "Couldn't share this file",
+        isPresented: Binding(get: { shareError != nil }, set: { if !$0 { shareError = nil } })
       ) {
         Button("OK", role: .cancel) {}
       } message: {

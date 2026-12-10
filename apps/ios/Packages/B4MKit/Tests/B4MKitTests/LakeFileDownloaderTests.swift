@@ -64,7 +64,8 @@ final class LakeFileDownloaderTests: XCTestCase {
     let listed = RecordingFetch(statuses: [200])
     let capped = LakeFileDownloader(directory: directory, maxBytes: 3, fetch: listed.fetch)
     do {
-      _ = try await capped.download(from: URL(string: "https://bucket.test/a")!, fileID: "f1", fileName: "a", expectedSize: 4)
+      _ = try await capped.download(
+        from: URL(string: "https://bucket.test/a")!, fileID: "f1", fileName: "a", expectedSize: 4)
       XCTFail("expected a failure")
     } catch {
       XCTAssertEqual(error as? LakeFileDownloadError, .tooLarge)
@@ -83,7 +84,8 @@ final class LakeFileDownloaderTests: XCTestCase {
 
   func testUsesASanitizedFileIDWhenTheNameIsUnusable() async throws {
     let downloader = LakeFileDownloader(directory: directory, fetch: RecordingFetch(statuses: [200]).fetch)
-    let local = try await downloader.download(from: URL(string: "https://bucket.test/a")!, fileID: "x/../f1", fileName: "..")
+    let local = try await downloader.download(
+      from: URL(string: "https://bucket.test/a")!, fileID: "x/../f1", fileName: "..")
     XCTAssertEqual(local, directory.appendingPathComponent("f1/f1"))
   }
 
