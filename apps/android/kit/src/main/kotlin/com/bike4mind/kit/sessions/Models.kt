@@ -40,6 +40,15 @@ data class Quest(
 ) {
     val failed: Boolean get() = status == QuestStatus.STOPPED || type == "error"
 
+    /** False while the reply streams or the agent waits on an approval; such a turn is not copied or exported. */
+    val settled: Boolean get() = status.isTerminal && pendingAction == null
+
+    /**
+     * The reply as Copy/Share and the transcript export see it: null while it streams, when it failed, or
+     * when it has no text. The menu in apps/android app ChatTurn.kt and [TranscriptFormatter] both read this.
+     */
+    val shareableReply: String? get() = reply?.takeIf { settled && !failed && it.isNotBlank() }
+
     companion object {
         /** The joined non-empty `replies`, else a non-empty `reply`; null when neither has text. Twin of iOS replyText. */
         fun replyText(reply: String?, replies: List<String>?): String? =
