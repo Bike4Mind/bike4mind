@@ -136,8 +136,8 @@ describe('ProductionCutCard', () => {
     expect(find('production-play-btn')?.querySelector('svg')).not.toBeNull();
     const exportSize = find('studio-production-output-out-16x9');
     expect(exportSize?.textContent).toBe('16:9');
-    expect(exportSize?.getAttribute('title')).toBe('Landscape 16:9 - YouTube, TV (1920x1080)');
-    expect(exportSize?.querySelector('input')?.getAttribute('aria-label')).toBe('Landscape 16:9 (1920x1080)');
+    expect(exportSize?.getAttribute('aria-label')).toBe('Landscape 16:9 (1920x1080)');
+    expect(exportSize?.getAttribute('aria-pressed')).toBe('true');
     expect(exportSize?.querySelector('[data-testid="aspect-glyph-16x9"]')).not.toBeNull();
     expect(find('production-seek-slider')).not.toBeNull();
     expect(find('production-preview-size-9x16')?.getAttribute('aria-label')).toBe('Vertical 9:16');
@@ -157,6 +157,10 @@ describe('ProductionCutCard', () => {
   it('shows a finished export in its folder', async () => {
     const api = fakeApi([job()]);
     await render(api);
+    expect(find('studio-production-render-reveal-j1')?.getAttribute('aria-label')).toBe('Show in folder');
+    expect(find('studio-production-render-reveal-j1')?.textContent).toBe('');
+    expect(find('studio-production-render-state-succeeded')).toBeNull();
+    expect(find('studio-production-render-j1')?.textContent).not.toContain('1920x1080');
     await act(async () => find('studio-production-render-reveal-j1')?.click());
     expect(api.reveal).toHaveBeenCalledWith({ fileId: 'e'.repeat(24) });
   });

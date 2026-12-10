@@ -1,18 +1,20 @@
 import { useState, type ReactNode } from 'react';
 import Box from '@mui/joy/Box';
 import Button from '@mui/joy/Button';
-import Checkbox from '@mui/joy/Checkbox';
 import CircularProgress from '@mui/joy/CircularProgress';
-import LinearProgress from '@mui/joy/LinearProgress';
+import IconButton from '@mui/joy/IconButton';
 import Stack from '@mui/joy/Stack';
+import Tooltip from '@mui/joy/Tooltip';
 import Typography from '@mui/joy/Typography';
 import type { GenerationJobState } from '@bike4mind/common';
 import {
   isRenderInFlight,
   type ProductionDetail,
+  type ProductionOutput,
   type ProductionRenderJob,
   type ProductionsApi,
 } from '@shared/productions';
+import { ChevronIcon, CloseIcon, FolderIcon, PlayIcon, ReloadIcon } from '../../icons';
 import { studioColor, studioMicroLabelSx, studioPanelSx, studioRadius } from '../design/studioTokens';
 import { AspectLabel, aspectText, aspectTooltip } from './outputAspects';
 import { useRenderMedia } from './useProductions';
@@ -28,16 +30,16 @@ const STATE_LABEL: Record<GenerationJobState, string> = {
   cancelled: 'Cancelled',
 };
 
-const STATE_TONE: Partial<Record<GenerationJobState, 'success' | 'danger' | 'accent'>> = {
-  succeeded: 'success',
-  failed: 'danger',
-  blocked: 'danger',
-  running: 'accent',
-  storing: 'accent',
-};
-
 export const formatUpdated = (iso: string) =>
   new Date(iso).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+
+type SizedOutput = Pick<ProductionOutput, 'aspectRatio' | 'width' | 'height'>;
+
+const outputLabel = (output: SizedOutput) => `${aspectText(output.aspectRatio)} (${output.width}x${output.height})`;
+const outputTooltip = (output: SizedOutput) =>
+  `${aspectTooltip(output.aspectRatio)} (${output.width}x${output.height})`;
+
+const captionSx = { color: studioColor('text-muted'), whiteSpace: 'nowrap' } as const;
 
 function Section({ label, children, testId }: { label: string; children: ReactNode; testId: string }) {
   return (
@@ -48,26 +50,87 @@ function Section({ label, children, testId }: { label: string; children: ReactNo
   );
 }
 
-function StateChip({ state }: { state: GenerationJobState }) {
-  const tone = STATE_TONE[state];
+function IconAction({
+  label,
+  onClick,
+  testId,
+  children,
+}: {
+  label: string;
+  onClick: () => void;
+  testId: string;
+  children: ReactNode;
+}) {
   return (
-    <Box
-      component="span"
+    <Tooltip title={label} size="sm">
+      <IconButton
+        size="sm"
+        variant="plain"
+        color="neutral"
+        aria-label={label}
+        onClick={onClick}
+        data-testid={testId}
+        sx={{ '--IconButton-size': '28px', flexShrink: 0 }}
+      >
+        {children}
+      </IconButton>
+    </Tooltip>
+  );
+}
+
+/** Nothing for a ready export: only a state the user has to notice gets a label. */
+function RowStatus({ job }: { job: ProductionRenderJob }) {
+  if (job.state === 'succeeded') return null;
+  if (isRenderInFlight(job)) {
+    const percent = job.progress !== null ? ` ${Math.round(job.progress * 100)}%` : '';
+    return (
+      <Stack
+        direction="row"
+        spacing={0.75}
+        alignItems="center"
+        sx={{ flexShrink: 0 }}
+        data-testid={`studio-production-render-progress-${job.id}`}
+      >
+        <CircularProgress
+          size="sm"
+          determinate={job.progress !== null}
+          value={job.progress !== null ? job.progress * 100 : undefined}
+          sx={{
+            '--CircularProgress-size': '14px',
+            '--CircularProgress-trackThickness': '2px',
+            '--CircularProgress-progressThickness': '2px',
+            '--CircularProgress-progressColor': studioColor('accent'),
+          }}
+        />
+        <Typography level="body-xs" sx={{ color: studioColor('text-secondary'), whiteSpace: 'nowrap' }}>
+          {STATE_LABEL[job.state]}
+          {percent}
+        </Typography>
+      </Stack>
+    );
+  }
+  const danger = job.state === 'failed' || job.state === 'blocked';
+  const label = (
+    <Typography
+      level="body-xs"
+      tabIndex={job.errorMessage ? 0 : undefined}
       sx={{
-        px: 1,
-        py: '2px',
-        fontSize: '11.5px',
+        flexShrink: 0,
         fontWeight: 600,
-        borderRadius: studioRadius('sm'),
-        border: `1px solid ${tone ? studioColor(`${tone}-border`) : studioColor('border')}`,
-        bgcolor: tone ? studioColor(`${tone}-soft`) : studioColor('sunken'),
-        color:
-          tone === 'accent' ? studioColor('accent-on-soft') : tone ? studioColor(tone) : studioColor('text-secondary'),
+        whiteSpace: 'nowrap',
+        color: danger ? studioColor('danger') : studioColor('text-muted'),
       }}
-      data-testid={`studio-production-render-state-${state}`}
+      data-testid={`studio-production-render-state-${job.state}`}
     >
-      {STATE_LABEL[state]}
-    </Box>
+      {STATE_LABEL[job.state]}
+    </Typography>
+  );
+  return job.errorMessage ? (
+    <Tooltip title={job.errorMessage} size="sm">
+      {label}
+    </Tooltip>
+  ) : (
+    label
   );
 }
 
@@ -122,6 +185,7 @@ function RenderRow({
 }) {
   const [revealError, setRevealError] = useState<string | null>(null);
   const { reveal } = api;
+  const ready = job.state === 'succeeded' && job.fileId !== null;
   const show = async (fileId: string) => {
     setRevealError(null);
     try {
@@ -132,49 +196,44 @@ function RenderRow({
     }
   };
   return (
-    <Stack spacing={0.75} sx={{ py: 1 }} data-testid={`studio-production-render-${job.id}`}>
-      <Stack direction="row" alignItems="center" spacing={1}>
-        <Typography level="body-sm" sx={{ color: studioColor('text-strong'), minWidth: 120 }}>
-          <AspectLabel ratio={job.output.aspectRatio} detail={`(${job.output.width}x${job.output.height})`} />
-        </Typography>
-        <StateChip state={job.state} />
-        <Box sx={{ flex: 1 }} />
-        {job.state === 'succeeded' && job.fileId && (
-          <Button
-            size="sm"
-            variant={playing ? 'soft' : 'outlined'}
-            color="neutral"
+    <Stack spacing={0.75} data-testid={`studio-production-render-${job.id}`}>
+      <Stack direction="row" alignItems="center" spacing={1} sx={{ minHeight: 32, minWidth: 0 }}>
+        <Tooltip title={outputTooltip(job.output)} size="sm">
+          <Typography
+            level="body-sm"
+            component="span"
+            sx={{
+              flex: 1,
+              minWidth: 0,
+              overflow: 'hidden',
+              textOverflow: 'ellipsis',
+              whiteSpace: 'nowrap',
+              color: studioColor('text-strong'),
+            }}
+          >
+            <AspectLabel ratio={job.output.aspectRatio} named={false} />
+          </Typography>
+        </Tooltip>
+        <RowStatus job={job} />
+        {ready && (
+          <IconAction
+            label={playing ? 'Hide preview' : 'Play preview'}
             onClick={onPlay}
-            data-testid={`studio-production-render-play-${job.id}`}
+            testId={`studio-production-render-play-${job.id}`}
           >
-            {playing ? 'Hide' : 'Play'}
-          </Button>
+            {playing ? <CloseIcon /> : <PlayIcon />}
+          </IconAction>
         )}
-        {job.state === 'succeeded' && job.fileId && reveal && (
-          <Button
-            size="sm"
-            variant="plain"
-            color="neutral"
+        {ready && reveal && (
+          <IconAction
+            label="Show in folder"
             onClick={() => job.fileId && void show(job.fileId)}
-            data-testid={`studio-production-render-reveal-${job.id}`}
+            testId={`studio-production-render-reveal-${job.id}`}
           >
-            Show in folder
-          </Button>
+            <FolderIcon />
+          </IconAction>
         )}
       </Stack>
-      {isRenderInFlight(job) && (
-        <LinearProgress
-          determinate={job.progress !== null}
-          value={job.progress !== null ? job.progress * 100 : undefined}
-          sx={{ '--LinearProgress-progressColor': studioColor('accent') }}
-          data-testid={`studio-production-render-progress-${job.id}`}
-        />
-      )}
-      {job.errorMessage && (job.state === 'failed' || job.state === 'blocked') && (
-        <Typography level="body-xs" sx={{ color: studioColor('danger') }}>
-          {job.errorMessage}
-        </Typography>
-      )}
       {revealError && (
         <Typography level="body-xs" sx={{ color: studioColor('danger') }}>
           {revealError}
@@ -200,116 +259,149 @@ export function ExportPanel({
   const [selected, setSelected] = useState<string[]>(() => detail.outputs.map(output => output.id));
   const [startError, setStartError] = useState<string | null>(null);
   const [playing, setPlaying] = useState<string | null>(null);
+  const [showEarlier, setShowEarlier] = useState(false);
   const hasClips = detail.videoTracks.some(track => track.clips.length > 0);
 
-  const groups = new Map<string, ProductionRenderJob[]>();
-  for (const job of renders.jobs) groups.set(job.groupId, [...(groups.get(job.groupId) ?? []), job]);
+  const grouped = new Map<string, ProductionRenderJob[]>();
+  for (const job of renders.jobs) grouped.set(job.groupId, [...(grouped.get(job.groupId) ?? []), job]);
+  const batches = [...grouped.values()];
+  const collapsible = batches.length > 2;
+  const [latest, ...earlier] = batches;
 
   const start = async () => {
     setStartError(null);
     const result = await renders.start(selected);
     if (!result.ok) setStartError(result.message);
   };
+  const toggle = (id: string) =>
+    setSelected(previous => (previous.includes(id) ? previous.filter(other => other !== id) : [...previous, id]));
+  const exportTitle =
+    selected.length === 0
+      ? 'Pick at least one size'
+      : `Export ${selected.length} ${selected.length === 1 ? 'size' : 'sizes'}`;
+
+  const batchRows = (jobs: ProductionRenderJob[]) =>
+    jobs.map(job => (
+      <RenderRow
+        key={job.id}
+        job={job}
+        api={api}
+        playing={playing === job.id}
+        onPlay={() => setPlaying(current => (current === job.id ? null : job.id))}
+      />
+    ));
+  const batch = (jobs: ProductionRenderJob[]) => (
+    <Box key={jobs[0].groupId} sx={{ pt: 0.75 }}>
+      <Typography level="body-xs" sx={captionSx}>
+        {formatUpdated(jobs[0].createdAt)}
+      </Typography>
+      {batchRows(jobs)}
+    </Box>
+  );
 
   return (
     <Section label={label} testId="studio-production-export">
-      <Stack direction="row" flexWrap="wrap" useFlexGap spacing={1.5}>
-        {detail.outputs.map(output => (
-          <Checkbox
-            key={output.id}
-            size="sm"
-            label={<AspectLabel ratio={output.aspectRatio} named={false} />}
-            title={`${aspectTooltip(output.aspectRatio)} (${output.width}x${output.height})`}
-            slotProps={{
-              input: { 'aria-label': `${aspectText(output.aspectRatio)} (${output.width}x${output.height})` },
-            }}
-            checked={selected.includes(output.id)}
-            onChange={event =>
-              setSelected(previous =>
-                event.target.checked ? [...previous, output.id] : previous.filter(id => id !== output.id)
-              )
-            }
-            data-testid={`studio-production-output-${output.id}`}
-          />
-        ))}
+      <Stack direction="row" alignItems="center" spacing={1} useFlexGap flexWrap="wrap">
+        <Stack direction="row" spacing={0.75} role="group" aria-label="Export sizes">
+          {detail.outputs.map(output => {
+            const on = selected.includes(output.id);
+            return (
+              <Tooltip key={output.id} title={outputTooltip(output)} size="sm" describeChild>
+                <Button
+                  size="sm"
+                  variant={on ? 'soft' : 'outlined'}
+                  color={on ? 'primary' : 'neutral'}
+                  aria-pressed={on}
+                  aria-label={outputLabel(output)}
+                  onClick={() => toggle(output.id)}
+                  data-testid={`studio-production-output-${output.id}`}
+                  sx={{
+                    minHeight: 30,
+                    px: 1,
+                    border: '1px solid',
+                    borderColor: on ? studioColor('accent') : studioColor('hairline'),
+                    color: on ? studioColor('accent') : studioColor('text-secondary'),
+                  }}
+                >
+                  <AspectLabel ratio={output.aspectRatio} named={false} />
+                </Button>
+              </Tooltip>
+            );
+          })}
+        </Stack>
+        <Tooltip title={exportTitle} size="sm">
+          {/* A disabled button gets no pointer events, so the wrapper carries the hover. */}
+          <Box component="span" sx={{ display: 'inline-flex', ml: 'auto' }}>
+            <Button
+              size="sm"
+              aria-label={exportTitle}
+              disabled={disabled || !hasClips || selected.length === 0}
+              loading={renders.starting}
+              onClick={() => void start()}
+              sx={{ bgcolor: studioColor('accent'), '&:hover': { bgcolor: studioColor('accent-hover') } }}
+              data-testid="studio-production-export-btn"
+            >
+              Export
+            </Button>
+          </Box>
+        </Tooltip>
       </Stack>
-      <Stack direction="row" alignItems="center" spacing={1.5} flexWrap="wrap" useFlexGap>
-        <Button
-          size="sm"
-          disabled={disabled || !hasClips || selected.length === 0}
-          loading={renders.starting}
-          onClick={() => void start()}
-          sx={{ bgcolor: studioColor('accent'), '&:hover': { bgcolor: studioColor('accent-hover') } }}
-          data-testid="studio-production-export-btn"
-        >
-          Export {selected.length} {selected.length === 1 ? 'size' : 'sizes'}
-        </Button>
-        <Typography level="body-xs" sx={{ color: studioColor('text-muted'), flex: 1, minWidth: 200 }}>
-          Billed per second of output to the payer you picked. Credits are refunded if an export fails.
-        </Typography>
-      </Stack>
+      <Typography level="body-xs" sx={{ color: studioColor('text-muted') }}>
+        Billed per second of output. Refunded if an export fails.
+      </Typography>
       {startError && (
         <Typography level="body-sm" sx={{ color: studioColor('danger') }} data-testid="studio-production-export-error">
           {startError}
         </Typography>
       )}
-      <Stack direction="row" alignItems="center" spacing={1} sx={{ pt: 0.5 }}>
-        <Typography sx={{ ...studioMicroLabelSx, flex: 1 }}>Recent exports</Typography>
-        {renders.status === 'polling' && <CircularProgress size="sm" sx={{ '--CircularProgress-size': '14px' }} />}
-        {(renders.status === 'idle' || renders.status === 'stalled') && (
+      <Box sx={{ borderTop: `1px solid ${studioColor('hairline')}`, pt: 0.75 }}>
+        <Stack direction="row" alignItems="center" spacing={1} sx={{ minHeight: 28 }}>
+          <Typography
+            level="body-xs"
+            sx={{ ...captionSx, flex: 1 }}
+            data-testid={!latest && renders.status !== 'loading' ? 'studio-production-renders-empty' : undefined}
+          >
+            {latest ? formatUpdated(latest[0].createdAt) : renders.status === 'loading' ? '' : 'No exports yet.'}
+          </Typography>
+          {renders.status === 'polling' && <CircularProgress size="sm" sx={{ '--CircularProgress-size': '14px' }} />}
+          {(renders.status === 'idle' || renders.status === 'stalled') && (
+            <IconAction
+              label="Check exports again"
+              onClick={renders.refresh}
+              testId="studio-production-renders-refresh-btn"
+            >
+              <ReloadIcon />
+            </IconAction>
+          )}
+        </Stack>
+        {renders.status === 'stalled' && (
+          <Typography level="body-xs" sx={captionSx} data-testid="studio-production-renders-stalled">
+            Still rendering. Stopped checking for now; the export keeps going.
+          </Typography>
+        )}
+        {renders.error && (
+          <Typography level="body-sm" sx={{ color: studioColor('danger') }}>
+            {renders.error.message}
+          </Typography>
+        )}
+        {renders.status === 'loading' && <CircularProgress size="sm" />}
+        {latest && batchRows(latest)}
+        {collapsible && (
           <Button
             size="sm"
             variant="plain"
             color="neutral"
-            onClick={renders.refresh}
-            data-testid="studio-production-renders-refresh-btn"
+            startDecorator={<ChevronIcon open={showEarlier} />}
+            aria-expanded={showEarlier}
+            onClick={() => setShowEarlier(open => !open)}
+            sx={{ mt: 0.5, px: 0.5, color: studioColor('text-secondary') }}
+            data-testid="studio-production-renders-earlier-btn"
           >
-            Check again
+            Earlier exports ({earlier.length})
           </Button>
         )}
-      </Stack>
-      {renders.status === 'stalled' && (
-        <Typography
-          level="body-xs"
-          sx={{ color: studioColor('text-muted') }}
-          data-testid="studio-production-renders-stalled"
-        >
-          Still rendering. Stopped checking for now; the export keeps going.
-        </Typography>
-      )}
-      {renders.error && (
-        <Typography level="body-sm" sx={{ color: studioColor('danger') }}>
-          {renders.error.message}
-        </Typography>
-      )}
-      {renders.status === 'loading' ? (
-        <CircularProgress size="sm" />
-      ) : renders.jobs.length === 0 ? (
-        <Typography
-          level="body-sm"
-          sx={{ color: studioColor('text-secondary') }}
-          data-testid="studio-production-renders-empty"
-        >
-          No exports yet.
-        </Typography>
-      ) : (
-        [...groups.values()].map(jobs => (
-          <Box key={jobs[0].groupId} sx={{ borderTop: `1px solid ${studioColor('hairline')}` }}>
-            <Typography level="body-xs" sx={{ color: studioColor('text-muted'), pt: 1 }}>
-              {formatUpdated(jobs[0].createdAt)}
-            </Typography>
-            {jobs.map(job => (
-              <RenderRow
-                key={job.id}
-                job={job}
-                api={api}
-                playing={playing === job.id}
-                onPlay={() => setPlaying(current => (current === job.id ? null : job.id))}
-              />
-            ))}
-          </Box>
-        ))
-      )}
+        {(!collapsible || showEarlier) && earlier.map(batch)}
+      </Box>
     </Section>
   );
 }

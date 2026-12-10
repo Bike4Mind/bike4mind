@@ -724,7 +724,7 @@ describe('StudioProductions', () => {
     expect(find('studio-productions-exit-error')).toBeNull();
   });
 
-  it('exports the checked sizes and shows the new job', async () => {
+  it('exports the selected sizes and shows the new job', async () => {
     const started = job({ id: 'j2', groupId: 'g2', state: 'pending', progress: null });
     const renders = vi.fn(async () => ok<ProductionRenderJob[]>([]));
     const api = fakeApi({
@@ -736,7 +736,11 @@ describe('StudioProductions', () => {
       }),
     });
     await openProduction(api);
-    await act(async () => el('studio-production-output-o2').querySelector('input')?.click());
+    expect(el('studio-production-output-o2').getAttribute('aria-pressed')).toBe('true');
+    await act(async () => el('studio-production-output-o2').click());
+    expect(el('studio-production-output-o2').getAttribute('aria-pressed')).toBe('false');
+    expect(el('studio-production-export-btn').textContent).toBe('Export');
+    expect(el('studio-production-export-btn').getAttribute('aria-label')).toBe('Export 1 size');
     await act(async () => el('studio-production-export-btn').click());
     await flush();
     expect(api.render).toHaveBeenCalledWith({ id: ID, outputIds: ['o1'] });
@@ -770,7 +774,9 @@ describe('StudioProductions', () => {
     expect(renders).toHaveBeenCalledTimes(2);
     await act(async () => vi.advanceTimersByTimeAsync(nextPollDelay(1)));
     expect(renders).toHaveBeenCalledTimes(3);
-    expect(find('studio-production-render-state-succeeded')).not.toBeNull();
+    expect(find('studio-production-render-progress-j1')).toBeNull();
+    expect(find('studio-production-render-state-succeeded')).toBeNull();
+    expect(find('studio-production-render-play-j1')).not.toBeNull();
     await act(async () => vi.advanceTimersByTimeAsync(RENDER_POLL.maxMs * 4));
     expect(renders).toHaveBeenCalledTimes(3);
   });
@@ -787,6 +793,25 @@ describe('StudioProductions', () => {
     expect(find('studio-production-renders-stalled')).not.toBeNull();
     await act(async () => el('studio-production-renders-refresh-btn').click());
     expect(renders).toHaveBeenCalledTimes(RENDER_POLL.maxPolls + 1);
+  });
+
+  it('shows the latest export batch and folds older ones behind a disclosure', async () => {
+    const api = fakeApi({
+      renders: vi.fn(async () =>
+        ok([
+          job({ id: 'j3', groupId: 'g3', state: 'succeeded', progress: 1, fileId: FILE }),
+          job({ id: 'j2', groupId: 'g2', state: 'failed', progress: null, errorMessage: 'Out of credits' }),
+          job({ id: 'j1', groupId: 'g1', state: 'succeeded', progress: 1, fileId: FILE }),
+        ])
+      ),
+    });
+    await openProduction(api);
+    expect(find('studio-production-render-j3')).not.toBeNull();
+    expect(find('studio-production-render-j2')).toBeNull();
+    expect(el('studio-production-renders-earlier-btn').textContent).toContain('Earlier exports (2)');
+    await act(async () => el('studio-production-renders-earlier-btn').click());
+    expect(find('studio-production-render-j1')).not.toBeNull();
+    expect(el('studio-production-render-state-failed').textContent).toBe('Failed');
   });
 
   it('stops polling when the editor closes', async () => {
@@ -893,8 +918,10 @@ describe('StudioProductions', () => {
   it('plays a finished export from its local copy', async () => {
     const api = fakeApi({ renders: vi.fn(async () => ok([job({ state: 'succeeded', progress: 1, fileId: FILE })])) });
     await openProduction(api);
+    expect(el('studio-production-render-play-j1').getAttribute('aria-label')).toBe('Play preview');
     await act(async () => el('studio-production-render-play-j1').click());
     await flush();
+    expect(el('studio-production-render-play-j1').getAttribute('aria-label')).toBe('Hide preview');
     expect(api.media).toHaveBeenCalledWith({ fileId: FILE });
     expect(el('studio-production-render-video').getAttribute('src')).toBe('b4m-media://productions-cache/x.mp4');
   });
