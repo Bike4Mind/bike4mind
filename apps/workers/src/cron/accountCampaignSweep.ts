@@ -27,6 +27,10 @@ import {
 import { userService } from '@bike4mind/services';
 import { getSettingsMap, getSettingsValue } from '@bike4mind/utils';
 import { truncateIp } from '@bike4mind/server-utils/utils/ip';
+import {
+  COMMON_FINGERPRINT_BASELINE_DAYS,
+  COMMON_FINGERPRINT_MIN_SIGNUPS,
+} from '@bike4mind/server-utils/auth/commonFingerprint';
 import { Config } from '@bike4mind/server-utils/utils/config';
 import { Resource } from 'sst';
 import {
@@ -43,9 +47,6 @@ const AUTO_GRADE_DEFAULT_DAYS = 7;
 export const ACCOUNT_CAMPAIGN_WINDOW_HOURS = 72;
 /** Newest signups scanned per run; a busier window is cut and reported as truncated. */
 export const ACCOUNT_CAMPAIGN_SCAN_LIMIT = 2_000;
-const COMMON_FINGERPRINT_BASELINE_DAYS = 30;
-/** A JA4 seen on this many signups over the baseline is a mainstream client, never evidence. */
-const COMMON_FINGERPRINT_MIN_SIGNUPS = 50;
 const COMMON_FINGERPRINT_LIMIT = 1_000;
 
 const STOP_MARGIN_MS = 60_000;

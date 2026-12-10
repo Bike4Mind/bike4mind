@@ -1,8 +1,9 @@
 /**
  * Networks where many unrelated people share a small pool of egress IPs, so two signups on one IP
  * there say little about a shared operator. AS13335 also carries Cloudflare Workers egress, so it
- * is shared-egress rather than datacenter; a Workers script still corroborates through sharedJa4
- * (one TLS stack) and the ASN-scope burst. No ASN here may also appear in DATACENTER_ASNS
+ * is shared-egress rather than datacenter; a Workers script can still corroborate through an
+ * uncommon sharedJa4 (one TLS stack) and the any-network ASN threshold (signupNetworkAlertMaxPerAsn),
+ * though not the hosting one. No ASN here may also appear in DATACENTER_ASNS
  * (./datacenterAsns.ts). Keyed by ASN; the value is the operator.
  */
 export const RELAY_ASNS: ReadonlyMap<number, string> = new Map([
@@ -34,9 +35,10 @@ export function sharedEgressKindOf(asn: number | null | undefined): SharedEgress
 }
 
 /**
- * The only signals that corroborate a same-IP signup burst on a shared-egress network: each one
- * ties the accounts together on an axis other than the shared IP. Read by the signup network
- * burst policy (apps/client/server/auth/signupNetworkAlerts.ts) and its replay.
+ * The only signals that corroborate a same-IP signup burst on a shared-egress network: an uncommon
+ * shared JA4 or lockstep timing ties the accounts beyond the IP, and a blocked or deleted account on
+ * the IP is an outcome rare enough there to count. Read by the signup network burst policy
+ * (apps/client/server/auth/signupNetworkAlerts.ts) and its replay.
  */
 export const SHARED_EGRESS_CORROBORATIONS = [
   'sharedJa4',

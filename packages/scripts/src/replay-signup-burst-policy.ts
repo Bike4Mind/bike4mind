@@ -6,6 +6,7 @@
  *
  * Flags:
  *   --min-uncorroborated <n>  signupNetworkAlertMinUncorroboratedPerIp in effect (default 3)
+ *   --max-per-asn <n>         signupNetworkAlertMaxPerAsn in effect (default 0, off)
  *   --since <iso>             only detections recorded at or after this time
  *   --limit <n>               newest detections read (default 20000); a warning says when it was hit
  *   --report <path>           write detection id, verdict and replay reason per detection (no IPs).
@@ -28,17 +29,21 @@ import {
 import { Resource } from 'sst';
 import { Config } from '../utils/config';
 
-function positiveInt(name: string, raw: string | undefined, fallback: number): number {
+function intAtLeast(min: number, name: string, raw: string | undefined, fallback: number): number {
   if (raw === undefined) return fallback;
-  const value = Number(raw);
-  if (!Number.isInteger(value) || value < 1) throw new Error(`--${name} must be a positive integer: ${raw}`);
+  // Number('') is 0, so an empty flag value would otherwise pass as zero.
+  const value = raw.trim() === '' ? NaN : Number(raw);
+  if (!Number.isInteger(value) || value < min) throw new Error(`--${name} must be an integer >= ${min}: ${raw}`);
   return value;
 }
+const positiveInt = (name: string, raw: string | undefined, fallback: number) => intAtLeast(1, name, raw, fallback);
+const nonNegativeInt = (name: string, raw: string | undefined, fallback: number) => intAtLeast(0, name, raw, fallback);
 
 function parseFlags() {
   const { values } = parseArgs({
     options: {
       'min-uncorroborated': { type: 'string' },
+      'max-per-asn': { type: 'string' },
       since: { type: 'string' },
       limit: { type: 'string' },
       report: { type: 'string' },
@@ -51,6 +56,7 @@ function parseFlags() {
   const reportPath = values.report && resolve(process.env.INIT_CWD ?? process.cwd(), values.report);
   return {
     minUncorroboratedPerIp: positiveInt('min-uncorroborated', values['min-uncorroborated'], 3),
+    maxPerAsn: nonNegativeInt('max-per-asn', values['max-per-asn'], 0),
     limit: positiveInt('limit', values.limit, 20_000),
     since,
     reportPath,
@@ -60,7 +66,7 @@ function parseFlags() {
 const percent = (value: number | null) => (value === null ? 'n/a' : `${(value * 100).toFixed(1)}%`);
 
 async function main() {
-  const { minUncorroboratedPerIp, limit, since, reportPath } = parseFlags();
+  const { minUncorroboratedPerIp, maxPerAsn, limit, since, reportPath } = parseFlags();
   const stage = Resource.App.stage;
   await connectDB((process.env.MONGODB_URI ?? Config.MONGODB_URI).replace('%STAGE%', stage));
   console.log(`Stage: ${stage} (read-only)`);
@@ -69,15 +75,18 @@ async function main() {
   if (truncated) console.warn(`WARNING: more than ${limit} detections; only the newest ${limit} were read.`);
   const detections = since ? data.filter(detection => detection.detectedAt >= since) : data;
 
-  const opts = { minUncorroboratedPerIp };
+  const opts = { minUncorroboratedPerIp, maxPerAsn };
   const summary = summarizeSignupBurstReplay(detections, opts);
   console.log(
     `Replayed ${summary.replayed} v${REPLAYED_SIGNUP_BURST_POLICY_VERSION} detection(s); skipped ${summary.skippedOtherPolicy} from other policy versions.`
   );
   console.table(summary.byVerdict);
   console.log('Dropped on shared egress:', summary.droppedBySharedEgress);
+  console.log('Not read by v2 on shared egress (outcome unknown, counted as dropped):', summary.notReadBySharedEgress);
   console.log(`Precision v2 ${percent(summary.precision.v2)} -> v3 ${percent(summary.precision.v3)}`);
-  console.log('v3 recall is a lower bound: v2 never recorded siblingBlocked or siblingLockstep.');
+  console.log(
+    'Approximate: v2 never recorded siblingBlocked or siblingLockstep, or read corroboration on a hosting-labelled relay (v3 may record more); v2 kept common JA4 matches and truncated deleted scans (v3 may record fewer).'
+  );
 
   if (reportPath) {
     const rows = detections

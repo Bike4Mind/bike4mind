@@ -9,7 +9,7 @@ import {
 const RELAY_ASN = 13335;
 const CARRIER_ASN = 21928;
 const RESIDENTIAL_ASN = 64512;
-const OPTS = { minUncorroboratedPerIp: 3 };
+const OPTS = { minUncorroboratedPerIp: 3, maxPerAsn: 0 };
 
 const ipSignups = (observed: number | null): ShadowDetectionSignal => ({
   key: 'ipSignups',
@@ -42,12 +42,50 @@ function graded(verdict: ShadowDetectionVerdict, source?: 'automation'): Partial
 }
 
 describe('replaySignupBurstV3', () => {
-  it('keeps an ASN-scope burst on a shared-egress network', () => {
-    const result = replaySignupBurstV3(
-      detection(RELAY_ASN, [{ key: 'asnSignups', label: 'asn', observed: 40, threshold: 30 }]),
-      OPTS
-    );
-    expect(result).toEqual({ v3Records: true, sharedEgress: 'relay', reason: 'asnBurst' });
+  const asnSignups = (observed: number | null): ShadowDetectionSignal => ({
+    key: 'asnSignups',
+    label: 'asn',
+    observed,
+    threshold: 2,
+  });
+
+  it('keeps an ASN-scope burst off shared egress', () => {
+    expect(replaySignupBurstV3(detection(RESIDENTIAL_ASN, [asnSignups(3)]), OPTS)).toEqual({
+      v3Records: true,
+      sharedEgress: null,
+      reason: 'asnBurst',
+    });
+  });
+
+  it('keeps an ASN-scope burst on shared egress only over the any-network threshold', () => {
+    expect(replaySignupBurstV3(detection(RELAY_ASN, [asnSignups(40)]), OPTS)).toEqual({
+      v3Records: false,
+      sharedEgress: 'relay',
+      reason: 'droppedOnSharedEgress',
+    });
+    const anyNetwork = { ...OPTS, maxPerAsn: 30 };
+    expect(replaySignupBurstV3(detection(RELAY_ASN, [asnSignups(30)]), anyNetwork).v3Records).toBe(false);
+    expect(replaySignupBurstV3(detection(RELAY_ASN, [asnSignups(31)]), anyNetwork).reason).toBe('asnBurst');
+    expect(replaySignupBurstV3(detection(RELAY_ASN, [asnSignups(null)]), anyNetwork).reason).toBe('asnBurst');
+  });
+
+  it('falls through to the IP burst when a shared-egress ASN burst no longer applies', () => {
+    const signals = [asnSignups(40), ipSignups(2), corroboration('sharedJa4')];
+    expect(replaySignupBurstV3(detection(RELAY_ASN, signals), OPTS).reason).toBe('secondAxis');
+  });
+
+  it('reports a hosting-labelled relay detection v2 never read corroboration for as not read', () => {
+    const signals = [ipSignups(2), corroboration('anonymousNetwork')];
+    const hosted = { network: { ip: null, asn: RELAY_ASN, asnOrg: null, country: null, hosting: true } };
+    expect(replaySignupBurstV3(detection(RELAY_ASN, signals, hosted), OPTS)).toEqual({
+      v3Records: false,
+      sharedEgress: 'relay',
+      reason: 'notReadOnSharedEgress',
+    });
+    expect(summarizeSignupBurstReplay([detection(RELAY_ASN, signals, hosted)], OPTS)).toMatchObject({
+      droppedBySharedEgress: { relay: 0, carrier: 0 },
+      notReadBySharedEgress: { relay: 1, carrier: 0 },
+    });
   });
 
   it('keeps an IP count at the uncorroborated threshold and a truncated (null) count', () => {

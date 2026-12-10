@@ -26,6 +26,8 @@ import {
   type SharedEgressKind,
 } from '@bike4mind/server-utils/auth/sharedEgressAsns';
 import type { UserLinkState } from '@bike4mind/database/models/auth/UserModel';
+import { accountBlockReasons } from '@bike4mind/services/userService/accountState';
+import { isCommonSignupFingerprint } from '@bike4mind/server-utils/auth/commonFingerprint';
 
 /**
  * Signup network burst alerting: when several self-serve accounts sign up from one IP or one network
@@ -41,9 +43,10 @@ import type { UserLinkState } from '@bike4mind/database/models/auth/UserModel';
  * Households and carrier NAT put a few unrelated people behind one residential IP, so an IP burst
  * below signupNetworkAlertMinUncorroboratedPerIp fires only with a corroborating signal: a hosting
  * or anonymous-IP network, or an earlier signup on the IP that shares this one's JA4, mailbox or
- * (non-consumer) mail domain, has already spent credits, was blocked or deleted, or signed up within
- * SIBLING_LOCKSTEP_MS of this one. On a shared-egress network (relay or mobile carrier,
- * sharedEgressAsns.ts) only SHARED_EGRESS_CORROBORATIONS count, since the rest are common there.
+ * (non-consumer) mail domain, has already spent credits or was deleted. On a shared-egress network
+ * (relay or mobile carrier, sharedEgressAsns.ts) only SHARED_EGRESS_CORROBORATIONS count, since the
+ * rest are common there: an uncommon shared JA4, a deleted or blocked sibling, or a sibling that
+ * signed up within SIBLING_LOCKSTEP_MS of this one. The hosting ASN threshold does not apply there.
  */
 
 const MINUTE_MS = 60_000;
@@ -65,7 +68,7 @@ const SHADOW_DEDUPE_KEY_PREFIX = 'shadow-detection:signup-network';
  * The shadow-detection policy for a burst (shadowDetection.ts in @bike4mind/common). Every burst
  * would contain the latest account. v1 fired on the IP count alone; v2 needs a corroborating signal
  * below the uncorroborated IP threshold. v3: on a shared-egress ASN only a second-axis signal
- * (SHARED_EGRESS_CORROBORATIONS) corroborates. Bump when the burst-to-action mapping changes, so
+ * (SHARED_EGRESS_CORROBORATIONS) corroborates and the hosting ASN threshold is skipped. Bump when the burst-to-action mapping changes, so
  * precision is measured per policy.
  */
 export const SIGNUP_NETWORK_BURST_POLICY_VERSION = 3;
@@ -89,15 +92,20 @@ export const SIGNUP_NETWORK_CORROBORATIONS = [
   'siblingSpent',
   /** An account that signed up on the IP in the window has since been deleted (a SignupTrace). */
   'siblingDeleted',
-  /** An earlier signup on the IP is banned or suspended (or pending suspension). */
+  /** An earlier signup on the IP is blocked (accountBlockReasons). Shared egress only. */
   'siblingBlocked',
-  /** An earlier signup on the IP signed up within SIBLING_LOCKSTEP_MS of this one. */
+  /** An earlier signup on the IP signed up within SIBLING_LOCKSTEP_MS of this one. Shared egress only. */
   'siblingLockstep',
 ] as const;
 export type SignupNetworkCorroboration = (typeof SIGNUP_NETWORK_CORROBORATIONS)[number];
 
+// Added for shared egress; other networks keep the v2 signals.
+const SHARED_EGRESS_ONLY_CORROBORATIONS: readonly SignupNetworkCorroboration[] = ['siblingBlocked', 'siblingLockstep'];
+
 function corroboratesOn(sharedEgress: SharedEgressKind | null, signal: SignupNetworkCorroboration): boolean {
-  return sharedEgress === null || (SHARED_EGRESS_CORROBORATIONS as readonly string[]).includes(signal);
+  return sharedEgress === null
+    ? !SHARED_EGRESS_ONLY_CORROBORATIONS.includes(signal)
+    : (SHARED_EGRESS_CORROBORATIONS as readonly string[]).includes(signal);
 }
 
 const SHARED_EGRESS_LABELS: Record<SharedEgressKind, string> = {
@@ -112,8 +120,8 @@ const CORROBORATION_LABELS: Record<SignupNetworkCorroboration, string> = {
   sharedMailDomain: 'Shares a mail domain with an earlier signup on this IP',
   siblingSpent: 'An earlier signup on this IP already spent credits',
   siblingDeleted: 'An account that signed up on this IP was already deleted',
-  siblingBlocked: 'An earlier signup on this IP is banned or suspended',
-  siblingLockstep: 'An earlier signup on this IP came within 2 minutes of this one',
+  siblingBlocked: 'An earlier signup on this IP is banned, suspended or dispute-locked',
+  siblingLockstep: `An earlier signup on this IP came within ${SIBLING_LOCKSTEP_MS / MINUTE_MS} minutes of this one`,
 };
 
 // Enterprise SSO (Okta, SAML) onboards whole teams from one office network by design.
@@ -152,9 +160,18 @@ export function readSignupNetworkAlertThresholds(settings: Record<string, string
   };
 }
 
-/** The ASN threshold for a signup: the stricter of the any-network and (when hosted) hosting ones; 0 is off. */
-export function asnThresholdFor(thresholds: SignupNetworkAlertThresholds, hosting: boolean | null): number {
-  const applicable = [thresholds.maxPerAsn, hosting === true ? thresholds.maxPerHostingAsn : 0].filter(max => max > 0);
+/**
+ * The ASN threshold for a signup: the stricter of the any-network and (when hosted) hosting ones; 0 is
+ * off. A shared-egress network gets only the any-network one: a relay is anonymous by design, so its
+ * hosting label says nothing about one operator across the whole ASN.
+ */
+export function asnThresholdFor(
+  thresholds: SignupNetworkAlertThresholds,
+  hosting: boolean | null,
+  sharedEgress: SharedEgressKind | null = null
+): number {
+  const hostingMax = hosting === true && sharedEgress === null ? thresholds.maxPerHostingAsn : 0;
+  const applicable = [thresholds.maxPerAsn, hostingMax].filter(max => max > 0);
   return applicable.length > 0 ? Math.min(...applicable) : 0;
 }
 
@@ -172,7 +189,8 @@ export function ipFiresUncorroborated(signups: number, thresholds: SignupNetwork
  * The bursts one signup's network counts trip. A 0 threshold or an unchecked (null) count never
  * trips. An IP count over maxPerIp trips when it reaches minUncorroboratedPerIp or when
  * `corroboration` names at least one signal; a hosting network corroborates by itself. On a
- * shared-egress network (`sharedEgress` set) only SHARED_EGRESS_CORROBORATIONS count.
+ * shared-egress network (`sharedEgress` set) only SHARED_EGRESS_CORROBORATIONS count, and the ASN
+ * scope uses only the any-network threshold (asnThresholdFor).
  */
 export function evaluateSignupNetworkBursts(input: {
   counts: SignupNetworkCounts;
@@ -194,7 +212,7 @@ export function evaluateSignupNetworkBursts(input: {
       bursts.push({ scope: 'ip', signups: counts.ipSignups, max: thresholds.maxPerIp, corroboratedBy });
     }
   }
-  const asnMax = asnThresholdFor(thresholds, hosting);
+  const asnMax = asnThresholdFor(thresholds, hosting, sharedEgress);
   if (asnMax > 0 && counts.asnSignups !== null && counts.asnSignups > asnMax) {
     bursts.push({ scope: 'asn', signups: counts.asnSignups, max: asnMax, hosting: hosting === true });
   }
@@ -351,10 +369,13 @@ export type SignupCorroborationDeps = {
     until: Date;
     limit: number;
   }) => Promise<{ userId: string; ja4: string | null; createdAt: Date }[]>;
-  findEmails: (ids: string[]) => Promise<Pick<UserLinkState, 'id' | 'email' | 'isBanned' | 'moderation'>[]>;
+  findEmails: (
+    ids: string[]
+  ) => Promise<Pick<UserLinkState, 'id' | 'email' | 'isBanned' | 'disputePending' | 'moderation'>[]>;
   spendSince: (ids: string[], since: Date) => Promise<Record<string, { totalCredits: number }>>;
   /** Deleted accounts that signed up on the IP in [since, until); null when the scan was truncated. */
   countDeletedSignupsOnIp: (input: { ip: string; since: Date; until: Date }) => Promise<number | null>;
+  isCommonFingerprint: (ja4: string) => Promise<boolean>;
 };
 
 const liveCorroborationDeps: SignupCorroborationDeps = {
@@ -374,21 +395,25 @@ const liveCorroborationDeps: SignupCorroborationDeps = {
     });
     return counts.ipSignups;
   },
+  isCommonFingerprint: ja4 => isCommonSignupFingerprint(ja4),
 };
 
 /**
  * The signals beyond the shared address that tie this signup to the earlier ones on its IP in the
  * window (`until` is this signup's time). The hosting network signal is not read here:
- * evaluateSignupNetworkBursts derives it.
+ * evaluateSignupNetworkBursts derives it. On shared egress a JA4 match counts only when the JA4 is
+ * uncommon, and a truncated deleted-signup scan does not count as a deleted sibling.
  */
 export async function readIpCorroboration(input: {
   network: Pick<INetworkMeta, 'ip' | 'ja4'>;
   userId: string;
   since: Date;
   until: Date;
+  sharedEgress?: SharedEgressKind | null;
   deps?: SignupCorroborationDeps;
 }): Promise<SignupNetworkCorroboration[]> {
   const { network, userId, since, until, deps = liveCorroborationDeps } = input;
+  const sharedEgress = input.sharedEgress ?? null;
   if (!network.ip) return [];
   // Deleted accounts still count toward the IP's burst (SignupTrace) but have no AuthEvent rows left
   // to compare, so their presence is the corroboration.
@@ -402,7 +427,7 @@ export async function readIpCorroboration(input: {
     }),
     deps.countDeletedSignupsOnIp({ ip: network.ip, since, until }),
   ]);
-  const siblingDeleted = deletedSignups === null || deletedSignups > 0;
+  const siblingDeleted = deletedSignups === null ? sharedEgress === null : deletedSignups > 0;
   if (siblings.length === 0) return siblingDeleted ? ['siblingDeleted'] : [];
   const siblingIds = [...new Set(siblings.map(sibling => sibling.userId))];
   const [accounts, spend] = await Promise.all([
@@ -418,14 +443,23 @@ export async function readIpCorroboration(input: {
     )
   );
   const found = new Set<SignupNetworkCorroboration>();
-  if (network.ja4 && siblings.some(sibling => sibling.ja4 === network.ja4)) found.add('sharedJa4');
+  const ja4 = network.ja4;
+  if (
+    ja4 &&
+    siblings.some(sibling => sibling.ja4 === ja4) &&
+    (sharedEgress === null || !(await deps.isCommonFingerprint(ja4)))
+  ) {
+    found.add('sharedJa4');
+  }
   if (mailKinds.includes('mailbox')) found.add('sharedMailbox');
   if (mailKinds.includes('mailDomain')) found.add('sharedMailDomain');
   if (siblingIds.some(id => (spend[id]?.totalCredits ?? 0) > 0)) found.add('siblingSpent');
   if (siblingDeleted) found.add('siblingDeleted');
-  const blocked = (account: (typeof accounts)[number]) =>
-    account.isBanned || account.moderation?.status === 'suspended' || account.moderation?.status === 'suspend_pending';
-  if (accounts.some(account => account.id !== userId && siblingIds.includes(account.id) && blocked(account))) {
+  if (
+    accounts.some(
+      account => account.id !== userId && siblingIds.includes(account.id) && accountBlockReasons(account).length > 0
+    )
+  ) {
     found.add('siblingBlocked');
   }
   if (siblings.some(sibling => until.getTime() - sibling.createdAt.getTime() <= SIBLING_LOCKSTEP_MS)) {
@@ -506,7 +540,7 @@ export async function alertSignupNetworkBurst(input: {
     const hosting = hostingNetworkOf(network);
     const sharedEgress = sharedEgressKindOf(network.asn);
     const checkIp = thresholds.maxPerIp > 0 && !!network.ip && isIP(network.ip) > 0;
-    const checkAsn = asnThresholdFor(thresholds, hosting) > 0 && network.asn !== null && network.asn > 0;
+    const checkAsn = asnThresholdFor(thresholds, hosting, sharedEgress) > 0 && network.asn !== null && network.asn > 0;
     if (!checkIp && !checkAsn) return;
 
     const windowMs = thresholds.windowMinutes * MINUTE_MS;
@@ -537,6 +571,7 @@ export async function alertSignupNetworkBurst(input: {
           userId,
           since: new Date(now.getTime() - windowMs),
           until: now,
+          sharedEgress,
         }).catch((error: unknown) => {
           logger.warn('[signup-network-alerts] Corroboration read failed; treating the burst as uncorroborated', {
             error,
