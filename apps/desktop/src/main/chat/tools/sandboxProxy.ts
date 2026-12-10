@@ -1,9 +1,9 @@
-import { appendFile, mkdir, rename, stat } from 'node:fs/promises';
 import { lookup } from 'node:dns/promises';
 import http from 'node:http';
 import net from 'node:net';
 import type { Duplex } from 'node:stream';
-import { dirname, join } from 'node:path';
+import { join } from 'node:path';
+import { JsonlLog } from '../JsonlLog';
 
 /**
  * Loopback filtering proxy for network access from inside the shell sandbox (design:
@@ -191,56 +191,6 @@ export function isPrivateAddress(address: string): boolean {
 }
 
 // ---------------------------------------------------------------------------
-// Connection log
-// ---------------------------------------------------------------------------
-
-/** One JSON line per connection, 0600, rotated to `.1.jsonl` like the approval log. Never rejects. */
-class NetworkLog {
-  private chain: Promise<void> = Promise.resolve();
-
-  constructor(
-    private readonly filePath: string,
-    private readonly maxBytes: number,
-    private readonly warn: (message: string) => void
-  ) {}
-
-  append(entry: SandboxNetworkLogEntry): Promise<void> {
-    this.chain = this.chain.then(() =>
-      this.write(entry).catch((error: unknown) => {
-        this.warn(`SANDBOX-NET: could not write the network log: ${String(error)}`);
-      })
-    );
-    return this.chain;
-  }
-
-  flush(): Promise<void> {
-    return this.chain;
-  }
-
-  private get rotatedPath(): string {
-    return `${this.filePath.slice(0, -'.jsonl'.length)}.1.jsonl`;
-  }
-
-  private async write(entry: SandboxNetworkLogEntry): Promise<void> {
-    const line = `${JSON.stringify(entry)}\n`;
-    await mkdir(dirname(this.filePath), { recursive: true });
-    const size = await stat(this.filePath).then(
-      info => info.size,
-      (error: NodeJS.ErrnoException) => {
-        if (error.code === 'ENOENT') return 0;
-        throw error;
-      }
-    );
-    if (size > 0 && size + Buffer.byteLength(line) > this.maxBytes) {
-      await rename(this.filePath, this.rotatedPath).catch((error: NodeJS.ErrnoException) => {
-        if (!['EPERM', 'EBUSY', 'EACCES'].includes(error.code ?? '')) throw error;
-      });
-    }
-    await appendFile(this.filePath, line, { encoding: 'utf8', mode: 0o600 });
-  }
-}
-
-// ---------------------------------------------------------------------------
 // Request parsing helpers
 // ---------------------------------------------------------------------------
 
@@ -326,10 +276,12 @@ export async function startSandboxProxy(options: SandboxProxyOptions): Promise<S
     options.resolveHost ??
     (async (host: string) => (await lookup(host, { all: true, verbatim: true })).map(result => result.address));
   const redirectDial = options.redirectDial ?? ((address: string, port: number) => ({ address, port }));
-  const log = new NetworkLog(
+  // One JSON line per connection, 0600, rotated to `.1.jsonl` like the approval log.
+  const log = new JsonlLog<SandboxNetworkLogEntry>(
     join(options.dataDirectory, SANDBOX_NETWORK_LOG_FILE),
-    options.logMaxBytes ?? DEFAULT_LOG_MAX_BYTES,
-    warn
+    warn,
+    'SANDBOX-NET: could not write the network log',
+    options.logMaxBytes ?? DEFAULT_LOG_MAX_BYTES
   );
   const callsByUsername = new Map<string, RegisteredCall>();
   const callsById = new Map<string, RegisteredCall>();
