@@ -1,24 +1,27 @@
 import React, { useState } from 'react';
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/react';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
 import { getThemeConfig } from '@client/app/utils/themes';
+import { useNotebookSearch } from '@client/app/contexts/NotebookSearchContext';
 import ChatSettingsMenu from './ChatSettingsMenu';
+
+const h = vi.hoisted(() => ({ copyMarkdown: vi.fn() }));
+vi.mock('./useCopySessionMarkdown', () => ({
+  useCopySessionMarkdown: () => ({ copyMarkdown: h.copyMarkdown, copied: false }),
+}));
 
 const appTheme = extendTheme({ ...getThemeConfig() });
 
-const Harness = ({ onCopyMarkdown = vi.fn() }: { onCopyMarkdown?: () => void }) => {
-  const [pinnedOnly, setPinnedOnly] = useState(false);
+const Harness = ({ compact = false }: { compact?: boolean }) => {
   const [fullWidth, setFullWidth] = useState(false);
   return (
     <CssVarsProvider theme={appTheme}>
-      <ChatSettingsMenu
-        onCopyMarkdown={onCopyMarkdown}
-        showPinnedOnly={pinnedOnly}
-        onShowPinnedOnlyChange={setPinnedOnly}
-        fullWidth={fullWidth}
-        onFullWidthChange={setFullWidth}
-      />
+      {compact ? (
+        <ChatSettingsMenu compact />
+      ) : (
+        <ChatSettingsMenu fullWidth={fullWidth} onFullWidthChange={setFullWidth} />
+      )}
       <button type="button">outside</button>
     </CssVarsProvider>
   );
@@ -27,6 +30,11 @@ const Harness = ({ onCopyMarkdown = vi.fn() }: { onCopyMarkdown?: () => void }) 
 const openMenu = () => fireEvent.click(screen.getByTestId('chat-settings-btn'));
 
 describe('ChatSettingsMenu', () => {
+  beforeEach(() => {
+    h.copyMarkdown.mockReset();
+    useNotebookSearch.setState({ showPinnedOnly: false });
+  });
+
   it('opens from the gear and closes on a click outside or Escape', () => {
     render(<Harness />);
     expect(screen.queryByTestId('chat-settings-menu')).toBeNull();
@@ -45,11 +53,10 @@ describe('ChatSettingsMenu', () => {
   });
 
   it('copies the chat and closes', () => {
-    const onCopyMarkdown = vi.fn();
-    render(<Harness onCopyMarkdown={onCopyMarkdown} />);
+    render(<Harness />);
     openMenu();
     fireEvent.click(screen.getByTestId('chat-settings-copy-markdown-btn'));
-    expect(onCopyMarkdown).toHaveBeenCalledTimes(1);
+    expect(h.copyMarkdown).toHaveBeenCalledTimes(1);
     expect(screen.queryByTestId('chat-settings-menu')).toBeNull();
   });
 
@@ -70,5 +77,30 @@ describe('ChatSettingsMenu', () => {
     expect(screen.getByRole('switch', { name: label })).toHaveAttribute('aria-checked', 'false');
     expect(screen.getByTestId(`${testId}-btn`)).toHaveTextContent(label);
     expect(screen.getByTestId('chat-settings-menu')).toBeInTheDocument();
+  });
+
+  it('lists copy, width, then pinned only', () => {
+    render(<Harness />);
+    openMenu();
+    const rows = screen.getAllByRole('listitem').map(row => row.textContent);
+    expect(rows).toEqual(['Copy chat as Markdown', 'Expand chat width', 'Show only pinned replies']);
+  });
+
+  it('drives the pinned-only filter the transcript reads', () => {
+    render(<Harness />);
+    openMenu();
+    fireEvent.click(screen.getByRole('switch', { name: 'Show only pinned replies' }));
+    expect(useNotebookSearch.getState().showPinnedOnly).toBe(true);
+  });
+
+  // On a phone the width row is left out and the menu opens as a bottom sheet, like the + menu.
+  it('opens a sheet without the width row on a phone', async () => {
+    render(<Harness compact />);
+    openMenu();
+    expect(await screen.findByTestId('chat-settings-sheet')).toBeInTheDocument();
+    expect(screen.queryByTestId('chat-settings-menu')).toBeNull();
+    expect(await screen.findByRole('switch', { name: 'Show only pinned replies' })).toBeInTheDocument();
+    expect(screen.queryByRole('switch', { name: 'Expand chat width' })).toBeNull();
+    expect(screen.getByTestId('chat-settings-copy-markdown-btn')).toBeInTheDocument();
   });
 });

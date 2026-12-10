@@ -1,19 +1,14 @@
 import { useSessions } from '@client/app/contexts/SessionsContext';
 import { Box } from '@mui/joy';
 import Grid from '@mui/joy/Grid';
-import React, { useCallback, useState } from 'react';
+import React, { useState } from 'react';
 import { useSearch } from '@tanstack/react-router';
 import { useGetProject } from '@client/app/hooks/data/projects';
 import { useGetSession } from '@client/app/hooks/data/sessions';
 import Breadcrumbs from '../common/Breadcrumbs';
-import { useNotebookSearch } from '@client/app/contexts/NotebookSearchContext';
 import SessionOwnerBadge from './SessionOwnerBadge';
 import DataLakeToggle from '@client/app/components/datalake/DataLakeToggle';
 import BackgroundAgentBadge from './AgentExecution/BackgroundAgentBadge';
-import { useQueryClient, type InfiniteData } from '@tanstack/react-query';
-import type { IChatHistoryItemDocument } from '@bike4mind/common';
-import { useCopyToClipboard } from '@client/app/hooks/useCopyToClipboard';
-import { convertSessionToMarkdown } from '@client/app/utils/sessionMarkdownExport';
 import { SessionHandoffButton } from './SessionHandoff';
 import TemporaryChatToggle from './TemporaryChatToggle';
 import ChatSettingsMenu from './ChatSettingsMenu';
@@ -31,26 +26,7 @@ const SessionTop: React.FC<SessionTopProps> = ({ onChatWidthToggle }) => {
   const { data: cachedSession } = useGetSession(currentSessionId ?? null);
   const { projectId } = useSearch({ strict: false }) as { projectId?: string };
   const { data: project } = useGetProject(projectId as string);
-  const { showPinnedOnly, setShowPinnedOnly } = useNotebookSearch();
   const [isFullWidth, setIsFullWidth] = useState(false);
-  const queryClient = useQueryClient();
-  const { handleCopyToClipboard } = useCopyToClipboard({ showToast: true });
-
-  const handleCopyMarkdown = useCallback(() => {
-    if (!currentSessionId) return;
-    const queryData = queryClient.getQueryData<InfiniteData<{ data: IChatHistoryItemDocument[] }>>([
-      'quests',
-      'session',
-      currentSessionId,
-    ]);
-    if (!queryData?.pages) return;
-    const quests = queryData.pages.flatMap(p => p.data).reverse();
-    if (!quests.length) return;
-    const markdown = convertSessionToMarkdown(quests);
-    if (!markdown.trim()) return;
-    handleCopyToClipboard(markdown);
-  }, [currentSessionId, queryClient, handleCopyToClipboard]);
-
   const handleWidthChange = (fullWidth: boolean) => {
     setIsFullWidth(fullWidth);
     onChatWidthToggle?.(fullWidth);
@@ -109,13 +85,7 @@ const SessionTop: React.FC<SessionTopProps> = ({ onChatWidthToggle }) => {
                 slot collapses cleanly for the typical non-orchestration session. */}
             <BackgroundAgentBadge sessionId={currentSessionId} />
             {currentSessionId && <SessionHandoffButton key={currentSessionId} sessionId={currentSessionId} />}
-            <ChatSettingsMenu
-              onCopyMarkdown={handleCopyMarkdown}
-              showPinnedOnly={showPinnedOnly}
-              onShowPinnedOnlyChange={setShowPinnedOnly}
-              fullWidth={isFullWidth}
-              onFullWidthChange={handleWidthChange}
-            />
+            <ChatSettingsMenu fullWidth={isFullWidth} onFullWidthChange={handleWidthChange} />
           </Box>
         )}
       </Grid>

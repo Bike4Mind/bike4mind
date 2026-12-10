@@ -6,45 +6,30 @@ import MapsUgcOutlinedIcon from '@mui/icons-material/MapsUgcOutlined';
 import { useNotebookLayout } from './index';
 import { useShallow } from 'zustand/react/shallow';
 import { useTheme } from '@mui/joy';
-import SessionSidenavItem from '@client/app/components/Session/SidenavItem';
 import { useSessions } from '@client/app/contexts/SessionsContext';
 import { useRouter, useNavigate } from '@tanstack/react-router';
 import { useTranslation } from 'react-i18next';
-import { useGetFavoriteSessions, useGetSession } from '@client/app/hooks/data/sessions';
 import { gray } from '@client/app/utils/themes/colors';
 import SessionOwnerBadge from '@client/app/components/Session/SessionOwnerBadge';
 import Typography from '@mui/joy/Typography';
-import { useMemo } from 'react';
 import { useMobileHeaderStore } from '@client/app/hooks/useMobileHeader';
 import { gearsMenuDot, useGearsNavSignal } from '@client/app/hooks/useVisibleGears';
 import { inviteBlue, rewardGreen } from '@client/app/components/common/gearRewardStyles';
 import { SessionHandoffButton } from '@client/app/components/Session/SessionHandoff';
 import { coachTopBar } from '@client/app/components/tutorial/coachCover';
 import TemporaryChatMarker from '@client/app/components/Session/TemporaryChatMarker';
+import ChatSettingsMenu from '@client/app/components/Session/ChatSettingsMenu';
 import TemporaryChatToggle from '@client/app/components/Session/TemporaryChatToggle';
 
 const NotebookHeader = () => {
-  const [openSideNav, setOpenSideNav, showMessageCounts] = useNotebookLayout(
-    useShallow(s => [s.openSideNav, s.setOpenSideNav, s.showMessageCounts])
-  );
+  const [openSideNav, setOpenSideNav] = useNotebookLayout(useShallow(s => [s.openSideNav, s.setOpenSideNav]));
   const theme = useTheme();
   const mode = theme.palette.mode;
-  const { currentSession } = useSessions();
-  // The auto-title lands in the query cache (session subscription), not in the context's
-  // currentSession, so the name comes from the same source as the sidenav and SessionTop.
-  const { data: cachedSession } = useGetSession(currentSession?.id ?? null);
-  const headerSession = useMemo(
-    () =>
-      currentSession && cachedSession?.id === currentSession.id && cachedSession.name !== currentSession.name
-        ? { ...currentSession, name: cachedSession.name }
-        : currentSession,
-    [currentSession, cachedSession]
-  );
+  const { currentSession: headerSession } = useSessions();
   const router = useRouter();
   const navigate = useNavigate();
   const isNotebookPage = router.state.location.pathname.startsWith('/notebooks/');
   const { t } = useTranslation();
-  const { data: favoriteSessions = [] } = useGetFavoriteSessions();
   const pageTitle = useMobileHeaderStore(s => s.title);
   const pageAction = useMobileHeaderStore(s => s.action);
   // The phone's sidenav is behind this button, so the tag on its Gears row is
@@ -116,19 +101,12 @@ const NotebookHeader = () => {
             position: 'relative',
           }}
         >
-          {/* Session Sidenav Item and Owner Badge */}
+          {/* No chat title: it rarely fits beside the buttons, and its actions are on the chat's row
+              in the sidebar. The owner badge stays, so a shared chat still says whose it is. */}
           <Box
             className="notebook-header-session-item"
-            sx={{ display: 'flex', alignItems: 'center', gap: 1, flex: 1, minWidth: 0 }}
+            sx={{ display: 'flex', alignItems: 'center', flex: 1, minWidth: 0 }}
           >
-            <Box sx={{ flex: 1, minWidth: 0 }}>
-              <SessionSidenavItem
-                session={headerSession}
-                location="header"
-                favoriteSessions={favoriteSessions}
-                showMessageCount={showMessageCounts}
-              />
-            </Box>
             <SessionOwnerBadge session={headerSession} variant="compact" />
           </Box>
 
@@ -139,6 +117,7 @@ const NotebookHeader = () => {
           >
             <TemporaryChatMarker variant="icon" />
             <SessionHandoffButton compact key={headerSession.id} sessionId={headerSession.id} />
+            <ChatSettingsMenu compact />
 
             {/* New Note Button */}
             <IconButton
