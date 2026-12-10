@@ -15,6 +15,7 @@ import {
   assignFeedback,
   claimEscalationStep,
   escalationDue,
+  FEEDBACK_ESCALATION_MAX_LEVEL,
   type RoutingTeam,
 } from '@bike4mind/database/models/social/feedbackRouting';
 import { FeedbackModel } from '@bike4mind/database/models/social/FeedbackModel';
@@ -182,6 +183,11 @@ export async function routeNewFeedback(feedbackId: string, { notify = true } = {
 const DAY_MS = 24 * 60 * 60 * 1000;
 /** Older unowned reports are left alone, so turning routing on does not wake up a stale backlog. */
 const SWEEP_ASSIGN_WINDOW_DAYS = 30;
+/**
+ * Older unowned reports are a backlog (e.g. filed before the first triage team was saved), so they
+ * are assigned silently, like the migration's backfill, instead of pinging everyone at once.
+ */
+const SWEEP_NOTIFY_MAX_AGE_MS = 2 * 60 * 60 * 1000;
 // ponytail: fixed batch caps; a backlog beyond them drains over the next hourly runs.
 const SWEEP_ASSIGN_LIMIT = 500;
 const SWEEP_ESCALATE_LIMIT = 2000;
@@ -199,7 +205,8 @@ const present = (team: RoutingTeam | undefined) => team?.members.filter(member =
  * to any recent New report that has none (routing failed, or no triage team existed yet), then walks
  * each owned New report one ladder step: remind the owner, then ping their team, then the triage
  * team. Each step is claimed in the database before it is sent (claimEscalationStep), so overlapping
- * runs send it once; a report that leaves New drops out of the query and stops.
+ * runs send it at most once (a send that fails after the claim is not retried); a report that
+ * leaves New drops out of the query and stops.
  */
 export async function runFeedbackEscalationSweep(now = new Date()) {
   const unowned = await FeedbackModel.find({
@@ -207,18 +214,20 @@ export async function runFeedbackEscalationSweep(now = new Date()) {
     assigneeId: { $exists: false },
     createdAt: { $gte: new Date(now.getTime() - SWEEP_ASSIGN_WINDOW_DAYS * DAY_MS) },
   })
-    .select('_id')
+    .select('_id createdAt')
+    .sort({ createdAt: -1 })
     .limit(SWEEP_ASSIGN_LIMIT)
     .lean();
   let assigned = 0;
   for (const report of unowned) {
-    if (await routeNewFeedback(String(report._id))) assigned++;
+    const notify = now.getTime() - report.createdAt.getTime() <= SWEEP_NOTIFY_MAX_AGE_MS;
+    if (await routeNewFeedback(String(report._id), { notify })) assigned++;
   }
 
   const owned = await FeedbackModel.find({
     status: FeedbackStatus.New,
     assigneeId: { $exists: true },
-    escalationLevel: { $ne: 3 },
+    escalationLevel: { $ne: FEEDBACK_ESCALATION_MAX_LEVEL },
   })
     .select('userId assigneeId assignedAt escalationLevel routingTeamId')
     .sort({ assignedAt: 1 })

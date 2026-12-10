@@ -22,6 +22,10 @@ describe('feedbackEscalationSweep cron', () => {
     expect(DLQ).toMatch(/runsScheduledJobs\s*\?/);
   });
 
+  it('sets APP_URL so each notice links to the report', () => {
+    expect(CRON).toMatch(/APP_URL:\s*appUrlForLambdaEnv\(\)/);
+  });
+
   it('dead-letters failed runs and alarms on them', () => {
     expect(CRON).toContain('transform: feedbackEscalationSweepDeadLetter.functionTarget');
     expect(CRON).toContain('feedbackEscalationSweepDeadLetter.allowRules(');

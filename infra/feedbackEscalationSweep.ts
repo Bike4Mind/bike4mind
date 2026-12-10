@@ -5,6 +5,7 @@ import { lambdaVpc } from './vpc';
 import { feedbackEscalationSweepDeadLetter } from './feedbackEscalationSweepDeadLetter';
 import { appFilesBucket } from './buckets';
 import { mailBodyEnvironment, mailBodyPutPermission } from './mailBodyOffload';
+import { appUrlForLambdaEnv } from './router';
 
 // Feedback escalation sweep - gives recent unowned New feedback an owner and sends each escalation
 // step (remind owner, ping team, send to triage) once. VPC because it reads the feedback collection.
@@ -22,7 +23,12 @@ const feedbackEscalationSweep =
           retries: 0,
           // eventBus: owner notices are queued as email.send events.
           link: [...allSecrets, eventBus],
-          environment: { ...DEFAULT_LAMBDA_ENVIRONMENT, ...mailBodyEnvironment(appFilesBucket) },
+          // APP_URL: the "open the report" link in each notice.
+          environment: {
+            ...DEFAULT_LAMBDA_ENVIRONMENT,
+            ...mailBodyEnvironment(appFilesBucket),
+            APP_URL: appUrlForLambdaEnv(),
+          },
           permissions: [mailBodyPutPermission(appFilesBucket), feedbackEscalationSweepDeadLetter.sendPermission],
           transform: feedbackEscalationSweepDeadLetter.functionTarget,
           logging: { retention: '1 week' },

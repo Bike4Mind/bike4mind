@@ -20,12 +20,15 @@ vi.mock('@bike4mind/database/models/infra/admin/AdminAuditLogModel', () => ({ ad
 vi.mock('@bike4mind/database/models/auth/UserModel', () => ({
   User: { find: () => ({ select: () => ({ lean: async () => mocks.users }) }) },
 }));
-vi.mock('@bike4mind/database/models/social/feedbackRouting', async importOriginal => ({
-  assignFeedback: mocks.assignFeedback,
-  claimEscalationStep: mocks.claim,
-  escalationDue: (await importOriginal<typeof import('@bike4mind/database/models/social/feedbackRouting')>())
-    .escalationDue,
-}));
+vi.mock('@bike4mind/database/models/social/feedbackRouting', async importOriginal => {
+  const real = await importOriginal<typeof import('@bike4mind/database/models/social/feedbackRouting')>();
+  return {
+    assignFeedback: mocks.assignFeedback,
+    claimEscalationStep: mocks.claim,
+    escalationDue: real.escalationDue,
+    FEEDBACK_ESCALATION_MAX_LEVEL: real.FEEDBACK_ESCALATION_MAX_LEVEL,
+  };
+});
 const chain = (rows: () => unknown[]) => {
   const query = { select: () => query, sort: () => query, limit: () => query, lean: async () => rows() };
   return query;
@@ -220,11 +223,23 @@ describe('runFeedbackEscalationSweep', () => {
     expect(mocks.post).not.toHaveBeenCalled();
   });
 
-  it('assigns recent unowned reports first', async () => {
-    mocks.unowned = [{ _id: 'u1' }];
+  it('assigns recent unowned reports first, telling the owner only about fresh ones', async () => {
+    mocks.unowned = [
+      { _id: 'fresh', createdAt: hoursAgo(1) },
+      { _id: 'backlog', createdAt: hoursAgo(5 * 24) },
+    ];
     mocks.owned = [];
-    mocks.assignFeedback.mockResolvedValue(null);
-    await runFeedbackEscalationSweep(NOW);
-    expect(mocks.assignFeedback).toHaveBeenCalledWith('u1');
+    mocks.assignFeedback.mockImplementation(async (id: string) => ({
+      assigneeId: 'owner',
+      member: { userId: 'owner' },
+      team: mocks.teams[0],
+      reporterUserId: 'rep',
+      id,
+    }));
+    expect((await runFeedbackEscalationSweep(NOW)).assigned).toBe(2);
+    expect(mocks.assignFeedback.mock.calls.map(([id]) => id)).toEqual(['fresh', 'backlog']);
+    // Both get a history entry; only the fresh one is announced.
+    expect(mocks.record).toHaveBeenCalledTimes(2);
+    expect(mocks.post).toHaveBeenCalledTimes(1);
   });
 });
