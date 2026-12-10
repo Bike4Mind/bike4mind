@@ -118,6 +118,7 @@ import {
 } from '@bike4mind/common';
 import type { ClientFrameSender } from '@bike4mind/services/llm';
 import { checkFreeTierDailySpendCap } from '@bike4mind/server-utils/billing/freeTierDailyCapGate';
+import { resolveRequestBillingOrgId } from '@server/billing/apiKeyBillingOrg';
 import { registerTurnsRoutes } from './turnsRoute';
 
 const SESSION_ID = 'a'.repeat(24);
@@ -403,6 +404,20 @@ describe('POST /api/v1/turns', () => {
     expect(invoke.fn).toHaveBeenCalledWith(
       expect.objectContaining({ authOrigin: 'apiKey', apiKeyId: 'key-1', adminRoleWithheld: true })
     );
+  });
+
+  it('resolves the billing organization against a request that still carries the transport and the caller', async () => {
+    const res = await post({ ...VALID_BODY, organization_id: 'c'.repeat(24) });
+    await res.text();
+
+    expect(res.status).toBe(200);
+    const [billingReq, requestedOrgId] = vi.mocked(resolveRequestBillingOrgId).mock.calls[0];
+    expect(requestedOrgId).toBe('c'.repeat(24));
+    expect(billingReq).toMatchObject({
+      user: USER,
+      url: '/api/v1/turns',
+      headers: expect.objectContaining({ authorization: 'Bearer token' }),
+    });
   });
 
   it('answers an API key whose owner no longer exists with a JSON 401', async () => {
