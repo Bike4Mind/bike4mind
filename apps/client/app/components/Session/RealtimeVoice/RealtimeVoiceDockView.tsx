@@ -96,6 +96,10 @@ const GlowClip = styled('div')({
   bottom: 0,
   height: 340,
   overflow: 'hidden',
+  // Fades out toward the bottom edge: the browser bar below is a flat color, and light running
+  // into it reads as a seam. The glow seems to come from behind the pill instead.
+  maskImage: 'linear-gradient(to top, transparent 0, #000 80px)',
+  WebkitMaskImage: 'linear-gradient(to top, transparent 0, #000 80px)',
 });
 
 // Keeps the last pixels at the bottom edge the composer's color, so the glow does not tint the browser bar.
@@ -116,14 +120,15 @@ const GlowLift = styled('div')({
   inset: 0,
   opacity: 0,
   transformOrigin: '50% 100%',
-  transform: 'translate3d(0, 70px, 0) scale(1, .7)',
+  transform: 'translate3d(0, 30px, 0) scale(1, .7)',
   transition: 'opacity 200ms ease, transform 300ms ease',
   [OPEN]: {
     opacity: 'var(--dock-glow)',
-    transform: 'none',
+    // Raised so the brightest part sits behind the pill, above the faded bottom edge.
+    transform: 'translate3d(0, -40px, 0)',
     transition: `opacity 700ms ease 100ms, transform 900ms ${SPRING} 80ms`,
   },
-  [REDUCED]: { transform: 'none' },
+  [REDUCED]: { transform: 'translate3d(0, -40px, 0)' },
 });
 
 const glass = {
