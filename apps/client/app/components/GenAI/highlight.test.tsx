@@ -56,6 +56,24 @@ describe('highlightTextSearch', () => {
     expect(shape(highlightTextSearch(`x ${'a'.repeat(100)} y`, long))).toEqual(['x ', ['mark', 'a'.repeat(100)], ' y']);
   });
 
+  it('marks exactly what the pattern matched, even where lowercasing disagrees', () => {
+    expect(shape(highlightTextSearch('\u03bb\u03cc\u03b3\u03bf\u03c2', '\u03c3'))).toEqual([
+      '\u03bb\u03cc\u03b3\u03bf',
+      ['mark', '\u03c2'],
+      '',
+    ]);
+    expect(shape(highlightTextSearch('k', '\u212a'))).toEqual(['k']);
+  });
+
+  it('does not cut an emoji in half when truncating the query', () => {
+    const head = 'a'.repeat(99);
+    expect(shape(highlightTextSearch(`${head}\u{1F600}`, `${head}\u{1F600}x`))).toEqual([
+      '',
+      ['mark', `${head}\u{1F600}`],
+      '',
+    ]);
+  });
+
   it('returns the node untouched when there is nothing to search for', () => {
     expect(highlightTextSearch('text', '')).toBe('text');
     expect(highlightTextSearch('text')).toBe('text');

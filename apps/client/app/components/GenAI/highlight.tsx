@@ -7,7 +7,7 @@ const MAX_EXECUTION_TIME = 1000; // 1 second timeout
 export const highlightTextSearch = (node: ReactNode[] | string, search?: string) => {
   if (!search) return node;
 
-  const needle = search.slice(0, MAX_SEARCH_LENGTH);
+  const needle = Array.from(search).slice(0, MAX_SEARCH_LENGTH).join('');
 
   const markText = (text: string, pidx: number) => {
     // Escape special characters in the search string
@@ -26,7 +26,7 @@ export const highlightTextSearch = (node: ReactNode[] | string, search?: string)
       const parts = text.split(searchPattern);
       clearTimeout(timeout);
       return parts.map((part, idx) =>
-        part.toLowerCase() === needle.toLowerCase() ? <mark key={`${idx}_${pidx}`}>{part}</mark> : part
+        idx % 2 === 1 ? <mark key={`${idx}_${pidx}`}>{part}</mark> : part
       );
     } catch (error) {
       clearTimeout(timeout);
