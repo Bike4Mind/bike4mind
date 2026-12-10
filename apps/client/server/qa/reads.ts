@@ -260,10 +260,11 @@ export async function getQaOverview(f: QaFilters): Promise<QaOverview> {
   ]);
   const tiles = await Promise.all(
     latest.map(async ({ run }): Promise<QaTile> => {
+      // The streak follows the trigger filter, so it never counts runs the filtered list hides.
       const history =
         run.status === 'passed'
           ? []
-          : await QaRun.find(stateKeyFilter(run))
+          : await QaRun.find({ ...stateKeyFilter(run), ...(f.trigger ? { trigger: f.trigger } : {}) })
               .sort({ startedAt: -1 })
               .limit(STREAK_LOOKBACK)
               .select('status startedAt')

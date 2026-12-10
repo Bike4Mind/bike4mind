@@ -93,6 +93,16 @@ describe('getQaOverview', () => {
     expect(tiles[1].failingSince).toBe(hoursAgo(20));
   });
 
+  it('counts the failing streak over runs with the chosen trigger only', async () => {
+    await seed({ hours: 30, trigger: 'Run via Dispatch' });
+    await seed({ hours: 20, trigger: 'Run via Schedule', failing: [TEST_B] });
+    await seed({ hours: 10, trigger: 'Run via Dispatch', failing: [TEST_B] });
+    const [all] = (await getQaOverview(FILTERS)).tiles;
+    expect([all.nonPassingRuns, all.failingSince]).toEqual([2, hoursAgo(20)]);
+    const [dispatch] = (await getQaOverview({ ...FILTERS, trigger: 'Run via Dispatch' })).tiles;
+    expect([dispatch.nonPassingRuns, dispatch.failingSince]).toEqual([1, hoursAgo(10)]);
+  });
+
   it('applies tenant and env filters', async () => {
     await seed({ hours: 2, tenant: 'tenant-a' });
     await seed({ hours: 2 });
