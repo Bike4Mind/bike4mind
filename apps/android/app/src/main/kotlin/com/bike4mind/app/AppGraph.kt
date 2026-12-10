@@ -240,9 +240,15 @@ class AppGraph(context: Context, val environment: ServerEnvironment) {
     private val voiceWire = VoiceWire(environment, http)
 
     /** The premium voice catalog and this device's pick, shared by the voice screen and Settings. */
-    val voiceCatalog = VoiceCatalog(voiceWire, PreferencesVoiceSelectionStore(appContext), voiceScope, {
-        session.accessToken()?.let(AccountProfile::userId)?.let { VoiceAccount.of(it, environment.baseUrl) }
-    })
+    val voiceCatalog = VoiceCatalog(
+        wire = voiceWire,
+        voiceSessionsEnabled = { clientConfig().features.voiceSessions },
+        store = PreferencesVoiceSelectionStore(appContext),
+        scope = voiceScope,
+        currentAccount = {
+            session.accessToken()?.let(AccountProfile::userId)?.let { VoiceAccount.of(it, environment.baseUrl) }
+        },
+    )
 
     fun voicePicker() = VoicePicker(voiceCatalog, MediaClipPlayer(appContext.cacheDir))
 

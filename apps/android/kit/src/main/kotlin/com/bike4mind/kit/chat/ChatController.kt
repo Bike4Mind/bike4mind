@@ -302,7 +302,10 @@ class ChatController(
             val loaded = backend.transcript(sessionId)
             mutableState.update { state ->
                 val known = loaded.map { it.id }.toSet()
-                state.copy(loading = false, turns = loaded + state.turns.filter { it.id !in known })
+                val settled = state.turns.filter { it.status.isTerminal }.associateBy { it.id }
+                // The snapshot can predate a turn's final frame; a settled turn never goes back to running (see apply).
+                val merged = loaded.map { turn -> settled[turn.id]?.takeIf { !turn.status.isTerminal } ?: turn }
+                state.copy(loading = false, turns = merged + state.turns.filter { it.id !in known })
             }
         } catch (cancelled: CancellationException) {
             throw cancelled

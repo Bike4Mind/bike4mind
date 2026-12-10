@@ -23,7 +23,7 @@ class VoicePickerTest {
     private val samples = FakeSamplePlayer()
 
     private suspend fun TestScope.makeModel(): Pair<VoicePicker, VoiceCatalog> {
-        val catalog = VoiceCatalog(api, store, backgroundScope, { VoiceAccount.of("user-1", BASE) })
+        val catalog = VoiceCatalog(api, api::voiceSessionsEnabled, store, backgroundScope, { VoiceAccount.of("user-1", BASE) })
         val model = VoicePicker(catalog, samples)
         model.load()
         return model to catalog

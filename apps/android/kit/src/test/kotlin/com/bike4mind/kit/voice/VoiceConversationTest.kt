@@ -21,6 +21,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.consumeAsFlow
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
@@ -389,9 +390,17 @@ class VoiceConversationTest {
         val voice = conversation()
         voice.start()
         runCurrent()
+        listener.hear("Tell me about")
+        runCurrent()
         voice.setMuted(true)
         assertTrue(voice.state.value.isMuted)
+        assertEquals("", voice.state.value.liveTranscript)
         val starts = listener.starts
+        // What was heard before muting is not sent once the pause would have committed it.
+        advanceTimeBy(5_000)
+        runCurrent()
+        assertTrue(backend.sent.isEmpty())
+        assertEquals(starts, listener.starts)
         voice.setMuted(false)
         runCurrent()
         assertEquals(starts + 1, listener.starts)
@@ -456,9 +465,13 @@ class VoiceConversationTest {
         val voice = conversation()
         voice.start()
         runCurrent()
-        // Emitted while the send is still in flight: the quest id is not known yet.
-        listener.hear("What time is it", isFinal = true)
+        backend.sendGate = CompletableDeferred()
+        say(voice, "What time is it")
+        // The whole reply lands while the send is still in flight, so the quest id is not known yet.
         backend.reply("It is a quarter past three in the afternoon.", QuestStatus.DONE)
+        runCurrent()
+        assertTrue(speaker.spoken.isEmpty())
+        backend.sendGate!!.complete(Unit)
         runCurrent()
         assertEquals(listOf("It is a quarter past three in the afternoon."), speaker.spoken)
     }
@@ -537,6 +550,129 @@ class VoiceConversationTest {
         voice.resume()
         runCurrent()
         assertEquals(VoicePhase.Listening, voice.state.value.phase)
+    }
+
+    @Test
+    fun endingDuringTheFirstSendWaitsForTheSessionItCreates() = runTest {
+        backend.receipt = ChatReceipt.Accepted("q1", "s9")
+        backend.sendGate = CompletableDeferred()
+        val voice = conversation(sessionId = null)
+        voice.start()
+        runCurrent()
+        say(voice, "Hello there friend")
+
+        val ending = launch { voice.stop() }
+        runCurrent()
+        assertEquals(VoicePhase.Ending, voice.state.value.phase)
+        assertTrue(!audio.active)
+
+        backend.sendGate!!.complete(Unit)
+        runCurrent()
+        assertTrue(ending.isCompleted)
+        assertEquals(VoicePhase.Idle, voice.state.value.phase)
+        assertEquals("s9", voice.state.value.sessionId)
+        assertEquals(listOf("s9"), started)
+        assertTrue(speaker.spoken.isEmpty())
+    }
+
+    @Test
+    fun endingGivesUpOnAFirstSendThatNeverAnswers() = runTest {
+        backend.sendGate = CompletableDeferred()
+        val voice = conversation(sessionId = null)
+        voice.start()
+        runCurrent()
+        say(voice, "Hello there friend")
+
+        val ending = launch { voice.stop() }
+        advanceTimeBy(15_001)
+        runCurrent()
+        assertTrue(ending.isCompleted)
+        assertEquals(VoicePhase.Idle, voice.state.value.phase)
+        assertNull(voice.state.value.sessionId)
+    }
+
+    @Test
+    fun endingInAKnownSessionDoesNotWaitForTheSend() = runTest {
+        backend.sendGate = CompletableDeferred()
+        val voice = conversation()
+        voice.start()
+        runCurrent()
+        say(voice, "Hello there friend")
+        voice.stop()
+        assertEquals(VoicePhase.Idle, voice.state.value.phase)
+    }
+
+    @Test
+    fun stoppingWhileSpeakingSilencesTheReply() = runTest {
+        speaker.holdPlayback = true
+        val voice = conversation()
+        voice.start()
+        runCurrent()
+        say(voice, "Tell me a long story")
+        backend.reply("Once upon a time there was a fox. It ran far away.", QuestStatus.DONE)
+        runCurrent()
+        assertEquals(VoicePhase.Speaking, voice.state.value.phase)
+
+        voice.stop()
+        runCurrent()
+        assertEquals(VoicePhase.Idle, voice.state.value.phase)
+        assertTrue(speaker.stops > 0)
+        assertTrue(!audio.active)
+        assertEquals(listOf("Once upon a time there was a fox."), speaker.spoken)
+    }
+
+    @Test
+    fun onlyTheLatestExchangesAreKept() = runTest {
+        val voice = conversation()
+        voice.start()
+        runCurrent()
+        repeat(VoiceConversation.MAX_EXCHANGES + 1) { turn ->
+            say(voice, "Question number $turn")
+            backend.reply("Answer $turn.", QuestStatus.DONE)
+            runCurrent()
+        }
+        val exchanges = voice.state.value.exchanges
+        assertEquals(VoiceConversation.MAX_EXCHANGES, exchanges.size)
+        assertEquals("Question number 1", exchanges.first().userText)
+    }
+
+    @Test
+    fun refusalsSpeakTheServerMessageOrTheNoticeForTheirCode() = runTest {
+        val voice = conversation()
+        voice.start()
+        runCurrent()
+        backend.receipt = ChatReceipt.Refused("spend_cap_exceeded", null)
+        say(voice, "Draw me a picture")
+        backend.receipt = ChatReceipt.Refused("something_new", " ")
+        say(voice, "Draw me another one")
+        backend.receipt = ChatReceipt.Refused("something_new", "That model is retired.")
+        say(voice, "Draw me a third one")
+        runCurrent()
+        assertEquals(listOf("Spend cap.", "Something went wrong.", "That model is retired."), speaker.spoken)
+    }
+
+    @Test
+    fun aBlankErrorFrameSpeaksTheNoticeForItsCode() = runTest {
+        val voice = conversation()
+        voice.start()
+        runCurrent()
+        say(voice, "Do the thing please")
+        val failed = backend.quest("q1", " ", QuestStatus.STOPPED, type = "error", errorCode = "insufficient_credits")
+        backend.frames.tryEmit(RealtimeFrames.StreamedCompletion(failed, null))
+        runCurrent()
+        assertEquals(listOf("Out of credits."), speaker.spoken)
+    }
+
+    @Test
+    fun focusThatReturnsWithoutLeaveToResumeStaysPaused() = runTest {
+        val voice = conversation()
+        voice.start()
+        runCurrent()
+        audio.events.tryEmit(VoiceAudioEvent.InterruptionBegan)
+        runCurrent()
+        audio.events.tryEmit(VoiceAudioEvent.InterruptionEnded(shouldResume = false))
+        runCurrent()
+        assertEquals(VoicePhase.Paused(VoicePauseReason.INTERRUPTED), voice.state.value.phase)
     }
 
     @Test

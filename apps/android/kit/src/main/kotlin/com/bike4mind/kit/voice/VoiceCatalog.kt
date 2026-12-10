@@ -51,6 +51,8 @@ class MemoryVoiceSelectionStore : VoiceSelectionStore {
  */
 class VoiceCatalog(
     private val wire: VoiceApi,
+    /** `features.voice_sessions` from client-config; the app reads it through the generated AccountApi. */
+    private val voiceSessionsEnabled: suspend () -> Boolean,
     private val store: VoiceSelectionStore,
     private val scope: CoroutineScope,
     private val currentAccount: suspend () -> VoiceAccount?,
@@ -165,7 +167,7 @@ class VoiceCatalog(
         mutableSelection.value = resolved?.let { store.selection(it) }
 
         val outcome: State = try {
-            val enabled = wire.voiceSessionsEnabled()
+            val enabled = voiceSessionsEnabled()
             if (started != generation) return
             flagEnabled = enabled
             if (enabled) {
@@ -182,6 +184,8 @@ class VoiceCatalog(
         } catch (_: VoiceWireException.Unavailable) {
             State.Unavailable
         } catch (_: VoiceWireException.Offline) {
+            State.Failed(Failure.OFFLINE)
+        } catch (_: java.io.IOException) {
             State.Failed(Failure.OFFLINE)
         } catch (_: Exception) {
             State.Failed(Failure.SERVER)

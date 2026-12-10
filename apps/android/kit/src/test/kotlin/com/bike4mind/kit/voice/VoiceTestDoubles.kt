@@ -24,7 +24,7 @@ suspend fun voiceError(body: suspend () -> Unit): VoiceWireException? =
         e
     }
 
-/** Scripted voice routes: each call returns the configured result and is counted. */
+/** Scripted voice routes plus the client-config flag, which the catalog takes as a function. */
 class FakeVoiceApi : VoiceApi {
     var flag: Result<Boolean> = Result.success(true)
     var voices: Result<List<VoiceOption>> = Result.success(emptyList())
@@ -36,7 +36,7 @@ class FakeVoiceApi : VoiceApi {
     var flagCalls = 0
         private set
 
-    override suspend fun voiceSessionsEnabled(): Boolean {
+    suspend fun voiceSessionsEnabled(): Boolean {
         flagCalls += 1
         flagGate?.await()
         return flag.getOrThrow()
@@ -68,8 +68,6 @@ class FakeSpeechWire : VoiceApi {
         gate?.complete(Unit)
         gate = null
     }
-
-    override suspend fun voiceSessionsEnabled(): Boolean = true
 
     override suspend fun listVoices(): List<VoiceOption> = emptyList()
 

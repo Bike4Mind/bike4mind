@@ -99,9 +99,6 @@ sealed class VoiceWireException(message: String) : Exception(message) {
 
 /** The voice routes. Every method throws [VoiceWireException], or CancellationException when cancelled. */
 interface VoiceApi {
-    /** `features.voice_sessions` from `GET /api/v1/client-config`; a missing key reads as off. */
-    suspend fun voiceSessionsEnabled(): Boolean
-
     suspend fun listVoices(): List<VoiceOption>
 
     /** One mp3 clip of [text] spoken in [voiceId]. */

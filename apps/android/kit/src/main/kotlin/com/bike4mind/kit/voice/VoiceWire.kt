@@ -24,8 +24,8 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 
 /**
- * Hand-written client for the voice routes. Keep in sync with apps/client/pages/api/v1/client-config.ts,
- * apps/client/pages/api/v1/voice/voices.ts (shape from b4m-core/voice/src/voicesCache.ts) and
+ * Hand-written client for the voice routes. Keep in sync with apps/client/pages/api/v1/voice/voices.ts
+ * (shape from b4m-core/voice/src/voicesCache.ts) and
  * apps/client/pages/api/ai/tts.ts. Twin of apps/ios B4MKit/Voice/VoiceWire.swift. Responses are read leniently
  * (a bad row is dropped, not fatal), so a server addition never breaks voices.
  */
@@ -33,16 +33,6 @@ class VoiceWire(
     private val environment: ServerEnvironment,
     private val http: HttpClient,
 ) : VoiceApi {
-    override suspend fun voiceSessionsEnabled(): Boolean {
-        val response = get(CLIENT_CONFIG_PATH)
-        val body = response.bodyAsText()
-        if (response.status.value !in 200..299) throw error(response.status.value, body)
-        val root = parse(body) as? JsonObject ?: throw VoiceWireException.MalformedResponse()
-        val flag = ((root["features"] as? JsonObject)?.get("voice_sessions") as? JsonPrimitive)
-            ?.takeIf { !it.isString }
-        return flag?.booleanOrNull ?: false
-    }
-
     override suspend fun listVoices(): List<VoiceOption> {
         val response = get(VOICES_PATH)
         val body = response.bodyAsText()
@@ -96,7 +86,6 @@ class VoiceWire(
     )
 
     internal companion object {
-        const val CLIENT_CONFIG_PATH = "/api/v1/client-config"
         const val VOICES_PATH = "/api/v1/voice/voices"
         const val SPEECH_PATH = "/api/ai/tts"
 

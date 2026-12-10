@@ -113,6 +113,36 @@ class ChatControllerTest {
     }
 
     @Test
+    fun reloadingKeepsATurnThatSettledAfterTheSnapshotWasTaken() = runTest {
+        val backend = FakeBackend()
+        val chat = controller(backend, sessionId = "s-new")
+        runCurrent()
+        backend.frames.send(StreamedCompletion(quest(QuestStatus.DONE, "Final reply"), null))
+        runCurrent()
+
+        backend.transcript = listOf(quest(QuestStatus.RUNNING, "Fin"))
+        chat.reload()
+        runCurrent()
+
+        val turn = chat.state.value.turns.single()
+        assertEquals(QuestStatus.DONE, turn.status)
+        assertEquals("Final reply", turn.reply)
+    }
+
+    @Test
+    fun reloadingANewChatWithNoStartedSessionLoadsNothing() = runTest {
+        val backend = FakeBackend()
+        val chat = controller(backend)
+        runCurrent()
+
+        chat.reload()
+        runCurrent()
+
+        assertNull(chat.state.value.sessionId)
+        assertEquals(0, backend.transcriptLoads)
+    }
+
+    @Test
     fun framesForOtherSessionsAreIgnored() = runTest {
         val backend = FakeBackend()
         val chat = controller(backend, sessionId = "s1")

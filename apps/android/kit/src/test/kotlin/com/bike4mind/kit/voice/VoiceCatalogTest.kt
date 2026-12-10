@@ -27,6 +27,7 @@ class VoiceCatalogTest {
 
     private fun TestScope.makeModel(premiumVoiceWaitMs: Long = 3_000) = VoiceCatalog(
         wire = api,
+        voiceSessionsEnabled = api::voiceSessionsEnabled,
         store = store,
         scope = backgroundScope,
         currentAccount = { userId?.let { VoiceAccount.of(it, BASE) } },
@@ -65,6 +66,25 @@ class VoiceCatalogTest {
         model = makeModel()
         model.load()
         assertEquals(VoiceCatalog.State.Failed(VoiceCatalog.Failure.SERVER), model.state.value)
+    }
+
+    @Test
+    fun aClientConfigThatCannotBeReachedIsOffline() = runTest {
+        api.flag = Result.failure(java.io.IOException("no network"))
+        val model = makeModel()
+        model.load()
+        assertEquals(VoiceCatalog.State.Failed(VoiceCatalog.Failure.OFFLINE), model.state.value)
+        assertEquals(0, api.voiceListCalls)
+    }
+
+    @Test
+    fun signedOutLoadsNoSelectionAndSpeaksOnDevice() = runTest {
+        userId = null
+        api.voices = Result.success(listOf(VoiceOption("v1", "Rachel", emptyMap())))
+        val model = makeModel()
+        model.load()
+        assertNull(model.selection.value)
+        assertNull(model.premiumVoice())
     }
 
     @Test

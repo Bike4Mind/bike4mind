@@ -81,4 +81,20 @@ class ReplySpeechChunkerTest {
         assertEquals("Open link today", SpeechText.clean("Open https://example.com/long/path today"))
         assertEquals("Before Code on screen. after", SpeechText.clean("Before ```a\nb``` after"))
     }
+
+    @Test
+    fun questionsExclamationsAndLineBreaksEndASentence() {
+        val chunker = ReplySpeechChunker()
+        val text = "Have you ever seen the northern lights? They are breathtaking to watch! " +
+            "Pack a warm coat for the night\nAnd bring a thermos of tea"
+        assertEquals(
+            listOf(
+                "Have you ever seen the northern lights?",
+                "They are breathtaking to watch!",
+                "Pack a warm coat for the night",
+            ),
+            chunker.ingest(text, isFinal = false),
+        )
+        assertEquals(listOf("And bring a thermos of tea"), chunker.ingest(text, isFinal = true))
+    }
 }

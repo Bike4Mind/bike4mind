@@ -498,6 +498,7 @@
     <string name="voice_assistant">Bike4Mind</string>
     <string name="voice_interrupted">(interrupted)</string>
     <string name="voice_phase_idle">Starting\u2026</string>
+    <string name="voice_phase_ending">Ending\u2026</string>
     <string name="voice_phase_listening">Listening</string>
     <string name="voice_phase_muted">Muted</string>
     <string name="voice_phase_sending">Sending</string>

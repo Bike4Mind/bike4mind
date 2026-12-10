@@ -119,12 +119,18 @@ class VoiceConversationViewModel(
         viewModelScope.launch { conversation.value?.resume() }
     }
 
-    fun end() {
+    /**
+     * Ends the conversation, then hands [onEnded] the session it created, if any. That waits for a first send still in
+     * flight, whose session would otherwise be lost.
+     */
+    fun end(onEnded: (startedSessionId: String?) -> Unit) {
+        if (closed) return
         closed = true
         startJob?.cancel()
         viewModelScope.launch {
             conversation.value?.stop()
             device.shutdown()
+            onEnded(startedSessionId)
         }
     }
 
@@ -156,10 +162,8 @@ fun VoiceConversationRoute(graph: AppGraph, sessionId: String?, key: String, onC
     val model = viewModel(key = key) { VoiceConversationViewModel(graph, sessionId, voicePhrases(context), context.applicationContext) }
     val state by model.state.collectAsStateWithLifecycle()
     LaunchedEffect(model) { model.open() }
-    val close by rememberUpdatedState {
-        model.end()
-        onClose(model.startedSessionId)
-    }
+    val currentOnClose by rememberUpdatedState(onClose)
+    val close = { model.end { currentOnClose(it) } }
     BackHandler { close() }
     VoiceConversationScreen(
         state = state,
@@ -249,6 +253,7 @@ private fun PhaseIndicator(state: VoiceConversationState, modifier: Modifier = M
 @Composable
 private fun phaseLabel(state: VoiceConversationState): String = when (val phase = state.phase) {
     VoicePhase.Idle -> stringResource(R.string.voice_phase_idle)
+    VoicePhase.Ending -> stringResource(R.string.voice_phase_ending)
     VoicePhase.Listening -> stringResource(if (state.isMuted) R.string.voice_phase_muted else R.string.voice_phase_listening)
     VoicePhase.Sending -> stringResource(R.string.voice_phase_sending)
     VoicePhase.Streaming -> stringResource(R.string.voice_phase_streaming)
@@ -326,7 +331,7 @@ private fun Controls(
             else -> Unit
         }
         Row(horizontalArrangement = Arrangement.spacedBy(Spacing.l), verticalAlignment = Alignment.CenterVertically) {
-            val live = phase != VoicePhase.Idle && phase !is VoicePhase.Failed && phase !is VoicePhase.Paused
+            val live = phase != VoicePhase.Idle && phase != VoicePhase.Ending && phase !is VoicePhase.Failed && phase !is VoicePhase.Paused
             ControlButton(
                 icon = if (state.isMuted) R.drawable.ic_mic_off else R.drawable.ic_mic,
                 label = stringResource(if (state.isMuted) R.string.voice_unmute else R.string.voice_mute),

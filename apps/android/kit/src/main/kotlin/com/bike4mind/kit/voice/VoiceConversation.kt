@@ -17,6 +17,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
@@ -32,6 +33,9 @@ enum class VoicePauseReason {
 
 sealed interface VoicePhase {
     data object Idle : VoicePhase
+
+    /** Stopped, waiting for a first send in flight so its new session is not lost. */
+    data object Ending : VoicePhase
     data object Listening : VoicePhase
     data object Sending : VoicePhase
     data object Streaming : VoicePhase
@@ -92,6 +96,7 @@ class VoiceConversation(
     private val stallTimeoutMs: Long = 20_000,
     private val bargeInMinimumWords: Int = 2,
     private val reconnectDelayMs: Long = 3_000,
+    private val firstSendGraceMs: Long = 15_000,
     /** Called once when a new conversation's session is created. */
     private val onSessionStarted: (String) -> Unit = {},
 ) {
@@ -158,8 +163,17 @@ class VoiceConversation(
         beginListening()
     }
 
-    /** Ends the conversation and gives audio focus back. */
-    suspend fun stop() = tearDown(VoicePhase.Idle)
+    /**
+     * Ends the conversation and gives audio focus back. A first send still in flight is let finish (up to
+     * [firstSendGraceMs]), so the session the server creates for it is adopted rather than lost.
+     */
+    suspend fun stop() {
+        val firstSend = turnJob?.takeIf { it.isActive && firstSessionCreation.isLocked }
+        if (firstSend == null) return tearDown(VoicePhase.Idle)
+        tearDown(VoicePhase.Ending, keep = firstSend)
+        if (withTimeoutOrNull(firstSendGraceMs) { firstSend.join() } == null) firstSend.cancel()
+        phase = VoicePhase.Idle
+    }
 
     /** Tap to interrupt: stops the reply and goes back to listening with a fresh recognizer. */
     suspend fun interrupt() {
@@ -199,11 +213,13 @@ class VoiceConversation(
         beginListening()
     }
 
-    private suspend fun tearDown(final: VoicePhase) {
+    /** [keep] is a turn left running: the token bump below still stops it from speaking or touching the state. */
+    private suspend fun tearDown(final: VoicePhase, keep: Job? = null) {
         turnToken += 1
         listenGeneration += 1
         // May be reached from one of these jobs (a failure inside a turn), so the release below runs NonCancellable.
-        listOf(audioJob, framesJob, listenJob, silenceJob, speakJob, watchdogJob, turnJob).forEach { it?.cancel() }
+        listOf(audioJob, framesJob, listenJob, silenceJob, speakJob, watchdogJob, turnJob)
+            .forEach { if (it !== keep) it?.cancel() }
         audioJob = null
         framesJob = null
         listenJob = null

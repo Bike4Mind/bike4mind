@@ -53,27 +53,6 @@ class VoiceWireTest {
         wire(status, json.encodeToByteArray(), contentType)
 
     @Test
-    fun clientConfigReadsTheVoiceSessionsFlag() = runTest {
-        val enabled = wire(json = """{"features":{"voice_sessions":true,"artifacts":false}}""").voiceSessionsEnabled()
-
-        assertTrue(enabled)
-        val request = requests.single()
-        assertEquals(HttpMethod.Get, request.method)
-        assertEquals("/api/v1/client-config", request.url.encodedPath)
-    }
-
-    @Test
-    fun missingVoiceSessionsKeyReadsAsOff() = runTest {
-        assertEquals(false, wire(json = """{"features":{}}""").voiceSessionsEnabled())
-    }
-
-    @Test
-    fun clientConfigFailureIsTyped() = runTest {
-        val error = voiceError { wire(status = 500).voiceSessionsEnabled() }
-        assertEquals("server(500)", error?.shape())
-    }
-
-    @Test
     fun voicesParseWithAndWithoutPreviewUrl() = runTest {
         val voices = wire(
             json = """{"voices":[{"id":"v1","name":"Alice","labels":{"accent":"british","gender":"female"},"previewUrl":"https://eleven.example/v1.mp3"},{"id":"v2","name":"Bob","labels":{}},{"id":"v3","name":"Cy","labels":{},"previewUrl":null},{"id":"v4","name":"Di","previewUrl":"not a url"}]}""",
@@ -279,5 +258,13 @@ class VoiceWireTest {
             VoiceWire.speech(200, "audio/mpeg", ByteArray(0))
         }
         assertContentEquals(byteArrayOf(1), VoiceWire.speech(200, "audio/mpeg", byteArrayOf(1)))
+    }
+
+    @Test
+    fun voiceListFailuresAreTyped() = runTest {
+        assertEquals("server(500)", voiceError { wire(status = 500, json = "{}").listVoices() }?.shape())
+        assertEquals("malformedResponse", voiceError { wire(json = "<html>oops</html>").listVoices() }?.shape())
+        val offline = VoiceWire(environment, HttpClient(MockEngine { throw IOException("no network") }))
+        assertEquals("offline", voiceError { offline.listVoices() }?.shape())
     }
 }
