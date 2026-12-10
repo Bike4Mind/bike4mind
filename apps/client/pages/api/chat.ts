@@ -64,6 +64,7 @@ import { premiumLlmTools } from '@bike4mind/server-utils/premium-generated/premi
 import { premiumLlmToolNames } from '@bike4mind/server-utils/premiumLlmToolNames';
 import '@bike4mind/server-utils/navigation/registerContributedViews';
 import { recommendTools, mergeTools } from '@client/app/utils/toolRecommender';
+import { recordAdminNonMemberBilling } from '@bike4mind/server-utils/utils/orgBillingAudit';
 import { resolveActiveOrg } from '@bike4mind/server-utils/utils/resolveActiveOrg';
 import { apiKeyBillingOrgId, resolveRequestBillingOrgId } from '@server/billing/apiKeyBillingOrg';
 import { apiKeyToolsDeniedFor } from '@bike4mind/server-utils/dataLakes/dataLakeScopes';
@@ -151,9 +152,14 @@ async function handleChat(
   // An org-billed API key is the exception: its org pays whether or not the body names one, the
   // same rule as sseRoute and the v1 routes (resolveRequestBillingOrgId). An org-owned key's
   // service account is on no roster, so resolveActiveOrg's membership check would refuse it.
-  const organizationId = apiKeyBillingOrgId(req.apiKeyInfo)
-    ? ((await resolveRequestBillingOrgId(req, simplifiedRequest.organizationId)) ?? undefined)
-    : await resolveActiveOrg(req, simplifiedRequest.organizationId);
+  let organizationId: string | undefined;
+  if (apiKeyBillingOrgId(req.apiKeyInfo)) {
+    organizationId = (await resolveRequestBillingOrgId(req, simplifiedRequest.organizationId)) ?? undefined;
+  } else {
+    organizationId = await resolveActiveOrg(req, simplifiedRequest.organizationId);
+    // resolveRequestBillingOrgId audits an admin naming a non-member org; this branch skips it.
+    if (organizationId && req.user.isAdmin) await recordAdminNonMemberBilling(req, organizationId);
+  }
 
   // An explicit request model wins. Otherwise fall back to the admin default, which on a
   // local-only self-host box may itself need a fallback (see resolveDefaultChatModel), so

@@ -40,6 +40,7 @@ const {
   mockTryIncrement,
   mockResolveUserRateLimitPerMin,
   mockOrgFindAccessibleById,
+  mockRecordNonMember,
   mockOrgFindById,
   mockSystemPromptText,
   mockTerminalError,
@@ -70,6 +71,7 @@ const {
   mockTryIncrement: vi.fn(),
   mockResolveUserRateLimitPerMin: vi.fn(),
   mockOrgFindAccessibleById: vi.fn(),
+  mockRecordNonMember: vi.fn().mockResolvedValue(undefined),
   mockOrgFindById: vi.fn(),
   // Fresh-session creation for API-key / newConversation callers (see resolveChatSessionId).
   mockCreateSession: vi.fn(),
@@ -147,6 +149,10 @@ vi.mock('@bike4mind/server-utils/utils/apiKeyRateLimitCheck', async orig => ({
 }));
 
 // Keep fire-and-forget analytics writes from touching the DB.
+vi.mock('@bike4mind/server-utils/utils/orgBillingAudit', async orig => ({
+  ...(await orig<Record<string, unknown>>()),
+  recordAdminNonMemberBilling: (...a: unknown[]) => mockRecordNonMember(...a),
+}));
 vi.mock('@bike4mind/server-utils/utils/analyticsLog', () => ({ logEvent: vi.fn().mockResolvedValue(undefined) }));
 
 // The per-user tier rate-limit middleware resolves the caller's limit from their
@@ -1213,6 +1219,40 @@ describe('POST /api/chat (integration — scope enforcement via real middleware 
       await handler(req, res);
       expect(res._getStatusCode()).toBe(403);
       expect(mockInvoke).not.toHaveBeenCalled();
+    });
+
+    describe('audit of an admin naming a non-member org', () => {
+      const orgId = new Types.ObjectId().toHexString();
+
+      beforeEach(() => {
+        mockFindById.mockReturnValue(
+          Promise.resolve({ id: 'user-1', _id: 'user-1', isBanned: false, disputePending: false, isAdmin: true })
+        );
+        validateWithScopes([ApiKeyScope.AI_CHAT, ApiKeyScope.ADMIN]);
+        mockOrgFindAccessibleById.mockResolvedValue({ id: orgId, name: 'Acme' });
+      });
+
+      it('records the named org once before the turn starts', async () => {
+        const { req, res } = fire({ body: { message: 'hi', sessionId: 'sess-1', organizationId: orgId } });
+        await handler(req, res);
+        expect(res._getStatusCode()).toBe(200);
+        expect(mockRecordNonMember).toHaveBeenCalledTimes(1);
+        expect(mockRecordNonMember).toHaveBeenCalledWith(req, orgId);
+      });
+
+      it('fails the request before any spend when the audit write fails', async () => {
+        mockRecordNonMember.mockRejectedValueOnce(new Error('audit down'));
+        const { req, res } = fire({ body: { message: 'hi', sessionId: 'sess-1', organizationId: orgId } });
+        await handler(req, res);
+        expect(res._getStatusCode()).toBeGreaterThanOrEqual(500);
+        expect(mockInvoke).not.toHaveBeenCalled();
+      });
+
+      it('records nothing for a personal turn', async () => {
+        const { req, res } = fire({ body: { message: 'hi', sessionId: 'sess-1' } });
+        await handler(req, res);
+        expect(mockRecordNonMember).not.toHaveBeenCalled();
+      });
     });
 
     // An org-billed key bills the key's org whether or not the body names one (resolveRequestBillingOrgId).
