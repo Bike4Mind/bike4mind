@@ -157,6 +157,8 @@ export { getWhatsNewMediaContract, listWhatsNewContract } from './contracts/what
 export {
   listDataLakesContract,
   getDataLakeContract,
+  listDataLakeFilesContract,
+  getDataLakeFileDownloadContract,
   getDataLakeFileContract,
   addDataLakeFileContract,
   removeDataLakeFileContract,

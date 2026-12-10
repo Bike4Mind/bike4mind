@@ -184,6 +184,8 @@ import { getWhatsNewMediaContract, listWhatsNewContract } from './whatsNew.contr
 import {
   listDataLakesContract,
   getDataLakeContract,
+  listDataLakeFilesContract,
+  getDataLakeFileDownloadContract,
   getDataLakeFileContract,
   addDataLakeFileContract,
   removeDataLakeFileContract,
@@ -398,6 +400,8 @@ export const CONTRACTS: readonly EndpointContract[] = [
   listCreditTransactionsContract,
   listDataLakesContract,
   getDataLakeContract,
+  listDataLakeFilesContract,
+  getDataLakeFileDownloadContract,
   getDataLakeFileContract,
   addDataLakeFileContract,
   removeDataLakeFileContract,

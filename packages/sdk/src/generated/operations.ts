@@ -397,6 +397,10 @@ export const operations = {
     method: 'GET',
     path: '/api/v1/data-lakes/{id}/files/{file_id}',
   },
+  getDataLakeFileDownload: {
+    method: 'GET',
+    path: '/api/v1/data-lakes/{id}/files/{file_id}/download',
+  },
   getDataLakeResearchConfig: {
     method: 'GET',
     path: '/api/v1/data-lakes/{id}/research/configs/{config_id}',
@@ -564,6 +568,10 @@ export const operations = {
   listCreditTransactions: {
     method: 'GET',
     path: '/api/v1/credits/transactions',
+  },
+  listDataLakeFiles: {
+    method: 'GET',
+    path: '/api/v1/data-lakes/{id}/files',
   },
   listDataLakeProposals: {
     method: 'GET',
