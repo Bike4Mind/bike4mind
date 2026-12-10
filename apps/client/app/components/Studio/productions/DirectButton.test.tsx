@@ -14,12 +14,14 @@ const {
   pickState,
   featureState,
   estimateState,
+  mockUpload,
 } = vi.hoisted(() => ({
   mockGenerateNewSession: vi.fn(),
   mockNavigate: vi.fn(),
   setProgrammaticLaunch: vi.fn(),
   mockToastError: vi.fn(),
   mockUpdateComposition: vi.fn(),
+  mockUpload: vi.fn(),
   pickState: { file: null as { id: string; fileName: string } | null },
   featureState: { agentMode: true, orgAgentMode: true, loading: false },
   estimateState: {
@@ -42,6 +44,7 @@ vi.mock('@tanstack/react-query', () => ({
   useQuery: () => ({ data: undefined, isError: false }),
 }));
 vi.mock('@client/app/utils/sessionsAPICalls', () => ({ generateNewSession: mockGenerateNewSession }));
+vi.mock('@client/app/utils/filesAPICalls', () => ({ createFabFileOnServerWithUpload: mockUpload }));
 vi.mock('@client/app/hooks/data/sessions', () => ({ updateSessionsQueryData: vi.fn() }));
 vi.mock('@client/app/hooks/data/studioCompositions', () => ({
   useUpdateStudioComposition: () => ({ mutateAsync: mockUpdateComposition }),
@@ -114,6 +117,23 @@ describe('DirectButton', () => {
       search: { direct: 'session1' },
     });
     await waitFor(() => expect(screen.queryByTestId('production-direct-dialog')).toBeNull());
+  });
+
+  it('locks the dialog while the product photo uploads and unlocks it when done', async () => {
+    let finish: (file: { id: string; fileName: string }) => void = () => undefined;
+    mockUpload.mockReturnValue(new Promise(resolve => (finish = resolve)));
+    openDialog();
+    const input = screen.getByTestId('production-direct-product-upload-input');
+    fireEvent.change(input, { target: { files: [new File(['x'], 'shoe.png', { type: 'image/png' })] } });
+
+    await waitFor(() => expect(screen.getByTestId('production-direct-submit-btn')).toBeDisabled());
+    expect(screen.getByTestId('production-direct-cancel-btn')).toBeDisabled();
+    fireEvent.keyDown(screen.getByTestId('production-direct-dialog'), { key: 'Escape' });
+    expect(screen.getByTestId('production-direct-dialog')).toBeInTheDocument();
+
+    finish({ id: 'file555', fileName: 'shoe.png' });
+    await waitFor(() => expect(screen.getByTestId('production-direct-submit-btn')).toBeEnabled());
+    expect(screen.getByTestId('production-direct-product')).toHaveAttribute('data-file-id', 'file555');
   });
 
   it('omits the product line when none is picked and clears a picked one', async () => {

@@ -113,7 +113,8 @@ const appTheme = extendTheme({ ...getThemeConfig() });
 const renderEditor = (
   composition: StudioCompositionResponse,
   locked = false,
-  actions: Partial<ProductionActions> | null = null
+  actions: Partial<ProductionActions> | null = null,
+  exportSignal = 0
 ) => {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const value: ProductionActions | null = actions && {
@@ -129,7 +130,14 @@ const renderEditor = (
       </CssVarsProvider>
     </QueryClientProvider>
   );
-  return render(<ProductionEditor composition={composition} locked={locked} />, { wrapper: Wrapper });
+  const result = render(<ProductionEditor composition={composition} locked={locked} exportSignal={exportSignal} />, {
+    wrapper: Wrapper,
+  });
+  return {
+    ...result,
+    rerenderWithSignal: (signal: number) =>
+      result.rerender(<ProductionEditor composition={composition} locked={locked} exportSignal={signal} />),
+  };
 };
 
 const composition = (): StudioCompositionResponse => ({
@@ -216,6 +224,16 @@ describe('ProductionEditor', () => {
     expect(screen.getByTestId('production-stage-tab-export')).toHaveAttribute('aria-selected', 'true');
   });
 
+  it('jumps to Export when the export signal changes, and reopens there', () => {
+    const { rerenderWithSignal, unmount } = renderEditor(composition(), false, null, 0);
+    expect(screen.getByTestId('production-stage-tab-brief')).toHaveAttribute('aria-selected', 'true');
+    rerenderWithSignal(1);
+    expect(screen.getByTestId('production-stage-tab-export')).toHaveAttribute('aria-selected', 'true');
+    unmount();
+    renderEditor(composition(), false, null, 1);
+    expect(screen.getByTestId('production-stage-tab-export')).toHaveAttribute('aria-selected', 'true');
+  });
+
   it('saves the title on Enter and restores it on Escape', () => {
     renderEditor(composition());
     const title = screen.getByTestId('production-title-input');
@@ -235,6 +253,33 @@ describe('ProductionEditor', () => {
     fireEvent.change(screen.getByTestId('production-brief-summary-input'), { target: { value: 'Cold brew' } });
     expect(screen.getByTestId('production-save-status')).toHaveAttribute('data-status', 'pending');
     expect(screen.queryByTestId('production-brief-save-status')).toBeNull();
+  });
+
+  it('shows a failed brief save in the header status', async () => {
+    vi.useFakeTimers();
+    h.updateMutate.mockRejectedValueOnce(new Error('boom'));
+    renderEditor(composition());
+    fireEvent.change(screen.getByTestId('production-brief-summary-input'), { target: { value: 'Cold brew' } });
+    await elapse(FIELD_AUTOSAVE_DELAY_MS);
+    const status = screen.getByTestId('production-save-status');
+    expect(status).toHaveAttribute('data-status', 'error');
+    expect(status).toHaveTextContent('Not saved: failed');
+  });
+
+  it('drops only the chosen take from a shot', async () => {
+    const takes = ['1', '2'].map(digit => ({
+      id: digit.repeat(24),
+      fileName: `take-${digit}.mp4`,
+      mimeType: 'video/mp4',
+      fileUrl: `https://files.test/take-${digit}.mp4`,
+    }));
+    renderEditor({
+      ...composition(),
+      shots: [{ id: 'shot-1', title: 'Hook', fileIds: takes.map(take => take.id), chosenFileId: takes[0].id }],
+    });
+    fireEvent.click(screen.getByTestId('production-shot-0-drop-take-btn'));
+    expect(screen.queryByTestId(`production-shot-0-take-${takes[0].id}`)).toBeNull();
+    expect(screen.getByTestId(`production-shot-0-take-${takes[1].id}`)).toBeInTheDocument();
   });
 
   it('opens the clip inspector as a popover and closes it on Escape', () => {
