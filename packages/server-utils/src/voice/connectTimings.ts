@@ -5,6 +5,10 @@
 export const CONNECT_STEPS = [
   // The previous call on this tab finished settling.
   'settled',
+  // The start request left the browser and its response arrived, by the network's clock. A late
+  // 'session' after an early 'sessionReceived' means the page was too busy to read the response.
+  'sessionSent',
+  'sessionReceived',
   // Our server answered with the call's token.
   'session',
   'mic1Start',

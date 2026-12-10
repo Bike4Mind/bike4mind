@@ -7,7 +7,7 @@ import { MAX_SESSION_SECONDS } from '@bike4mind/server-utils/voice/voiceSessionL
 import { randomUuid, type IChatHistoryItem } from '@bike4mind/common';
 import type { ConnectTimings } from '@bike4mind/server-utils/voice/connectTimings';
 import { playEndCue, playReadyCue, primeCallCues, releaseCallCues } from './callCues';
-import { beginConnectProbe, endConnectProbe, markConnectStep } from './connectProbe';
+import { beginConnectProbe, endConnectProbe, markConnectStep, markSessionRequest } from './connectProbe';
 import { addAgentLine, addUserLine, applyCorrection, type VoiceTurn } from './realtimeTurns';
 import { getPreferredVoiceId } from './realtimeVoices';
 import { createTurnWriter } from './turnWriter';
@@ -241,6 +241,8 @@ export const useRealtimeVoiceStore = create<RealtimeVoiceState>((set, get) => ({
           if (stale()) return;
           set({ phase: 'connected', connectedAt: Date.now() });
           markConnectStep('connected');
+          // Read only now: the browser files a request's timing a while after its response is handled.
+          markSessionRequest('/api/voice/realtime/sessions');
           reportActivity(boot.sessionId, endConnectProbe());
           heartbeatTimer = setInterval(() => reportActivity(boot.sessionId), VOICE_HEARTBEAT_MS);
           // The hold covers a call this long and no longer.

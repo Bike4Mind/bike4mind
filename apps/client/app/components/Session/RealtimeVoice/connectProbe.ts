@@ -9,6 +9,8 @@ interface Probe {
   startedAt: number;
   timings: ConnectTimings;
   restore: Array<() => void>;
+  requests: PerformanceEntry[];
+  requestObserver: PerformanceObserver | null;
 }
 
 let active: Probe | null = null;
@@ -115,19 +117,55 @@ function watchFrames(probe: Probe): void {
   });
 }
 
+// The browser's own list of request timings stops filling once it holds a few hundred entries,
+// which a page that has been open a while easily does, so the probe collects them as they come.
+function watchRequests(probe: Probe): void {
+  if (typeof PerformanceObserver === 'undefined') return;
+  try {
+    const observer = new PerformanceObserver(list => probe.requests.push(...list.getEntries()));
+    observer.observe({ type: 'resource' });
+    probe.requestObserver = observer;
+    probe.restore.push(() => observer.disconnect());
+  } catch {
+    // A browser without resource timing still gets the other steps.
+  }
+}
+
 /** Starts timing a call's connect from now. Ends the probe of an earlier call, if one is running. */
 export function beginConnectProbe(): void {
   endConnectProbe();
-  const probe: Probe = { startedAt: performance.now(), timings: {}, restore: [] };
+  const probe: Probe = {
+    startedAt: performance.now(),
+    timings: {},
+    restore: [],
+    requests: [],
+    requestObserver: null,
+  };
   active = probe;
   watchMicrophone(probe);
   watchPeerConnections(probe);
   watchFrames(probe);
+  watchRequests(probe);
 }
 
 /** Records that `step` was reached now. Only the first time counts. */
 export function markConnectStep(step: ConnectStep): void {
   if (active) markOn(active, step);
+}
+
+/** Records when the call's start request, the latest one to `urlPath`, left and was answered. */
+export function markSessionRequest(urlPath: string): void {
+  const probe = active;
+  if (!probe) return;
+  if (probe.requestObserver) probe.requests.push(...probe.requestObserver.takeRecords());
+  const filed = typeof performance.getEntriesByType === 'function' ? performance.getEntriesByType('resource') : [];
+  const request = ([...filed, ...probe.requests] as PerformanceResourceTiming[])
+    .filter(entry => entry.name.includes(urlPath) && entry.startTime >= probe.startedAt)
+    .sort((a, b) => a.startTime - b.startTime)
+    .at(-1);
+  if (!request) return;
+  probe.timings.sessionSent = Math.round(request.startTime - probe.startedAt);
+  if (request.responseEnd > 0) probe.timings.sessionReceived = Math.round(request.responseEnd - probe.startedAt);
 }
 
 /** Stops the probe and returns the steps it timed, in ms since it began; null when none is running. */

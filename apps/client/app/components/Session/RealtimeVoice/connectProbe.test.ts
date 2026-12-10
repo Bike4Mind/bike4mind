@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { beginConnectProbe, endConnectProbe, markConnectStep } from './connectProbe';
+import { beginConnectProbe, endConnectProbe, markConnectStep, markSessionRequest } from './connectProbe';
 
 class FakePeerConnection extends EventTarget {
   iceConnectionState = 'new';
@@ -148,6 +148,60 @@ describe('connectProbe', () => {
       endConnectProbe();
 
       expect(nextFrame).toBeNull();
+    });
+  });
+
+  describe('the start request', () => {
+    const URL = 'https://app.test/api/voice/realtime/sessions';
+    let entries: Array<Partial<PerformanceResourceTiming>>;
+
+    beforeEach(() => {
+      entries = [];
+      vi.spyOn(performance, 'getEntriesByType').mockImplementation(() => entries as unknown as PerformanceEntryList);
+    });
+
+    it('records when it left and when its response arrived, by the network clock', () => {
+      beginConnectProbe();
+      entries = [
+        { name: URL, startTime: 400, responseEnd: 1500 },
+        { name: URL, startTime: 1020, responseEnd: 1890 },
+        { name: 'https://app.test/api/other', startTime: 1030, responseEnd: 1100 },
+      ];
+
+      markSessionRequest('/api/voice/realtime/sessions');
+
+      expect(endConnectProbe()).toEqual({ sessionSent: 20, sessionReceived: 890 });
+    });
+
+    it('finds it among the timings it watched arrive when the browser list is full', () => {
+      let deliver: ((entries: Array<Partial<PerformanceResourceTiming>>) => void) | null = null;
+      vi.stubGlobal(
+        'PerformanceObserver',
+        class {
+          constructor(callback: (list: { getEntries: () => unknown[] }) => void) {
+            deliver = found => callback({ getEntries: () => found });
+          }
+          observe() {}
+          disconnect() {}
+          takeRecords() {
+            return [];
+          }
+        }
+      );
+      beginConnectProbe();
+      deliver!([{ name: URL, startTime: 1010, responseEnd: 1700 }]);
+
+      markSessionRequest('/api/voice/realtime/sessions');
+
+      expect(endConnectProbe()).toEqual({ sessionSent: 10, sessionReceived: 700 });
+    });
+
+    it('records nothing when the browser kept no timing for it', () => {
+      beginConnectProbe();
+
+      markSessionRequest('/api/voice/realtime/sessions');
+
+      expect(endConnectProbe()).toEqual({});
     });
   });
 
