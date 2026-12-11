@@ -141,6 +141,19 @@ describe('ProductStoryDraft', () => {
     expect(el('product-draft-copy-x').textContent).toBe('Copied');
   });
 
+  it('keeps each cut inside its tile so the wide cut cannot overflow the card', async () => {
+    await mount(draft());
+    for (const aspect of ['9x16', '16x9']) {
+      const tile = getComputedStyle(el(`product-draft-player-${aspect}-tile`));
+      expect(tile.minWidth).toBe('0px');
+      expect(tile.maxWidth).toBe('100%');
+      const video = getComputedStyle(el(`product-draft-player-${aspect}`));
+      expect(video.width).toBe('100%');
+      expect(video.maxWidth).toBe('100%');
+    }
+    expect(getComputedStyle(el('product-draft-player-16x9')).aspectRatio).toMatch(/^16 ?\/ ?9$/);
+  });
+
   it('shows a cut of another aspect after the 9:16 and 16:9 cuts', async () => {
     const square = 'a'.repeat(24);
     const base = draft();

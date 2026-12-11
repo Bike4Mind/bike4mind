@@ -50,7 +50,18 @@ function DeliverablePlayer({
   const vertical = deliverable.aspectRatio === '9:16';
 
   return (
-    <Stack spacing={0.75} sx={{ minWidth: 0, width: vertical ? { xs: '100%', md: 240 } : '100%', flexShrink: 0 }}>
+    <Stack
+      spacing={0.75}
+      sx={{
+        minWidth: 0,
+        maxWidth: '100%',
+        // The vertical cut keeps a fixed column; the wide one takes the rest of the row and shrinks with it.
+        ...(vertical
+          ? { width: { xs: '100%', md: 240 }, flex: { md: '0 0 auto' } }
+          : { width: '100%', flex: { md: '1 1 0' } }),
+      }}
+      data-testid={`${testId}-tile`}
+    >
       <Typography level="body-xs" sx={{ color: studioColor('text-muted') }}>
         {deliverable.aspectRatio}
       </Typography>
@@ -63,7 +74,10 @@ function DeliverablePlayer({
           preload="metadata"
           aria-label={`${deliverable.aspectRatio} cut`}
           sx={{
+            display: 'block',
             width: '100%',
+            maxWidth: '100%',
+            aspectRatio: vertical ? '9 / 16' : '16 / 9',
             maxHeight: vertical ? 420 : 320,
             borderRadius: studioRadius('md'),
             bgcolor: studioColor('sunken'),
@@ -357,7 +371,7 @@ export function ProductStoryDraft({
             This draft has no finished videos.
           </Typography>
         ) : (
-          <Stack direction={{ xs: 'column', md: 'row' }} spacing={2} alignItems="flex-start">
+          <Stack direction={{ xs: 'column', md: 'row' }} spacing={2} alignItems="flex-start" sx={{ minWidth: 0 }}>
             {deliverables.map(deliverable => (
               <DeliverablePlayer key={deliverable.fileId} productions={productions} deliverable={deliverable} />
             ))}
