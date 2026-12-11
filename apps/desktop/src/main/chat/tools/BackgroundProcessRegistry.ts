@@ -171,7 +171,7 @@ export class BackgroundProcessRegistry {
     const launch = await launchCommand(wrapped, request.roots, request.protectedPaths, request.cwd, {
       sandboxed: request.sandboxed,
       guarded: request.guarded,
-      engineState: request.engineState,
+      ...(request.engineState ? { engineState: true } : {}),
     });
 
     const info = this.newInfo(request.sessionId, request.command, request.cwd, new Date().toISOString());

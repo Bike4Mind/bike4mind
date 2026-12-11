@@ -86,7 +86,10 @@ describe.skipIf(!sandboxAvailable())('denials of a sandboxed run', () => {
     await rm(outside, { recursive: true, force: true });
   });
 
-  async function runSandboxed(command: string): Promise<{ note: string | null; denials: unknown; output: string }> {
+  async function runSandboxed(
+    command: string,
+    { expectDenial = false } = {}
+  ): Promise<{ note: string | null; denials: unknown; output: string }> {
     const launch = await launchCommand(command, [project], [], project, { sandboxed: true });
     try {
       expect(launch.denialTag).toMatch(new RegExp(`^${DENIAL_TAG_PREFIX}`));
@@ -98,7 +101,10 @@ describe.skipIf(!sandboxAvailable())('denials of a sandboxed run', () => {
           done({ exitCode: error ? (typeof error.code === 'number' ? error.code : 1) : 0, stdout, stderr })
         );
       });
-      const denials = (await watch?.finish({ waitMs: outcome.exitCode === 0 ? 0 : 25 })) ?? null;
+      // `log stream` can deliver a report most of a second after the exit on a loaded machine, so a run expected to
+      // be denied waits for its first denial; one that never arrives still fails after the cap.
+      const wait = expectDenial ? { waitMs: 5_000, untilDenial: true } : { waitMs: outcome.exitCode === 0 ? 0 : 25 };
+      const denials = (await watch?.finish(wait)) ?? null;
       return { note: sandboxFailureNote(outcome, denials), denials, output: outcome.stdout + outcome.stderr };
     } finally {
       await launch.cleanup();
@@ -106,13 +112,15 @@ describe.skipIf(!sandboxAvailable())('denials of a sandboxed run', () => {
   }
 
   it('names the path of a write outside the shared folders', async () => {
+    // A report made while the shared stream is still starting can be missed, so a first run warms it.
+    await runSandboxed(`echo x > '${join(outside, 'warm-up.txt')}'`, { expectDenial: true });
     const target = join(outside, 'written.txt');
-    const { note, denials } = await runSandboxed(`echo x > '${target}'`);
+    const { note, denials } = await runSandboxed(`echo x > '${target}'`, { expectDenial: true });
 
     expect(denials).toContainEqual({ operation: 'file-write-create', target });
     expect(note).toContain(`file-write-create ${target}`);
     expect(note).toContain('unsandboxed: true');
-  });
+  }, 20_000);
 
   it('adds no note to a command that fails for its own reasons', async () => {
     const node = process.execPath;

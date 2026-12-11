@@ -461,9 +461,12 @@ const NAMES_RULES_ONLY = /permission-rules/;
 const NAMES_SETTINGS_PLACE =
   /(?<![\w-])\.claude|(?:^|[\s"'=,{(])-[A-Za-z]+\.claude|\$(?:[A-Za-z_]\w*|\d)\.claude|permission-rules/;
 
+/** Shell text with each backslash-newline removed, as bash joins a word continued across lines. */
+const joinedLines = (text: string): string => text.replace(/\\\r?\n/g, '');
+
 /** Whether shell text names a place a settings or rules file can be at; see NAMES_SETTINGS_PLACE. */
 export const namesSettingsPlace = (text: string): boolean =>
-  NAMES_SETTINGS_PLACE.test(caseFolded(text).replace(/["'\\]/g, ''));
+  NAMES_SETTINGS_PLACE.test(caseFolded(joinedLines(text)).replace(/["'\\]/g, ''));
 
 /** Whether `tree` holds a `.claude` entry; one that cannot be looked at counts as holding it. */
 function holdsSettings(tree: string): boolean {
@@ -480,10 +483,10 @@ function holdsSettings(tree: string): boolean {
  * protected-places table, so naming a released folder of `.claude` is no reason to refuse.
  */
 function floorRefuses(shell: ShellReach, roots: readonly GuardRoot[], byName = true): boolean {
+  const script = joinedLines(shell.script);
   const followed = shell.followed === true;
   const textTest = followed ? NAMES_RULES_ONLY : NAMES_RULE_FILE;
-  if ((byName && textTest.test(caseFolded(shell.script))) || scriptNamesRoot(shell.script, roots, followed))
-    return true;
+  if ((byName && textTest.test(caseFolded(script))) || scriptNamesRoot(script, roots, followed)) return true;
   // A path below a config folder is decided by the table; any other `.claude` (a project's) is named as before.
   const belowConfigFolder = (path: string): boolean => {
     const form = guardForm(path);

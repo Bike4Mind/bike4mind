@@ -60,7 +60,13 @@ describe('launchCommand with the sandbox routing', () => {
 
     expect(launch.sandboxed).toBeUndefined();
     expect(launch.args).toEqual(['-f', 'guard.sb']);
-    expect(protectedOnlyCommand).toHaveBeenCalledWith('echo hi', ['/work/.env']);
+    expect(protectedOnlyCommand).toHaveBeenCalledWith('echo hi', ['/work/.env'], 'default');
+  });
+
+  it('launches an agent CLI under the engine variant of the protected-locations profile', async () => {
+    const { protectedOnlyCommand } = await import('./sandbox');
+    await launchCommand('claude -p x', ['/work'], ['/work/.env'], '/work', { guarded: true, engineState: true });
+    expect(protectedOnlyCommand).toHaveBeenLastCalledWith('claude -p x', ['/work/.env'], 'engine');
   });
 
   it('launches a guarded command as before when this machine has no sandbox-exec', async () => {

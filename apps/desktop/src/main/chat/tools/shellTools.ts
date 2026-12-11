@@ -1334,7 +1334,7 @@ export const bashExecute: ToolDefinition = {
     const launch = await launchCommand(command, context.roots, context.protectedPaths ?? [], cwd, {
       sandboxed: plan === 'full',
       guarded: plan === 'guard' || plan === 'guard-engine',
-      engineState: plan === 'guard-engine',
+      ...(plan === 'guard-engine' ? { engineState: true } : {}),
     });
     const startedAt = new Date().toISOString();
     let moved = false;
