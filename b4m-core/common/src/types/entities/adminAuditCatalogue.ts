@@ -165,6 +165,8 @@ export const ADMIN_AUDIT_CATALOGUE = {
   'org.settings.updated': { category: 'org', severity: 'notice', write: 'bestEffort' },
   // A platform admin reading an org they do not belong to. strict, like the other staff read audits.
   'org.viewed': { category: 'org', severity: 'info', write: 'strict' },
+  // A platform admin naming an org they do not belong to as the payer of a request. strict: the entry is written before the spend.
+  'org.billing.admin_non_member': { category: 'credits', severity: 'notice', write: 'strict' },
   'org.logo.updated': { category: 'org', severity: 'info', write: 'bestEffort' },
   // strict: written inside the delete transaction, so the delete never lands without its entry.
   'org.deleted': { category: 'org', severity: 'notice', write: 'strict' },

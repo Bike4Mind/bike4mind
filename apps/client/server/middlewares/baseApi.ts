@@ -304,6 +304,7 @@ export function baseApi<Req extends Request = Request, Res extends Response = Re
           requiredScopes: resolvedOptions.requiredScopes,
           alsoRequiredScopes: resolvedOptions.alsoRequiredScopes,
           acceptConnectorTokens: resolvedOptions.acceptConnectorTokens,
+          spendsCredits: resolvedOptions.spendsCredits,
         })
       );
 

@@ -1,4 +1,5 @@
 import { IUserDocument } from '@bike4mind/common';
+import { NotFoundError } from '@bike4mind/common';
 import { secureParameters } from '@bike4mind/utils';
 import { IResearchDataRepository, IResearchTaskRepository, IResearchTaskWithData } from '@bike4mind/common';
 import { z } from 'zod';
@@ -28,7 +29,7 @@ export const get = async (
   const researchTask = await adapters.db.researchTasks.findByIdAndUserId(id, user.id);
 
   if (!researchTask) {
-    throw new Error('Research task not found');
+    throw new NotFoundError('Research task not found');
   }
 
   const researchData = await adapters.db.researchData.findAllByResearchTaskIdWithFiles(
