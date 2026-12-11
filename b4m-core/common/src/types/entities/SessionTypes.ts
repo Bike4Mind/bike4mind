@@ -13,6 +13,7 @@ import type { PersistedSessionSummaryTrigger } from '../../constants/sessionSumm
 import type { ApiErrorCode } from '../../apiErrorCodes';
 import type { GenerationJobRef } from './GenerationJobTypes';
 import type { IQuestCallback } from '../../schemas/generationCallback';
+import type { ResearchModeParameters } from '../../schemas/llm';
 import type { SuggestedChoices } from '../../utils/replyChoices';
 
 /**
@@ -411,6 +412,11 @@ export interface IChatHistoryItem {
    */
   researchModeResults?: Array<{
     configurationId: string;
+    /** The configuration's requested model; absent on results saved before it was stored. */
+    model?: string;
+    label?: string;
+    /** The configuration's settings for the run; absent when it set none or on older results. */
+    parameters?: ResearchModeParameters;
     success: boolean;
     response?: string;
     error?: string;

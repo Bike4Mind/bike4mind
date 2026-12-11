@@ -58,12 +58,14 @@ vi.mock('@tanstack/react-router', () => ({
 }));
 
 import ShadowDetectionsTab, {
+  formatAccountFacts,
   formatPaymentAmount,
   campaignCascade,
   nestUnderCampaigns,
   relatedCountLabel,
   relatedUnreviewed,
 } from './ShadowDetectionsTab';
+import { caseBriefReason } from './DetectionCaseBrief';
 vi.mock('./CampaignWatches/CampaignWatchesPanel', () => ({ CampaignWatchesPanel: () => null }));
 vi.mock('./CampaignWatches/WatchAccountsButton', async importOriginal => {
   const actual = await importOriginal<typeof import('./CampaignWatches/WatchAccountsButton')>();
@@ -1022,8 +1024,8 @@ describe('ShadowDetectionsTab', () => {
       list({
         data: [burst, spend, other],
         accounts: [
-          { userId: ACTOR, status: 'suspended', signupMethod: 'google', currentCredits: 0 },
-          { userId: PEER, status: 'active', signupMethod: 'email', currentCredits: 1500 },
+          { userId: ACTOR, status: 'suspended', signupMethod: 'google', currentCredits: 0, activeApiKeys: 1 },
+          { userId: PEER, status: 'active', signupMethod: 'email', currentCredits: 1500, activeApiKeys: 0 },
         ],
         burstPeers: [{ detectionId: DETECTION_ID, userIds: [PEER], truncated: false }],
       });
@@ -1037,11 +1039,11 @@ describe('ShadowDetectionsTab', () => {
       return screen.findByTestId('shadow-detection-verdict-dialog');
     };
 
-    it("shows each account's status, signup method and balance in the row and the dialog", async () => {
+    it("shows each account's status, signup method, balance and API keys in the row and the dialog", async () => {
       renderTab();
       const account = `shadow-detection-account-${DETECTION_ID}-${ACTOR}`;
       expect(screen.getByTestId(`${account}-status`).textContent).toBe('Suspended');
-      expect(screen.getByTestId(`${account}-facts`).textContent).toBe('google / 0 credits');
+      expect(screen.getByTestId(`${account}-facts`).textContent).toBe('google / balance 0 credits / 1 API key');
 
       const dialog = await openDialog();
       expect(within(dialog).getByTestId(`shadow-detection-dialog-account-${ACTOR}-status`).textContent).toBe(
@@ -1060,8 +1062,20 @@ describe('ShadowDetectionsTab', () => {
       const dialog = await openDialog();
       const dialogPeers = within(dialog).getByTestId('shadow-detection-dialog-burst-peers');
       expect(within(dialogPeers).getByTestId(`shadow-detection-dialog-account-${PEER}-facts`).textContent).toBe(
-        'email / 1,500 credits'
+        'email / balance 1,500 credits'
       );
+    });
+
+    it('counts API keys in the plural and leaves out an unknown balance', () => {
+      expect(
+        formatAccountFacts({
+          userId: ACTOR,
+          status: 'deleted',
+          signupMethod: 'email',
+          currentCredits: null,
+          activeApiKeys: 2,
+        })
+      ).toBe('email / 2 API keys');
     });
 
     it("badges an account's open detections and grades them together by default", async () => {
@@ -1733,7 +1747,7 @@ describe('ShadowDetectionsTab case brief', () => {
     );
   });
 
-  it('opens the dialog with the brief on top, its verdict picked and its reasons as the reason', async () => {
+  it('opens the dialog with the brief on top, no verdict picked and an empty reason', async () => {
     m.useShadowDetections.mockReturnValue(queryResult(withBrief(abuseBrief)));
     renderTab();
     fireEvent.click(screen.getByTestId(`shadow-detection-grade-btn-${DETECTION_ID}`));
@@ -1746,14 +1760,21 @@ describe('ShadowDetectionsTab case brief', () => {
     expect(within(brief).getByTestId('detection-case-brief-recommendation').textContent).toBe(
       'Recommended: Confirmed abuse -> suspend 2 accounts'
     );
-    expect(within(dialog).getByTestId('shadow-detection-verdict-option-confirmed_abuse')).toBeChecked();
-    expect(within(dialog).getByTestId('shadow-detection-verdict-dialog-reason-input')).toHaveValue(
-      'Case brief: Likely abuse. 2 accounts signed in from the same device; Random plus-tag on 2 accounts.'
-    );
+    for (const option of ['confirmed_abuse', 'legitimate_human', 'legitimate_automation', 'insufficient_evidence']) {
+      expect(within(dialog).getByTestId(`shadow-detection-verdict-option-${option}`)).not.toBeChecked();
+    }
+    expect(within(dialog).getByTestId('shadow-detection-verdict-dialog-reason-input')).toHaveValue('');
+    expect(within(dialog).getByTestId('shadow-detection-verdict-dialog-hint').textContent).toContain('Pick a verdict');
     expect(within(dialog).queryByTestId('shadow-detection-next-step')).toBeNull();
+    const chip = within(dialog).getByTestId('shadow-detection-verdict-dialog-reason-input-preset-0');
+    fireEvent.click(chip);
+    expect(chip).toHaveAttribute('aria-pressed', 'true');
+    expect(within(dialog).getByTestId('shadow-detection-verdict-dialog-reason-input-helper').textContent).toMatch(
+      /^Recorded in the audit log as "[^"]+"\.$/
+    );
   });
 
-  it('picks nothing when the brief needs a look', async () => {
+  it('tells the admin how to proceed when the brief suggests no verdict', async () => {
     m.useShadowDetections.mockReturnValue(
       queryResult(
         withBrief({
@@ -1772,14 +1793,8 @@ describe('ShadowDetectionsTab case brief', () => {
     expect(within(dialog).getByTestId('detection-case-brief-recommendation').textContent).toBe(
       'Recommended: review the accounts below before grading'
     );
-    for (const option of ['confirmed_abuse', 'legitimate_human', 'legitimate_automation', 'insufficient_evidence']) {
-      expect(within(dialog).getByTestId(`shadow-detection-verdict-option-${option}`)).not.toBeChecked();
-    }
-    expect(within(dialog).getByTestId('shadow-detection-verdict-dialog-reason-input')).toHaveValue('');
   });
 
-  const BRIEF_REASON =
-    'Case brief: Likely abuse. 2 accounts signed in from the same device; Random plus-tag on 2 accounts.';
   const openWithoutBriefs = async () => {
     m.useShadowDetections.mockReturnValue(queryResult(list()));
     const { rerender } = renderTab();
@@ -1796,35 +1811,13 @@ describe('ShadowDetectionsTab case brief', () => {
     return { dialog, briefsArrive };
   };
 
-  it('seeds a late brief into an untouched dialog', async () => {
+  it('seeds nothing from a brief that arrives after the dialog opened', async () => {
     const { briefsArrive } = await openWithoutBriefs();
     briefsArrive();
     const dialog = screen.getByTestId('shadow-detection-verdict-dialog');
-    expect(within(dialog).getByTestId('shadow-detection-verdict-option-confirmed_abuse')).toBeChecked();
-    expect(within(dialog).getByTestId('shadow-detection-verdict-dialog-reason-input')).toHaveValue(BRIEF_REASON);
-  });
-
-  it('never overwrites a reason typed before a late brief arrives', async () => {
-    const { dialog, briefsArrive } = await openWithoutBriefs();
-    fireEvent.change(within(dialog).getByTestId('shadow-detection-verdict-dialog-reason-input'), {
-      target: { value: 'Looked at the accounts myself' },
-    });
-    briefsArrive();
-    const reopened = screen.getByTestId('shadow-detection-verdict-dialog');
-    expect(within(reopened).getByTestId('shadow-detection-verdict-dialog-reason-input')).toHaveValue(
-      'Looked at the accounts myself'
-    );
-    expect(within(reopened).getByTestId('shadow-detection-verdict-option-confirmed_abuse')).not.toBeChecked();
-    expect(within(reopened).getByTestId('detection-case-brief')).toBeTruthy();
-  });
-
-  it('keeps a verdict picked before a late brief arrives, and does not seed the reason', async () => {
-    const { dialog, briefsArrive } = await openWithoutBriefs();
-    fireEvent.click(within(dialog).getByTestId('shadow-detection-verdict-option-legitimate_human'));
-    briefsArrive();
-    const reopened = screen.getByTestId('shadow-detection-verdict-dialog');
-    expect(within(reopened).getByTestId('shadow-detection-verdict-option-legitimate_human')).toBeChecked();
-    expect(within(reopened).getByTestId('shadow-detection-verdict-dialog-reason-input')).toHaveValue('');
+    expect(within(dialog).getByTestId('detection-case-brief')).toBeTruthy();
+    expect(within(dialog).getByTestId('shadow-detection-verdict-option-confirmed_abuse')).not.toBeChecked();
+    expect(within(dialog).getByTestId('shadow-detection-verdict-dialog-reason-input')).toHaveValue('');
   });
 
   describe('acting on the recommendation', () => {
@@ -1854,18 +1847,10 @@ describe('ShadowDetectionsTab case brief', () => {
       m.bulkDetectionGrade = { graded: 1, notGraded: 0 };
       const dialog = await openDialog(withBrief(abuseBrief));
       fireEvent.click(within(dialog).getByTestId('shadow-detection-verdict-option-insufficient_evidence'));
-      // Re-query: clearing the brief's seed remounts the form.
-      fireEvent.click(screen.getByTestId('detection-case-brief-action-btn'));
+      fireEvent.click(within(dialog).getByTestId('detection-case-brief-action-btn'));
       fireEvent.click(screen.getByTestId('bulk-dialog-stub-suspend'));
       expect(gradedBy()).toEqual({ items: [{ id: DETECTION_ID, expectedRevision: 4 }] });
       await waitFor(() => expect(screen.queryByTestId('shadow-detection-verdict-dialog')).toBeNull());
-    });
-
-    it('keeps the bulk dialog open when the review form re-seeds its reason', async () => {
-      const dialog = await openDialog(withBrief(abuseBrief));
-      fireEvent.click(within(dialog).getByTestId('detection-case-brief-action-btn'));
-      fireEvent.click(within(dialog).getByTestId('shadow-detection-verdict-option-insufficient_evidence'));
-      expect(screen.getByTestId('bulk-dialog-stub-suspend')).toBeTruthy();
     });
 
     it('hands the related unreviewed detections over too when that box is ticked', async () => {
@@ -1910,12 +1895,12 @@ describe('ShadowDetectionsTab case brief', () => {
         ],
       });
 
-      it('hands over only the members the brief acts on, leaving the box unticked for its seeded verdict', async () => {
+      it('hands over only the members the brief acts on, offering no cascade box before a verdict is picked', async () => {
         m.bulkDetectionGrade = { graded: 2, notGraded: 0 };
         const dialog = await openDialog(campaignBrief());
-        expect(within(dialog).getByTestId('shadow-detection-apply-campaign-checkbox')).not.toBeChecked();
+        expect(within(dialog).queryByTestId('shadow-detection-apply-campaign-checkbox')).toBeNull();
         expect(within(dialog).getByTestId('shadow-detection-brief-cascade-note').textContent).toContain(
-          'still grades the 1 detection of the members it acts on'
+          'also grades the 1 detection of the members it acts on'
         );
         fireEvent.click(within(dialog).getByTestId('detection-case-brief-action-btn'));
         fireEvent.click(screen.getByTestId('bulk-dialog-stub-suspend'));
@@ -1927,7 +1912,7 @@ describe('ShadowDetectionsTab case brief', () => {
         });
       });
 
-      it('drops the brief cascade note once a picked verdict ticks the box', async () => {
+      it('ticks the box once a verdict is picked', async () => {
         const dialog = await openDialog(campaignBrief());
         fireEvent.click(within(dialog).getByTestId('shadow-detection-verdict-option-legitimate_automation'));
         fireEvent.click(
@@ -1938,6 +1923,29 @@ describe('ShadowDetectionsTab case brief', () => {
         const open = screen.getByTestId('shadow-detection-verdict-dialog');
         expect(within(open).getByTestId('shadow-detection-apply-campaign-checkbox')).toBeChecked();
         expect(within(open).queryByTestId('shadow-detection-brief-cascade-note')).toBeNull();
+      });
+
+      it('leaves the members out of the brief action once the box is unticked, and drops the note', async () => {
+        m.bulkDetectionGrade = { graded: 1, notGraded: 0 };
+        const dialog = await openDialog(campaignBrief());
+        fireEvent.click(within(dialog).getByTestId('shadow-detection-verdict-option-confirmed_abuse'));
+        const open = screen.getByTestId('shadow-detection-verdict-dialog');
+        fireEvent.click(within(open).getByTestId('shadow-detection-apply-campaign-checkbox'));
+        expect(within(open).queryByTestId('shadow-detection-brief-cascade-note')).toBeNull();
+        fireEvent.click(within(open).getByTestId('detection-case-brief-action-btn'));
+        fireEvent.click(screen.getByTestId('bulk-dialog-stub-suspend'));
+        expect(gradedBy()).toEqual({ items: [{ id: DETECTION_ID, expectedRevision: 4 }] });
+      });
+
+      it('shows the note again when the box was re-ticked and the verdict then moved off confirmed abuse', async () => {
+        const dialog = await openDialog(campaignBrief());
+        fireEvent.click(within(dialog).getByTestId('shadow-detection-verdict-option-confirmed_abuse'));
+        const open = screen.getByTestId('shadow-detection-verdict-dialog');
+        fireEvent.click(within(open).getByTestId('shadow-detection-apply-campaign-checkbox'));
+        fireEvent.click(within(open).getByTestId('shadow-detection-apply-campaign-checkbox'));
+        fireEvent.click(within(open).getByTestId('shadow-detection-verdict-option-legitimate_human'));
+        expect(within(open).queryByTestId('shadow-detection-apply-campaign-checkbox')).toBeNull();
+        expect(within(open).getByTestId('shadow-detection-brief-cascade-note')).toBeTruthy();
       });
 
       it('does not offer a member the brief left alone in the follow-up Record', async () => {
@@ -2023,6 +2031,23 @@ describe('ShadowDetectionsTab case brief', () => {
       expect(m.mutateAsync).not.toHaveBeenCalled();
     });
 
+    it("seeds the action's reason so the preselected verdict can be recorded straight away", async () => {
+      m.bulkDetectionGrade = { graded: 0, notGraded: 1 };
+      const dialog = await openDialog(withBrief(abuseBrief));
+      fireEvent.click(within(dialog).getByTestId('detection-case-brief-action-btn'));
+      fireEvent.click(screen.getByTestId('bulk-dialog-stub-suspend'));
+      const open = screen.getByTestId('shadow-detection-verdict-dialog');
+      await within(open).findByText(/not graded confirmed abuse/);
+      const reason = caseBriefReason(abuseBrief).note;
+      expect(within(open).getByTestId('shadow-detection-verdict-dialog-reason-input')).toHaveValue(reason);
+      const confirm = within(open).getByTestId('shadow-detection-verdict-dialog-confirm-btn');
+      expect(confirm).toBeEnabled();
+      fireEvent.click(confirm);
+      await waitFor(() =>
+        expect(m.mutateAsync).toHaveBeenCalledWith(expect.objectContaining({ verdict: 'confirmed_abuse', reason }))
+      );
+    });
+
     it('counts every detection as not graded when the grading step failed on the server', async () => {
       const RELATED_ID = 'eeeeeeeeeeeeeeeeeeeeeeee';
       m.bulkDetectionGrade = { graded: 0, notGraded: 2, failed: true };
@@ -2084,22 +2109,13 @@ describe('ShadowDetectionsTab case brief', () => {
     });
   });
 
-  describe('reason origin across rows and verdicts', () => {
+  describe('typed reasons across rows and verdicts', () => {
     const NEXT_ID = 'dddddddddddddddddddddddd';
     const NEXT_SUMMARY = '4 signups from one IP in 60 minutes';
-    const needsReviewBrief = {
-      conclusion: 'needs_review' as const,
-      headline: 'Network match only, no shared device',
-      reasons: [{ key: 'ip_only_match' as const, text: 'Linked by network only, with no shared device' }],
-      members: abuseBrief.members.map(member => ({ ...member, sharesDevice: false })),
-      recommendedVerdict: null,
-      recommendedAction: { kind: 'none' as const },
-    };
     const nextAbuseBrief = {
       ...abuseBrief,
       reasons: [{ key: 'shared_device' as const, text: '3 accounts signed in from the same device' }],
     };
-    const NEXT_ABUSE_REASON = 'Case brief: Likely abuse. 3 accounts signed in from the same device.';
     const openFirstOfTwo = async (nextBrief: ShadowDetectionListResponse['briefs'][number]['brief']) => {
       m.mutateAsync.mockResolvedValue({ status: 'recorded', item: detection({ verdict: 'confirmed_abuse' }) });
       m.useShadowDetections.mockReturnValue(
@@ -2129,40 +2145,26 @@ describe('ShadowDetectionsTab case brief', () => {
     it('keeps a typed reason on Save and next, even when the next row has a brief', async () => {
       const dialog = await openFirstOfTwo(nextAbuseBrief);
       fireEvent.change(reasonInput(dialog), { target: { value: 'Looked at the accounts myself' } });
-      expect(within(dialog).getByTestId('shadow-detection-verdict-option-confirmed_abuse')).toBeChecked();
+      fireEvent.click(within(dialog).getByTestId('shadow-detection-verdict-option-confirmed_abuse'));
       const next = await saveAndNext(dialog);
       expect(reasonInput(next)).toHaveValue('Looked at the accounts myself');
       expect(within(next).getByTestId('shadow-detection-verdict-option-confirmed_abuse')).not.toBeChecked();
     });
 
-    it('clears a seeded reason on Save and next to a row the brief cannot grade', async () => {
-      const dialog = await openFirstOfTwo(needsReviewBrief);
-      expect(reasonInput(dialog)).toHaveValue(BRIEF_REASON);
-      const next = await saveAndNext(dialog);
+    it("does not carry a brief action's reason to the next row", async () => {
+      m.bulkDetectionGrade = { graded: 0, notGraded: 1 };
+      const dialog = await openFirstOfTwo(nextAbuseBrief);
+      fireEvent.click(within(dialog).getByTestId('detection-case-brief-action-btn'));
+      fireEvent.click(screen.getByTestId('bulk-dialog-stub-suspend'));
+      const seeded = screen.getByTestId('shadow-detection-verdict-dialog');
+      await within(seeded).findByText(/not graded confirmed abuse/);
+      expect(reasonInput(seeded)).toHaveValue(caseBriefReason(abuseBrief).note);
+      const next = await saveAndNext(seeded);
+      expect(m.mutateAsync).toHaveBeenCalledWith(
+        expect.objectContaining({ id: DETECTION_ID, reason: caseBriefReason(abuseBrief).note })
+      );
       expect(reasonInput(next)).toHaveValue('');
       expect(within(next).getByTestId('shadow-detection-verdict-option-confirmed_abuse')).not.toBeChecked();
-    });
-
-    it("re-seeds a seeded reason with the next row's own brief on Save and next", async () => {
-      const dialog = await openFirstOfTwo(nextAbuseBrief);
-      const next = await saveAndNext(dialog);
-      expect(reasonInput(next)).toHaveValue(NEXT_ABUSE_REASON);
-      expect(within(next).getByTestId('shadow-detection-verdict-option-confirmed_abuse')).toBeChecked();
-    });
-
-    it('clears a seeded reason when the admin grades against the brief, and re-seeds on picking it back', async () => {
-      m.useShadowDetections.mockReturnValue(queryResult(withBrief(abuseBrief)));
-      renderTab();
-      fireEvent.click(screen.getByTestId(`shadow-detection-grade-btn-${DETECTION_ID}`));
-      // Re-seeding remounts the dialog's form, so each step re-reads the dialog.
-      const current = () => screen.getByTestId('shadow-detection-verdict-dialog');
-      await screen.findByTestId('shadow-detection-verdict-dialog');
-      fireEvent.click(within(current()).getByTestId('shadow-detection-verdict-option-legitimate_human'));
-      expect(reasonInput(current())).toHaveValue('');
-      expect(within(current()).getByTestId('shadow-detection-verdict-option-legitimate_human')).toBeChecked();
-      fireEvent.click(within(current()).getByTestId('shadow-detection-verdict-option-confirmed_abuse'));
-      expect(reasonInput(current())).toHaveValue(BRIEF_REASON);
-      expect(within(current()).getByTestId('shadow-detection-verdict-option-confirmed_abuse')).toBeChecked();
     });
 
     it('leaves a typed reason alone when the admin grades against the brief', async () => {

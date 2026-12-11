@@ -6,7 +6,7 @@ import {
   hearthEventRefsSchema,
   hearthEventOriginSchema,
 } from '@bike4mind/hearth';
-import { FallbackInfoSchema } from './llm';
+import { FallbackInfoSchema, ResearchModeParametersSchema } from './llm';
 import { TurnTimingSchema } from './turnTiming';
 import { StudioJobCompletionSchema } from './studioJobCompleted';
 import { SessionHandoffAction } from './sessionHandoff';
@@ -390,6 +390,9 @@ export const StreamedChatCompletionAction = z.object({
         .array(
           z.object({
             configurationId: z.string(),
+            model: z.string().optional(),
+            label: z.string().optional(),
+            parameters: ResearchModeParametersSchema.optional(),
             success: z.boolean(),
             response: z.string().optional(),
             error: z.string().optional(),

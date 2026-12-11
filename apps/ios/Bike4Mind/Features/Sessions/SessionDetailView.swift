@@ -36,6 +36,11 @@ private struct ChatScreen: View {
   @State private var isRecordingVoice = false
   /// A web link tapped in the transcript, shown in the in-app browser.
   @State private var linkedPage: URL?
+  /// Fetching the rest of the transcript for Copy or Share; non-nil while it runs.
+  @State private var exportTask: Task<Void, Never>?
+  @State private var transcriptShare: TranscriptShare?
+  @State private var exportFailed = false
+  @State private var copiedCount = 0
 
   init(
     session: SessionSummary, api: any B4MAPI, realtime: any RealtimeClient, activities: any QuestActivityTracking,
@@ -56,6 +61,18 @@ private struct ChatScreen: View {
       .navigationBarTitleDisplayMode(.inline)
       .background(Tokens.Palette.background)
       .safeAreaInset(edge: .bottom) { composer }
+      .toolbar {
+        ToolbarItem(placement: .topBarTrailing) { transcriptMenu }
+      }
+      .sheet(item: $transcriptShare) { share in
+        TranscriptShareSheet(share: share).presentationDetents([.medium, .large])
+      }
+      .alert("Couldn't load the whole conversation", isPresented: $exportFailed) {
+        Button("OK", role: .cancel) {}
+      } message: {
+        Text("Nothing was copied or shared. Check your connection and try again.")
+      }
+      .sensoryFeedback(.success, trigger: copiedCount)
       .inAppSafari(url: $linkedPage)
       .environment(\.openWebPage, { linkedPage = $0 })
       .environment(\.approvalActions, approvalActions)
@@ -72,7 +89,10 @@ private struct ChatScreen: View {
         await resolveTitleIfNeeded()
       }
       .task { await model.listen() }
-      .onDisappear { model.stop() }
+      .onDisappear {
+        model.stop()
+        exportTask?.cancel()
+      }
       .onChange(of: model.turns) { _, turns in
         services.chatTurnsChanged(sessionID: session.id, title: title, turns: turns)
       }
@@ -83,6 +103,48 @@ private struct ChatScreen: View {
       .onChange(of: services.navigator.composeRequest, initial: true) { _, _ in takeComposeRequest() }
       .refreshable { await model.refresh() }
       .sensoryFeedback(trigger: model.hapticTrigger) { _, trigger in trigger?.haptic.feedback }
+  }
+
+  @ViewBuilder
+  private var transcriptMenu: some View {
+    if exportTask != nil {
+      ProgressView()
+        .accessibilityLabel("Loading the whole conversation")
+        .accessibilityIdentifier("session-transcript-progress")
+    } else {
+      Menu("Transcript", systemImage: "ellipsis.circle") {
+        Button("Copy transcript", systemImage: "doc.on.doc") { export(.copy) }
+          .accessibilityIdentifier("session-transcript-copy-btn")
+        Button("Share transcript", systemImage: "square.and.arrow.up") { export(.share) }
+          .accessibilityIdentifier("session-transcript-share-btn")
+      }
+      .disabled(model.transcript.state != .loaded)
+      .accessibilityIdentifier("session-transcript-menu-btn")
+    }
+  }
+
+  private enum ExportAction { case copy, share }
+
+  /// Pages in the rest of the conversation first, so the text is never a partial transcript.
+  private func export(_ action: ExportAction) {
+    guard exportTask == nil else { return }
+    exportTask = Task {
+      defer { exportTask = nil }
+      let complete = await model.transcript.loadAll()
+      guard !Task.isCancelled else { return }
+      guard complete else {
+        exportFailed = true
+        return
+      }
+      let text = TranscriptExport.text(title: title, turns: model.exportTurns)
+      switch action {
+      case .copy:
+        UIPasteboard.general.string = text
+        copiedCount += 1
+      case .share:
+        transcriptShare = TranscriptShare(title: TranscriptExport.heading(title), text: text)
+      }
+    }
   }
 
   private var approvalActions: ApprovalActions? {

@@ -21,6 +21,11 @@ export function stateLabel(k: { suite: string; env: string; tenant?: string }): 
   return `${k.suite} . ${k.env}${k.tenant ? ` (${k.tenant})` : ''}`;
 }
 
+/** "Run via Schedule" -> "Schedule"; any other trigger as stored. */
+export function triggerLabel(trigger: string): string {
+  return trigger.replace(/^Run via /i, '');
+}
+
 /** Test-scale durations: 640 -> "640ms"; 1234 -> "1.2s"; 45000 -> "45s". */
 export function formatTestDuration(ms: number): string {
   if (ms < 1000) return `${Math.round(ms)}ms`;

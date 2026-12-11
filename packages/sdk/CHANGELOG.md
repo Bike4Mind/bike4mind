@@ -1,5 +1,21 @@
 # @bike4mind/sdk
 
+## 7.5.0
+
+### Minor Changes
+
+- [#10023](https://github.com/Bike4Mind/bike4mind/pull/10023) [`7d44569`](https://github.com/Bike4Mind/bike4mind/commit/7d445691d525f68840a7ea7a5a3af70a859ce95e) Thanks [@cleffrem-dev](https://github.com/cleffrem-dev)! - add v1 endpoints to create, list and revoke session share links
+
+- [#10027](https://github.com/Bike4Mind/bike4mind/pull/10027) [`4898920`](https://github.com/Bike4Mind/bike4mind/commit/4898920936fa9b0cb167674e8d6e03449c80f9ba) Thanks [@cleffrem-dev](https://github.com/cleffrem-dev)! - list and open a lake's files over the public API
+
+- [#10107](https://github.com/Bike4Mind/bike4mind/pull/10107) [`fd252e3`](https://github.com/Bike4Mind/bike4mind/commit/fd252e3f6091980a3bb918810a6bd0b513eeb9de) Thanks [@onoya](https://github.com/onoya)! - per-key monthly spend meter and cap at every settlement site
+
+- [#10111](https://github.com/Bike4Mind/bike4mind/pull/10111) [`6354162`](https://github.com/Bike4Mind/bike4mind/commit/635416252dc3d634e914a314cceb9657a88aa6d5) Thanks [@vinchi777](https://github.com/vinchi777)! - run local shell commands in web-synced chats
+
+- [#9401](https://github.com/Bike4Mind/bike4mind/pull/9401) [`55c734d`](https://github.com/Bike4Mind/bike4mind/commit/55c734d5d44eb9d382a26be141ed0e1d0b9b7a07) Thanks [@onoya](https://github.com/onoya)! - installed-app records, bundles and org policy
+
+- [#9997](https://github.com/Bike4Mind/bike4mind/pull/9997) [`46f5689`](https://github.com/Bike4Mind/bike4mind/commit/46f56890a8dd1f0d3ea5878a3067fe7b8e4887d5) Thanks [@jjmarfa](https://github.com/jjmarfa)! - add live artifact read and comment tools, triage prompt and resources
+
 ## 7.4.0
 
 ### Minor Changes

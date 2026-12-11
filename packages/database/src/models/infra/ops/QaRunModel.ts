@@ -22,6 +22,7 @@ const QaSuiteSummarySchema = new mongoose.Schema(
     passed: { type: Number, required: true },
     ran: { type: Number, required: true },
     notRun: { type: Number, required: true },
+    skipped: { type: Number },
   },
   { _id: false }
 );
