@@ -1,8 +1,8 @@
-import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, realpath, rm, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { GitHubTokenCache, locateGh, readWithGh, type GitHubCredentials } from './githubToken';
+import { ghLoginSignal, GitHubTokenCache, locateGh, readWithGh, type GitHubCredentials } from './githubToken';
 
 const userPath = vi.hoisted(() => ({ path: '' }));
 vi.mock('./userPath', async importOriginal => ({
@@ -14,6 +14,7 @@ vi.mock('./userPath', async importOriginal => ({
 const LOGIN: GitHubCredentials = { token: `gho_${'T'.repeat(36)}`, gh: '/opt/homebrew/bin/gh' };
 
 const AT = { path: LOGIN.gh, real: LOGIN.gh };
+const SIGNED_IN = '1000:120';
 const locatedAt =
   (path: string, real = path) =>
   async () => ({ path, real });
@@ -25,7 +26,8 @@ describe('GitHubTokenCache', () => {
     const cache = new GitHubTokenCache(
       read,
       () => now,
-      async () => AT
+      async () => AT,
+      async () => SIGNED_IN
     );
 
     const [first, second] = await Promise.all([cache.get(), cache.get()]);
@@ -46,7 +48,8 @@ describe('GitHubTokenCache', () => {
     const cache = new GitHubTokenCache(
       read,
       () => now,
-      async () => AT
+      async () => AT,
+      async () => SIGNED_IN
     );
 
     expect(await cache.get()).toBeNull();
@@ -67,8 +70,40 @@ describe('GitHubTokenCache', () => {
       ).get()
     ).toBeNull();
     const read = vi.fn(async () => LOGIN);
-    expect(await new GitHubTokenCache(read, Date.now, async () => null).get()).toBeNull();
+    expect(
+      await new GitHubTokenCache(
+        read,
+        Date.now,
+        async () => null,
+        async () => SIGNED_IN
+      ).get()
+    ).toBeNull();
     expect(read).not.toHaveBeenCalled();
+  });
+
+  it('follows the account: reads again when the sign-in state changes, is forgotten, or cannot be read', async () => {
+    let signal: string | null = SIGNED_IN;
+    const read = vi.fn(async () => LOGIN);
+    const cache = new GitHubTokenCache(
+      read,
+      Date.now,
+      async () => AT,
+      async () => signal
+    );
+
+    await cache.get();
+    await cache.get();
+    expect(read).toHaveBeenCalledTimes(1);
+    signal = '2000:130';
+    await cache.get();
+    expect(read).toHaveBeenCalledTimes(2);
+    cache.forget();
+    await cache.get();
+    expect(read).toHaveBeenCalledTimes(3);
+    signal = null;
+    await cache.get();
+    await cache.get();
+    expect(read).toHaveBeenCalledTimes(5);
   });
 
   it.each([
@@ -77,11 +112,16 @@ describe('GitHubTokenCache', () => {
   ])('never runs, or hands out from the cache, a gh %s', async (_label, locate) => {
     const read = vi.fn(async () => LOGIN);
     const writable = ['/Users/dev/app'];
-    expect(await new GitHubTokenCache(read, Date.now, locate).get(writable)).toBeNull();
+    expect(await new GitHubTokenCache(read, Date.now, locate, async () => SIGNED_IN).get(writable)).toBeNull();
     expect(read).not.toHaveBeenCalled();
 
     let where = locatedAt(LOGIN.gh);
-    const cache = new GitHubTokenCache(read, Date.now, () => where());
+    const cache = new GitHubTokenCache(
+      read,
+      Date.now,
+      () => where(),
+      async () => SIGNED_IN
+    );
     expect(await cache.get(writable)).toEqual(LOGIN);
     where = locate;
     expect(await cache.get(writable)).toBeNull();
@@ -134,5 +174,28 @@ describe.skipIf(process.platform === 'win32')('readWithGh and locateGh', () => {
   it('answers null when there is no gh', async () => {
     userPath.path = directory;
     expect(await locateGh()).toBeNull();
+  });
+});
+
+describe('ghLoginSignal', () => {
+  it("changes when gh's hosts file changes, and is null without one", async () => {
+    const folder = await mkdtemp(join(tmpdir(), 'b4m-gh-config-'));
+    const saved = process.env.GH_CONFIG_DIR;
+    process.env.GH_CONFIG_DIR = folder;
+    try {
+      expect(await ghLoginSignal()).toBeNull();
+      const hosts = join(folder, 'hosts.yml');
+      await writeFile(hosts, 'github.com:\n  user: a\n');
+      await utimes(hosts, 1000, 1000);
+      const first = await ghLoginSignal();
+      expect(first).not.toBeNull();
+      await writeFile(hosts, 'github.com:\n  user: b\n');
+      await utimes(hosts, 2000, 2000);
+      expect(await ghLoginSignal()).not.toBe(first);
+    } finally {
+      if (saved === undefined) delete process.env.GH_CONFIG_DIR;
+      else process.env.GH_CONFIG_DIR = saved;
+      await rm(folder, { recursive: true, force: true });
+    }
   });
 });

@@ -1,5 +1,7 @@
 import { execFile } from 'node:child_process';
-import { realpath } from 'node:fs/promises';
+import { realpath, stat } from 'node:fs/promises';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
 import { isWithin } from './paths';
 import { findOnPath, resolveLoginShellVariables, resolveUserPath } from './userPath';
 
@@ -19,6 +21,8 @@ export type GitHubCredentialSource = {
    * `writable` (folders a sandboxed command may write), which is then never run. Never throws.
    */
   get: (writable?: readonly string[]) => Promise<GitHubCredentials | null>;
+  /** Drops what is cached, so the next `get` reads again. */
+  forget?: () => void;
 };
 
 /** How long a read token is reused (ms): a token gh refreshed or the user revoked is picked up within this. */
@@ -58,39 +62,67 @@ export async function readWithGh(gh: string): Promise<GitHubCredentials | null> 
   return TOKEN_SHAPE.test(token) ? { token, gh } : null;
 }
 
+/**
+ * A cheap sign of gh's sign-in state: the modification time and size of its hosts file, which `gh auth login`,
+ * `logout` and `switch` rewrite. Only stat'd, never read. Null when it cannot be read, and then nothing is cached.
+ */
+export async function ghLoginSignal(): Promise<string | null> {
+  const env = { ...(await resolveLoginShellVariables()), ...process.env };
+  const folder = env.GH_CONFIG_DIR ?? join(env.XDG_CONFIG_HOME ?? join(homedir(), '.config'), 'gh');
+  const hosts = await stat(join(folder, 'hosts.yml')).catch(() => null);
+  return hosts ? `${hosts.mtimeMs}:${hosts.size}` : null;
+}
+
 /** Whether any of `paths` lies under one of `roots`, as given or with links resolved. */
 async function underAny(roots: readonly string[], paths: readonly string[]): Promise<boolean> {
   const resolved = await Promise.all(roots.map(root => realpath(root).catch(() => root)));
   return [...roots, ...resolved].some(root => paths.some(path => isWithin(root, path)));
 }
 
+type CachedLogin = { credentials: GitHubCredentials | null; until: number; signal: string };
+
 /**
  * Reads once and reuses the answer for a short while; concurrent callers share one read. gh is located before
  * every answer, so a gh a sandboxed command could have planted is never run, and never handed out from the cache.
+ * The answer is reused only while gh's sign-in state (`ghLoginSignal`) is unchanged, so it follows the account.
  */
 export class GitHubTokenCache implements GitHubCredentialSource {
-  private value: { credentials: GitHubCredentials | null; until: number } | null = null;
-  private reading: Promise<GitHubCredentials | null> | null = null;
+  private value: CachedLogin | null = null;
+  private reading: { signal: string | null; login: Promise<GitHubCredentials | null> } | null = null;
 
   constructor(
     private readonly read: (gh: string) => Promise<GitHubCredentials | null> = readWithGh,
     private readonly now: () => number = Date.now,
-    private readonly locate: () => Promise<{ path: string; real: string } | null> = locateGh
+    private readonly locate: () => Promise<{ path: string; real: string } | null> = locateGh,
+    private readonly signal: () => Promise<string | null> = ghLoginSignal
   ) {}
+
+  forget(): void {
+    this.value = null;
+    this.reading = null;
+  }
 
   async get(writable: readonly string[] = []): Promise<GitHubCredentials | null> {
     const gh = await this.locate().catch(() => null);
     if (!gh || (await underAny(writable, [gh.path, gh.real]))) return null;
-    const cached = this.value && this.now() < this.value.until ? this.value : null;
-    if (cached && (cached.credentials === null || cached.credentials.gh === gh.path)) return cached.credentials;
-    this.reading ??= this.read(gh.path)
-      .catch(() => null)
-      .then(credentials => {
-        const lifetime = credentials ? TOKEN_LIFETIME_MS : MISSING_LIFETIME_MS;
-        this.value = { credentials, until: this.now() + lifetime };
-        this.reading = null;
-        return credentials;
-      });
-    return this.reading;
+    const signal = await this.signal().catch(() => null);
+    const cached = this.value;
+    const fresh = cached !== null && signal !== null && cached.signal === signal && this.now() < cached.until;
+    if (fresh && (cached.credentials === null || cached.credentials.gh === gh.path)) return cached.credentials;
+    if (this.reading && this.reading.signal === signal) return this.reading.login;
+    const reading = {
+      signal,
+      login: this.read(gh.path)
+        .catch(() => null)
+        .then(credentials => {
+          if (this.reading !== reading) return credentials;
+          this.reading = null;
+          const lifetime = credentials ? TOKEN_LIFETIME_MS : MISSING_LIFETIME_MS;
+          this.value = signal === null ? null : { credentials, until: this.now() + lifetime, signal };
+          return credentials;
+        }),
+    };
+    this.reading = reading;
+    return reading.login;
   }
 }

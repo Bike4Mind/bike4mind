@@ -86,6 +86,7 @@ describe.skipIf(!sandboxAvailable())('GitHub login for calls through the sandbox
     let upstream: http.Server;
     let gateway: SandboxNetworkGateway;
     let fakeGh: string;
+    let savedPath: string | undefined;
     let warnings: string[];
 
     beforeAll(async () => {
@@ -107,12 +108,17 @@ describe.skipIf(!sandboxAvailable())('GitHub login for calls through the sandbox
           // As `gh auth git-credential get` answers, from GH_TOKEN.
           'if [ "$1 $2 $3" = "auth git-credential get" ]; then printf "username=x-access-token\\npassword=%s\\n" "$GH_TOKEN"; exit 0; fi',
           'if [ -z "$B4M_DESKTOP_SANDBOX_NETWORK" ]; then echo ran-outside; exit 0; fi',
-          'curl -sf -H "Authorization: token ${GH_TOKEN:-none}" http://api.github.test/rate_limit || ' +
+          // `--revoked` sends a token the API refuses, as a revoked login would.
+          'token="$GH_TOKEN"; [ "$3" = "--revoked" ] && token=revoked',
+          'curl -sf -H "Authorization: token ${token:-none}" http://api.github.test/rate_limit || ' +
             '{ echo "HTTP 401: Bad credentials" >&2; exit 1; }',
           '',
         ].join('\n'),
         { mode: 0o755 }
       );
+      // Run by bare name, as the login requires: the stand-in comes first on PATH.
+      savedPath = process.env.PATH;
+      process.env.PATH = `${join(root, 'bin')}:${process.env.PATH ?? ''}`;
       warnings = [];
       gateway = new SandboxNetworkGateway(
         {
@@ -132,6 +138,7 @@ describe.skipIf(!sandboxAvailable())('GitHub login for calls through the sandbox
       );
     });
     afterAll(async () => {
+      process.env.PATH = savedPath;
       await gateway.close();
       await new Promise<void>(resolve => upstream.close(() => resolve()));
     });
@@ -140,7 +147,7 @@ describe.skipIf(!sandboxAvailable())('GitHub login for calls through the sandbox
       const reports: SandboxNetworkReport[] = [];
       const { result, sandboxRoute, proxyDeferred } = await approveAndRun(
         gateway,
-        `${fakeGh} api /rate_limit; echo "token=$GH_TOKEN"`,
+        'gh api /rate_limit; echo "token=$GH_TOKEN"; echo "basic=$(printf %s "x-access-token:$GH_TOKEN" | base64)"',
         reports
       );
 
@@ -149,6 +156,8 @@ describe.skipIf(!sandboxAvailable())('GitHub login for calls through the sandbox
       expect(result).toContain('"limit":5000');
       expect(result).not.toContain(FAKE_TOKEN);
       expect(result).toContain('token=[GH_TOKEN redacted]');
+      expect(result).toContain('basic=[GH_TOKEN redacted]');
+      expect(result).not.toContain(Buffer.from(`x-access-token:${FAKE_TOKEN}`).toString('base64'));
       expect(reports).toEqual([{ networkHosts: [{ host: 'api.github.test', allowed: true }] }]);
       expect(JSON.stringify(reports)).not.toContain(FAKE_TOKEN);
     }, 60_000);
@@ -156,7 +165,7 @@ describe.skipIf(!sandboxAvailable())('GitHub login for calls through the sandbox
     it('falls back outside, with one result and no card, when the login is refused', async () => {
       const reports: SandboxNetworkReport[] = [];
       // Inside, the call sends a token the API refuses, as a revoked login would.
-      const { result } = await approveAndRun(gateway, `GH_TOKEN=revoked ${fakeGh} api /rate_limit`, reports);
+      const { result } = await approveAndRun(gateway, 'gh api /rate_limit --revoked', reports);
 
       expect(result).toContain('ran-outside');
       expect(result).not.toContain('Bad credentials');

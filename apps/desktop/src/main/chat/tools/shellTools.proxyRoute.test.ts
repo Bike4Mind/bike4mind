@@ -80,6 +80,7 @@ type Network = SandboxNetworkAccess & {
   /** Whether a GitHub login can be read; `afterApproval` takes effect only after the first read. */
   setGithub: (value: boolean, afterApproval?: boolean) => void;
   githubAsked: ReturnType<typeof vi.fn>;
+  forgotten: ReturnType<typeof vi.fn>;
   setAvailable: (value: boolean) => void;
   setConnections: (entries: Pick<SandboxNetworkLogEntry, 'host' | 'decision'>[]) => void;
   opened: ReturnType<typeof vi.fn>;
@@ -93,6 +94,7 @@ function fakeNetwork(): Network {
   let github = false;
   let githubLater: boolean | null = null;
   const released = vi.fn();
+  const forgotten = vi.fn();
   const githubAsked = vi.fn(async () => {
     const now = github;
     if (githubLater !== null) [github, githubLater] = [githubLater, null];
@@ -114,6 +116,8 @@ function fakeNetwork(): Network {
     enabled: async () => enabled,
     githubCredentials: githubAsked,
     githubAsked,
+    forgetGithubLogin: forgotten,
+    forgotten,
     open: opened,
     opened,
     released,
@@ -510,6 +514,45 @@ describe.skipIf(process.platform === 'win32')('bash_execute on the sandbox proxy
       expect(reports).toEqual([
         { networkHosts: [{ host: 'api.github.com', allowed: true }], fallback: 'network-error' },
       ]);
+    });
+
+    it.each([
+      './gh pr list',
+      '/abs/project/gh pr list',
+      'PATH=$PWD:$PATH gh pr list',
+      'gh() { echo x; }; gh pr list',
+      "alias gh='./x'; gh pr list",
+    ])('keeps the route it has on main, with no login, for a gh not run by bare name: %s', async command => {
+      const on = await shellApproval('bash_execute', { command }, contextFor());
+
+      expect(on.sandboxRoute).not.toBe('proxy');
+      expect(network.githubAsked).not.toHaveBeenCalled();
+      const result = await approveAndRun(command);
+      expect(network.opened).not.toHaveBeenCalled();
+      expect(result).toContain('token=0');
+    });
+
+    it('gives the login to gh run by name beside cd', async () => {
+      const prompt = await shellApproval('bash_execute', { command: 'cd sub && gh pr list' }, contextFor());
+      expect(prompt.sandboxRoute).toBe('proxy');
+    });
+
+    it('drops the cached login when a gh auth call is approved and when it ends', async () => {
+      await approveAndRun('gh auth switch');
+      expect(network.forgotten).toHaveBeenCalledTimes(2);
+      network.forgotten.mockClear();
+      await approveAndRun('gh pr list');
+      expect(network.forgotten).not.toHaveBeenCalled();
+    });
+
+    it('redacts the base64 forms of the token as well', async () => {
+      host.proxied = 'printf "b=%s\\n" "$(printf %s "x-access-token:$GH_TOKEN" | base64)"';
+      network.setConnections([{ host: 'api.github.com', decision: 'allowed' }]);
+
+      const result = await approveAndRun('gh pr list');
+
+      expect(result).toContain('b=[GH_TOKEN redacted]');
+      expect(result).not.toContain(Buffer.from(`x-access-token:${FAKE_TOKEN}`).toString('base64'));
     });
 
     it('runs the call outside when the login read at approval is gone by the run', async () => {

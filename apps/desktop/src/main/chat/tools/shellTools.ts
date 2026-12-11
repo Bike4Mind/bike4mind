@@ -55,7 +55,9 @@ import { impliedPushBranch } from './ownRepository';
 import {
   agentCliOnly,
   gitUnread,
+  githubLoginAllowed,
   githubLoginUse,
+  namesGhAuth,
   networkNeed,
   networkReason,
   proxyDeferral,
@@ -795,9 +797,12 @@ export async function shellApproval(
     (await context.sandboxNetwork?.enabled()) === true;
   // gh is run for the login only for a call that could take the route, names gh or a GitHub remote, and has no other
   // reason to stay outside; without a login, a call that needs one keeps today's route, as with the preference off.
+  // `gh auth` signs in, out or switches account, so a login read before it may no longer be the user's.
+  if (namesGhAuth(scan)) context.sandboxNetwork?.forgetGithubLogin?.();
   const githubLogin =
     routable &&
     githubLoginUse(scan) !== 'none' &&
+    githubLoginAllowed(scan, command) &&
     proxyDeferral(scan, context.roots, { github: true }) === null &&
     (await context.sandboxNetwork?.githubCredentials?.(context.roots).catch(() => false)) === true;
   const proxyDeferred = proxyCandidate ? proxyDeferral(scan, context.roots, { github: githubLogin }) : null;
@@ -1443,30 +1448,35 @@ export const bashExecute: ToolDefinition = {
     const plan = takeSandboxPlan(planKey, offered, guardOffered(cwd));
     // An agent CLI's `guard-engine` plan keeps its own state writable, which the full profile would not.
     const proxyRoute = takeProxyRoute(planKey);
-    if (proxyRoute && plan === 'guard' && offered && context.sandboxNetwork) {
-      const proxied = await runProxied(command, cwd, timeoutMs, context, context.sandboxNetwork, proxyRoute);
-      if (typeof proxied === 'string') return proxied;
-      context.reportSandboxNetwork?.(proxied);
+    try {
+      if (proxyRoute && plan === 'guard' && offered && context.sandboxNetwork) {
+        const proxied = await runProxied(command, cwd, timeoutMs, context, context.sandboxNetwork, proxyRoute);
+        if (typeof proxied === 'string') return proxied;
+        context.reportSandboxNetwork?.(proxied);
+      }
+      const asked = plan === 'full' && requestsUnsandboxed(input);
+      let ended: SandboxRunReport | undefined;
+      const watched = asked
+        ? {
+            ...context,
+            reportSandboxRun: (report: SandboxRunReport) => {
+              ended = report;
+              context.reportSandboxRun?.(report);
+            },
+          }
+        : context;
+      const result = await runPlanned(command, cwd, timeoutMs, watched, plan, asked);
+      // Asked to leave the sandbox but not allowed to yet: the model learns why it ran inside, and what to do next.
+      if (!asked) return result;
+      const denied = context.sessionId !== undefined && wasDeniedRecently(context.sessionId, command, cwd);
+      const note = ended
+        ? ranSandboxedFirstNote({ exitCode: ended.exitCode, denied, unknown: ended.denialCount === null })
+        : RAN_SANDBOXED_FIRST_NOTE;
+      return `${result}\n\n${note}`;
+    } finally {
+      // Read again after a `gh auth` call ends, as at its approval; a loose match only costs one more read.
+      if (GH_AUTH_WORDS.test(command)) context.sandboxNetwork?.forgetGithubLogin?.();
     }
-    const asked = plan === 'full' && requestsUnsandboxed(input);
-    let ended: SandboxRunReport | undefined;
-    const watched = asked
-      ? {
-          ...context,
-          reportSandboxRun: (report: SandboxRunReport) => {
-            ended = report;
-            context.reportSandboxRun?.(report);
-          },
-        }
-      : context;
-    const result = await runPlanned(command, cwd, timeoutMs, watched, plan, asked);
-    // Asked to leave the sandbox but not allowed to yet: the model learns why it ran inside, and what to do next.
-    if (!asked) return result;
-    const denied = context.sessionId !== undefined && wasDeniedRecently(context.sessionId, command, cwd);
-    const note = ended
-      ? ranSandboxedFirstNote({ exitCode: ended.exitCode, denied, unknown: ended.denialCount === null })
-      : RAN_SANDBOXED_FIRST_NOTE;
-    return `${result}\n\n${note}`;
   },
 };
 
@@ -1484,6 +1494,9 @@ function recordMovedRun(child: ChildProcess, watch: DenialWatch, identity: RunId
   child.once('exit', code => finish(code));
   child.once('error', () => finish(null));
 }
+
+/** `gh ... auth` anywhere in a command; see `namesGhAuth` for the scan's exact reading. */
+const GH_AUTH_WORDS = /(^|[\s;&|(`])gh\s(.*\s)?auth(\s|$)/;
 
 /** A run of `bash_execute` under the plan approval recorded: the route every call took before the proxy. */
 async function runPlanned(

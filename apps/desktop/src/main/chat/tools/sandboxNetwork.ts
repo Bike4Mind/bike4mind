@@ -52,10 +52,19 @@ function githubLaunch(credentials: GitHubCredentials): Pick<SandboxNetworkLaunch
   };
 }
 
-/** `text` with the GitHub token a launch carried replaced, so it never reaches the tool result. */
+/**
+ * `text` with the GitHub token a launch carried replaced. It covers the literal token and the base64 of the token
+ * and of `x-access-token:<token>` (the Basic form git can print in a trace), and nothing else: a command that
+ * reshapes the value some other way is not caught here.
+ */
 export function redactLaunchSecrets(text: string, launch: Pick<SandboxNetworkLaunch, 'env'> | undefined): string {
   const token = launch?.env[GITHUB_TOKEN_ENV];
-  return token ? text.replaceAll(token, `[${GITHUB_TOKEN_ENV} redacted]`) : text;
+  if (!token) return text;
+  const forms = [token, ...[token, `x-access-token:${token}`].map(value => Buffer.from(value).toString('base64'))];
+  // Longest first, so a form that contains another is replaced whole.
+  return forms
+    .sort((a, b) => b.length - a.length)
+    .reduce((out, form) => out.replaceAll(form, `[${GITHUB_TOKEN_ENV} redacted]`), text);
 }
 
 export function proxyLaunch(proxyUrl: string, github?: GitHubCredentials): SandboxNetworkLaunch {
@@ -161,6 +170,8 @@ export type SandboxNetworkAccess = {
    * Asked only for a call that names gh or a GitHub remote, so other calls never run gh to find out.
    */
   githubCredentials?: (writable: readonly string[]) => Promise<boolean>;
+  /** Drops the cached GitHub login, so the next call reads it again (after a `gh auth` call). */
+  forgetGithubLogin?: () => void;
   /**
    * A registered call, or null when the proxy or the allowlist is unavailable, or `github` asks for a login that
    * cannot be read. Only a call opened with `github` carries the login. `writable`: the call's writable folders, where
@@ -198,6 +209,10 @@ export class SandboxNetworkGateway implements SandboxNetworkAccess {
 
   enabled(): Promise<boolean> {
     return this.source.enabled().catch(() => false);
+  }
+
+  forgetGithubLogin(): void {
+    this.github.forget?.();
   }
 
   async githubCredentials(writable: readonly string[]): Promise<boolean> {

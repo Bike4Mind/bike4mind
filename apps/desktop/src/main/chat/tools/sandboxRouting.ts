@@ -323,9 +323,9 @@ export function networkNeed(scan: ShellScan): NetworkNeed {
  * ssh GitHub remote, which the rewrite turns into https), `optional` when a git part names a GitHub https remote,
  * which a public repository serves signed out, and `none` for anything else, which never gets the token.
  *
- * Without the login a `required` call runs outside the sandbox, where every part of it can reach the login anyway,
- * so the token inside narrows what it can do. An `optional` call runs inside without it, so it gets the token only
- * when it is git alone, run by name rather than by a path a command could have written.
+ * A `required` call gets the same login it has on its other route, outside the sandbox, and inside it reaches only
+ * the allowed hosts. An `optional` call runs inside without the login, so it gets one only when it is git alone.
+ * Either gets it only when `githubLoginAllowed` holds.
  */
 export type GitHubLoginUse = 'none' | 'optional' | 'required';
 
@@ -342,12 +342,33 @@ export function githubLoginUse(scan: ShellScan): GitHubLoginUse {
     }
     if (parsed.program === 'gh') return 'required';
     const companion = OPTIONAL_LOGIN_COMPANIONS.has(parsed.raw);
-    if (parsed.raw !== 'git' && !companion) gitAlone = false;
+    if (parsed.program !== 'git' && !companion) gitAlone = false;
     if (parsed.program !== 'git' || commandNetworkReason(entry.text) === null) continue;
     if (parsed.args.some(isGitHubSshRemote)) return 'required';
     if (parsed.args.some(isGitHubHttpsRemote)) use = 'optional';
   }
   return use === 'optional' && !gitAlone ? 'none' : use;
+}
+
+/**
+ * Whether a call may get the GitHub login at all: every gh and git part runs the program by bare name, and the
+ * script does not change how a name is looked up (an assignment such as `PATH=`, a function or an alias). Otherwise
+ * the program that receives the token could be one a command wrote, and the call keeps the route it has without it.
+ */
+export function githubLoginAllowed(scan: ShellScan, script: string): boolean {
+  if (REDEFINES_PROGRAM_LOOKUP.test(script)) return false;
+  return scan.commands.every(entry => {
+    const parsed = programOf(entry.text);
+    return !parsed || (parsed.program !== 'gh' && parsed.program !== 'git') || parsed.raw === parsed.program;
+  });
+}
+
+/** Whether a part runs `gh auth`, which signs in, out or switches account: the app's cached login is then stale. */
+export function namesGhAuth(scan: ShellScan): boolean {
+  return scan.commands.some(entry => {
+    const parsed = programOf(entry.text);
+    return parsed?.program === 'gh' && subcommandOf('gh', parsed.args) === 'auth';
+  });
 }
 
 /**
@@ -475,9 +496,7 @@ export function proxyDeferral(
   home = homedir()
 ): ProxyDeferral | null {
   const parts = scan.commands.map(entry => programOf(entry.text)).filter(part => part !== null);
-  if (parts.some(({ program, args }) => program === 'gh' && subcommandOf('gh', args) === 'auth')) {
-    return 'gh-credentials';
-  }
+  if (namesGhAuth(scan)) return 'gh-credentials';
   if (!login.github && githubLoginUse(scan) === 'required') return 'gh-credentials';
   for (const { program, args } of parts) {
     const manager = storeManager(program, args);
