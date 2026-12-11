@@ -52,6 +52,7 @@ import {
   isModelRequestRefusal,
   summarizeInput,
   toolDuration,
+  rowLabelWraps,
   toolRowLabel,
   type DiffTotals,
   type ToolCallGroup,
@@ -933,7 +934,12 @@ function ToolCallEntry({ call, first, onMove }: { call: ChatToolCall; first: boo
         data-testid="chat-tool-entry-summary"
         title={toolDuration(call)}
       >
-        <Typography level="body-sm" textColor="inherit" noWrap sx={{ minWidth: 0, flex: 1 }}>
+        <Typography
+          level="body-sm"
+          textColor="inherit"
+          noWrap={!rowLabelWraps(call)}
+          sx={{ minWidth: 0, flex: 1, ...(rowLabelWraps(call) ? { wordBreak: 'break-word' } : {}) }}
+        >
           {toolRowLabel(call)}
         </Typography>
         {totals && <DiffStat totals={totals} />}
@@ -978,6 +984,7 @@ function ToolGroupRow({ group, onMove }: { group: ToolCallGroup; onMove?: MoveCa
   );
   const running = group.status === 'running';
   const single = group.calls.length === 1;
+  const wraps = single && rowLabelWraps(group.calls[0]);
   // On the summary only when there is no ambiguity about which command it would move; a group
   // running several at once lists them, and each entry carries its own control instead.
   const movable = group.calls.filter(isMovable);
@@ -1026,8 +1033,8 @@ function ToolGroupRow({ group, onMove }: { group: ToolCallGroup; onMove?: MoveCa
           <Typography
             level="body-sm"
             textColor="inherit"
-            noWrap
-            sx={{ minWidth: 0, flex: '0 1 auto' }}
+            noWrap={!wraps}
+            sx={{ minWidth: 0, flex: '0 1 auto', ...(wraps ? { wordBreak: 'break-word' } : {}) }}
             data-testid="chat-tool-row-label"
           >
             {group.label}

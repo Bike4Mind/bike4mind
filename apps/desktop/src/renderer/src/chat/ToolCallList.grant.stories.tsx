@@ -1,0 +1,49 @@
+import Box from '@mui/joy/Box';
+import Stack from '@mui/joy/Stack';
+import Typography from '@mui/joy/Typography';
+import type { ChatToolCall } from '@shared/chat';
+import type { Story, StoryDefault } from '../stories/ladleTypes';
+import { ToolCallList } from './ToolCallList';
+
+export default { title: 'Transcript' } satisfies StoryDefault;
+
+const STORE = '/nix/store';
+const links = (count: number): string[] =>
+  Array.from({ length: count }, (_, index) => `${STORE}/${String.fromCharCode(97 + index)}${index}-skill/SKILL.md`);
+
+function grant(id: string, folder: string, linked: string[]): ChatToolCall {
+  const reads = linked.length > 0 ? `\n\nReads, never writes:\n${linked.map(place => `  ${place}`).join('\n')}` : '';
+  return {
+    id,
+    name: 'request_directory',
+    status: 'done',
+    input: { path: folder, reason: 'Read the installed skills', outcome: { status: 'granted', linked } },
+    preview: `The user added ${folder} to this conversation.${reads}`,
+  };
+}
+
+const STATES: ReadonlyArray<[string, ChatToolCall]> = [
+  ['No links', grant('a', '~/dev/app', [])],
+  ['One link', grant('b', '~/.claude/skills', links(1))],
+  ['Two links', grant('c', '~/.claude/skills', links(2))],
+  ['Three links', grant('d', '~/.claude/skills', links(3))],
+  ['Five links', grant('e', '~/.claude/skills', links(5))],
+];
+
+function Rows({ width }: { width: number }) {
+  return (
+    <Stack spacing={2} sx={{ width, maxWidth: '100%' }}>
+      {STATES.map(([label, call]) => (
+        <Box key={call.id}>
+          <Typography level="body-xs" textColor="text.tertiary">
+            {label}
+          </Typography>
+          <ToolCallList calls={[call]} onRespond={() => {}} />
+        </Box>
+      ))}
+    </Stack>
+  );
+}
+
+export const GrantRowDesktop: Story = () => <Rows width={820} />;
+export const GrantRowNarrow: Story = () => <Rows width={340} />;

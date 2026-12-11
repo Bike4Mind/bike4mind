@@ -756,3 +756,10 @@ export function groupToolCalls(calls: readonly ChatToolCall[]): ToolCallGroup[] 
 export function activePhrase(name: string): string {
   return phrasesFor(name).active;
 }
+
+/** Whether the row's label wraps instead of cutting at one line: a grant that names its linked locations. */
+export function rowLabelWraps(call: ChatToolCall): boolean {
+  if (call.name !== REQUEST_DIRECTORY_TOOL_NAME || call.status !== 'done') return false;
+  const outcome = parseDirectoryOutcome(call.input.outcome);
+  return outcome?.status === 'granted' && (outcome.linked?.length ?? 0) > 0;
+}
