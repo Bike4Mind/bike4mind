@@ -2,10 +2,9 @@ import React, { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useGetSettingsValue } from '@client/app/hooks/data/settings';
 import { useIsMobile } from '@client/app/hooks/useIsMobile';
-import { CALL_DOCK_ATTR, getCallBarKind } from './callBarState';
+import { CALL_DOCK_ATTR, getCallBarKind, getDockState } from './callBarState';
 import { REALTIME_VOICES, getPreferredVoiceId, useRealtimeVoicePreference } from './realtimeVoices';
 import { DOCK_EXIT_MS, RealtimeVoiceDockView, type RealtimeVoiceDockViewProps } from './RealtimeVoiceDockView';
-import type { GlowState } from './RealtimeVoiceGlow';
 import { usePresence } from './usePresence';
 import { useRealtimeVoiceStore } from './useRealtimeVoice';
 import { useStartRealtimeCall } from './useStartRealtimeCall';
@@ -36,7 +35,8 @@ const Dock: React.FC = () => {
 
   // While connecting the composer stays and the start button spins; the dock comes once the call is live.
   const kind = getCallBarKind(phase, dropped);
-  const shown = kind === 'live' || kind === 'dropped';
+  const state = getDockState(kind, { mode, muted: micMuted });
+  const shown = state !== null;
   const { mounted, visible } = usePresence(shown, DOCK_EXIT_MS, opening => {
     document.documentElement.toggleAttribute(CALL_DOCK_ATTR, opening);
     // Puts the keyboard away: the composer it belongs to is leaving.
@@ -44,15 +44,6 @@ const Dock: React.FC = () => {
   });
   useEffect(() => () => document.documentElement.removeAttribute(CALL_DOCK_ATTR), []);
 
-  const state: GlowState | null = !shown
-    ? null
-    : kind === 'dropped'
-      ? 'dropped'
-      : mode === 'speaking'
-        ? 'speaking'
-        : micMuted
-          ? 'muted'
-          : 'listening';
   const current: CallLook | null = state && { state, micMuted, agentMuted };
   // The store resets the moment a call ends; the closing transition still shows its last look.
   const [lastLook, setLastLook] = useState(current);

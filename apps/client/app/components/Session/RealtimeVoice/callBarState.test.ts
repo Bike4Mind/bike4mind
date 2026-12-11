@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { formatElapsed, getCallBarKind, getComposerCallKind, getLiveState } from './callBarState';
+import { formatElapsed, getCallBarKind, getComposerCallKind, getDockState, getLiveState } from './callBarState';
 
 describe('getCallBarKind', () => {
   it.each([
@@ -38,6 +38,27 @@ describe('getLiveState', () => {
     expect(getLiveState({ mode: 'speaking', muted: false })).toBe('speaking');
     expect(getLiveState({ mode: 'listening', muted: false })).toBe('listening');
     expect(getLiveState({ mode: null, muted: false })).toBe('listening');
+  });
+});
+
+describe('getDockState', () => {
+  it('has no dock while the call connects or when there is none', () => {
+    expect(getDockState('connecting', { mode: null, muted: false })).toBeNull();
+    expect(getDockState(null, { mode: 'speaking', muted: true })).toBeNull();
+  });
+
+  it('shows a drop whatever the call was doing', () => {
+    expect(getDockState('dropped', { mode: 'speaking', muted: true })).toBe('dropped');
+  });
+
+  it('shows the agent speaking over the caller muted, unlike the composer bar', () => {
+    expect(getDockState('live', { mode: 'speaking', muted: true })).toBe('speaking');
+    expect(getLiveState({ mode: 'speaking', muted: true })).toBe('muted');
+  });
+
+  it('shows the caller muted or listening otherwise', () => {
+    expect(getDockState('live', { mode: 'listening', muted: true })).toBe('muted');
+    expect(getDockState('live', { mode: null, muted: false })).toBe('listening');
   });
 });
 

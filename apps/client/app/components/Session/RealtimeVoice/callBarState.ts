@@ -1,4 +1,5 @@
 import type { Mode } from '@elevenlabs/client';
+import type { GlowState } from './RealtimeVoiceGlow';
 import type { RealtimeVoicePhase } from './useRealtimeVoice';
 
 export type CallBarKind = 'connecting' | 'live' | 'dropped';
@@ -34,6 +35,17 @@ export function getComposerCallKind(
 export function getLiveState(p: { mode: Mode | null; muted: boolean }): LiveState {
   if (p.muted) return 'muted';
   return p.mode === 'speaking' ? 'speaking' : 'listening';
+}
+
+/**
+ * The call as the phone dock shows it; null while there is no dock (the call is still connecting,
+ * or there is none). Unlike getLiveState, a speaking agent shows over the caller's mute.
+ */
+export function getDockState(kind: CallBarKind | null, p: { mode: Mode | null; muted: boolean }): GlowState | null {
+  if (kind === 'dropped') return 'dropped';
+  if (kind !== 'live') return null;
+  if (p.mode === 'speaking') return 'speaking';
+  return p.muted ? 'muted' : 'listening';
 }
 
 export function formatElapsed(ms: number): string {
