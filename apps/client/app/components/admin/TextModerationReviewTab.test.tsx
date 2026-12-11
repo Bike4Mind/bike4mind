@@ -5,8 +5,9 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
 import { getThemeConfig } from '@client/app/utils/themes';
 
-const { review, update, currentUser } = vi.hoisted(() => ({
+const { review, flaggedMessage, update, currentUser } = vi.hoisted(() => ({
   review: vi.fn(),
+  flaggedMessage: vi.fn(),
   update: vi.fn(),
   currentUser: { current: { id: 'admin1', isAdmin: true } as Record<string, unknown> },
 }));
@@ -14,6 +15,7 @@ const { review, update, currentUser } = vi.hoisted(() => ({
 vi.mock('@client/app/hooks/data/textModerationReview', () => ({
   TEXT_MODERATION_REVIEW_QUERY_KEY: ['admin-text-moderation-review'],
   useTextModerationReview: () => review(),
+  useFlaggedMessage: (...args: unknown[]) => flaggedMessage(...args),
 }));
 vi.mock('./Users/Profile/actions/useAdminUserUpdate', () => ({ useAdminUserUpdate: () => update }));
 vi.mock('@client/app/contexts/UserContext', () => ({ useUser: () => ({ currentUser: currentUser.current }) }));
@@ -22,7 +24,12 @@ import { TextModerationReviewTab } from './TextModerationReviewTab';
 
 const appTheme = extendTheme({ ...getThemeConfig() });
 
-const hit = (categories: string[]) => ({ at: new Date().toISOString(), categories, source: 'openai' });
+const hit = (categories: string[], questId?: string) => ({
+  at: new Date().toISOString(),
+  categories,
+  source: 'openai',
+  questId,
+});
 const row = (id: string, status: string, overrides: Record<string, unknown> = {}) => ({
   id,
   name: `User ${id}`,
@@ -55,6 +62,7 @@ const decide = (id: string, decision: string) => {
 
 beforeEach(() => {
   review.mockReset();
+  flaggedMessage.mockReset().mockReturnValue({ data: undefined, isPending: true, error: null, refetch: vi.fn() });
   update.mockReset().mockResolvedValue(undefined);
   currentUser.current = { id: 'admin1', isAdmin: true };
 });
@@ -133,5 +141,76 @@ describe('TextModerationReviewTab', () => {
     renderTab();
 
     expect(screen.getByText('No users need review')).toBeInTheDocument();
+  });
+});
+
+describe('TextModerationReviewTab - view flagged message', () => {
+  const flaggedRow = () => row('u1', 'throttled', { hits: [hit(['violence'], 'q1'), hit(['hate'])] });
+  const viewButton = (questId: string) => screen.queryByTestId(`text-moderation-view-message-btn-${questId}`);
+
+  it('offers the control only on hits that name a quest', () => {
+    loaded([flaggedRow()]);
+    renderTab();
+
+    expect(viewButton('q1')).toBeInTheDocument();
+    expect(screen.getAllByText('View flagged message')).toHaveLength(1);
+  });
+
+  it('offers it to a support:read delegate', () => {
+    currentUser.current = { id: 'reader', isAdmin: false, adminPermissions: ['support:read'] };
+    loaded([flaggedRow()]);
+    renderTab();
+
+    expect(viewButton('q1')).toBeInTheDocument();
+  });
+
+  it('hides it from a delegate holding only users:moderate', () => {
+    currentUser.current = { id: 'mod', isAdmin: false, adminPermissions: ['users:moderate'] };
+    loaded([flaggedRow()]);
+    renderTab();
+
+    expect(viewButton('q1')).not.toBeInTheDocument();
+    expect(screen.queryByText('View flagged message')).not.toBeInTheDocument();
+  });
+
+  it('asks for a support case before reading, then shows the prompt and reply', () => {
+    loaded([flaggedRow()]);
+    renderTab();
+
+    fireEvent.click(viewButton('q1')!);
+    expect(screen.getByTestId('text-moderation-message-dialog')).toBeInTheDocument();
+    expect(flaggedMessage).toHaveBeenLastCalledWith('u1', 'q1', null);
+    expect(screen.getByTestId('text-moderation-message-open-btn')).toBeDisabled();
+
+    flaggedMessage.mockReturnValue({
+      data: { sessionId: 's1', message: { id: 'q1', prompt: 'the flagged prompt', reply: 'the reply' } },
+      isPending: false,
+      error: null,
+      refetch: vi.fn(),
+    });
+    fireEvent.change(screen.getByTestId('text-moderation-message-case-input'), { target: { value: ' CASE-7 ' } });
+    fireEvent.click(screen.getByTestId('text-moderation-message-open-btn'));
+
+    expect(flaggedMessage).toHaveBeenLastCalledWith('u1', 'q1', 'CASE-7');
+    expect(screen.getByText('the flagged prompt')).toBeInTheDocument();
+    expect(screen.getByText('the reply')).toBeInTheDocument();
+  });
+
+  it('says so when the message no longer exists', () => {
+    loaded([flaggedRow()]);
+    renderTab();
+
+    fireEvent.click(viewButton('q1')!);
+    flaggedMessage.mockReturnValue({
+      data: undefined,
+      isPending: false,
+      error: { isAxiosError: true, response: { status: 404 } },
+      refetch: vi.fn(),
+    });
+    fireEvent.change(screen.getByTestId('text-moderation-message-case-input'), { target: { value: 'CASE-7' } });
+    fireEvent.click(screen.getByTestId('text-moderation-message-open-btn'));
+
+    expect(screen.getByTestId('text-moderation-message-gone')).toBeInTheDocument();
+    expect(screen.queryByTestId('text-moderation-message')).not.toBeInTheDocument();
   });
 });
