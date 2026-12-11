@@ -63,24 +63,23 @@ Bootstrap applies to email-code sign-in. If you leave the bootstrap email unset,
 
 ## 5. Make your first API call
 
-For API clients, create a scoped key with `ai:chat` under **Profile menu > More > API Keys** and load it into `B4M_API_KEY` in your shell. Copy a chat model ID from the first response into the second command.
+For API clients, create a scoped key with `ai:chat` and `notebooks:write` under **Profile menu > More > API Keys** and load it into `B4M_API_KEY` in your shell. Copy a chat model ID from the first response and the session `id` from the second into the third command.
 
 ```bash
 curl -fsS http://localhost:3000/api/v1/models -H "x-api-key: $B4M_API_KEY"
 
-curl -fsS http://localhost:3000/api/chat \
+curl -fsS http://localhost:3000/api/v1/sessions \
   -H "x-api-key: $B4M_API_KEY" \
   -H 'content-type: application/json' \
-  -d '{"message":"Say hello in five words.","model":"<model-id>","toolMode":"fast","promptMode":"raw","max_tokens":256}'
+  -d '{"name":"Smoke test"}'
+
+curl -fsSN http://localhost:8788/api/v1/turns \
+  -H "x-api-key: $B4M_API_KEY" \
+  -H 'content-type: application/json' \
+  -d '{"session_id":"<session-id>","message":"Say hello in five words.","model":"<model-id>","prompt_mode":"raw","max_tokens":256}'
 ```
 
-This short model check uses a plain prompt and returns a queued turn with an `id`. Poll it with the same key, substituting that ID:
-
-```bash
-curl -fsS "http://localhost:3000/api/v1/quests/<quest-id>" -H "x-api-key: $B4M_API_KEY"
-```
-
-A successful turn has `status: "done"` and the answer in `reply`. Treat `type: "error"` or `status: "stopped"` as a failure. Queued calls give slower local models time to finish.
+This short model check uses a plain prompt and returns a Server-Sent Events stream. In the default stack the turns endpoint is served by the chatcompletion service on port 8788, while sessions and quests stay on port 3000. The reply arrives as `delta` events, and a final `settled` event ends the turn. Treat `"failed":true` in `settled`, or an `error` event, as a failure. If you close the connection early, the turn still finishes and is saved to the session; read it back with `GET http://localhost:3000/api/v1/quests/<quest-id>`, using the `quest_id` from the `turn` event.
 
 For terminal use, see the [CLI self-host setup](https://github.com/bike4mind/bike4mind/blob/main/BIKE4MIND_CLI.md#using-your-self-hosted-stack). The standalone [streaming completions API](../api/completions/index.md) listens at `http://localhost:8788` in the base stack. If you remap `CHATCOMPLETION_HOST_PORT`, also set `CHAT_COMPLETION_PUBLIC_URL` to the new origin for CLI discovery.
 

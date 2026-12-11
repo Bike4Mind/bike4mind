@@ -1019,16 +1019,18 @@ function ApiDocumentation({ sampleApiKey = 'b4m_live_your_api_key_here' }: ApiDo
   -H "Content-Type: application/json" \\
   -d '{"name": "My API Session"}' \\
   ${origin}/api/v1/sessions`,
-      aiChatSimple: `curl -X POST \\
+      aiChatSimple: `# Create a session first: POST ${origin}/api/v1/sessions with {"name": "My session"}
+curl -N -X POST \\
   -H "Authorization: Bearer ${sampleApiKey}" \\
   -H "Content-Type: application/json" \\
   -d '{
+    "session_id": "<session-id>",
     "message": "Hello! Can you help me with my project?",
     "model": "gpt-4o-mini",
     "temperature": 0.7,
     "max_tokens": 500
   }' \\
-  ${origin}/api/chat`,
+  ${origin}/api/v1/turns`,
       aiChatSync: `curl -X POST \\
   -H "Authorization: Bearer ${sampleApiKey}" \\
   -H "Content-Type: application/json" \\
@@ -1279,8 +1281,9 @@ ai_response = response.json()`,
                 <InfoOutlinedIcon sx={{ fontSize: '20px', color: 'text.primary', mt: 0.5, opacity: 0.5 }} />
                 <Typography level="body-sm" sx={{ color: 'text.primary' }}>
                   Use your API key to authenticate requests by sending it as{' '}
-                  <code>Authorization: Bearer &lt;key&gt;</code>. The <code>/api/chat</code> endpoint supports both
-                  asynchronous (returns quest ID for tracking) and synchronous modes (add{' '}
+                  <code>Authorization: Bearer &lt;key&gt;</code>. The <code>/api/v1/turns</code> endpoint streams the
+                  reply as Server-Sent Events. The older <code>/api/chat</code> endpoint is deprecated (sunset
+                  2027-06-30) and supports both asynchronous (returns quest ID for tracking) and synchronous modes (add{' '}
                   <code>&quot;wait&quot;: true</code> to get the response immediately). Pass <code>sessionId</code> to
                   continue an existing notebook. An API key that omits it starts a new notebook (named{' '}
                   <code>API chat - ...</code>) and returns its id as <code>sessionId</code> - pass that back to continue
