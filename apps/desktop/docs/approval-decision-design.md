@@ -282,7 +282,9 @@ profile that contains its writes, or asks in every mode. The tool raises `unread
    `am`, `merge`, `pull`, `switch`, `add`, `commit`) in a repository named by `-C`, `--git-dir` or
    `--work-tree`, or reached by a directory change, that it cannot place. A target is placed when
    it resolves through an assignment of literal text or a `for` loop over literal words or a glob
-   of the current folder, for operands as for redirects.
+   of the current folder, or opens with `~`, `$HOME` or `$PWD` while the script assigns neither,
+   for operands, redirects and PATH entries alike. A script that assigns a variable whose name the
+   scan cannot read (`read $Y`, `printf -v "$Y"`, a nameref) has no such binding.
 
 An unread operand of a program whose effect stays where the scan placed it is not an unread write:
 a file `wc` reads, a ref `git reset --hard` moves (its discard reasons decide it), a value `curl`

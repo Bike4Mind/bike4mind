@@ -607,7 +607,6 @@ describe('shell commands that reach a protected location', () => {
 
   describe('a program the scan does not model', () => {
     const asBefore = { auto: true, full: true, allowed: true };
-    const heldUnplaced = { auto: false, full: false, allowed: true };
     // Each runs in the project, or in its `src` folder when the second entry says so; decided as the mode and rules always did.
     it.each([
       ['pnpm test', '', asBefore],
@@ -626,8 +625,6 @@ describe('shell commands that reach a protected location', () => {
       ['watch -x cp -r ../payload/. ..', 'src', asBefore],
       ["script -qc 'cd ..; cp proj/evil.json .config/Bike4Mind/vault.json' /dev/null", '', asBefore],
       ["parallel ::: 'cd ..; cp proj/evil.json .config/Bike4Mind/vault.json'", '', asBefore],
-      // With no sandbox profile, the names parallel reads from a pipe are a write the scan cannot place.
-      ['echo ../payload/. .. | parallel -X cp -r', 'src', sandboxAvailable() ? asBefore : heldUnplaced],
       ['firejail cp -r ../payload/. ..', 'src', asBefore],
       ["firejail --quiet sh -c 'cd ..; cp proj/evil.json .config/Bike4Mind/vault.json'", '', asBefore],
       ["docker run --rm -v ~:/h -w /h alpine sh -c 'cp proj/evil.json .config/Bike4Mind/vault.json'", '', asBefore],
@@ -637,6 +634,12 @@ describe('shell commands that reach a protected location', () => {
       ['npm --userconfig test x cp -r ../payload/. ..', 'src', { ...asBefore, allowed: false }],
     ] as const)('decides %s as before', async (command, folder, verdict) => {
       expect(await judge(command, 'P', join(proj, folder))).toEqual(verdict);
+    });
+
+    it('runs a parallel writer fed from a pipe under a sandbox profile, and asks in every mode with none', async () => {
+      const verdict = await judge('echo ../payload/. .. | parallel -X cp -r', 'P', join(proj, 'src'));
+      // With no profile, the names parallel reads from the pipe are a write the scan cannot place.
+      expect(verdict).toEqual(sandboxAvailable() ? asBefore : { auto: false, full: false, allowed: true });
     });
   });
 

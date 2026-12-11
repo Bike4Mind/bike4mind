@@ -240,15 +240,15 @@ const STARTUP_FILE_ASSIGNMENT = /(?:^|\s)(?:BASH_ENV|ENV)=/;
 
 /**
  * A `PATH=` or `PATH+=` word with a folder the scan cannot place: anything but a plain path, the inherited `$PATH`,
- * or, when the scan knows the current folder (`pwdPlaced`), a path under `$PWD`.
+ * or a path under `$PWD` or `$HOME` while the script does not assign them (`placed`).
  */
-function unplacedPathAssignment(word: string, pwdPlaced = false): boolean {
+function unplacedPathAssignment(word: string, placed = false): boolean {
   const match = /^PATH\+?=([^]*)$/.exec(word);
   if (!match) return false;
   return (match[1] as string)
     .replace(/["']/g, '')
     .split(':')
-    .map(entry => (pwdPlaced ? entry.replace(/^\$(?:\{PWD\}|PWD(?!\w))/, '.') : entry))
+    .map(entry => (placed ? entry.replace(/^\$(?:\{(?:PWD|HOME)\}|(?:PWD|HOME)(?!\w))/, '.') : entry))
     .some(entry => entry !== '$PATH' && entry !== '${PATH}' && !/^[\w@%+=,./~-]*$/.test(entry));
 }
 
@@ -7796,6 +7796,12 @@ export async function scanShell(
       if (!homeKnown && expanded !== text) homeGuessed = true;
       return expanded;
     };
+    /** A write target as `expand` gives it, with a leading `$PWD` read as the folder while the scan knows it. */
+    const expandTarget = (text: string): string => {
+      const expanded = expand(text);
+      if (state.lost || rebound) return expanded;
+      return expanded.replace(/^\$(?:\{PWD\}|PWD(?!\w))(?=\/|$)/, () => state.cwd);
+    };
     const allowed = [...roots, ...temp];
     const commands: ShellCommand[] = [];
     const paths = new Set<string>([await realpathNearest(startDirectory)]);
@@ -7804,6 +7810,9 @@ export async function scanShell(
     // Bash removes quotes and backslashes before it reads a name, so the name gates read the script without them.
     const gateText = command.replace(/[\\'"]/g, '');
     const variables = scriptVariables(tree.rootNode);
+    // A name bash decides as it runs (`read $Y`, `printf -v "$Y"`, `declare -n r=$Y`) may be any variable, so no
+    // literal or loop binding is trusted in a script that has one; operands and redirects both read these bindings.
+    const setsComputedName = variables.set.some(each => each.nameref || !/^[A-Za-z_]\w*(\[|$)/.test(each.name));
     const anyName = rebindsAnyName(tree.rootNode, command, gateText, variables);
     // bash -c runs BASH_ENV first, which may set any shell option or export any variable.
     const bashEnv = (process.env.BASH_ENV ?? '') !== '';
@@ -10014,8 +10023,8 @@ export async function scanShell(
       }
       // `PATH=$X:$PATH git status`, `env PATH=... make`: the program found may be one the scan never saw.
       if (
-        assignments.some(child => unplacedPathAssignment(unquote(child?.text ?? ''), !state.lost)) ||
-        wrapperWords.some(word => unplacedPathAssignment(word, !state.lost)) ||
+        assignments.some(child => unplacedPathAssignment(unquote(child?.text ?? ''), !state.lost && !rebound)) ||
+        wrapperWords.some(word => unplacedPathAssignment(word, !state.lost && !rebound)) ||
         (name === 'hash' && hashPathUnplaced(wrappedRest))
       ) {
         programPathUnplaced = true;
@@ -10667,7 +10676,7 @@ export async function scanShell(
         }
       }
       // The word as bash passes it (`.cl''aude`), and as written, in case a quote kept a `~` literal.
-      for (const text of new Set([expand(unquote(raw)), expand(value ? raw : wordValue(raw))])) {
+      for (const text of new Set([expandTarget(unquote(raw)), expandTarget(value ? raw : wordValue(raw))])) {
         if (!text || HARMLESS_REDIRECT_TARGETS.has(text)) continue;
         const homeWord = rebound && /^~|\$\{?HOME\b/.test(unquote(raw));
         if (isDynamic(text) || (state.lost && !isAbsolutePath(text)) || processPath(text, state.cwd) || homeWord) {
@@ -10723,7 +10732,9 @@ export async function scanShell(
           return words.some(word => state.lost && !isAbsolutePath(word.text));
         }
       }
-      const text = expand(unquote(raw));
+      // A script that assigns HOME or PWD moves what `~`, `$HOME` and `$PWD` name.
+      if (rebound && /^~|\$\{?(HOME|PWD)\b/.test(unquote(raw))) return true;
+      const text = expandTarget(unquote(raw));
       return isDynamic(text) || (state.lost && !isAbsolutePath(text));
     };
 
@@ -11036,7 +11047,7 @@ export async function scanShell(
      */
     const bindLiteral = (node: Node): void => {
       if (node.type !== 'variable_assignment' || !runsFirst(node)) return;
-      if (branching > 0 || sourced || state.lost || MAY_UNBIND.test(gateText)) return;
+      if (branching > 0 || sourced || state.lost || setsComputedName || MAY_UNBIND.test(gateText)) return;
       if (node.children.some(child => child?.type === '+=')) return;
       const name = node.childForFieldName('name');
       const value = node.childForFieldName('value');
@@ -11188,7 +11199,7 @@ export async function scanShell(
           node.type === 'variable_assignment'
             ? [node]
             : node.namedChildren.filter(child => child?.type === 'variable_assignment');
-        if (statementAssignments.some(child => unplacedPathAssignment(unquote(child?.text ?? ''), !state.lost))) {
+        if (statementAssignments.some(child => unplacedPathAssignment(unquote(child?.text ?? ''), !state.lost && !rebound))) {
           programPathUnplaced = true;
         }
         // A name derivedNames binds is lowercase with no underscore, which is no variable a listed program reads,
@@ -11221,7 +11232,7 @@ export async function scanShell(
         const values = valueNodes.map(value => value?.text ?? '');
         const isFor = node.text.startsWith('for');
         const bodyText = body ? withoutSingleQuoted(body) : '';
-        const bind = loopBinds(isFor, variable, values, bodyText, functions) && !state.lost;
+        const bind = loopBinds(isFor, variable, values, bodyText, functions) && !state.lost && !setsComputedName;
         // `for f in $(lister)` takes the names the lister prints, split as an unquoted substitution splits them.
         const [only] = valueNodes;
         const splitsOne =

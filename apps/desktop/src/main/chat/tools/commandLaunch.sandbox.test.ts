@@ -18,6 +18,11 @@ vi.mock('./sandbox', () => ({
     cleanup: async () => undefined,
   })),
 }));
+// A `\\wsl.localhost\...` folder reads as a WSL distro on any host, as on Windows.
+vi.mock('../../wsl/wslPath', async importOriginal => {
+  const actual = await importOriginal<typeof import('../../wsl/wslPath')>();
+  return { ...actual, wslLocation: (directory: string) => actual.parseWslPath(directory) };
+});
 vi.mock('./userPath', () => ({
   resolveUserPath: async () => '/usr/bin',
   resolveLoginShellVariables: async () => ({}),
@@ -80,6 +85,20 @@ describe('launchCommand with the sandbox routing', () => {
   it('refuses rather than running with no profile when a guarded command finds no sandbox-exec', async () => {
     host.available = false;
     await expect(launchCommand('echo hi', ['/work'], [], '/work', { guarded: true })).rejects.toThrow(
+      /protected-paths profile, which is unavailable here, so it was not run/
+    );
+  });
+
+  it('refuses rather than running with no profile when an agent CLI planned for the engine profile finds no sandbox-exec', async () => {
+    host.available = false;
+    await expect(
+      launchCommand('claude -p x', ['/work'], [], '/work', { guarded: true, engineState: true })
+    ).rejects.toThrow(/protected-paths profile, which is unavailable here, so it was not run/);
+  });
+
+  it('refuses rather than running with no profile when a guarded command runs from a WSL folder', async () => {
+    const debian = '\\\\wsl.localhost\\Debian\\home\\me';
+    await expect(launchCommand('echo hi', [debian], [], debian, { guarded: true })).rejects.toThrow(
       /protected-paths profile, which is unavailable here, so it was not run/
     );
   });

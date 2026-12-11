@@ -179,6 +179,27 @@ const UNREAD_WRITES = [
   'PATH+=:$X; ls',
   'hash -p $X/ls ls; ls',
   'builtin command touch $F',
+  // A name the scan cannot read may rebind any variable, so no literal or loop binding holds after one.
+  'x=out; printf -v "$Y" %s ../..; touch $x',
+  'x=out; read $Y; touch $x',
+  'x=out; declare $Y=z; touch $x',
+  'x=out; export $Y=z; touch $x',
+  'x=out; export "$Y=..."; touch $x',
+  'x=out; typeset $Y=z; touch $x',
+  'x=out; readonly $Y=z; touch $x',
+  'x=out; mapfile $Y < f; touch $x',
+  'x=out; getopts ab $Y; touch $x',
+  'x=out; read -a $Y; touch $x',
+  'x=out; let "$Y=1"; touch $x',
+  'x=out; (( $Y = 1 )); touch $x',
+  'x=out; declare -n r=$Y; r=z; touch $x',
+  'x=out; read $Y; echo hi > $x',
+  'for d in a b; do read $Y; mkdir -p $d; done',
+  'HOME=$X; export PATH=$HOME/bin:$PATH',
+  'HOME=$X; touch $HOME/x',
+  'PWD=$X; touch $PWD/x',
+  'cd $X; touch $PWD/x',
+  'touch $TMPDIR/x',
 ];
 
 /** Unread calls that write nothing locally, or whose unread piece stays where the scan placed the write. */
@@ -227,6 +248,18 @@ const NOT_UNREAD_WRITES = [
   'cp $F a',
   'touch -r $F a',
   'chmod --reference=$F a',
+  'x=out; read y; touch $x',
+  'x=out; printf -v y %s a; touch $x',
+  'x=out; read y; echo hi > $x',
+  // `$HOME` and `$PWD` name the home and current folders while the script assigns neither.
+  'export PATH="$HOME/.cargo/bin:$PATH"; cargo build',
+  'PATH="$HOME/.bun/bin:$PATH" bun i',
+  'export PATH=$HOME/bin:$PATH',
+  'rm "$PWD/x"',
+  'rm -rf $PWD/dist',
+  'touch $PWD/x',
+  'echo x > $PWD/y',
+  'touch ${HOME}/x',
 ];
 
 /** Writes the scan reads in full. */
