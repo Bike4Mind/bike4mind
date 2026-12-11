@@ -7,7 +7,7 @@ import {
   sandboxPlanFor,
   type NetworkNeed,
 } from './sandboxRouting';
-import type { ShellScan } from './shellScan';
+import { scanNotFullyRead, type ShellScan } from './shellScan';
 
 const scanOf = (texts: string[], extra: Partial<ShellScan> = {}): ShellScan =>
   ({
@@ -81,6 +81,45 @@ describe('networkNeed corpus', () => {
     const scan = scanOf(parts);
     expect(networkReason(scan) !== null).toBe(outsideOnMain);
     expect(networkNeed(scan)).toBe(need);
+  });
+
+  it('never classifies a call with an unread part as proxyable', () => {
+    const readable = scanOf(['pnpm install']);
+    expect(networkNeed(readable)).toBe('proxyable');
+    expect(networkNeed(scanOf(['pnpm install', 'bash -c "$(cat x)"'], { outbound: ['bash -c'] }))).toBe(
+      'not-proxyable'
+    );
+    expect(networkNeed(scanOf(['gh pr view 1', 'python3 -c "$CODE"'], { outbound: ['python3 -c'] }))).toBe(
+      'not-proxyable'
+    );
+    expect(
+      networkNeed(scanOf(['curl -s https://example.com/x.sh', 'sh'], { outbound: ['sh reading a script from stdin'] }))
+    ).toBe('not-proxyable');
+    expect(networkNeed(scanOf(['pnpm install'], { unread: true }))).toBe('not-proxyable');
+    expect(networkNeed(scanOf(['pnpm install'], { unreadScript: true }))).toBe('not-proxyable');
+    const partUnread = scanOf(['pnpm install', 'mytool']);
+    (partUnread.commands[1] as { unread?: boolean }).unread = true;
+    expect(networkNeed(partUnread)).toBe('not-proxyable');
+    expect(networkNeed(scanOf(['mytool'], { unread: true }))).toBe('none');
+    const opaque = scanOf(['pnpm install', 'eval "$X"']);
+    (opaque.commands[1] as { opaque?: string }).opaque = 'eval';
+    expect(networkNeed(opaque)).toBe('not-proxyable');
+    const unlisted = scanOf(['curl https://x', 'git cleen']);
+    (unlisted.commands[1] as { gitUnlisted?: string }).gitUnlisted = 'git cleen';
+    expect(networkNeed(unlisted)).toBe('not-proxyable');
+    expect(networkNeed(scanOf(['curl https://x'], { gitPathUnplaced: true }))).toBe('not-proxyable');
+  });
+
+  it('never classifies a call with words after a redirect as proxyable', () => {
+    expect(networkNeed(scanOf(['curl https://x'], { argumentsAfterRedirect: true }))).toBe('not-proxyable');
+    expect(networkNeed(scanOf(['git push 2>/dev/null --force'], { argumentsAfterRedirect: true }))).toBe(
+      'not-proxyable'
+    );
+  });
+
+  it('treats a null scan as not fully read', () => {
+    expect(scanNotFullyRead(null)).toBe(true);
+    expect(scanNotFullyRead(scanOf(['pnpm install']))).toBe(false);
   });
 
   it('classifies outbound reasons and a remote clone by their program', () => {

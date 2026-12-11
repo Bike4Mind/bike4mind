@@ -1,7 +1,7 @@
 import { basename } from 'node:path';
 import { wslLocation } from '../../wsl/wslPath';
 import { sandboxAvailable } from './sandbox';
-import type { ShellScan } from './shellScan';
+import { scanNotFullyRead, type ShellScan } from './shellScan';
 import type { ToolContext } from './types';
 
 /**
@@ -273,8 +273,13 @@ function commandProxyable(program: string, args: readonly string[]): boolean {
  */
 export function networkNeed(scan: ShellScan): NetworkNeed {
   let any = false;
+  let unreadCode = false;
   for (const reason of scan.outbound) {
-    if (!sendsOverNetwork(reason)) continue;
+    if (!sendsOverNetwork(reason)) {
+      // `eval`, `bash -c`, a script piped to a shell: code the scan cannot read.
+      unreadCode = true;
+      continue;
+    }
     any = true;
     const program = basename(reason.split(/\s+/)[0] ?? '');
     if (NOT_PROXYABLE_PROGRAMS.has(program) || program === 'git') return 'not-proxyable';
@@ -288,7 +293,10 @@ export function networkNeed(scan: ShellScan): NetworkNeed {
     any = true;
     if (!commandProxyable(parsed.program, parsed.args)) return 'not-proxyable';
   }
-  return any ? 'proxyable' : 'none';
+  if (!any) return 'none';
+  // The always-ask checks cover only the parts the scan reads, so an unread part could do what they would stop.
+  const unread = unreadCode || scanNotFullyRead(scan) || gitUnread(scan);
+  return unread ? 'not-proxyable' : 'proxyable';
 }
 
 /** What the routing order of design 4.6 decides for a call that is not nesting and does not sign. */

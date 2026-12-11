@@ -9,6 +9,7 @@ import { guardForm, isWithin, realpathNearest, resolveWithinRoots, withinGuarded
 import {
   inUngrantedDistro,
   scanShell,
+  scanUnchecked,
   SYSTEM_DISTRO,
   UNNAMED_DISTRO,
   WSL_MANAGEMENT,
@@ -683,10 +684,7 @@ export async function shellApproval(
     (scan.unread === true && !scan.commands.some(entry => entry.refsMovedOnly)) ||
     scan.commands.some(entry => entry.unread && !entry.refsMovedOnly);
   const opaque = gitUnlisted.length > 0 || unfollowable;
-  const unchecked =
-    scan.unread === true ||
-    scan.unreadScript === true ||
-    scan.commands.some(entry => entry.unread || entry.gitUnlisted);
+  const unchecked = scanUnchecked(scan);
   // The scan cannot rule out a protected write in what it cannot follow, but the command's own words can name one.
   const uncheckedSettingsWrite = unchecked && !scan.readOnly && namesSettingsPlace(command);
   const runsSessionCode = !!script || scriptCheckFailed;
