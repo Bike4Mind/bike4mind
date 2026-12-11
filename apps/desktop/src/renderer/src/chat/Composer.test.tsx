@@ -155,6 +155,7 @@ window.matchMedia ??= ((query: string) => ({
 
 // Joy's popups (menus, selects, tooltips, modals) read every ancestor's computed style on each update,
 // and jsdom resolves that against every emotion sheet with no layout to find; the inline style will do.
+const readComputedStyle = window.getComputedStyle.bind(window);
 window.getComputedStyle = ((element: Element) => (element as HTMLElement).style) as typeof getComputedStyle;
 
 // jsdom implements no layout, so the picker's scroll-the-highlight-into-view has nothing to call.
@@ -268,6 +269,18 @@ describe('the composer command menu', () => {
       'loop',
     ]);
     expect(rows()[3].textContent).toContain('[path]');
+  });
+
+  it('anchors the slash picker above the input without taking up layout space', () => {
+    mount({ onRunCommand: () => {} });
+    type('/');
+
+    const overlay = host?.querySelector('[data-testid="skill-picker"]')?.parentElement;
+    expect(overlay).toBeDefined();
+    const style = readComputedStyle(overlay!);
+    expect(style.position).toBe('absolute');
+    expect(style.bottom).toBe('100%');
+    expect(overlay!.parentElement?.contains(input())).toBe(true);
   });
 
   it('leaves the Code-only commands out of a Chat conversation', () => {

@@ -1,3 +1,4 @@
+import { useId } from 'react';
 import Box from '@mui/joy/Box';
 import type { DialogueLook } from './dialogueTokens';
 import type { SceneDefinition } from './sceneDefinition';
@@ -22,19 +23,19 @@ export function ReplyBubble({
   anchor,
   board,
   snippet,
-  onReadAll,
+  onOpenConversation,
   onDismiss,
 }: {
   look: DialogueLook;
-  /** Prefixes the test ids: `<testId>-reply-bubble`, `-reply-text`, `-reply-read-btn`, `-reply-dismiss-btn`. */
   testId: string;
   anchor: SceneDefinition['map']['reply'];
   /** Kept clear of on a narrow scene. */
   board: SceneDefinition['map']['board'];
   snippet: string;
-  onReadAll(): void;
+  onOpenConversation(): void;
   onDismiss(): void;
 }) {
+  const snippetId = useId();
   const { bubble } = look;
   const INK = bubble.border;
   const action = {
@@ -91,20 +92,36 @@ export function ReplyBubble({
       }}
     >
       <Box
-        data-testid={`${testId}-reply-text`}
-        sx={{ display: '-webkit-box', WebkitLineClamp: 3, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}
+        component="button"
+        type="button"
+        aria-label="Open conversation"
+        aria-describedby={snippetId}
+        onClick={onOpenConversation}
+        sx={{
+          ...action,
+          display: 'block',
+          width: '100%',
+          textAlign: 'left',
+          '&::before': { content: '""', position: 'absolute', inset: 0 },
+          '&:focus-visible': { outline: 'none' },
+          '&:focus-visible::before': { outline: `2px solid ${bubble.link}`, outlineOffset: 3 },
+        }}
       >
-        {snippet}
-      </Box>
-      <Box sx={{ display: 'flex', gap: '1em', mt: '0.35em', fontWeight: 700 }}>
-        <Box component="button" type="button" onClick={onReadAll} sx={action} data-testid={`${testId}-reply-read-btn`}>
-          Read all
+        <Box
+          component="span"
+          id={snippetId}
+          data-testid={`${testId}-reply-text`}
+          sx={{ display: '-webkit-box', WebkitLineClamp: 3, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}
+        >
+          {snippet}
         </Box>
+      </Box>
+      <Box sx={{ display: 'flex', justifyContent: 'flex-end', mt: '0.35em' }}>
         <Box
           component="button"
           type="button"
           onClick={onDismiss}
-          sx={{ ...action, ml: 'auto', fontWeight: 500 }}
+          sx={{ ...action, position: 'relative', fontWeight: 500 }}
           data-testid={`${testId}-reply-dismiss-btn`}
         >
           Dismiss

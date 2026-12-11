@@ -7,22 +7,13 @@ struct StudioCreateBar: View {
   /// Set by Studio; offers starting from a photo. Absent where the bar has no upload route.
   var photoContext: StudioEditContext?
   @FocusState private var isFocused: Bool
+  @Environment(\.dynamicTypeSize) private var dynamicTypeSize
   @State private var showsParams = false
   @ScaledMetric(relativeTo: .title) private var iconSize: CGFloat = 32
 
   var body: some View {
     VStack(alignment: .leading, spacing: Tokens.Spacing.s) {
-      HStack(spacing: Tokens.Spacing.s) {
-        Picker("Create", selection: $model.kind) {
-          ForEach(GenerationKind.promptable, id: \.self) { kind in Text(kind.title).tag(kind) }
-        }
-        .pickerStyle(.segmented)
-        // Segmented control text does not grow with Dynamic Type, so a scaled width would only squeeze the model menu.
-        .frame(maxWidth: 260)
-        .accessibilityIdentifier("studio-create-kind")
-        Spacer(minLength: 0)
-        modelMenu
-      }
+      topRow
       if !model.videoInputs.isEmpty {
         inputsRow
       }
@@ -54,6 +45,34 @@ struct StudioCreateBar: View {
     .sheet(isPresented: $showsParams) { StudioParamsSheet(model: model) }
   }
 
+  /// At accessibility text sizes the model menu moves under the picker; beside the fixed-width picker
+  /// its name would wrap one word per line.
+  @ViewBuilder
+  private var topRow: some View {
+    if dynamicTypeSize.isAccessibilitySize {
+      VStack(alignment: .leading, spacing: Tokens.Spacing.s) {
+        kindPicker
+        modelMenu
+      }
+    } else {
+      HStack(spacing: Tokens.Spacing.s) {
+        kindPicker
+        Spacer(minLength: 0)
+        modelMenu
+      }
+    }
+  }
+
+  private var kindPicker: some View {
+    Picker("Create", selection: $model.kind) {
+      ForEach(GenerationKind.promptable, id: \.self) { kind in Text(kind.title).tag(kind) }
+    }
+    .pickerStyle(.segmented)
+    // Segmented control text does not grow with Dynamic Type, so a scaled width would only squeeze the model menu.
+    .frame(maxWidth: 260)
+    .accessibilityIdentifier("studio-create-kind")
+  }
+
   /// The images attached by "Turn into...": each can be removed, and the prompt and settings stay editable.
   private var inputsRow: some View {
     VStack(alignment: .leading, spacing: Tokens.Spacing.xs) {
@@ -74,25 +93,33 @@ struct StudioCreateBar: View {
   }
 
   /// The summary chip opens the full panel; the prompt stays the one field a first-time user needs.
+  /// At accessibility sizes the cost moves under the chip, or the two squeeze each other into mid-word breaks.
   private var paramsRow: some View {
-    HStack(spacing: Tokens.Spacing.s) {
+    let stacked = dynamicTypeSize.isAccessibilitySize
+    let layout =
+      stacked
+      ? AnyLayout(VStackLayout(alignment: .leading, spacing: Tokens.Spacing.xs))
+      : AnyLayout(HStackLayout(spacing: Tokens.Spacing.s))
+    return layout {
       if !model.controls.isEmpty {
         Button {
           showsParams = true
         } label: {
           Label(model.paramsSummary ?? "Model defaults", systemImage: "slider.horizontal.3")
             .font(Tokens.Typography.meta)
-            .lineLimit(1)
+            .lineLimit(chipWraps ? nil : 1)
+            .multilineTextAlignment(.leading)
+            .fixedSize(horizontal: false, vertical: true)
             .padding(.horizontal, Tokens.Spacing.s)
             .padding(.vertical, Tokens.Spacing.xs)
-            .background(Tokens.Palette.groupedBackground, in: Capsule())
+            .background(Tokens.Palette.groupedBackground, in: chipShape)
         }
         .buttonStyle(.plain)
         .frame(minHeight: 44)
         .accessibilityLabel("Settings, \(model.spokenParamsSummary ?? "model defaults")")
         .accessibilityIdentifier("studio-create-params")
       }
-      Spacer(minLength: 0)
+      if !stacked { Spacer(minLength: 0) }
       if let credits = model.estimatedCredits {
         Text("\(credits) credits")
           .font(Tokens.Typography.meta)
@@ -102,6 +129,15 @@ struct StudioCreateBar: View {
           .accessibilityIdentifier("studio-create-cost")
       }
     }
+  }
+
+  /// The chip wraps only where it also drops the Capsule, whose round ends would cut into a wrapped summary.
+  /// Below that it truncates to one line.
+  private var chipWraps: Bool { dynamicTypeSize >= .xxxLarge }
+
+  private var chipShape: AnyShape {
+    chipWraps
+      ? AnyShape(RoundedRectangle(cornerRadius: Tokens.Radius.md, style: .continuous)) : AnyShape(Capsule())
   }
 
   @ViewBuilder
@@ -119,7 +155,8 @@ struct StudioCreateBar: View {
         Label(selected.name, systemImage: "chevron.up.chevron.down")
           .labelStyle(.titleAndIcon)
           .font(Tokens.Typography.meta)
-          .lineLimit(1)
+          .multilineTextAlignment(.leading)
+          .fixedSize(horizontal: false, vertical: true)
       }
       .frame(minHeight: 44)
       .accessibilityLabel("Model, \(selected.name)")
