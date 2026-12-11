@@ -385,6 +385,49 @@ describe('useRealtimeVoiceStore', () => {
     expect(store.getState().agentMuted).toBe(false);
   });
 
+  describe("the agent's audio element", () => {
+    const attachAudio = (stream: unknown) => {
+      const el = document.createElement('audio');
+      Object.defineProperty(el, 'srcObject', { value: stream, configurable: true });
+      document.body.appendChild(el);
+      return el;
+    };
+    afterEach(() => document.querySelectorAll('audio').forEach(el => el.remove()));
+
+    // iOS takes no volume from a page, so muting the element is what silences the agent there.
+    it('is muted with the agent and unmuted with it', async () => {
+      const agent = attachAudio({});
+      const other = attachAudio(null);
+      await store.getState().start('nb-1');
+
+      store.getState().toggleAgentMute();
+      expect(agent.muted).toBe(true);
+      expect(other.muted).toBe(false);
+
+      store.getState().toggleAgentMute();
+      expect(agent.muted).toBe(false);
+    });
+
+    it('comes in muted when attached while the agent is muted', async () => {
+      await store.getState().start('nb-1');
+      store.getState().toggleAgentMute();
+
+      const late = attachAudio({});
+      await flush();
+      expect(late.muted).toBe(true);
+    });
+
+    it('is muted while a voice sample plays', async () => {
+      const agent = attachAudio({});
+      await store.getState().start('nb-1');
+
+      store.getState().setSamplePlaying(true);
+      expect(agent.muted).toBe(true);
+      store.getState().setSamplePlaying(false);
+      expect(agent.muted).toBe(false);
+    });
+  });
+
   it('silences both directions while a voice sample plays and restores what the caller had set', async () => {
     await store.getState().start('nb-1');
     store.getState().toggleMute();

@@ -147,8 +147,32 @@ const clientTools = {
   },
 };
 
+// iOS ignores an audio element's volume, which is all the SDK's setVolume changes, so the agent's
+// audio elements (the SDK's web audio adapter appends them to <body>) are muted as well.
+let agentAudioObserver: MutationObserver | null = null;
+
+function muteAgentAudio(node: Node, muted: boolean): void {
+  if (node instanceof HTMLAudioElement && node.srcObject) node.muted = muted;
+}
+
+function silenceAgent(silent: boolean): void {
+  conversation?.setVolume({ volume: silent ? 0 : 1 });
+  agentAudioObserver?.disconnect();
+  agentAudioObserver = null;
+  if (typeof document === 'undefined') return;
+  document.body.childNodes.forEach(node => muteAgentAudio(node, silent));
+  if (!silent) return;
+  // A track attached later, on a reconnect, would come in unmuted.
+  agentAudioObserver = new MutationObserver(records =>
+    records.forEach(record => record.addedNodes.forEach(node => muteAgentAudio(node, true)))
+  );
+  agentAudioObserver.observe(document.body, { childList: true });
+}
+
 /** Closes the transport, stops the timers and settles the hold of whatever call is up. */
 function hangUp(): void {
+  agentAudioObserver?.disconnect();
+  agentAudioObserver = null;
   generation++;
   endConnectProbe();
   transcript = null;
@@ -340,14 +364,14 @@ export const useRealtimeVoiceStore = create<RealtimeVoiceState>((set, get) => ({
   toggleAgentMute: () => {
     if (!conversation) return;
     const agentMuted = !get().agentMuted;
-    conversation.setVolume({ volume: agentMuted ? 0 : 1 });
+    silenceAgent(agentMuted);
     set({ agentMuted });
   },
 
   setSamplePlaying: playing => {
     if (!conversation) return;
     conversation.setMicMuted(playing || get().muted);
-    conversation.setVolume({ volume: playing || get().agentMuted ? 0 : 1 });
+    silenceAgent(playing || get().agentMuted);
   },
 
   sendText: text => {
