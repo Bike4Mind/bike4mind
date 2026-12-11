@@ -9243,7 +9243,9 @@ export async function scanShell(
         effects.unread ||
         untrackableCommand(tokens) ||
         RESERVED_WORDS.has(wrapped ?? '') ||
-        ((inner === 'git' || runsString) && programEnvironment(node, tokens, runsString))
+        ((inner === 'git' || runsString) && programEnvironment(node, tokens, runsString)) ||
+        // A shell reading its script from standard input runs commands the scan does not read.
+        (STDIN_SHELLS.has(run.replace(/[\d.]+$/, '')) && runsInlineCode(run, runArgs.map(unquote), node))
       ) {
         unreadOperands++;
       }
