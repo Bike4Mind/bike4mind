@@ -20,9 +20,9 @@ import {
   versionedFileKey,
 } from './fabfile';
 
-/** A one-page PDF reading `text`, with a correct xref table so pdf.js parses it without repair. */
-function tinyPdf(text: string): Buffer {
-  const stream = `BT /F1 12 Tf 72 720 Td (${text}) Tj ET`;
+/** A one-page PDF with one text line per argument and a correct xref table, so pdf.js parses it without repair. */
+function tinyPdf(...lines: string[]): Buffer {
+  const stream = `BT /F1 12 Tf 14 TL 72 720 Td ${lines.map(line => `(${line}) Tj`).join(' T* ')} ET`;
   const objects = [
     '<< /Type /Catalog /Pages 2 0 R >>',
     '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
@@ -213,9 +213,22 @@ describe('getFileContent PDF extraction', () => {
     mockAxiosGet.mockResolvedValue({ data: Buffer.from('%PDF-1.7') });
     const { getFileContent: freshGetFileContent } = await import('./fabfile');
 
-    await expect(freshGetFileContent(pdfFile, { storage, logger })).resolves.toBe('line one\nline two\n\nline three');
-    vi.doUnmock('unpdf');
-    vi.resetModules();
+    try {
+      await expect(freshGetFileContent(pdfFile, { storage, logger })).resolves.toBe('line one\nline two\n\nline three');
+    } finally {
+      vi.doUnmock('unpdf');
+      vi.resetModules();
+    }
+  });
+
+  it('keeps the line break between two lines of a really parsed PDF', async () => {
+    mockAxiosGet.mockResolvedValue({ data: tinyPdf('first line', 'second line') });
+
+    const content = await getFileContent(pdfFile, { storage, logger });
+
+    expect(content).toContain('\n');
+    expect(content).toContain('first line');
+    expect(content).toContain('second line');
   });
 });
 
