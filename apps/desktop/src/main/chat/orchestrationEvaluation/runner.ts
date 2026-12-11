@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { mkdir, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { homedir } from 'node:os';
 import { dirname, join, relative } from 'node:path';
 import { isAxiosError } from 'axios';
 import { z } from 'zod';
@@ -151,10 +152,16 @@ async function resetProject(root: string, files: Readonly<Record<string, string>
 const attemptStatus = (status: string): OrchestrationAttempt['status'] =>
   status === 'failed-unknown-charge' ? 'failed' : status === 'unknown' ? 'interrupted' : 'completed';
 
-/** An error's message for the saved results, with any filesystem path removed. */
-const reasonOf = (error: unknown) =>
+/** An error's message for the saved results, with filesystem paths and email addresses removed. */
+export const reasonOf = (error: unknown) =>
   (error instanceof Error ? error.message : String(error))
+    .slice(0, 1000)
+    // Quoted first: a quoted path may hold spaces (a user name) the bare pattern stops at.
+    .replace(/(['"`])[^'"`\\/]*[\\/][^'"`]*\1/g, '<path>')
+    .split(homedir())
+    .join('<home>')
     .replace(/(?:[A-Za-z]:)?(?:[\\/][\w.@~-]+){2,}[\\/]?/g, '<path>')
+    .replace(/[^\s@'"`<>]+@[^\s@'"`<>.]+(?:\.[^\s@'"`<>.]+)+/g, '<email>')
     .slice(0, 200);
 
 async function sessionRoles(store: SessionStore): Promise<Map<string, OrchestrationAttempt['role']>> {

@@ -15,6 +15,7 @@ import { bindEvaluationModel } from './completions';
 import { DEFAULT_START_SET_MAX_TOKENS } from './DeferredToolsSetting';
 import { supportsDeferredTools } from './deferredTools';
 import { EvaluationBudget, EVALUATION_LIMITS, ORCHESTRATION_MAX_WORKERS, evaluationContext } from './evaluationBudget';
+import { ORCHESTRATION_SUITE_V1 } from './orchestrationEvaluation/suite';
 
 const orchestrationConfigSchema = z.strictObject({
   premiumModelId: z.string().min(1).max(128),
@@ -65,6 +66,17 @@ export const evaluationConfigSchema = z
       (new Set(config.orchestration.orchestrationArms).size === config.orchestration.orchestrationArms.length &&
         new Set(config.orchestration.temperatures).size === config.orchestration.temperatures.length),
     { message: 'Arms and temperatures must not repeat.', path: ['orchestration'] }
+  )
+  // Every cell gets an equal share of the request cap (orchestrationEvaluation/runner.ts), so it needs at least one.
+  .refine(
+    config =>
+      !config.orchestration ||
+      config.orchestration.orchestrationArms.length *
+        config.orchestration.temperatures.length *
+        config.orchestration.repeats *
+        ORCHESTRATION_SUITE_V1.tasks.length <=
+        EVALUATION_LIMITS.requests,
+    { message: 'The run has more cells than the request cap allows; lower the repeats.', path: ['orchestration'] }
   );
 export type EvaluationConfig = z.infer<typeof evaluationConfigSchema>;
 const checkpointSchema = z.object({

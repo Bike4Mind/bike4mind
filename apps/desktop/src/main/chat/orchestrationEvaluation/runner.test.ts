@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import type { ChatModelOption } from '@shared/chat';
 import { workerTaskSchema, type WorkerTask } from '@shared/orchestration';
-import { armPolicy, decideEscalation, evaluationCells, resolveArmModels } from './runner';
+import { homedir } from 'node:os';
+import { armPolicy, decideEscalation, evaluationCells, reasonOf, resolveArmModels } from './runner';
 import { ORCHESTRATION_SUITE_V1 } from './suite';
 
 const priced = { 200_000: { input: 0.000001, output: 0.000004 } };
@@ -125,5 +126,19 @@ describe('evaluationCells', () => {
     expect(cells[1]).toMatchObject({ arm: 'A', temperature: 'warm', repeat: 1, task: cells[0].task });
     expect(cells[2]).toMatchObject({ arm: 'C', temperature: 'cold', repeat: 1, task: cells[0].task });
     expect(cells.at(-1)).toMatchObject({ arm: 'C', temperature: 'warm', repeat: 2 });
+  });
+});
+
+describe('reasonOf', () => {
+  it('drops quoted paths with spaces, the home folder and email addresses', () => {
+    const reason = reasonOf(
+      new Error(`ENOENT: open '/Users/Jane Doe/b4m/fixture/a.ts'; at ${homedir()}/Library/x for jane.doe@example.com`)
+    );
+    expect(reason).toBe('ENOENT: open <path>; at <home><path> for <email>');
+    expect(reasonOf('C:\\Users\\Jane\\b4m')).toBe('<path>');
+  });
+
+  it('stays bounded on a long unterminated quote', () => {
+    expect(reasonOf(`'${'/a'.repeat(50_000)}`).length).toBeLessThanOrEqual(200);
   });
 });

@@ -66,6 +66,7 @@ describe('orchestration suite config', () => {
     ['a zero cap', { spendCapUsd: 0 }],
     ['a cap above the fixed ceiling', { spendCapUsd: 151 }],
     ['too many repeats', { repeats: 6 }],
+    ['more cells than the request cap', { repeats: 5 }],
     ['too many workers', { maxWorkers: 5 }],
     ['too many escalations', { maxEscalationsPerTask: 3 }],
     ['an unknown arm', { orchestrationArms: ['D'] }],
