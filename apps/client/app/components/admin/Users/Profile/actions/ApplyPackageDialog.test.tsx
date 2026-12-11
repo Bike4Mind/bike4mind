@@ -59,6 +59,16 @@ describe('ApplyPackageDialog', () => {
     expect(confirm()).toBeEnabled();
   });
 
+  it('requires a package: no None option, and the select is marked required', async () => {
+    setup();
+    const select = screen.getByTestId('apply-package-select');
+    expect(select).toHaveAttribute('aria-required', 'true');
+    expect(await screen.findByText('Choose a package')).toBeInTheDocument();
+    fireEvent.click(select);
+    expect(await screen.findByTestId('apply-package-select-option-pk1')).toBeInTheDocument();
+    expect(screen.queryByRole('option', { name: 'None' })).not.toBeInTheDocument();
+  });
+
   it('shows what the picked package grants, in the picker and below it', async () => {
     setup();
     fireEvent.click(screen.getByTestId('apply-package-select'));

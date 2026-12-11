@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import {
   Alert,
   Box,
@@ -53,6 +53,7 @@ const DelegatedBulkSend = () => {
   const [results, setResults] = useState<DelegatedSendResult[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const selectedPackage = useSelectedGrantPackage(packageId);
+  const hintId = useId();
 
   const emails = parseEmails(emailText);
   const landingInvalid = landingPath.trim() !== '' && sanitizeLandingPath(landingPath.trim()) === null;
@@ -67,6 +68,8 @@ const DelegatedBulkSend = () => {
         : landingInvalid
           ? 'Fix the landing path'
           : null;
+  // A successful send clears the addresses; its results, not a blocked hint, explain the disabled button.
+  const showHint = !canSend && !send.isPending && !!blockedHint && !(results && emails.length === 0);
 
   const handleSend = async () => {
     if (!packageId || !canSend) return;
@@ -131,8 +134,8 @@ const DelegatedBulkSend = () => {
         </FormHelperText>
       </FormControl>
       <Stack direction="row" justifyContent="flex-end" alignItems="center" gap={1.5}>
-        {!canSend && !send.isPending && blockedHint && (
-          <Typography level="body-sm" data-testid="bulk-invite-send-blocked-hint">
+        {showHint && (
+          <Typography id={hintId} level="body-sm" data-testid="bulk-invite-send-blocked-hint">
             {blockedHint}
           </Typography>
         )}
@@ -140,6 +143,7 @@ const DelegatedBulkSend = () => {
           startDecorator={<SendIcon />}
           loading={send.isPending}
           disabled={!canSend}
+          aria-describedby={showHint ? hintId : undefined}
           onClick={() => void handleSend()}
           data-testid="bulk-invite-send-invites-btn"
         >

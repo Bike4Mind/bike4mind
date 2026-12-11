@@ -67,7 +67,8 @@ const GrantPackageSelect = ({ value, onChange, testId, helperText, disabled, req
         value={value ?? ''}
         onChange={(_, next) => onChange(next ? String(next) : null)}
         disabled={disabled || isPending}
-        placeholder={isPending ? 'Loading packages...' : required ? 'Choose a package' : 'None'}
+        required={required}
+        placeholder={isPending ? 'Loading packages...' : required ? 'Choose a package' : undefined}
         slotProps={{ button: { 'data-testid': testId } }}
       >
         {!required && <Option value="">None</Option>}

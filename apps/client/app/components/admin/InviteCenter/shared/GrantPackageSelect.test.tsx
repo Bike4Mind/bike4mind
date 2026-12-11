@@ -46,7 +46,7 @@ const renderSelect = (props: Partial<React.ComponentProps<typeof GrantPackageSel
   );
 
 describe('GrantPackageSelect', () => {
-  it('offers None and its placeholder when not required, and shows nothing extra unselected', async () => {
+  it('offers None when not required, and shows nothing extra unselected', async () => {
     renderSelect();
     fireEvent.click(screen.getByTestId('sel'));
     expect(await screen.findByTestId('sel-option-pk1')).toBeInTheDocument();

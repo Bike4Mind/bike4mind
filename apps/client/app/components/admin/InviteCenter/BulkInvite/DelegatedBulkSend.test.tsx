@@ -15,9 +15,15 @@ vi.mock('../../shared/UserSelector', () => ({
   ),
 }));
 vi.mock('../shared/GrantPackageSelect', () => ({
-  default: ({ onChange, testId }: { onChange: (id: string | null) => void; testId: string }) => (
-    <button data-testid={testId} onClick={() => onChange('pk1')} />
-  ),
+  default: ({
+    onChange,
+    testId,
+    required,
+  }: {
+    onChange: (id: string | null) => void;
+    testId: string;
+    required?: boolean;
+  }) => <button data-testid={testId} data-required={required ? 'true' : undefined} onClick={() => onChange('pk1')} />,
   useSelectedGrantPackage: () => undefined,
 }));
 vi.mock('../shared/CopyButton', () => ({
@@ -32,6 +38,7 @@ describe('DelegatedBulkSend', () => {
 
   it('needs a package and at least one valid address', () => {
     render(<DelegatedBulkSend />);
+    expect(screen.getByTestId('bulk-invite-send-package-select')).toHaveAttribute('data-required', 'true');
     expect(screen.getByTestId('bulk-invite-send-invites-btn')).toBeDisabled();
     fireEvent.click(screen.getByTestId('bulk-invite-send-package-select'));
     expect(screen.getByTestId('bulk-invite-send-invites-btn')).toBeDisabled();
@@ -44,6 +51,7 @@ describe('DelegatedBulkSend', () => {
     render(<DelegatedBulkSend />);
     const hint = () => screen.queryByTestId('bulk-invite-send-blocked-hint');
     expect(hint()).toHaveTextContent('Choose a package');
+    expect(screen.getByTestId('bulk-invite-send-invites-btn')).toHaveAttribute('aria-describedby', hint()?.id);
     fireEvent.click(screen.getByTestId('bulk-invite-send-package-select'));
     expect(hint()).toHaveTextContent('Add at least one address');
     type('bulk-invite-send-emails-input', 'a@example.com');
@@ -84,6 +92,9 @@ describe('DelegatedBulkSend', () => {
     expect(screen.getByTestId('bulk-invite-send-result-0')).toHaveTextContent('CODE-1');
     expect(screen.getByTestId('bulk-invite-send-result-1')).toHaveAttribute('data-outcome', 'has_account');
     expect(screen.getByTestId('bulk-invite-send-result-2')).toHaveTextContent('Not sent: no free slots');
+    expect(screen.getByTestId('bulk-invite-send-invites-btn')).toBeDisabled();
+    expect(screen.queryByTestId('bulk-invite-send-blocked-hint')).not.toBeInTheDocument();
+    expect(screen.getByTestId('bulk-invite-send-invites-btn')).not.toHaveAttribute('aria-describedby');
   });
 
   it('omits optional fields when empty', async () => {
