@@ -12,11 +12,6 @@ vi.mock('@bike4mind/database/models/auth/OAuthGrantModel', () => ({
   oauthGrantRepository: { findGrant: h.findGrant, upsertGrant: h.upsertGrant },
 }));
 vi.mock('@server/auth/oauthServer', () => ({ generateAuthCode: h.generateAuthCode }));
-// Spending scopes are not requestable until per-grant spend caps land; widen the list so the gate itself is exercised.
-vi.mock('@bike4mind/common', async importOriginal => ({
-  ...(await importOriginal<Record<string, unknown>>()),
-  isMcpConnectorRequestableScope: () => true,
-}));
 
 import { authorizeConnector } from './authorize';
 
