@@ -1,6 +1,7 @@
 import { homedir } from 'node:os';
-import { basename } from 'node:path';
+import { basename, join } from 'node:path';
 import { wslLocation } from '../../wsl/wslPath';
+import { isWithin } from './paths';
 import { sandboxAvailable } from './sandbox';
 import type { SandboxDenial } from './sandboxDenials';
 import { scanNotFullyRead, type ShellScan } from './shellScan';
@@ -301,6 +302,139 @@ export function networkNeed(scan: ShellScan): NetworkNeed {
   return unread ? 'not-proxyable' : 'proxyable';
 }
 
+/**
+ * Why a proxyable call keeps today's outside route for now: inside the sandbox it would only fail and fall back,
+ * running twice. `gh-credentials`: gh is signed in through the keychain, which the full profile cannot read, until
+ * step 5 hands it `GH_TOKEN`. `store-outside-roots`: a package install writes to a store the profile does not let it.
+ */
+export type ProxyDeferral = 'gh-credentials' | 'store-outside-roots';
+
+/**
+ * Package managers' subcommands that fill a store or install target outside the project: `''` is the bare command
+ * (`yarn` installs), and a two-word entry is a nested one (`uv pip install`, `go mod download`). `cargo build` and
+ * its kin fetch whatever the registry cache lacks, which cannot be told in advance, so they count.
+ */
+const STORE_SUBCOMMANDS: ReadonlyMap<string, ReadonlySet<string>> = new Map([
+  ['pnpm', new Set(['install', 'i', 'add', 'ci', 'install-test', 'it', 'dlx'])],
+  ['npm', new Set(['install', 'i', 'add', 'ci', 'install-test', 'it', 'exec'])],
+  ['yarn', new Set(['', 'install', 'add', 'dlx'])],
+  ['bun', new Set(['install', 'i', 'add', 'x'])],
+  ['pip', new Set(['install', 'download', 'wheel'])],
+  ['pipx', new Set(['install', 'run', 'inject', 'upgrade', 'upgrade-all', 'reinstall', 'reinstall-all'])],
+  [
+    'uv',
+    new Set(['add', 'sync', 'lock', 'run', 'pip install', 'pip sync', 'tool install', 'tool run', 'tool upgrade']),
+  ],
+  ['poetry', new Set(['install', 'add', 'update', 'lock', 'sync'])],
+  [
+    'cargo',
+    new Set([
+      'fetch',
+      'install',
+      'build',
+      'run',
+      'test',
+      'check',
+      'clippy',
+      'doc',
+      'add',
+      'update',
+      'vendor',
+      'generate-lockfile',
+    ]),
+  ],
+  ['go', new Set(['get', 'install', 'build', 'run', 'test', 'mod download', 'mod tidy', 'mod vendor'])],
+]);
+/** Programs that are a store-filling subcommand of another on their own. */
+const STORE_PROGRAMS: ReadonlyMap<string, string> = new Map([
+  ['npx', 'npm'],
+  ['pnpx', 'pnpm'],
+  ['bunx', 'bun'],
+  ['pip3', 'pip'],
+  ['uvx', 'uv'],
+]);
+const STORE_ALIASES_ARE_WHOLE = new Set(['npx', 'pnpx', 'bunx', 'uvx']);
+
+/**
+ * Every place `manager` writes outside the project, from its own variables, else its macOS default. `undefined`
+ * marks a place that cannot be known here (pip outside a virtualenv installs wherever its Python lives).
+ */
+export function packageStorePaths(
+  manager: string,
+  env: NodeJS.ProcessEnv = process.env,
+  home = homedir()
+): (string | undefined)[] {
+  const caches = join(home, 'Library', 'Caches');
+  switch (manager) {
+    case 'pnpm':
+      return [env.npm_config_store_dir ?? join(env.PNPM_HOME ?? join(home, 'Library', 'pnpm'), 'store')];
+    case 'yarn':
+      return [env.YARN_CACHE_FOLDER ?? join(caches, 'Yarn')];
+    case 'bun':
+      return [env.BUN_INSTALL_CACHE_DIR ?? join(env.BUN_INSTALL ?? join(home, '.bun'), 'install', 'cache')];
+    case 'pip':
+      return [env.PIP_CACHE_DIR ?? join(caches, 'pip'), env.VIRTUAL_ENV];
+    case 'pipx': {
+      const local = join(home, '.local');
+      return [env.PIPX_HOME ?? join(local, 'pipx'), env.PIPX_BIN_DIR ?? join(local, 'bin')];
+    }
+    case 'uv':
+      return [env.UV_CACHE_DIR ?? join(home, '.cache', 'uv')];
+    case 'poetry':
+      return [env.POETRY_CACHE_DIR ?? join(caches, 'pypoetry')];
+    case 'cargo':
+      return [env.CARGO_HOME ?? join(home, '.cargo')];
+    case 'go': {
+      const gopath = env.GOPATH ?? join(home, 'go');
+      return [env.GOMODCACHE ?? join(gopath, 'pkg', 'mod'), env.GOBIN ?? join(gopath, 'bin')];
+    }
+    default:
+      return [env.npm_config_cache ?? join(home, '.npm')];
+  }
+}
+
+/** `python -m pip ...` is pip. */
+function unwrapPythonModule(program: string, args: readonly string[]): { program: string; args: readonly string[] } {
+  if (/^python(\d+(\.\d+)?)?$/.test(program) && args[0] === '-m' && args[1]) {
+    return { program: args[1], args: args.slice(2) };
+  }
+  return { program, args };
+}
+
+function storeManager(rawProgram: string, rawArgs: readonly string[]): string | null {
+  const { program: unwrapped, args } = unwrapPythonModule(rawProgram, rawArgs);
+  const alias = STORE_PROGRAMS.get(unwrapped);
+  if (alias && STORE_ALIASES_ARE_WHOLE.has(unwrapped)) return alias;
+  const program = alias ?? unwrapped;
+  const subcommands = STORE_SUBCOMMANDS.get(program);
+  if (!subcommands) return null;
+  const first = subcommandOf(program, args) ?? '';
+  const second = first ? subcommandOf(program, args.slice(args.indexOf(first) + 1)) : undefined;
+  return subcommands.has(first) || (second !== undefined && subcommands.has(`${first} ${second}`)) ? program : null;
+}
+
+/**
+ * The reason a call `networkNeed` finds proxyable stays outside for now, or null. Errs towards deferring: a store
+ * path it cannot see inside the roots (a store set only in a shell profile, a project `.npmrc`) counts as outside.
+ */
+export function proxyDeferral(
+  scan: ShellScan,
+  roots: readonly string[],
+  env: NodeJS.ProcessEnv = process.env,
+  home = homedir()
+): ProxyDeferral | null {
+  const parts = scan.commands.map(entry => programOf(entry.text)).filter(part => part !== null);
+  if (parts.some(({ program }) => program === 'gh')) return 'gh-credentials';
+  for (const { program, args } of parts) {
+    const manager = storeManager(program, args);
+    if (!manager) continue;
+    const stores = packageStorePaths(manager, env, home);
+    const inside = (store: string | undefined) => store !== undefined && roots.some(root => isWithin(root, store));
+    if (!stores.every(inside)) return 'store-outside-roots';
+  }
+  return null;
+}
+
 /** What the routing order of design 4.6 decides for a call that is not nesting and does not sign. */
 export type NetworkRouting = 'outside' | 'proxy' | 'sandbox';
 
@@ -505,6 +639,7 @@ type PlanKey = { sessionId?: string; callId?: string; tool: string; cwd: string;
 
 const MAX_PLANS = 256;
 const plans = new Map<string, SandboxPlan>();
+const proxyRoutes = new Set<string>();
 
 function planKey({ sessionId, callId, tool, cwd, command }: PlanKey): string {
   return [sessionId ?? '', callId ?? '', tool, cwd, command].join('\x00');
@@ -513,6 +648,8 @@ function planKey({ sessionId, callId, tool, cwd, command }: PlanKey): string {
 /** Records approval's routing for the run that follows; the run reads it with `takeSandboxPlan`. */
 export function rememberSandboxPlan(key: PlanKey, plan: SandboxPlan): void {
   const id = planKey(key);
+  // A new plan replaces any proxy route an earlier approval of the same call left; rememberProxyRoute follows it.
+  proxyRoutes.delete(id);
   plans.delete(id);
   plans.set(id, plan);
   if (plans.size > MAX_PLANS) plans.delete(plans.keys().next().value as string);
@@ -529,6 +666,22 @@ export function takeSandboxPlan(key: PlanKey, offered: boolean, guardable: boole
   if (planned !== undefined) return planned;
   if (offered) return 'full';
   return guardable ? 'guard' : 'none';
+}
+
+/**
+ * Marks an approved call whose network parts are all proxyable, approved while the `sandboxNetwork` preference was
+ * on: its run first tries the full profile with the proxy, and falls back to the plan approval recorded.
+ */
+export function rememberProxyRoute(key: PlanKey): void {
+  const id = planKey(key);
+  proxyRoutes.delete(id);
+  proxyRoutes.add(id);
+  if (proxyRoutes.size > MAX_PLANS) proxyRoutes.delete(proxyRoutes.values().next().value as string);
+}
+
+/** Whether the run of this call may try the proxy route; read once, like `takeSandboxPlan`. */
+export function takeProxyRoute(key: PlanKey): boolean {
+  return proxyRoutes.delete(planKey(key));
 }
 
 /** Output that may be the sandbox: the whole test when the run's denials are unknown, else a reason to wait for them. */

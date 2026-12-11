@@ -13,7 +13,7 @@ import { ChatService } from './ChatService';
 import { SessionStore } from './SessionStore';
 import { CapabilityLedger } from './capabilities/CapabilityLedger';
 import { revokeSessionCapability } from './capabilities/approvalCapabilities';
-import type { ApprovalLogEntry } from './permissions/ApprovalLog';
+import type { ApprovalLogEntry, ProxyRunLogEntry } from './permissions/ApprovalLog';
 import { summarizeApprovals } from './permissions/approvalSummary';
 import { APPROVAL_REASON_CODES } from './permissions/approvalReasons';
 import { CRITICALITY } from './permissions/criticalAsks';
@@ -40,7 +40,7 @@ const signedInPage = {
   stop: () => undefined,
 } as unknown as BrowserPage;
 
-const host = vi.hoisted(() => ({ shellSandbox: false }));
+const host = vi.hoisted(() => ({ shellSandbox: false, sandboxNetwork: false }));
 vi.mock('./tools/sandbox', async importOriginal => ({
   ...(await importOriginal<typeof import('./tools/sandbox')>()),
   sandboxAvailable: () => true,
@@ -87,6 +87,7 @@ describe('ChatService approval record', () => {
   let root: string;
   let rules: PermissionRuleSet;
   let logged: ApprovalLogEntry[];
+  let proxyRuns: ProxyRunLogEntry[];
   let rememberAllows: Mock<(rules: readonly string[]) => Promise<void>>;
 
   const calls = (id: string, status: ChatToolCall['status']): ChatToolCall[] =>
@@ -104,6 +105,8 @@ describe('ChatService approval record', () => {
     capabilities = new CapabilityLedger(join(root, 'capabilities.json'));
     rules = ruleSet({});
     logged = [];
+    proxyRuns = [];
+    const testProxyRuns = proxyRuns;
     rememberAllows = vi.fn<(rules: readonly string[]) => Promise<void>>().mockResolvedValue(undefined);
     const testRememberAllows = rememberAllows;
     vi.spyOn(bashExecute, 'run').mockResolvedValue('ok');
@@ -132,7 +135,11 @@ describe('ChatService approval record', () => {
         append: async entry => {
           testLogged.push(entry);
         },
+        appendProxyRun: async entry => {
+          testProxyRuns.push(entry);
+        },
       },
+      sandboxNetwork: { enabled: async () => host.sandboxNetwork, open: async () => null },
       logger: { debug: vi.fn(), warn: vi.fn() },
       getApiClient: () =>
         ({
@@ -157,6 +164,7 @@ describe('ChatService approval record', () => {
 
   afterEach(() => {
     host.shellSandbox = false;
+    host.sandboxNetwork = false;
     service.dispose();
     for (const stream of streams) stream.end();
     vi.restoreAllMocks();
@@ -180,6 +188,56 @@ describe('ChatService approval record', () => {
     useTool(streams[0], 'c1', command);
     return created.id;
   }
+
+  describe('a call on the sandbox proxy route', () => {
+    beforeEach(() => {
+      host.shellSandbox = true;
+      host.sandboxNetwork = true;
+    });
+
+    it('logs the decision when it is made, then what the call reached in a proxy-run line', async () => {
+      let finishRun: (value: string) => void = () => undefined;
+      vi.spyOn(bashExecute, 'run').mockImplementation(
+        (_input, context) =>
+          new Promise<string>(resolve => {
+            finishRun = value => {
+              context.reportSandboxNetwork?.({ networkHosts: [{ host: 'api.github.com', allowed: true }] });
+              resolve(value);
+            };
+          })
+      );
+      const sessionId = await run('auto', 'curl -sf https://api.example.com/x');
+      await awaitCall('c1', 'running');
+
+      // Written while the call still runs, so a quit now cannot lose the decision.
+      await vi.waitUntil(() => logged.length === 1, { timeout: 5000, interval: 5 });
+      expect(logged[0]).toMatchObject({ sessionId, sandboxRoute: 'proxy', callId: 'c1' });
+      expect(proxyRuns).toEqual([]);
+
+      finishRun('ok');
+      await awaitCall('c1', 'done');
+      await vi.waitUntil(() => proxyRuns.length === 1, { timeout: 5000, interval: 5 });
+      expect(proxyRuns[0]).toMatchObject({
+        event: 'proxy-run',
+        sessionId,
+        callId: 'c1',
+        tool: 'bash_execute',
+        networkHosts: [{ host: 'api.github.com', allowed: true }],
+      });
+      expect(proxyRuns[0]?.proxyFallback).toBeUndefined();
+      expect(logged).toHaveLength(1);
+    });
+
+    it('writes no proxy-run line for a call that reported nothing, and none off the route', async () => {
+      host.sandboxNetwork = false;
+      await run('auto', 'curl -sf https://api.example.com/x');
+      await awaitCall('c1', 'done');
+      await vi.waitUntil(() => logged.length === 1, { timeout: 5000, interval: 5 });
+      expect(logged[0]?.sandboxRoute).toBe('network');
+      expect(logged[0]?.callId).toBeUndefined();
+      expect(proxyRuns).toEqual([]);
+    });
+  });
 
   it('records a call the mode let through unasked', async () => {
     await run('full', 'touch made.txt');

@@ -15,6 +15,7 @@ import {
   type ProtectedPlace,
 } from '../permissions/protectedPlaces';
 import { newDenialTag, tagDenyRules } from './sandboxDenials';
+import type { SandboxNetworkLaunch } from './sandboxNetwork';
 import { guardForm, guardFormWithin, withDriveSpellings, withRealPath } from './paths';
 
 const SANDBOX_EXEC = '/usr/bin/sandbox-exec';
@@ -112,6 +113,8 @@ export interface SandboxedCommand {
   processTag?: string;
   /** Variables the launch needs in the child's environment, merged in by `commandEnv`. */
   env?: Readonly<Record<string, string>>;
+  /** Git config entries `commandEnv` appends to the environment's own `GIT_CONFIG_*` entries. */
+  gitConfig?: readonly (readonly [key: string, value: string])[];
   /** Set when the command runs in this WSL distro through wsl.exe. */
   wslDistro?: string;
   /** Set when the command runs under the Seatbelt profile (sandbox.ts). */
@@ -486,7 +489,9 @@ export async function protectedOnlyCommand(
 export async function sandboxCommand(
   command: string,
   writableRoots: readonly string[],
-  alwaysDenied: readonly string[]
+  alwaysDenied: readonly string[],
+  /** Set only for a call routed through the sandbox proxy (sandboxNetwork.ts); the profile is the same either way. */
+  network?: SandboxNetworkLaunch
 ): Promise<SandboxedCommand> {
   const directory = await mkdtemp(join(tmpdir(), 'b4m-desktop-sandbox-'));
   const profilePath = join(directory, 'profile.sb');
@@ -504,6 +509,7 @@ export async function sandboxCommand(
     args: ['-f', profilePath, '/bin/bash', '-c', command],
     sandboxed: true,
     denialTag,
+    ...(network ? { env: network.env, gitConfig: network.gitConfig } : {}),
     cleanup: () => rm(directory, { recursive: true, force: true }).catch(() => undefined),
   };
 }

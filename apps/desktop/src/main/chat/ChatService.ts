@@ -1,5 +1,7 @@
 import { ContextNotices } from './ContextNotices';
 import type { SandboxRoute } from './permissions/approvalReasons';
+import type { SandboxNetworkAccess, SandboxNetworkReport } from './tools/sandboxNetwork';
+import type { ProxyDeferral } from './tools/sandboxRouting';
 import { effectiveShellSandbox } from './ShellSandboxPreference';
 import {
   acceptTask,
@@ -781,7 +783,7 @@ export interface ChatServiceDeps {
     Partial<Pick<PermissionService, 'dispose' | 'projectRoot' | 'rememberProjectAllows'>>;
   capabilities?: Pick<CapabilityLedger, 'grant' | 'revokeMatching'>;
   /** Where each approval decision is appended, across sessions. Absent in tests that do not read it. */
-  approvalLog?: Pick<ApprovalLog, 'append'>;
+  approvalLog?: Pick<ApprovalLog, 'append'> & Partial<Pick<ApprovalLog, 'appendProxyRun'>>;
   /** Owns long-running commands. Absent in tests, which then have no background tools. */
   background?: BackgroundProcessRegistry;
   /** How long exits are gathered into one notice before an idle conversation is woken; tests shorten it. */
@@ -890,6 +892,8 @@ export interface ChatServiceDeps {
   turnExtensions?: () => Promise<number>;
   /** The Settings switch that runs shell commands in the macOS sandbox (tools/sandboxRouting.ts): the user's explicit choice, or undefined when none (Approve for me then turns it on). Absent means off. */
   shellSandbox?: () => Promise<boolean | undefined>;
+  /** Network inside the shell sandbox through the app's proxy (tools/sandboxNetwork.ts). Absent: network calls run outside. */
+  sandboxNetwork?: SandboxNetworkAccess;
   /** Diagnosis only: logs each round's phases. See createRoundProbe. */
   turnTiming?: boolean;
   /** Null whenever no session is usable, which is how a signed-out send is refused. */
@@ -7489,6 +7493,11 @@ export class ChatService {
           ...(diffs.length > 1 && settled.status === 'done' ? { diffs } : {}),
         });
 
+        // A call routed through the sandbox proxy reports what it reached when it ends, logged after its approval line.
+        let reportNetwork: (report: SandboxNetworkReport | undefined) => void = () => undefined;
+        const networkReport = new Promise<SandboxNetworkReport | undefined>(resolve => {
+          reportNetwork = resolve;
+        });
         const context: ToolContext = {
           roots,
           readOnlyRoots,
@@ -7504,6 +7513,9 @@ export class ChatService {
           protectedPaths: this.deps.protectedPaths,
           uncoverablePaths: this.deps.uncoverablePaths,
           shellSandbox: await this.shellSandboxOn(sessionId),
+          ...(this.deps.sandboxNetwork ? { sandboxNetwork: this.deps.sandboxNetwork } : {}),
+          ...(scope.permissions?.project ? { projectDirectory: scope.permissions.project } : {}),
+          reportSandboxNetwork: report => reportNetwork(report),
           sessionId,
           callId: call.id,
           background: this.deps.background,
@@ -7588,9 +7600,17 @@ export class ChatService {
             mcpHints: tool.mcpHints,
             sandboxed: gated.sandboxed,
             sandboxRoute: gated.sandboxRoute,
+            proxyDeferred: gated.proxyDeferred,
+            ...(gated.sandboxRoute === 'proxy' ? { callId: call.id } : {}),
           });
+          if (gated.sandboxRoute === 'proxy') {
+            void networkReport.then(report => report && this.logProxyRun(sessionId, call.id, call.name, report));
+          }
         }
-        if (gated.settled) return gated.settled;
+        if (gated.settled) {
+          reportNetwork(undefined);
+          return gated.settled;
+        }
         // The user's choice becomes part of the call, so every later reader of this row - the
         // transcript, the stored session, the model on its next turn - sees what actually ran.
         call.input = gated.input;
@@ -7610,7 +7630,7 @@ export class ChatService {
           })(),
           signal,
           () => writing
-        );
+        ).finally(() => reportNetwork(undefined));
         let settled: ChatToolCall;
         if (outcome.kind === 'abandoned') {
           abandoned = true;
@@ -9820,6 +9840,9 @@ export class ChatService {
       mcpHints?: McpToolHints;
       sandboxed?: boolean;
       sandboxRoute?: SandboxRoute;
+      proxyDeferred?: ProxyDeferral;
+      /** `proxy` route only: joins the line to the call's `proxy-run` line (logProxyRun). */
+      callId?: string;
     }
   ): void {
     const log = this.deps.approvalLog;
@@ -9852,9 +9875,29 @@ export class ChatService {
         ...(details.mcpHints ? { mcpHints: details.mcpHints } : {}),
         ...(details.sandboxed !== undefined ? { sandboxed: details.sandboxed } : {}),
         ...(details.sandboxRoute ? { sandboxRoute: details.sandboxRoute } : {}),
+        ...(details.proxyDeferred ? { proxyDeferred: details.proxyDeferred } : {}),
+        ...(details.callId ? { callId: details.callId } : {}),
         approval,
       });
     })().catch((error: unknown) => this.deps.logger.warn(`PERMISSIONS: could not log an approval: ${String(error)}`));
+  }
+
+  /**
+   * What a call on the `proxy` route reached, once it ends: a second line beside its approval line, so the decision
+   * is written when it is made and a quit during a long call cannot lose it. Readers of decisions skip this shape.
+   */
+  private logProxyRun(sessionId: string, callId: string, tool: string, report: SandboxNetworkReport): void {
+    void this.deps.approvalLog
+      ?.appendProxyRun?.({
+        ts: new Date().toISOString(),
+        event: 'proxy-run',
+        sessionId,
+        callId,
+        tool,
+        networkHosts: report.networkHosts,
+        ...(report.fallback ? { proxyFallback: report.fallback } : {}),
+      })
+      .catch((error: unknown) => this.deps.logger.warn(`PERMISSIONS: could not log a proxied run: ${String(error)}`));
   }
 
   /**
@@ -10020,6 +10063,7 @@ export class ChatService {
     const reasonCodes = prompt.reasonCodes ? [...prompt.reasonCodes] : undefined;
     const sandboxed = prompt.sandboxed;
     const sandboxRoute = prompt.sandboxRoute;
+    const proxyDeferred = prompt.proxyDeferred;
     const intrinsicAllowOnce = prompt.allowOnce;
     // A script decided part by part shows a card for only the parts that are asked.
     const { perPart } = decided;
@@ -10044,6 +10088,7 @@ export class ChatService {
           parts: loggedDecision,
           sandboxed,
           sandboxRoute,
+          proxyDeferred,
         };
       }
     }
@@ -10306,6 +10351,7 @@ export class ChatService {
         parts: loggedDecision,
         sandboxed,
         sandboxRoute,
+        proxyDeferred,
       };
     }
 
@@ -10331,6 +10377,7 @@ export class ChatService {
         parts: loggedDecision,
         sandboxed,
         sandboxRoute,
+        proxyDeferred,
       };
     }
 
@@ -10344,6 +10391,7 @@ export class ChatService {
       parts: loggedDecision,
       sandboxed,
       sandboxRoute,
+      proxyDeferred,
     };
   }
 
@@ -12048,6 +12096,8 @@ interface ApprovalOutcome {
   /** Set for a shell command when the sandbox setting is on: whether it was routed into the sandbox. For the approval log. */
   sandboxed?: boolean;
   sandboxRoute?: SandboxRoute;
+  /** A proxyable call kept on the `network` route for now. For the approval log. */
+  proxyDeferred?: ProxyDeferral;
 }
 
 /** A status line bash_execute appends after the command's output (shellTools.ts `formatSections`). */

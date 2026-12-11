@@ -57,6 +57,8 @@ import {
   gitUnread,
   networkNeed,
   networkReason,
+  proxyDeferral,
+  rememberProxyRoute,
   rememberSandboxPlan,
   guardOffered,
   nestingReason,
@@ -64,12 +66,20 @@ import {
   sandboxPlanFor,
   SANDBOX_DESCRIPTION,
   sandboxOffered,
+  takeProxyRoute,
   takeSandboxPlan,
+  type SandboxPlan,
   UNSANDBOXED_PROPERTIES,
   UNSANDBOXED_REASON_INPUT,
 } from './sandboxRouting';
 import { watchDenials, type DenialWatch } from './sandboxDenials';
-import { sandboxRunNote } from './sandboxRunNote';
+import { denialWait, sandboxRunNote } from './sandboxRunNote';
+import {
+  networkHosts as networkHostsOf,
+  proxiedRunFallback,
+  type SandboxNetworkAccess,
+  type SandboxNetworkReport,
+} from './sandboxNetwork';
 import { shownPath, wslLocation } from '../../wsl/wslPath';
 import {
   MAX_TOOL_OUTPUT_CHARS,
@@ -658,7 +668,8 @@ export async function shellApproval(
   // Recorded whether or not the sandbox setting is on, so nesting routing can be counted.
   const sandboxRoute: SandboxRoute | undefined =
     nesting !== null ? 'nesting' : needsNetwork ? (signingRisk ? 'signing' : 'network') : undefined;
-  // Classification only (design 4.6): launches are wired in a later step, so this changes no routing.
+  // Design 4.6 step 5. Changes no decision: approval below treats the call as routed outside, which is where it runs
+  // whenever the proxy route is off, unavailable or fails.
   const networkProxyable = needsNetwork && !signingRisk && nesting === null && networkNeed(scan) === 'proxyable';
   const planned = {
     offered,
@@ -698,6 +709,18 @@ export async function shellApproval(
       ));
   // A call the user approves on a protected-location card is what they asked for: it runs with no profile.
   if (writesProtected && !scan.readOnly) rememberSandboxPlan(planKey, sandboxPlanFor({ ...planned, leaves: true }));
+  // Only a foreground run can fall back to its plan when the proxy route fails, so bash_background stays outside.
+  // Calls that would only fail inside and run twice keep today's route until a later step can serve them.
+  const proxyDeferred = networkProxyable && tool === 'bash_execute' ? proxyDeferral(scan, context.roots) : null;
+  // The run falls back to the plain guard plan; an agent CLI's guard-engine plan and a protected-location write stay out.
+  const proxied =
+    networkProxyable &&
+    tool === 'bash_execute' &&
+    proxyDeferred === null &&
+    sandboxPlanFor(planned) === 'guard' &&
+    !(writesProtected && !scan.readOnly) &&
+    (await context.sandboxNetwork?.enabled()) === true;
+  if (proxied) rememberProxyRoute(planKey);
   const secret = readsSecret(scan, protectedPaths, spellings);
   const writesWhileUnresolved = (context.unresolvedProtectedPaths?.length ?? 0) > 0 && !scan.readOnly;
   const unreachable = [...new Set([...ungranted, ...scan.ungranted])];
@@ -1017,8 +1040,9 @@ export async function shellApproval(
     // Leaving the sandbox is consented to each time, never remembered.
     ...(scriptCheckFailed || signingRisk || escape ? { allowOnce: true as const } : {}),
     ...(offered ? { sandboxed } : {}),
-    ...(sandboxRoute ? { sandboxRoute } : {}),
+    ...(proxied ? { sandboxRoute: 'proxy' as const } : sandboxRoute ? { sandboxRoute } : {}),
     ...(networkProxyable ? { networkProxyable: true as const } : {}),
+    ...(proxyDeferred ? { proxyDeferred } : {}),
     ...(byPart ? { byPart: true as const } : {}),
     ...(byPartWithRules ? { byPartWithRules: true as const } : {}),
     always: {
@@ -1321,51 +1345,132 @@ export const bashExecute: ToolDefinition = {
     const requestedTimeout = optionalNumber(input, 'timeout');
     const timeoutMs = Math.min(Math.max(requestedTimeout ?? DEFAULT_TIMEOUT_MS, 1_000), MAX_TIMEOUT_MS);
 
-    const plan = takeSandboxPlan(
-      {
-        sessionId: context.sessionId,
-        callId: context.callId,
-        tool: 'bash_execute',
-        cwd: typeof input.cwd === 'string' ? input.cwd : '',
-        command,
-      },
-      sandboxOffered(context, cwd),
-      guardOffered(cwd)
-    );
-    const launch = await launchCommand(command, context.roots, context.protectedPaths ?? [], cwd, {
-      sandboxed: plan === 'full',
-      guarded: plan === 'guard' || plan === 'guard-engine',
-      ...(plan === 'guard-engine' ? { engineState: true } : {}),
+    const planKey = {
+      sessionId: context.sessionId,
+      callId: context.callId,
+      tool: 'bash_execute',
+      cwd: typeof input.cwd === 'string' ? input.cwd : '',
+      command,
+    };
+    const offered = sandboxOffered(context, cwd);
+    const plan = takeSandboxPlan(planKey, offered, guardOffered(cwd));
+    // An agent CLI's `guard-engine` plan keeps its own state writable, which the full profile would not.
+    const proxyRoute = takeProxyRoute(planKey) && plan === 'guard' && offered;
+    if (proxyRoute && context.sandboxNetwork) {
+      const proxied = await runProxied(command, cwd, timeoutMs, context, context.sandboxNetwork);
+      if (typeof proxied === 'string') return proxied;
+      context.reportSandboxNetwork?.(proxied);
+    }
+    return runPlanned(command, cwd, timeoutMs, context, plan);
+  },
+};
+
+/** A run of `bash_execute` under the plan approval recorded: the route every call took before the proxy. */
+async function runPlanned(
+  command: string,
+  cwd: string,
+  timeoutMs: number,
+  context: ToolContext,
+  plan: SandboxPlan
+): Promise<string> {
+  const launch = await launchCommand(command, context.roots, context.protectedPaths ?? [], cwd, {
+    sandboxed: plan === 'full',
+    guarded: plan === 'guard' || plan === 'guard-engine',
+    ...(plan === 'guard-engine' ? { engineState: true } : {}),
+  });
+  const startedAt = new Date().toISOString();
+  let moved = false;
+  let denialWatch: DenialWatch | null = null;
+  try {
+    const env = await commandEnv(launch);
+    denialWatch = launch.denialTag ? await watchDenials(launch.denialTag) : null;
+    const outcome = await runCommand(launch, cwd, env, timeoutMs, context.signal, {
+      ...bashExecuteRunOptions,
+      ...movableOptions(context, { command, cwd, startedAt, launch }),
     });
-    const startedAt = new Date().toISOString();
-    let moved = false;
-    let denialWatch: DenialWatch | null = null;
+
+    if (outcome.movedToBackground) {
+      moved = true;
+      context.report?.moved();
+      return formatMoved(command, cwd, outcome.movedToBackground);
+    }
+    const formatted = formatOutcome(command, cwd, timeoutMs, outcome);
+    const note = launch.sandboxed
+      ? await sandboxRunNote(outcome, denialWatch, { chatId: context.sessionId, command, cwd })
+      : null;
+    return capOutputMiddle(note ? `${formatted}\n\n${note}` : formatted);
+  } finally {
+    denialWatch?.release();
+    // The background registry owns the launch once it has the child, and runs this cleanup
+    // itself when the command finally ends.
+    if (!moved) await launch.cleanup();
+  }
+}
+
+/**
+ * A run under the full profile with network through the sandbox proxy (design 4.6 step 5). Returns the result, or,
+ * when the run is not one to keep (sandboxNetwork.ts `proxiedRunFallback`), what it reached and why it falls back:
+ * the caller then runs the call as planned, so the model sees that one result and no failure note or card from
+ * this attempt. Its denials are not recorded for the chat, since a late denial note would invite an
+ * `unsandboxed: true` retry.
+ */
+async function runProxied(
+  command: string,
+  cwd: string,
+  timeoutMs: number,
+  context: ToolContext,
+  network: SandboxNetworkAccess
+): Promise<string | Required<SandboxNetworkReport>> {
+  const call = await network.open({
+    sessionId: context.sessionId,
+    callId: context.callId,
+    project: context.projectDirectory,
+  });
+  if (!call) return { networkHosts: [], fallback: 'proxy-unavailable' };
+  let launch: SandboxedCommand;
+  try {
+    const sandboxed = await launchCommand(command, context.roots, context.protectedPaths ?? [], cwd, {
+      sandboxed: true,
+      network: call.launch,
+    });
+    launch = {
+      ...sandboxed,
+      cleanup: async () => {
+        call.release();
+        await sandboxed.cleanup();
+      },
+    };
+  } catch {
+    call.release();
+    return { networkHosts: [], fallback: 'proxy-unavailable' };
+  }
+  let denialWatch: DenialWatch | null = null;
+  try {
+    let outcome: CommandOutcome;
     try {
       const env = await commandEnv(launch);
       denialWatch = launch.denialTag ? await watchDenials(launch.denialTag) : null;
-      const outcome = await runCommand(launch, cwd, env, timeoutMs, context.signal, {
-        ...bashExecuteRunOptions,
-        ...movableOptions(context, { command, cwd, startedAt, launch }),
-      });
-
-      if (outcome.movedToBackground) {
-        moved = true;
-        context.report?.moved();
-        return formatMoved(command, cwd, outcome.movedToBackground);
-      }
-      const formatted = formatOutcome(command, cwd, timeoutMs, outcome);
-      const note = launch.sandboxed
-        ? await sandboxRunNote(outcome, denialWatch, { chatId: context.sessionId, command, cwd })
-        : null;
-      return capOutputMiddle(note ? `${formatted}\n\n${note}` : formatted);
-    } finally {
-      denialWatch?.release();
-      // The background registry owns the launch once it has the child, and runs this cleanup
-      // itself when the command finally ends.
-      if (!moved) await launch.cleanup();
+      // Not movable: a run in the background could not fall back, so the planned run keeps the move offer.
+      outcome = await runCommand(launch, cwd, env, timeoutMs, context.signal, bashExecuteRunOptions);
+    } catch (error) {
+      // Only a failure to start lands here, so running the call as planned cannot repeat anything.
+      if (context.signal.aborted) throw error;
+      return { networkHosts: networkHostsOf(call.finish()), fallback: 'launch-failed' };
     }
-  },
-};
+    const denials =
+      outcome.exitCode === 0 || !denialWatch ? null : await denialWatch.finish(denialWait(outcome)).catch(() => null);
+    const connections = call.finish();
+    const hosts = networkHostsOf(connections);
+    // A stopped call is not run a second time.
+    const fallback = context.signal.aborted ? null : proxiedRunFallback({ outcome, connections, denials });
+    if (fallback) return { networkHosts: hosts, fallback };
+    context.reportSandboxNetwork?.({ networkHosts: hosts });
+    return capOutputMiddle(formatOutcome(command, cwd, timeoutMs, outcome));
+  } finally {
+    denialWatch?.release();
+    await launch.cleanup();
+  }
+}
 
 /**
  * The main checkout a linked git worktree belongs to, or null when `directory` is not one. Both
