@@ -16,6 +16,7 @@ import { AgentPeekDrawer, useSessionMessages } from './AgentPeekDrawer';
 import type { AgentView } from './roster';
 import { inheritancePolicy, type WorkerTask } from '@shared/orchestration';
 import { assignPersonas } from '@shared/agentPersona';
+import { redactForPresenter } from './presenter';
 import { agentFixture, createThemedMount, el, query, typeInto } from './testUtils';
 
 let queueListener: ((event: ChatQueueEvent) => void) | null = null;
@@ -219,6 +220,30 @@ describe('AgentPeekDrawer', () => {
     expect(drawer.getAttribute('role')).toBe('region');
     expect(drawer.getAttribute('aria-label')).toMatch(/^Agent details: /);
     expect(query('orchestrator-peek-close-btn'), 'closed by Escape or a click outside, not a button').toBeNull();
+  });
+
+  it('shows the model display name beside the state chip, falling back to the raw id', async () => {
+    chat.listModels.mockResolvedValue({ models: [{ id: 'gpt-5.2', name: 'GPT-5.2' } as ChatModelOption] });
+    await renderDrawer(agentFixture('a1', 'working', { model: 'gpt-5.2' }));
+    expect(el('orchestrator-peek-model').textContent).toBe('GPT-5.2');
+    expect(el('orchestrator-peek-model').getAttribute('title')).toBe('GPT-5.2');
+    expect(el('orchestrator-peek-status-row').contains(el('orchestrator-peek-model'))).toBe(true);
+
+    await renderDrawer(agentFixture('a2', 'working', { model: 'unlisted-model' }));
+    expect(el('orchestrator-peek-model').textContent).toBe('unlisted-model');
+  });
+
+  it('omits the model line when the agent has no model', async () => {
+    await renderDrawer(agentFixture('a1', 'working', { model: '' }));
+    expect(query('orchestrator-peek-model')).toBeNull();
+  });
+
+  it('still shows the model for a presenter-redacted agent', async () => {
+    const real = agentFixture('a1', 'working', { model: 'gpt-5.2', title: 'Secret customer task' });
+    const [redacted] = redactForPresenter({ agents: [real], parent: {}, approvals: [] }, new Map([['a1', 1]])).agents;
+    await renderDrawer(redacted);
+    expect(el('orchestrator-peek-model').textContent).toBe('gpt-5.2');
+    expect(document.body.textContent).not.toContain('Secret customer task');
   });
 
   it('gives the title its own row, with the full title on hover, and the status chips beneath it', async () => {
