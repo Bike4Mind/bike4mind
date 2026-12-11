@@ -1,5 +1,5 @@
 import React from 'react';
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
@@ -19,6 +19,7 @@ vi.mock('@client/app/contexts/ApiContext', () => ({
 }));
 vi.mock('sonner', () => ({ toast: { success: mocks.toastSuccess, error: mocks.toastError } }));
 
+import { registerSystemPromptCategories, resetContributedSystemPromptCategories } from '@bike4mind/common';
 import SystemPromptEditor from './SystemPromptEditor';
 
 const appTheme = extendTheme({ ...getThemeConfig() });
@@ -201,6 +202,41 @@ describe('SystemPromptEditor', () => {
     expect(within(dialog).getByTestId('system-prompt-name-input')).toHaveValue('Optimizer system prompt');
     expect(within(dialog).getByTestId('system-prompt-content-input')).toHaveValue('You are the optimizer.');
     await waitFor(() => expect(mocks.get).toHaveBeenCalledWith('/api/admin/system-prompts/optimizer_system/history'));
+  });
+
+  describe('category options', () => {
+    const categoryOptions = async (category: string) => {
+      respondWith(() => Promise.resolve(listResponse([{ ...PROMPTS[0], category }])));
+      renderEditor();
+      await openRowMenu('optimizer_system');
+      fireEvent.click(await screen.findByTestId('system-prompt-row-edit-optimizer_system'));
+      const select = await screen.findByTestId('system-prompt-category-select');
+      fireEvent.click(within(select).getByRole('combobox'));
+      const listbox = await screen.findByRole('listbox');
+      return within(listbox)
+        .getAllByRole('option')
+        .map(option => option.textContent);
+    };
+
+    afterEach(() => resetContributedSystemPromptCategories());
+
+    it('lists a contributed category after the core ones', async () => {
+      registerSystemPromptCategories([{ value: 'acme_ops', label: 'Acme Ops' }]);
+      const options = await categoryOptions('acme_ops');
+      expect(options.slice(0, 2)).toEqual(['System', 'Admin']);
+      expect(options.at(-1)).toBe('Acme Ops');
+      expect(options.filter(label => label === 'Acme Ops')).toHaveLength(1);
+    });
+
+    it('keeps a category no core or contributed option lists, so editing does not drop it', async () => {
+      const options = await categoryOptions('acme_retired');
+      expect(options.at(-1)).toBe('acme_retired');
+    });
+
+    it('adds no extra option for a core category', async () => {
+      const options = await categoryOptions('system');
+      expect(options.filter(label => label === 'system')).toEqual([]);
+    });
   });
 
   it('offers delete only for a DB-only prompt and confirms it in an alert dialog that sends the same request', async () => {

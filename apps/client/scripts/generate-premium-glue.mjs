@@ -978,6 +978,61 @@ function generateToolStringMap(packages, { key, file, typeName, exportName }) {
   writeFile(outPath, `${GENERATED_BANNER}\n${typeImport}\n\nexport const ${exportName}: ${typeName} = ${body};\n`);
 }
 
+// --- Generate system prompt categories ---
+
+// Admin system prompt categories (b4mContributions.systemPromptCategories, `{ "<value>": "Label" }`),
+// registered by server-utils' lib/systemPrompts/registerContributedSystemPromptCategories.ts. The value
+// and label rules must stay in sync with registerSystemPromptCategories in @bike4mind/common, which
+// also drops a value a core category already uses.
+const SYSTEM_PROMPT_CATEGORY_VALUE_RE = /^[a-z][a-z0-9_]{0,63}$/;
+const SYSTEM_PROMPT_CATEGORY_LABEL_MAX = 60;
+
+function generateSystemPromptCategories(packages) {
+  const outPath = join(SERVER_UTILS_GENERATED_DIR, 'premiumSystemPromptCategories.generated.ts');
+  const typeImport = `import type { SystemPromptCategoryContribution } from '@bike4mind/common';`;
+  const fail = (pkg, detail) => {
+    throw new Error(`[codegen] invalid systemPromptCategories from package "${pkg.name}": ${detail}`);
+  };
+
+  // value -> { label, from }
+  const merged = new Map();
+  for (const pkg of packages) {
+    const declared = pkg.contributions.systemPromptCategories;
+    if (declared === undefined) continue;
+    if (!isPlainObject(declared)) fail(pkg, `expected an object of value -> label, got ${JSON.stringify(declared)}`);
+    for (const [value, label] of Object.entries(declared)) {
+      if (!SYSTEM_PROMPT_CATEGORY_VALUE_RE.test(value) || RESERVED_OBJECT_KEYS.has(value)) {
+        fail(pkg, `value ${JSON.stringify(value)} must match ${SYSTEM_PROMPT_CATEGORY_VALUE_RE}`);
+      }
+      if (
+        typeof label !== 'string' ||
+        label.length > SYSTEM_PROMPT_CATEGORY_LABEL_MAX ||
+        !GRANT_LABEL_RE.test(label)
+      ) {
+        fail(
+          pkg,
+          `label for "${value}" ${JSON.stringify(label)} must be one trimmed line of at most ` +
+            `${SYSTEM_PROMPT_CATEGORY_LABEL_MAX} characters`
+        );
+      }
+      const prior = merged.get(value);
+      if (prior && prior.label !== label) {
+        throw new Error(
+          `[codegen] systemPromptCategories names "${value}" differently in packages "${prior.from}" and ` +
+            `"${pkg.name}"; declare its label in one.`
+        );
+      }
+      if (!prior) merged.set(value, { label, from: pkg.name });
+    }
+  }
+
+  const rows = [...merged].map(([value, { label }]) => ({ value, label }));
+  writeFile(
+    outPath,
+    `${GENERATED_BANNER}\n${typeImport}\n\nexport const premiumSystemPromptCategories: readonly SystemPromptCategoryContribution[] = ${JSON.stringify(rows, null, 2)};\n`
+  );
+}
+
 // --- Generate entitlement grants ---
 
 // Entitlement registry rows (b4mContributions.entitlementGrants), added to the built-in rows in
@@ -2897,6 +2952,7 @@ generateWorkspaceDeniedTools(packages);
 generateWorkspaceSurfaces(packages);
 generateToolDisplayLabels(packages);
 generateToolRunningCopy(packages);
+generateSystemPromptCategories(packages);
 generateEntitlementGrants(packages);
 generateApiKeyScopes(packages);
 generateMcpTools(packages);

@@ -70,6 +70,85 @@ export enum AdminSystemPromptCategory {
   SALES_INTELLIGENCE = 'sales_intelligence',
 }
 
+// --- Contributed system prompt categories ---
+//
+// An extension package adds categories here instead of to `AdminSystemPromptCategory`. Registration is a
+// side effect of importing @bike4mind/server-utils' lib/systemPrompts/registerContributedSystemPromptCategories,
+// which reads premiumSystemPromptCategories.generated.ts (written by apps/client/scripts/generate-premium-glue.mjs).
+
+export interface SystemPromptCategoryContribution {
+  value: string;
+  label: string;
+}
+
+export interface SystemPromptCategoriesRegistration {
+  registered: string[];
+  /** Values a core category already uses; the core category is kept. */
+  coreCollisions: string[];
+  /** Values an earlier contribution already registered; the first one is kept. */
+  duplicates: string[];
+  /** Entries that are not objects, have a malformed value, or a label that is not one trimmed line. */
+  rejected: string[];
+}
+
+const SYSTEM_PROMPT_CATEGORY_VALUE_RE = /^[a-z][a-z0-9_]{0,63}$/;
+const SYSTEM_PROMPT_CATEGORY_LABEL_MAX = 60;
+const SYSTEM_PROMPT_CATEGORY_LABEL_RE = /^\S(?:[^\p{Cc}\p{Zl}\p{Zp}]*\S)?$/u;
+const RESERVED_CATEGORY_VALUES = new Set(['__proto__', 'constructor', 'prototype']);
+const CORE_CATEGORY_VALUES = new Set<string>(Object.values(AdminSystemPromptCategory));
+
+const contributedCategories = new Map<string, SystemPromptCategoryContribution>();
+
+function isUsableCategory(entry: unknown): entry is SystemPromptCategoryContribution {
+  if (typeof entry !== 'object' || entry === null) return false;
+  const { value, label } = entry as Partial<SystemPromptCategoryContribution>;
+  return (
+    typeof value === 'string' &&
+    SYSTEM_PROMPT_CATEGORY_VALUE_RE.test(value) &&
+    !RESERVED_CATEGORY_VALUES.has(value) &&
+    typeof label === 'string' &&
+    label.length <= SYSTEM_PROMPT_CATEGORY_LABEL_MAX &&
+    SYSTEM_PROMPT_CATEGORY_LABEL_RE.test(label)
+  );
+}
+
+/** Adds contributed categories. Never replaces a core or an already contributed one. */
+export function registerSystemPromptCategories(
+  entries: readonly SystemPromptCategoryContribution[]
+): SystemPromptCategoriesRegistration {
+  const result: SystemPromptCategoriesRegistration = {
+    registered: [],
+    coreCollisions: [],
+    duplicates: [],
+    rejected: [],
+  };
+  for (const entry of entries) {
+    if (!isUsableCategory(entry)) {
+      const value = (entry as { value?: unknown } | null)?.value;
+      result.rejected.push(String(value));
+    } else if (CORE_CATEGORY_VALUES.has(entry.value)) {
+      result.coreCollisions.push(entry.value);
+    } else if (contributedCategories.has(entry.value)) {
+      // The same module can be evaluated by more than one entrypoint; that is not a clash.
+      if (contributedCategories.get(entry.value) !== entry) result.duplicates.push(entry.value);
+    } else {
+      contributedCategories.set(entry.value, entry);
+      result.registered.push(entry.value);
+    }
+  }
+  return result;
+}
+
+/** Contributed categories in registration order. */
+export function contributedSystemPromptCategories(): SystemPromptCategoryContribution[] {
+  return Array.from(contributedCategories.values());
+}
+
+/** @internal Tests only: drops every contributed category. */
+export function resetContributedSystemPromptCategories(): void {
+  contributedCategories.clear();
+}
+
 /**
  * Variable substitution context
  */
