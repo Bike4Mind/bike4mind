@@ -15,6 +15,7 @@ import {
 } from './caps';
 import { listCandidates } from './candidates';
 import { captureScreens } from './capture';
+import { dismissOverlays } from './dismissOverlays';
 import { performEmailCodeLogin } from './emailCodeLogin';
 import { createMailpitClient, type MailboxClient } from './mailbox';
 import type { MarketingGrant, MarketingServices } from './grant';
@@ -46,6 +47,7 @@ vi.mock('./capture', async importOriginal => ({
   ...(await importOriginal<typeof import('./capture')>()),
   captureScreens: vi.fn(),
 }));
+vi.mock('./dismissOverlays', () => ({ dismissOverlays: vi.fn() }));
 vi.mock('./voice', async importOriginal => ({
   ...(await importOriginal<typeof import('./voice')>()),
   synthesizeVoice: vi.fn(),
@@ -376,6 +378,8 @@ describe('marketing tools', () => {
 
   describe('marketing_capture', () => {
     beforeEach(() => {
+      vi.mocked(dismissOverlays).mockReset();
+      vi.mocked(dismissOverlays).mockResolvedValue({ remaining: [] });
       vi.mocked(captureScreens).mockImplementation(async (_page, input) => ({
         files: (input.sizes ?? ['9:16', '16:9']).map(aspect => ({
           aspect,
@@ -391,6 +395,27 @@ describe('marketing tools', () => {
       expect(vi.mocked(captureScreens).mock.calls[0]?.[1]).toEqual({ runFolder, name: 'home', sizes: ['9:16'] });
       expect(text).toContain('screens/home-9x16.png');
       expect(text).not.toContain(runFolder);
+    });
+
+    it('dismisses overlays before capturing', async () => {
+      const order: string[] = [];
+      vi.mocked(dismissOverlays).mockImplementation(async () => {
+        order.push('dismiss');
+        return { remaining: [] };
+      });
+      vi.mocked(captureScreens).mockImplementation(async () => {
+        order.push('capture');
+        return { files: [] };
+      });
+      await run('marketing_capture', { name: 'home' });
+      expect(order).toEqual(['dismiss', 'capture']);
+    });
+
+    it('reports an overlay that could not be dismissed in the result', async () => {
+      vi.mocked(dismissOverlays).mockResolvedValue({ remaining: ['Welcome'] });
+      const text = await run('marketing_capture', { name: 'home' });
+      expect(text).toContain('screens/home-9x16.png');
+      expect(text).toMatch(/overlay that could not be dismissed \(Welcome\)/);
     });
 
     it('refuses a page on another local port', async () => {

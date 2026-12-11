@@ -66,7 +66,7 @@ type PageAction = BrowserSnapshot['model']['actions'][number];
 const CONSENT_DECLINE = /^(decline|reject|refuse|deny|necessary only|only necessary|essential only|only essential)\b/i;
 
 /** A cookie or consent banner's decline button; accepting is never an option. */
-function consentDecline(snapshot: BrowserSnapshot): PageAction | undefined {
+export function consentDecline(snapshot: BrowserSnapshot): PageAction | undefined {
   return snapshot.model.actions.find(action => action.kind === 'click' && CONSENT_DECLINE.test(action.label.trim()));
 }
 

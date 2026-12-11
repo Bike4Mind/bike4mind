@@ -17,6 +17,7 @@ import {
 } from './caps';
 import { clampMaxCommits, listCandidates } from './candidates';
 import { captureScreens, type CaptureAspect } from './capture';
+import { dismissOverlays } from './dismissOverlays';
 import { performEmailCodeLogin } from './emailCodeLogin';
 import type { MarketingGrant, MarketingRunCounters, MarketingToolContext, MarketingToolName } from './grant';
 import { createMailpitClient } from './mailbox';
@@ -368,8 +369,11 @@ export const marketingCapture = marketingTool(
       throw new MarketingToolError("Refused: captures are taken of the product's own local app only.");
     }
     claim(grant, 'captures', sizes.length, MAX_CAPTURES_PER_RUN, 'captures');
+    const { remaining } = await dismissOverlays(page);
     const { files } = await captureScreens(page, { runFolder: grant.runFolder, name: parsed.name, sizes });
-    return JSON.stringify(files.map(file => ({ ...file, path: toRunRelative(grant, file.path) })));
+    const captured = JSON.stringify(files.map(file => ({ ...file, path: toRunRelative(grant, file.path) })));
+    if (remaining.length === 0) return captured;
+    return `${captured}\nWarning: the capture still shows an overlay that could not be dismissed (${remaining.join('; ')}). Close it through the app, then capture again.`;
   }
 );
 
