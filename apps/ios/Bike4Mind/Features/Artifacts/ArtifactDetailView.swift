@@ -96,7 +96,7 @@ struct ArtifactDetailView: View {
         }
         .padding(Tokens.Spacing.m)
       }
-      // Artifact content is model output: only web links open, in the in-app browser.
+      // Artifact content is untrusted (model output or user edits): only web links open, in the in-app browser.
       .environment(\.openURL, TranscriptLinkPolicy.openURLAction { safariURL = $0 })
       .accessibilityIdentifier("artifact-markdown")
     default:

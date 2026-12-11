@@ -53,7 +53,7 @@ struct ArtifactWebView: UIViewRepresentable {
         decisionHandler(navigationAction.request.url?.scheme == "about" ? .allow : .cancel)
         return
       }
-      if let scheme = url.scheme?.lowercased(), scheme == "https" || scheme == "http" { onOpenLink(url) }
+      if let page = TranscriptLinkPolicy.webPage(for: url) { onOpenLink(page) }
       decisionHandler(.cancel)
     }
   }
