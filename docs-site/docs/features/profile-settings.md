@@ -93,7 +93,7 @@ The **Lake digests** card lists the data lakes you get a daily digest email abou
 - A lake you can no longer read shows as "A lake you no longer have access to". You can still remove it.
 - With no subscriptions, the card reads "You are not subscribed to any lake digests."
 
-To subscribe, open a lake's page and choose **Email me a daily digest** from its **More** menu. See [Data Lakes](./data-lakes.md#daily-digest). The unsubscribe link in the email also works.
+To subscribe, open a lake's page and choose **Email me a daily digest** from its **More** menu. See [Data Lakes](./data-lakes.md#daily-digest). The links in the email open a page that lists your lake digests, where you can stop one lake or all of them without signing in. That page only turns digests off. To turn one back on, subscribe again from the lake's page.
 
 ### Experimental Features
 
