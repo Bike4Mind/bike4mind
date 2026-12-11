@@ -42,7 +42,7 @@ describe('PATCH /api/sessions/[id]/surface', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     h.moveSession.mockResolvedValue({ id: 'session-1', surface: OPTI_SURFACE, systemPromptText: 'secret' });
-    h.getRequestEntitlements.mockResolvedValue(['optihashi:pro']);
+    h.getRequestEntitlements.mockResolvedValue(['acme:pro']);
   });
 
   it('requires notebooks:write from an API key', () => {
@@ -71,7 +71,7 @@ describe('PATCH /api/sessions/[id]/surface', () => {
     await expect(resolveSurfaceAccess()).resolves.toEqual({
       isAdmin: false,
       tags: ['opti'],
-      entitlements: ['optihashi:pro'],
+      entitlements: ['acme:pro'],
     });
   });
 
