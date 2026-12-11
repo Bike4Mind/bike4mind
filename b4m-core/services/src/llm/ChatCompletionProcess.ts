@@ -337,6 +337,7 @@ import { ResearchModeService, researchConfigMaxTokens, type ResearchModeResult }
 import { assertInterventionSpendAllowed } from '../creditService';
 import { assertSpendNotFrozen } from '../spendFreezeService/assertSpendNotFrozen';
 import { spendFreezeSubjectForHold } from '../spendFreezeService/spendFreezeSubjectForHold';
+import { assertKeyMonthlySpendWithinCap } from '../billing/keyMonthlySpendCap';
 import {
   TelemetryBuilder,
   mapBackendToProvider,
@@ -3234,6 +3235,7 @@ export class ChatCompletionProcess {
         }),
         { db: { spendFreezes: this.db.spendFreezes } }
       );
+      if (this.db.keySpend) await assertKeyMonthlySpendWithinCap(this.turnApiKeyId, this.db.keySpend);
 
       if (adminModerationEnabled) {
         const moderationStartTime = Date.now();

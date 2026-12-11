@@ -21,6 +21,11 @@ import { newAccountSpendCapAdaptersWithAlert } from './newAccountSpendCapWithAle
 import { recordInsufficientCredits } from './userLimitEvents';
 import { creditService } from '@bike4mind/services';
 import type { CreditLedgerEntry } from '@bike4mind/services/creditService';
+import {
+  assertKeyMonthlySpendWithinCapOnce,
+  recordKeySpendSafely,
+} from '@bike4mind/services/billing/keyMonthlySpendCap';
+import { keySpendMeterDb } from './keySpendMeter';
 import type { ILogger } from '@bike4mind/observability';
 import { BadRequestError } from '../utils/errors';
 import { assertApiKeyOrgMembership } from './assertApiKeyOrgMembership';
@@ -159,6 +164,7 @@ export async function reserveRequestCredits({
     ),
     { db: { spendFreezes: spendFreezeRepository } }
   );
+  await assertKeyMonthlySpendWithinCapOnce(req, (req.apiKeyInfo ?? spendFreezeApiKey)?.keyId, keySpendMeterDb);
 
   // Daily cap check for free-tier accounts (no-op when enforceCredits is off).
   await checkFreeTierDailySpendCap({
@@ -291,7 +297,7 @@ async function settlePendingHold(
       const result = await withTransaction(async () => {
         if (!(await pendingCreditHoldRepository.markSettled(pendingHoldId, charged))) {
           const settled = await pendingCreditHoldRepository.findSettlement(pendingHoldId);
-          return { charged: settled ?? 0, missing: settled === null };
+          return { charged: settled ?? 0, missing: settled === null, settledHere: false };
         }
         const settled = await creditService.settleCreditHold(
           hold,
@@ -301,12 +307,16 @@ async function settlePendingHold(
           holdAdapters
         );
         await releaseRunBudgetClaim(runClaim, settled);
-        return { charged: settled, missing: false };
+        return { charged: settled, missing: false, settledHere: true };
       });
       if (result.missing) {
         logHoldError('settle found its credit hold already swept - request not charged');
         recordSettlementAfterSweep({ ...hold, featureLabel, lifecycle: 'request' }, pendingHoldId);
       }
+      // Only the call whose transaction wrote the ledger row meters it: a repeat settle of the same hold
+      // reads the earlier receipt and must not count it twice. A commit whose acknowledgement was lost
+      // (the receipt read below) goes unmetered for the same reason.
+      if (result.settledHere) await meterRequestKeySpend(entry, result.charged, logger);
       return result.charged;
     } catch (err) {
       // A commit can succeed while its acknowledgement is lost. Never infer a refund from a
@@ -330,7 +340,7 @@ async function settlePendingHold(
  * Settle a hold persisted by an earlier request (e.g. an async batch settled on poll). Same clamp,
  * ledger and sweep-claim semantics as CreditReservation.settle; a charge of 0 refunds the whole hold.
  */
-export function settleHeldCredits(
+export async function settleHeldCredits(
   persisted: PersistedCreditHold,
   chargedCredits: number,
   entry: CreditLedgerEntry,
@@ -343,6 +353,15 @@ export function settleHeldCredits(
 ): Promise<number> {
   const { pendingHoldId, runClaim, ...hold } = persisted;
   // Held before pending rows existed: nothing for the sweep to refund, so settle directly.
-  if (!pendingHoldId) return creditService.settleCreditHold(hold, chargedCredits, entry, context, holdAdapters);
+  if (!pendingHoldId) {
+    const charged = await creditService.settleCreditHold(hold, chargedCredits, entry, context, holdAdapters);
+    await meterRequestKeySpend(entry, charged, context.logger);
+    return charged;
+  }
   return settlePendingHold(hold, pendingHoldId, chargedCredits, entry, context, runClaim);
+}
+
+function meterRequestKeySpend(entry: CreditLedgerEntry, charged: number, logger: ILogger): Promise<void> {
+  const apiKeyId = 'apiKeyId' in entry ? entry.apiKeyId : undefined;
+  return recordKeySpendSafely(apiKeyId, charged, keySpendMeterDb, logger);
 }

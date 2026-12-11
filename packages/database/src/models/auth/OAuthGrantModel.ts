@@ -1,5 +1,11 @@
 import '../../registerMongoosePlugins';
-import { IMongoDocument, IBaseRepository } from '@bike4mind/common';
+import {
+  IMongoDocument,
+  IBaseRepository,
+  type IOAuthGrantSpendRepository,
+  type MonthlySpendMeter,
+  type OAuthGrantSpendState,
+} from '@bike4mind/common';
 import mongoose, { Schema, model, Model } from 'mongoose';
 import BaseRepository from '@bike4mind/db-core';
 
@@ -21,11 +27,15 @@ export interface IOAuthGrantDocument extends IMongoDocument {
   source: string;
   /** Set when the user (or an admin) revokes; a revoked grant no longer satisfies findGrant. */
   revokedAt?: Date | null;
+  /** Owner-set monthly ceiling, in credits, on what the client may spend through this grant. Absent = uncapped. */
+  monthlySpendCap?: number;
+  /** This UTC month's credits settled through the client's exchange keys. */
+  monthSpend?: MonthlySpendMeter;
   createdAt: Date;
   updatedAt: Date;
 }
 
-export interface IOAuthGrantRepository extends IBaseRepository<IOAuthGrantDocument> {
+export interface IOAuthGrantRepository extends IBaseRepository<IOAuthGrantDocument>, IOAuthGrantSpendRepository {
   /** The active (non-revoked) grant for this pair, or null. */
   findGrant(userId: string, clientId: string): Promise<IOAuthGrantDocument | null>;
   /** All active (non-revoked) grants for this user, most-recently approved first. */
@@ -51,6 +61,11 @@ const OAuthGrantSchema = new Schema<IOAuthGrantDocument>(
     scopes: { type: [String], default: [] },
     source: { type: String, default: 'authorize' },
     revokedAt: { type: Date, default: null },
+    monthlySpendCap: { type: Number, default: undefined },
+    monthSpend: {
+      period: { type: String },
+      credits: { type: Number },
+    },
   },
   { timestamps: true }
 );
@@ -108,6 +123,51 @@ class OAuthGrantRepository extends BaseRepository<IOAuthGrantDocument> implement
         if (!duplicateKey || attempt >= MAX_GRANT_UPSERT_ATTEMPTS) throw error;
       }
     }
+  }
+
+  async findSpendState(userId: string, clientId: string): Promise<OAuthGrantSpendState | null> {
+    const grant = await this.model
+      .findOne({ userId, clientId, revokedAt: null })
+      .select('monthlySpendCap monthSpend')
+      .lean<Pick<IOAuthGrantDocument, 'monthlySpendCap' | 'monthSpend'>>()
+      .exec();
+    if (!grant) return null;
+    return {
+      ...(grant.monthlySpendCap !== undefined && grant.monthlySpendCap !== null
+        ? { monthlySpendCap: grant.monthlySpendCap }
+        : {}),
+      ...(grant.monthSpend?.period ? { monthSpend: grant.monthSpend } : {}),
+    };
+  }
+
+  async incrementMonthlySpend(userId: string, clientId: string, credits: number, period: string) {
+    if (!Number.isFinite(credits) || credits <= 0) return;
+    const active = { userId, clientId, revokedAt: null };
+    // Same two guarded writes as UserApiKeyRepository.incrementSpend. timestamps: false because
+    // updatedAt is the grant's approval time (listActiveByUser, the approvedAt field), not a write clock.
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      const sameMonth = await this.model.updateOne(
+        { ...active, 'monthSpend.period': period },
+        { $inc: { 'monthSpend.credits': credits } },
+        { timestamps: false, runValidators: true }
+      );
+      if (sameMonth.matchedCount > 0) return;
+      const rolledOver = await this.model.updateOne(
+        { ...active, 'monthSpend.period': { $not: { $gte: period } } },
+        { $set: { monthSpend: { period, credits } } },
+        { timestamps: false, runValidators: true }
+      );
+      if (rolledOver.matchedCount > 0) return;
+    }
+  }
+
+  async setMonthlySpendCap(userId: string, clientId: string, monthlySpendCap: number | null) {
+    const result = await this.model.updateOne(
+      { userId, clientId, revokedAt: null },
+      monthlySpendCap === null ? { $unset: { monthlySpendCap: 1 } } : { $set: { monthlySpendCap } },
+      { timestamps: false, runValidators: true }
+    );
+    return result.matchedCount > 0;
   }
 
   revoke(userId: string, clientId: string) {

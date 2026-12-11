@@ -104,7 +104,6 @@
   "apps/workers/src/jobs/dataSyncerHandler.ts": { "b4m/require-update-validators": { "count": 1 } },
   "apps/workers/src/queueHandlers/accountExportLease.ts": { "b4m/require-update-validators": { "count": 3 } },
   "apps/workers/src/queueHandlers/fabFileChunk.ts": { "b4m/require-update-validators": { "count": 5 } },
-  "apps/workers/src/queueHandlers/orgFeedbackSummary.ts": { "b4m/require-update-validators": { "count": 3 } },
   "apps/workers/src/queueHandlers/whatsNewHighlights.ts": { "b4m/require-update-validators": { "count": 1 } },
   "apps/workers/src/s3/moderationRescueSweep.ts": { "b4m/require-update-validators": { "count": 1 } },
   "apps/workers/src/s3/objectCreated.ts": { "b4m/require-update-validators": { "count": 1 } },
@@ -2376,11 +2375,6 @@
       "count": 6
     }
   },
-  "apps/client/pages/api/oauth/grants/__tests__/[clientId].test.ts": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 5
-    }
-  },
   "apps/client/pages/api/oauth/grants/__tests__/index.test.ts": {
     "@typescript-eslint/no-explicit-any": {
       "count": 6
@@ -4619,7 +4613,7 @@
     }
   },
   "packages/database/src/models/auth/UserApiKeyModel.ts": {
-    "b4m/require-update-validators": { "count": 17 },
+    "b4m/require-update-validators": { "count": 16 },
     "@typescript-eslint/no-explicit-any": {
       "count": 1
     }

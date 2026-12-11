@@ -21,6 +21,18 @@ const benignStub: ProxyHandler<object> = {
   },
 };
 
+vi.mock('@bike4mind/server-utils/billing/keySpendMeter', () => ({
+  keySpendMeterDb: {
+    userApiKeys: {
+      findSpendState: vi.fn().mockResolvedValue(null),
+      incrementSpend: vi.fn().mockResolvedValue(undefined),
+    },
+    oauthGrants: {
+      findSpendState: vi.fn().mockResolvedValue(null),
+      incrementMonthlySpend: vi.fn().mockResolvedValue(undefined),
+    },
+  },
+}));
 vi.mock('sst', () => ({
   Resource: new Proxy({} as Record<string, unknown>, {
     get() {

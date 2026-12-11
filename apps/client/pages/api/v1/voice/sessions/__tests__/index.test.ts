@@ -17,6 +17,7 @@ const h = vi.hoisted(() => ({
   tokensSince: vi.fn(),
   findFreeze: vi.fn(),
   reserve: vi.fn(),
+  findKeySpendState: vi.fn(),
 }));
 
 vi.mock('@server/middlewares/defineNextRoute', () => ({
@@ -46,6 +47,15 @@ vi.mock('@bike4mind/database/models/billing/UsageEventModel', async () => {
     usageEventRepository: root.usageEventRepository,
   };
 });
+vi.mock('@bike4mind/server-utils/billing/keySpendMeter', () => ({
+  keySpendMeterDb: {
+    userApiKeys: { findSpendState: h.findKeySpendState, incrementSpend: vi.fn().mockResolvedValue(undefined) },
+    oauthGrants: {
+      findSpendState: vi.fn().mockResolvedValue(null),
+      incrementMonthlySpend: vi.fn().mockResolvedValue(undefined),
+    },
+  },
+}));
 vi.mock('@bike4mind/services', () => ({
   sessionService: { createSession: h.createSession },
 }));
@@ -94,6 +104,7 @@ const mintedClaims = () => h.signToken.mock.calls[0][0] as { adminRoleWithheld?:
 describe('POST /api/v1/voice/sessions - admin role in the session token', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    h.findKeySpendState.mockResolvedValue(null);
     h.signToken.mockReturnValue('signed');
     h.createSession.mockResolvedValue({ id: 'session-1', name: 'Voice' });
     h.trustSettings.mockResolvedValue({ gateEnabled: false });
@@ -156,6 +167,7 @@ describe('POST /api/v1/voice/sessions - untrusted API key owner quota', () => {
     h.signToken.mockReturnValue('signed');
     h.createSession.mockResolvedValue({ id: 'session-1', name: 'Voice' });
     h.trustSettings.mockResolvedValue({ gateEnabled: true, untrustedTokensPerMinute: 1000, untrustedMaxConcurrent: 2 });
+    h.findKeySpendState.mockResolvedValue(null);
   });
 
   it('refuses an untrusted owner over the token window before opening a session or signing a token', async () => {
@@ -196,6 +208,7 @@ describe('POST /api/v1/voice/sessions - spend freeze', () => {
     h.trustSettings.mockResolvedValue({ gateEnabled: false });
     h.findFreeze.mockResolvedValue(null);
     h.reserve.mockResolvedValue(true);
+    h.findKeySpendState.mockResolvedValue(null);
   });
 
   it('refuses a frozen caller with 403 spend_frozen before the model admission, a session or a token', async () => {
@@ -265,5 +278,58 @@ describe('POST /api/v1/voice/sessions - spend freeze', () => {
     await run({ ...key, billingOwnerType: CreditHolderType.Organization, organizationId: 'key-org' });
     expect(h.signToken.mock.calls[0][0]).not.toHaveProperty('billingOrganizationId');
     expect(h.reserve).toHaveBeenCalledWith(expect.objectContaining({ organizationId: 'key-org' }));
+  });
+});
+
+describe('POST /api/v1/voice/sessions - monthly key spend cap', () => {
+  const key = { keyId: 'key-1', scopes: [ApiKeyScope.AI_GENERATE] };
+  const period = new Date().toISOString().slice(0, 7);
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    h.signToken.mockReturnValue('signed');
+    h.createSession.mockResolvedValue({ id: 'session-1', name: 'Voice' });
+    h.trustSettings.mockResolvedValue({ gateEnabled: false });
+    h.findFreeze.mockResolvedValue(null);
+    h.reserve.mockResolvedValue(true);
+    h.findKeySpendState.mockResolvedValue(null);
+  });
+
+  it('refuses a key at its cap with 422 spend_cap_exceeded before the hold, a session or a token', async () => {
+    h.findKeySpendState.mockResolvedValue({
+      userId: 'owner-1',
+      name: 'k',
+      monthlySpendCap: 100,
+      monthSpend: { period, credits: 100 },
+    });
+
+    await expect(run(key)).rejects.toMatchObject({
+      statusCode: 422,
+      additionalInfo: { errorCode: 'spend_cap_exceeded' },
+    });
+
+    expect(h.findKeySpendState).toHaveBeenCalledWith('key-1');
+    expect(h.reserve).not.toHaveBeenCalled();
+    expect(h.createSession).not.toHaveBeenCalled();
+    expect(h.signToken).not.toHaveBeenCalled();
+  });
+
+  it('admits a key under its cap', async () => {
+    h.findKeySpendState.mockResolvedValue({
+      userId: 'owner-1',
+      name: 'k',
+      monthlySpendCap: 100,
+      monthSpend: { period, credits: 99 },
+    });
+
+    await run(key);
+
+    expect(h.signToken).toHaveBeenCalledOnce();
+  });
+
+  it('does not look up a key for a signed-in session', async () => {
+    await run();
+
+    expect(h.findKeySpendState).not.toHaveBeenCalled();
   });
 });

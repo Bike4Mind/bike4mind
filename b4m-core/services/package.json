@@ -90,6 +90,16 @@
         "default": "./dist/billing/completionMeter.cjs"
       }
     },
+    "./billing/keyMonthlySpendCap": {
+      "import": {
+        "types": "./dist/billing/keyMonthlySpendCap.d.mts",
+        "default": "./dist/billing/keyMonthlySpendCap.mjs"
+      },
+      "require": {
+        "types": "./dist/billing/keyMonthlySpendCap.d.cts",
+        "default": "./dist/billing/keyMonthlySpendCap.cjs"
+      }
+    },
     "./creditService": {
       "import": {
         "types": "./dist/creditService/index.d.mts",

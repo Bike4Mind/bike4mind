@@ -1,28 +1,42 @@
 import { describe, it, expect, vi } from 'vitest';
-import { BadRequestError, ForbiddenError, OPTI_SURFACE } from '@bike4mind/common';
+import { buildWorkspaceSurfaces, BadRequestError, ForbiddenError } from '@bike4mind/common';
 import { moveSession } from './move';
 
-const OPTI_ACCESS = async () => ({ isAdmin: false, tags: [], entitlements: ['optihashi:pro'] });
+const ACME = 'acme';
+const workspaceSurfaces = buildWorkspaceSurfaces([
+  {
+    id: 'acme',
+    label: 'Acme',
+    iconKey: 'acme',
+    routePrefix: '/acme',
+    sessionHref: '/acme?session={sessionId}',
+    requiredEntitlement: 'acme:pro',
+    movable: true,
+    hideable: true,
+  },
+]);
+
+const ACME_ACCESS = async () => ({ isAdmin: false, tags: [], entitlements: ['acme:pro'] });
 const NO_ACCESS = async () => ({ isAdmin: false, tags: [], entitlements: [] });
 
-const makeAdapters = (session: Record<string, unknown> | null, resolveSurfaceAccess = OPTI_ACCESS) => {
+const makeAdapters = (session: Record<string, unknown> | null, resolveSurfaceAccess = ACME_ACCESS) => {
   const sessions = {
     findByIdAndUserId: vi.fn().mockResolvedValue(session),
     update: vi.fn(async (data: Record<string, unknown>) => ({ ...session, ...data })),
   };
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- minimal adapter shape for this unit test
-  return { db: { sessions } as any, resolveSurfaceAccess, workspaceSessionSettings: {}, sessions };
+  return { workspaceSurfaces, db: { sessions } as any, resolveSurfaceAccess, workspaceSessionSettings: {}, sessions };
 };
 
 describe('moveSession', () => {
   it('moves a main-list session into opti for an entitled owner', async () => {
     const { sessions, ...adapters } = makeAdapters({ id: 's1', userId: 'u1' });
 
-    const result = await moveSession('u1', { id: 's1', targetSurface: OPTI_SURFACE }, adapters);
+    const result = await moveSession('u1', { id: 's1', targetSurface: ACME }, adapters);
 
     expect(sessions.findByIdAndUserId).toHaveBeenCalledWith('s1', 'u1');
-    expect(sessions.update).toHaveBeenCalledWith({ id: 's1', surface: OPTI_SURFACE });
-    expect(result.surface).toBe(OPTI_SURFACE);
+    expect(sessions.update).toHaveBeenCalledWith({ id: 's1', surface: ACME });
+    expect(result.surface).toBe(ACME);
   });
 
   it('clears a tutorial marker when the session moves into a workspace', async () => {
@@ -32,14 +46,14 @@ describe('moveSession', () => {
       tutorial: { owner: 'core', moduleId: 'demo' },
     });
 
-    await moveSession('u1', { id: 's1', targetSurface: OPTI_SURFACE }, adapters);
+    await moveSession('u1', { id: 's1', targetSurface: ACME }, adapters);
 
-    expect(sessions.update).toHaveBeenCalledWith({ id: 's1', surface: OPTI_SURFACE, tutorial: null });
+    expect(sessions.update).toHaveBeenCalledWith({ id: 's1', surface: ACME, tutorial: null });
   });
 
   // The main list is "no surface", so the field is removed rather than written as null.
   it('unsets surface when moving back to the main list', async () => {
-    const { sessions, ...adapters } = makeAdapters({ id: 's1', userId: 'u1', surface: OPTI_SURFACE }, NO_ACCESS);
+    const { sessions, ...adapters } = makeAdapters({ id: 's1', userId: 'u1', surface: ACME }, NO_ACCESS);
 
     await moveSession('u1', { id: 's1', targetSurface: null }, adapters);
 
@@ -47,9 +61,9 @@ describe('moveSession', () => {
   });
 
   it('writes nothing when the session is already in the target workspace', async () => {
-    const { sessions, ...adapters } = makeAdapters({ id: 's1', userId: 'u1', surface: OPTI_SURFACE });
+    const { sessions, ...adapters } = makeAdapters({ id: 's1', userId: 'u1', surface: ACME });
 
-    await moveSession('u1', { id: 's1', targetSurface: OPTI_SURFACE }, adapters);
+    await moveSession('u1', { id: 's1', targetSurface: ACME }, adapters);
 
     expect(sessions.update).not.toHaveBeenCalled();
   });
@@ -58,18 +72,14 @@ describe('moveSession', () => {
   it('404s a session the caller does not own', async () => {
     const { sessions, ...adapters } = makeAdapters(null);
 
-    await expect(moveSession('u2', { id: 's1', targetSurface: OPTI_SURFACE }, adapters)).rejects.toThrow(
-      'Session not found'
-    );
+    await expect(moveSession('u2', { id: 's1', targetSurface: ACME }, adapters)).rejects.toThrow('Session not found');
     expect(sessions.update).not.toHaveBeenCalled();
   });
 
   it('403s a destination the caller is not entitled to', async () => {
     const { sessions, ...adapters } = makeAdapters({ id: 's1', userId: 'u1' }, NO_ACCESS);
 
-    await expect(moveSession('u1', { id: 's1', targetSurface: OPTI_SURFACE }, adapters)).rejects.toBeInstanceOf(
-      ForbiddenError
-    );
+    await expect(moveSession('u1', { id: 's1', targetSurface: ACME }, adapters)).rejects.toBeInstanceOf(ForbiddenError);
     expect(sessions.update).not.toHaveBeenCalled();
   });
 
@@ -95,7 +105,7 @@ describe('moveSession', () => {
     const { sessions, db } = makeAdapters({ id: 's1', userId: 'u1' });
 
     await expect(
-      moveSession('u1', { id: 's1', targetSurface: OPTI_SURFACE }, { db, workspaceSessionSettings: {} })
+      moveSession('u1', { id: 's1', targetSurface: ACME }, { workspaceSurfaces, db, workspaceSessionSettings: {} })
     ).rejects.toBeInstanceOf(ForbiddenError);
     expect(sessions.update).not.toHaveBeenCalled();
   });
@@ -103,7 +113,7 @@ describe('moveSession', () => {
   it('403s moving a temporary session and writes nothing', async () => {
     const { sessions, ...adapters } = makeAdapters({ id: 's1', userId: 'u1', retentionMode: 'temporary' });
 
-    await expect(moveSession('u1', { id: 's1', targetSurface: OPTI_SURFACE }, adapters)).rejects.toMatchObject({
+    await expect(moveSession('u1', { id: 's1', targetSurface: ACME }, adapters)).rejects.toMatchObject({
       additionalInfo: { reason: 'temporary_session', action: 'move' },
     });
     expect(sessions.update).not.toHaveBeenCalled();

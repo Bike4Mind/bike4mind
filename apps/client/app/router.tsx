@@ -129,6 +129,7 @@ const SlackInstallPage = lazy(() => import('./routes/integrations/slack/install'
 const SlackSuccessPage = lazy(() => import('./routes/integrations/slack/success'));
 const SlackErrorPage = lazy(() => import('./routes/integrations/slack/error'));
 const EmailUnsubscribePage = lazy(() => import('./routes/email/unsubscribe'));
+const LakeDigestUnsubscribePage = lazy(() => import('./routes/email/lakeDigestUnsubscribe'));
 const DesktopDownloadPage = lazy(() => import('./routes/desktop'));
 const ArenaPage = lazy(() => import('./routes/arena'));
 const McpOAuthCallbackPage = lazy(() => import('./routes/integrations/mcp-oauth-callback'));
@@ -1586,6 +1587,17 @@ const emailUnsubscribeRoute = createRoute({
   ),
 });
 
+// Lake digest unsubscribe: public, token taken from the address like the route above.
+const lakeDigestUnsubscribeRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/email/lake-digest/unsubscribe',
+  component: () => (
+    <Suspense fallback={<RouteLoadingFallback />}>
+      <LakeDigestUnsubscribePage />
+    </Suspense>
+  ),
+});
+
 // Desktop app download page - no layout, public, so it can be linked from anywhere.
 const desktopDownloadRoute = createRoute({
   getParentRoute: () => rootRoute,
@@ -1766,6 +1778,7 @@ const routeTree = rootRoute.addChildren([
   slackSuccessRoute,
   slackErrorRoute,
   emailUnsubscribeRoute,
+  lakeDigestUnsubscribeRoute,
   desktopDownloadRoute,
   // Atlassian integration routes (no layout)
   atlassianSelectSiteRoute,

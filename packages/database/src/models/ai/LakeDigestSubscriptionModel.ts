@@ -45,6 +45,22 @@ export class LakeDigestSubscriptionRepository
     return res.deletedCount ?? 0;
   }
 
+  async listAll(): Promise<ILakeDigestSubscription[]> {
+    const rows = await this.subscriptionModel.find({}).lean({ virtuals: true });
+    return rows as ILakeDigestSubscription[];
+  }
+
+  async recordProcessed(userId: string, dataLakeId: string, processedAt: Date, coveredThrough?: Date): Promise<void> {
+    await this.subscriptionModel.updateOne(
+      { userId, dataLakeId },
+      {
+        $set: { lastProcessedAt: processedAt },
+        ...(coveredThrough ? { $max: { coveredThrough } } : {}),
+      },
+      { runValidators: true }
+    );
+  }
+
   async deleteAllForLake(dataLakeId: string): Promise<number> {
     const res = await this.subscriptionModel.deleteMany({ dataLakeId });
     return res.deletedCount ?? 0;

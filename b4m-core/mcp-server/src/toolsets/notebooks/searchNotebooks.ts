@@ -24,10 +24,12 @@ interface UpstreamScore {
   bestMatch?: { snippet?: unknown };
 }
 
-function searchFailure(status: number, body: { errorCode?: unknown }): string {
+function searchFailure(status: number, body: { errorCode?: unknown; error?: unknown }): string {
   if (status === 403) return `${NOTEBOOKS_FORBIDDEN} Or AI features or spending are off on the account.`;
   if (status === 422 && body.errorCode === 'insufficient_credits')
     return 'Not enough credits for a notebook search. Add credits in Bike4Mind, or omit query to list recent notebooks.';
+  if (status === 422 && body.errorCode === 'spend_cap_exceeded' && typeof body.error === 'string')
+    return `${body.error} Omit query to list recent notebooks.`;
   if (status === 429) return 'Too many requests for this key. Wait a minute, then retry.';
   return `Searching notebooks failed with HTTP ${status}. Try again shortly, or omit query to list recent notebooks.`;
 }
@@ -78,7 +80,8 @@ export const searchNotebooks = defineTool({
         'A search with a query returns one page and takes no cursor. Omit cursor, or omit query to page the list.'
       );
     const res = await ctx.transport.call('searchSessions', { body: { query, topK: limit } });
-    if (res.status !== 200) return fail(searchFailure(res.status, (res.json ?? {}) as { errorCode?: unknown }));
+    if (res.status !== 200)
+      return fail(searchFailure(res.status, (res.json ?? {}) as { errorCode?: unknown; error?: unknown }));
     const body = (res.json ?? {}) as { sessionIds?: unknown[]; scores?: UpstreamScore[]; partial?: unknown };
     const scores = new Map((body.scores ?? []).map(s => [String(s.sessionId ?? ''), s]));
     return ok({

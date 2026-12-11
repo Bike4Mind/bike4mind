@@ -1,0 +1,62 @@
+import { describe, expect, it } from 'vitest';
+import { renderLakeDigestEmail, type LakeDigestFile, type LakeDigestSection } from './renderLakeDigestEmail';
+
+const files = (n: number): LakeDigestFile[] => Array.from({ length: n }, (_, i) => ({ fileName: `file-${i}.pdf` }));
+const section = (over: Partial<LakeDigestSection> = {}): LakeDigestSection => ({
+  lakeId: 'lake1',
+  lakeName: 'Lake One',
+  files: files(2),
+  capped: false,
+  unsubscribeToken: 'tok-lake1',
+  ...over,
+});
+const render = (sections: LakeDigestSection[]) =>
+  renderLakeDigestEmail({ appUrl: 'https://app.example.test/', sections, unsubscribeAllToken: 'tok-all' });
+
+describe('renderLakeDigestEmail', () => {
+  it('escapes file names, lake names and hosts', () => {
+    const { html } = render([
+      section({
+        lakeName: '<img src=x onerror=alert(1)>',
+        files: [{ fileName: '<script>alert(1)</script>.pdf', host: '"><b>evil</b>' }],
+      }),
+    ]);
+    expect(html).not.toContain('<script>');
+    expect(html).not.toContain('<img src=x');
+    expect(html).not.toContain('<b>evil</b>');
+    expect(html).toContain('&lt;script&gt;');
+  });
+
+  it('keeps names out of the subject', () => {
+    const { subject } = render([section({ lakeName: 'Secret Name', files: [{ fileName: 'secret.pdf' }] })]);
+    expect(subject).not.toMatch(/Secret|secret/);
+  });
+
+  it('lists ten files then links "and N more" to the new tab', () => {
+    const { html } = render([section({ files: files(25) })]);
+    expect(html).toContain('file-9.pdf');
+    expect(html).not.toContain('file-10.pdf');
+    expect(html).toContain('and 15 more');
+    expect(html).toContain('/lakes/lake1?tab=new');
+    expect(html).toContain('25 new files');
+  });
+
+  it('says N+ with the files found when the read was capped', () => {
+    expect(render([section({ files: files(200), capped: true })]).html).toContain('200+ new files');
+    expect(render([section({ files: files(3), capped: true })]).html).toContain('3+ new files');
+  });
+
+  it('shows the decisions line with no amounts only when set', () => {
+    expect(render([section()]).html).not.toContain('waiting for a decision');
+    const { html } = render([section({ decisionsWaiting: 3 })]);
+    expect(html).toContain('3 items are waiting for a decision');
+    expect(html).toContain('/lakes/lake1?tab=decisions');
+    expect(html).not.toMatch(/\$/);
+  });
+
+  it('carries a per-lake and an all unsubscribe link with the token in the fragment', () => {
+    const { html } = render([section()]);
+    expect(html).toContain('https://app.example.test/email/lake-digest/unsubscribe#token=tok-lake1');
+    expect(html).toContain('https://app.example.test/email/lake-digest/unsubscribe#token=tok-all');
+  });
+});
