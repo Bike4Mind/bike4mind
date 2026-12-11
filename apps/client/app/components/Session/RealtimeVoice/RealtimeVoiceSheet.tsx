@@ -221,6 +221,75 @@ const Hint = styled('div')({
 
 const optionKey = (id: string | null) => id ?? 'default';
 
+/** Plays one voice's sample at a time; `playingKey` is the optionKey of the one playing. */
+function useVoiceSample(onSamplePlaying?: (playing: boolean) => void) {
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const [playingKey, setPlayingKey] = useState<string | null>(null);
+
+  const stop = useCallback(() => {
+    const audio = audioRef.current;
+    if (!audio) return;
+    audioRef.current = null;
+    audio.pause();
+    setPlayingKey(null);
+    onSamplePlaying?.(false);
+  }, [onSamplePlaying]);
+
+  const play = (voice: RealtimeVoiceOption) => {
+    stop();
+    if (!voice.sampleUrl) return;
+    const audio = new Audio(voice.sampleUrl);
+    const finish = () => {
+      if (audioRef.current === audio) stop();
+    };
+    audio.addEventListener('ended', finish);
+    audio.addEventListener('error', finish);
+    audioRef.current = audio;
+    setPlayingKey(optionKey(voice.id));
+    onSamplePlaying?.(true);
+    void audio.play().catch(finish);
+  };
+
+  useEffect(
+    () => () => {
+      audioRef.current?.pause();
+    },
+    []
+  );
+
+  return { playingKey, play, stop };
+}
+
+/** Lets the sheet be dragged down by its grip, closing it past DISMISS_DRAG. */
+function useDragToClose(sheetRef: React.RefObject<HTMLDivElement | null>, onClose: () => void) {
+  const dragRef = useRef<{ startY: number; dy: number } | null>(null);
+  const [dragging, setDragging] = useState(false);
+
+  const onPointerDown = (event: React.PointerEvent) => {
+    dragRef.current = { startY: event.clientY, dy: 0 };
+    event.currentTarget.setPointerCapture?.(event.pointerId);
+    setDragging(true);
+  };
+  const onPointerMove = (event: React.PointerEvent) => {
+    const drag = dragRef.current;
+    if (!drag) return;
+    const dy = event.clientY - drag.startY;
+    // Pulling up meets resistance; pulling down follows the finger.
+    drag.dy = dy < 0 ? dy / 6 : dy;
+    sheetRef.current?.style.setProperty('--drag', `${drag.dy}px`);
+  };
+  const onPointerUp = () => {
+    const drag = dragRef.current;
+    if (!drag) return;
+    dragRef.current = null;
+    setDragging(false);
+    if (drag.dy > DISMISS_DRAG) onClose();
+    else sheetRef.current?.style.removeProperty('--drag');
+  };
+
+  return { dragging, gripHandlers: { onPointerDown, onPointerMove, onPointerUp, onPointerCancel: onPointerUp } };
+}
+
 export interface RealtimeVoiceSheetProps {
   open: boolean;
   voices: readonly RealtimeVoiceOption[];
@@ -246,41 +315,15 @@ export const RealtimeVoiceSheet: React.FC<RealtimeVoiceSheetProps> = ({
   const { mounted, visible } = usePresence(open, EXIT_MS);
   const trackRef = useRef<HTMLDivElement>(null);
   const sheetRef = useRef<HTMLDivElement>(null);
-  const audioRef = useRef<HTMLAudioElement | null>(null);
   const settleRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const dragRef = useRef<{ startY: number; dy: number } | null>(null);
   const selectedIndex = Math.max(
     0,
     voices.findIndex(voice => voice.id === selectedId)
   );
   const selectedIndexRef = useRef(selectedIndex);
   const [active, setActive] = useState(selectedIndex);
-  const [playingKey, setPlayingKey] = useState<string | null>(null);
-  const [dragging, setDragging] = useState(false);
-
-  const stopSample = useCallback(() => {
-    const audio = audioRef.current;
-    if (!audio) return;
-    audioRef.current = null;
-    audio.pause();
-    setPlayingKey(null);
-    onSamplePlaying?.(false);
-  }, [onSamplePlaying]);
-
-  const playSample = (voice: RealtimeVoiceOption) => {
-    stopSample();
-    if (!voice.sampleUrl) return;
-    const audio = new Audio(voice.sampleUrl);
-    const finish = () => {
-      if (audioRef.current === audio) stopSample();
-    };
-    audio.addEventListener('ended', finish);
-    audio.addEventListener('error', finish);
-    audioRef.current = audio;
-    setPlayingKey(optionKey(voice.id));
-    onSamplePlaying?.(true);
-    void audio.play().catch(finish);
-  };
+  const { playingKey, play: playSample, stop: stopSample } = useVoiceSample(onSamplePlaying);
+  const { dragging, gripHandlers } = useDragToClose(sheetRef, onClose);
 
   useLayoutEffect(() => {
     selectedIndexRef.current = selectedIndex;
@@ -301,7 +344,6 @@ export const RealtimeVoiceSheet: React.FC<RealtimeVoiceSheetProps> = ({
   useEffect(
     () => () => {
       if (settleRef.current) clearTimeout(settleRef.current);
-      audioRef.current?.pause();
     },
     []
   );
@@ -345,28 +387,6 @@ export const RealtimeVoiceSheet: React.FC<RealtimeVoiceSheetProps> = ({
     else choose(index);
   };
 
-  const onGripDown = (event: React.PointerEvent) => {
-    dragRef.current = { startY: event.clientY, dy: 0 };
-    event.currentTarget.setPointerCapture?.(event.pointerId);
-    setDragging(true);
-  };
-  const onGripMove = (event: React.PointerEvent) => {
-    const drag = dragRef.current;
-    if (!drag) return;
-    const dy = event.clientY - drag.startY;
-    // Pulling up meets resistance; pulling down follows the finger.
-    drag.dy = dy < 0 ? dy / 6 : dy;
-    sheetRef.current?.style.setProperty('--drag', `${drag.dy}px`);
-  };
-  const onGripUp = () => {
-    const drag = dragRef.current;
-    if (!drag) return;
-    dragRef.current = null;
-    setDragging(false);
-    if (drag.dy > DISMISS_DRAG) onClose();
-    else sheetRef.current?.style.removeProperty('--drag');
-  };
-
   const current = voices[active];
   const playing = playingKey !== null;
   const waitsForNextCall = callVoiceId !== undefined && current.id !== callVoiceId;
@@ -389,7 +409,7 @@ export const RealtimeVoiceSheet: React.FC<RealtimeVoiceSheetProps> = ({
         data-mode={mode}
         data-dragging={dragging}
       >
-        <Grip onPointerDown={onGripDown} onPointerMove={onGripMove} onPointerUp={onGripUp} onPointerCancel={onGripUp}>
+        <Grip {...gripHandlers}>
           <Handle />
           <Header>
             <CloseButton
