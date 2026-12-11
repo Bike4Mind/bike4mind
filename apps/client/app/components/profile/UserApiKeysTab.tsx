@@ -244,6 +244,8 @@ const MCP_SCOPES: readonly ApiKeyScopeValue[] = MCP_API_KEY_SCOPES.filter(
 const MCP_OPT_IN_LABELS: Record<string, string> = {
   [ApiKeyScope.AI_CHAT]: 'Also use AI chat (chat turns in your notebooks; uses credits)',
   [ApiKeyScope.AI_GENERATE]: 'Also use AI generation (images, video, music and audio; uses credits)',
+  [ApiKeyScope.SKILLS_WRITE]:
+    'Also read and update your skills, and submit new Skill Market versions (others see a version once it passes review)',
 };
 const MCP_EXPOSURE_OPTIONS: { value: ApiKeyExposureCeiling; label: string }[] = [
   { value: 'private', label: 'Private (only you)' },

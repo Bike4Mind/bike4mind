@@ -503,6 +503,7 @@ export const DERIVED_API_KEY_SCOPE_ENDPOINTS: Readonly<Partial<Record<ApiKeyScop
     'GET /api/v1/skills/market/listings/:id',
   ],
   [ApiKeyScope.SKILLS_WRITE]: [
+    'POST /api/mcp',
     'GET|POST /api/skills',
     'GET|PUT|DELETE /api/skills/:id',
     'PUT /api/skills/:id/share',

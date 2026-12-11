@@ -13,6 +13,7 @@ import { chatTools } from './toolsets/chat';
 import { generateTools } from './toolsets/generate';
 import { liveArtifactPrompts, liveArtifactResources, liveArtifactTools } from './toolsets/liveArtifacts';
 import { notebookPrompts, notebookResources, notebookTools } from './toolsets/notebooks';
+import { skillTools } from './toolsets/skills';
 
 /** Every tool the package ships. Add a toolset's tools here. */
 export const ALL_TOOLS: readonly Tool[] = [
@@ -24,6 +25,7 @@ export const ALL_TOOLS: readonly Tool[] = [
   ...lakeTools,
   ...liveArtifactTools,
   ...notebookTools,
+  ...skillTools,
 ];
 export const ALL_RESOURCES: readonly Resource[] = [...liveArtifactResources, ...notebookResources];
 export const ALL_PROMPTS: readonly Prompt[] = [...liveArtifactPrompts, ...notebookPrompts];
