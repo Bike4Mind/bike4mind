@@ -51,6 +51,7 @@ import {
   sandboxPlanFor,
   SANDBOX_DESCRIPTION,
   sandboxFailureNote,
+  looksLikeSandboxFailure,
   sandboxOffered,
   takeSandboxPlan,
   UNSANDBOXED_PROPERTIES,
@@ -1330,11 +1331,22 @@ export const bashExecute: ToolDefinition = {
   },
 };
 
+/** Denial reports normally arrive before the exit does; output that reads like a denial waits longer for one. */
+const DENIAL_SETTLE_MS = 25;
+const DENIAL_EXPECTED_MS = 250;
+
+function denialWait(outcome: { exitCode: number | null; stdout: string; stderr: string }) {
+  if (outcome.exitCode === 0) return { waitMs: 0 };
+  return looksLikeSandboxFailure(outcome)
+    ? { waitMs: DENIAL_EXPECTED_MS, untilDenial: true }
+    : { waitMs: DENIAL_SETTLE_MS };
+}
+
 async function failureNote(
   outcome: { exitCode: number | null; stdout: string; stderr: string },
   watch: DenialWatch | null
 ): Promise<string | null> {
-  const denials = watch ? await watch.finish({ settle: outcome.exitCode !== 0 }) : null;
+  const denials = watch ? await watch.finish(denialWait(outcome)) : null;
   return sandboxFailureNote(outcome, denials);
 }
 

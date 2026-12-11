@@ -1,4 +1,6 @@
-import { execFile, execFileSync } from 'node:child_process';
+import { execFile, execFileSync, type ChildProcess } from 'node:child_process';
+import { EventEmitter } from 'node:events';
+import { PassThrough } from 'node:stream';
 import { existsSync, mkdirSync, readdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -7,7 +9,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mkdtempOutsideTemp } from '../../../../vitest.tempRoot';
 import { commandEnv, launchCommand } from './commandLaunch';
 import { sandboxAvailable } from './sandbox';
-import { DENIAL_TAG_PREFIX, newDenialTag, parseDenialReport, tagDenyRules, watchDenials } from './sandboxDenials';
+import {
+  DenialStream,
+  DENIAL_TAG_PREFIX,
+  newDenialTag,
+  parseDenialReport,
+  tagDenyRules,
+  watchDenials,
+} from './sandboxDenials';
 import { sandboxFailureNote } from './sandboxRouting';
 
 vi.mock('./userPath', () => ({
@@ -84,7 +93,7 @@ describe.skipIf(!sandboxAvailable())('denials of a sandboxed run', () => {
           done({ exitCode: error ? (typeof error.code === 'number' ? error.code : 1) : 0, stdout, stderr })
         );
       });
-      const denials = (await watch?.finish({ settle: outcome.exitCode !== 0 })) ?? null;
+      const denials = (await watch?.finish({ waitMs: outcome.exitCode === 0 ? 0 : 25 })) ?? null;
       return { note: sandboxFailureNote(outcome, denials), denials, output: outcome.stdout + outcome.stderr };
     } finally {
       await launch.cleanup();
@@ -166,4 +175,122 @@ describe.skipIf(!sandboxAvailable())('denials of a sandboxed run', () => {
     },
     60_000
   );
+});
+
+describe('DenialStream', () => {
+  class FakeLog extends EventEmitter {
+    readonly stdout = Object.assign(new PassThrough(), { unref: () => undefined });
+    readonly kill = vi.fn(() => {
+      this.emit('exit', null, 'SIGTERM');
+      return true;
+    });
+    unref(): void {}
+    say(line: string): void {
+      this.stdout.write(`${line}\n`);
+    }
+    report(tag: string, report: string): void {
+      this.say(JSON.stringify({ eventMessage: `${report}\n${tag}` }));
+    }
+  }
+
+  let logs: FakeLog[];
+  let clock: number;
+  const spawnFake = vi.fn(() => {
+    const log = new FakeLog();
+    logs.push(log);
+    queueMicrotask(() => log.say('Filtering the log data using "..."'));
+    return log as unknown as ChildProcess;
+  });
+  const newStream = () => new DenialStream(spawnFake, () => clock);
+  const flush = () => new Promise(resolve => setTimeout(resolve, 0));
+
+  beforeEach(() => {
+    logs = [];
+    clock = 0;
+    spawnFake.mockClear();
+  });
+
+  it('gives each run only the reports bearing its own tag', async () => {
+    const stream = newStream();
+    const first = await stream.watch(`${DENIAL_TAG_PREFIX}1`);
+    const second = await stream.watch(`${DENIAL_TAG_PREFIX}2`);
+    logs[0]?.report(`${DENIAL_TAG_PREFIX}1`, 'Sandbox: mkdir(5) deny(1) file-write-create /a');
+    logs[0]?.report(`${DENIAL_TAG_PREFIX}2`, '3 duplicate report for Sandbox: ls(6) deny(1) file-read-data /b');
+    await flush();
+
+    expect(await first?.finish({ waitMs: 0 })).toEqual([{ operation: 'file-write-create', target: '/a' }]);
+    expect(await second?.finish({ waitMs: 0 })).toEqual([{ operation: 'file-read-data', target: '/b' }]);
+    expect(spawnFake).toHaveBeenCalledTimes(1);
+    stream.stop();
+  });
+
+  it('ends a wait for a denial as soon as one arrives', async () => {
+    const stream = newStream();
+    const watch = await stream.watch(`${DENIAL_TAG_PREFIX}1`);
+    const started = performance.now();
+    const finished = watch?.finish({ waitMs: 5_000, untilDenial: true });
+    logs[0]?.report(`${DENIAL_TAG_PREFIX}1`, 'Sandbox: mkdir(5) deny(1) file-write-create /a');
+
+    expect(await finished).toHaveLength(1);
+    expect(performance.now() - started).toBeLessThan(1_000);
+    stream.stop();
+  });
+
+  it('reports the denials as unknown when the stream ends during the run, and starts a new one after', async () => {
+    const stream = newStream();
+    const watch = await stream.watch(`${DENIAL_TAG_PREFIX}1`);
+    logs[0]?.emit('exit', 1, null);
+
+    expect(await watch?.finish({ waitMs: 0 })).toBeNull();
+    expect(await stream.watch(`${DENIAL_TAG_PREFIX}2`)).not.toBeNull();
+    expect(spawnFake).toHaveBeenCalledTimes(2);
+    stream.stop();
+  });
+
+  it('runs without the stream when it cannot start, and does not retry it on every run', async () => {
+    spawnFake.mockImplementationOnce(() => {
+      throw new Error('spawn failed');
+    });
+    const stream = newStream();
+
+    expect(await stream.watch(`${DENIAL_TAG_PREFIX}1`)).toBeNull();
+    expect(await stream.watch(`${DENIAL_TAG_PREFIX}2`)).toBeNull();
+    expect(spawnFake).toHaveBeenCalledTimes(1);
+
+    clock = 120_000;
+    expect(await stream.watch(`${DENIAL_TAG_PREFIX}3`)).not.toBeNull();
+    stream.stop();
+  });
+
+  it('counts a stream that exits before it starts as failed', async () => {
+    spawnFake.mockImplementationOnce(() => {
+      const log = new FakeLog();
+      logs.push(log);
+      queueMicrotask(() => log.emit('exit', 64, null));
+      return log as unknown as ChildProcess;
+    });
+    const stream = newStream();
+
+    expect(await stream.watch(`${DENIAL_TAG_PREFIX}1`)).toBeNull();
+    expect(await stream.watch(`${DENIAL_TAG_PREFIX}2`)).toBeNull();
+    expect(spawnFake).toHaveBeenCalledTimes(1);
+  });
+
+  it('stops the stream a while after its last run, and at once on stop', async () => {
+    vi.useFakeTimers();
+    try {
+      const stream = newStream();
+      const watch = await stream.watch(`${DENIAL_TAG_PREFIX}1`);
+      watch?.release();
+      expect(logs[0]?.kill).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(60_000);
+      expect(logs[0]?.kill).toHaveBeenCalled();
+
+      await stream.watch(`${DENIAL_TAG_PREFIX}2`);
+      stream.stop();
+      expect(logs[1]?.kill).toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

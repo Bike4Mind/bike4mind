@@ -5,6 +5,7 @@ import {
   networkReason,
   rememberSandboxPlan,
   sandboxFailureNote,
+  isHarmlessDenial,
   nestingReason,
   sandboxPlanFor,
   takeSandboxPlan,
@@ -245,6 +246,11 @@ describe('sandboxFailureNote', () => {
     expect(note).toContain(`- file-write-create ${home}/.local/state/wrapper/slot`);
     expect(note).toContain('another cause');
     expect(note).not.toContain('unsandboxed');
+  });
+
+  it('counts a denial on a tool state folder itself as harmless, but not on a look-alike sibling', () => {
+    expect(isHarmlessDenial({ operation: 'file-write-create', target: `${home}/.local/state` }, home)).toBe(true);
+    expect(isHarmlessDenial({ operation: 'file-write-create', target: `${home}/.local/stateful` }, home)).toBe(false);
   });
 
   it('treats a read of a tool state folder as blocking, since only writes there are harmless', () => {

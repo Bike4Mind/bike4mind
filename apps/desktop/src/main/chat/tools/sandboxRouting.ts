@@ -361,7 +361,7 @@ export function takeSandboxPlan(key: PlanKey, offered: boolean, guardable: boole
   return guardable ? 'guard' : 'none';
 }
 
-/** Used only when the run's denials are unknown (the denial stream could not run): output that may be the sandbox. */
+/** Output that may be the sandbox: the whole test when the run's denials are unknown, else a reason to wait for them. */
 const SANDBOX_SIGNS =
   /Operation not permitted|Could not resolve host|ENOTFOUND|EAI_AGAIN|getaddrinfo|nodename nor servname|Name or service not known|Temporary failure in name resolution|Read-only file system|sandbox/i;
 
@@ -372,7 +372,8 @@ const MAX_LISTED = 8;
 
 export function isHarmlessDenial(denial: SandboxDenial, home: string = homedir()): boolean {
   if (!denial.operation.startsWith('file-write')) return false;
-  return HARMLESS_WRITE_FOLDERS.some(folder => denial.target.startsWith(`${home}/${folder}`));
+  // The trailing slash also counts a denial on the folder itself, such as `mkdir -p` creating it.
+  return HARMLESS_WRITE_FOLDERS.some(folder => `${denial.target}/`.startsWith(`${home}/${folder}`));
 }
 
 function listDenials(denials: readonly SandboxDenial[]): string {
@@ -383,8 +384,12 @@ function listDenials(denials: readonly SandboxDenial[]): string {
   return lines.join('\n');
 }
 
+export function looksLikeSandboxFailure(outcome: { stdout: string; stderr: string }): boolean {
+  return SANDBOX_SIGNS.test(outcome.stderr) || SANDBOX_SIGNS.test(outcome.stdout);
+}
+
 function guessedNote(outcome: { stdout: string; stderr: string }): string | null {
-  if (!SANDBOX_SIGNS.test(outcome.stderr) && !SANDBOX_SIGNS.test(outcome.stdout)) return null;
+  if (!looksLikeSandboxFailure(outcome)) return null;
   return [
     'This command ran in the macOS sandbox, which may be what stopped it: it can write only inside the',
     'shared folders, their git folders and the temp folder, has no network beyond this computer, and',
