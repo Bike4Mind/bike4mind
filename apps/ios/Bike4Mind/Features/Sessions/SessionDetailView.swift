@@ -92,7 +92,6 @@ private struct ChatScreen: View {
       .onDisappear {
         model.stop()
         exportTask?.cancel()
-        exportTask = nil
       }
       .onChange(of: model.turns) { _, turns in
         services.chatTurnsChanged(sessionID: session.id, title: title, turns: turns)
