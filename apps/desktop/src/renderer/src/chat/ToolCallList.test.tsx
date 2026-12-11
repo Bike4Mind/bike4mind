@@ -1271,17 +1271,77 @@ describe('toolRows', () => {
 
 describe('why an approval card asks', () => {
   const why = (html: string) =>
-    [...html.matchAll(/data-testid="chat-tool-approval-why" data-by="([a-z]+)"/g)].map(match => match[1]);
+    [...html.matchAll(/data-testid="chat-tool-approval-why" data-by="([a-z-]+)"/g)].map(match => match[1]);
 
   it.each([
-    ['judge', 'AI check', 'Pushes to a remote you did not ask to update.'],
     ['floor', 'Always asks', 'It cannot be undone, so it is asked every time.'],
-    ['unchecked', 'Not checked', "Couldn't check this automatically."],
+    ['ask-rule', 'Your rule', 'Asked because of the rule Bash(git push *).'],
+    ['loop', 'Repeated call', 'Asked because the same call was repeated 3 times in a row.'],
+    ['escape', 'Leaves the sandbox', 'Runs outside the sandbox.'],
+    ['identity', 'Signed-in site', 'Acts as you on a site you are signed in to.'],
   ] as const)('tags a %s reason as "%s"', (by, tag, reason) => {
     const html = markup([awaiting({ approvalWhy: { by, reason } })]);
     expect(why(html)).toEqual([by]);
     expect(html).toContain(tag);
     expect(html).toContain(reason.replace("'", '&#x27;'));
+  });
+
+  describe('the chat option on a card', () => {
+    const optionLabels = async (call: ChatToolCall): Promise<string[]> => {
+      const container = document.createElement('div');
+      document.body.appendChild(container);
+      const root = createRoot(container);
+      try {
+        await act(async () => root.render(<ToolCallList calls={[call]} onRespond={() => {}} />));
+        await act(async () =>
+          document.querySelector<HTMLElement>('[data-testid="chat-tool-approval-options-btn"]')!.click()
+        );
+        return [...document.querySelectorAll('[data-testid="chat-tool-approval-options-menu"] [role="menuitem"]')].map(
+          item => item.textContent ?? ''
+        );
+      } finally {
+        act(() => root.unmount());
+        container.remove();
+      }
+    };
+    const shellCall = (overrides: Partial<ChatToolCall> = {}) =>
+      awaiting({ name: 'bash_execute', input: { command: 'git push --force' }, ...overrides });
+    const floor = { by: 'floor', reason: 'It force-pushes.' } as const;
+
+    it('says an always-ask shell card covers the exact command', async () => {
+      expect(await optionLabels(shellCall({ approvalWhy: floor }))).toEqual(['Allow this exact command in this chat']);
+    });
+
+    it('says an always-ask card for another tool covers the exact call', async () => {
+      const call = awaiting({ name: 'session_delete', approvalWhy: floor });
+      expect(await optionLabels(call)).toEqual(['Allow this exact call in this chat']);
+    });
+
+    it('keeps "Allow in this chat" on a card any other step raised, and on one the mode raised', async () => {
+      expect(await optionLabels(shellCall())).toEqual(['Allow in this chat']);
+      expect(await optionLabels(shellCall({ approvalWhy: { by: 'loop', reason: 'Repeated.' } }))).toEqual([
+        'Allow in this chat',
+      ]);
+    });
+  });
+
+  it.each(['ask-rule', 'loop', 'escape', 'identity'] as const)(
+    'shows a %s reason once when the detail repeats it exactly',
+    by => {
+      const reason = 'Asked because of the rule Bash(touch:*).';
+      const html = markup([awaiting({ approvalDetail: `touch made.txt\n\n${reason}`, approvalWhy: { by, reason } })]);
+      expect(html.split(reason).length - 1).toBe(1);
+    }
+  );
+
+  it('keeps a detail paragraph that says more than the chip line', () => {
+    const reason = 'Runs outside the sandbox.';
+    const longer = 'Runs outside the sandbox. It needs the network to install a package.';
+    const html = markup([
+      awaiting({ approvalDetail: `brew install jq\n\n${longer}`, approvalWhy: { by: 'escape', reason } }),
+    ]);
+    expect(html).toContain(longer);
+    expect(html).toContain('chat-tool-approval-why');
   });
 
   it('draws no line for a card the approval mode alone raised', () => {
@@ -1348,7 +1408,7 @@ describe('the batched approval card', () => {
   const click = (testId: string) => act(() => query(testId)[0].click());
 
   it('groups two or more plain cards into one, with each call and its why line', () => {
-    render([shell('a', { approvalWhy: { by: 'judge', reason: 'Pushes somewhere.' } }), shell('b')]);
+    render([shell('a', { approvalWhy: { by: 'ask-rule', reason: 'Pushes somewhere.' } }), shell('b')]);
     expect(query('chat-tool-approval-batch')).toHaveLength(1);
     expect(query('chat-tool-approval')).toHaveLength(0);
     expect(query('chat-tool-approval-batch-item')).toHaveLength(2);

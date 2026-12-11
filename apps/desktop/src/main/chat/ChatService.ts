@@ -402,7 +402,8 @@ import { describeToolInput, summarizeToolInput, type ApprovalLog } from './permi
 import type { ApprovalReasonCode, CodedReason } from './permissions/approvalReasons';
 import type { McpToolHints } from '@bike4mind/mcp';
 import { FLOOR_ASK_PREFIX } from './permissions/hardFloor';
-import { askedParts, type Decision, type DecisionStep } from './permissions/decide';
+import { askedParts, type Decision, type DecisionStep, type Effect } from './permissions/decide';
+import { askedForOf, chipOf, effectSentence, type LoggedPart, loggedParts } from './permissions/approvalWhy';
 import { type CallDecision, decideCall } from './permissions/decideCall';
 import { resolveSubject } from './permissions/resolveSubject';
 import {
@@ -7581,6 +7582,7 @@ export class ChatService {
             patterns: gated.patterns,
             askedFor: gated.askedFor ?? (tool.interactive ? ['interactive'] : undefined),
             reasonCodes: gated.reasonCodes,
+            parts: gated.parts,
             mcpHints: tool.mcpHints,
             sandboxed: gated.sandboxed,
             sandboxRoute: gated.sandboxRoute,
@@ -9811,6 +9813,7 @@ export class ChatService {
       patterns: readonly string[] | undefined;
       askedFor: readonly ApprovalReasonCode[] | undefined;
       reasonCodes: readonly ApprovalReasonCode[] | undefined;
+      parts?: readonly LoggedPart[];
       mcpHints?: McpToolHints;
       sandboxed?: boolean;
       sandboxRoute?: SandboxRoute;
@@ -9842,6 +9845,7 @@ export class ChatService {
           : {}),
         ...(askedFor ? { askedFor: [...askedFor] } : {}),
         ...(reasonCodes && reasonCodes.length > 0 ? { reasonCodes: [...reasonCodes] } : {}),
+        ...(details.parts && details.parts.length > 0 ? { parts: [...details.parts] } : {}),
         ...(details.mcpHints ? { mcpHints: details.mcpHints } : {}),
         ...(details.sandboxed !== undefined ? { sandboxed: details.sandboxed } : {}),
         ...(details.sandboxRoute ? { sandboxRoute: details.sandboxRoute } : {}),
@@ -10016,6 +10020,7 @@ export class ChatService {
     const intrinsicAllowOnce = prompt.allowOnce;
     // A script decided part by part shows a card for only the parts that are asked.
     const { perPart } = decided;
+    const loggedDecision = loggedParts(decision);
 
     if (decision.verdict === 'allow') {
       const allowed = allowedBy(decided, prompt, mode);
@@ -10033,6 +10038,7 @@ export class ChatService {
           mode,
           patterns,
           reasonCodes,
+          parts: loggedDecision,
           sandboxed,
           sandboxRoute,
         };
@@ -10040,7 +10046,6 @@ export class ChatService {
     }
     const asked: AskedCard = perPart ? narrowToParts(prompt, subject, decision) : { prompt, subject };
 
-    const approvalWhy: ChatToolCall['approvalWhy'] = floorHeld ? { by: 'floor', reason: floorStops[0][1] } : undefined;
     const askedAlways = asked.prompt.always;
     // On a floor card "Allow in this chat" covers only this exact call (decide.ts COVER), so the card
     // offers no command pattern or shape it could never honour; folder grants still apply.
@@ -10059,6 +10064,12 @@ export class ChatService {
       ...(outsideReason ? [['outside-folders', outsideReason] as const] : []),
     ];
     const askedReasons = askedGateReasons.map(([, reason]) => reason);
+    const approvalWhy = whyOfCard(decision, mode, floorHeld, {
+      floor: floorStops[0]?.[1],
+      askRule: askedByRule ?? undefined,
+      loop: LOOP_ASK_REASON,
+      prompt,
+    });
     // Full access asks only at its own stops; naming the stop keeps such a card from reading as
     // a mode that never applied. The card gains only a stop the tool's detail does not already say.
     // A hard-floor card names the floor in every mode instead of the mode's own stops.
@@ -10077,21 +10088,17 @@ export class ChatService {
     const toolStopped =
       prompt.irreversible === true || decision.parts.some(part => part.verdict === 'ask' && part.step === 'mode');
     const modeStop = floorHeld ? null : modeAskReason(mode, toolStopped, prompt, asked.prompt, askedReasons.length);
-    const askedFor: ApprovalReasonCode[] = [
-      ...new Set([
-        ...askedGateReasons.map(([code]) => code),
-        ...floorStops.map(([code]) => code),
-        ...(modeStop?.codes ?? []),
-        ...(prompt.irreversible || !prompt.reasons?.length
-          ? codedFullAccessStops.map(([code]) => code)
-          : stoppingFullCodes(prompt, codedFullAccessStops)),
-      ]),
-    ];
+    const askedFor = askedForOf(
+      decision,
+      mode,
+      prompt,
+      floorStops.map(([code]) => code)
+    );
     const askedBecause =
       [
         ...askedReasons,
         ...(floorHeld ? [`${FLOOR_ASK_PREFIX} ${floorReasons.join(' ')}`] : []),
-        ...(modeStop ? [modeStop.text] : []),
+        ...(modeStop ? [modeStop] : []),
         ...(fullAccessStops.length > 0 ? [`${FULL_ACCESS_ASK_PREFIX} ${loggedFullAccessExplanation}`] : []),
       ].join(' ') || undefined;
     // The tool's reasons plus this gate's own, so no reason to ask leaves the call looking quick.
@@ -10293,6 +10300,7 @@ export class ChatService {
         patterns,
         askedFor: askedForCard,
         reasonCodes,
+        parts: loggedDecision,
         sandboxed,
         sandboxRoute,
       };
@@ -10317,6 +10325,7 @@ export class ChatService {
         patterns,
         askedFor: askedForCard,
         reasonCodes,
+        parts: loggedDecision,
         sandboxed,
         sandboxRoute,
       };
@@ -10329,6 +10338,7 @@ export class ChatService {
       patterns,
       askedFor: askedForCard,
       reasonCodes,
+      parts: loggedDecision,
       sandboxed,
       sandboxRoute,
     };
@@ -12030,6 +12040,8 @@ interface ApprovalOutcome {
   askedFor?: ApprovalReasonCode[];
   /** Every reason code the tool's prompt carried, whether or not it stopped the call. For the approval log. */
   reasonCodes?: ApprovalReasonCode[];
+  /** What the kernel decided for each part of the call. For the approval log. */
+  parts?: LoggedPart[];
   /** Set for a shell command when the sandbox setting is on: whether it was routed into the sandbox. For the approval log. */
   sandboxed?: boolean;
   sandboxRoute?: SandboxRoute;
@@ -12064,7 +12076,7 @@ const ASK_MODE_REASON = 'Asked because the conversation is in Ask mode, which as
  * Why 'auto' or 'ask' showed a card beyond the gate's own reasons, so every recorded ask names one.
  * 'auto' names the tool's checks whenever the tool stopped the mode; with no gate reason and no tool
  * flag it still names what is left (a part the mode does not cover). Null in Full access, which
- * `fullAccessStopReasons` explains.
+ * `fullAccessStopReasons` explains. Text only: the codes come from the decision (approvalWhy.ts askedForOf).
  */
 function modeAskReason(
   mode: ChatApprovalMode,
@@ -12072,38 +12084,21 @@ function modeAskReason(
   prompt: ApprovalPrompt,
   shown: ApprovalPrompt,
   gateReasons: number
-): { text: string; codes: ApprovalReasonCode[] } | null {
+): string | null {
   if (mode === 'full') return null;
-  if (mode === 'ask') return gateReasons > 0 ? null : { text: ASK_MODE_REASON, codes: ['ask-mode'] };
+  if (mode === 'ask') return gateReasons > 0 ? null : ASK_MODE_REASON;
   if (!toolStopped && gateReasons > 0) return null;
   const source = shown.reasons?.length ? shown : prompt;
   const reasons = source.reasons ?? [];
-  if (reasons.length > 0) {
-    const stopping = stoppingCodes(source, 'auto');
-    const fallback: ApprovalReasonCode = toolStopped ? 'tool-asks-in-auto' : 'part-undecided';
-    return {
-      text: `${AUTO_ASK_PREFIX} ${reasons.join(' ')}`,
-      codes: stopping.length > 0 ? stopping : [fallback],
-    };
-  }
+  if (reasons.length > 0) return `${AUTO_ASK_PREFIX} ${reasons.join(' ')}`;
   return toolStopped
-    ? { text: `${AUTO_ASK_PREFIX} this tool asks before each run in this mode.`, codes: ['tool-asks-in-auto'] }
-    : { text: `${AUTO_ASK_PREFIX} a part of this call needs a decision of its own.`, codes: ['part-undecided'] };
+    ? `${AUTO_ASK_PREFIX} this tool asks before each run in this mode.`
+    : `${AUTO_ASK_PREFIX} a part of this call needs a decision of its own.`;
 }
 
 /** One code per entry of `prompt.reasons`; a reason a tool left uncoded counts as `unknown`. */
 function reasonCodesOf(prompt: ApprovalPrompt): ApprovalReasonCode[] {
   return (prompt.reasons ?? []).map((_, index) => prompt.reasonCodes?.[index] ?? 'unknown');
-}
-
-/**
- * The codes among a prompt's reasons that stop the mode, for `askedFor`; the rest is card context.
- * A prompt that does not say which stop (`stopCodes` unset) has every reason code count.
- */
-function stoppingCodes(prompt: ApprovalPrompt, mode: 'auto' | 'full'): ApprovalReasonCode[] {
-  const codes = reasonCodesOf(prompt);
-  const stops = prompt.stopCodes?.[mode];
-  return stops ? codes.filter(code => stops.includes(code)) : codes;
 }
 
 /**
@@ -12115,13 +12110,6 @@ function fullAccessStopReasons(prompt: ApprovalPrompt): CodedReason[] {
   if (!prompt.reasons?.length) return [['tool-asks-in-full', 'This tool asks in every mode, Full access included.']];
   const codes = reasonCodesOf(prompt);
   return prompt.reasons.map((reason, index) => [codes[index], reason]);
-}
-
-/** The Full access stop codes that name a reason the tool says stops Full access; the generic code when none does. */
-function stoppingFullCodes(prompt: ApprovalPrompt, stops: readonly CodedReason[]): ApprovalReasonCode[] {
-  if (stops.length === 0) return [];
-  const stopping = stoppingCodes(prompt, 'full');
-  return stopping.length > 0 ? stopping : ['tool-asks-in-full'];
 }
 
 /** An "always" scope without its command patterns or shape: what a floor card may still remember. */
@@ -12250,10 +12238,36 @@ interface AskedCard {
   parts?: { text: string; reason?: string }[];
 }
 
-const shownPart = (part: ApprovalPart): { text: string; reason?: string } => ({
-  text: part.words ?? part.text,
-  ...(part.ask ? { reason: part.ask.reason } : {}),
-});
+/** A part's own reason, else the sentence for the effect that stopped it. */
+const shownPart = (part: ApprovalPart, effect?: Effect): { text: string; reason?: string } => {
+  const reason = part.ask?.reason ?? effectSentence(effect);
+  return { text: part.words ?? part.text, ...(reason ? { reason } : {}) };
+};
+
+/** The chip and its sentence for a card: the deciding step's, from the reasons this gate already worded. */
+function whyOfCard(
+  decision: Decision,
+  mode: ChatApprovalMode,
+  floorHeld: boolean,
+  reasons: { floor?: string; askRule?: string; loop: string; prompt: ApprovalPrompt }
+): ChatToolCall['approvalWhy'] {
+  const by = chipOf(decision, mode, floorHeld);
+  if (!by) return undefined;
+  const promptReason = (code: ApprovalReasonCode): string | undefined =>
+    reasons.prompt.reasons?.[reasons.prompt.reasonCodes?.indexOf(code) ?? -1];
+  switch (by) {
+    case 'floor':
+      return { by, reason: reasons.floor ?? 'Asked in every approval mode.' };
+    case 'ask-rule':
+      return { by, reason: reasons.askRule ?? 'Asked because of a rule you saved.' };
+    case 'loop':
+      return { by, reason: reasons.loop };
+    case 'escape':
+      return { by, reason: promptReason('sandbox-escape') ?? 'Runs outside the sandbox.' };
+    case 'identity':
+      return { by, reason: promptReason('signed-in-site') ?? 'Acts as you on a site you are signed in to.' };
+  }
+}
 
 /** The card for only the parts `decide` asks about: its "always" answers, and any rule saved from it, cover just those. */
 function narrowToParts(prompt: ApprovalPrompt, subject: PermissionSubject, decision: Decision): AskedCard {
@@ -12262,20 +12276,25 @@ function narrowToParts(prompt: ApprovalPrompt, subject: PermissionSubject, decis
   const askedIndexes = new Set(
     asked.flatMap(part => (part.kind === 'command' && part.index !== undefined ? [part.index] : []))
   );
-  const uncovered = always.commands.filter((_, index) => askedIndexes.has(index));
+  const uncovered = always.commands.flatMap((command, index) => (askedIndexes.has(index) ? [{ command, index }] : []));
+  const effectAt = new Map(
+    asked.flatMap(part =>
+      part.kind === 'command' && part.index !== undefined ? [[part.index, part.effect] as const] : []
+    )
+  );
   const directories = asked.filter(part => part.kind === 'folder').map(part => part.id);
   const commands = subject.shell?.commands.filter((_, index) => askedIndexes.has(index));
   const { askInFull: _full, ...rest } = prompt;
   return {
     prompt: {
       ...rest,
-      always: { ...always, commands: uncovered, directories },
+      always: { ...always, commands: uncovered.map(entry => entry.command), directories },
     },
     subject: subject.shell
       ? { ...subject, shell: { ...subject.shell, commands: commands ?? [], directories } }
       : subject,
-    ...(uncovered.length > 0 && (always.commands.length > 1 || uncovered.some(part => part.ask))
-      ? { parts: uncovered.map(shownPart) }
+    ...(uncovered.length > 0 && (always.commands.length > 1 || uncovered.some(({ command }) => command.ask))
+      ? { parts: uncovered.map(({ command, index }) => shownPart(command, effectAt.get(index))) }
       : {}),
   };
 }
