@@ -1,6 +1,17 @@
-import { mkdir, realpath, stat } from 'node:fs/promises';
+import { mkdir, readFile, realpath, rename, rm, stat } from 'node:fs/promises';
 import { join, sep } from 'node:path';
 import { syncRunAssets } from './starter';
+import {
+  assertStillFormat,
+  isStillComposition,
+  pngSize,
+  readStillLayout,
+  snapshotFileName,
+  STILL_SIZE,
+  stillFrameTimes,
+  type StillAspect,
+  type StillFormat,
+} from './stills';
 import { hyperframesArgs, type ExecFn, type Toolchain } from './toolchain';
 import { ffprobeDurationMs } from './voice';
 import { checkVoiceCoverage } from './voiceCoverage';
@@ -15,6 +26,7 @@ const MAX_DURATION_MS = 25_500;
 const VIDEO_BITRATE = '3500k';
 const CHECK_TIMEOUT_MS = 300_000;
 const RENDER_TIMEOUT_MS = 600_000;
+const SNAPSHOT_TIMEOUT_MS = 300_000;
 const PROBE_TIMEOUT_MS = 60_000;
 const ISSUE_LIMIT = 20;
 const STDERR_TAIL_LINES = 40;
@@ -122,7 +134,14 @@ async function runHyperframesCheck(
   }
 }
 
-/** syncRunAssets, then the narration gate (voiceCoverage.ts), then `hyperframes check`; the gate is cheaper. */
+async function readComposition(compositionDir: string): Promise<string> {
+  return readFile(join(compositionDir, 'index.html'), 'utf8');
+}
+
+/**
+ * syncRunAssets, then the narration gate (voiceCoverage.ts), then `hyperframes check`; the gate is cheaper.
+ * A still composition (stills.ts) has no narration, so it gets its layout checked in place of the gate.
+ */
 async function runCheck(
   toolchain: Toolchain,
   exec: ExecFn,
@@ -131,13 +150,16 @@ async function runCheck(
   signal: AbortSignal
 ): Promise<void> {
   await syncRunAssets(root, compositionDir);
-  await checkVoiceCoverage(compositionDir, ffprobeDurationMs(toolchain, exec), signal);
+  const html = await readComposition(compositionDir);
+  if (isStillComposition(html)) readStillLayout(html);
+  else await checkVoiceCoverage(compositionDir, ffprobeDurationMs(toolchain, exec), signal);
   await runHyperframesCheck(toolchain, exec, root, compositionDir, signal);
 }
 
 /**
  * Copies the run's assets into the composition (see syncRunAssets), refuses it unless the narration covers the
- * video (checkVoiceCoverage) and runs `hyperframes check` on it; throws naming the problems. Renders nothing.
+ * video (checkVoiceCoverage) or, for stills, unless its layout is a still one, and runs `hyperframes check` on
+ * it; throws naming the problems. Renders nothing.
  */
 export async function checkComposition(
   toolchain: Toolchain,
@@ -166,6 +188,10 @@ export async function renderCut(toolchain: Toolchain, exec: ExecFn, input: Rende
   const stem = FILE_STEM[input.aspect];
   if (stem === undefined) throw new Error(`Refused: unknown aspect ${String(input.aspect)}.`);
   const { root, compositionDir } = await containedPaths(input);
+  // A still has no narration, so rendering it would skip the voice gate; it is snapshotted instead.
+  if (isStillComposition(await readComposition(compositionDir))) {
+    throw new Error('Refused: this composition is marked as stills; export it with marketing_snapshot.');
+  }
   const outDir = join(root, 'out');
   await mkdir(outDir, { recursive: true });
   const videoPath = join(outDir, `${stem}.mp4`);
@@ -214,4 +240,90 @@ export async function renderCut(toolchain: Toolchain, exec: ExecFn, input: Rende
   );
 
   return { videoPath, posterPath, durationMs, bytes: (await stat(videoPath)).size };
+}
+
+export interface SnapshotStillsInput extends CheckCompositionInput {
+  format: StillFormat;
+  /** Runs once the check has passed, right before the snapshot starts; a throw stops it. */
+  beforeSnapshot?: () => void;
+}
+
+export interface SnapshotStill {
+  path: string;
+  /** 0-based frame position; set on carousel frames only. */
+  order?: number;
+  width: number;
+  height: number;
+  bytes: number;
+}
+
+export interface SnapshotStills {
+  format: StillFormat;
+  aspect: StillAspect;
+  stills: SnapshotStill[];
+}
+
+const STILL_STEM: Record<StillAspect, string> = { '1:1': '1x1', '4:5': '4x5' };
+
+/**
+ * Checks a still composition (layout, then `hyperframes check`) and exports one PNG per frame with
+ * `hyperframes snapshot`, which captures exact instants and renders no video. Files land in
+ * `<runFolder>/out/<format>-<aspect>[-<frame>].png`; only the composition directory comes from the caller.
+ */
+export async function snapshotStills(
+  toolchain: Toolchain,
+  exec: ExecFn,
+  input: SnapshotStillsInput
+): Promise<SnapshotStills> {
+  const { root, compositionDir } = await containedPaths(input);
+  const layout = readStillLayout(await readComposition(compositionDir));
+  assertStillFormat(layout, input.format);
+  const { signal } = input;
+
+  await runCheck(toolchain, exec, root, compositionDir, signal);
+  input.beforeSnapshot?.();
+
+  const outDir = join(root, 'out');
+  const stem = `${input.format}-${STILL_STEM[layout.aspect]}`;
+  const scratch = join(outDir, `.snapshot-${stem}`);
+  await rm(scratch, { recursive: true, force: true });
+  await mkdir(scratch, { recursive: true });
+  const times = stillFrameTimes(layout.frames);
+  await run(
+    exec,
+    toolchain,
+    'hyperframes snapshot',
+    'npx',
+    hyperframesArgs([
+      'snapshot',
+      compositionDir,
+      '--at',
+      times.join(','),
+      '--no-end',
+      '--keep',
+      '--output',
+      scratch,
+      '--json',
+    ]),
+    { cwd: root, timeoutMs: SNAPSHOT_TIMEOUT_MS, signal }
+  );
+
+  const expected = STILL_SIZE[layout.aspect];
+  const carousel = input.format === 'carousel';
+  const stills: SnapshotStill[] = [];
+  for (const [index, seconds] of times.entries()) {
+    const from = join(scratch, snapshotFileName(seconds));
+    const bytes = await readFile(from).catch(() => null);
+    if (bytes === null) throw new Error(`hyperframes snapshot wrote no still for ${seconds} s.`);
+    const size = pngSize(bytes);
+    if (size?.width !== expected.width || size.height !== expected.height) {
+      const got = size ? `${size.width}x${size.height}` : 'not a PNG';
+      throw new Error(`The still at ${seconds} s is ${got}; it must be ${expected.width}x${expected.height}.`);
+    }
+    const path = join(outDir, carousel ? `${stem}-${index + 1}.png` : `${stem}.png`);
+    await rename(from, path);
+    stills.push({ path, ...(carousel ? { order: index } : {}), ...size, bytes: bytes.length });
+  }
+  await rm(scratch, { recursive: true, force: true });
+  return { format: input.format, aspect: layout.aspect, stills };
 }

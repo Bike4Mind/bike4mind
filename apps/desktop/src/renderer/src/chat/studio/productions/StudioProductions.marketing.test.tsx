@@ -453,7 +453,7 @@ describe('StudioProductions with product marketing', () => {
       otherClipCount: 0,
       brief: {},
       brandKit: { colors: [], productFileIds: [], characters: [] },
-      deliverables: [{ aspectRatio: '9:16', fileId: 'a'.repeat(24), durationMs: 18_000 }],
+      deliverables: [{ kind: 'video', aspectRatio: '9:16', fileId: 'a'.repeat(24), durationMs: 18_000 }],
     });
     const storyApi = () => ({
       ...fakeProductionsApi(),

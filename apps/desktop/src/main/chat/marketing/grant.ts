@@ -23,6 +23,7 @@ export const MARKETING_TOOL_NAMES = [
   'marketing_music',
   'marketing_check',
   'marketing_render',
+  'marketing_snapshot',
   'marketing_save_draft',
   'marketing_finish_run',
 ] as const;

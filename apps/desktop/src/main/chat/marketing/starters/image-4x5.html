@@ -1,0 +1,141 @@
+<!doctype html>
+<!--
+  Image post starter, 4:5 (1080x1350): one framed screenshot with a short headline, exported
+  as a single PNG by marketing_snapshot (format "image"). Keep the root's data-post="still",
+  data-composition-id, data-width, data-height and data-duration="1" (one frame), and the
+  window.__timelines registration at the end. A still has no narration, captions or music.
+
+  Layers, back to front: background, screenshot frame (z-index 1), text (z-index 10). Text never
+  sits on the screenshot: the headline lives above the frame, the footer below it. Keep the
+  headline to one line of at most about 8 words, so it reads at a glance in a feed.
+
+  Replace the screenshot src with a real capture, for example screens/<name>-1920x1080.png, and
+  the kicker, headline, footer and brand values below with the plan's own. Assets are referenced
+  only from inside this folder (screens/...), never with "../".
+-->
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=1080, height=1350" />
+    <script src="https://cdn.jsdelivr.net/npm/gsap@3.15.0/dist/gsap.min.js"></script>
+    <style>
+      :root {
+        --brand-background: #0b1220;
+        --brand-ink: #ffffff;
+        --brand-muted: #b8c2d6;
+        --brand-accent: #4cc2ff;
+        --brand-font: 'Helvetica Neue', Arial, sans-serif;
+      }
+      * {
+        margin: 0;
+        padding: 0;
+        box-sizing: border-box;
+      }
+      html,
+      body {
+        width: 1080px;
+        height: 1350px;
+        overflow: hidden;
+        background: var(--brand-background);
+      }
+      #root {
+        position: relative;
+        width: 1080px;
+        height: 1350px;
+        overflow: hidden;
+        background: var(--brand-background);
+        color: var(--brand-ink);
+        font-family: var(--brand-font);
+      }
+      .clip {
+        position: absolute;
+        inset: 0;
+      }
+      .post-text {
+        position: absolute;
+        z-index: 10;
+        left: 90px;
+        right: 90px;
+        top: 80px;
+        height: 220px;
+        display: flex;
+        flex-direction: column;
+        justify-content: flex-end;
+        gap: 18px;
+      }
+      .post-kicker {
+        font-size: 34px;
+        letter-spacing: 0.12em;
+        text-transform: uppercase;
+        color: var(--brand-accent);
+      }
+      .post-headline {
+        font-size: 68px;
+        font-weight: 800;
+        line-height: 1.06;
+      }
+      .shot-frame {
+        position: absolute;
+        z-index: 1;
+        left: 60px;
+        right: 60px;
+        top: 330px;
+        height: 880px;
+        overflow: hidden;
+        border-radius: 28px;
+        background: #1c2638;
+      }
+      .shot {
+        display: block;
+        width: 100%;
+        height: 100%;
+        object-fit: cover;
+        object-position: top center;
+      }
+      .post-footer {
+        position: absolute;
+        z-index: 10;
+        left: 90px;
+        right: 90px;
+        top: 1250px;
+        display: flex;
+        justify-content: space-between;
+        font-size: 30px;
+        font-weight: 700;
+        color: var(--brand-muted);
+      }
+    </style>
+  </head>
+  <body>
+    <div
+      id="root"
+      data-post="still"
+      data-composition-id="main"
+      data-start="0"
+      data-duration="1"
+      data-width="1080"
+      data-height="1350"
+    >
+      <section id="frame-1" class="clip" data-start="0" data-duration="1" data-track-index="0">
+        <div class="post-text">
+          <div class="post-kicker">New in Product name</div>
+          <h1 class="post-headline">The one-line headline</h1>
+        </div>
+        <div class="shot-frame">
+          <img class="shot" alt="" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='1920' height='1080'%3E%3Crect width='1920' height='1080' fill='%23d9dee7'/%3E%3C/svg%3E" />
+        </div>
+        <div class="post-footer">
+          <span>Product name</span>
+          <span>product.example</span>
+        </div>
+      </section>
+    </div>
+    <script>
+      // Stills hold still: the timeline only exists because the runtime needs one registered.
+      const tl = gsap.timeline({ paused: true });
+      window.__timelines = window.__timelines || {};
+      window.__timelines['main'] = tl;
+      tl.seek(0);
+    </script>
+  </body>
+</html>

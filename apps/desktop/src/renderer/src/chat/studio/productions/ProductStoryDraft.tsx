@@ -6,7 +6,12 @@ import CircularProgress from '@mui/joy/CircularProgress';
 import Stack from '@mui/joy/Stack';
 import Textarea from '@mui/joy/Textarea';
 import Typography from '@mui/joy/Typography';
-import type { StudioDeliverable, StudioReviewStatus, StudioSocialCopy } from '@bike4mind/common';
+import type {
+  StudioDeliverable,
+  StudioImageDeliverable,
+  StudioReviewStatus,
+  StudioSocialCopy,
+} from '@bike4mind/common';
 import type { MarketingApi } from '@shared/marketing';
 import type { ProductionDetail, ProductionsApi } from '@shared/productions';
 import { ipcErrorDetail } from '../../ipcErrorDetail';
@@ -23,7 +28,25 @@ const PLATFORMS: ReadonlyArray<{ key: keyof StudioSocialCopy; label: string }> =
 /** 9:16 first: it is the primary cut. */
 const ASPECT_ORDER: ReadonlyArray<StudioDeliverable['aspectRatio']> = ['9:16', '16:9'];
 
+/** 1:1 first for a single image post, then 4:5. */
+const STILL_ASPECT_ORDER: ReadonlyArray<StudioDeliverable['aspectRatio']> = ['1:1', '4:5'];
+
 const aspectTestId = (aspectRatio: string) => aspectRatio.replace(':', 'x');
+
+const cssAspect = (aspectRatio: string) => aspectRatio.replace(':', ' / ');
+
+/** `preferred` aspects first, then any other in stored order: an unexpected aspect is shown, never dropped. */
+function byAspect<Deliverable extends StudioDeliverable>(
+  deliverables: readonly Deliverable[],
+  preferred: ReadonlyArray<StudioDeliverable['aspectRatio']>
+): Deliverable[] {
+  return [
+    ...preferred.flatMap(aspectRatio => deliverables.filter(deliverable => deliverable.aspectRatio === aspectRatio)),
+    ...deliverables.filter(deliverable => !preferred.includes(deliverable.aspectRatio)),
+  ];
+}
+
+const isImage = (deliverable: StudioDeliverable): deliverable is StudioImageDeliverable => deliverable.kind === 'image';
 
 const humanize = (value: string) => value.replace(/[-_]/g, ' ');
 
@@ -105,6 +128,122 @@ function DeliverablePlayer({
   );
 }
 
+/** One finished still: an image post at one aspect, or one carousel frame. */
+function StillTile({
+  productions,
+  deliverable,
+  label,
+  testId,
+}: {
+  productions: Pick<ProductionsApi, 'media'>;
+  deliverable: StudioImageDeliverable;
+  label: string;
+  testId: string;
+}) {
+  const image = useRenderMedia(productions, deliverable.fileId);
+
+  return (
+    <Stack
+      spacing={0.75}
+      sx={{ minWidth: 0, width: { xs: '100%', md: 240 }, flex: { md: '0 0 auto' } }}
+      data-testid={testId}
+    >
+      <Typography level="body-xs" sx={{ color: studioColor('text-muted') }}>
+        {label}
+      </Typography>
+      {image.status === 'ready' ? (
+        <Box
+          component="img"
+          src={image.media.url}
+          alt={label}
+          sx={{
+            display: 'block',
+            width: '100%',
+            aspectRatio: cssAspect(deliverable.aspectRatio),
+            objectFit: 'contain',
+            borderRadius: studioRadius('md'),
+            bgcolor: studioColor('sunken'),
+          }}
+          data-testid={`${testId}-image`}
+        />
+      ) : image.status === 'error' ? (
+        <Stack direction="row" spacing={1} alignItems="center">
+          <Typography level="body-sm" sx={{ color: studioColor('danger') }}>
+            {image.message}
+          </Typography>
+          <Button size="sm" variant="plain" color="neutral" onClick={image.retry}>
+            Retry
+          </Button>
+        </Stack>
+      ) : (
+        <Stack direction="row" spacing={1} alignItems="center" data-testid={`${testId}-loading`}>
+          <CircularProgress size="sm" />
+          <Typography level="body-sm" sx={{ color: studioColor('text-secondary') }}>
+            Loading the image...
+          </Typography>
+        </Stack>
+      )}
+    </Stack>
+  );
+}
+
+/**
+ * The stills of an image or carousel draft. Frames with an order are the carousel, shown as a numbered strip in
+ * that order; the rest are single-image tiles side by side, 1:1 then 4:5.
+ */
+function StillDeliverables({
+  productions,
+  stills,
+}: {
+  productions: Pick<ProductionsApi, 'media'>;
+  stills: readonly StudioImageDeliverable[];
+}) {
+  const frames = stills
+    .filter(still => still.order !== undefined)
+    .sort((left, right) => (left.order ?? 0) - (right.order ?? 0));
+  const singles = byAspect(
+    stills.filter(still => still.order === undefined),
+    STILL_ASPECT_ORDER
+  );
+
+  return (
+    <Stack spacing={2} sx={{ minWidth: 0 }}>
+      {singles.length > 0 && (
+        <Stack direction={{ xs: 'column', md: 'row' }} spacing={2} alignItems="flex-start" sx={{ minWidth: 0 }}>
+          {singles.map(still => (
+            <StillTile
+              key={still.fileId}
+              productions={productions}
+              deliverable={still}
+              label={still.aspectRatio}
+              testId={`product-story-image-tile-${aspectTestId(still.aspectRatio)}`}
+            />
+          ))}
+        </Stack>
+      )}
+      {frames.length > 0 && (
+        <Stack
+          direction="row"
+          spacing={2}
+          alignItems="flex-start"
+          sx={{ minWidth: 0, overflowX: 'auto', pb: 0.5 }}
+          data-testid="product-story-carousel"
+        >
+          {frames.map((frame, index) => (
+            <StillTile
+              key={frame.fileId}
+              productions={productions}
+              deliverable={frame}
+              label={`Frame ${index + 1} of ${frames.length} - ${frame.aspectRatio}`}
+              testId={`product-story-carousel-frame-${index + 1}`}
+            />
+          ))}
+        </Stack>
+      )}
+    </Stack>
+  );
+}
+
 function CaptionCopy({ socialCopy }: { socialCopy: StudioSocialCopy }) {
   const [copied, setCopied] = useState<keyof StudioSocialCopy | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
@@ -160,11 +299,18 @@ function CaptionCopy({ socialCopy }: { socialCopy: StudioSocialCopy }) {
   );
 }
 
+const FORMAT_LABEL: Record<NonNullable<NonNullable<ProductionDetail['source']>['format']>, string> = {
+  video: 'Video',
+  image: 'Image post',
+  carousel: 'Carousel',
+};
+
 function SourceLine({ source }: { source: NonNullable<ProductionDetail['source']> }) {
   // The renderer is not given the product's remote, so a PR number is shown as text, never a link.
   const parts = [
     source.prNumber ? `PR #${source.prNumber}` : null,
     humanize(source.angle),
+    source.format && source.format !== 'video' ? FORMAT_LABEL[source.format] : null,
     source.costCredits !== undefined ? `${source.costCredits} credits` : null,
   ].filter((part): part is string => part !== null);
   return (
@@ -325,7 +471,7 @@ function ReviewActions({
 }
 
 /**
- * The review view of a product story: both cuts, the captions to copy, where the draft came from,
+ * The review view of a product story: both cuts (or the image post or carousel frames), the captions to copy, where the draft came from,
  * and Approve / Redo / Reject. The timeline is not editable here; changes go through Redo. Without
  * `marketing` (the experiment is off) it is read-only.
  */
@@ -342,12 +488,13 @@ export function ProductStoryDraft({
   onDecided?: () => void;
 }) {
   // 9:16 then 16:9, then any other cut in its stored order: an unexpected aspect is shown, never dropped.
-  const deliverables = [
-    ...ASPECT_ORDER.flatMap(aspectRatio =>
-      detail.deliverables.filter(deliverable => deliverable.aspectRatio === aspectRatio)
-    ),
-    ...detail.deliverables.filter(deliverable => !ASPECT_ORDER.includes(deliverable.aspectRatio)),
-  ];
+  const videos = byAspect(
+    detail.deliverables.filter(deliverable => !isImage(deliverable)),
+    ASPECT_ORDER
+  );
+  const stills = detail.deliverables.filter(isImage);
+  const format = detail.source?.format ?? (stills.length > 0 && videos.length === 0 ? 'image' : 'video');
+  const stillDraft = format !== 'video';
   const status = detail.review?.status;
 
   return (
@@ -365,16 +512,21 @@ export function ProductStoryDraft({
           Note: {detail.review.note}
         </Typography>
       )}
-      <Panel label="Cuts" testId="product-draft-cuts">
-        {deliverables.length === 0 ? (
-          <Typography level="body-sm" sx={{ color: studioColor('text-muted') }}>
-            This draft has no finished videos.
+      <Panel label={stillDraft ? FORMAT_LABEL[format] : 'Cuts'} testId="product-draft-cuts">
+        {videos.length === 0 && stills.length === 0 ? (
+          <Typography level="body-sm" sx={{ color: studioColor('text-muted') }} data-testid="product-draft-empty">
+            {stillDraft ? 'This draft has no finished images.' : 'This draft has no finished videos.'}
           </Typography>
         ) : (
-          <Stack direction={{ xs: 'column', md: 'row' }} spacing={2} alignItems="flex-start" sx={{ minWidth: 0 }}>
-            {deliverables.map(deliverable => (
-              <DeliverablePlayer key={deliverable.fileId} productions={productions} deliverable={deliverable} />
-            ))}
+          <Stack spacing={2} sx={{ minWidth: 0 }}>
+            {videos.length > 0 && (
+              <Stack direction={{ xs: 'column', md: 'row' }} spacing={2} alignItems="flex-start" sx={{ minWidth: 0 }}>
+                {videos.map(deliverable => (
+                  <DeliverablePlayer key={deliverable.fileId} productions={productions} deliverable={deliverable} />
+                ))}
+              </Stack>
+            )}
+            {stills.length > 0 && <StillDeliverables productions={productions} stills={stills} />}
           </Stack>
         )}
       </Panel>

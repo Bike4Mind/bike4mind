@@ -46,8 +46,8 @@ const draft = (overrides: Partial<ProductionDetail> = {}): ProductionDetail => (
     costCredits: 12,
   },
   deliverables: [
-    { aspectRatio: '16:9', fileId: FILE_WIDE, durationMs: 18_000 },
-    { aspectRatio: '9:16', fileId: FILE_VERTICAL, posterFileId: POSTER_VERTICAL, durationMs: 18_000 },
+    { kind: 'video', aspectRatio: '16:9', fileId: FILE_WIDE, durationMs: 18_000 },
+    { kind: 'video', aspectRatio: '9:16', fileId: FILE_VERTICAL, posterFileId: POSTER_VERTICAL, durationMs: 18_000 },
   ],
   socialCopy: { x: 'Acme Notes now syncs.', linkedin: 'A longer note about syncing.' },
   ...overrides,
@@ -159,13 +159,64 @@ describe('ProductStoryDraft', () => {
     const base = draft();
     await mount(
       draft({
-        deliverables: [{ aspectRatio: '1:1', fileId: square, durationMs: 18_000 }, ...base.deliverables],
+        deliverables: [{ kind: 'video', aspectRatio: '1:1', fileId: square, durationMs: 18_000 }, ...base.deliverables],
       })
     );
 
     const players = [...document.querySelectorAll('video')].map(video => video.getAttribute('aria-label'));
     expect(players).toEqual(['9:16 cut', '16:9 cut', '1:1 cut']);
     expect((el('product-draft-player-1x1') as HTMLVideoElement).getAttribute('src')).toBe(`b4m-media://${square}`);
+  });
+
+  it('shows a single image post as 1:1 and 4:5 image tiles, with no video', async () => {
+    const [square, portrait] = ['e'.repeat(24), 'f'.repeat(24)];
+    await mount(
+      draft({
+        source: { ...draft().source!, format: 'image' },
+        deliverables: [
+          { kind: 'image', aspectRatio: '4:5', fileId: portrait },
+          { kind: 'image', aspectRatio: '1:1', fileId: square },
+        ],
+      })
+    );
+
+    expect(document.querySelectorAll('video')).toHaveLength(0);
+    const tiles = [...document.querySelectorAll('[data-testid^="product-story-image-tile-"][data-testid$="-image"]')];
+    expect(tiles.map(tile => tile.getAttribute('src'))).toEqual([`b4m-media://${square}`, `b4m-media://${portrait}`]);
+    expect(el('product-story-image-tile-1x1-image').tagName).toBe('IMG');
+    expect(el('product-draft-cuts').textContent).toContain('Image post');
+    expect(el('product-draft-source').textContent).toContain('Image post');
+  });
+
+  it('shows carousel frames as a numbered strip in their order', async () => {
+    const files = ['1', '2', '3'].map(digit => digit.repeat(24));
+    await mount(
+      draft({
+        source: { ...draft().source!, format: 'carousel' },
+        deliverables: [
+          { kind: 'image', aspectRatio: '4:5', fileId: files[2]!, order: 2 },
+          { kind: 'image', aspectRatio: '4:5', fileId: files[0]!, order: 0 },
+          { kind: 'image', aspectRatio: '4:5', fileId: files[1]!, order: 1 },
+        ],
+      })
+    );
+
+    const strip = el('product-story-carousel');
+    const images = [...strip.querySelectorAll('img')].map(image => image.getAttribute('src'));
+    expect(images).toEqual(files.map(file => `b4m-media://${file}`));
+    expect(el('product-story-carousel-frame-1').textContent).toContain('Frame 1 of 3');
+    expect(el('product-story-carousel-frame-3').textContent).toContain('Frame 3 of 3');
+    expect(find('product-story-image-tile-4x5')).toBeNull();
+  });
+
+  it('says images, not videos, when an image draft has no deliverables', async () => {
+    await mount(draft({ source: { ...draft().source!, format: 'carousel' }, deliverables: [] }));
+    expect(el('product-draft-empty').textContent).toBe('This draft has no finished images.');
+
+    act(() => root?.unmount());
+    host?.remove();
+    await mount(draft({ deliverables: [] }));
+    expect(el('product-draft-empty').textContent).toBe('This draft has no finished videos.');
   });
 
   it('shows an error, never throws, when the clipboard refuses', async () => {

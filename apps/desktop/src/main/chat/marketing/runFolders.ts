@@ -3,7 +3,16 @@ import { basename, join, sep } from 'node:path';
 import { RUN_FOLDER_RETENTION_MS } from './caps';
 
 /** What a redo may reuse from the earlier draft's run, as the run prompt lays the folder out. */
-export const PREVIOUS_ASSET_FOLDERS = ['screens', 'voice', 'music', 'composition-9x16', 'composition-16x9'] as const;
+export const PREVIOUS_ASSET_FOLDERS = [
+  'screens',
+  'voice',
+  'music',
+  'composition-9x16',
+  'composition-16x9',
+  'image-1x1',
+  'image-4x5',
+  'carousel-4x5',
+] as const;
 
 /**
  * `<root>/<productId>/music`: the product's generated music bed (music.ts), kept across runs and never pruned.

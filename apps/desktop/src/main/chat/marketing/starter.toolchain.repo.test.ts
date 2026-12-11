@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { execProcess } from './exec';
-import { checkHyperframesOnly } from './render';
+import { checkHyperframesOnly, snapshotStills } from './render';
 import { STARTER_COMPOSITIONS, seedStarterCompositions } from './starter';
 import { Toolchain } from './toolchain';
 
@@ -40,6 +40,28 @@ describe.skipIf(!enabled)('starter compositions under the pinned hyperframes che
           signal: AbortSignal.timeout(CHECK_TIMEOUT_MS),
         })
       ).resolves.toBeUndefined();
+    },
+    CHECK_TIMEOUT_MS
+  );
+
+  it.each([
+    ['image-1x1', 'image', [[1080, 1080]]],
+    ['image-4x5', 'image', [[1080, 1350]]],
+    ['carousel-4x5', 'carousel', Array.from({ length: 4 }, () => [1080, 1350])],
+  ] as const)(
+    '%s snapshots to stills of the deliverable size',
+    async (directory, format, sizes) => {
+      const runFolder = await realpath(await mkdtemp(join(tmpdir(), 'b4m-starter-snapshot-')));
+      await seedStarterCompositions(runFolder);
+
+      const result = await snapshotStills(toolchain, execProcess, {
+        compositionDir: join(runFolder, directory),
+        runFolder,
+        format,
+        signal: AbortSignal.timeout(CHECK_TIMEOUT_MS),
+      });
+
+      expect(result.stills.map(still => [still.width, still.height])).toEqual(sizes);
     },
     CHECK_TIMEOUT_MS
   );

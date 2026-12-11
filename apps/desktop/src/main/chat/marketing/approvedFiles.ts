@@ -36,14 +36,12 @@ const VIDEO: FileKind = {
   maxBytes: MAX_VIDEO_BYTES,
   types: [{ mime: 'video/mp4', extension: 'mp4', magic: isMp4 }],
 };
-const POSTER: FileKind = {
-  label: 'poster',
-  maxBytes: MAX_POSTER_BYTES,
-  types: [
-    { mime: 'image/jpeg', extension: 'jpg', magic: isJpeg },
-    { mime: 'image/png', extension: 'png', magic: isPng },
-  ],
-};
+const STILL_TYPES: FileKind['types'] = [
+  { mime: 'image/jpeg', extension: 'jpg', magic: isJpeg },
+  { mime: 'image/png', extension: 'png', magic: isPng },
+];
+const POSTER: FileKind = { label: 'poster', maxBytes: MAX_POSTER_BYTES, types: STILL_TYPES };
+const IMAGE: FileKind = { label: 'image', maxBytes: MAX_POSTER_BYTES, types: STILL_TYPES };
 
 /** `title` as a folder name: lowercase a-z, 0-9 and single dashes only, never empty. */
 export function folderSlug(title: string): string {
@@ -94,7 +92,10 @@ async function download(
 ): Promise<{ bytes: Buffer; extension: string }> {
   const file = await sources.files.get(fileId, ACTION);
   const type = kind.types.find(candidate => candidate.mime === file.mime_type.toLowerCase());
-  if (!type) throw new Error(`The ${kind.label} is ${file.mime_type}, not a ${kind.label} file.`);
+  if (!type) {
+    const article = /^[aeiou]/.test(kind.label) ? 'an' : 'a';
+    throw new Error(`The ${kind.label} is ${file.mime_type}, not ${article} ${kind.label} file.`);
+  }
   if (file.moderation_status !== 'clean' || !file.download_url) {
     throw new Error(`The ${kind.label} is not ready to download yet.`);
   }
@@ -133,10 +134,16 @@ export async function saveApprovedFiles(
   if (deliverables.length === 0) throw new Error('This draft has no finished cuts to save.');
   const downloads = [];
   for (const deliverable of deliverables) {
-    const stem = deliverable.aspectRatio.replace(':', 'x');
-    const video = await download(sources, deliverable.fileId, VIDEO);
-    downloads.push({ name: `${stem}.${video.extension}`, bytes: video.bytes });
-    if (deliverable.posterFileId) {
+    const aspect = deliverable.aspectRatio.replace(':', 'x');
+    // Carousel frames share an aspect, so their file names carry the 1-based frame number.
+    const stem =
+      deliverable.kind === 'image' && deliverable.order !== undefined
+        ? `${aspect}-frame-${deliverable.order + 1}`
+        : aspect;
+    const cut = await download(sources, deliverable.fileId, deliverable.kind === 'image' ? IMAGE : VIDEO);
+    downloads.push({ name: `${stem}.${cut.extension}`, bytes: cut.bytes });
+    // A still may name itself as its poster; it is already saved.
+    if (deliverable.posterFileId && deliverable.posterFileId !== deliverable.fileId) {
       const poster = await download(sources, deliverable.posterFileId, POSTER);
       downloads.push({ name: `${stem}-poster.${poster.extension}`, bytes: poster.bytes });
     }

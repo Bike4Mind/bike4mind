@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, readFile, realpath, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
-import { checkComposition, checkHyperframesOnly, renderCut } from './render';
+import { checkComposition, checkHyperframesOnly, renderCut, snapshotStills } from './render';
 import { Toolchain, type ExecFn } from './toolchain';
 
 interface Setup {
@@ -295,6 +295,151 @@ describe('checkComposition', () => {
     await expect(
       checkComposition(s.toolchain, s.exec, { compositionDir: outside, runFolder: s.runFolder, signal: s.signal })
     ).rejects.toThrow(/not inside the run folder/);
+    expect(s.exec).not.toHaveBeenCalled();
+  });
+});
+
+/** A PNG header of `width` x `height`: enough bytes for pngSize to read. */
+function pngOf(width: number, height: number): Buffer {
+  const bytes = Buffer.alloc(33);
+  Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).copy(bytes, 0);
+  bytes.write('IHDR', 12, 'latin1');
+  bytes.writeUInt32BE(width, 16);
+  bytes.writeUInt32BE(height, 20);
+  return bytes;
+}
+
+async function stillSetup({
+  root = 'data-post="still" data-width="1080" data-height="1350" data-duration="3"',
+  size = [1080, 1350],
+}: { root?: string; size?: [number, number] } = {}) {
+  const runFolder = await realpath(await mkdtemp(join(tmpdir(), 'snapshot-test-')));
+  const compositionDir = join(runFolder, 'carousel-4x5');
+  await mkdir(compositionDir, { recursive: true });
+  await writeFile(join(compositionDir, 'index.html'), `<div id="root" data-composition-id="main" ${root}></div>`);
+  const exec = vi.fn<ExecFn>(async (_file, args) => {
+    if (args.includes('check')) return { stdout: JSON.stringify({ ok: true }), stderr: '', code: 0 };
+    if (args.includes('snapshot')) {
+      const out = args[args.indexOf('--output') + 1]!;
+      const times = args[args.indexOf('--at') + 1]!.split(',');
+      for (const time of times) await writeFile(join(out, `at-${time}s.png`), pngOf(size[0], size[1]));
+      return { stdout: '{"ok":true}', stderr: '', code: 0 };
+    }
+    return { stdout: '', stderr: '', code: 0 };
+  });
+  const toolchain = new Toolchain(exec, () => '/usr/bin');
+  return { runFolder, compositionDir, exec, toolchain, signal: new AbortController().signal };
+}
+
+describe('snapshotStills', () => {
+  it('checks, then snapshots each one-second frame at its middle into numbered carousel files', async () => {
+    const s = await stillSetup();
+    const beforeSnapshot = vi.fn();
+
+    const result = await snapshotStills(s.toolchain, s.exec, {
+      compositionDir: s.compositionDir,
+      runFolder: s.runFolder,
+      format: 'carousel',
+      signal: s.signal,
+      beforeSnapshot,
+    });
+
+    expect(result.aspect).toBe('4:5');
+    expect(result.stills.map(still => [still.path, still.order, still.width, still.height])).toEqual([
+      [join(s.runFolder, 'out', 'carousel-4x5-1.png'), 0, 1080, 1350],
+      [join(s.runFolder, 'out', 'carousel-4x5-2.png'), 1, 1080, 1350],
+      [join(s.runFolder, 'out', 'carousel-4x5-3.png'), 2, 1080, 1350],
+    ]);
+    expect(beforeSnapshot).toHaveBeenCalledOnce();
+    const snapshot = s.exec.mock.calls.find(([, args]) => args.includes('snapshot'))?.[1];
+    expect(snapshot).toEqual(expect.arrayContaining(['--at', '0.5,1.5,2.5', '--no-end', '--keep', '--json']));
+    // No narration gate and no video render for stills.
+    expect(s.exec.mock.calls.some(([file]) => file === 'ffprobe')).toBe(false);
+    expect(s.exec.mock.calls.some(([, args]) => args.includes('render'))).toBe(false);
+  });
+
+  it('writes a single image post as out/image-<aspect>.png with no frame order', async () => {
+    const s = await stillSetup({
+      root: 'data-post="still" data-width="1080" data-height="1080" data-duration="1"',
+      size: [1080, 1080],
+    });
+
+    const result = await snapshotStills(s.toolchain, s.exec, {
+      compositionDir: s.compositionDir,
+      runFolder: s.runFolder,
+      format: 'image',
+      signal: s.signal,
+    });
+
+    expect(result.stills).toEqual([
+      { path: join(s.runFolder, 'out', 'image-1x1.png'), width: 1080, height: 1080, bytes: 33 },
+    ]);
+  });
+
+  it('refuses a layout that does not fit the format before checking or snapshotting', async () => {
+    const s = await stillSetup();
+
+    await expect(
+      snapshotStills(s.toolchain, s.exec, {
+        compositionDir: s.compositionDir,
+        runFolder: s.runFolder,
+        format: 'image',
+        signal: s.signal,
+      })
+    ).rejects.toThrow(/one frame/);
+    expect(s.exec).not.toHaveBeenCalled();
+  });
+
+  it('refuses a still of the wrong pixel size', async () => {
+    const s = await stillSetup({ size: [2160, 2700] });
+
+    await expect(
+      snapshotStills(s.toolchain, s.exec, {
+        compositionDir: s.compositionDir,
+        runFolder: s.runFolder,
+        format: 'carousel',
+        signal: s.signal,
+      })
+    ).rejects.toThrow(/2160x2700; it must be 1080x1350/);
+  });
+
+  it('refuses a video composition, which goes through marketing_render', async () => {
+    const s = await setup();
+
+    await expect(
+      snapshotStills(s.toolchain, s.exec, {
+        compositionDir: s.compositionDir,
+        runFolder: s.runFolder,
+        format: 'image',
+        signal: s.signal,
+      })
+    ).rejects.toThrow(/not marked as stills/);
+  });
+});
+
+describe('stills and the narration gate', () => {
+  it('checkComposition checks a still without narration', async () => {
+    const s = await stillSetup();
+
+    await checkComposition(s.toolchain, s.exec, {
+      compositionDir: s.compositionDir,
+      runFolder: s.runFolder,
+      signal: s.signal,
+    });
+    expect(s.exec.mock.calls.map(([file]) => file)).toEqual(['npx']);
+  });
+
+  it('renderCut refuses a still, so marking a video as stills cannot skip the narration gate', async () => {
+    const s = await stillSetup();
+
+    await expect(
+      renderCut(s.toolchain, s.exec, {
+        compositionDir: s.compositionDir,
+        runFolder: s.runFolder,
+        aspect: '9:16',
+        signal: s.signal,
+      })
+    ).rejects.toThrow(/marketing_snapshot/);
     expect(s.exec).not.toHaveBeenCalled();
   });
 });

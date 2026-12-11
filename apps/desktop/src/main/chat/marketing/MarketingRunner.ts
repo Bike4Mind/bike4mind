@@ -572,6 +572,7 @@ export class MarketingRunner implements MarketingGrants {
         id: production.id,
         title: production.title,
         angle: source?.angle ?? entry.angle,
+        format: source?.format ?? 'video',
         source: source ? { ...source } : {},
         ...(entry.feature ? { featureName: entry.feature } : {}),
       },

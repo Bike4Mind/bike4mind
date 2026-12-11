@@ -2,7 +2,11 @@ import { realpath } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { z } from 'zod';
-import { PRODUCT_MARKETING_ANGLES, PRODUCT_MARKETING_DEFAULT_MAX_DRAFTS_PER_DAY } from '@bike4mind/common';
+import {
+  PRODUCT_MARKETING_ANGLES,
+  PRODUCT_MARKETING_DEFAULT_MAX_DRAFTS_PER_DAY,
+  PRODUCT_MARKETING_FORMATS,
+} from '@bike4mind/common';
 import { isLocalUrl } from '@shared/browserUrl';
 import { physicalTarget } from '../tools/paths';
 import type { ApprovalPrompt, BrowserPage, ToolContext, ToolDefinition, ToolSchema } from '../tools/types';
@@ -23,8 +27,9 @@ import { performEmailCodeLogin } from './emailCodeLogin';
 import type { MarketingGrant, MarketingRunCounters, MarketingToolContext, MarketingToolName } from './grant';
 import { createMailpitClient } from './mailbox';
 import { MUSIC_BED_GAIN, musicBedElement, prepareMusicBed, RUN_MUSIC_BED_PATH } from './music';
-import { checkComposition, renderCut } from './render';
+import { checkComposition, renderCut, snapshotStills } from './render';
 import { decideCursor, saveDraft, type DraftInput } from './saveDraft';
+import { STILL_ASPECTS, STILL_FORMATS } from './stills';
 import { ffmpegPeakDb, ffprobeDurationMs, synthesizeVoice } from './voice';
 
 /** How long one approved install or seed command may run, in ms. */
@@ -482,8 +487,9 @@ export const marketingCheck = marketingTool(
   schema(
     'marketing_check',
     "Run `hyperframes check` on one composition in the run folder, after copying the run's screens/, voice/ and " +
-      'music/ into it, and refuse it unless the narration starts within 1 s and ends at most 1.5 s before the ' +
-      'video. Renders nothing and uses no render; call it after every edit until it passes, then marketing_render.',
+      'music/ into it, and refuse a video unless the narration starts within 1 s and ends at most 1.5 s before ' +
+      'the video (a still composition, marked data-post="still", needs no narration). Renders nothing and uses ' +
+      'no render; call it after every edit until it passes, then marketing_render or marketing_snapshot.',
     { composition_dir: { type: 'string', description: 'The composition folder, relative to the run folder.' } },
     ['composition_dir']
   ),
@@ -553,6 +559,60 @@ export const marketingRender = marketingTool(
   }
 );
 
+const snapshotInput = z.object({ composition_dir: runPathSchema, format: z.enum(STILL_FORMATS) }).strict();
+
+export const marketingSnapshot = marketingTool(
+  schema(
+    'marketing_snapshot',
+    'Check, then export a still composition (root data-post="still") as PNGs in the run folder\'s own out/ ' +
+      'folder: an image post is one frame at 1:1 or 4:5 (out/image-1x1.png, out/image-4x5.png), a carousel is ' +
+      '2 to 4 frames at 4:5 (out/carousel-4x5-1.png, ...). No video is rendered and no voice or music is ' +
+      'needed. Its check counts as a check, and a snapshot that passed the check uses one of the renders.',
+    {
+      composition_dir: { type: 'string', description: 'The composition folder, relative to the run folder.' },
+      format: { type: 'string', enum: STILL_FORMATS },
+    },
+    ['composition_dir', 'format']
+  ),
+  'Export marketing stills',
+  async (input, { grant, toolchain, exec }, context) => {
+    const parsed = parseInput(snapshotInput, input);
+    const compositionDir = await resolveRunPath(grant, parsed.composition_dir);
+    if (grant.counters.renders >= MAX_RENDERS_PER_RUN) {
+      throw new MarketingToolError(`Refused: this run has used its ${MAX_RENDERS_PER_RUN} renders.`);
+    }
+    await requireToolchain(toolchain, context.signal);
+    claim(grant, 'checks', 1, MAX_CHECKS_PER_RUN, 'checks');
+    let result: Awaited<ReturnType<typeof snapshotStills>>;
+    try {
+      result = await snapshotStills(toolchain, exec, {
+        compositionDir,
+        runFolder: grant.runFolder,
+        format: parsed.format,
+        signal: context.signal,
+        beforeSnapshot: () => claim(grant, 'renders', 1, MAX_RENDERS_PER_RUN, 'renders'),
+      });
+    } catch (error) {
+      throw new MarketingToolError(`${messageOf(error)}\n${budgetLine(grant)}`);
+    }
+    const images = result.stills.map(still => ({
+      aspect: result.aspect,
+      path: toRunRelative(grant, still.path),
+      width: still.width,
+      height: still.height,
+      bytes: still.bytes,
+    }));
+    return JSON.stringify({
+      format: result.format,
+      images,
+      paths:
+        `Relative to the run folder, not to ${parsed.composition_dir}. Pass these as marketing_save_draft ` +
+        "images ({ aspect, path }), in this order, with the draft's format.",
+      budget: budgetLine(grant),
+    });
+  }
+);
+
 const saveDraftInput = z
   .object({
     title: z.string(),
@@ -567,11 +627,16 @@ const saveDraftInput = z
     scenes: z.array(
       z.object({ title: z.string(), voiceLine: z.string().optional(), screenshots: z.array(runPathSchema) }).strict()
     ),
-    cuts: z.array(
-      z
-        .object({ aspect: z.enum(ASPECTS), video: runPathSchema, poster: runPathSchema, durationMs: z.number() })
-        .strict()
-    ),
+    format: z.enum(PRODUCT_MARKETING_FORMATS).optional(),
+    formatReason: z.string().optional(),
+    cuts: z
+      .array(
+        z
+          .object({ aspect: z.enum(ASPECTS), video: runPathSchema, poster: runPathSchema, durationMs: z.number() })
+          .strict()
+      )
+      .optional(),
+    images: z.array(z.object({ aspect: z.enum(STILL_ASPECTS), path: runPathSchema }).strict()).optional(),
     socialCopy: z.object({ x: z.string(), linkedin: z.string(), instagram: z.string(), tiktok: z.string() }).strict(),
     brief: z.string(),
   })
@@ -580,7 +645,8 @@ const saveDraftInput = z
 export const marketingSaveDraft = marketingTool(
   schema(
     'marketing_save_draft',
-    'Upload the stills and both cuts and save the draft as a Production waiting for review. Nothing is posted anywhere.',
+    'Upload the screenshots and the deliverables (both video cuts, or the image post or carousel frames) and ' +
+      'save the draft as a Production waiting for review. Nothing is posted anywhere.',
     {
       title: { type: 'string' },
       angle: { type: 'string', enum: PRODUCT_MARKETING_ANGLES },
@@ -598,15 +664,29 @@ export const marketingSaveDraft = marketingTool(
         description: '{ title, voiceLine?, screenshots: run-folder-relative png paths }',
         items: { type: 'object' },
       },
+      format: {
+        type: 'string',
+        enum: PRODUCT_MARKETING_FORMATS,
+        description: 'The format chosen in the plan. Default video.',
+      },
+      formatReason: { type: 'string', description: 'The one-line reason for the format, from the plan.' },
       cuts: {
         type: 'array',
-        description: 'One 9:16 and one 16:9: { aspect, video, poster, durationMs }, paths relative to the run folder.',
+        description:
+          'Video only. One 9:16 and one 16:9: { aspect, video, poster, durationMs }, paths relative to the run folder.',
+        items: { type: 'object' },
+      },
+      images: {
+        type: 'array',
+        description:
+          'Image and carousel only, as marketing_snapshot returned them: { aspect, path }. An image is one 1:1 ' +
+          'and one 4:5; a carousel is 2 to 4 frames at 4:5, in order.',
         items: { type: 'object' },
       },
       socialCopy: { type: 'object', description: '{ x, linkedin, instagram, tiktok }' },
       brief: { type: 'string' },
     },
-    ['title', 'angle', 'item', 'footage', 'scenes', 'cuts', 'socialCopy', 'brief']
+    ['title', 'angle', 'item', 'footage', 'scenes', 'socialCopy', 'brief']
   ),
   'Save a marketing draft for your review',
   async (input, marketing) => {
@@ -621,11 +701,17 @@ export const marketingSaveDraft = marketingTool(
         }))
       ),
       cuts: await Promise.all(
-        parsed.cuts.map(async cut => ({
+        (parsed.cuts ?? []).map(async cut => ({
           aspect: cut.aspect,
           videoPath: await resolveRunPath(grant, cut.video),
           posterPath: await resolveRunPath(grant, cut.poster),
           durationMs: cut.durationMs,
+        }))
+      ),
+      images: await Promise.all(
+        (parsed.images ?? []).map(async image => ({
+          aspect: image.aspect,
+          path: await resolveRunPath(grant, image.path),
         }))
       ),
     };
@@ -743,6 +829,7 @@ export const MARKETING_TOOLS: readonly ToolDefinition[] = [
   marketingMusic,
   marketingCheck,
   marketingRender,
+  marketingSnapshot,
   marketingSaveDraft,
   marketingFinishRun,
 ];

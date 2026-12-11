@@ -1,0 +1,182 @@
+<!doctype html>
+<!--
+  Carousel starter, 4:5 (1080x1350): 2 to 4 ordered frames, for a short before/after or a few
+  steps, exported as one PNG per frame by marketing_snapshot (format "carousel"). Every frame is a
+  one-second scene: frame N starts at N-1 s and lasts 1 s, and the root data-duration is the
+  number of frames. To use fewer frames, delete the last scenes and lower data-duration to match.
+  Keep the root's data-post="still", data-composition-id, data-width, data-height and the
+  window.__timelines registration at the end. A still has no narration, captions or music.
+
+  Layers, back to front: background, screenshot frame (z-index 1), text (z-index 10). Text never
+  sits on the screenshot. Each frame carries a step label and one short headline; the first frame
+  is the hook and the last says what to do or where to find it.
+
+  Replace each screenshot src with a real capture, for example screens/<name>-1920x1080.png, and
+  the text and brand values below with the plan's own. Assets are referenced only from inside this
+  folder (screens/...), never with "../".
+-->
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=1080, height=1350" />
+    <script src="https://cdn.jsdelivr.net/npm/gsap@3.15.0/dist/gsap.min.js"></script>
+    <style>
+      :root {
+        --brand-background: #0b1220;
+        --brand-ink: #ffffff;
+        --brand-muted: #b8c2d6;
+        --brand-accent: #4cc2ff;
+        --brand-font: 'Helvetica Neue', Arial, sans-serif;
+      }
+      * {
+        margin: 0;
+        padding: 0;
+        box-sizing: border-box;
+      }
+      html,
+      body {
+        width: 1080px;
+        height: 1350px;
+        overflow: hidden;
+        background: var(--brand-background);
+      }
+      #root {
+        position: relative;
+        width: 1080px;
+        height: 1350px;
+        overflow: hidden;
+        background: var(--brand-background);
+        color: var(--brand-ink);
+        font-family: var(--brand-font);
+      }
+      .clip {
+        position: absolute;
+        inset: 0;
+      }
+      .post-text {
+        position: absolute;
+        z-index: 10;
+        left: 90px;
+        right: 90px;
+        top: 80px;
+        height: 220px;
+        display: flex;
+        flex-direction: column;
+        justify-content: flex-end;
+        gap: 18px;
+      }
+      .post-kicker {
+        font-size: 34px;
+        letter-spacing: 0.12em;
+        text-transform: uppercase;
+        color: var(--brand-accent);
+      }
+      .post-headline {
+        font-size: 68px;
+        font-weight: 800;
+        line-height: 1.06;
+      }
+      .shot-frame {
+        position: absolute;
+        z-index: 1;
+        left: 60px;
+        right: 60px;
+        top: 330px;
+        height: 880px;
+        overflow: hidden;
+        border-radius: 28px;
+        background: #1c2638;
+      }
+      .shot {
+        display: block;
+        width: 100%;
+        height: 100%;
+        object-fit: cover;
+        object-position: top center;
+      }
+      .post-footer {
+        position: absolute;
+        z-index: 10;
+        left: 90px;
+        right: 90px;
+        top: 1250px;
+        display: flex;
+        justify-content: space-between;
+        font-size: 30px;
+        font-weight: 700;
+        color: var(--brand-muted);
+      }
+    </style>
+  </head>
+  <body>
+    <div
+      id="root"
+      data-post="still"
+      data-composition-id="main"
+      data-start="0"
+      data-duration="4"
+      data-width="1080"
+      data-height="1350"
+    >
+      <section id="frame-1" class="clip" data-start="0" data-duration="1" data-track-index="0">
+        <div class="post-text">
+          <div class="post-kicker">Before</div>
+          <h2 class="post-headline">How it looked before</h2>
+        </div>
+        <div class="shot-frame">
+          <img class="shot" alt="" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='1920' height='1080'%3E%3Crect width='1920' height='1080' fill='%23d9dee7'/%3E%3C/svg%3E" />
+        </div>
+        <div class="post-footer">
+          <span>Product name</span>
+          <span>1 / 4</span>
+        </div>
+      </section>
+      <section id="frame-2" class="clip" data-start="1" data-duration="1" data-track-index="0">
+        <div class="post-text">
+          <div class="post-kicker">Step one</div>
+          <h2 class="post-headline">The first thing you do</h2>
+        </div>
+        <div class="shot-frame">
+          <img class="shot" alt="" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='1920' height='1080'%3E%3Crect width='1920' height='1080' fill='%23cfd8e3'/%3E%3C/svg%3E" />
+        </div>
+        <div class="post-footer">
+          <span>Product name</span>
+          <span>2 / 4</span>
+        </div>
+      </section>
+      <section id="frame-3" class="clip" data-start="2" data-duration="1" data-track-index="0">
+        <div class="post-text">
+          <div class="post-kicker">Step two</div>
+          <h2 class="post-headline">What happens next</h2>
+        </div>
+        <div class="shot-frame">
+          <img class="shot" alt="" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='1920' height='1080'%3E%3Crect width='1920' height='1080' fill='%23c4cfdc'/%3E%3C/svg%3E" />
+        </div>
+        <div class="post-footer">
+          <span>Product name</span>
+          <span>3 / 4</span>
+        </div>
+      </section>
+      <section id="frame-4" class="clip" data-start="3" data-duration="1" data-track-index="0">
+        <div class="post-text">
+          <div class="post-kicker">After</div>
+          <h2 class="post-headline">Where to find it</h2>
+        </div>
+        <div class="shot-frame">
+          <img class="shot" alt="" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='1920' height='1080'%3E%3Crect width='1920' height='1080' fill='%23b9c6d6'/%3E%3C/svg%3E" />
+        </div>
+        <div class="post-footer">
+          <span>Product name</span>
+          <span>4 / 4</span>
+        </div>
+      </section>
+    </div>
+    <script>
+      // Stills hold still: the timeline only exists because the runtime needs one registered.
+      const tl = gsap.timeline({ paused: true });
+      window.__timelines = window.__timelines || {};
+      window.__timelines['main'] = tl;
+      tl.seek(0);
+    </script>
+  </body>
+</html>

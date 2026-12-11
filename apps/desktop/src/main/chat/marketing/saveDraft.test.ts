@@ -73,6 +73,19 @@ async function harness(overrides: { maxDraftsPerDay?: number } = {}): Promise<Ha
   };
 }
 
+/** `h.input` as a still draft: the video cuts swapped for one written PNG per entry of `aspects`. */
+async function asStills(h: Harness, format: 'image' | 'carousel', aspects: ('1:1' | '4:5')[]): Promise<DraftInput> {
+  const images = await Promise.all(
+    aspects.map(async (aspect, index) => {
+      const path = join(h.folder, `still-${index}.png`);
+      await writeFile(path, 'png');
+      return { aspect, path };
+    })
+  );
+  const { cuts: _cuts, ...rest } = h.input;
+  return { ...rest, format, formatReason: 'A small static change.', images };
+}
+
 async function unsavedDrafts(folder: string): Promise<string[]> {
   return (await readdir(folder)).filter(name => name.startsWith('unsaved-draft-'));
 }
@@ -124,9 +137,10 @@ describe('saveDraft', () => {
       { id: 'scene-2', title: 'Detail', fileIds: ['file-7'], chosenFileId: 'file-7' },
     ]);
     expect(body.deliverables).toEqual([
-      { aspectRatio: '9:16', fileId: 'file-1', posterFileId: 'file-3', durationMs: 20_000 },
-      { aspectRatio: '16:9', fileId: 'file-2', posterFileId: 'file-4', durationMs: 20_000 },
+      { kind: 'video', aspectRatio: '9:16', fileId: 'file-1', posterFileId: 'file-3', durationMs: 20_000 },
+      { kind: 'video', aspectRatio: '16:9', fileId: 'file-2', posterFileId: 'file-4', durationMs: 20_000 },
     ]);
+    expect(body.source?.format).toBe('video');
     expect(body.timeline?.outputs.map(output => output.aspectRatio)).toEqual(['9:16', '16:9']);
     // Videos first, so a server that will not store them refuses before anything else is uploaded.
     expect(h.upload.mock.calls.map(call => call[1])).toEqual([
@@ -196,11 +210,53 @@ describe('saveDraft', () => {
   });
 
   it('refuses two cuts of the same aspect', async () => {
-    const [first] = h.input.cuts;
+    const [first] = h.input.cuts ?? [];
     if (!first) throw new Error('fixture');
     h.input.cuts = [first, { ...first }];
 
     await expect(saveDraft(h.deps, h.run, h.input)).rejects.toThrow(/9:16 cut and one 16:9/);
+    expect(h.upload).not.toHaveBeenCalled();
+  });
+
+  it('saves an image post as 1:1 and 4:5 image deliverables with no posters and no videos', async () => {
+    await saveDraft(h.deps, h.run, await asStills(h, 'image', ['1:1', '4:5']));
+
+    const body = h.create.mock.calls[0]?.[0] as StudioCompositionCreateBody;
+    expect(body.source?.format).toBe('image');
+    expect(body.brief?.summary).toBe('Folders landed.\n\nFormat: image. A small static change.');
+    expect(body.deliverables).toEqual([
+      { kind: 'image', aspectRatio: '1:1', fileId: 'file-1' },
+      { kind: 'image', aspectRatio: '4:5', fileId: 'file-2' },
+    ]);
+    expect(h.upload.mock.calls.map(call => call[1])).not.toContain('video/mp4');
+    expect(h.upload.mock.calls[0]?.[3]).toMatchObject({ purpose: 'studio_deliverable' });
+    expect(ledgerDrafts(h.store)).toHaveLength(1);
+  });
+
+  it('saves carousel frames in order', async () => {
+    await saveDraft(h.deps, h.run, await asStills(h, 'carousel', ['4:5', '4:5', '4:5']));
+
+    const body = h.create.mock.calls[0]?.[0] as StudioCompositionCreateBody;
+    expect(body.deliverables).toEqual([
+      { kind: 'image', aspectRatio: '4:5', fileId: 'file-1', order: 0 },
+      { kind: 'image', aspectRatio: '4:5', fileId: 'file-2', order: 1 },
+      { kind: 'image', aspectRatio: '4:5', fileId: 'file-3', order: 2 },
+    ]);
+  });
+
+  it.each([
+    ['an image post missing its 4:5', 'image', ['1:1'], /one 1:1 image and one 4:5/],
+    ['a one-frame carousel', 'carousel', ['4:5'], /2 to 4 images/],
+    ['a carousel frame that is not 4:5', 'carousel', ['4:5', '1:1'], /all 4:5/],
+  ] as const)('refuses %s before uploading', async (_label, format, aspects, error) => {
+    await expect(saveDraft(h.deps, h.run, await asStills(h, format, [...aspects]))).rejects.toThrow(error);
+    expect(h.upload).not.toHaveBeenCalled();
+  });
+
+  it('refuses a still draft that also carries video cuts, and a video draft with images', async () => {
+    const stills = await asStills(h, 'image', ['1:1', '4:5']);
+    await expect(saveDraft(h.deps, h.run, { ...stills, cuts: h.input.cuts })).rejects.toThrow(/not video cuts/);
+    await expect(saveDraft(h.deps, h.run, { ...h.input, images: stills.images })).rejects.toThrow(/no images/);
     expect(h.upload).not.toHaveBeenCalled();
   });
 
@@ -324,7 +380,7 @@ describe('saveDraft', () => {
   });
 
   it('refuses a draft missing one of the two aspects', async () => {
-    h.input.cuts = h.input.cuts.slice(0, 1);
+    h.input.cuts = h.input.cuts?.slice(0, 1);
 
     await expect(saveDraft(h.deps, h.run, h.input)).rejects.toThrow(/9:16 cut and one 16:9/);
     expect(h.upload).not.toHaveBeenCalled();

@@ -1,15 +1,24 @@
 import { copyFile, mkdir, readdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import carousel4x5 from './starters/carousel-4x5.html?raw';
 import starter16x9 from './starters/composition-16x9.html?raw';
 import starter9x16 from './starters/composition-9x16.html?raw';
+import image1x1 from './starters/image-1x1.html?raw';
+import image4x5 from './starters/image-4x5.html?raw';
 
 /**
- * The known-good compositions a run starts from, by run-folder composition directory. Each passes
+ * The known-good compositions a run starts from, by run-folder composition directory: the two video cuts,
+ * then the stills (an image post at 1:1 and 4:5, a carousel at 4:5; see stills.ts). Each passes
  * `hyperframes check` as shipped (starter.toolchain.repo.test.ts); keep it that way when editing them.
  */
-export const STARTER_COMPOSITIONS: Readonly<Record<'composition-9x16' | 'composition-16x9', string>> = {
+export const STARTER_COMPOSITIONS: Readonly<
+  Record<'composition-9x16' | 'composition-16x9' | 'image-1x1' | 'image-4x5' | 'carousel-4x5', string>
+> = {
   'composition-9x16': starter9x16,
   'composition-16x9': starter16x9,
+  'image-1x1': image1x1,
+  'image-4x5': image4x5,
+  'carousel-4x5': carousel4x5,
 };
 
 /**

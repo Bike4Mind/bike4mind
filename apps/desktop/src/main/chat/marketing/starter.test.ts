@@ -3,18 +3,39 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { STARTER_COMPOSITIONS, seedStarterCompositions, syncRunAssets } from './starter';
+import { assertStillFormat, isStillComposition, readStillLayout } from './stills';
 
-const SIZES = { 'composition-9x16': [1080, 1920], 'composition-16x9': [1920, 1080] } as const;
+const SIZES = {
+  'composition-9x16': [1080, 1920],
+  'composition-16x9': [1920, 1080],
+  'image-1x1': [1080, 1080],
+  'image-4x5': [1080, 1350],
+  'carousel-4x5': [1080, 1350],
+} as const;
+const STILL_STARTERS = { 'image-1x1': 'image', 'image-4x5': 'image', 'carousel-4x5': 'carousel' } as const;
 
 describe('starter compositions', () => {
   it.each(Object.entries(SIZES))('%s has the root attributes and timeline the check needs', (directory, size) => {
     const html = STARTER_COMPOSITIONS[directory as keyof typeof SIZES];
     const [width, height] = size;
-    expect(html).toMatch(new RegExp(`data-composition-id="main"[^>]*data-width="${width}" data-height="${height}"`));
+    expect(html).toMatch(
+      new RegExp(`data-composition-id="main"[\\s\\S]*?data-width="${width}"\\s+data-height="${height}"`)
+    );
     expect(html).toContain("window.__timelines['main'] = tl;");
     expect(html).toContain('gsap.timeline({ paused: true })');
     // Hyperframes refuses asset paths that climb out of the composition folder.
     expect(html).not.toMatch(/src="\.\.\//);
+  });
+
+  it.each(Object.entries(STILL_STARTERS))('%s is a still layout that fits its format', (directory, format) => {
+    const html = STARTER_COMPOSITIONS[directory as keyof typeof STILL_STARTERS];
+    expect(isStillComposition(html)).toBe(true);
+    expect(() => assertStillFormat(readStillLayout(html), format)).not.toThrow();
+  });
+
+  it('keeps the video starters unmarked, so they stay behind the narration gate', () => {
+    expect(isStillComposition(STARTER_COMPOSITIONS['composition-9x16'])).toBe(false);
+    expect(isStillComposition(STARTER_COMPOSITIONS['composition-16x9'])).toBe(false);
   });
 
   it('is ASCII only', () => {
@@ -32,7 +53,7 @@ describe('seedStarterCompositions', () => {
   });
 
   it('writes each starter as the index.html of its composition folder', async () => {
-    expect(await seedStarterCompositions(runFolder)).toEqual(['composition-9x16', 'composition-16x9']);
+    expect(await seedStarterCompositions(runFolder)).toEqual(Object.keys(STARTER_COMPOSITIONS));
 
     for (const [directory, html] of Object.entries(STARTER_COMPOSITIONS)) {
       expect(await readFile(join(runFolder, directory, 'index.html'), 'utf8')).toBe(html);
@@ -43,7 +64,9 @@ describe('seedStarterCompositions', () => {
     await mkdir(join(runFolder, 'composition-16x9'), { recursive: true });
     await writeFile(join(runFolder, 'composition-16x9', 'index.html'), '<p>mine</p>');
 
-    expect(await seedStarterCompositions(runFolder)).toEqual(['composition-9x16']);
+    expect(await seedStarterCompositions(runFolder)).toEqual(
+      Object.keys(STARTER_COMPOSITIONS).filter(directory => directory !== 'composition-16x9')
+    );
 
     expect(await readFile(join(runFolder, 'composition-16x9', 'index.html'), 'utf8')).toBe('<p>mine</p>');
   });

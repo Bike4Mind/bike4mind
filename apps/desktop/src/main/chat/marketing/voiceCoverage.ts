@@ -15,7 +15,7 @@ const SUGGESTED_END_CARD_SECONDS = 1;
 /** Narration pace the prompts size scripts by. */
 const WORDS_PER_SECOND = 2.5;
 
-type Attributes = ReadonlyMap<string, string>;
+export type Attributes = ReadonlyMap<string, string>;
 
 export type CompositionAudioTiming = {
   videoSeconds: number;
@@ -48,6 +48,15 @@ function seconds(attributes: Attributes, name: string, element: string): number 
     throw new Error(`Refused: the ${element} has ${name}="${raw}", which is not a number of seconds.`);
   }
   return value;
+}
+
+/** The attributes of the composition's root element (the first with data-composition-id), or undefined. */
+export function readRootAttributes(html: string): Attributes | undefined {
+  for (const match of markupOnly(html).matchAll(OPENING_TAG)) {
+    const attributes = attributesOf(match[2] ?? '');
+    if (attributes.has('data-composition-id')) return attributes;
+  }
+  return undefined;
 }
 
 /** The root's declared length and the narration element's timing, read from the composition's markup. */

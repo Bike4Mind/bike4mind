@@ -3,6 +3,7 @@ import { basename, join, relative, sep } from 'node:path';
 import { z } from 'zod';
 import {
   PRODUCT_MARKETING_ANGLES,
+  PRODUCT_MARKETING_FORMATS,
   STUDIO_COMPOSITION_LIMITS,
   StudioCompositionSourceSchema,
   StudioSocialCopySchema,
@@ -17,6 +18,7 @@ import { FileTooLargeError, type FilesApiClient } from '../files/FilesApiClient'
 import type { ProductionsClient } from '../productions/ProductionsClient';
 import { MAX_UPLOADS_PER_DRAFT, draftAllowed, redoAllowed } from './caps';
 import type { MarketingStore } from './MarketingStore';
+import { MAX_CAROUSEL_FRAMES, MIN_CAROUSEL_FRAMES, STILL_ASPECTS } from './stills';
 
 const MAX_SCENES = 12;
 const MAX_SCREENSHOTS_PER_SCENE = 20;
@@ -51,14 +53,24 @@ const draftInputSchema = z.object({
     )
     .min(1)
     .max(MAX_SCENES),
-  cuts: z.array(
-    z.object({
-      aspect: z.enum(ASPECTS),
-      videoPath: z.string().min(1),
-      posterPath: z.string().min(1),
-      durationMs: z.number().int().positive(),
-    })
-  ),
+  // Drafts saved before formats existed are videos.
+  format: z.enum(PRODUCT_MARKETING_FORMATS).default('video'),
+  formatReason: z.string().trim().max(300).optional(),
+  cuts: z
+    .array(
+      z.object({
+        aspect: z.enum(ASPECTS),
+        videoPath: z.string().min(1),
+        posterPath: z.string().min(1),
+        durationMs: z.number().int().positive(),
+      })
+    )
+    .default([]),
+  // In frame order for a carousel.
+  images: z
+    .array(z.object({ aspect: z.enum(STILL_ASPECTS), path: z.string().min(1) }))
+    .max(MAX_CAROUSEL_FRAMES)
+    .default([]),
   socialCopy: StudioSocialCopySchema.required(),
   brief: z.string().max(4000),
 });
@@ -139,6 +151,33 @@ function assertAllowed(deps: SaveDraftDeps, run: SaveDraftRun, angle: ProductMar
 
 type ParsedDraft = z.output<typeof draftInputSchema>;
 
+/** Throws unless the deliverables are exactly what the format needs: the video cuts, or the stills, never both. */
+function assertDeliverablesFitFormat(input: ParsedDraft): void {
+  const { format, cuts, images } = input;
+  if (format === 'video') {
+    const aspects = cuts.map(cut => cut.aspect);
+    if (images.length > 0 || aspects.length !== ASPECTS.length || !ASPECTS.every(aspect => aspects.includes(aspect))) {
+      throw new SaveDraftRefusedError(
+        'Refused: a video draft needs exactly one 9:16 cut and one 16:9 cut, and no images.'
+      );
+    }
+    return;
+  }
+  if (cuts.length > 0) throw new SaveDraftRefusedError(`Refused: an ${format} draft has images, not video cuts.`);
+  const aspects = images.map(image => image.aspect);
+  if (format === 'image') {
+    if (aspects.length !== STILL_ASPECTS.length || !STILL_ASPECTS.every(aspect => aspects.includes(aspect))) {
+      throw new SaveDraftRefusedError('Refused: an image draft needs exactly one 1:1 image and one 4:5 image.');
+    }
+    return;
+  }
+  if (images.length < MIN_CAROUSEL_FRAMES || aspects.some(aspect => aspect !== '4:5')) {
+    throw new SaveDraftRefusedError(
+      `Refused: a carousel draft needs ${MIN_CAROUSEL_FRAMES} to ${MAX_CAROUSEL_FRAMES} images, all 4:5, in frame order.`
+    );
+  }
+}
+
 function buildBody(
   input: ParsedDraft,
   run: SaveDraftRun,
@@ -148,7 +187,9 @@ function buildBody(
   return {
     title: input.title,
     template: 'product_story',
-    brief: { summary: input.brief },
+    brief: {
+      summary: input.formatReason ? `${input.brief}\n\nFormat: ${input.format}. ${input.formatReason}` : input.brief,
+    },
     shots,
     timeline: defaultStudioTimeline('product_story'),
     review: { status: 'needs_review' },
@@ -160,12 +201,25 @@ function buildBody(
         : {}),
       angle: input.angle,
       footage: input.footage,
+      format: input.format,
       runId: run.runId,
       ...(run.supersedes ? { supersedes: run.supersedes.id } : {}),
       ...(run.costCredits === undefined ? {} : { costCredits: run.costCredits }),
     },
     deliverables,
     socialCopy: input.socialCopy,
+  };
+}
+
+/** A still deliverable; carousel frames carry their 0-based position. A still is its own poster, so it names none. */
+function imageDeliverable(input: ParsedDraft, index: number, fileId: string): StudioDeliverable {
+  const image = input.images[index];
+  if (!image) throw new Error(`No image at position ${index}.`);
+  return {
+    kind: 'image',
+    aspectRatio: image.aspect,
+    fileId,
+    ...(input.format === 'carousel' ? { order: index } : {}),
   };
 }
 
@@ -206,7 +260,8 @@ async function writeUnsavedDraft(
 }
 
 /**
- * Uploads a draft's cuts, posters and stills, creates the needs_review product_story Production and
+ * Uploads a draft's deliverables (video cuts and posters, or image post and carousel stills) and its scene
+ * screenshots, creates the needs_review product_story Production and
  * records the draft in the ledger. Caps and path/shape checks all run before the first upload; a
  * failed upload or create leaves earlier uploads orphaned (FilesApiClient has no delete) but creates
  * nothing, and keeps the draft as `unsaved-draft-*.json` in the run folder.
@@ -220,11 +275,11 @@ export async function saveDraft(
   runIdentitySchema.parse({ product: run.productName, runId: run.runId });
   assertAllowed(deps, run, input.angle);
 
-  const aspects = input.cuts.map(cut => cut.aspect);
-  if (aspects.length !== ASPECTS.length || !ASPECTS.every(aspect => aspects.includes(aspect))) {
-    throw new SaveDraftRefusedError('Refused: a draft needs exactly one 9:16 cut and one 16:9 cut.');
-  }
-  const uploadCount = input.scenes.reduce((sum, scene) => sum + scene.screenshots.length, 0) + input.cuts.length * 2;
+  assertDeliverablesFitFormat(input);
+  const uploadCount =
+    input.scenes.reduce((sum, scene) => sum + scene.screenshots.length, 0) +
+    input.cuts.length * 2 +
+    input.images.length;
   if (uploadCount > MAX_UPLOADS_PER_DRAFT) {
     throw new SaveDraftRefusedError(
       `Refused: ${uploadCount} files exceeds the ${MAX_UPLOADS_PER_DRAFT}-file limit per draft.`
@@ -241,6 +296,7 @@ export async function saveDraft(
       poster: await pathInside(root, cut.posterPath),
     }))
   );
+  const imagePaths = await Promise.all(input.images.map(image => pathInside(root, image.path)));
 
   const upload = async (path: string, mimeType: string, purpose?: FileUploadPurpose): Promise<string> => {
     const bytes = await readFile(path);
@@ -258,6 +314,10 @@ export async function saveDraft(
         ...cut,
         videoPath: relative(root, cutPaths[index]?.video ?? cut.videoPath),
         posterPath: relative(root, cutPaths[index]?.poster ?? cut.posterPath),
+      })),
+      images: input.images.map((image, index) => ({
+        ...image,
+        path: relative(root, imagePaths[index] ?? image.path),
       })),
       error: error instanceof Error ? error.message : String(error),
     });
@@ -284,7 +344,10 @@ export async function saveDraft(
       const fileId = videoFileIds[index];
       if (!paths || fileId === undefined) continue;
       const posterFileId = await upload(paths.poster, 'image/jpeg');
-      deliverables.push({ aspectRatio: cut.aspect, fileId, posterFileId, durationMs: cut.durationMs });
+      deliverables.push({ kind: 'video', aspectRatio: cut.aspect, fileId, posterFileId, durationMs: cut.durationMs });
+    }
+    for (const [index, path] of imagePaths.entries()) {
+      deliverables.push(imageDeliverable(input, index, await upload(path, 'image/png', 'studio_deliverable')));
     }
     for (const [index, scene] of input.scenes.entries()) {
       const fileIds: string[] = [];

@@ -29,6 +29,8 @@ export type RedoPromptInput = {
     id: string;
     title: string;
     angle: string;
+    /** The earlier draft's post format; drafts saved before formats existed are videos. */
+    format: string;
     source: Readonly<Record<string, unknown>>;
     featureName?: string;
   };
@@ -90,11 +92,11 @@ function runFolderSentence(runFolder: string | undefined): string {
 
 function musicLine(music: boolean): string {
   return music
-    ? 'Music: this brand has a music bed. Once the cut length is set, call `marketing_music` with it and paste the ' +
+    ? 'Music: this brand has a music bed, for videos only (an image or carousel has none). Once the cut length is set, call `marketing_music` with it and paste the ' +
         '`<audio id="music">` element it returns inside the root element, after the voice, exactly as returned; call ' +
         'it again whenever the cut length changes. It trims the bed to the cut, keeps it low under the narration and ' +
         'fades it in and out, so never change its volume or timing by hand.'
-    : 'Music: this brand sets no music bed, so make the video with no music.';
+    : 'Music: this brand sets no music bed, so make the video with no music. An image or carousel has none either.';
 }
 
 function draftCapacityLine(didYouKnowLeft: boolean): string {
@@ -124,6 +126,7 @@ export function redoPrompt(input: RedoPromptInput): string {
     `id: ${inline(previous.id)}`,
     `title: ${inline(previous.title)}`,
     `angle: ${inline(previous.angle)}`,
+    `format: ${inline(previous.format)}`,
     `source: ${inline(JSON.stringify(previous.source), 500)}`,
     previous.featureName ? `feature name: ${inline(previous.featureName)}` : undefined,
   ]

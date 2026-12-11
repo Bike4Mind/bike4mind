@@ -19,7 +19,13 @@ const runInput = {
 };
 const redoInput = {
   productName: 'Acme Notes',
-  previous: { id: 'prod_1', title: 'Pin your notes', angle: 'launch_clip', source: { commitSha: 'a'.repeat(40) } },
+  previous: {
+    id: 'prod_1',
+    title: 'Pin your notes',
+    angle: 'launch_clip',
+    format: 'video',
+    source: { commitSha: 'a'.repeat(40) },
+  },
   note: 'Make the hook faster.',
   music: false,
 };
@@ -40,7 +46,7 @@ const marketingToolNames = (): string[] =>
 describe('bundled marketing prompts', () => {
   it('run prompt names every marketing tool', () => {
     const names = marketingToolNames();
-    expect(names).toHaveLength(9);
+    expect(names).toHaveLength(10);
     const rendered = runPrompt(runInput);
     for (const name of names) expect(rendered).toContain(name);
     expect(read('run.md')).toContain('load each one by its exact name');
@@ -159,6 +165,31 @@ describe('bundled marketing prompts', () => {
     }
     expect(setupPrompt(setupInput)).toContain('`music` (optional; leave it out for no music)');
     expect(setupPrompt(setupInput)).toMatch(/`generate: true` with an optional `prompt`/);
+  });
+
+  it('run prompt picks a format per item with a reason and a pipeline for each', () => {
+    const rendered = runPrompt(runInput);
+    for (const format of ['`video`', '`image`', '`carousel`']) expect(rendered).toContain(format);
+    expect(rendered).toMatch(/Every draft counts the same against your capacity, whatever its format/);
+    expect(rendered).toMatch(/one-line reason/);
+    expect(rendered).toContain('`formatReason`');
+    expect(rendered).toMatch(/2 to 4 frames/);
+    expect(rendered).toMatch(/at 1:1 and 4:5/);
+    expect(rendered).toContain('image-1x1/');
+    expect(rendered).toContain('carousel-4x5/');
+    expect(rendered).toContain('data-post="still"');
+    expect(rendered).toMatch(/Skip this step for an image or a carousel/);
+    expect(rendered).toMatch(/never add a voice, captions or music to a still/);
+    expect(rendered).toMatch(/one caption per platform for every format/);
+    expect(rendered).toContain('`images` exactly as `marketing_snapshot` returned them');
+  });
+
+  it('redo prompt keeps the earlier format and its pipeline', () => {
+    const rendered = redoPrompt({ ...redoInput, previous: { ...redoInput.previous, format: 'carousel' } });
+    expect(rendered).toContain('format: carousel');
+    expect(rendered).toMatch(/Keep the earlier draft's format/);
+    expect(rendered).toMatch(/never call `marketing_voice` or `marketing_music` for one/);
+    expect(rendered).toMatch(/Every format keeps captions for all four platforms/);
   });
 
   it('fences the brand file and the note as data', () => {

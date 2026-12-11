@@ -22,7 +22,7 @@ import type { MarketingGrant, MarketingServices } from './grant';
 import { TEST_APP_URL, testBrand, testGrant } from './grantFixture.testHelper';
 import { MarketingStore, marketingStatePath } from './MarketingStore';
 import { prepareMusicBed } from './music';
-import { checkComposition, renderCut } from './render';
+import { checkComposition, renderCut, snapshotStills } from './render';
 import { MARKETING_TOOLS } from './tools';
 import type { Toolchain } from './toolchain';
 import { synthesizeVoice } from './voice';
@@ -61,6 +61,7 @@ vi.mock('./render', async importOriginal => ({
   ...(await importOriginal<typeof import('./render')>()),
   renderCut: vi.fn(),
   checkComposition: vi.fn(),
+  snapshotStills: vi.fn(),
 }));
 
 const PRODUCT = 'a1b2c3d4e5f6';
@@ -111,6 +112,7 @@ describe('marketing tools', () => {
     vi.mocked(synthesizeVoice).mockReset();
     vi.mocked(renderCut).mockReset();
     vi.mocked(checkComposition).mockReset();
+    vi.mocked(snapshotStills).mockReset();
     vi.mocked(prepareMusicBed).mockReset();
     const base = await realpath(await mkdtemp(join(tmpdir(), 'b4m-mtools-')));
     root = join(base, 'product');
@@ -158,6 +160,7 @@ describe('marketing tools', () => {
       'marketing_music',
       'marketing_check',
       'marketing_render',
+      'marketing_snapshot',
       'marketing_save_draft',
       'marketing_finish_run',
     ]);
@@ -627,6 +630,68 @@ describe('marketing tools', () => {
     });
   });
 
+  describe('marketing_snapshot', () => {
+    beforeEach(async () => {
+      await mkdir(join(runFolder, 'carousel-4x5'), { recursive: true });
+      vi.mocked(snapshotStills).mockImplementation(async (_toolchain, _exec, input) => {
+        input.beforeSnapshot?.();
+        return {
+          format: input.format,
+          aspect: '4:5',
+          stills: [1, 2].map((frame, order) => ({
+            path: join(input.runFolder, 'out', `carousel-4x5-${frame}.png`),
+            order,
+            width: 1080,
+            height: 1350,
+            bytes: 500,
+          })),
+        };
+      });
+    });
+
+    it('exports the stills of a composition in the run folder and returns save-ready relative paths', async () => {
+      const result = JSON.parse(
+        await run('marketing_snapshot', { composition_dir: 'carousel-4x5', format: 'carousel' })
+      );
+
+      expect(vi.mocked(snapshotStills).mock.calls[0]?.[2]).toMatchObject({
+        compositionDir: join(runFolder, 'carousel-4x5'),
+        runFolder,
+        format: 'carousel',
+      });
+      expect(result.images).toEqual([
+        { aspect: '4:5', path: 'out/carousel-4x5-1.png', width: 1080, height: 1350, bytes: 500 },
+        { aspect: '4:5', path: 'out/carousel-4x5-2.png', width: 1080, height: 1350, bytes: 500 },
+      ]);
+      expect(grant.counters).toMatchObject({ renders: 1, checks: 1 });
+      expect(vi.mocked(renderCut)).not.toHaveBeenCalled();
+    });
+
+    it('refuses an unknown format, a path outside the run folder, and a run out of renders', async () => {
+      await expect(run('marketing_snapshot', { composition_dir: 'carousel-4x5', format: 'video' })).rejects.toThrow(
+        /format/
+      );
+      await expect(run('marketing_snapshot', { composition_dir: '../x', format: 'image' })).rejects.toThrow(/relative/);
+      grant.counters.renders = MAX_RENDERS_PER_RUN;
+      await expect(run('marketing_snapshot', { composition_dir: 'carousel-4x5', format: 'carousel' })).rejects.toThrow(
+        /renders/
+      );
+      expect(vi.mocked(snapshotStills)).not.toHaveBeenCalled();
+      expect(grant.counters.checks).toBe(0);
+    });
+
+    it('spends a check, not a render, when the stills fail their check', async () => {
+      vi.mocked(snapshotStills).mockRejectedValue(new Error('Refused: a carousel is 4:5 (1080x1350) only.'));
+
+      const message = await run('marketing_snapshot', { composition_dir: 'carousel-4x5', format: 'carousel' }).catch(
+        (error: Error) => error.message
+      );
+
+      expect(message).toContain('4:5 (1080x1350) only');
+      expect(grant.counters).toMatchObject({ renders: 0, checks: 1 });
+    });
+  });
+
   describe('marketing_check', () => {
     beforeEach(async () => {
       await mkdir(join(runFolder, 'comp-9x16'), { recursive: true });
@@ -737,6 +802,39 @@ describe('marketing tools', () => {
       await expect(run('marketing_save_draft', parent)).rejects.toThrow(/relative/);
       expect(services.files.upload).not.toHaveBeenCalled();
       expect(grant.state.savedAny).toBe(false);
+    });
+
+    it('saves an image post from its stills, with no video cuts', async () => {
+      for (const name of ['out/image-1x1.png', 'out/image-4x5.png']) {
+        await mkdir(join(runFolder, 'out'), { recursive: true });
+        await writeFile(join(runFolder, name), name);
+      }
+      const { cuts: _cuts, ...input } = await draftInput();
+
+      await run('marketing_save_draft', {
+        ...input,
+        format: 'image',
+        formatReason: 'One new setting, nothing to watch happen.',
+        images: [
+          { aspect: '1:1', path: 'out/image-1x1.png' },
+          { aspect: '4:5', path: 'out/image-4x5.png' },
+        ],
+      });
+
+      const body = create.mock.calls[0]?.[0] as StudioCompositionCreateBody;
+      expect(body.source?.format).toBe('image');
+      expect(body.deliverables?.map(deliverable => [deliverable.kind, deliverable.aspectRatio])).toEqual([
+        ['image', '1:1'],
+        ['image', '4:5'],
+      ]);
+    });
+
+    it('refuses a still path outside the run folder before uploading', async () => {
+      const { cuts: _cuts, ...input } = await draftInput();
+      await expect(
+        run('marketing_save_draft', { ...input, format: 'image', images: [{ aspect: '1:1', path: '../x.png' }] })
+      ).rejects.toThrow(/relative/);
+      expect(services.files.upload).not.toHaveBeenCalled();
     });
 
     it('marks a redo superseded once, then saves plain drafts', async () => {
