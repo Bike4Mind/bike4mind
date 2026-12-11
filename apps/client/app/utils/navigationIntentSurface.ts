@@ -14,8 +14,8 @@ import { useHiddenSurfaceIds } from '@client/app/hooks/useHiddenSurfaces';
 import { useOptiNavigation } from '@client/app/hooks/useOptiNavigation';
 
 /**
- * Action target -> the registered workspace its view files under; the first view naming a target
- * wins. Any other action (file_browser, or one this build does not know) maps to no workspace, so it
+ * Action target -> the registered workspace its view files under; among views whose surface is
+ * registered, the first one naming a target wins. Any other action (file_browser, or one this build does not know) maps to no workspace, so it
  * is never hidden.
  */
 export function buildActionTargetSurfaces(
@@ -25,7 +25,7 @@ export function buildActionTargetSurfaces(
   const map = new Map<string, string>();
   for (const view of views) {
     if (view.navigationType !== 'action' || !view.surface || map.has(view.target)) continue;
-    if (surfaces.some(entry => entry.id !== null && entry.id === view.surface)) map.set(view.target, view.surface);
+    if (surfaces.some(entry => entry.id === view.surface)) map.set(view.target, view.surface);
   }
   return map;
 }

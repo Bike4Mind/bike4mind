@@ -1337,8 +1337,8 @@ export const VIEW_REGISTRY: NavigableView[] = [
 // effect of importing the generated contribution module (@bike4mind/server-utils:
 // premiumNavigableViews.generated.ts, via navigation/registerContributedViews.ts), so a process that
 // skips that import sees only the static registry. A contributed view is either an admin-only route
-// under a reserved path, or a non-admin view of a registered workspace (under its route prefix, or an
-// action the workspace handles). The limits below bound what each kind can add to the prompt.
+// under a reserved path, or a non-admin view of a registered workspace (a route under its route
+// prefix, or an action). The limits below bound what each kind can add to the prompt.
 
 export const CONTRIBUTED_ADMIN_VIEW_PATH_PREFIX = '/admin/ext/';
 export const CONTRIBUTED_VIEW_ID_PREFIX = 'admin.ext.';
@@ -1355,7 +1355,7 @@ const contributedViews = new Map<string, NavigableView>();
 
 const VIEW_ID_SEGMENTS = '[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*';
 const CONTRIBUTED_VIEW_ID_PATTERN = new RegExp(`^admin\\.ext\\.${VIEW_ID_SEGMENTS}$`);
-const ACTION_TARGET_PATTERN = new RegExp(`^${VIEW_ID_SEGMENTS}$`);
+const VIEW_ID_SEGMENTS_PATTERN = new RegExp(`^${VIEW_ID_SEGMENTS}$`);
 // `%` and `\` are rejected with `..` so an encoded or backslash dot segment cannot leave the prefix.
 // eslint-disable-next-line no-control-regex -- rejecting control characters is the point
 const UNSAFE_TARGET_PATTERN = /[$?#%\\\s\u0000-\u001f\u007f-\u009f]|\.\./;
@@ -1383,8 +1383,6 @@ function isBoundedLine(value: unknown, max: number, mustBeTrimmed: boolean): val
     (!mustBeTrimmed || value === value.trim())
   );
 }
-
-const escapeRegExp = (value: string): string => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 type ContributedViewKind = 'admin' | 'workspace';
 
@@ -1425,7 +1423,8 @@ function contributedViewKind(view: unknown, surfaces: WorkspaceSurfaceTable): Co
     section !== workspace.id ||
     (requiresAdmin !== undefined && requiresAdmin !== false) ||
     keywords.length > MAX_CONTRIBUTED_WORKSPACE_VIEW_KEYWORDS ||
-    !new RegExp(`^${escapeRegExp(workspace.id)}\\.${VIEW_ID_SEGMENTS}$`).test(id)
+    !id.startsWith(`${workspace.id}.`) ||
+    !VIEW_ID_SEGMENTS_PATTERN.test(id.slice(workspace.id.length + 1))
   ) {
     return null;
   }
@@ -1433,7 +1432,7 @@ function contributedViewKind(view: unknown, surfaces: WorkspaceSurfaceTable): Co
   const targetFits =
     navigationType === 'route'
       ? target === routePrefix || target.startsWith(`${routePrefix}/`)
-      : navigationType === 'action' && ACTION_TARGET_PATTERN.test(target);
+      : navigationType === 'action' && VIEW_ID_SEGMENTS_PATTERN.test(target);
   return targetFits ? 'workspace' : null;
 }
 
@@ -1460,7 +1459,8 @@ export function registerContributedViews(
       if (existing !== view) result.duplicates.push(view.id);
       continue;
     }
-    // Admin views are the only contributed views with requiresAdmin set, so it splits the two caps.
+    // Only admin views carry requiresAdmin: true (a workspace view must leave it unset or false), so it
+    // splits the two caps.
     const isAdmin = kind === 'admin';
     const sameKind = [...contributedViews.values()].filter(v => (v.requiresAdmin === true) === isAdmin).length;
     if (sameKind >= (isAdmin ? MAX_CONTRIBUTED_VIEWS : MAX_CONTRIBUTED_WORKSPACE_VIEWS)) {
