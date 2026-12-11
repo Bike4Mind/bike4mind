@@ -55,6 +55,15 @@ describe('FilesApiClient.upload', () => {
     expect(config?.headers).toEqual({ 'Content-Type': 'video/mp4', 'If-None-Match': '*' });
   });
 
+  it('bounds the byte PUT at 5 minutes and the JSON calls at 60 s', async () => {
+    const put = vi.spyOn(axios, 'put').mockResolvedValue({ status: 200 });
+    const { client, get, post } = setup(['clean']);
+    await client.upload('a.mp4', 'video/mp4', bytes, { action: 'Uploading', pollMs: 0 });
+    expect(put.mock.calls[0]?.[2]).toMatchObject({ timeout: 300_000 });
+    expect(post).toHaveBeenCalledWith('/api/v1/files', expect.anything(), { timeout: 60_000 });
+    expect(get).toHaveBeenCalledWith(`/api/v1/files/${ID}`, expect.objectContaining({ timeout: 60_000 }));
+  });
+
   it('sends no purpose unless one is given', async () => {
     vi.spyOn(axios, 'put').mockResolvedValue({ status: 200 });
     const { client, post } = setup(['clean']);

@@ -10,8 +10,13 @@ import {
 } from '@bike4mind/common';
 import { toMediaError } from '../media/MediaApiClient';
 
-/** ms. A few megabytes over whatever link the deployment is on; bounds a stalled transfer. */
-const TIMEOUT_MS = 60_000;
+/** ms. Same split as MediaApiClient's TIMEOUT_MS: small JSON calls vs the byte transfer. */
+const TIMEOUT_MS = {
+  /** Register and moderation-poll calls: small JSON both ways. */
+  api: 60_000,
+  /** The PUT carries the whole file (a cut runs to megabytes); this bounds a stalled transfer, not a slow one. */
+  transfer: 300_000,
+} as const;
 
 const DEFAULT_POLL_MS = 2_000;
 /** Hard ceiling on moderation polls, so a file that never turns clean cannot hold a caller forever. */
@@ -94,7 +99,7 @@ export class FilesApiClient {
         await this.api.post<unknown>(
           '/api/v1/files',
           { file_name: fileName, mime_type: mimeType, file_size: bytes.length, ...(purpose && { purpose }) },
-          { timeout: TIMEOUT_MS }
+          { timeout: TIMEOUT_MS.api }
         )
       );
     } catch (error) {
@@ -124,7 +129,7 @@ export class FilesApiClient {
       // Create-only: upload_url names a freshly minted key, so the PUT must never overwrite one.
       await axios.put(target.toString(), bytes, {
         headers: { 'Content-Type': mimeType, 'If-None-Match': '*' },
-        timeout: TIMEOUT_MS,
+        timeout: TIMEOUT_MS.transfer,
         maxBodyLength: Infinity,
         signal,
       });
@@ -136,7 +141,7 @@ export class FilesApiClient {
   async get(fileId: string, action: string, signal?: AbortSignal): Promise<FileResponse> {
     try {
       return FileResponseSchema.parse(
-        await this.api.get<unknown>(`/api/v1/files/${encodeURIComponent(fileId)}`, { timeout: TIMEOUT_MS, signal })
+        await this.api.get<unknown>(`/api/v1/files/${encodeURIComponent(fileId)}`, { timeout: TIMEOUT_MS.api, signal })
       );
     } catch (error) {
       throw toMediaError(error, action);
