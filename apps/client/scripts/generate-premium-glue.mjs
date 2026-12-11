@@ -36,6 +36,7 @@
  *   premiumSlackInteractiveActions.generated.ts - Slack interactive action handlers
  *   premiumWorkspaceSessionSettings.generated.ts - session fields owned per workspace
  *   premiumWorkspaceDeniedTools.generated.ts - tools denied per workspace
+ *   premiumHighRiskTools.generated.ts - tools the Skill Market scan holds for review
  *   premiumWorkspaceSurfaces.generated.ts - the registered workspace table
  *   premiumEntitlementGrants.generated.ts - entitlement registry rows
  *   premiumApiKeyScopes.generated.ts - contributed API-key scopes
@@ -1030,6 +1031,37 @@ function generateSystemPromptCategories(packages) {
   writeFile(
     outPath,
     `${GENERATED_BANNER}\n${typeImport}\n\nexport const premiumSystemPromptCategories: readonly SystemPromptCategoryContribution[] = ${JSON.stringify(rows, null, 2)};\n`
+  );
+}
+
+// Tools the Skill Market scan holds for human review (b4mContributions.highRiskTools), added to
+// DEFAULT_HIGH_RISK_TOOLS by registerHighRiskTools in apps/client/server/skillMarket/scanRules.ts,
+// which also drops a name outside the known tool catalog. Pure data like the labels above.
+function generateHighRiskTools(packages) {
+  const outPath = join(SERVER_UTILS_GENERATED_DIR, 'premiumHighRiskTools.generated.ts');
+  const names = new Set();
+  for (const pkg of packages) {
+    const declared = pkg.contributions.highRiskTools;
+    if (declared === undefined) continue;
+    if (!Array.isArray(declared)) {
+      throw new Error(
+        `[codegen] invalid highRiskTools from package "${pkg.name}": expected an array of tool names, ` +
+          `got ${JSON.stringify(declared)}`
+      );
+    }
+    for (const name of declared) {
+      if (typeof name !== 'string' || !TOOL_ID_RE.test(name)) {
+        throw new Error(
+          `[codegen] invalid highRiskTools from package "${pkg.name}": tool name ${JSON.stringify(name)} ` +
+            `must match ${TOOL_ID_RE}`
+        );
+      }
+      names.add(name);
+    }
+  }
+  writeFile(
+    outPath,
+    `${GENERATED_BANNER}\nexport const premiumHighRiskTools: readonly string[] = ${JSON.stringify([...names], null, 2)};\n`
   );
 }
 
@@ -2953,6 +2985,7 @@ generateWorkspaceSurfaces(packages);
 generateToolDisplayLabels(packages);
 generateToolRunningCopy(packages);
 generateSystemPromptCategories(packages);
+generateHighRiskTools(packages);
 generateEntitlementGrants(packages);
 generateApiKeyScopes(packages);
 generateMcpTools(packages);

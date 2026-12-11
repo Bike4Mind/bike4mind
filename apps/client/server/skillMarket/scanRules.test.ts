@@ -1,9 +1,11 @@
-import { describe, it, expect } from 'vitest';
+import { afterEach, describe, it, expect } from 'vitest';
 import { premiumLlmTools } from '@bike4mind/server-utils/premium-generated/premiumLlmTools.generated';
 import { b4mLLMTools, UNTRUSTED_CLOSE, type ISkillSnapshot } from '@bike4mind/common';
 import {
   DEFAULT_HIGH_RISK_TOOLS,
   computeTier,
+  registerHighRiskTools,
+  resetContributedHighRiskTools,
   reviewStatusFor,
   runDeterministicScan,
   scanPublicText,
@@ -396,6 +398,42 @@ describe('DEFAULT_HIGH_RISK_TOOLS', () => {
     } else {
       expect(DEFAULT_HIGH_RISK_TOOLS.filter(t => builtIn.includes(t))).not.toHaveLength(0);
     }
+  });
+});
+
+describe('registerHighRiskTools', () => {
+  afterEach(() => resetContributedHighRiskTools());
+
+  const heldRules = (s: ISkillSnapshot) => runDeterministicScan(s, {}).map(f => f.rule);
+
+  it('holds a skill declaring a contributed tool for review', () => {
+    const declares = skill('Search.', { allowedTools: ['web_search'] });
+    expect(heldRules(declares)).not.toContain('high_risk_tools');
+    expect(registerHighRiskTools(['web_search'])).toEqual({ unknown: [], invalid: 0 });
+    expect(heldRules(declares)).toContain('high_risk_tools');
+  });
+
+  it('holds a skill whose body names a contributed tool', () => {
+    const names = skill('Use web_search to find the page, then summarize it.');
+    expect(heldRules(names)).not.toContain('high_risk_tools');
+    registerHighRiskTools(['web_search']);
+    expect(heldRules(names)).toContain('high_risk_tools');
+  });
+
+  it('drops and reports a name outside the known tool catalog', () => {
+    expect(registerHighRiskTools(['acme_not_a_tool'])).toEqual({ unknown: ['acme_not_a_tool'], invalid: 0 });
+    expect(heldRules(skill('Use acme_not_a_tool to tidy the list.'))).not.toContain('high_risk_tools');
+  });
+
+  it('counts non-string and empty entries as invalid and registers nothing for them', () => {
+    expect(registerHighRiskTools(['', '   ', 3, null])).toEqual({ unknown: [], invalid: 4 });
+    expect(registerHighRiskTools([])).toEqual({ unknown: [], invalid: 0 });
+    expect(heldRules(skill('Search.', { allowedTools: ['web_search'] }))).not.toContain('high_risk_tools');
+  });
+
+  it('treats a built-in or repeated name as a no-op', () => {
+    expect(registerHighRiskTools(['web_fetch', 'web_search', 'web_search'])).toEqual({ unknown: [], invalid: 0 });
+    expect(heldRules(skill('Fetch.', { allowedTools: ['web_fetch'] }))).toContain('high_risk_tools');
   });
 });
 
