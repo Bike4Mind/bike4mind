@@ -64,6 +64,11 @@ describe('buildApprovalLogExport allow-list', () => {
     ]);
   });
 
+  it('carries a refused outcome through', () => {
+    const refused = entry({ approval: { ...entry().approval, outcome: 'refused' } as ApprovalLogEntry['approval'] });
+    expect(lines(buildApprovalLogExport([refused], options()).text)[0]).toMatchObject({ outcome: 'refused' });
+  });
+
   it('leaves out the chat title and command text unless opted in', () => {
     const off = buildApprovalLogExport([entry()], options());
     expect(off.text).not.toContain('Quarterly numbers');
