@@ -8,6 +8,7 @@ import {
   AdminPageHeader,
   DataTable,
   EmptyState,
+  FilterBar,
   StatusChip,
   type DataColumn,
 } from '@client/app/components/admin/shared';
@@ -15,8 +16,11 @@ import {
   fetchGrantPackages,
   GRANT_PACKAGES_QUERY_KEY,
   type GrantPackageRow,
+  type GrantPackageStatusFilter,
 } from '@client/app/utils/grantPackageAPICalls';
 import { getErrorMessage } from '@client/app/utils/error';
+import { PACKAGES_SEARCH_KEYS, PACKAGES_STATUSES } from '../../inviteCenterSearch';
+import { useAdminListUrlState } from '../../shared/useAdminListUrlState';
 import { GrantPackageGrants } from '../shared/GrantPackageGrants';
 import { GrantPackageFormModal } from './GrantPackageFormModal';
 import { capState } from './capState';
@@ -183,6 +187,18 @@ const columns: DataColumn<GrantPackageRow>[] = [
   },
 ];
 
+const STATUS_FILTERS = [
+  {
+    id: 'status',
+    label: 'Status',
+    options: [
+      { value: 'active', label: 'Active' },
+      { value: 'inactive', label: 'Inactive' },
+      { value: 'all', label: 'All' },
+    ],
+  },
+] as const;
+
 const GrantPackagesTab = ({ embedded = false }: { embedded?: boolean }) => {
   const queryClient = useQueryClient();
   const [page, setPage] = useState(1);
@@ -190,9 +206,13 @@ const GrantPackagesTab = ({ embedded = false }: { embedded?: boolean }) => {
   const [formOpen, setFormOpen] = useState(false);
   const [editing, setEditing] = useState<IGrantPackageDocument | null>(null);
 
+  const [listState, setListState] = useAdminListUrlState(PACKAGES_SEARCH_KEYS);
+  const status: GrantPackageStatusFilter =
+    PACKAGES_STATUSES.find(value => value === listState.filters.status) ?? 'active';
+
   const { data, isPending, error, refetch } = useQuery({
-    queryKey: [GRANT_PACKAGES_QUERY_KEY, { page, pageSize, usage: true }],
-    queryFn: () => fetchGrantPackages({ page, limit: pageSize, usage: true }),
+    queryKey: [GRANT_PACKAGES_QUERY_KEY, { page, pageSize, usage: true, status }],
+    queryFn: () => fetchGrantPackages({ page, limit: pageSize, usage: true, status }),
   });
 
   const openForm = (pkg: IGrantPackageDocument | null) => {
@@ -219,6 +239,16 @@ const GrantPackagesTab = ({ embedded = false }: { embedded?: boolean }) => {
         count={data?.meta.total}
         description="Signup credits that invite codes and partner rules draw from, with optional caps."
         actions={createButton}
+      />
+      <FilterBar
+        state={{ ...listState, filters: { status } }}
+        filters={STATUS_FILTERS}
+        search={false}
+        onChange={patch => {
+          const next = patch.filters?.status;
+          setListState({ filters: { status: !next || next === 'active' ? '' : next } });
+          setPage(1);
+        }}
       />
       <DataTable
         rows={data?.data ?? []}

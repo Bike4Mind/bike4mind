@@ -34,6 +34,7 @@ import { z } from 'zod';
 const listQuerySchema = z.object({
   page: z.coerce.number().int().min(1).default(1),
   limit: z.coerce.number().int().min(1).max(100).default(25),
+  status: z.enum(['active', 'inactive', 'all']).default('all'),
   // A literal flag, not z.coerce.boolean(): that would read 'false' as true.
   usage: z.enum(['1']).optional(),
 });

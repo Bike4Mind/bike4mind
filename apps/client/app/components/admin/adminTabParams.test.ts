@@ -21,7 +21,7 @@ import { SIGNUP_DOMAIN_HOLDS_SEARCH_KEYS } from './signupDomainHoldsSearch';
 import { EVENTS_SEARCH_KEYS } from './EventMetrics/eventsTabSearch';
 import { INTEGRATION_DEMAND_SEARCH_KEYS } from './integrationDemandSearch';
 import { ANALYTICS_SEARCH_KEYS } from './Analytics/analyticsTabSearch';
-import { PENDING_SEARCH_KEYS } from './inviteCenterSearch';
+import { PACKAGES_SEARCH_KEYS, PENDING_SEARCH_KEYS } from './inviteCenterSearch';
 import { STRIPE_DISPUTE_SEARCH_KEYS } from './stripeDisputeSearch';
 import { MODEL_METRICS_SEARCH_KEYS } from './ModelMetrics/modelMetricsSearch';
 import { MODELS_LIST_SEARCH_KEYS } from './Models/modelsSearch';
@@ -451,6 +451,7 @@ describe('useAdminListUrlState keys', () => {
     EVENTS_SEARCH_KEYS,
     INTEGRATION_DEMAND_SEARCH_KEYS,
     ANALYTICS_SEARCH_KEYS,
+    PACKAGES_SEARCH_KEYS,
     PENDING_SEARCH_KEYS,
     STRIPE_DISPUTE_SEARCH_KEYS,
     MODEL_METRICS_SEARCH_KEYS,
@@ -476,6 +477,8 @@ describe('useAdminListUrlState keys', () => {
     'eventsSavedView',
     'analyticsQuery',
     'analyticsView',
+    'packagesQuery',
+    'packagesView',
     'pendingQuery',
     'pendingView',
     'disputeQuery',
