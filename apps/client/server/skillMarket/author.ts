@@ -13,6 +13,7 @@ import {
   ForbiddenError,
   NotFoundError,
   type ISkillListing,
+  type ApiKeyExposureCeiling,
   type ISkillListingVersion,
   type SkillListingVisibility,
 } from '@bike4mind/common';
@@ -36,6 +37,11 @@ import {
 import { rescanVersion, submitListingVersion } from './submitVersion';
 import { getOperationsClassifierLlm } from './classifySkill';
 import { isSourceModified } from './sourceModified';
+import {
+  enforceSkillExposureCeiling,
+  listingAudience,
+  refuseUnderExposureCeiling,
+} from '@server/skills/exposureCeiling';
 
 /**
  * The author's side of the Skill Market, shared by the SPA routes under pages/api/skills/market/*
@@ -44,6 +50,9 @@ import { isSourceModified } from './sourceModified';
  */
 
 export type MarketAuthor = MarketActor & { name?: string; username?: string; createdAt?: Date | string };
+
+/** The calling API key's exposure ceiling (server/skills/exposureCeiling.ts); absent for a session. */
+export type AuthorCredential = { exposureCeiling?: ApiKeyExposureCeiling };
 
 const ALREADY_LISTED = 'This skill already has a listing. Submit a new version from My listings instead.';
 
@@ -60,13 +69,19 @@ export async function publishListing(
     spaceId?: string;
     tags?: string[];
   },
-  logger: Logger
+  logger: Logger,
+  credential: AuthorCredential = {}
 ) {
   const tags = validateListingTags(input.tags);
 
   const skill = await skillRepository.findById(input.skillId);
   // Only a user-scoped skill the caller owns can be published - never a shared, org or system one.
   if (!skill || skill.userId !== user.id) throw new NotFoundError('Skill not found');
+  await enforceSkillExposureCeiling(
+    credential.exposureCeiling,
+    'Publishing this listing',
+    listingAudience(input.visibility)
+  );
   if (skill.importedFrom) {
     throw new BadRequestError("You can't republish a skill imported from the market");
   }
@@ -238,7 +253,8 @@ export async function submitNewVersion(
   user: MarketActor,
   listingId: string,
   input: SubmitVersionInput,
-  logger: Logger
+  logger: Logger,
+  credential: AuthorCredential = {}
 ) {
   const listing = await findListing(listingId);
   if (!listing) throw new NotFoundError('Listing not found');
@@ -255,6 +271,12 @@ export async function submitNewVersion(
   // Membership is checked at publish time but can lapse afterwards. An Organization or Space listing
   // must not keep auto-publishing into an audience its author has been removed from.
   await requireAudienceMembership(user.id, listing);
+  // A clean version goes live to the listing's audience at once.
+  await enforceSkillExposureCeiling(
+    credential.exposureCeiling,
+    'Submitting a version of this listing',
+    listingAudience(listing.visibility)
+  );
 
   let skill;
   let baseVersionId: string | undefined;
@@ -292,7 +314,12 @@ export async function submitNewVersion(
 }
 
 /** The author or the version's submitter retries a scan that errored or stalled. */
-export async function rescanOwnVersion(user: MarketActor, versionId: string, logger: Logger) {
+export async function rescanOwnVersion(
+  user: MarketActor,
+  versionId: string,
+  logger: Logger,
+  credential: AuthorCredential = {}
+) {
   const version = await SkillListingVersion.findById(versionId).catch(() => null);
   if (!version) throw new NotFoundError('Version not found');
   const listing = await findListing(version.listingId);
@@ -305,6 +332,11 @@ export async function rescanOwnVersion(user: MarketActor, versionId: string, log
   // A rescan can turn an unpublished Organization or Space version live, so the caller's membership
   // must still hold at this point too.
   await requireAudienceMembership(user.id, listing);
+  await enforceSkillExposureCeiling(
+    credential.exposureCeiling,
+    'Rescanning a version of this listing',
+    listingAudience(listing.visibility)
+  );
 
   return rescanVersion(listing, String(version._id), {
     getClassifier: () => getOperationsClassifierLlm(logger, user.id),
@@ -370,10 +402,15 @@ export async function pullLiveIntoSource(userId: string, listingId: string, conf
 }
 
 /** The author withdraws the listing (see `withdrawListing`). */
-export async function withdrawOwnListing(userId: string, listingId: string): Promise<void> {
+export async function withdrawOwnListing(
+  userId: string,
+  listingId: string,
+  credential: AuthorCredential = {}
+): Promise<void> {
   const listing = await findListing(listingId);
   if (!listing) throw new NotFoundError('Listing not found');
   if (listing.authorUserId !== userId) throw new ForbiddenError('Only the author can withdraw a listing');
+  refuseUnderExposureCeiling(credential.exposureCeiling, 'Withdrawing a Skill Market listing');
 
   if (!(await withdrawListing(listing.id))) throw new ConflictError('This listing is already withdrawn or delisted');
 }

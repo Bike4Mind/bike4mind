@@ -43,6 +43,12 @@ vi.mock('@bike4mind/database/models/ai/SkillModel', async () => ({
   skillRepository: (await import('@bike4mind/database')).skillRepository,
 }));
 
+const mockListingFind = vi.fn().mockResolvedValue([]);
+vi.mock('@bike4mind/database/models/ai/SkillListingModel', () => ({
+  CLOSED_LISTING_STATUSES: ['delisted', 'withdrawn'],
+  SkillListing: { find: (...a: unknown[]) => ({ lean: async () => mockListingFind(...a) }) },
+}));
+
 const mockWithdrawSkillListings = vi.fn();
 vi.mock('@bike4mind/server-utils/skillMarket/market', async importOriginal => ({
   ...(await importOriginal<object>()),
@@ -572,6 +578,86 @@ describe('/api/skills/[id] DELETE — delete permission', () => {
     (req as unknown as { user: unknown }).user = { id: 'admin-1', isAdmin: true };
     await handler(req, res);
     expect(mockDelete).toHaveBeenCalledWith('skill-1');
+  });
+});
+
+describe('/api/skills/[id] PUT and DELETE - API key exposure ceiling', () => {
+  const asKey = (method: string, ceiling?: 'private' | 'organization' | 'public', body = {}) => {
+    const reqRes = makeReqRes(method, OWNER, body);
+    (reqRes.req as unknown as { apiKeyInfo: unknown }).apiKeyInfo = { keyId: 'key-1', exposureCeiling: ceiling };
+    return reqRes;
+  };
+  const refusedWith = async (method: string, ceiling: 'private' | 'organization' | 'public') => {
+    const { req, res } = asKey(method, ceiling, { description: 'new' });
+    const error = await (handler(req, res) as Promise<unknown>).then(
+      () => null,
+      (e: unknown) => e
+    );
+    expect(error).toBeInstanceOf(ForbiddenError);
+    return (error as ForbiddenError).additionalInfo;
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockListingFind.mockResolvedValue([]);
+    mockFindById.mockResolvedValue(skillDoc());
+    mockUpdateIfNonGlobal.mockImplementation(async (patch: Record<string, unknown>) => ({ ...skillDoc(), ...patch }));
+    mockDelete.mockResolvedValue(undefined);
+    mockWithdrawSkillListings.mockResolvedValue(0);
+  });
+
+  it('refuses updating a shared skill under a private ceiling, and passes a wide enough ceiling or none', async () => {
+    expect(await refusedWith('PUT', 'private')).toEqual({
+      errorCode: 'exposure_ceiling_exceeded',
+      exposure_ceiling: 'private',
+      audience: 'organization',
+    });
+    expect(mockUpdateIfNonGlobal).not.toHaveBeenCalled();
+
+    for (const ceiling of ['organization', 'public', undefined] as const) {
+      const { req, res } = asKey('PUT', ceiling, { description: 'new' });
+      await handler(req, res);
+      expect(res._getStatusCode()).toBe(200);
+    }
+    expect(mockUpdateIfNonGlobal).toHaveBeenCalledTimes(3);
+  });
+
+  it("counts the skill's live listings in the update's audience", async () => {
+    mockFindById.mockResolvedValue(skillDoc({ users: [] }));
+    mockListingFind.mockResolvedValue([{ visibility: 'unlisted' }]);
+    expect(await refusedWith('PUT', 'organization')).toMatchObject({ audience: 'public' });
+
+    const { req, res } = asKey('PUT', 'public', { description: 'new' });
+    await handler(req, res);
+    expect(res._getStatusCode()).toBe(200);
+  });
+
+  it('reads no listings for a session', async () => {
+    const { req, res } = makeReqRes('PUT', OWNER, { description: 'new' });
+    await handler(req, res);
+    expect(res._getStatusCode()).toBe(200);
+    expect(mockListingFind).not.toHaveBeenCalled();
+  });
+
+  it('refuses deleting a listed skill under any ceiling, and deletes it without one', async () => {
+    mockListingFind.mockResolvedValue([{ visibility: 'organization' }]);
+    expect(await refusedWith('DELETE', 'public')).toEqual({
+      errorCode: 'exposure_ceiling_exceeded',
+      exposure_ceiling: 'public',
+    });
+    expect(mockDelete).not.toHaveBeenCalled();
+    expect(mockWithdrawSkillListings).not.toHaveBeenCalled();
+
+    const { req, res } = asKey('DELETE', undefined);
+    await handler(req, res);
+    expect(res._getStatusCode()).toBe(204);
+  });
+
+  it('refuses deleting a skill shared beyond the ceiling, and passes one within it', async () => {
+    expect(await refusedWith('DELETE', 'private')).toMatchObject({ audience: 'organization' });
+    const { req, res } = asKey('DELETE', 'organization');
+    await handler(req, res);
+    expect(res._getStatusCode()).toBe(204);
   });
 });
 

@@ -35,7 +35,8 @@ export const submitSkillVersion = defineTool({
     "Submits a skill's current content as the next version of its Skill Market listing; call update_skill first. " +
     'Every version is safety-scanned: a clean one goes live for everyone who can see the listing, one that needs ' +
     'a human waits for review while importers keep the previous version. The listing must already exist: publish ' +
-    'it from the app first. Unchanged content is reported as up to date.',
+    'it from the app first. Unchanged content is reported as up to date. A listing whose audience is beyond this ' +
+    "key's exposure ceiling is refused.",
   toolset: 'skills',
   scope: SKILLS_SCOPE,
   annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },

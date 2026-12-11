@@ -141,6 +141,27 @@ describe('skills toolset', () => {
         /permission to update/
       );
     });
+
+    it("names the key's exposure ceiling and the audience when the update is refused for them", async () => {
+      const res = await call(
+        routed({
+          updateSkill: json(403, {
+            error: 'Updating this skill would reach anyone (public).',
+            errorCode: 'exposure_ceiling_exceeded',
+            exposure_ceiling: 'private',
+            audience: 'public',
+          }),
+        }),
+        'update_skill',
+        { skill_id: SKILL_ID, skill_md: skillMd }
+      );
+      expect(res.isError).toBe(true);
+      const text = resultText(res);
+      expect(text).toMatch(/exposure ceiling is private/);
+      expect(text).toMatch(/public audience/);
+      expect(text).toMatch(/in the browser/);
+      expect(text).toMatch(/exposure ceiling is public\./);
+    });
   });
 
   describe('submit_skill_version', () => {
@@ -216,6 +237,27 @@ describe('skills toolset', () => {
       expect(res.isError).toBe(true);
       expect(resultText(res)).toContain(`https://app.example.com/skills/${SKILL_ID}`);
       expect(transport.call).toHaveBeenCalledTimes(1);
+    });
+
+    it("names the key's exposure ceiling and the listing's audience when the submit is refused for them", async () => {
+      const res = await call(
+        routed({
+          listMySkillMarketListings: listings,
+          submitSkillMarketListingVersion: json(403, {
+            error: 'Submitting a version of this listing would reach other people (organization).',
+            errorCode: 'exposure_ceiling_exceeded',
+            exposure_ceiling: 'private',
+            audience: 'organization',
+          }),
+        }),
+        'submit_skill_version',
+        { skill_id: SKILL_ID }
+      );
+      expect(res.isError).toBe(true);
+      const text = resultText(res);
+      expect(text).toMatch(/^Submitting the version was refused: this key's exposure ceiling is private/);
+      expect(text).toMatch(/organization audience/);
+      expect(text).toMatch(/in the browser, or with an MCP key whose exposure ceiling is organization or wider/);
     });
 
     it('rejects a malformed tag before any call', async () => {

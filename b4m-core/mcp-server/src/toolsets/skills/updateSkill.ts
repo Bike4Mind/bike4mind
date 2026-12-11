@@ -16,7 +16,7 @@ export const updateSkill = defineTool({
     "Replaces a skill's content with a full SKILL.md; get_skill returns the current one. Frontmatter fields the new " +
     'file leaves out are cleared, a different name needs allow_rename, and supporting files are kept. The change ' +
     'reaches everyone the skill is shared with at once. It does not update a Skill Market listing: call ' +
-    'submit_skill_version for that.',
+    "submit_skill_version for that. A skill shared or listed beyond this key's exposure ceiling is refused.",
   toolset: 'skills',
   scope: SKILLS_SCOPE,
   annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true },

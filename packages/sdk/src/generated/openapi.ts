@@ -18752,6 +18752,38 @@ export interface components {
         created_at: string;
       };
     };
+    publishSkillMarketListingResponse403: {
+      error: string;
+      request_id?: string;
+      /** @enum {string} */
+      errorCode?: 'account_suspended' | 'exposure_ceiling_exceeded';
+      suspension?: {
+        /**
+         * @description Which Terms of Service rule the account was suspended under. New categories may be added.
+         * @enum {string}
+         */
+        reason_category:
+          'multiple_accounts' | 'automated_misuse' | 'payment_fraud' | 'prohibited_content' | 'terms_violation';
+        /** @description The policy page for this category. Absent on self-hosted deployments. */
+        terms_url?: string;
+        /** @description Where to appeal the suspension. Absent on self-hosted deployments. */
+        appeal_url?: string;
+      };
+      /** @description API key scopes this route accepts. Holding any one of them satisfies it. */
+      required_scopes?: string[];
+      /** @description API key scopes this route also requires. Every one must be held, on top of `required_scopes`. */
+      also_required_scopes?: string[];
+      /**
+       * @description With `exposure_ceiling_exceeded`: the exposure ceiling of the API key that made the request.
+       * @enum {string}
+       */
+      exposure_ceiling?: 'private' | 'organization' | 'public';
+      /**
+       * @description With `exposure_ceiling_exceeded`: the widest audience the refused write would reach.
+       * @enum {string}
+       */
+      audience?: 'private' | 'organization' | 'public';
+    };
     /**
      * @example {
      *       "skill_id": "664f1c2b9a1e4d0012ab34cd",
@@ -18869,6 +18901,38 @@ export interface components {
       }[];
       next_cursor: string | null;
     };
+    withdrawSkillMarketListingResponse403: {
+      error: string;
+      request_id?: string;
+      /** @enum {string} */
+      errorCode?: 'account_suspended' | 'exposure_ceiling_exceeded';
+      suspension?: {
+        /**
+         * @description Which Terms of Service rule the account was suspended under. New categories may be added.
+         * @enum {string}
+         */
+        reason_category:
+          'multiple_accounts' | 'automated_misuse' | 'payment_fraud' | 'prohibited_content' | 'terms_violation';
+        /** @description The policy page for this category. Absent on self-hosted deployments. */
+        terms_url?: string;
+        /** @description Where to appeal the suspension. Absent on self-hosted deployments. */
+        appeal_url?: string;
+      };
+      /** @description API key scopes this route accepts. Holding any one of them satisfies it. */
+      required_scopes?: string[];
+      /** @description API key scopes this route also requires. Every one must be held, on top of `required_scopes`. */
+      also_required_scopes?: string[];
+      /**
+       * @description With `exposure_ceiling_exceeded`: the exposure ceiling of the API key that made the request.
+       * @enum {string}
+       */
+      exposure_ceiling?: 'private' | 'organization' | 'public';
+      /**
+       * @description With `exposure_ceiling_exceeded`: the widest audience the refused write would reach.
+       * @enum {string}
+       */
+      audience?: 'private' | 'organization' | 'public';
+    };
     submitSkillMarketListingVersionResponse201: {
       listing: {
         id: string;
@@ -18962,6 +19026,38 @@ export interface components {
         /** @description ISO 8601 timestamp. */
         created_at: string;
       };
+    };
+    submitSkillMarketListingVersionResponse403: {
+      error: string;
+      request_id?: string;
+      /** @enum {string} */
+      errorCode?: 'account_suspended' | 'exposure_ceiling_exceeded';
+      suspension?: {
+        /**
+         * @description Which Terms of Service rule the account was suspended under. New categories may be added.
+         * @enum {string}
+         */
+        reason_category:
+          'multiple_accounts' | 'automated_misuse' | 'payment_fraud' | 'prohibited_content' | 'terms_violation';
+        /** @description The policy page for this category. Absent on self-hosted deployments. */
+        terms_url?: string;
+        /** @description Where to appeal the suspension. Absent on self-hosted deployments. */
+        appeal_url?: string;
+      };
+      /** @description API key scopes this route accepts. Holding any one of them satisfies it. */
+      required_scopes?: string[];
+      /** @description API key scopes this route also requires. Every one must be held, on top of `required_scopes`. */
+      also_required_scopes?: string[];
+      /**
+       * @description With `exposure_ceiling_exceeded`: the exposure ceiling of the API key that made the request.
+       * @enum {string}
+       */
+      exposure_ceiling?: 'private' | 'organization' | 'public';
+      /**
+       * @description With `exposure_ceiling_exceeded`: the widest audience the refused write would reach.
+       * @enum {string}
+       */
+      audience?: 'private' | 'organization' | 'public';
     };
     submitSkillMarketListingVersionResponse409: {
       error: string;
@@ -19074,6 +19170,38 @@ export interface components {
         created_at: string;
       };
     };
+    rescanSkillMarketVersionResponse403: {
+      error: string;
+      request_id?: string;
+      /** @enum {string} */
+      errorCode?: 'account_suspended' | 'exposure_ceiling_exceeded';
+      suspension?: {
+        /**
+         * @description Which Terms of Service rule the account was suspended under. New categories may be added.
+         * @enum {string}
+         */
+        reason_category:
+          'multiple_accounts' | 'automated_misuse' | 'payment_fraud' | 'prohibited_content' | 'terms_violation';
+        /** @description The policy page for this category. Absent on self-hosted deployments. */
+        terms_url?: string;
+        /** @description Where to appeal the suspension. Absent on self-hosted deployments. */
+        appeal_url?: string;
+      };
+      /** @description API key scopes this route accepts. Holding any one of them satisfies it. */
+      required_scopes?: string[];
+      /** @description API key scopes this route also requires. Every one must be held, on top of `required_scopes`. */
+      also_required_scopes?: string[];
+      /**
+       * @description With `exposure_ceiling_exceeded`: the exposure ceiling of the API key that made the request.
+       * @enum {string}
+       */
+      exposure_ceiling?: 'private' | 'organization' | 'public';
+      /**
+       * @description With `exposure_ceiling_exceeded`: the widest audience the refused write would reach.
+       * @enum {string}
+       */
+      audience?: 'private' | 'organization' | 'public';
+    };
     createSkillResponse201: {
       id: string;
       /** @description The skill in the Bike4Mind app. Publish it with `POST /api/v1/skills/market/listings`. */
@@ -19106,6 +19234,38 @@ export interface components {
       }[];
       /** @description Frontmatter keys that Bike4Mind skills have no field for. They were ignored. */
       dropped_fields: string[];
+    };
+    createSkillResponse403: {
+      error: string;
+      request_id?: string;
+      /** @enum {string} */
+      errorCode?: 'account_suspended' | 'exposure_ceiling_exceeded';
+      suspension?: {
+        /**
+         * @description Which Terms of Service rule the account was suspended under. New categories may be added.
+         * @enum {string}
+         */
+        reason_category:
+          'multiple_accounts' | 'automated_misuse' | 'payment_fraud' | 'prohibited_content' | 'terms_violation';
+        /** @description The policy page for this category. Absent on self-hosted deployments. */
+        terms_url?: string;
+        /** @description Where to appeal the suspension. Absent on self-hosted deployments. */
+        appeal_url?: string;
+      };
+      /** @description API key scopes this route accepts. Holding any one of them satisfies it. */
+      required_scopes?: string[];
+      /** @description API key scopes this route also requires. Every one must be held, on top of `required_scopes`. */
+      also_required_scopes?: string[];
+      /**
+       * @description With `exposure_ceiling_exceeded`: the exposure ceiling of the API key that made the request.
+       * @enum {string}
+       */
+      exposure_ceiling?: 'private' | 'organization' | 'public';
+      /**
+       * @description With `exposure_ceiling_exceeded`: the widest audience the refused write would reach.
+       * @enum {string}
+       */
+      audience?: 'private' | 'organization' | 'public';
     };
     /**
      * @example {
@@ -19160,6 +19320,38 @@ export interface components {
       }[];
       /** @description Frontmatter keys that Bike4Mind skills have no field for. They were ignored. */
       dropped_fields: string[];
+    };
+    updateSkillResponse403: {
+      error: string;
+      request_id?: string;
+      /** @enum {string} */
+      errorCode?: 'account_suspended' | 'exposure_ceiling_exceeded';
+      suspension?: {
+        /**
+         * @description Which Terms of Service rule the account was suspended under. New categories may be added.
+         * @enum {string}
+         */
+        reason_category:
+          'multiple_accounts' | 'automated_misuse' | 'payment_fraud' | 'prohibited_content' | 'terms_violation';
+        /** @description The policy page for this category. Absent on self-hosted deployments. */
+        terms_url?: string;
+        /** @description Where to appeal the suspension. Absent on self-hosted deployments. */
+        appeal_url?: string;
+      };
+      /** @description API key scopes this route accepts. Holding any one of them satisfies it. */
+      required_scopes?: string[];
+      /** @description API key scopes this route also requires. Every one must be held, on top of `required_scopes`. */
+      also_required_scopes?: string[];
+      /**
+       * @description With `exposure_ceiling_exceeded`: the exposure ceiling of the API key that made the request.
+       * @enum {string}
+       */
+      exposure_ceiling?: 'private' | 'organization' | 'public';
+      /**
+       * @description With `exposure_ceiling_exceeded`: the widest audience the refused write would reach.
+       * @enum {string}
+       */
+      audience?: 'private' | 'organization' | 'public';
     };
     /**
      * @example {
@@ -58519,7 +58711,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorResponse'];
         };
       };
-      /** @description The API key lacks `skills:write`, or the caller may not act on this listing. Also: you are not in the organization or Space (or Spaces are not enabled), your account is too new for a Public listing, or moderators removed this skill from the market. */
+      /** @description The API key lacks `skills:write`, or the caller may not act on this listing. Also: you are not in the organization or Space (or Spaces are not enabled), your account is too new for a Public listing, or moderators removed this skill from the market. A write that would let the skill reach people beyond the API key's exposure ceiling is refused (`errorCode: exposure_ceiling_exceeded`, with `exposure_ceiling` and `audience`). Public and unlisted listings and skills shared with everyone count as `public`; Organization and Space listings, organization skills and skills shared with named people count as `organization`. Nothing is changed: do it in the app, or with a key whose ceiling is wide enough. */
       403: {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */
@@ -58539,7 +58731,7 @@ export interface operations {
           [name: string]: unknown;
         };
         content: {
-          'application/json': components['schemas']['ScopeForbiddenResponse'];
+          'application/json': components['schemas']['publishSkillMarketListingResponse403'];
         };
       };
       /** @description No skill with that id is yours. */
@@ -58893,7 +59085,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorResponse'];
         };
       };
-      /** @description The API key lacks `skills:write`, or the caller may not act on this listing. Only the author can withdraw. */
+      /** @description The API key lacks `skills:write`, or the caller may not act on this listing. Only the author can withdraw. An API key with an exposure ceiling never withdraws a listing (`errorCode: exposure_ceiling_exceeded`): withdraw it in the app. */
       403: {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */
@@ -58913,7 +59105,7 @@ export interface operations {
           [name: string]: unknown;
         };
         content: {
-          'application/json': components['schemas']['ScopeForbiddenResponse'];
+          'application/json': components['schemas']['withdrawSkillMarketListingResponse403'];
         };
       };
       /** @description No listing with that id exists. */
@@ -59273,7 +59465,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorResponse'];
         };
       };
-      /** @description The API key lacks `skills:write`, or the caller may not act on this listing. The author can submit, and so can an administrator of an Organization or Space listing's audience (with `from_skill_id`). Both must still belong to it. */
+      /** @description The API key lacks `skills:write`, or the caller may not act on this listing. The author can submit, and so can an administrator of an Organization or Space listing's audience (with `from_skill_id`). Both must still belong to it. A write that would let the skill reach people beyond the API key's exposure ceiling is refused (`errorCode: exposure_ceiling_exceeded`, with `exposure_ceiling` and `audience`). Public and unlisted listings and skills shared with everyone count as `public`; Organization and Space listings, organization skills and skills shared with named people count as `organization`. Nothing is changed: do it in the app, or with a key whose ceiling is wide enough. */
       403: {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */
@@ -59293,7 +59485,7 @@ export interface operations {
           [name: string]: unknown;
         };
         content: {
-          'application/json': components['schemas']['ScopeForbiddenResponse'];
+          'application/json': components['schemas']['submitSkillMarketListingVersionResponse403'];
         };
       };
       /** @description The listing, or the skill it was published from, no longer exists. */
@@ -59719,7 +59911,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorResponse'];
         };
       };
-      /** @description The API key lacks `skills:write`, or the caller may not act on this listing. Only the author can rescan. */
+      /** @description The API key lacks `skills:write`, or the caller may not act on this listing. Only the author can rescan. A write that would let the skill reach people beyond the API key's exposure ceiling is refused (`errorCode: exposure_ceiling_exceeded`, with `exposure_ceiling` and `audience`). Public and unlisted listings and skills shared with everyone count as `public`; Organization and Space listings, organization skills and skills shared with named people count as `organization`. Nothing is changed: do it in the app, or with a key whose ceiling is wide enough. */
       403: {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */
@@ -59739,7 +59931,7 @@ export interface operations {
           [name: string]: unknown;
         };
         content: {
-          'application/json': components['schemas']['ScopeForbiddenResponse'];
+          'application/json': components['schemas']['rescanSkillMarketVersionResponse403'];
         };
       };
       /** @description No version with that id exists. */
@@ -59942,7 +60134,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorResponse'];
         };
       };
-      /** @description The API key lacks `skills:write`. */
+      /** @description The API key lacks `skills:write`. A write that would let the skill reach people beyond the API key's exposure ceiling is refused (`errorCode: exposure_ceiling_exceeded`, with `exposure_ceiling` and `audience`). Public and unlisted listings and skills shared with everyone count as `public`; Organization and Space listings, organization skills and skills shared with named people count as `organization`. Nothing is changed: do it in the app, or with a key whose ceiling is wide enough. */
       403: {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */
@@ -59962,7 +60154,7 @@ export interface operations {
           [name: string]: unknown;
         };
         content: {
-          'application/json': components['schemas']['ScopeForbiddenResponse'];
+          'application/json': components['schemas']['createSkillResponse403'];
         };
       };
       /** @description `scope.organization_id` names an organization that does not exist or that you do not own or manage, or is malformed. */
@@ -60342,7 +60534,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorResponse'];
         };
       };
-      /** @description The API key lacks `skills:write`. Also: you can see the skill but may not edit it. */
+      /** @description The API key lacks `skills:write`. Also: you can see the skill but may not edit it. A write that would let the skill reach people beyond the API key's exposure ceiling is refused (`errorCode: exposure_ceiling_exceeded`, with `exposure_ceiling` and `audience`). Public and unlisted listings and skills shared with everyone count as `public`; Organization and Space listings, organization skills and skills shared with named people count as `organization`. Nothing is changed: do it in the app, or with a key whose ceiling is wide enough. An update counts the audience of the skill and of its live Skill Market listings. */
       403: {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */
@@ -60362,7 +60554,7 @@ export interface operations {
           [name: string]: unknown;
         };
         content: {
-          'application/json': components['schemas']['ScopeForbiddenResponse'];
+          'application/json': components['schemas']['updateSkillResponse403'];
         };
       };
       /** @description No skill with that id is visible to the caller. A skill you cannot see, a deleted skill and a malformed id are all reported as 404. */

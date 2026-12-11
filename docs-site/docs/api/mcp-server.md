@@ -138,6 +138,8 @@ Every version is safety-scanned. A clean version goes live for everyone who can 
 
 `submit_skill_version` only adds versions to a listing that exists. Publish a skill's first listing from the Skills page in Bike4Mind. If someone else's version is live or waiting for review on an organization or Space listing, the tool stops and returns the conflict; resolve it on the listing in the app.
 
+Your key's [exposure ceiling](#exposure-ceiling-and-confirmation) also applies to skills. `update_skill` is refused when the skill is shared with other people, or has a Skill Market listing, whose audience is wider than the ceiling. `submit_skill_version` is refused when the listing's audience is wider than the ceiling. Nothing changes, and the tool names the key's ceiling and the audience. Make the change in Bike4Mind in the browser, or with a key whose ceiling is wide enough.
+
 ## Toolsets
 
 Tools are grouped into toolsets. A request enables the default set unless you choose others with the `toolsets` query parameter:
@@ -180,6 +182,19 @@ A tool never decides exposure itself. When a client asks for a page to be visibl
 4. The client calls `wait_for_job` with the job id to read the outcome. It calls `stop_job` to withdraw a confirmation you no longer want.
 
 `unpublish_live_artifact` always asks for confirmation, whatever the ceiling.
+
+### Skills and the Skill Market
+
+The ceiling also applies to skills, through the MCP tools and through the same key on the REST API. A skill action beyond it is refused, not held for confirmation: the call answers `403` with `errorCode: exposure_ceiling_exceeded`, the key's `exposure_ceiling` and the `audience` the action would reach, and nothing changes.
+
+| Action                                        | Audience it counts                                                                             |
+| --------------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| Publish a listing, submit or rescan a version | `public` for a Public or unlisted listing, `organization` for an Organization or Space listing |
+| Share a skill with more people or permissions | `organization` for named people, `public` for everyone                                         |
+| Create a skill in an organization             | `organization`                                                                                 |
+| Update or delete a skill                      | The widest of its sharing and its live listings                                                |
+
+A key with a ceiling never withdraws a listing, or deletes a skill that has one: do that in the app. Removing people from a skill's sharing is never refused.
 
 ## Jobs and limits
 

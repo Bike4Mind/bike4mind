@@ -10,6 +10,7 @@ import {
   SkillIdParamSchema,
   UpdateSkillRequestSchema,
 } from '../../schemas/skillsPublic';
+import { SKILL_EXPOSURE_403_NOTE, SkillWriteForbiddenSchema } from './skillExposureResponses';
 
 /**
  * Creating, updating and reading your own skills over an API key: the `/api/v1` twin of the Skills
@@ -57,7 +58,7 @@ export const createSkillContract = defineEndpoint({
   responses: {
     201: { description: 'The created skill.', schema: SaveSkillResponseSchema },
     400: { description: INVALID_SKILL_MD, schema: ApiErrorSchema },
-    403: { description: WRITE_FORBIDDEN, schema: ScopeForbiddenErrorSchema },
+    403: { description: `${WRITE_FORBIDDEN}${SKILL_EXPOSURE_403_NOTE}`, schema: SkillWriteForbiddenSchema },
     404: {
       description:
         '`scope.organization_id` names an organization that does not exist or that you do not own or manage, ' +
@@ -98,8 +99,10 @@ export const updateSkillContract = defineEndpoint({
       schema: ApiErrorSchema,
     },
     403: {
-      description: `${WRITE_FORBIDDEN} Also: you can see the skill but may not edit it.`,
-      schema: ScopeForbiddenErrorSchema,
+      description:
+        `${WRITE_FORBIDDEN} Also: you can see the skill but may not edit it.${SKILL_EXPOSURE_403_NOTE} An update ` +
+        'counts the audience of the skill and of its live Skill Market listings.',
+      schema: SkillWriteForbiddenSchema,
     },
     404: { description: SKILL_404, schema: ApiErrorSchema },
     409: {

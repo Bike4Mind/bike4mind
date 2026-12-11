@@ -68,6 +68,10 @@ vi.mock('@bike4mind/database/models/ai/SkillModel', async orig => ({
     searchAccessible: (...a: unknown[]) => h.search(...a),
   },
 }));
+vi.mock('@bike4mind/database/models/ai/SkillListingModel', async orig => ({
+  ...(await orig<Record<string, unknown>>()),
+  SkillListing: { find: () => ({ lean: async () => [] }) },
+}));
 vi.mock('@bike4mind/database/models/auth/UserModel', async orig => {
   const actual = await orig<Record<string, unknown>>();
   const RealUser = actual.User as Record<string, unknown>;
@@ -127,15 +131,22 @@ const SKILL: ISkill = {
 
 const SKILL_MD = '---\nname: review-pr\ndescription: Review a pull request.\n---\n\nRead the diff.\n';
 
-function withScopes(scopes: ApiKeyScope[]) {
+function withScopes(scopes: ApiKeyScope[], exposureCeiling?: 'private' | 'organization' | 'public') {
   h.validate.mockResolvedValue({
     isValid: true,
     keyId: 'k1',
     userId: 'user-1',
     scopes,
+    ...(exposureCeiling && { explicitScopeOnly: true, exposureCeiling }),
     rateLimit: { requestsPerMinute: 60, requestsPerDay: 1000 },
   });
 }
+
+const EXPOSURE_REFUSAL = {
+  errorCode: 'exposure_ceiling_exceeded',
+  exposure_ceiling: 'private',
+  audience: 'organization',
+};
 
 type Caller = 'key' | 'jwt' | 'none';
 type FireInit = { method: 'GET' | 'POST' | 'PUT'; url: string; query?: object; body?: object };
@@ -311,6 +322,17 @@ describe('POST /api/v1/skills', () => {
     expect(h.create.mock.calls[0][0]).not.toHaveProperty('userId');
   });
 
+  it('refuses an organization skill from a key whose exposure ceiling is private, and creates it under a wider one', async () => {
+    withScopes([ApiKeyScope.SKILLS_WRITE], 'private');
+    const res = await create({ skill_md: SKILL_MD, scope: { organization_id: ORG_ID } });
+    expect(res._getStatusCode()).toBe(403);
+    expect(res._getJSONData()).toMatchObject(EXPOSURE_REFUSAL);
+    expect(h.create).not.toHaveBeenCalled();
+
+    withScopes([ApiKeyScope.SKILLS_WRITE], 'organization');
+    expect((await create({ skill_md: SKILL_MD, scope: { organization_id: ORG_ID } }))._getStatusCode()).toBe(201);
+  });
+
   it("answers 404 when the organization is not the caller's or its id is malformed", async () => {
     const { NotFoundError } = await import('@bike4mind/common');
     h.verifyOrg.mockRejectedValue(new NotFoundError('Organization not found'));
@@ -405,6 +427,18 @@ describe('PUT /api/v1/skills/{id}', () => {
     h.findById.mockResolvedValueOnce({ ...SKILL, userId: 'someone-else' });
     expect((await update())._getStatusCode()).toBe(404);
     expect(h.update).not.toHaveBeenCalled();
+  });
+
+  it('refuses updating a shared skill from a key whose exposure ceiling is private, and updates it under a wider one', async () => {
+    h.findById.mockResolvedValue({ ...SKILL, users: [{ userId: 'bob', permissions: ['read'] }] });
+    withScopes([ApiKeyScope.SKILLS_WRITE], 'private');
+    const res = await update();
+    expect(res._getStatusCode()).toBe(403);
+    expect(res._getJSONData()).toMatchObject(EXPOSURE_REFUSAL);
+    expect(h.update).not.toHaveBeenCalled();
+
+    withScopes([ApiKeyScope.SKILLS_WRITE], 'organization');
+    expect((await update())._getStatusCode()).toBe(200);
   });
 
   it('answers 403 for a skill the caller can read but not edit', async () => {
