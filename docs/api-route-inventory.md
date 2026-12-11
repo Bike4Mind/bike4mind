@@ -1225,7 +1225,7 @@ are left out of this file so that branches adding different routes do not confli
 | `/api/oauth/end-session` | POST | handler | - | - | no | - | 1: `routes/oauth/logout.tsx` |
 | `/api/oauth/federated-admin` | POST | handler | - | - | no | - | 0 |
 | `/api/oauth/grants` | GET | jwt | - | - | no | - | 1: `hooks/data/oauthGrants.ts` |
-| `/api/oauth/grants/[clientId]` | DELETE | jwt | - | - | no | - | 1: `hooks/data/oauthGrants.ts` |
+| `/api/oauth/grants/[clientId]` | PATCH, DELETE | jwt | - | - | no | - | 1: `hooks/data/oauthGrants.ts` |
 | `/api/oauth/jwks` | GET | handler | - | - | no | - | 0 |
 | `/api/oauth/openid-configuration` | GET | handler | - | - | no | - | 0 |
 | `/api/oauth/protected-resource` | GET | handler | - | - | no | - | 0 |
@@ -1782,6 +1782,7 @@ are left out of this file so that branches adding different routes do not confli
 | `/api/user-api-keys/[id]/rate-limit` | PATCH | jwt+key | `admin:*`, `api-keys:manage` | - | no | - | 0 |
 | `/api/user-api-keys/[id]/revoke` | POST | jwt+key | `admin:*`, `api-keys:manage` | - | no | - | 1: `hooks/data/userApiKeys.ts` |
 | `/api/user-api-keys/[id]/rotate` | POST | jwt+key | `admin:*`, `api-keys:manage` | - | no | - | 1: `hooks/data/userApiKeys.ts` |
+| `/api/user-api-keys/[id]/spend-cap` | PUT | jwt | - | - | no | - | 1: `hooks/data/userApiKeys.ts` |
 | `/api/user-api-keys/billing-organizations` | GET | jwt+key | `admin:*`, `api-keys:manage` | - | no | - | 1: `hooks/data/userApiKeys.ts` |
 | `/api/user-api-keys/eligibility` | GET | jwt | - | - | no | - | 1: `hooks/data/userApiKeys.ts` |
 

@@ -34,6 +34,18 @@ const m = vi.hoisted(() => ({
   getLlm: vi.fn(),
 }));
 
+vi.mock('@bike4mind/server-utils/billing/keySpendMeter', () => ({
+  keySpendMeterDb: {
+    userApiKeys: {
+      findSpendState: vi.fn().mockResolvedValue(null),
+      incrementSpend: vi.fn().mockResolvedValue(undefined),
+    },
+    oauthGrants: {
+      findSpendState: vi.fn().mockResolvedValue(null),
+      incrementMonthlySpend: vi.fn().mockResolvedValue(undefined),
+    },
+  },
+}));
 vi.mock('@server/middlewares/baseApi', () => ({
   baseApi: () => {
     type Mw = (req: unknown, res: unknown, next: () => void) => unknown;

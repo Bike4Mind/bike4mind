@@ -253,6 +253,8 @@ import {
   stopOutOfCredits,
   stopUnfundedIteration,
 } from './agentExecutor.iterationCreditGate';
+import { recordKeySpendSafely } from '@bike4mind/services/billing/keyMonthlySpendCap';
+import { keySpendMeterDb } from '@bike4mind/server-utils/billing/keySpendMeter';
 import { capAgentRoundOutput, capsRoundOutput, outOfCreditsOutcome } from './agentExecutor.roundOutputCap';
 import { buildAgentVideoToolConfig, getAgentVideoToolConfigDeps } from './agentExecutor.videoToolConfig';
 import { buildAgentMusicToolConfig, getAgentMusicToolConfigDeps } from './agentExecutor.musicToolConfig';
@@ -945,6 +947,7 @@ async function readInterventionSpendRefusal(userId: string, credits: number): Pr
 
 const spendFreezeReadDeps: SpendFreezeDenialDeps = {
   spendFreezes: spendFreezeRepository,
+  keySpend: keySpendMeterDb,
 };
 
 /**
@@ -3059,6 +3062,7 @@ async function runExecution(
                 },
               }
             );
+            await recordKeySpendSafely(execution.apiKeyId, credits, keySpendMeterDb, logger);
           },
           recordUsageEvent: event => {
             usageEventRepository
@@ -4540,6 +4544,7 @@ async function chargeSubagentTokens(
           },
         }
       )
+      .then(() => recordKeySpendSafely(args.apiKeyId, credits, keySpendMeterDb, logger))
       .catch(err =>
         logger.error('[AgentExecutor] failed to charge subagent usage', {
           credits,
@@ -5537,6 +5542,7 @@ async function processSubagentDispatch(
               },
             }
           );
+          await recordKeySpendSafely(child.apiKeyId, credits, keySpendMeterDb, logger);
         },
         recordAuditCredits: credits => agentExecutionRepository.incrementCreditsUsed(childExecutionId, credits),
         recordUsageEvent: event => {

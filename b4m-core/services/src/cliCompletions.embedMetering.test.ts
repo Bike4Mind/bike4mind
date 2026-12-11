@@ -330,3 +330,92 @@ describe('executeCompletion - per-key spend accumulation (spend cap)', () => {
     expect(incrementSpend).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('executeCompletion - monthly per-key meter (db.keySpend)', () => {
+  const currentPeriod = new Date().toISOString().slice(0, 7);
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    enforceCredits = true;
+  });
+
+  function buildDbWithKeySpend(findSpendState: () => Promise<unknown>) {
+    const built = buildDb();
+    const keySpend = {
+      userApiKeys: {
+        findSpendState: vi.fn(findSpendState),
+        incrementSpend: vi.fn().mockResolvedValue(undefined),
+      },
+      oauthGrants: {
+        findSpendState: vi.fn().mockResolvedValue(null),
+        incrementMonthlySpend: vi.fn().mockResolvedValue(undefined),
+      },
+    };
+    const legacyIncrementSpend = vi.fn().mockResolvedValue(undefined);
+    return {
+      db: {
+        ...built.db,
+        keySpend: keySpend as never,
+        userApiKeys: { incrementSpend: legacyIncrementSpend } as never,
+      },
+      keySpend,
+      legacyIncrementSpend,
+    };
+  }
+
+  it('refuses a key at its monthly cap before any hold or provider call', async () => {
+    const { db, keySpend, legacyIncrementSpend } = buildDbWithKeySpend(async () => ({
+      userId: 'user1',
+      name: 'k',
+      monthlySpendCap: 100,
+      monthSpend: { period: currentPeriod, credits: 100 },
+    }));
+
+    await expect(executeCompletion({ ...baseParams, db })).rejects.toMatchObject({
+      statusCode: 422,
+      additionalInfo: { errorCode: 'spend_cap_exceeded' },
+      message: expect.stringContaining('monthly spend cap of 100 credits'),
+    });
+
+    expect(keySpend.userApiKeys.findSpendState).toHaveBeenCalledWith('k1');
+    expect(vi.mocked(getLlmByModel)).not.toHaveBeenCalled();
+    expect(vi.mocked(subtractCredits)).not.toHaveBeenCalled();
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    expect((db.organizations as any).incrementCredits).not.toHaveBeenCalled();
+    expect(keySpend.userApiKeys.incrementSpend).not.toHaveBeenCalled();
+    expect(legacyIncrementSpend).not.toHaveBeenCalled();
+  });
+
+  it('meters the settled ledger credits onto the key once, and not via the legacy userApiKeys path', async () => {
+    const { db, keySpend, legacyIncrementSpend } = buildDbWithKeySpend(async () => null);
+
+    await executeCompletion({ ...baseParams, db });
+
+    const ledgerCredits = vi.mocked(subtractCredits).mock.calls[0][0].credits;
+    expect(ledgerCredits).toBe(10);
+    expect(keySpend.userApiKeys.incrementSpend).toHaveBeenCalledTimes(1);
+    expect(keySpend.userApiKeys.incrementSpend).toHaveBeenCalledWith('k1', ledgerCredits, currentPeriod);
+    expect(legacyIncrementSpend).not.toHaveBeenCalled();
+  });
+
+  it('does not check or meter when no key authed the request', async () => {
+    const { db, keySpend } = buildDbWithKeySpend(async () => null);
+
+    await executeCompletion({ ...baseParams, apiKeyInfo: undefined, db });
+
+    expect(keySpend.userApiKeys.findSpendState).not.toHaveBeenCalled();
+    expect(keySpend.userApiKeys.incrementSpend).not.toHaveBeenCalled();
+  });
+
+  it('without db.keySpend, still uses the legacy increment', async () => {
+    const built = buildDb();
+    const legacyIncrementSpend = vi.fn().mockResolvedValue(undefined);
+
+    await executeCompletion({
+      ...baseParams,
+      db: { ...built.db, userApiKeys: { incrementSpend: legacyIncrementSpend } as never },
+    });
+
+    expect(legacyIncrementSpend).toHaveBeenCalledWith('k1', 10);
+  });
+});

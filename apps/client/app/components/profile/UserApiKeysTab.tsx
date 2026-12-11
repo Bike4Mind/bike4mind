@@ -7,6 +7,7 @@ import {
   useBillingOrganizations,
   useApiKeyEligibility,
   useRotateCallbackSigningSecret,
+  useSetApiKeyMonthlySpendCap,
   CreateUserApiKeyRequest,
   CreateUserApiKeyResponse,
 } from '@client/app/hooks/data/userApiKeys';
@@ -55,6 +56,7 @@ import AddIcon from '@mui/icons-material/Add';
 import RotateLeftIcon from '@mui/icons-material/RotateLeft';
 import BlockIcon from '@mui/icons-material/Block';
 import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline';
+import SavingsOutlinedIcon from '@mui/icons-material/SavingsOutlined';
 import CopyIcon from '@mui/icons-material/ContentCopy';
 import VisibilityIcon from '@mui/icons-material/Visibility';
 import VisibilityOffIcon from '@mui/icons-material/VisibilityOff';
@@ -82,6 +84,8 @@ import {
   MCP_OPT_IN_API_KEY_SCOPES,
   isBuiltInApiKeyScope,
   type ApiKeyExposureCeiling,
+  creditsSpentInPeriod,
+  monthlySpendPeriod,
 } from '@bike4mind/common';
 import {
   EXPLICIT_ONLY_API_KEY_SCOPES,
@@ -93,6 +97,7 @@ import { useCallableFunctionsEnabled } from '@client/app/hooks/data/callableFunc
 import { isRevoked, revocationTooltip } from '@client/app/utils/apiKeyRevocation';
 import { ExternalLinks } from '@client/app/utils/externalLinks';
 import ConfirmationModal from '@client/app/components/common/ConfirmationModal';
+import MonthlySpendCapModal, { formatMonthlySpend } from '@client/app/components/profile/MonthlySpendCapModal';
 import { toast } from 'sonner';
 import { useMemo, useState } from 'react';
 import { useCopyToClipboard } from '@client/app/hooks/useCopyToClipboard';
@@ -101,6 +106,10 @@ import relativeTime from 'dayjs/plugin/relativeTime';
 import { styled, alpha } from '@mui/system';
 
 dayjs.extend(relativeTime);
+
+/** The key's settled spend in the current UTC month (its meter reads 0 once the month turns over). */
+const monthSpentCredits = (key: IUserApiKeyDocument): number =>
+  creditsSpentInPeriod(key.usage?.monthSpend, monthlySpendPeriod(new Date()));
 
 const StyledTab = styled(Tab)(({ theme }) => ({
   borderBottomLeftRadius: '0',
@@ -2210,6 +2219,13 @@ export default function UserApiKeysTab() {
   const [showRevoked, setShowRevoked] = useState(false);
   const [keyPendingDelete, setKeyPendingDelete] = useState<IUserApiKeyDocument | null>(null);
   const [keyPendingRevoke, setKeyPendingRevoke] = useState<IUserApiKeyDocument | null>(null);
+  const [keyEditingSpendCap, setKeyEditingSpendCap] = useState<IUserApiKeyDocument | null>(null);
+  const spendCapMutation = useSetApiKeyMonthlySpendCap({
+    onSuccess: () => {
+      toast.success('Spend cap saved');
+      setKeyEditingSpendCap(null);
+    },
+  });
   const [signingSecretRotationPending, setSigningSecretRotationPending] = useState<IUserApiKeyDocument | null>(null);
   const [revealedSigningSecret, setRevealedSigningSecret] = useState<{ keyName: string; secret: string } | null>(null);
 
@@ -2442,6 +2458,16 @@ export default function UserApiKeysTab() {
                               </Chip>
                             </Tooltip>
                           )}
+                          {key.explicitScopeOnly && key.monthlySpendCap !== undefined && (
+                            <Chip
+                              size="sm"
+                              variant="soft"
+                              color="neutral"
+                              data-testid={`api-key-spend-cap-badge-${key.id}`}
+                            >
+                              {formatMonthlySpend(monthSpentCredits(key), key.monthlySpendCap)}
+                            </Chip>
+                          )}
                           {legacyEndsAt(key) && (
                             <Tooltip
                               title="This key was created before scopes were enforced. Before this date, create a new key with the scopes it needs; rotating keeps the key legacy."
@@ -2558,6 +2584,20 @@ export default function UserApiKeysTab() {
                               <RotateLeftIcon />
                             </IconButton>
                           </Tooltip>
+                          {key.explicitScopeOnly && (
+                            <Tooltip title="Monthly spend cap">
+                              <IconButton
+                                size="sm"
+                                variant="outlined"
+                                onClick={() => setKeyEditingSpendCap(key)}
+                                disabled={isRevoked(key)}
+                                aria-label={`Monthly spend cap for ${key.name}`}
+                                data-testid={`api-key-spend-cap-${key.id}`}
+                              >
+                                <SavingsOutlinedIcon />
+                              </IconButton>
+                            </Tooltip>
+                          )}
                           <Tooltip title="Revoke key">
                             <IconButton
                               size="sm"
@@ -2658,6 +2698,18 @@ export default function UserApiKeysTab() {
         confirmText="Rotate"
         confirmColor="danger"
         showWarningIcon
+      />
+
+      <MonthlySpendCapModal
+        open={keyEditingSpendCap !== null}
+        onClose={() => setKeyEditingSpendCap(null)}
+        subjectName={keyEditingSpendCap?.name ?? ''}
+        currentCap={keyEditingSpendCap?.monthlySpendCap ?? null}
+        spentCredits={keyEditingSpendCap ? monthSpentCredits(keyEditingSpendCap) : 0}
+        saving={spendCapMutation.isPending}
+        onSave={monthlySpendCap => {
+          if (keyEditingSpendCap) spendCapMutation.mutate({ keyId: keyEditingSpendCap.id, monthlySpendCap });
+        }}
       />
 
       <SigningSecretRevealModal

@@ -97,6 +97,11 @@ import { getEffectiveLLMApiKeys } from './apiKeyService';
 import { subtractCredits, isMemberCreditCapExceeded, MEMBER_CREDIT_CAP_MESSAGE } from './creditService';
 import { assertSpendNotFrozen } from './spendFreezeService/assertSpendNotFrozen';
 import { spendFreezeSubjectForHold } from './spendFreezeService/spendFreezeSubjectForHold';
+import {
+  assertKeyMonthlySpendWithinCap,
+  recordKeySpendSafely,
+  type KeySpendMeterDb,
+} from './billing/keyMonthlySpendCap';
 import { notifyOrgEvent } from './organizationService/orgEventObserver';
 import { isCurrentOrgMember } from './organizationService/orgAuthority';
 import { priceCompletionUsage } from './billing/priceCompletionUsage';
@@ -240,6 +245,12 @@ export interface CompletionParams {
      * accumulated on the key via incrementSpend for spend-cap enforcement.
      */
     userApiKeys?: IUserApiKeyRepository;
+    /**
+     * The monthly per-key meter and cap (billing/keyMonthlySpendCap.ts). When wired, the cap is checked
+     * before any hold and settled credits meter onto the key and its OAuth grant; it replaces the
+     * userApiKeys increment above, so wire one or the other.
+     */
+    keySpend?: KeySpendMeterDb;
     /** Required: backs the daily token cap and per-minute limit, which are skipped when absent. */
     cache: Pick<ICacheRepository, 'tryAddWithinLimitFixedWindow' | 'tryIncrementWithinLimitFixedWindow'>;
     /** Records each credit refusal for the admin user timeline; must not throw (see ChatCompletionFeatures). */
@@ -812,6 +823,7 @@ export async function executeCompletion(params: CompletionParams): Promise<void>
       { db: { spendFreezes: db.spendFreezes } }
     );
   }
+  if (db.keySpend) await assertKeyMonthlySpendWithinCap(apiKeyInfo?.keyId, db.keySpend);
 
   if (requestedModelInfo && !supportsAssistantPrefill(requestedModelInfo) && hasAssistantPrefill(messages)) {
     throw new BadRequestError(
@@ -1959,7 +1971,9 @@ export async function executeCompletion(params: CompletionParams): Promise<void>
   // toggle is off (the normal embed case). Fire-and-forget like recordUsageEvent:
   // the completion already streamed, so a lost increment (slight under-count)
   // beats delaying the response close on an extra round trip.
-  if (modelInfo && apiKeyInfo?.keyId && db.userApiKeys && finalCredits > 0) {
+  if (modelInfo && apiKeyInfo?.keyId && db.keySpend) {
+    await recordKeySpendSafely(apiKeyInfo.keyId, finalCredits, db.keySpend, logger ?? new Logger());
+  } else if (modelInfo && apiKeyInfo?.keyId && db.userApiKeys && finalCredits > 0) {
     const keyId = apiKeyInfo.keyId;
     db.userApiKeys
       .incrementSpend(keyId, finalCredits)

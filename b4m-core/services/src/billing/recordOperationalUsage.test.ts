@@ -428,6 +428,86 @@ describe('recordOperationalUsage', () => {
   });
   // A chat turn's own settlement is capped at the payer's balance; the background work that follows
   // it (auto-naming, summaries, tags, mementos) is metered here after the call, with no hold.
+  describe('per-key spend metering', () => {
+    const keySpend = () => ({
+      userApiKeys: {
+        findSpendState: vi.fn().mockResolvedValue(null),
+        incrementSpend: vi.fn().mockResolvedValue(undefined),
+      },
+      oauthGrants: {
+        findSpendState: vi.fn().mockResolvedValue(null),
+        incrementMonthlySpend: vi.fn().mockResolvedValue(undefined),
+      },
+    });
+
+    it('meters the debited credits against the request key', async () => {
+      setToggles({ bill: true, enforce: true });
+      const meter = keySpend();
+
+      await recordOperationalUsage(
+        { ...baseParams, apiKeyId: 'key-1' },
+        { db: { ...fullBillingDb(), keySpend: meter }, logger }
+      );
+
+      expect(meter.userApiKeys.incrementSpend).toHaveBeenCalledExactlyOnceWith('key-1', 100, expect.any(String));
+    });
+
+    it('meters only the floored amount actually debited, not the written-off remainder', async () => {
+      setToggles({ bill: true, enforce: true });
+      const meter = keySpend();
+      const db = { ...fullBillingDb(vi.fn().mockResolvedValue(null), { user: 30 }), keySpend: meter };
+
+      await recordOperationalUsage({ ...baseParams, apiKeyId: 'key-1' }, { db, logger });
+
+      expect(deductMock).toHaveBeenCalledWith(
+        expect.objectContaining({ credits: 30 }),
+        expect.anything(),
+        expect.anything()
+      );
+      expect(meter.userApiKeys.incrementSpend).toHaveBeenCalledExactlyOnceWith('key-1', 30, expect.any(String));
+    });
+
+    it('meters nothing when the balance is already at zero and the whole charge is written off', async () => {
+      setToggles({ bill: true, enforce: true });
+      const meter = keySpend();
+      const db = { ...fullBillingDb(vi.fn().mockResolvedValue(null), { user: 0 }), keySpend: meter };
+
+      await recordOperationalUsage({ ...baseParams, apiKeyId: 'key-1' }, { db, logger });
+
+      expect(meter.userApiKeys.incrementSpend).not.toHaveBeenCalled();
+    });
+
+    it('meters nothing when no debit runs (recorded-only)', async () => {
+      setToggles({ bill: true, enforce: false });
+      const meter = keySpend();
+
+      await recordOperationalUsage(
+        { ...baseParams, apiKeyId: 'key-1' },
+        { db: { ...fullBillingDb(), keySpend: meter }, logger }
+      );
+
+      expect(meter.userApiKeys.incrementSpend).not.toHaveBeenCalled();
+    });
+
+    it('meters nothing for a call with no API key', async () => {
+      setToggles({ bill: true, enforce: true });
+      const meter = keySpend();
+
+      await recordOperationalUsage(baseParams, { db: { ...fullBillingDb(), keySpend: meter }, logger });
+
+      expect(meter.userApiKeys.incrementSpend).not.toHaveBeenCalled();
+    });
+
+    it('bills normally when no meter is wired', async () => {
+      setToggles({ bill: true, enforce: true });
+      const record = vi.fn().mockResolvedValue(null);
+
+      await recordOperationalUsage({ ...baseParams, apiKeyId: 'key-1' }, { db: fullBillingDb(record), logger });
+
+      expect(record.mock.calls[0][0]).toMatchObject({ creditsCharged: 100 });
+    });
+  });
+
   describe('zero-balance floor', () => {
     // The free-tier carve-out bills these holders even with billOperationalUsage off.
     const freeTier = { hasActivePlan: vi.fn().mockResolvedValue(false) };

@@ -52,6 +52,8 @@ import {
   spendFreezeSubjectForRequest,
 } from '@bike4mind/server-utils/billing/spendFreezeSubject';
 import { assertSpendNotFrozen } from '@bike4mind/services/creditService';
+import { assertKeyMonthlySpendWithinCap } from '@bike4mind/services/billing/keyMonthlySpendCap';
+import { keySpendMeterDb } from '@bike4mind/server-utils/billing/keySpendMeter';
 import { activePlanResolver } from '@bike4mind/server-utils/entitlements/activeSubscriptions';
 import { BadRequestError } from '@bike4mind/server-utils/utils/errors';
 import { resolveApiKeyOwnerType } from '@server/utils/resolveApiKeyOwnerType';
@@ -279,6 +281,7 @@ export async function runLakeSemanticSearch(
     spendFreezeSubjectForRequest(req, billingOrg?.id ?? billedOrganizationIdForFreeze(req.apiKeyInfo)),
     { db: { spendFreezes: spendFreezeRepository } }
   );
+  await assertKeyMonthlySpendWithinCap(req.apiKeyInfo?.keyId, keySpendMeterDb);
 
   // --- Get the embedding-provider API keys, for every provider we have one, not just the
   // requested model's own provider ---
@@ -536,6 +539,7 @@ export async function runLakeSemanticSearch(
                 users: userRepository,
                 organizations: organizationRepository,
                 activePlans: activePlanResolver,
+                keySpend: keySpendMeterDb,
               },
               billingCheck,
               logger: req.logger,

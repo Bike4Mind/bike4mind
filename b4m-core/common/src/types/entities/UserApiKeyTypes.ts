@@ -1,5 +1,6 @@
 import { IBaseRepository, IMongoDocument } from '.';
 import { CreditHolderType } from './CreditHolderTypes';
+import type { MonthlySpendMeter } from './MonthlySpendCapTypes';
 
 export enum ApiKeyScope {
   READ_NOTEBOOKS = 'notebooks:read',
@@ -418,6 +419,8 @@ export interface IUserApiKeyUsage {
    * via IUserApiKeyRepository.incrementSpend, never via updateUsage.
    */
   totalSpendCredits?: number;
+  /** This month's settled spend, the counter `monthlySpendCap` is enforced against. Written with totalSpendCredits. */
+  monthSpend?: MonthlySpendMeter;
 }
 
 export interface IUserApiKeyBaseline {
@@ -694,6 +697,11 @@ export interface IUserApiKey {
    */
   spendCap?: number;
   /**
+   * Monthly spend ceiling for an MCP key, in whole credits, set by the key's owner. Absent = uncapped.
+   * Enforced before work starts at every site that settles credits for the key (billing/keyMonthlySpendCap.ts).
+   */
+  monthlySpendCap?: number;
+  /**
    * Lets a turn sent with this key continue when prompt moderation flags it for nothing but the
    * listed categories. Admin-set only, `select: false`, and absent from every read except
    * findModerationException. Enforced in ChatCompletionProcess via moderationException.ts.
@@ -758,6 +766,12 @@ export type LegacyApiKeyCandidatePage = {
   ownerCount: number;
 };
 
+export type UserApiKeySpendState = Pick<IUserApiKey, 'userId' | 'name' | 'monthlySpendCap'> & {
+  monthSpend?: MonthlySpendMeter;
+  /** Set on an OAuth exchange key: its spend also counts against the (user, client) grant. */
+  oauthClientId?: string;
+};
+
 export interface IUserApiKeyRepository extends IBaseRepository<IUserApiKeyDocument> {
   /**
    * Active, unexpired, non-exchange keys that may still ride the legacy window, most recently
@@ -773,8 +787,15 @@ export interface IUserApiKeyRepository extends IBaseRepository<IUserApiKeyDocume
   /** Keys each user has created, deleted and revoked keys included; users with none are absent. */
   countCreatedByUserIds: (userIds: string[]) => Promise<Record<string, number>>;
   updateUsage: (id: string, usage: Partial<IUserApiKeyUsage>) => Promise<void>;
-  /** Atomically adds settled credits to `usage.totalSpendCredits`. No-op for non-finite or <= 0 amounts. */
-  incrementSpend: (id: string, credits: number) => Promise<void>;
+  /**
+   * Atomically adds settled credits to `usage.totalSpendCredits` and to the `usage.monthSpend` meter for
+   * `period` (rolling it over when it holds an earlier month). No-op for non-finite or <= 0 amounts.
+   */
+  incrementSpend: (id: string, credits: number, period?: string) => Promise<void>;
+  /** The fields a monthly cap pre-flight and the grant meter need; null when the key does not exist. */
+  findSpendState: (id: string) => Promise<UserApiKeySpendState | null>;
+  /** Sets the monthly ceiling; `null` clears it ($unset). */
+  setMonthlySpendCap: (id: string, monthlySpendCap: number | null) => Promise<void>;
   /** Sets the spend ceiling; `null` clears it ($unset), so the key becomes uncapped. */
   setSpendCap: (id: string, spendCap: number | null) => Promise<void>;
   /** Sets the prompt moderation exception; `null` clears it ($unset). */

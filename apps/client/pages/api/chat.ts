@@ -25,6 +25,7 @@ import { projectRepository } from '@bike4mind/database/models/content/ProjectMod
 import { questRepository } from '@bike4mind/database/models/content/QuestModel';
 import { Session, sessionRepository } from '@bike4mind/database/models/auth/SessionModel';
 import { spendFreezeRepository } from '@bike4mind/database/models/billing/SpendFreezeModel';
+import { keySpendMeterDb } from '@bike4mind/server-utils/billing/keySpendMeter';
 import { usageEventRepository } from '@bike4mind/database/models/billing/UsageEventModel';
 import { User } from '@bike4mind/database/models/auth/UserModel';
 import {
@@ -74,6 +75,7 @@ import { checkFreeTierDailySpendCap } from '@bike4mind/server-utils/billing/free
 import { assertAiAccessAllowed } from '@bike4mind/server-utils/auth/assertAiAccessAllowed';
 import { spendFreezeSubjectForRequest } from '@bike4mind/server-utils/billing/spendFreezeSubject';
 import { assertSpendNotFrozen } from '@bike4mind/services/creditService';
+import { assertKeyMonthlySpendWithinCap } from '@bike4mind/services/billing/keyMonthlySpendCap';
 import { runWithDeadline, WAIT_TURN_BUDGET_MS, WAIT_TURN_WIND_DOWN_MS } from '@server/utils/waitTurnDeadline';
 import {
   TIMED_OUT_RUN,
@@ -223,6 +225,7 @@ async function handleChat(
   await assertSpendNotFrozen(spendFreezeSubjectForRequest(req, organizationId ?? null), {
     db: { spendFreezes: spendFreezeRepository },
   });
+  await assertKeyMonthlySpendWithinCap(req.apiKeyInfo?.keyId, keySpendMeterDb);
   const dailyAllowance = await checkFreeTierDailySpendCap({
     user: req.user,
     req,
