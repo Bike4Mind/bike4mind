@@ -254,7 +254,28 @@ can use. It is never set for a call that has an unread sub-command.
 - **Per call:** the approval log entry gains `sandboxRoute: 'proxy'` for proxied calls, and
   `networkHosts: [{ host, allowed }]` once the call ends. Reason codes stay append-only.
 - **The tool result** of a call that hit a refusal names the refused hosts, so the model does not
-  have to guess from an error message.
+  have to guess from an error message. Until step 6 a refused call falls back (4.9), so the model
+  sees only the result of the run outside, and the refused hosts are in the log only.
+
+### 4.9 Fallback to the run outside (step 4)
+
+The proxied route must not add a prompt or turn a call that ran into a failure, so a failed proxied
+run is run again exactly as it would have run without the proxy (outside, with the
+protected-locations profile). The model sees that one result, and no failure note or card from the
+first attempt. `proxiedRunFallback` in `tools/sandboxNetwork.ts` keeps a failed proxied run only
+when every connection went through the proxy and was allowed, the sandbox denied nothing that stops
+a command, and the output shows no network or proxy error. Anything else falls back, and the
+approval log records why in `proxyFallback`: `proxy-unavailable`, `launch-failed`, `refused`,
+`sandbox-denied`, `no-proxy-traffic` or `network-error`.
+
+- The approval decision is made as for any network call, so no reason code, effect or card changes.
+  Only the logged `sandboxRoute` reads `proxy` instead of `network`.
+- Only `bash_execute` takes the route. `bash_background` keeps routing outside, since a background
+  process has no point at which to fall back. A foreground run the user moves to the background
+  keeps its credential until it ends, and is not run again.
+- A stopped call is not run again.
+- The approval log line of a proxied call waits for the call to end, at most two minutes, so it can
+  carry `networkHosts`.
 
 ## 5. Fit with the approval redesign
 

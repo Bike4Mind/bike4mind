@@ -1,5 +1,6 @@
 import { ContextNotices } from './ContextNotices';
 import type { SandboxRoute } from './permissions/approvalReasons';
+import { withinNetworkReportWait, type SandboxNetworkAccess, type SandboxNetworkReport } from './tools/sandboxNetwork';
 import { effectiveShellSandbox } from './ShellSandboxPreference';
 import {
   acceptTask,
@@ -890,6 +891,8 @@ export interface ChatServiceDeps {
   turnExtensions?: () => Promise<number>;
   /** The Settings switch that runs shell commands in the macOS sandbox (tools/sandboxRouting.ts): the user's explicit choice, or undefined when none (Approve for me then turns it on). Absent means off. */
   shellSandbox?: () => Promise<boolean | undefined>;
+  /** Network inside the shell sandbox through the app's proxy (tools/sandboxNetwork.ts). Absent: network calls run outside. */
+  sandboxNetwork?: SandboxNetworkAccess;
   /** Diagnosis only: logs each round's phases. See createRoundProbe. */
   turnTiming?: boolean;
   /** Null whenever no session is usable, which is how a signed-out send is refused. */
@@ -7489,6 +7492,11 @@ export class ChatService {
           ...(diffs.length > 1 && settled.status === 'done' ? { diffs } : {}),
         });
 
+        // A call routed through the sandbox proxy reports what it reached when it ends; its approval line waits for it.
+        let reportNetwork: (report: SandboxNetworkReport | undefined) => void = () => undefined;
+        const networkReport = new Promise<SandboxNetworkReport | undefined>(resolve => {
+          reportNetwork = resolve;
+        });
         const context: ToolContext = {
           roots,
           readOnlyRoots,
@@ -7504,6 +7512,9 @@ export class ChatService {
           protectedPaths: this.deps.protectedPaths,
           uncoverablePaths: this.deps.uncoverablePaths,
           shellSandbox: await this.shellSandboxOn(sessionId),
+          ...(this.deps.sandboxNetwork ? { sandboxNetwork: this.deps.sandboxNetwork } : {}),
+          ...(scope.permissions?.project ? { projectDirectory: scope.permissions.project } : {}),
+          reportSandboxNetwork: report => reportNetwork(report),
           sessionId,
           callId: call.id,
           background: this.deps.background,
@@ -7588,9 +7599,13 @@ export class ChatService {
             mcpHints: tool.mcpHints,
             sandboxed: gated.sandboxed,
             sandboxRoute: gated.sandboxRoute,
+            ...(gated.sandboxRoute === 'proxy' ? { networkReport } : {}),
           });
         }
-        if (gated.settled) return gated.settled;
+        if (gated.settled) {
+          reportNetwork(undefined);
+          return gated.settled;
+        }
         // The user's choice becomes part of the call, so every later reader of this row - the
         // transcript, the stored session, the model on its next turn - sees what actually ran.
         call.input = gated.input;
@@ -7610,7 +7625,7 @@ export class ChatService {
           })(),
           signal,
           () => writing
-        );
+        ).finally(() => reportNetwork(undefined));
         let settled: ChatToolCall;
         if (outcome.kind === 'abandoned') {
           abandoned = true;
@@ -9820,6 +9835,8 @@ export class ChatService {
       mcpHints?: McpToolHints;
       sandboxed?: boolean;
       sandboxRoute?: SandboxRoute;
+      /** Settles when a proxied call ends; the line is written then, or after NETWORK_REPORT_WAIT_MS at most. */
+      networkReport?: Promise<SandboxNetworkReport | undefined>;
     }
   ): void {
     const log = this.deps.approvalLog;
@@ -9831,6 +9848,7 @@ export class ChatService {
         : ['unknown']
       : undefined;
     void (async () => {
+      const network = details.networkReport ? await withinNetworkReportWait(details.networkReport) : undefined;
       const session = await this.deps.store.get(sessionId).catch((error: unknown) => {
         this.deps.logger.warn(`PERMISSIONS: could not read the session title to log: ${String(error)}`);
         return null;
@@ -9852,6 +9870,8 @@ export class ChatService {
         ...(details.mcpHints ? { mcpHints: details.mcpHints } : {}),
         ...(details.sandboxed !== undefined ? { sandboxed: details.sandboxed } : {}),
         ...(details.sandboxRoute ? { sandboxRoute: details.sandboxRoute } : {}),
+        ...(network ? { networkHosts: network.networkHosts } : {}),
+        ...(network?.fallback ? { proxyFallback: network.fallback } : {}),
         approval,
       });
     })().catch((error: unknown) => this.deps.logger.warn(`PERMISSIONS: could not log an approval: ${String(error)}`));

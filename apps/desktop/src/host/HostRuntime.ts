@@ -45,6 +45,7 @@ import { SessionStore } from '../main/chat/SessionStore';
 import { TurnExtensionsPreference } from '../main/chat/TurnExtensionsPreference';
 import { ShellSandboxPreference } from '../main/chat/ShellSandboxPreference';
 import { SANDBOX_NETWORK_FILE, SandboxNetworkStore } from '../main/chat/SandboxNetworkStore';
+import { SandboxNetworkGateway } from '../main/chat/tools/sandboxNetwork';
 import { AccessStore } from '../main/chat/tools/AccessStore';
 import { ApprovalGate } from '../main/chat/tools/ApprovalGate';
 import { BackgroundProcessRegistry } from '../main/chat/tools/BackgroundProcessRegistry';
@@ -297,6 +298,7 @@ export class HostRuntime {
       modelMemory: modelPreference,
       turnExtensions: () => this.turnExtensions.read(),
       shellSandbox: () => this.shellSandbox.read(),
+      sandboxNetwork: new SandboxNetworkGateway(this.sandboxNetwork, dataDirectory, message => logger.warn(message)),
       approvals: this.approvals,
       approvalLog: this.approvalLog,
       background: this.background,

@@ -505,6 +505,7 @@ type PlanKey = { sessionId?: string; callId?: string; tool: string; cwd: string;
 
 const MAX_PLANS = 256;
 const plans = new Map<string, SandboxPlan>();
+const proxyRoutes = new Set<string>();
 
 function planKey({ sessionId, callId, tool, cwd, command }: PlanKey): string {
   return [sessionId ?? '', callId ?? '', tool, cwd, command].join('\x00');
@@ -513,6 +514,8 @@ function planKey({ sessionId, callId, tool, cwd, command }: PlanKey): string {
 /** Records approval's routing for the run that follows; the run reads it with `takeSandboxPlan`. */
 export function rememberSandboxPlan(key: PlanKey, plan: SandboxPlan): void {
   const id = planKey(key);
+  // A new plan replaces any proxy route an earlier approval of the same call left; rememberProxyRoute follows it.
+  proxyRoutes.delete(id);
   plans.delete(id);
   plans.set(id, plan);
   if (plans.size > MAX_PLANS) plans.delete(plans.keys().next().value as string);
@@ -529,6 +532,22 @@ export function takeSandboxPlan(key: PlanKey, offered: boolean, guardable: boole
   if (planned !== undefined) return planned;
   if (offered) return 'full';
   return guardable ? 'guard' : 'none';
+}
+
+/**
+ * Marks an approved call whose network parts are all proxyable, approved while the `sandboxNetwork` preference was
+ * on: its run first tries the full profile with the proxy, and falls back to the plan approval recorded.
+ */
+export function rememberProxyRoute(key: PlanKey): void {
+  const id = planKey(key);
+  proxyRoutes.delete(id);
+  proxyRoutes.add(id);
+  if (proxyRoutes.size > MAX_PLANS) proxyRoutes.delete(proxyRoutes.values().next().value as string);
+}
+
+/** Whether the run of this call may try the proxy route; read once, like `takeSandboxPlan`. */
+export function takeProxyRoute(key: PlanKey): boolean {
+  return proxyRoutes.delete(planKey(key));
 }
 
 /** Output that may be the sandbox: the whole test when the run's denials are unknown, else a reason to wait for them. */

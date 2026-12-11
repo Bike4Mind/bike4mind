@@ -8,6 +8,7 @@ import type {
 } from '@shared/model3d';
 import type { SpawnOptions, TaskAction } from '@shared/orchestration';
 import type { SandboxRoute } from '../permissions/approvalReasons';
+import type { SandboxNetworkAccess, SandboxNetworkReport } from './sandboxNetwork';
 import type { CustomCommand } from '@bike4mind/cli/skills';
 import type { VideoModel } from '@bike4mind/common';
 import type { McpToolHints } from '@bike4mind/mcp';
@@ -435,6 +436,12 @@ export interface ToolContext {
   protectedPaths?: readonly string[];
   /** The user turned on the shell sandbox (sandboxRouting.ts); commands are routed into it at approval. */
   shellSandbox?: boolean;
+  /** Network inside the sandbox through the app's proxy (sandboxNetwork.ts). Absent: network calls run outside. */
+  sandboxNetwork?: SandboxNetworkAccess;
+  /** The project folder the session belongs to; keys the proxy's per-project allowlist. */
+  projectDirectory?: string;
+  /** Receives what a call routed through the proxy reached, once it ends, for the approval log. */
+  reportSandboxNetwork?: (report: SandboxNetworkReport) => void;
   /** Folders inside protectedPaths that request_directory may still share, such as chat attachments. */
   shareableUnderProtected?: readonly string[];
   /** Protected folders not yet resolved: where a write lands relative to them is unknown, so every write is refused. */
@@ -857,7 +864,7 @@ export interface ApprovalPrompt {
   sandboxed?: boolean;
   /** Why a shell command was routed out of the sandbox, for the approval log. */
   sandboxRoute?: SandboxRoute;
-  /** A `network` route whose network parts could all run through the sandbox proxy. Not yet acted on. */
+  /** A `network` route whose network parts could all run through the sandbox proxy; `proxy` routes it there. */
   networkProxyable?: true;
   /**
    * Asked in every mode, 'full' included, and so stronger than `askInAuto` - a call 'full' must
