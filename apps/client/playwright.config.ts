@@ -107,6 +107,14 @@ const specProjects: readonly SpecProject[] = [
     testMatch: /(?:^|\/)skills\.spec\.ts$/,
     auth: './e2e/.auth/skills-user.json',
   },
+  // Makes no chat-model call: the publish scan's classifier runs server-side.
+  {
+    name: 'skill-market',
+    setupMatch: /(?:^|\/)skill-market\.setup\.ts$/,
+    testMatch: /(?:^|\/)skill-market\.spec\.ts$/,
+    auth: './e2e/.auth/skill-market-user.json',
+    skipWarmup: true,
+  },
   // Makes no model call; seeds its teams through the admin grant endpoint, so no Stripe either.
   // teams-checkout.spec.ts is the Stripe half and self-skips off staging.
   {

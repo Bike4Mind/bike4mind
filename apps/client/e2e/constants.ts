@@ -25,6 +25,13 @@ export const NOTEBOOK_EXPORT_IMPORTER_KEY = 'notebookExportBytesImporter';
 export const SKILLS_MEMBER_KEY = 'skillsMember';
 
 /**
+ * Spec-user keys for the Skill Market suite's team owner (its org-admin reviewer) and importer.
+ * skill-market.setup.ts creates them; the spec switches to them mid-test.
+ */
+export const SKILL_MARKET_OWNER_KEY = 'skillMarketOwner';
+export const SKILL_MARKET_IMPORTER_KEY = 'skillMarketImporter';
+
+/**
  * Spec-user keys for the extra accounts the teams suite needs: no project authenticates as them, the
  * spec opens isolated pages for them via openPageAs. teams.setup.ts creates them.
  */
