@@ -2,7 +2,7 @@ export * from './types';
 export * from './defineEndpoint';
 export * from './deprecation';
 export * from './clientVersion';
-export { chatContract } from './contracts/chat.contract';
+export { chatContract, CHAT_ROUTE_DEPRECATION } from './contracts/chat.contract';
 export {
   startAgentExecutionContract,
   getAgentExecutionContract,
