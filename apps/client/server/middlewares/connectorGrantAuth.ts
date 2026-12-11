@@ -3,7 +3,12 @@ import { CreditHolderType, MCP_CONNECTOR_RATE_LIMIT, type ApiKeyScopeValue } fro
 import { ForbiddenError, UnauthorizedError } from '@bike4mind/server-utils/utils/errors';
 import { decideScopeGate } from '@bike4mind/server-utils/middlewares/apiKeyScopeGate';
 import { assertAccountStateUsable } from '@bike4mind/server-utils/auth/assertAccountStateUsable';
-import { API_KEY_ACCESS_DENIED_MESSAGE, isApiKeyAccessAllowed } from '@bike4mind/server-utils/utils/apiKeyAccessGate';
+import { API_KEY_ACCESS_DENIED_MESSAGE, resolveApiKeyAccessTier } from '@bike4mind/server-utils/utils/apiKeyAccessGate';
+import {
+  billedRouteRefusal,
+  narrowKeyToNonSpending,
+  paidScopesRefusal,
+} from '@bike4mind/server-utils/utils/apiKeyNonSpendingScopes';
 import { withholdAdminRole } from '@bike4mind/server-utils/auth/apiKeyAdminScope';
 import { resolveUntrustedKeyLimits } from '@bike4mind/server-utils/utils/apiKeyTrust';
 import ability from '@bike4mind/server-utils/auth/ability';
@@ -23,6 +28,8 @@ export type ConnectorGrantAuthOptions = {
   alsoRequiredScopes?: ApiKeyScopeValue[];
   /** True only on the hosted MCP route. Elsewhere a connector token is accepted only from the MCP dispatcher. */
   acceptConnectorTokens?: boolean;
+  /** The route bills credits (baseApi's `spendsCredits`), so a grant narrowed to non-spending scopes is refused on it. */
+  spendsCredits?: boolean;
 };
 
 /**
@@ -36,7 +43,12 @@ export type ConnectorGrantAuthOptions = {
  * key-only flows (spend caps, callback signing, publish confirmation) do not apply to it.
  */
 export const connectorGrantAuth =
-  ({ requiredScopes, alsoRequiredScopes, acceptConnectorTokens = false }: ConnectorGrantAuthOptions = {}) =>
+  ({
+    requiredScopes,
+    alsoRequiredScopes,
+    acceptConnectorTokens = false,
+    spendsCredits = false,
+  }: ConnectorGrantAuthOptions = {}) =>
   async (req: Request, _res: Response, next: NextFunction) => {
     if (req.user) return next();
     const token = presentedConnectorToken(req);
@@ -52,27 +64,51 @@ export const connectorGrantAuth =
       throw new UnauthorizedError('Invalid access token');
     }
     const { grant } = resolution;
-    const scopes = grant.scopes as ApiKeyScopeValue[];
+    const { user } = grant;
+    assertAccountStateUsable(user);
+
+    // Must run before withholdAdminRole: admins bypass the paid-only switch.
+    const accessTier = await resolveApiKeyAccessTier(
+      user,
+      { billingOwnerType: CreditHolderType.User, explicitScopeOnly: true },
+      req
+    );
+    if (accessTier === 'none') throw new ForbiddenError(API_KEY_ACCESS_DENIED_MESSAGE);
+
+    // Without paid standing a grant keeps only its non-spending scopes, so a grant made before a downgrade stops
+    // spending on its next request.
+    let scopes = grant.scopes as ApiKeyScopeValue[];
+    let paidScopes: ApiKeyScopeValue[] = [];
+    if (accessTier === 'nonSpending') {
+      const narrowed = narrowKeyToNonSpending(scopes);
+      scopes = narrowed.scopes;
+      paidScopes = narrowed.paidScopes;
+    }
 
     const gate = decideScopeGate(requiredScopes, scopes, new Set(), alsoRequiredScopes, { explicitScopeOnly: true });
     if (gate.outcome !== 'allow') {
       req.logger?.warn('Connector grant scope check failed', {
         clientId: grant.clientId,
-        userId: grant.user.id,
+        userId: user.id,
         heldScopes: scopes,
         requiredScopes,
         alsoRequiredScopes,
       });
+      const routeScopes = [...(requiredScopes ?? []), ...(alsoRequiredScopes ?? [])];
+      const refusedScopes = paidScopes.filter(scope => routeScopes.includes(scope));
+      if (refusedScopes.length > 0) throw paidScopesRefusal(refusedScopes);
       throw new ForbiddenError('Insufficient permissions for this connector', {
         ...(requiredScopes?.length ? { required_scopes: requiredScopes } : {}),
         ...(alsoRequiredScopes?.length ? { also_required_scopes: alsoRequiredScopes } : {}),
       });
     }
 
-    const { user } = grant;
-    assertAccountStateUsable(user);
-    if (!(await isApiKeyAccessAllowed(user, { billingOwnerType: CreditHolderType.User }, req))) {
-      throw new ForbiddenError(API_KEY_ACCESS_DENIED_MESSAGE);
+    if (accessTier === 'nonSpending' && spendsCredits) {
+      req.logger?.warn('Connector grant rejected: billed route requires paid standing', {
+        clientId: grant.clientId,
+        userId: user.id,
+      });
+      throw billedRouteRefusal();
     }
 
     req.user = Object.assign(user, { clientId: null });
