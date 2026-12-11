@@ -12,6 +12,19 @@ const MAX_ENTRIES_PER_CHAT = 50;
 const MAX_LATE_NOTES = 10;
 const MAX_CHATS = 100;
 
+/**
+ * What makes two runs "the same command": the text with line endings unified and trailing blanks dropped from the
+ * whole and from each line. Nothing inside a line is touched, so a reworded or reordered command is a different one.
+ */
+export function normalizeCommand(command: string): string {
+  return command
+    .replace(/\r\n?/g, '\n')
+    .split('\n')
+    .map(line => line.trimEnd())
+    .join('\n')
+    .trim();
+}
+
 type Entry = { command: string; cwd: string; denial: SandboxDenial; at: number };
 type Chat = { entries: Entry[]; lateNotes: string[] };
 
@@ -25,7 +38,8 @@ export class SandboxDenialRecord {
     if (denials.length === 0) return;
     const chat = this.chat(chatId);
     const at = this.now();
-    chat.entries.push(...denials.map(denial => ({ command, cwd, denial, at })));
+    const key = normalizeCommand(command);
+    chat.entries.push(...denials.map(denial => ({ command: key, cwd, denial, at })));
     chat.entries.splice(0, Math.max(0, chat.entries.length - MAX_ENTRIES_PER_CHAT));
   }
 
@@ -47,8 +61,9 @@ export class SandboxDenialRecord {
   /** Whether the sandbox denied `command` in `cwd` in this chat within RECENT_DENIAL_MS. */
   wasDeniedRecently(chatId: string, command: string, cwd: string): boolean {
     const since = this.now() - RECENT_DENIAL_MS;
+    const key = normalizeCommand(command);
     return (this.chats.get(chatId)?.entries ?? []).some(
-      entry => entry.command === command && entry.cwd === cwd && entry.at >= since
+      entry => entry.command === key && entry.cwd === cwd && entry.at >= since
     );
   }
 

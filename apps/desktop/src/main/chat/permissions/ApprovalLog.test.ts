@@ -156,3 +156,34 @@ describe('describeToolInput', () => {
     expect(described.inputChars).toBe(described.input.length);
   });
 });
+
+describe('the sandbox-run line', () => {
+  it('is written beside the decision, and readers of decisions skip it', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'b4m-approval-log-'));
+    const file = join(directory, 'approvals.jsonl');
+    const log = new ApprovalLog(file, () => undefined);
+    await log.append(entry({ callId: 'c1', sandboxed: true }));
+    await log.appendSandboxRun({
+      ts: approval.decidedAt,
+      event: 'sandbox-run',
+      sessionId: 'session-a',
+      callId: 'c1',
+      tool: 'bash_execute',
+      exitCode: 0,
+      denialCount: 2,
+      denialFolders: ['~/.cache/turbo'],
+    });
+
+    const lines = (await readFile(file, 'utf8'))
+      .trim()
+      .split('\n')
+      .map(line => JSON.parse(line));
+    expect(lines).toHaveLength(2);
+    expect(lines[1]).toMatchObject({ event: 'sandbox-run', callId: 'c1', exitCode: 0, denialCount: 2 });
+    // An entry written before these fields existed has none of them and is still an entry.
+    const { readApprovalLog } = await import('./approvalSummary');
+    const read = await readApprovalLog([file]);
+    expect(read).toHaveLength(1);
+    expect(read[0]).toMatchObject({ callId: 'c1' });
+  });
+});

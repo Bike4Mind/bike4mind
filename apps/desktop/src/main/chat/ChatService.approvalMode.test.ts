@@ -7,6 +7,7 @@ import type { AuthenticatedApiClient } from '@bike4mind/client-auth';
 import type { ChatApprovalMode, ChatSessionSummary, ChatStreamEvent, ChatToolCall } from '@shared/chat';
 import type { PermissionList } from '@shared/permissions';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { sandboxDenialRecord } from './tools/sandboxDenialRecord';
 import { ChatService } from './ChatService';
 import { SessionStore } from './SessionStore';
 import type { ApprovalLogEntry } from './permissions/ApprovalLog';
@@ -901,6 +902,7 @@ describe('ChatService approval modes', () => {
       });
 
       it('asks for a run outside the sandbox, offering once or deny only, and runs it once the user allows', async () => {
+        vi.spyOn(sandboxDenialRecord, 'wasDeniedRecently').mockReturnValue(true);
         shellSandbox = true;
         await runTool('auto', 'bash_execute', { ...outsideSandbox, cwd: root });
         const asked = await awaitCall('c1', 'awaiting-approval');
@@ -910,6 +912,7 @@ describe('ChatService approval modes', () => {
       });
 
       it('asks for a run outside the sandbox over an allow rule', async () => {
+        vi.spyOn(sandboxDenialRecord, 'wasDeniedRecently').mockReturnValue(true);
         shellSandbox = true;
         rules = ruleSet({ allow: ['Bash(wc:*)'] });
         await runTool('auto', 'bash_execute', { ...outsideSandbox, cwd: root });
@@ -919,6 +922,7 @@ describe('ChatService approval modes', () => {
       });
 
       it('asks again for the same run outside the sandbox after an "Allow in this chat" answer', async () => {
+        vi.spyOn(sandboxDenialRecord, 'wasDeniedRecently').mockReturnValue(true);
         shellSandbox = true;
         await runTool('auto', 'bash_execute', { ...outsideSandbox, cwd: root });
         const first = await awaitCall('c1', 'awaiting-approval');
@@ -928,6 +932,7 @@ describe('ChatService approval modes', () => {
       });
 
       it('asks again for the same run outside the sandbox after the user allowed it once', async () => {
+        vi.spyOn(sandboxDenialRecord, 'wasDeniedRecently').mockReturnValue(true);
         shellSandbox = true;
         await runTool('auto', 'bash_execute', { ...outsideSandbox, cwd: root });
         await answer('once');

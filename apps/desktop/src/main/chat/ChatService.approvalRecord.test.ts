@@ -13,13 +13,14 @@ import { ChatService } from './ChatService';
 import { SessionStore } from './SessionStore';
 import { CapabilityLedger } from './capabilities/CapabilityLedger';
 import { revokeSessionCapability } from './capabilities/approvalCapabilities';
-import type { ApprovalLogEntry, ProxyRunLogEntry } from './permissions/ApprovalLog';
+import type { ApprovalLogEntry, ProxyRunLogEntry, SandboxRunLogEntry } from './permissions/ApprovalLog';
 import { summarizeApprovals } from './permissions/approvalSummary';
 import { APPROVAL_REASON_CODES } from './permissions/approvalReasons';
 import { CRITICALITY } from './permissions/criticalAsks';
 import { PermissionRuleSet, compileRule, parseRule, type CompiledRule, type RuleSource } from './permissions/rules';
 import type { AccessStore } from './tools/AccessStore';
 import { ApprovalGate } from './tools/ApprovalGate';
+import { sandboxDenialRecord } from './tools/sandboxDenialRecord';
 import { bashExecute } from './tools/shellTools';
 import * as shellScanner from './tools/shellScan';
 import type { BrowserPage, BrowserProvider } from './tools/types';
@@ -88,6 +89,7 @@ describe('ChatService approval record', () => {
   let rules: PermissionRuleSet;
   let logged: ApprovalLogEntry[];
   let proxyRuns: ProxyRunLogEntry[];
+  let sandboxRuns: SandboxRunLogEntry[];
   let rememberAllows: Mock<(rules: readonly string[]) => Promise<void>>;
 
   const calls = (id: string, status: ChatToolCall['status']): ChatToolCall[] =>
@@ -106,7 +108,9 @@ describe('ChatService approval record', () => {
     rules = ruleSet({});
     logged = [];
     proxyRuns = [];
+    sandboxRuns = [];
     const testProxyRuns = proxyRuns;
+    const testSandboxRuns = sandboxRuns;
     rememberAllows = vi.fn<(rules: readonly string[]) => Promise<void>>().mockResolvedValue(undefined);
     const testRememberAllows = rememberAllows;
     vi.spyOn(bashExecute, 'run').mockResolvedValue('ok');
@@ -137,6 +141,9 @@ describe('ChatService approval record', () => {
         },
         appendProxyRun: async entry => {
           testProxyRuns.push(entry);
+        },
+        appendSandboxRun: async entry => {
+          testSandboxRuns.push(entry);
         },
       },
       sandboxNetwork: { enabled: async () => host.sandboxNetwork, open: async () => null },
@@ -236,6 +243,52 @@ describe('ChatService approval record', () => {
       expect(logged[0]?.sandboxRoute).toBe('network');
       expect(logged[0]?.callId).toBeUndefined();
       expect(proxyRuns).toEqual([]);
+    });
+  });
+
+  describe('a call that ran in the full sandbox', () => {
+    beforeEach(() => {
+      host.shellSandbox = true;
+    });
+
+    it('logs the decision with its call id, then how the run ended in a sandbox-run line', async () => {
+      vi.spyOn(bashExecute, 'run').mockImplementation(async (_input, context) => {
+        context.reportSandboxRun?.({ exitCode: 0, denialCount: 2, denialFolders: ['~/.cache/turbo'] });
+        return 'ok';
+      });
+      const sessionId = await run('auto', 'touch made.txt');
+      await awaitCall('c1', 'done');
+      await vi.waitUntil(() => sandboxRuns.length === 1, { timeout: 5000, interval: 5 });
+      expect(logged[0]).toMatchObject({ sessionId, sandboxed: true, callId: 'c1' });
+      expect(sandboxRuns[0]).toMatchObject({
+        event: 'sandbox-run',
+        sessionId,
+        callId: 'c1',
+        tool: 'bash_execute',
+        exitCode: 0,
+        denialCount: 2,
+        denialFolders: ['~/.cache/turbo'],
+      });
+      expect(logged).toHaveLength(1);
+    });
+
+    it('leaves out an exit status and a count the run did not have', async () => {
+      vi.spyOn(bashExecute, 'run').mockImplementation(async (_input, context) => {
+        context.reportSandboxRun?.({ exitCode: null, denialCount: null, denialFolders: [] });
+        return 'ok';
+      });
+      await run('auto', 'touch made.txt');
+      await vi.waitUntil(() => sandboxRuns.length === 1, { timeout: 5000, interval: 5 });
+      expect(sandboxRuns[0]?.exitCode).toBeUndefined();
+      expect(sandboxRuns[0]?.denialCount).toBeUndefined();
+      expect(sandboxRuns[0]?.denialFolders).toBeUndefined();
+    });
+
+    it('writes no sandbox-run line for a call that reported nothing', async () => {
+      await run('auto', 'touch made.txt');
+      await awaitCall('c1', 'done');
+      await vi.waitUntil(() => logged.length === 1, { timeout: 5000, interval: 5 });
+      expect(sandboxRuns).toEqual([]);
     });
   });
 
@@ -714,6 +767,8 @@ describe('ChatService approval record', () => {
       },
       'sandbox-escape': async () => {
         host.shellSandbox = true;
+        // Leaving the sandbox asks only after a sandboxed run of the command was refused.
+        vi.spyOn(sandboxDenialRecord, 'wasDeniedRecently').mockReturnValue(true);
         const created = await service.createSession();
         await service.setApprovalMode(created.id, 'auto');
         await service.send(created.id, 'go');

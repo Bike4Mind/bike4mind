@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { RECENT_DENIAL_MS, SandboxDenialRecord } from './sandboxDenialRecord';
+import { normalizeCommand, RECENT_DENIAL_MS, SandboxDenialRecord } from './sandboxDenialRecord';
 
 const denial = { operation: 'file-write-create', target: '/outside/x' };
 
@@ -45,5 +45,19 @@ describe('SandboxDenialRecord', () => {
     const record = new SandboxDenialRecord();
     record.record('chat-1', 'false', '/project', []);
     expect(record.wasDeniedRecently('chat-1', 'false', '/project')).toBe(false);
+  });
+});
+
+describe('normalizeCommand', () => {
+  it('unifies line endings and drops trailing blanks, and nothing inside a line', () => {
+    expect(normalizeCommand('  pnpm test  \r\n  --run \n')).toBe('pnpm test\n  --run');
+    expect(normalizeCommand('echo "a  b"')).toBe('echo "a  b"');
+  });
+
+  it('makes a run match its retry that differs only by trailing blanks or CRLF', () => {
+    const record = new SandboxDenialRecord();
+    record.record('chat-1', 'make test \n', '/project', [denial]);
+    expect(record.wasDeniedRecently('chat-1', 'make test', '/project')).toBe(true);
+    expect(record.wasDeniedRecently('chat-1', 'make  test', '/project')).toBe(false);
   });
 });

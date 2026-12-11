@@ -1,6 +1,13 @@
 import { sandboxDenialRecord } from './sandboxDenialRecord';
 import type { DenialWatch, FinishOptions, SandboxDenial } from './sandboxDenials';
-import { isHarmlessDenial, looksLikeSandboxFailure, sandboxFailureNote } from './sandboxRouting';
+import { dirname } from 'node:path';
+import {
+  isHarmlessDenial,
+  looksLikeSandboxFailure,
+  sandboxExitedZeroNote,
+  sandboxFailureNote,
+  withTilde,
+} from './sandboxRouting';
 
 /**
  * Used only when no marker can be sent (see sandboxDenials.ts): reports normally arrive before the exit does, and
@@ -23,12 +30,37 @@ export function denialWait(
   return { ...fallback, untilMarker: true, onLate };
 }
 
-/** Real denials are recorded for the chat; one reported after the result goes into the chat's next tool result. */
-export async function sandboxRunNote(
+/** The facts the approval log keeps about a sandboxed run. */
+export type SandboxRunReport = {
+  /** Null when the process had no exit code (killed by a signal or timed out). */
+  exitCode: number | null;
+  /** Null when the denials are unknown (the stream stopped, or no watch). */
+  denialCount: number | null;
+  /** Folders holding the denied paths, home as `~`, at most MAX_LOGGED_FOLDERS. */
+  denialFolders: string[];
+};
+
+/** What a sandboxed run came to: the note for its result, and its report. */
+export type SandboxRunResult = SandboxRunReport & { note: string | null };
+
+const MAX_LOGGED_FOLDERS = 5;
+
+/** The folder a denial names: its path's parent, with home as `~`; denials without a path name none. */
+export function denialFolders(denials: readonly SandboxDenial[], home?: string): string[] {
+  const folders = denials.flatMap(({ target }) => (target.startsWith('/') ? [withTilde(dirname(target), home)] : []));
+  return [...new Set(folders)].slice(0, MAX_LOGGED_FOLDERS);
+}
+
+/**
+ * Real denials of a failed run are recorded for the chat (the try-first check reads them); one reported after the
+ * result goes into the chat's next tool result. A run that exited 0 is not recorded, since a command that worked
+ * gives no reason to leave the sandbox, but its refusals are counted and named in the result.
+ */
+export async function sandboxRunResult(
   outcome: { exitCode: number | null; stdout: string; stderr: string },
   watch: DenialWatch | null,
   { chatId, command, cwd }: RunIdentity
-): Promise<string | null> {
+): Promise<SandboxRunResult> {
   const onLate =
     chatId === undefined
       ? undefined
@@ -44,5 +76,18 @@ export async function sandboxRunNote(
       denials.filter(denial => !isHarmlessDenial(denial))
     );
   }
-  return sandboxFailureNote(outcome, denials);
+  return {
+    note: sandboxExitedZeroNote(outcome, denials) ?? sandboxFailureNote(outcome, denials),
+    exitCode: outcome.exitCode,
+    denialCount: denials ? denials.length : null,
+    denialFolders: denials ? denialFolders(denials) : [],
+  };
+}
+
+export async function sandboxRunNote(
+  outcome: { exitCode: number | null; stdout: string; stderr: string },
+  watch: DenialWatch | null,
+  identity: RunIdentity
+): Promise<string | null> {
+  return (await sandboxRunResult(outcome, watch, identity)).note;
 }

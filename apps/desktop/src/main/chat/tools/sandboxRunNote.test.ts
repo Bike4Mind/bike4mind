@@ -1,0 +1,61 @@
+import { describe, expect, it } from 'vitest';
+import { sandboxDenialRecord } from './sandboxDenialRecord';
+import type { DenialWatch, SandboxDenial } from './sandboxDenials';
+import { denialFolders, sandboxRunResult } from './sandboxRunNote';
+
+const watchOf = (denials: SandboxDenial[] | null): DenialWatch => ({
+  finish: async () => denials,
+  release: () => undefined,
+});
+const refused = { operation: 'file-write-create', target: '/outside/dir/file' };
+const run = (exitCode: number, denials: SandboxDenial[] | null, chatId = 'run-note-chat', command = 'make') =>
+  sandboxRunResult({ exitCode, stdout: '', stderr: '' }, watchOf(denials), { chatId, command, cwd: '/project' });
+
+describe('denialFolders', () => {
+  it('names each folder once, home as ~, and skips a denial with no path', () => {
+    const home = '/Users/someone';
+    expect(
+      denialFolders(
+        [
+          { operation: 'file-write-create', target: `${home}/.cache/turbo/a` },
+          { operation: 'file-write-create', target: `${home}/.cache/turbo/b` },
+          { operation: 'file-write-create', target: '/var/x/y' },
+          { operation: 'mach-lookup', target: 'com.apple.x' },
+        ],
+        home
+      )
+    ).toEqual(['~/.cache/turbo', '/var/x']);
+  });
+
+  it('keeps at most five', () => {
+    const many = Array.from({ length: 9 }, (_, index) => ({ operation: 'file-write-data', target: `/d${index}/f` }));
+    expect(denialFolders(many)).toHaveLength(5);
+  });
+});
+
+describe('sandboxRunResult', () => {
+  it('reports a run that exited 0 with its refusals counted, and records nothing for a retry', async () => {
+    const result = await run(0, [refused, refused], 'run-note-zero');
+    expect(result).toMatchObject({ exitCode: 0, denialCount: 2, denialFolders: ['/outside/dir'] });
+    expect(result.note).toMatch(/^Exited 0\. The sandbox refused 2 writes/);
+    expect(sandboxDenialRecord.wasDeniedRecently('run-note-zero', 'make', '/project')).toBe(false);
+  });
+
+  it('records a failed run that was refused something, so its retry is honored', async () => {
+    const result = await run(1, [refused], 'run-note-failed');
+    expect(result).toMatchObject({ exitCode: 1, denialCount: 1 });
+    expect(result.note).toContain('unsandboxed: true');
+    expect(sandboxDenialRecord.wasDeniedRecently('run-note-failed', 'make', '/project')).toBe(true);
+  });
+
+  it('does not count a failed run refused only tool state as a refusal', async () => {
+    const home = process.env.HOME ?? '';
+    await run(1, [{ operation: 'file-write-data', target: `${home}/.local/state/x/slot` }], 'run-note-harmless');
+    expect(sandboxDenialRecord.wasDeniedRecently('run-note-harmless', 'make', '/project')).toBe(false);
+  });
+
+  it('reports unknown denials as a null count and adds no exit-0 note', async () => {
+    expect(await run(0, null)).toMatchObject({ exitCode: 0, denialCount: null, denialFolders: [], note: null });
+    expect(await run(0, [])).toMatchObject({ denialCount: 0, note: null });
+  });
+});

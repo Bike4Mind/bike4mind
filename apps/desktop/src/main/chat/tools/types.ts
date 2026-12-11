@@ -9,6 +9,7 @@ import type {
 import type { SpawnOptions, TaskAction } from '@shared/orchestration';
 import type { SandboxRoute } from '../permissions/approvalReasons';
 import type { SandboxNetworkAccess, SandboxNetworkReport } from './sandboxNetwork';
+import type { SandboxRunReport } from './sandboxRunNote';
 import type { ProxyDeferral } from './sandboxRouting';
 import type { CustomCommand } from '@bike4mind/cli/skills';
 import type { VideoModel } from '@bike4mind/common';
@@ -448,6 +449,8 @@ export interface ToolContext {
   projectDirectory?: string;
   /** Receives what a call routed through the proxy reached, once it ends, for the approval log. */
   reportSandboxNetwork?: (report: SandboxNetworkReport) => void;
+  /** Receives how a run in the full sandbox ended (exit status, denial count), for the approval log. */
+  reportSandboxRun?: (report: SandboxRunReport) => void;
   /** Folders inside protectedPaths that request_directory may still share, such as chat attachments. */
   shareableUnderProtected?: readonly string[];
   /** Protected folders not yet resolved: where a write lands relative to them is unknown, so every write is refused. */
