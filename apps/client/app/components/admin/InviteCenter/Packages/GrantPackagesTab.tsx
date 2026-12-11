@@ -275,8 +275,12 @@ const GrantPackagesTab = ({ embedded = false }: { embedded?: boolean }) => {
         )}
         empty={
           <EmptyState
-            title="No grant packages yet"
-            description="Create one to give invite signups a capped credit grant."
+            title={status === 'all' ? 'No grant packages yet' : `No ${status} grant packages`}
+            description={
+              status === 'all'
+                ? 'Create one to give invite signups a capped credit grant.'
+                : 'The Status filter shows the rest.'
+            }
             action={createButton}
           />
         }

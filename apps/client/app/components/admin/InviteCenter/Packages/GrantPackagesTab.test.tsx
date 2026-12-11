@@ -198,6 +198,21 @@ describe('GrantPackagesTab', () => {
       );
     });
 
+    it.each([
+      ['active', 'No active grant packages'],
+      ['inactive', 'No inactive grant packages'],
+      ['all', 'No grant packages yet'],
+    ])('names the %s status in the empty list', async (status, title) => {
+      router.search = status === 'active' ? {} : { packagesStatus: status };
+      fetchGrantPackages.mockResolvedValue({
+        data: [],
+        meta: { currentPage: 1, totalPages: 0, total: 0 },
+        reasonPolicy: { singleGrantCredits: 50_000, dailyTotalCredits: 200_000 },
+      });
+      renderTab();
+      expect(await screen.findByText(title)).toBeInTheDocument();
+    });
+
     it('restores the status from the URL on a fresh mount', async () => {
       router.search = { packagesStatus: 'inactive' };
       renderTab();
