@@ -296,6 +296,22 @@ describe('GrantPackagesTab', () => {
     );
   });
 
+  it('switches an Inactive view back to Active when a package is created', async () => {
+    router.search = { packagesStatus: 'inactive' };
+    renderTab();
+    await waitFor(() => expect(screen.getByTestId('grant-packages-create-btn')).toBeEnabled());
+    fireEvent.click(screen.getByTestId('grant-packages-create-btn'));
+    type('grant-package-name-input', 'Conference');
+    type('grant-package-credits-input', '100');
+    type('grant-package-total-cap-input', '1');
+    fireEvent.click(screen.getByTestId('grant-package-save-btn'));
+    await waitFor(() => expect(createGrantPackage).toHaveBeenCalled());
+    await waitFor(() =>
+      expect(fetchGrantPackages).toHaveBeenLastCalledWith({ page: 1, limit: 25, usage: true, status: 'active' })
+    );
+    expect(screen.getByTestId('admin-filter-status')).toHaveTextContent('Status: Active');
+  });
+
   it('asks for a reason once the package crosses the threshold and blocks save until given', async () => {
     renderTab();
     await waitFor(() => expect(screen.getByTestId('grant-packages-create-btn')).toBeEnabled());

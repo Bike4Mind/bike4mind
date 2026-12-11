@@ -308,6 +308,12 @@ const GrantPackagesTab = ({ embedded = false }: { embedded?: boolean }) => {
           reasonPolicy={data.reasonPolicy}
           onClose={() => setFormOpen(false)}
           onSaved={() => void queryClient.invalidateQueries({ queryKey: [GRANT_PACKAGES_QUERY_KEY] })}
+          onCreated={() => {
+            // New packages are always active, so the Inactive view would never show the row.
+            if (status !== 'inactive') return;
+            setListState({ filters: { status: '' } });
+            setPage(1);
+          }}
         />
       )}
     </Box>
