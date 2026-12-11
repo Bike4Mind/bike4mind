@@ -71,6 +71,8 @@ Desktop version and whether it was an installed build or a development run.
 | `pnpm test`           | vitest                                             |
 | `pnpm package`        | Installers for the host platform, into `release/`  |
 
+`PermissionService.test.ts`, `rules.test.ts` and `shellTools.gitResume.test.ts` write Claude settings fixtures, which the Desktop sandbox does not allow: run them outside the sandbox. Inside it they fail once with that message.
+
 ## Private and gated Hugging Face models
 
 In Models > Explore, choose Add token and enter a Hugging Face read token from

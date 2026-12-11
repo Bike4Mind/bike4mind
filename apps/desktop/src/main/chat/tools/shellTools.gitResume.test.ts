@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { requireOutsideSandbox } from '../../../../vitest.sandboxGuard';
 import { runsCheckedInAuto, runsCheckedInFull } from './shellApproval.testHelper';
 import { shellApproval } from './shellTools';
 import type { ToolContext } from './types';
@@ -18,6 +19,7 @@ vi.mock('./userPath', async importOriginal => ({
  * step runs unasked unless what it writes reaches a protected path or the state names a command to run.
  */
 describe('shell approval of a git step resuming or stopping one in progress', () => {
+  beforeAll(requireOutsideSandbox);
   let base: string;
   let userData: string;
   const env = {
