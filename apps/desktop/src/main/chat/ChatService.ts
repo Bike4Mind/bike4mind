@@ -1,5 +1,7 @@
 import { ContextNotices } from './ContextNotices';
 import type { SandboxRoute } from './permissions/approvalReasons';
+import type { SandboxNetworkAccess, SandboxNetworkReport } from './tools/sandboxNetwork';
+import type { ProxyDeferral } from './tools/sandboxRouting';
 import { effectiveShellSandbox } from './ShellSandboxPreference';
 import {
   acceptTask,
@@ -307,6 +309,7 @@ import type { BillingPayer } from '@shared/account';
 import { currentBillingPayer } from '../account/billingPayer';
 import { type MediaStore, parseMediaUrl } from './media/MediaStore';
 import { fitToolImage, MAX_TOOL_IMAGE_INPUT_BYTES, sniffImageType } from './tools/toolImages';
+import { withLateDenialNotes } from './tools/sandboxDenialRecord';
 import type { VideoJobScheduler } from './media/VideoJobScheduler';
 import type { MessageQueue } from './MessageQueue';
 import { resolveDefaultModel, type ModelCatalog } from './ModelCatalog';
@@ -386,7 +389,8 @@ import { inspectDirectory, inspectDirectoryRequest } from './tools/requestDirect
 import { LOOP_TOOL_NAME } from './tools/loopTool';
 import type { BackgroundProcessRegistry } from './tools/BackgroundProcessRegistry';
 import { QUEST_COMPLETE_TOOL_NAME, SESSION_SPAWN_TOOL_NAME } from './tools/hostTools';
-import { isNarrowReadOnlyRoot, isWithin, readableRoots } from './tools/paths';
+import { LinkedReadSnapshots } from './tools/linkedReadSnapshots';
+import { isNarrowReadOnlyRoot, isWithin, PathAccessDenied, readableRoots, tildify } from './tools/paths';
 import { BackgroundWake } from './backgroundWake';
 import type { ForegroundCommandRegistry } from './tools/ForegroundCommandRegistry';
 import { projectName, relayHoldReason, resolveAgentName, resolveSessionRef } from './sessionRef';
@@ -397,12 +401,14 @@ import { DoomLoopTracker, THRESHOLD as LOOP_THRESHOLD } from './tools/doomLoop';
 import { WEB_SEARCH_TURN_BUDGET, WebSearchLimiter } from './tools/webSearchLimits';
 import { INTERRUPTED_MESSAGE, STOPPED_BEFORE_CHANGE, untilStopped } from './tools/interruptible';
 import type { PermissionScopeKey, PermissionService } from './permissions/PermissionService';
+import type { ProtectedRoot } from './permissions/protectedPlaces';
 import { describeRule, everySessionRules, permissionSubject, projectRules } from './permissions/subject';
 import { describeToolInput, summarizeToolInput, type ApprovalLog } from './permissions/ApprovalLog';
 import type { ApprovalReasonCode, CodedReason } from './permissions/approvalReasons';
 import type { McpToolHints } from '@bike4mind/mcp';
 import { FLOOR_ASK_PREFIX } from './permissions/hardFloor';
-import { askedParts, type Decision, type DecisionStep } from './permissions/decide';
+import { askedParts, type Decision, type DecisionStep, type Effect } from './permissions/decide';
+import { askedForOf, chipOf, effectSentence, type LoggedPart, loggedParts } from './permissions/approvalWhy';
 import { type CallDecision, decideCall } from './permissions/decideCall';
 import { resolveSubject } from './permissions/resolveSubject';
 import {
@@ -778,7 +784,7 @@ export interface ChatServiceDeps {
     Partial<Pick<PermissionService, 'dispose' | 'projectRoot' | 'rememberProjectAllows'>>;
   capabilities?: Pick<CapabilityLedger, 'grant' | 'revokeMatching'>;
   /** Where each approval decision is appended, across sessions. Absent in tests that do not read it. */
-  approvalLog?: Pick<ApprovalLog, 'append'>;
+  approvalLog?: Pick<ApprovalLog, 'append'> & Partial<Pick<ApprovalLog, 'appendProxyRun'>>;
   /** Owns long-running commands. Absent in tests, which then have no background tools. */
   background?: BackgroundProcessRegistry;
   /** How long exits are gathered into one notice before an idle conversation is woken; tests shorten it. */
@@ -840,7 +846,7 @@ export interface ChatServiceDeps {
   /** Protected folders not yet resolved; the file tools refuse every write while any is. */
   unresolvedProtectedPaths?: readonly string[];
   /** Folders no permission allow rule covers; a shell command reaching one asks in auto mode too. */
-  uncoverablePaths?: readonly string[];
+  uncoverablePaths?: readonly ProtectedRoot[];
   /**
    * Where the user's own CLAUDE.md lives. Overridden only by tests, which must not read - or
    * depend on the contents of - the real ~/.claude of whoever runs them.
@@ -887,6 +893,8 @@ export interface ChatServiceDeps {
   turnExtensions?: () => Promise<number>;
   /** The Settings switch that runs shell commands in the macOS sandbox (tools/sandboxRouting.ts): the user's explicit choice, or undefined when none (Approve for me then turns it on). Absent means off. */
   shellSandbox?: () => Promise<boolean | undefined>;
+  /** Network inside the shell sandbox through the app's proxy (tools/sandboxNetwork.ts). Absent: network calls run outside. */
+  sandboxNetwork?: SandboxNetworkAccess;
   /** Diagnosis only: logs each round's phases. See createRoundProbe. */
   turnTiming?: boolean;
   /** Null whenever no session is usable, which is how a signed-out send is refused. */
@@ -2269,20 +2277,23 @@ export class ChatService {
     listedRoots: readonly string[];
     /** Installed skill folders: readable, never writable (ToolContext.readOnlyRoots). */
     readOnlyRoots: readonly string[];
+    /** Where links directly inside the shared folders point (a subset of `readOnlyRoots`): read, never written. */
+    linkedRoots: readonly string[];
     workingDirectory?: string;
   }> {
     // Folders the user clicked "Add folder" for in THIS conversation. A projectless Code session
     // takes these too: unlike the global grants, nobody shared them for some other conversation.
     const own = session.grantedDirectories ?? [];
-    if (isLinkedWebSession(session)) return { roots: own, listedRoots: own, readOnlyRoots: [] };
+    if (isLinkedWebSession(session)) return { roots: own, listedRoots: own, readOnlyRoots: [], linkedRoots: [] };
     // A Studio session runs nothing locally: no grant, global or its own, ever reaches its tools.
-    if (session.mode === 'studio') return { roots: [], listedRoots: [], readOnlyRoots: [] };
+    if (session.mode === 'studio') return { roots: [], listedRoots: [], readOnlyRoots: [], linkedRoots: [] };
     const project = await this.repairBareWorkingDirectory(session);
-    const readOnlyRoots = await this.skillFolders(project?.workingDirectory ?? null);
+    const skillRoots = await this.skillFolders(project?.workingDirectory ?? null);
     if (!project) {
       const global = session.mode === 'code' ? [] : await this.deps.access.list();
       const roots = union(global, own);
-      return { roots, listedRoots: roots, readOnlyRoots };
+      const linkedRoots = await this.linkedFolders(roots, skillRoots);
+      return { roots, listedRoots: roots, readOnlyRoots: [...skillRoots, ...linkedRoots], linkedRoots };
     }
 
     const granted = await this.deps.access.list();
@@ -2290,13 +2301,33 @@ export class ChatService {
     const agents = this.mayHaveAgentWorktrees(session) ? await this.agentWorktrees(session.id, project.directory) : [];
     const scratch = await ensureScratchDirectory(session.id);
     const roots = union(union(union(owned, agents), granted), scratch ? [scratch] : []);
+    const linkedRoots = await this.linkedFolders(union(granted, own), skillRoots);
     const listed = new Set(union(union(owned, granted), scratch ? [scratch] : []));
     return {
       roots,
       listedRoots: roots.filter(root => listed.has(root)),
-      readOnlyRoots,
+      readOnlyRoots: [...skillRoots, ...linkedRoots],
+      linkedRoots,
       workingDirectory: project.workingDirectory,
     };
+  }
+
+  private readonly linkSnapshots = new LinkedReadSnapshots(() => ({
+    protectedPaths: this.deps.protectedPaths ?? [],
+    home: homedir(),
+  }));
+
+  /**
+   * Where links directly inside the folders the user allowed (and the installed skill folders) pointed
+   * when each folder was first allowed: read-only places, see LinkedReadSnapshots. A link made later
+   * adds nothing. The project's own folders are not scanned. `refresh` rereads `allowed` at consent.
+   */
+  private async linkedFolders(
+    allowed: readonly string[],
+    skillRoots: readonly string[],
+    refresh = false
+  ): Promise<readonly string[]> {
+    return this.linkSnapshots.targets(allowed, skillRoots, { refresh }).catch(() => []);
   }
 
   /**
@@ -4579,6 +4610,7 @@ export class ChatService {
         {
           roots,
           readOnlyRoots: [],
+          linkedRoots: [],
           workingDirectory: roots[0],
           media: undefined,
           host: undefined,
@@ -5817,7 +5849,7 @@ export class ChatService {
       const attended = this.attendedTurns.has(sessionId);
       // One reading for the tool list, the prompt and the host (buildHostContext), so none disagree.
       const orchestrating = orchestratesAgents(session);
-      let { roots, listedRoots, readOnlyRoots, workingDirectory } = await this.resolveToolScope(session);
+      let { roots, listedRoots, readOnlyRoots, linkedRoots, workingDirectory } = await this.resolveToolScope(session);
       // Paid tools draw on the same run as the turn's completions; see MediaApiClient.withRun.
       const mediaRun: MediaRun | undefined = attribution
         ? { current: () => run, budgeted: runBudgeted, onRejected: dropRun, payer: attribution.payer }
@@ -6520,7 +6552,7 @@ export class ChatService {
           if (!current) return [];
           scopeVersion = version;
           const before = roots;
-          ({ roots, listedRoots, readOnlyRoots, workingDirectory } = await this.resolveToolScope(current));
+          ({ roots, listedRoots, readOnlyRoots, linkedRoots, workingDirectory } = await this.resolveToolScope(current));
           explore = exploreFor(roots);
           tools = requestTools();
           return describeRootChange(before, roots);
@@ -6553,6 +6585,7 @@ export class ChatService {
               {
                 roots,
                 readOnlyRoots,
+                linkedRoots,
                 workingDirectory,
                 media,
                 production,
@@ -7296,6 +7329,7 @@ export class ChatService {
     scope: {
       roots: readonly string[];
       readOnlyRoots: readonly string[];
+      linkedRoots: readonly string[];
       workingDirectory: string | undefined;
       media: MediaContext | undefined;
       production?: ProductionToolContext;
@@ -7341,6 +7375,7 @@ export class ChatService {
     const {
       roots,
       readOnlyRoots,
+      linkedRoots,
       workingDirectory,
       media,
       host,
@@ -7486,9 +7521,15 @@ export class ChatService {
           ...(diffs.length > 1 && settled.status === 'done' ? { diffs } : {}),
         });
 
+        // A call routed through the sandbox proxy reports what it reached when it ends, logged after its approval line.
+        let reportNetwork: (report: SandboxNetworkReport | undefined) => void = () => undefined;
+        const networkReport = new Promise<SandboxNetworkReport | undefined>(resolve => {
+          reportNetwork = resolve;
+        });
         const context: ToolContext = {
           roots,
           readOnlyRoots,
+          linkedRoots,
           workingDirectory,
           signal,
           beginWrite: () => {
@@ -7501,6 +7542,9 @@ export class ChatService {
           protectedPaths: this.deps.protectedPaths,
           uncoverablePaths: this.deps.uncoverablePaths,
           shellSandbox: await this.shellSandboxOn(sessionId),
+          ...(this.deps.sandboxNetwork ? { sandboxNetwork: this.deps.sandboxNetwork } : {}),
+          ...(scope.permissions?.project ? { projectDirectory: scope.permissions.project } : {}),
+          reportSandboxNetwork: report => reportNetwork(report),
           sessionId,
           callId: call.id,
           background: this.deps.background,
@@ -7581,12 +7625,21 @@ export class ChatService {
             patterns: gated.patterns,
             askedFor: gated.askedFor ?? (tool.interactive ? ['interactive'] : undefined),
             reasonCodes: gated.reasonCodes,
+            parts: gated.parts,
             mcpHints: tool.mcpHints,
             sandboxed: gated.sandboxed,
             sandboxRoute: gated.sandboxRoute,
+            proxyDeferred: gated.proxyDeferred,
+            ...(gated.sandboxRoute === 'proxy' ? { callId: call.id } : {}),
           });
+          if (gated.sandboxRoute === 'proxy') {
+            void networkReport.then(report => report && this.logProxyRun(sessionId, call.id, call.name, report));
+          }
         }
-        if (gated.settled) return gated.settled;
+        if (gated.settled) {
+          reportNetwork(undefined);
+          return gated.settled;
+        }
         // The user's choice becomes part of the call, so every later reader of this row - the
         // transcript, the stored session, the model on its next turn - sees what actually ran.
         call.input = gated.input;
@@ -7606,7 +7659,7 @@ export class ChatService {
           })(),
           signal,
           () => writing
-        );
+        ).finally(() => reportNetwork(undefined));
         let settled: ChatToolCall;
         if (outcome.kind === 'abandoned') {
           abandoned = true;
@@ -7621,7 +7674,8 @@ export class ChatService {
             // 'moved' is not a quieter 'done': the command is still running in the task panel,
             // and a green row would tell the reader it had finished here.
             status: moved ? 'moved' : 'done',
-            preview: capOutput(outcome.value, outputCapFor(request.name)),
+            // Appended past the cap, so a long output cannot cut the note about an earlier command.
+            preview: withLateDenialNotes(sessionId, capOutput(outcome.value, outputCapFor(request.name))),
           });
         } else {
           const err = outcome.error;
@@ -7630,11 +7684,21 @@ export class ChatService {
           if (err instanceof RunBudgetExhaustedError && scope.budgetStop) scope.budgetStop.error ??= err;
           // The model reads this after a raise resumes the turn; without it, it takes the refusal as final.
           const stored = err instanceof RunBudgetExhaustedError ? `${message} ${RUN_BUDGET_REFUSAL_NOTE}` : message;
+          // A path refused inside the tool never reached the approval step, so nothing else wrote it down.
+          if (err instanceof PathAccessDenied && !call.approval) {
+            const refusal = approvalRecord('refused', { kind: 'system', reason: 'error', detail: message });
+            this.logApproval(sessionId, call.name, call.input, refusal, {
+              mode: await this.currentApprovalMode(sessionId),
+              patterns: undefined,
+              askedFor: undefined,
+              reasonCodes: err.reasonCode ? [err.reasonCode] : [],
+            });
+          }
           settled = decorate({
             ...call,
             // A refusal is its own state: the UI says "denied", not "something broke".
             status: err instanceof Error && err.name === 'PathAccessDenied' ? 'denied' : 'error',
-            error: stored,
+            error: withLateDenialNotes(sessionId, stored),
           });
         }
 
@@ -9811,9 +9875,13 @@ export class ChatService {
       patterns: readonly string[] | undefined;
       askedFor: readonly ApprovalReasonCode[] | undefined;
       reasonCodes: readonly ApprovalReasonCode[] | undefined;
+      parts?: readonly LoggedPart[];
       mcpHints?: McpToolHints;
       sandboxed?: boolean;
       sandboxRoute?: SandboxRoute;
+      proxyDeferred?: ProxyDeferral;
+      /** `proxy` route only: joins the line to the call's `proxy-run` line (logProxyRun). */
+      callId?: string;
     }
   ): void {
     const log = this.deps.approvalLog;
@@ -9842,12 +9910,33 @@ export class ChatService {
           : {}),
         ...(askedFor ? { askedFor: [...askedFor] } : {}),
         ...(reasonCodes && reasonCodes.length > 0 ? { reasonCodes: [...reasonCodes] } : {}),
+        ...(details.parts && details.parts.length > 0 ? { parts: [...details.parts] } : {}),
         ...(details.mcpHints ? { mcpHints: details.mcpHints } : {}),
         ...(details.sandboxed !== undefined ? { sandboxed: details.sandboxed } : {}),
         ...(details.sandboxRoute ? { sandboxRoute: details.sandboxRoute } : {}),
+        ...(details.proxyDeferred ? { proxyDeferred: details.proxyDeferred } : {}),
+        ...(details.callId ? { callId: details.callId } : {}),
         approval,
       });
     })().catch((error: unknown) => this.deps.logger.warn(`PERMISSIONS: could not log an approval: ${String(error)}`));
+  }
+
+  /**
+   * What a call on the `proxy` route reached, once it ends: a second line beside its approval line, so the decision
+   * is written when it is made and a quit during a long call cannot lose it. Readers of decisions skip this shape.
+   */
+  private logProxyRun(sessionId: string, callId: string, tool: string, report: SandboxNetworkReport): void {
+    void this.deps.approvalLog
+      ?.appendProxyRun?.({
+        ts: new Date().toISOString(),
+        event: 'proxy-run',
+        sessionId,
+        callId,
+        tool,
+        networkHosts: report.networkHosts,
+        ...(report.fallback ? { proxyFallback: report.fallback } : {}),
+      })
+      .catch((error: unknown) => this.deps.logger.warn(`PERMISSIONS: could not log a proxied run: ${String(error)}`));
   }
 
   /**
@@ -10013,9 +10102,11 @@ export class ChatService {
     const reasonCodes = prompt.reasonCodes ? [...prompt.reasonCodes] : undefined;
     const sandboxed = prompt.sandboxed;
     const sandboxRoute = prompt.sandboxRoute;
+    const proxyDeferred = prompt.proxyDeferred;
     const intrinsicAllowOnce = prompt.allowOnce;
     // A script decided part by part shows a card for only the parts that are asked.
     const { perPart } = decided;
+    const loggedDecision = loggedParts(decision);
 
     if (decision.verdict === 'allow') {
       const allowed = allowedBy(decided, prompt, mode);
@@ -10033,14 +10124,15 @@ export class ChatService {
           mode,
           patterns,
           reasonCodes,
+          parts: loggedDecision,
           sandboxed,
           sandboxRoute,
+          proxyDeferred,
         };
       }
     }
     const asked: AskedCard = perPart ? narrowToParts(prompt, subject, decision) : { prompt, subject };
 
-    const approvalWhy: ChatToolCall['approvalWhy'] = floorHeld ? { by: 'floor', reason: floorStops[0][1] } : undefined;
     const askedAlways = asked.prompt.always;
     // On a floor card "Allow in this chat" covers only this exact call (decide.ts COVER), so the card
     // offers no command pattern or shape it could never honour; folder grants still apply.
@@ -10059,6 +10151,12 @@ export class ChatService {
       ...(outsideReason ? [['outside-folders', outsideReason] as const] : []),
     ];
     const askedReasons = askedGateReasons.map(([, reason]) => reason);
+    const approvalWhy = whyOfCard(decision, mode, floorHeld, {
+      floor: floorStops[0]?.[1],
+      askRule: askedByRule ?? undefined,
+      loop: LOOP_ASK_REASON,
+      prompt,
+    });
     // Full access asks only at its own stops; naming the stop keeps such a card from reading as
     // a mode that never applied. The card gains only a stop the tool's detail does not already say.
     // A hard-floor card names the floor in every mode instead of the mode's own stops.
@@ -10077,21 +10175,17 @@ export class ChatService {
     const toolStopped =
       prompt.irreversible === true || decision.parts.some(part => part.verdict === 'ask' && part.step === 'mode');
     const modeStop = floorHeld ? null : modeAskReason(mode, toolStopped, prompt, asked.prompt, askedReasons.length);
-    const askedFor: ApprovalReasonCode[] = [
-      ...new Set([
-        ...askedGateReasons.map(([code]) => code),
-        ...floorStops.map(([code]) => code),
-        ...(modeStop?.codes ?? []),
-        ...(prompt.irreversible || !prompt.reasons?.length
-          ? codedFullAccessStops.map(([code]) => code)
-          : stoppingFullCodes(prompt, codedFullAccessStops)),
-      ]),
-    ];
+    const askedFor = askedForOf(
+      decision,
+      mode,
+      prompt,
+      floorStops.map(([code]) => code)
+    );
     const askedBecause =
       [
         ...askedReasons,
         ...(floorHeld ? [`${FLOOR_ASK_PREFIX} ${floorReasons.join(' ')}`] : []),
-        ...(modeStop ? [modeStop.text] : []),
+        ...(modeStop ? [modeStop] : []),
         ...(fullAccessStops.length > 0 ? [`${FULL_ACCESS_ASK_PREFIX} ${loggedFullAccessExplanation}`] : []),
       ].join(' ') || undefined;
     // The tool's reasons plus this gate's own, so no reason to ask leaves the call looking quick.
@@ -10293,8 +10387,10 @@ export class ChatService {
         patterns,
         askedFor: askedForCard,
         reasonCodes,
+        parts: loggedDecision,
         sandboxed,
         sandboxRoute,
+        proxyDeferred,
       };
     }
 
@@ -10317,8 +10413,10 @@ export class ChatService {
         patterns,
         askedFor: askedForCard,
         reasonCodes,
+        parts: loggedDecision,
         sandboxed,
         sandboxRoute,
+        proxyDeferred,
       };
     }
 
@@ -10329,8 +10427,10 @@ export class ChatService {
       patterns,
       askedFor: askedForCard,
       reasonCodes,
+      parts: loggedDecision,
       sandboxed,
       sandboxRoute,
+      proxyDeferred,
     };
   }
 
@@ -10419,6 +10519,13 @@ export class ChatService {
       };
     }
     const granted = answered('allowed', { kind: 'user', answer: 'once' });
+    // Read at the moment of consent: the row names exactly these, and a link made later is not added to them.
+    const project = (await this.deps.store.get(sessionId))?.project;
+    const linked = await this.linkedFolders(
+      [inspection.path],
+      await this.skillFolders(project?.workingDirectory ?? null),
+      true
+    );
     if (!(await this.grantSessionDirectory(sessionId, inspection.path)).ok) {
       return settle(
         'error',
@@ -10427,7 +10534,13 @@ export class ChatService {
       );
     }
     turn.granted.push(inspection.path);
-    return { input: withOutcome({ status: 'granted' }), approval: granted };
+    return {
+      input: withOutcome({
+        status: 'granted',
+        ...(linked.length > 0 ? { linked: linked.map(place => tildify(place, homedir())).sort() } : {}),
+      }),
+      approval: granted,
+    };
   }
 
   /**
@@ -12030,9 +12143,13 @@ interface ApprovalOutcome {
   askedFor?: ApprovalReasonCode[];
   /** Every reason code the tool's prompt carried, whether or not it stopped the call. For the approval log. */
   reasonCodes?: ApprovalReasonCode[];
+  /** What the kernel decided for each part of the call. For the approval log. */
+  parts?: LoggedPart[];
   /** Set for a shell command when the sandbox setting is on: whether it was routed into the sandbox. For the approval log. */
   sandboxed?: boolean;
   sandboxRoute?: SandboxRoute;
+  /** A proxyable call kept on the `network` route for now. For the approval log. */
+  proxyDeferred?: ProxyDeferral;
 }
 
 /** A status line bash_execute appends after the command's output (shellTools.ts `formatSections`). */
@@ -12064,7 +12181,7 @@ const ASK_MODE_REASON = 'Asked because the conversation is in Ask mode, which as
  * Why 'auto' or 'ask' showed a card beyond the gate's own reasons, so every recorded ask names one.
  * 'auto' names the tool's checks whenever the tool stopped the mode; with no gate reason and no tool
  * flag it still names what is left (a part the mode does not cover). Null in Full access, which
- * `fullAccessStopReasons` explains.
+ * `fullAccessStopReasons` explains. Text only: the codes come from the decision (approvalWhy.ts askedForOf).
  */
 function modeAskReason(
   mode: ChatApprovalMode,
@@ -12072,38 +12189,21 @@ function modeAskReason(
   prompt: ApprovalPrompt,
   shown: ApprovalPrompt,
   gateReasons: number
-): { text: string; codes: ApprovalReasonCode[] } | null {
+): string | null {
   if (mode === 'full') return null;
-  if (mode === 'ask') return gateReasons > 0 ? null : { text: ASK_MODE_REASON, codes: ['ask-mode'] };
+  if (mode === 'ask') return gateReasons > 0 ? null : ASK_MODE_REASON;
   if (!toolStopped && gateReasons > 0) return null;
   const source = shown.reasons?.length ? shown : prompt;
   const reasons = source.reasons ?? [];
-  if (reasons.length > 0) {
-    const stopping = stoppingCodes(source, 'auto');
-    const fallback: ApprovalReasonCode = toolStopped ? 'tool-asks-in-auto' : 'part-undecided';
-    return {
-      text: `${AUTO_ASK_PREFIX} ${reasons.join(' ')}`,
-      codes: stopping.length > 0 ? stopping : [fallback],
-    };
-  }
+  if (reasons.length > 0) return `${AUTO_ASK_PREFIX} ${reasons.join(' ')}`;
   return toolStopped
-    ? { text: `${AUTO_ASK_PREFIX} this tool asks before each run in this mode.`, codes: ['tool-asks-in-auto'] }
-    : { text: `${AUTO_ASK_PREFIX} a part of this call needs a decision of its own.`, codes: ['part-undecided'] };
+    ? `${AUTO_ASK_PREFIX} this tool asks before each run in this mode.`
+    : `${AUTO_ASK_PREFIX} a part of this call needs a decision of its own.`;
 }
 
 /** One code per entry of `prompt.reasons`; a reason a tool left uncoded counts as `unknown`. */
 function reasonCodesOf(prompt: ApprovalPrompt): ApprovalReasonCode[] {
   return (prompt.reasons ?? []).map((_, index) => prompt.reasonCodes?.[index] ?? 'unknown');
-}
-
-/**
- * The codes among a prompt's reasons that stop the mode, for `askedFor`; the rest is card context.
- * A prompt that does not say which stop (`stopCodes` unset) has every reason code count.
- */
-function stoppingCodes(prompt: ApprovalPrompt, mode: 'auto' | 'full'): ApprovalReasonCode[] {
-  const codes = reasonCodesOf(prompt);
-  const stops = prompt.stopCodes?.[mode];
-  return stops ? codes.filter(code => stops.includes(code)) : codes;
 }
 
 /**
@@ -12115,13 +12215,6 @@ function fullAccessStopReasons(prompt: ApprovalPrompt): CodedReason[] {
   if (!prompt.reasons?.length) return [['tool-asks-in-full', 'This tool asks in every mode, Full access included.']];
   const codes = reasonCodesOf(prompt);
   return prompt.reasons.map((reason, index) => [codes[index], reason]);
-}
-
-/** The Full access stop codes that name a reason the tool says stops Full access; the generic code when none does. */
-function stoppingFullCodes(prompt: ApprovalPrompt, stops: readonly CodedReason[]): ApprovalReasonCode[] {
-  if (stops.length === 0) return [];
-  const stopping = stoppingCodes(prompt, 'full');
-  return stopping.length > 0 ? stopping : ['tool-asks-in-full'];
 }
 
 /** An "always" scope without its command patterns or shape: what a floor card may still remember. */
@@ -12250,10 +12343,36 @@ interface AskedCard {
   parts?: { text: string; reason?: string }[];
 }
 
-const shownPart = (part: ApprovalPart): { text: string; reason?: string } => ({
-  text: part.words ?? part.text,
-  ...(part.ask ? { reason: part.ask.reason } : {}),
-});
+/** A part's own reason, else the sentence for the effect that stopped it. */
+const shownPart = (part: ApprovalPart, effect?: Effect): { text: string; reason?: string } => {
+  const reason = part.ask?.reason ?? effectSentence(effect);
+  return { text: part.words ?? part.text, ...(reason ? { reason } : {}) };
+};
+
+/** The chip and its sentence for a card: the deciding step's, from the reasons this gate already worded. */
+function whyOfCard(
+  decision: Decision,
+  mode: ChatApprovalMode,
+  floorHeld: boolean,
+  reasons: { floor?: string; askRule?: string; loop: string; prompt: ApprovalPrompt }
+): ChatToolCall['approvalWhy'] {
+  const by = chipOf(decision, mode, floorHeld);
+  if (!by) return undefined;
+  const promptReason = (code: ApprovalReasonCode): string | undefined =>
+    reasons.prompt.reasons?.[reasons.prompt.reasonCodes?.indexOf(code) ?? -1];
+  switch (by) {
+    case 'floor':
+      return { by, reason: reasons.floor ?? 'Asked in every approval mode.' };
+    case 'ask-rule':
+      return { by, reason: reasons.askRule ?? 'Asked because of a rule you saved.' };
+    case 'loop':
+      return { by, reason: reasons.loop };
+    case 'escape':
+      return { by, reason: promptReason('sandbox-escape') ?? 'Runs outside the sandbox.' };
+    case 'identity':
+      return { by, reason: promptReason('signed-in-site') ?? 'Acts as you on a site you are signed in to.' };
+  }
+}
 
 /** The card for only the parts `decide` asks about: its "always" answers, and any rule saved from it, cover just those. */
 function narrowToParts(prompt: ApprovalPrompt, subject: PermissionSubject, decision: Decision): AskedCard {
@@ -12262,20 +12381,25 @@ function narrowToParts(prompt: ApprovalPrompt, subject: PermissionSubject, decis
   const askedIndexes = new Set(
     asked.flatMap(part => (part.kind === 'command' && part.index !== undefined ? [part.index] : []))
   );
-  const uncovered = always.commands.filter((_, index) => askedIndexes.has(index));
+  const uncovered = always.commands.flatMap((command, index) => (askedIndexes.has(index) ? [{ command, index }] : []));
+  const effectAt = new Map(
+    asked.flatMap(part =>
+      part.kind === 'command' && part.index !== undefined ? [[part.index, part.effect] as const] : []
+    )
+  );
   const directories = asked.filter(part => part.kind === 'folder').map(part => part.id);
   const commands = subject.shell?.commands.filter((_, index) => askedIndexes.has(index));
   const { askInFull: _full, ...rest } = prompt;
   return {
     prompt: {
       ...rest,
-      always: { ...always, commands: uncovered, directories },
+      always: { ...always, commands: uncovered.map(entry => entry.command), directories },
     },
     subject: subject.shell
       ? { ...subject, shell: { ...subject.shell, commands: commands ?? [], directories } }
       : subject,
-    ...(uncovered.length > 0 && (always.commands.length > 1 || uncovered.some(part => part.ask))
-      ? { parts: uncovered.map(shownPart) }
+    ...(uncovered.length > 0 && (always.commands.length > 1 || uncovered.some(({ command }) => command.ask))
+      ? { parts: uncovered.map(({ command, index }) => shownPart(command, effectAt.get(index))) }
       : {}),
   };
 }

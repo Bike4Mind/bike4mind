@@ -18,14 +18,12 @@ import {
   lakeDigestClaimRepository,
   lakeDigestSubscriptionRepository,
   lakeMembershipChangeEventRepository,
-  organizationRepository,
   userRepository,
 } from '@bike4mind/database';
-import { buildDataLakeAccessContext } from '@bike4mind/common';
 import { Logger } from '@bike4mind/observability';
 import { dataLakeService } from '@bike4mind/services';
+import { buildLakeDigestRecipientContext } from '@bike4mind/server-utils/dataLakes/lakeDigestAccessContext';
 import { signLakeDigestUnsubscribeToken } from '@bike4mind/server-utils/dataLakes/lakeDigestUnsubscribeToken';
-import { getUserEntitlements } from '@bike4mind/server-utils/entitlements/index';
 import { isFeatureEnabled } from '@bike4mind/server-utils/middlewares/featureFlag';
 import { emitMetrics } from '@bike4mind/server-utils/utils/cloudwatch';
 import { Config } from '@bike4mind/server-utils/utils/config';
@@ -67,25 +65,7 @@ export async function runLakeDigestJob(
       },
       proposals: dataLakeProposalRepository,
     },
-    buildAccessContext: recipient =>
-      buildDataLakeAccessContext(
-        recipient,
-        {
-          membershipOrgIds: () => organizationRepository.findMembershipOrgIds(recipient.id),
-          entitlementKeys: () =>
-            getUserEntitlements({
-              id: recipient.id,
-              tags: recipient.tags,
-              isAdmin: recipient.isAdmin,
-              email: recipient.email,
-              emailVerified: true,
-              lastCreditsPurchasedAt: recipient.lastCreditsPurchasedAt,
-              serviceAccountOrganizationId: recipient.serviceAccountOrganizationId,
-            }),
-          administeredOrgIds: () => organizationRepository.findIdsWithAdminRights(recipient.id),
-        },
-        { asMember: true }
-      ),
+    buildAccessContext: buildLakeDigestRecipientContext,
     signUnsubscribeToken: (userId, lakeId) => signLakeDigestUnsubscribeToken({ userId, lakeId }),
     mailer: queuedMailer,
     appUrl,

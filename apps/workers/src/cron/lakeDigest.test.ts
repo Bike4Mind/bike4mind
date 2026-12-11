@@ -34,11 +34,13 @@ vi.mock('@bike4mind/database', () => ({
   lakeDigestClaimRepository: {},
   lakeDigestSubscriptionRepository: {},
   lakeMembershipChangeEventRepository: {},
+  userRepository: {},
+}));
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', () => ({
   organizationRepository: {
     findMembershipOrgIds: h.findMembershipOrgIds,
     findIdsWithAdminRights: h.findIdsWithAdminRights,
   },
-  userRepository: {},
 }));
 
 import { handler, runLakeDigestJob } from './lakeDigest';

@@ -4,6 +4,7 @@ import LinearProgress from '@mui/joy/LinearProgress';
 import Stack from '@mui/joy/Stack';
 import Typography from '@mui/joy/Typography';
 import { describeBusy, type UpdateBusyReport } from '@shared/update';
+import { CopyMessageButton } from './CopyMessageButton';
 import { ExternalLinkIcon } from './icons';
 import type { AppUpdateController } from './useAppUpdate';
 
@@ -64,8 +65,27 @@ export function UpdateSettings({ controller }: { controller: AppUpdateController
 
   return (
     <Stack spacing={1.5} data-testid="update-settings">
-      {/* The version is the section's own summary line, so only what that line cannot say is
-          repeated here. */}
+      {/* The summary line drops the version once an update is pending, and a bug report wants the
+          exact string, so it is always here to read or copy. */}
+      <Stack direction="row" spacing={0.5} sx={{ alignItems: 'center' }}>
+        <Typography level="body-sm" textColor="text.tertiary">
+          Version
+        </Typography>
+        <Typography
+          level="body-sm"
+          fontFamily="monospace"
+          sx={{ minWidth: 0, overflowWrap: 'anywhere' }}
+          data-testid="update-current-version"
+        >
+          {state.currentVersion}
+        </Typography>
+        <CopyMessageButton
+          text={state.currentVersion}
+          label="Copy version"
+          testId="settings-about-copy-version-btn"
+          alwaysVisible
+        />
+      </Stack>
       {state.status !== 'unsupported' && (
         <Typography level="body-xs" textColor="text.tertiary" data-testid="update-last-checked">
           {lastChecked(state.checkedAt)}

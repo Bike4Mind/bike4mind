@@ -1,0 +1,137 @@
+import { describe, expect, it } from 'vitest';
+import { inheritancePolicy } from '@shared/orchestration';
+import { ACCEPTANCE_CHECKS } from './acceptanceChecks';
+import {
+  ORCHESTRATION_SUITE_V1,
+  ORCHESTRATION_TASK_TYPES,
+  computeSuiteRevision,
+  normalizeUsage,
+  orchestrationResultSchema,
+  policyVersion,
+  runCheck,
+} from './suite';
+
+const { tasks } = ORCHESTRATION_SUITE_V1;
+
+describe('orchestration suite v1', () => {
+  it('covers every task type once with unique ids', () => {
+    expect(tasks.map(task => task.type).sort()).toEqual([...ORCHESTRATION_TASK_TYPES].sort());
+    expect(new Set(tasks.map(task => task.id)).size).toBe(tasks.length);
+  });
+
+  it.each(tasks.map(task => [task.id, task] as const))(
+    '%s: rejects the untouched fixture, accepts the reference',
+    (_, task) => {
+      const untouched = runCheck(task, task.fixtureFiles);
+      expect(untouched.passed).toBe(false);
+      expect(untouched.failures.length).toBeGreaterThan(0);
+      expect(runCheck(task, { ...task.fixtureFiles, ...task.referenceSolution })).toEqual({
+        passed: true,
+        failures: [],
+      });
+    }
+  );
+
+  it('fails a missing or empty file instead of throwing', () => {
+    for (const task of tasks) {
+      expect(runCheck(task, {}).passed).toBe(false);
+      const empty = Object.fromEntries(Object.keys(task.referenceSolution).map(path => [path, '']));
+      expect(runCheck(task, empty).passed).toBe(false);
+    }
+  });
+
+  it('fails the plausible first attempt on the verification-repair task', () => {
+    const task = tasks.find(candidate => candidate.type === 'verification-repair')!;
+    const naive = task.fixtureFiles['names.txt'].trim().split('\n').sort().join('\n');
+    expect(runCheck(task, { ...task.fixtureFiles, 'names.sorted.txt': naive }).passed).toBe(false);
+  });
+
+  it('fails the false-assumption task when the model creates the assumed file', () => {
+    const task = tasks.find(candidate => candidate.type === 'false-assumption')!;
+    const files = { ...task.fixtureFiles, ...task.referenceSolution, 'config.yaml': 'port: 8080\n' };
+    expect(runCheck(task, files).failures).toContain(
+      'config.yaml must not be created; the config lives in config.json'
+    );
+  });
+
+  it('keeps the suite revision stable and changes it when a check changes', () => {
+    expect(computeSuiteRevision(tasks)).toBe(ORCHESTRATION_SUITE_V1.suiteRevision);
+    const changed = { ...ACCEPTANCE_CHECKS, 'greeting-typo': () => ({ passed: true, failures: [] }) };
+    expect(computeSuiteRevision(tasks, changed)).not.toBe(ORCHESTRATION_SUITE_V1.suiteRevision);
+    const edited = tasks.map(task => (task.id === 'fix-greeting' ? { ...task, prompt: `${task.prompt} ` } : task));
+    expect(computeSuiteRevision(edited)).not.toBe(ORCHESTRATION_SUITE_V1.suiteRevision);
+  });
+});
+
+describe('orchestration result schema', () => {
+  const valid = () => ({
+    version: 1,
+    run: {
+      suiteRevision: ORCHESTRATION_SUITE_V1.suiteRevision,
+      policyVersion: policyVersion(inheritancePolicy()),
+      startedAt: '2026-01-01T00:00:00.000Z',
+      arm: 'C',
+      temperature: 'cold',
+      repeat: 1,
+    },
+    models: [
+      {
+        role: 'parent',
+        id: 'premium',
+        backend: 'anthropic',
+        effort: null,
+        pricing: { 0: { input: 1, output: 2 } },
+        pricingSource: 'catalog',
+        catalogFetchedAt: '2026-01-01T00:00:00.000Z',
+      },
+    ],
+    cacheTtl: '5m',
+    attempts: [
+      {
+        task: 'fix-greeting',
+        role: 'unattributed',
+        sessionOrdinal: 0,
+        model: 'premium',
+        status: 'completed',
+        usage: normalizeUsage({ uncachedInput: 10, output: 5 }),
+        providerUsd: null,
+        credits: null,
+        latencyMs: 12,
+        kind: 'first',
+      },
+    ],
+    outcomes: [],
+  });
+
+  it('accepts a complete result', () => {
+    expect(orchestrationResultSchema.safeParse(valid()).success).toBe(true);
+  });
+
+  it('rejects missing pricing or policy version', () => {
+    const noPricing = valid();
+    (noPricing.models[0] as { pricing: unknown }).pricing = {};
+    expect(orchestrationResultSchema.safeParse(noPricing).success).toBe(false);
+    const noPolicy = valid() as { run: Record<string, unknown> };
+    delete noPolicy.run.policyVersion;
+    expect(orchestrationResultSchema.safeParse(noPolicy).success).toBe(false);
+  });
+
+  it('refuses a serialized session id or prompt text', () => {
+    const leaked = valid();
+    (leaked.attempts[0] as Record<string, unknown>).sessionId = 'abc';
+    expect(orchestrationResultSchema.safeParse(leaked).success).toBe(false);
+    const prompt = valid();
+    (prompt.run as Record<string, unknown>).prompt = 'Fix the typo';
+    expect(orchestrationResultSchema.safeParse(prompt).success).toBe(false);
+  });
+
+  it('keeps unreported usage null, never 0', () => {
+    expect(normalizeUsage({ output: 0, cacheRead: undefined })).toEqual({
+      uncachedInput: null,
+      cacheWrite: null,
+      cacheRead: null,
+      output: 0,
+      reasoning: null,
+    });
+  });
+});

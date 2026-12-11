@@ -4,6 +4,7 @@ import { PromptMeta } from './PromptMetaTypes';
 import { IOrganizationDocument } from './OrganizationTypes';
 import { AdminActionReasonSchema } from './adminActionReason';
 import { AdminNoteBodySchema } from '../../adminUserNotes';
+import { FEEDBACK_AI_AREAS, FEEDBACK_AI_SEVERITIES } from '../../schemas/feedbackAi';
 
 export enum FeedbackStatus {
   New = 'New',
@@ -283,6 +284,16 @@ export interface IFeedback {
   handledAt?: Date;
   /** Identifies the latest status transition so an old Undo cannot overwrite a later change. */
   handledAuditEntryId?: string;
+  /** The staff member who owns this report. Set by routing at create, or by an admin reassign. */
+  assigneeId?: string;
+  /** When the current owner got it. The escalation clock runs from here. */
+  assignedAt?: Date;
+  routingTeamId?: string;
+  /** Absent when no rule matched and the report fell through to the triage team. */
+  routingRuleId?: string;
+  /** Escalation steps already sent for the current owner: 0 none, 1 reminded, 2 team, 3 triage. */
+  escalationLevel?: number;
+  lastEscalatedAt?: Date;
 }
 
 export interface IFeedbackDocument extends IFeedback, IMongoDocument {}
@@ -330,6 +341,102 @@ export type UpdateFeedbackStatusResponse = {
   /** Null when the status was already the requested one, so nothing changed and nothing was logged. */
   auditEntryId: string | null;
 };
+
+const objectIdString = z.string().regex(/^[a-f\d]{24}$/i, 'Enter a valid id');
+
+export const UpdateFeedbackAssigneeRequestSchema = z
+  .object({ assigneeId: objectIdString, reason: AdminActionReasonSchema.optional() })
+  .strict();
+export type UpdateFeedbackAssigneeRequest = z.infer<typeof UpdateFeedbackAssigneeRequestSchema>;
+
+/** Hours a report may sit at New with its owner before each escalation step. */
+export const FEEDBACK_ESCALATION_DEFAULT_HOURS = { remind: 24, team: 48, triage: 72 } as const;
+
+export const FeedbackRoutingMemberSchema = z
+  .object({
+    userId: objectIdString,
+    // A Slack member id (U.../W...), used for the <@id> mention in the team channel.
+    slackMemberId: z
+      .string()
+      .regex(/^[UW][A-Z0-9]{2,30}$/, 'Enter a Slack member id like U01ABCDEF')
+      .optional(),
+    away: z.boolean().default(false),
+  })
+  .strict();
+
+const escalationHours = z
+  .number()
+  .int()
+  .min(1)
+  .max(24 * 30);
+
+export const FeedbackRoutingTeamInputSchema = z
+  .object({
+    name: z.string().trim().min(1).max(80),
+    members: z.array(FeedbackRoutingMemberSchema).max(50).default([]),
+    // Only Slack incoming webhooks: the server posts to this URL, so it must not point anywhere else.
+    slackWebhookUrl: z
+      .string()
+      .url()
+      .startsWith('https://hooks.slack.com/', 'Enter a Slack incoming webhook URL')
+      .optional()
+      .or(z.literal('')),
+    isTriage: z.boolean().default(false),
+    escalationHours: z
+      .object({ remind: escalationHours, team: escalationHours, triage: escalationHours })
+      .strict()
+      .refine(h => h.remind < h.team && h.team < h.triage, 'Each step must come after the one before it')
+      .default({ ...FEEDBACK_ESCALATION_DEFAULT_HOURS }),
+  })
+  .strict();
+export type FeedbackRoutingTeamInput = z.infer<typeof FeedbackRoutingTeamInputSchema>;
+
+export const FeedbackRoutingRuleInputSchema = z
+  .object({
+    order: z.number().int().min(0).max(10_000),
+    teamId: objectIdString,
+    enabled: z.boolean().default(true),
+    aiArea: z.array(z.enum(FEEDBACK_AI_AREAS)).optional(),
+    aiSeverity: z.array(z.enum(FEEDBACK_AI_SEVERITIES)).optional(),
+    pathPrefix: z.string().trim().max(200).optional(),
+    subject: z.array(z.enum(FEEDBACK_SUBJECTS)).optional(),
+    type: z.array(z.nativeEnum(FeedbackType)).optional(),
+    platform: z.array(z.enum(FEEDBACK_CLIENT_PLATFORMS)).optional(),
+    organizationId: z.array(objectIdString).optional(),
+  })
+  .strict();
+export type FeedbackRoutingRuleInput = z.infer<typeof FeedbackRoutingRuleInputSchema>;
+
+export interface FeedbackRoutingMember {
+  userId: string;
+  slackMemberId?: string;
+  away: boolean;
+  /** Bumped on every pick; the oldest wins a tie on open load (round-robin). */
+  lastAssignedAt?: Date;
+}
+
+export interface IFeedbackRoutingTeam {
+  name: string;
+  members: FeedbackRoutingMember[];
+  slackWebhookUrl?: string;
+  /** Exactly one team is the triage team: it takes reports no rule matched, and the last escalation step. */
+  isTriage: boolean;
+  escalationHours: { remind: number; team: number; triage: number };
+}
+export interface IFeedbackRoutingTeamDocument extends IFeedbackRoutingTeam, IMongoDocument {}
+
+/** Every match field is optional; a set field must match, and an unset one matches anything. */
+export type IFeedbackRoutingRule = Omit<FeedbackRoutingRuleInput, 'enabled'> & { enabled: boolean };
+export interface IFeedbackRoutingRuleDocument extends IFeedbackRoutingRule, IMongoDocument {}
+
+/** GET /api/admin/feedback/routing. Members carry a display label so the editor need not look them up. */
+export interface FeedbackRoutingConfigResponse {
+  teams: (Omit<IFeedbackRoutingTeam, 'members'> & {
+    id: string;
+    members: (Omit<FeedbackRoutingMember, 'lastAssignedAt'> & { label: string })[];
+  })[];
+  rules: (IFeedbackRoutingRule & { id: string })[];
+}
 
 /**
  * The free-text half of a Feedback report, split into its own TTL'd collection because Mongo's

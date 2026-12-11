@@ -24,6 +24,8 @@ vi.mock('@client/app/utils/grantPackageAPICalls', async importOriginal => ({
         redeemedTotal: 0,
         entitlements: ['partner:pro'],
         tags: ['spring-cohort'],
+        storageMb: 2048,
+        landingPath: '/welcome',
       },
     ],
     meta: { totalPages: 1 },
@@ -57,15 +59,29 @@ describe('ApplyPackageDialog', () => {
     expect(confirm()).toBeEnabled();
   });
 
+  it('requires a package: no None option, and the select is marked required', async () => {
+    setup();
+    const select = screen.getByTestId('apply-package-select');
+    expect(select).toHaveAttribute('aria-required', 'true');
+    expect(await screen.findByText('Choose a package')).toBeInTheDocument();
+    fireEvent.click(select);
+    expect(await screen.findByTestId('apply-package-select-option-pk1')).toBeInTheDocument();
+    expect(screen.queryByRole('option', { name: 'None' })).not.toBeInTheDocument();
+  });
+
   it('shows what the picked package grants, in the picker and below it', async () => {
     setup();
     fireEvent.click(screen.getByTestId('apply-package-select'));
     expect(await screen.findByTestId('apply-package-select-grants-pk1')).toHaveTextContent(
-      'Grants entitlements: partner:pro; tags: spring-cohort'
+      'Grants entitlements: partner:pro; tags: spring-cohort; storage: 2,048 MB; landing: /welcome'
     );
     fireEvent.click(screen.getByTestId('apply-package-select-option-pk1'));
-    expect(await screen.findByTestId('apply-package-grants-entitlement-partner:pro')).toBeInTheDocument();
-    expect(screen.getByTestId('apply-package-grants-tag-spring-cohort')).toBeInTheDocument();
+    expect(
+      await screen.findByTestId('apply-package-select-selected-grants-entitlement-partner:pro')
+    ).toBeInTheDocument();
+    expect(screen.getByTestId('apply-package-select-selected-grants-tag-spring-cohort')).toBeInTheDocument();
+    expect(screen.getByTestId('apply-package-select-selected-grants-storage')).toHaveTextContent('2,048 MB storage');
+    expect(screen.getByTestId('apply-package-select-selected-grants-landing')).toHaveTextContent('lands on /welcome');
   });
 
   it('posts the package with the composed reason, then closes', async () => {

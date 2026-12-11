@@ -470,6 +470,11 @@ export const ADMIN_AUDIT_CATALOGUE = {
   'feedback.ai_labels_changed': { category: 'support', severity: 'info', write: 'strict' },
   'feedback.note_added': { category: 'support', severity: 'info', write: 'strict' },
   'feedback.deleted': { category: 'support', severity: 'notice', write: 'strict' },
+  // bestEffort: routing writes the owner on the report itself; a lost entry must not fail a report create.
+  'feedback.assigned': { category: 'support', severity: 'info', write: 'bestEffort' },
+  'feedback.reassigned': { category: 'support', severity: 'info', write: 'strict' },
+  'feedback.escalated': { category: 'support', severity: 'info', write: 'bestEffort' },
+  'feedback.routing_changed': { category: 'settings', severity: 'notice', write: 'strict' },
   'moderation.incident.verdict_recorded': { category: 'support', severity: 'notice', write: 'strict' },
   'moderation.incident.escalated': { category: 'support', severity: 'notice', write: 'strict' },
   'moderation.published_artifact.taken_down': { category: 'support', severity: 'notice', write: 'strict' },

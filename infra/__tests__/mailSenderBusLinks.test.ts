@@ -52,6 +52,11 @@ const MAIL_SENDING_COMPUTE: { file: string; marker: string; sends: string; permi
   },
   { file: 'infra/emailMarketing.ts', marker: worker('queueHandlers/emailBatch.dispatch'), sends: 'email jobs' },
   { file: 'infra/queues.ts', marker: worker('queueHandlers/fabFileVectorize.dispatch'), sends: 'spend notices' },
+  {
+    file: 'infra/feedbackEscalationSweep.ts',
+    marker: worker('cron/feedbackEscalationSweep.handler'),
+    sends: 'feedback owner reminders',
+  },
   // Everything below records image moderation incidents, which alert the reviewers by mail.
   {
     file: 'infra/imageModerationReviewSweep.ts',

@@ -127,6 +127,7 @@ import { LOCAL_SERVER_ID } from '@shared/modelServers';
 import { MODEL_SETTINGS_FILE_NAME } from '@shared/modelSettings';
 import { sessionScopeFor, sessionScopeKey, sessionScopeKeyForChat } from './sessionScope';
 import { readWorkspaceChanges } from './project/workspaceChanges';
+import { registerApprovalLogExportIpc } from './permissions/approvalLogExportIpc';
 import { formatApprovalSummary, readApprovalLog, summarizeApprovals } from './permissions/approvalSummary';
 import { PermissionRuleStore } from './permissions/PermissionRuleStore';
 import { CapabilityLedger } from './capabilities/CapabilityLedger';
@@ -903,6 +904,17 @@ export function registerChat(
     const entries = await readApprovalLog([approvalLog.rotatedPath, approvalLog.filePath]);
     await writeFile(picked.filePath, formatApprovalSummary(summarizeApprovals(entries)), 'utf8');
     return true;
+  });
+  registerApprovalLogExportIpc(ipcMain, {
+    readEntries: () => readApprovalLog([approvalLog.rotatedPath, approvalLog.filePath], { strict: true }),
+    pickSavePath: async (sender, options) => {
+      const window = BrowserWindow.fromWebContents(sender);
+      const picked = await (window ? dialog.showSaveDialog(window, options) : dialog.showSaveDialog(options));
+      return picked.canceled || !picked.filePath ? null : picked.filePath;
+    },
+    writeFile: (path, content) => writeFile(path, content, 'utf8'),
+    downloadsDirectory: () => app.getPath('downloads'),
+    now: () => new Date(),
   });
   const capabilityIpc = capabilityHandlers({
     ledger: capabilityLedger,

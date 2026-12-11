@@ -373,7 +373,20 @@ class AdminAuditLogRepository implements SubscriptionTimelineAuditLogRepository 
 
   async listForFeedback(feedbackId: string, page: { limit: number; cursor?: AuditLogCursor }) {
     return this.listPage(
-      [{ 'details.feedbackId': feedbackId }, { action: { $in: ['feedback.status_changed', 'feedback.note_added'] } }],
+      [
+        { 'details.feedbackId': feedbackId },
+        {
+          action: {
+            $in: [
+              'feedback.status_changed',
+              'feedback.note_added',
+              'feedback.assigned',
+              'feedback.reassigned',
+              'feedback.escalated',
+            ],
+          },
+        },
+      ],
       page
     );
   }

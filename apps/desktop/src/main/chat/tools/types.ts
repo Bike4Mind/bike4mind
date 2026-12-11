@@ -8,6 +8,8 @@ import type {
 } from '@shared/model3d';
 import type { SpawnOptions, TaskAction } from '@shared/orchestration';
 import type { SandboxRoute } from '../permissions/approvalReasons';
+import type { SandboxNetworkAccess, SandboxNetworkReport } from './sandboxNetwork';
+import type { ProxyDeferral } from './sandboxRouting';
 import type { CustomCommand } from '@bike4mind/cli/skills';
 import type { VideoModel } from '@bike4mind/common';
 import type { McpToolHints } from '@bike4mind/mcp';
@@ -45,6 +47,7 @@ import type { Effect } from '../permissions/decide';
 import type { BackgroundProcessRegistry } from './BackgroundProcessRegistry';
 import type { ForegroundCommandRegistry } from './ForegroundCommandRegistry';
 import type { WebSearchTurn } from './webSearchLimits';
+import type { ProtectedRoot } from '../permissions/protectedPlaces';
 import type { ProductionToolContext } from './productionTools';
 
 /**
@@ -410,6 +413,11 @@ export interface ToolContext {
    */
   readOnlyRoots?: readonly string[];
   /**
+   * Where links directly inside the shared folders point (linkedReadTargets); also in `readOnlyRoots`.
+   * A shell scan counts them as inside the shared folders for a command that only reads.
+   */
+  linkedRoots?: readonly string[];
+  /**
    * Where this session's work happens: a Code session's resolved working directory, which is
    * its worktree when the workspace toggle is on. Commands default to running here and
    * relative paths resolve against it.
@@ -434,6 +442,12 @@ export interface ToolContext {
   protectedPaths?: readonly string[];
   /** The user turned on the shell sandbox (sandboxRouting.ts); commands are routed into it at approval. */
   shellSandbox?: boolean;
+  /** Network inside the sandbox through the app's proxy (sandboxNetwork.ts). Absent: network calls run outside. */
+  sandboxNetwork?: SandboxNetworkAccess;
+  /** The project folder the session belongs to; keys the proxy's per-project allowlist. */
+  projectDirectory?: string;
+  /** Receives what a call routed through the proxy reached, once it ends, for the approval log. */
+  reportSandboxNetwork?: (report: SandboxNetworkReport) => void;
   /** Folders inside protectedPaths that request_directory may still share, such as chat attachments. */
   shareableUnderProtected?: readonly string[];
   /** Protected folders not yet resolved: where a write lands relative to them is unknown, so every write is refused. */
@@ -442,7 +456,7 @@ export interface ToolContext {
    * Folders no allow rule may cover (see protectedLocations.ts). A shell command reaching one asks in auto
    * mode, as the rules would refuse it.
    */
-  uncoverablePaths?: readonly string[];
+  uncoverablePaths?: readonly ProtectedRoot[];
   /**
    * The conversation this call belongs to. Background processes are scoped by it, so one
    * conversation cannot read or stop another's just by naming a handle.
@@ -856,6 +870,10 @@ export interface ApprovalPrompt {
   sandboxed?: boolean;
   /** Why a shell command was routed out of the sandbox, for the approval log. */
   sandboxRoute?: SandboxRoute;
+  /** A `network` route whose network parts could all run through the sandbox proxy; `proxy` routes it there. */
+  networkProxyable?: true;
+  /** A proxyable call kept on the `network` route for now, and why (sandboxRouting.ts `proxyDeferral`); logged only. */
+  proxyDeferred?: ProxyDeferral;
   /**
    * Asked in every mode, 'full' included, and so stronger than `askInAuto` - a call 'full' must
    * stop for is not one 'auto' may run. For a call whose risk is NOT the filesystem risk that
@@ -957,6 +975,8 @@ export interface ApprovalAlways {
   writes?: readonly string[];
   /** See ShellScan.writtenTrees. */
   writtenTrees?: readonly string[];
+  /** The scan read every part of the command, so the paths above are all it can reach (PermissionSubject.shell.followed). */
+  followed?: true;
 }
 
 /** See ChatApprovalOption: this is that, plus what main does with the answer. */

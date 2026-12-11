@@ -277,6 +277,24 @@ export class ChatPage extends BasePage {
    * `message-menu-*` items. The action row is only rendered once the turn has finished streaming,
    * and only shown on hover.
    */
+  /** The newest reply's tools-used chip (ToolsUsed.tsx); not rendered when the reply ran no tool. */
+  newestToolsUsedChip(): Locator {
+    return this.aiMessage.last().getByTestId('tools-used');
+  }
+
+  /**
+   * Text of the newest reply's tools-used tooltip, which lists each tool by its display name
+   * (TOOL_MAPPING in app/utils/toolMapping.ts). The chip itself shows only a count, so this hovers it.
+   */
+  async readNewestToolsUsed(): Promise<string> {
+    const chip = this.newestToolsUsedChip();
+    await expect(chip).toBeVisible({ timeout: TIMEOUTS.ACTION });
+    await chip.hover({ timeout: TIMEOUTS.ACTION });
+    const tooltip = this.page.getByRole('tooltip').filter({ hasText: 'Tools Used (' });
+    await expect(tooltip).toBeVisible({ timeout: TIMEOUTS.ELEMENT_STATE });
+    return tooltip.innerText({ timeout: TIMEOUTS.ELEMENT_STATE });
+  }
+
   async clickMessageMenuItem(item: MessageMenuItem, message: Locator = this.aiMessage.last()) {
     await message.hover();
     await message.getByTestId('message-actions-menu-btn').click({ timeout: TIMEOUTS.VISIBLE });

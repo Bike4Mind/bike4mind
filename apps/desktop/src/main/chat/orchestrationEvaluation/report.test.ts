@@ -1,0 +1,212 @@
+import { describe, expect, it } from 'vitest';
+import { buildOrchestrationReport, serializeOrchestrationReport } from './report';
+import { ORCHESTRATION_SUITE_V1, orchestrationResultSchema, type OrchestrationResult } from './suite';
+
+const HASH = 'a'.repeat(64);
+const [first, second] = ORCHESTRATION_SUITE_V1.tasks;
+
+type Arm = 'A' | 'B' | 'C';
+interface AttemptSpec {
+  task?: string;
+  usd?: number | null;
+  credits?: number | null;
+  role?: OrchestrationResult['attempts'][number]['role'];
+  kind?: OrchestrationResult['attempts'][number]['kind'];
+  reasoning?: number | null;
+  model?: string;
+}
+
+function run(
+  arm: Arm,
+  attempts: AttemptSpec[],
+  accepted: Record<string, boolean>,
+  opts: { temperature?: 'cold' | 'warm'; repeat?: number; limited?: string[] } = {}
+): OrchestrationResult {
+  return orchestrationResultSchema.parse({
+    version: 1,
+    run: {
+      suiteRevision: HASH,
+      policyVersion: HASH,
+      startedAt: '2026-12-01T00:00:00.000Z',
+      arm,
+      temperature: opts.temperature ?? 'cold',
+      repeat: opts.repeat ?? 1,
+    },
+    models: [
+      {
+        role: 'parent',
+        id: 'premium',
+        backend: 'b',
+        effort: null,
+        pricing: { input: 1 },
+        pricingSource: 'catalog',
+        catalogFetchedAt: '2026-12-01T00:00:00.000Z',
+      },
+    ],
+    cacheTtl: '5m',
+    attempts: attempts.map((spec, index) => ({
+      task: spec.task ?? first.id,
+      role: spec.role ?? 'parent',
+      sessionOrdinal: index,
+      model: spec.model ?? 'premium',
+      status: 'completed',
+      usage: { uncachedInput: 10, cacheWrite: 0, cacheRead: 5, output: 3, reasoning: spec.reasoning ?? null },
+      providerUsd: spec.usd === undefined ? 1 : spec.usd,
+      credits: spec.credits === undefined ? 10 : spec.credits,
+      latencyMs: null,
+      kind: spec.kind ?? 'first',
+    })),
+    outcomes: Object.entries(accepted).map(([task, ok]) => ({
+      task,
+      type: ORCHESTRATION_SUITE_V1.tasks.find(t => t.id === task)!.type,
+      accepted: ok,
+      oracle: 'objective',
+      failures: ok ? [] : ['check failed'],
+      retries: 0,
+      escalations: 0,
+      workerCount: 0,
+      budgetStops: 0,
+      harnessLimited: opts.limited?.includes(task) ?? false,
+      latencyMs: 100,
+    })),
+  });
+}
+
+describe('buildOrchestrationReport', () => {
+  it('reports null, never NaN or Infinity, cost per accepted when nothing is accepted', () => {
+    const report = buildOrchestrationReport([run('A', [{ usd: 2 }], { [first.id]: false })]);
+    expect(report.cells[0].providerUsd).toBe(2);
+    expect(report.cells[0].costPerAcceptedUsd).toBeNull();
+    expect(serializeOrchestrationReport(report)).not.toMatch(/NaN|Infinity/);
+  });
+
+  it('charges failed attempts, repairs and cache writes to the numerator', () => {
+    const report = buildOrchestrationReport([
+      run('A', [{ usd: 1.5 }, { usd: 0.5, kind: 'repair' }, { task: second.id, usd: 2 }], {
+        [first.id]: true,
+        [second.id]: false,
+      }),
+    ]);
+    expect(report.cells[0].costPerAcceptedUsd).toBe(4);
+    expect(report.cells[0].byType[first.type]).toMatchObject({ attempts: 2, accepted: 1, acceptanceRate: 1 });
+    expect(report.cells[0].byType[second.type]).toMatchObject({ rejected: 1, acceptanceRate: 0 });
+  });
+
+  it('nulls the total for missing usage, counts unattributed usage, and lists both', () => {
+    const missing = buildOrchestrationReport([run('A', [{ usd: 1 }, { usd: null }], { [first.id]: true })]);
+    expect(missing.cells[0].providerUsd).toBeNull();
+    expect(missing.cells[0].costPerAcceptedUsd).toBeNull();
+    expect(missing.cells[0].missingUsage).toHaveLength(1);
+    const orphan = buildOrchestrationReport([run('A', [{ usd: 1 }, { role: 'unattributed' }], { [first.id]: true })]);
+    expect(orphan.cells[0].providerUsd).toBe(orphan.raw[0].attempts.reduce((total, a) => total + a.providerUsd!, 0));
+    expect(orphan.cells[0].unattributed).toEqual([expect.objectContaining({ arm: 'A', sessionOrdinal: 1 })]);
+  });
+
+  it('counts a task with attempts but no outcome as unresolved', () => {
+    const report = buildOrchestrationReport([run('A', [{ task: second.id }], {})]);
+    expect(report.cells[0].byType[second.type]).toMatchObject({ unresolved: 1, acceptanceRate: 0 });
+  });
+
+  it('keeps reasoning null when never reported and 0 when reported as 0', () => {
+    const report = buildOrchestrationReport([
+      run('A', [{ reasoning: null }, { kind: 'retry', reasoning: 0 }], { [first.id]: true }),
+    ]);
+    const byKind = Object.fromEntries(report.breakdown.map(row => [row.kind, row.reasoning]));
+    expect(byKind).toEqual({ first: null, retry: 0 });
+    expect(report.breakdown[0]).toMatchObject({ uncachedInput: 10, cacheRead: 5, output: 3, cacheWrite: 0 });
+  });
+
+  it('pairs by task, temperature and repeat, and lists unmatched cells', () => {
+    const report = buildOrchestrationReport([
+      run('A', [{ usd: 3 }], { [first.id]: true }, { repeat: 1 }),
+      run('A', [{ usd: 5 }], { [first.id]: true }, { repeat: 2 }),
+      run('C', [{ usd: 1 }], { [first.id]: true }, { repeat: 1 }),
+      run('C', [{ usd: 2 }], { [first.id]: false }, { repeat: 2 }),
+      run('C', [{ usd: 2 }], { [first.id]: false }, { repeat: 3 }),
+    ]);
+    const delta = report.deltas['C-A'] as {
+      pairs: { costDeltaUsd: number; acceptedDelta: number }[];
+      unmatched: unknown[];
+      costDeltaUsdSpread: unknown;
+    };
+    expect(delta.pairs.map(p => [p.costDeltaUsd, p.acceptedDelta])).toEqual([
+      [-2, 0],
+      [-3, -1],
+    ]);
+    expect(delta.costDeltaUsdSpread).toEqual({ min: -3, median: -2.5, max: -2 });
+    expect(delta.unmatched).toHaveLength(1);
+    expect(report.deltas['B-A']).toBeUndefined();
+  });
+
+  it('passes the cost gate at exactly 30% and fails it at 29.99%', () => {
+    const gate = (cUsd: number) =>
+      buildOrchestrationReport([
+        run('B', [{ usd: 10 }], { [first.id]: true }),
+        run('C', [{ usd: cUsd }], { [first.id]: true }),
+      ]).gates;
+    expect(gate(7)).toMatchObject({
+      costPerAcceptedReductionVsBPasses: true,
+      acceptedAtLeastB: true,
+      noNewFailuresVsB: true,
+    });
+    expect(gate(7.001).costPerAcceptedReductionVsBPasses).toBe(false);
+  });
+
+  it('flags a task B accepted that C did not, and leaves gates null without inputs', () => {
+    const report = buildOrchestrationReport([
+      run('B', [{}], { [first.id]: true }),
+      run('C', [{}], { [first.id]: false }),
+    ]);
+    expect(report.gates).toMatchObject({ acceptedAtLeastB: false, noNewFailuresVsB: false });
+    expect(report.gates.costPerAcceptedReductionVsBPasses).toBeNull();
+    const empty = buildOrchestrationReport([]);
+    expect(empty.cells).toEqual([]);
+    expect(empty.gates).toMatchObject({
+      acceptedAtLeastB: null,
+      noNewFailuresVsB: null,
+      costPerAcceptedReductionVsB: null,
+    });
+  });
+
+  it('compares accepted counts over matched B/C cells only', () => {
+    const report = buildOrchestrationReport([
+      run('B', [{}], { [first.id]: true }, { repeat: 1 }),
+      run('B', [{}], { [first.id]: true }, { repeat: 2 }),
+      run('C', [{}], { [first.id]: true }, { repeat: 1 }),
+      run('C', [{}], { [first.id]: false }, { repeat: 2 }),
+      // Unmatched in B, so it cannot make up for the repeat C lost.
+      run('C', [{}], { [first.id]: true }, { repeat: 3 }),
+    ]);
+    expect(report.gates.acceptedAtLeastB).toBe(false);
+  });
+
+  it('leaves a cell the harness limit cut short out of the gates and lists it', () => {
+    const report = buildOrchestrationReport([
+      run('B', [{ usd: 10 }], { [first.id]: true }, { repeat: 1 }),
+      run('B', [{ usd: 10 }], { [first.id]: true }, { repeat: 2 }),
+      run('C', [{ usd: 1 }], { [first.id]: false }, { repeat: 1, limited: [first.id] }),
+      run('C', [{ usd: 7 }], { [first.id]: true }, { repeat: 2 }),
+    ]);
+    expect(report.gates).toMatchObject({
+      acceptedAtLeastB: true,
+      noNewFailuresVsB: true,
+      newFailuresVsB: [],
+      excludedForHarnessLimit: [`${first.id}|cold|1`],
+      costPerAcceptedReductionVsBPasses: true,
+    });
+    expect(report.gates.costPerAcceptedReductionVsB).toBeCloseTo(0.3);
+    // The arm totals still charge the cut-short cell.
+    expect(report.cells.find(cell => cell.arm === 'C')!.providerUsd).toBe(8);
+  });
+
+  it('recomputes the same figures from the embedded raw measurements', () => {
+    const report = buildOrchestrationReport(
+      [run('B', [{ usd: 1 / 3 }], { [first.id]: true }), run('C', [{ usd: 0.1 }], { [first.id]: true })],
+      { command: 'controlled-cost-evaluation --dry-run --suite=orchestration', config: { suite: 'orchestration' } }
+    );
+    const parsed = JSON.parse(serializeOrchestrationReport(report));
+    const again = buildOrchestrationReport(parsed.raw, parsed.meta);
+    expect(JSON.parse(serializeOrchestrationReport(again))).toEqual(parsed);
+    expect(parsed.cells[0].providerUsd).toBe(0.333333);
+  });
+});

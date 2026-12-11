@@ -328,6 +328,17 @@ describe('UpdateSettings', () => {
   const byTestId = (id: string) => document.querySelector<HTMLElement>(`[data-testid="${id}"]`);
 
   describe('UpdateSettings', () => {
+    it('shows the running version and copies it', async () => {
+      const writeText = vi.fn(async () => {});
+      Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+      mount(controllerFor());
+
+      expect(byTestId('update-current-version')?.textContent).toBe('0.1.10');
+      await act(async () => byTestId('settings-about-copy-version-btn')?.click());
+      expect(writeText).toHaveBeenCalledWith('0.1.10');
+      expect(byTestId('settings-about-copy-version-btn-status')?.textContent).toBe('Copied');
+    });
+
     it('restarts from a ready update', () => {
       const controller = controllerFor();
       mount(controller);

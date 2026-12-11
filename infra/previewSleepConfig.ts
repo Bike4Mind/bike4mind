@@ -1,4 +1,4 @@
-import { chatCompletionScaling, type ServiceScaling } from './chatCompletionCapacity';
+import { chatCompletionScaling, SUBSCRIBER_FANOUT_TASKS, type ServiceScaling } from './chatCompletionCapacity';
 
 // Weekend-only window; widening it to weekday nights is a team call, so these stay tunable here.
 export const PREVIEW_SLEEP_CRON = 'cron(0 2 ? * SAT *)';
@@ -14,12 +14,8 @@ export interface PreviewSleepTarget {
   awake: ServiceScaling;
 }
 
-/**
- * The preview ECS services that sleep, and the task bounds a wake restores. subscriber-fanout
- * sets no `scaling`, so its awake value is SST's Service default and must stay in sync with
- * infra/subscriberFanout.ts if that ever gains one.
- */
+/** The preview ECS services that sleep, and the task bounds a wake restores. */
 export const previewSleepTargets = (): PreviewSleepTarget[] => [
   { label: 'chat-completion', awake: chatCompletionScaling(false) },
-  { label: 'subscriber-fanout', awake: { min: 1, max: 1 } },
+  { label: 'subscriber-fanout', awake: SUBSCRIBER_FANOUT_TASKS },
 ];

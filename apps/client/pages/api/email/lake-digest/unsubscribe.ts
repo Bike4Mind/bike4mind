@@ -5,27 +5,37 @@ import {
   LAKE_DIGEST_UNSUBSCRIBE_ALL,
   readLakeDigestUnsubscribeToken,
 } from '@bike4mind/server-utils/dataLakes/lakeDigestUnsubscribeToken';
-import { rateLimit } from '@bike4mind/server-utils/middlewares/rateLimit';
+import { lakeDigestLinkRateLimit } from '@bike4mind/server-utils/dataLakes/lakeDigestLinkRateLimit';
 import { baseApi } from '@server/middlewares/baseApi';
 import { csrfProtection } from '@server/middlewares/csrfProtection';
 
-const BodySchema = z.object({ token: z.string().min(1).max(2048) });
+const BodySchema = z.object({
+  token: z.string().min(1).max(2048),
+  lakeId: z.string().min(1).max(64).optional(),
+  all: z.literal(true).optional(),
+});
 
 /**
- * POST /api/email/lake-digest/unsubscribe - body { token }. The token from a digest email's link
- * stops that lake's digest, or every digest for the user when it is an `all` token. Every verified
+ * POST /api/email/lake-digest/unsubscribe - body { token, lakeId? | all? }. A verified token stops the
+ * digest of `lakeId`, or every digest of the user with `all: true`. With neither, it stops what the
+ * link was for: that lake, or every digest when it is an `all` token. Every verified
  * token gets the same 200, whether or not a row was removed, and the response names no address or lake.
+ * Any valid token, including a per-lake one, may stop any one of the user's digests or all of them.
  * Only a token that fails verification is a 400. A GET changes nothing.
  */
 const handler = baseApi({ auth: false })
   .use(csrfProtection())
-  .use(rateLimit({ limit: 10, windowMs: 15 * 60 * 1000 }))
+  .use(lakeDigestLinkRateLimit())
   .post(async (req, res) => {
-    const { token } = BodySchema.parse(req.body);
+    const { token, lakeId, all } = BodySchema.parse(req.body);
     const scope = readLakeDigestUnsubscribeToken(token);
     if (!scope) throw new BadRequestError('This unsubscribe link is not valid.');
 
-    if (scope.lakeId === LAKE_DIGEST_UNSUBSCRIBE_ALL) {
+    if (all) {
+      await lakeDigestSubscriptionRepository.deleteAllForUser(scope.userId);
+    } else if (lakeId) {
+      await lakeDigestSubscriptionRepository.unsubscribe(scope.userId, lakeId);
+    } else if (scope.lakeId === LAKE_DIGEST_UNSUBSCRIBE_ALL) {
       await lakeDigestSubscriptionRepository.deleteAllForUser(scope.userId);
     } else {
       await lakeDigestSubscriptionRepository.unsubscribe(scope.userId, scope.lakeId);

@@ -103,6 +103,7 @@ import { dataRetentionEnforcementDeadLetter } from './dataRetentionEnforcement';
 import { revenueSnapshotDeadLetter } from './revenueSnapshotDeadLetter';
 import { subscriptionReconciliationDeadLetter } from './subscriptionReconciliationDeadLetter';
 import { imageModerationReviewSweepDeadLetter } from './imageModerationReviewSweepDeadLetter';
+import { feedbackEscalationSweepDeadLetter } from './feedbackEscalationSweepDeadLetter';
 import { dlqTriageSweepDeadLetter } from './dlqTriageSweepDeadLetter';
 import { dlqTriageEvidencePermissions, dlqTriagePermissions, dlqTriageRoleNames } from './dlqTriagePermissions';
 import { refusedRequestRuleName, type RefusedRequestRuleKind } from './refusedRequestRules';
@@ -719,6 +720,15 @@ if (isMonitoredStage) {
       displayName: 'Image Moderation Review Sweep',
       application: 'Moderation',
       queue: imageModerationReviewSweepDeadLetter.queue,
+    });
+  }
+
+  if (feedbackEscalationSweepDeadLetter) {
+    createDlqAlarms({
+      label: 'feedback-escalation-sweep',
+      displayName: 'Feedback Escalation Sweep',
+      application: 'Support',
+      queue: feedbackEscalationSweepDeadLetter.queue,
     });
   }
 

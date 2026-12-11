@@ -58,7 +58,7 @@ Navigate to each environment (dev, prod) and set:
 | `FAB_FILES_BUCKET_NAME` | Knowledge files bucket | Auto-created |
 | `GENERATED_IMAGES_BUCKET_NAME` | AI images bucket | Auto-created |
 | `APP_FILES_BUCKET_NAME` | App files bucket | Auto-created |
-| `ENABLE_BUCKET_VERSIONING` | Enable S3 versioning | `false` |
+| `ENABLE_BUCKET_VERSIONING` | Enable S3 versioning (files, app files and generated images buckets are always versioned on the production and dev stages) | `false` |
 | `ENABLE_WARMING` | Lambda warming | `false` |
 | `ECR_CACHE_REPO` | ECR repository for Docker cache | Required |
 

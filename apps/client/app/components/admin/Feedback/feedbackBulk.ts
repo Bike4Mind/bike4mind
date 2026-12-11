@@ -44,6 +44,7 @@ export const FeedbackBulkSelectionSchema = z.discriminatedUnion('mode', [
         createdFrom: z.iso.datetime().optional(),
         createdTo: z.iso.datetime().optional(),
         hasComment: z.boolean().optional(),
+        mine: z.boolean().optional(),
         search: z.string().min(1).max(200).optional(),
         sort: z.enum(['asc', 'desc']).default('desc'),
       })

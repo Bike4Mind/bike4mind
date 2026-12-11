@@ -1,9 +1,12 @@
 import type { ChatApprovalMode, ChatToolApproval } from '@shared/chat';
 import type { SandboxRoute } from './approvalReasons';
+import type { NetworkHost, ProxyFallbackReason } from '../tools/sandboxNetwork';
+import type { ProxyDeferral } from '../tools/sandboxRouting';
 import { redact } from '../../devlog/redact';
 import { JsonlLog } from '../JsonlLog';
 import type { McpToolHints } from '@bike4mind/mcp';
 import type { ApprovalReasonCode } from './approvalReasons';
+import type { LoggedPart } from './approvalWhy';
 
 /** One line of the log: one approval decision. */
 export type ApprovalLogEntry = {
@@ -22,6 +25,12 @@ export type ApprovalLogEntry = {
   inputTruncated?: true;
   /** What "always allow" would remember for each sub-command (`git commit *`), redacted like `input`. */
   patterns?: string[];
+  /**
+   * What the kernel decided for each part of the call: every sub-command in script order (so they line up with
+   * `patterns`), then each folder and the call as a whole. Absent where no decision was made (a tool that does not
+   * go through the kernel, entries logged before it).
+   */
+  parts?: LoggedPart[];
   /** What made the gate show a card; on every entry whose `approval.asked` is true, `unknown` when no cause was recorded. */
   askedFor?: ApprovalReasonCode[];
   /** Every reason code on the tool's prompt, including ones that did not stop the call (`outbound` in Approve for me). */
@@ -32,7 +41,28 @@ export type ApprovalLogEntry = {
   sandboxed?: boolean;
   /** Why a call ran outside the full sandbox without asking: it needs the network, signs, or starts its own sandbox. */
   sandboxRoute?: SandboxRoute;
+  /** `network` route only: a proxyable call kept outside for now, and why (tools/sandboxRouting.ts). */
+  proxyDeferred?: ProxyDeferral;
+  /** `proxy` route only: the tool call's id, which its `proxy-run` line carries too. */
+  callId?: string;
   approval: ChatToolApproval;
+};
+
+/**
+ * The second line of a `proxy`-route call, written when it ends (tools/sandboxNetwork.ts). It has no `approval`, so
+ * readers of decisions (approvalSummary.ts `readApprovalLog`) skip it.
+ */
+export type ProxyRunLogEntry = {
+  /** ISO. */
+  ts: string;
+  event: 'proxy-run';
+  sessionId: string;
+  callId: string;
+  tool: string;
+  /** Each host the call reached or was refused. */
+  networkHosts: NetworkHost[];
+  /** Why the call ran outside after all, as it would have without the proxy. */
+  proxyFallback?: ProxyFallbackReason;
 };
 
 /** Long enough that nearly every logged command can be replayed whole when the log is analysed. */
@@ -64,8 +94,18 @@ export function describeToolInput(
  * this run?" has an answer even after the conversation is gone. Writing and rotation live in
  * JsonlLog.
  */
-export class ApprovalLog extends JsonlLog<ApprovalLogEntry> {
+export class ApprovalLog extends JsonlLog<ApprovalLogEntry | ProxyRunLogEntry> {
   constructor(filePath: string, warn: (message: string) => void, maxBytes?: number) {
     super(filePath, warn, 'PERMISSIONS: could not write the approval log', maxBytes);
+  }
+
+  /** One approval decision. */
+  override append(entry: ApprovalLogEntry): Promise<void> {
+    return super.append(entry);
+  }
+
+  /** The `proxy-run` line of a call routed through the sandbox proxy, on the same write chain as the decisions. */
+  appendProxyRun(entry: ProxyRunLogEntry): Promise<void> {
+    return super.append(entry);
   }
 }
