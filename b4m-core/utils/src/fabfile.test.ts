@@ -203,6 +203,20 @@ describe('getFileContent PDF extraction', () => {
 
     await expect(getFileContent(pdfFile, { storage, logger })).resolves.toContain('Invoice total 42');
   });
+
+  it('keeps line breaks within a page and separates pages with a blank line', async () => {
+    vi.resetModules();
+    vi.doMock('unpdf', () => ({
+      getDocumentProxy: vi.fn().mockResolvedValue({}),
+      extractText: vi.fn().mockResolvedValue({ totalPages: 2, text: ['line one\nline two', 'line three'] }),
+    }));
+    mockAxiosGet.mockResolvedValue({ data: Buffer.from('%PDF-1.7') });
+    const { getFileContent: freshGetFileContent } = await import('./fabfile');
+
+    await expect(freshGetFileContent(pdfFile, { storage, logger })).resolves.toBe('line one\nline two\n\nline three');
+    vi.doUnmock('unpdf');
+    vi.resetModules();
+  });
 });
 
 describe('getFileContent PPTX extraction', () => {
