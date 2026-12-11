@@ -55,7 +55,7 @@ describe.skipIf(process.platform === 'win32')('the failure note of a sandboxed b
 
     const result = await run("echo 'out.txt: Operation not permitted' >&2; exit 1");
 
-    expect(watch.finish).toHaveBeenCalledWith({ waitMs: 250, untilDenial: true });
+    expect(watch.finish).toHaveBeenCalledWith({ waitMs: 250, untilDenial: true, untilMarker: true, onLate: expect.any(Function) });
     expect(result).toContain('- file-write-create /elsewhere/out.txt');
     expect(result).toContain('unsandboxed: true');
     expect(watch.release).toHaveBeenCalled();
@@ -66,7 +66,7 @@ describe.skipIf(process.platform === 'win32')('the failure note of a sandboxed b
 
     const result = await run("echo 'No package found' >&2; exit 1");
 
-    expect(watch.finish).toHaveBeenCalledWith({ waitMs: 25 });
+    expect(watch.finish).toHaveBeenCalledWith({ waitMs: 25, untilMarker: true, onLate: expect.any(Function) });
     expect(result).not.toContain('sandbox');
     expect(watch.release).toHaveBeenCalled();
   });

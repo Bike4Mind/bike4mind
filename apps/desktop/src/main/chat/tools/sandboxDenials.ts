@@ -15,6 +15,9 @@ export type SandboxDenial = { operation: string; target: string };
 export const DENIAL_TAG_PREFIX = 'b4m-sandbox-run-';
 
 const LOG = '/usr/bin/log';
+const SANDBOX_EXEC = '/usr/bin/sandbox-exec';
+/** The marker probe asks to exec this and is denied, so nothing runs; only the tagged report is wanted. */
+const PROBE_TARGET = '/usr/bin/false';
 /** How long to wait for the stream's first line, which it prints once it is reading. */
 const READY_TIMEOUT_MS = 1_500;
 /** After the stream fails to start, runs go without it for this long rather than each waiting on a new try. */
@@ -23,6 +26,10 @@ const RETRY_AFTER_MS = 60_000;
 const IDLE_STOP_MS = 60_000;
 /** Per run; a command looping over denied writes would otherwise grow this without bound. */
 const MAX_DENIALS = 50;
+/** The longest a failed run waits for its marker. Reports later than that reach `onLate` instead. */
+export const MARKER_CAP_MS = 2_000;
+/** A finished run's tag is still listened for this long, for reports the system delivers late. */
+const LATE_WINDOW_MS = 30_000;
 
 export function newDenialTag(): string {
   return `${DENIAL_TAG_PREFIX}${randomUUID()}`;
@@ -48,21 +55,42 @@ export function parseDenialReport(message: string): { tag: string; denial: Sandb
   return { tag, denial: { operation: match[1] as string, target: match[2] ?? '' } };
 }
 
+/**
+ * The profile of the marker probe. Started after a run exits, its denial travels the same kernel reporting
+ * path as the run's own, and arrives after them (measured in the PR that added it), so its arrival means
+ * the run's reports are in.
+ */
+export function markerProfile(tag: string): string {
+  return `(version 1)\n(allow default)\n(deny process-exec (literal "${PROBE_TARGET}") (with message "${tag}"))`;
+}
+
+export type FinishOptions = {
+  /** How long to wait for reports still in flight when no marker is used, or the marker cannot be sent. */
+  waitMs: number;
+  /** Ends that wait at the first report. */
+  untilDenial?: boolean;
+  /** Waits instead until a marker sent now arrives, at most MARKER_CAP_MS. */
+  untilMarker?: boolean;
+  /** Called with each new report for this run that arrives after `finish` returned, for LATE_WINDOW_MS. */
+  onLate?: (denial: SandboxDenial) => void;
+};
+
 export type DenialWatch = {
-  /**
-   * The run's denials, or null when the stream stopped during it and they are unknown. Ends the watch. Reports
-   * still in flight are waited for up to `waitMs`, ending early at the first one when `untilDenial` is set.
-   */
-  finish(options: { waitMs: number; untilDenial?: boolean }): Promise<SandboxDenial[] | null>;
+  /** The run's denials, or null when the stream stopped during it and they are unknown. Ends the watch. */
+  finish(options: FinishOptions): Promise<SandboxDenial[] | null>;
   /** Ends the watch without reading it, for a run handed to the background. */
   release(): void;
 };
 
-type Run = { denials: SandboxDenial[]; lost: boolean; wake?: () => void };
+type Run = { denials: SandboxDenial[]; lost: boolean; wake?: () => void; onLate?: (denial: SandboxDenial) => void };
+
+type MarkerResult = 'arrived' | 'timed-out' | 'unsent';
 
 export type SpawnLog = (args: readonly string[]) => ChildProcess;
+export type SpawnProbe = (profile: string) => ChildProcess;
 
 const spawnLog: SpawnLog = args => spawn(LOG, [...args], { stdio: ['ignore', 'pipe', 'ignore'] });
+const spawnProbe: SpawnProbe = profile => spawn(SANDBOX_EXEC, ['-p', profile, PROBE_TARGET], { stdio: 'ignore' });
 
 /** Exported for tests; the app uses the one instance behind `watchDenials`. */
 export class DenialStream {
@@ -70,12 +98,18 @@ export class DenialStream {
   private ready: Promise<boolean> | null = null;
   private failedAt = Number.NEGATIVE_INFINITY;
   private readonly runs = new Map<string, Run>();
+  /** Finished runs still listening for late reports. */
+  private readonly late = new Map<string, Run>();
+  private readonly markers = new Map<string, () => void>();
+  /** After a marker never arrives, runs go back to the fixed wait for a while rather than each waiting out the cap. */
+  private markerFailedAt = Number.NEGATIVE_INFINITY;
   private idleTimer: NodeJS.Timeout | null = null;
   private pending = '';
 
   constructor(
     private readonly spawnStream: SpawnLog = spawnLog,
-    private readonly now: () => number = Date.now
+    private readonly now: () => number = Date.now,
+    private readonly spawnMarker: SpawnProbe = spawnProbe
   ) {}
 
   /** Starts collecting `tag`'s denials, or null when the stream cannot run; the caller then knows nothing of them. */
@@ -89,23 +123,61 @@ export class DenialStream {
       return null;
     }
     return {
-      finish: async ({ waitMs, untilDenial = false }) => {
-        if (waitMs > 0 && !(untilDenial && run.denials.length > 0)) {
-          await new Promise<void>(resolve => {
-            const timer = setTimeout(resolve, waitMs);
-            if (untilDenial) {
-              run.wake = () => {
-                clearTimeout(timer);
-                resolve();
-              };
-            }
-          });
-        }
+      finish: async options => {
+        const marker = options.untilMarker && !run.lost && this.markersTrusted() ? await this.sendMarker() : 'unsent';
+        if (marker === 'timed-out') this.markerFailedAt = this.now();
+        if (marker === 'unsent') await this.settle(run, options);
+        run.wake = undefined;
         this.end(tag);
-        return run.lost ? null : run.denials;
+        if (options.onLate && !run.lost) this.listenLate(tag, run, options.onLate);
+        return run.lost ? null : [...run.denials];
       },
       release: () => this.end(tag),
     };
+  }
+
+  private markersTrusted(): boolean {
+    return this.now() - this.markerFailedAt >= RETRY_AFTER_MS;
+  }
+
+  private settle(run: Run, { waitMs, untilDenial = false }: FinishOptions): Promise<void> {
+    if (waitMs <= 0 || (untilDenial && run.denials.length > 0)) return Promise.resolve();
+    return new Promise<void>(resolve => {
+      const timer = setTimeout(resolve, waitMs);
+      if (untilDenial) {
+        run.wake = () => {
+          clearTimeout(timer);
+          resolve();
+        };
+      }
+    });
+  }
+
+  /** Sends a marker through the kernel's sandbox reports and waits for the stream to read it back. */
+  private sendMarker(): Promise<MarkerResult> {
+    const tag = `${DENIAL_TAG_PREFIX}marker-${randomUUID()}`;
+    return new Promise(resolve => {
+      const done = (result: MarkerResult) => {
+        if (!this.markers.delete(tag)) return;
+        clearTimeout(timer);
+        resolve(result);
+      };
+      const timer = setTimeout(() => done('timed-out'), MARKER_CAP_MS);
+      this.markers.set(tag, () => done('arrived'));
+      try {
+        const probe = this.spawnMarker(markerProfile(tag));
+        probe.on('error', () => done('unsent'));
+        probe.unref();
+      } catch {
+        done('unsent');
+      }
+    });
+  }
+
+  private listenLate(tag: string, run: Run, onLate: (denial: SandboxDenial) => void): void {
+    run.onLate = onLate;
+    this.late.set(tag, run);
+    setTimeout(() => this.late.delete(tag), LATE_WINDOW_MS).unref();
   }
 
   /** Stops the stream now, for app quit. */
@@ -116,6 +188,7 @@ export class DenialStream {
     this.child = null;
     this.ready = null;
     for (const run of this.runs.values()) run.lost = true;
+    this.late.clear();
     child?.kill();
   }
 
@@ -197,13 +270,16 @@ export class DenialStream {
     const message = (event as { eventMessage?: unknown } | null)?.eventMessage;
     if (typeof message !== 'string') return;
     const report = parseDenialReport(message);
-    const run = report && this.runs.get(report.tag);
-    if (!report || !run || run.denials.length >= MAX_DENIALS) return;
+    if (!report) return;
+    const marker = this.markers.get(report.tag);
+    if (marker) return marker();
+    const run = this.runs.get(report.tag) ?? this.late.get(report.tag);
+    if (!run || run.denials.length >= MAX_DENIALS) return;
     const { operation, target } = report.denial;
-    if (!run.denials.some(seen => seen.operation === operation && seen.target === target)) {
-      run.denials.push(report.denial);
-      run.wake?.();
-    }
+    if (run.denials.some(seen => seen.operation === operation && seen.target === target)) return;
+    run.denials.push(report.denial);
+    if (run.onLate) run.onLate(report.denial);
+    else run.wake?.();
   }
 }
 
