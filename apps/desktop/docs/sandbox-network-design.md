@@ -278,6 +278,16 @@ The run outside repeats any side effect the first attempt had (a `mkdir` that no
 an append done twice). That is the price of never failing where the outside route would not; the
 Canary measurement (step 7) counts fallbacks by reason to show how often it is paid.
 
+Calls that would only fail inside and run twice take no proxied attempt at all. They keep the
+`network` route, and the approval line records why in `proxyDeferred`, so step 7 can count what later
+steps would move inside (`sandboxRouting.ts` `proxyDeferral`):
+
+- `gh-credentials`: any `gh` part. gh is signed in through the keychain, which the full profile
+  cannot read. Step 5 lifts this when it hands gh `GH_TOKEN` and the credential helper.
+- `store-outside-roots`: a pnpm, npm, yarn or bun install, add, ci or one-off run (`npx`, `dlx`) whose
+  shared store is outside the writable roots. The store is read from the manager's own variables,
+  else its macOS default; a store it cannot see inside the roots counts as outside.
+
 - The approval decision is made as for any network call, so no reason code, effect or card changes.
   Only the logged `sandboxRoute` reads `proxy` instead of `network`, and the line gains `callId`.
 - The approval line is written when the decision is made, as before. When the call ends, a second

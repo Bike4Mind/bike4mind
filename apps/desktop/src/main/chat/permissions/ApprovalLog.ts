@@ -1,6 +1,7 @@
 import type { ChatApprovalMode, ChatToolApproval } from '@shared/chat';
 import type { SandboxRoute } from './approvalReasons';
 import type { NetworkHost, ProxyFallbackReason } from '../tools/sandboxNetwork';
+import type { ProxyDeferral } from '../tools/sandboxRouting';
 import { redact } from '../../devlog/redact';
 import { JsonlLog } from '../JsonlLog';
 import type { McpToolHints } from '@bike4mind/mcp';
@@ -40,6 +41,8 @@ export type ApprovalLogEntry = {
   sandboxed?: boolean;
   /** Why a call ran outside the full sandbox without asking: it needs the network, signs, or starts its own sandbox. */
   sandboxRoute?: SandboxRoute;
+  /** `network` route only: a proxyable call kept outside for now, and why (tools/sandboxRouting.ts). */
+  proxyDeferred?: ProxyDeferral;
   /** `proxy` route only: the tool call's id, which its `proxy-run` line carries too. */
   callId?: string;
   approval: ChatToolApproval;

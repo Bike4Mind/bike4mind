@@ -9,6 +9,7 @@ import type {
 import type { SpawnOptions, TaskAction } from '@shared/orchestration';
 import type { SandboxRoute } from '../permissions/approvalReasons';
 import type { SandboxNetworkAccess, SandboxNetworkReport } from './sandboxNetwork';
+import type { ProxyDeferral } from './sandboxRouting';
 import type { CustomCommand } from '@bike4mind/cli/skills';
 import type { VideoModel } from '@bike4mind/common';
 import type { McpToolHints } from '@bike4mind/mcp';
@@ -866,6 +867,8 @@ export interface ApprovalPrompt {
   sandboxRoute?: SandboxRoute;
   /** A `network` route whose network parts could all run through the sandbox proxy; `proxy` routes it there. */
   networkProxyable?: true;
+  /** A proxyable call kept on the `network` route for now, and why (sandboxRouting.ts `proxyDeferral`); logged only. */
+  proxyDeferred?: ProxyDeferral;
   /**
    * Asked in every mode, 'full' included, and so stronger than `askInAuto` - a call 'full' must
    * stop for is not one 'auto' may run. For a call whose risk is NOT the filesystem risk that

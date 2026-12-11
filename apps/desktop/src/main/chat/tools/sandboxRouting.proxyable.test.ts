@@ -4,6 +4,8 @@ import {
   networkNeed,
   networkReason,
   nestingReason,
+  packageStorePath,
+  proxyDeferral,
   proxyRouting,
   sandboxPlanFor,
   type NetworkNeed,
@@ -182,5 +184,51 @@ describe('proxyRouting', () => {
     ['not-proxyable', false, false, 'outside'],
   ])('%s with preference %s and proxy %s is %s', (need, preference, proxyAvailable, expected) => {
     expect(proxyRouting(need, { preference, proxyAvailable })).toBe(expected);
+  });
+});
+
+describe('proxyDeferral', () => {
+  const home = '/Users/dev';
+  const roots = ['/Users/dev/work/app'];
+  const deferral = (text: string, env: NodeJS.ProcessEnv = {}) =>
+    proxyDeferral(scanOf(text.split(' && ')), roots, env, home);
+
+  it.each([
+    ['gh pr list', 'gh-credentials'],
+    ['gh api repos/o/r', 'gh-credentials'],
+    ['curl https://x && gh pr view 1', 'gh-credentials'],
+    ['pnpm install', 'store-outside-roots'],
+    ['pnpm i', 'store-outside-roots'],
+    ['pnpm --filter @scope/pkg add zod', 'store-outside-roots'],
+    ['npm ci', 'store-outside-roots'],
+    ['npm i left-pad', 'store-outside-roots'],
+    ['yarn', 'store-outside-roots'],
+    ['yarn add zod', 'store-outside-roots'],
+    ['bun install', 'store-outside-roots'],
+    ['npx tsx x.ts', 'store-outside-roots'],
+    ['env FOO=1 npx tsx x.ts', 'store-outside-roots'],
+    ['curl https://example.com', null],
+    ['wget https://example.com/x', null],
+    ['git clone https://github.com/o/r.git', null],
+    ['pip install requests', null],
+    ['pnpm test', null],
+  ])('%s -> %s', (text, expected) => {
+    expect(deferral(text)).toBe(expected);
+  });
+
+  it('lets an install through when its store resolves inside the roots', () => {
+    expect(deferral('pnpm install', { npm_config_store_dir: '/Users/dev/work/app/.pnpm-store' })).toBeNull();
+    expect(deferral('npm ci', { npm_config_cache: '/Users/dev/work/app/.npm' })).toBeNull();
+    expect(proxyDeferral(scanOf(['pnpm install']), ['/Users/dev'], {}, home)).toBeNull();
+    expect(deferral('pnpm install', { npm_config_store_dir: '/elsewhere/store' })).toBe('store-outside-roots');
+  });
+
+  it("finds each manager's store from its own variables, else its macOS default", () => {
+    expect(packageStorePath('pnpm', {}, home)).toBe('/Users/dev/Library/pnpm/store');
+    expect(packageStorePath('pnpm', { PNPM_HOME: '/opt/pnpm' }, home)).toBe('/opt/pnpm/store');
+    expect(packageStorePath('npm', {}, home)).toBe('/Users/dev/.npm');
+    expect(packageStorePath('yarn', {}, home)).toBe('/Users/dev/Library/Caches/Yarn');
+    expect(packageStorePath('bun', {}, home)).toBe('/Users/dev/.bun/install/cache');
+    expect(packageStorePath('bun', { BUN_INSTALL_CACHE_DIR: '/c' }, home)).toBe('/c');
   });
 });

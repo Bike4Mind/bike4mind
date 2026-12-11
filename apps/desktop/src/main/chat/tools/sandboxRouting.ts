@@ -1,6 +1,7 @@
 import { homedir } from 'node:os';
-import { basename } from 'node:path';
+import { basename, join } from 'node:path';
 import { wslLocation } from '../../wsl/wslPath';
+import { isWithin } from './paths';
 import { sandboxAvailable } from './sandbox';
 import type { SandboxDenial } from './sandboxDenials';
 import { scanNotFullyRead, type ShellScan } from './shellScan';
@@ -299,6 +300,70 @@ export function networkNeed(scan: ShellScan): NetworkNeed {
   // The always-ask checks cover only the parts the scan reads, so an unread part could do what they would stop.
   const unread = unreadCode || scanNotFullyRead(scan) || gitUnread(scan);
   return unread ? 'not-proxyable' : 'proxyable';
+}
+
+/**
+ * Why a proxyable call keeps today's outside route for now: inside the sandbox it would only fail and fall back,
+ * running twice. `gh-credentials`: gh is signed in through the keychain, which the full profile cannot read, until
+ * step 5 hands it `GH_TOKEN`. `store-outside-roots`: a package install writes to a store the profile does not let it.
+ */
+export type ProxyDeferral = 'gh-credentials' | 'store-outside-roots';
+
+/** Package managers' subcommands that fill their shared store; `''` is the bare command (`yarn` installs). */
+const STORE_SUBCOMMANDS: ReadonlyMap<string, ReadonlySet<string>> = new Map([
+  ['pnpm', new Set(['install', 'i', 'add', 'ci', 'install-test', 'it', 'dlx'])],
+  ['npm', new Set(['install', 'i', 'add', 'ci', 'install-test', 'it', 'exec'])],
+  ['yarn', new Set(['', 'install', 'add', 'dlx'])],
+  ['bun', new Set(['install', 'i', 'add', 'x'])],
+]);
+/** Programs that are a store-filling subcommand on their own. */
+const STORE_PROGRAMS: ReadonlyMap<string, string> = new Map([
+  ['npx', 'npm'],
+  ['pnpx', 'pnpm'],
+  ['bunx', 'bun'],
+]);
+
+/** Where `manager` keeps its shared store on this machine, from its own variables, else its macOS default. */
+export function packageStorePath(manager: string, env: NodeJS.ProcessEnv = process.env, home = homedir()): string {
+  switch (manager) {
+    case 'pnpm':
+      return env.npm_config_store_dir ?? join(env.PNPM_HOME ?? join(home, 'Library', 'pnpm'), 'store');
+    case 'yarn':
+      return env.YARN_CACHE_FOLDER ?? join(home, 'Library', 'Caches', 'Yarn');
+    case 'bun':
+      return env.BUN_INSTALL_CACHE_DIR ?? join(env.BUN_INSTALL ?? join(home, '.bun'), 'install', 'cache');
+    default:
+      return env.npm_config_cache ?? join(home, '.npm');
+  }
+}
+
+function storeManager(program: string, args: readonly string[]): string | null {
+  const alias = STORE_PROGRAMS.get(program);
+  if (alias) return alias;
+  const subcommands = STORE_SUBCOMMANDS.get(program);
+  if (!subcommands) return null;
+  return subcommands.has(subcommandOf(program, args) ?? '') ? program : null;
+}
+
+/**
+ * The reason a call `networkNeed` finds proxyable stays outside for now, or null. Errs towards deferring: a store
+ * path it cannot see inside the roots (a store set only in a shell profile, a project `.npmrc`) counts as outside.
+ */
+export function proxyDeferral(
+  scan: ShellScan,
+  roots: readonly string[],
+  env: NodeJS.ProcessEnv = process.env,
+  home = homedir()
+): ProxyDeferral | null {
+  const parts = scan.commands.map(entry => programOf(entry.text)).filter(part => part !== null);
+  if (parts.some(({ program }) => program === 'gh')) return 'gh-credentials';
+  for (const { program, args } of parts) {
+    const manager = storeManager(program, args);
+    if (!manager) continue;
+    const store = packageStorePath(manager, env, home);
+    if (!roots.some(root => isWithin(root, store))) return 'store-outside-roots';
+  }
+  return null;
 }
 
 /** What the routing order of design 4.6 decides for a call that is not nesting and does not sign. */

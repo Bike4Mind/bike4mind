@@ -160,7 +160,7 @@ beforeEach(() => {
 describe.skipIf(process.platform === 'win32')('bash_execute on the sandbox proxy route', () => {
   describe('approval', () => {
     it('decides a proxyable call exactly as before, and only logs the route differently', async () => {
-      const command = 'gh pr view 12 --json title';
+      const command = 'curl -sf https://api.example.com/x --compressed';
       const on = await shellApproval('bash_execute', { command }, contextFor());
       const off = await shellApproval('bash_execute', { command }, contextFor({ sandboxNetwork: undefined }));
 
@@ -174,27 +174,35 @@ describe.skipIf(process.platform === 'win32')('bash_execute on the sandbox proxy
 
     it('keeps the network route with the preference off', async () => {
       network.setEnabled(false);
-      const prompt = await shellApproval('bash_execute', { command: 'gh pr view 12' }, contextFor());
+      const prompt = await shellApproval(
+        'bash_execute',
+        { command: 'curl -sf https://api.example.com/x' },
+        contextFor()
+      );
       expect(prompt.sandboxRoute).toBe('network');
     });
 
     it('never puts bash_background on the proxy route', async () => {
-      const prompt = await shellApproval('bash_background', { command: 'pnpm install' }, contextFor());
+      const prompt = await shellApproval(
+        'bash_background',
+        { command: 'curl -sf https://api.example.com/x' },
+        contextFor()
+      );
       expect(prompt.sandboxRoute).toBe('network');
     });
   });
 
   describe('a proxied run', () => {
     it('runs inside with the proxy environment and keeps a successful result', async () => {
-      network.setConnections([{ host: 'api.github.com', decision: 'allowed' }]);
+      network.setConnections([{ host: 'api.example.com', decision: 'allowed' }]);
 
-      const result = await approveAndRun('gh pr view 12');
+      const result = await approveAndRun('curl -sf https://api.example.com/x');
 
       expect(launches()).toHaveLength(1);
       expect(launches()[0]).toMatchObject({ sandboxed: true, network: proxyLaunch(PROXY_URL) });
       expect(result).toContain('proxied-run');
       expect(result).toContain('net=1 cred=');
-      expect(reports).toEqual([{ networkHosts: [{ host: 'api.github.com', allowed: true }] }]);
+      expect(reports).toEqual([{ networkHosts: [{ host: 'api.example.com', allowed: true }] }]);
       expect(network.released).toHaveBeenCalled();
     });
 
@@ -239,7 +247,7 @@ describe.skipIf(process.platform === 'win32')('bash_execute on the sandbox proxy
       host.denials = denials;
       network.setConnections(connections);
 
-      const result = await approveAndRun('pnpm install');
+      const result = await approveAndRun('wget https://example.com/x');
 
       expect(launches()).toHaveLength(2);
       expect(launches()[1]).toEqual({ sandboxed: false, guarded: true });
@@ -251,24 +259,24 @@ describe.skipIf(process.platform === 'win32')('bash_execute on the sandbox proxy
     it('keeps a failure that had nothing to do with the route, and adds no sandbox note', async () => {
       host.proxied = "echo 'GraphQL: Could not find pull request 12' >&2; exit 1";
       host.denials = [];
-      network.setConnections([{ host: 'api.github.com', decision: 'allowed' }]);
+      network.setConnections([{ host: 'api.example.com', decision: 'allowed' }]);
 
-      const result = await approveAndRun('gh pr view 12');
+      const result = await approveAndRun('curl -sf https://api.example.com/x');
 
       expect(launches()).toHaveLength(1);
       expect(result).toContain('Could not find pull request 12');
       expect(result).not.toContain('sandbox');
-      expect(reports).toEqual([{ networkHosts: [{ host: 'api.github.com', allowed: true }] }]);
+      expect(reports).toEqual([{ networkHosts: [{ host: 'api.example.com', allowed: true }] }]);
     });
 
     it('does not run a call stopped mid-run a second time', async () => {
       const stop = new AbortController();
       host.proxied = 'sleep 5';
       const context = contextFor({ signal: stop.signal });
-      await shellApproval('bash_execute', { command: 'gh pr view 12' }, context);
+      await shellApproval('bash_execute', { command: 'curl -sf https://api.example.com/x' }, context);
       setTimeout(() => stop.abort(), 300);
 
-      await bashExecute.run({ command: 'gh pr view 12' }, context).catch(() => undefined);
+      await bashExecute.run({ command: 'curl -sf https://api.example.com/x' }, context).catch(() => undefined);
 
       expect(launches()).toHaveLength(1);
       expect(launches()[0]?.network).toBeDefined();
@@ -287,11 +295,11 @@ describe.skipIf(process.platform === 'win32')('bash_execute on the sandbox proxy
 
     it('keeps a success that reached an allowed host, even beside a refusal', async () => {
       network.setConnections([
-        { host: 'api.github.com', decision: 'allowed' },
+        { host: 'api.example.com', decision: 'allowed' },
         { host: 'telemetry.example', decision: 'refused-host' },
       ]);
 
-      const result = await approveAndRun('gh pr view 12');
+      const result = await approveAndRun('curl -sf https://api.example.com/x');
 
       expect(launches()).toHaveLength(1);
       expect(result).toContain('proxied-run');
@@ -304,7 +312,7 @@ describe.skipIf(process.platform === 'win32')('bash_execute on the sandbox proxy
       host.proxied = "echo 'Could not resolve host: x' >&2; exit 6";
       network.setConnections([]);
 
-      await approveAndRun('gh pr view 12', contextFor({ foreground, background }));
+      await approveAndRun('curl -sf https://api.example.com/x', contextFor({ foreground, background }));
 
       expect(launches()).toHaveLength(2);
       expect(register).toHaveBeenCalledTimes(1);
@@ -313,7 +321,7 @@ describe.skipIf(process.platform === 'win32')('bash_execute on the sandbox proxy
     it('routes outside as before when the proxy is unavailable, and reports why', async () => {
       network.setAvailable(false);
 
-      const result = await approveAndRun('gh pr view 12');
+      const result = await approveAndRun('curl -sf https://api.example.com/x');
 
       expect(launches()).toEqual([{ sandboxed: false, guarded: true }]);
       expect(result).toContain('planned-run');
@@ -321,13 +329,60 @@ describe.skipIf(process.platform === 'win32')('bash_execute on the sandbox proxy
     });
   });
 
+  describe('calls deferred from the proxy route', () => {
+    it.each([
+      ['gh pr list', 'gh-credentials'],
+      ['pnpm install', 'store-outside-roots'],
+    ] as const)('%s keeps the routing it has on main, logged as deferred (%s)', async (command, reason) => {
+      const on = await shellApproval('bash_execute', { command }, contextFor());
+      const main = await shellApproval('bash_execute', { command }, contextFor({ sandboxNetwork: undefined }));
+
+      expect(on.sandboxRoute).toBe('network');
+      expect(on.proxyDeferred).toBe(reason);
+      const { proxyDeferred: _deferred, ...onRest } = on;
+      const { proxyDeferred: _mainDeferred, ...mainRest } = main;
+      expect(onRest).toEqual(mainRest);
+
+      const result = await approveAndRun(command);
+      expect(network.opened).not.toHaveBeenCalled();
+      expect(launches()).toEqual([{ sandboxed: false, guarded: true }]);
+      expect(result).toContain('net=none cred=0');
+      expect(reports).toEqual([]);
+    });
+
+    it('proxies an install whose store resolves inside the roots', async () => {
+      const saved = process.env.npm_config_store_dir;
+      process.env.npm_config_store_dir = join(root, '.pnpm-store');
+      try {
+        const prompt = await shellApproval('bash_execute', { command: 'pnpm install' }, contextFor());
+        expect(prompt.sandboxRoute).toBe('proxy');
+        expect(prompt.proxyDeferred).toBeUndefined();
+      } finally {
+        if (saved === undefined) delete process.env.npm_config_store_dir;
+        else process.env.npm_config_store_dir = saved;
+      }
+    });
+
+    it('still proxies git fetch over https', async () => {
+      network.setConnections([{ host: 'github.com', decision: 'allowed' }]);
+      const command = 'git fetch https://github.com/o/r.git';
+      const prompt = await shellApproval('bash_execute', { command }, contextFor());
+      expect(prompt.sandboxRoute).toBe('proxy');
+
+      const result = await approveAndRun(command);
+      expect(network.opened).toHaveBeenCalledTimes(1);
+      expect(launches()).toEqual([expect.objectContaining({ sandboxed: true, network: proxyLaunch(PROXY_URL) })]);
+      expect(result).toContain('net=1');
+    });
+  });
+
   describe('calls off the proxy route', () => {
     it.each([
-      ['the preference is off', 'gh pr view 12', false],
+      ['the preference is off', 'curl -sf https://api.example.com/x', false],
       ['a part is not proxyable', 'curl https://example.com/x && ssh host uptime', true],
       ['git may go over ssh', 'git fetch origin', true],
-      ['a part is unread', 'gh pr view 12; eval "$X"', true],
-      ['a part is code the scan cannot read', 'gh pr view 12 && python3 -c "$CODE"', true],
+      ['a part is unread', 'curl -sf https://api.example.com/x; eval "$X"', true],
+      ['a part is code the scan cannot read', 'curl -sf https://api.example.com/x && python3 -c "$CODE"', true],
     ])('gets no proxy environment or credential when %s', async (_label, command, enabled) => {
       network.setEnabled(enabled);
 
@@ -349,9 +404,9 @@ describe.skipIf(process.platform === 'win32')('bash_execute on the sandbox proxy
 
     it('never runs bash_background through the proxy', async () => {
       const context = contextFor();
-      await shellApproval('bash_background', { command: 'pnpm install' }, context);
+      await shellApproval('bash_background', { command: 'curl -sf https://api.example.com/x' }, context);
       // The run needs a registry; reaching approval's plan is enough to show no proxy route was recorded.
-      await bashBackground.run({ command: 'pnpm install' }, context).catch(() => undefined);
+      await bashBackground.run({ command: 'curl -sf https://api.example.com/x' }, context).catch(() => undefined);
       expect(network.opened).not.toHaveBeenCalled();
     });
   });

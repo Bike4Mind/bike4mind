@@ -1,6 +1,7 @@
 import { ContextNotices } from './ContextNotices';
 import type { SandboxRoute } from './permissions/approvalReasons';
 import type { SandboxNetworkAccess, SandboxNetworkReport } from './tools/sandboxNetwork';
+import type { ProxyDeferral } from './tools/sandboxRouting';
 import { effectiveShellSandbox } from './ShellSandboxPreference';
 import {
   acceptTask,
@@ -7599,6 +7600,7 @@ export class ChatService {
             mcpHints: tool.mcpHints,
             sandboxed: gated.sandboxed,
             sandboxRoute: gated.sandboxRoute,
+            proxyDeferred: gated.proxyDeferred,
             ...(gated.sandboxRoute === 'proxy' ? { callId: call.id } : {}),
           });
           if (gated.sandboxRoute === 'proxy') {
@@ -9838,6 +9840,7 @@ export class ChatService {
       mcpHints?: McpToolHints;
       sandboxed?: boolean;
       sandboxRoute?: SandboxRoute;
+      proxyDeferred?: ProxyDeferral;
       /** `proxy` route only: joins the line to the call's `proxy-run` line (logProxyRun). */
       callId?: string;
     }
@@ -9872,6 +9875,7 @@ export class ChatService {
         ...(details.mcpHints ? { mcpHints: details.mcpHints } : {}),
         ...(details.sandboxed !== undefined ? { sandboxed: details.sandboxed } : {}),
         ...(details.sandboxRoute ? { sandboxRoute: details.sandboxRoute } : {}),
+        ...(details.proxyDeferred ? { proxyDeferred: details.proxyDeferred } : {}),
         ...(details.callId ? { callId: details.callId } : {}),
         approval,
       });
@@ -10059,6 +10063,7 @@ export class ChatService {
     const reasonCodes = prompt.reasonCodes ? [...prompt.reasonCodes] : undefined;
     const sandboxed = prompt.sandboxed;
     const sandboxRoute = prompt.sandboxRoute;
+    const proxyDeferred = prompt.proxyDeferred;
     const intrinsicAllowOnce = prompt.allowOnce;
     // A script decided part by part shows a card for only the parts that are asked.
     const { perPart } = decided;
@@ -10083,6 +10088,7 @@ export class ChatService {
           parts: loggedDecision,
           sandboxed,
           sandboxRoute,
+          proxyDeferred,
         };
       }
     }
@@ -10345,6 +10351,7 @@ export class ChatService {
         parts: loggedDecision,
         sandboxed,
         sandboxRoute,
+        proxyDeferred,
       };
     }
 
@@ -10370,6 +10377,7 @@ export class ChatService {
         parts: loggedDecision,
         sandboxed,
         sandboxRoute,
+        proxyDeferred,
       };
     }
 
@@ -10383,6 +10391,7 @@ export class ChatService {
       parts: loggedDecision,
       sandboxed,
       sandboxRoute,
+      proxyDeferred,
     };
   }
 
@@ -12087,6 +12096,8 @@ interface ApprovalOutcome {
   /** Set for a shell command when the sandbox setting is on: whether it was routed into the sandbox. For the approval log. */
   sandboxed?: boolean;
   sandboxRoute?: SandboxRoute;
+  /** A proxyable call kept on the `network` route for now. For the approval log. */
+  proxyDeferred?: ProxyDeferral;
 }
 
 /** A status line bash_execute appends after the command's output (shellTools.ts `formatSections`). */

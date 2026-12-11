@@ -57,6 +57,7 @@ import {
   gitUnread,
   networkNeed,
   networkReason,
+  proxyDeferral,
   rememberProxyRoute,
   rememberSandboxPlan,
   guardOffered,
@@ -709,10 +710,13 @@ export async function shellApproval(
   // A call the user approves on a protected-location card is what they asked for: it runs with no profile.
   if (writesProtected && !scan.readOnly) rememberSandboxPlan(planKey, sandboxPlanFor({ ...planned, leaves: true }));
   // Only a foreground run can fall back to its plan when the proxy route fails, so bash_background stays outside.
+  // Calls that would only fail inside and run twice keep today's route until a later step can serve them.
+  const proxyDeferred = networkProxyable && tool === 'bash_execute' ? proxyDeferral(scan, context.roots) : null;
   // The run falls back to the plain guard plan; an agent CLI's guard-engine plan and a protected-location write stay out.
   const proxied =
     networkProxyable &&
     tool === 'bash_execute' &&
+    proxyDeferred === null &&
     sandboxPlanFor(planned) === 'guard' &&
     !(writesProtected && !scan.readOnly) &&
     (await context.sandboxNetwork?.enabled()) === true;
@@ -1038,6 +1042,7 @@ export async function shellApproval(
     ...(offered ? { sandboxed } : {}),
     ...(proxied ? { sandboxRoute: 'proxy' as const } : sandboxRoute ? { sandboxRoute } : {}),
     ...(networkProxyable ? { networkProxyable: true as const } : {}),
+    ...(proxyDeferred ? { proxyDeferred } : {}),
     ...(byPart ? { byPart: true as const } : {}),
     ...(byPartWithRules ? { byPartWithRules: true as const } : {}),
     always: {

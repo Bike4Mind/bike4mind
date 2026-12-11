@@ -206,7 +206,7 @@ describe('ChatService approval record', () => {
             };
           })
       );
-      const sessionId = await run('auto', 'gh pr view 12');
+      const sessionId = await run('auto', 'curl -sf https://api.example.com/x');
       await awaitCall('c1', 'running');
 
       // Written while the call still runs, so a quit now cannot lose the decision.
@@ -230,7 +230,7 @@ describe('ChatService approval record', () => {
 
     it('writes no proxy-run line for a call that reported nothing, and none off the route', async () => {
       host.sandboxNetwork = false;
-      await run('auto', 'gh pr view 12');
+      await run('auto', 'curl -sf https://api.example.com/x');
       await awaitCall('c1', 'done');
       await vi.waitUntil(() => logged.length === 1, { timeout: 5000, interval: 5 });
       expect(logged[0]?.sandboxRoute).toBe('network');
