@@ -5,7 +5,7 @@ import WebKit
 /// Renders sanitized artifact HTML. Hardening, beyond the Content-Security-Policy `ArtifactWebDocument` installs:
 /// an ephemeral website data store (no cookies or storage shared with anything else), no script message
 /// handlers (so the page has no bridge into the app), no navigation away from the loaded document, and
-/// links tapped inside it open in the system browser instead of in this view.
+/// links tapped inside it go through `TranscriptLinkPolicy` (web pages only) to `onOpenLink` instead of this view.
 struct ArtifactWebView: UIViewRepresentable {
   let html: String
   let onOpenLink: (URL) -> Void
