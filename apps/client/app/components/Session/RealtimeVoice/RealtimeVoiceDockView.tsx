@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { styled } from '@mui/system';
 import { useTheme } from '@mui/joy/styles';
 import CallEnd from '@mui/icons-material/CallEnd';
@@ -9,24 +9,17 @@ import MicOff from '@mui/icons-material/MicOff';
 import SettingsOutlined from '@mui/icons-material/SettingsOutlined';
 import VolumeOff from '@mui/icons-material/VolumeOff';
 import VolumeUp from '@mui/icons-material/VolumeUp';
-import { APP_NAME } from '@client/config/general';
 import type { RealtimeVoiceOption } from './realtimeVoices';
 import { RealtimeVoiceGlow, type GlowState } from './RealtimeVoiceGlow';
 import { RealtimeVoiceSheet } from './RealtimeVoiceSheet';
-import { usePresence } from './usePresence';
 
 /** How long the closing transition runs; the dock may unmount after it. */
 export const DOCK_EXIT_MS = 300;
 // The controls appear where the start button was; the second tap of a double tap must not land on them.
 export const CONTROLS_ARM_MS = 450;
-const TOAST_MS = 2200;
-const TOAST_EXIT_MS = 260;
 const SPRING = 'cubic-bezier(.32, .72, 0, 1)';
 const OPEN = '[data-open="true"] &';
 const REDUCED = '@media (prefers-reduced-motion: reduce)';
-
-const MUTED_TOAST = `${APP_NAME || 'Voice'} muted \u00b7 replies as text`;
-const SOUND_ON_TOAST = APP_NAME ? `${APP_NAME} sound on` : 'Voice on';
 
 // Everything animates opacity, transform or filter only, so the opening stays on the compositor
 // while the main thread is busy connecting the call.
@@ -170,27 +163,6 @@ const SettingsButton = styled('button')({
   [REDUCED]: { transform: 'none' },
 });
 
-const Toast = styled('div')({
-  ...glass,
-  position: 'absolute',
-  left: '50%',
-  bottom: 'calc(100% + 10px)',
-  padding: '8px 14px',
-  borderRadius: 999,
-  whiteSpace: 'nowrap',
-  fontSize: 13,
-  fontWeight: 500,
-  boxShadow: 'var(--dock-shadow)',
-  opacity: 0,
-  transform: 'translate3d(-50%, 10px, 0) scale(.96)',
-  transition: 'opacity 220ms ease, transform 240ms ease',
-  '&[data-visible="true"]': {
-    opacity: 1,
-    transform: 'translate3d(-50%, 0, 0)',
-    transition: `opacity 260ms ease, transform 460ms ${SPRING}`,
-  },
-});
-
 // The transition sits on the pill itself: fading an ancestor would cut its backdrop blur off from
 // the glow behind until the fade ends.
 const Pill = styled('div')({
@@ -292,33 +264,6 @@ export interface RealtimeVoiceDockViewProps {
   voice?: RealtimeVoiceDockVoiceProps;
 }
 
-/**
- * A note when the caller mutes or unmutes the agent, gone after TOAST_MS. None while `quiet`: a new
- * call resets the mute, which is not the caller's doing.
- */
-function useAgentMuteToast(agentMuted: boolean, quiet: boolean) {
-  // The text outlives `shown`, so it is still there to read while the toast fades.
-  const [toast, setToast] = useState({ text: '', shown: false });
-  const sawAgentMuted = useRef(agentMuted);
-  const presence = usePresence(toast.shown, TOAST_EXIT_MS);
-
-  useEffect(() => {
-    const changed = sawAgentMuted.current !== agentMuted;
-    sawAgentMuted.current = agentMuted;
-    // Going quiet re-runs this effect, whose cleanup cancels the pending hide; hide it here instead.
-    if (quiet) {
-      setToast(last => (last.shown ? { ...last, shown: false } : last));
-      return;
-    }
-    if (!changed) return;
-    setToast({ text: agentMuted ? MUTED_TOAST : SOUND_ON_TOAST, shown: true });
-    const timer = setTimeout(() => setToast(last => ({ ...last, shown: false })), TOAST_MS);
-    return () => clearTimeout(timer);
-  }, [agentMuted, quiet]);
-
-  return { text: toast.text, ...presence };
-}
-
 /** A call's controls on a phone, standing where the composer was. Stateless about the call, so any state can be previewed. */
 export function RealtimeVoiceDockView({
   visible,
@@ -348,7 +293,6 @@ export function RealtimeVoiceDockView({
 
   const connecting = state === 'connecting';
   const dropped = state === 'dropped';
-  const toast = useAgentMuteToast(agentMuted, connecting || dropped || !visible);
 
   return (
     <>
@@ -366,11 +310,6 @@ export function RealtimeVoiceDockView({
             <RealtimeVoiceGlow state={state} agentMuted={agentMuted} />
           </GlowLift>
         </GlowClip>
-        {toast.mounted && (
-          <Toast role="status" data-testid="realtime-voice-dock-toast" data-visible={toast.visible && visible}>
-            {toast.text}
-          </Toast>
-        )}
         <Row>
           <Pill data-testid="realtime-voice-dock-controls" style={{ pointerEvents: armed ? 'auto' : 'none' }}>
             <Group data-on={!dropped} aria-hidden={dropped}>

@@ -38,15 +38,6 @@ const voiceProps = {
 const renderDock = (props: Partial<RealtimeVoiceDockViewProps> = {}) =>
   render(<RealtimeVoiceDockView {...baseProps} {...props} />, { wrapper: Wrapper });
 
-const settleToast = () => {
-  act(() => {
-    vi.advanceTimersByTime(3000);
-  });
-  act(() => {
-    vi.advanceTimersByTime(3000);
-  });
-};
-
 const arm = () =>
   act(() => {
     vi.advanceTimersByTime(CONTROLS_ARM_MS);
@@ -130,42 +121,12 @@ describe('RealtimeVoiceDockView', () => {
     expect(handlers.onDismiss).toHaveBeenCalledTimes(1);
   });
 
-  describe('agent mute toast', () => {
-    it('shows no toast on first render even when the agent is already muted', () => {
-      renderDock({ agentMuted: true });
-      expect(screen.queryByTestId('realtime-voice-dock-toast')).toBeNull();
-    });
-
-    it('toasts when the caller mutes and unmutes the agent, then removes it', () => {
-      const { rerender } = renderDock();
-      rerender(<RealtimeVoiceDockView {...baseProps} agentMuted />);
-      expect(screen.getByTestId('realtime-voice-dock-toast')).toHaveTextContent('muted');
-
-      settleToast();
-      expect(screen.queryByTestId('realtime-voice-dock-toast')).toBeNull();
-
-      rerender(<RealtimeVoiceDockView {...baseProps} agentMuted={false} />);
-      expect(screen.getByTestId('realtime-voice-dock-toast')).toHaveTextContent(/on/);
-
-      settleToast();
-      expect(screen.queryByTestId('realtime-voice-dock-toast')).toBeNull();
-    });
-
-    it('hides a showing toast when the call drops before it would have gone', () => {
-      const { rerender } = renderDock();
-      rerender(<RealtimeVoiceDockView {...baseProps} agentMuted />);
-      expect(screen.getByTestId('realtime-voice-dock-toast')).toBeInTheDocument();
-
-      rerender(<RealtimeVoiceDockView {...baseProps} state="dropped" agentMuted />);
-      settleToast();
-      expect(screen.queryByTestId('realtime-voice-dock-toast')).toBeNull();
-    });
-
-    it('gives no toast when the mute changes while connecting', () => {
-      const { rerender } = renderDock({ state: 'connecting', agentMuted: true });
-      rerender(<RealtimeVoiceDockView {...baseProps} state="connecting" agentMuted={false} />);
-      expect(screen.queryByTestId('realtime-voice-dock-toast')).toBeNull();
-    });
+  it('shows no note when the caller turns the agent sound off or on', () => {
+    const { rerender } = renderDock();
+    rerender(<RealtimeVoiceDockView {...baseProps} agentMuted />);
+    expect(screen.queryByRole('status')).toBeNull();
+    rerender(<RealtimeVoiceDockView {...baseProps} agentMuted={false} />);
+    expect(screen.queryByRole('status')).toBeNull();
   });
 
   describe('voice settings', () => {
