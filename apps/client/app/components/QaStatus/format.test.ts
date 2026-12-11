@@ -1,5 +1,13 @@
 import { describe, it, expect } from 'vitest';
-import { commitUrl, formatDelta, formatDuration, formatTestDuration, formatTime, stateLabel } from './format';
+import {
+  commitUrl,
+  formatDelta,
+  formatDuration,
+  formatTestDuration,
+  formatTime,
+  stateLabel,
+  triggerLabel,
+} from './format';
 
 describe('format', () => {
   it('formats durations like the spec mock', () => {
@@ -34,5 +42,11 @@ describe('format', () => {
     expect(commitUrl(run, '')).toBeUndefined();
     expect(commitUrl('https://slack.example/archives/C1/p1', 'abc1234')).toBeUndefined();
     expect(commitUrl('https://evil.example/https://github.com/example/repo/actions/runs/1', 'abc1234')).toBeUndefined();
+  });
+
+  it('shortens "Run via X" triggers and keeps others as stored', () => {
+    expect(triggerLabel('Run via Schedule')).toBe('Schedule');
+    expect(triggerLabel('Run via Dispatch')).toBe('Dispatch');
+    expect(triggerLabel('Verified preview')).toBe('Verified preview');
   });
 });

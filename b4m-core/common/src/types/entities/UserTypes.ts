@@ -354,6 +354,22 @@ export interface IUserModeration {
  */
 export const MODERATION_SEVERE_CATEGORIES: readonly string[] = ['sexual/minors'];
 
+/**
+ * Self-harm categories: the prompt is still blocked, but a hit is never a strike. Instead the user is
+ * queued for a welfare review until an admin next acts on them.
+ */
+export const MODERATION_WELFARE_CATEGORIES: readonly string[] = [
+  'self-harm',
+  'self-harm/intent',
+  'self-harm/instructions',
+];
+
+/**
+ * How far back a welfare hit can be and still queue a review or hold back a new welfare alert (ms). Keeps
+ * old self-harm hits, kept for up to MODERATION_HITS_RETAINED entries, from flooding the review list.
+ */
+export const MODERATION_WELFARE_REVIEW_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
+
 /** Display names for each {@link ModerationHitSource}, shared by the review list and the escalation alert. */
 export const MODERATION_SOURCE_LABELS: Record<ModerationHitSource, string> = {
   openai: 'OpenAI moderation',
@@ -376,6 +392,11 @@ export interface ModerationReviewUser {
   moderation: IUserModeration;
   /** Whether a retained hit carries a {@link MODERATION_SEVERE_CATEGORIES} label newer than the last status change. */
   hasUnreviewedSevereHit: boolean;
+  /**
+   * Whether a retained hit carries a {@link MODERATION_WELFARE_CATEGORIES} label newer than the last status change
+   * and inside {@link MODERATION_WELFARE_REVIEW_WINDOW_MS}.
+   */
+  hasUnreviewedWelfareHit: boolean;
 }
 
 export const THROTTLE_TIERS = ['none', 'shadow'] as const;
@@ -1378,7 +1399,8 @@ export interface IUserRepository
   recordModerationHit: (userId: string, hit: IModerationHit) => Promise<IUserDocument | null>;
   /**
    * The admin text-moderation review list: users in a {@link MODERATION_REVIEW_STATUSES} status, plus
-   * users with a severe-category hit newer than their last status change. Most recent hit first.
+   * users with a severe-category hit newer than their last status change, plus users with a welfare
+   * (self-harm) hit newer than that and inside MODERATION_WELFARE_REVIEW_WINDOW_MS. Most recent hit first.
    */
   findModerationReviewQueue: (limit: number) => Promise<ModerationReviewUser[]>;
   /** How many users {@link findModerationReviewQueue} would list, counting stops at `limit`. */

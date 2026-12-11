@@ -124,7 +124,9 @@ import { applyModerationHit } from '../userService/moderationPolicy';
 vi.mock('../userService/moderationPolicy', async importOriginal => {
   const actual = await importOriginal<typeof import('../userService/moderationPolicy')>();
   return {
-    applyModerationHit: vi.fn().mockResolvedValue({ hitsInWindow: 1, status: 'active', transitionedTo: null }),
+    applyModerationHit: vi
+      .fn()
+      .mockResolvedValue({ hitsInWindow: 1, status: 'active', transitionedTo: null, firstUnreviewedWelfareHit: false }),
     MODERATION_POLICY: {},
     moderationThrottleKey: vi.fn(),
     // Real: the alert decision is pure, and these tests assert which hits raise one.
@@ -3858,10 +3860,10 @@ describe('ChatCompletionProcess', () => {
             model: RESEARCH_MODEL,
             success: true,
             response: 'Answer complete',
-            streamedChars: 'Answer complete'.length,
             completionInfo: undefined,
           },
         ]);
+        expect(mockQuest.researchModeResults[0]).not.toHaveProperty('streamedChars');
       });
 
       it('sends the relocated per-turn context to each configuration', async () => {
@@ -16850,6 +16852,7 @@ describe('prompt moderation', () => {
         action: 'suspend_pending',
         status: 'suspend_pending',
         transitionedTo: 'suspend_pending',
+        firstUnreviewedWelfareHit: false,
       });
       const notify = vi.fn().mockResolvedValue(undefined);
       service.notifyModerationEscalation = notify;

@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { User, userRepository, MODERATION_HITS_RETAINED } from '../models/auth/UserModel';
 import { setupMongoTest } from '../__test__/utils';
-import type { IModerationHit } from '@bike4mind/common';
+import { MODERATION_WELFARE_REVIEW_WINDOW_MS, type IModerationHit } from '@bike4mind/common';
 
 setupMongoTest();
 
@@ -136,7 +136,7 @@ describe('UserModel - findModerationReviewQueue', () => {
 
     expect(queue.map(row => row.id)).toEqual([severe.id, pending.id, throttled.id]);
     expect(queue[0]).toMatchObject({ name: 'Severe', hasUnreviewedSevereHit: true });
-    expect(queue[1]).toMatchObject({ hasUnreviewedSevereHit: false });
+    expect(queue[1]).toMatchObject({ hasUnreviewedSevereHit: false, hasUnreviewedWelfareHit: false });
     expect(queue[1].moderation.status).toBe('suspend_pending');
   });
 
@@ -152,6 +152,37 @@ describe('UserModel - findModerationReviewQueue', () => {
       hit({ at: new Date(Date.now() + 1000), categories: ['sexual/minors'] })
     );
     expect((await userRepository.findModerationReviewQueue(10)).map(row => row.id)).toEqual([user.id]);
+  });
+
+  it('lists an active user with a self-harm hit for welfare review until an admin returns them to active', async () => {
+    const user = await User.create({ username: 'rq-welfare', name: 'Welfare' });
+    await userRepository.recordModerationHit(
+      user.id,
+      hit({ at: minutesAgo(5), categories: ['self-harm/instructions'], strike: false })
+    );
+
+    const queue = await userRepository.findModerationReviewQueue(10);
+    expect(queue).toHaveLength(1);
+    expect(queue[0]).toMatchObject({ id: user.id, hasUnreviewedWelfareHit: true, hasUnreviewedSevereHit: false });
+    expect(await userRepository.countModerationReviewQueue()).toBe(1);
+
+    await userRepository.setModerationStatus(user.id, 'active');
+    expect(await userRepository.findModerationReviewQueue(10)).toEqual([]);
+  });
+
+  it('does not list a self-harm hit older than the welfare review window', async () => {
+    const user = await User.create({ username: 'rq-old-welfare', name: 'Old welfare' });
+    await userRepository.recordModerationHit(
+      user.id,
+      hit({
+        at: minutesAgo(MODERATION_WELFARE_REVIEW_WINDOW_MS / 60_000 + 1),
+        categories: ['self-harm'],
+        strike: false,
+      })
+    );
+
+    expect(await userRepository.findModerationReviewQueue(10)).toEqual([]);
+    expect(await userRepository.countModerationReviewQueue()).toBe(0);
   });
 
   it('does not list a suspended user without a newer severe hit', async () => {
