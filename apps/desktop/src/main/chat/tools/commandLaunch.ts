@@ -30,9 +30,16 @@ export async function launchCommand(
   }
   const wsl = wslLocation(cwd);
   // A guarded command runs under a profile that denies writes to protected locations whatever path the command
-  // builds. Without sandbox-exec it runs unprofiled.
-  if (options.guarded && !wsl && sandboxAvailable())
+  // builds. Its approval counted on that profile (sandboxRouting.ts `containsUnreadWrites`), so without it the
+  // command does not run.
+  if (options.guarded) {
+    if (wsl || !sandboxAvailable()) {
+      throw new Error(
+        'This command was approved to run under the macOS protected-paths profile, which is unavailable here, so it was not run.'
+      );
+    }
     return protectedOnlyCommand(command, protectedPaths, options.engineState ? 'engine' : 'default');
+  }
   if (wsl) {
     // The distro's own bash, so the command gets Linux git, hooks, node_modules and toolchain.
     const enter = wslCommand(wsl, 'bash', []);

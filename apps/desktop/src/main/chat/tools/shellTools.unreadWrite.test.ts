@@ -156,6 +156,29 @@ const UNREAD_WRITES = [
   'xargs rm',
   'cat list.txt | xargs rm',
   'xargs chmod 644',
+  'rm ./$F',
+  'rm src/$F',
+  'rm -- "$F"',
+  'rm *$X',
+  'rmdir $D',
+  'unlink $F',
+  'shred $F',
+  'find $D -exec chmod 644 {} \\;',
+  'find $D -execdir touch {} \\;',
+  'find $D -ok mv {} b \\;',
+  'find . -exec cp {} $X \\;',
+  'parallel rm ::: $F',
+  'ls | parallel rm {}',
+  'parallel -a list rm',
+  'git -C $X reset --hard',
+  'git --git-dir=$X checkout .',
+  'git --work-tree=$X restore .',
+  'cd $X && git stash',
+  'export PATH=$X:$PATH; make',
+  'PATH=$X; ls',
+  'PATH+=:$X; ls',
+  'hash -p $X/ls ls; ls',
+  'builtin command touch $F',
 ];
 
 /** Unread calls that write nothing locally, or whose unread piece stays where the scan placed the write. */
@@ -178,6 +201,32 @@ const NOT_UNREAD_WRITES = [
   'find . -exec rm {} \\;',
   // git lists the names it feeds, all under the repository the scan placed.
   'git ls-files | xargs rm',
+  'rm a',
+  'rmdir src',
+  'unlink a',
+  'shred a',
+  'find . -exec chmod 644 {} \\;',
+  'find . -exec mv {} b \\;',
+  'find $D -name x',
+  'parallel rm ::: a b',
+  'ls | parallel wc -l',
+  'git -C $X log',
+  'cd $X && git status',
+  'git -C src reset --hard',
+  'export PATH=/opt/bin:$PATH; make',
+  'PATH=/usr/bin; ls',
+  'hash -p /bin/ls ls; ls',
+  'builtin command touch a',
+  // A variable bound to literal text, or a loop over literal words or a glob of this folder, is placed.
+  'x=out; touch $x',
+  'D=out; mkdir -p $D',
+  'for d in a b c; do mkdir -p $d; done',
+  'for f in *.md; do touch "$f"; done',
+  'for f in *.sh; do chmod +x $f; done',
+  // Only the target folder is written.
+  'cp $F a',
+  'touch -r $F a',
+  'chmod --reference=$F a',
 ];
 
 /** Writes the scan reads in full. */
@@ -292,8 +341,9 @@ describe('a write the scan did not read, outside a profile that contains it', ()
 
   it('decides a part that runs unread code part by part inside the sandbox, as a whole outside it', async () => {
     const command = 'git checkout -- src && eval "$Y"';
-    const inside = await shellApproval('bash_execute', { command }, contextFor('full'));
-    const outside = await shellApproval('bash_execute', { command }, contextFor('none'));
+    // A chat of its own: what earlier calls in a chat may have written under .git is weighed for this git part.
+    const inside = await shellApproval('bash_execute', { command }, { ...contextFor('full'), sessionId: 'by-part' });
+    const outside = await shellApproval('bash_execute', { command }, { ...contextFor('none'), sessionId: 'by-part' });
     expect(inside.byPartWithRules).toBe(true);
     expect(outside.byPartWithRules).toBeUndefined();
     expect(outside.reasonCodes).toContain('unread-write');

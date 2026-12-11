@@ -69,9 +69,11 @@ describe('launchCommand with the sandbox routing', () => {
     expect(protectedOnlyCommand).toHaveBeenLastCalledWith('claude -p x', ['/work/.env'], 'engine');
   });
 
-  it('launches a guarded command as before when this machine has no sandbox-exec', async () => {
+  it('refuses rather than running with no profile when a guarded command finds no sandbox-exec', async () => {
     host.available = false;
-    expect((await launchCommand('echo hi', ['/work'], [], '/work', { guarded: true })).executable).toBe('/bin/bash');
+    await expect(launchCommand('echo hi', ['/work'], [], '/work', { guarded: true })).rejects.toThrow(
+      /protected-paths profile, which is unavailable here, so it was not run/
+    );
   });
 
   it('refuses rather than running outside when a routed command finds no sandbox', async () => {

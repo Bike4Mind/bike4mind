@@ -271,11 +271,18 @@ profile that contains its writes, or asks in every mode. The tool raises `unread
    all; code the scan does not read (inline interpreter code, a shell reading its script from
    standard input, a dynamic `eval`, a nested script it could not fold, a sed or awk script that
    writes or runs something itself, `BASH_ENV`/`ENV` or `--rcfile`/`--init-file` startup files, a
-   PATH folder it cannot place ahead of git or ahead of the program a `PATH=` prefix runs); or a
-   write, delete or mode change whose target it cannot place: a computed target, or a relative one
-   after a directory change it lost, as the target of a redirect, `tee`, a copy, move or link,
-   `dd of=`, `touch`, `mkdir`, `truncate`, `chmod`, `chown` or `chgrp`, or the names `xargs` feeds
-   a writing program from a list the scan could not check.
+   folder it cannot place from which a later program may run: ahead of git, in a `PATH=` prefix, a
+   `PATH=` or `PATH+=` statement or `export`, or `hash -p`); or a write, delete or mode change
+   whose target it cannot place: a computed target, or a relative one after a directory change it
+   lost, as the target of a redirect, `tee`, a copy, move or link, `dd of=`, `touch`, `mkdir`,
+   `truncate`, `chmod`, `chown`, `chgrp`, `rm`, `rmdir`, `unlink` or `shred`; a writer `find`
+   runs under a root it cannot place, or with such a target; the names `xargs` or `parallel` feeds
+   a writing program from a list the scan could not check; or a git subcommand that writes the
+   work tree or the repository (`reset`, `checkout`, `restore`, `rm`, `clean`, `stash`, `apply`,
+   `am`, `merge`, `pull`, `switch`, `add`, `commit`) in a repository named by `-C`, `--git-dir` or
+   `--work-tree`, or reached by a directory change, that it cannot place. A target is placed when
+   it resolves through an assignment of literal text or a `for` loop over literal words or a glob
+   of the current folder, for operands as for redirects.
 
 An unread operand of a program whose effect stays where the scan placed it is not an unread write:
 a file `wc` reads, a ref `git reset --hard` moves (its discard reasons decide it), a value `curl`
@@ -283,9 +290,8 @@ sends (its outbound reasons decide it). Nor is an opaque form whose code the sca
 read: a nested script it folded, a script file `source` runs (read as `bash file` is), or an
 interpreter given no script at all (`node --version`). A program run on names a lister prints
 under a folder the scan placed (`find . -exec rm {} \;`, `git ls-files | xargs rm` in a
-repository) writes where the scan placed it. Running a script file (`bash run.sh`,
-`python3 script.py`, `source f`) is not held by this rule; the session-script reason covers a file
-written in the chat. Containers and remote shells (`ssh host bash`) are outside this rule.
+repository) writes where the scan placed it, as does a copy of an unnamed source into a placed
+folder (`cp $F out`).
 
 `unread-write` is not a floor item. Its card offers Allow once, Allow in this chat (this exact
 call), a saved rule for the exact command, and Deny. A saved rule settles it when the rule names
