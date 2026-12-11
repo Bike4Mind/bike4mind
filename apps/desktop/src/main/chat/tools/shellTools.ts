@@ -642,9 +642,6 @@ export async function shellApproval(
   rememberSandboxPlan(planKey, sandboxPlanFor(planned));
   // Whether the sandbox settles what the scan could not follow.
   const contained = sandboxed && !gitUnread(scan);
-  // Contained or asked: a call that may write through code or to a target the scan did not read runs under a profile
-  // that contains its writes, or every mode asks. Decided on the plan the launch uses, before any card widens it.
-  const unreadWrite = !scan.readOnly && scanWritesUnread(scan) && !containsUnreadWrites(sandboxPlanFor(planned));
 
   // Recorded before the check, so a script written and run by this same command counts.
   for (const written of scan.writes) await recordSessionWrite(context, written);
@@ -671,7 +668,12 @@ export async function shellApproval(
         spellings
       ));
   // A call the user approves on a protected-location card is what they asked for: it runs with no profile.
-  if (writesProtected && !scan.readOnly) rememberSandboxPlan(planKey, sandboxPlanFor({ ...planned, leaves: true }));
+  const leavesForProtected = writesProtected && !scan.readOnly;
+  const launchPlan = sandboxPlanFor(leavesForProtected ? { ...planned, leaves: true } : planned);
+  if (leavesForProtected) rememberSandboxPlan(planKey, launchPlan);
+  // Contained or asked: a call that may write through code or to a target the scan did not read runs under a profile
+  // that contains its writes, or every mode asks. Decided on the plan the launch uses, including the one above.
+  const unreadWrite = !scan.readOnly && scanWritesUnread(scan) && !containsUnreadWrites(launchPlan);
   const secret = readsSecret(scan, protectedPaths, spellings);
   const writesWhileUnresolved = (context.unresolvedProtectedPaths?.length ?? 0) > 0 && !scan.readOnly;
   const unreachable = [...new Set([...ungranted, ...scan.ungranted])];

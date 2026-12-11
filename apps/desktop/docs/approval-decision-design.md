@@ -227,36 +227,46 @@ A shell call that may write locally through something the scan did not read eith
 profile that contains its writes, or asks in every mode. The tool raises `unread-write` (effect
 `unread-write`, asked in Ask, Approve for me and Full access) when all three hold:
 
-1. **Not contained.** The routing plan the launch uses (`sandboxPlanFor`) is not one that contains
+1. **Not contained.** The routing plan the launch uses (`sandboxPlanFor`, including a call that
+   leaves the sandbox once approved on its protected-location card) is not one that contains
    unread writes: `containsUnreadWrites(plan)` in `sandboxRouting.ts`. Both profiles do: `full`
    (the sandbox), and `guard` (the sandbox setting off on macOS, and a call the sandbox routes out
    for the network or for signing), which denies the protected paths it lists and reads the shell
    check's protected-places table once both share one. A command run under the protected-paths
    profile is treated as contained. `none` (Windows, Linux, a WSL folder, no `sandbox-exec`, a
-   nesting program, an approved escape) never is.
+   nesting program, an approved escape) never is. So on macOS two kinds of call run under no
+   profile and, when not fully read, ask in Approve for me and Full access: a command that asks to
+   run outside the sandbox, and a command made only of programs that start their own sandbox (a
+   build tool, say, with an output redirect to a target the scan cannot place).
 2. **Not read-only.** The scan does not report the call as only reading.
 3. **Writes through what the scan did not read** (`scanWritesUnread` in `shellScan.ts`): no scan at
    all; code the scan does not read (inline interpreter code, a shell reading its script from
    standard input, a dynamic `eval`, a nested script it could not fold, a sed or awk script that
    writes or runs something itself, `BASH_ENV`/`ENV` or `--rcfile`/`--init-file` startup files, a
-   PATH folder it cannot place ahead of git); or a write or delete whose target it cannot place (a
-   computed target, or a relative one after a directory change it lost).
+   PATH folder it cannot place ahead of git or ahead of the program a `PATH=` prefix runs); or a
+   write, delete or mode change whose target it cannot place: a computed target, or a relative one
+   after a directory change it lost, as the target of a redirect, `tee`, a copy, move or link,
+   `dd of=`, `touch`, `mkdir`, `truncate`, `chmod`, `chown` or `chgrp`, or the names `xargs` feeds
+   a writing program from a list the scan could not check.
 
 An unread operand of a program whose effect stays where the scan placed it is not an unread write:
-a file `wc` reads, a ref `git reset --hard` moves (its discard reasons are unchanged), a value
-`curl` sends (its outbound reasons are unchanged). Nor is an opaque form whose code the scan did
+a file `wc` reads, a ref `git reset --hard` moves (its discard reasons decide it), a value `curl`
+sends (its outbound reasons decide it). Nor is an opaque form whose code the scan did
 read: a nested script it folded, a script file `source` runs (read as `bash file` is), or an
-interpreter given no script at all (`node --version`). A remote shell's script (`ssh host bash`)
-is not a local write.
+interpreter given no script at all (`node --version`). A program run on names a lister prints
+under a folder the scan placed (`find . -exec rm {} \;`, `git ls-files | xargs rm` in a
+repository) writes where the scan placed it. Running a script file (`bash run.sh`,
+`python3 script.py`, `source f`) is not held by this rule; the session-script reason covers a file
+written in the chat. Containers and remote shells (`ssh host bash`) are outside this rule.
 
 `unread-write` is not a floor item. Its card offers Allow once, Allow in this chat (this exact
-call), a saved rule for the exact command, and Deny. An allow rule for the whole tool (`Bash(*)`)
-settles it too (`COVER.wholeTool`, `PermissionRuleSet.wholeToolAllow`), as it settles every reason
-that is not always-ask; a prefix or program rule (`Bash(python3:*)`) does not, since an unread form
-is covered only by a rule that names that form. The reason the card shows
-is "Desktop cannot read everything this command runs, and it is not running in the sandbox."
-`unfollowable` keeps the effect `unverifiable`, so a contained or read-only unread call is decided
-as before, and Ask mode is unchanged.
+call), a saved rule for the exact command, and Deny. A saved rule settles it when the rule names
+the unread form itself: the exact command, the inline form (`Bash(python3 -c *)`, `Bash(eval:*)`),
+or the whole tool (`Bash(*)`, through `COVER.wholeTool` and `PermissionRuleSet.wholeToolAllow`, as
+it settles every reason that is not always-ask). A program rule (`Bash(python3:*)`) does not. The
+reason the card shows is "Desktop cannot read everything this command runs, and it is not running
+in the sandbox." `unfollowable` keeps the effect `unverifiable`, so a contained or read-only unread
+call is decided by that effect alone, and in Ask mode every such call asks.
 
 The rest of this section records design decisions, not behaviour:
 

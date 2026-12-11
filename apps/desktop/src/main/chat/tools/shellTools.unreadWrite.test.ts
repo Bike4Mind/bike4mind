@@ -10,7 +10,7 @@ import { compileRule, parseRule, PermissionRuleSet, type CompiledRule } from '..
 import { permissionSubject } from '../permissions/subject';
 import type { ApprovalGate } from './ApprovalGate';
 import { shellApproval } from './shellTools';
-import { containsUnreadWrites } from './sandboxRouting';
+import { containsUnreadWrites, takeSandboxPlan } from './sandboxRouting';
 import type { ToolContext } from './types';
 
 // The approval decision never runs sandbox-exec, so each profile is reached on every platform with the check faked.
@@ -143,6 +143,19 @@ const UNREAD_WRITES = [
   'awk \'BEGIN { system("touch out.txt") }\'',
   "sed 's/a/b/w out.txt' f",
   'export PATH="$(pnpm bin):$PATH" && git st',
+  'PATH=$X:$PATH git status',
+  'env PATH="$(pnpm bin):$PATH" make',
+  'touch $F',
+  'chmod 644 $F',
+  'chown me $F',
+  'mkdir -p $D',
+  'truncate -s 0 $F',
+  'dd if=f of=$F',
+  'mv $A $B',
+  'tee $F',
+  'xargs rm',
+  'cat list.txt | xargs rm',
+  'xargs chmod 644',
 ];
 
 /** Unread calls that write nothing locally, or whose unread piece stays where the scan placed the write. */
@@ -157,6 +170,14 @@ const NOT_UNREAD_WRITES = [
   'ssh host bash <<EOF\necho x\nEOF',
   'source run.sh',
   'node --version',
+  'touch a.txt',
+  'chmod 644 a.txt',
+  'mkdir -p out',
+  'ls | xargs wc -l',
+  'PATH=/usr/bin:$PATH git status',
+  'find . -exec rm {} \\;',
+  // git lists the names it feeds, all under the repository the scan placed.
+  'git ls-files | xargs rm',
 ];
 
 /** Writes the scan reads in full. */
@@ -199,7 +220,26 @@ describe('a write the scan did not read, outside a profile that contains it', ()
     }
   );
 
-  it('asks in Ask mode as before', async () => {
+  it.each([
+    ["python3 -c 'print(1)'", 'Bash(python3 -c *)', 'Bash(python3:*)'],
+    ["node -e 'console.log(1)'", 'Bash(node -e *)', 'Bash(node:*)'],
+  ])(
+    'settles %j with a rule that names its inline form (%s), and not with a program rule',
+    async (command, form, program) => {
+      for (const mode of ['auto', 'full'] as const) {
+        expect((await decided(command, 'none', mode, { rules: [form] })).verdict, `${mode} ${form}`).toBe('allow');
+        expect((await decided(command, 'none', mode, { rules: [program] })).verdict, `${mode} ${program}`).toBe('ask');
+      }
+    }
+  );
+
+  it('settles eval with a rule that names it', async () => {
+    for (const mode of ['auto', 'full'] as const) {
+      expect((await decided('eval "$X"', 'none', mode, { rules: ['Bash(eval:*)'] })).verdict, mode).toBe('allow');
+    }
+  });
+
+  it('asks in Ask mode on every profile', async () => {
     for (const profile of PROFILES) {
       expect((await decided("python3 -c 'print(1)'", profile, 'ask')).verdict, profile).toBe('ask');
     }
@@ -224,11 +264,16 @@ describe('a write the scan did not read, outside a profile that contains it', ()
     }
   });
 
-  it.each(UNREAD_WRITES)('raises no unread-write under either sandbox profile: %j', async command => {
-    for (const profile of CONTAINED) {
-      expect((await decided(command, profile, 'auto')).codes, profile).not.toContain('unread-write');
+  // One that may write a protected place launches with no profile once approved, so it carries both reasons.
+  it.each(UNREAD_WRITES)(
+    'raises unread-write under either sandbox profile only beside a protected write: %j',
+    async command => {
+      for (const profile of CONTAINED) {
+        const { codes } = await decided(command, profile, 'auto');
+        expect(codes.includes('unread-write'), profile).toBe(codes.includes('protected-location'));
+      }
     }
-  });
+  );
 
   it.each([...NOT_UNREAD_WRITES, ...READ_WRITES])('raises no unread-write on any profile: %j', async command => {
     for (const profile of PROFILES) {
@@ -254,6 +299,19 @@ describe('a write the scan did not read, outside a profile that contains it', ()
   });
 });
 
+describe('a write the scan did not read that also writes a protected place', () => {
+  it('carries both reasons on the plan the launch uses, which leaves the sandbox', async () => {
+    const vault = join(base, 'vault');
+    await mkdir(vault, { recursive: true });
+    const command = `python3 -c 'print(1)' && echo x > "${join(vault, 'out.txt')}"`;
+    const context = { ...contextFor('full'), callId: 'c-protected', protectedPaths: [vault] };
+    const prompt = await shellApproval('bash_execute', { command }, context);
+    expect(prompt.reasonCodes).toEqual(expect.arrayContaining(['protected-location', 'unread-write']));
+    const key = { sessionId: 's1', callId: 'c-protected', tool: 'bash_execute', cwd: '', command };
+    expect(takeSandboxPlan(key, true, true)).toBe('none');
+  });
+});
+
 describe('a command the scan could not read at all', () => {
   const padded = `${'true; '.repeat(3000)}echo x > out.txt`;
 
@@ -265,7 +323,7 @@ describe('a command the scan could not read at all', () => {
     }
   });
 
-  it('runs under either sandbox profile as before', async () => {
+  it('runs under either sandbox profile with only its own reason', async () => {
     for (const profile of CONTAINED) {
       for (const mode of ['auto', 'full'] as const) {
         const { verdict, codes } = await decided(padded, profile, mode);

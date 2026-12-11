@@ -96,8 +96,9 @@ describe('a redirect on a command list', () => {
   });
 
   it('holds a redirect whose target the scan cannot resolve after an || list', async () => {
+    // Approved on its protected-location card it launches with no profile, so `unread-write` comes with it.
     expect(await approval('cd ~/.claude/hooks || echo x > h')).toEqual({
-      codes: ['protected-location', 'unfollowable', 'settings-write-unfollowable'],
+      codes: ['protected-location', 'unfollowable', 'unread-write', 'settings-write-unfollowable'],
       stops: ['protected-location', 'settings-write-unfollowable'],
     });
   });

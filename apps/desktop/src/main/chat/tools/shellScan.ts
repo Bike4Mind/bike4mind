@@ -196,6 +196,8 @@ export interface ShellScan {
   startupCode?: true;
   /** A command writes at a target the scan cannot place: a computed path, or a relative one after a lost directory change. */
   unplacedWrite?: true;
+  /** A command's own `PATH=` assignment puts a folder the scan cannot place ahead of the program it runs. */
+  programPathUnplaced?: true;
   /** Set when the script exports or rebinds an environment variable every later part inherits, so its parts are not decided one by one. */
   setsEnvironment?: true;
   /** A `git config` key the script sets that makes git run a program, such as `core.fsmonitor`. */
@@ -209,7 +211,8 @@ export interface ShellScan {
 /**
  * Whether the call may write locally through something the scan did not read: no scan at all; code it does not read
  * (inline interpreter code, a shell reading its script from stdin, a dynamic `eval`, a nested script it could not
- * fold, a sed or awk script that acts itself, shell startup files, a PATH folder it cannot place ahead of git); or a
+ * fold, a sed or awk script that acts itself, shell startup files, a PATH folder it cannot place ahead of git or of
+ * the program a `PATH=` prefix runs); or a
  * write or delete whose target it cannot place. An unread operand of a program whose effect stays where the scan
  * placed it (a git ref, a file `wc` reads) is not one. Drives shellTools.ts `unread-write` (design section 8).
  */
@@ -219,6 +222,7 @@ export function scanWritesUnread(scan: ShellScan | null): boolean {
     scan.unreadCode === true ||
     scan.startupCode === true ||
     scan.gitPathUnplaced === true ||
+    scan.programPathUnplaced === true ||
     scan.unplacedWrite === true ||
     scan.commands.some(
       entry =>
@@ -230,6 +234,29 @@ export function scanWritesUnread(scan: ShellScan | null): boolean {
 
 /** Variables naming a file of startup code a shell runs before its script. */
 const STARTUP_FILE_ASSIGNMENT = /(?:^|\s)(?:BASH_ENV|ENV)=/;
+
+/** A `PATH=` word with a folder the scan cannot place: anything but a plain path or the inherited `$PATH`. */
+function unplacedPathAssignment(word: string): boolean {
+  const match = /^PATH=([^]*)$/.exec(word);
+  if (!match) return false;
+  return (match[1] as string)
+    .replace(/["']/g, '')
+    .split(':')
+    .some(entry => entry !== '$PATH' && entry !== '${PATH}' && !/^[\w@%+=,./~-]*$/.test(entry));
+}
+
+/**
+ * Programs that write, delete or change the mode of their file operands, with the options that take a value and
+ * whether the first operand is not a file (a mode, an owner). Copies, links and `tee` are placed in `noteWrites`.
+ */
+const OPERAND_WRITERS: ReadonlyMap<string, { valueOptions: readonly string[]; firstIsValue: boolean }> = new Map([
+  ['touch', { valueOptions: ['-d', '-t', '-r'], firstIsValue: false }],
+  ['mkdir', { valueOptions: ['-m'], firstIsValue: false }],
+  ['truncate', { valueOptions: ['-s', '-r'], firstIsValue: false }],
+  ['chmod', { valueOptions: [], firstIsValue: true }],
+  ['chown', { valueOptions: [], firstIsValue: true }],
+  ['chgrp', { valueOptions: [], firstIsValue: true }],
+]);
 /** Shells and their options that name a file of startup code. */
 const SHELL_PROGRAM = /^(ba|z|da|k|mk)?sh$/;
 const STARTUP_FILE_OPTION = /^--(rcfile|init-file)(=|$)/;
@@ -7760,6 +7787,7 @@ export async function scanShell(
     let readOnly = true;
     let unreadCode = false;
     let startupCode = false;
+    let programPathUnplaced = false;
     let unplacedWrite = false;
     /** Parts running a sed or awk script that may act itself (`runsOpaqueScript`); unread ones are unread code. */
     const actingScripts = new Set<ShellCommand>();
@@ -9569,6 +9597,8 @@ export async function scanShell(
               : false)
         ) {
           unreadOperands++;
+          // A writer run on names the scan could not check writes where it cannot place.
+          if (writing) unplacedWrite = true;
         }
       }
       if (inner === 'mkdir') mkdirIds.add(node.id);
@@ -9745,6 +9775,13 @@ export async function scanShell(
         (SHELL_PROGRAM.test(name) && wrappedRest.some(arg => STARTUP_FILE_OPTION.test(unquote(arg))))
       ) {
         startupCode = true;
+      }
+      // `PATH=$X:$PATH git status`, `env PATH=... make`: the program found may be one the scan never saw.
+      if (
+        assignments.some(child => unplacedPathAssignment(unquote(child?.text ?? ''))) ||
+        wrapperWords.some(unplacedPathAssignment)
+      ) {
+        programPathUnplaced = true;
       }
       const findRun = name === 'find' ? findActions(wrappedRest) : null;
       // A program find runs on each name reads code the scan did not read as its xargs form would.
@@ -10408,10 +10445,44 @@ export async function scanShell(
       }
     };
 
+    /** Marks a write the scan cannot place among a writer's file operands; where a placed one lands is not recorded. */
+    const noteUnplacedOperands = (
+      writer: { valueOptions: readonly string[]; firstIsValue: boolean },
+      rest: readonly string[]
+    ): void => {
+      const files: string[] = [];
+      let skipFirst = writer.firstIsValue && !rest.some(arg => arg.startsWith('--reference'));
+      for (let index = 0; index < rest.length; index++) {
+        const arg = rest[index] as string;
+        if (arg === '--') {
+          files.push(...rest.slice(index + 1));
+          break;
+        }
+        if (arg.startsWith('-')) {
+          if (writer.valueOptions.includes(arg)) index++;
+          continue;
+        }
+        if (skipFirst) {
+          skipFirst = false;
+          continue;
+        }
+        files.push(arg);
+      }
+      for (const raw of files) {
+        const text = expand(unquote(raw));
+        if (isDynamic(text) || (state.lost && !isAbsolutePath(text))) {
+          unplacedWrite = true;
+          return;
+        }
+      }
+    };
+
     const noteWrites = (program: string, rest: string[]): void => {
       const rules = operandRules(state.cwd);
       const operands = rest.filter(arg => !arg.startsWith('-'));
       if (program === 'tee') for (const operand of operands) noteWrite(operand);
+      const operandWriter = OPERAND_WRITERS.get(programName(unquote(program)));
+      if (operandWriter) noteUnplacedOperands(operandWriter, rest);
       const uniqWrites = program === 'uniq' ? uniqOutput(rest) : undefined;
       if (uniqWrites === null) unreadOperands++;
       else if (uniqWrites !== undefined) noteWrite(uniqWrites);
@@ -11107,6 +11178,7 @@ export async function scanShell(
       ...(argumentsAfterRedirect ? { argumentsAfterRedirect: true as const } : {}),
       ...(unreadCode ? { unreadCode: true as const } : {}),
       ...(startupCode ? { startupCode: true as const } : {}),
+      ...(programPathUnplaced ? { programPathUnplaced: true as const } : {}),
       ...(unplacedWrite ? { unplacedWrite: true as const } : {}),
       ...(setsEnvironment ? { setsEnvironment: true as const } : {}),
       ...(gitProgram ? { gitProgram } : {}),

@@ -138,7 +138,8 @@ describe('a script passed to a nested shell or interpreter', () => {
     ],
     [
       "cd ~/.claude/hooks; cd src; bash -c 'echo x > ~-/h'",
-      ['outbound', 'protected-location', 'settings-write-unfollowable'],
+      // Approved on its protected-location card it launches with no profile, so `unread-write` comes with it.
+      ['outbound', 'protected-location', 'unread-write', 'settings-write-unfollowable'],
       ['protected-location'],
     ],
     [
