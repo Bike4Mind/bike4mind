@@ -7532,6 +7532,10 @@ export class ChatService {
         const sandboxRunReport = new Promise<SandboxRunReport | undefined>(resolve => {
           reportSandboxRun = resolve;
         });
+        const storedApprovalMode = await this.deps.store.approvalMode(sessionId);
+        // A synced chat asks about everything but Approve for me, as the decision below does.
+        const selectedApprovalMode =
+          scope.linkedShellApproval && storedApprovalMode !== 'auto' ? 'ask' : storedApprovalMode;
         const context: ToolContext = {
           roots,
           readOnlyRoots,
@@ -7548,7 +7552,8 @@ export class ChatService {
           protectedPaths: this.deps.protectedPaths,
           uncoverablePaths: this.deps.uncoverablePaths,
           shellSandbox: await this.shellSandboxOn(sessionId),
-          approvalMode: await this.deps.store.approvalMode(sessionId),
+          // Read once for the call: try-first in the shell approval and the decision below use this one value.
+          approvalMode: selectedApprovalMode,
           ...(this.deps.sandboxNetwork ? { sandboxNetwork: this.deps.sandboxNetwork } : {}),
           ...(scope.permissions?.project ? { projectDirectory: scope.permissions.project } : {}),
           reportSandboxNetwork: report => reportNetwork(report),
@@ -7639,6 +7644,13 @@ export class ChatService {
             sandboxRoute: gated.sandboxRoute,
             proxyDeferred: gated.proxyDeferred,
             ...(gated.sandboxRoute === 'proxy' || gated.sandboxed ? { callId: call.id } : {}),
+            // Ignored only when the call ran in the sandbox with no escape card; otherwise the flag was honored.
+            ...(gated.input.unsandboxed === true
+              ? {
+                  unsandboxedFlag:
+                    gated.sandboxed && !(gated.reasonCodes ?? []).includes('sandbox-escape') ? 'ignored' : 'honored',
+                }
+              : {}),
           });
           if (gated.sandboxRoute === 'proxy') {
             void networkReport.then(report => report && this.logProxyRun(sessionId, call.id, call.name, report));
@@ -9897,6 +9909,7 @@ export class ChatService {
       proxyDeferred?: ProxyDeferral;
       /** `proxy` route only: joins the line to the call's `proxy-run` line (logProxyRun). */
       callId?: string;
+      unsandboxedFlag?: 'honored' | 'ignored';
     }
   ): void {
     const log = this.deps.approvalLog;
@@ -9931,6 +9944,7 @@ export class ChatService {
         ...(details.sandboxRoute ? { sandboxRoute: details.sandboxRoute } : {}),
         ...(details.proxyDeferred ? { proxyDeferred: details.proxyDeferred } : {}),
         ...(details.callId ? { callId: details.callId } : {}),
+        ...(details.unsandboxedFlag ? { unsandboxedFlag: details.unsandboxedFlag } : {}),
         approval,
       });
     })().catch((error: unknown) => this.deps.logger.warn(`PERMISSIONS: could not log an approval: ${String(error)}`));
@@ -9969,6 +9983,7 @@ export class ChatService {
         ...(report.exitCode !== null ? { exitCode: report.exitCode } : {}),
         ...(report.denialCount !== null ? { denialCount: report.denialCount } : {}),
         ...(report.blockingDenialCount !== null ? { blockingDenialCount: report.blockingDenialCount } : {}),
+        ...(report.harmlessDenialCount !== null ? { harmlessDenialCount: report.harmlessDenialCount } : {}),
         durationMs: report.durationMs,
         unsandboxedRequested: report.unsandboxedRequested,
         keyHash: report.keyHash,
@@ -10110,7 +10125,7 @@ export class ChatService {
       return { input: call.input };
     }
 
-    const selectedMode = await this.deps.store.approvalMode(sessionId);
+    const selectedMode = context.approvalMode ?? (await this.deps.store.approvalMode(sessionId));
     const mode = linkedShell && selectedMode !== 'auto' ? 'ask' : selectedMode;
     // This conversation's "Allow in this chat" answers, kept from an earlier launch.
     if (gatedPrompt) await gate.ready(sessionId);

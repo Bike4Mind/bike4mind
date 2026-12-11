@@ -638,9 +638,22 @@ export const RAN_SANDBOXED_FIRST_NOTE =
   'Ran in the sandbox: `unsandboxed: true` is honored only after a sandboxed run of this same command, in this ' +
   'folder, failed with a sandbox denial.';
 
+/** The note a failed sandboxed run carries when Desktop could not observe the sandbox's denials for it. */
+export const UNKNOWN_DENIALS_NOTE =
+  'Desktop could not observe whether the macOS sandbox denied anything in this run, so the sandbox may or may not ' +
+  'be why it failed. If it is, you may call again with `unsandboxed: true`; the user is asked first.';
+
 /** What the note adds by how the sandboxed run ended; nothing after exit 0. */
-export function ranSandboxedFirstNote(outcome: { exitCode: number | null; denied: boolean }): string {
+export function ranSandboxedFirstNote(outcome: {
+  exitCode: number | null;
+  denied: boolean;
+  /** Desktop could not observe the run's denials. */
+  unknown?: boolean;
+}): string {
   if (outcome.exitCode === 0) return RAN_SANDBOXED_FIRST_NOTE;
+  if (outcome.unknown) {
+    return `${RAN_SANDBOXED_FIRST_NOTE} Desktop could not observe its denials, so the sandbox result is unknown; you may call again with \`unsandboxed: true\` if the sandbox is the cause.`;
+  }
   return outcome.denied
     ? `${RAN_SANDBOXED_FIRST_NOTE} It failed with a sandbox denial, so you may now call again with \`unsandboxed: true\`.`
     : `${RAN_SANDBOXED_FIRST_NOTE} It failed with no sandbox denial; running outside the sandbox will not fix it.`;
@@ -757,7 +770,10 @@ export function sandboxExitedZeroNote(
   const shown = targets.slice(0, 3).join(', ');
   const more = targets.length > 3 ? `, and ${targets.length - 3} more` : '';
   const where = shown ? ` (${shown}${more})` : '';
-  return `Exited 0. The sandbox refused ${describeRefusals(denials)}${where}, which did not stop the command.`;
+  const matters = denials.some(denial => !isHarmlessDenial(denial, home))
+    ? ' If what it refused matters, you may call again with `unsandboxed: true`.'
+    : '';
+  return `Exited 0. The sandbox refused ${describeRefusals(denials)}${where}, which did not stop the command.${matters}`;
 }
 
 export function looksLikeSandboxFailure(outcome: { stdout: string; stderr: string }): boolean {

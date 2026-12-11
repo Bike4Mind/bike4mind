@@ -27,6 +27,21 @@ describe('denialFolders', () => {
     ).toEqual(['~/.cache/turbo', '/var/x']);
   });
 
+  it('writes a shared folder relative to it and any other folder by its first two segments', () => {
+    const roots = ['/work/project'];
+    expect(
+      denialFolders(
+        [
+          { operation: 'file-write-create', target: '/work/project/packages/a/out' },
+          { operation: 'file-write-create', target: '/work/project/out' },
+          { operation: 'file-write-create', target: '/private/var/folders/xx/T/file' },
+        ],
+        '/Users/someone',
+        roots
+      )
+    ).toEqual(['./packages/a', '.', '/private/var']);
+  });
+
   it('keeps at most five', () => {
     const many = Array.from({ length: 9 }, (_, index) => ({ operation: 'file-write-data', target: `/d${index}/f` }));
     expect(denialFolders(many)).toHaveLength(5);
@@ -34,11 +49,28 @@ describe('denialFolders', () => {
 });
 
 describe('sandboxRunResult', () => {
-  it('reports a run that exited 0 with its refusals counted, and records nothing for a retry', async () => {
+  it('reports a run that exited 0 with its refusals counted, and records it so a retry is honored', async () => {
     const result = await run(0, [refused, refused], 'run-note-zero');
     expect(result).toMatchObject({ exitCode: 0, denialCount: 2, denialFolders: ['/outside/dir'] });
     expect(result.note).toMatch(/^Exited 0\. The sandbox refused 2 writes/);
-    expect(sandboxDenialRecord.wasDeniedRecently('run-note-zero', 'make', '/project')).toBe(false);
+    expect(result.note).toContain('you may call again with `unsandboxed: true`');
+    expect(sandboxDenialRecord.wasDeniedRecently('run-note-zero', 'make', '/project')).toBe(true);
+  });
+
+  it('does not record an exit-0 run that was refused only tool state', async () => {
+    const home = process.env.HOME ?? '';
+    await run(0, [{ operation: 'file-write-data', target: `${home}/.local/state/x/slot` }], 'run-note-zero-harmless');
+    expect(sandboxDenialRecord.wasDeniedRecently('run-note-zero-harmless', 'make', '/project')).toBe(false);
+  });
+
+  it('records a run whose denials could not be observed, and says the sandbox result is unknown', async () => {
+    const failed = await run(1, null, 'run-note-unknown');
+    expect(failed.note).toContain('could not observe');
+    expect(failed.note).not.toContain('no sandbox denial');
+    expect(failed).toMatchObject({ denialCount: null, blockingDenialCount: null, harmlessDenialCount: null });
+    expect(sandboxDenialRecord.wasDeniedRecently('run-note-unknown', 'make', '/project')).toBe(true);
+    await run(0, null, 'run-note-unknown-zero', 'make zero');
+    expect(sandboxDenialRecord.wasDeniedRecently('run-note-unknown-zero', 'make zero', '/project')).toBe(true);
   });
 
   it('records a failed run that was refused something, so its retry is honored', async () => {

@@ -294,7 +294,8 @@ describe('sandboxExitedZeroNote', () => {
     ];
     expect(sandboxExitedZeroNote({ exitCode: 0 }, denials, home)).toBe(
       'Exited 0. The sandbox refused 5 writes, 1 read, 1 network connection, 1 other operation ' +
-        '(~/.a, ~/.b, ~/.c, and 3 more), which did not stop the command.'
+        '(~/.a, ~/.b, ~/.c, and 3 more), which did not stop the command. ' +
+        'If what it refused matters, you may call again with `unsandboxed: true`.'
     );
   });
 
@@ -302,6 +303,12 @@ describe('sandboxExitedZeroNote', () => {
     const note = sandboxExitedZeroNote({ exitCode: 0 }, [{ operation: 'file-write-data', target: '/var/x' }], home);
     expect(note).toContain('(/var/x)');
     expect(note).not.toContain(home);
+  });
+
+  it('does not suggest leaving the sandbox when only tool state writes were refused', () => {
+    const note = sandboxExitedZeroNote({ exitCode: 0 }, [write('.local/state/x/slot')], home) ?? '';
+    expect(note).toContain('which did not stop the command.');
+    expect(note).not.toContain('unsandboxed');
   });
 
   it('is silent for a failure, unknown denials or none', () => {

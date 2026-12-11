@@ -601,8 +601,9 @@ function leavesSandbox(
   }
 ): boolean {
   if (!requestsUnsandboxed(input)) return false;
-  // Ask already shows a card for the call, which says it leaves the sandbox: trying first would make two decisions.
-  if (!call.offered || call.tool !== 'bash_execute' || call.mode === 'ask') return true;
+  // Only Approve for me and Full access try first. Ask already shows a card that says the call leaves the sandbox,
+  // and a mode that is not known keeps today's behavior.
+  if (!call.offered || call.tool !== 'bash_execute' || (call.mode !== 'auto' && call.mode !== 'full')) return true;
   return call.chatId !== undefined && call.cwd !== null && wasDeniedRecently(call.chatId, call.command, call.cwd);
 }
 
@@ -1447,7 +1448,9 @@ export const bashExecute: ToolDefinition = {
     // Asked to leave the sandbox but not allowed to yet: the model learns why it ran inside, and what to do next.
     if (!asked) return result;
     const denied = context.sessionId !== undefined && wasDeniedRecently(context.sessionId, command, cwd);
-    const note = ended ? ranSandboxedFirstNote({ exitCode: ended.exitCode, denied }) : RAN_SANDBOXED_FIRST_NOTE;
+    const note = ended
+      ? ranSandboxedFirstNote({ exitCode: ended.exitCode, denied, unknown: ended.denialCount === null })
+      : RAN_SANDBOXED_FIRST_NOTE;
     return `${result}\n\n${note}`;
   },
 };
@@ -1486,7 +1489,7 @@ async function runPlanned(
     }
     const formatted = formatOutcome(command, cwd, timeoutMs, outcome);
     const sandboxRun = launch.sandboxed
-      ? await sandboxRunResult(outcome, denialWatch, { chatId: context.sessionId, command, cwd })
+      ? await sandboxRunResult(outcome, denialWatch, { chatId: context.sessionId, command, cwd, roots: context.roots })
       : null;
     if (sandboxRun) {
       const { note: _note, ...facts } = sandboxRun;

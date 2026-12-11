@@ -43,6 +43,11 @@ export type ApprovalLogEntry = {
   sandboxRoute?: SandboxRoute;
   /** `network` route only: a proxyable call kept outside for now, and why (tools/sandboxRouting.ts). */
   proxyDeferred?: ProxyDeferral;
+  /**
+   * A call that carried `unsandboxed: true` (bash_execute and bash_background): `honored` when it left the sandbox
+   * (asked or allowed there), `ignored` when it ran in the sandbox because no earlier run of it was refused.
+   */
+  unsandboxedFlag?: 'honored' | 'ignored';
   /** `proxy` route and sandboxed calls: the tool call's id, which the call's `proxy-run` / `sandbox-run` line carries too. */
   callId?: string;
   approval: ChatToolApproval;
@@ -81,8 +86,10 @@ export type SandboxRunLogEntry = {
   exitCode?: number;
   /** How many operations the sandbox refused; absent when its reports were unavailable. */
   denialCount?: number;
-  /** Of `denialCount`, those that are not writes to tool state or cache files; the rest are harmless. */
+  /** Of `denialCount`, those that are not writes to tool state or cache files. */
   blockingDenialCount?: number;
+  /** Of `denialCount`, the writes to tool state or cache files, which do not stop a command. */
+  harmlessDenialCount?: number;
   /** Milliseconds the command ran. */
   durationMs: number;
   /**
@@ -92,7 +99,7 @@ export type SandboxRunLogEntry = {
   unsandboxedRequested: boolean;
   /** Hash of the try-first key (folder and normalized command): equal hashes in one chat are the same command. */
   keyHash: string;
-  /** The folders holding the refused paths, home as `~`. */
+  /** The folders holding the refused paths: home as `~`, shared folders relative (`./sub`), others by two segments. */
   denialFolders?: string[];
 };
 

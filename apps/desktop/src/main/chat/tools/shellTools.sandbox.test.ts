@@ -8,6 +8,7 @@ import { BackgroundProcessRegistry } from './BackgroundProcessRegistry';
 import { bashBackground } from './backgroundTools';
 import { launchCommand } from './commandLaunch';
 import { sandboxDenialRecord } from './sandboxDenialRecord';
+import type { ChatApprovalMode } from '@shared/chat';
 import { RAN_SANDBOXED_FIRST_NOTE, ranSandboxedFirstNote } from './sandboxRouting';
 import { bashExecute, shellApproval } from './shellTools';
 import type { ToolContext } from './types';
@@ -217,8 +218,12 @@ describe('unsandboxed: true is honored only after a sandboxed run was refused', 
     vi.mocked(launchCommand).mockClear();
   });
 
-  const ask = (input: Record<string, unknown>, chatId: string) =>
-    shellApproval('bash_execute', { unsandboxed: true, ...input }, { ...sandboxOn, sessionId: chatId });
+  const ask = (input: Record<string, unknown>, chatId: string, approvalMode: ChatApprovalMode | null = 'auto') =>
+    shellApproval(
+      'bash_execute',
+      { unsandboxed: true, ...input },
+      { ...sandboxOn, sessionId: chatId, ...(approvalMode ? { approvalMode } : {}) }
+    );
 
   it('runs a first-try request in the sandbox with no ask', async () => {
     const prompt = await ask({ command: 'ls' }, 'try-first-1');
@@ -235,7 +240,42 @@ describe('unsandboxed: true is honored only after a sandboxed run was refused', 
     expect(prompt.askInAuto).toBe(true);
   });
 
-  it('runs in the sandbox after a run that exited 0, which records nothing', async () => {
+  it.each(['auto', 'full'] as const)('in %s: ignores a first-try request, honors one after a refusal', async mode => {
+    const chat = `try-first-mode-${mode}`;
+    const first = await ask({ command: 'ls' }, chat, mode);
+    expect(first.sandboxed).toBe(true);
+    expect(first.reasonCodes ?? []).not.toContain('sandbox-escape');
+    refusedBefore('ls', chat);
+    const second = await ask({ command: 'ls' }, chat, mode);
+    expect(second.sandboxed).toBe(false);
+    expect(second.reasonCodes).toContain('sandbox-escape');
+  });
+
+  it("keeps today's behavior when the mode is not known", async () => {
+    const prompt = await ask({ command: 'ls' }, 'try-first-nomode', null);
+    expect(prompt.sandboxed).toBe(false);
+    expect(prompt.reasonCodes).toContain('sandbox-escape');
+  });
+
+  it('ignores the flag when the scan fails, without dropping the unread script handling', async () => {
+    host.scanFails = true;
+    const prompt = await ask({ command: 'ls' }, 'try-first-scan');
+    expect(prompt.reasonCodes ?? []).not.toContain('sandbox-escape');
+    expect(prompt.sandboxed).toBe(true);
+  });
+
+  it('still shows the card for another reason when the flag is ignored', async () => {
+    const protectedDirectory = join(root, 'protected-flagged');
+    const prompt = await shellApproval(
+      'bash_execute',
+      { command: `touch ${protectedDirectory}/x`, unsandboxed: true },
+      { ...sandboxOn, sessionId: 'try-first-other-reason', approvalMode: 'auto', protectedPaths: [protectedDirectory] }
+    );
+    expect(prompt.reasonCodes).toContain('protected-location');
+    expect(prompt.reasonCodes).not.toContain('sandbox-escape');
+  });
+
+  it('runs in the sandbox after a run that exited 0 with no refusal, which records nothing', async () => {
     const prompt = await ask({ command: 'ls -la' }, 'try-first-3');
     expect(prompt.sandboxed).toBe(true);
     expect(prompt.reasonCodes ?? []).not.toContain('sandbox-escape');
@@ -289,7 +329,7 @@ describe('unsandboxed: true is honored only after a sandboxed run was refused', 
   });
 
   it('tells the model a run it asked to leave the sandbox ran inside it', async () => {
-    const context = { ...sandboxOn, sessionId: 'try-first-6', callId: 'try-first-run' };
+    const context = { ...sandboxOn, sessionId: 'try-first-6', callId: 'try-first-run', approvalMode: 'auto' as const };
     const input = { command: 'echo inside', unsandboxed: true };
     await bashExecute.approval?.(input, context);
     const result = await bashExecute.run(input, context);

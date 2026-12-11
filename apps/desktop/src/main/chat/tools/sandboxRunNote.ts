@@ -1,12 +1,13 @@
 import { sandboxDenialRecord, normalizeCommand } from './sandboxDenialRecord';
 import type { DenialWatch, FinishOptions, SandboxDenial } from './sandboxDenials';
 import { createHash } from 'node:crypto';
-import { dirname } from 'node:path';
+import { dirname, relative } from 'node:path';
 import {
   isHarmlessDenial,
   looksLikeSandboxFailure,
   sandboxExitedZeroNote,
   sandboxFailureNote,
+  UNKNOWN_DENIALS_NOTE,
   withTilde,
 } from './sandboxRouting';
 
@@ -17,14 +18,21 @@ import {
 const DENIAL_SETTLE_MS = 25;
 const DENIAL_EXPECTED_MS = 250;
 
-export type RunIdentity = { chatId: string | undefined; command: string; cwd: string };
+export type RunIdentity = {
+  chatId: string | undefined;
+  command: string;
+  cwd: string;
+  /** The shared folders, so logged paths inside them are relative. */
+  roots?: readonly string[];
+};
 
 /** A successful run does not wait; a failed one waits for the marker that says its reports are in. */
 export function denialWait(
   outcome: { exitCode: number | null; stdout: string; stderr: string },
   onLate?: (denial: SandboxDenial) => void
 ): FinishOptions {
-  if (outcome.exitCode === 0) return { waitMs: 0 };
+  // A run that worked does not wait, but a refusal reported after it (a swallowed failure) is still recorded.
+  if (outcome.exitCode === 0) return { waitMs: 0, onLate };
   const fallback = looksLikeSandboxFailure(outcome)
     ? { waitMs: DENIAL_EXPECTED_MS, untilDenial: true }
     : { waitMs: DENIAL_SETTLE_MS };
@@ -39,11 +47,13 @@ export type SandboxRunReport = {
   denialCount: number | null;
   /** Of `denialCount`, the ones that are not writes to tool state or cache files (the ones a retry may be honored for). */
   blockingDenialCount: number | null;
+  /** Of `denialCount`, the writes to tool state or cache files, which do not stop a command. */
+  harmlessDenialCount: number | null;
   /** Folders holding the denied paths, home as `~`, at most MAX_LOGGED_FOLDERS. */
   denialFolders: string[];
   /** Milliseconds from start to exit, before waiting for the sandbox's reports. */
   durationMs: number;
-  /** The call carried `unsandboxed: true` and ran here anyway, because no earlier run of it was refused. */
+  /** The call carried `unsandboxed: true` and it was ignored, because no earlier run of it was refused. */
   unsandboxedRequested: boolean;
   /** Hash of the try-first key (folder and normalized command), so a retry can be matched with no more command text. */
   keyHash: string;
@@ -62,9 +72,27 @@ export type SandboxRunResult = Omit<SandboxRunReport, 'durationMs' | 'unsandboxe
 
 const MAX_LOGGED_FOLDERS = 5;
 
-/** The folder a denial names: its path's parent, with home as `~`; denials without a path name none. */
-export function denialFolders(denials: readonly SandboxDenial[], home?: string): string[] {
-  const folders = denials.flatMap(({ target }) => (target.startsWith('/') ? [withTilde(dirname(target), home)] : []));
+/** The refusal Desktop records for a run whose denials it could not observe, so the next flagged retry is honored. */
+const UNOBSERVED: SandboxDenial = { operation: 'unobserved', target: '' };
+
+/**
+ * Where a denial landed, for the log: home as `~`, a path in a shared folder relative to it (`./sub`), anything else
+ * only its first two path segments. Denials without a path name none.
+ */
+export function denialFolders(
+  denials: readonly SandboxDenial[],
+  home?: string,
+  roots: readonly string[] = []
+): string[] {
+  const folders = denials.flatMap(({ target }) => {
+    if (!target.startsWith('/')) return [];
+    const folder = dirname(target);
+    const root = roots.find(candidate => folder === candidate || folder.startsWith(`${candidate}/`));
+    if (root) return [relative(root, folder) ? `./${relative(root, folder)}` : '.'];
+    const tilded = withTilde(folder, home);
+    if (tilded.startsWith('~')) return [tilded];
+    return [`/${folder.split('/').filter(Boolean).slice(0, 2).join('/')}`];
+  });
   return [...new Set(folders)].slice(0, MAX_LOGGED_FOLDERS);
 }
 
@@ -76,7 +104,7 @@ export function denialFolders(denials: readonly SandboxDenial[], home?: string):
 export async function sandboxRunResult(
   outcome: { exitCode: number | null; stdout: string; stderr: string },
   watch: DenialWatch | null,
-  { chatId, command, cwd }: RunIdentity
+  { chatId, command, cwd, roots }: RunIdentity
 ): Promise<SandboxRunResult> {
   const onLate =
     chatId === undefined
@@ -85,21 +113,23 @@ export async function sandboxRunResult(
           if (!isHarmlessDenial(denial)) sandboxDenialRecord.recordLate(chatId, command, cwd, denial);
         };
   const denials = watch ? await watch.finish(denialWait(outcome, onLate)) : null;
-  if (chatId !== undefined && denials && outcome.exitCode !== 0) {
-    sandboxDenialRecord.record(
-      chatId,
-      command,
-      cwd,
-      denials.filter(denial => !isHarmlessDenial(denial))
-    );
+  const blocking = denials ? denials.filter(denial => !isHarmlessDenial(denial)) : null;
+  if (chatId !== undefined) {
+    // Any exit status: a command that swallows a refused write still exits 0. A run whose denials cannot be observed
+    // counts too, since without the signal there is nothing else to decide a retry on.
+    if (blocking === null) sandboxDenialRecord.record(chatId, command, cwd, [UNOBSERVED]);
+    else sandboxDenialRecord.record(chatId, command, cwd, blocking);
   }
+  const unknownNote =
+    denials === null && outcome.exitCode !== 0 && !looksLikeSandboxFailure(outcome) ? UNKNOWN_DENIALS_NOTE : null;
   return {
-    note: sandboxExitedZeroNote(outcome, denials) ?? sandboxFailureNote(outcome, denials),
+    note: sandboxExitedZeroNote(outcome, denials) ?? sandboxFailureNote(outcome, denials) ?? unknownNote,
     exitCode: outcome.exitCode,
     denialCount: denials ? denials.length : null,
-    blockingDenialCount: denials ? denials.filter(denial => !isHarmlessDenial(denial)).length : null,
+    blockingDenialCount: blocking ? blocking.length : null,
+    harmlessDenialCount: denials && blocking ? denials.length - blocking.length : null,
+    denialFolders: denials ? denialFolders(denials, undefined, roots) : [],
     keyHash: tryFirstKeyHash(command, cwd),
-    denialFolders: denials ? denialFolders(denials) : [],
   };
 }
 

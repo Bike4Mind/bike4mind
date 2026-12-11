@@ -112,7 +112,7 @@ describe.skipIf(process.platform === 'win32')('the failure note of a sandboxed b
     watch.denials = [];
 
     expect(await run('echo ok')).not.toContain('sandbox');
-    expect(watch.finish).toHaveBeenCalledWith({ waitMs: 0 });
+    expect(watch.finish).toHaveBeenCalledWith({ waitMs: 0, onLate: expect.any(Function) });
   });
 
   it('records the blocking denials of a failed run for the chat, and not the harmless ones', async () => {
