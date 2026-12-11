@@ -6365,10 +6365,20 @@ async function readsOnlyShellString(run: string, args: readonly string[]): Promi
   }
 }
 
-/** Whether a redirect holds words after its target (`> f --force`, `<<EOF -n`), which bash runs as arguments. */
+/** Redirect operators that close a descriptor (`3>&-`, `<&-`): the `-` is part of the operator, so they take no target word. */
+const CLOSING_REDIRECT_OPERATORS = new Set(['>&-', '<&-']);
+
+/**
+ * Whether a redirect holds words after its target (`> f --force`, `3>&- --force`, `<<EOF -n`), which bash
+ * runs as arguments. The parser files every such word as another `destination` of the redirect.
+ */
 function holdsWordsAfterTarget(redirect: Node): boolean {
-  if (redirect.type === 'file_redirect') return redirect.childrenForFieldName('destination').length > 1;
-  return redirect.type === 'heredoc_redirect' && redirect.childrenForFieldName('argument').length > 0;
+  if (redirect.type === 'heredoc_redirect') return redirect.childrenForFieldName('argument').length > 0;
+  if (redirect.type !== 'file_redirect') return false;
+  const closes = redirect.children.some(
+    child => child !== null && !child.isNamed && CLOSING_REDIRECT_OPERATORS.has(child.type)
+  );
+  return redirect.childrenForFieldName('destination').length > (closes ? 0 : 1);
 }
 
 /** The redirected statement around `node` one of whose redirects holds words after its target, if any. */
@@ -9432,7 +9442,7 @@ export async function scanShell(
       // would let `Bash(git status)` cover `GIT_CONFIG_PARAMETERS=... git status` or a file write.
       const original = node.parent?.type === 'redirected_statement' ? node.parent.text : node.text;
       const expandedText = expanded === null ? '' : commandTokens(expanded).join(' ');
-      // Words after a redirect are the command's arguments, which this part's words leave out.
+      // A statement with words after a redirect target is not coverable, and rules match its whole text.
       const trailing = statementWithWordsAfterRedirect(node);
       const entry: ShellCommand = {
         text: normalised.join(' '),
