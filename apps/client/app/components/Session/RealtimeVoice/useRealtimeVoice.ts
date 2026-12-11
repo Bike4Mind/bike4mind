@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import { Conversation } from '@elevenlabs/client';
-import type { Mode } from '@elevenlabs/client';
+import type { DisconnectionDetails, Mode } from '@elevenlabs/client';
 import axios from 'axios';
 import { api } from '@client/app/contexts/ApiContext';
 import { MAX_SESSION_SECONDS } from '@bike4mind/server-utils/voice/voiceSessionLimits';
@@ -22,7 +22,7 @@ interface SessionsResponse {
 
 export type RealtimeVoicePhase = 'idle' | 'connecting' | 'connected' | 'error';
 
-interface RealtimeVoiceState {
+interface RealtimeCallState {
   /** Whether the call screen is up. It stays up after a failed call so the error can be read. */
   open: boolean;
   phase: RealtimeVoicePhase;
@@ -44,6 +44,9 @@ interface RealtimeVoiceState {
   errorMessage: string | null;
   /** The start request is out; another start is ignored until it is answered. */
   requesting: boolean;
+}
+
+interface RealtimeVoiceState extends RealtimeCallState {
   /**
    * Opens the call screen and starts a call billed to `sessionId`, or to a new notebook of its own.
    * The call's exchanges are saved to that notebook as chat messages.
@@ -67,7 +70,38 @@ export interface StartOptions {
 
 type ConversationHandle = Awaited<ReturnType<typeof Conversation.startSession>>;
 
+// Every start and every end clears these. `canPickVoice` is kept: it describes the agent, not one call.
+const NO_CALL = {
+  mode: null,
+  muted: false,
+  agentMuted: false,
+  callVoiceId: null,
+  connectedAt: null,
+  dropped: false,
+  droppedSessionId: null,
+  errorMessage: null,
+} satisfies Partial<RealtimeCallState>;
+
 const START_GRACE_MS = 3_000;
+
+/** Where the call screen goes when the provider disconnects the call on `sessionId`. */
+function afterDisconnect(
+  reason: DisconnectionDetails['reason'],
+  connectedAt: number | null,
+  sessionId: string
+): Partial<RealtimeCallState> {
+  // The provider drops a call it cannot start right after connecting, and reports that as the
+  // agent hanging up.
+  const neverStarted = connectedAt === null || Date.now() - connectedAt < START_GRACE_MS;
+  if (reason !== 'error' && !neverStarted) return { open: false, phase: 'idle', mode: null };
+  return {
+    phase: 'error',
+    mode: null,
+    dropped: !neverStarted,
+    droppedSessionId: neverStarted ? null : sessionId,
+    errorMessage: 'The call was disconnected.',
+  };
+}
 
 // Module-level so the call outlives the toolbar button that started it.
 let conversation: ConversationHandle | null = null;
@@ -133,17 +167,10 @@ function formatConnectError(err: unknown): string {
 }
 
 export const useRealtimeVoiceStore = create<RealtimeVoiceState>((set, get) => ({
+  ...NO_CALL,
   open: false,
   phase: 'idle',
-  mode: null,
-  muted: false,
-  agentMuted: false,
   canPickVoice: false,
-  callVoiceId: null,
-  connectedAt: null,
-  dropped: false,
-  droppedSessionId: null,
-  errorMessage: null,
   requesting: false,
 
   start: async (sessionId, options) => {
@@ -155,19 +182,7 @@ export const useRealtimeVoiceStore = create<RealtimeVoiceState>((set, get) => ({
     beginConnectProbe();
     const mine = generation;
     const stale = () => mine !== generation;
-    set({
-      open: true,
-      phase: 'connecting',
-      mode: null,
-      muted: false,
-      agentMuted: false,
-      callVoiceId: null,
-      connectedAt: null,
-      dropped: false,
-      droppedSessionId: null,
-      errorMessage: null,
-      requesting: true,
-    });
+    set({ ...NO_CALL, open: true, phase: 'connecting', requesting: true });
 
     let boot: SessionsResponse;
     try {
@@ -221,21 +236,7 @@ export const useRealtimeVoiceStore = create<RealtimeVoiceState>((set, get) => ({
         onDisconnect: details => {
           if (stale()) return;
           hangUp();
-          // The provider drops a call it cannot start right after connecting, and reports that as
-          // the agent hanging up.
-          const connectedAt = get().connectedAt;
-          const neverStarted = connectedAt === null || Date.now() - connectedAt < START_GRACE_MS;
-          if (details.reason === 'error' || neverStarted) {
-            set({
-              phase: 'error',
-              mode: null,
-              dropped: !neverStarted,
-              droppedSessionId: neverStarted ? null : boot.sessionId,
-              errorMessage: 'The call was disconnected.',
-            });
-          } else {
-            set({ open: false, phase: 'idle', mode: null });
-          }
+          set(afterDisconnect(details.reason, get().connectedAt, boot.sessionId));
         },
         onMessage: ({ source, message }) => {
           if (stale() || !message.trim()) return;
@@ -264,19 +265,7 @@ export const useRealtimeVoiceStore = create<RealtimeVoiceState>((set, get) => ({
 
   end: () => {
     hangUp();
-    set({
-      open: false,
-      phase: 'idle',
-      mode: null,
-      muted: false,
-      agentMuted: false,
-      callVoiceId: null,
-      connectedAt: null,
-      dropped: false,
-      droppedSessionId: null,
-      errorMessage: null,
-      requesting: false,
-    });
+    set({ ...NO_CALL, open: false, phase: 'idle', requesting: false });
   },
 
   toggleMute: () => {
