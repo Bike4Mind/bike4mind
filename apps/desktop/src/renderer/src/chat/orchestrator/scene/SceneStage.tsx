@@ -415,6 +415,7 @@ function Sprite({
   visited,
   cheering,
   hideDoneBubble,
+  modelLabel,
   onSelect,
   onOpenPr,
 }: {
@@ -443,6 +444,8 @@ function Sprite({
   visited: boolean;
   cheering: boolean;
   hideDoneBubble: boolean;
+  /** The model's display name for the hover line; '' omits it. */
+  modelLabel: string;
   onSelect(id: string): void;
   onOpenPr?(id: string): void;
 }) {
@@ -453,7 +456,6 @@ function Sprite({
   const displayName = persona?.label ?? agent.title;
   const viaSuffix = via ? ` \u00B7 via ${via}` : '';
   const fullName = `${withPersona(persona, agent.title)}${viaSuffix}`;
-  const modelLabel = agentModelLabel(agent, useModelNameResolver());
   const branchTooltip = withBranchLine(
     `${persona ? `${persona.label}: ${persona.shortTitle}` : agent.title}${viaSuffix}`,
     agent
@@ -770,6 +772,7 @@ export function SceneStage({
   const sheets = useSheets(agents, personas, scene);
   const animatedPoses = useMemo(() => new Set(cast.animatedPoses), [cast]);
   const roamingPoses = useMemo(() => new Set(cast.roam?.poses), [cast]);
+  const resolveModelName = useModelNameResolver();
   const artOf = useCallback(
     (id: string, state: AgentState): SceneArt => {
       const sheet = cast.sheets[sheets.get(id) ?? 0];
@@ -1013,6 +1016,7 @@ export function SceneStage({
               cast.roam && roamingPoses.has(states.pose[agent.state]) ? roamOf(agent.id, cast.roam.reach) : undefined
             }
             plate={look.plate}
+            modelLabel={agentModelLabel(agent, resolveModelName)}
             via={spawnerName(agent, agents, spawner => personas.get(spawner.id)?.label ?? spawner.title)}
             walkFrom={mounted.current && !prefersReducedMotion() ? walkStart(previous.get(agent.id)) : undefined}
             selected={agent.id === selectedId}
