@@ -149,6 +149,18 @@ describe('connectorGrantAuth', () => {
     );
   });
 
+  it('fails closed, never admitting the grant, when the access tier cannot be read', async () => {
+    (h.resolveApiKeyAccessTier as Mock).mockRejectedValueOnce(new Error('db down'));
+    const req = request(`Bearer ${TOKEN}`);
+    const result = await run(
+      connectorGrantAuth({ requiredScopes: [ApiKeyScope.ME_READ], acceptConnectorTokens: true }),
+      req
+    );
+    expect(result.error).toBeInstanceOf(Error);
+    expect((result.error as Error).message).toBe('db down');
+    expect(req.apiKeyInfo).toBeUndefined();
+  });
+
   describe('without paid standing', () => {
     beforeEach(() => {
       (h.resolveApiKeyAccessTier as Mock).mockResolvedValue('nonSpending');

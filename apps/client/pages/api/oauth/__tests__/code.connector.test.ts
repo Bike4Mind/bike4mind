@@ -30,7 +30,11 @@ vi.mock('@server/auth/oauthServer', () => ({
 vi.mock('@bike4mind/database/models/auth/OAuthGrantModel', () => ({
   oauthGrantRepository: { findGrant: h.findGrant, upsertGrant: h.upsertGrant },
 }));
-vi.mock('@bike4mind/server-utils/utils/apiKeyAccessGate', () => ({ resolveApiKeyAccessTier: async () => 'full' }));
+vi.mock('@bike4mind/server-utils/utils/apiKeyAccessGate', () => ({
+  API_KEY_ACCESS_DENIED_MESSAGE: 'API keys require an active paid subscription',
+  SUBSCRIPTION_REQUIRED_ERROR: 'subscription_required',
+  resolveApiKeyAccessTier: async () => 'full',
+}));
 vi.mock('@server/analytics/oauthSignupCredit', () => ({ creditOAuthSignup: vi.fn() }));
 vi.mock('@server/auth/mcpConnector/clientMetadataDocument', async importOriginal => ({
   ...(await importOriginal<Record<string, unknown>>()),

@@ -12,7 +12,12 @@ import {
   isMcpConnectorRequestableScope,
 } from '@bike4mind/common';
 import { oauthGrantRepository } from '@bike4mind/database/models/auth/OAuthGrantModel';
-import { resolveApiKeyAccessTier, type ApiKeyAccessUser } from '@bike4mind/server-utils/utils/apiKeyAccessGate';
+import {
+  API_KEY_ACCESS_DENIED_MESSAGE,
+  SUBSCRIPTION_REQUIRED_ERROR,
+  resolveApiKeyAccessTier,
+  type ApiKeyAccessUser,
+} from '@bike4mind/server-utils/utils/apiKeyAccessGate';
 import {
   apiKeyUpgradeUrl,
   narrowKeyToNonSpending,
@@ -120,18 +125,28 @@ export async function authorizeConnector(
     return res.status(400).json({ error: 'invalid_scope', error_description: 'Request at least one MCP scope', iss });
   }
 
-  // Refuse here what the request would later narrow away, so the consent screen never offers it.
+  // Refuse here what connectorGrantAuth would later refuse or narrow away, so the consent screen never offers it.
+  // A failed tier read throws (5xx) and mints nothing.
   const accessTier = await resolveApiKeyAccessTier(
     params.user,
     { billingOwnerType: CreditHolderType.User, explicitScopeOnly: true },
     params.req
   );
+  if (accessTier === 'none') {
+    logError(SUBSCRIPTION_REQUIRED_ERROR, 403);
+    return res.status(403).json({
+      error: SUBSCRIPTION_REQUIRED_ERROR,
+      error_description: API_KEY_ACCESS_DENIED_MESSAGE,
+      upgrade_url: apiKeyUpgradeUrl(),
+      iss,
+    });
+  }
   if (accessTier === 'nonSpending') {
     const { paidScopes } = narrowKeyToNonSpending(scopes);
     if (paidScopes.length > 0) {
-      logError('access_denied', 403);
+      logError(SUBSCRIPTION_REQUIRED_ERROR, 403);
       return res.status(403).json({
-        error: 'access_denied',
+        error: SUBSCRIPTION_REQUIRED_ERROR,
         error_description: paidScopesRefusal(paidScopes).message,
         paid_scopes: paidScopes,
         upgrade_url: apiKeyUpgradeUrl(),

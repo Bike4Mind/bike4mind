@@ -7,7 +7,11 @@ const h = vi.hoisted(() => ({
   generateAuthCode: vi.fn(async () => 'the-code'),
 }));
 
-vi.mock('@bike4mind/server-utils/utils/apiKeyAccessGate', () => ({ resolveApiKeyAccessTier: h.tier }));
+vi.mock('@bike4mind/server-utils/utils/apiKeyAccessGate', () => ({
+  API_KEY_ACCESS_DENIED_MESSAGE: 'API keys require an active paid subscription',
+  SUBSCRIPTION_REQUIRED_ERROR: 'subscription_required',
+  resolveApiKeyAccessTier: h.tier,
+}));
 vi.mock('@bike4mind/database/models/auth/OAuthGrantModel', () => ({
   oauthGrantRepository: { findGrant: h.findGrant, upsertGrant: h.upsertGrant },
 }));
@@ -68,7 +72,7 @@ describe('authorizeConnector paid-scope gate', () => {
     expect(res.statusCode).toBe(403);
     expect(res.body).toEqual(
       expect.objectContaining({
-        error: 'access_denied',
+        error: 'subscription_required',
         paid_scopes: ['ai:chat'],
         upgrade_url: `${APP_URL}/subscribe`,
       })
@@ -82,6 +86,26 @@ describe('authorizeConnector paid-scope gate', () => {
     (h.tier as Mock).mockResolvedValue('nonSpending');
     const res = await call('me:read notebooks:read');
     expect(res.body).toEqual({ code: 'the-code', iss: APP_URL });
+  });
+
+  it('refuses every scope when the paid-only switch refuses the account outright', async () => {
+    (h.tier as Mock).mockResolvedValue('none');
+    const res = await call('me:read');
+
+    expect(res.statusCode).toBe(403);
+    expect(res.body).toEqual(
+      expect.objectContaining({ error: 'subscription_required', upgrade_url: `${APP_URL}/subscribe` })
+    );
+    expect(h.upsertGrant).not.toHaveBeenCalled();
+    expect(h.generateAuthCode).not.toHaveBeenCalled();
+  });
+
+  it('fails closed when the access tier cannot be read', async () => {
+    (h.tier as Mock).mockRejectedValue(new Error('settings read failed'));
+    await expect(call('me:read ai:chat')).rejects.toThrow('settings read failed');
+    expect(h.findGrant).not.toHaveBeenCalled();
+    expect(h.upsertGrant).not.toHaveBeenCalled();
+    expect(h.generateAuthCode).not.toHaveBeenCalled();
   });
 
   it('allows a spending scope for a paid account', async () => {
