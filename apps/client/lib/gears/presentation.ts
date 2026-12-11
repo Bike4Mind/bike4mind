@@ -9,6 +9,7 @@ import type { GearKey } from './keys';
  *   external:<url>      - window.open in a new tab
  *   files               - open the file-browser drawer
  *   open:<feature>      - land on /new with a chat control already open: datalakes | research | models
+ *   latestnotebook      - open the user's most recently updated notebook; with none, land on /new with a hint
  * Client-claimable stamp gears append `#stamp:<key>` handled by the page.
  */
 
@@ -136,14 +137,14 @@ export const GEAR_PRESENTATION: Record<GearKey, GearPresentation> = {
     intro:
       'Fork any conversation from any message - explore a what-if without losing the original thread. Find it in the message ... menu.',
     cta: 'Open a notebook to fork',
-    ctaAction: 'navigate:/new',
+    ctaAction: 'latestnotebook',
   },
   downloadnotebook: {
     title: 'Download a Notebook',
     tagline: 'Take it with you',
     intro: 'Export a curated notebook as a file - share it, archive it, or read it offline.',
     cta: 'Download a notebook',
-    ctaAction: 'navigate:/new',
+    ctaAction: 'navigate:/profile?tab=settings',
   },
   questmaster: {
     title: 'Quest Master',

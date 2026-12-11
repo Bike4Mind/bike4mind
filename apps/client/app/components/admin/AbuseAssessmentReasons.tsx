@@ -12,6 +12,7 @@ export const ABUSE_ASSESSMENT_REASON_TEXT: Record<AbuseAssessmentReasonKey, stri
   generatedLookingEmail: 'Email addresses look generated or throwaway',
   rushedOnboarding: 'Two-factor or spending started within minutes of signup',
   linkedAccounts: 'Linked to other accounts by network, fingerprint or mailbox',
+  sharedDevice: 'Several of the accounts signed in from one uncommon device',
   concentratedExpensiveSpend: 'Spend concentrated on expensive models right after signup',
   signupBurst: 'Several signups from one network in a short window',
   ordinaryUse: 'Looks like ordinary individual or developer use',

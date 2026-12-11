@@ -140,17 +140,6 @@ export function missingQueueHelp(entry: Partial<Record<keyof DlqQueueHelp, unkno
  */
 const DLQ_REGISTRY = [
   {
-    label: 'cloud-security-scan',
-    displayName: 'Cloud Security Scan',
-    application: 'Security',
-    sourceQueue: null,
-    replay: 'unsafe',
-    description: 'Retains failed cloud security scan invocations for inspection.',
-    replayNote: 'No SQS replay destination; inspect the failure and request a new scan from the security dashboard.',
-    owner: 'Security',
-    describe: noEntity,
-  },
-  {
     label: 'fab-file-vectorize',
     displayName: 'FabFile Vectorize',
     application: 'FabFileProcessing',
@@ -768,6 +757,19 @@ const DLQ_REGISTRY = [
     description: 'Retains failed account deletion sweep invocations for inspection.',
     replayNote: 'No SQS replay destination; inspect the failed invocation before manual recovery.',
     owner: 'Accounts',
+    describe: noEntity,
+    staleWhen: 'superseded-schedule',
+  },
+  {
+    label: 'lake-digest',
+    displayName: 'Lake Digest',
+    application: 'DataLakes',
+    sourceQueue: null,
+    replay: 'unsafe',
+    description: 'Retains failed lake digest invocations for inspection.',
+    replayNote:
+      'No SQS replay destination; the next daily run re-covers the window, so inspect the failure before acting.',
+    owner: 'Data Lakes',
     describe: noEntity,
     staleWhen: 'superseded-schedule',
   },

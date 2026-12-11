@@ -122,27 +122,29 @@ describe('approval mode copy', () => {
 
   it('names what full access still asks about', () => {
     const notes = APPROVAL_MODE_FOOTNOTES.join(' ');
-    expect(notes).toMatch(/"Full access" asks before an action that cannot be undone/);
+    expect(notes).toMatch(/"Full access" asks only before an action that cannot be undone/);
+    expect(notes).toMatch(/names in a form Desktop cannot read, permission and hook settings/);
     expect(notes).not.toMatch(/credits/i);
     expect(notes).toMatch(/cannot be undone/i);
-    expect(notes).toMatch(/opening a browser page you are signed in to/i);
+    expect(notes).not.toMatch(/signed in to/i);
     expect(notes).toMatch(/permission and hook settings/i);
     expect(notes).toMatch(/WSL distro this project has no folder in/i);
   });
 
   it('does not promise that approve-for-me checks everything', () => {
     expect(approvalModeOption('auto').description).toMatch(/everything except/i);
-    expect(approvalModeOption('auto').description).toMatch(/write outside this project/i);
-    expect(approvalModeOption('auto').description).toMatch(/write protected settings/i);
-    expect(approvalModeOption('auto').description).toMatch(/cannot fully follow/i);
+    expect(approvalModeOption('auto').description).toMatch(/always-ask list/i);
+    expect(approvalModeOption('auto').description).toMatch(/leaving the sandbox/i);
+    expect(approvalModeOption('auto').description).toMatch(/repeated calls/i);
     expect(approvalModeOption('auto').description).not.toMatch(/external content/i);
   });
 
-  it('says approve-for-me and full access ask for commands Desktop cannot parse or fully follow', () => {
+  it('says full access asks for commands Desktop cannot parse, and approve-for-me runs them', () => {
     const notes = APPROVAL_MODE_FOOTNOTES.join(' ');
-    expect(notes).toMatch(/ask before a command Desktop cannot parse or fully follow/);
-    expect(notes).toMatch(/only reads outside your folders runs/i);
-    expect(notes).toMatch(/explicit user permission rules still apply/i);
+    expect(notes).not.toMatch(/"Full access" asks before a command Desktop cannot parse/);
+    expect(notes).toMatch(/programs Desktop cannot follow/i);
+    expect(notes).toMatch(/a run outside the sandbox/);
+    expect(notes).toMatch(/deny rules block and ask rules ask/i);
     expect(notes).not.toMatch(/after a reply reads web/i);
   });
 

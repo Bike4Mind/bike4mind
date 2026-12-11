@@ -543,6 +543,7 @@ const handler = baseApi({
             wasSuspended: !!blockSnapshot.isBanned,
             isSuspended: !!blockUpdated.isBanned,
             reason: statusChangeReason,
+            category: blockUpdated.suspensionReasonCategory,
             undo: undoSuspension === true,
           },
           { writeAudit: requestAuditWriter(req), logger: req.logger }

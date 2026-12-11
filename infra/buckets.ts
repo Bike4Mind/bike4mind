@@ -566,6 +566,9 @@ const slackExportBucketLifecycle = new aws.s3.BucketLifecycleConfigurationV2('sl
  * handler so visibility is enforced on the HTML AND every asset. The bucket is
  * private — written via presigned PUT (CORS allows PUT from the app origin) and
  * read by the Lambda IAM role. Drafts auto-expire after 1 day.
+ * Installed-app bundle files (`installed-apps/`) are not served as pages at all: the installed-app
+ * bundle endpoint signs short-lived GET URLs that download them as attachments with a non-rendering
+ * content type, for the desktop app to verify by hash and serve itself.
  */
 const publishedArtifactsBucket = new sst.aws.Bucket(
   'publishedArtifactsBucket',

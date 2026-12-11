@@ -24,6 +24,7 @@ import {
   ISecurityQuestion,
   IUserDocument,
   IUserRepository,
+  type LakeDigestRecipient,
   IUserNote,
   IModerationHit,
   IUserModeration,
@@ -335,6 +336,7 @@ const ModerationHitSchema = new Schema(
     categories: { type: [String], default: [] },
     source: { type: String, enum: ['openai', 'bedrock', 'provider'], required: true },
     questId: { type: String, required: false },
+    strike: { type: Boolean, required: false },
   },
   { _id: false }
 );
@@ -907,6 +909,17 @@ export class UserRepository extends BaseRepository<IUserDocument> implements IUs
     return result?.toJSON() ?? null;
   }
 
+  /** The fields that decide whether an account is internal (isInternalActor), for the given ids. */
+  async findInternalActorFields(ids: string[]) {
+    const validIds = ids.filter(id => mongoose.Types.ObjectId.isValid(id));
+    if (validIds.length === 0) return [];
+    const rows = await this.model
+      .find({ _id: { $in: convertIds(validIds) } })
+      .select('email isAdmin isSystem isSynthetic isInternal emailVerified serviceAccountOrganizationId')
+      .lean();
+    return rows.map(row => ({ ...row, id: String(row._id) }));
+  }
+
   async findByIds(ids: string[]) {
     // Drop ids that are not ObjectId-shaped BEFORE convertIds - an unguarded `new ObjectId(id)` throws
     // on anything not 24-hex, which would 500 any caller that passes a non-user id (e.g. a Slack or
@@ -979,6 +992,29 @@ export class UserRepository extends BaseRepository<IUserDocument> implements IUs
       .select('email')
       .lean({ virtuals: true });
     return docs.map(d => ({ id: String(d._id), email: String(d.email) }));
+  }
+
+  async findDigestRecipientsByIds(ids: string[]): Promise<LakeDigestRecipient[]> {
+    if (ids.length === 0) return [];
+    const docs = await this.model
+      .find({
+        _id: { $in: convertIds(ids) },
+        deletedAt: { $exists: false },
+        deletion: null,
+        emailVerified: true,
+        isBanned: { $ne: true },
+        email: { $nin: [null, ''] },
+      })
+      .select('email isAdmin tags lastCreditsPurchasedAt serviceAccountOrganizationId')
+      .lean({ virtuals: true });
+    return docs.map(d => ({
+      id: String(d._id),
+      email: String(d.email),
+      isAdmin: d.isAdmin === true,
+      tags: Array.isArray(d.tags) ? d.tags.map(String) : [],
+      lastCreditsPurchasedAt: d.lastCreditsPurchasedAt ?? null,
+      serviceAccountOrganizationId: d.serviceAccountOrganizationId ? String(d.serviceAccountOrganizationId) : null,
+    }));
   }
 
   /** Accounts whose self-serve deletion grace period ended at or before `now`, oldest first; served by user_deletion_scheduledFor. */

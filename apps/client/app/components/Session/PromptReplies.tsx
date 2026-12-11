@@ -11,7 +11,6 @@ import React, {
   useState,
   useRef,
   useEffect,
-  ReactNode,
   useMemo,
   useContext,
   createContext,
@@ -30,7 +29,6 @@ import {
 import './markdown/observatory.css';
 import { useMessageEditMode } from '@client/app/hooks/useMessageEditMode';
 import ErrorBoundary from '@client/app/components/common/ErrorBoundary';
-import { highlightTextSearch } from '@client/app/components/GenAI/highlight';
 import LegacyQuestMasterNote from '@client/app/components/GenAI/LegacyQuestMasterNote';
 import { isLegacyQuestMasterMessage } from '@client/app/components/GenAI/legacyQuestMasterPlan';
 import { useUserSettings } from '@client/app/contexts/UserSettingsContext';
@@ -166,7 +164,6 @@ const SearchResultCardsInReply: FC<{ content: string }> = ({ content }) => {
 };
 
 const NO_CITABLES: readonly CitableSource[] = [];
-const REPLY_REHYPE_PLUGINS: ReactMarkdownOptions['rehypePlugins'] = [rehypeKatex];
 
 // The web_search places of the reply being rendered, keyed by place id - the only source of map
 // pins. Context for the same identity-stability reason as ReplyCompleteContext above.
@@ -564,7 +561,6 @@ const PromptReplies: FC<PromptReplyProps> = ({
   messageData,
   onSendMessage,
   showSyntaxHighlight,
-  search,
   isExpandable,
   onEdit,
 }) => {
@@ -648,7 +644,6 @@ const PromptReplies: FC<PromptReplyProps> = ({
         videos={videos}
         generationJobs={questGenerationJobs(messageData)}
         audio={audio}
-        search={search}
         isExpandable={isExpandable}
         promptMeta={messageData.promptMeta}
         onSendMessage={onSendMessage}
@@ -1276,7 +1271,6 @@ const ReplyContainer: FC<ReplyContainerProps> = ({
   videos = [],
   generationJobs = [],
   audio = [],
-  search,
   isExpandable = false,
   completed = false,
   settled = completed,
@@ -1384,16 +1378,10 @@ const ReplyContainer: FC<ReplyContainerProps> = ({
     }
   }, [editingMessageId, editTarget, messageId, clearEdit]);
 
-  const highlightText = useCallback(
-    (node: ReactNode[] | string) => {
-      return highlightTextSearch(node, search);
-    },
-    [search]
-  );
-
   // The reply's react-markdown override map. Everything not listed there renders
   // as a bare semantic tag and is styled by observatory.css.
-  const markdownComponents = useMemo(() => createMarkdownComponents({ highlightText }), [highlightText]);
+  const markdownComponents = useMemo(() => createMarkdownComponents(), []);
+  const replyRehypePlugins = useMemo((): ReactMarkdownOptions['rehypePlugins'] => [rehypeKatex], []);
 
   const viewerAvailable = useArtifactViewerAvailable();
   const codeComponent = useMemo(() => createCodeComponent({ viewerAvailable }), [viewerAvailable]);
@@ -1429,8 +1417,8 @@ const ReplyContainer: FC<ReplyContainerProps> = ({
     [sendFromImage, approvedImageSources]
   );
   const placesById = useMemo(() => placesFromCitables(promptMeta?.citables), [promptMeta?.citables]);
-  // Off until the reply is done and the markers can link, so any other reply keeps its `[N]` as ordinary text (search
-  // highlighting matches across it) rather than one element per marker.
+  // Off until the reply is done and the markers can link, so any other reply keeps its `[N]` as ordinary text
+  // rather than one element per marker.
   const linksCitationMarkers = shouldLinkCitationMarkers(promptMeta?.citables ?? NO_CITABLES, !!completed);
   const replyRemarkPlugins = useMemo(
     (): ReactMarkdownOptions['remarkPlugins'] => [
@@ -1961,7 +1949,7 @@ const ReplyContainer: FC<ReplyContainerProps> = ({
                                     streaming={streaming}
                                     components={replyComponents}
                                     remarkPlugins={replyRemarkPlugins}
-                                    rehypePlugins={REPLY_REHYPE_PLUGINS}
+                                    rehypePlugins={replyRehypePlugins}
                                     remarkRehypeOptions={replyRemarkRehypeOptions}
                                   />
                                 </ReplyCitablesContext.Provider>

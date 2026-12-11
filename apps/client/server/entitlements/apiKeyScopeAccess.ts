@@ -45,7 +45,6 @@ async function resolveAccess(
     getSettingByName('EnableHearth', { adminSettings: adminSettingsRepository }),
   ]);
   return {
-    hasOptiAccess: bypass || entitlements.includes('optihashi:pro'),
     hasOverwatchAccess: bypass || entitlements.includes('overwatch:pro'),
     hearthEnabled: isSettingEnabled(hearthSetting ?? settingsMap.EnableHearth?.defaultValue),
     bypass,

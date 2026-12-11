@@ -1,4 +1,4 @@
-import { isAbuseSuspensionReason, type ShadowDetectionItem } from '@bike4mind/common';
+import { isAbuseSuspensionCategory, isAbuseSuspensionReason, type ShadowDetectionItem } from '@bike4mind/common';
 import { shadowDetectionRepository } from '@bike4mind/database';
 import type { Logger } from '@bike4mind/observability';
 import type { AdminAuditWriter } from '@bike4mind/server-utils/utils/adminAudit';
@@ -12,6 +12,8 @@ export type AccountStatusChange = {
   isSuspended: boolean;
   /** The audited suspend or reinstate reason; absent when the update carried none. */
   reason: string | undefined;
+  /** The suspension's reason shown to the user (suspensionReasonCategory) after the update, if any. */
+  category?: string | null;
   /**
    * The reinstatement undoes the admin's own suspension (an Undo action): the grades that suspension
    * recorded are removed rather than replaced with legitimate_human.
@@ -23,8 +25,9 @@ export type AccountStatusChange = {
  * Grades the shadow detections naming an account an admin just suspended or reinstated, so the
  * Detections queue does not ask for a verdict an admin has already given (repository rules in
  * ShadowDetectionModel gradeForSuspension / gradeForReinstatement). A suspension counts only with an
- * abuse reason (isAbuseSuspensionReason). Each graded record gets the same audit entry a manual grade
- * does. An undone suspension removes its own grades instead (revertSuspensionGrades). Runs after the
+ * abuse reason (isAbuseSuspensionReason) or an abuse category (isAbuseSuspensionCategory), so the
+ * wording of the audit note alone cannot skip the grade. Each graded record gets the same audit entry a
+ * manual grade does. An undone suspension removes its own grades instead (revertSuspensionGrades). Runs after the
  * account change committed and never throws: grading must not undo it.
  */
 export async function gradeDetectionsForStatusChange(
@@ -34,7 +37,7 @@ export async function gradeDetectionsForStatusChange(
   const { userId, adminId, wasSuspended, isSuspended, reason } = change;
   const reverting = !isSuspended && change.undo === true;
   if (wasSuspended === isSuspended || !reason) return [];
-  if (isSuspended && !isAbuseSuspensionReason(reason)) return [];
+  if (isSuspended && !isAbuseSuspensionReason(reason) && !isAbuseSuspensionCategory(change.category)) return [];
 
   const input = {
     userId,

@@ -31,6 +31,8 @@ import {
   SessionResponseSchema,
   SESSION_RETENTION_MODES,
   INCLUDE_TEMPORARY_SESSIONS_OPTION,
+  ADMIN_ASSISTANT_SURFACE,
+  CREATION_RETAINED_ORIGIN_CHANNELS,
 } from '@bike4mind/common';
 import { softDeletePlugin, usableObjectIds } from '../../utils/mongo';
 import User from './UserModel';
@@ -545,9 +547,37 @@ export class SessionRepository extends BaseRepository<ISessionDocument> implemen
       .sort({ createdAt: -1, _id: -1 })
       .limit(1);
   }
-  async findExpiredTemporarySessionIds(createdBefore: Date, limit: number) {
+  /** The creation/closable split mirrors isClosableTemporarySession (@bike4mind/common). `excludeIds` lets one run page past sessions it could not erase. */
+  async findExpiredTemporarySessionIds(
+    {
+      createdBefore,
+      idleBefore,
+      closedBefore,
+      excludeIds = [],
+    }: { createdBefore: Date; idleBefore: Date; closedBefore: Date; excludeIds?: string[] },
+    limit: number
+  ) {
+    const retainedChannels = [...CREATION_RETAINED_ORIGIN_CHANNELS];
     const rows = await this.sessionModel
-      .find({ retentionMode: 'temporary', createdAt: { $lt: createdBefore }, legalHold: { $ne: true } }, { _id: 1 })
+      .find(
+        {
+          retentionMode: 'temporary',
+          legalHold: { $ne: true },
+          ...(excludeIds.length > 0 && { _id: { $nin: excludeIds } }),
+          $or: [
+            {
+              $or: [{ surface: ADMIN_ASSISTANT_SURFACE }, { 'origin.channel': { $in: retainedChannels } }],
+              createdAt: { $lt: createdBefore },
+            },
+            {
+              surface: { $ne: ADMIN_ASSISTANT_SURFACE },
+              'origin.channel': { $nin: retainedChannels },
+              $or: [{ deletedAt: { $lt: closedBefore } }, { deletedAt: null, updatedAt: { $lt: idleBefore } }],
+            },
+          ],
+        },
+        { _id: 1 }
+      )
       .setOptions({ includeDeleted: true, [INCLUDE_TEMPORARY_SESSIONS_OPTION]: true })
       .sort({ createdAt: 1 })
       .limit(limit)

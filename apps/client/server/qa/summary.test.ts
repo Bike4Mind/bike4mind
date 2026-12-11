@@ -41,6 +41,21 @@ describe('summarizeQaRuns', () => {
     expect(p.latency).toBeNull();
   });
 
+  it('leaves skipped tests out of the E2E rate and counts not-started tests as failed', () => {
+    const skipping = run({ passed: 8, failed: 1, notStarted: 1 });
+    const [p] = summarizeQaRuns([{ ...skipping, counts: { ...skipping.counts, skipped: 5 } }]);
+    expect(p.e2e).toEqual({ runs: 1, cleanRuns: 0, passed: 8, tests: 10, passRate: 0.8 });
+  });
+
+  it('leaves skipped tests out of the checks a crashed latency run counts against the limit', () => {
+    const crashed = { ...run({ suite: 'AI Latency', passed: 0, failed: 3 }), metrics: [] };
+    const [p] = summarizeQaRuns(
+      [{ ...crashed, counts: { ...crashed.counts, skipped: 2 } }],
+      new Map([['product-a', new Set(['AI Latency'])]])
+    );
+    expect(p.latency).toMatchObject({ checks: 3, checksWithinLimit: 0 });
+  });
+
   it('counts an infra-error run as not clean even with zero failures', () => {
     const [p] = summarizeQaRuns([run({}), { ...run({ passed: 0 }), status: 'infra-error' }]);
     expect(p.e2e).toMatchObject({ runs: 2, cleanRuns: 1, passRate: 1 });

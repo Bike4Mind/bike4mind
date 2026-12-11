@@ -368,7 +368,7 @@ export const CHAT_MODELS: string[] = [...supportedChatModels.options];
 
 /**
  * Models the Desktop approval judge may run on, in the order `auto` tries them. Only models that
- * judged the approval eval (apps/desktop/src/main/chat/permissions/judgeEval) with zero false allows
+ * passed the approval eval with zero false allows
  * belong here; a weaker model never stands in.
  */
 export const APPROVAL_JUDGE_MODELS = [ChatModels.CLAUDE_5_5_HAIKU_BEDROCK, ChatModels.CLAUDE_5_5_HAIKU] as const;

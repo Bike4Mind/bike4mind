@@ -317,6 +317,11 @@ export interface IModerationHit {
   source: ModerationHitSource;
   /** The quest whose prompt was flagged, when available. */
   questId?: string;
+  /**
+   * Whether the hit counts toward escalation (see `isModerationStrike` in the services package).
+   * Absent on hits recorded before the field existed; those count.
+   */
+  strike?: boolean;
 }
 
 /**
@@ -1177,6 +1182,16 @@ export interface SignupInvite {
   at: Date;
 }
 
+/** A user a lake digest may be sent to. */
+export interface LakeDigestRecipient {
+  id: string;
+  email: string;
+  isAdmin: boolean;
+  tags: string[];
+  lastCreditsPurchasedAt: Date | null;
+  serviceAccountOrganizationId: string | null;
+}
+
 export interface IUserRepository
   extends
     IBaseRepository<IUserDocument>,
@@ -1297,6 +1312,12 @@ export interface IUserRepository
   >;
   /** Active (non-soft-deleted), emailed users among `ids` - for a notification addressee resolver. */
   findActiveEmailsByIds: (ids: string[]) => Promise<Array<{ id: string; email: string }>>;
+  /**
+   * Users among `ids` a digest email may go to: not soft-deleted, no pending account deletion, a
+   * verified address. Carries the fields the entitlement and lake-access reads need, so the caller
+   * does not load each user again.
+   */
+  findDigestRecipientsByIds: (ids: string[]) => Promise<LakeDigestRecipient[]>;
   searchCollections: (
     userId: string,
     options: {

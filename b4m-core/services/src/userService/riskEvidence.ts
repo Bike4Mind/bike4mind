@@ -16,6 +16,7 @@ import {
   type RiskEvidenceTrigger,
 } from '@bike4mind/common';
 import type { Logger } from '@bike4mind/observability';
+import { anonymizingRelayOf } from './anonymizingRelays';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const MINUTE_MS = 60 * 1000;
@@ -92,9 +93,12 @@ function signupFacts(user: BuildableUser) {
       signupNetwork: missing<'signupNetwork'>('signup_request', 'not_captured'),
       edgeFingerprint: missing<'edgeFingerprint'>('signup_request', 'not_captured'),
       wafSignals: missing<'wafSignals'>('signup_request', 'not_captured'),
+      anonymizingRelay: missing<'anonymizingRelay'>('signup_request', 'not_captured'),
     };
   }
   const capture = { sampleCount: 1, latestAt: new Date(meta.capturedAt) };
+  // Matched at read time, so a list update reaches existing accounts on their next refresh.
+  const relay = anonymizingRelayOf(meta);
   return {
     signupNetwork: observed<'signupNetwork'>(
       'signup_request',
@@ -114,6 +118,10 @@ function signupFacts(user: BuildableUser) {
       typeof meta.wafAnonIp === 'boolean' && typeof meta.wafBotSignal === 'boolean'
         ? observed<'wafSignals'>('signup_request', { anonIp: meta.wafAnonIp, botSignal: meta.wafBotSignal }, capture)
         : missing<'wafSignals'>('signup_request', 'not_captured'),
+    anonymizingRelay:
+      meta.ip || meta.asn !== null
+        ? observed<'anonymizingRelay'>('signup_request', { relay: relay !== null, provider: relay }, capture)
+        : missing<'anonymizingRelay'>('signup_request', 'not_captured'),
   };
 }
 

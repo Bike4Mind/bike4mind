@@ -156,6 +156,55 @@ describe('SkillCatalog project trust', () => {
   });
 });
 
+/**
+ * The folders a running skill may read without asking (ChatService.resolveToolScope hands them to
+ * the read tools as read-only roots). Only an installed skill's own folder: never a flat command's
+ * whole commands folder, and never a project skill the trust gate withholds.
+ */
+describe('SkillCatalog readable directories', () => {
+  let base: string;
+  let project: string;
+  let claude: string;
+  let store: SkillCatalog;
+
+  async function writeSkill(root: string, name: string): Promise<string> {
+    const dir = join(root, name);
+    await mkdir(dir, { recursive: true });
+    await writeFile(join(dir, 'SKILL.md'), ['---', 'description: d', '---', '', 'Body.'].join('\n'), 'utf8');
+    return dir;
+  }
+
+  beforeEach(async () => {
+    base = await realpath(await mkdtemp(join(tmpdir(), 'b4m-skill-dirs-')));
+    project = join(base, 'repo');
+    claude = join(base, 'claude');
+    store = new SkillCatalog(new ProjectTrustStore(join(base, 'trust.json')), () => null, undefined, {
+      claudeConfigDirectory: () => claude,
+    });
+  });
+
+  afterEach(() => store.dispose());
+
+  it("lists each installed global skill's own folder, and not a flat command's folder", async () => {
+    const orchestrate = await writeSkill(join(claude, 'skills'), 'orchestrate');
+    const review = await writeSkill(join(claude, 'skills'), 'orchestrate-review');
+    await mkdir(join(claude, 'commands'), { recursive: true });
+    await writeFile(join(claude, 'commands', 'note.md'), 'A flat command.', 'utf8');
+
+    const directories = await store.readableDirectories(null);
+    expect(directories).toEqual(expect.arrayContaining([orchestrate, review]));
+    expect(directories).not.toContain(join(claude, 'commands'));
+    expect(directories).not.toContain(join(claude, 'skills'));
+  });
+
+  it("adds a project skill's folder only once the project is trusted", async () => {
+    const deploy = await writeSkill(join(project, '.claude', 'skills'), 'deploy');
+    await expect(store.readableDirectories(project)).resolves.not.toContain(deploy);
+    await store.setTrusted(project, true);
+    await expect(store.readableDirectories(project)).resolves.toContain(deploy);
+  });
+});
+
 describe('SkillCatalog cache', () => {
   let project: string;
   let store: SkillCatalog;

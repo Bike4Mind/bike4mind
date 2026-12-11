@@ -148,6 +148,85 @@ describe('settleJobHold with a run claim', () => {
   });
 });
 
+describe('settleJobHold per-key spend metering', () => {
+  const keySpend = () => ({
+    userApiKeys: {
+      findSpendState: vi.fn(async () => null),
+      incrementSpend: vi.fn(async () => undefined),
+    },
+    oauthGrants: {
+      findSpendState: vi.fn(async () => null),
+      incrementMonthlySpend: vi.fn(async () => undefined),
+    },
+  });
+
+  it("meters the charged amount against the job's API key after the settle", async () => {
+    const meter = keySpend();
+    const deps = { ...makeDeps(), keySpend: meter };
+    vi.mocked(deps.repository.recordSettlement).mockImplementation(async () => {
+      expect(meter.userApiKeys.incrementSpend).not.toHaveBeenCalled();
+    });
+    const charged = await settleJobHold(
+      job({ apiKeyId: 'key-1' }),
+      { credits: 120, entry, featureLabel: 'video generation' },
+      deps
+    );
+    expect(charged).toBe(120);
+    expect(meter.userApiKeys.incrementSpend).toHaveBeenCalledExactlyOnceWith('key-1', 120, expect.any(String));
+  });
+
+  it('meters what the hold settled, not what was asked for', async () => {
+    const meter = keySpend();
+    vi.mocked(settleCreditHold).mockResolvedValueOnce(80);
+    await settleJobHold(
+      job({ apiKeyId: 'key-1' }),
+      { credits: 120, entry, featureLabel: 'video generation' },
+      { ...makeDeps(), keySpend: meter }
+    );
+    expect(meter.userApiKeys.incrementSpend).toHaveBeenCalledWith('key-1', 80, expect.any(String));
+  });
+
+  it('does not meter a job with no API key', async () => {
+    const meter = keySpend();
+    await settleJobHold(
+      job(),
+      { credits: 120, entry, featureLabel: 'video generation' },
+      { ...makeDeps(), keySpend: meter }
+    );
+    expect(meter.userApiKeys.incrementSpend).not.toHaveBeenCalled();
+  });
+
+  it('does not meter a job that had no hold to settle', async () => {
+    const meter = keySpend();
+    await settleJobHold(
+      job({ apiKeyId: 'key-1', creditHold: undefined }),
+      { credits: 120, entry, featureLabel: 'video generation' },
+      { ...makeDeps(), keySpend: meter }
+    );
+    expect(meter.userApiKeys.incrementSpend).not.toHaveBeenCalled();
+  });
+
+  it('settles without metering when no meter is wired', async () => {
+    const charged = await settleJobHold(
+      job({ apiKeyId: 'key-1' }),
+      { credits: 120, entry, featureLabel: 'video generation' },
+      makeDeps()
+    );
+    expect(charged).toBe(120);
+  });
+
+  it('still returns the charge when the meter write fails', async () => {
+    const meter = keySpend();
+    meter.userApiKeys.incrementSpend.mockRejectedValueOnce(new Error('db down'));
+    const charged = await settleJobHold(
+      job({ apiKeyId: 'key-1' }),
+      { credits: 120, entry, featureLabel: 'video generation' },
+      { ...makeDeps(), keySpend: meter }
+    );
+    expect(charged).toBe(120);
+  });
+});
+
 describe('releaseJobHold with a run claim', () => {
   it('returns the whole claim with the hold', async () => {
     const budget = claimed();
@@ -165,9 +244,7 @@ describe('releaseJobHold with a run claim', () => {
     const failure = new Error('run store down');
     vi.mocked(budget.adapters.release).mockRejectedValue(failure);
     const deps = makeDeps(budget);
-    await expect(releaseJobHold(job({ run, runClaim: { runId: 'run-1', credits: 300 } }), deps)).rejects.toBe(
-      failure
-    );
+    await expect(releaseJobHold(job({ run, runClaim: { runId: 'run-1', credits: 300 } }), deps)).rejects.toBe(failure);
     expect(budget.adapters.transact).toHaveBeenCalledTimes(1);
     expect(budget.state.committedCredits).toBe(300);
   });

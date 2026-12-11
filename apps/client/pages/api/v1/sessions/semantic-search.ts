@@ -23,6 +23,8 @@ import {
 } from '@bike4mind/server-utils/billing/meterPlatformCompletion';
 import { resolveRequestBillingOrgId } from '@bike4mind/server-utils/billing/reserveRequestCredits';
 import { spendFreezeSubjectForRequest } from '@bike4mind/server-utils/billing/spendFreezeSubject';
+import { keySpendMeterDb } from '@bike4mind/server-utils/billing/keySpendMeter';
+import { assertKeyMonthlySpendWithinCapOnce } from '@bike4mind/services/billing/keyMonthlySpendCap';
 import { assertSpendNotFrozen } from '@bike4mind/services/creditService';
 import { type ContractRequest, nextRouteForContract } from '@server/middlewares/defineNextRoute';
 import {
@@ -125,6 +127,7 @@ const handler = nextRouteForContract(searchSessionsContract).post(
     await assertSpendNotFrozen(spendFreezeSubjectForRequest(req, billingOrgId ?? null), {
       db: { spendFreezes: spendFreezeRepository },
     });
+    await assertKeyMonthlySpendWithinCapOnce(req, req.apiKeyInfo?.keyId, keySpendMeterDb);
     // assertOwnerCanAfford's gate, inlined so the org read above is the only one.
     if (await isCreditsEnforced()) {
       if (billingOrg && creditService.isMemberAtOrOverCap(billingOrg, userId)) {

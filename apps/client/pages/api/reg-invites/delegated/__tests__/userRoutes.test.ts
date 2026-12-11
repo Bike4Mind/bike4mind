@@ -174,6 +174,13 @@ describe('GET /api/reg-invites/delegated/mine and assignments', () => {
     expect(res._getJSONData().data).toEqual([]);
   });
 
+  it('lists what a package grants, its entitlement keys after its tags', async () => {
+    h.assignments.listLiveForUser.mockResolvedValue([{ id: 'as1', grantPackageId: 'pk1', pendingCap: 3 }]);
+    h.packages.findById.mockResolvedValue({ ...PKG, tags: ['cohort'], entitlements: ['partner:pro'] });
+    const { res } = await call(assignmentsHandler);
+    expect(res._getJSONData().data[0].package.tags).toEqual(['cohort', 'partner:pro']);
+  });
+
   it('lists only live assignments on active packages', async () => {
     h.assignments.listLiveForUser.mockResolvedValue([
       { id: 'as1', grantPackageId: 'pk1', pendingCap: 3 },

@@ -25,7 +25,6 @@ const ACME_READ: PremiumApiKeyScope = {
 };
 
 const access = (overrides: Partial<ApiKeyScopeAccess> = {}): ApiKeyScopeAccess => ({
-  hasOptiAccess: false,
   hasOverwatchAccess: false,
   hearthEnabled: false,
   bypass: false,

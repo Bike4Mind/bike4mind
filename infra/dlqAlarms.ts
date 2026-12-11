@@ -97,6 +97,7 @@ import { detectionClearCaseDigestDeadLetter } from './detectionClearCaseDigestDe
 import { spendMonitorDeadLetter } from './spendMonitorDeadLetter';
 import { signupGrantHeldReleaseDeadLetter } from './signupGrantHeldReleaseDeadLetter';
 import { accountDeletionSweepDeadLetter } from './accountDeletionSweepDeadLetter';
+import { lakeDigestDeadLetter } from './lakeDigestDeadLetter';
 import { organizationRetentionDeadLetter } from './organizationRetention';
 import { dataRetentionEnforcementDeadLetter } from './dataRetentionEnforcement';
 import { revenueSnapshotDeadLetter } from './revenueSnapshotDeadLetter';
@@ -105,7 +106,6 @@ import { imageModerationReviewSweepDeadLetter } from './imageModerationReviewSwe
 import { dlqTriageSweepDeadLetter } from './dlqTriageSweepDeadLetter';
 import { dlqTriageEvidencePermissions, dlqTriagePermissions, dlqTriageRoleNames } from './dlqTriagePermissions';
 import { refusedRequestRuleName, type RefusedRequestRuleKind } from './refusedRequestRules';
-import { cloudSecurityScanDeadLetter } from './cloudScanDeadLetter';
 import { callableFunctionRuntime, createCallableFunctionRuntimeAlarms } from './callableFunctionRuntime';
 import { serviceHealthAlarmTopic } from './serviceHealthAlarms';
 
@@ -767,6 +767,15 @@ if (isMonitoredStage) {
     });
   }
 
+  if (lakeDigestDeadLetter) {
+    createDlqAlarms({
+      label: 'lake-digest',
+      displayName: 'Lake Digest',
+      application: 'DataLakes',
+      queue: lakeDigestDeadLetter.queue,
+    });
+  }
+
   if (organizationRetentionDeadLetter) {
     createDlqAlarms({
       label: 'organization-retention',
@@ -784,13 +793,6 @@ if (isMonitoredStage) {
       queue: dataRetentionEnforcementDeadLetter.queue,
     });
   }
-
-  createDlqAlarms({
-    label: 'cloud-security-scan',
-    displayName: 'Cloud Security Scan',
-    application: 'Security',
-    queue: cloudSecurityScanDeadLetter.queue,
-  });
 
   // S3 invokes the Lambda directly; the registry exposes this DLQ without a replay destination.
   createDlqAlarms({

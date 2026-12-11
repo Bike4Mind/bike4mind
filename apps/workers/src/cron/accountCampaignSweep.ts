@@ -36,6 +36,7 @@ import {
 } from '@workers/security/autoContainment/deviceLink';
 import { gradeStaleSignupBursts, liveStaleDetectionGradeDeps } from '@workers/security/shadowDetectionAutoGrade';
 import { systemAuditWriter } from '@workers/utils/systemAuditWriter';
+import { liveFastKeyFarmingDeps, sweepFastKeyFarming } from '@workers/security/fastKeyFarming';
 
 const AUTO_GRADE_ACTOR = 'shadow-detection-auto-grade';
 const AUTO_GRADE_DEFAULT_DAYS = 7;
@@ -187,9 +188,19 @@ export async function handler(_event: unknown, context: Context) {
     logger.warn('Device-link sweep stopped before recording all linked accounts', { skipped: deviceLinks.skipped });
   }
 
+  // Shadow-only single-account signal (security/fastKeyFarming.ts): records detections, acts on no account.
+  const fastKeys = await sweepFastKeyFarming({
+    now: new Date(),
+    deps: liveFastKeyFarmingDeps(),
+    shouldStop: () => context.getRemainingTimeInMillis() < STOP_MARGIN_MS,
+    onError: (userId, error) => logger.error('Fast-key farming detection failed', { userId, error: String(error) }),
+  });
+  logger.log('Fast-key farming sweep finished', fastKeys);
+
   // Thrown after the whole run so one bad group cannot starve the rest, but the invocation still fails.
   if (report.failed > 0) throw new Error(`Account campaign sweep failed to record ${report.failed} group(s)`);
   if (deviceLinks.failed > 0) throw new Error(`Device-link sweep failed to record ${deviceLinks.failed} account(s)`);
+  if (fastKeys.failed > 0) throw new Error(`Fast-key farming sweep failed for ${fastKeys.failed} account(s)`);
   if (deviceLinks.assessFailed > 0) {
     throw new Error(`Device-link sweep recorded but failed to assess ${deviceLinks.assessFailed} account(s)`);
   }

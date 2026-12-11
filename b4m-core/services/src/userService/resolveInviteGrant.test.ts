@@ -88,6 +88,20 @@ describe('resolveInviteGrant', () => {
     expect(grant.pendingCreditGrant).toBe(250);
   });
 
+  it('adds the package entitlement keys to the tags and to the package-only tags', async () => {
+    findById.mockResolvedValue(pkg({ entitlements: ['partner:pro'] }));
+
+    const grant = await resolveInviteGrant(
+      resolved({ grantPackageId: 'pkg-1', tags: ['cohort'] }),
+      'CODE',
+      'ivy@example.com',
+      adapters()
+    );
+
+    expect(grant.tags).toEqual(['cohort', 'partner', 'partner:pro']);
+    expect(grant.packageTags).toEqual(['partner', 'partner:pro']);
+  });
+
   it('returns the invite landing over the package landing, and the package landing alone otherwise', async () => {
     findById.mockResolvedValue(pkg({ landingPath: '/from/package' }));
 

@@ -1306,36 +1306,36 @@ renderer drop both workarounds above and cut roughly a megabyte.
 
 ## Standing permission rules
 
-"Approve for me" and "Full access" ask before a shell command Desktop cannot parse or fully follow.
-Known-safe Git forms retain their proved ref-change exception. Readable outbound calls and commands
-that follow web, MCP, browser or skill content run: Approve for me only stops for the specific reasons listed above
-(writes outside the shared folders, protected settings, `.env` reads, repeated calls), plus calls whose
-question is whether the user meant them: an MCP tool its server does not mark read-only and whose name
-does not only read (`get_`, `list_`, `search`...), an HTTP request with a body or a write method to a
-host other than this computer, a comment, review, close or reopen on an issue or pull request, a broad
-container prune, a package fetched and run (`pnpm dlx`, `npx pkg@version`), and discarding uncommitted
-changes (`git restore`, `git reset --hard`). Merging a pull request, deleting container volumes and an
-MCP tool whose name deletes ask in every mode, Full access included. Explicit user
+"Approve for me" runs a call unasked unless one of these holds it, in this order: a deny rule (blocked);
+a hard-floor item, which asks every time and no rule or saved answer can cover (deleting outside the
+shared folders, `git clean`, publishing, a force-push to a shared branch, a remote delete, credentials
+sent off this computer, writing `.env`, printing the whole environment, merging a pull request, deleting
+container volumes, protected or unresolved settings and folders, WSL reaches, an irreversible action);
+a user ask rule; the same effectful call three times in a row; a request to run outside the sandbox; and a site you are
+signed in to, which asks once per site per chat unless a message you typed in this chat's composer names it (by address, or a well-known name such as GitHub) or a saved "Always allow this site" rule covers it. Everything else runs, including a command Desktop cannot
+parse or fully follow, a `.env` read, signed git and outbound calls. A command Desktop cannot parse still gets the floor and
+your ask rules applied to the text of each part, and a deny rule that names only a part asks. No AI check is consulted. Explicit user
 permission rules retain precedence. Unless the sandbox setting below is on, commands run as the user
-without an OS sandbox, so these checks are not filesystem confinement.
+with only a small write-deny guard, so these checks are not filesystem confinement.
 
-On Canary builds an AI check (the approval judge) settles some of those stops in Approve for me: a
-call no rule, hard-floor item or loop holds, such as a `.env` read or a command Desktop cannot
-follow, runs unasked when the check allows it, and shows the card when the check is unsure, fails or
-times out. Stable builds keep it off. `B4M_DESKTOP_APPROVAL_JUDGE` (`off`, `shadow`
-or `on`) overrides the default. After 2 refusals or more than 20 allows in one turn, the check is
-skipped and every such call asks until the next user message. The check's model comes from the admin
-setting "Desktop Approval Judge Model" (default `auto`: Haiku 5.5 on Bedrock, then direct). A chosen
-model the server does not offer makes those calls ask. Desktop reads the setting once per environment,
-so a change takes effect after a restart.
+"Full access" is a separate mode: it runs what "Approve for me" runs, including a run outside the sandbox
+and a site you are signed in to, and asks only for the hard floor and ask rules. Unless the sandbox setting below is on, commands
+run as the user with only a small write-deny guard, so these checks are not filesystem confinement.
 
-On macOS, Settings -> Permissions -> "Run commands in a sandbox" (off by default) runs each shell
-command under `sandbox-exec`. The command can write only in the shared folders, their git folders and
+On macOS, Settings -> Permissions -> "Run commands in a sandbox" is Default, On or Off. Default is on in
+Approve for me and off in Ask and Full access; an explicit On or Off wins in every mode. When on, each shell
+command runs under `sandbox-exec`. The command can write only in the shared folders, their git folders and
 temp, git hooks and config stay read-only, and it reaches no other computer (loopback stays open).
 With the setting on, Approve for me no longer asks about commands Desktop cannot follow, except git it
 cannot read. A command that needs the network runs outside the sandbox under the rules above. The
 model can ask to run a command outside with `unsandboxed: true`; that always asks, in every mode and
 whatever allow rules match, and is never remembered.
+
+Every command that runs outside the full sandbox still runs under a small write-deny guard profile:
+it cannot write Desktop's own data, its permission and hook files, or the Claude settings files, and has
+no read, network or folder limits. Programs that start an OS sandbox of their own (`swift build`, `swift test`, `swift run`, `swift package`,
+`xcodebuild`, `nix build` commands, `nix-build`, `nix-env`, `nix-store`, `darwin-rebuild`, `home-manager`,
+`bazel`, `bazelisk`) run with no profile when every part of the call is one of them.
 
 Credit-spending tools follow the selected mode rather than a separate confirmation gate; spawn depth and concurrency
 limits remain. Protected paths and irreversible actions keep their own checks. Imported-cookie page content needs consent
@@ -1360,7 +1360,8 @@ audit synchronization failures are logged and do not undo completed permission c
 
 Open Settings -> Permissions to add allow, ask, or deny rules for every project or one
 project. Rules use Claude Code syntax, for example `Bash(git status:*)`,
-`Read(~/notes/**)`, and `WebFetch(domain:docs.example.com)`. Deny takes precedence over
+`Read(~/notes/**)`, and `WebFetch(domain:docs.example.com)`; `BrowserSite(domain:mail.example.com)`
+is Desktop's own rule for a signed-in site: a Claude Code file cannot grant it as an allow, though its ask and deny still apply. Deny takes precedence over
 ask, and ask over allow. A shell command needs an allow for every subcommand.
 Native tool rules such as `request_directory` also apply to interactive tools:
 a deny refuses the call, while an allow still requires the tool's interactive response.
@@ -1373,7 +1374,7 @@ spelled another way (`$X` or `${X}`), in the same folder; any other change asks 
 answers waiting cards those rules cover. For web fetches, both buttons cover every site;
 the saved rule is `WebFetch`.
 Use a `WebFetch(domain:...)` rule in Settings for a narrower persistent allow.
-Irreversible calls cannot save a standing allow. Browser cards cannot save a rule.
+Irreversible calls cannot save a standing allow. A signed-in-site card's second button reads "Always allow this site" and saves `BrowserSite(domain:<host>)` for that one host; every other browser card saves no rule.
 Settings also shows imported Claude Code sources read-only. Turn off "Use them here"
 to stop importing them. An untrusted
 project contributes ask and deny rules, but cannot grant itself an allow.

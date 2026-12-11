@@ -13,6 +13,7 @@ import {
   userRepository,
 } from '@bike4mind/database';
 import { apiKeyService, recordOperationalUsage } from '@bike4mind/services';
+import { keySpendMeterDb } from '@bike4mind/server-utils/billing/keySpendMeter';
 import { BadRequestError, getSettingsByNames } from '@bike4mind/utils';
 import { getAvailableModels, getLlmByModel } from '@bike4mind/llm-adapters';
 import {
@@ -242,6 +243,7 @@ const handler = baseApi()
                   creditTransactions: creditTransactionRepository,
                   users: userRepository,
                   organizations: organizationRepository,
+                  keySpend: keySpendMeterDb,
                 },
                 logger: req.logger,
               }

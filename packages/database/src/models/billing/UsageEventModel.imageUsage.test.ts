@@ -154,6 +154,10 @@ async function legacyGeneration(options: { failStorage?: boolean } = {}) {
     creditHolds,
     db: {
       spendFreezes: { findActiveForSubject: async () => null },
+      keySpend: {
+        userApiKeys: { findSpendState: async () => null, incrementSpend: async () => undefined },
+        oauthGrants: { findSpendState: async () => null, incrementMonthlySpend: async () => undefined },
+      },
       quests: {
         findById: async () => quest,
         update: vi.fn(),

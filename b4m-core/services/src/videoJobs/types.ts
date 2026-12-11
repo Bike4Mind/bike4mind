@@ -16,6 +16,7 @@ import type {
 import type { Logger } from '@bike4mind/observability';
 import type { VideoProviderRegistry } from '@bike4mind/utils/videoProviders';
 import type { CreditHoldAdapters } from '../creditService/creditHold';
+import type { KeySpendMeterDb } from '../billing/keyMonthlySpendCap';
 import type { GenerationJobEngine } from '../generationJobs/engine';
 import type { RunBudgetAdapters } from '../generationJobs/types';
 import type { SaveGeneratedAssetResult } from '../generatedAssets';
@@ -66,6 +67,8 @@ export type VideoJobDeps = {
   /** Claims and releases a job's share of a completion run's budget; required to create a job with a `run`. */
   runBudget?: RunBudgetAdapters;
   now(): Date;
+  /** Per-key monthly spend cap and meter (billing/keyMonthlySpendCap.ts); see createJob.ts and settlement.ts. */
+  keySpend?: KeySpendMeterDb;
   logger: Logger;
 };
 

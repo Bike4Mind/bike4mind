@@ -1,10 +1,12 @@
+import { randomUUID } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { mkdtemp, realpath, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
 import type { AuthenticatedApiClient } from '@bike4mind/client-auth';
-import type { ChatApprovalMode, ChatStreamEvent, ChatToolCall } from '@shared/chat';
+import { RUN_HERE_PREAMBLE } from '@shared/runHere';
+import type { ChatApprovalMode, ChatMessage, ChatStreamEvent, ChatToolCall } from '@shared/chat';
 import type { PermissionList } from '@shared/permissions';
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 import { ChatService } from './ChatService';
@@ -13,12 +15,36 @@ import { CapabilityLedger } from './capabilities/CapabilityLedger';
 import { revokeSessionCapability } from './capabilities/approvalCapabilities';
 import type { ApprovalLogEntry } from './permissions/ApprovalLog';
 import { summarizeApprovals } from './permissions/approvalSummary';
+import { APPROVAL_REASON_CODES } from './permissions/approvalReasons';
+import { CRITICALITY } from './permissions/criticalAsks';
 import { PermissionRuleSet, compileRule, parseRule, type CompiledRule, type RuleSource } from './permissions/rules';
 import type { AccessStore } from './tools/AccessStore';
-import { JudgeBreaker } from './permissions/judgeBreaker';
 import { ApprovalGate } from './tools/ApprovalGate';
 import { bashExecute } from './tools/shellTools';
 import * as shellScanner from './tools/shellScan';
+import type { BrowserPage, BrowserProvider } from './tools/types';
+
+const signedInPage = {
+  currentUrl: () => 'about:blank',
+  frameUrls: () => [],
+  navigate: async (url: string) => ({ url, title: 'Mail' }),
+  snapshot: async () => ({
+    url: 'https://mail.example.com/',
+    title: 'Mail',
+    text: '[1] button "Add"',
+    truncated: false,
+  }),
+  drainEvents: () => [],
+  settle: async () => undefined,
+  close: async () => undefined,
+  stop: () => undefined,
+} as unknown as BrowserPage;
+
+const host = vi.hoisted(() => ({ shellSandbox: false }));
+vi.mock('./tools/sandbox', async importOriginal => ({
+  ...(await importOriginal<typeof import('./tools/sandbox')>()),
+  sandboxAvailable: () => true,
+}));
 
 vi.mock('../git/hostGitArgs', async importOriginal =>
   (await import('./plainFolderGit.testHelper')).skipGitOutsideRepositories(await importOriginal())
@@ -32,12 +58,13 @@ const CLAUDE_CODE_USER: RuleSource = { id: 'cc-user', label: 'Claude Code user',
 
 function ruleSet(
   lists: Partial<Record<PermissionList, string[]>>,
-  source: RuleSource = CLAUDE_CODE_USER
+  source: RuleSource = CLAUDE_CODE_USER,
+  native = true
 ): PermissionRuleSet {
   const compiled: CompiledRule[] = [];
   for (const [list, texts] of Object.entries(lists) as [PermissionList, string[]][]) {
     for (const text of texts) {
-      const parsed = parseRule(text, { native: true });
+      const parsed = parseRule(text, { native, list: list as PermissionList });
       if (!parsed.ok) throw new Error(parsed.reason);
       const rule = compileRule(parsed.rule, list, source, { home: '/nowhere', root: null, cwd: null });
       if (rule) compiled.push(rule);
@@ -114,10 +141,22 @@ describe('ChatService approval record', () => {
         }) as unknown as AuthenticatedApiClient,
       getEnvironmentUrl: () => 'http://localhost:3000',
       emit: event => testEvents.push(event),
+      shellSandbox: async () => host.shellSandbox,
+      browser: {
+        context: () => ({
+          page: async () => signedInPage,
+          tabs: () => [],
+          newTab: async () => signedInPage,
+          keepScreenshot: () => undefined,
+          usesImportedCookies: (url: string) => new URL(url).hostname === 'mail.example.com',
+        }),
+        closeSession: async () => undefined,
+      } as unknown as BrowserProvider,
     });
   });
 
   afterEach(() => {
+    host.shellSandbox = false;
     service.dispose();
     for (const stream of streams) stream.end();
     vi.restoreAllMocks();
@@ -235,19 +274,17 @@ describe('ChatService approval record', () => {
     useTool(streams[1], 'c2', command);
   }
 
-  it.each(['auto', 'full'] as const)('does not reuse an unsigned chat allowance for signing in %s', async mode => {
-    await signAfterAllowance(mode);
-    const second = await vi.waitUntil(() => calls('c2', 'awaiting-approval')[0] ?? calls('c2', 'done')[0], {
-      timeout: 5000,
-      interval: 10,
-    });
-    expect(second.status).toBe('awaiting-approval');
-    expect(second.approvalDetail).toContain('commit.gpgsign');
-    expect(second.approvalOnceOnly).toBe(true);
-    expect(bashExecute.run).toHaveBeenCalledTimes(1);
-    approvals.resolve(second.approvalId!, { decision: 'once' });
-    const done = await awaitCall('c2', 'done');
-    expect(done.approval?.decidedBy).toEqual({ kind: 'user', answer: 'once' });
+  it('runs a signing commit in auto without asking, whatever the chat allowance covered', async () => {
+    await signAfterAllowance('auto');
+    const second = await awaitCall('c2', 'done');
+    expect(second.approval).toMatchObject({ outcome: 'allowed', asked: false });
+    expect(bashExecute.run).toHaveBeenCalledTimes(2);
+  });
+
+  it('runs a signing commit in full without asking, whatever the chat allowance covered', async () => {
+    await signAfterAllowance('full');
+    const second = await awaitCall('c2', 'done');
+    expect(second.approval).toMatchObject({ outcome: 'allowed', asked: false });
     expect(bashExecute.run).toHaveBeenCalledTimes(2);
   });
 
@@ -323,15 +360,6 @@ describe('ChatService approval record', () => {
       /^The user declined to run this and said: just push, no PR x+\nDo not run it again; follow their note\.$/
     );
     expect(denied.error!.length).toBeLessThan(600);
-  });
-
-  it('hands the breaker the batch a denial came from', async () => {
-    const recordDenial = vi.spyOn(JudgeBreaker.prototype, 'recordDenial');
-    const sessionId = await run('ask', 'touch made.txt');
-    const asked = await awaitCall('c1', 'awaiting-approval');
-    approvals.resolve(asked.approvalId!, { decision: 'deny', batch: 'b1' });
-    await awaitCall('c1', 'denied');
-    expect(recordDenial).toHaveBeenCalledExactlyOnceWith(sessionId, expect.any(String), 'b1');
   });
 
   it('records a stop as closing the card, not as the user declining', async () => {
@@ -478,18 +506,17 @@ describe('ChatService approval record', () => {
       expect(entry.approval.askedBecause).toContain('Reaches a location Desktop protects');
     });
 
-    it('names why it asked about a command Desktop could not read, on the card too', async () => {
+    it('runs a command Desktop could not read without asking in full', async () => {
       vi.spyOn(shellScanner, 'scanShell').mockResolvedValue(null);
       await run('full', 'ls notes.txt');
-      const { card, entry } = await askedAndLogged('c1');
-      expect(card.approvalDetail).toContain('Could not read this command');
-      expect(entry.approval.askedBecause).toContain('Could not read this command');
-      expect(entry.approval.askedBecause).toContain('This tool asks in every mode. Tool checks:');
+      const done = await awaitCall('c1', 'done');
+      expect(done.approval).toMatchObject({ outcome: 'allowed', asked: false });
+      expect(calls('c1', 'awaiting-approval')).toHaveLength(0);
     });
 
-    it.each(['ask', 'auto'] as const)('adds no Full access reason in %s mode', async mode => {
+    it('adds no Full access reason in ask mode', async () => {
       vi.spyOn(shellScanner, 'scanShell').mockResolvedValue(null);
-      await run(mode, 'ls notes.txt');
+      await run('ask', 'ls notes.txt');
       const { card, entry } = await askedAndLogged('c1');
       expect(card.approvalDetail).not.toContain('Could not read this command');
       expect(entry.approval.askedBecause ?? '').not.toContain('Full access');
@@ -539,14 +566,6 @@ describe('ChatService approval record', () => {
       expect(summarizeApprovals([entry]).reasons).toContainEqual({ reason: 'protected-location', count: 1 });
     });
 
-    it('records why a command Desktop could not read was asked in Approve for me', async () => {
-      vi.spyOn(shellScanner, 'scanShell').mockResolvedValue(null);
-      await run('auto', 'ls notes.txt');
-      const { entry } = await askedAndLogged('c1');
-      expect(entry.approval.askedBecause).toContain('Asked in Approve for me because:');
-      expect(entry.approval.askedBecause).toContain('Could not read this command');
-    });
-
     it('records Ask mode as the reason for a call nothing else stopped', async () => {
       await run('ask', 'touch made.txt');
       const { entry } = await askedAndLogged('c1');
@@ -555,19 +574,30 @@ describe('ChatService approval record', () => {
       expect(summarizeApprovals([entry]).reasons).toContainEqual({ reason: 'ask-mode', count: 1 });
     });
 
-    it('codes a command the scan could not follow that stopped Approve for me', async () => {
+    it('codes a command the scan could not follow that Approve for me ran unasked', async () => {
       await run('auto', '$CMD');
-      const { entry } = await askedAndLogged('c1');
-      expect(entry.askedFor).toContain('unfollowable');
-      expect(entry.reasonCodes).toContain('unfollowable');
+      await vi.waitUntil(() => logged.length === 1, { timeout: 5000, interval: 5 });
+      expect(logged[0].approval.asked).toBe(false);
+      expect(logged[0].askedFor).toBeUndefined();
+      expect(logged[0].reasonCodes).toContain('unfollowable');
     });
 
-    it('codes a command the scan could not read that stopped Approve for me', async () => {
+    it('codes a command the scan could not read that Approve for me ran unasked', async () => {
       vi.spyOn(shellScanner, 'scanShell').mockResolvedValue(null);
       await run('auto', 'ls notes.txt');
+      await vi.waitUntil(() => logged.length === 1, { timeout: 5000, interval: 5 });
+      expect(logged[0].approval.asked).toBe(false);
+      expect(logged[0].askedFor).toBeUndefined();
+      expect(logged[0].reasonCodes).toEqual(['unreadable']);
+    });
+
+    // The loop guard still stops Approve for me for a call made a third time in a row; ChatService.loop.test.ts covers it.
+
+    it('logs an ask rule beside the reason codes', async () => {
+      rules = ruleSet({ ask: ['Bash(touch:*)'] });
+      await run('auto', 'touch made.txt');
       const { entry } = await askedAndLogged('c1');
-      expect(entry.askedFor).toEqual(['unreadable']);
-      expect(entry.reasonCodes).toEqual(['unreadable']);
+      expect(entry.askedFor).toEqual(['ask-rule']);
     });
 
     it('codes the loop guard for the same call made a third time in a row', async () => {
@@ -591,27 +621,314 @@ describe('ChatService approval record', () => {
       expect(entry.approval.askedBecause).toContain('repeated');
     });
 
-    it('logs an ask rule beside the reason codes', async () => {
-      rules = ruleSet({ ask: ['Bash(touch:*)'] });
-      await run('auto', 'touch made.txt');
-      const { entry } = await askedAndLogged('c1');
-      expect(entry.askedFor).toEqual(['ask-rule']);
+    /**
+     * The `asks` class of criticalAsks.ts, driven through the real decision: each code has a call that Approve
+     * for me asks about for that code, and a code added to the class fails here until it has one. `interactive`
+     * is the one exception: a tool that asks by design is answered on its own card, never by the approval path.
+     */
+    const ASKS_IN_AUTO: Readonly<Record<string, () => Promise<string>>> = {
+      'ask-rule': async () => {
+        rules = ruleSet({ ask: ['Bash(touch:*)'] });
+        await run('auto', 'touch made.txt');
+        return 'c1';
+      },
+      'sandbox-escape': async () => {
+        host.shellSandbox = true;
+        const created = await service.createSession();
+        await service.setApprovalMode(created.id, 'auto');
+        await service.send(created.id, 'go');
+        await vi.waitUntil(() => streams.length === 1, { timeout: 5000, interval: 5 });
+        streams[0].write(
+          frame({
+            type: 'tool_use',
+            tools: [
+              {
+                id: 'c1',
+                name: 'bash_execute',
+                arguments: JSON.stringify({ command: 'wc -l notes.txt', cwd: root, unsandboxed: true }),
+              },
+            ],
+          })
+        );
+        streams[0].write(frame('[DONE]'));
+        return 'c1';
+      },
+      'signed-in-site': async () => {
+        const created = await service.createSession();
+        await service.setApprovalMode(created.id, 'auto');
+        await service.send(created.id, 'go');
+        await vi.waitUntil(() => streams.length === 1, { timeout: 5000, interval: 5 });
+        streams[0].write(
+          frame({
+            type: 'tool_use',
+            tools: [
+              { id: 'c1', name: 'browser_navigate', arguments: JSON.stringify({ url: 'https://mail.example.com/' }) },
+            ],
+          })
+        );
+        streams[0].write(frame('[DONE]'));
+        return 'c1';
+      },
+      loop: async () => {
+        const created = await service.createSession();
+        await service.setApprovalMode(created.id, 'auto');
+        await service.send(created.id, 'go');
+        await vi.waitUntil(() => streams.length === 1, { timeout: 5000, interval: 5 });
+        streams[0].write(
+          frame({
+            type: 'tool_use',
+            tools: ['c1', 'c2', 'c3'].map(id => ({
+              id,
+              name: 'bash_execute',
+              arguments: JSON.stringify({ command: 'touch again.txt', cwd: root }),
+            })),
+          })
+        );
+        streams[0].write(frame('[DONE]'));
+        return 'c3';
+      },
+    };
+
+    it('has a driven call for every code the critical table classes as asks', () => {
+      const asks = APPROVAL_REASON_CODES.filter(code => CRITICALITY[code] === 'asks' && code !== 'interactive');
+      expect(Object.keys(ASKS_IN_AUTO).sort()).toEqual([...asks].sort());
     });
 
-    it('leaves context-only codes out of askedFor when another check stopped Approve for me', async () => {
-      await run('auto', 'git bisect run ./check.sh; curl -d x https://example.com');
+    it.each(Object.keys(ASKS_IN_AUTO))(
+      'asks in Approve for me for %s, and for no code the table says runs',
+      async code => {
+        const id = await ASKS_IN_AUTO[code]();
+        const { entry } = await askedAndLogged(id);
+        expect(entry.askedFor).toContain(code);
+        expect((entry.askedFor ?? []).filter(each => CRITICALITY[each] === 'runs')).toEqual([]);
+      }
+    );
+
+    /** browser_navigate calls to the signed-in test site, after the user typed `said` in a fresh chat. */
+    async function openSignedInSite(
+      mode: ChatApprovalMode,
+      said: string,
+      ids: string[] = ['c1'],
+      existing?: { id: string },
+      typedText: string | undefined = said
+    ): Promise<void> {
+      const index = streams.length;
+      const created = existing ?? (await service.createSession());
+      await service.setApprovalMode(created.id, mode);
+      await service.send(created.id, said, [], typedText === undefined ? {} : { typedText });
+      await vi.waitUntil(() => streams.length === index + 1, { timeout: 5000, interval: 5 });
+      streams[index].write(
+        frame({
+          type: 'tool_use',
+          tools: ids.map(id => ({
+            id,
+            name: 'browser_navigate',
+            arguments: JSON.stringify({ url: 'https://mail.example.com/' }),
+          })),
+        })
+      );
+      streams[index].write(frame('[DONE]'));
+    }
+
+    const NAMED = 'check the inbox at mail.example.com';
+
+    it('opens a signed-in site the user typed the address of without a card in Approve for me, and records the host', async () => {
+      await openSignedInSite('auto', NAMED);
+      const done = await awaitCall('c1', 'done');
+      expect(calls('c1', 'awaiting-approval')).toHaveLength(0);
+      expect(done.approval?.decidedBy).toEqual({ kind: 'named-site', host: 'mail.example.com' });
+      expect(done.approval?.asked).toBe(false);
+    });
+
+    it('asks for a signed-in site the user never named', async () => {
+      await openSignedInSite('auto', 'check the inbox');
+      await awaitCall('c1', 'awaiting-approval');
+    });
+
+    /** A user-role message written straight to the store, as a source other than the composer would. */
+    const stored = (content: string, extra: Partial<ChatMessage> = {}): ChatMessage =>
+      ({ id: randomUUID(), role: 'user', content, createdAt: new Date().toISOString(), ...extra }) as ChatMessage;
+
+    const NAMING = 'open mail.example.com';
+    const relay = { fromSessionId: 'other', fromTitle: 'Other', hops: 1 };
+    // Messages stored with another flag set that refuse the site even when `typedText` is present, and one
+    // stored with no `typedText` (as before the field existed). Loop and imported messages are built by their
+    // real paths in ChatService.loop.test and claudeImport.test.
+    it.each<[string, Partial<ChatMessage>, string]>([
+      ['a message with no typedText, as stored before the field existed', {}, NAMING],
+      ['a seed brief', { typedText: NAMING, seed: true }, NAMING],
+      ['a relay', { typedText: NAMING, system: true, relay }, NAMING],
+      [
+        'an automatic turn',
+        { typedText: NAMING, system: true, automatic: { kind: 'background-exit', processIds: [], summary: 's' } },
+        NAMING,
+      ],
+      ['a run-here suggestion', { typedText: NAMING }, `${RUN_HERE_PREAMBLE}\n\n${NAMING}`],
+      ['a skill body', { typedText: NAMING, skill: { name: 's' } as ChatMessage['skill'] }, NAMING],
+    ])('asks when only %s names the site', async (_source, extra, content) => {
+      const created = await service.createSession();
+      await store.appendMessage(created.id, stored(content, extra));
+      await openSignedInSite('auto', 'check the inbox', ['c1'], created, undefined);
+      await awaitCall('c1', 'awaiting-approval');
+    });
+
+    it('asks when only the quote above a composer message names the site, and runs when the typed part does', async () => {
+      const quoted = (typed: string) => `Regarding:\n> ${NAMING}\n\n${typed}`;
+      await openSignedInSite('auto', quoted('check the inbox'), ['c1'], undefined, 'check the inbox');
+      await awaitCall('c1', 'awaiting-approval');
+      await openSignedInSite('auto', quoted(NAMING), ['c2'], undefined, NAMING);
+      expect((await awaitCall('c2', 'done')).approval?.decidedBy).toEqual({
+        kind: 'named-site',
+        host: 'mail.example.com',
+      });
+    });
+
+    it('runs when a composer message names the site', async () => {
+      await openSignedInSite('auto', NAMED);
+      const done = await awaitCall('c1', 'done');
+      expect(done.approval?.decidedBy).toEqual({ kind: 'named-site', host: 'mail.example.com' });
+    });
+
+    it('asks when only the title of a mentioned session names the site, and runs when the typed words do', async () => {
+      const mention = `@[Notes on mail.example.com](session:aaaaaaaa-0000-4000-8000-000000000001)`;
+      await openSignedInSite('auto', `see ${mention}`, ['c1']);
+      await awaitCall('c1', 'awaiting-approval');
+      await openSignedInSite('auto', `see ${mention} and ${NAMING}`, ['c2']);
+      await awaitCall('c2', 'done');
+    });
+
+    it('stores no typed part when the text does not carry it, or when it is empty', async () => {
+      const claimed = await service.createSession();
+      await service.send(claimed.id, 'hello', [], { typedText: 'open mail.example.com' });
+      await vi.waitUntil(() => streams.length >= 1, { timeout: 5000, interval: 5 });
+      const empty = await service.createSession();
+      await service.send(empty.id, 'hello', [], { typedText: '  ' });
+      await vi.waitUntil(() => streams.length >= 2, { timeout: 5000, interval: 5 });
+      const firstUser = async (id: string) => (await store.get(id))?.messages.find(message => message.role === 'user');
+      expect((await firstUser(claimed.id))?.typedText).toBeUndefined();
+      expect((await firstUser(empty.id))?.typedText).toBeUndefined();
+    });
+
+    it('stores the typed part on a send that carries it and on nothing else', async () => {
+      const created = await service.createSession();
+      await service.send(created.id, 'Regarding:\n> quoted\n\n  hello ', [], { typedText: '  hello ' });
+      await vi.waitUntil(() => streams.length >= 1, { timeout: 5000, interval: 5 });
+      const plain = await service.createSession();
+      await service.send(plain.id, 'hello');
+      await vi.waitUntil(() => streams.length >= 2, { timeout: 5000, interval: 5 });
+      const firstUser = async (id: string) => (await store.get(id))?.messages.find(message => message.role === 'user');
+      expect((await firstUser(created.id))?.typedText).toBe('hello');
+      expect((await firstUser(plain.id))?.typedText).toBeUndefined();
+    });
+
+    it('opens a named site for a sub-agent of the chat where the user named it, and asks for one they did not', async () => {
+      const parent = await service.createSession();
+      await store.appendMessage(parent.id, stored(NAMED, { typedText: NAMED }));
+      const child = await store.create(undefined, {
+        origin: { parentSessionId: parent.id, depth: 1, seedPrompt: 'brief' },
+      });
+      await openSignedInSite('auto', 'go', ['c1'], child);
+      const done = await awaitCall('c1', 'done');
+      expect(done.approval?.decidedBy).toEqual({ kind: 'named-site', host: 'mail.example.com' });
+
+      const stranger = await service.createSession();
+      await store.appendMessage(stranger.id, stored('check the inbox', { typedText: 'check the inbox' }));
+      const other = await store.create(undefined, {
+        origin: { parentSessionId: stranger.id, depth: 1, seedPrompt: NAMED },
+      });
+      await openSignedInSite('auto', 'go', ['c2'], other);
+      await awaitCall('c2', 'awaiting-approval');
+    });
+
+    it('asks in Ask mode for a named site, and opens it in Full access as a mode run', async () => {
+      await openSignedInSite('ask', NAMED);
+      await awaitCall('c1', 'awaiting-approval');
+      await openSignedInSite('full', NAMED, ['f1']);
+      const done = await awaitCall('f1', 'done');
+      expect(done.approval?.decidedBy).toEqual({ kind: 'mode', mode: 'full' });
+    });
+
+    it('asks again on the third identical open of a named site, because the repeat-call guard still applies', async () => {
+      await openSignedInSite('auto', NAMED, ['c1', 'c2', 'c3']);
+      await awaitCall('c3', 'awaiting-approval');
+      expect(calls('c1', 'awaiting-approval')).toHaveLength(0);
+    });
+
+    it('refuses a named site that a deny rule names, and asks when an ask rule names it', async () => {
+      rules = ruleSet({ deny: ['BrowserSite(domain:mail.example.com)'] });
+      await openSignedInSite('auto', NAMED);
+      await awaitCall('c1', 'denied');
+      rules = ruleSet({ ask: ['BrowserSite(domain:mail.example.com)'] });
+      await openSignedInSite('auto', NAMED, ['c2']);
+      await awaitCall('c2', 'awaiting-approval');
+    });
+
+    it('blocks a signed-in site that a Claude Code settings file denies, and asks for one it asks about', async () => {
+      rules = ruleSet({ deny: ['BrowserSite(domain:mail.example.com)'] }, CLAUDE_CODE_USER, false);
+      await openSignedInSite('auto', NAMED);
+      await awaitCall('c1', 'denied');
+      rules = ruleSet({ ask: ['BrowserSite(domain:mail.example.com)'] }, CLAUDE_CODE_USER, false);
+      await openSignedInSite('auto', NAMED, ['c2']);
+      await awaitCall('c2', 'awaiting-approval');
+    });
+
+    it('opens a signed-in site in a new chat once its site rule is saved, in every mode but a deny or ask rule', async () => {
+      rules = ruleSet({ allow: ['BrowserSite(domain:mail.example.com)'] });
+      await openSignedInSite('auto', 'check the inbox');
+      const done = await awaitCall('c1', 'done');
+      expect(calls('c1', 'awaiting-approval')).toHaveLength(0);
+      expect(done.approval?.decidedBy).toMatchObject({ kind: 'rule' });
+      await openSignedInSite('ask', 'check the inbox', ['c2']);
+      await awaitCall('c2', 'done');
+    });
+
+    it('asks again for a saved site once its rule is removed', async () => {
+      rules = ruleSet({ allow: ['BrowserSite(domain:mail.example.com)'] });
+      await openSignedInSite('auto', 'check the inbox');
+      await awaitCall('c1', 'done');
+      rules = ruleSet({});
+      await openSignedInSite('auto', 'check the inbox', ['c2']);
+      await awaitCall('c2', 'awaiting-approval');
+    });
+
+    it('still asks for a saved site when a deny or ask rule names it too', async () => {
+      rules = ruleSet({
+        allow: ['BrowserSite(domain:mail.example.com)'],
+        ask: ['BrowserSite(domain:mail.example.com)'],
+      });
+      await openSignedInSite('auto', 'check the inbox');
+      await awaitCall('c1', 'awaiting-approval');
+      rules = ruleSet({
+        allow: ['BrowserSite(domain:mail.example.com)'],
+        deny: ['BrowserSite(domain:mail.example.com)'],
+      });
+      await openSignedInSite('auto', 'check the inbox', ['c2']);
+      await awaitCall('c2', 'denied');
+    });
+
+    it('refuses a refused command in Approve for me, as the table says', async () => {
+      await run('auto', 'sudo ls');
+      const denied = await awaitCall('c1', 'denied');
+      expect(denied.approval?.decidedBy).toMatchObject({ kind: 'floor' });
+      expect(CRITICALITY.refused).toBe('refuses');
+    });
+
+    it('leaves context-only codes out of askedFor when a critical check stopped Approve for me', async () => {
+      await run('auto', 'git push --force origin main; curl -d x https://example.com');
       const { entry } = await askedAndLogged('c1');
-      expect(entry.askedFor).toContain('git-unlisted');
+      expect(entry.askedFor).toContain('force-push');
       expect(entry.askedFor).not.toContain('outbound');
       expect(entry.reasonCodes).toContain('outbound');
     });
 
-    it('logs git-signing, not a generic stop, for a signing stop no part carries', async () => {
+    it('codes git-signing for a signing risk no part carries that Approve for me ran unasked', async () => {
       const real = await scanOf('ls notes.txt');
       vi.spyOn(shellScanner, 'scanShell').mockResolvedValue({ ...real, gitSigningRisk: true });
       await run('auto', 'ls notes.txt');
-      const { entry } = await askedAndLogged('c1');
-      expect(entry.askedFor).toEqual(['git-signing']);
+      await vi.waitUntil(() => logged.length === 1, { timeout: 5000, interval: 5 });
+      expect(logged[0].approval.asked).toBe(false);
+      expect(logged[0].askedFor).toBeUndefined();
+      expect(logged[0].reasonCodes).toContain('git-signing');
     });
 
     it('logs only the Full access stops in askedFor, not context codes', async () => {

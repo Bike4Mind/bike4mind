@@ -1,5 +1,21 @@
 # @bike4mind/sdk
 
+## 7.4.0
+
+### Minor Changes
+
+- [#9808](https://github.com/Bike4Mind/bike4mind/pull/9808) [`863a253`](https://github.com/Bike4Mind/bike4mind/commit/863a2533c2067ef320b6ed3ba02c4e9a149ad7e1) Thanks [@jjmarfa](https://github.com/jjmarfa)! - generate_image, send_message and job kinds
+
+- [#9809](https://github.com/Bike4Mind/bike4mind/pull/9809) [`374fe19`](https://github.com/Bike4Mind/bike4mind/commit/374fe1980dc1cd2dc07227c496e36a90b9509f99) Thanks [@onoya](https://github.com/onoya)! - add the describe-for-medium route for Turn into prefill
+
+- [#9854](https://github.com/Bike4Mind/bike4mind/pull/9854) [`1fbb37b`](https://github.com/Bike4Mind/bike4mind/commit/1fbb37bc03502f3a9863acb3eb865945fe1f04dd) Thanks [@jjmarfa](https://github.com/jjmarfa)! - cancel agent executions over REST
+
+- [#9949](https://github.com/Bike4Mind/bike4mind/pull/9949) [`b6bc915`](https://github.com/Bike4Mind/bike4mind/commit/b6bc91570e56d57686fc114a2922e44afc054b41) Thanks [@cleffrem-dev](https://github.com/cleffrem-dev)! - let a new chat start as a temporary chat
+
+### Patch Changes
+
+- [#9578](https://github.com/Bike4Mind/bike4mind/pull/9578) [`6f1561a`](https://github.com/Bike4Mind/bike4mind/commit/6f1561a653c0443dfe05c19bcee502fc208d98b9) Thanks [@angelolao](https://github.com/angelolao)! - record completed tool turns when a later round fails
+
 ## 7.3.0
 
 ### Minor Changes

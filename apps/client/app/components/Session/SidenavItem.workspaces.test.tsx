@@ -3,14 +3,14 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
 import { getThemeConfig } from '@client/app/utils/themes';
-import { WORKSPACE_SURFACES, type ISessionDocument } from '@bike4mind/common';
+import { type ISessionDocument } from '@bike4mind/common';
 
 /**
  * The session menu's workspace actions: the "Clone to" submenu (a plain Clone when there is no
  * other workspace) and the owner-only "Move to" submenu with its confirm dialog, in both variants.
  */
-const main = WORKSPACE_SURFACES[0];
-const opti = WORKSPACE_SURFACES[1];
+const main = premiumWorkspaceSurfaces[0];
+const workspace = premiumWorkspaceSurfaces[1];
 
 const h = vi.hoisted(() => ({
   clone: { mutate: vi.fn(), mutateAsync: vi.fn(), isPending: false },
@@ -64,6 +64,12 @@ vi.mock('@client/app/components/ConfirmActionModal', () => ({ default: () => nul
 vi.mock('@client/app/components/ProfileModal/NotebookCurationModal', () => ({ default: () => null }));
 
 import SidenavItem from './SidenavItem';
+import { FIXTURE_WORKSPACE_ID, premiumWorkspaceSurfaces } from '@client/__tests__/fixtures/workspaceSurfaces';
+
+vi.mock(
+  '@bike4mind/server-utils/premium-generated/premiumWorkspaceSurfaces.generated',
+  () => import('@client/__tests__/fixtures/workspaceSurfaces')
+);
 
 const appTheme = extendTheme({ ...getThemeConfig() });
 const TestWrapper = ({ children }: { children: ReactNode }) => (
@@ -89,7 +95,7 @@ describe.each([
 ] as const)('SidenavItem %s - workspace actions', (_label, location) => {
   beforeEach(() => {
     vi.clearAllMocks();
-    h.targets = { current: main, copyTargets: [main, opti], moveTargets: [opti] };
+    h.targets = { current: main, copyTargets: [main, workspace], moveTargets: [workspace] };
   });
 
   it('shows a plain Clone and no Move to when there is no other workspace', () => {
@@ -119,7 +125,7 @@ describe.each([
 
     const items = [
       screen.getByTestId('session-menu-clone-into-main'),
-      screen.getByTestId('session-menu-clone-into-opti'),
+      screen.getByTestId('session-menu-clone-into-acme'),
     ];
     expect(items[0].compareDocumentPosition(items[1]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(screen.queryByTestId('sidenav-item-menuitem-clone')).not.toBeInTheDocument();
@@ -142,24 +148,24 @@ describe.each([
     renderAndOpenMenu(location);
     openSubmenu('session-menu-clone-into');
 
-    fireEvent.click(screen.getByTestId('session-menu-clone-into-opti'));
+    fireEvent.click(screen.getByTestId('session-menu-clone-into-acme'));
 
-    expect(h.clone.mutate).toHaveBeenCalledWith({ sessionId: 'session-1', targetSurface: 'opti' });
+    expect(h.clone.mutate).toHaveBeenCalledWith({ sessionId: 'session-1', targetSurface: FIXTURE_WORKSPACE_ID });
   });
 
   it('hides Move to when the hook offers no move target (e.g. not the owner)', () => {
-    h.targets = { current: main, copyTargets: [main, opti], moveTargets: [] };
+    h.targets = { current: main, copyTargets: [main, workspace], moveTargets: [] };
     renderAndOpenMenu(location);
 
     expect(screen.queryByTestId('session-menu-move-to-trigger')).not.toBeInTheDocument();
   });
 
   it('confirms before moving, then moves and follows the open notebook to its new home', async () => {
-    h.move.mutateAsync.mockResolvedValue({ id: 'session-1', surface: 'opti' });
+    h.move.mutateAsync.mockResolvedValue({ id: 'session-1', surface: FIXTURE_WORKSPACE_ID });
     renderAndOpenMenu(location);
     openSubmenu('session-menu-move-to');
 
-    fireEvent.click(screen.getByTestId('session-menu-move-to-opti'));
+    fireEvent.click(screen.getByTestId('session-menu-move-to-acme'));
     expect(h.move.mutateAsync).not.toHaveBeenCalled();
     expect(screen.getByTestId('move-session-modal')).toHaveTextContent('will be hidden until you move it back');
     expect(screen.getByTestId('move-session-modal')).toHaveTextContent('People it is shared with will see it move');
@@ -167,16 +173,16 @@ describe.each([
     fireEvent.click(screen.getByTestId('move-session-modal-confirm-btn'));
 
     await waitFor(() =>
-      expect(h.move.mutateAsync).toHaveBeenCalledWith({ sessionId: 'session-1', targetSurface: 'opti' })
+      expect(h.move.mutateAsync).toHaveBeenCalledWith({ sessionId: 'session-1', targetSurface: FIXTURE_WORKSPACE_ID })
     );
-    await waitFor(() => expect(h.navigate).toHaveBeenCalledWith({ href: '/opti?mode=canvas&session=session-1' }));
+    await waitFor(() => expect(h.navigate).toHaveBeenCalledWith({ href: '/acme?mode=canvas&session=session-1' }));
   });
 
   it('does nothing when the move is cancelled', async () => {
     renderAndOpenMenu(location);
     openSubmenu('session-menu-move-to');
 
-    fireEvent.click(screen.getByTestId('session-menu-move-to-opti'));
+    fireEvent.click(screen.getByTestId('session-menu-move-to-acme'));
     fireEvent.click(screen.getByTestId('move-session-modal-cancel-btn'));
 
     await waitFor(() => expect(screen.queryByTestId('move-session-modal')).not.toBeInTheDocument());

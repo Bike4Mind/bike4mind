@@ -13,6 +13,7 @@ import {
 import type { ProductionCreate } from '@shared/productions';
 import { studioColor } from '../design/studioTokens';
 import { FieldLabel } from './FieldSaveStatus';
+import { AspectLabel, aspectTestId, aspectTooltip } from './outputAspects';
 
 export type ShortFilmBrief = {
   premise: string;
@@ -127,11 +128,12 @@ export function ShortFilmBriefFields({
             <Checkbox
               key={aspect}
               size="sm"
-              label={aspect}
+              label={<AspectLabel ratio={aspect} />}
+              title={aspectTooltip(aspect)}
               disabled={disabled}
               checked={value.aspects.includes(aspect)}
               onChange={() => toggleAspect(aspect)}
-              data-testid={`studio-productions-short-film-aspect-${aspect.replace(':', 'x')}-checkbox`}
+              data-testid={`studio-productions-short-film-aspect-${aspectTestId(aspect)}-checkbox`}
             />
           ))}
         </Stack>

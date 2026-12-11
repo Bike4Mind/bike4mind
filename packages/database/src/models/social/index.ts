@@ -17,3 +17,4 @@ export * from './OverwatchSocialConnectionModel';
 export * from './OverwatchAmplifyPostModel';
 export * from './QuerySubscriptionModel';
 export * from './realtimeConnectionRepository';
+export * from './OrgFeedbackSummaryAttemptModel';

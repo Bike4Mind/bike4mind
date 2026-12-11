@@ -16,7 +16,7 @@ import {
   type StudioTimeline,
 } from '@bike4mind/common';
 import type { ProductionsEditingApi } from '@shared/productions';
-import { studioColor, studioMicroLabelSx, studioPanelSx } from '../design/studioTokens';
+import { studioMicroLabelSx } from '../design/studioTokens';
 import { SecondsField } from './SecondsField';
 import { findClip, removeClip, updateClip, type StudioClipPatch } from './timelineEdits';
 import type { TimelineFile } from './useProductionEditing';
@@ -43,20 +43,12 @@ export function ClipInspector({
   onDeselect: () => void;
 }) {
   const located = clipId ? findClip(timeline, clipId) : undefined;
-  if (!located) {
-    return (
-      <Stack sx={{ ...studioPanelSx, p: 2 }} data-testid="production-inspector-empty">
-        <Typography level="body-sm" sx={{ color: studioColor('text-secondary') }}>
-          Select a clip on the timeline to edit it.
-        </Typography>
-      </Stack>
-    );
-  }
+  if (!located) return null;
   const { clip, track } = located;
   const patch = (fields: StudioClipPatch) => onChange(updateClip(timeline, clip.id, fields));
 
   return (
-    <Stack spacing={1.5} sx={{ ...studioPanelSx, p: 2 }} data-testid="production-inspector">
+    <Stack spacing={1.5} sx={{ p: 2, minWidth: 0 }} data-testid="production-inspector">
       <Typography sx={studioMicroLabelSx} noWrap>
         {'fileId' in clip ? (files.get(clip.fileId)?.fileName ?? 'Clip') : 'Caption'}
       </Typography>

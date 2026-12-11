@@ -1,5 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { CreditHolderType, isSpendFrozenError, type ISpendFreeze, type IUserDocument } from '@bike4mind/common';
+import {
+  CreditHolderType,
+  getQuestErrorCode,
+  monthlySpendPeriod,
+  isSpendFrozenError,
+  type ISpendFreeze,
+  type IUserDocument,
+} from '@bike4mind/common';
 import { Logger } from '@bike4mind/observability';
 import type { CreditHoldAdapters } from '../creditService/creditHold';
 import { holdJobCredits } from './createJob';
@@ -91,5 +98,92 @@ describe('holdJobCredits spend freeze', () => {
     const { deps } = makeDeps(null);
     expect(await holdJobCredits(params(true), deps)).toMatchObject({ ok: true, hold: { reservedCredits: 30 } });
     expect(deps.credits.spendFreezes.findActiveForSubject).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('holdJobCredits monthly key spend cap', () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  const keySpendWith = (state: { monthlySpendCap?: number; spent?: number } | null) => ({
+    userApiKeys: {
+      findSpendState: vi.fn(async () =>
+        state
+          ? {
+              name: 'ci key',
+              userId: 'u1',
+              monthlySpendCap: state.monthlySpendCap,
+              monthSpend:
+                state.spent === undefined
+                  ? undefined
+                  : { period: monthlySpendPeriod(new Date()), credits: state.spent },
+            }
+          : null
+      ),
+      incrementSpend: vi.fn(async () => undefined),
+    },
+    oauthGrants: { findSpendState: vi.fn(async () => null), incrementMonthlySpend: vi.fn(async () => undefined) },
+  });
+
+  it.each([true, false])('refuses before holding anything at the cap (enforceCredits=%s)', async enforceCredits => {
+    const { deps, incrementCredits } = makeDeps(null);
+    const keySpend = keySpendWith({ monthlySpendCap: 500, spent: 500 });
+    const error = await holdJobCredits({ ...params(enforceCredits), apiKeyId: 'k1' }, { ...deps, keySpend }).catch(
+      (err: unknown) => err
+    );
+    expect(getQuestErrorCode(error)).toBe('spend_cap_exceeded');
+    expect((error as Error).message).toContain('500');
+    expect(incrementCredits).not.toHaveBeenCalled();
+    expect(deps.credits.spendFreezes.findActiveForSubject).not.toHaveBeenCalled();
+  });
+
+  it.each([true, false])('refuses a key over its cap (enforceCredits=%s)', async enforceCredits => {
+    const { deps } = makeDeps(null);
+    const keySpend = keySpendWith({ monthlySpendCap: 500, spent: 900 });
+    await expect(holdJobCredits({ ...params(enforceCredits), apiKeyId: 'k1' }, { ...deps, keySpend })).rejects.toThrow(
+      /monthly spend cap/
+    );
+  });
+
+  it('holds normally while the key is under its cap', async () => {
+    const { deps } = makeDeps(null);
+    const keySpend = keySpendWith({ monthlySpendCap: 500, spent: 499 });
+    expect(await holdJobCredits({ ...params(true), apiKeyId: 'k1' }, { ...deps, keySpend })).toMatchObject({
+      ok: true,
+    });
+  });
+
+  it('behaves as before for a key with no cap', async () => {
+    const { deps } = makeDeps(null);
+    const keySpend = keySpendWith({ spent: 1_000_000 });
+    expect(await holdJobCredits({ ...params(true), apiKeyId: 'k1' }, { ...deps, keySpend })).toMatchObject({
+      ok: true,
+      hold: { reservedCredits: 30 },
+    });
+  });
+
+  it('ignores the cap for a job with no API key', async () => {
+    const { deps } = makeDeps(null);
+    const keySpend = keySpendWith({ monthlySpendCap: 1, spent: 1 });
+    expect(await holdJobCredits(params(true), { ...deps, keySpend })).toMatchObject({ ok: true });
+    expect(keySpend.userApiKeys.findSpendState).not.toHaveBeenCalled();
+  });
+
+  it('behaves as before when no meter is wired', async () => {
+    const { deps } = makeDeps(null);
+    expect(await holdJobCredits({ ...params(true), apiKeyId: 'k1' }, deps)).toMatchObject({ ok: true });
+  });
+
+  it("treats last month's spend as zero", async () => {
+    const { deps } = makeDeps(null);
+    const keySpend = keySpendWith({ monthlySpendCap: 500 });
+    keySpend.userApiKeys.findSpendState.mockResolvedValue({
+      name: 'ci key',
+      userId: 'u1',
+      monthlySpendCap: 500,
+      monthSpend: { period: '2000-01', credits: 9999 },
+    } as never);
+    expect(await holdJobCredits({ ...params(true), apiKeyId: 'k1' }, { ...deps, keySpend })).toMatchObject({
+      ok: true,
+    });
   });
 });

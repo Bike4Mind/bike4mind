@@ -51,7 +51,7 @@ const codeDefault = (promptId: string, content: string) => ({
   name: promptId,
   description: 'd',
   content,
-  category: 'optihashi',
+  category: 'system',
   tags: [],
   variables: [],
   enabled: true,

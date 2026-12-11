@@ -7,6 +7,7 @@ import type {
 } from '@bike4mind/common';
 import type { Logger } from '@bike4mind/observability';
 import type { CreditHoldAdapters } from '../creditService/creditHold';
+import type { KeySpendMeterDb } from '../billing/keyMonthlySpendCap';
 import type { GenerationJobEngine } from '../generationJobs/engine';
 import type { StoreOutputDeps } from '../generationJobs/storeOutput';
 
@@ -57,6 +58,8 @@ export type SceneJobDeps = StoreOutputDeps & {
   credits: CreditHoldAdapters;
   enqueue(jobId: string, delaySeconds: number): Promise<void>;
   now(): Date;
+  /** Per-key monthly spend cap and meter (billing/keyMonthlySpendCap.ts); see createJob.ts and settlement.ts. */
+  keySpend?: KeySpendMeterDb;
   logger: Logger;
 };
 

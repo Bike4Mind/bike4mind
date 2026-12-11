@@ -7,6 +7,7 @@ import {
   useBillingOrganizations,
   useApiKeyEligibility,
   useRotateCallbackSigningSecret,
+  useSetApiKeyMonthlySpendCap,
   CreateUserApiKeyRequest,
   CreateUserApiKeyResponse,
 } from '@client/app/hooks/data/userApiKeys';
@@ -55,6 +56,7 @@ import AddIcon from '@mui/icons-material/Add';
 import RotateLeftIcon from '@mui/icons-material/RotateLeft';
 import BlockIcon from '@mui/icons-material/Block';
 import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline';
+import SavingsOutlinedIcon from '@mui/icons-material/SavingsOutlined';
 import CopyIcon from '@mui/icons-material/ContentCopy';
 import VisibilityIcon from '@mui/icons-material/Visibility';
 import VisibilityOffIcon from '@mui/icons-material/VisibilityOff';
@@ -80,7 +82,10 @@ import {
   MCP_API_KEY_RATE_LIMIT_DEFAULTS,
   MCP_API_KEY_SCOPES,
   MCP_OPT_IN_API_KEY_SCOPES,
+  isBuiltInApiKeyScope,
   type ApiKeyExposureCeiling,
+  creditsSpentInPeriod,
+  monthlySpendPeriod,
 } from '@bike4mind/common';
 import {
   EXPLICIT_ONLY_API_KEY_SCOPES,
@@ -92,6 +97,7 @@ import { useCallableFunctionsEnabled } from '@client/app/hooks/data/callableFunc
 import { isRevoked, revocationTooltip } from '@client/app/utils/apiKeyRevocation';
 import { ExternalLinks } from '@client/app/utils/externalLinks';
 import ConfirmationModal from '@client/app/components/common/ConfirmationModal';
+import MonthlySpendCapModal, { formatMonthlySpend } from '@client/app/components/profile/MonthlySpendCapModal';
 import { toast } from 'sonner';
 import { useMemo, useState } from 'react';
 import { useCopyToClipboard } from '@client/app/hooks/useCopyToClipboard';
@@ -100,6 +106,10 @@ import relativeTime from 'dayjs/plugin/relativeTime';
 import { styled, alpha } from '@mui/system';
 
 dayjs.extend(relativeTime);
+
+/** The key's settled spend in the current UTC month (its meter reads 0 once the month turns over). */
+const monthSpentCredits = (key: IUserApiKeyDocument): number =>
+  creditsSpentInPeriod(key.usage?.monthSpend, monthlySpendPeriod(new Date()));
 
 const StyledTab = styled(Tab)(({ theme }) => ({
   borderBottomLeftRadius: '0',
@@ -130,7 +140,6 @@ const RESOURCE_LABELS: Record<string, string> = {
   projects: 'Projects',
   ai: 'AI',
   'marketing-reports': 'Marketing Reports',
-  optihashi: 'OptiHashi',
   me: 'Account',
   'api-keys': 'API Keys',
 };
@@ -149,6 +158,14 @@ const humanize = (s: string) =>
     .split('-')
     .map(w => w.charAt(0).toUpperCase() + w.slice(1))
     .join(' ');
+
+// A contributed row names its product in a "<Product>: <Action>" label, which keeps the
+// product's own casing that humanize() would lose.
+const contributedResourceLabel = (scope: ApiKeyScopeOption): string | undefined => {
+  if (isBuiltInApiKeyScope(scope.value)) return undefined;
+  const sep = scope.label.indexOf(': ');
+  return sep > 0 ? scope.label.slice(0, sep).trim() || undefined : undefined;
+};
 
 interface ScopeGroup {
   resource: string;
@@ -178,7 +195,7 @@ const buildScopeModel = (scopes: ApiKeyScopeOption[]): ScopeModel => {
     if (!groups.has(resource)) {
       groups.set(resource, {
         resource,
-        resourceLabel: RESOURCE_LABELS[resource] ?? humanize(resource),
+        resourceLabel: RESOURCE_LABELS[resource] ?? contributedResourceLabel(scope) ?? humanize(resource),
         scopes: [],
       });
     }
@@ -257,11 +274,12 @@ function NewKeyModal({ open, onClose, onSuccess }: NewKeyModalProps) {
   const [expirationDays, setExpirationDays] = useState<string>('never');
   const [editedRateLimits, setEditedRateLimits] = useState({ requestsPerMinute: false, requestsPerDay: false });
 
-  // Opti access can resolve after mount (entitlement fetch) or be revoked mid-session, so
-  // re-seed the selection whenever the offered scopes change: a preset selection follows
-  // its preset into the new model, and a custom one keeps the user's picks minus any scope
-  // no longer offered, so a hidden scope can't be submitted. An MCP or functions-only selection is kept
-  // as is: the functions scopes sit outside the offered model, and no MCP scope is gated.
+  // Scope access (a contributed row's requiredEntitlement, via the entitlement fetch) can
+  // resolve after mount or be revoked mid-session, so re-seed the selection whenever the
+  // offered scopes change: a preset selection follows its preset into the new model, and a
+  // custom one keeps the user's picks minus any scope no longer offered, so a hidden scope
+  // can't be submitted. An MCP or functions-only selection is kept as is: the functions scopes
+  // sit outside the offered model, and no MCP scope is gated.
   const [seededModel, setSeededModel] = useState(scopeModel);
   if (seededModel !== scopeModel) {
     const previousModel = seededModel;
@@ -2201,6 +2219,13 @@ export default function UserApiKeysTab() {
   const [showRevoked, setShowRevoked] = useState(false);
   const [keyPendingDelete, setKeyPendingDelete] = useState<IUserApiKeyDocument | null>(null);
   const [keyPendingRevoke, setKeyPendingRevoke] = useState<IUserApiKeyDocument | null>(null);
+  const [keyEditingSpendCap, setKeyEditingSpendCap] = useState<IUserApiKeyDocument | null>(null);
+  const spendCapMutation = useSetApiKeyMonthlySpendCap({
+    onSuccess: () => {
+      toast.success('Spend cap saved');
+      setKeyEditingSpendCap(null);
+    },
+  });
   const [signingSecretRotationPending, setSigningSecretRotationPending] = useState<IUserApiKeyDocument | null>(null);
   const [revealedSigningSecret, setRevealedSigningSecret] = useState<{ keyName: string; secret: string } | null>(null);
 
@@ -2433,6 +2458,16 @@ export default function UserApiKeysTab() {
                               </Chip>
                             </Tooltip>
                           )}
+                          {key.explicitScopeOnly && key.monthlySpendCap !== undefined && (
+                            <Chip
+                              size="sm"
+                              variant="soft"
+                              color="neutral"
+                              data-testid={`api-key-spend-cap-badge-${key.id}`}
+                            >
+                              {formatMonthlySpend(monthSpentCredits(key), key.monthlySpendCap)}
+                            </Chip>
+                          )}
                           {legacyEndsAt(key) && (
                             <Tooltip
                               title="This key was created before scopes were enforced. Before this date, create a new key with the scopes it needs; rotating keeps the key legacy."
@@ -2549,6 +2584,20 @@ export default function UserApiKeysTab() {
                               <RotateLeftIcon />
                             </IconButton>
                           </Tooltip>
+                          {key.explicitScopeOnly && (
+                            <Tooltip title="Monthly spend cap">
+                              <IconButton
+                                size="sm"
+                                variant="outlined"
+                                onClick={() => setKeyEditingSpendCap(key)}
+                                disabled={isRevoked(key)}
+                                aria-label={`Monthly spend cap for ${key.name}`}
+                                data-testid={`api-key-spend-cap-${key.id}`}
+                              >
+                                <SavingsOutlinedIcon />
+                              </IconButton>
+                            </Tooltip>
+                          )}
                           <Tooltip title="Revoke key">
                             <IconButton
                               size="sm"
@@ -2649,6 +2698,18 @@ export default function UserApiKeysTab() {
         confirmText="Rotate"
         confirmColor="danger"
         showWarningIcon
+      />
+
+      <MonthlySpendCapModal
+        open={keyEditingSpendCap !== null}
+        onClose={() => setKeyEditingSpendCap(null)}
+        subjectName={keyEditingSpendCap?.name ?? ''}
+        currentCap={keyEditingSpendCap?.monthlySpendCap ?? null}
+        spentCredits={keyEditingSpendCap ? monthSpentCredits(keyEditingSpendCap) : 0}
+        saving={spendCapMutation.isPending}
+        onSave={monthlySpendCap => {
+          if (keyEditingSpendCap) spendCapMutation.mutate({ keyId: keyEditingSpendCap.id, monthlySpendCap });
+        }}
       />
 
       <SigningSecretRevealModal

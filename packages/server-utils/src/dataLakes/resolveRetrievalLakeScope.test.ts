@@ -241,7 +241,7 @@ describe('resolveRetrievalLakeScope', () => {
   });
 
   it('calls the shared resolver with exactly the context the chat tool passes', async () => {
-    mockGetRequestEntitlements.mockResolvedValue(['optihashi:pro']);
+    mockGetRequestEntitlements.mockResolvedValue(['meetings:pro']);
 
     await resolveRetrievalLakeScope(asReq({ id: 'u1', tags: ['Opti'], organizationId: 'org1' }));
 
@@ -262,7 +262,7 @@ describe('resolveRetrievalLakeScope', () => {
           adminSettings: adminSettingsRepository,
         },
         user: { id: 'u1', tags: ['Opti'] },
-        entitlementKeys: ['optihashi:pro'],
+        entitlementKeys: ['meetings:pro'],
         // Stated, not omitted: this seam's entitlement resolution propagates a failure instead of
         // degrading to `[]`, so the keys above are always the caller's real ones.
         entitlementKeysResolved: true,

@@ -1,7 +1,8 @@
 // @vitest-environment node
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createMocks } from 'node-mocks-http';
-import { ForbiddenError, getWorkspaceSurface, OPTI_SURFACE } from '@bike4mind/common';
+import { ForbiddenError } from '@bike4mind/common';
+import { FIXTURE_WORKSPACE_ID, fixtureWorkspaceRow } from '@client/__tests__/fixtures/workspaceSurfaces';
 
 type Row = Record<string, unknown> & { moduleId: string; contentSeq: number };
 
@@ -87,13 +88,18 @@ vi.mock('@bike4mind/database', async importOriginal => ({
   questRepository,
 }));
 
+vi.mock(
+  '@bike4mind/server-utils/premium-generated/premiumWorkspaceSurfaces.generated',
+  () => import('@client/__tests__/fixtures/workspaceSurfaces')
+);
+
 import drafts from '../drafts';
 
 type Route = (req: unknown, res: unknown) => Promise<void>;
 const FULL = { id: 'a1', isAdmin: true };
 const DELEGATED = { id: 'd1', isAdmin: false, adminPermissions: ['settings:manage'] };
 const KEY = 'meetings:pro';
-const OTHER_SURFACE_TOOL = `${getWorkspaceSurface(OPTI_SURFACE)?.toolNamePrefix}schedule`;
+const OTHER_SURFACE_TOOL = `${fixtureWorkspaceRow().toolNamePrefix}schedule`;
 
 const call = async (method: 'GET' | 'POST', body?: unknown, user: Record<string, unknown> = FULL) => {
   const { req, res } = createMocks({ method, body: body as Record<string, unknown> });
@@ -177,7 +183,7 @@ describe('/api/tutorials/drafts', () => {
     });
 
     it('refuses a session on another surface with 409 SURFACE', async () => {
-      state.session = { ...state.session, surface: OPTI_SURFACE };
+      state.session = { ...state.session, surface: FIXTURE_WORKSPACE_ID };
       const { status, json } = await call('POST', capture());
       expect(status).toBe(409);
       expect(json).toMatchObject({ code: 'SURFACE' });

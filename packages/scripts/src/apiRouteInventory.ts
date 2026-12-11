@@ -806,7 +806,11 @@ function countBy<T>(items: readonly T[], key: (item: T) => string): Map<string, 
 const countWhere = (records: readonly RouteRecord[], predicate: (record: RouteRecord) => boolean) =>
   records.filter(predicate).length;
 
-/** Deterministic output (sorted, no timestamps) so a regenerated file diffs only on real change. */
+/**
+ * Deterministic output (sorted, no timestamps) so a regenerated file diffs only on real change. No line
+ * may depend on more than one route (no totals, no per-area counts): independent route additions then
+ * touch disjoint lines and merge without conflicts. Counts go to inventorySummary instead.
+ */
 export function renderInventoryMarkdown(
   records: readonly RouteRecord[],
   unresolved: readonly UnresolvedCall[] = []
@@ -822,7 +826,8 @@ export function renderInventoryMarkdown(
     'and deprecation candidates; the runtime code stays the source of truth. Endpoints served outside',
     '`pages/api` (Lambda routes such as `/api/ai/v1/completions`) and overlay routes are not listed.',
     '',
-    `Regenerate with \`${INVENTORY_REGENERATE_COMMAND}\`.`,
+    `Regenerate with \`${INVENTORY_REGENERATE_COMMAND}\`, which also prints route counts per area. The counts`,
+    'are left out of this file so that branches adding different routes do not conflict on it.',
     '',
     '## Columns',
     '',
@@ -850,28 +855,6 @@ export function renderInventoryMarkdown(
     '  Other packages, the CLI and external API clients are not counted. A path that only the `/api` or',
     '  `/api/v1` 404 catch-all would answer is listed under "Client paths with no route" instead.',
     '',
-    '## Summary',
-    '',
-    `${sorted.length} routes: ${countWhere(sorted, record => record.contracted && !record.aliasOf)} contracted, ` +
-      `${countWhere(sorted, record => Boolean(record.aliasOf))} aliases of another route, ` +
-      `${countWhere(sorted, record => record.callers.length === 0)} with no static caller in \`apps/client/app\`.`,
-    '',
-    '| Area | Routes | Contracted | jwt+key | jwt | optional | handler | No static caller |',
-    '| --- | --- | --- | --- | --- | --- | --- | --- |',
-    ...[...areas].map(([area, group]) => {
-      const has = (mode: AuthMode) => countWhere(group, record => record.auth.includes(mode));
-      return `| ${[
-        area,
-        group.length,
-        countWhere(group, record => record.contracted && !record.aliasOf),
-        has('jwt+key'),
-        has('jwt'),
-        has('optional'),
-        has('handler'),
-        countWhere(group, record => record.callers.length === 0),
-      ].join(' | ')} |`;
-    }),
-    '',
     '## Routes',
   ];
   for (const [area, group] of areas) {
@@ -886,6 +869,39 @@ export function renderInventoryMarkdown(
   }
   lines.push(...unresolvedSection(unresolved));
   return `${lines.join('\n')}\n`;
+}
+
+/** Route counts, overall and per area. Printed by the generator, never committed (see renderInventoryMarkdown). */
+export function inventorySummary(records: readonly RouteRecord[]): string {
+  const areas = countBy(records, record => routeArea(record.route));
+  const header = ['Area', 'Routes', 'Contracted', 'jwt+key', 'jwt', 'optional', 'handler', 'No static caller'];
+  const rows = [...areas].map(([area, group]) => {
+    const has = (mode: AuthMode) => countWhere(group, record => record.auth.includes(mode));
+    return [
+      area,
+      group.length,
+      countWhere(group, record => record.contracted && !record.aliasOf),
+      has('jwt+key'),
+      has('jwt'),
+      has('optional'),
+      has('handler'),
+      countWhere(group, record => record.callers.length === 0),
+    ].map(String);
+  });
+  const widths = header.map((title, column) => Math.max(title.length, ...rows.map(row => row[column].length)));
+  const format = (cells: readonly string[]) =>
+    cells
+      .map((cell, column) => cell.padEnd(widths[column]))
+      .join('  ')
+      .trimEnd();
+  return [
+    `${records.length} routes: ${countWhere(records, record => record.contracted && !record.aliasOf)} contracted, ` +
+      `${countWhere(records, record => Boolean(record.aliasOf))} aliases of another route, ` +
+      `${countWhere(records, record => record.callers.length === 0)} with no static caller in apps/client/app.`,
+    '',
+    format(header),
+    ...rows.map(format),
+  ].join('\n');
 }
 
 function unresolvedSection(unresolved: readonly UnresolvedCall[]): string[] {

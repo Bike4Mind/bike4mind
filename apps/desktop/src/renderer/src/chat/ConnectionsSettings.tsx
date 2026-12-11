@@ -8,7 +8,7 @@ import Typography from '@mui/joy/Typography';
 import type { HostEntry, SshAliasDescription, SshAliasEntry } from '@shared/hostConnection';
 import type { SshHostRoute } from '@shared/sshTarget';
 import { useHostEntries } from '../host/hostRegistry';
-import { accountLine, hostStatusView, localHostNeedsAttention } from '../host/hostPresentation';
+import { accountLine, hostStatusView, localHostNeedsAttention, retryFailure } from '../host/hostPresentation';
 import { OPERATION_LABEL, hostOperations, useHostOperation } from '../host/hostOperations';
 import { useDesktopVersion } from '../host/useDesktopVersion';
 import { useNow } from '../host/useNow';
@@ -86,6 +86,8 @@ function HostRow({
   const view = hostStatusView(entry.state, desktopVersion, now, entry.kind);
   const { state } = entry;
   const installing = operation.status === 'running';
+  // One failure, one block: a running or failed host operation already says what went wrong.
+  const retrying = operation.status === 'running' || operation.status === 'failed' ? null : retryFailure(entry.state);
   const statusLabel = installing ? OPERATION_LABEL[operation.kind].running : view.label;
   return (
     <Sheet
@@ -130,6 +132,16 @@ function HostRow({
             hostKind={entry.kind}
             route={route}
             testId="connections-host-failure"
+          />
+        )}
+        {retrying && (
+          <HostErrorDetail
+            failure={retrying}
+            hostKind={entry.kind}
+            color="warning"
+            // The failure may be another route's than the first, so no ssh command to reproduce it.
+            route={null}
+            testId="connections-host-retry-failure"
           />
         )}
         <HostOperationNotice

@@ -128,3 +128,17 @@ describe('captureEmailLinkToken on /email/unsubscribe', () => {
     expect(getEmailLinkToken('/email/unsubscribe')).toBe('unsub-only');
   });
 });
+
+describe('captureEmailLinkToken on /email/lake-digest/unsubscribe', () => {
+  afterEach(() => {
+    vi.resetModules();
+    window.history.replaceState(null, '', '/');
+  });
+
+  it('takes the token from the fragment and clears it from the address', async () => {
+    const { getEmailLinkToken } = await land('/email/lake-digest/unsubscribe#token=digest-frag');
+
+    expect(getEmailLinkToken('/email/lake-digest/unsubscribe')).toBe('digest-frag');
+    expect(window.location.pathname + window.location.hash).toBe('/email/lake-digest/unsubscribe');
+  });
+});

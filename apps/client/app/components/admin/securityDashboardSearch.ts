@@ -19,7 +19,7 @@ export const SECURITY_VIEWS = ['incident', 'firewall', 'scans', 'abuse-controls'
 export type SecurityView = (typeof SECURITY_VIEWS)[number];
 export const DEFAULT_SECURITY_VIEW: SecurityView = 'incident';
 
-export const SECURITY_SCANS = ['web', 'cloud', 'prowler', 'active-defense'] as const;
+export const SECURITY_SCANS = ['web', 'prowler', 'active-defense'] as const;
 export type SecurityScan = (typeof SECURITY_SCANS)[number];
 export const DEFAULT_SECURITY_SCAN: SecurityScan = 'web';
 

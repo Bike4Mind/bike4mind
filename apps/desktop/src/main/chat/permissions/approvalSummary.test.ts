@@ -221,4 +221,21 @@ describe('readApprovalLog', () => {
     expect(read.map(item => item.ts)).toEqual(['ok', 'none']);
     expect(() => summarizeApprovals(read)).not.toThrow();
   });
+
+  it('reads a line that records a judge decision, and names that decider in the summary', async () => {
+    const file = join(directory, 'approval-log.jsonl');
+    const decidedBy = {
+      kind: 'judge',
+      model: 'a-model',
+      risk: 'low',
+      authorized: 'implied',
+      reason: 'Part of the task.',
+      ms: 800,
+      cached: false,
+    } as const;
+    await writeFile(file, JSON.stringify(entry({ approval: { decidedBy } })));
+    const read = await readApprovalLog([file]);
+    expect(read).toHaveLength(1);
+    expect(summarizeApprovals(read).deciders).toEqual([{ decider: 'judge: low/implied', count: 1 }]);
+  });
 });

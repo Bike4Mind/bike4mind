@@ -7,33 +7,27 @@ import type { ISessionDocument } from '@bike4mind/common';
 
 const hoisted = vi.hoisted(() => ({
   currentSession: null as Partial<ISessionDocument> | null,
-  cachedSession: undefined as Partial<ISessionDocument> | undefined,
+  pathname: '/notebooks/s1',
 }));
 
 vi.mock('./index', () => ({
-  useNotebookLayout: (selector: (s: unknown) => unknown) =>
-    selector({ openSideNav: false, setOpenSideNav: vi.fn(), showMessageCounts: false }),
+  useNotebookLayout: (selector: (s: unknown) => unknown) => selector({ openSideNav: false, setOpenSideNav: vi.fn() }),
 }));
 vi.mock('@client/app/contexts/SessionsContext', () => ({
   useSessions: () => ({ currentSession: hoisted.currentSession }),
 }));
-vi.mock('@client/app/hooks/data/sessions', () => ({
-  useGetFavoriteSessions: () => ({ data: [] }),
-  useGetSession: () => ({ data: hoisted.cachedSession }),
-}));
 vi.mock('@tanstack/react-router', () => ({
-  useRouter: () => ({ state: { location: { pathname: '/notebooks/s1' } } }),
+  useRouter: () => ({ state: { location: { pathname: hoisted.pathname } } }),
+  useLocation: () => ({ pathname: hoisted.pathname, search: {} }),
   useNavigate: () => vi.fn(),
 }));
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string, fallback?: string) => fallback ?? key }),
 }));
-vi.mock('@client/app/contexts/NotebookSearchContext', () => ({ useNotebookSearch: () => ({ setSearch: vi.fn() }) }));
-vi.mock('@client/app/components/Session/SearchBarWithToggle', () => ({ default: () => null }));
 vi.mock('@client/app/components/Session/SessionOwnerBadge', () => ({ default: () => null }));
-vi.mock('@client/app/components/Session/SidenavItem', () => ({
-  default: ({ session }: { session: ISessionDocument }) => (
-    <span data-testid="header-session-name">{session.name}</span>
+vi.mock('@client/app/components/Session/ChatSettingsMenu', () => ({
+  default: ({ compact }: { compact?: boolean }) => (
+    <button type="button" data-testid="chat-settings-btn" data-compact={compact ? 'true' : 'false'} />
   ),
 }));
 vi.mock('@client/app/hooks/useMobileHeader', () => ({
@@ -51,27 +45,36 @@ const Wrapper = ({ children }: { children: ReactNode }) => (
   <CssVarsProvider theme={appTheme}>{children}</CssVarsProvider>
 );
 
-describe('NotebookHeader (phone) session title', () => {
+// The chat's title rarely fits beside the buttons, and its menu is on the chat's sidebar row.
+describe('NotebookHeader (phone) on a chat', () => {
   beforeEach(() => {
-    hoisted.currentSession = { id: 's1', name: 'New Notebook' };
-    hoisted.cachedSession = undefined;
+    hoisted.currentSession = { id: 's1', name: 'Sunken Crown NPCs' };
+    hoisted.pathname = '/notebooks/s1';
   });
 
-  it('shows the auto-title from the session cache once it lands', () => {
-    hoisted.cachedSession = { id: 's1', name: 'Sunken Crown NPCs' };
+  it('shows no chat title', () => {
     render(<NotebookHeader />, { wrapper: Wrapper });
-    expect(screen.getByTestId('header-session-name')).toHaveTextContent('Sunken Crown NPCs');
+    expect(screen.getByRole('banner')).not.toHaveTextContent('Sunken Crown NPCs');
   });
 
-  it('keeps the context name until the cache has the session', () => {
+  // Under the bar, over the chat, and portalled out of it: nested in the layout its glass would not blur the chat.
+  it('hangs the Temporary chat pill under the bar on a temporary chat', () => {
+    hoisted.currentSession = { id: 's1', name: 'Sunken Crown NPCs', retentionMode: 'temporary' };
     render(<NotebookHeader />, { wrapper: Wrapper });
-    expect(screen.getByTestId('header-session-name')).toHaveTextContent('New Notebook');
+    const pill = screen.getByTestId('temporary-chat-pill');
+    expect(pill).toHaveTextContent('Temporary chat');
+    expect(screen.getByRole('banner')).not.toContainElement(pill);
+    expect(getComputedStyle(pill.parentElement!).position).toBe('fixed');
   });
 
-  it('ignores a cached entry for a different session', () => {
-    hoisted.cachedSession = { id: 'other', name: 'Other chat' };
+  it('shows no Temporary chat pill on a standard chat', () => {
     render(<NotebookHeader />, { wrapper: Wrapper });
-    expect(screen.getByTestId('header-session-name')).toHaveTextContent('New Notebook');
+    expect(screen.queryByTestId('temporary-chat-pill')).toBeNull();
+  });
+
+  it('holds the phone chat settings button', () => {
+    render(<NotebookHeader />, { wrapper: Wrapper });
+    expect(within(screen.getByRole('banner')).getByTestId('chat-settings-btn')).toHaveAttribute('data-compact', 'true');
   });
 });
 
@@ -81,5 +84,18 @@ describe('NotebookHeader', () => {
     render(<NotebookHeader />, { wrapper: Wrapper });
     const banner = screen.getByRole('banner');
     expect(within(banner).getByTestId('notebook-header-menu-btn')).toBeInTheDocument();
+  });
+
+  // SessionTop is hidden on phones, so on a new chat the Temporary chat button sits here, opposite the menu.
+  it('holds the Temporary chat button on a new chat only', () => {
+    hoisted.currentSession = null;
+    hoisted.pathname = '/new';
+    const { unmount } = render(<NotebookHeader />, { wrapper: Wrapper });
+    expect(within(screen.getByRole('banner')).getByTestId('temporary-chat-toggle-btn')).toBeInTheDocument();
+    unmount();
+
+    hoisted.pathname = '/projects';
+    render(<NotebookHeader />, { wrapper: Wrapper });
+    expect(screen.queryByTestId('temporary-chat-toggle-btn')).not.toBeInTheDocument();
   });
 });

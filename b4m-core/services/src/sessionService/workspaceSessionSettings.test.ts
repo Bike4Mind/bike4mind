@@ -1,10 +1,28 @@
 import { describe, it, expect, vi } from 'vitest';
-import { applyWorkspaceSessionSettings, type WorkspaceSessionSettingsTable } from '@bike4mind/common';
+import {
+  buildWorkspaceSurfaces,
+  applyWorkspaceSessionSettings,
+  type WorkspaceSessionSettingsTable,
+} from '@bike4mind/common';
 import { cloneSession } from './clone';
 import { createSession } from './create';
 import { forkSession } from './fork';
 import { moveSession } from './move';
 import { snipSession } from './snip';
+
+const ACME = 'acme';
+const workspaceSurfaces = buildWorkspaceSurfaces([
+  {
+    id: ACME,
+    label: 'Acme',
+    iconKey: 'acme',
+    routePrefix: '/acme',
+    sessionHref: '/acme?session={sessionId}',
+    requiredEntitlement: null,
+    movable: true,
+    hideable: true,
+  },
+]);
 
 // The fixture workspace is unregistered, so a real transition check would refuse to move it.
 vi.mock('./surfaceTransition', async importOriginal => ({
@@ -71,19 +89,34 @@ const copies = {
     forkSession(
       'caller-1',
       { sessionId: 'session-1', messageId: 'm1', targetSurface },
-      { db: db as never, workspaceSessionSettings: settings, resolveSurfaceAccess: async () => ({ isAdmin: true }) }
+      {
+        workspaceSurfaces,
+        db: db as never,
+        workspaceSessionSettings: settings,
+        resolveSurfaceAccess: async () => ({ isAdmin: true }),
+      }
     ),
   snip: (db: ReturnType<typeof makeDb>, settings: WorkspaceSessionSettingsTable, targetSurface?: string) =>
     snipSession(
       'caller-1',
       { sessionId: 'session-1', messageId: 'm1', targetSurface },
-      { db: db as never, workspaceSessionSettings: settings, resolveSurfaceAccess: async () => ({ isAdmin: true }) }
+      {
+        workspaceSurfaces,
+        db: db as never,
+        workspaceSessionSettings: settings,
+        resolveSurfaceAccess: async () => ({ isAdmin: true }),
+      }
     ),
   clone: (db: ReturnType<typeof makeDb>, settings: WorkspaceSessionSettingsTable, targetSurface?: string) =>
     cloneSession(
       'caller-1',
       { id: 'session-1', targetSurface },
-      { db: db as never, workspaceSessionSettings: settings, resolveSurfaceAccess: async () => ({ isAdmin: true }) }
+      {
+        workspaceSurfaces,
+        db: db as never,
+        workspaceSessionSettings: settings,
+        resolveSurfaceAccess: async () => ({ isAdmin: true }),
+      }
     ),
 };
 
@@ -110,18 +143,18 @@ describe.each(Object.entries(copies))('%s with contributed workspace session set
 
   it('keeps a legacy main-list session settings after copying into an owning workspace and moving out', async () => {
     const db = makeDb(sourceSession({ surface: undefined }));
-    const settings = { ...table, opti: table[WORKSPACE] };
+    const settings = { ...table, [ACME]: table[WORKSPACE] };
 
-    await copy(db, settings, 'opti');
+    await copy(db, settings, ACME);
 
     const created = createdCopy(db);
-    expect(created.surface).toBe('opti');
+    expect(created.surface).toBe(ACME);
     expect(created.userSetFields).toEqual(Object.keys(OWNED_VALUES));
     db.sessions.findByIdAndUserId.mockResolvedValue({ id: 'copy-1', ...created });
     await moveSession(
       'caller-1',
       { id: 'copy-1', targetSurface: null },
-      { db: db as never, workspaceSessionSettings: settings }
+      { workspaceSurfaces, db: db as never, workspaceSessionSettings: settings }
     );
 
     expect(db.sessions.update).toHaveBeenCalledWith({ id: 'copy-1' }, { unset: ['surface'] });
@@ -148,9 +181,9 @@ describe.each(Object.entries(copies))('%s with contributed workspace session set
 describe('cloneSession by a share holder with contributed workspace session settings', () => {
   it('keeps safe main-list settings when the clone enters and leaves an owning workspace', async () => {
     const db = makeDb(sourceSession({ surface: undefined, userId: 'owner-1' }));
-    const settings = { ...table, opti: table[WORKSPACE] };
+    const settings = { ...table, [ACME]: table[WORKSPACE] };
 
-    await copies.clone(db, settings, 'opti');
+    await copies.clone(db, settings, ACME);
 
     const created = createdCopy(db);
     expect(created.systemPromptText).toBeUndefined();
@@ -162,7 +195,7 @@ describe('cloneSession by a share holder with contributed workspace session sett
     await moveSession(
       'caller-1',
       { id: 'copy-1', targetSurface: null },
-      { db: db as never, workspaceSessionSettings: settings }
+      { workspaceSurfaces, db: db as never, workspaceSessionSettings: settings }
     );
 
     expect(db.sessions.update).toHaveBeenCalledWith({ id: 'copy-1' }, { unset: ['surface', 'systemPromptText'] });
@@ -190,7 +223,7 @@ describe('createSession records the owned fields the user set', () => {
 
   const roundTrip = async (session: Record<string, unknown>) => {
     const db = makeDb(session);
-    const adapters = { db: db as never, workspaceSessionSettings: table };
+    const adapters = { workspaceSurfaces, db: db as never, workspaceSessionSettings: table };
     const onWorkspace = await moveSession('caller-1', { id: 'session-1', targetSurface: WORKSPACE }, adapters);
     db.sessions.findByIdAndUserId.mockResolvedValue(onWorkspace);
     await moveSession('caller-1', { id: 'session-1', targetSurface: null }, adapters);
@@ -217,7 +250,7 @@ describe('createSession records the owned fields the user set', () => {
     await moveSession(
       'caller-1',
       { id: 'session-1', targetSurface: null },
-      { db: db as never, workspaceSessionSettings: table }
+      { workspaceSurfaces, db: db as never, workspaceSessionSettings: table }
     );
     expect(db.sessions.update.mock.calls[0][1].unset).toEqual(['surface', ...Object.keys(OWNED_VALUES)]);
   });
@@ -244,7 +277,7 @@ describe('moveSession with contributed workspace session settings', () => {
     const result = moveSession(
       'caller-1',
       { id: 'session-1', targetSurface },
-      { db: db as never, workspaceSessionSettings: table }
+      { workspaceSurfaces, db: db as never, workspaceSessionSettings: table }
     );
     return { db, result };
   };
@@ -289,7 +322,7 @@ describe('moveSession with contributed workspace session settings', () => {
   // Sessions created before userSetFields existed carry none; the main list owns nothing, so their values are the user's.
   it('keeps the values of a session without userSetFields across a round trip through the workspace', async () => {
     const db = makeDb(sourceSession({ surface: undefined }));
-    const adapters = { db: db as never, workspaceSessionSettings: table };
+    const adapters = { workspaceSurfaces, db: db as never, workspaceSessionSettings: table };
 
     const onWorkspace = await moveSession('caller-1', { id: 'session-1', targetSurface: WORKSPACE }, adapters);
     expect(db.sessions.update).toHaveBeenCalledWith({

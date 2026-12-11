@@ -309,6 +309,14 @@ export const getPublishedPageContract = defineEndpoint({
             sha256: '9f2c4e6a8b0d1f3e5a7c9b1d3f5e7a9c0b2d4f6e8a1c3e5b7d9f0a2c4e6b8d1f',
           },
         ],
+        versions: [
+          {
+            sha256_index: '9f2c4e6a8b0d1f3e5a7c9b1d3f5e7a9c0b2d4f6e8a1c3e5b7d9f0a2c4e6b8d1f',
+            published_at: '2026-10-01T12:00:00.000Z',
+            size_bytes: 20480,
+            file_count: 1,
+          },
+        ],
         source: { kind: 'bundle', artifact_id: null, artifact_type: null },
       },
     },
@@ -552,6 +560,7 @@ export const listPublishedPageCommentInboxContract = defineEndpoint({
               title: PAGE_EXAMPLE.title,
               url: PAGE_EXAMPLE.url,
               open_comment_count: 1,
+              sha256_index: '9f2c4e6a8b0d1f3e5a7c9b1d3f5e7a9c0b2d4f6e8a1c3e5b7d9f0a2c4e6b8d1f',
             },
           },
         ],

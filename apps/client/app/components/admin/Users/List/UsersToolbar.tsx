@@ -22,6 +22,7 @@ import {
   USER_VERDICT_FILTERS,
   type UserFunnelStep,
 } from '@bike4mind/server-utils/app/utils/adminUsersFilter';
+import { countryName } from '../../Analytics/ByCountry/countryFormat';
 import { AdminSearchInput } from '../../shared/FilterBar';
 import { FilterChip, type FilterChipOption } from '../../shared/FilterChip';
 import { SegmentedControl } from '../../shared/SegmentedControl';
@@ -311,6 +312,15 @@ export function UsersToolbar({
             options={VERDICT_OPTIONS}
             value={params.verdict}
             onChange={value => update({ verdict: USERS_SEARCH_PARSERS.verdict(value) })}
+          />
+        )}
+        {params.country && (
+          <FilterChip
+            id="country"
+            label="Country"
+            options={[{ value: params.country, label: countryName(params.country) }]}
+            value={params.country}
+            onChange={value => update({ country: USERS_SEARCH_PARSERS.country(value) })}
           />
         )}
         {(params.activeFrom || params.activeTo) && (

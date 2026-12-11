@@ -1,4 +1,4 @@
-import { Chip, FormControl, FormHelperText, FormLabel, Option, Select } from '@mui/joy';
+import { Chip, FormControl, FormHelperText, FormLabel, Option, Select, Stack, Typography } from '@mui/joy';
 import { useQuery } from '@tanstack/react-query';
 import { isGrantPackageExpired } from '@bike4mind/common';
 import {
@@ -6,6 +6,7 @@ import {
   GRANT_PACKAGES_QUERY_KEY,
   type GrantPackageRow,
 } from '@client/app/utils/grantPackageAPICalls';
+import { grantPackageGrantsText } from './GrantPackageGrants';
 
 const capText = (cap: number | null) => (cap === null ? 'uncapped' : `cap ${cap.toLocaleString()}`);
 
@@ -68,17 +69,29 @@ const GrantPackageSelect = ({ value, onChange, testId, helperText, disabled, fil
         slotProps={{ button: { 'data-testid': testId } }}
       >
         <Option value="">None</Option>
-        {packages.map(pkg => (
-          <Option key={pkg.id} value={pkg.id} data-testid={`${testId}-option-${pkg.id}`}>
-            {pkg.name}
-            {pkg.legacy && (
-              <Chip size="sm" variant="soft" sx={{ ml: 1 }} data-testid={`${testId}-legacy-${pkg.id}`}>
-                Legacy
-              </Chip>
-            )}{' '}
-            ({pkg.credits.toLocaleString()} credits, {capText(pkg.totalCap)}, daily {capText(pkg.dailyCap)})
-          </Option>
-        ))}
+        {packages.map(pkg => {
+          const summary = (
+            <span>
+              {pkg.name}
+              {pkg.legacy && (
+                <Chip size="sm" variant="soft" sx={{ ml: 1 }} data-testid={`${testId}-legacy-${pkg.id}`}>
+                  Legacy
+                </Chip>
+              )}{' '}
+              ({pkg.credits.toLocaleString()} credits, {capText(pkg.totalCap)}, daily {capText(pkg.dailyCap)})
+            </span>
+          );
+          return (
+            <Option key={pkg.id} value={pkg.id} label={summary} data-testid={`${testId}-option-${pkg.id}`}>
+              <Stack>
+                {summary}
+                <Typography level="body-xs" sx={{ color: 'text.tertiary' }} data-testid={`${testId}-grants-${pkg.id}`}>
+                  Grants {grantPackageGrantsText(pkg)}
+                </Typography>
+              </Stack>
+            </Option>
+          );
+        })}
       </Select>
       <FormHelperText data-testid={`${testId}-usage`}>
         {isError ? 'Could not load packages' : selected ? grantPackageUsage(selected) : helperText}

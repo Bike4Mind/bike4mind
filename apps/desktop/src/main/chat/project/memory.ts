@@ -1,4 +1,4 @@
-import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { access, mkdir, readdir, readFile, rename, rm, rmdir, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { isWithin, physicalTarget } from '../tools/paths';
 import { protectionFor } from '../tools/sandbox';
@@ -29,12 +29,88 @@ export interface MemoryStore {
 }
 
 /**
- * The project's absolute path with every separator turned into a hyphen, leading one included:
- * /Users/someone/code/app becomes -Users-someone-code-app. Claude Code's own scheme, matched
- * exactly so a project that already has memories keeps them.
+ * The project's absolute path with every character other than an ASCII letter or digit turned
+ * into a hyphen, leading separator included: /Users/someone/code/my.app becomes
+ * -Users-someone-code-my-app. Claude Code's own scheme, matched so both read and write one store.
+ * Not matched over 200 characters: Claude Code cuts there and appends a hash, so long paths still
+ * get separate stores.
  */
 export function projectSlug(directory: string): string {
+  return resolve(directory).replace(/[^a-zA-Z0-9]/g, '-');
+}
+
+/** The slug before it matched Claude Code: only separators became hyphens. */
+function legacyProjectSlug(directory: string): string {
   return resolve(directory).replace(/[\\/]/g, '-');
+}
+
+async function exists(path: string): Promise<boolean> {
+  return access(path).then(
+    () => true,
+    () => false
+  );
+}
+
+/**
+ * Moves into `current` every memory of `legacy` that `current` has no file of the same name for,
+ * with its pointer line from the legacy index. A name both stores hold keeps current's copy and
+ * leaves legacy's where it is; once nothing else is left in it, the legacy folder is removed.
+ */
+async function mergeLegacyStore(legacy: string, current: string): Promise<void> {
+  const [legacyEntries, currentEntries] = await Promise.all([
+    readdir(legacy, { withFileTypes: true }),
+    readdir(current),
+  ]);
+  const taken = new Set(currentEntries);
+  const memories = legacyEntries.filter(
+    entry => entry.isFile() && entry.name.endsWith('.md') && entry.name !== MEMORY_INDEX_FILE
+  );
+  const moved: string[] = [];
+  for (const { name } of memories) {
+    if (taken.has(name)) continue;
+    await rename(join(legacy, name), join(current, name));
+    moved.push(name);
+  }
+
+  // Lines are picked by what is on disk, not by this run's moves, so a run cut short after a move
+  // (failed write, quit, parallel caller) is finished by the next one before the legacy index goes.
+  const legacyIndex = await readFile(join(legacy, MEMORY_INDEX_FILE), 'utf8').catch(() => '');
+  const indexPath = join(current, MEMORY_INDEX_FILE);
+  const index = (await readFile(indexPath, 'utf8').catch(() => '')).replace(/\s+$/, '');
+  const unindexed = [...taken, ...moved].filter(name => name !== MEMORY_INDEX_FILE && !index.includes(`(${name})`));
+  const pointers = legacyIndex.split('\n').filter(line => unindexed.some(name => line.includes(`(${name})`)));
+  if (pointers.length > 0) {
+    await writeFile(indexPath, `${[index, ...pointers].filter(Boolean).join('\n')}\n`);
+  }
+
+  const leftBehind = legacyEntries.filter(entry => entry.name !== MEMORY_INDEX_FILE && !moved.includes(entry.name));
+  if (leftBehind.length > 0) return;
+  await rm(join(legacy, MEMORY_INDEX_FILE), { force: true });
+  await rmdir(legacy);
+  await rmdir(dirname(legacy)).catch(() => undefined); // only if empty: the slug folder may hold more
+}
+
+/**
+ * A store saved under the legacy slug (a path with a dot, underscore or space in it) moves to the
+ * current one. If the current one already exists (Claude Code wrote there first) the two are
+ * merged instead. Any failure leaves the legacy files where they are, so no memory is lost.
+ */
+async function migrateLegacyStore(projects: string, container: string): Promise<string> {
+  const current = join(projects, projectSlug(container), 'memory');
+  const legacy = join(projects, legacyProjectSlug(container), 'memory');
+  if (legacy === current || !(await exists(legacy))) return current;
+  if (await exists(current)) {
+    await mergeLegacyStore(legacy, current).catch(() => undefined);
+    return current;
+  }
+  try {
+    await mkdir(dirname(current), { recursive: true });
+    await rename(legacy, current);
+    return current;
+  } catch {
+    // Two projects in one repo share this store, so a parallel caller may have moved it already.
+    return (await exists(current)) ? current : legacy;
+  }
 }
 
 /**
@@ -47,7 +123,7 @@ export function projectSlug(directory: string): string {
 export async function resolveMemoryStore(projectDirectory: string, userInstructionsRoot: string): Promise<MemoryStore> {
   const container = await containerDirectory(projectDirectory).catch(() => projectDirectory);
   return {
-    directory: join(userInstructionsRoot, 'projects', projectSlug(container), 'memory'),
+    directory: await migrateLegacyStore(join(userInstructionsRoot, 'projects'), container),
     userInstructionsRoot,
   };
 }

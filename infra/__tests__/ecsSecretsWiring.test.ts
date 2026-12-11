@@ -62,7 +62,6 @@ const RESOURCE_NAMES = [
   'NPM_TOKEN',
   'SLACK_SIGNING_SECRET',
   'SLACK_CLIENT_SECRET',
-  'SECOPS_ZAP_DISPATCH_TOKEN',
   'SECOPS_ZAP_INGEST_TOKEN',
   'SECOPS_PROWLER_INGEST_TOKEN',
   'SECOPS_ATTACK_SIMULATION_INGEST_TOKEN',
@@ -72,7 +71,6 @@ const RESOURCE_NAMES = [
   'GA_SERVICE_ACCOUNT_KEY',
   'YOUTUBE_API_KEY',
   'LINKEDIN_CLIENT_SECRET',
-  'OPTIHASHI_INSTANCE_SERVICE_TOKEN_PREVIOUS',
   'OVERWATCH_INGEST_KEY',
   'SLACK_WEBHOOK_URL',
   'SLACK_ERROR_REPORTING_WEBHOOK_URL',
@@ -91,7 +89,6 @@ const ADVANCED_NAMES = [
   'GITHUB_LAKE_APP_PRIVATE_KEY',
   'GA_SERVICE_ACCOUNT_KEY',
 ];
-const ENV_NAME = 'OPTIHASHI_INSTANCE_SERVICE_TOKEN';
 const ORIGIN_ENV_NAME = 'ORIGIN_VERIFY_SECRET';
 const SEARXNG_ENV_NAME = 'SEARXNG_SECRET';
 
@@ -137,19 +134,6 @@ describe('ChatCompletion ECS secrets', () => {
   it('excludes the moved secrets from link and keeps the plain link under sst dev', () => {
     expect(chatCompletion).toMatch(/const linkedSecrets = \$dev \? allSecrets : allSecrets\.filter\(/);
     expect(chatCompletion).toContain('...ecsSecretNames.map(n => secrets[n])');
-    expect(chatCompletion).toMatch(
-      /ecsSecretResources: sst\.Secret\[\] = \[[\s\S]*?secrets\.OPTIHASHI_INSTANCE_SERVICE_TOKEN/
-    );
-  });
-
-  it('sets the direct-read token as plain environment only under sst dev', () => {
-    const env = cut(service, '\n  environment: {', '\n  },');
-    const lines = env.split('\n').filter(l => l.includes(ENV_NAME));
-    expect(lines).toHaveLength(1);
-    expect(lines[0]).toMatch(/\$dev \?/);
-    expect(chatCompletion).toMatch(
-      new RegExp(`ecsEnvSecret\\(\\s*'ChatCompletion',\\s*'${ENV_NAME}',\\s*secrets\\.${ENV_NAME}\\.value`)
-    );
   });
 
   it('does not set any moved resource name as plain environment', () => {
@@ -203,7 +187,7 @@ describe('ChatCompletion contributed ECS secrets', () => {
 
   it('excludes every contributed secret from link outside sst dev', () => {
     expect(chatCompletion).toMatch(
-      /ecsSecretResources: sst\.Secret\[\] = \[[\s\S]*?\.\.\.Object\.values\(contributedSecrets\),\s*\];/
+      /ecsSecretResources: sst\.Secret\[\] = \[[\s\S]*?\.\.\.Object\.values\(contributedSecrets\),?\s*\];/
     );
   });
 

@@ -119,7 +119,7 @@ HOW TO CARRY THIS
  * scopes apply at once (an accuracy question about a figure that has to be derived). Both run only in
  * the live suite, so neither is a merge gate.
  *
- * Measured effect of the split, n=65 paired questions, arm W vs shipped in optihashi-eval:
+ * Measured effect of the split, n=65 paired questions, arm W vs shipped in the private eval harness:
  * composite +1.14 (CI [+0.05, +2.22]), no_invention +0.0000 (CI [-0.028, +0.028] - flat, so the
  * licence to derive does NOT buy invention), correct_refusal +0.050 (CI [+0.001, +0.099]).
  * trap_detection +0.072 was directionally right but never reached significance - only 12 questions

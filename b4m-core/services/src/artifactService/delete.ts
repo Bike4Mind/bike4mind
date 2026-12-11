@@ -1,6 +1,10 @@
 import { IArtifactRepository } from '@bike4mind/common';
 import { secureParameters, NotFoundError, UnauthorizedError } from '@bike4mind/utils';
 import { z } from 'zod';
+import {
+  retireArtifactInstalls,
+  type RetireArtifactInstallsAdapters,
+} from '../installedAppService/retireArtifactInstalls';
 
 const deleteArtifactSchema = z.object({
   id: z.string(),
@@ -13,10 +17,14 @@ interface DeleteArtifactAdapters {
   db: {
     artifacts: Pick<IArtifactRepository, 'findOne' | 'update'>;
   };
+  /** Retires other users' installs of the artifact, which hold copies of its content. */
+  installedApps: RetireArtifactInstallsAdapters;
 }
 
 /**
- * Soft deletes an artifact (marks as deleted but keeps in database)
+ * Soft deletes an artifact (marks as deleted but keeps in database), then retires every install of
+ * it (retireArtifactInstalls). If retiring fails, the delete is still committed and the error is
+ * thrown; repeating the delete retries it before answering 404.
  */
 export const deleteArtifact = async (
   userId: string,
@@ -32,8 +40,8 @@ export const deleteArtifact = async (
     throw new NotFoundError('Artifact not found');
   }
 
-  // Check if already deleted
   if (artifact.deletedAt) {
+    if (canUserDeleteArtifact(userId, artifact)) await retireArtifactInstalls([artifact.id], adapters.installedApps);
     throw new NotFoundError('Artifact not found');
   }
 
@@ -51,6 +59,7 @@ export const deleteArtifact = async (
   };
 
   await db.artifacts.update(updateData);
+  await retireArtifactInstalls([artifact.id], adapters.installedApps);
 
   return {
     success: true,

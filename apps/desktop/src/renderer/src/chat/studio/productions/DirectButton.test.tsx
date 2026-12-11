@@ -60,8 +60,18 @@ function api(initial: ProductionDirectState) {
   } satisfies ProductionDirectApi;
 }
 
-function Harness({ directApi, onDirected }: { directApi: ProductionDirectApi; onDirected: OnDirected }) {
-  const launcher = useDirectLauncher({ productionId: ID, onDirected, api: directApi, library });
+type Library = Pick<ProductionsApi, 'libraryImages' | 'image' | 'uploadImage'>;
+
+function Harness({
+  directApi,
+  onDirected,
+  lib = library,
+}: {
+  directApi: ProductionDirectApi;
+  onDirected: OnDirected;
+  lib?: Library;
+}) {
+  const launcher = useDirectLauncher({ productionId: ID, onDirected, api: directApi, library: lib });
   return (
     <>
       <DirectButton launcher={launcher} />
@@ -70,14 +80,14 @@ function Harness({ directApi, onDirected }: { directApi: ProductionDirectApi; on
   );
 }
 
-async function render(directApi: ProductionDirectApi, onDirected = vi.fn()) {
+async function render(directApi: ProductionDirectApi, onDirected = vi.fn(), lib: Library = library) {
   host = document.createElement('div');
   document.body.appendChild(host);
   root = createRoot(host);
   await act(async () => {
     root?.render(
       <CssVarsProvider>
-        <Harness directApi={directApi} onDirected={onDirected} />
+        <Harness directApi={directApi} onDirected={onDirected} lib={lib} />
       </CssVarsProvider>
     );
   });
@@ -123,6 +133,11 @@ describe('DirectButton', () => {
     });
     expect(onDirected).toHaveBeenCalledWith('fresh', 'Direct this production: shoe');
     expect(byTestId('studio-production-direct-dialog')).toBeNull();
+  });
+
+  it('carries the director icon on the button', async () => {
+    await render(api(state()));
+    expect(byTestId('studio-production-direct-btn')?.querySelector('svg')).not.toBeNull();
   });
 
   it('shows the steps with the always-on ones locked, and the saved choices', async () => {
@@ -190,6 +205,44 @@ describe('DirectButton', () => {
     await click('studio-production-direct-btn');
     expect(byTestId('studio-production-direct-error')?.textContent).toBe('Gone');
     expect(byTestId('studio-production-direct-dialog')).toBeNull();
+  });
+
+  it('starts with a product photo uploaded from this computer', async () => {
+    const directApi = api(state({ brief: 'A shoe ad' }));
+    const uploadImage = vi.fn(async () => ok({ fileId: PHOTO, name: 'shoe.png' }));
+    await render(directApi, vi.fn(), { ...library, uploadImage });
+    await click('studio-production-direct-btn');
+    await click('direct-dialog-product-photo-upload-btn');
+    expect(uploadImage).toHaveBeenCalledTimes(1);
+    expect(byTestId('studio-production-direct-product-thumb')).not.toBeNull();
+    await click('studio-production-direct-submit-btn');
+    expect(directApi.start).toHaveBeenCalledWith({ id: ID, brief: 'A shoe ad', steps: {}, productFileId: PHOTO });
+  });
+
+  it('shows progress while the photo uploads, then the error on failure', async () => {
+    let finish: (value: ProductionsResult<null>) => void = () => {};
+    const uploadImage = vi.fn(() => new Promise<ProductionsResult<null>>(resolve => (finish = resolve)));
+    await render(api(state({ brief: 'x' })), vi.fn(), { ...library, uploadImage });
+    await click('studio-production-direct-btn');
+    await click('direct-dialog-product-photo-upload-btn');
+    expect(byTestId('direct-dialog-product-photo-upload-progress')).not.toBeNull();
+    const submit = () => byTestId('studio-production-direct-submit-btn') as HTMLButtonElement;
+    const cancel = () => byTestId('studio-production-direct-cancel-btn') as HTMLButtonElement;
+    expect(submit().disabled).toBe(true);
+    expect(cancel().disabled).toBe(true);
+    await act(async () => finish({ ok: false, error: { kind: 'failed', message: 'Too big' } }));
+    expect(byTestId('direct-dialog-product-photo-upload-progress')).toBeNull();
+    expect(byTestId('direct-dialog-product-photo-upload-error')?.textContent).toBe('Too big');
+    expect(submit().disabled).toBe(false);
+    expect(cancel().disabled).toBe(false);
+    expect(byTestId('studio-production-direct-product-thumb')).toBeNull();
+  });
+
+  it('hides the upload action when the bridge has no upload', async () => {
+    await render(api(state()));
+    await click('studio-production-direct-btn');
+    expect(byTestId('studio-production-direct-product-btn')).not.toBeNull();
+    expect(byTestId('direct-dialog-product-photo-upload-btn')).toBeNull();
   });
 
   it('shows why a start failed and keeps the dialog open', async () => {

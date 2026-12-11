@@ -1,5 +1,35 @@
 # @bike4mind/services
 
+## 33.4.0
+
+### Minor Changes
+
+- [#8905](https://github.com/Bike4Mind/bike4mind/pull/8905) [`f21e848`](https://github.com/Bike4Mind/bike4mind/commit/f21e84859703b69364c7f64a7b9b774147b44b9c) Thanks [@jjmarfa](https://github.com/jjmarfa)! - remind owners before an MCP key expires
+
+- [#9808](https://github.com/Bike4Mind/bike4mind/pull/9808) [`863a253`](https://github.com/Bike4Mind/bike4mind/commit/863a2533c2067ef320b6ed3ba02c4e9a149ad7e1) Thanks [@jjmarfa](https://github.com/jjmarfa)! - generate_image, send_message and job kinds
+
+- [#9949](https://github.com/Bike4Mind/bike4mind/pull/9949) [`b6bc915`](https://github.com/Bike4Mind/bike4mind/commit/b6bc91570e56d57686fc114a2922e44afc054b41) Thanks [@cleffrem-dev](https://github.com/cleffrem-dev)! - let a new chat start as a temporary chat
+
+### Patch Changes
+
+- [#9038](https://github.com/Bike4Mind/bike4mind/pull/9038) [`3d8fb7e`](https://github.com/Bike4Mind/bike4mind/commit/3d8fb7ec744eec0caa5abc97bc5ccf456cd2c54a) Thanks [@onoya](https://github.com/onoya)! - sharper model lifecycle suggestions and reasons
+
+- [#9578](https://github.com/Bike4Mind/bike4mind/pull/9578) [`6f1561a`](https://github.com/Bike4Mind/bike4mind/commit/6f1561a653c0443dfe05c19bcee502fc208d98b9) Thanks [@angelolao](https://github.com/angelolao)! - record completed tool turns when a later round fails
+
+- [#9901](https://github.com/Bike4Mind/bike4mind/pull/9901) [`a495999`](https://github.com/Bike4Mind/bike4mind/commit/a4959992eb88ccb54b46e6e761f885e3019a187c) Thanks [@dea0030](https://github.com/dea0030)! - count the view registry and auto-added tool schemas in the client chat hold
+
+- [#9967](https://github.com/Bike4Mind/bike4mind/pull/9967) [`5963d55`](https://github.com/Bike4Mind/bike4mind/commit/5963d55aa73d5c17255e0a0f01184a48a109a13d) Thanks [@julsanchez](https://github.com/julsanchez)! - place finished Studio audio clips on a re-call instead of reporting pending
+
+- Updated dependencies [[`f21e848`](https://github.com/Bike4Mind/bike4mind/commit/f21e84859703b69364c7f64a7b9b774147b44b9c), [`6f1561a`](https://github.com/Bike4Mind/bike4mind/commit/6f1561a653c0443dfe05c19bcee502fc208d98b9), [`863a253`](https://github.com/Bike4Mind/bike4mind/commit/863a2533c2067ef320b6ed3ba02c4e9a149ad7e1), [`374fe19`](https://github.com/Bike4Mind/bike4mind/commit/374fe1980dc1cd2dc07227c496e36a90b9509f99), [`a495999`](https://github.com/Bike4Mind/bike4mind/commit/a4959992eb88ccb54b46e6e761f885e3019a187c), [`b6bc915`](https://github.com/Bike4Mind/bike4mind/commit/b6bc91570e56d57686fc114a2922e44afc054b41), [`1f2fc94`](https://github.com/Bike4Mind/bike4mind/commit/1f2fc94a56b0c37819860848c659d6e92b47f288)]:
+  - @bike4mind/common@35.0.0
+  - @bike4mind/agents@1.9.6
+  - @bike4mind/auth@1.5.15
+  - @bike4mind/db-core@1.1.3
+  - @bike4mind/fab-pipeline@4.0.5
+  - @bike4mind/llm-adapters@2.14.2
+  - @bike4mind/mcp@2.3.5
+  - @bike4mind/utils@13.3.4
+
 ## 33.3.0
 
 ### Minor Changes

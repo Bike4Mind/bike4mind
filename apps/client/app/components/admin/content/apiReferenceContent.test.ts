@@ -50,19 +50,19 @@ describe('API reference scopes table', () => {
     }
   });
 
-  it('names no premium scope when built from the list offered without Opti access', () => {
-    expect(
-      getApiReferenceContent(
-        'https://b4m.test',
-        genericApiKeyScopesFor({
-          hasOptiAccess: false,
-          hasOverwatchAccess: false,
-          hearthEnabled: false,
-          bypass: false,
-          entitlements: new Set(),
-        })
-      )
-    ).not.toContain('optihashi:');
+  it('names no product scope when built from the list offered without product access', () => {
+    const offered = (hasOverwatchAccess: boolean) =>
+      genericApiKeyScopesFor({
+        hasOverwatchAccess,
+        hearthEnabled: false,
+        bypass: false,
+        entitlements: new Set(),
+      });
+    const without = offered(false);
+    const premium = offered(true).filter(s => !without.some(w => w.value === s.value));
+    expect(premium.length).toBeGreaterThan(0);
+    const content = getApiReferenceContent('https://b4m.test', without);
+    for (const scope of premium) expect(content).not.toContain(scope.value);
   });
 
   it('escapes pipes so a description cannot split its table row', () => {

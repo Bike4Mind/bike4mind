@@ -22,13 +22,11 @@ export type CommandWords = {
 
 /**
  * The command words as run: redirects and leading `VAR=value` assignments dropped, wrappers such as
- * `nice`, `timeout 60` and `env X=1` stepped past (the scan's own reading), quotes stripped.
+ * `nice`, `timeout 60` and `env X=1` stepped past (the scan's own reading), quotes stripped. Text is
+ * split on whitespace; pass words already split (shellText.ts shellWords) to keep a quoted word whole.
  */
-export function commandWords(text: string): CommandWords {
-  const tokens = text
-    .trim()
-    .split(/\s+/)
-    .filter(word => word.length > 0);
+export function commandWords(command: string | readonly string[]): CommandWords {
+  const tokens = (typeof command === 'string' ? command.trim().split(/\s+/) : command).filter(word => word.length > 0);
   const kept: string[] = [];
   for (let index = 0; index < tokens.length; index += 1) {
     if (REDIRECT_OPERATOR.test(tokens[index])) index += 1;

@@ -3,7 +3,7 @@ import { spawnSync } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { OPTI_SURFACE, getWorkspaceSurface } from '@bike4mind/common';
+import { OPTI_SURFACE } from '@bike4mind/common';
 
 /**
  * Guard for the per-route notebook sidenav slot. The slot took a single contribution
@@ -105,11 +105,9 @@ describe('notebook sidenav codegen', () => {
   });
 
   it('keeps the legacy bare-specifier form working on the registered route, with a deprecation warning', () => {
-    // The legacy form emits a fixed route that must equal the workspace's own `routePrefix`, so
-    // assert against the surface value rather than a literal: moving the workspace's route without
-    // moving the constant fails here, instead of silently dropping the legacy overlay's nav.
-    const legacyRoute = getWorkspaceSurface(OPTI_SURFACE)?.routePrefix;
-    expect(legacyRoute).toBeTruthy();
+    // The legacy form emits a fixed route: the prefix the contributing overlay declares for the
+    // workspace with id OPTI_SURFACE, which is its id under a leading slash.
+    const legacyRoute = `/${OPTI_SURFACE}`;
 
     writeOverlay('legacy', { notebookSidenavExport: '@bike4mind/premium-legacy/sidenav' });
 

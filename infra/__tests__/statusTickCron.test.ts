@@ -7,6 +7,7 @@ import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import { STATUS_PRODUCT_SECRET_PREFIX } from '../../packages/server-utils/src/status/productCredentials';
 
 const INFRA = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const read = (file: string) => readFileSync(path.join(INFRA, file), 'utf8');
@@ -52,7 +53,7 @@ describe('statusTick cron', () => {
   it('dead-letters on both sides, drops a stale tick, and lets the rule deliver', () => {
     expect(block).toMatch(/createEventBusDeadLetter\('statusTickDLQ', statusTickDLQ\)/);
     expect(block).toMatch(
-      /permissions:\s*\[deadLetter\.sendPermission, \.\.\.statusSnapshotAccess\.tick, \.\.\.statusProbeAccess\.permissions\]/
+      /permissions:\s*\[\s*deadLetter\.sendPermission,\s*\.\.\.statusSnapshotAccess\.tick,\s*\.\.\.statusProbeAccess\.probeReads,\s*\.\.\.statusProbeAccess\.productTokenReads,?\s*\]/
     );
     expect(block).toMatch(
       /\.\.\.deadLetter\.functionTarget,\s*eventInvokeConfig:\s*\{\s*maximumEventAgeInSeconds:\s*60\s*\}/
@@ -74,14 +75,28 @@ describe('statusTick cron', () => {
     expect(web).toContain("import { statusProbeAccess } from './statusProbeAccess';");
     expect(web.split('...statusProbeAccess.environment,').length - 1).toBe(1);
     expect(web).toMatch(/import \{[^}]*\brunsScheduledJobs\b[^}]*\} from '\.\/constants';/);
-    expect(web.split('statusProbeAccess.permissions').length - 1).toBe(1);
-    expect(web).toContain('...(runsScheduledJobs ? [] : statusProbeAccess.permissions),');
-    expect(web).not.toMatch(/\.\.\.statusProbeAccess\.permissions/);
+    expect(web).not.toContain('statusProbeAccess.permissions');
+    expect(web.split('statusProbeAccess.probeReads').length - 1).toBe(1);
+    expect(web).toContain('...(runsScheduledJobs ? [] : statusProbeAccess.probeReads),');
+    expect(web).not.toMatch(/\.\.\.statusProbeAccess\.probeReads/);
+  });
+
+  it('attaches the product token reads to the web server role as a managed policy, only where the tick is manual', () => {
+    const web = read('web.ts');
+    expect(web.split('statusProbeAccess.productTokenReads').length - 1).toBe(1);
+    const guard = web.indexOf('if (web.nodes.server && !runsScheduledJobs) {');
+    expect(guard).toBeGreaterThan(-1);
+    const attach = web.slice(guard, web.indexOf('\n}\n', guard));
+    expect(attach).toMatch(/getPolicyDocumentOutput\(\{ statements: statusProbeAccess\.productTokenReads \}\)\.json/);
+    expect(attach).toMatch(
+      /role:\s*web\.nodes\.server\.nodes\.role\.name,\s*policyArn:\s*statusProductTokenPolicy\.arn/
+    );
   });
 
   it('grants the probes only reads, each scoped as narrowly as IAM allows', () => {
-    const grants = PROBE_ACCESS.slice(PROBE_ACCESS.indexOf('permissions: ['));
-    expect(grants.match(/actions:/g)).toHaveLength(4);
+    const grants = PROBE_ACCESS.slice(PROBE_ACCESS.indexOf('export const statusProbeAccess'));
+    expect(grants.match(/actions:/g)).toHaveLength(6);
+    expect(PROBE_ACCESS).not.toMatch(/permissions:/);
     expect(grants).toMatch(/actions:\s*\['s3:ListBucket'\],\s*resources:\s*\[appFilesBucket\.arn\]/);
     expect(grants).toMatch(/variable:\s*'s3:prefix',\s*values:\s*\[FILES_PROBE_PREFIX\]/);
     expect(grants).toMatch(/actions:\s*\['sqs:GetQueueAttributes'\],\s*resources:\s*\[agentContinuationQueue\.arn\]/);
@@ -91,6 +106,17 @@ describe('statusTick cron', () => {
     expect(grants).toMatch(/actions:\s*\['bedrock:ListFoundationModels'\],\s*resources:\s*\['\*'\]/);
     expect(PROBE_ACCESS.split("'*'").length - 1).toBe(1);
     expect(PROBE_ACCESS).not.toMatch(/bedrock:(\*|Invoke)|s3:GetObject|s3:Put|s3:Delete|sqs:(Send|Receive|Delete)/);
+  });
+
+  it('scopes the product detail-token read to the fixed secret prefix, decrypted only via Secrets Manager', () => {
+    expect(PROBE_ACCESS).toMatch(
+      /actions:\s*\['secretsmanager:GetSecretValue'\],\s*resources:\s*\[\s*\$interpolate`arn:\$\{partition\}:secretsmanager:\$\{region\}:\$\{accountId\}:secret:\$\{STATUS_PRODUCT_SECRET_PREFIX\}\*`,?\s*\]/
+    );
+    expect(PROBE_ACCESS).toMatch(
+      /actions:\s*\['kms:Decrypt'\],\s*resources:\s*\[\$interpolate`arn:\$\{partition\}:kms:\$\{region\}:\$\{accountId\}:key\/\*`\],\s*conditions:\s*\[\s*\{\s*test:\s*'StringEquals',\s*variable:\s*'kms:ViaService',\s*values:\s*\[\$interpolate`secretsmanager\.\$\{region\}\.amazonaws\.com`\]/
+    );
+    expect(PROBE_ACCESS).not.toMatch(/secretsmanager:(Put|Create|Delete|Update|List)|kms:(Encrypt|GenerateDataKey)/);
+    expect(STATUS_PRODUCT_SECRET_PREFIX).toMatch(/^[a-z0-9-]+\/$/);
   });
 
   it('hands the tick the docs address and both site markers, empty when unset', () => {

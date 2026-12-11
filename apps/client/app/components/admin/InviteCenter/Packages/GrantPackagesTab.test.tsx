@@ -66,6 +66,38 @@ describe('GrantPackagesTab', () => {
     expect(screen.getByTestId('grant-package-row-p1')).toHaveTextContent('1 / 1');
   });
 
+  it('shows what a package grants, its storage, landing and whether inviters can be assigned it', async () => {
+    fetchGrantPackages.mockResolvedValue({
+      data: [
+        {
+          ...row,
+          entitlements: ['partner:pro'],
+          tags: ['spring-cohort'],
+          storageMb: 2048,
+          landingPath: '/welcome',
+          dailyCap: 5,
+          inviterDefaultPendingCap: 25,
+        },
+        { ...row, id: 'p3', name: 'Plain' },
+      ],
+      meta: { currentPage: 1, totalPages: 1, total: 2 },
+      reasonPolicy: { singleGrantCredits: 50_000, dailyTotalCredits: 200_000 },
+    });
+    renderTab();
+    expect(await screen.findByTestId('grant-package-grants-p1-entitlement-partner:pro')).toHaveTextContent(
+      'partner:pro'
+    );
+    expect(screen.getByTestId('grant-package-grants-p1-tag-spring-cohort')).toHaveTextContent('spring-cohort');
+    expect(screen.getByTestId('grant-package-storage-p1')).toHaveTextContent('2,048 MB');
+    expect(screen.getByTestId('grant-package-landing-p1')).toHaveTextContent('/welcome');
+    expect(screen.getByTestId('grant-package-assignable-p1')).toHaveTextContent('Inviters: 25');
+
+    expect(screen.getByTestId('grant-package-grants-p3-none')).toBeInTheDocument();
+    expect(screen.getByTestId('grant-package-storage-p3')).toHaveTextContent('Default');
+    expect(screen.getByTestId('grant-package-landing-p3')).toHaveTextContent('Default');
+    expect(screen.getByTestId('grant-package-not-assignable-p3')).toBeInTheDocument();
+  });
+
   it('marks legacy packages and shows a dash for Today when there is no daily cap', async () => {
     fetchGrantPackages.mockResolvedValue({
       data: [
@@ -162,6 +194,10 @@ describe('GrantPackagesTab', () => {
         active: true,
         expiresAt: null,
         landingPath: null,
+        entitlements: [],
+        tags: [],
+        storageMb: null,
+        inviterDefaultPendingCap: null,
       })
     );
   });
