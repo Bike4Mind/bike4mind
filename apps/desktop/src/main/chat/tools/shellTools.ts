@@ -50,14 +50,13 @@ import {
   requestsUnsandboxed,
   sandboxPlanFor,
   SANDBOX_DESCRIPTION,
-  sandboxFailureNote,
-  looksLikeSandboxFailure,
   sandboxOffered,
   takeSandboxPlan,
   UNSANDBOXED_PROPERTIES,
   UNSANDBOXED_REASON_INPUT,
 } from './sandboxRouting';
 import { watchDenials, type DenialWatch } from './sandboxDenials';
+import { sandboxRunNote } from './sandboxRunNote';
 import { shownPath, wslLocation } from '../../wsl/wslPath';
 import {
   MAX_TOOL_OUTPUT_CHARS,
@@ -1321,7 +1320,9 @@ export const bashExecute: ToolDefinition = {
         return formatMoved(command, cwd, outcome.movedToBackground);
       }
       const formatted = formatOutcome(command, cwd, timeoutMs, outcome);
-      const note = launch.sandboxed ? await failureNote(outcome, denialWatch) : null;
+      const note = launch.sandboxed
+        ? await sandboxRunNote(outcome, denialWatch, { chatId: context.sessionId, command, cwd })
+        : null;
       return capOutputMiddle(note ? `${formatted}\n\n${note}` : formatted);
     } finally {
       denialWatch?.release();
@@ -1331,25 +1332,6 @@ export const bashExecute: ToolDefinition = {
     }
   },
 };
-
-/** Denial reports normally arrive before the exit does; output that reads like a denial waits longer for one. */
-const DENIAL_SETTLE_MS = 25;
-const DENIAL_EXPECTED_MS = 250;
-
-function denialWait(outcome: { exitCode: number | null; stdout: string; stderr: string }) {
-  if (outcome.exitCode === 0) return { waitMs: 0 };
-  return looksLikeSandboxFailure(outcome)
-    ? { waitMs: DENIAL_EXPECTED_MS, untilDenial: true }
-    : { waitMs: DENIAL_SETTLE_MS };
-}
-
-async function failureNote(
-  outcome: { exitCode: number | null; stdout: string; stderr: string },
-  watch: DenialWatch | null
-): Promise<string | null> {
-  const denials = watch ? await watch.finish(denialWait(outcome)) : null;
-  return sandboxFailureNote(outcome, denials);
-}
 
 /**
  * The main checkout a linked git worktree belongs to, or null when `directory` is not one. Both
