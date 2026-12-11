@@ -5333,6 +5333,18 @@ export function opaqueForm(tokens: readonly string[]): string | null {
 /** Arguments that name the command's own standard input rather than a script file. */
 const STDIN_SCRIPT_ARG = /^(\/(dev|proc\/self)\/fd\/[\d]+|\/dev\/stdin|[<>]\()/;
 
+/** The `!` command wrapping `node`, which its redirects and pipe sit around, or `node` itself. */
+function negatedFrom(node: Node): Node {
+  let at = node;
+  while (at.parent?.type === 'negated_command') at = at.parent;
+  return at;
+}
+
+/** Whether a redirect operator gives input (`<`, `<&`, `<>`), rather than closing it (`<&-`) or taking output. */
+function inputOperator(operator: string | undefined): boolean {
+  return operator !== undefined && operator.includes('<') && operator !== '<&-';
+}
+
 /** Programs that resolve a name, so a computed argument can smuggle data into a query. */
 const RESOLVERS = new Set(['dig', 'nslookup', 'host']);
 
@@ -5347,15 +5359,17 @@ function readsStdin(node: Node): boolean {
   ) {
     return true;
   }
-  let self: Node = node;
-  let parent = node.parent;
+  let self: Node = negatedFrom(node);
+  let parent = self.parent;
   if (parent?.type === 'redirected_statement') {
     const fed = parent.namedChildren.some(
       child =>
         child !== null &&
         (child.type === 'heredoc_redirect' ||
           child.type === 'herestring_redirect' ||
-          (child.type === 'file_redirect' && redirectOperator(child) === '<'))
+          (child.type === 'file_redirect' &&
+            inputOperator(redirectOperator(child)) &&
+            (child.children.find(each => each?.type === 'file_descriptor')?.text ?? '0') === '0'))
     );
     if (fed) return true;
     self = parent;
@@ -6563,7 +6577,59 @@ const INLINE_CODE_OPTIONS = new Map<string, RegExp>([
 ]);
 
 /** Shells, which run what their standard input holds when given no script, or `-s`. */
-const STDIN_SHELLS = new Set(['sh', 'bash', 'dash', 'zsh', 'ksh']);
+const STDIN_SHELLS = new Set(['sh', 'bash', 'dash', 'zsh', 'ksh', 'csh', 'tcsh', 'fish']);
+
+/** Constructs whose commands inherit standard input from the statement around them. */
+const INPUT_INHERITING = new Set([
+  'negated_command',
+  'subshell',
+  'compound_statement',
+  'while_statement',
+  'for_statement',
+  'c_style_for_statement',
+  'if_statement',
+  'case_statement',
+  'function_definition',
+  'command_substitution',
+  'process_substitution',
+]);
+
+/**
+ * The digit word a command ends with when it touches the redirect after it (`bash 0< f`), which bash reads as that
+ * redirect's descriptor but the parse keeps as an argument; null otherwise.
+ */
+function touchingDescriptor(node: Node): { digits: string; input: boolean } | null {
+  const last = node.namedChildren[node.namedChildren.length - 1];
+  const statement = negatedFrom(node).parent;
+  if (last?.type !== 'number' || statement?.type !== 'redirected_statement') return null;
+  const redirect = statement.namedChildren.find(child => child?.startIndex === last.endIndex);
+  if (redirect?.type !== 'file_redirect') return null;
+  return { digits: last.text, input: inputOperator(redirectOperator(redirect)) };
+}
+
+/**
+ * Whether a shell runs a script from its standard input: given `-s`, or no script file (none, `-`, `/dev/stdin`,
+ * `/dev/fd/0`) and no `-c` while that input is fed, or inherited from an enclosing subshell, group, loop,
+ * conditional or function, whose feed the scan does not trace.
+ */
+function shellReadsStdinScript(program: string, args: readonly string[], node: Node): boolean {
+  const name = program.replace(/[-\d.]+$/, '');
+  if (!STDIN_SHELLS.has(name)) return false;
+  const { operands } = interpreterOptions(name, args);
+  const options = args.slice(0, args.length - operands.length);
+  const flagged = (letter: string) =>
+    options.some(arg => new RegExp(`^-[A-Za-z]*${letter}`).test(arg) && !arg.startsWith('--'));
+  if (flagged('c')) return false;
+  if (flagged('s')) return true;
+  const descriptor = touchingDescriptor(node);
+  const script = descriptor !== null && operands.length === 1 && operands[0] === descriptor.digits ? [] : operands;
+  if (script.length > 0 && script[0] !== '-' && !STDIN_SCRIPT_ARG.test(script[0])) return false;
+  if ((descriptor?.digits === '0' && descriptor.input) || readsStdin(node)) return true;
+  for (let at = node.parent; at !== null; at = at.parent) {
+    if (INPUT_INHERITING.has(at.type)) return true;
+  }
+  return false;
+}
 
 /** Launchers that run a tool named in their operands, by the subcommand (if any) that does. */
 const TOOL_LAUNCHERS = new Map<string, readonly string[]>([
@@ -6811,12 +6877,7 @@ function runsInlineCode(program: string, args: readonly string[], node: Node): b
     const operand = args.slice(1).find(arg => arg === '-' || !arg.startsWith('-'));
     return operand === '-';
   }
-  if (STDIN_SHELLS.has(name)) {
-    const { operands } = interpreterOptions(name, args);
-    const options = args.slice(0, args.length - operands.length);
-    if (options.some(arg => /^-[A-Za-z]*s/.test(arg) && !arg.startsWith('--'))) return true;
-    return (operands.length === 0 || operands[0] === '-') && readsStdin(node);
-  }
+  if (STDIN_SHELLS.has(program.replace(/[-\d.]+$/, ''))) return shellReadsStdinScript(program, args, node);
   const option = INLINE_CODE_OPTIONS.get(name);
   if (option === undefined) return false;
   if (args.some(arg => option.test(arg))) return true;
@@ -9383,7 +9444,9 @@ export async function scanShell(
         effects.unread ||
         untrackableCommand(tokens) ||
         RESERVED_WORDS.has(wrapped ?? '') ||
-        ((inner === 'git' || runsString) && programEnvironment(node, tokens, runsString))
+        ((inner === 'git' || runsString) && programEnvironment(node, tokens, runsString)) ||
+        // A shell reading its script from standard input runs commands the scan does not read.
+        shellReadsStdinScript(run, runArgs.map(unquote), node)
       ) {
         unreadOperands++;
       }
