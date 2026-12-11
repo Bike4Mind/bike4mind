@@ -1,7 +1,7 @@
 import React, { useEffect, useRef } from 'react';
 import { keyframes, styled } from '@mui/system';
-import { smoothLevel } from './RealtimeVoiceHorizon';
 import { getRealtimeCallVolume } from './useRealtimeVoice';
+import { easeLevel, smoothLevel } from './voiceLevel';
 
 export type GlowState = 'connecting' | 'listening' | 'speaking' | 'muted' | 'dropped';
 
@@ -83,8 +83,6 @@ const hazeFill = (color: string) =>
 const coreFill = (color: string) =>
   `radial-gradient(ellipse 50% 50% at 50% 100%, color-mix(in oklch, ${color} 45%, #fff) 0%, ${color} 40%, transparent 75%)`;
 
-const ease = (prev: number, target: number) => prev + (target - prev) * (target > prev ? 0.25 : 0.08);
-
 export interface RealtimeVoiceGlowProps {
   state: GlowState;
   /** The agent talks but its sound is off, so there is no level to follow. */
@@ -112,10 +110,10 @@ export const RealtimeVoiceGlow: React.FC<RealtimeVoiceGlowProps> = ({ state, age
     let frame = 0;
     const step = () => {
       frame = requestAnimationFrame(step);
-      if (fixed !== null) level = ease(level, fixed);
+      if (fixed !== null) level = easeLevel(level, fixed);
       else if (held) level = smoothLevel(level, getRealtimeCallVolume(state === 'speaking' ? 'output' : 'input'));
-      else level = ease(level, 0);
-      presence = ease(presence, held ? 1 : 0);
+      else level = easeLevel(level, 0);
+      presence = easeLevel(presence, held ? 1 : 0);
       node.style.setProperty('--k', level.toFixed(3));
       node.style.setProperty('--p', presence.toFixed(3));
     };

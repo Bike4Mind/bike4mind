@@ -2,17 +2,11 @@ import React, { useEffect, useRef } from 'react';
 import Box from '@mui/joy/Box';
 import { useTheme } from '@mui/joy/styles';
 import { getRealtimeCallVolume, useRealtimeVoiceStore } from './useRealtimeVoice';
+import { smoothLevel } from './voiceLevel';
 
 const CALLER = 'oklch(0.6 0.17 250)';
 const AGENT = 'oklch(0.72 0.12 192)';
 const REST_LEVEL = 0.4;
-
-/** One animation frame of the glow's level: quick to rise, slow to fall. */
-export function smoothLevel(prev: number, raw: number): number {
-  // Speech sits around 0.05-0.3 on the SDK's scale; the square root spreads it over the glow's range.
-  const target = Math.min(1, Math.sqrt(Math.max(0, raw)) * 1.4);
-  return prev + (target - prev) * (target > prev ? 0.25 : 0.08);
-}
 
 /** A pool of light over the composer that rises and falls with whoever is talking: blue for the caller, teal for the agent. */
 export const RealtimeVoiceHorizon: React.FC = () => {
