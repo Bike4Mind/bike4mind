@@ -371,7 +371,8 @@ export type ChatApprovalDecidedBy =
   | { kind: 'system'; reason: ChatApprovalSystemReason; detail?: string };
 
 export interface ChatToolApproval {
-  outcome: 'allowed' | 'denied';
+  /** `refused`: stopped inside the tool before any approval step (a path outside the shared folders); never asked. */
+  outcome: 'allowed' | 'denied' | 'refused';
   decidedBy: ChatApprovalDecidedBy;
   /** Whether a card was shown for this call. */
   asked: boolean;

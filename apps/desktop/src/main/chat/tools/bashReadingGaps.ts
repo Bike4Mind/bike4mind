@@ -13,11 +13,12 @@ function escaped(source: string, index: number): boolean {
 }
 
 /**
- * Whether an unquoted here-doc's body holds a backtick substitution, which bash runs. The body is the text from the
+ * Whether an unquoted here-doc's body holds what bash runs or expands but the parse misreads: a backtick
+ * substitution, kept as text, or an arithmetic expansion `$((`, read as a command. The body is the text from the
  * line after the delimiter's to the closing line, read from the source: the parser can misplace a body line that
  * starts with a backslash, so its `heredoc_body` node is not relied on.
  */
-function heredocRunsBacktick(redirect: Node, source: string): boolean {
+function heredocBodyMisread(redirect: Node, source: string): boolean {
   const start = redirect.namedChildren.find(child => child?.type === 'heredoc_start');
   if (!start || quotedDelimiter(start)) return false;
   const close = redirect.namedChildren.find(child => child?.type === 'heredoc_end');
@@ -25,17 +26,19 @@ function heredocRunsBacktick(redirect: Node, source: string): boolean {
   if (lineEnd === -1) return false;
   const end = close ? close.startIndex : redirect.endIndex;
   for (let at = lineEnd + 1; at < end; at++) {
-    if (source[at] === '`' && !escaped(source, at)) return true;
+    if (escaped(source, at)) continue;
+    if (source[at] === '`' || source.startsWith('$((', at)) return true;
   }
   return false;
 }
 
 /**
- * Whether the parse of `source` (the whole command, from which `root`'s positions count) leaves out a command bash runs: a backtick substitution in an unquoted here-doc
- * body, which the parser keeps as text. The scan then treats the command as unreadable.
+ * Whether the parse of `source` (the whole command, from which `root`'s positions count) may differ from what bash
+ * runs in an unquoted here-doc body: a backtick substitution or an arithmetic expansion there (see
+ * heredocBodyMisread). The scan then treats the command as unreadable.
  */
 export function readsUnlikeBash(root: Node, source: string): boolean {
   return root
     .descendantsOfType('heredoc_redirect')
-    .some(redirect => redirect !== null && heredocRunsBacktick(redirect, source));
+    .some(redirect => redirect !== null && heredocBodyMisread(redirect, source));
 }

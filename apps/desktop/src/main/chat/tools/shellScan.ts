@@ -7771,9 +7771,12 @@ async function ownPlaces(
 export async function scanShell(
   command: string,
   startDirectory: string,
-  roots: readonly string[],
-  deadlineMs = wslLocation(startDirectory) === null ? SCAN_DEADLINE_MS : WSL_SCAN_DEADLINE_MS
+  grantedRoots: readonly string[],
+  deadlineMs = wslLocation(startDirectory) === null ? SCAN_DEADLINE_MS : WSL_SCAN_DEADLINE_MS,
+  /** Places a command may read like a shared folder but whose `.claude` settings this session does not load. */
+  readOnlyRoots: readonly string[] = []
 ): Promise<ShellScan | null> {
+  const roots = [...grantedRoots, ...readOnlyRoots];
   // The shell gets a lone surrogate as U+FFFD, a character the scan would never compare against.
   if (command.length > MAX_SCRIPT || !command.isWellFormed()) return null;
   const tree = await parseBash(command);
@@ -7815,7 +7818,7 @@ export async function scanShell(
     // Links `ln -s` makes in this script, in guard form: the scan cannot follow one that does not exist yet.
     const createdLinks = new Set<string>();
     // Folders whose `.claude` holds settings this session may load: its own and each shared root's.
-    const settingsBases = await Promise.all([startDirectory, ...roots].map(base => realpathNearest(base)));
+    const settingsBases = await Promise.all([startDirectory, ...grantedRoots].map(base => realpathNearest(base)));
     // What the scan cannot follow. A count `claimUnread` gives to the one part that caused it asks about that part;
     // any other leaves no command of the script coverable.
     // Bash joins a word across a backslash-newline that the parser splits, so such a script reads nothing for sure.
@@ -10946,7 +10949,7 @@ export async function scanShell(
       script: string | null,
       node: Node
     ): Promise<{ folded: ShellScan | null; words: string[] }> => {
-      const inner = script === null ? null : await scanShell(script, state.cwd, roots);
+      const inner = script === null ? null : await scanShell(script, state.cwd, grantedRoots, undefined, readOnlyRoots);
       if (inner?.argumentsAfterRedirect) nestedArgumentsAfterRedirect = true;
       // What each command says it does holds whether or not the script is followed, down every level of nesting.
       const words = (inner?.commands ?? []).flatMap(entry => [entry.words, ...(entry.nestedWords ?? [])]);

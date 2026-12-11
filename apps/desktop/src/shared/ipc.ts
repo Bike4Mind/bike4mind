@@ -97,6 +97,11 @@ import type { WorkspaceChanges } from './workspaceChanges';
 import type { SkillsScope, SkillsState } from './skills';
 import type { PermissionMutationResult, PermissionRuleLists, PermissionScope, PermissionsState } from './permissions';
 import type {
+  ApprovalLogExportOptions,
+  ApprovalLogExportPreview,
+  ApprovalLogExportSaveResult,
+} from './approvalLogExport';
+import type {
   SkillMarketDetailResult,
   SkillMarketFilters,
   SkillMarketImportRequest,
@@ -402,6 +407,8 @@ export const IPC_CHANNELS = {
   permissionsSetRules: 'permissions:set-rules',
   permissionsSetSharing: 'permissions:set-sharing',
   permissionsExportApprovalSummary: 'permissions:export-approval-summary',
+  permissionsApprovalLogExportPreview: 'permissions:approval-log-export-preview',
+  permissionsApprovalLogExportSave: 'permissions:approval-log-export-save',
   capabilitiesGetState: 'capabilities:get-state',
   capabilitiesRevoke: 'capabilities:revoke',
   /**
@@ -1471,6 +1478,10 @@ export interface DesktopApi {
      * False when the save dialog was cancelled.
      */
     exportApprovalSummary(): Promise<boolean>;
+    /** The approval log export the dialog previews: allow-listed fields only, built in main (see buildApprovalLogExport.ts). */
+    previewApprovalLogExport(options: ApprovalLogExportOptions): Promise<ApprovalLogExportPreview>;
+    /** Saves the same export where the user picks; `saved` is false when the save dialog was cancelled. */
+    saveApprovalLogExport(options: ApprovalLogExportOptions): Promise<ApprovalLogExportSaveResult>;
   };
   capabilities: {
     getState(): Promise<CapabilityLedgerState>;

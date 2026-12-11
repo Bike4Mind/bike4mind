@@ -7,6 +7,7 @@ import CircularProgress from '@mui/joy/CircularProgress';
 import Dropdown from '@mui/joy/Dropdown';
 import IconButton from '@mui/joy/IconButton';
 import Input from '@mui/joy/Input';
+import Link from '@mui/joy/Link';
 import Menu from '@mui/joy/Menu';
 import MenuButton from '@mui/joy/MenuButton';
 import MenuItem from '@mui/joy/MenuItem';
@@ -30,6 +31,7 @@ import { ASK_USER_TOOL_NAME, parseOutcome, parseQuestions } from '@shared/questi
 import { own } from '@shared/ownKeys';
 import { WEB_FETCH_TOOL_NAME } from '@shared/webSearch';
 import { ApprovalChoiceButtons } from './ApprovalChoice';
+import { openExportApprovalLog } from './exportApprovalLogRequests';
 import { describeApproval } from './approvalAttribution';
 import { ClippedBlock } from './ClippedBlock';
 import { useRevealFindTarget } from './ThreadFindContext';
@@ -52,6 +54,7 @@ import {
   isModelRequestRefusal,
   summarizeInput,
   toolDuration,
+  rowLabelWraps,
   toolRowLabel,
   type DiffTotals,
   type ToolCallGroup,
@@ -352,10 +355,13 @@ function ApprovalPrompt({
   call,
   approvalId,
   onRespond,
+  sessionId,
 }: {
   call: ChatToolCall;
   approvalId: string;
   onRespond: RespondToApproval;
+  /** The chat this card is in; the feedback link opens the export for it. */
+  sessionId?: string;
 }) {
   const diffs = call.approvalDiffs ?? (call.approvalDiff ? [call.approvalDiff] : []);
   const diff = diffs[0];
@@ -536,6 +542,19 @@ function ApprovalPrompt({
           {!noAlways && <AlwaysScopeLine call={call} />}
         </>
       )}
+      <Box sx={{ display: 'flex', justifyContent: 'flex-end', mt: 0.5 }}>
+        <Link
+          component="button"
+          type="button"
+          level="body-xs"
+          color="neutral"
+          underline="hover"
+          onClick={() => openExportApprovalLog(sessionId)}
+          data-testid="chat-tool-approval-feedback-link"
+        >
+          Why did this ask? Send feedback
+        </Link>
+      </Box>
     </Sheet>
   );
 }
@@ -741,6 +760,9 @@ function ApprovalBatchCard({
 /** Main caps a deny note at the same length; see ChatService denyNote. */
 const MAX_NOTE_CHARS = 500;
 
+/** A wrapped row's chevron stays beside its first line, where a one-line row has it. */
+const FIRST_LINE_CHEVRON_SX = { alignSelf: 'flex-start', mt: '5px' } as const;
+
 const BATCH_ROW_BUTTON_SX = { minHeight: 0, py: 0.25, px: 1, fontSize: 'xs' } as const;
 
 /** One call's full detail, behind the disclosure: what it was given, and what it returned. */
@@ -920,7 +942,7 @@ function ToolCallEntry({ call, first, onMove }: { call: ChatToolCall; first: boo
         component="summary"
         direction="row"
         spacing={0.75}
-        alignItems="center"
+        alignItems={rowLabelWraps(call) ? 'flex-start' : 'center'}
         sx={{
           cursor: 'pointer',
           listStyle: 'none',
@@ -933,13 +955,18 @@ function ToolCallEntry({ call, first, onMove }: { call: ChatToolCall; first: boo
         data-testid="chat-tool-entry-summary"
         title={toolDuration(call)}
       >
-        <Typography level="body-sm" textColor="inherit" noWrap sx={{ minWidth: 0, flex: 1 }}>
+        <Typography
+          level="body-sm"
+          textColor="inherit"
+          noWrap={!rowLabelWraps(call)}
+          sx={{ minWidth: 0, flex: 1, ...(rowLabelWraps(call) ? { overflowWrap: 'anywhere' } : {}) }}
+        >
           {toolRowLabel(call)}
         </Typography>
         {totals && <DiffStat totals={totals} />}
         <WebResultCount call={call} />
         {onMove && isMovable(call) && <MoveToBackgroundButton call={call} onMove={onMove} />}
-        <Box sx={{ display: 'flex', opacity: 0.6 }}>
+        <Box sx={{ display: 'flex', opacity: 0.6, ...(rowLabelWraps(call) ? FIRST_LINE_CHEVRON_SX : {}) }}>
           <ChevronIcon open={open} />
         </Box>
       </Stack>
@@ -978,6 +1005,7 @@ function ToolGroupRow({ group, onMove }: { group: ToolCallGroup; onMove?: MoveCa
   );
   const running = group.status === 'running';
   const single = group.calls.length === 1;
+  const wraps = single && rowLabelWraps(group.calls[0]);
   // On the summary only when there is no ambiguity about which command it would move; a group
   // running several at once lists them, and each entry carries its own control instead.
   const movable = group.calls.filter(isMovable);
@@ -997,7 +1025,7 @@ function ToolGroupRow({ group, onMove }: { group: ToolCallGroup; onMove?: MoveCa
           component="summary"
           direction="row"
           spacing={0.75}
-          alignItems="center"
+          alignItems={wraps ? 'flex-start' : 'center'}
           sx={{
             cursor: 'pointer',
             listStyle: 'none',
@@ -1026,8 +1054,8 @@ function ToolGroupRow({ group, onMove }: { group: ToolCallGroup; onMove?: MoveCa
           <Typography
             level="body-sm"
             textColor="inherit"
-            noWrap
-            sx={{ minWidth: 0, flex: '0 1 auto' }}
+            noWrap={!wraps}
+            sx={{ minWidth: 0, flex: '0 1 auto', ...(wraps ? { overflowWrap: 'anywhere' } : {}) }}
             data-testid="chat-tool-row-label"
           >
             {group.label}
@@ -1035,7 +1063,7 @@ function ToolGroupRow({ group, onMove }: { group: ToolCallGroup; onMove?: MoveCa
           {group.diffstat && <DiffStat totals={group.diffstat} />}
           {single && <WebResultCount call={group.calls[0]} />}
           {onMove && movable.length === 1 && <MoveToBackgroundButton call={movable[0]} onMove={onMove} />}
-          <Box sx={{ display: 'flex', opacity: 0.6 }}>
+          <Box sx={{ display: 'flex', opacity: 0.6, ...(wraps ? FIRST_LINE_CHEVRON_SX : {}) }}>
             <ChevronIcon open={open} />
           </Box>
         </Stack>
@@ -1134,9 +1162,12 @@ export function ToolCallList({
   calls,
   onRespond,
   onMove,
+  sessionId,
 }: {
   calls: ChatToolCall[];
   onRespond: RespondToApproval;
+  /** The open chat, so an approval card's feedback link can scope the export to it. */
+  sessionId?: string;
   /** Absent where there is no conversation to move a command in; the control is then not drawn. */
   onMove?: MoveCallToBackground;
 }) {
@@ -1216,7 +1247,13 @@ export function ToolCallList({
           );
         }
         return group.status === 'awaiting-approval' && waiting.approvalId ? (
-          <ApprovalPrompt key={group.id} call={waiting} approvalId={waiting.approvalId} onRespond={onRespond} />
+          <ApprovalPrompt
+            key={group.id}
+            call={waiting}
+            approvalId={waiting.approvalId}
+            onRespond={onRespond}
+            {...(sessionId ? { sessionId } : {})}
+          />
         ) : (
           <ToolGroupRow key={group.id} group={group} {...(onMove ? { onMove } : {})} />
         );

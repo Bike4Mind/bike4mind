@@ -634,7 +634,12 @@ const AssistantTurn = memo(function AssistantTurn({
                   : 'An artifact was cut off before it was finished, so it was not saved.'}
               </Typography>
             )}
-            <ToolCallList calls={callsIn(round, toolCalls)} onRespond={onRespond} {...(onMove ? { onMove } : {})} />
+            <ToolCallList
+              calls={callsIn(round, toolCalls)}
+              onRespond={onRespond}
+              {...(onMove ? { onMove } : {})}
+              {...(sessionId ? { sessionId } : {})}
+            />
           </Box>
         );
       })}

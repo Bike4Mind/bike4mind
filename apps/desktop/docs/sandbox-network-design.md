@@ -252,9 +252,55 @@ can use. It is never set for a call that has an unread sub-command.
   `allowed` or the refusal reason, bytes each way, duration. For plain HTTP it logs the method,
   never the path or headers.
 - **Per call:** the approval log entry gains `sandboxRoute: 'proxy'` for proxied calls, and
-  `networkHosts: [{ host, allowed }]` once the call ends. Reason codes stay append-only.
+  `networkHosts: [{ host, allowed }]` once the call ends (in a second line, see 4.9). Reason codes
+  stay append-only.
 - **The tool result** of a call that hit a refusal names the refused hosts, so the model does not
-  have to guess from an error message.
+  have to guess from an error message. Until step 6 a refused call falls back (4.9), so the model
+  sees only the result of the run outside, and the refused hosts are in the log only.
+
+### 4.9 Fallback to the run outside (step 4)
+
+The proxied route must not add a prompt or turn a call that ran into a failure, so a failed proxied
+run is run again as it would have run without the proxy (outside, with the protected-locations
+profile). The model sees that one result, and no failure note or card from the first attempt.
+`proxiedRunFallback` in `tools/sandboxNetwork.ts` decides:
+
+- **A failure** is kept only when every connection went through the proxy and was allowed, the
+  sandbox denied nothing that stops a command, and the output shows no network, proxy or credential
+  error (inside, the keychain is unreadable, so a call signed in outside may not be). Anything else
+  runs again outside.
+- **A success** is kept, unless the proxy refused every connection it tried (`curl -s URL | jq`
+  exits 0 on an empty body).
+- **A timeout** is kept, so the wait is never doubled.
+- **A stopped call** is not run again.
+
+The run outside repeats any side effect the first attempt had (a `mkdir` that now finds its folder,
+an append done twice). That is the price of never failing where the outside route would not; the
+Canary measurement (step 7) counts fallbacks by reason to show how often it is paid.
+
+Calls that would only fail inside and run twice take no proxied attempt at all. They keep the
+`network` route, and the approval line records why in `proxyDeferred`, so step 7 can count what later
+steps would move inside (`sandboxRouting.ts` `proxyDeferral`):
+
+- `gh-credentials`: any `gh` part. gh is signed in through the keychain, which the full profile
+  cannot read. Step 5 lifts this when it hands gh `GH_TOKEN` and the credential helper.
+- `store-outside-roots`: an install, add, sync or fetch by pnpm, npm, yarn, bun, pip (and
+  `python -m pip`), pipx, uv, poetry, cargo or go, or a one-off run (`npx`, `dlx`, `uvx`), that writes a
+  store or install target outside the writable roots. That covers `go get`, `go mod download`,
+  `go install` and `cargo fetch`/`install`, and `cargo build`/`run`/`test` and `go build`/`run`/`test`,
+  which fetch whatever the cache lacks. Each place is read from the manager's own variables, else its
+  macOS default; a place it cannot see inside the roots counts as outside, as does one it cannot know
+  (pip outside a virtualenv).
+
+- The approval decision is made as for any network call, so no reason code, effect or card changes.
+  Only the logged `sandboxRoute` reads `proxy` instead of `network`, and the line gains `callId`.
+- The approval line is written when the decision is made, as before. When the call ends, a second
+  line `{ event: 'proxy-run', callId, networkHosts, proxyFallback? }` follows; readers of decisions
+  skip it. `proxyFallback` is one of `proxy-unavailable`, `launch-failed`, `refused`,
+  `sandbox-denied`, `no-proxy-traffic` or `network-error`.
+- Only `bash_execute` takes the route. `bash_background` keeps routing outside, and the proxied
+  attempt offers no move to the background, since a run in the background has no point at which to
+  fall back. The run outside keeps the move offer.
 
 ## 5. Fit with the approval redesign
 
