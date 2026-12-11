@@ -1,6 +1,6 @@
 name: SST / infra preview gate relay
 
-# Re-evaluates the preview gate when one of the two labels it reads moves. The gate
+# Re-evaluates the preview gate when one of the labels it reads moves. The gate
 # does not listen to label events itself: every label change on a PR started a gate
 # run, review-state swaps alone were two thirds of its runs, and a job-level filter
 # cannot drop them because a skipped required check counts as passing. This workflow
@@ -25,7 +25,8 @@ jobs:
     name: preview gate relay
     if: >
       (github.event_name == 'pull_request_target' || github.event_name == 'pull_request') &&
-      (github.event.label.name == 'preview-deployed' || github.event.label.name == 'skip-preview')
+      (github.event.label.name == 'preview-deployed' || github.event.label.name == 'preview-stale' ||
+       github.event.label.name == 'skip-preview')
     runs-on: ${{ vars.RUNNER_LABEL_LIGHT || vars.RUNNER_LABEL || 'ubuntu-latest' }}
     steps:
       - name: Re-run the preview gate for this head
