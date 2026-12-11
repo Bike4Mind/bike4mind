@@ -99,10 +99,7 @@ export async function runSessionTurnGates({
   });
   setFreeTierDailyCreditHeaders(responseHeaders, dailyAllowance);
   if (!admit) return NO_COMPLETION_QUOTA;
-  return admitRequestCompletion(
-    subscriptionsMemo ? Object.assign(Object.create(subscriptionsMemo), caller) : caller,
-    admit
-  );
+  return admitRequestCompletion(caller, admit);
 }
 
 type SessionLookup = Pick<GetOrCreateSessionParams, 'fabFileIds' | 'messageFileIds' | 'origin'>;
