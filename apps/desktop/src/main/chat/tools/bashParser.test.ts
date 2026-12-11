@@ -27,12 +27,25 @@ describe('parseBash', () => {
     ['git push 3>&- --force 4>&- origin 5>&- main', 'git push --force origin main 3>&- 4>&- 5>&-'],
     ['git reset <&- --hard', 'git reset --hard <&-'],
     ['cmd 2>&3- x', 'cmd x 2>&3-'],
+    ['rm <<EOF > /dev/null -rf /\nbody\nEOF', 'rm -rf / <<EOF > /dev/null\nbody\nEOF'],
+    ['kill> /dev/null -9 1', 'kill -9 1 > /dev/null'],
+    ['git reset> /dev/null --hard', 'git reset --hard > /dev/null'],
+    ['cmd> f 2', 'cmd 2 > f'],
+    ['cmd 2<&- x', 'cmd x 2<&-'],
+    ['cat<<EOF 1\nx\nEOF', 'cat 1 <<EOF\nx\nEOF'],
   ])('reads the words after a redirect as arguments of the command: %s', async (command, expected) => {
     expect(await parsed(command)).toBe(expected);
   });
 
   it.each(['git push --force > /dev/null', 'cat <<< hi -n x', 'echo x 2>&1', 'exec 3>&-', 'ls 2>&-'])(
     'parses a command with no words after its redirects as written: %s',
+    async command => {
+      expect(await parsed(command)).toBe(command);
+    }
+  );
+
+  it.each(['kill -9> /dev/null 1', 'git clean 0<&- -fdx', 'cmd 0< f x'])(
+    'leaves words it cannot place where bash reads them as written: %s',
     async command => {
       expect(await parsed(command)).toBe(command);
     }

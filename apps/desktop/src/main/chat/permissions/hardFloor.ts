@@ -41,6 +41,7 @@ const FLOOR_CODES: ReadonlySet<ApprovalReasonCode> = new Set<ApprovalReasonCode>
   'irreversible',
   'protected-location',
   'settings-write-unfollowable',
+  'redirect-arguments',
   'protected-unresolved',
   'wsl-distro-outside-project',
   'wsl-unnamed-distro',

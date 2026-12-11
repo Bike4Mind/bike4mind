@@ -31,6 +31,7 @@ export const CRITICALITY: Readonly<Record<ApprovalReasonCode, Criticality>> = {
   unfollowable: 'runs',
   'git-unlisted': 'runs',
   'settings-write-unfollowable': 'critical',
+  'redirect-arguments': 'critical',
   'protected-unresolved': 'critical',
   'wsl-distro-outside-project': 'critical',
   'wsl-unnamed-distro': 'critical',

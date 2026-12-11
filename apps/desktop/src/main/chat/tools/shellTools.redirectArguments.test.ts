@@ -6,7 +6,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { hardFloor } from '../permissions/hardFloor';
 import { resolveSubject } from '../permissions/resolveSubject';
 import { compileRule, parseRule, PermissionRuleSet, type CompiledRule } from '../permissions/rules';
-import { permissionSubject } from '../permissions/subject';
+import { everySessionRules, permissionSubject } from '../permissions/subject';
 import { permissionProtectedLocations } from '../protectedLocations';
 import { partAllowed } from './ApprovalGate';
 import { scanShell } from './shellScan';
@@ -114,6 +114,12 @@ describe('arguments written after a redirect', () => {
     ['cat < .env -n ~/.ssh/id_rsa', 'cat -n ~/.ssh/id_rsa < .env'],
     ['cat <<EOF -n ~/.ssh/id_rsa\nx\nEOF', 'cat -n ~/.ssh/id_rsa <<EOF\nx\nEOF'],
     ['git push 3>&- --force', 'git push --force 3>&-'],
+    ['rm <<EOF > /dev/null -rf /\nbody\nEOF', 'rm -rf / <<EOF > /dev/null\nbody\nEOF'],
+    ['git push <<EOF 2>/dev/null --force\nx\nEOF', 'git push --force <<EOF 2>/dev/null\nx\nEOF'],
+    ['kill> /dev/null -9 1', 'kill -9 1 > /dev/null'],
+    ['git reset> /dev/null --hard', 'git reset --hard > /dev/null'],
+    ['rm> /dev/null -rf src', 'rm -rf src > /dev/null'],
+    ['cat<<EOF ~/.ssh/id_rsa\nx\nEOF', 'cat ~/.ssh/id_rsa <<EOF\nx\nEOF'],
     ['git push 3>&- --force 4>&- origin 5>&- main', 'git push --force origin main 3>&- 4>&- 5>&-'],
     ['git reset <&- --hard', 'git reset --hard <&-'],
     ['npm >&- publish', 'npm publish >&-'],
@@ -122,6 +128,41 @@ describe('arguments written after a redirect', () => {
     expect(expected.codes.length > 0 || expected.floor !== 'clear').toBe(true);
     expect(await judge(command)).toEqual(expected);
     expect((await scanShell(command, proj, [proj]))?.paths).toEqual((await scanShell(moved, proj, [proj]))?.paths);
+  });
+
+  const held = async (command: string) => {
+    const result = await judge(command);
+    return { auto: result.auto, full: result.full, floor: result.floor, stops: result.stops };
+  };
+
+  // Shapes whose words the parse cannot place where bash reads them: the always-ask reason holds them in every mode.
+  it.each(['kill -9> /dev/null 1', 'git clean 0<&- -fdx', 'rm 0< .env -rf src', 'git push 0>&- --force'])(
+    'asks in every mode for %j',
+    async command => {
+      expect((await scanShell(command, proj, [proj]))?.argumentsAfterRedirect).toBe(true);
+      const result = await held(command);
+      expect(result).toMatchObject({ auto: true, full: true, floor: 'ask' });
+      expect(result.stops).toContain('redirect-arguments');
+    }
+  );
+
+  it('offers no rule to save for the chat from a held call', async () => {
+    const command = 'git clean 0<&- -fdx';
+    const prompt = await shellApproval('bash_execute', { command }, context);
+    const subject = await resolveSubject(
+      permissionSubject({ name: 'bash_execute', input: { command } }, prompt, context)
+    );
+    expect(everySessionRules(subject, prompt)).toEqual([]);
+  });
+
+  it.each([
+    ['Bash(git push:*)', 'git push 3>&- --force 4>&- origin 5>&- main', 'git push --force origin main 3>&- 4>&- 5>&-'],
+    ['Bash(git reset:*)', 'git reset <&- --hard', 'git reset --hard <&-'],
+    ['Bash(npm:*)', 'npm >&- publish', 'npm publish >&-'],
+  ])('an allow rule %s decides %j as the same command with the redirect at the end', async (rule, command, moved) => {
+    const rules = ruleSet([[rule, 'allow']]);
+    expect(await decision(rules, command)).toBe(await decision(rules, moved));
+    expect((await judge(command)).stops).toEqual((await judge(moved)).stops);
   });
 
   it('does not run a compound command with a word after its redirect unasked', async () => {

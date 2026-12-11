@@ -10,7 +10,7 @@ import {
   directoryOptionValues,
   droppedOnlySafeOptions,
 } from './bashArity';
-import { parseBash } from './bashParser';
+import { parseBash, redirectHasUnplacedWords } from './bashParser';
 import { isEnvFile } from './envFiles';
 import {
   commandSigning,
@@ -173,6 +173,8 @@ export interface ShellScan {
    * check across parts, or any part that runs after a directory change the scan lost. No part is then coverable.
    */
   unreadScript?: true;
+  /** A redirect's words could not be read where bash runs them (bashParser.ts redirectHasUnplacedWords); it asks every time. */
+  argumentsAfterRedirect?: true;
   /** Set when the script exports or rebinds an environment variable every later part inherits, so its parts are not decided one by one. */
   setsEnvironment?: true;
   /** A `git config` key the script sets that makes git run a program, such as `core.fsmonitor`. */
@@ -6363,6 +6365,21 @@ async function readsOnlyShellString(run: string, args: readonly string[]): Promi
   }
 }
 
+/** The redirected statement around `node` one of whose redirects holds words after its target, if any. */
+function statementWithWordsAfterRedirect(node: Node): Node | null {
+  for (let at: Node | null = node.parent; at; at = at.parent) {
+    if (at.type !== 'redirected_statement') continue;
+    const body = at.childForFieldName('body');
+    const redirects = at.namedChildren
+      .filter((child): child is Node => child !== null && child.id !== body?.id)
+      .flatMap(child => child.descendantsOfType(['file_redirect', 'heredoc_redirect']));
+    if (redirects.some(redirect => redirect !== null && redirectHasUnplacedWords(redirect))) {
+      return at;
+    }
+  }
+  return null;
+}
+
 /** Options handing an interpreter (named without a version suffix) its code inline: `python3 -c`, `node -e`, `perl -pe`. */
 const INLINE_CODE_OPTIONS = new Map<string, RegExp>([
   ['python', /^-[A-Za-z]*c/],
@@ -9412,14 +9429,21 @@ export async function scanShell(
       // would let `Bash(git status)` cover `GIT_CONFIG_PARAMETERS=... git status` or a file write.
       const original = node.parent?.type === 'redirected_statement' ? node.parent.text : node.text;
       const expandedText = expanded === null ? '' : commandTokens(expanded).join(' ');
+      // A statement with words after a redirect target is not coverable, and rules match its whole text.
+      const trailing = statementWithWordsAfterRedirect(node);
       const entry: ShellCommand = {
         text: normalised.join(' '),
         ...(expandedText !== '' && expandedText !== normalised.join(' ') ? { expanded: expandedText } : {}),
         always: `${arityPrefix(normalised).join(' ')} *`,
-        coverable,
+        coverable: coverable && !trailing,
         // A harmless assignment stays in `words` so a deny or ask rule naming it still matches.
-        words: coverable ? [...assignments.map(child => child?.text ?? ''), ...tokens].join(' ') : original,
+        words: trailing
+          ? trailing.text
+          : coverable
+            ? [...assignments.map(child => child?.text ?? ''), ...tokens].join(' ')
+            : original,
         ...(opaque ? { opaque } : {}),
+        ...(trailing ? { unread: true as const } : {}),
       };
       commands.push(entry);
       entries.set(node.id, { entry, original });
@@ -10616,6 +10640,10 @@ export async function scanShell(
     }
     if (homeGuessed) return null;
     const unreadScript = unreadOperands > claimedUnread || (unreadOperands > 0 && ranLost);
+    // Anywhere in the script, whatever statement it is on.
+    const argumentsAfterRedirect = tree.rootNode
+      .descendantsOfType(['file_redirect', 'heredoc_redirect'])
+      .some(redirect => redirect !== null && redirectHasUnplacedWords(redirect));
     if (unreadScript) {
       for (const entry of commands) {
         entry.coverable = false;
@@ -10642,6 +10670,7 @@ export async function scanShell(
       writtenPlaces: [...writtenPlaces],
       ...(unreadOperands > 0 ? { unread: true as const } : {}),
       ...(unreadScript ? { unreadScript: true as const } : {}),
+      ...(argumentsAfterRedirect ? { argumentsAfterRedirect: true as const } : {}),
       ...(setsEnvironment ? { setsEnvironment: true as const } : {}),
       ...(gitProgram ? { gitProgram } : {}),
       ...(pathUnplaced ? { gitPathUnplaced: true as const } : {}),
