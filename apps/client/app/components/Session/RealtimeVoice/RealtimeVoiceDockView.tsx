@@ -20,6 +20,7 @@ export const DOCK_EXIT_MS = 300;
 // The controls appear where the start button was; the second tap of a double tap must not land on them.
 export const CONTROLS_ARM_MS = 450;
 const TOAST_MS = 2200;
+const TOAST_EXIT_MS = 260;
 const SPRING = 'cubic-bezier(.32, .72, 0, 1)';
 const OPEN = '[data-open="true"] &';
 const REDUCED = '@media (prefers-reduced-motion: reduce)';
@@ -291,6 +292,28 @@ export interface RealtimeVoiceDockViewProps {
   voice?: RealtimeVoiceDockVoiceProps;
 }
 
+/**
+ * A note when the caller mutes or unmutes the agent, gone after TOAST_MS. None while `quiet`: a new
+ * call resets the mute, which is not the caller's doing.
+ */
+function useAgentMuteToast(agentMuted: boolean, quiet: boolean) {
+  // The text outlives `shown`, so it is still there to read while the toast fades.
+  const [toast, setToast] = useState({ text: '', shown: false });
+  const sawAgentMuted = useRef(agentMuted);
+  const presence = usePresence(toast.shown, TOAST_EXIT_MS);
+
+  useEffect(() => {
+    if (sawAgentMuted.current === agentMuted) return;
+    sawAgentMuted.current = agentMuted;
+    if (quiet) return;
+    setToast({ text: agentMuted ? MUTED_TOAST : SOUND_ON_TOAST, shown: true });
+    const timer = setTimeout(() => setToast(last => ({ ...last, shown: false })), TOAST_MS);
+    return () => clearTimeout(timer);
+  }, [agentMuted, quiet]);
+
+  return { text: toast.text, ...presence };
+}
+
 /** A call's controls on a phone, standing where the composer was. Stateless about the call, so any state can be previewed. */
 export function RealtimeVoiceDockView({
   visible,
@@ -307,10 +330,6 @@ export function RealtimeVoiceDockView({
   const mode = useTheme().palette.mode;
   const [sheetOpen, setSheetOpen] = useState(false);
   const [armed, setArmed] = useState(false);
-  // The text outlives `shown`, so it is still there to read while the toast fades.
-  const [toast, setToast] = useState({ text: '', shown: false });
-  const sawAgentMuted = useRef(agentMuted);
-  const toastPresence = usePresence(toast.shown, 260);
 
   useEffect(() => {
     if (!visible) {
@@ -324,16 +343,7 @@ export function RealtimeVoiceDockView({
 
   const connecting = state === 'connecting';
   const dropped = state === 'dropped';
-
-  useEffect(() => {
-    if (sawAgentMuted.current === agentMuted) return;
-    sawAgentMuted.current = agentMuted;
-    // A new call resets the mute; that is not the caller's doing and gets no toast.
-    if (connecting || dropped || !visible) return;
-    setToast({ text: agentMuted ? MUTED_TOAST : SOUND_ON_TOAST, shown: true });
-    const timer = setTimeout(() => setToast(last => ({ ...last, shown: false })), TOAST_MS);
-    return () => clearTimeout(timer);
-  }, [agentMuted, connecting, dropped, visible]);
+  const toast = useAgentMuteToast(agentMuted, connecting || dropped || !visible);
 
   return (
     <>
@@ -351,8 +361,8 @@ export function RealtimeVoiceDockView({
             <RealtimeVoiceGlow state={state} agentMuted={agentMuted} />
           </GlowLift>
         </GlowClip>
-        {toastPresence.mounted && (
-          <Toast role="status" data-testid="realtime-voice-dock-toast" data-visible={toastPresence.visible && visible}>
+        {toast.mounted && (
+          <Toast role="status" data-testid="realtime-voice-dock-toast" data-visible={toast.visible && visible}>
             {toast.text}
           </Toast>
         )}
