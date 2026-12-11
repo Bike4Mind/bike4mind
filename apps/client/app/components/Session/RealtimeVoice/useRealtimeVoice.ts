@@ -6,6 +6,7 @@ import { api } from '@client/app/contexts/ApiContext';
 import { MAX_SESSION_SECONDS } from '@bike4mind/server-utils/voice/voiceSessionLimits';
 import { randomUuid, type IChatHistoryItem } from '@bike4mind/common';
 import type { ConnectTimings } from '@bike4mind/server-utils/voice/connectTimings';
+import { muteAgentAudioElements, stopMutingLateAgentAudio } from './agentAudio';
 import { playEndCue, playReadyCue, primeCallCues, releaseCallCues } from './callCues';
 import { beginConnectProbe, endConnectProbe, markConnectStep, markSessionRequest } from './connectProbe';
 import { addAgentLine, addUserLine, applyCorrection, type VoiceTurn } from './realtimeTurns';
@@ -147,32 +148,14 @@ const clientTools = {
   },
 };
 
-// iOS ignores an audio element's volume, which is all the SDK's setVolume changes, so the agent's
-// audio elements (the SDK's web audio adapter appends them to <body>) are muted as well.
-let agentAudioObserver: MutationObserver | null = null;
-
-function muteAgentAudio(node: Node, muted: boolean): void {
-  if (node instanceof HTMLAudioElement && node.srcObject) node.muted = muted;
-}
-
 function silenceAgent(silent: boolean): void {
   conversation?.setVolume({ volume: silent ? 0 : 1 });
-  agentAudioObserver?.disconnect();
-  agentAudioObserver = null;
-  if (typeof document === 'undefined') return;
-  document.body.childNodes.forEach(node => muteAgentAudio(node, silent));
-  if (!silent) return;
-  // A track attached later, on a reconnect, would come in unmuted.
-  agentAudioObserver = new MutationObserver(records =>
-    records.forEach(record => record.addedNodes.forEach(node => muteAgentAudio(node, true)))
-  );
-  agentAudioObserver.observe(document.body, { childList: true });
+  muteAgentAudioElements(silent);
 }
 
 /** Closes the transport, stops the timers and settles the hold of whatever call is up. */
 function hangUp(): void {
-  agentAudioObserver?.disconnect();
-  agentAudioObserver = null;
+  stopMutingLateAgentAudio();
   generation++;
   endConnectProbe();
   transcript = null;
