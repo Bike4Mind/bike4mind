@@ -143,6 +143,8 @@ export async function commandEnv(launch: SandboxedCommand, extra: NodeJS.Process
     // told up front that there is none, rather than failing on the connect.
     env = Object.fromEntries(Object.entries(env).filter(([name]) => !SANDBOX_DROPPED_ENV.test(name)));
     env.B4M_DESKTOP_SANDBOX = '1';
+    // A shared turbo cache lies outside the writable folders: read hits from it, write nothing back.
+    env.TURBO_CACHE ??= 'local:r';
   }
   if (launch.processTag) env[COMMAND_TAG_ENV] = launch.processTag;
   return env;

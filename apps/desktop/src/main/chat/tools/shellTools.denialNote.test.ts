@@ -1,0 +1,88 @@
+import { mkdtemp, realpath, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { SandboxDenial } from './sandboxDenials';
+import { bashExecute } from './shellTools';
+import type { ToolContext } from './types';
+
+const watch = vi.hoisted(() => ({
+  denials: [] as SandboxDenial[] | null,
+  finish: vi.fn(),
+  release: vi.fn(),
+}));
+
+// The run is plain bash marked as sandboxed, so the note's wiring is tested without sandbox-exec.
+vi.mock('./commandLaunch', async importOriginal => ({
+  ...(await importOriginal<typeof import('./commandLaunch')>()),
+  launchCommand: vi.fn(async (command: string) => ({
+    executable: '/bin/bash',
+    args: ['-c', command],
+    sandboxed: true,
+    denialTag: 'b4m-sandbox-run-test',
+    cleanup: async () => undefined,
+  })),
+}));
+vi.mock('./sandboxDenials', async importOriginal => ({
+  ...(await importOriginal<typeof import('./sandboxDenials')>()),
+  watchDenials: vi.fn(async () => ({ finish: watch.finish, release: watch.release })),
+}));
+vi.mock('./userPath', async importOriginal => ({
+  ...(await importOriginal<typeof import('./userPath')>()),
+  resolveLoginShellVariables: async () => ({}),
+  resolveUserPath: async () => process.env.PATH ?? '',
+}));
+
+let root: string;
+let context: ToolContext;
+beforeAll(async () => {
+  root = await realpath(await mkdtemp(join(tmpdir(), 'b4m-denial-note-')));
+  context = { roots: [root], workingDirectory: root, signal: new AbortController().signal, sessionId: 's1' };
+});
+afterAll(async () => {
+  await rm(root, { recursive: true, force: true });
+});
+beforeEach(() => {
+  watch.finish.mockReset().mockImplementation(async () => watch.denials);
+  watch.release.mockReset();
+});
+
+const run = (command: string) => bashExecute.run({ command }, context);
+
+describe.skipIf(process.platform === 'win32')('the failure note of a sandboxed bash_execute', () => {
+  it('names what the sandbox denied, waiting for a report when the output reads like a denial', async () => {
+    watch.denials = [{ operation: 'file-write-create', target: '/elsewhere/out.txt' }];
+
+    const result = await run("echo 'out.txt: Operation not permitted' >&2; exit 1");
+
+    expect(watch.finish).toHaveBeenCalledWith({ waitMs: 250, untilDenial: true });
+    expect(result).toContain('- file-write-create /elsewhere/out.txt');
+    expect(result).toContain('unsandboxed: true');
+    expect(watch.release).toHaveBeenCalled();
+  });
+
+  it('adds nothing to a failure the sandbox did not cause, after a short wait', async () => {
+    watch.denials = [];
+
+    const result = await run("echo 'No package found' >&2; exit 1");
+
+    expect(watch.finish).toHaveBeenCalledWith({ waitMs: 25 });
+    expect(result).not.toContain('sandbox');
+    expect(watch.release).toHaveBeenCalled();
+  });
+
+  it('does not wait on a success', async () => {
+    watch.denials = [];
+
+    expect(await run('echo ok')).not.toContain('sandbox');
+    expect(watch.finish).toHaveBeenCalledWith({ waitMs: 0 });
+  });
+
+  it('falls back to reading the output when the denials are unknown', async () => {
+    watch.denials = null;
+
+    const result = await run("echo 'x: Operation not permitted' >&2; exit 1");
+
+    expect(result).toContain('may be what stopped it');
+  });
+});
