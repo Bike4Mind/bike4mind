@@ -86,7 +86,10 @@ describe.skipIf(!sandboxAvailable())('denials of a sandboxed run', () => {
     await rm(outside, { recursive: true, force: true });
   });
 
-  async function runSandboxed(command: string): Promise<{ note: string | null; denials: unknown; output: string }> {
+  async function runSandboxed(
+    command: string,
+    { expectDenial = false } = {}
+  ): Promise<{ note: string | null; denials: unknown; output: string }> {
     const launch = await launchCommand(command, [project], [], project, { sandboxed: true });
     try {
       expect(launch.denialTag).toMatch(new RegExp(`^${DENIAL_TAG_PREFIX}`));
@@ -98,16 +101,60 @@ describe.skipIf(!sandboxAvailable())('denials of a sandboxed run', () => {
           done({ exitCode: error ? (typeof error.code === 'number' ? error.code : 1) : 0, stdout, stderr })
         );
       });
-      const denials = (await watch?.finish({ waitMs: outcome.exitCode === 0 ? 0 : 25 })) ?? null;
+      // `log stream` can deliver a report most of a second after the exit on a loaded machine, so a run expected to
+      // be denied waits for its first denial; one that never arrives still fails after the cap.
+      const wait = expectDenial ? { waitMs: 5_000, untilDenial: true } : { waitMs: outcome.exitCode === 0 ? 0 : 25 };
+      const denials = (await watch?.finish(wait)) ?? null;
       return { note: sandboxFailureNote(outcome, denials), denials, output: outcome.stdout + outcome.stderr };
     } finally {
       await launch.cleanup();
     }
   }
 
+  // TEMPORARY diagnostic for the CI runner; removed before review.
+  it('DIAG reports how late a denial arrives on this machine', async () => {
+    const results: unknown[] = [];
+    for (let i = 0; i < 5; i++) {
+      const target = join(outside, `diag-${i}.txt`);
+      const launch = await launchCommand(`echo x > '${target}'`, [project], [], project, { sandboxed: true });
+      try {
+        const env = await commandEnv(launch);
+        const watch = await watchDenials(launch.denialTag as string);
+        const started = Date.now();
+        await new Promise(done => execFile(launch.executable, launch.args, { cwd: project, env }, () => done(null)));
+        const exited = Date.now();
+        const denials = await watch?.finish({ waitMs: 5_000, untilDenial: true });
+        const shown = await new Promise<string>(done =>
+          execFile(
+            '/usr/bin/log',
+            [
+              'show',
+              '--last',
+              '1m',
+              '--style',
+              'compact',
+              '--predicate',
+              `eventMessage CONTAINS "${launch.denialTag}"`,
+            ],
+            (_error, stdout) => done(stdout)
+          )
+        );
+        results.push({
+          runMs: exited - started,
+          reportAfterExitMs: denials && denials.length > 0 ? Date.now() - exited : null,
+          denials,
+          logShowLines: shown.split('\n').filter(line => line.includes('deny')).length,
+        });
+      } finally {
+        await launch.cleanup();
+      }
+    }
+    process.stderr.write(`B4M_DENIAL_DIAG ${JSON.stringify(results)}\n`);
+  }, 120_000);
+
   it('names the path of a write outside the shared folders', async () => {
     const target = join(outside, 'written.txt');
-    const { note, denials } = await runSandboxed(`echo x > '${target}'`);
+    const { note, denials } = await runSandboxed(`echo x > '${target}'`, { expectDenial: true });
 
     expect(denials).toContainEqual({ operation: 'file-write-create', target });
     expect(note).toContain(`file-write-create ${target}`);
