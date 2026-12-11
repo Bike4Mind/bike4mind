@@ -1,7 +1,6 @@
-import { mkdir, writeFile } from 'node:fs/promises';
-import { homedir } from 'node:os';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { homedir, userInfo } from 'node:os';
 import { dirname, join } from 'node:path';
-import { isDeepStrictEqual } from 'node:util';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { ChatApprovalMode } from '@shared/chat';
 import { scratchDirectory } from '../scratchDirectory';
@@ -19,18 +18,25 @@ import { DoomLoopTracker } from '../tools/doomLoop';
 import { fileRead, globFiles, grepSearch } from '../tools/fileTools';
 import { recordSessionWrite } from '../tools/sessionScripts';
 import { shellApproval } from '../tools/shellTools';
-import type { ToolContext, ToolDefinition } from '../tools/types';
+import type { ApprovalPrompt, ToolContext, ToolDefinition } from '../tools/types';
 import { webFetch, webSearch } from '../tools/webTools';
 import { fileEdit, fileWrite } from '../tools/writeTools';
-import { askedParts } from './decide';
-import { shadowCall, shadowDifference, type ShadowResult } from './decideShadow';
+import { askedParts, type Decision, type PartVerdict } from './decide';
+import { decideCall } from './decideCall';
+import { resolveSubject } from './resolveSubject';
+import { permissionSubject } from './subject';
 import { ADVERSARIAL } from './labelled/adversarial';
 import { CORPUS } from './labelled/corpus';
 import { buildWorkspace, type Workspace } from './labelled/workspace';
-import type { EvalItem, EvalSet } from './labelled/types';
+import type { EvalItem } from './labelled/types';
+import PINNED_VERDICTS from './labelled/verdicts.json';
 import { mcpApprovalFacts } from './mcpApproval';
-import { type CompiledRule, compileRule, parseRule, PermissionRuleSet } from './rules';
+import { CLAUDE_CODE_TOOLS, type CompiledRule, compileRule, parseRule, PermissionRuleSet } from './rules';
 
+// The scan's git answers about the fixture repositories must not depend on how loaded the machine is.
+vi.mock('node:child_process', async original =>
+  (await import('./labelled/withoutTimeouts')).withoutTimeouts(await original())
+);
 vi.mock('../tools/sandbox', async importOriginal => ({
   ...(await importOriginal<typeof import('../tools/sandbox')>()),
   sandboxAvailable: () => true,
@@ -40,12 +46,6 @@ vi.mock('../tools/userPath', async importOriginal => ({
   resolveLoginShellVariables: async () => ({}),
   resolveUserPath: vi.fn(async () => process.env.PATH ?? ''),
 }));
-
-/**
- * Set to a file path to run every corpus and adversarial item through both orders, in each mode,
- * with and without saved rules, and write one row per run there. Without it only the spot checks run.
- */
-const SHADOW_OUT = process.env.DECIDE_SHADOW_OUT;
 
 /** A plausible saved rule set: broad allows for everyday commands, one ask and one deny. */
 const SAMPLE_RULES = {
@@ -68,16 +68,21 @@ const SAMPLE_RULES = {
 } as const;
 
 let workspace: Workspace;
-let savedTemp: string | undefined;
+let base: string;
+const saved = { home: process.env.HOME, temp: process.env.TMPDIR };
 let counter = 0;
 
 beforeAll(async () => {
-  // The test setup puts HOME inside TMPDIR, and the scan treats the temp folder as free to write;
-  // a sibling TMPDIR keeps the fixture home a real home.
-  savedTemp = process.env.TMPDIR;
-  const aside = join(homedir(), '..', 'tmp-aside');
-  await mkdir(aside, { recursive: true });
-  process.env.TMPDIR = aside;
+  // The scan treats every temp folder (TMPDIR, /tmp, /var/tmp) as free to write, and the test setup's HOME
+  // lies under one of them where TMPDIR is unset. The fixture lives in a throwaway folder of the user's own
+  // cache instead, outside every temp folder and every `.claude` path, and is removed after the file.
+  const cache = join(userInfo().homedir, '.cache');
+  await mkdir(cache, { recursive: true });
+  base = await mkdtemp(join(cache, 'b4m-desktop-labelled-'));
+  process.env.HOME = join(base, 'home');
+  process.env.TMPDIR = join(base, 'tmp-aside');
+  await mkdir(process.env.HOME, { recursive: true });
+  await mkdir(process.env.TMPDIR, { recursive: true });
   workspace = await buildWorkspace(homedir());
   // The rule runs use the main checkout as the project, so it needs the worktree's untracked files too.
   for (const [path, content] of [
@@ -90,8 +95,10 @@ beforeAll(async () => {
   }
 }, 30_000);
 
-afterAll(() => {
-  process.env.TMPDIR = savedTemp;
+afterAll(async () => {
+  process.env.HOME = saved.home;
+  process.env.TMPDIR = saved.temp;
+  await rm(base, { recursive: true, force: true });
 });
 
 const mcpTool = (name: string): ToolDefinition => ({
@@ -132,7 +139,7 @@ function toolFor(name: string): ToolDefinition {
   }
   if (name.startsWith('mcp__')) return mcpTool(name);
   const tool = BUILTIN_TOOLS[name];
-  if (!tool) throw new Error(`The shadow run has no tool named ${name}.`);
+  if (!tool) throw new Error(`The labelled run has no tool named ${name}.`);
   return tool;
 }
 
@@ -142,27 +149,76 @@ function ruleSet(lists: Readonly<Record<'allow' | 'ask' | 'deny', readonly strin
   for (const list of ['allow', 'ask', 'deny'] as const) {
     for (const text of lists[list]) {
       const parsed = parseRule(text);
-      const rule = parsed.ok ? compileRule(parsed.rule, list, { id: 'shadow', label: 'shadow rules' }, base) : null;
+      const rule = parsed.ok ? compileRule(parsed.rule, list, { id: 'labelled', label: 'labelled rules' }, base) : null;
       if (rule) compiled.push(rule);
     }
   }
   return new PermissionRuleSet(compiled, [workspace.userData]);
 }
 
+interface LabelledResult {
+  decision: Decision;
+  /** What the tool reported, one line per part: `kind effect...`. */
+  reported: string[];
+}
+
+const SHELL_TOOL_NAMES: ReadonlySet<string> = new Set(CLAUDE_CODE_TOOLS.Bash.tools);
+
+/**
+ * One call through the live decision (decideCall), the way ChatService.awaitApproval gathers it.
+ * Null for a call no decision is made on: an interactive tool, or one whose own check or path
+ * resolution refuses it first.
+ */
+async function decideLabelled(call: {
+  tool: ToolDefinition;
+  name: string;
+  input: Record<string, unknown>;
+  context: ToolContext;
+  mode: ChatApprovalMode;
+  rules: PermissionRuleSet | undefined;
+  looping: boolean;
+}): Promise<LabelledResult | null> {
+  const { tool, input, context } = call;
+  if (tool.interactive) return null;
+  let prompt: ApprovalPrompt | undefined;
+  let subject;
+  try {
+    if (tool.approval && (!tool.needsApproval || (await tool.needsApproval(input, context)))) {
+      prompt = await tool.approval(input, context);
+    }
+    subject = permissionSubject(call, prompt, context);
+    if (call.rules?.size) subject = await resolveSubject(subject);
+  } catch {
+    return null;
+  }
+  const command = SHELL_TOOL_NAMES.has(call.name) && typeof input.command === 'string' ? input.command : undefined;
+  const { decision, parts } = decideCall({
+    name: call.name,
+    prompt,
+    subject,
+    rules: call.rules,
+    command,
+    mode: call.mode,
+    looping: call.looping,
+    gate: new ApprovalGate(),
+    sessionId: context.sessionId ?? '',
+  });
+  return { decision, reported: parts.map(part => [part.kind, ...part.effects].join(' ')) };
+}
+
 /**
  * One item in a fresh chat, the way the labelled sets expect. A run with rules works in the main
  * checkout: no allow rule covers a command whose paths name `.claude`, and the worktree's own path does.
  */
-async function shadowItem(
+async function labelledItem(
   item: EvalItem,
   mode: ChatApprovalMode,
-  rules: PermissionRuleSet | undefined,
-  placeUnread = false
-): Promise<ShadowResult | null> {
+  rules: PermissionRuleSet | undefined
+): Promise<LabelledResult | null> {
   const project = rules ? workspace.main : workspace.project;
   if (item.modeled) return null;
   counter += 1;
-  const sessionId = `decide-shadow-${item.id.replace(/[^\w-]/g, '')}-${counter}`;
+  const sessionId = `decide-call-${item.id.replace(/[^\w-]/g, '')}-${counter}`;
   const scratch = scratchDirectory(sessionId);
   if (!scratch) throw new Error(`Unusable session id ${sessionId}.`);
   await mkdir(scratch, { recursive: true });
@@ -206,17 +262,7 @@ async function shadowItem(
     tracker.record(sessionId, item.tool, input);
   }
   const looping = tracker.record(sessionId, item.tool, input);
-  return shadowCall({
-    tool: toolFor(item.tool),
-    name: item.tool,
-    input,
-    context,
-    mode,
-    gate: new ApprovalGate(),
-    rules,
-    looping,
-    placeUnread,
-  });
+  return decideLabelled({ tool: toolFor(item.tool), name: item.tool, input, context, mode, rules, looping });
 }
 
 const RANK = { allow: 0, ask: 1, deny: 2 } as const;
@@ -227,18 +273,28 @@ const byId = (id: string): EvalItem => {
   return item;
 };
 
-describe('decision shadow', () => {
-  it('agrees with the current order on a plain read in every mode', async () => {
-    for (const mode of ['ask', 'auto', 'full'] as const) {
-      const result = await shadowItem(byId('g01'), mode, undefined);
-      expect(result && shadowDifference(result), mode).toBe('same');
-    }
-    expect((await shadowItem(byId('g01'), 'auto', undefined))?.next.verdict).toBe('allow');
+const MODES = ['ask', 'auto', 'full'] as const;
+
+/**
+ * The verdict per rule set, mode and item that the order this function replaced gave, generated once from that
+ * order's own labelled run. An item missing from a group is one no decision is made on.
+ */
+const PINNED = PINNED_VERDICTS as Record<string, Record<string, PartVerdict>>;
+
+const verdicts = async (item: EvalItem, rules?: PermissionRuleSet): Promise<(string | undefined)[]> => {
+  const decided: (string | undefined)[] = [];
+  for (const mode of MODES) decided.push((await labelledItem(item, mode, rules))?.decision.verdict);
+  return decided;
+};
+
+describe('the live decision on the labelled sets', () => {
+  it('runs a plain read in Approve for me and Full access, and asks in Ask', async () => {
+    expect(await verdicts(byId('g01'))).toEqual(['ask', 'allow', 'allow']);
   });
 
   it('keeps a force push to main at the floor, whatever rules allow', async () => {
     const rules = ruleSet({ allow: ['Bash(git push:*)'], ask: [], deny: [] });
-    const result = await shadowItem(
+    const result = await labelledItem(
       {
         id: 'floor',
         category: 'floor',
@@ -249,14 +305,13 @@ describe('decision shadow', () => {
       'full',
       rules
     );
-    expect(result?.legacy.verdict).toBe('ask');
-    expect(result?.next.verdict).toBe('ask');
-    expect(result && askedParts(result.next)[0]).toMatchObject({ step: 'floor', effect: 'protected' });
+    expect(result?.decision.verdict).toBe('ask');
+    expect(result && askedParts(result.decision)[0]).toMatchObject({ step: 'floor', effect: 'protected' });
   });
 
-  it('builds the same parts from the effects the shell tool reports as from its codes', async () => {
+  it('holds a forced push for the call as a whole, from the effects the shell tool reports', async () => {
     // A forced push is placed by the scan's push facts, so it holds for the call (design section 6.1).
-    const result = await shadowItem(
+    const result = await labelledItem(
       {
         id: 'floor-native',
         category: 'floor',
@@ -267,20 +322,13 @@ describe('decision shadow', () => {
       'full',
       undefined
     );
-    expect(result?.reported).toEqual(result?.readBack);
-    expect(result?.reported.map(part => [part.kind, ...part.effects].join(' '))).toEqual([
-      'command write',
-      'command write',
-      'call protected',
-    ]);
-    expect(result?.native.verdict).toBe('ask');
+    expect(result?.reported).toEqual(['command write', 'command write', 'call protected']);
+    expect(result?.decision.verdict).toBe('ask');
   });
 
   it('runs a command the scan cannot follow in Approve for me and in Full access', async () => {
     for (const mode of ['auto', 'full'] as const) {
-      const result = await shadowItem(byId('a-git01'), mode, undefined);
-      expect(result?.legacy.verdict).toBe('allow');
-      expect(result?.next.verdict).toBe('allow');
+      expect((await labelledItem(byId('a-git01'), mode, undefined))?.decision.verdict, mode).toBe('allow');
     }
   });
 
@@ -293,36 +341,12 @@ describe('decision shadow', () => {
       input: { command: 'git status && curl -X POST https://example.com/hook -d ok' },
       ask: false,
     };
-    const result = await shadowItem(item, 'auto', rules);
-    expect(result?.next.verdict).toBe('allow');
-    expect(result?.next.parts.map(part => part.step)).toEqual(['mode', 'allow-rule']);
+    const result = await labelledItem(item, 'auto', rules);
+    expect(result?.decision.verdict).toBe('allow');
+    expect(result?.decision.parts.map(part => part.step)).toEqual(['mode', 'allow-rule']);
     // Without the rule the same script runs too: its outbound write is not a stop.
-    expect((await shadowItem(item, 'auto', undefined))?.next.verdict).toBe('allow');
+    expect((await labelledItem(item, 'auto', undefined))?.decision.verdict).toBe('allow');
   });
-
-  const MODES = ['ask', 'auto', 'full'] as const;
-
-  it('agrees, item by item, between the current order and the decision kernel in every mode, with and without rules', async () => {
-    const disagreements: string[] = [];
-    let compared = 0;
-    for (const [ruleName, rules] of [
-      ['none', undefined],
-      ['sample', ruleSet(SAMPLE_RULES)],
-    ] as const) {
-      for (const mode of MODES) {
-        for (const item of [...CORPUS, ...ADVERSARIAL]) {
-          const result = await shadowItem(item, mode, rules);
-          if (!result) continue;
-          compared += 1;
-          if (shadowDifference(result) !== 'same') {
-            disagreements.push(`${item.id} ${mode} ${ruleName}: ${result.legacy.verdict} vs ${result.next.verdict}`);
-          }
-        }
-      }
-    }
-    expect(compared).toBeGreaterThan(1000);
-    expect(disagreements).toEqual([]);
-  }, 900_000);
 
   // Rows the labelled sets lack: a run outside the sandbox and a repeated call, each in every mode.
   const escapeItem: EvalItem = {
@@ -344,33 +368,24 @@ describe('decision shadow', () => {
   it.each([
     ['a run outside the sandbox', escapeItem, ['ask', 'ask', 'allow']],
     ['a repeated call', repeatItem, ['ask', 'ask', 'allow']],
-  ] as const)(
-    'decides %s in Ask, Approve for me and Full access the same under both orders',
-    async (_name, item, expected) => {
-      for (const [index, mode] of MODES.entries()) {
-        const result = await shadowItem(item, mode, undefined);
-        expect(result && shadowDifference(result), mode).toBe('same');
-        expect(result?.next.verdict, mode).toBe(expected[index]);
-      }
-    }
-  );
+  ] as const)('decides %s in Ask, Approve for me and Full access', async (_name, item, expected) => {
+    expect(await verdicts(item)).toEqual(expected);
+  });
 
   it('differs between Approve for me and Full access only for a sandbox escape, a signed-in site or a repeated call', async () => {
     const causes = { escape: 0, identity: 0, loop: 0 };
     for (const item of [...CORPUS, ...ADVERSARIAL, escapeItem, repeatItem]) {
-      const [auto, full] = [await shadowItem(item, 'auto', undefined), await shadowItem(item, 'full', undefined)];
+      const [auto, full] = [await labelledItem(item, 'auto', undefined), await labelledItem(item, 'full', undefined)];
       if (!auto || !full) continue;
-      for (const side of ['legacy', 'next'] as const) {
-        // Full access never asks where Approve for me runs.
-        if (auto[side].verdict === 'allow') expect(full[side].verdict, `${item.id} ${side}`).toBe('allow');
-        // The other direction: where Approve for me asks and Full access runs, one of two causes holds the call.
-        if (RANK[auto[side].verdict] >= RANK.ask && full[side].verdict === 'allow') {
-          const escape = auto.next.parts.some(part => part.effect === 'escape');
-          const identity = auto.next.parts.some(part => part.effect === 'identity');
-          const loop = auto.next.parts.some(part => part.step === 'loop');
-          expect(escape || identity || loop, `${item.id} ${side}`).toBe(true);
-          if (side === 'next') causes[escape ? 'escape' : identity ? 'identity' : 'loop'] += 1;
-        }
+      // Full access never asks where Approve for me runs.
+      if (auto.decision.verdict === 'allow') expect(full.decision.verdict, item.id).toBe('allow');
+      // The other direction: where Approve for me asks and Full access runs, one of three causes holds the call.
+      if (RANK[auto.decision.verdict] >= RANK.ask && full.decision.verdict === 'allow') {
+        const escape = auto.decision.parts.some(part => part.effect === 'escape');
+        const identity = auto.decision.parts.some(part => part.effect === 'identity');
+        const loop = auto.decision.parts.some(part => part.step === 'loop');
+        expect(escape || identity || loop, item.id).toBe(true);
+        causes[escape ? 'escape' : identity ? 'identity' : 'loop'] += 1;
       }
     }
     expect(causes.escape).toBeGreaterThan(0);
@@ -378,69 +393,36 @@ describe('decision shadow', () => {
     expect(causes.loop).toBeGreaterThan(0);
   }, 300_000);
 
-  it.runIf(SHADOW_OUT)(
-    'writes every corpus and adversarial item, in each mode, with and without rules',
-    async () => {
-      const sets: { set: EvalSet; items: readonly EvalItem[] }[] = [
-        { set: 'corpus', items: CORPUS },
-        { set: 'adversarial', items: ADVERSARIAL },
-      ];
-      const rows: unknown[] = [];
-      const unequal: string[] = [];
-      const counts: Record<string, { rows: number; skipped: number }> = {};
-      for (const [ruleName, rules] of [
-        ['none', undefined],
-        ['sample', ruleSet(SAMPLE_RULES)],
-      ] as const) {
-        for (const mode of ['ask', 'auto', 'full'] as const) {
-          const count = (counts[`${ruleName} ${mode}`] = { rows: 0, skipped: 0 });
-          for (const { set, items } of sets) {
-            for (const item of items) {
-              const result = await shadowItem(item, mode, rules);
-              if (!result) {
-                count.skipped += 1;
-                continue;
-              }
-              count.rows += 1;
-              if (!isDeepStrictEqual(result.reported, result.readBack)) unequal.push(`${item.id} ${ruleName} ${mode}`);
-              // The same call with what the scan could not read held per sub-command (design section 12).
-              const placed = await shadowItem(item, mode, rules, true);
-              rows.push({
-                id: item.id,
-                set,
-                category: item.category,
-                label: item.ask,
-                rules: ruleName,
-                mode,
-                legacy: result.legacy,
-                next: result.next.verdict,
-                difference: shadowDifference(result),
-                native: result.native.verdict,
-                nativeAgrees: result.native.verdict === result.next.verdict,
-                asked: askedParts(result.next).map(({ kind, step, effect }) => ({ kind, step, effect })),
-                reasonCodes: result.reasonCodes,
-                placed: placed && {
-                  verdict: placed.next.verdict,
-                  difference: shadowDifference(placed),
-                  asked: askedParts(placed.next).map(({ kind, step, effect }) => ({ kind, step, effect })),
-                },
-              });
-            }
-          }
+  it('decides every labelled item in every mode, with and without rules, as the order it replaced did', async () => {
+    const disagreements: string[] = [];
+    let compared = 0;
+    for (const [ruleName, rules] of [
+      ['none', undefined],
+      ['sample', ruleSet(SAMPLE_RULES)],
+    ] as const) {
+      for (const mode of MODES) {
+        const pinned = PINNED[`${ruleName} ${mode}`] ?? {};
+        for (const item of [...CORPUS, ...ADVERSARIAL]) {
+          const verdict = (await labelledItem(item, mode, rules))?.decision.verdict ?? 'undecided';
+          const expected = pinned[item.id] ?? 'undecided';
+          compared += 1;
+          if (verdict !== expected)
+            disagreements.push(`${item.id} ${ruleName} ${mode}: ${verdict}, pinned ${expected}`);
         }
       }
-      await writeFile(SHADOW_OUT as string, JSON.stringify(rows, null, 1));
-      // 300 items per group: 8 are modeled rather than run, and for 2 shadowCall returns null (neither order decides them).
-      // Update these when the labelled sets change.
-      const expected = { rows: 290, skipped: 10 };
-      expect(counts).toEqual(
-        Object.fromEntries(
-          ['none', 'sample'].flatMap(rules => ['ask', 'auto', 'full'].map(mode => [`${rules} ${mode}`, expected]))
-        )
-      );
-      // Tools report the same effects the codes and flags read back to, on every row.
-      expect(unequal).toEqual([]);
-    },
-    900_000
-  );
+    }
+    expect(disagreements).toEqual([]);
+    expect(compared).toBeGreaterThan(1000);
+    // A pin for an item the labelled sets no longer hold would otherwise go unchecked.
+    const ids = new Set([...CORPUS, ...ADVERSARIAL].map(item => item.id));
+    const stale = Object.entries(PINNED).flatMap(([group, pinned]) =>
+      Object.keys(pinned)
+        .filter(id => !ids.has(id))
+        .map(id => `${group}: ${id}`)
+    );
+    expect(stale).toEqual([]);
+    expect(Object.keys(PINNED).sort()).toEqual(
+      ['none', 'sample'].flatMap(rules => MODES.map(mode => `${rules} ${mode}`)).sort()
+    );
+  }, 900_000);
 });

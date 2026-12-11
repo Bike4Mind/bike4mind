@@ -377,10 +377,10 @@ import type { AccessStore } from './tools/AccessStore';
 import { forgetSessionWrites } from './tools/sessionScripts';
 import {
   QUESTION_CANCELLED,
-  partAllowed,
   type ApprovalGate,
   type ApprovalSettledBy,
   type ApprovalSettlement,
+  type StandingApproval,
 } from './tools/ApprovalGate';
 import { inspectDirectory, inspectDirectoryRequest } from './tools/requestDirectoryTool';
 import { LOOP_TOOL_NAME } from './tools/loopTool';
@@ -401,7 +401,9 @@ import { describeRule, everySessionRules, permissionSubject, projectRules } from
 import { describeToolInput, summarizeToolInput, type ApprovalLog } from './permissions/ApprovalLog';
 import type { ApprovalReasonCode, CodedReason } from './permissions/approvalReasons';
 import type { McpToolHints } from '@bike4mind/mcp';
-import { FLOOR_ASK_PREFIX, hardFloor } from './permissions/hardFloor';
+import { FLOOR_ASK_PREFIX } from './permissions/hardFloor';
+import { askedParts, type Decision, type DecisionStep } from './permissions/decide';
+import { type CallDecision, decideCall } from './permissions/decideCall';
 import { resolveSubject } from './permissions/resolveSubject';
 import {
   CLAUDE_CODE_TOOLS,
@@ -9921,17 +9923,49 @@ export class ChatService {
       const message = `Cannot resolve permission paths: ${String(error)}`;
       return refuseUnasked('denied', message, { kind: 'system', reason: 'error', detail: message });
     }
-    const verdict = rules?.size ? rules.evaluate(subject) : { decision: null };
-    if (verdict.decision === 'deny') {
-      return refuseUnasked('denied', denyRuleMessage(verdict.rule), ruleDecider(verdict.rule));
-    }
-    // The hard floor comes next, before ask rules, allow rules, allowances and the mode: see hardFloor.ts.
-    const floor = hardFloor(gatedPrompt, shellCommandOf(call));
-    if (floor.kind === 'refuse') {
-      const decidedBy: ChatApprovalDecidedBy = { kind: 'floor', reason: floor.reason };
+    const fallbackPrompt: ApprovalPrompt = {
+      detail: `${call.name} ${JSON.stringify(call.input)}`,
+      key: `rule-ask\x00${call.name}\x00${JSON.stringify(call.input)}`,
+    };
+    // A shell call in a web-synced chat sends its output to the model there: only Approve for me runs it
+    // unasked, and it is decided once each time, so no allow rule or chat answer covers it.
+    const decisionPrompt: ApprovalPrompt | undefined = linkedShell
+      ? { ...(gatedPrompt ?? fallbackPrompt), allowOnce: true, always: undefined, alwaysCovers: undefined }
+      : gatedPrompt;
+    // A redirect option is never offered as a standing answer, so it is never looked up as one
+    // either - only the options that actually run the call can have been remembered.
+    const runnable = (gatedPrompt?.choice?.options ?? []).filter(option => !option.redirect);
+    const decideIn = (
+      mode: ChatApprovalMode,
+      currentRules: PermissionRuleSet | undefined,
+      currentSubject: PermissionSubject
+    ): CallDecision =>
+      decideCall({
+        name: call.name,
+        prompt: decisionPrompt,
+        subject: currentSubject,
+        rules: currentRules,
+        command: shellCommandOf(call),
+        mode,
+        looping,
+        gate,
+        sessionId,
+        optionIds: runnable.map(option => option.id),
+        allowRules: !linkedShell,
+      });
+    // What no mode changes is settled before the mode is read, with no await in between, so the calls of one
+    // round that need no card start in the order they came: a deny rule or a floor refusal, an interactive
+    // tool's own card, and a call no tool gates that runs.
+    const unmoded = decideIn('ask', rules, subject);
+    if (unmoded.decision.verdict === 'deny') {
+      const { verdict, floor } = unmoded;
+      if (verdict.decision === 'deny') {
+        return refuseUnasked('denied', denyRuleMessage(verdict.rule), ruleDecider(verdict.rule));
+      }
+      const reason = floor.kind === 'refuse' ? floor.reason : 'It is refused in every approval mode.';
+      const decidedBy: ChatApprovalDecidedBy = { kind: 'floor', reason };
       return { ...refuseUnasked('denied', deniedMessage(decidedBy), decidedBy), reasonCodes: ['refused'] };
     }
-    const floorStops = floor.kind === 'ask' ? floor.stops : [];
     // Interactive tools never reach the approval mode below, so no mode - "Approve for me" and
     // full access included - can answer a folder request on the user's behalf.
     if (tool.interactive && call.name === REQUEST_DIRECTORY_TOOL_NAME) {
@@ -9944,202 +9978,71 @@ export class ChatService {
     }
     if (tool.interactive) return this.awaitAnswer(call, sessionId, messageId, signal);
     if (!gate) return { input: call.input };
+    // A call no tool gates that the decision runs leaves no approval record.
+    if (unmoded.decision.verdict === 'allow' && !linkedShell && (!gatedPrompt || gatedPrompt.catalogSkillRead)) {
+      return { input: call.input };
+    }
 
-    const askedByRule = verdict.decision === 'ask' ? `Asked because of the rule ${describeRule(verdict.rule)}.` : null;
-    if ((!gatedPrompt || gatedPrompt.catalogSkillRead) && !askedByRule && !linkedShell) return { input: call.input };
     const selectedMode = await this.deps.store.approvalMode(sessionId);
     const mode = linkedShell && selectedMode !== 'auto' ? 'ask' : selectedMode;
-    let prompt: ApprovalPrompt = gatedPrompt ?? {
-      detail: `${call.name} ${JSON.stringify(call.input)}`,
-      key: `rule-ask\x00${call.name}\x00${JSON.stringify(call.input)}`,
-    };
+    // This conversation's "Allow in this chat" answers, kept from an earlier launch.
+    if (gatedPrompt) await gate.ready(sessionId);
+    // The mode is read once per call and kept for a recheck, so a card is reconsidered on what changed
+    // while it waited (rules, chat answers), not on a mode switch.
+    const decideNow = (currentRules: PermissionRuleSet | undefined, currentSubject: PermissionSubject): CallDecision =>
+      decideIn(mode, currentRules, currentSubject);
+    const decided = decideNow(rules, subject);
+    const { decision, verdict, floor, stuck } = decided;
+    const floorStops = floor.kind === 'ask' ? floor.stops : [];
+
+    const askedByRule = verdict.decision === 'ask' ? `Asked because of the rule ${describeRule(verdict.rule)}.` : null;
+    let prompt: ApprovalPrompt = decisionPrompt ?? fallbackPrompt;
     if (askedByRule) prompt = { ...prompt, detail: `${prompt.detail}\n\n${askedByRule}` };
     if (linkedShell) {
       prompt = {
         ...prompt,
         detail: `${prompt.detail}\n\nCommand output is sent to the model in this synced chat.`,
-        allowOnce: true,
         askInFull: mode === 'ask' || prompt.askInFull,
-        always: undefined,
-        alwaysCovers: undefined,
       };
     }
 
     // What an "Allow in this chat" is filed, looked up and revoked under.
     const allowanceKey = prompt.chatKey ?? prompt.key;
-    // A redirect option is never offered as a standing answer, so it is never looked up as one
-    // either - only the options that actually run the call can have been remembered.
-    const runnable = (prompt.choice?.options ?? []).filter(option => !option.redirect);
     const floorHeld = floorStops.length > 0;
     const patterns = prompt.always?.commands.map(command => command.pattern);
     const reasonCodes = prompt.reasonCodes ? [...prompt.reasonCodes] : undefined;
     const sandboxed = prompt.sandboxed;
     const sandboxRoute = prompt.sandboxRoute;
-    // The same effectful call a third time in a row is not auto-approved by 'auto': the model is
-    // more likely stuck than making progress, and this is the point to find out. It replaces only
-    // the mode's own approval; an allow rule or "Allow in this chat" the user gave still runs it,
-    // and a call that only observes (prompt.repeatSafe) never counts as a loop.
-    const stuck = looping && mode === 'auto' && !prompt.repeatSafe;
-    // A matching allow rule runs the call in every mode: the user wrote it knowing what the
-    // command does. It never covers a hard-floor call; the rule set itself keeps its own floors
-    // (opaque commands, outside folders, protected paths) - see PermissionRuleSet. Leaving the sandbox
-    // is consented to on each call too: a rule written for the command's sandboxed runs says nothing about that.
-    const escapesSandbox = prompt.reasonCodes?.includes('sandbox-escape') === true;
-    if (verdict.decision === 'allow' && !floorHeld && !escapesSandbox && !linkedShell) {
-      return {
-        input: applyOption(call.input, runnable[0]),
-        approval: approvalRecord('allowed', ruleDecider(verdict.rule)),
-        mode,
-        patterns,
-        reasonCodes,
-        sandboxed,
-        sandboxRoute,
-      };
-    }
-
     const intrinsicAllowOnce = prompt.allowOnce;
-    // This conversation's "Allow in this chat" answers, kept from an earlier launch.
-    await gate.ready(sessionId);
+    // A script decided part by part shows a card for only the parts that are asked.
+    const { perPart } = decided;
 
-    // An irreversible tool is asked every time, whatever was answered before: the standing set
-    // is keyed on what a call WOULD do, and for something with no undo that is not a good
-    // enough reason to skip asking. The gate refuses to record one for these either.
-    const standingAnswer = (): ChatApprovalAnswer | null => {
-      if (prompt.irreversible || prompt.allowOnce || askedByRule) return null;
-      const standing = gate.isStanding(
-        sessionId,
-        allowanceKey,
-        runnable.map(option => option.id)
-      );
-      if (standing) {
+    if (decision.verdict === 'allow') {
+      const allowed = allowedBy(decided, prompt, mode);
+      // An aborted turn does not run a call on the mode's own say-so; the card below settles it as stopped.
+      const byModeAlone = allowed.decidedBy.kind === 'mode' || allowed.decidedBy.kind === 'named-site';
+      if (!(signal.aborted && mode === 'auto' && byModeAlone)) {
         return {
-          decision: 'once',
-          ...(standing.optionId ? { optionId: standing.optionId } : {}),
-          ...(standing.value === undefined ? {} : { value: standing.value }),
+          input: allowed.standing
+            ? applyOption(call.input, findOption(prompt, allowed.standing.optionId), allowed.standing.value)
+            : applyOption(call.input, runnable[0]),
+          approval: {
+            ...approvalRecord('allowed', allowed.decidedBy),
+            ...(allowed.coveredParts ? { coveredParts: allowed.coveredParts } : {}),
+          },
+          mode,
+          patterns,
+          reasonCodes,
+          sandboxed,
+          sandboxRoute,
         };
       }
-      // A hard-floor call is covered only by an "Allow in this chat" given for this exact call.
-      if (floorHeld) return null;
-      // A shell command whose every sub-command was allowed before, by prefix, runs - but not
-      // past a directory outside the project that the user has not allowed too.
-      const always = prompt.always;
-      if (
-        always &&
-        !prompt.askInAuto &&
-        gate.coversCommands(sessionId, always) &&
-        gate.uncoveredDirectories(sessionId, askedDirectories(always, mode)).length === 0
-      ) {
-        return { decision: 'once' };
-      }
-      // A command the scan cannot follow, allowed before with only its run-time words different.
-      if (
-        always?.shape &&
-        gate.coversShape(sessionId, always.namespace, always.shape) &&
-        gate.uncoveredDirectories(sessionId, askedDirectories(always, mode)).length === 0
-      ) {
-        return { decision: 'once' };
-      }
-      return null;
-    };
-    const standing = standingAnswer();
-    if (standing) {
-      return {
-        input: applyOption(call.input, findOption(prompt, standing.optionId), standing.value),
-        approval: approvalRecord('allowed', { kind: 'chat-allowance' }),
-        mode,
-        patterns,
-        reasonCodes,
-        sandboxed,
-        sandboxRoute,
-      };
     }
-
-    // A script with no reason to ask that holds for all of it is decided part by part, and asks only
-    // about the parts that no rule, "Allow in this chat" or the mode already covers.
-    const byPart = !(prompt.irreversible || prompt.allowOnce || askedByRule || floorHeld);
-    // A looping call is decided on rules and allowances alone: the mode's own cover is what the guard withdraws.
-    const parts = byPart ? decideParts(prompt, subject, rules, gate, sessionId, mode, stuck) : null;
-    if (parts && parts.uncovered.length === 0 && parts.directories.length === 0) {
-      return {
-        input: applyOption(call.input, runnable[0]),
-        approval: { ...approvalRecord('allowed', parts.decidedBy), coveredParts: parts.coveredParts },
-        mode,
-        patterns,
-        reasonCodes,
-        sandboxed,
-        sandboxRoute,
-      };
-    }
-    const asked: AskedCard = parts ? narrowToParts(prompt, subject, parts) : { prompt, subject };
-
-    // Approve for me skips the signed-in-site card for a site the user typed. It comes after the deny rule,
-    // the floor, an ask rule and the repeat-call guard, so none of them is waived.
-    // The signed-in site is the card's only reason: any other reason on the prompt keeps the card.
-    if (
-      mode === 'auto' &&
-      prompt.namedSite &&
-      prompt.reasonCodes?.length === 1 &&
-      prompt.reasonCodes[0] === 'signed-in-site' &&
-      !askedByRule &&
-      !floorHeld &&
-      !stuck &&
-      !prompt.irreversible &&
-      !signal.aborted
-    ) {
-      return {
-        input: applyOption(call.input, runnable[0]),
-        approval: approvalRecord('allowed', { kind: 'named-site', host: prompt.namedSite }),
-        mode,
-        patterns,
-        reasonCodes,
-        sandboxed,
-        sandboxRoute,
-      };
-    }
-
-    // Consulted AFTER tool.approval() ran, so a call that is refused outright - a path outside
-    // every granted root - is still refused rather than waved through by a loose mode. A mode
-    // loose enough to skip the question takes the card's primary action, which is the one the
-    // user would have been shown pre-selected.
-    if (!askedByRule && !floorHeld && this.autoApproves(mode, sessionId, call, prompt, stuck)) {
-      return {
-        input: applyOption(call.input, runnable[0]),
-        approval: approvalRecord('allowed', { kind: 'mode', mode }),
-        mode,
-        patterns,
-        reasonCodes,
-        sandboxed,
-        sandboxRoute,
-      };
-    }
-
-    // Approve for me approves what is left here: a call the scan could not prove safe is not by itself a
-    // reason to ask. It still asks for what the checks above held (a floor
-    // stop, an ask rule, a repeated call, an irreversible step) and for a run outside the sandbox.
-    const asksInAuto =
-      prompt.reasonCodes?.some(code => code === 'sandbox-escape' || code === 'signed-in-site') === true;
-    if (
-      mode === 'auto' &&
-      !askedByRule &&
-      !floorHeld &&
-      !stuck &&
-      !prompt.irreversible &&
-      !asksInAuto &&
-      !signal.aborted
-    ) {
-      return {
-        input: applyOption(call.input, runnable[0]),
-        approval: approvalRecord('allowed', { kind: 'mode', mode }),
-        mode,
-        patterns,
-        reasonCodes,
-        sandboxed,
-      };
-    }
+    const asked: AskedCard = perPart ? narrowToParts(prompt, subject, decision) : { prompt, subject };
 
     const approvalWhy: ChatToolCall['approvalWhy'] = floorHeld ? { by: 'floor', reason: floorStops[0][1] } : undefined;
     const askedAlways = asked.prompt.always;
-    // On a floor card "Allow in this chat" covers only this exact call (standingAnswer), so the card
+    // On a floor card "Allow in this chat" covers only this exact call (decide.ts COVER), so the card
     // offers no command pattern or shape it could never honour; folder grants still apply.
     const cardAlways = askedAlways && floorHeld ? exactCallScope(askedAlways) : askedAlways;
     const outsideReason = askedAlways
@@ -10170,7 +10073,10 @@ export class ChatService {
       prompt.askInFull && !prompt.irreversible && prompt.reasons?.length
         ? `This tool asks in every mode. Tool checks: ${fullAccessExplanation}`
         : fullAccessExplanation;
-    const modeStop = floorHeld ? null : modeAskReason(mode, prompt, asked.prompt, askedReasons.length);
+    // The tool's own effect asked at the mode step (a run outside the sandbox, a signed-in site), or it cannot be undone.
+    const toolStopped =
+      prompt.irreversible === true || decision.parts.some(part => part.verdict === 'ask' && part.step === 'mode');
+    const modeStop = floorHeld ? null : modeAskReason(mode, toolStopped, prompt, asked.prompt, askedReasons.length);
     const askedFor: ApprovalReasonCode[] = [
       ...new Set([
         ...askedGateReasons.map(([code]) => code),
@@ -10259,28 +10165,25 @@ export class ChatService {
             const currentSubject = fresh?.size
               ? await resolveSubject(permissionSubject(call, gatedPrompt, context))
               : subject;
-            const freshVerdict = fresh?.size ? fresh.evaluate(currentSubject) : null;
-            const decision = freshVerdict?.decision ?? null;
-            if (freshVerdict?.decision === 'deny') {
-              coveredBy = ruleDecider(freshVerdict.rule);
+            const again = decideNow(fresh, currentSubject);
+            if (again.verdict.decision === 'deny') {
+              coveredBy = ruleDecider(again.verdict.rule);
               return { decision: 'deny' };
             }
-            if (prompt.irreversible || intrinsicAllowOnce || askedByRule || decision === 'ask') return null;
-            if (freshVerdict?.decision === 'allow' && !floorHeld) {
-              coveredBy = ruleDecider(freshVerdict.rule);
-              return { decision: 'once', ...(runnable[0] ? { optionId: runnable[0].id } : {}) };
+            if (prompt.irreversible || intrinsicAllowOnce || askedByRule || again.decision.verdict !== 'allow')
+              return null;
+            const allowed = allowedBy(again, prompt, mode);
+            // Only a rule or a chat answer that appeared while the card waited settles it.
+            if (allowed.decidedBy.kind === 'mode' || allowed.decidedBy.kind === 'named-site') return null;
+            coveredBy = allowed.decidedBy;
+            if (allowed.standing) {
+              return {
+                decision: 'once',
+                ...(allowed.standing.optionId ? { optionId: allowed.standing.optionId } : {}),
+                ...(allowed.standing.value === undefined ? {} : { value: allowed.standing.value }),
+              };
             }
-            const covering = standingAnswer();
-            if (covering) {
-              coveredBy = { kind: 'chat-allowance' };
-              return covering;
-            }
-            const fresher = byPart ? decideParts(prompt, currentSubject, fresh, gate, sessionId, mode, stuck) : null;
-            if (fresher && fresher.uncovered.length === 0 && fresher.directories.length === 0) {
-              coveredBy = fresher.decidedBy;
-              return { decision: 'once', ...(runnable[0] ? { optionId: runnable[0].id } : {}) };
-            }
-            return null;
+            return { decision: 'once', ...(runnable[0] ? { optionId: runnable[0].id } : {}) };
           } catch (error) {
             this.deps.logger.warn(`PERMISSIONS: could not recheck ${call.name}: ${String(error)}`);
             return null;
@@ -10737,35 +10640,6 @@ export class ChatService {
       outcome = { status: 'answered', answers: sanitizeAnswers(parsed.questions, answer.answers) };
     } else outcome = { status: 'skipped' };
     return { input: { ...input, outcome } };
-  }
-
-  /**
-   * Whether this conversation's approval mode lets this particular call go ahead unasked.
-   *
-   * The mode is read from the store by the caller rather than from the session captured when
-   * the turn started, so a user who lowers it mid-reply is obeyed by the very next tool call.
-   *
-   * A hard-floor call (hardFloor.ts) never reaches here, and an irreversible call is asked in every
-   * mode: there is nothing to undo it with. 'full' runs everything else, which is the rule of 'auto'
-   * minus its ask for a run outside the sandbox.
-   *
-   * 'auto' (Approve for me) runs a call unless the hard floor, an ask rule, the repeat-call guard, an irreversible step
-   * or a run outside the sandbox holds it; `awaitApproval` decides that after this returns false, since
-   * a call a tool asks about by design (askInAuto) or whose folders are not yet allowed is not held here.
-   */
-  private autoApproves(
-    mode: ChatApprovalMode,
-    sessionId: string,
-    call: ChatToolCall,
-    prompt: ApprovalPrompt,
-    stuck: boolean
-  ): boolean {
-    if (prompt.irreversible) return false;
-    if (mode === 'ask') return false;
-    if (mode === 'full') return true;
-    if (stuck || prompt.askInAuto || prompt.askInFull) return false;
-    const directories = prompt.always ? askedDirectories(prompt.always, mode) : [];
-    return (this.deps.approvals?.uncoveredDirectories(sessionId, directories) ?? directories).length === 0;
   }
 
   /**
@@ -12194,13 +12068,13 @@ const ASK_MODE_REASON = 'Asked because the conversation is in Ask mode, which as
  */
 function modeAskReason(
   mode: ChatApprovalMode,
+  toolStopped: boolean,
   prompt: ApprovalPrompt,
   shown: ApprovalPrompt,
   gateReasons: number
 ): { text: string; codes: ApprovalReasonCode[] } | null {
   if (mode === 'full') return null;
   if (mode === 'ask') return gateReasons > 0 ? null : { text: ASK_MODE_REASON, codes: ['ask-mode'] };
-  const toolStopped = prompt.irreversible || prompt.askInFull || prompt.askInAuto;
   if (!toolStopped && gateReasons > 0) return null;
   const source = shown.reasons?.length ? shown : prompt;
   const reasons = source.reasons ?? [];
@@ -12233,8 +12107,8 @@ function stoppingCodes(prompt: ApprovalPrompt, mode: 'auto' | 'full'): ApprovalR
 }
 
 /**
- * Why Full access stops for a call that is not a hard-floor item: the same `askInFull` flag
- * `autoApproves` checks, with the tool's own words for it.
+ * The tool's own words for a Full access card that is not a hard-floor item, from its `askInFull`
+ * flag. Card text only: whether Full access asks is decided by decideCall.ts.
  */
 function fullAccessStopReasons(prompt: ApprovalPrompt): CodedReason[] {
   if (!prompt.askInFull) return [];
@@ -12324,82 +12198,49 @@ function cardDecider(
   return { kind: 'user', answer: 'once', ...choice };
 }
 
-interface PartDecision {
-  /** The parts no rule, chat allowance or mode covers. */
-  uncovered: ApprovalPart[];
-  /** Folders outside the shared ones that neither a rule nor "Allow in this chat" covers. */
-  directories: string[];
-  /** What covered the call, once nothing is left uncovered. */
-  decidedBy: ChatApprovalDecidedBy;
-  /** Which parts each kind of cover settled, by index into the prompt's parts; see ChatToolApproval.coveredParts. */
-  coveredParts: NonNullable<ChatToolApproval['coveredParts']>;
-}
-
 /** The folders outside the shared ones a mode asks about: 'auto' only the ones the command may write in. */
 function askedDirectories(always: ApprovalAlways, mode: ChatApprovalMode): readonly string[] {
   return mode === 'auto' ? (always.writtenDirectories ?? always.directories) : always.directories;
 }
 
-/** Whether the conversation's mode runs this part unasked. */
-function modeCovers(mode: ChatApprovalMode, part: ApprovalPart): boolean {
-  if (mode === 'full') return true;
-  return mode === 'auto' && (part.ask === undefined || part.ask.mode === 'ask');
+interface AllowedBy {
+  decidedBy: ChatApprovalDecidedBy;
+  /** The "Allow in this chat" answer for this exact call whose option the call runs with. */
+  standing?: StandingApproval;
+  coveredParts?: NonNullable<ChatToolApproval['coveredParts']>;
 }
 
 /**
- * Each part of a `byPart` shell prompt, decided on its own: by an allow rule, an "Allow in this chat" given here
- * or in a session that spawned this one, or the mode. A `byPartWithRules` prompt the same, except that a part
- * marked `needsRule` is covered by an allow rule alone. Null for any other prompt, which is decided whole.
+ * What the approval record names as having let an allowed call run, from the steps `decide` settled its
+ * parts at: a rule for the whole call, a chat answer for this exact call, the named-site waiver, a chat
+ * answer for its parts, a rule for a part, then the mode.
+ * A call decided part by part also records which sub-commands each kind of cover settled (ChatToolApproval.coveredParts).
  */
-function decideParts(
-  prompt: ApprovalPrompt,
-  subject: PermissionSubject,
-  rules: PermissionRuleSet | undefined,
-  gate: ApprovalGate,
-  sessionId: string,
-  mode: ChatApprovalMode,
-  // The repeat-call guard: the mode's own cover is withdrawn, rules and allowances still count.
-  withoutModeCover = false
-): PartDecision | null {
-  const always = prompt.always;
-  if (
-    !(prompt.byPart || prompt.byPartWithRules) ||
-    !always ||
-    always.commands.length === 0 ||
-    always.ungranted?.length
-  ) {
-    return null;
+function allowedBy(decided: CallDecision, prompt: ApprovalPrompt, mode: ChatApprovalMode): AllowedBy {
+  const { decision, parts, verdict, partRules, perPart, standing, namedSite } = decided;
+  const steps = new Set(decision.parts.map(part => part.step));
+  if (verdict.decision === 'allow' && steps.has('allow-rule')) return { decidedBy: ruleDecider(verdict.rule) };
+  if (standing) return { decidedBy: { kind: 'chat-allowance' }, standing };
+  // A part reports the first of its allowed effects, so the waiver is read from the effects it carries,
+  // under the condition decideCall gave the kernel (the signed-in site is the call's one reason to ask).
+  const actsAsUser = parts.some(part => part.effects.includes('identity'));
+  if (mode === 'auto' && namedSite && prompt.namedSite && actsAsUser) {
+    return { decidedBy: { kind: 'named-site', host: prompt.namedSite } };
   }
-  // Null when any part is one the rule set never covers (unreadable, a protected path): see shellParts.
-  const byRule = rules?.size ? rules.shellParts(subject) : null;
-  const allowed = gate.allowedPatterns(sessionId, always.namespace);
-  let rule: CompiledRule | null = null;
-  let allowance = false;
-  const uncovered: ApprovalPart[] = [];
-  const coveredParts: PartDecision['coveredParts'] = { rule: [], chat: [], mode: [] };
-  always.commands.forEach((part, index) => {
-    const covering = byRule?.[index] ?? null;
-    if (covering) {
-      rule ??= covering;
-      coveredParts.rule.push(index);
-    } else if (part.needsRule) uncovered.push(part);
-    else if (partAllowed(allowed, part)) {
-      allowance = true;
-      coveredParts.chat.push(index);
-    } else if (withoutModeCover || !modeCovers(mode, part)) uncovered.push(part);
-    else coveredParts.mode.push(index);
-  });
-  // A Read or Edit rule clears a folder only for a call that rules allow whole, as PermissionRuleSet.allowing does.
-  const allByRule = always.commands.every((_, index) => byRule?.[index]);
-  const asked = askedDirectories(always, mode);
-  const outside = allByRule ? asked.filter(directory => !rules?.coversFolder(directory)) : asked;
-  const directories = gate.uncoveredDirectories(sessionId, outside);
-  const decidedBy: ChatApprovalDecidedBy = allowance
-    ? { kind: 'chat-allowance' }
-    : rule
-      ? ruleDecider(rule)
-      : { kind: 'mode', mode };
-  return { uncovered, directories, decidedBy, coveredParts };
+  const commands = decision.parts.filter(part => part.kind === 'command');
+  const indexes = (covered: (step: DecisionStep) => boolean): number[] =>
+    commands.filter(part => covered(part.step)).map(part => part.index ?? 0);
+  const coveredParts = {
+    rule: indexes(step => step === 'allow-rule'),
+    chat: indexes(step => step === 'chat-allowance'),
+    mode: indexes(step => step !== 'allow-rule' && step !== 'chat-allowance'),
+  };
+  const byParts = perPart && coveredParts.chat.length < commands.length ? { coveredParts } : {};
+  if (steps.has('chat-allowance')) return { decidedBy: { kind: 'chat-allowance' }, ...byParts };
+  // A rule for one sub-command is named only on a script decided part by part.
+  const firstRule = perPart ? coveredParts.rule.map(index => partRules?.[index]).find(rule => rule) : undefined;
+  if (firstRule) return { decidedBy: ruleDecider(firstRule), ...byParts };
+  return { decidedBy: { kind: 'mode', mode }, ...byParts };
 }
 
 interface AskedCard {
@@ -12414,22 +12255,27 @@ const shownPart = (part: ApprovalPart): { text: string; reason?: string } => ({
   ...(part.ask ? { reason: part.ask.reason } : {}),
 });
 
-/** The card for only the undecided parts: its "always" answers, and any rule saved from it, cover just those. */
-function narrowToParts(prompt: ApprovalPrompt, subject: PermissionSubject, parts: PartDecision): AskedCard {
+/** The card for only the parts `decide` asks about: its "always" answers, and any rule saved from it, cover just those. */
+function narrowToParts(prompt: ApprovalPrompt, subject: PermissionSubject, decision: Decision): AskedCard {
   const always = prompt.always as ApprovalAlways;
-  const kept = new Set(parts.uncovered);
-  const commands = subject.shell?.commands.filter((_, index) => kept.has(always.commands[index] as ApprovalPart));
+  const asked = askedParts(decision);
+  const askedIndexes = new Set(
+    asked.flatMap(part => (part.kind === 'command' && part.index !== undefined ? [part.index] : []))
+  );
+  const uncovered = always.commands.filter((_, index) => askedIndexes.has(index));
+  const directories = asked.filter(part => part.kind === 'folder').map(part => part.id);
+  const commands = subject.shell?.commands.filter((_, index) => askedIndexes.has(index));
   const { askInFull: _full, ...rest } = prompt;
   return {
     prompt: {
       ...rest,
-      always: { ...always, commands: parts.uncovered, directories: parts.directories },
+      always: { ...always, commands: uncovered, directories },
     },
     subject: subject.shell
-      ? { ...subject, shell: { ...subject.shell, commands: commands ?? [], directories: parts.directories } }
+      ? { ...subject, shell: { ...subject.shell, commands: commands ?? [], directories } }
       : subject,
-    ...(parts.uncovered.length > 0 && (always.commands.length > 1 || parts.uncovered.some(part => part.ask))
-      ? { parts: parts.uncovered.map(shownPart) }
+    ...(uncovered.length > 0 && (always.commands.length > 1 || uncovered.some(part => part.ask))
+      ? { parts: uncovered.map(shownPart) }
       : {}),
   };
 }

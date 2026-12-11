@@ -486,11 +486,6 @@ export interface ChatApprovalAnswer {
   project?: boolean;
   /** With decision 'deny': what the user typed for the agent to do instead. Main trims and caps it. */
   note?: string;
-  /**
-   * Set by a batched card on every answer one footer click sent, the same id on each, so the
-   * answers from one click can be told apart from separate clicks.
-   */
-  batch?: string;
 }
 
 /**

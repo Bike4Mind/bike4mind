@@ -15,7 +15,7 @@ import { PermissionRuleStore } from './permissions/PermissionRuleStore';
 import { PermissionService } from './permissions/PermissionService';
 import type { AccessStore } from './tools/AccessStore';
 import { ApprovalGate } from './tools/ApprovalGate';
-import { mainCheckoutOf } from './tools/shellTools';
+import { bashExecute, mainCheckoutOf } from './tools/shellTools';
 
 vi.mock('../git/hostGitArgs', async importOriginal =>
   (await import('./plainFolderGit.testHelper')).skipGitOutsideRepositories(await importOriginal())
@@ -340,6 +340,41 @@ describe('ChatService approvals decided per part', () => {
     const id = await session('ask');
     await runCommand(id, `git status && ls "${outside}" && touch "${outside}/x"`);
     await awaitCall('bash_execute', 'awaiting-approval');
+  });
+
+  describe('a script the scan does not decide part by part', () => {
+    // Setting a variable keeps the scan from deciding the script part by part, so the call is settled whole.
+    it('asks when a rule covers one part and "Allow in this chat" another', async () => {
+      await permissions.setRules({ kind: 'user' }, { allow: ['Bash(printf:*)'], ask: [], deny: [] });
+      const id = await session('ask');
+      const first = await runCommand(id, 'export A=1');
+      const card = await awaitCall('bash_execute', 'awaiting-approval');
+      approvals.resolve(card.approvalId!, { decision: 'always' });
+      await finishReply(first);
+
+      const execute = vi.spyOn(bashExecute, 'run');
+      await runCommand(id, 'export A=1 && printf ok');
+      const asked = await awaitCall('bash_execute', 'awaiting-approval');
+      expect(asked.status).toBe('awaiting-approval');
+      expect(asked.approvalId).toBeDefined();
+      expect(execute).not.toHaveBeenCalled();
+    });
+
+    it('asks when rules cover every part and only "Allow in this chat" covers the folder', async () => {
+      const id = await session('ask');
+      const first = await runCommand(id, `touch "${outside}/y"`);
+      const card = await awaitCall('bash_execute', 'awaiting-approval');
+      approvals.resolve(card.approvalId!, { decision: 'always' });
+      await finishReply(first);
+
+      await permissions.setRules({ kind: 'user' }, { allow: ['Bash(export:*)', 'Bash(printf:*)'], ask: [], deny: [] });
+      const execute = vi.spyOn(bashExecute, 'run');
+      await runCommand(id, `export A=1 && printf ok > "${outside}/x"`);
+      const asked = await awaitCall('bash_execute', 'awaiting-approval');
+      expect(asked.status).toBe('awaiting-approval');
+      expect(asked.approvalId).toBeDefined();
+      expect(execute).not.toHaveBeenCalled();
+    });
   });
 
   it('remembers only the listed parts when "Allow in this chat" answers a narrowed card', async () => {

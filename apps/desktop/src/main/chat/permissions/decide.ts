@@ -1,9 +1,8 @@
 import type { ChatApprovalMode } from '@shared/chat';
 
 /**
- * One approval decision function: a prototype, imported by nothing in the live pipeline.
- * The design, and how today's reason codes and prompt flags map onto it, is in
- * apps/desktop/docs/approval-decision-design.md.
+ * The one approval decision function: ChatService.awaitApproval decides every tool call through it
+ * (via decideCall.ts). The design is in apps/desktop/docs/approval-decision-design.md.
  *
  * A call is a list of parts (each sub-command of a script, each folder it reaches outside the
  * granted ones, and the call as a whole). Every part carries the effects it has, from a closed set.
@@ -95,7 +94,7 @@ const FLOOR: ReadonlySet<Effect> = new Set(['protected', 'irreversible', 'refuse
 
 /** The decider that settled a part, in the order they are consulted. */
 export type DecisionStep =
-  'ungated' | 'deny-rule' | 'floor' | 'ask-rule' | 'allow-rule' | 'chat-allowance' | 'mode' | 'loop';
+  'ungated' | 'deny-rule' | 'floor' | 'ask-rule' | 'allow-rule' | 'chat-allowance' | 'loop' | 'named-site' | 'mode';
 
 export interface PartRule {
   list: 'deny' | 'ask' | 'allow';
@@ -124,6 +123,11 @@ export interface DecisionInput {
   parts: readonly DecisionPart[];
   /** The same effectful call was repeated: Approve for me withdraws its own cover. */
   looping?: boolean;
+  /**
+   * The signed-in site this call acts on is named in text the user typed in this chat, and acting on it
+   * is the call's only reason to ask. The waiver covers a part whose one guarded effect is `identity`.
+   */
+  namedSite?: boolean;
 }
 
 export type PartVerdict = 'allow' | 'ask' | 'deny';
@@ -155,7 +159,10 @@ const worst = <T extends { verdict: PartVerdict }>(decisions: readonly T[]): T |
 
 type EffectDecision = Omit<PartDecision, 'id' | 'kind'>;
 
-/** One effect of one part through the deciders, after the deny rule: floor, ask rule, allow rule, allowance, mode. */
+/**
+ * One effect of one part through the deciders, after the deny rule: floor, ask rule, allow rule,
+ * allowance, then in Approve for me the repeat-call guard and the named-site waiver, then the mode.
+ */
 function decideEffect(part: DecisionPart, effect: Effect, input: DecisionInput): EffectDecision {
   const cover = COVER[effect];
   const allowance = part.once ? undefined : part.allowance;
@@ -173,11 +180,18 @@ function decideEffect(part: DecisionPart, effect: Effect, input: DecisionInput):
   if (allowance !== undefined && cover.allowances.includes(allowance)) {
     return { verdict: 'allow', step: 'chat-allowance', effect };
   }
+  if (input.mode === 'auto' && effect !== 'read' && input.looping) return { verdict: 'ask', step: 'loop', effect };
+  // Acting on a signed-in site the user named runs in Approve for me; only the repeat-call guard above still asks.
+  if (input.mode === 'auto' && effect === 'identity' && input.namedSite && onlyIdentity(part)) {
+    return { verdict: 'allow', step: 'named-site', effect };
+  }
   const answer = MODE_TABLE[effect][input.mode];
-  if (answer === 'ask' || answer === 'deny') return { verdict: answer, step: 'mode', effect };
-  if (input.looping && input.mode === 'auto' && effect !== 'read') return { verdict: 'ask', step: 'loop', effect };
-  return { verdict: 'allow', step: 'mode', effect };
+  return { verdict: answer, step: 'mode', effect };
 }
+
+/** A part whose effects beyond its base read or write are `identity` alone. */
+const onlyIdentity = (part: DecisionPart): boolean =>
+  part.effects.every(effect => effect === 'identity' || effect === 'read' || effect === 'write');
 
 function decidePart(part: DecisionPart, input: DecisionInput): PartDecision {
   const named = { id: part.id, kind: part.kind, ...(part.index !== undefined ? { index: part.index } : {}) };
