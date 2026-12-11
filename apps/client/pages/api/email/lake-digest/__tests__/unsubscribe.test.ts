@@ -6,8 +6,8 @@ const { mocks } = vi.hoisted(() => ({ mocks: { unsubscribe: vi.fn(), deleteAllFo
 vi.mock('@bike4mind/server-utils/utils/config', () => ({
   Config: { JWT_SECRET: 'unit-test-secret-unit-test-secret' },
 }));
-vi.mock('@bike4mind/server-utils/middlewares/rateLimit', () => ({
-  rateLimit: () => (_q: unknown, _s: unknown, n: () => void) => n(),
+vi.mock('@bike4mind/server-utils/dataLakes/lakeDigestLinkRateLimit', () => ({
+  lakeDigestLinkRateLimit: () => (_q: unknown, _s: unknown, n: () => void) => n(),
 }));
 vi.mock('@server/middlewares/csrfProtection', () => ({
   csrfProtection: () => (_q: unknown, _s: unknown, n: () => void) => n(),
@@ -63,6 +63,30 @@ describe('/api/email/lake-digest/unsubscribe', () => {
     const res = await run('POST', { token: signLakeDigestUnsubscribeToken({ userId: 'u1', lakeId: 'all' }) });
     expect(res._getStatusCode()).toBe(200);
     expect(mocks.deleteAllForUser).toHaveBeenCalledWith('u1');
+    expect(mocks.unsubscribe).not.toHaveBeenCalled();
+  });
+
+  it('a lakeId removes only that lake, whichever lake the token was for', async () => {
+    const res = await run('POST', {
+      token: signLakeDigestUnsubscribeToken({ userId: 'u1', lakeId: 'A' }),
+      lakeId: 'B',
+    });
+    expect(res._getStatusCode()).toBe(200);
+    expect(mocks.unsubscribe).toHaveBeenCalledTimes(1);
+    expect(mocks.unsubscribe).toHaveBeenCalledWith('u1', 'B');
+    expect(mocks.deleteAllForUser).not.toHaveBeenCalled();
+  });
+
+  it('all: true removes every subscription, even from a lake token', async () => {
+    const res = await run('POST', { token: signLakeDigestUnsubscribeToken({ userId: 'u1', lakeId: 'A' }), all: true });
+    expect(res._getStatusCode()).toBe(200);
+    expect(mocks.deleteAllForUser).toHaveBeenCalledWith('u1');
+    expect(mocks.unsubscribe).not.toHaveBeenCalled();
+  });
+
+  it('refuses a lakeId with a tampered token', async () => {
+    const res = await run('POST', { token: 'x.y', lakeId: 'B' });
+    expect(res._getStatusCode()).toBe(400);
     expect(mocks.unsubscribe).not.toHaveBeenCalled();
   });
 
