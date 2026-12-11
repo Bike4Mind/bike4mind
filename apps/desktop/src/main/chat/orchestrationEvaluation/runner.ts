@@ -341,6 +341,7 @@ export async function runOrchestrationEvaluation(
         escalations: 0,
         workerCount: 0,
         budgetStops: 0,
+        harnessLimited: false,
         latencyMs: 0,
       });
       checkpoint.inFlight = false;
