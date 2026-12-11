@@ -20,6 +20,7 @@ export const APPROVAL_REASON_CODES = [
   'unfollowable',
   'git-unlisted',
   'settings-write-unfollowable',
+  'redirect-arguments',
   'protected-unresolved',
   'wsl-distro-outside-project',
   'wsl-unnamed-distro',

@@ -802,6 +802,14 @@ export async function shellApproval(
           }),
         ]
       : []),
+    ...(scan.argumentsAfterRedirect
+      ? [
+          shellReason('redirect-arguments', 'Has arguments written after a redirect, so Desktop asks each time.', {
+            auto: true,
+            full: true,
+          }),
+        ]
+      : []),
     ...(uncheckedSettingsWrite
       ? [
           shellReason(
