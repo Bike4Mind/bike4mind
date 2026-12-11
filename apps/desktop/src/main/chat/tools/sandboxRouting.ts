@@ -300,26 +300,28 @@ const AGENT_CLI_PROGRAMS: ReadonlySet<string> = new Set(['claude', 'codex']);
 /** Words that may precede the program without changing which program runs. */
 const ENGINE_PREFIX_WORDS: ReadonlySet<string> = new Set(['command', 'exec', 'time', 'nohup']);
 
-/** A script that could change what a bare `claude` or `codex` resolves to: a PATH assignment, a function or an alias. */
+/**
+ * A script that could change what a bare `claude` or `codex` runs or how it behaves: any variable assignment
+ * (it can load code into the process, as `NODE_OPTIONS` or `DYLD_INSERT_LIBRARIES` do, or move its config or
+ * home folder or its search path), a function or an alias.
+ */
 const REDEFINES_PROGRAM_LOOKUP =
-  /(^|[\s;&|(`{])(export\s+PATH=|PATH\+?=|typeset\s+\S*PATH=|alias\s|function\s|unalias\s)|\b[A-Za-z_][\w-]*\s*\(\)/;
+  /(^|[\s;&|(`{])([A-Za-z_][A-Za-z0-9_]*\+?=|alias\s|function\s|unalias\s)|\b[A-Za-z_][\w-]*\s*\(\)/;
 
-/** The program word of one part exactly as written, past `command`, `exec`, `time`, `nohup` and non-PATH assignments. */
+/** The program word of one part exactly as written, past `command`, `exec`, `time` and `nohup` written bare; an assignment before it gives none. */
 function writtenProgram(text: string): string | undefined {
   const words = text.trim().split(/\s+/).filter(Boolean);
   for (const word of words) {
     if (ENGINE_PREFIX_WORDS.has(word)) continue;
-    if (/^PATH\+?=/.test(word)) return undefined;
-    if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(word)) continue;
-    return word;
+    return /^[A-Za-z_][A-Za-z0-9_]*\+?=/.test(word) ? undefined : word;
   }
   return undefined;
 }
 
 /**
  * Whether every part of `scan` runs a bare `claude` or `codex` and the scan read all of it. The word must be
- * written exactly so (no path, quoting or expansion) and the script must not redefine how a bare name resolves,
- * so the name can only reach the installed CLI; anything else, or anything unread, is false.
+ * written exactly so (no path, quoting or expansion) and the script must hold no assignment, function or alias,
+ * so the name can only reach the installed CLI run as it is; anything else, or anything unread, is false.
  */
 export function agentCliOnly(scan: ShellScan, script: string): boolean {
   if (scan.unread === true || scan.unreadScript === true || scan.unreadCode === true) return false;

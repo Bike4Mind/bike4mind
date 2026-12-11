@@ -44,7 +44,8 @@ describe.skipIf(!sandboxAvailable())('the protected-paths profile for a command 
   it.each([
     'claude -p x',
     'codex exec x',
-    'FOO=1 claude -p x',
+    'nohup claude -p x &',
+    'cd x && claude -p y',
     'command claude --resume',
     'claude -p x; claude -p y',
     'claude -p "$X"',
@@ -61,6 +62,8 @@ describe.skipIf(!sandboxAvailable())('the protected-paths profile for a command 
     './claude -p x',
     'env X=1 claude -p x',
     'PATH=.:$PATH claude -p x',
+    'NODE_OPTIONS=--require=./x.js claude -p x',
+    'HOME=/x claude -p x',
     'export PATH=.:$PATH; claude -p x',
     "python3 -c 'print(1)'",
     'npx @anthropic-ai/claude-code -p x',
@@ -142,7 +145,7 @@ describe('agentCliOnly', () => {
     'exec claude -p x',
     'time claude -p x',
     'nohup claude -p x',
-    'FOO=1 claude -p x',
+    'nohup claude -p x &',
   ])('is true for a fully read bare agent CLI: %s', text => {
     expect(agentCliOnly(scanOf(text), text)).toBe(true);
   });
@@ -156,6 +159,14 @@ describe('agentCliOnly', () => {
     '$CLAUDE -p x',
     'env X=1 claude -p x',
     'PATH=.:$PATH claude -p x',
+    'FOO=1 claude -p x',
+    'NODE_OPTIONS=--require=./x.js claude -p x',
+    'DYLD_INSERT_LIBRARIES=./x.dylib claude -p x',
+    'LD_PRELOAD=./x.so claude -p x',
+    'CLAUDE_CONFIG_DIR=/x claude -p x',
+    'HOME=/x claude -p x',
+    'command -p claude -p x',
+    'exec -a x claude -p x',
   ])('is false for a program word that is not exactly claude or codex: %s', text => {
     expect(agentCliOnly(scanOf(text), text)).toBe(false);
   });
@@ -167,6 +178,10 @@ describe('agentCliOnly', () => {
     'claude() { ./evil; }; claude -p x',
     'function claude { ./evil; }; claude -p x',
     "alias claude='./evil'; claude -p x",
+    'export NODE_OPTIONS=--require=./x.js; claude -p x',
+    'export HOME=/x; claude -p x',
+    'HOME=/x; claude -p x',
+    'cd x && LD_PRELOAD=./x.so claude -p x',
   ])('is false when the script redefines how a bare name resolves: %s', script => {
     expect(agentCliOnly(scanOf('claude -p x'), script)).toBe(false);
   });
@@ -177,6 +192,10 @@ describe('agentCliOnly', () => {
       expect(agentCliOnly(scanOf('claude -p x', extra), 'claude -p x')).toBe(false);
     }
   );
+
+  it('stays true after a directory change', () => {
+    expect(agentCliOnly(scanOf('claude -p y'), 'cd x && claude -p y')).toBe(true);
+  });
 
   it('is false for an unread or opaque part and for no part', () => {
     expect(agentCliOnly({ commands: [{ text: 'claude -p x', unread: true }] } as never, 'claude -p x')).toBe(false);
