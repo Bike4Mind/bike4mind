@@ -173,6 +173,46 @@ describe('runLakeDigest', () => {
     expect((t.sendEmail.mock.calls[0][1] as { html: string }).html).toContain('200+ new files');
   });
 
+  it('reports the files found, not the page limit, when a capped read held few files', async () => {
+    let n = 0;
+    feed.mockImplementation(async () => {
+      n++;
+      return {
+        items: Array.from({ length: 50 }, (_, i) =>
+          n === 1 && i < 3
+            ? fileItem(`f${i}`, minutesAgo(10 + i))
+            : { ...fileItem(`x${n}-${i}`, minutesAgo(10 + n * 50 + i)), kind: 'config_changed' }
+        ),
+        hasMore: true,
+        nextCursor: `${1000 + n}_${'a'.repeat(24)}`,
+      };
+    });
+    const t = setup({ subs: [sub('u1', 'A')] });
+    await runLakeDigest(t.deps);
+    const html = (t.sendEmail.mock.calls[0][1] as { html: string }).html;
+    expect(html).toContain('3+ new files');
+    expect(html).not.toContain('200+');
+  });
+
+  it('sends nothing for a capped read that found no files', async () => {
+    let n = 0;
+    feed.mockImplementation(async () => {
+      n++;
+      return {
+        items: Array.from({ length: 50 }, (_, i) => ({
+          ...fileItem(`x${n}-${i}`, minutesAgo(10 + n * 50 + i)),
+          kind: 'config_changed',
+        })),
+        hasMore: true,
+        nextCursor: `${1000 + n}_${'a'.repeat(24)}`,
+      };
+    });
+    const t = setup({ subs: [sub('u1', 'A')] });
+    const summary = await runLakeDigest(t.deps);
+    expect(t.sendEmail).not.toHaveBeenCalled();
+    expect(summary).toMatchObject({ sent: 0, sections: 0 });
+  });
+
   it('caps the list at 10 files with an "and N more" link', async () => {
     feed.mockResolvedValue({
       items: Array.from({ length: 14 }, (_, i) => fileItem(`f${i}`, minutesAgo(10 + i))),
@@ -225,6 +265,22 @@ describe('runLakeDigest', () => {
     expect(summary.failed).toBe(1);
     expect(t.sendEmail).not.toHaveBeenCalled();
     expect(t.recordProcessed).toHaveBeenCalledWith('u1', 'A', NOW, undefined);
+  });
+
+  it('sends the healthy lake and advances only it when another lake feed read fails', async () => {
+    feed.mockImplementation(async (lake: { id: string }) => {
+      if (lake.id === 'A') throw new Error('db down');
+      return { items: [fileItem('b-f', minutesAgo(60))], hasMore: false };
+    });
+    const t = setup({ subs: [sub('u1', 'A'), sub('u1', 'B')] });
+    const summary = await runLakeDigest(t.deps);
+    expect(t.sendEmail).toHaveBeenCalledTimes(1);
+    const html = (t.sendEmail.mock.calls[0][1] as { html: string }).html;
+    expect(html).toContain('Lake B');
+    expect(html).not.toContain('Lake A');
+    expect(t.recordProcessed).toHaveBeenCalledWith('u1', 'B', NOW, new Date(WINDOW_END));
+    expect(t.recordProcessed).toHaveBeenCalledWith('u1', 'A', NOW, undefined);
+    expect(summary).toMatchObject({ sent: 1, failed: 1, sections: 1 });
   });
 
   it('releases the claim and keeps the window when the mailer rejects', async () => {
@@ -295,8 +351,9 @@ describe('runLakeDigest', () => {
       now: () => new Date(NOW.getTime() + tick++ * 600),
     });
     const summary = await runLakeDigest(t.deps);
-    expect(summary.deferred).toBeGreaterThan(0);
-    expect(summary.sent + summary.deferred).toBe(3);
+    expect(t.sendEmail).toHaveBeenCalledTimes(1);
+    expect(t.sendEmail.mock.calls[0][0]).toBe('u1@example.test');
+    expect(summary).toMatchObject({ sent: 1, deferred: 2 });
   });
 
   it('adds the decisions line only for a managed lake with files, and drops it when the count read fails', async () => {

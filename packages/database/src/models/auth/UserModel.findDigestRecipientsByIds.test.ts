@@ -59,6 +59,12 @@ describe('UserRepository.findDigestRecipientsByIds', () => {
     expect(await idsOf(pending, cancelled)).toEqual([String(cancelled._id)]);
   });
 
+  it('excludes a banned user', async () => {
+    const banned = await makeUser({ isBanned: true });
+    const ok = await makeUser();
+    expect(await idsOf(banned, ok)).toEqual([String(ok._id)]);
+  });
+
   it('excludes a soft-deleted user and a user with no email', async () => {
     const gone = await makeUser();
     await User.collection.updateOne({ _id: gone._id }, { $set: { deletedAt: new Date() } });

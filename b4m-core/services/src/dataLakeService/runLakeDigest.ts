@@ -236,7 +236,7 @@ export async function runLakeDigest(deps: RunLakeDigestDeps): Promise<LakeDigest
       })
       .map(item => ({ fileName: item.fileName, ...(item.source?.host ? { host: item.source.host } : {}) }));
     const capped = read.capped && start < read.oldestReadAt;
-    if (files.length === 0 && !capped) return { kind: 'empty' };
+    if (files.length === 0) return { kind: 'empty' };
     return { kind: 'section', section: { lakeId: lake.id, lakeName: lake.name, files, capped }, lake, grants };
   };
 

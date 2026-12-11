@@ -48,7 +48,9 @@ export function renderLakeDigestEmail(input: LakeDigestEmailInput): { subject: s
     const lakeUrl = `${base}/lakes/${encodeURIComponent(section.lakeId)}`;
     const shown = section.files.slice(0, LAKE_DIGEST_MAX_FILES_PER_SECTION);
     const hiddenCount = section.files.length - shown.length;
-    const headline = section.capped ? '200+ new files' : plural(section.files.length, 'new file', 'new files');
+    const headline = section.capped
+      ? `${section.files.length}+ new files`
+      : plural(section.files.length, 'new file', 'new files');
 
     const items = shown
       .map(file => {

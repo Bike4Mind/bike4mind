@@ -41,8 +41,9 @@ describe('renderLakeDigestEmail', () => {
     expect(html).toContain('25 new files');
   });
 
-  it('says 200+ when the read was capped', () => {
+  it('says N+ with the files found when the read was capped', () => {
     expect(render([section({ files: files(200), capped: true })]).html).toContain('200+ new files');
+    expect(render([section({ files: files(3), capped: true })]).html).toContain('3+ new files');
   });
 
   it('shows the decisions line with no amounts only when set', () => {

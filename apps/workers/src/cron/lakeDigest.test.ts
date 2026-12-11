@@ -5,6 +5,9 @@ const h = vi.hoisted(() => ({
   runLakeDigest: vi.fn(),
   emitMetrics: vi.fn(),
   connectDB: vi.fn(),
+  findMembershipOrgIds: vi.fn(),
+  findIdsWithAdminRights: vi.fn(),
+  getUserEntitlements: vi.fn(),
 }));
 
 vi.mock('sst', () => ({ Resource: { App: { stage: 'test' } } }));
@@ -13,7 +16,7 @@ vi.mock('@bike4mind/server-utils/utils/config', () => ({ Config: { MONGODB_URI: 
 vi.mock('@bike4mind/server-utils/utils/mailer/queuedMailer', () => ({ queuedMailer: {} }));
 vi.mock('@bike4mind/server-utils/utils/cloudwatch', () => ({ emitMetrics: h.emitMetrics }));
 vi.mock('@bike4mind/server-utils/middlewares/featureFlag', () => ({ isFeatureEnabled: h.isFeatureEnabled }));
-vi.mock('@bike4mind/server-utils/entitlements/index', () => ({ getUserEntitlements: vi.fn() }));
+vi.mock('@bike4mind/server-utils/entitlements/index', () => ({ getUserEntitlements: h.getUserEntitlements }));
 vi.mock('@bike4mind/server-utils/dataLakes/lakeDigestUnsubscribeToken', () => ({
   signLakeDigestUnsubscribeToken: vi.fn(),
 }));
@@ -31,7 +34,10 @@ vi.mock('@bike4mind/database', () => ({
   lakeDigestClaimRepository: {},
   lakeDigestSubscriptionRepository: {},
   lakeMembershipChangeEventRepository: {},
-  organizationRepository: {},
+  organizationRepository: {
+    findMembershipOrgIds: h.findMembershipOrgIds,
+    findIdsWithAdminRights: h.findIdsWithAdminRights,
+  },
   userRepository: {},
 }));
 
@@ -52,6 +58,29 @@ describe('runLakeDigestJob', () => {
     await expect(runLakeDigestJob()).resolves.toEqual({ disabled: true });
     expect(h.runLakeDigest).not.toHaveBeenCalled();
     expect(h.emitMetrics).not.toHaveBeenCalled();
+  });
+
+  it('builds the recipient access context as a member, even for a platform admin', async () => {
+    h.findMembershipOrgIds.mockResolvedValue(['org1']);
+    h.findIdsWithAdminRights.mockResolvedValue(['org2']);
+    h.getUserEntitlements.mockResolvedValue(['key1']);
+    await runLakeDigestJob();
+    const { buildAccessContext } = h.runLakeDigest.mock.calls[0][0];
+    const ctx = await buildAccessContext({
+      id: 'u1',
+      email: 'u1@example.test',
+      isAdmin: true,
+      tags: [],
+      lastCreditsPurchasedAt: undefined,
+      serviceAccountOrganizationId: undefined,
+    });
+    expect(ctx).toMatchObject({
+      userId: 'u1',
+      isAdmin: false,
+      organizationIds: ['org1'],
+      entitlementKeys: ['key1'],
+      administeredOrgIds: ['org2'],
+    });
   });
 
   it('emits sent, skipped and failed counts as the run-outcome metric', async () => {

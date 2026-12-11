@@ -1002,6 +1002,7 @@ export class UserRepository extends BaseRepository<IUserDocument> implements IUs
         deletedAt: { $exists: false },
         deletion: null,
         emailVerified: true,
+        isBanned: { $ne: true },
         email: { $nin: [null, ''] },
       })
       .select('email isAdmin tags lastCreditsPurchasedAt serviceAccountOrganizationId')
