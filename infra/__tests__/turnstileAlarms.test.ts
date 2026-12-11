@@ -63,6 +63,7 @@ describe('turnstile policy alarm wiring', () => {
         name: 'TurnstilePolicyInactive',
         namespace: 'test-app/production/Turnstile',
         value: '1',
+        defaultValue: '0',
         unit: 'Count',
       },
     });
@@ -104,7 +105,7 @@ describe('turnstile policy alarm wiring', () => {
       expect.objectContaining({
         name: 'test-app-production-turnstile-misconfigured',
         pattern: '{ $.message = "turnstile-misconfigured" }',
-        metricTransformation: expect.objectContaining({ name: 'TurnstileMisconfigured' }),
+        metricTransformation: expect.objectContaining({ name: 'TurnstileMisconfigured', defaultValue: '0' }),
       })
     );
     expect(resources.alarm).toHaveBeenCalledWith(
@@ -130,6 +131,7 @@ describe('turnstile policy alarm wiring', () => {
         name: 'TurnstileClientFailures',
         namespace: 'test-app/production/Turnstile',
         value: '1',
+        defaultValue: '0',
         unit: 'Count',
       },
     });

@@ -1119,9 +1119,102 @@ function descendantsUnderBranch(root: Node, types: ReadonlySet<string>): { node:
   }
 }
 
+/** An arithmetic assignment operator (`=`, `+=`, `<<=`, ...), not a comparison (`==`, `<=`, `!=`). */
+const ARITHMETIC_ASSIGN = String.raw`(?<![<>!=])(?:[-+*/%&^|]|<<|>>)?=(?!=)`;
+
+/** Names an arithmetic text assigns: `A=1`, `A[i]+=1`, `A++`, `--A`. */
+const ARITHMETIC_TARGETS = new RegExp(
+  String.raw`([A-Za-z_]\w*)\s*(?:\[[^\]]*\])?\s*(?:${ARITHMETIC_ASSIGN}|\+\+|--)|(?:\+\+|--)\s*([A-Za-z_]\w*)`,
+  'g'
+);
+
+/**
+ * An assignment whose target is built at run time: `$N=1`, `$(echo A)=1`, `${N}++`, `"$N"=1`, `$N[0]=1`, `++$N`.
+ * Only the target position counts: a `$` read in a value (`i<=$N`, `n+=${#a[@]}`) names no target.
+ */
+const COMPUTED_TARGET = new RegExp(
+  String.raw`(?:\$\w*|[\`)}"])(?:\[[^\]]*\])?\s*(?:${ARITHMETIC_ASSIGN}|\+\+|--)|(?:\+\+|--)\s*["$\`]`
+);
+
+/**
+ * The variables an arithmetic text (`(( ))`, `$(( ))`, a C-style `for` header) assigns. When a target is computed
+ * (`(( $A = 1 ))`), `$` is returned too and the scan follows no name.
+ */
+function arithmeticAssignments(text: string): string[] {
+  const names = [...text.matchAll(ARITHMETIC_TARGETS)].map(match => match[1] ?? match[2] ?? '');
+  return COMPUTED_TARGET.test(text) ? [...names, '$'] : names;
+}
+
+/** Operators of `[[ ]]` whose operands bash reads as arithmetic. */
+const ARITHMETIC_TEST = /^-(eq|ne|lt|le|gt|ge)$/;
+
+/**
+ * `node`'s text with each command or process substitution in it read as `${}`, since its words are commands; the
+ * `}` keeps a substitution used as a target name visible to COMPUTED_TARGET.
+ */
+function arithmeticSource(node: Node): string {
+  let text = '';
+  let at = node.startIndex;
+  for (const inner of node.descendantsOfType(['command_substitution', 'process_substitution'])) {
+    if (inner === null || inner.startIndex < at) continue;
+    text += node.text.slice(at - node.startIndex, inner.startIndex - node.startIndex) + '${}';
+    at = inner.endIndex;
+  }
+  return text + node.text.slice(at - node.startIndex);
+}
+
+/** The subscripts of the `-v` operands (`-v 'arr[A=1]'`, quoted or not) in the text of a `test` or `[`. */
+function testVariableSubscripts(text: string): string | null {
+  const subscripts = [...text.matchAll(/(?:^|\s)-v\s+['"]?[A-Za-z_]\w*\[([^\]]*)\]/g)].map(match => match[1]);
+  return subscripts.length > 0 ? subscripts.join(';') : null;
+}
+
+/**
+ * The text bash reads as arithmetic in `node`, or null: a whole `(( ))`/`$(( ))`, a C-style `for` header, an array
+ * subscript, the operands of a `[[ ]]` arithmetic comparison, or the subscript of a `-v` operand of `test` or `[`.
+ */
+function arithmeticText(node: Node): string | null {
+  if (node.type === 'arithmetic_expansion') return arithmeticSource(node);
+  if (node.type === 'test_command') {
+    if (node.text.startsWith('((')) return arithmeticSource(node);
+    // Any subscript in `[[ ]]`, `-v arr[i]` included, is arithmetic the parse may keep inside a word.
+    if (node.text.startsWith('[[')) {
+      return [...arithmeticSource(node).matchAll(/[A-Za-z_]\w*\[([^\]]*)\]/g)].map(match => match[1]).join(';');
+    }
+    // `[ -v arr[i] ]`: bash evaluates the subscript of a `-v` operand.
+    return node.text.startsWith('[') ? testVariableSubscripts(arithmeticSource(node)) : null;
+  }
+  if (node.type === 'command' && node.childForFieldName('name')?.text === 'test') {
+    return testVariableSubscripts(arithmeticSource(node));
+  }
+  const parts = (keep: (child: Node) => boolean): string =>
+    node.namedChildren.flatMap(child => (child !== null && keep(child) ? [arithmeticSource(child)] : [])).join(';');
+  if (node.type === 'c_style_for_statement') {
+    return parts(child => child.type !== 'do_group' && child.type !== 'compound_statement');
+  }
+  // An associative array's key is not arithmetic, but the scan does not tell the two apart.
+  if (node.type === 'subscript') return parts(child => child.id !== node.namedChildren[0]?.id);
+  if (node.type !== 'binary_expression') return null;
+  const operator = node.namedChildren.find(child => child?.type === 'test_operator');
+  return operator && ARITHMETIC_TEST.test(operator.text) ? parts(child => child.type !== 'test_operator') : null;
+}
+
+/** The NAME of a `{NAME}>` redirect: the command's last word, touching the redirect that follows it. */
+function descriptorVariable(node: Node): string | null {
+  const last = node.namedChildren[node.namedChildren.length - 1];
+  const name = last ? /^\{([A-Za-z_]\w*)\}$/.exec(last.text)?.[1] : undefined;
+  if (!last || name === undefined || node.parent?.type !== 'redirected_statement') return null;
+  const touching = node.parent.namedChildren.some(
+    child => child?.type === 'file_redirect' && child.startIndex === last.endIndex
+  );
+  return touching ? name : null;
+}
+
 export function scriptVariables(root: Node): ScriptVariables {
   const set: VariableSet[] = [];
   let splits = false;
+  // Variables declared integers (`declare -i`), whose assigned values bash reads as arithmetic.
+  const integers = new Set<string>();
   let startIndex = 0;
   let uncertainOrder = false;
   let prefixOf: number | undefined;
@@ -1144,7 +1237,18 @@ export function scriptVariables(root: Node): ScriptVariables {
     add(name, value === null || equals === -1 ? value : word.slice(equals + 1), nameref, word[equals - 1] === '+');
     if (nameref && equals !== -1) add(word.slice(equals + 1), null);
   };
-  const types = new Set(['variable_assignment', 'expansion', 'for_statement', 'declaration_command', 'command']);
+  const types = new Set([
+    'variable_assignment',
+    'expansion',
+    'for_statement',
+    'declaration_command',
+    'command',
+    'arithmetic_expansion',
+    'test_command',
+    'c_style_for_statement',
+    'subscript',
+    'binary_expression',
+  ]);
   for (const { node, underBranch } of descendantsUnderBranch(root, types)) {
     startIndex = node.startIndex;
     uncertainOrder = underBranch;
@@ -1168,6 +1272,13 @@ export function scriptVariables(root: Node): ScriptVariables {
       add(node.childForFieldName('variable')?.text ?? '', null);
       continue;
     }
+    const arithmetic = arithmeticText(node);
+    if (arithmetic !== null) {
+      for (const name of arithmeticAssignments(arithmetic)) add(name, null);
+    }
+    if (node.type !== 'command' && node.type !== 'declaration_command') continue;
+    const descriptor = node.type === 'command' ? descriptorVariable(node) : null;
+    if (descriptor !== null) add(descriptor, null);
     const list = (node.type === 'command' ? words(node) : declarationWords(node)).map(wordValue);
     let at = 0;
     for (let word = list[0]; word !== undefined; word = list[at]) {
@@ -1199,6 +1310,21 @@ export function scriptVariables(root: Node): ScriptVariables {
       else if (given !== undefined) named(given.slice(2), null);
       continue;
     }
+    if (
+      program === 'integer' ||
+      (/^(declare|typeset|local)$/.test(program) && args.some(arg => /^-[A-Za-z]*i/.test(arg)))
+    ) {
+      for (const arg of args) {
+        if (/^[-+]/.test(arg)) continue;
+        integers.add(
+          arg
+            .split('=')[0]
+            ?.replace(/\+$/, '')
+            .replace(/\[[^]*$/, '') ?? ''
+        );
+        if (program === 'integer' && arg.includes('=')) named(arg, undefined);
+      }
+    }
     if (!NAMES_VARIABLES.test(program)) continue;
     const runtime = SETS_AT_RUNTIME.test(program);
     const nameref = /^(declare|typeset|local)$/.test(program) && args.some(value => /^-[A-Za-z]*n/.test(value));
@@ -1218,6 +1344,15 @@ export function scriptVariables(root: Node): ScriptVariables {
         continue;
       }
       named(value, runtime ? null : undefined, nameref);
+    }
+  }
+  // An integer variable reads each value assigned to it as arithmetic (`declare -i B; B=A=5` assigns A); a value set
+  // at run time or holding an expansion is not followed.
+  for (const each of [...set]) {
+    if (each.value === undefined || !integers.has(each.name.replace(/\[[^]*$/, ''))) continue;
+    const assigned = each.value === null || /[$`]/.test(each.value) ? ['$'] : arithmeticAssignments(each.value);
+    for (const name of assigned) {
+      set.push({ name, value: null, nameref: false, startIndex: each.startIndex, uncertainOrder: each.uncertainOrder });
     }
   }
   return { set, splitsString: splits };
@@ -7480,9 +7615,12 @@ async function ownPlaces(
 export async function scanShell(
   command: string,
   startDirectory: string,
-  roots: readonly string[],
-  deadlineMs = wslLocation(startDirectory) === null ? SCAN_DEADLINE_MS : WSL_SCAN_DEADLINE_MS
+  grantedRoots: readonly string[],
+  deadlineMs = wslLocation(startDirectory) === null ? SCAN_DEADLINE_MS : WSL_SCAN_DEADLINE_MS,
+  /** Places a command may read like a shared folder but whose `.claude` settings this session does not load. */
+  readOnlyRoots: readonly string[] = []
 ): Promise<ShellScan | null> {
+  const roots = [...grantedRoots, ...readOnlyRoots];
   // The shell gets a lone surrogate as U+FFFD, a character the scan would never compare against.
   if (command.length > MAX_SCRIPT || !command.isWellFormed()) return null;
   const tree = await parseBash(command);
@@ -7524,7 +7662,7 @@ export async function scanShell(
     // Links `ln -s` makes in this script, in guard form: the scan cannot follow one that does not exist yet.
     const createdLinks = new Set<string>();
     // Folders whose `.claude` holds settings this session may load: its own and each shared root's.
-    const settingsBases = await Promise.all([startDirectory, ...roots].map(base => realpathNearest(base)));
+    const settingsBases = await Promise.all([startDirectory, ...grantedRoots].map(base => realpathNearest(base)));
     // What the scan cannot follow. A count `claimUnread` gives to the one part that caused it asks about that part;
     // any other leaves no command of the script coverable.
     // Bash joins a word across a backslash-newline that the parser splits, so such a script reads nothing for sure.
@@ -10485,7 +10623,7 @@ export async function scanShell(
       script: string | null,
       node: Node
     ): Promise<{ folded: ShellScan | null; words: string[] }> => {
-      const inner = script === null ? null : await scanShell(script, state.cwd, roots);
+      const inner = script === null ? null : await scanShell(script, state.cwd, grantedRoots, undefined, readOnlyRoots);
       if (inner?.argumentsAfterRedirect) nestedArgumentsAfterRedirect = true;
       // What each command says it does holds whether or not the script is followed, down every level of nesting.
       const words = (inner?.commands ?? []).flatMap(entry => [entry.words, ...(entry.nestedWords ?? [])]);

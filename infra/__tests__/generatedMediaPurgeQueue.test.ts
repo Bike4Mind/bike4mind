@@ -27,8 +27,7 @@ const minutes = (source: string, key: string) => {
 
 const queue = () =>
   cut(QUEUES, "const generatedMediaPurgeQueue = new sst.aws.Queue('generatedMediaPurgeQueue'", '\n});');
-const subscription = () =>
-  cut(QUEUES, 'const generatedMediaPurgeQueueSubscription = generatedMediaPurgeQueue.subscribe(', '\n);');
+const subscription = () => cut(QUEUES, 'const generatedMediaPurgeQueueSubscription = subscribeUnlessPreview(', '\n);');
 
 describe('generatedMediaPurgeQueue', () => {
   it('dead-letters after three receives, with visibility above the handler timeout', () => {
@@ -71,6 +70,6 @@ describe('generatedMediaPurgeQueue', () => {
     expect(read('infra/dlqAlarms.ts')).toMatch(
       /sourceQueue:\s*'generatedMediaPurgeQueue',\s*queue:\s*generatedMediaPurgeQueueDLQ/
     );
-    expect(read('infra/logMonitor.ts')).toMatch(/generatedMediaPurgeQueueSubscription\.nodes\.function/);
+    expect(read('infra/logMonitor.ts')).toMatch(/generatedMediaPurgeQueueSubscription\?\.nodes\.function/);
   });
 });

@@ -1,4 +1,5 @@
 import { execFileSync } from 'node:child_process';
+import type { ProtectedRoot } from '../permissions/protectedPlaces';
 import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -22,7 +23,7 @@ describe('a shell reading its script from standard input', () => {
   let home: string;
   let proj: string;
   let context: ToolContext;
-  let permissionRoots: readonly string[];
+  let permissionRoots: readonly ProtectedRoot[];
 
   beforeAll(async () => {
     base = await realpath(await mkdtemp(join(tmpdir(), 'b4m-shell-stdin-')));
@@ -39,7 +40,7 @@ describe('a shell reading its script from standard input', () => {
     vi.stubEnv('HOME', home);
     permissionRoots = permissionProtectedLocations(userData, home, join(base, 'managed'), {
       warn: () => {},
-    }).paths();
+    }).roots();
     context = {
       roots: [proj],
       workingDirectory: proj,

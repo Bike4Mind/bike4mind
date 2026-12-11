@@ -43,17 +43,39 @@ const lineCount = (chartId: string) =>
 
 describe('StatusCharts', () => {
   it('shows an empty state per chart with no data', () => {
-    render(<StatusCharts series={[]} />, { wrapper: QaTestWrapper });
+    render(<StatusCharts series={[]} metricKinds={['credits', 'latency']} />, { wrapper: QaTestWrapper });
     for (const id of ['pass-rate', 'duration', 'credits', 'latency']) {
       expect(screen.getByTestId(`qa-chart-${id}-empty`)).toBeInTheDocument();
     }
   });
 
   it('renders the pass rate chart when there is data', () => {
-    render(<StatusCharts series={[run()]} />, { wrapper: QaTestWrapper });
+    render(<StatusCharts series={[run()]} metricKinds={['credits']} />, { wrapper: QaTestWrapper });
     expect(screen.getByTestId('qa-chart-pass-rate')).toBeInTheDocument();
     expect(screen.queryByTestId('qa-chart-pass-rate-empty')).toBeNull();
     expect(screen.getByTestId('qa-chart-credits-empty')).toBeInTheDocument();
+  });
+
+  it('leaves out the per-model charts for a product that never reported those metrics', () => {
+    render(<StatusCharts series={[run()]} metricKinds={[]} />, { wrapper: QaTestWrapper });
+    expect(screen.getByTestId('qa-chart-pass-rate')).toBeInTheDocument();
+    expect(screen.getByTestId('qa-chart-duration')).toBeInTheDocument();
+    expect(screen.queryByTestId('qa-chart-credits')).toBeNull();
+    expect(screen.queryByTestId('qa-chart-latency')).toBeNull();
+  });
+
+  it('shows only the per-model chart whose metric the product reports', () => {
+    render(<StatusCharts series={[run()]} metricKinds={['credits']} />, { wrapper: QaTestWrapper });
+    expect(screen.getByTestId('qa-chart-credits')).toBeInTheDocument();
+    expect(screen.queryByTestId('qa-chart-latency')).toBeNull();
+  });
+
+  it('shows a per-model chart that has data in range even before the metric kinds load', () => {
+    const credits = { kind: 'credits' as const, model: 'model-a', value: 12, unit: 'credits' };
+    render(<StatusCharts series={[run({ metrics: [credits] })]} />, { wrapper: QaTestWrapper });
+    expect(screen.getByTestId('qa-chart-credits')).toBeInTheDocument();
+    expect(screen.queryByTestId('qa-chart-credits-empty')).toBeNull();
+    expect(screen.queryByTestId('qa-chart-latency')).toBeNull();
   });
 
   it('renders no series checkboxes for a single-series chart', () => {

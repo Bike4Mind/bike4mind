@@ -3,11 +3,12 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import type { ChatToolCall, ChatImageActionResult, ChatMedia, ChatDiff, ChatToolStatus } from '@shared/chat';
 import { describe, expect, it, afterEach, beforeEach, vi } from 'vitest';
 import { ToolCallList } from './ToolCallList';
+import { useExportApprovalLogRequest } from './exportApprovalLogRequests';
 import { act, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { CssVarsProvider } from '@mui/joy/styles';
 import { ImageMenuProvider } from './ImageContextMenu';
-import { diffTotals, groupToolCalls, shortenArgument, toolRowLabel } from './toolRows';
+import { diffTotals, groupToolCalls, rowLabelWraps, shortenArgument, toolRowLabel } from './toolRows';
 import { MODEL_REQUEST_REFUSED } from '@shared/orchestration';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -917,6 +918,44 @@ describe('toolRows', () => {
   }
 
   describe('toolRowLabel', () => {
+    it('names the first three and counts the rest for four or more linked locations', () => {
+      const places = ['/d', '/c', '/b', '/a'];
+      const granted = {
+        ...call('g', 'request_directory', { path: '~/s', outcome: { status: 'granted', linked: places } }),
+        status: 'done' as const,
+      };
+      expect(toolRowLabel(granted)).toBe('Added ~/s (also reads 4 linked locations: /a, /b, /c, and 1 more)');
+    });
+
+    it('draws the grant row without noWrap only when it names linked locations', () => {
+      const granted = (linked?: string[]) => ({
+        ...call('g', 'request_directory', {
+          path: '~/s',
+          outcome: { status: 'granted', ...(linked ? { linked } : {}) },
+        }),
+        status: 'done' as const,
+      });
+      const label = (html: string) => /<p [^>]*data-testid="chat-tool-row-label"[^>]*>/.exec(html)?.[0] ?? '';
+      expect(label(markup([granted()]))).toContain('noWrap');
+      expect(label(markup([granted(['/a'])]))).not.toContain('noWrap');
+    });
+
+    it('adds the linked locations a granted folder also reads, and lets that row wrap', () => {
+      const granted = (linked?: string[]) => ({
+        ...call('g', 'request_directory', {
+          path: '~/.claude/skills',
+          outcome: { status: 'granted', ...(linked ? { linked } : {}) },
+        }),
+        status: 'done' as const,
+      });
+      expect(toolRowLabel(granted())).toBe('Added ~/.claude/skills');
+      expect(rowLabelWraps(granted())).toBe(false);
+      expect(toolRowLabel(granted(['/nix/store/a/SKILL.md']))).toBe(
+        'Added ~/.claude/skills (also reads 1 linked location: /nix/store/a/SKILL.md)'
+      );
+      expect(rowLabelWraps(granted(['/nix/store/a/SKILL.md']))).toBe(true);
+    });
+
     it('names what the call acted on', () => {
       expect(toolRowLabel(call('1', 'file_read', { path: 'src/app.ts' }))).toBe('Read src/app.ts');
       expect(toolRowLabel(call('2', 'bash_execute', { command: 'pnpm lint' }))).toBe('Ran pnpm lint');
@@ -1526,5 +1565,46 @@ describe('a call the approval judge allowed', () => {
     expect(html).toMatch(
       /data-testid="tool-call-approval-attribution"[^>]*>Approved for you: Installs the deps you asked for\.</
     );
+  });
+});
+
+describe('ToolCallList approval feedback link', () => {
+  let host: HTMLDivElement;
+  let root: Root;
+
+  beforeEach(() => {
+    useExportApprovalLogRequest.setState({ open: false, sessionId: null });
+    host = document.createElement('div');
+    document.body.appendChild(host);
+    root = createRoot(host);
+  });
+
+  afterEach(async () => {
+    await act(async () => root.unmount());
+    host.remove();
+  });
+
+  const link = () => host.querySelector<HTMLElement>('[data-testid="chat-tool-approval-feedback-link"]');
+  const renderCard = async (sessionId?: string) => {
+    await act(async () => {
+      root.render(
+        <CssVarsProvider>
+          <ToolCallList calls={[awaiting()]} onRespond={() => {}} {...(sessionId ? { sessionId } : {})} />
+        </CssVarsProvider>
+      );
+    });
+  };
+
+  it('opens the export dialog filtered to the current chat', async () => {
+    await renderCard('chat-a');
+    expect(link()?.textContent).toBe('Why did this ask? Send feedback');
+    await act(async () => link()?.click());
+    expect(useExportApprovalLogRequest.getState()).toMatchObject({ open: true, sessionId: 'chat-a' });
+  });
+
+  it('opens it for all chats when the card has no chat', async () => {
+    await renderCard();
+    await act(async () => link()?.click());
+    expect(useExportApprovalLogRequest.getState()).toMatchObject({ open: true, sessionId: null });
   });
 });
