@@ -1,5 +1,5 @@
 import { accessSync, constants } from 'node:fs';
-import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { homedir, platform, tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { claudeConfigDirectory } from '../skills/claudeConfigDirectory';
@@ -182,17 +182,38 @@ function protectedPlaceRules(reads: boolean, engine = false): string[] {
   return lines;
 }
 
-/** The names under which any folder's `.claude` may not be linked or unlinked, and a project's settings written. */
-function claudeFolderRules(): string[] {
+/**
+ * The names under which any folder's `.claude` may not be linked or unlinked, and a project's settings written.
+ *
+ * `runRoot` is the private temp folder Desktop made for this one command (`makeRunRoot`) and points the command's
+ * TMPDIR at: a tool run there may keep `.claude` fixtures in it, since no agent reads settings from it. The rule is
+ * matched on the resolved path, so a `..` or a link that lands inside the run root is exempt and one that lands
+ * outside is not, and the profile names one folder that only Desktop chooses.
+ */
+function claudeFolderRules(runRoot?: string): string[] {
   const claude = caselessRegexLiteral(CLAUDE_FOLDER_NAME);
+  const outsideRunRoot = (filter: string): string => {
+    if (!runRoot) return filter;
+    const inside = withRealPath(runRoot).map(path => `(regex #"^${caselessRegexLiteral(path)}/")`);
+    return `(require-all ${filter} (require-not (require-any ${inside.join(' ')})))`;
+  };
   return [
-    `(deny file-write* (regex #"/${claude}/${caselessRegexLiteral(projectSettingsNamePrefix())}[^/]*$"))`,
+    `(deny file-write* ${outsideRunRoot(`(regex #"/${claude}/${caselessRegexLiteral(projectSettingsNamePrefix())}[^/]*$")`)})`,
     // A `.claude` symlink, or a project config folder renamed away and back, would carry settings past the
     // regex above, which only ever sees the resolved path.
-    `(deny file-write-create (require-all (regex #"/${claude}$") (vnode-type SYMLINK)))`,
-    `(deny file-write-unlink (regex #"/${claude}$"))`,
+    `(deny file-write-create ${outsideRunRoot(`(require-all (regex #"/${claude}$") (vnode-type SYMLINK))`)})`,
+    `(deny file-write-unlink ${outsideRunRoot(`(regex #"/${claude}$")`)})`,
   ];
 }
+
+/** The folder a command's TMPDIR is pointed at, inside the folder that already holds its profile: unguessable, ours alone. */
+async function makeRunRoot(directory: string): Promise<string> {
+  const runRoot = join(directory, RUN_ROOT_NAME);
+  await mkdir(runRoot, { mode: 0o700 });
+  return runRoot;
+}
+
+const RUN_ROOT_NAME = 'tmp';
 
 const protectedWrites = new Set<string>();
 
@@ -343,7 +364,8 @@ export function buildProfile(
   writableRoots: readonly string[],
   alwaysDenied: readonly string[],
   git: GitDirectories = { writable: [], protected: [] },
-  socketDirectory?: string
+  socketDirectory?: string,
+  runRoot?: string
 ): string {
   const shared = [...writableRoots, ...git.writable].flatMap(withRealPath);
   const writable = [...shared, ...withRealPath(tmpdir())];
@@ -405,7 +427,7 @@ export function buildProfile(
     lines.push(`(deny file-write* (regex #"${gitControl(`^${profileRegexLiteral(folder)}`)}"))`);
   }
 
-  lines.push(...claudeFolderRules());
+  lines.push(...claudeFolderRules(runRoot));
   for (const guard of guards()) {
     const operations = guard.readable ? 'file-write*' : 'file-read* file-write*';
     const filter = guard.prefix ? 'prefix' : 'subpath';
@@ -439,12 +461,16 @@ export function buildProfile(
  * command runs, so a path built at run time is denied the same as one written out. Both profiles take their
  * Claude places from `protectedPlaceRules`.
  */
-export function buildProtectedOnlyProfile(alwaysDenied: readonly string[], variant: GuardVariant = 'default'): string {
+export function buildProtectedOnlyProfile(
+  alwaysDenied: readonly string[],
+  variant: GuardVariant = 'default',
+  runRoot?: string
+): string {
   const lines = ['(version 1)', '(allow default)', '', ...protectedPlaceRules(false, variant === 'engine')];
   for (const denied of alwaysDenied.flatMap(withRealPath)) {
     lines.push(`(deny file-write* (subpath "${escapeProfilePath(denied)}"))`);
   }
-  lines.push(...claudeFolderRules());
+  lines.push(...claudeFolderRules(runRoot));
   // A path rule follows the name, not the folder: renaming a protected path's parent would carry it out.
   for (const ancestor of new Set(alwaysDenied.flatMap(withRealPath).flatMap(ancestorsOf))) {
     lines.push(`(deny file-write-unlink (literal "${escapeProfilePath(ancestor)}"))`);
@@ -467,10 +493,15 @@ export async function protectedOnlyCommand(
 ): Promise<SandboxedCommand> {
   const directory = await mkdtemp(join(tmpdir(), 'b4m-desktop-guard-'));
   const profilePath = join(directory, 'profile.sb');
-  await writeFile(profilePath, buildProtectedOnlyProfile(alwaysDenied, variant), { encoding: 'utf8', mode: 0o600 });
+  const runRoot = await makeRunRoot(directory);
+  await writeFile(profilePath, buildProtectedOnlyProfile(alwaysDenied, variant, runRoot), {
+    encoding: 'utf8',
+    mode: 0o600,
+  });
   return {
     executable: SANDBOX_EXEC,
     args: ['-f', profilePath, '/bin/bash', '-c', command],
+    env: { TMPDIR: runRoot },
     cleanup: () => rm(directory, { recursive: true, force: true }).catch(() => undefined),
   };
 }
@@ -490,12 +521,14 @@ export async function sandboxCommand(
 ): Promise<SandboxedCommand> {
   const directory = await mkdtemp(join(tmpdir(), 'b4m-desktop-sandbox-'));
   const profilePath = join(directory, 'profile.sb');
+  const runRoot = await makeRunRoot(directory);
   const git = await gitDirectories(writableRoots);
   const denialTag = newDenialTag();
-  await writeFile(profilePath, tagDenyRules(buildProfile(writableRoots, alwaysDenied, git, directory), denialTag), {
-    encoding: 'utf8',
-    mode: 0o600,
-  });
+  await writeFile(
+    profilePath,
+    tagDenyRules(buildProfile(writableRoots, alwaysDenied, git, directory, runRoot), denialTag),
+    { encoding: 'utf8', mode: 0o600 }
+  );
 
   return {
     executable: SANDBOX_EXEC,
@@ -504,6 +537,7 @@ export async function sandboxCommand(
     args: ['-f', profilePath, '/bin/bash', '-c', command],
     sandboxed: true,
     denialTag,
+    env: { TMPDIR: runRoot },
     cleanup: () => rm(directory, { recursive: true, force: true }).catch(() => undefined),
   };
 }
