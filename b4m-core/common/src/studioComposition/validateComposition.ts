@@ -39,7 +39,8 @@ const CLIP_KINDS: readonly StudioFileMediaKind[] = ['video'];
 const LOGO_KINDS: readonly StudioFileMediaKind[] = ['image'];
 const PRODUCT_KINDS: readonly StudioFileMediaKind[] = ['image', 'video'];
 const CHARACTER_KINDS: readonly StudioFileMediaKind[] = ['image'];
-const DELIVERABLE_KINDS: readonly StudioFileMediaKind[] = ['video'];
+const VIDEO_DELIVERABLE_KINDS: readonly StudioFileMediaKind[] = ['video'];
+const IMAGE_DELIVERABLE_KINDS: readonly StudioFileMediaKind[] = ['image'];
 const DELIVERABLE_POSTER_KINDS: readonly StudioFileMediaKind[] = ['image'];
 
 const validateChosenTakes = (content: Pick<StudioCompositionContent, 'shots'>): StudioCompositionIssue[] =>
@@ -59,15 +60,18 @@ const validateDeliverableAspects = (
   content: Pick<StudioCompositionContent, 'deliverables'>
 ): StudioCompositionIssue[] => {
   const seen = new Set<string>();
-  return (content.deliverables ?? []).flatMap(({ aspectRatio }, index): StudioCompositionIssue[] => {
-    const duplicate = seen.has(aspectRatio);
-    seen.add(aspectRatio);
+  return (content.deliverables ?? []).flatMap((deliverable, index): StudioCompositionIssue[] => {
+    const order = deliverable.kind === 'image' ? deliverable.order : undefined;
+    const key = `${deliverable.kind}:${deliverable.aspectRatio}:${order ?? ''}`;
+    const duplicate = seen.has(key);
+    seen.add(key);
+    const frame = order === undefined ? '' : ` frame ${order}`;
     return duplicate
       ? [
           {
             code: 'duplicate_id',
             path: ['deliverables', index, 'aspectRatio'],
-            message: `A deliverable for ${aspectRatio} is listed more than once`,
+            message: `A ${deliverable.kind} deliverable for ${deliverable.aspectRatio}${frame} is listed more than once`,
           },
         ]
       : [];
@@ -95,8 +99,12 @@ const validateFileReferences = (
       path: ['brandKit', 'characters', index, 'fileId'],
       kinds: CHARACTER_KINDS,
     })),
-    ...(content.deliverables ?? []).flatMap(({ fileId, posterFileId }, index) => [
-      { fileId, path: ['deliverables', index, 'fileId'], kinds: DELIVERABLE_KINDS },
+    ...(content.deliverables ?? []).flatMap(({ kind, fileId, posterFileId }, index) => [
+      {
+        fileId,
+        path: ['deliverables', index, 'fileId'],
+        kinds: kind === 'image' ? IMAGE_DELIVERABLE_KINDS : VIDEO_DELIVERABLE_KINDS,
+      },
       ...(posterFileId
         ? [{ fileId: posterFileId, path: ['deliverables', index, 'posterFileId'], kinds: DELIVERABLE_POSTER_KINDS }]
         : []),
@@ -122,7 +130,7 @@ const validateFileReferences = (
 
 /**
  * Every rule a parsed composition must meet beyond its schema: the timeline rules (paths prefixed with
- * `timeline`), unique shot and character ids, chosen takes that are among the shot's takes, one deliverable per aspect ratio, and, given the context, that the brief,
+ * `timeline`), unique shot and character ids, chosen takes that are among the shot's takes, one deliverable per (kind, aspect ratio, carousel frame), and, given the context, that the brief,
  * brand kit, shots and deliverables reference only known files of a kind their slot accepts.
  */
 export const validateStudioComposition = (

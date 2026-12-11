@@ -324,6 +324,78 @@ describe('product marketing fields', () => {
     ]);
   });
 
+  it('reads a deliverable without a kind as a video', () => {
+    const parsed = StudioCompositionCreateInputSchema.parse(storyBody);
+    expect(parsed.deliverables?.map(deliverable => deliverable.kind)).toEqual(['video', 'video']);
+  });
+
+  it('accepts a single image post at 1:1 and 4:5 and drops a duration on a still', () => {
+    const parsed = StudioCompositionCreateInputSchema.parse({
+      ...storyBody,
+      source: { ...storyBody.source, format: 'image' },
+      deliverables: [
+        { kind: 'image', aspectRatio: '1:1', fileId: VIDEO_9X16, posterFileId: VIDEO_9X16, durationMs: 5 },
+        { kind: 'image', aspectRatio: '4:5', fileId: VIDEO_16X9 },
+      ],
+    });
+    expect(parsed.source?.format).toBe('image');
+    expect(parsed.deliverables?.[0]).toEqual({
+      kind: 'image',
+      aspectRatio: '1:1',
+      fileId: VIDEO_9X16,
+      posterFileId: VIDEO_9X16,
+    });
+  });
+
+  it('requires a duration on a video and refuses an unknown format', () => {
+    const list = StudioCompositionContentSchema.shape.deliverables.unwrap();
+    expect(list.safeParse([{ kind: 'video', aspectRatio: '9:16', fileId: VIDEO_9X16 }]).success).toBe(false);
+    expect(
+      StudioCompositionCreateInputSchema.safeParse({ ...storyBody, source: { ...storyBody.source, format: 'gif' } })
+        .success
+    ).toBe(false);
+  });
+
+  it('accepts a four-frame carousel and checks image deliverables hold images', () => {
+    const frames = [VIDEO_9X16, VIDEO_16X9, POSTER, VIDEO_9X16].map((fileId, order) => ({
+      kind: 'image' as const,
+      aspectRatio: '4:5' as const,
+      fileId,
+      order,
+    }));
+    const content = StudioCompositionContentSchema.parse({
+      ...storyBody,
+      deliverables: frames,
+      timeline: defaultStudioTimeline('product_story'),
+    });
+    const issues = validateStudioComposition(content, {
+      fileKinds: new Map([
+        [VIDEO_9X16, 'image' as const],
+        [VIDEO_16X9, 'image' as const],
+        [POSTER, 'video' as const],
+      ]),
+    });
+    expect(issues.map(issue => [issue.code, issue.path.join('.')])).toEqual([
+      ['unsupported_file_kind', 'deliverables.2.fileId'],
+    ]);
+  });
+
+  it('flags a repeated carousel frame but not a video and a still sharing an aspect', () => {
+    const content = StudioCompositionContentSchema.parse({
+      ...storyBody,
+      deliverables: [
+        { kind: 'image', aspectRatio: '4:5', fileId: VIDEO_9X16, order: 0 },
+        { kind: 'image', aspectRatio: '4:5', fileId: VIDEO_16X9, order: 0 },
+        { kind: 'image', aspectRatio: '9:16', fileId: VIDEO_16X9 },
+        { aspectRatio: '9:16', fileId: VIDEO_16X9, durationMs: 1000 },
+      ],
+      timeline: defaultStudioTimeline('product_story'),
+    });
+    expect(validateStudioComposition(content).map(issue => [issue.code, issue.path.join('.')])).toEqual([
+      ['duplicate_id', 'deliverables.1.aspectRatio'],
+    ]);
+  });
+
   it('refuses an X caption over 280 characters', () => {
     const copy = StudioCompositionContentSchema.shape.socialCopy.unwrap();
     expect(copy.safeParse({ x: 'x'.repeat(280) }).success).toBe(true);

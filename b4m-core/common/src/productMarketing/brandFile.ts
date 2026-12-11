@@ -5,6 +5,10 @@ export const PRODUCT_BRAND_FILE_PATH = '.bike4mind/marketing/brand.md';
 export const PRODUCT_MARKETING_ANGLES = ['launch_clip', 'did_you_know', 'before_after', 'weekly_roundup'] as const;
 export type ProductMarketingAngle = (typeof PRODUCT_MARKETING_ANGLES)[number];
 
+/** How a draft is posted: a narrated video, one framed screenshot, or 2 to 4 ordered frames. */
+export const PRODUCT_MARKETING_FORMATS = ['video', 'image', 'carousel'] as const;
+export type ProductMarketingFormat = (typeof PRODUCT_MARKETING_FORMATS)[number];
+
 export const PRODUCT_MARKETING_DEFAULT_MAX_DRAFTS_PER_DAY = 2;
 
 const HEX_COLOR = /^#[0-9a-fA-F]{6}$/;

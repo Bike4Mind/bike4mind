@@ -12,7 +12,7 @@ import {
   type StudioTimelineTrackKind,
 } from './timeline';
 import { DirectorStepsSchema } from './directorSteps';
-import { PRODUCT_MARKETING_ANGLES } from '../productMarketing/brandFile';
+import { PRODUCT_MARKETING_ANGLES, PRODUCT_MARKETING_FORMATS } from '../productMarketing/brandFile';
 
 /**
  * A Studio Production: a brief, a small brand kit, a shot list and a timeline that arrange many generated assets
@@ -148,17 +148,40 @@ export const StudioCompositionSourceSchema = z.object({
   // The Production this one is a redo of.
   supersedes: StudioCompositionIdSchema.optional(),
   costCredits: z.number().min(0).optional(),
+  // The post format the agent chose for this change; absent on drafts made before formats existed (video).
+  format: z.enum(PRODUCT_MARKETING_FORMATS).optional(),
 });
 export type StudioCompositionSource = z.infer<typeof StudioCompositionSourceSchema>;
 
-/** One finished cut of a product story, one per aspect ratio; both ids are FabFile ids. */
-export const StudioDeliverableSchema = z.object({
+export const STUDIO_DELIVERABLE_KINDS = ['video', 'image'] as const;
+export type StudioDeliverableKind = (typeof STUDIO_DELIVERABLE_KINDS)[number];
+
+// Stored before `kind` existed, so a deliverable without one is a video.
+const StudioVideoDeliverableSchema = z.object({
+  kind: z.literal('video').default('video'),
   aspectRatio: z.enum(STUDIO_OUTPUT_ASPECT_RATIOS),
   fileId: StudioFileIdSchema,
   posterFileId: StudioFileIdSchema.optional(),
   durationMs: z.number().int().positive(),
 });
+
+// A still: a single image post, or one frame of a carousel placed by `order`. It has no duration.
+const StudioImageDeliverableSchema = z.object({
+  kind: z.literal('image'),
+  aspectRatio: z.enum(STUDIO_OUTPUT_ASPECT_RATIOS),
+  fileId: StudioFileIdSchema,
+  posterFileId: StudioFileIdSchema.optional(),
+  order: z.number().int().min(0).optional(),
+});
+
+/**
+ * One finished cut of a product story: a video per aspect ratio, or a still per aspect ratio (and carousel
+ * frame). All ids are FabFile ids; validateStudioComposition keeps (kind, aspectRatio, order) unique.
+ */
+export const StudioDeliverableSchema = z.union([StudioVideoDeliverableSchema, StudioImageDeliverableSchema]);
 export type StudioDeliverable = z.infer<typeof StudioDeliverableSchema>;
+export type StudioVideoDeliverable = z.infer<typeof StudioVideoDeliverableSchema>;
+export type StudioImageDeliverable = z.infer<typeof StudioImageDeliverableSchema>;
 
 const StudioDeliverableListSchema = z.array(StudioDeliverableSchema).max(4);
 
