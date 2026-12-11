@@ -1,15 +1,20 @@
 package com.bike4mind.kit.networking
 
+import com.bike4mind.client.B4MClientJson
 import com.bike4mind.client.installB4MJson
 import com.bike4mind.kit.account.AccountDeletionPendingDetector
 import com.bike4mind.kit.account.AccountDeletionSignal
 import io.ktor.client.HttpClientConfig
+import io.ktor.client.call.save
 import io.ktor.client.plugins.HttpResponseValidator
 import io.ktor.client.plugins.api.Send
 import io.ktor.client.plugins.api.createClientPlugin
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
+import kotlinx.serialization.SerializationException
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 
 /** Where the transport gets the bearer token, and how it recovers from a 401. Implemented by AuthSession. */
 interface BearerTokens {
@@ -22,7 +27,7 @@ interface BearerTokens {
 
 /**
  * The cross-cutting wire concerns every call shares, applied as each generated API's `httpClientConfig` and to
- * the hand-written wires: JSON, the client identity headers, the bearer token with one refresh-and-retry on 401,
+ * the hand-written wires: JSON, the client identity headers, the bearer token with one refresh-and-retry on auth 401,
  * 426 detection, and the 403 a pending-deletion account gets (reported to [deletionSignal]). Twin of apps/ios
  * `URLSessionTransport` (B4MKit/Networking/HTTPTransport.swift). Pass [tokens] = null for the auth routes
  * themselves, which must not carry a bearer.
@@ -49,7 +54,9 @@ class B4MTransport(
                     if (tokens == null || sentToken == null || call.response.status != HttpStatusCode.Unauthorized) {
                         return@on call
                     }
-                    val retryToken = tokens.refreshAfterUnauthorized(sentToken) ?: return@on call
+                    val saved = call.save()
+                    if (isProviderCredentialFailure(saved.response.bodyAsText())) return@on saved
+                    val retryToken = tokens.refreshAfterUnauthorized(sentToken) ?: return@on saved
                     request.headers[HttpHeaders.Authorization] = "Bearer $retryToken"
                     proceed(request)
                 }
@@ -71,4 +78,15 @@ class B4MTransport(
             }
         }
     }
+}
+
+private fun isProviderCredentialFailure(body: String): Boolean {
+    val parsed = try {
+        B4MClientJson.parseToJsonElement(body)
+    } catch (_: SerializationException) {
+        return false
+    }
+    val code = ((parsed as? JsonObject)?.get("errorCode") as? JsonPrimitive)
+        ?.takeIf { it.isString }?.content
+    return code == "provider_not_configured" || code == "provider_rejected"
 }
