@@ -4,6 +4,8 @@ import { homedir, userInfo } from 'node:os';
 import { basename, dirname, isAbsolute, join, sep } from 'node:path';
 
 export const RUN_ROOT_PREFIX = 'b4m-desktop-run-';
+// Set on a command Desktop runs in its macOS sandbox (commandLaunch.ts commandEnv).
+export const SANDBOX_ENV = 'B4M_DESKTOP_SANDBOX';
 export const RUN_ROOT_ENV = 'B4M_DESKTOP_TEST_RUN_ROOT';
 export const STALE_ROOT_AGE_MS = 60 * 60 * 1000;
 export const ROOT_HEARTBEAT_MS = 10 * 60 * 1000;

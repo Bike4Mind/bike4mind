@@ -1,8 +1,9 @@
 import { mkdir, mkdtemp, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fakeFsWatch } from '../../../../test-utils/fakeFsWatch';
+import { requireOutsideSandbox } from '../../../../vitest.sandboxGuard';
 import { ClaudeCodeSettings } from './ClaudeCodeSettings';
 import { PermissionRuleStore } from './PermissionRuleStore';
 import { PermissionService } from './PermissionService';
@@ -50,6 +51,7 @@ async function savedUntil(
 }
 
 describe('PermissionService', () => {
+  beforeAll(requireOutsideSandbox);
   let home: string;
   let project: string;
   let userData: string;
@@ -284,6 +286,7 @@ describe('PermissionService', () => {
 });
 
 describe('PermissionService in a git worktree', () => {
+  beforeAll(requireOutsideSandbox);
   let root: string;
   let home: string;
   let main: string;
