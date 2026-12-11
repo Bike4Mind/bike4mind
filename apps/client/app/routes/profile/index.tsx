@@ -82,6 +82,22 @@ const LEGACY_SETTINGS_REDIRECTS: Record<string, string> = {
   mementos: 'mementos',
 };
 
+const KNOWN_TABS = new Set<string>(Object.values(ProfileTab));
+
+const LEGACY_ADMIN_TAB = 'admin-settings';
+const LEGACY_CREDIT_TAB = 'credit-analysis';
+
+/** True for a `?tab=` value that is neither a current tab nor a legacy value the redirect effect rewrites. */
+const isUnknownTab = (tab: unknown): boolean =>
+  tab !== undefined &&
+  (typeof tab !== 'string' ||
+    !(
+      KNOWN_TABS.has(tab) ||
+      tab === LEGACY_ADMIN_TAB ||
+      tab === LEGACY_CREDIT_TAB ||
+      Object.hasOwn(LEGACY_SETTINGS_REDIRECTS, tab)
+    ));
+
 /**
  * Tab text label: hidden on phones unless the tab is active, so the current section is named
  * while the other tabs stay icon-only. The phone cap fits the longest label (Live Artifacts,
@@ -111,7 +127,8 @@ const ProfilePage = () => {
   const rawTab = (search as { tab?: string })?.tab;
   const rawSubtab = (search as { subtab?: string })?.subtab;
   const rawSection = (search as { section?: string })?.section;
-  const activeTab = rawTab || ProfileTab.Profile;
+  const unknownTab = isUnknownTab(rawTab);
+  const activeTab = unknownTab ? ProfileTab.Profile : rawTab || ProfileTab.Profile;
   const tabListRef = useRef<HTMLDivElement>(null);
   const { t } = useTranslation();
   const { data: friendRequests } = useGetFriendRequests(currentUser?.id);
@@ -131,15 +148,15 @@ const ProfilePage = () => {
 
   // Redirect legacy tab values to their new homes (see LEGACY_SETTINGS_REDIRECTS).
   useEffect(() => {
-    if (!rawTab) return;
-    if (rawTab === 'admin-settings') {
+    if (rawTab === undefined || rawTab === '') return;
+    if (rawTab === LEGACY_ADMIN_TAB) {
       navigate({ to: '/admin', search: { tab: adminTabToSlug(AdminTab.AdminSettings) }, replace: true });
       return;
     }
     // Credit Usage was promoted to its own top-level tab: redirect the legacy
     // top-level alias (`?tab=credit-analysis`) and the old Settings->Billing sub-tab
     // (`?tab=settings&subtab=billing`) to it.
-    if (rawTab === 'credit-analysis' || (rawTab === ProfileTab.Settings && rawSubtab === 'billing')) {
+    if (rawTab === LEGACY_CREDIT_TAB || (rawTab === ProfileTab.Settings && rawSubtab === 'billing')) {
       navigate({ to: '/profile', search: { tab: ProfileTab.Usage }, replace: true });
       return;
     }
@@ -148,11 +165,15 @@ const ProfilePage = () => {
       navigate({ to: '/profile', search: { tab: ProfileTab.Security }, replace: true });
       return;
     }
-    const subtab = LEGACY_SETTINGS_REDIRECTS[rawTab];
+    if (unknownTab) {
+      navigate({ to: '/profile', search: { tab: ProfileTab.Profile }, replace: true });
+      return;
+    }
+    const subtab = Object.hasOwn(LEGACY_SETTINGS_REDIRECTS, rawTab) ? LEGACY_SETTINGS_REDIRECTS[rawTab] : undefined;
     if (subtab) {
       navigate({ to: '/profile', search: { tab: ProfileTab.Settings, subtab }, replace: true });
     }
-  }, [rawTab, rawSubtab, rawSection, navigate]);
+  }, [rawTab, rawSubtab, rawSection, unknownTab, navigate]);
 
   const profileName = currentUser?.name || currentUser?.username;
   useDocumentTitle(profileName ? `${profileName}'s Profile` : 'Profile');
