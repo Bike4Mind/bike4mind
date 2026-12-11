@@ -1388,7 +1388,7 @@ export const bashExecute: ToolDefinition = {
       command,
     };
     const offered = sandboxOffered(context, cwd);
-    const plan = takeSandboxPlan(planKey, offered, guardOffered(cwd));
+    const plan = takeSandboxPlan(planKey);
     // An agent CLI's `guard-engine` plan keeps its own state writable, which the full profile would not.
     const proxyRoute = takeProxyRoute(planKey) && plan === 'guard' && offered;
     if (proxyRoute && context.sandboxNetwork) {

@@ -37,7 +37,7 @@ async function planOf(command: string): Promise<string> {
     callId: 'c',
   };
   await shellApproval('bash_execute', { command }, context);
-  return takeSandboxPlan({ sessionId: 's', callId: 'c', tool: 'bash_execute', cwd: '', command }, false, true);
+  return takeSandboxPlan({ sessionId: 's', callId: 'c', tool: 'bash_execute', cwd: '', command });
 }
 
 describe.skipIf(!sandboxAvailable())('the protected-paths profile for a command that only runs an agent CLI', () => {

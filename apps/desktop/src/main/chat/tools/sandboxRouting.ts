@@ -675,16 +675,20 @@ export function rememberSandboxPlan(key: PlanKey, plan: SandboxPlan): void {
 }
 
 /**
- * The profile the approved call runs under. A call approval never routed (its record was dropped) runs in the
- * full sandbox whenever it is offered, since that is the reading every approval of it allowed for, else guarded.
+ * The profile the approved call runs under, as its approval recorded it (shellApproval records one for every call;
+ * the record is read once). A call with no record was never approved in this run of the app, or its record was
+ * already used or dropped, so it is not run.
  */
-export function takeSandboxPlan(key: PlanKey, offered: boolean, guardable: boolean): SandboxPlan {
+export function takeSandboxPlan(key: PlanKey): SandboxPlan {
   const id = planKey(key);
   const planned = plans.get(id);
   plans.delete(id);
-  if (planned !== undefined) return planned;
-  if (offered) return 'full';
-  return guardable ? 'guard' : 'none';
+  if (planned === undefined) {
+    throw new Error(
+      'This command has no approval on record for this run, so it was not run. Call the tool again to have it approved.'
+    );
+  }
+  return planned;
 }
 
 /**

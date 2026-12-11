@@ -107,11 +107,13 @@ describe('sandbox plans', () => {
 
   it('carries the approval routing to the run, once', () => {
     rememberSandboxPlan(key, 'none');
-    expect(takeSandboxPlan(key, true, true)).toBe('none');
-    // Consumed: an unrouted repeat falls back to the sandbox.
-    expect(takeSandboxPlan(key, true, true)).toBe('full');
-    expect(takeSandboxPlan(key, false, true)).toBe('guard');
-    expect(takeSandboxPlan(key, false, false)).toBe('none');
+    expect(takeSandboxPlan(key)).toBe('none');
+    // Consumed: a repeat has no approval on record and is not run.
+    expect(() => takeSandboxPlan(key)).toThrow(/no approval on record for this run, so it was not run/);
+  });
+
+  it('refuses a call whose approval recorded no plan', () => {
+    expect(() => takeSandboxPlan({ ...key, callId: 'never-approved' })).toThrow(/Call the tool again/);
   });
 
   it('keeps each call of a batch to its own routing when the same command appears twice', () => {
@@ -119,13 +121,13 @@ describe('sandbox plans', () => {
     const second = { ...first, callId: 'call-2' };
     rememberSandboxPlan(first, 'guard');
     rememberSandboxPlan(second, 'none');
-    expect(takeSandboxPlan(first, true, true)).toBe('guard');
-    expect(takeSandboxPlan(second, true, true)).toBe('none');
+    expect(takeSandboxPlan(first)).toBe('guard');
+    expect(takeSandboxPlan(second)).toBe('none');
   });
 
   it('ignores the unsandboxed flag at the run: only the plan approval recorded decides', () => {
     rememberSandboxPlan(key, 'full');
-    expect(takeSandboxPlan(key, true, true)).toBe('full');
+    expect(takeSandboxPlan(key)).toBe('full');
   });
 });
 

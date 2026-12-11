@@ -55,7 +55,7 @@ describe.skipIf(!sandboxAvailable())('a protected write approved on its floor ca
     const prompt = await shellApproval('bash_execute', { command: command() }, context);
     expect(prompt.reasonCodes).toContain('protected-location');
     expect(hardFloor(prompt).kind).toBe('ask');
-    const plan = takeSandboxPlan(key(), false, true);
+    const plan = takeSandboxPlan(key());
     expect(plan).toBe('none');
     expect((await run(plan)).ok).toBe(true);
     expect(await readFile(join(data, 'out.txt'), 'utf8')).toBe('approved\n');
@@ -63,7 +63,7 @@ describe.skipIf(!sandboxAvailable())('a protected write approved on its floor ca
 
   it('fails the same write under the guard', async () => {
     rememberSandboxPlan(key(), 'guard');
-    const plan = takeSandboxPlan(key(), false, true);
+    const plan = takeSandboxPlan(key());
     expect(plan).toBe('guard');
     await rm(join(data, 'out.txt'), { force: true });
     const result = await run(plan);

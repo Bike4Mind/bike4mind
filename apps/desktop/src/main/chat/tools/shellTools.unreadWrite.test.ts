@@ -200,6 +200,12 @@ const UNREAD_WRITES = [
   'PWD=$X; touch $PWD/x',
   'cd $X; touch $PWD/x',
   'touch $TMPDIR/x',
+  // The computed name may be HOME or PWD.
+  'read $Y; touch $HOME/a',
+  'read $Y; touch ~/a',
+  'read $Y; export PATH=$HOME/bin:$PATH; make',
+  'read $Y; rm "$PWD/x"',
+  'read $Y; echo x > ~/a',
 ];
 
 /** Unread calls that write nothing locally, or whose unread piece stays where the scan placed the write. */
@@ -260,6 +266,11 @@ const NOT_UNREAD_WRITES = [
   'touch $PWD/x',
   'echo x > $PWD/y',
   'touch ${HOME}/x',
+  'read y; touch $HOME/a',
+  'read y; touch ~/a',
+  'read y; export PATH=$HOME/bin:$PATH; make',
+  'read y; rm "$PWD/x"',
+  'read y; echo x > ~/a',
 ];
 
 /** Writes the scan reads in full. */
@@ -392,7 +403,7 @@ describe('a write the scan did not read that also writes a protected place', () 
     const prompt = await shellApproval('bash_execute', { command }, context);
     expect(prompt.reasonCodes).toEqual(expect.arrayContaining(['protected-location', 'unread-write']));
     const key = { sessionId: 's1', callId: 'c-protected', tool: 'bash_execute', cwd: '', command };
-    expect(takeSandboxPlan(key, true, true)).toBe('none');
+    expect(takeSandboxPlan(key)).toBe('none');
   });
 });
 

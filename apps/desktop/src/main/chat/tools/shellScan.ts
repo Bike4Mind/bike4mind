@@ -7862,7 +7862,8 @@ export async function scanShell(
     const mkdirIds = new Set<number>();
     // Copies that bring no `.git` along, so a folder they make is no repository.
     const plainCopies = new Set<number>();
-    const rebound = anyName || REBINDS_HOME.test(gateText);
+    // A computed name (`read $Y`) may be HOME or PWD, so `~`, `$HOME` and `$PWD` are not placed after one either.
+    const rebound = anyName || setsComputedName || REBINDS_HOME.test(gateText);
     const user = loginName();
     const loopBindings = new Map<string, LoopBinding>();
     /** Statement-level assignments a bound loop derives a name from (derivedNames), by node id. */

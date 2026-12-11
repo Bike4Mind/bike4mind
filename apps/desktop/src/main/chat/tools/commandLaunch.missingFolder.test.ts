@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { BackgroundProcessRegistry } from './BackgroundProcessRegistry';
 import { launchCommand, spawnFailure } from './commandLaunch';
 import { bashExecute } from './shellTools';
+import { approvedRun } from './shellApproval.testHelper';
 
 vi.mock('./userPath', () => ({
   resolveUserPath: async () => process.env.PATH ?? '',
@@ -33,12 +34,11 @@ describe.skipIf(process.platform === 'win32')('a command launched in a working f
   });
 
   const foreground = (cwd: string): Promise<string> =>
-    bashExecute
-      .run(
-        { command: 'echo ran' },
-        { roots: [cwd], workingDirectory: cwd, signal: new AbortController().signal, protectedPaths: [] }
-      )
-      .then(String, (error: Error) => error.message);
+    approvedRun(
+      bashExecute,
+      { command: 'echo ran' },
+      { roots: [cwd], workingDirectory: cwd, signal: new AbortController().signal, protectedPaths: [] }
+    ).then(String, (error: Error) => error.message);
 
   const background = async (cwd: string): Promise<string> => {
     const started = await registry
