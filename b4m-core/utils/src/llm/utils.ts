@@ -436,6 +436,27 @@ export function isStoppedBeforeReply(
 }
 
 /**
+ * How long a `running` quest can go without an update before history stops treating it as live. Same
+ * value as QUEST_TIMEOUT_THRESHOLD_MS (packages/server-utils/src/chatCompletion/questTimeoutRecovery.ts),
+ * past which the timeout recovery settles the quest as dead.
+ */
+export const IN_FLIGHT_QUEST_STALE_AFTER_MS = 120_000;
+
+/**
+ * Another turn of the session that is still being generated. Replayed, its prompt (with no reply or
+ * half of one) reads as the last thing asked, and the model answers it instead of the current turn.
+ * A run that has stopped heartbeating is dead rather than in flight, so it keeps its place in history.
+ */
+export function isTurnInFlight(
+  item: Pick<IChatHistoryItem, 'status'> & { updatedAt?: Date | string | number },
+  nowMs: number
+): boolean {
+  if (item.status !== 'running') return false;
+  if (item.updatedAt === undefined) return true;
+  return nowMs - new Date(item.updatedAt).getTime() <= IN_FLIGHT_QUEST_STALE_AFTER_MS;
+}
+
+/**
  * Whether the history text ends with the turn's last visible slot, the only place a choices block
  * belongs. It does not when that slot opens with `<think>`, which `historyReplySlots` leaves out.
  */
@@ -682,6 +703,7 @@ export async function fetchAndProcessPreviousMessages(
     db,
     verbatimTokenBudget,
     excludeCurrentPrompt = false,
+    currentQuestId,
     model,
     includeReplyChoices = false,
   }: {
@@ -704,6 +726,13 @@ export async function fetchAndProcessPreviousMessages(
      * contract is a bare completion (API promptMode raw) set this to get the message exactly once.
      */
     excludeCurrentPrompt?: boolean;
+    /**
+     * The quest of the turn being processed. When set, that quest is removed by id rather than as the
+     * newest, quests newer than it are left out, and another turn still in flight (see isTurnInFlight)
+     * is not replayed: with two turns running in one session at once, the newest quest is not
+     * necessarily this turn's. Without it the newest quest is taken to be the current turn.
+     */
+    currentQuestId?: string;
     /**
      * The model this history is being fetched for. Used to decide whether Priority 2
      * tool-pairing reconstruction is safe for the TARGET backend - currently, Gemini is
@@ -796,6 +825,13 @@ export async function fetchAndProcessPreviousMessages(
   // Reverse the chat history items and remove the last item (the current prompt)
   chatHistoryItems.reverse();
 
+  // The current quest and any newer ones: none of them is this turn's past.
+  const currentIndex = currentQuestId ? chatHistoryItems.findIndex(item => item.id === currentQuestId) : -1;
+  const questsAfterWindow = currentIndex >= 0 ? chatHistoryItems.length - currentIndex : 1;
+  if (currentIndex >= 0) {
+    chatHistoryItems.splice(currentIndex + 1);
+  }
+
   // Keep the current prompt if it is the only item, so a session's first prompt stays in history -
   // unless the caller needs history to hold no part of the current turn (see excludeCurrentPrompt).
   const keptCurrentPrompt = chatHistoryItems.length === 1 && !excludeCurrentPrompt ? chatHistoryItems[0] : undefined;
@@ -826,9 +862,9 @@ export async function fetchAndProcessPreviousMessages(
     }
 
     if (questCount !== null) {
-      // The count includes the current turn's quest. Floored at what was fetched in case a concurrent
-      // write made the two reads disagree.
-      const priorQuestCount = Math.max(questCount - 1, chatHistoryItems.length);
+      // The count includes the current turn's quest (and any newer). Floored at what was fetched in case
+      // a concurrent write made the two reads disagree.
+      const priorQuestCount = Math.max(questCount - questsAfterWindow, chatHistoryItems.length);
       const windowStart = resolveHistoryWindowStart(priorQuestCount, limit);
       windowStartIndex = priorQuestCount - chatHistoryItems.length;
       const dropCount = Math.min(Math.max(windowStart - windowStartIndex, 0), chatHistoryItems.length - 1);
@@ -892,6 +928,13 @@ export async function fetchAndProcessPreviousMessages(
   }
 
   const oldestIncludedQuestId = chatHistoryItems[0]?.id ?? null;
+
+  // After the window is settled, so the summary boundary never folds a turn that is still being written.
+  if (currentQuestId) {
+    const nowMs = Date.now();
+    const settled = chatHistoryItems.filter(item => item === keptCurrentPrompt || !isTurnInFlight(item, nowMs));
+    chatHistoryItems.splice(0, chatHistoryItems.length, ...settled);
+  }
 
   // Convert to IMessage format with tool pairing reconstruction.
   const toolTurns: HistoryToolTurn[] = [];

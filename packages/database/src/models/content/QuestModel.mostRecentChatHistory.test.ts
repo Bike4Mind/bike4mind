@@ -31,4 +31,14 @@ describe('getMostRecentChatHistory', () => {
 
     expect(item.generationJobs).toEqual([{ id: 'job-1', kind: 'image' }]);
   });
+
+  it('returns updatedAt so history can tell a live turn from a dead one', async () => {
+    const sessionId = new mongoose.Types.ObjectId().toString();
+    const updatedAt = new Date('2026-01-01T00:00:00Z');
+    await Quest.collection.insertOne({ sessionId, userId: 'u1', timestamp: new Date(), status: 'running', updatedAt });
+
+    const [item] = await questRepository.getMostRecentChatHistory(sessionId, 10);
+
+    expect(item.updatedAt).toEqual(updatedAt);
+  });
 });
