@@ -93,6 +93,21 @@ describe('commandEnv for a sandboxed launch', () => {
     expect(env.B4M_DESKTOP_SANDBOX).toBe('1');
   });
 
+  it('makes the turbo cache read-only, unless the user already chose a cache setting', async () => {
+    vi.stubEnv('TURBO_CACHE', undefined);
+    const launch = await launchCommand('true', [], [], '/work', { sandboxed: true });
+    expect((await commandEnv(launch)).TURBO_CACHE).toBe('local:r');
+
+    vi.stubEnv('TURBO_CACHE', 'local:rw,remote:r');
+    expect((await commandEnv(launch)).TURBO_CACHE).toBe('local:rw,remote:r');
+  });
+
+  it.skipIf(process.platform === 'win32')('leaves the turbo cache alone outside the sandbox', async () => {
+    vi.stubEnv('TURBO_CACHE', undefined);
+    const launch = await launchCommand('true', [], [], '/work', { sandboxed: false });
+    expect((await commandEnv(launch)).TURBO_CACHE).toBeUndefined();
+  });
+
   it.skipIf(process.platform === 'win32')('keeps them for a command that is not sandboxed', async () => {
     stubAgentVariables();
     const launch = await launchCommand('true', [], [], '/work', { sandboxed: false });

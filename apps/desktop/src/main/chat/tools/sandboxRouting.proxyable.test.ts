@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  commandNetworkReason,
   networkNeed,
   networkReason,
   nestingReason,
@@ -7,7 +8,7 @@ import {
   sandboxPlanFor,
   type NetworkNeed,
 } from './sandboxRouting';
-import { scanNotFullyRead, type ShellScan } from './shellScan';
+import { scanNotFullyRead, scanShell, type ShellScan } from './shellScan';
 
 const scanOf = (texts: string[], extra: Partial<ShellScan> = {}): ShellScan =>
   ({
@@ -117,6 +118,14 @@ describe('networkNeed corpus', () => {
     );
   });
 
+  it('never classifies a call with a nested script it cannot follow as proxyable', async () => {
+    const command = 'cd x && bash -c "$X" && pnpm install';
+    const scan = await scanShell(command, process.cwd(), [process.cwd()]);
+    expect(scan?.unreadCode).toBe(true);
+    expect(scan && networkNeed(scan)).toBe('not-proxyable');
+    expect(networkNeed(scanOf(['pnpm install'], { unreadCode: true }))).toBe('not-proxyable');
+  });
+
   it('treats a null scan as not fully read', () => {
     expect(scanNotFullyRead(null)).toBe(true);
     expect(scanNotFullyRead(scanOf(['pnpm install']))).toBe(false);
@@ -146,6 +155,18 @@ describe('plan and route are unchanged from main whatever the classification', (
     expect(planOf('git commit -S -m x', true)).toBe('guard');
     expect(planOf('xcodebuild build', false)).toBe('none');
     expect(planOf('nix build', false)).toBe('none');
+  });
+});
+
+describe('gh with a repo option routes as on main', () => {
+  it.each(['gh pr list', 'gh -R owner/repo pr list', 'gh --repo owner/repo pr list'])('%s', text => {
+    expect(commandNetworkReason(text)).toBe('gh');
+    const scan = scanOf([text]);
+    expect(networkReason(scan)).toBe('gh');
+    expect(nestingReason(scan)).toBeNull();
+    expect(sandboxPlanFor({ offered: true, guardable: true, leaves: false, routedOut: true, nesting: false })).toBe(
+      'guard'
+    );
   });
 });
 

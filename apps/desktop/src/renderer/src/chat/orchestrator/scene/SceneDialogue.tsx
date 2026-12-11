@@ -675,7 +675,7 @@ function CommandAsk({
             data-testid="scene-dialogue-allow-chat"
             sx={choiceSx(colors)}
           >
-            Allow in this chat <Key colors={colors}>C</Key>
+            {command.allowLabel} <Key colors={colors}>C</Key>
           </Box>
         )}
         <Box
@@ -698,8 +698,8 @@ function CommandAsk({
           sx={{ mt: '0.35em', fontSize: '0.8em', color: colors.muted, overflowWrap: 'anywhere' }}
         >
           {command.scope
-            ? `"Allow in this chat" covers ${command.scope} for the rest of this agent's conversation.`
-            : `"Allow in this chat" applies for the rest of this agent's conversation.`}
+            ? `"${command.allowLabel}" covers ${command.scope} for the rest of this agent's conversation.`
+            : `"${command.allowLabel}" applies for the rest of this agent's conversation.`}
           {command.moreInDetails && ' More choices in Open session.'}
         </Box>
       )}

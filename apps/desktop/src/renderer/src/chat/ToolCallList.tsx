@@ -13,6 +13,7 @@ import MenuItem from '@mui/joy/MenuItem';
 import Sheet from '@mui/joy/Sheet';
 import Stack from '@mui/joy/Stack';
 import Typography from '@mui/joy/Typography';
+import { chatAllowLabel } from './approvalModes';
 import type { ColorPaletteProp, VariantProp } from '@mui/joy/styles';
 import type {
   ChatApprovalAnswer,
@@ -218,8 +219,8 @@ function AlwaysScopeLine({ call }: { call: ChatToolCall }) {
       data-testid="chat-tool-approval-scope"
     >
       {call.approvalAlways
-        ? `"Allow in this chat" covers ${call.approvalAlways} for the rest of this conversation.`
-        : '"Allow in this chat" applies for the rest of this conversation.'}
+        ? `"${chatAllowLabel(call)}" covers ${call.approvalAlways} for the rest of this conversation.`
+        : `"${chatAllowLabel(call)}" applies for the rest of this conversation.`}
       {call.approvalProjectRules && call.approvalProjectRules.length > 0 && call.approvalProject && (
         <span data-testid="chat-tool-approval-project-rules">
           {` "Allow in this project" saves ${call.approvalProjectRules.join(', ')} for every session in ${folderName(call.approvalProject)}.`}
@@ -282,9 +283,11 @@ function approvalDescriptionLine(description: string | undefined): string {
 type ApprovalWhy = NonNullable<ChatToolCall['approvalWhy']>;
 
 const WHY_TAG: Record<ApprovalWhy['by'], { label: string; color: ColorPaletteProp; variant: VariantProp }> = {
-  judge: { label: 'AI check', color: 'primary', variant: 'soft' },
   floor: { label: 'Always asks', color: 'danger', variant: 'outlined' },
-  unchecked: { label: 'Not checked', color: 'neutral', variant: 'soft' },
+  'ask-rule': { label: 'Your rule', color: 'neutral', variant: 'soft' },
+  loop: { label: 'Repeated call', color: 'neutral', variant: 'soft' },
+  escape: { label: 'Leaves the sandbox', color: 'neutral', variant: 'soft' },
+  identity: { label: 'Signed-in site', color: 'neutral', variant: 'soft' },
 };
 
 /** Why this card is asking, when something beyond the approval mode raised it; see ChatToolCall.approvalWhy. */
@@ -311,8 +314,6 @@ function ApprovalWhyLine({ why }: { why: ApprovalWhy }) {
           minHeight: 0,
           py: 0,
           mt: '1px',
-          // The card is itself primary soft, so the tag takes the next shade to stay visible on it.
-          ...(why.by === 'judge' ? { bgcolor: 'primary.softActiveBg' } : {}),
         }}
       >
         {tag.label}
@@ -325,12 +326,13 @@ function ApprovalWhyLine({ why }: { why: ApprovalWhy }) {
 }
 
 /**
- * The card's detail text. A floor card's reason is also a paragraph of `approvalDetail`; the why
- * line already says it, so it is dropped here rather than shown twice.
+ * The card's detail text. A why reason is sometimes also a paragraph of `approvalDetail`; the why
+ * line already says it, so a paragraph that is exactly the reason is dropped rather than shown twice.
+ * A paragraph that says anything more (a rule's text, a site, a second reason) stays whole.
  */
 function shownApprovalDetail(call: ChatToolCall): string | undefined {
   const detail = call.approvalDetail;
-  if (detail === undefined || call.approvalWhy?.by !== 'floor') return detail;
+  if (detail === undefined || !call.approvalWhy) return detail;
   const reason = call.approvalWhy.reason.trim();
   return detail
     .split('\n\n')
@@ -489,7 +491,7 @@ function ApprovalPrompt({
                       onClick={() => onRespond(approvalId, { decision: 'always' })}
                       data-testid="chat-tool-approve-always"
                     >
-                      Allow in this chat
+                      {chatAllowLabel(call)}
                     </MenuItem>
                     {!!call.approvalProjectRules?.length && (
                       <MenuItem

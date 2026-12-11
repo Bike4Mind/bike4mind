@@ -53,11 +53,13 @@ import {
   sandboxPlanFor,
   SANDBOX_DESCRIPTION,
   sandboxFailureNote,
+  looksLikeSandboxFailure,
   sandboxOffered,
   takeSandboxPlan,
   UNSANDBOXED_PROPERTIES,
   UNSANDBOXED_REASON_INPUT,
 } from './sandboxRouting';
+import { watchDenials, type DenialWatch } from './sandboxDenials';
 import { shownPath, wslLocation } from '../../wsl/wslPath';
 import {
   MAX_TOOL_OUTPUT_CHARS,
@@ -645,7 +647,7 @@ export async function shellApproval(
   for (const written of scan.writes) await recordSessionWrite(context, written);
   for (const tree of scan.writtenTrees) await recordSessionTreeWrite(context, tree);
   let scriptCheckFailed = false;
-  const script = await sessionScriptRun(command, startDirectory, context.sessionId).catch(() => {
+  const script = await sessionScriptRun(command, startDirectory, context.sessionId, scan.writes).catch(() => {
     scriptCheckFailed = true;
     return null;
   });
@@ -686,7 +688,8 @@ export async function shellApproval(
   const opaque = gitUnlisted.length > 0 || unfollowable;
   const unchecked = scanUnchecked(scan);
   // The scan cannot rule out a protected write in what it cannot follow, but the command's own words can name one.
-  const uncheckedSettingsWrite = unchecked && !scan.readOnly && namesSettingsPlace(command);
+  const uncheckedSettingsWrite =
+    (unchecked || scan.unreadCode === true) && !scan.readOnly && namesSettingsPlace(command);
   const runsSessionCode = !!script || scriptCheckFailed;
   const partsAsk = parts.some(ask => ask !== undefined && ask.mode !== 'ask');
   const skillRead =
@@ -1305,8 +1308,10 @@ export const bashExecute: ToolDefinition = {
     });
     const startedAt = new Date().toISOString();
     let moved = false;
+    let denialWatch: DenialWatch | null = null;
     try {
       const env = await commandEnv(launch);
+      denialWatch = launch.denialTag ? await watchDenials(launch.denialTag) : null;
       const outcome = await runCommand(launch, cwd, env, timeoutMs, context.signal, {
         ...bashExecuteRunOptions,
         ...movableOptions(context, { command, cwd, startedAt, launch }),
@@ -1318,15 +1323,35 @@ export const bashExecute: ToolDefinition = {
         return formatMoved(command, cwd, outcome.movedToBackground);
       }
       const formatted = formatOutcome(command, cwd, timeoutMs, outcome);
-      const note = launch.sandboxed ? sandboxFailureNote(outcome) : null;
+      const note = launch.sandboxed ? await failureNote(outcome, denialWatch) : null;
       return capOutputMiddle(note ? `${formatted}\n\n${note}` : formatted);
     } finally {
+      denialWatch?.release();
       // The background registry owns the launch once it has the child, and runs this cleanup
       // itself when the command finally ends.
       if (!moved) await launch.cleanup();
     }
   },
 };
+
+/** Denial reports normally arrive before the exit does; output that reads like a denial waits longer for one. */
+const DENIAL_SETTLE_MS = 25;
+const DENIAL_EXPECTED_MS = 250;
+
+function denialWait(outcome: { exitCode: number | null; stdout: string; stderr: string }) {
+  if (outcome.exitCode === 0) return { waitMs: 0 };
+  return looksLikeSandboxFailure(outcome)
+    ? { waitMs: DENIAL_EXPECTED_MS, untilDenial: true }
+    : { waitMs: DENIAL_SETTLE_MS };
+}
+
+async function failureNote(
+  outcome: { exitCode: number | null; stdout: string; stderr: string },
+  watch: DenialWatch | null
+): Promise<string | null> {
+  const denials = watch ? await watch.finish(denialWait(outcome)) : null;
+  return sandboxFailureNote(outcome, denials);
+}
 
 /**
  * The main checkout a linked git worktree belongs to, or null when `directory` is not one. Both
