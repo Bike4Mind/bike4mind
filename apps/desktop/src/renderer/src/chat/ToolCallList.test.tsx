@@ -8,7 +8,7 @@ import { act, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { CssVarsProvider } from '@mui/joy/styles';
 import { ImageMenuProvider } from './ImageContextMenu';
-import { diffTotals, groupToolCalls, shortenArgument, toolRowLabel } from './toolRows';
+import { diffTotals, groupToolCalls, rowLabelWraps, shortenArgument, toolRowLabel } from './toolRows';
 import { MODEL_REQUEST_REFUSED } from '@shared/orchestration';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -918,6 +918,44 @@ describe('toolRows', () => {
   }
 
   describe('toolRowLabel', () => {
+    it('names the first three and counts the rest for four or more linked locations', () => {
+      const places = ['/d', '/c', '/b', '/a'];
+      const granted = {
+        ...call('g', 'request_directory', { path: '~/s', outcome: { status: 'granted', linked: places } }),
+        status: 'done' as const,
+      };
+      expect(toolRowLabel(granted)).toBe('Added ~/s (also reads 4 linked locations: /a, /b, /c, and 1 more)');
+    });
+
+    it('draws the grant row without noWrap only when it names linked locations', () => {
+      const granted = (linked?: string[]) => ({
+        ...call('g', 'request_directory', {
+          path: '~/s',
+          outcome: { status: 'granted', ...(linked ? { linked } : {}) },
+        }),
+        status: 'done' as const,
+      });
+      const label = (html: string) => /<p [^>]*data-testid="chat-tool-row-label"[^>]*>/.exec(html)?.[0] ?? '';
+      expect(label(markup([granted()]))).toContain('noWrap');
+      expect(label(markup([granted(['/a'])]))).not.toContain('noWrap');
+    });
+
+    it('adds the linked locations a granted folder also reads, and lets that row wrap', () => {
+      const granted = (linked?: string[]) => ({
+        ...call('g', 'request_directory', {
+          path: '~/.claude/skills',
+          outcome: { status: 'granted', ...(linked ? { linked } : {}) },
+        }),
+        status: 'done' as const,
+      });
+      expect(toolRowLabel(granted())).toBe('Added ~/.claude/skills');
+      expect(rowLabelWraps(granted())).toBe(false);
+      expect(toolRowLabel(granted(['/nix/store/a/SKILL.md']))).toBe(
+        'Added ~/.claude/skills (also reads 1 linked location: /nix/store/a/SKILL.md)'
+      );
+      expect(rowLabelWraps(granted(['/nix/store/a/SKILL.md']))).toBe(true);
+    });
+
     it('names what the call acted on', () => {
       expect(toolRowLabel(call('1', 'file_read', { path: 'src/app.ts' }))).toBe('Read src/app.ts');
       expect(toolRowLabel(call('2', 'bash_execute', { command: 'pnpm lint' }))).toBe('Ran pnpm lint');

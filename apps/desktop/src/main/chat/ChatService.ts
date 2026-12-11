@@ -389,7 +389,8 @@ import { inspectDirectory, inspectDirectoryRequest } from './tools/requestDirect
 import { LOOP_TOOL_NAME } from './tools/loopTool';
 import type { BackgroundProcessRegistry } from './tools/BackgroundProcessRegistry';
 import { QUEST_COMPLETE_TOOL_NAME, SESSION_SPAWN_TOOL_NAME } from './tools/hostTools';
-import { isNarrowReadOnlyRoot, isWithin, readableRoots } from './tools/paths';
+import { LinkedReadSnapshots } from './tools/linkedReadSnapshots';
+import { isNarrowReadOnlyRoot, isWithin, PathAccessDenied, readableRoots, tildify } from './tools/paths';
 import { BackgroundWake } from './backgroundWake';
 import type { ForegroundCommandRegistry } from './tools/ForegroundCommandRegistry';
 import { projectName, relayHoldReason, resolveAgentName, resolveSessionRef } from './sessionRef';
@@ -2276,20 +2277,23 @@ export class ChatService {
     listedRoots: readonly string[];
     /** Installed skill folders: readable, never writable (ToolContext.readOnlyRoots). */
     readOnlyRoots: readonly string[];
+    /** Where links directly inside the shared folders point (a subset of `readOnlyRoots`): read, never written. */
+    linkedRoots: readonly string[];
     workingDirectory?: string;
   }> {
     // Folders the user clicked "Add folder" for in THIS conversation. A projectless Code session
     // takes these too: unlike the global grants, nobody shared them for some other conversation.
     const own = session.grantedDirectories ?? [];
-    if (isLinkedWebSession(session)) return { roots: own, listedRoots: own, readOnlyRoots: [] };
+    if (isLinkedWebSession(session)) return { roots: own, listedRoots: own, readOnlyRoots: [], linkedRoots: [] };
     // A Studio session runs nothing locally: no grant, global or its own, ever reaches its tools.
-    if (session.mode === 'studio') return { roots: [], listedRoots: [], readOnlyRoots: [] };
+    if (session.mode === 'studio') return { roots: [], listedRoots: [], readOnlyRoots: [], linkedRoots: [] };
     const project = await this.repairBareWorkingDirectory(session);
-    const readOnlyRoots = await this.skillFolders(project?.workingDirectory ?? null);
+    const skillRoots = await this.skillFolders(project?.workingDirectory ?? null);
     if (!project) {
       const global = session.mode === 'code' ? [] : await this.deps.access.list();
       const roots = union(global, own);
-      return { roots, listedRoots: roots, readOnlyRoots };
+      const linkedRoots = await this.linkedFolders(roots, skillRoots);
+      return { roots, listedRoots: roots, readOnlyRoots: [...skillRoots, ...linkedRoots], linkedRoots };
     }
 
     const granted = await this.deps.access.list();
@@ -2297,13 +2301,33 @@ export class ChatService {
     const agents = this.mayHaveAgentWorktrees(session) ? await this.agentWorktrees(session.id, project.directory) : [];
     const scratch = await ensureScratchDirectory(session.id);
     const roots = union(union(union(owned, agents), granted), scratch ? [scratch] : []);
+    const linkedRoots = await this.linkedFolders(union(granted, own), skillRoots);
     const listed = new Set(union(union(owned, granted), scratch ? [scratch] : []));
     return {
       roots,
       listedRoots: roots.filter(root => listed.has(root)),
-      readOnlyRoots,
+      readOnlyRoots: [...skillRoots, ...linkedRoots],
+      linkedRoots,
       workingDirectory: project.workingDirectory,
     };
+  }
+
+  private readonly linkSnapshots = new LinkedReadSnapshots(() => ({
+    protectedPaths: this.deps.protectedPaths ?? [],
+    home: homedir(),
+  }));
+
+  /**
+   * Where links directly inside the folders the user allowed (and the installed skill folders) pointed
+   * when each folder was first allowed: read-only places, see LinkedReadSnapshots. A link made later
+   * adds nothing. The project's own folders are not scanned. `refresh` rereads `allowed` at consent.
+   */
+  private async linkedFolders(
+    allowed: readonly string[],
+    skillRoots: readonly string[],
+    refresh = false
+  ): Promise<readonly string[]> {
+    return this.linkSnapshots.targets(allowed, skillRoots, { refresh }).catch(() => []);
   }
 
   /**
@@ -4586,6 +4610,7 @@ export class ChatService {
         {
           roots,
           readOnlyRoots: [],
+          linkedRoots: [],
           workingDirectory: roots[0],
           media: undefined,
           host: undefined,
@@ -5824,7 +5849,7 @@ export class ChatService {
       const attended = this.attendedTurns.has(sessionId);
       // One reading for the tool list, the prompt and the host (buildHostContext), so none disagree.
       const orchestrating = orchestratesAgents(session);
-      let { roots, listedRoots, readOnlyRoots, workingDirectory } = await this.resolveToolScope(session);
+      let { roots, listedRoots, readOnlyRoots, linkedRoots, workingDirectory } = await this.resolveToolScope(session);
       // Paid tools draw on the same run as the turn's completions; see MediaApiClient.withRun.
       const mediaRun: MediaRun | undefined = attribution
         ? { current: () => run, budgeted: runBudgeted, onRejected: dropRun, payer: attribution.payer }
@@ -6527,7 +6552,7 @@ export class ChatService {
           if (!current) return [];
           scopeVersion = version;
           const before = roots;
-          ({ roots, listedRoots, readOnlyRoots, workingDirectory } = await this.resolveToolScope(current));
+          ({ roots, listedRoots, readOnlyRoots, linkedRoots, workingDirectory } = await this.resolveToolScope(current));
           explore = exploreFor(roots);
           tools = requestTools();
           return describeRootChange(before, roots);
@@ -6560,6 +6585,7 @@ export class ChatService {
               {
                 roots,
                 readOnlyRoots,
+                linkedRoots,
                 workingDirectory,
                 media,
                 production,
@@ -7303,6 +7329,7 @@ export class ChatService {
     scope: {
       roots: readonly string[];
       readOnlyRoots: readonly string[];
+      linkedRoots: readonly string[];
       workingDirectory: string | undefined;
       media: MediaContext | undefined;
       production?: ProductionToolContext;
@@ -7348,6 +7375,7 @@ export class ChatService {
     const {
       roots,
       readOnlyRoots,
+      linkedRoots,
       workingDirectory,
       media,
       host,
@@ -7501,6 +7529,7 @@ export class ChatService {
         const context: ToolContext = {
           roots,
           readOnlyRoots,
+          linkedRoots,
           workingDirectory,
           signal,
           beginWrite: () => {
@@ -7655,6 +7684,16 @@ export class ChatService {
           if (err instanceof RunBudgetExhaustedError && scope.budgetStop) scope.budgetStop.error ??= err;
           // The model reads this after a raise resumes the turn; without it, it takes the refusal as final.
           const stored = err instanceof RunBudgetExhaustedError ? `${message} ${RUN_BUDGET_REFUSAL_NOTE}` : message;
+          // A path refused inside the tool never reached the approval step, so nothing else wrote it down.
+          if (err instanceof PathAccessDenied && !call.approval) {
+            const refusal = approvalRecord('refused', { kind: 'system', reason: 'error', detail: message });
+            this.logApproval(sessionId, call.name, call.input, refusal, {
+              mode: await this.currentApprovalMode(sessionId),
+              patterns: undefined,
+              askedFor: undefined,
+              reasonCodes: err.reasonCode ? [err.reasonCode] : [],
+            });
+          }
           settled = decorate({
             ...call,
             // A refusal is its own state: the UI says "denied", not "something broke".
@@ -10480,6 +10519,13 @@ export class ChatService {
       };
     }
     const granted = answered('allowed', { kind: 'user', answer: 'once' });
+    // Read at the moment of consent: the row names exactly these, and a link made later is not added to them.
+    const project = (await this.deps.store.get(sessionId))?.project;
+    const linked = await this.linkedFolders(
+      [inspection.path],
+      await this.skillFolders(project?.workingDirectory ?? null),
+      true
+    );
     if (!(await this.grantSessionDirectory(sessionId, inspection.path)).ok) {
       return settle(
         'error',
@@ -10488,7 +10534,13 @@ export class ChatService {
       );
     }
     turn.granted.push(inspection.path);
-    return { input: withOutcome({ status: 'granted' }), approval: granted };
+    return {
+      input: withOutcome({
+        status: 'granted',
+        ...(linked.length > 0 ? { linked: linked.map(place => tildify(place, homedir())).sort() } : {}),
+      }),
+      approval: granted,
+    };
   }
 
   /**

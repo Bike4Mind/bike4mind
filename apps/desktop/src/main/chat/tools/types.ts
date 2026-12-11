@@ -413,6 +413,11 @@ export interface ToolContext {
    */
   readOnlyRoots?: readonly string[];
   /**
+   * Where links directly inside the shared folders point (linkedReadTargets); also in `readOnlyRoots`.
+   * A shell scan counts them as inside the shared folders for a command that only reads.
+   */
+  linkedRoots?: readonly string[];
+  /**
    * Where this session's work happens: a Code session's resolved working directory, which is
    * its worktree when the workspace toggle is on. Commands default to running here and
    * relative paths resolve against it.
