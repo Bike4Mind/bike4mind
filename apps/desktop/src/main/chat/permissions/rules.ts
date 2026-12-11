@@ -428,9 +428,12 @@ export const namesRuleFile = (path: string): boolean => NAMES_RULE_FILE.test(cas
 const NAMES_SETTINGS_PLACE =
   /(?<![\w-])\.claude|(?:^|[\s"'=,{(])-[A-Za-z]+\.claude|\$(?:[A-Za-z_]\w*|\d)\.claude|permission-rules/;
 
+/** Shell text with each backslash-newline removed, as bash joins a word continued across lines. */
+const joinedLines = (text: string): string => text.replace(/\\\r?\n/g, '');
+
 /** Whether shell text names a place a settings or rules file can be at; see NAMES_SETTINGS_PLACE. */
 export const namesSettingsPlace = (text: string): boolean =>
-  NAMES_SETTINGS_PLACE.test(caseFolded(text).replace(/["'\\]/g, ''));
+  NAMES_SETTINGS_PLACE.test(caseFolded(joinedLines(text)).replace(/["'\\]/g, ''));
 
 /** Whether `tree` holds a `.claude` entry; one that cannot be looked at counts as holding it. */
 function holdsSettings(tree: string): boolean {
@@ -443,7 +446,8 @@ function holdsSettings(tree: string): boolean {
 
 /** `byName` refuses any text or path that merely names `.claude` or the rules file, as no allow rule may cover it. */
 function floorRefuses(shell: ShellReach, roots: readonly GuardRoot[], byName = true): boolean {
-  if ((byName && NAMES_RULE_FILE.test(caseFolded(shell.script))) || scriptNamesRoot(shell.script, roots)) return true;
+  const script = joinedLines(shell.script);
+  if ((byName && NAMES_RULE_FILE.test(caseFolded(script))) || scriptNamesRoot(script, roots)) return true;
   const named = (path: string): boolean => byName && namesRuleFile(path);
   const files = [...(shell.paths ?? []), ...(shell.writes ?? [])];
   if (files.some(path => isProtectedPath(path, roots) || named(path))) return true;
