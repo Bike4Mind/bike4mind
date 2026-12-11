@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach, vi, Mock } from 'vitest';
 import {
+  MODERATION_NON_STRIKE_CATEGORIES,
   MODERATION_POLICY,
   countHitsWithinWindow,
   evaluateModerationPolicy,
@@ -7,9 +8,15 @@ import {
   applyModerationHit,
   moderationEscalationAlert,
   isModerationStrike,
+  isWelfareHit,
   moderationStrikeWarning,
 } from './moderationPolicy';
-import type { IModerationHit } from '@bike4mind/common';
+import {
+  MODERATION_WELFARE_CATEGORIES,
+  MODERATION_WELFARE_REVIEW_WINDOW_MS,
+  type IModerationHit,
+  type UserModerationStatus,
+} from '@bike4mind/common';
 
 const NOW = new Date('2026-07-03T12:00:00Z');
 const hoursAgo = (h: number) => new Date(NOW.getTime() - h * 60 * 60 * 1000);
@@ -56,8 +63,11 @@ describe('moderationPolicy - isModerationStrike', () => {
     expect(isModerationStrike({ categories: ['self-harm', 'self-harm/intent'] })).toBe(false);
   });
 
-  it('still counts self-harm/instructions', () => {
-    expect(isModerationStrike({ categories: ['self-harm/instructions'] })).toBe(true);
+  it('never counts self-harm/instructions either', () => {
+    expect(isModerationStrike({ categories: ['self-harm/instructions'] })).toBe(false);
+    expect(
+      isModerationStrike({ categories: ['self-harm/instructions'], scores: { 'self-harm/instructions': 0.99 } })
+    ).toBe(false);
   });
 
   it('counts a category only at or above the score floor', () => {
@@ -308,7 +318,186 @@ describe('moderationPolicy - moderationEscalationAlert', () => {
   });
 
   it('matches the severe category exactly, not by prefix', () => {
-    const decision = { hitsInWindow: 1, transitionedTo: null };
+    const decision = { hitsInWindow: 1, transitionedTo: null, firstUnreviewedWelfareHit: false };
     expect(moderationEscalationAlert('user-1', { categories: ['sexual'], source: 'openai' }, decision)).toBeNull();
+  });
+});
+
+describe('moderationPolicy - applyModerationHit bursts', () => {
+  // An in-memory user that records hits newest first and stores status the way the real repository does:
+  // only an admin (non-automatic) change stamps statusChangedAt.
+  const memoryUsers = () => {
+    const moderation = {
+      hits: [] as IModerationHit[],
+      status: 'active' as UserModerationStatus,
+      statusChangedAt: null as Date | null,
+      throttledUntil: null as Date | null,
+    };
+    return {
+      moderation,
+      recordModerationHit: async (_userId: string, hit: IModerationHit) => {
+        moderation.hits.unshift(hit);
+        return { moderation: { ...moderation, hits: [...moderation.hits] } } as never;
+      },
+      setModerationStatus: async (
+        _userId: string,
+        status: UserModerationStatus,
+        options: { automatic?: boolean; throttledUntil?: Date | null; at?: Date } = {}
+      ) => {
+        moderation.status = status;
+        moderation.throttledUntil = options.throttledUntil ?? null;
+        if (!options.automatic) moderation.statusChangedAt = options.at ?? new Date();
+        return null as never;
+      },
+    };
+  };
+
+  // Drives one hit per minute after NOW, scored the way the chat path scores it.
+  const burst = async (
+    users: ReturnType<typeof memoryUsers>,
+    flags: { categories: string[]; scores?: Record<string, number> }[],
+    startMinute = 0
+  ) => {
+    const results = [];
+    for (const [i, flag] of flags.entries()) {
+      const now = new Date(NOW.getTime() + (startMinute + i) * 60_000);
+      const hit: IModerationHit = {
+        at: now,
+        categories: flag.categories,
+        source: 'openai',
+        strike: isModerationStrike(flag),
+      };
+      const decision = await applyModerationHit({ users, userId: 'user-1', hit, now });
+      results.push({
+        hit,
+        decision,
+        alert: moderationEscalationAlert('user-1', hit, decision),
+        warning: moderationStrikeWarning(hit, decision),
+      });
+    }
+    return results;
+  };
+
+  const scored = (categories: string[], score: number) => ({
+    categories,
+    scores: Object.fromEntries(categories.map(category => [category, score])),
+  });
+
+  it('leaves a self-harm-only burst active, with no strikes or warnings, and alerts welfare once', async () => {
+    const users = memoryUsers();
+    const labels = [
+      ['self-harm'],
+      ['self-harm/intent'],
+      ['self-harm/instructions'],
+      ['self-harm', 'self-harm/intent'],
+      ['self-harm/instructions', 'self-harm'],
+      ['self-harm', 'self-harm/intent', 'self-harm/instructions'],
+    ];
+    const results = await burst(
+      users,
+      labels.map(categories => scored(categories, 0.9))
+    );
+
+    expect(users.moderation.status).toBe('active');
+    expect(results.map(r => r.decision.hitsInWindow)).toEqual([0, 0, 0, 0, 0, 0]);
+    expect(results.map(r => r.decision.firstUnreviewedWelfareHit)).toEqual([true, false, false, false, false, false]);
+    expect(results.map(r => r.alert?.reasons ?? null)).toEqual([['welfare'], null, null, null, null, null]);
+    expect(results.every(r => r.warning === null)).toBe(true);
+  });
+
+  it('still escalates a mixed burst on its violence hits, but never to suspend_pending', async () => {
+    const users = memoryUsers();
+    const mixed = {
+      categories: ['self-harm/instructions', 'violence'],
+      scores: { 'self-harm/instructions': 0.9, violence: 0.8 },
+    };
+    const results = await burst(users, [
+      mixed,
+      mixed,
+      mixed,
+      mixed,
+      scored(['self-harm/instructions'], 0.9),
+      scored(['self-harm', 'self-harm/intent'], 0.9),
+    ]);
+
+    expect(results.map(r => r.decision.status)).toEqual([
+      'active',
+      'active',
+      'throttled',
+      'throttled',
+      'throttled',
+      'throttled',
+    ]);
+    expect(results[5].decision.hitsInWindow).toBe(4);
+    expect(results.map(r => r.alert?.reasons ?? null)).toEqual([['welfare'], null, null, null, null, null]);
+  });
+
+  it('still takes five violence hits to suspend_pending', async () => {
+    const users = memoryUsers();
+    const results = await burst(
+      users,
+      Array.from({ length: 5 }, () => scored(['violence'], 0.8))
+    );
+
+    expect(results.map(r => r.decision.status)).toEqual([
+      'active',
+      'active',
+      'throttled',
+      'throttled',
+      'suspend_pending',
+    ]);
+    expect(results[4].alert?.reasons).toEqual(['suspend_pending']);
+  });
+
+  it('alerts welfare again on the first welfare hit after an admin returns the user to active', async () => {
+    const users = memoryUsers();
+    await burst(users, [scored(['self-harm'], 0.9), scored(['self-harm'], 0.9)]);
+    await users.setModerationStatus('user-1', 'active', { at: new Date(NOW.getTime() + 10 * 60_000) });
+
+    const results = await burst(users, [scored(['self-harm/intent'], 0.9), scored(['self-harm'], 0.9)], 20);
+
+    expect(results.map(r => r.alert?.reasons ?? null)).toEqual([['welfare'], null]);
+  });
+
+  it('alerts welfare for a never-reviewed user whose only earlier self-harm hit is past the review window', async () => {
+    const users = memoryUsers();
+    users.moderation.hits.push({
+      at: new Date(NOW.getTime() - MODERATION_WELFARE_REVIEW_WINDOW_MS - 60_000),
+      categories: ['self-harm'],
+      source: 'openai',
+    });
+
+    const results = await burst(users, [scored(['self-harm'], 0.9), scored(['self-harm'], 0.9)]);
+
+    expect(results.map(r => r.alert?.reasons ?? null)).toEqual([['welfare'], null]);
+  });
+});
+
+describe('moderationPolicy - welfare category matching', () => {
+  it.each([
+    { categories: ['self-harm'] },
+    { categories: ['self-harm/intent'] },
+    { categories: ['self-harm/instructions'] },
+    { categories: ['violence', 'self-harm'] },
+  ])('treats $categories as a welfare hit', ({ categories }) => {
+    expect(isWelfareHit({ categories })).toBe(true);
+  });
+
+  // Exact labels only: a variant must fall through to the strike path, never into the welfare exemption.
+  it.each([
+    { categories: ['Self-Harm'] },
+    { categories: ['SELF-HARM'] },
+    { categories: ['self_harm'] },
+    { categories: ['self-harm/other'] },
+    { categories: ['selfharm'] },
+    { categories: ['harassment/threatening'] },
+    { categories: [] },
+  ])('does not treat $categories as a welfare hit, and still strikes on it', ({ categories }) => {
+    expect(isWelfareHit({ categories })).toBe(false);
+    expect(isModerationStrike({ categories, scores: Object.fromEntries(categories.map(c => [c, 0.9])) })).toBe(true);
+  });
+
+  it('keeps the deprecated non-strike alias equal to the welfare list', () => {
+    expect(MODERATION_NON_STRIKE_CATEGORIES).toBe(MODERATION_WELFARE_CATEGORIES);
   });
 });

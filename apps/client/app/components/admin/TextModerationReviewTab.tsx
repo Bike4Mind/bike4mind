@@ -165,7 +165,7 @@ const ReviewRowActions: React.FC<{ row: TextModerationReviewRow; onDecide: (deci
           ariaLabel={`Actions for ${displayName(row)}`}
           disabled={missing}
         >
-          {(status !== 'active' || row.hasUnreviewedSevereHit) && item('active')}
+          {(status !== 'active' || row.hasUnreviewedSevereHit || row.hasUnreviewedWelfareHit) && item('active')}
           {status !== 'suspended' && item('throttled')}
           {status !== 'suspended' && <ListDivider />}
           {status !== 'suspended' && item('suspended')}
@@ -299,7 +299,7 @@ const FlaggedMessageDialog: React.FC<{ row: TextModerationReviewRow; questId: st
 
 /**
  * Users whose text prompts were flagged and who need a human decision: throttled or pending
- * suspension, or with a severe-category hit no admin has acted on since. Decisions go through
+ * suspension, or with a severe-category or self-harm (welfare) hit no admin has acted on since. Decisions go through
  * PUT /api/users/[id]/update so they are audited like any other status change.
  */
 export const TextModerationReviewTab: React.FC = () => {
@@ -348,6 +348,7 @@ export const TextModerationReviewTab: React.FC = () => {
           <Stack spacing={0.5} alignItems="flex-start">
             <StatusChip tone={tone} label={label} />
             {row.hasUnreviewedSevereHit && <StatusChip tone="bad" label="Severe category" />}
+            {row.hasUnreviewedWelfareHit && <StatusChip tone="warn" label="Welfare" />}
           </Stack>
         );
       },

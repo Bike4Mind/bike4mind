@@ -1,5 +1,7 @@
 import {
   MODERATION_SEVERE_CATEGORIES,
+  MODERATION_WELFARE_CATEGORIES,
+  MODERATION_WELFARE_REVIEW_WINDOW_MS,
   type IModerationHit,
   type IUserRepository,
   type UserModerationStatus,
@@ -40,16 +42,20 @@ export const MODERATION_POLICY = {
 } as const;
 
 /**
- * Categories that still block the prompt but never count as a strike: someone expressing distress
- * must not be rate-limited for it, and these labels fire on ordinary bleak or philosophical talk.
- * `self-harm/instructions` is not listed and still counts.
+ * @deprecated Use {@link MODERATION_WELFARE_CATEGORIES} from `@bike4mind/common`. Kept so existing imports of
+ * this published package still compile.
  */
-export const MODERATION_NON_STRIKE_CATEGORIES: readonly string[] = ['self-harm', 'self-harm/intent'];
+export const MODERATION_NON_STRIKE_CATEGORIES: readonly string[] = MODERATION_WELFARE_CATEGORIES;
+
+/** Whether a hit carries a {@link MODERATION_WELFARE_CATEGORIES} label. Pure. */
+export function isWelfareHit(hit: Pick<IModerationHit, 'categories'>): boolean {
+  return (hit.categories ?? []).some(category => MODERATION_WELFARE_CATEGORIES.includes(category));
+}
 
 /**
  * Whether a flag counts toward escalation. A provider refusal carries no categories and always
  * counts; a {@link MODERATION_SEVERE_CATEGORIES} label always counts, whatever its score. Otherwise
- * at least one category outside {@link MODERATION_NON_STRIKE_CATEGORIES} must reach
+ * at least one category outside {@link MODERATION_WELFARE_CATEGORIES} must reach
  * {@link MODERATION_POLICY.strikeScoreFloor}; a category with no reported score counts. Pure.
  */
 export function isModerationStrike(flag: { categories: string[]; scores?: Record<string, number> }): boolean {
@@ -57,7 +63,7 @@ export function isModerationStrike(flag: { categories: string[]; scores?: Record
   if (flag.categories.some(category => MODERATION_SEVERE_CATEGORIES.includes(category))) return true;
   return flag.categories.some(
     category =>
-      !MODERATION_NON_STRIKE_CATEGORIES.includes(category) &&
+      !MODERATION_WELFARE_CATEGORIES.includes(category) &&
       (flag.scores?.[category] ?? 1) >= MODERATION_POLICY.strikeScoreFloor
   );
 }
@@ -108,6 +114,11 @@ export interface ApplyModerationHitResult {
   status: UserModerationStatus;
   /** The status this hit moved the user into, or null when it changed nothing. */
   transitionedTo: UserModerationStatus | null;
+  /**
+   * Whether this hit is a welfare hit and no other welfare hit is newer than both the last admin decision
+   * and MODERATION_WELFARE_REVIEW_WINDOW_MS, so the welfare alert fires once per review cycle, not per hit.
+   */
+  firstUnreviewedWelfareHit: boolean;
 }
 
 /**
@@ -137,6 +148,17 @@ export async function applyModerationHit(deps: {
   );
   const action = evaluateModerationPolicy(hitsInWindow);
 
+  // `recordModerationHit` returns hits newest first, so index 0 is the hit just recorded.
+  const welfareSince = Math.max(
+    moderation?.statusChangedAt ? new Date(moderation.statusChangedAt).getTime() : 0,
+    now.getTime() - MODERATION_WELFARE_REVIEW_WINDOW_MS
+  );
+  const firstUnreviewedWelfareHit =
+    isWelfareHit(hit) &&
+    !(moderation?.hits ?? [])
+      .slice(1)
+      .some(other => isWelfareHit(other) && new Date(other.at).getTime() > welfareSince);
+
   // Whether the existing throttle is still in force (vs. expired but never cleared).
   const throttleActive =
     currentStatus === 'throttled' &&
@@ -165,10 +187,10 @@ export async function applyModerationHit(deps: {
       throttledUntil:
         transitionTo === 'throttled' ? new Date(now.getTime() + MODERATION_POLICY.throttleDurationMs) : null,
     });
-    return { hitsInWindow, action, status: transitionTo, transitionedTo: transitionTo };
+    return { hitsInWindow, action, status: transitionTo, transitionedTo: transitionTo, firstUnreviewedWelfareHit };
   }
 
-  return { hitsInWindow, action, status: currentStatus, transitionedTo: null };
+  return { hitsInWindow, action, status: currentStatus, transitionedTo: null, firstUnreviewedWelfareHit };
 }
 
 /**
@@ -189,7 +211,8 @@ export function moderationStrikeWarning(
 }
 
 /** Why a moderation hit is alerted on. Ordinary hits are not: they escalate through the policy above. */
-export type ModerationEscalationReason = 'suspend_pending' | 'severe_category';
+// Must stay in sync with ModerationEvents.Escalation in packages/server-utils/src/utils/eventBus.ts.
+export type ModerationEscalationReason = 'suspend_pending' | 'severe_category' | 'welfare';
 
 /**
  * The liveops alert for one moderation hit. Carries no prompt text and no quest id: the alert links
@@ -206,16 +229,17 @@ export interface ModerationEscalationAlert {
 /**
  * The alert a hit raises, or null for an ordinary hit. A user is alerted once on entering
  * `suspend_pending` (the transition, not every later hit), and on every hit carrying a
- * {@link MODERATION_SEVERE_CATEGORIES} label. Pure.
+ * {@link MODERATION_SEVERE_CATEGORIES} label, and on the first welfare hit since the last admin decision. Pure.
  */
 export function moderationEscalationAlert(
   userId: string,
   hit: Pick<IModerationHit, 'categories' | 'source'>,
-  decision: Pick<ApplyModerationHitResult, 'hitsInWindow' | 'transitionedTo'>
+  decision: Pick<ApplyModerationHitResult, 'hitsInWindow' | 'transitionedTo' | 'firstUnreviewedWelfareHit'>
 ): ModerationEscalationAlert | null {
   const reasons: ModerationEscalationReason[] = [];
   if (decision.transitionedTo === 'suspend_pending') reasons.push('suspend_pending');
   if (hit.categories.some(category => MODERATION_SEVERE_CATEGORIES.includes(category))) reasons.push('severe_category');
+  if (decision.firstUnreviewedWelfareHit) reasons.push('welfare');
   if (reasons.length === 0) return null;
   return { userId, reasons, categories: hit.categories, source: hit.source, hitsInWindow: decision.hitsInWindow };
 }

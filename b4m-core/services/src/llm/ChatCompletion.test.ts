@@ -124,7 +124,9 @@ import { applyModerationHit } from '../userService/moderationPolicy';
 vi.mock('../userService/moderationPolicy', async importOriginal => {
   const actual = await importOriginal<typeof import('../userService/moderationPolicy')>();
   return {
-    applyModerationHit: vi.fn().mockResolvedValue({ hitsInWindow: 1, status: 'active', transitionedTo: null }),
+    applyModerationHit: vi
+      .fn()
+      .mockResolvedValue({ hitsInWindow: 1, status: 'active', transitionedTo: null, firstUnreviewedWelfareHit: false }),
     MODERATION_POLICY: {},
     moderationThrottleKey: vi.fn(),
     // Real: the alert decision is pure, and these tests assert which hits raise one.
@@ -16850,6 +16852,7 @@ describe('prompt moderation', () => {
         action: 'suspend_pending',
         status: 'suspend_pending',
         transitionedTo: 'suspend_pending',
+        firstUnreviewedWelfareHit: false,
       });
       const notify = vi.fn().mockResolvedValue(undefined);
       service.notifyModerationEscalation = notify;
