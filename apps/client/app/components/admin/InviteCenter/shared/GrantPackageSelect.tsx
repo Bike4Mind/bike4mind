@@ -50,7 +50,7 @@ type Props = {
 };
 
 /**
- * Optional grant package picker. Inactive or expired packages are listed only when already selected, so an
+ * Grant package picker, optional unless `required`. Inactive or expired packages are listed only when already selected, so an
  * existing link stays visible but cannot be newly chosen.
  */
 const GrantPackageSelect = ({ value, onChange, testId, helperText, disabled, required, filter }: Props) => {

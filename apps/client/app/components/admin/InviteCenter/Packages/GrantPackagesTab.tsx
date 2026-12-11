@@ -70,7 +70,13 @@ const columns: DataColumn<GrantPackageRow>[] = [
     id: 'grants',
     label: 'Grants',
     width: '14rem',
-    render: row => <GrantPackageGrants pkg={row} testId={`grant-package-grants-${row.id}`} />,
+    render: row => (
+      // Storage and landing have their own columns here.
+      <GrantPackageGrants
+        pkg={{ tags: row.tags, entitlements: row.entitlements }}
+        testId={`grant-package-grants-${row.id}`}
+      />
+    ),
   },
   {
     id: 'storage',
