@@ -97,9 +97,10 @@ export function denialFolders(
 }
 
 /**
- * Real denials of a failed run are recorded for the chat (the try-first check reads them); one reported after the
- * result goes into the chat's next tool result. A run that exited 0 is not recorded, since a command that worked
- * gives no reason to leave the sandbox, but its refusals are counted and named in the result.
+ * A run is recorded for the chat (the try-first check reads it) when the sandbox really denied something in it, at any
+ * exit status, or when its denials could not be observed; a refusal of only tool state or cache files is not. One
+ * reported after the result is recorded too and goes into the chat's next tool result. The result's note counts and
+ * names the refusals, and says what to do next.
  */
 export async function sandboxRunResult(
   outcome: { exitCode: number | null; stdout: string; stderr: string },
