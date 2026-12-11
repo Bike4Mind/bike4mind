@@ -411,6 +411,7 @@ export const ADMIN_AUDIT_CATALOGUE = {
   // No credits move when a package is defined, so these are not credit-grant actions.
   'credits.grant_package.created': { category: 'credits', severity: 'notice', write: 'strict' },
   'credits.grant_package.updated': { category: 'credits', severity: 'notice', write: 'strict' },
+  'credits.grant_package.deleted': { category: 'credits', severity: 'notice', write: 'strict' },
   'user.accounts.migrated': { category: 'account', severity: 'notice', write: 'bestEffort' },
   'user.reg_invite.updated': { category: 'access', severity: 'notice', write: 'strict' },
   'user.reg_invite.created': { category: 'access', severity: 'notice', write: 'strict' },

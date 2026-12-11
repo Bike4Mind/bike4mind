@@ -5,8 +5,9 @@ import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
 import { getThemeConfig } from '@client/app/utils/themes';
 import GrantPackagesTab from './GrantPackagesTab';
 
-const { fetchGrantPackages, createGrantPackage, updateGrantPackage, router } = vi.hoisted(() => ({
+const { fetchGrantPackages, createGrantPackage, updateGrantPackage, deleteGrantPackage, router } = vi.hoisted(() => ({
   fetchGrantPackages: vi.fn(),
+  deleteGrantPackage: vi.fn(),
   createGrantPackage: vi.fn(),
   updateGrantPackage: vi.fn(),
   router: { search: {} as Record<string, unknown>, navigate: vi.fn() },
@@ -19,6 +20,7 @@ vi.mock('@client/app/utils/grantPackageAPICalls', () => ({
   fetchGrantPackages,
   createGrantPackage,
   updateGrantPackage,
+  deleteGrantPackage,
   fetchGrantPackageLinks: async () => ({
     invites: { data: [], truncated: false },
     partnerRules: { data: [], truncated: false },
@@ -260,8 +262,66 @@ describe('GrantPackagesTab', () => {
 
   it('opens the edit form from the row', async () => {
     renderTab();
-    fireEvent.click(await screen.findByTestId('grant-package-edit-btn-p1'));
+    fireEvent.click(await screen.findByTestId('grant-package-actions-p1'));
+    fireEvent.click(await screen.findByTestId('grant-package-edit-item-p1'));
     expect(screen.getByTestId('grant-package-name-input')).toHaveValue('Launch');
+  });
+
+  describe('delete', () => {
+    const inactive = { ...row, active: false, redeemedTotal: 0, redeemedToday: 0 };
+    const openDelete = async (id = 'p1') => {
+      fireEvent.click(await screen.findByTestId(`grant-package-actions-${id}`));
+      return screen.findByTestId(`grant-package-delete-item-${id}`);
+    };
+
+    it.each([
+      ['active', { ...row }, 'Deactivate it first'],
+      [
+        'used by codes and rules',
+        { ...inactive, usage: { ...usage, codes: 3, partnerDomains: 1 } },
+        'Used by 3 codes and 1 partner domain',
+      ],
+      ['redeemed', { ...inactive, redeemedTotal: 12 }, 'Used by 12 redemptions'],
+    ])('disables Delete with its reason when the package is %s', async (_name, pkg, reason) => {
+      listOf([pkg]);
+      renderTab();
+      const item = await openDelete();
+      expect(item).toHaveAttribute('aria-disabled', 'true');
+      expect(screen.getByTestId('grant-package-delete-reason-p1')).toHaveTextContent(reason);
+    });
+
+    it('deletes an unused inactive package after the name and a reason are given', async () => {
+      listOf([inactive]);
+      deleteGrantPackage.mockResolvedValue(undefined);
+      renderTab();
+      fireEvent.click(await openDelete());
+      const confirm = await screen.findByTestId('grant-package-delete-dialog-confirm-btn');
+      expect(confirm).toBeDisabled();
+      fireEvent.click(screen.getByTestId('grant-package-delete-dialog-reason-input-preset-0'));
+      type('grant-package-delete-dialog-typed-input', 'Launch');
+      await waitFor(() => expect(confirm).toBeEnabled());
+      fireEvent.click(confirm);
+      await waitFor(() =>
+        expect(deleteGrantPackage).toHaveBeenCalledWith('p1', expect.stringContaining('Created in error'))
+      );
+      await waitFor(() => expect(screen.queryByTestId('grant-package-delete-dialog')).toBeNull());
+    });
+
+    it('shows the server refusal beside Confirm and keeps the dialog open', async () => {
+      listOf([inactive]);
+      deleteGrantPackage.mockRejectedValue(new Error('This package is still referenced and cannot be deleted.'));
+      renderTab();
+      fireEvent.click(await openDelete());
+      fireEvent.click(await screen.findByTestId('grant-package-delete-dialog-reason-input-preset-0'));
+      type('grant-package-delete-dialog-typed-input', 'Launch');
+      const confirm = screen.getByTestId('grant-package-delete-dialog-confirm-btn');
+      await waitFor(() => expect(confirm).toBeEnabled());
+      fireEvent.click(confirm);
+      expect(await screen.findByTestId('grant-package-delete-dialog-hint')).toHaveTextContent(
+        'still referenced and cannot be deleted'
+      );
+      expect(screen.getByTestId('grant-package-delete-dialog')).toBeInTheDocument();
+    });
   });
 
   it('disables Create while the list is loading', async () => {

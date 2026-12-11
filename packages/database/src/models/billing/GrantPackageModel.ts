@@ -13,6 +13,9 @@ import {
   type IGrantPackageRepository,
 } from '@bike4mind/common';
 import { User } from '../auth/UserModel';
+import { RegistrationInvite } from '../auth/RegistrationInviteModel';
+import { PartnerSignupRule } from '../auth/PartnerSignupRuleModel';
+import { PackageInviterAssignment } from '../auth/PackageInviterAssignmentModel';
 
 const GrantPackageSchema = new Schema<IGrantPackage>(
   {
@@ -94,6 +97,14 @@ const toDocument = (doc: IGrantPackage & { _id: unknown }): IGrantPackageDocumen
   return { ...rest, id: String(_id) };
 };
 
+export interface GrantPackageReferenceCounts {
+  redemptions: number;
+  invites: number;
+  partnerRules: number;
+  assignments: number;
+  users: number;
+}
+
 export class GrantPackageRepository implements IGrantPackageRepository {
   async findById(id: string): Promise<IGrantPackageDocument | null> {
     if (!Types.ObjectId.isValid(id)) return null;
@@ -141,6 +152,40 @@ export class GrantPackageRepository implements IGrantPackageRepository {
     if (!Types.ObjectId.isValid(id)) return null;
     const doc = await GrantPackage.findByIdAndUpdate(id, { $set: patch }, { new: true, runValidators: true }).lean();
     return doc ? toDocument(doc) : null;
+  }
+
+  /** Everything that still points at the package. Revoked assignments and invites of any status count. */
+  async referenceCounts(id: string): Promise<GrantPackageReferenceCounts> {
+    const [redemptions, invites, partnerRules, assignments, users] = await Promise.all([
+      GrantPackageRedemption.countDocuments({ packageId: id }),
+      RegistrationInvite.countDocuments({ grantPackageId: id }),
+      PartnerSignupRule.countDocuments({ grantPackageId: id }),
+      PackageInviterAssignment.countDocuments({ grantPackageId: id }),
+      User.countDocuments({ grantPackageId: id }),
+    ]);
+    return { redemptions, invites, partnerRules, assignments, users };
+  }
+
+  /** Removes the package and its day counts only; the caller has checked `referenceCounts` first. */
+  async deletePackage(id: string): Promise<boolean> {
+    if (!Types.ObjectId.isValid(id)) return false;
+    const result = await GrantPackage.deleteOne({ _id: id });
+    if (result.deletedCount !== 1) return false;
+    await GrantPackageDayCount.deleteMany({ packageId: id });
+    return true;
+  }
+
+  /** Test teardown: the package plus every row that references it, and the stamp on users. */
+  async deletePackageCascade(id: string): Promise<boolean> {
+    if (!Types.ObjectId.isValid(id)) return false;
+    await Promise.all([
+      GrantPackageRedemption.deleteMany({ packageId: id }),
+      RegistrationInvite.deleteMany({ grantPackageId: id }),
+      PartnerSignupRule.deleteMany({ grantPackageId: id }),
+      PackageInviterAssignment.deleteMany({ grantPackageId: id }),
+      User.updateMany({ grantPackageId: id }, { $set: { grantPackageId: null } }, { runValidators: true }),
+    ]);
+    return this.deletePackage(id);
   }
 
   async reserveRedemption(packageId: string, userId: string, now: Date = new Date()): Promise<GrantPackageReservation> {

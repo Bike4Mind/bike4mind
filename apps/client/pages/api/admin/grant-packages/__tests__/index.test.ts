@@ -4,7 +4,14 @@ import { createMocks } from 'node-mocks-http';
 const { handlers, repo, audit, usageRepos } = vi.hoisted(() => ({
   handlers: {} as Record<string, (req: unknown, res: unknown) => unknown>,
   usageRepos: { usageByGrantPackage: vi.fn(), countByGrantPackage: vi.fn() },
-  repo: { listPackages: vi.fn(), create: vi.fn(), findById: vi.fn(), updatePackage: vi.fn() },
+  repo: {
+    listPackages: vi.fn(),
+    create: vi.fn(),
+    findById: vi.fn(),
+    updatePackage: vi.fn(),
+    referenceCounts: vi.fn(),
+    deletePackage: vi.fn(),
+  },
   audit: vi.fn(),
 }));
 
@@ -18,7 +25,7 @@ vi.mock('@server/middlewares/baseApi', () => ({
         return chain;
       },
     };
-    for (const method of ['get', 'post', 'patch']) {
+    for (const method of ['get', 'post', 'patch', 'delete']) {
       chain[method] = (fn: (req: unknown, res: unknown) => unknown) => {
         handlers[method] = async (req: unknown, res: unknown) => {
           for (const middleware of middlewares) middleware(req, res, () => undefined);
@@ -557,5 +564,76 @@ describe('/api/admin/grant-packages/[id] (PATCH)', () => {
       expect(res._getStatusCode()).toBe(200);
       expect(repo.updatePackage).toHaveBeenCalledWith('p1', { tags: ['Developer'] });
     });
+  });
+});
+
+describe('/api/admin/grant-packages/[id] (DELETE)', () => {
+  const stored = { id: 'p1', ...small, redeemedTotal: 0, capHits: 0, active: false, createdBy: 'admin-1' };
+  const none = { redemptions: 0, invites: 0, partnerRules: 0, assignments: 0, users: 0 };
+  const del = (over: { user?: unknown; body?: unknown } = {}) =>
+    makeReqRes('DELETE', { query: { id: 'p1' }, body: { reason: 'Created in error' }, ...over });
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    repo.findById.mockResolvedValue(stored);
+    repo.referenceCounts.mockResolvedValue(none);
+    repo.deletePackage.mockResolvedValue(true);
+  });
+
+  it('refuses a settings:manage delegate who is not a full admin', async () => {
+    const { req, res } = del({ user: DELEGATE });
+    await expect(handlers.delete(req, res)).rejects.toThrow();
+    expect(repo.deletePackage).not.toHaveBeenCalled();
+  });
+
+  it('requires a reason', async () => {
+    const { req, res } = del({ body: {} });
+    await expect(handlers.delete(req, res)).rejects.toMatchObject({ statusCode: 400 });
+    expect(repo.deletePackage).not.toHaveBeenCalled();
+  });
+
+  it('answers 404 for a missing package', async () => {
+    repo.findById.mockResolvedValue(null);
+    const { req, res } = del();
+    await expect(handlers.delete(req, res)).rejects.toMatchObject({ statusCode: 404 });
+  });
+
+  it('refuses an active package with GRANT_PACKAGE_ACTIVE', async () => {
+    repo.findById.mockResolvedValue({ ...stored, active: true });
+    const { req, res } = del();
+    await expect(handlers.delete(req, res)).rejects.toMatchObject({
+      statusCode: 409,
+      additionalInfo: { code: 'GRANT_PACKAGE_ACTIVE' },
+    });
+    expect(repo.deletePackage).not.toHaveBeenCalled();
+    expect(audit).not.toHaveBeenCalled();
+  });
+
+  it.each(Object.keys(none))('refuses a package with %s, reporting the counts', async key => {
+    const counts = { ...none, [key]: 3 };
+    repo.referenceCounts.mockResolvedValue(counts);
+    const { req, res } = del();
+    await expect(handlers.delete(req, res)).rejects.toMatchObject({
+      statusCode: 409,
+      additionalInfo: { code: 'GRANT_PACKAGE_IN_USE', counts },
+    });
+    expect(repo.deletePackage).not.toHaveBeenCalled();
+    expect(audit).not.toHaveBeenCalled();
+  });
+
+  it('deletes an unused inactive package and audits it with the snapshot', async () => {
+    const { req, res } = del();
+    await handlers.delete(req, res);
+    expect(res._getStatusCode()).toBe(200);
+    expect(repo.deletePackage).toHaveBeenCalledWith('p1');
+    expect(audit).toHaveBeenCalledWith(
+      req,
+      expect.objectContaining({
+        action: 'credits.grant_package.deleted',
+        target: expect.objectContaining({ id: 'p1', displayName: 'Launch' }),
+        reason: 'Created in error',
+        details: { package: stored },
+      })
+    );
   });
 });
