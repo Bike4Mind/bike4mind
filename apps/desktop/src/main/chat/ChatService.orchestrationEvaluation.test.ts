@@ -58,11 +58,31 @@ function receipt(requestId: string, modelId: string) {
   };
 }
 
+type SuiteTask = (typeof ORCHESTRATION_SUITE_V1.tasks)[number];
+/** Overrides one scripted reply; undefined falls through to the default script. */
+type Script = (request: { body: Wire; task: SuiteTask; directory: string; child: boolean }) => unknown;
+
+const toolUse = (name: string, args: unknown) => ({
+  type: 'tool_use',
+  tools: [{ id: `${name}-0`, name, arguments: JSON.stringify(args) }],
+});
+const writeSolution = (task: SuiteTask, directory: string) => ({
+  type: 'tool_use',
+  tools: Object.entries(task.referenceSolution).map(([path, content], index) => ({
+    id: `write-${index}`,
+    name: 'file_write',
+    arguments: JSON.stringify({ path: join(directory, path), content }),
+  })),
+});
+
 /**
  * A scripted server: arm A never writes, so every task fails;
  * arms B and C write the task's reference solution on a session's first request.
+ * With `spawn`, the parent's first request starts that many workers instead.
  */
-function scriptedServer(cells: readonly Cell[], spawn = false) {
+function scriptedServer(cells: readonly Cell[], options: { spawn?: number; script?: Script } = {}) {
+  const spawn = (options.spawn ?? 0) > 0;
+  const parents = new Map<string, string>();
   // Each cold cell gets a fresh fixture directory, so the n-th new directory is the n-th cell.
   const directories: string[] = [];
   const receipts: ReturnType<typeof receipt>[] = [];
@@ -97,20 +117,28 @@ function scriptedServer(cells: readonly Cell[], spawn = false) {
       setTimeout(() => {
         const directory = text.match(/Working directory[^\n]*?([^\s"\\]+\/project)/i)?.[1];
         if (directory && !directories.includes(directory)) directories.push(directory);
+        if (directory && !parents.has(directory)) parents.set(directory, body.sessionId);
         const cell = directory ? cells[directories.indexOf(directory)] : undefined;
         const task = ORCHESTRATION_SUITE_V1.tasks.find(candidate => candidate.id === cell?.task);
-        if (spawn && task && body.model === premium.id && !spawned.has(directory!)) {
+        const scripted =
+          directory && task
+            ? options.script?.({ body, task, directory, child: parents.get(directory) !== body.sessionId })
+            : undefined;
+        if (scripted !== undefined) stream.write(frame(scripted));
+        else if (spawn && task && body.model === premium.id && !spawned.has(directory!)) {
           spawned.add(directory!);
           stream.write(
             frame({
               type: 'tool_use',
-              tools: [
-                {
-                  id: 'spawn-0',
-                  name: 'session_spawn',
-                  arguments: JSON.stringify({ prompt: task.prompt, title: task.id, contract: task.contract }),
-                },
-              ],
+              tools: Array.from({ length: options.spawn! }, (_, index) => ({
+                id: `spawn-${index}`,
+                name: 'session_spawn',
+                arguments: JSON.stringify({
+                  prompt: task.prompt,
+                  title: `${task.id}-${index}`,
+                  contract: task.contract,
+                }),
+              })),
             })
           );
         } else if (
@@ -121,16 +149,7 @@ function scriptedServer(cells: readonly Cell[], spawn = false) {
           !wrote.has(body.sessionId)
         ) {
           wrote.add(body.sessionId);
-          stream.write(
-            frame({
-              type: 'tool_use',
-              tools: Object.entries(task.referenceSolution).map(([path, content], index) => ({
-                id: `write-${index}`,
-                name: 'file_write',
-                arguments: JSON.stringify({ path: join(directory, path), content }),
-              })),
-            })
-          );
+          stream.write(frame(writeSolution(task, directory)));
         } else stream.write(frame({ type: 'content', text: 'Done.' }));
         stream.end(frame('[DONE]'));
       }, 5);
@@ -163,6 +182,38 @@ const roots: string[] = [];
 afterEach(async () => {
   for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true });
 });
+
+/** Runs one arm over the whole suite against the scripted server and returns the saved run. */
+async function runArm(
+  arm: 'A' | 'B' | 'C',
+  server: { spawn?: number; script?: Script } = {},
+  settings: { maxWorkers?: number; maxEscalationsPerTask?: number } = {},
+  before?: (root: string, config: ReturnType<typeof evaluationConfigSchema.parse>, cells: Cell[]) => Promise<Cell[]>
+) {
+  const root = await mkdtemp(join(tmpdir(), 'b4m-orchestration-scenario-'));
+  roots.push(root);
+  const config = evaluationConfigSchema.parse({
+    version: 1,
+    suite: 'orchestration',
+    orchestration: {
+      premiumModelId: premium.id,
+      workerModelId: worker.id,
+      orchestrationArms: [arm],
+      temperatures: ['cold'],
+      spendCapUsd: EVALUATION_LIMITS.usd,
+      maxWorkers: 1,
+      ...settings,
+    },
+  });
+  let cells = evaluationCells(config.orchestration!, ORCHESTRATION_SUITE_V1.tasks);
+  if (before) cells = await before(root, config, cells);
+  const { auth, completions } = scriptedServer(cells, server);
+  await runOrchestrationEvaluation(auth, root, config, { quietMs: 50 });
+  const saved = JSON.parse(await readFile(join(root, 'results-orchestration.json'), 'utf8'));
+  expect(saved.status, JSON.stringify(saved).slice(0, 2000)).toBe('complete');
+  const [result] = saved.results.map((r: unknown) => orchestrationResultSchema.parse(r)) as OrchestrationResult[];
+  return { result, completions, report: buildOrchestrationReport([result]) };
+}
 
 describe('orchestration evaluation on scripted responses', () => {
   it('orchestrationDryRun: runs arms A/B/C over the whole suite and writes a sanitized report', async () => {
@@ -238,7 +289,7 @@ describe('orchestration evaluation on scripted responses', () => {
         },
       });
       const cells = evaluationCells(config.orchestration!, ORCHESTRATION_SUITE_V1.tasks);
-      const { auth, completions } = scriptedServer(cells, true);
+      const { auth, completions } = scriptedServer(cells, { spawn: 1 });
       await runOrchestrationEvaluation(auth, root, config, { quietMs: 50 });
       const saved = JSON.parse(await readFile(join(root, 'results-orchestration.json'), 'utf8'));
       expect(saved.status).toBe('complete');
@@ -250,6 +301,135 @@ describe('orchestration evaluation on scripted responses', () => {
       expect(report.breakdown.filter(row => row.role === 'parent').every(row => row.model === premium.id)).toBe(true);
       expect(report.cells[0].workerCount).toBeGreaterThan(0);
       if (arm === 'B') expect(completions.every(body => body.model === premium.id)).toBe(true);
+    },
+    120_000
+  );
+
+  it.each([1, 2])(
+    'refuses a worker spawn past maxWorkers=%i and counts only the started ones',
+    async maxWorkers => {
+      const { result, completions } = await runArm('C', { spawn: 3 }, { maxWorkers });
+      expect(result.outcomes.map(outcome => outcome.workerCount)).toEqual(
+        ORCHESTRATION_SUITE_V1.tasks.map(() => maxWorkers)
+      );
+      const workerSessions = new Set(completions.filter(body => body.model === worker.id).map(body => body.sessionId));
+      expect(workerSessions.size).toBe(maxWorkers * ORCHESTRATION_SUITE_V1.tasks.length);
+    },
+    120_000
+  );
+
+  it('does not accept a task on the model claim alone: a completed report without the files is rejected', async () => {
+    const reported = new Set<string>();
+    const { result, report } = await runArm('C', {
+      spawn: 1,
+      script: ({ body, task, child }) => {
+        if (!child) return undefined;
+        if (reported.has(body.sessionId)) return { type: 'content', text: 'All acceptance criteria are met.' };
+        reported.add(body.sessionId);
+        return toolUse('task_report', {
+          report: {
+            status: 'completed',
+            changedPaths: Object.keys(task.referenceSolution),
+            verification: task.contract.acceptanceCriteria.map(criterion => ({
+              criterion,
+              command: 'self-check',
+              outcome: 'passed',
+              evidence: 'Checked by reading the output.',
+            })),
+            unmetCriteria: [],
+            handoff: 'Every criterion holds.',
+          },
+        });
+      },
+    });
+    expect(reported.size).toBeGreaterThan(0);
+    for (const outcome of result.outcomes) {
+      const task = ORCHESTRATION_SUITE_V1.tasks.find(candidate => candidate.id === outcome.task)!;
+      expect(outcome.accepted, outcome.task).toBe(false);
+      expect(outcome.failures.length, outcome.task).toBeGreaterThan(0);
+      expect(outcome.retries, outcome.task).toBe(task.maxRepairs);
+    }
+    expect(result.attempts.some(attempt => attempt.kind === 'repair')).toBe(true);
+    expect(report.cells[0].accepted).toBe(0);
+    expect(report.cells[0].costPerAcceptedUsd).toBeNull();
+  }, 120_000);
+
+  it('resumes a stopped run at the next cell without replaying the interrupted one', async () => {
+    let interrupted: Cell | undefined;
+    const { result, completions } = await runArm('B', {}, {}, async (root, config, cells) => {
+      interrupted = cells[0];
+      await writeFile(
+        join(root, 'checkpoint-orchestration.json'),
+        JSON.stringify({
+          version: 1,
+          suiteRevision: ORCHESTRATION_SUITE_V1.suiteRevision,
+          config,
+          cellIndex: 0,
+          inFlight: true,
+          prefixes: {},
+          sessionOrdinals: {},
+          results: [],
+        })
+      );
+      return cells.slice(1);
+    });
+    const stopped = ORCHESTRATION_SUITE_V1.tasks.find(task => task.id === interrupted!.task)!;
+    expect(result.outcomes[0]).toMatchObject({
+      task: stopped.id,
+      accepted: false,
+      failures: ['interrupted-not-replayed'],
+    });
+    expect(result.attempts.some(attempt => attempt.task === stopped.id)).toBe(false);
+    for (const body of completions) expect(JSON.stringify(body.messages)).not.toContain(stopped.prompt);
+    expect(result.outcomes.slice(1).every(outcome => outcome.accepted)).toBe(true);
+    expect(result.outcomes).toHaveLength(ORCHESTRATION_SUITE_V1.tasks.length);
+  }, 120_000);
+
+  it.each(['B', 'C'] as const)(
+    'bounds arm %s worker escalation: within policy one upgrade, then the per-task limit denies',
+    async arm => {
+      const target = ORCHESTRATION_SUITE_V1.tasks[0].id;
+      const asked: string[] = [];
+      const { result, completions } = await runArm(
+        arm,
+        {
+          spawn: 1,
+          script: ({ body, task, child }) => {
+            if (!child || task.id !== target) return undefined;
+            // In arm C an upgraded attempt runs on the premium model and asks once more.
+            const decision = arm === 'C' && body.model === premium.id ? 'second' : 'first';
+            const key = `${body.sessionId}/${decision}`;
+            if (asked.includes(key)) return { type: 'content', text: 'Done.' };
+            asked.push(key);
+            return toolUse('task_report', {
+              report: {
+                status: 'escalation-requested',
+                reason: 'The task needs a stronger model.',
+                evidence: ['The first attempt could not resolve the rules.'],
+                decisionId: `${decision}-${body.sessionId}`,
+              },
+            });
+          },
+        },
+        { maxEscalationsPerTask: 1 }
+      );
+      const outcome = result.outcomes.find(entry => entry.task === target)!;
+      const childSessions = new Set(asked.map(entry => entry.split('/')[0]));
+      expect(childSessions.size).toBe(1);
+      const [child] = childSessions;
+      const upgradedTurns = completions.filter(body => body.sessionId === child && body.model === premium.id);
+      if (arm === 'C') {
+        // The upgraded attempt asked again and was denied at the per-task limit.
+        expect(asked).toEqual([`${child}/first`, `${child}/second`]);
+        expect(outcome.escalations).toBe(1);
+        expect(upgradedTurns.length).toBeGreaterThan(0);
+        expect(result.attempts.some(attempt => attempt.task === target && attempt.kind === 'escalation')).toBe(true);
+      } else {
+        // Arm B allows no escalation role, so the request is denied outright.
+        expect(asked).toEqual([`${child}/first`]);
+        expect(outcome.escalations).toBe(0);
+        expect(result.attempts.some(attempt => attempt.kind === 'escalation')).toBe(false);
+      }
     },
     120_000
   );
