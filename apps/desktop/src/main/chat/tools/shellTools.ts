@@ -43,6 +43,7 @@ import { commandShape, SHAPE_PLACEHOLDER } from './commandShape';
 import { impliedPushBranch } from './ownRepository';
 import {
   gitUnread,
+  networkNeed,
   networkReason,
   rememberSandboxPlan,
   guardOffered,
@@ -626,6 +627,8 @@ export async function shellApproval(
   // Recorded whether or not the sandbox setting is on, so nesting routing can be counted.
   const sandboxRoute: SandboxRoute | undefined =
     nesting !== null ? 'nesting' : needsNetwork ? (signingRisk ? 'signing' : 'network') : undefined;
+  // Classification only (design 4.6): launches are wired in a later step, so this changes no routing.
+  const networkProxyable = needsNetwork && !signingRisk && nesting === null && networkNeed(scan) === 'proxyable';
   const planned = {
     offered,
     guardable,
@@ -985,6 +988,7 @@ export async function shellApproval(
     ...(scriptCheckFailed || signingRisk || escape ? { allowOnce: true as const } : {}),
     ...(offered ? { sandboxed } : {}),
     ...(sandboxRoute ? { sandboxRoute } : {}),
+    ...(networkProxyable ? { networkProxyable: true as const } : {}),
     ...(byPart ? { byPart: true as const } : {}),
     ...(byPartWithRules ? { byPartWithRules: true as const } : {}),
     always: {

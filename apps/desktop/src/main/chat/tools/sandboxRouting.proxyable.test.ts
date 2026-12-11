@@ -1,0 +1,126 @@
+import { describe, expect, it } from 'vitest';
+import {
+  networkNeed,
+  networkReason,
+  nestingReason,
+  proxyRouting,
+  sandboxPlanFor,
+  type NetworkNeed,
+} from './sandboxRouting';
+import type { ShellScan } from './shellScan';
+
+const scanOf = (texts: string[], extra: Partial<ShellScan> = {}): ShellScan =>
+  ({
+    commands: texts.map(text => ({ text, always: text, coverable: true, words: text })),
+    directories: [],
+    ungranted: [],
+    envFiles: [],
+    outbound: [],
+    potentialOutbound: false,
+    sends: [],
+    readOnly: false,
+    writes: [],
+    writtenTrees: [],
+    ...extra,
+  }) as ShellScan;
+
+/** [command, routes outside on main (networkReason non-null), classification]. */
+const CORPUS: [string, boolean, NetworkNeed][] = [
+  ['curl https://example.com', true, 'proxyable'],
+  ['/usr/bin/curl -s https://example.com', true, 'proxyable'],
+  ['wget https://example.com/x', true, 'proxyable'],
+  ['gh pr view 12', true, 'proxyable'],
+  ['gh api repos/o/r', true, 'proxyable'],
+  ['gh run view 123', true, 'proxyable'],
+  ['gh run view 123 --job 9', true, 'proxyable'],
+  ['gh run view 123 --log', true, 'not-proxyable'],
+  ['gh run view 123 --log-failed', true, 'not-proxyable'],
+  ['gh run view 123 --job 9 --log', true, 'not-proxyable'],
+  ['gh run download 123', true, 'not-proxyable'],
+  ['gh -R o/r run download 123', true, 'not-proxyable'],
+  ['gh run view -R o/r 1 --log-failed', true, 'not-proxyable'],
+  ['gh -R o/r pr view 1', true, 'proxyable'],
+  ['git clone https://github.com/o/r.git', true, 'proxyable'],
+  ['git clone git@github.com:o/r.git', true, 'not-proxyable'],
+  ['git clone ssh://git@github.com/o/r.git', true, 'not-proxyable'],
+  ['git fetch origin', true, 'not-proxyable'],
+  ['git push', true, 'not-proxyable'],
+  ['git -C ../other pull', true, 'not-proxyable'],
+  ['git status', false, 'none'],
+  ['pnpm install', true, 'proxyable'],
+  ['pnpm --filter @scope/pkg add zod', true, 'proxyable'],
+  ['npm i left-pad', true, 'proxyable'],
+  ['env FOO=1 npx tsx x.ts', true, 'proxyable'],
+  ['yarn', true, 'proxyable'],
+  ['pip install requests', true, 'proxyable'],
+  ['cargo add serde', true, 'proxyable'],
+  ['pnpm test', false, 'none'],
+  ['ls -la', false, 'none'],
+  ['ssh host uptime', true, 'not-proxyable'],
+  ['scp a host:b', true, 'not-proxyable'],
+  ['nc -z host 22', true, 'not-proxyable'],
+  ['ping -c1 host', true, 'not-proxyable'],
+  ['docker ps', true, 'not-proxyable'],
+  ['podman run x', true, 'not-proxyable'],
+  ['aws s3 ls', true, 'not-proxyable'],
+  ['gcloud auth list', true, 'not-proxyable'],
+  ['kubectl get pods', true, 'not-proxyable'],
+  ['terraform plan', true, 'not-proxyable'],
+  ['./gradlew build', true, 'not-proxyable'],
+  ['mvn package', true, 'not-proxyable'],
+  ['curl https://x && ssh host ls', true, 'not-proxyable'],
+  ['curl https://x && aws s3 ls', true, 'not-proxyable'],
+  ['curl https://x && psql -h db', true, 'not-proxyable'],
+  ['curl https://x && pnpm install', true, 'proxyable'],
+  ['psql -h db', false, 'not-proxyable'],
+];
+
+describe('networkNeed corpus', () => {
+  it.each(CORPUS)('%s', (text, outsideOnMain, need) => {
+    const parts = text.split(' && ');
+    const scan = scanOf(parts);
+    expect(networkReason(scan) !== null).toBe(outsideOnMain);
+    expect(networkNeed(scan)).toBe(need);
+  });
+
+  it('classifies outbound reasons and a remote clone by their program', () => {
+    expect(networkNeed(scanOf(['x'], { outbound: ['curl --data'] }))).toBe('proxyable');
+    expect(networkNeed(scanOf(['x'], { outbound: ['rsync to a remote host'] }))).toBe('not-proxyable');
+    expect(networkNeed(scanOf(['x'], { remoteTree: true }))).toBe('not-proxyable');
+    expect(networkNeed(scanOf(['x'], { outbound: ['eval'] }))).toBe('none');
+  });
+});
+
+describe('plan and route are unchanged from main whatever the classification', () => {
+  const planOf = (text: string, signs: boolean) => {
+    const scan = scanOf(text.split(' && '));
+    const nesting = nestingReason(scan) !== null;
+    const needsNetwork = networkReason(scan) !== null || signs;
+    return sandboxPlanFor({ offered: true, guardable: true, leaves: false, routedOut: needsNetwork, nesting });
+  };
+
+  it.each(CORPUS)('%s', (text, outsideOnMain) => {
+    expect(planOf(text, false)).toBe(outsideOnMain ? 'guard' : 'full');
+  });
+
+  it('keeps signing and nesting on their own plans', () => {
+    expect(planOf('git commit -S -m x', true)).toBe('guard');
+    expect(planOf('xcodebuild build', false)).toBe('none');
+    expect(planOf('nix build', false)).toBe('none');
+  });
+});
+
+describe('proxyRouting', () => {
+  it.each<[NetworkNeed, boolean, boolean, string]>([
+    ['none', false, false, 'sandbox'],
+    ['none', true, true, 'sandbox'],
+    ['proxyable', true, true, 'proxy'],
+    ['proxyable', false, true, 'outside'],
+    ['proxyable', true, false, 'outside'],
+    ['proxyable', false, false, 'outside'],
+    ['not-proxyable', true, true, 'outside'],
+    ['not-proxyable', false, false, 'outside'],
+  ])('%s with preference %s and proxy %s is %s', (need, preference, proxyAvailable, expected) => {
+    expect(proxyRouting(need, { preference, proxyAvailable })).toBe(expected);
+  });
+});
