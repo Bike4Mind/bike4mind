@@ -29,6 +29,7 @@ Bike4Mind exposes two API surfaces - pick the one that fits your use case:
 ## API Sections
 
 - [Embeddings](./embeddings.md) - Discover models and create text vectors
+- [Migrate from /api/chat to /api/v1/turns](./migrate-chat-to-turns.md) - `POST /api/chat` is deprecated; move to streamed session turns before 2027-06-30
 
 - [**Authentication & Authorization**](./auth) - JWT tokens, permissions, and security
 - [**Core API Reference**](./reference) - Complete endpoint documentation
