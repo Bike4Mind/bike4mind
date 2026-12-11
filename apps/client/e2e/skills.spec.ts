@@ -530,6 +530,7 @@ test.describe('Skills API key scopes', () => {
       });
     } finally {
       if (listingId) await apiDeleteListing(request, owner.accessToken, listingId);
+      await apiDeleteAllSkills(request, owner.accessToken, owner.userId);
     }
   });
 });
