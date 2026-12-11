@@ -965,4 +965,73 @@ describe('ChatService approval record', () => {
       expect(entry.inputTruncated).toBeUndefined();
     });
   });
+  describe('names the deciding step for each part', () => {
+    it('logs one part per sub-command, folder and call, with no ids, text or paths', async () => {
+      await run('ask', 'touch a.txt && touch b.txt');
+      const { entry } = await askedAndLogged('c1');
+      const commands = entry.parts?.filter(part => part.kind === 'command') ?? [];
+      expect(commands).toHaveLength(entry.patterns?.length ?? -1);
+      const others = entry.parts?.filter(part => part.kind !== 'command') ?? [];
+      expect(entry.parts).toHaveLength((entry.patterns?.length ?? 0) + others.length);
+      expect(commands.every(part => part.step === 'mode' && part.verdict === 'ask')).toBe(true);
+      for (const part of entry.parts ?? []) {
+        expect(Object.keys(part).every(key => ['kind', 'step', 'effect', 'verdict'].includes(key))).toBe(true);
+      }
+    });
+
+    it('logs the parts of a call the mode let through unasked', async () => {
+      await run('full', 'touch made.txt');
+      await vi.waitUntil(() => logged.length === 1, { timeout: 5000, interval: 5 });
+      expect(logged[0].approval.asked).toBe(false);
+      expect(logged[0].parts?.every(part => part.verdict === 'allow')).toBe(true);
+    });
+
+    it('logs the ask rule as the deciding step of the part it held', async () => {
+      rules = ruleSet({ ask: ['Bash(touch:*)'] });
+      await run('auto', 'touch made.txt');
+      const { entry } = await askedAndLogged('c1');
+      expect(entry.parts?.some(part => part.step === 'ask-rule' && part.verdict === 'ask')).toBe(true);
+    });
+
+    it('puts the Your rule chip on a card an ask rule held', async () => {
+      rules = ruleSet({ ask: ['Bash(touch:*)'] });
+      await run('auto', 'touch made.txt');
+      const { card } = await askedAndLogged('c1');
+      expect(card.approvalWhy?.by).toBe('ask-rule');
+    });
+
+    it('puts the Always asks chip on a card held by the always-ask list, and offers no saved option', async () => {
+      await run('auto', 'cp notes.txt .claude/settings.json');
+      const { card } = await askedAndLogged('c1');
+      expect(card.approvalWhy?.by).toBe('floor');
+      expect(card.approvalRules).toBeUndefined();
+      expect(card.approvalProjectRules).toBeUndefined();
+    });
+
+    it('puts no chip on a card Ask mode alone raised', async () => {
+      await run('ask', 'touch made.txt');
+      const { card } = await askedAndLogged('c1');
+      expect(card.approvalWhy).toBeUndefined();
+    });
+
+    it('puts the Repeated call chip on the third identical call in Approve for me', async () => {
+      const created = await service.createSession();
+      await service.setApprovalMode(created.id, 'auto');
+      await service.send(created.id, 'go');
+      await vi.waitUntil(() => streams.length === 1, { timeout: 5000, interval: 5 });
+      streams[0].write(
+        frame({
+          type: 'tool_use',
+          tools: ['c1', 'c2', 'c3'].map(id => ({
+            id,
+            name: 'bash_execute',
+            arguments: JSON.stringify({ command: 'touch again.txt', cwd: root }),
+          })),
+        })
+      );
+      streams[0].write(frame('[DONE]'));
+      const { card } = await askedAndLogged('c3');
+      expect(card.approvalWhy?.by).toBe('loop');
+    });
+  });
 });

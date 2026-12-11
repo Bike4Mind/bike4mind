@@ -217,11 +217,10 @@ export interface ChatToolCall {
   /** Set with `approvalId` when main will honour only an allow-once, so the card offers no "always". */
   approvalOnceOnly?: boolean;
   /**
-   * Set with `approvalId` when the card asks for a reason the user may not expect: a hard-floor
-   * stop (`floor`), a verdict recorded by an approval check (`judge`), or a check that could not or would
-   * no longer rate the call (`unchecked`). `reason` is one sentence, ready to display.
+   * Set with `approvalId` when a step beyond the approval mode raised the card, named by the step
+   * that decided (`ChatApprovalWhyBy`). `reason` is one sentence, ready to display.
    */
-  approvalWhy?: { by: 'judge' | 'floor' | 'unchecked'; reason: string };
+  approvalWhy?: { by: ChatApprovalWhyBy; reason: string };
   /**
    * Set with `approvalId` when the gate asks about this call in every mode because it acts as the
    * signed-in user (`askInFull`). Only the full app card may answer it, never the menu bar.
@@ -1545,6 +1544,15 @@ export type ChatSessionMode = 'chat' | 'code' | 'studio';
  * Changed by the user in the renderer and nowhere else. No tool, no MCP server and no model
  * output can raise it; see ChatService.setApprovalMode and HostContext.
  */
+/**
+ * The step that raised an approval card, one chip each: the always-ask list and irreversible calls
+ * (`floor`), a rule of the user's (`ask-rule`), a repeated call (`loop`), a run outside the sandbox
+ * (`escape`) and a signed-in site (`identity`) in Approve for me. The first three are steps of the
+ * kernel (main/chat/permissions/decide.ts DecisionStep), the last two its effects settled at the
+ * `mode` step; permissions/approvalWhy.ts checks the values against both.
+ */
+export type ChatApprovalWhyBy = 'floor' | 'ask-rule' | 'loop' | 'escape' | 'identity';
+
 export type ChatApprovalMode = 'ask' | 'auto' | 'full';
 
 /** The Settings switch for running shell commands in the macOS sandbox; `available` is false off macOS. */
