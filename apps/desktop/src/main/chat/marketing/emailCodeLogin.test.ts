@@ -4,6 +4,7 @@ import {
   CODE_CLOCK_SKEW_MS,
   CODE_POLL_INTERVAL_MS,
   DEFAULT_CODE_WAIT_MS,
+  LOGIN_NAVIGATE_ATTEMPTS,
   PAGE_POLL_INTERVAL_MS,
   performEmailCodeLogin,
   type EmailCodeLoginInput,
@@ -390,6 +391,39 @@ describe('performEmailCodeLogin', () => {
     expect(harness.page.navigate).toHaveBeenCalledTimes(1);
     expect(harness.page.fill).toHaveBeenNthCalledWith(1, '2', EMAIL);
     expect(harness.page.fill).toHaveBeenLastCalledWith('5', CODE);
+  });
+
+  it('loads the login page again when the first load times out while the dev server compiles it', async () => {
+    const harness = setup({ deliver: codeMail() });
+    vi.mocked(harness.page.navigate).mockRejectedValueOnce(
+      new Error(`${APP_URL}/login did not respond within 30 s, so loading was stopped.`)
+    );
+
+    await performEmailCodeLogin(harness.page, harness.input);
+
+    expect(harness.page.navigate).toHaveBeenCalledTimes(2);
+    expect(harness.page.fill).toHaveBeenLastCalledWith('5', CODE);
+  });
+
+  it('gives up after the last timed-out load of the login page', async () => {
+    const harness = setup({ deliver: codeMail() });
+    const timeout = new Error(`${APP_URL}/login did not respond within 30 s, so loading was stopped.`);
+    vi.mocked(harness.page.navigate).mockRejectedValue(timeout);
+
+    const error = await failureOf(performEmailCodeLogin(harness.page, harness.input));
+
+    expect(error.message).toContain('did not respond within 30 s');
+    expect(harness.page.navigate).toHaveBeenCalledTimes(LOGIN_NAVIGATE_ATTEMPTS);
+    expect(harness.page.fill).not.toHaveBeenCalled();
+  });
+
+  it('does not retry a login page that failed to load for another reason', async () => {
+    const harness = setup({ deliver: codeMail() });
+    vi.mocked(harness.page.navigate).mockRejectedValue(new Error('ERR_CONNECTION_REFUSED'));
+
+    await failureOf(performEmailCodeLogin(harness.page, harness.input));
+
+    expect(harness.page.navigate).toHaveBeenCalledTimes(1);
   });
 
   it('types nothing when the login page sends a signed-in browser on and it cannot sign out', async () => {

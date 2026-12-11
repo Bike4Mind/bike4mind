@@ -9,6 +9,8 @@ export const DEFAULT_CODE_WAIT_MS = 120_000;
 export const CODE_POLL_INTERVAL_MS = 1500;
 /** How long the login page may take to show its email field, in ms, when the caller sets none; a dev server compiles the route first. */
 export const DEFAULT_PAGE_READY_MS = 90_000;
+/** Loads of the login page that may time out while a dev server compiles it, before sign-in gives up. */
+export const LOGIN_NAVIGATE_ATTEMPTS = 3;
 /** Wait between snapshots while a page is not ready, in ms. */
 export const PAGE_POLL_INTERVAL_MS = 1500;
 /** How much visible text an error quotes from a page that never showed its field. */
@@ -302,11 +304,28 @@ function assertOnLoginPath(url: string, loginUrl: string): void {
  * whatever text field is there; so the app's site data is cleared first and every run signs in fresh.
  * A page that cannot clear it must at least still be on the login path.
  */
-async function openLoginPage(page: BrowserPage, loginUrl: string): Promise<void> {
+async function openLoginPage(page: BrowserPage, loginUrl: string, signal: AbortSignal): Promise<void> {
   if (page.clearSiteData) await page.clearSiteData(new URL(loginUrl).origin);
-  await page.navigate(loginUrl);
+  await navigateWhileCompiling(page, loginUrl, signal);
   await page.settle(LOGIN_SETTLE_MS);
   if (!page.clearSiteData && sameOrigin(page.currentUrl(), loginUrl)) assertOnLoginPath(page.currentUrl(), loginUrl);
+}
+
+/**
+ * A dev server compiles a route on its first request, which can outlast one page load's timeout
+ * (BrowserManager's NAVIGATION_TIMEOUT_MS); the compile keeps going, so loading again succeeds.
+ * Only that timeout is retried: any other failure means the page is not coming.
+ */
+async function navigateWhileCompiling(page: BrowserPage, loginUrl: string, signal: AbortSignal): Promise<void> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      await page.navigate(loginUrl);
+      return;
+    } catch (error) {
+      const timedOut = error instanceof Error && error.message.includes('did not respond within');
+      if (!timedOut || attempt >= LOGIN_NAVIGATE_ATTEMPTS || signal.aborted) throw error;
+    }
+  }
 }
 
 function withoutSecrets(error: unknown, secrets: readonly string[]): unknown {
@@ -349,7 +368,7 @@ async function signInWithCode(
   const existing = await mailbox.messagesTo(email, signal);
   signal.throwIfAborted();
 
-  await openLoginPage(page, loginUrl);
+  await openLoginPage(page, loginUrl, signal);
   const { found: emailField } = await waitOnApp(page, input, loginUrl, {
     what: 'email field',
     find: inputs => inputs.find(action => USER_INPUT_TYPES.has(action.inputType ?? '')),
