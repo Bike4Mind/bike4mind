@@ -233,6 +233,12 @@ describe('SystemPromptEditor', () => {
       expect(options.at(-1)).toBe('acme_retired');
     });
 
+    it('keeps the voice category, which the core options do not list', async () => {
+      const options = await categoryOptions('voice');
+      expect(options.at(-1)).toBe('voice');
+      expect(options.filter(label => label === 'voice')).toHaveLength(1);
+    });
+
     it('adds no extra option for a core category', async () => {
       const options = await categoryOptions('system');
       expect(options.filter(label => label === 'system')).toEqual([]);

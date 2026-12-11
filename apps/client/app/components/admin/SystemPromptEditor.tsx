@@ -106,12 +106,17 @@ const CATEGORY_FILTER = 'prompt-category';
 const SOURCE_FILTER = 'prompt-source';
 const STATUS_FILTER = 'prompt-status';
 
-// A prompt saved under a category whose contributing package is not installed keeps that category
-// as an option, so opening it in the editor does not blank or silently change it.
+// Must match the core <Option>s of the category Select, which lists every core category but voice.
+const LISTED_CORE_CATEGORIES: readonly string[] = Object.values(AdminSystemPromptCategory).filter(
+  value => value !== AdminSystemPromptCategory.VOICE
+);
+
+// A prompt saved under a category the Select does not list (voice, or one whose contributing package
+// is not installed) keeps it as an option, so opening it in the editor does not blank or change it.
 function isUnlistedCategory(category: string): boolean {
   return (
     category !== '' &&
-    !(Object.values(AdminSystemPromptCategory) as string[]).includes(category) &&
+    !LISTED_CORE_CATEGORIES.includes(category) &&
     !contributedSystemPromptCategories().some(c => c.value === category)
   );
 }

@@ -984,9 +984,13 @@ function generateToolStringMap(packages, { key, file, typeName, exportName }) {
 // Admin system prompt categories (b4mContributions.systemPromptCategories, `{ "<value>": "Label" }`),
 // registered by server-utils' lib/systemPrompts/registerContributedSystemPromptCategories.ts. The value
 // and label rules must stay in sync with registerSystemPromptCategories in @bike4mind/common, which
-// also drops a value a core category already uses.
+// also skips a value a core category already uses (not checked here: a package may still contribute
+// one while core lists it).
 const SYSTEM_PROMPT_CATEGORY_VALUE_RE = /^[a-z][a-z0-9_]{0,63}$/;
 const SYSTEM_PROMPT_CATEGORY_LABEL_MAX = 60;
+// GRANT_LABEL_RE plus no format characters (bidi overrides included).
+const SYSTEM_PROMPT_CATEGORY_LABEL_RE =
+  /^[^\s\p{Cc}\p{Cf}\p{Zl}\p{Zp}](?:[^\p{Cc}\p{Cf}\p{Zl}\p{Zp}]*[^\s\p{Cc}\p{Cf}\p{Zl}\p{Zp}])?$/u;
 
 function generateSystemPromptCategories(packages) {
   const outPath = join(SERVER_UTILS_GENERATED_DIR, 'premiumSystemPromptCategories.generated.ts');
@@ -1008,7 +1012,7 @@ function generateSystemPromptCategories(packages) {
       if (
         typeof label !== 'string' ||
         label.length > SYSTEM_PROMPT_CATEGORY_LABEL_MAX ||
-        !GRANT_LABEL_RE.test(label)
+        !SYSTEM_PROMPT_CATEGORY_LABEL_RE.test(label)
       ) {
         fail(
           pkg,

@@ -83,17 +83,23 @@ export interface SystemPromptCategoryContribution {
 
 export interface SystemPromptCategoriesRegistration {
   registered: string[];
-  /** Values a core category already uses; the core category is kept. */
+  /** Values a core category already uses; the core category is kept and the entry adds nothing. */
   coreCollisions: string[];
   /** Values an earlier contribution already registered; the first one is kept. */
   duplicates: string[];
-  /** Entries that are not objects, have a malformed value, or a label that is not one trimmed line. */
+  /**
+   * Entries that are not objects, have a malformed value, or a label that is not one trimmed line,
+   * each described by its quoted value (cut to 64 characters) or its type when it has no string value.
+   */
   rejected: string[];
 }
 
 const SYSTEM_PROMPT_CATEGORY_VALUE_RE = /^[a-z][a-z0-9_]{0,63}$/;
 const SYSTEM_PROMPT_CATEGORY_LABEL_MAX = 60;
-const SYSTEM_PROMPT_CATEGORY_LABEL_RE = /^\S(?:[^\p{Cc}\p{Zl}\p{Zp}]*\S)?$/u;
+// One line with no leading or trailing whitespace and no control or format characters (bidi overrides
+// included). Mirrored in apps/client/scripts/generate-premium-glue.mjs; keep the two in sync.
+const SYSTEM_PROMPT_CATEGORY_LABEL_RE =
+  /^[^\s\p{Cc}\p{Cf}\p{Zl}\p{Zp}](?:[^\p{Cc}\p{Cf}\p{Zl}\p{Zp}]*[^\s\p{Cc}\p{Cf}\p{Zl}\p{Zp}])?$/u;
 const RESERVED_CATEGORY_VALUES = new Set(['__proto__', 'constructor', 'prototype']);
 const CORE_CATEGORY_VALUES = new Set<string>(Object.values(AdminSystemPromptCategory));
 
@@ -112,6 +118,14 @@ function isUsableCategory(entry: unknown): entry is SystemPromptCategoryContribu
   );
 }
 
+function describeRejectedCategory(entry: unknown): string {
+  if (entry === null) return 'null entry';
+  if (typeof entry !== 'object') return `${typeof entry} entry`;
+  const { value } = entry as { value?: unknown };
+  if (typeof value === 'string') return JSON.stringify(value.slice(0, 64));
+  return `${value === null ? 'null' : typeof value} value`;
+}
+
 /** Adds contributed categories. Never replaces a core or an already contributed one. */
 export function registerSystemPromptCategories(
   entries: readonly SystemPromptCategoryContribution[]
@@ -124,8 +138,7 @@ export function registerSystemPromptCategories(
   };
   for (const entry of entries) {
     if (!isUsableCategory(entry)) {
-      const value = (entry as { value?: unknown } | null)?.value;
-      result.rejected.push(String(value));
+      result.rejected.push(describeRejectedCategory(entry));
     } else if (CORE_CATEGORY_VALUES.has(entry.value)) {
       result.coreCollisions.push(entry.value);
     } else if (contributedCategories.has(entry.value)) {

@@ -93,6 +93,7 @@ describe('generateSystemPromptCategories', () => {
     ['an empty value', { '': 'Acme' }],
     ['a reserved value', { constructor: 'Acme' }],
     ['a label with a newline', { acme_ops: 'Acme\nOps' }],
+    ['a label with a bidi override', { acme_ops: 'Acme \u202eOps' }],
     ['an empty label', { acme_ops: '' }],
     ['a label over 60 characters', { acme_ops: 'a'.repeat(61) }],
     ['a non-string label', { acme_ops: 1 }],
