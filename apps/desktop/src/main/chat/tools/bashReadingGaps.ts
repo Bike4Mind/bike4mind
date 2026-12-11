@@ -12,9 +12,20 @@ function escaped(source: string, index: number): boolean {
   return run % 2 === 1;
 }
 
+/** Characters that a line continuation beside them may join into a substitution or expansion. */
+const JOINS_EXPANSION = new Set(['$', '(', '{', '`']);
+
+/** Whether the unescaped backslash at `at` ends its line, and a character beside it could join into an expansion. */
+function continuationJoins(source: string, at: number): boolean {
+  const newline = source.startsWith('\r\n', at + 1) ? at + 2 : at + 1;
+  if (source[newline] !== '\n') return false;
+  return JOINS_EXPANSION.has(source[at - 1] ?? '') || JOINS_EXPANSION.has(source[newline + 1] ?? '');
+}
+
 /**
  * Whether an unquoted here-doc's body holds what bash runs or expands but the parse misreads: a backtick
- * substitution, kept as text, or an arithmetic expansion `$((`, read as a command. The body is the text from the
+ * substitution, kept as text; an arithmetic expansion `$((`, read as a command; or a line continuation beside `$`,
+ * `(`, `{` or a backtick, which bash removes first and so may join into a substitution (`$\<newline>(cmd)`). The body is the text from the
  * line after the delimiter's to the closing line, read from the source: the parser can misplace a body line that
  * starts with a backslash, so its `heredoc_body` node is not relied on.
  */
@@ -28,6 +39,7 @@ function heredocBodyMisread(redirect: Node, source: string): boolean {
   for (let at = lineEnd + 1; at < end; at++) {
     if (escaped(source, at)) continue;
     if (source[at] === '`' || source.startsWith('$((', at)) return true;
+    if (source[at] === '\\' && continuationJoins(source, at)) return true;
   }
   return false;
 }
