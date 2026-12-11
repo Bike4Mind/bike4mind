@@ -41,6 +41,26 @@ const repoRelativePathSchema = z
     'Must be a path inside the repo (relative, no "..")'
   );
 
+// A track the user owns, beside the brand file: resolved against its folder and never allowed to climb out of it.
+const brandFolderAudioPathSchema = z
+  .string()
+  .min(1)
+  .max(300)
+  .refine(
+    value => !value.startsWith('/') && !/^[a-zA-Z]:[\\/]/.test(value) && !value.split(/[\\/]/).includes('..'),
+    'Must be a path inside the brand file folder (relative, no "..")'
+  )
+  .refine(value => /\.(mp3|wav|m4a|aac|ogg|flac)$/i.test(value), 'Must be an mp3, wav, m4a, aac, ogg or flac file');
+
+/**
+ * The bed under every cut. `file` is a track the user owns; `generate` makes one through the B4M music API on the
+ * first run that needs it and reuses it after that. Absent means no music.
+ */
+const musicSchema = z.union([
+  z.strictObject({ file: brandFolderAudioPathSchema }),
+  z.strictObject({ generate: z.literal(true), prompt: z.string().trim().min(1).max(500).optional() }),
+]);
+
 // Strict subset of isLocalUrl in apps/desktop/src/shared/browserUrl.ts (common cannot import Desktop); keep in sync.
 const isLocalBrandUrl = (value: string): boolean => {
   try {
@@ -144,7 +164,9 @@ export const ProductBrandFrontmatterSchema = z.strictObject({
   login: loginSchema,
   seed: z.strictObject({ command: commandSchema }),
   cadence: z.strictObject({ maxDraftsPerDay: z.number().int().min(0).max(10) }).optional(),
+  music: musicSchema.optional(),
 });
 
 export type ProductBrandFrontmatter = z.infer<typeof ProductBrandFrontmatterSchema>;
+export type ProductBrandMusic = z.infer<typeof musicSchema>;
 export type ProductLoginMailbox = z.infer<typeof mailboxSchema>;

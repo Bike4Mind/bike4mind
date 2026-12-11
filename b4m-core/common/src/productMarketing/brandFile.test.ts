@@ -204,4 +204,39 @@ describe('ProductBrandFrontmatterSchema', () => {
       expect(parseLogin({ ...emailCode, path: '//evil.example.com/login' }).success).toBe(false);
     });
   });
+
+  describe('music', () => {
+    const parseMusic = (music: unknown) => ProductBrandFrontmatterSchema.safeParse({ ...minimal, music });
+
+    it('is optional, so a brand file without it still parses and has no music', () => {
+      expect(ProductBrandFrontmatterSchema.parse(minimal).music).toBeUndefined();
+    });
+
+    it('accepts a track beside the brand file', () => {
+      expect(parseMusic({ file: 'music/bed.mp3' }).data?.music).toEqual({ file: 'music/bed.mp3' });
+      expect(parseMusic({ file: 'Bed.WAV' }).success).toBe(true);
+    });
+
+    it('refuses a track outside the brand folder or that is not audio', () => {
+      for (const file of ['../bed.mp3', '/Users/me/bed.mp3', 'C:\\bed.mp3', 'a/../../bed.mp3', 'bed.txt', '']) {
+        expect(parseMusic({ file }).success).toBe(false);
+      }
+    });
+
+    it('accepts a generated bed with or without a prompt', () => {
+      expect(parseMusic({ generate: true }).data?.music).toEqual({ generate: true });
+      expect(parseMusic({ generate: true, prompt: ' calm synth ' }).data?.music).toEqual({
+        generate: true,
+        prompt: 'calm synth',
+      });
+    });
+
+    it('refuses generate: false, a blank prompt, both shapes at once and unknown keys', () => {
+      expect(parseMusic({ generate: false }).success).toBe(false);
+      expect(parseMusic({ generate: true, prompt: '  ' }).success).toBe(false);
+      expect(parseMusic({ generate: true, file: 'bed.mp3' }).success).toBe(false);
+      expect(parseMusic({ file: 'bed.mp3', gain: 0.5 }).success).toBe(false);
+      expect(parseMusic({}).success).toBe(false);
+    });
+  });
 });
