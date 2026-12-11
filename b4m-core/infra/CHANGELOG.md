@@ -348,6 +348,6 @@
 
 - pin fab-file chunk/vectorize SQS subscribers to batch size 1
 
-- namespace external instance-service env/secrets under OPTIHASHI_*
+- namespace external instance-service env/secrets under a dedicated prefix
 
 - pin single-record SQS subscribers to batch size 1
