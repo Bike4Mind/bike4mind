@@ -1670,4 +1670,33 @@ export const MessageDataToClient = z.discriminatedUnion('action', [
   LowConfidenceCompletionAction,
   ReconnectResultAction,
 ]);
-export type IMessageDataToClient = z.infer<typeof MessageDataToClient>;
+
+/**
+ * Type-level extension point for server-to-client websocket actions. A package that sends its own
+ * action adds it through declaration merging, e.g. `declare module '@bike4mind/common' { interface
+ * ServerToClientActionExtensions { my_action: IMyAction } }`, where `IMyAction` has `action: 'my_action'`.
+ * The runtime `MessageDataToClient` schema stays core-only.
+ */
+export interface ServerToClientActionExtensions {}
+
+type CoreMessageDataToClient = z.infer<typeof MessageDataToClient>;
+
+// Drops an extension that reuses a core action name (the core shape wins), whose key is an index
+// signature rather than one action name (it would admit every name, core ones included), or whose
+// value does not carry its own key as `action`.
+type AdmittedActionKey<K> = K extends string
+  ? {} extends Record<K, true>
+    ? never
+    : K extends CoreMessageDataToClient['action']
+      ? never
+      : K
+  : never;
+
+type AdmittedActionExtensions<E> = {
+  [K in keyof E as AdmittedActionKey<K>]: E[K] extends { action: K } ? E[K] : never;
+};
+
+export type MessageDataToClientWith<E> =
+  CoreMessageDataToClient | AdmittedActionExtensions<E>[keyof AdmittedActionExtensions<E>];
+
+export type IMessageDataToClient = MessageDataToClientWith<ServerToClientActionExtensions>;
