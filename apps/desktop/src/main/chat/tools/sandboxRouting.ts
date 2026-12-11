@@ -3,7 +3,7 @@ import { basename } from 'node:path';
 import { wslLocation } from '../../wsl/wslPath';
 import { sandboxAvailable } from './sandbox';
 import type { SandboxDenial } from './sandboxDenials';
-import type { ShellScan } from './shellScan';
+import { scanNotFullyRead, type ShellScan } from './shellScan';
 import type { ToolContext } from './types';
 
 /**
@@ -149,6 +149,7 @@ const WRAPPER_VALUE_FLAGS = new Set(['-u', '--unset', '-C', '--chdir', '-P', '-n
  * reads `push` and `pnpm --filter web add zod` reads `add`. The `--flag=value` form is one word already.
  */
 const VALUE_OPTIONS = new Map<string, ReadonlySet<string>>([
+  ['gh', new Set(['-R', '--repo'])],
   ['git', new Set(['-C', '-c', '--git-dir', '--work-tree', '--namespace', '--exec-path'])],
   ['npm', new Set(['--prefix', '-w', '--workspace'])],
   ['pnpm', new Set(['-C', '--dir', '-F', '--filter', '--workspace-dir'])],
@@ -188,6 +189,132 @@ export function networkReason(scan: ShellScan): string | null {
     if (reason) return reason;
   }
   return null;
+}
+
+/**
+ * Network programs that cannot run through the sandbox proxy (design 4.6): raw or non-HTTP clients, daemons
+ * reached over a socket the profile does not allow, tools whose credentials live in guarded folders, and JVM
+ * tools that ignore the proxy variables. Database CLIs are listed so a call that mixes one with a proxyable
+ * program is not mistaken for proxyable; on their own they are not network programs today and stay inside.
+ */
+const NOT_PROXYABLE_PROGRAMS = new Set([
+  'aws',
+  'az',
+  'cqlsh',
+  'dig',
+  'docker',
+  'ftp',
+  'gcloud',
+  'gradle',
+  'gradlew',
+  'gsutil',
+  'helm',
+  'host',
+  'kubectl',
+  'mariadb',
+  'mongodump',
+  'mongorestore',
+  'mongosh',
+  'mvn',
+  'mysql',
+  'mysqldump',
+  'nc',
+  'ncat',
+  'netcat',
+  'nslookup',
+  'ping',
+  'ping6',
+  'podman',
+  'psql',
+  'pg_dump',
+  'pg_restore',
+  'pulumi',
+  'redis-cli',
+  'rsync',
+  'scp',
+  'sftp',
+  'socat',
+  'ssh',
+  'telnet',
+  'terraform',
+  'tofu',
+  'traceroute',
+  'whois',
+]);
+
+/** `gh run` forms whose bodies come from per-run storage hosts that no exact allowlist entry covers. */
+const GH_RUN_LOG_FLAGS = new Set(['--log', '--log-failed']);
+
+/** How a call's network parts could run: `none` when it has no network part. */
+export type NetworkNeed = 'none' | 'proxyable' | 'not-proxyable';
+
+function isGitRemoteOverHttps(args: readonly string[]): boolean {
+  const sshLike = (arg: string) =>
+    /^ssh:\/\//i.test(arg) || /^[\w.-]+@[\w.-]+:/.test(arg) || /^[\w.-]+\.[\w.-]+:(?!\/\/)/.test(arg);
+  return args.some(arg => /^https?:\/\//i.test(arg)) && !args.some(sshLike);
+}
+
+/** Whether one simple command's network use can go through the proxy; only called for a network part. */
+function commandProxyable(program: string, args: readonly string[]): boolean {
+  if (NOT_PROXYABLE_PROGRAMS.has(program)) return false;
+  // Git over ssh stays outside in this step; a remote that is not spelled as an https URL may be ssh.
+  if (program === 'git') return isGitRemoteOverHttps(args);
+  if (program === 'gh') {
+    if (subcommandOf('gh', args) !== 'run') return true;
+    const afterRun = args.slice(args.indexOf('run') + 1);
+    const action = subcommandOf('gh', afterRun);
+    if (action === 'download') return false;
+    return !(action === 'view' && afterRun.some(arg => GH_RUN_LOG_FLAGS.has(arg)));
+  }
+  return true;
+}
+
+/**
+ * Whether the network parts of `scan` all go through the sandbox proxy. Classification only: a call is never
+ * routed differently because of it unless `proxyRouting` says the preference and the proxy allow it.
+ */
+export function networkNeed(scan: ShellScan): NetworkNeed {
+  let any = false;
+  let unreadCode = false;
+  for (const reason of scan.outbound) {
+    if (!sendsOverNetwork(reason)) {
+      // `eval`, `bash -c`, a script piped to a shell: code the scan cannot read.
+      unreadCode = true;
+      continue;
+    }
+    any = true;
+    const program = basename(reason.split(/\s+/)[0] ?? '');
+    if (NOT_PROXYABLE_PROGRAMS.has(program) || program === 'git') return 'not-proxyable';
+  }
+  if (scan.remoteTree) return 'not-proxyable';
+  for (const entry of scan.commands) {
+    const parsed = programOf(entry.text);
+    if (!parsed) continue;
+    const networked = commandNetworkReason(entry.text) !== null || NOT_PROXYABLE_PROGRAMS.has(parsed.program);
+    if (!networked) continue;
+    any = true;
+    if (!commandProxyable(parsed.program, parsed.args)) return 'not-proxyable';
+  }
+  if (!any) return 'none';
+  // The always-ask checks cover only the parts the scan reads, so an unread part could do what they would stop.
+  const unread = unreadCode || scanNotFullyRead(scan) || gitUnread(scan);
+  return unread ? 'not-proxyable' : 'proxyable';
+}
+
+/** What the routing order of design 4.6 decides for a call that is not nesting and does not sign. */
+export type NetworkRouting = 'outside' | 'proxy' | 'sandbox';
+
+/**
+ * Steps 3 to 6 of the routing order. A proxyable call gets the full profile with the proxy only when the
+ * `sandboxNetwork` preference is on AND the proxy is available; otherwise it routes outside as it always has.
+ */
+export function proxyRouting(
+  need: NetworkNeed,
+  gate: { preference: boolean; proxyAvailable: boolean }
+): NetworkRouting {
+  if (need === 'none') return 'sandbox';
+  if (need === 'proxyable' && gate.preference && gate.proxyAvailable) return 'proxy';
+  return 'outside';
 }
 
 /**

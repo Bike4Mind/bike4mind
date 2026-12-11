@@ -10,6 +10,7 @@ import {
   inUngrantedDistro,
   scanWritesUnread,
   scanShell,
+  scanUnchecked,
   SYSTEM_DISTRO,
   UNNAMED_DISTRO,
   WSL_MANAGEMENT,
@@ -45,6 +46,7 @@ import { impliedPushBranch } from './ownRepository';
 import {
   containsUnreadWrites,
   gitUnread,
+  networkNeed,
   networkReason,
   rememberSandboxPlan,
   guardOffered,
@@ -631,6 +633,8 @@ export async function shellApproval(
   // Recorded whether or not the sandbox setting is on, so nesting routing can be counted.
   const sandboxRoute: SandboxRoute | undefined =
     nesting !== null ? 'nesting' : needsNetwork ? (signingRisk ? 'signing' : 'network') : undefined;
+  // Classification only (design 4.6): launches are wired in a later step, so this changes no routing.
+  const networkProxyable = needsNetwork && !signingRisk && nesting === null && networkNeed(scan) === 'proxyable';
   const planned = {
     offered,
     guardable,
@@ -690,10 +694,7 @@ export async function shellApproval(
     (scan.unread === true && !scan.commands.some(entry => entry.refsMovedOnly)) ||
     scan.commands.some(entry => entry.unread && !entry.refsMovedOnly);
   const opaque = gitUnlisted.length > 0 || unfollowable;
-  const unchecked =
-    scan.unread === true ||
-    scan.unreadScript === true ||
-    scan.commands.some(entry => entry.unread || entry.gitUnlisted);
+  const unchecked = scanUnchecked(scan);
   // The scan cannot rule out a protected write in what it cannot follow, but the command's own words can name one.
   const uncheckedSettingsWrite =
     (unchecked || scan.unreadCode === true) && !scan.readOnly && namesSettingsPlace(command);
@@ -997,6 +998,7 @@ export async function shellApproval(
     ...(scriptCheckFailed || signingRisk || escape ? { allowOnce: true as const } : {}),
     ...(offered ? { sandboxed } : {}),
     ...(sandboxRoute ? { sandboxRoute } : {}),
+    ...(networkProxyable ? { networkProxyable: true as const } : {}),
     ...(byPart ? { byPart: true as const } : {}),
     ...(byPartWithRules ? { byPartWithRules: true as const } : {}),
     always: {

@@ -21,7 +21,7 @@ function runLookup(labelCommand: string) {
 
 describe('preview gate label lookup', () => {
   it('accepts a deployed preview when more labels arrive after the matching label', () => {
-    const result = runLookup("printf 'preview-deployed\\n'\nsleep 0.05\nprintf 'preview-stale\\nreview:ongoing\\n'");
+    const result = runLookup("printf 'preview-deployed\\n'\nsleep 0.05\nprintf 'ci:running\\nreview:ongoing\\n'");
     expect(result.status, result.stderr).toBe(0);
     expect(result.stdout).toContain('Gate satisfied');
   });
@@ -29,7 +29,21 @@ describe('preview gate label lookup', () => {
   it('does not accept other labels as a deployed preview', () => {
     const result = runLookup("printf 'preview-stale\\nreview:ongoing\\n'");
     expect(result.status, result.stderr).toBe(1);
+    expect(result.stdout).not.toContain('Preview stale');
     expect(result.stdout).not.toContain('Gate satisfied');
+  });
+
+  it('rejects a deployed preview that is stale', () => {
+    const result = runLookup("printf 'preview-deployed\\nreview:ongoing\\npreview-stale\\n'");
+    expect(result.status, result.stderr).toBe(1);
+    expect(result.stdout).toContain('Preview stale');
+    expect(result.stdout).not.toContain('Gate satisfied');
+  });
+
+  it('lets skip-preview waive a stale preview', () => {
+    const result = runLookup("printf 'preview-deployed\\npreview-stale\\nskip-preview\\n'");
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stdout).toContain('Gate satisfied without a preview deploy');
   });
 
   it('accepts the skip-preview label without a deployed preview', () => {

@@ -261,6 +261,33 @@ const OPERAND_WRITERS: ReadonlyMap<string, { valueOptions: readonly string[]; fi
 const SHELL_PROGRAM = /^(ba|z|da|k|mk)?sh$/;
 const STARTUP_FILE_OPTION = /^--(rcfile|init-file)(=|$)/;
 
+/**
+ * Whether the scan could not follow some part of the call: a path or program decided by something it cannot read,
+ * a script it gave up on, or a git form it does not list. Approvals use this as `unchecked`; later facts of this
+ * kind belong here, not at the call sites.
+ */
+export function scanUnchecked(scan: ShellScan): boolean {
+  return (
+    scan.unread === true || scan.unreadScript === true || scan.commands.some(entry => entry.unread || entry.gitUnlisted)
+  );
+}
+
+/**
+ * `scanUnchecked` plus the facts that leave what runs unread without being an "unread" part: words after a
+ * redirect, a part that runs code the scan cannot read, and a git program path it could not place. Fail-closed
+ * callers (sandbox routing) use this; a null scan is not fully read.
+ */
+export function scanNotFullyRead(scan: ShellScan | null): boolean {
+  if (scan === null) return true;
+  return (
+    scanUnchecked(scan) ||
+    scan.argumentsAfterRedirect === true ||
+    scan.gitPathUnplaced === true ||
+    scan.unreadCode === true ||
+    scan.commands.some(entry => entry.opaque !== undefined)
+  );
+}
+
 const CHANGES_DIRECTORY = new Set(['cd', 'chdir', 'pushd', 'popd']);
 const COPIES = new Set(['cp', 'mv', 'install', 'ln', 'rsync', 'scp']);
 // The short flag may close a cluster (`-fsSLo`, `-qO`); curl's `-O` names no path, so case matters.

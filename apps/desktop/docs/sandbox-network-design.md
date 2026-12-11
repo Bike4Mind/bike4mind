@@ -213,7 +213,7 @@ proxyable" routes outside exactly as today. The routing tables are applied in th
 4. **Mixed:** a call with both proxyable and not-proxyable network parts is handled as step 3. It
    routes outside and keeps the protected-locations profile.
 5. **Proxyable:** a call whose network parts are all proxyable runs under the full profile with
-   the proxy.
+   the proxy. Any unread part: not proxyable (no network route).
 6. **No network:** runs under the full profile. Unchanged.
 
 Not proxyable:
