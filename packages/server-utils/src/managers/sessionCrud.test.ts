@@ -151,6 +151,7 @@ const mockAbility = (canResult: boolean): Ability =>
 
 const logger = { log: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() } as unknown as Logger;
 const user = { id: 'user-1' } as unknown as IUserDocument;
+const EXISTING_ID = '0123456789abcdef01234567';
 const allowAbility = mockAbility(true);
 
 describe('sessionCrud', () => {
@@ -167,23 +168,23 @@ describe('sessionCrud', () => {
 
   describe('getOrCreateSession', () => {
     it('fetches an accessible existing session via an access-scoped lookup (owner/share/org)', async () => {
-      SessionModelMock.findOne.mockResolvedValueOnce({ id: 'existing', name: 'Existing' });
+      SessionModelMock.findOne.mockResolvedValueOnce({ id: EXISTING_ID, name: 'Existing' });
 
-      const result = await getOrCreateSession({ sessionId: 'existing', user, ability: allowAbility, logger });
+      const result = await getOrCreateSession({ sessionId: EXISTING_ID, user, ability: allowAbility, logger });
 
       expect(result.wasCreated).toBe(false);
-      expect(result.sessionId).toBe('existing');
+      expect(result.sessionId).toBe(EXISTING_ID);
       // access-scoped: filtered by _id AND accessibleBy(), never a bare findById
-      expect(SessionModelMock.findOne).toHaveBeenCalledWith(expect.objectContaining({ _id: 'existing' }));
+      expect(SessionModelMock.findOne).toHaveBeenCalledWith(expect.objectContaining({ _id: EXISTING_ID }));
       expect(sessionRepoFindById).not.toHaveBeenCalled();
       expect(notifySessionCreated).not.toHaveBeenCalled();
       expect(logSessionCreatedEvent).not.toHaveBeenCalled();
     });
 
     it('scopes the lookup with the update verb, so a read-only share cannot continue the session', async () => {
-      SessionModelMock.findOne.mockResolvedValueOnce({ id: 'existing', name: 'Existing' });
+      SessionModelMock.findOne.mockResolvedValueOnce({ id: EXISTING_ID, name: 'Existing' });
 
-      await getOrCreateSession({ sessionId: 'existing', user, ability: allowAbility, logger });
+      await getOrCreateSession({ sessionId: EXISTING_ID, user, ability: allowAbility, logger });
 
       // Quests are appended to this session and the retry path clears an existing quest's reply,
       // so `read` here would let a read-only share mutate the owner's notebook.
@@ -196,8 +197,21 @@ describe('sessionCrud', () => {
       // so a caller cannot distinguish "not yours" from "does not exist")
       SessionModelMock.findOne.mockResolvedValueOnce(null);
       await expect(
-        getOrCreateSession({ sessionId: 'someone-elses', user, ability: allowAbility, logger })
+        getOrCreateSession({ sessionId: '0123456789abcdef01234568', user, ability: allowAbility, logger })
       ).rejects.toThrow('Session not found');
+    });
+
+    it('treats a non-ObjectId sessionId (an optimistic placeholder) as a miss without looking it up', async () => {
+      await expect(
+        getOrCreateSession({
+          sessionId: 'optimistic-session-2f1c9a7e-1b2d-4c3e-8f4a-5b6c7d8e9f0a',
+          user,
+          ability: allowAbility,
+          logger,
+        })
+      ).rejects.toThrow('Session not found');
+      expect(SessionModelMock.findOne).not.toHaveBeenCalled();
+      expect(createSessionService).not.toHaveBeenCalled();
     });
 
     it('falls back to an owner-only lookup when no ability is supplied (e.g. the Slack path)', async () => {
@@ -299,12 +313,12 @@ describe('sessionCrud', () => {
     });
 
     it('persists only the new fabFileIds onto an existing session, add-only and without project propagation', async () => {
-      SessionModelMock.findOne.mockResolvedValueOnce({ id: 'existing', knowledgeIds: ['a'] });
-      const updated = { id: 'existing', knowledgeIds: ['a', 'b'] };
+      SessionModelMock.findOne.mockResolvedValueOnce({ id: EXISTING_ID, knowledgeIds: ['a'] });
+      const updated = { id: EXISTING_ID, knowledgeIds: ['a', 'b'] };
       updateSessionService.mockResolvedValueOnce(updated);
 
       const result = await getOrCreateSession({
-        sessionId: 'existing',
+        sessionId: EXISTING_ID,
         fabFileIds: ['a', 'b'],
         persistFabFileIds: true,
         user,
@@ -317,7 +331,7 @@ describe('sessionCrud', () => {
       expect(calledUser).toBe(user);
       // Only the delta, add-only: a full list built from this read would undo a detach landing before the write.
       expect(params).toEqual({
-        id: 'existing',
+        id: EXISTING_ID,
         knowledgeIds: ['b'],
         knowledgeIdsMode: 'add',
         propagateToProjects: false,
@@ -326,17 +340,17 @@ describe('sessionCrud', () => {
     });
 
     it('does not write when fabFileIds adds nothing or is omitted', async () => {
-      SessionModelMock.findOne.mockResolvedValueOnce({ id: 'existing', knowledgeIds: ['a'] });
+      SessionModelMock.findOne.mockResolvedValueOnce({ id: EXISTING_ID, knowledgeIds: ['a'] });
       await getOrCreateSession({
-        sessionId: 'existing',
+        sessionId: EXISTING_ID,
         fabFileIds: ['a'],
         persistFabFileIds: true,
         user,
         ability: allowAbility,
         logger,
       });
-      SessionModelMock.findOne.mockResolvedValueOnce({ id: 'existing', knowledgeIds: ['a'] });
-      await getOrCreateSession({ sessionId: 'existing', user, ability: allowAbility, logger });
+      SessionModelMock.findOne.mockResolvedValueOnce({ id: EXISTING_ID, knowledgeIds: ['a'] });
+      await getOrCreateSession({ sessionId: EXISTING_ID, user, ability: allowAbility, logger });
 
       expect(updateSessionService).not.toHaveBeenCalled();
     });
@@ -358,11 +372,11 @@ describe('sessionCrud', () => {
     });
 
     it('keeps images per-turn and stores a repeated id once', async () => {
-      SessionModelMock.findOne.mockResolvedValueOnce({ id: 'existing', knowledgeIds: ['a'] });
-      updateSessionService.mockResolvedValueOnce({ id: 'existing' });
+      SessionModelMock.findOne.mockResolvedValueOnce({ id: EXISTING_ID, knowledgeIds: ['a'] });
+      updateSessionService.mockResolvedValueOnce({ id: EXISTING_ID });
 
       await getOrCreateSession({
-        sessionId: 'existing',
+        sessionId: EXISTING_ID,
         fabFileIds: ['b', 'img-1', 'b'],
         persistFabFileIds: true,
         user,
@@ -372,7 +386,7 @@ describe('sessionCrud', () => {
 
       expect(fabFileFindMetadataByIds).toHaveBeenCalledWith(['b', 'img-1']);
       expect(updateSessionService.mock.calls[0][1]).toEqual({
-        id: 'existing',
+        id: EXISTING_ID,
         knowledgeIds: ['b'],
         knowledgeIdsMode: 'add',
         propagateToProjects: false,
@@ -380,11 +394,11 @@ describe('sessionCrud', () => {
     });
 
     it('does not write when the new ids are only images or unknown files', async () => {
-      const existing = { id: 'existing', knowledgeIds: [] };
+      const existing = { id: EXISTING_ID, knowledgeIds: [] };
       SessionModelMock.findOne.mockResolvedValueOnce(existing);
 
       const result = await getOrCreateSession({
-        sessionId: 'existing',
+        sessionId: EXISTING_ID,
         fabFileIds: ['img-1', 'gone-1'],
         persistFabFileIds: true,
         user,
@@ -397,12 +411,12 @@ describe('sessionCrud', () => {
     });
 
     it('keeps the resolved session when the persist fails, so the turn still runs', async () => {
-      const existing = { id: 'existing', knowledgeIds: [] };
+      const existing = { id: EXISTING_ID, knowledgeIds: [] };
       SessionModelMock.findOne.mockResolvedValueOnce(existing);
       updateSessionService.mockRejectedValueOnce(new Error('Session not found'));
 
       const result = await getOrCreateSession({
-        sessionId: 'existing',
+        sessionId: EXISTING_ID,
         fabFileIds: ['f1'],
         persistFabFileIds: true,
         user,
@@ -426,21 +440,21 @@ describe('sessionCrud', () => {
     });
 
     it('does not persist fabFileIds without the flag (a stale tab must not re-add a removed file)', async () => {
-      SessionModelMock.findOne.mockResolvedValueOnce({ id: 'existing', knowledgeIds: [] });
+      SessionModelMock.findOne.mockResolvedValueOnce({ id: EXISTING_ID, knowledgeIds: [] });
 
-      await getOrCreateSession({ sessionId: 'existing', fabFileIds: ['doc-x'], user, ability: allowAbility, logger });
+      await getOrCreateSession({ sessionId: EXISTING_ID, fabFileIds: ['doc-x'], user, ability: allowAbility, logger });
 
       expect(fabFileFindMetadataByIds).not.toHaveBeenCalled();
       expect(updateSessionService).not.toHaveBeenCalled();
     });
 
     it('keeps the resolved session when the metadata lookup fails', async () => {
-      const existing = { id: 'existing', knowledgeIds: [] };
+      const existing = { id: EXISTING_ID, knowledgeIds: [] };
       SessionModelMock.findOne.mockResolvedValueOnce(existing);
       fabFileFindMetadataByIds.mockRejectedValueOnce(new Error('db'));
 
       const result = await getOrCreateSession({
-        sessionId: 'existing',
+        sessionId: EXISTING_ID,
         fabFileIds: ['f1'],
         persistFabFileIds: true,
         user,
@@ -450,11 +464,11 @@ describe('sessionCrud', () => {
 
       expect(result.session).toBe(existing);
       expect(updateSessionService).not.toHaveBeenCalled();
-      expect(logger.warn).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ sessionId: 'existing' }));
+      expect(logger.warn).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ sessionId: EXISTING_ID }));
     });
 
     it('keeps request order, skips soft-deleted files, and stores a mixed-case duplicate once', async () => {
-      SessionModelMock.findOne.mockResolvedValueOnce({ id: 'existing', knowledgeIds: ['ab'] });
+      SessionModelMock.findOne.mockResolvedValueOnce({ id: EXISTING_ID, knowledgeIds: ['ab'] });
       // The repository returns rows in its own order and includes soft-deleted ones.
       fabFileFindMetadataByIds.mockResolvedValueOnce({
         data: [
@@ -464,10 +478,10 @@ describe('sessionCrud', () => {
         ],
         hasMore: false,
       });
-      updateSessionService.mockResolvedValueOnce({ id: 'existing' });
+      updateSessionService.mockResolvedValueOnce({ id: EXISTING_ID });
 
       await getOrCreateSession({
-        sessionId: 'existing',
+        sessionId: EXISTING_ID,
         fabFileIds: ['BB', 'bb', 'AB', 'del', 'aa'],
         persistFabFileIds: true,
         user,
@@ -480,15 +494,15 @@ describe('sessionCrud', () => {
     });
 
     it('warns when the new ids exceed the metadata cap', async () => {
-      SessionModelMock.findOne.mockResolvedValueOnce({ id: 'existing', knowledgeIds: [] });
+      SessionModelMock.findOne.mockResolvedValueOnce({ id: EXISTING_ID, knowledgeIds: [] });
       fabFileFindMetadataByIds.mockResolvedValueOnce({
         data: [{ id: 'f1', mimeType: 'application/pdf' }],
         hasMore: true,
       });
-      updateSessionService.mockResolvedValueOnce({ id: 'existing' });
+      updateSessionService.mockResolvedValueOnce({ id: EXISTING_ID });
 
       await getOrCreateSession({
-        sessionId: 'existing',
+        sessionId: EXISTING_ID,
         fabFileIds: ['f1', 'f2'],
         persistFabFileIds: true,
         user,
@@ -496,7 +510,7 @@ describe('sessionCrud', () => {
         logger,
       });
 
-      expect(logger.warn).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ sessionId: 'existing' }));
+      expect(logger.warn).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ sessionId: EXISTING_ID }));
       expect(updateSessionService.mock.calls[0][1].knowledgeIds).toEqual(['f1']);
     });
 

@@ -15,6 +15,7 @@ import { projectRepository } from '@bike4mind/database/models/content/ProjectMod
 import { User, IUserObject, userRepository } from '@bike4mind/database/models/auth/UserModel';
 import type mongoose from 'mongoose';
 import { NotFoundError } from '../utils/errors';
+import { isValidObjectId } from '../utils/objectId';
 import { getFilesStorage } from '../utils/storage/index';
 import {
   Permission,
@@ -250,11 +251,14 @@ export async function getOrCreateSession(params: GetOrCreateSessionParams): Prom
     // one (e.g. the Slack path), fall back to owner-only.
     // A miss (not found OR no access) falls through to the NotFoundError below - a 404 that
     // does not distinguish the two, matching orgAccess's anti-enumeration behavior.
+    // A non-ObjectId id (e.g. a client's optimistic placeholder) is a miss, as in the repository branch.
     session = ability
-      ? await Session.findOne({
-          _id: reqSessionId,
-          ...accessibleBy(ability, Permission.update).ofType(SessionModel),
-        })
+      ? isValidObjectId(reqSessionId)
+        ? await Session.findOne({
+            _id: reqSessionId,
+            ...accessibleBy(ability, Permission.update).ofType(SessionModel),
+          })
+        : null
       : await sessionRepository.findByIdAndUserId(reqSessionId, userId);
 
     // Persist the notebook-scope files this turn adds - otherwise a file rides this turn only (later
