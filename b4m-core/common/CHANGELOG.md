@@ -3298,7 +3298,7 @@ grant rows`, which is a UI plus a scoped revoke endpoint rather than a backfill 
 
 - [#2070](https://github.com/Bike4Mind/bike4mind/pull/2070) [`83a6254`](https://github.com/Bike4Mind/bike4mind/commit/83a625434a791a0bbbbcd38ddb93d3a20db23160) Thanks [@onoya](https://github.com/onoya)! - expose structured tool payloads to API callers
 
-- [#2134](https://github.com/Bike4Mind/bike4mind/pull/2134) [`dde7b36`](https://github.com/Bike4Mind/bike4mind/commit/dde7b365998accc4f97ff0475df46d00b477e019) Thanks [@onoya](https://github.com/onoya)! - add OptiHashi API-key scopes and a staged scope rollout
+- [#2134](https://github.com/Bike4Mind/bike4mind/pull/2134) [`dde7b36`](https://github.com/Bike4Mind/bike4mind/commit/dde7b365998accc4f97ff0475df46d00b477e019) Thanks [@onoya](https://github.com/onoya)! - add premium-feature API-key scopes and a staged scope rollout
 
 ### Patch Changes
 
@@ -3482,7 +3482,7 @@ grant rows`, which is a UI plus a scoped revoke endpoint rather than a backfill 
 
 - [#613](https://github.com/Bike4Mind/bike4mind/pull/613) [`ebed878`](https://github.com/Bike4Mind/bike4mind/commit/ebed87812a188eda01788349489e33956f1de44a) Thanks [@ktdejesus](https://github.com/ktdejesus)! - margin tolerance bands, filters, adaptive layout, pricing history change log
 
-- [#614](https://github.com/Bike4Mind/bike4mind/pull/614) [`19abb8c`](https://github.com/Bike4Mind/bike4mind/commit/19abb8c2662979fc4d0648dabfa7364ca6cdb81e) Thanks [@ken-b4m](https://github.com/ken-b4m)! - add EnableHardwareCompute dark-ship flag for OptiHashi
+- [#614](https://github.com/Bike4Mind/bike4mind/pull/614) [`19abb8c`](https://github.com/Bike4Mind/bike4mind/commit/19abb8c2662979fc4d0648dabfa7364ca6cdb81e) Thanks [@ken-b4m](https://github.com/ken-b4m)! - add EnableHardwareCompute dark-ship flag for a premium feature
 
 - [#622](https://github.com/Bike4Mind/bike4mind/pull/622) [`40a35ea`](https://github.com/Bike4Mind/bike4mind/commit/40a35ea7f4c530fdbcbc99cf9bee771762b2da96) Thanks [@onoya](https://github.com/onoya)! - expose per-org usage dashboards to org owner/manager
 
@@ -3542,7 +3542,7 @@ grant rows`, which is a UI plus a scoped revoke endpoint rather than a backfill 
 
 - [#799](https://github.com/Bike4Mind/bike4mind/pull/799) [`ab05d21`](https://github.com/Bike4Mind/bike4mind/commit/ab05d2112dbb61f124ff37227b40c92b667ee1d1) Thanks [@maconard](https://github.com/maconard)! - qwen3.5 default local models, qwen2.5-coder for artifacts, and Ollama thinking detection
 
-- [#801](https://github.com/Bike4Mind/bike4mind/pull/801) [`9023927`](https://github.com/Bike4Mind/bike4mind/commit/90239272090b220c0356b2b84f525316b1dcafb9) Thanks [@ken-b4m](https://github.com/ken-b4m)! - add optihashi_cost_chargeup generic-deduct reason
+- [#801](https://github.com/Bike4Mind/bike4mind/pull/801) [`9023927`](https://github.com/Bike4Mind/bike4mind/commit/90239272090b220c0356b2b84f525316b1dcafb9) Thanks [@ken-b4m](https://github.com/ken-b4m)! - add a premium-feature cost chargeup generic-deduct reason
 
 - [#859](https://github.com/Bike4Mind/bike4mind/pull/859) [`a392018`](https://github.com/Bike4Mind/bike4mind/commit/a3920185ffd1a31c1f1c228b24011ea4d58926bd) Thanks [@onoya](https://github.com/onoya)! - typed Zod response schemas at the boundary (respond helper + User)
 
@@ -3709,7 +3709,7 @@ grant rows`, which is a UI plus a scoped revoke endpoint rather than a backfill 
 
 - org-scoped triage connections with per-org isolation
 
-- add EnableHybridCompute dark-ship flag for OptiHashi
+- add EnableHybridCompute dark-ship flag for a premium feature
 
 - per-API-key usage breakdown on the org dashboard (M4)
 
