@@ -3,10 +3,11 @@
  * Used by the navigate_view LLM tool to suggest contextual navigation.
  */
 
-import { OPTI_SURFACE } from '../surfaces';
+import { CORE_WORKSPACE_SURFACES, OPTI_SURFACE, type WorkspaceSurfaceTable } from '../surfaces';
 
 export type NavigationType = 'route' | 'tab' | 'action';
-export type ViewSection = 'opti' | 'admin' | 'global';
+// A contributed workspace view files under its surface id, so the section is open-ended.
+export type ViewSection = 'opti' | 'admin' | 'global' | (string & {});
 
 export interface NavigableView {
   /** Unique key like "opti.scheduling", "admin.users" */
@@ -1332,15 +1333,18 @@ export const VIEW_REGISTRY: NavigableView[] = [
 
 // --- Contributed views ---
 //
-// An extension package adds admin pages here instead of editing VIEW_REGISTRY. Registration is a side
+// An extension package adds views here instead of editing VIEW_REGISTRY. Registration is a side
 // effect of importing the generated contribution module (@bike4mind/server-utils:
 // premiumNavigableViews.generated.ts, via navigation/registerContributedViews.ts), so a process that
-// skips that import sees only the static registry. A contributed view is an admin-only route under a
-// reserved path, and the limits below bound what the set can add to the admin prompt.
+// skips that import sees only the static registry. A contributed view is either an admin-only route
+// under a reserved path, or a non-admin view of a registered workspace (under its route prefix, or an
+// action the workspace handles). The limits below bound what each kind can add to the prompt.
 
 export const CONTRIBUTED_ADMIN_VIEW_PATH_PREFIX = '/admin/ext/';
 export const CONTRIBUTED_VIEW_ID_PREFIX = 'admin.ext.';
 export const MAX_CONTRIBUTED_VIEWS = 8;
+export const MAX_CONTRIBUTED_WORKSPACE_VIEWS = 32;
+export const MAX_CONTRIBUTED_WORKSPACE_VIEW_KEYWORDS = 8;
 export const MAX_CONTRIBUTED_VIEW_ID_LENGTH = 60;
 export const MAX_CONTRIBUTED_VIEW_LABEL_LENGTH = 60;
 export const MAX_CONTRIBUTED_VIEW_DESCRIPTION_LENGTH = 160;
@@ -1349,7 +1353,9 @@ export const MAX_CONTRIBUTED_VIEW_KEYWORD_LENGTH = 30;
 
 const contributedViews = new Map<string, NavigableView>();
 
-const CONTRIBUTED_VIEW_ID_PATTERN = /^admin\.ext\.[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*$/;
+const VIEW_ID_SEGMENTS = '[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*';
+const CONTRIBUTED_VIEW_ID_PATTERN = new RegExp(`^admin\\.ext\\.${VIEW_ID_SEGMENTS}$`);
+const ACTION_TARGET_PATTERN = new RegExp(`^${VIEW_ID_SEGMENTS}$`);
 // `%` and `\` are rejected with `..` so an encoded or backslash dot segment cannot leave the prefix.
 // eslint-disable-next-line no-control-regex -- rejecting control characters is the point
 const UNSAFE_TARGET_PATTERN = /[$?#%\\\s\u0000-\u001f\u007f-\u009f]|\.\./;
@@ -1362,8 +1368,8 @@ export interface ContributedViewsRegistration {
   /** Ids an earlier contribution already registered; the first one is kept. */
   duplicates: string[];
   /**
-   * Entries that are not objects, break a field rule (id, section, navigation type, admin flag, target,
-   * label, description or keywords), reuse a static view id, or arrive past the cap.
+   * Entries that are not objects, break a field rule (id, section, surface, navigation type, admin flag,
+   * target, label, description or keywords), reuse a static view id, or arrive past their kind's cap.
    */
   rejected: string[];
 }
@@ -1378,37 +1384,72 @@ function isBoundedLine(value: unknown, max: number, mustBeTrimmed: boolean): val
   );
 }
 
-function isValidContributedView(view: unknown): view is NavigableView {
-  if (typeof view !== 'object' || view === null || Array.isArray(view)) return false;
-  const { id, section, navigationType, requiresAdmin, target, label, description, keywords } = view as Record<
+const escapeRegExp = (value: string): string => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+type ContributedViewKind = 'admin' | 'workspace';
+
+/** Which kind of contributed view `view` is, or null when it breaks a rule of either kind. */
+function contributedViewKind(view: unknown, surfaces: WorkspaceSurfaceTable): ContributedViewKind | null {
+  if (typeof view !== 'object' || view === null || Array.isArray(view)) return null;
+  const { id, section, navigationType, requiresAdmin, target, label, description, keywords, surface } = view as Record<
     string,
     unknown
   >;
-  return (
+  const sharedRulesHold =
     typeof id === 'string' &&
     id.length <= MAX_CONTRIBUTED_VIEW_ID_LENGTH &&
-    CONTRIBUTED_VIEW_ID_PATTERN.test(id) &&
     !VIEW_REGISTRY.some(v => v.id === id) &&
-    section === 'admin' &&
-    navigationType === 'route' &&
-    requiresAdmin === true &&
     typeof target === 'string' &&
-    target.startsWith(CONTRIBUTED_ADMIN_VIEW_PATH_PREFIX) &&
-    target.length > CONTRIBUTED_ADMIN_VIEW_PATH_PREFIX.length &&
     !UNSAFE_TARGET_PATTERN.test(target) &&
     isBoundedLine(label, MAX_CONTRIBUTED_VIEW_LABEL_LENGTH, true) &&
     isBoundedLine(description, MAX_CONTRIBUTED_VIEW_DESCRIPTION_LENGTH, false) &&
     Array.isArray(keywords) &&
-    keywords.length <= MAX_CONTRIBUTED_VIEW_KEYWORDS &&
-    keywords.every(keyword => isBoundedLine(keyword, MAX_CONTRIBUTED_VIEW_KEYWORD_LENGTH, false))
-  );
+    keywords.every(keyword => isBoundedLine(keyword, MAX_CONTRIBUTED_VIEW_KEYWORD_LENGTH, false));
+  if (!sharedRulesHold) return null;
+
+  if (id.startsWith(CONTRIBUTED_VIEW_ID_PREFIX)) {
+    const isAdminView =
+      CONTRIBUTED_VIEW_ID_PATTERN.test(id) &&
+      section === 'admin' &&
+      navigationType === 'route' &&
+      requiresAdmin === true &&
+      target.startsWith(CONTRIBUTED_ADMIN_VIEW_PATH_PREFIX) &&
+      target.length > CONTRIBUTED_ADMIN_VIEW_PATH_PREFIX.length &&
+      keywords.length <= MAX_CONTRIBUTED_VIEW_KEYWORDS;
+    return isAdminView ? 'admin' : null;
+  }
+
+  const workspace = typeof surface === 'string' ? surfaces.find(entry => entry.id === surface) : undefined;
+  if (
+    !workspace?.id ||
+    section !== workspace.id ||
+    (requiresAdmin !== undefined && requiresAdmin !== false) ||
+    keywords.length > MAX_CONTRIBUTED_WORKSPACE_VIEW_KEYWORDS ||
+    !new RegExp(`^${escapeRegExp(workspace.id)}\\.${VIEW_ID_SEGMENTS}$`).test(id)
+  ) {
+    return null;
+  }
+  const { routePrefix } = workspace;
+  const targetFits =
+    navigationType === 'route'
+      ? target === routePrefix || target.startsWith(`${routePrefix}/`)
+      : navigationType === 'action' && ACTION_TARGET_PATTERN.test(target);
+  return targetFits ? 'workspace' : null;
 }
 
-/** Adds contributed views. Never replaces an existing view. */
-export function registerContributedViews(views: readonly NavigableView[]): ContributedViewsRegistration {
+/**
+ * Adds contributed views. Never replaces an existing view. `surfaces` is the registered workspace
+ * table; a workspace view whose surface is not in it is rejected, so core's default table (main list
+ * only) accepts admin views alone.
+ */
+export function registerContributedViews(
+  views: readonly NavigableView[],
+  surfaces: WorkspaceSurfaceTable = CORE_WORKSPACE_SURFACES
+): ContributedViewsRegistration {
   const result: ContributedViewsRegistration = { registered: [], duplicates: [], rejected: [] };
   for (const view of views) {
-    if (!isValidContributedView(view)) {
+    const kind = contributedViewKind(view, surfaces);
+    if (!kind) {
       const id = (view as { id?: unknown } | null | undefined)?.id;
       result.rejected.push(typeof id === 'string' ? id : '(no id)');
       continue;
@@ -1417,7 +1458,12 @@ export function registerContributedViews(views: readonly NavigableView[]): Contr
     if (existing) {
       // The same module can be evaluated by more than one entrypoint; that is not a clash.
       if (existing !== view) result.duplicates.push(view.id);
-    } else if (contributedViews.size >= MAX_CONTRIBUTED_VIEWS) {
+      continue;
+    }
+    // Admin views are the only contributed views with requiresAdmin set, so it splits the two caps.
+    const isAdmin = kind === 'admin';
+    const sameKind = [...contributedViews.values()].filter(v => (v.requiresAdmin === true) === isAdmin).length;
+    if (sameKind >= (isAdmin ? MAX_CONTRIBUTED_VIEWS : MAX_CONTRIBUTED_WORKSPACE_VIEWS)) {
       result.rejected.push(view.id);
     } else {
       contributedViews.set(view.id, view);
