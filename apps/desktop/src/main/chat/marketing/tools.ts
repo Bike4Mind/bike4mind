@@ -37,6 +37,8 @@ const BOOT_COMMAND_TIMEOUT_MS = 10 * 60_000;
 const COMMAND_OUTPUT_TAIL_CHARS = 2000;
 const RECENT_FEATURES = 5;
 const ASPECTS = ['9:16', '16:9'] as const;
+const CAPTURE_ASPECTS = ['9:16', '16:9', '1:1', '4:5'] as const;
+const DEFAULT_CAPTURE_ASPECTS: CaptureAspect[] = ['9:16', '16:9'];
 const NAME_PATTERN = /^[a-z0-9-]{1,40}$/;
 const SKIP_REASONS = ['not_marketable', 'duplicate', 'internal_only', 'other'] as const;
 // F4: an item held back by the daily cap is not skipped; it stays for the next run.
@@ -354,7 +356,7 @@ export const marketingBootApp = marketingTool(
 );
 
 const captureInput = z
-  .object({ name: z.string().regex(NAME_PATTERN), sizes: z.array(z.enum(ASPECTS)).min(1).max(2).optional() })
+  .object({ name: z.string().regex(NAME_PATTERN), sizes: z.array(z.enum(CAPTURE_ASPECTS)).min(1).max(4).optional() })
   .strict();
 
 export const marketingCapture = marketingTool(
@@ -363,14 +365,14 @@ export const marketingCapture = marketingTool(
     "Screenshot the current page of the product's local app at the deliverable sizes into the run folder.",
     {
       name: { type: 'string', description: 'File stem: 1-40 lowercase letters, digits or dashes.' },
-      sizes: { type: 'array', items: { type: 'string', enum: ASPECTS }, description: 'Default both.' },
+      sizes: { type: 'array', items: { type: 'string', enum: CAPTURE_ASPECTS }, description: 'Default 9:16 and 16:9.' },
     },
     ['name']
   ),
   "Capture the product's local app",
   async (input, { grant }, context) => {
     const parsed = parseInput(captureInput, input);
-    const sizes: CaptureAspect[] = [...new Set(parsed.sizes ?? ASPECTS)];
+    const sizes: CaptureAspect[] = [...new Set(parsed.sizes ?? DEFAULT_CAPTURE_ASPECTS)];
     const page = await requirePage(context);
     if (!onAppOrigin(grant, page.currentUrl())) {
       throw new MarketingToolError("Refused: captures are taken of the product's own local app only.");

@@ -81,6 +81,17 @@ describe('captureScreens', () => {
     expect(await readdir(join(runFolder, 'screens'))).toEqual(['editor-16x9.png']);
   });
 
+  it('captures the square and 4:5 post sizes', async () => {
+    const page = capturePage('http://localhost:4100/notes');
+
+    const { files } = await captureScreens(page, { runFolder, name: 'editor', sizes: ['1:1', '4:5'] });
+
+    expect(files).toEqual([
+      { aspect: '1:1', path: join(runFolder, 'screens', 'editor-1x1.png'), width: 1440, height: 1440 },
+      { aspect: '4:5', path: join(runFolder, 'screens', 'editor-4x5.png'), width: 1440, height: 1800 },
+    ]);
+  });
+
   it('restores the viewport when a screenshot throws', async () => {
     const page = capturePage('http://localhost:4100/notes');
     vi.mocked(page.screenshot).mockRejectedValueOnce(new Error('The page rendered nothing to capture yet.'));

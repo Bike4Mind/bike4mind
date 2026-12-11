@@ -393,11 +393,17 @@ describe('marketing tools', () => {
       vi.mocked(captureScreens).mockImplementation(async (_page, input) => ({
         files: (input.sizes ?? ['9:16', '16:9']).map(aspect => ({
           aspect,
-          path: join(input.runFolder, 'screens', `${input.name}-${aspect === '9:16' ? '9x16' : '16x9'}.png`),
+          path: join(input.runFolder, 'screens', `${input.name}-${aspect.replace(':', 'x')}.png`),
           width: 1,
           height: 1,
         })),
       }));
+    });
+
+    it('accepts the post sizes and refuses an unknown one', async () => {
+      await run('marketing_capture', { name: 'home', sizes: ['1:1', '4:5'] });
+      expect(vi.mocked(captureScreens).mock.calls[0]?.[1]).toEqual({ runFolder, name: 'home', sizes: ['1:1', '4:5'] });
+      await expect(run('marketing_capture', { name: 'home', sizes: ['3:2'] })).rejects.toThrow();
     });
 
     it('returns run-folder-relative paths and dedupes the sizes', async () => {

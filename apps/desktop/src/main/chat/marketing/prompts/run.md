@@ -72,7 +72,7 @@ For an image or a carousel:
 
 Call `marketing_boot_app` once. It starts the app, waits until it answers, loads the demo data and signs in if the brand file asks for it.
 
-If it succeeds, walk to each planned state with the browser tools, then call `marketing_capture` with a short lowercase name per screen. It saves both deliverable sizes (1080x1920 and 1920x1080) into the run folder. Tidy the screen first: close stray panels, avoid empty or error states, use the demo data as it is. You may create demo data through the interface when that is the point of the clip.
+If it succeeds, walk to each planned state with the browser tools, then call `marketing_capture` with a short lowercase name per screen. By default it saves 1080x1920 and 1920x1080 into the run folder. For an image post, pass `sizes` `["1:1", "4:5"]` (1440x1440 and 1440x1800); for a carousel, pass `["4:5"]`. Tidy the screen first: close stray panels, avoid empty or error states, use the demo data as it is. You may create demo data through the interface when that is the point of the clip.
 
 If boot fails, do not stop and do not pretend. Continue in fallback mode: rebuild the key screens as simple HTML inside the composition, drawn in the brand colors and fonts, and save the draft with `footage` set to `rebuilt`. Redrawn screens are never presented as real footage. If boot succeeded but a single state could not be captured, rebuild only that scene and still save with `rebuilt`.
 
@@ -112,7 +112,7 @@ Start from the still starters in the run folder, each already a working `index.h
 
 Keep from the starter the root element's `data-post="still"`, `data-composition-id`, `data-width`, `data-height` and the timeline registration at the end. Each frame is one second long: frame N starts at N-1 seconds, and the root `data-duration` is the number of frames, `1` for an image. For a carousel of fewer than 4 frames, delete the last scenes and lower `data-duration` to match.
 
-Edit each frame's screenshot slot to point at a real capture, for example `screens/<name>-1920x1080.png` (or the 1080x1920 capture for a phone layout), its kicker and headline, and the brand colors, typography and logo in the CSS variables. Keep text above the screenshot frame, never on it, and keep contrast high. In fallback mode, draw the rebuilt screen as HTML inside the same frame. Use the same headline and screenshot in both image aspects.
+Edit each frame's screenshot slot to point at a real capture, for example `screens/<name>-1440x1800.png`: use the 1x1 capture in `image-1x1/` and the 4x5 capture in `image-4x5/` and `carousel-4x5/`, so the screen fills its frame. Set its kicker and headline, and the brand colors, typography and logo in the CSS variables. Keep text above the screenshot frame, never on it, and keep contrast high. In fallback mode, draw the rebuilt screen as HTML inside the same frame. Use the same headline and screenshot in both image aspects.
 
 ## Step 6 (video): Check, then render
 

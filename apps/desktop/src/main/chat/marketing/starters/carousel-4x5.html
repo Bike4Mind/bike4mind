@@ -7,11 +7,14 @@
   Keep the root's data-post="still", data-composition-id, data-width, data-height and the
   window.__timelines registration at the end. A still has no narration, captions or music.
 
+  The frame shrink-wraps the screenshot (at most 960x880px), so a capture of the post's own aspect fills
+  it edge to edge and any other aspect is shown whole, never cropped.
+
   Layers, back to front: background, screenshot frame (z-index 1), text (z-index 10). Text never
   sits on the screenshot. Each frame carries a step label and one short headline; the first frame
   is the hook and the last says what to do or where to find it.
 
-  Replace each screenshot src with a real capture, for example screens/<name>-1920x1080.png, and
+  Replace each screenshot src with a real capture, for example screens/<name>-1440x1800.png, and
   the text and brand values below with the plan's own. Assets are referenced only from inside this
   folder (screens/...), never with "../".
 -->
@@ -79,20 +82,21 @@
       .shot-frame {
         position: absolute;
         z-index: 1;
-        left: 60px;
-        right: 60px;
+        left: 0;
+        right: 0;
         top: 330px;
-        height: 880px;
+        width: fit-content;
+        margin: 0 auto;
         overflow: hidden;
         border-radius: 28px;
         background: #1c2638;
       }
       .shot {
         display: block;
-        width: 100%;
-        height: 100%;
-        object-fit: cover;
-        object-position: top center;
+        width: auto;
+        height: auto;
+        max-width: 960px;
+        max-height: 880px;
       }
       .post-footer {
         position: absolute;

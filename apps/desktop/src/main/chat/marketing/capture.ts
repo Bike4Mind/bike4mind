@@ -3,11 +3,13 @@ import { join } from 'node:path';
 import { isLocalUrl } from '@shared/browserUrl';
 import type { BrowserPage } from '../tools/types';
 
-export type CaptureAspect = '9:16' | '16:9';
+export type CaptureAspect = '9:16' | '16:9' | '1:1' | '4:5';
 
 const CAPTURE_SIZES: Record<CaptureAspect, { width: number; height: number; suffix: string }> = {
   '9:16': { width: 1080, height: 1920, suffix: '9x16' },
   '16:9': { width: 1920, height: 1080, suffix: '16x9' },
+  '1:1': { width: 1440, height: 1440, suffix: '1x1' },
+  '4:5': { width: 1440, height: 1800, suffix: '4x5' },
 };
 const SCREEN_NAME = /^[a-z0-9-]{1,40}$/;
 /** How long the page gets to reflow and finish any loads the resize set off, in ms. */
