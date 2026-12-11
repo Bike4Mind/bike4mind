@@ -492,6 +492,26 @@ function readsSecret(scan: ShellScan, protectedPaths: readonly string[], spellin
   );
 }
 
+/** `scan` again with the linked read-only places as roots, when `scan` only reads and reached outside. */
+async function withLinkedRoots(
+  scan: ShellScan | null,
+  command: string,
+  startDirectory: string,
+  context: ToolContext
+): Promise<ShellScan | null> {
+  const linked = context.linkedRoots ?? [];
+  if (
+    !scan ||
+    !scan.readOnly ||
+    linked.length === 0 ||
+    (scan.directories.length === 0 && scan.ungranted.length === 0)
+  ) {
+    return scan;
+  }
+  const widened = await scanShell(command, startDirectory, [...context.roots, ...linked]).catch(() => null);
+  return widened?.readOnly ? widened : scan;
+}
+
 async function readsCatalogedSkills(
   scan: ShellScan,
   context: ToolContext,
@@ -593,7 +613,9 @@ export async function shellApproval(
     (inUngrantedDistro(target, context.roots) ? ungranted : directories).push(target);
   }
 
-  const scan = await scanShell(command, startDirectory, context.roots).catch(() => null);
+  const scanned = await scanShell(command, startDirectory, context.roots).catch(() => null);
+  // A read-only command whose only outside paths are places linked from the shared folders is inside them.
+  const scan = await withLinkedRoots(scanned, command, startDirectory, context);
   const offered = sandboxOffered(context, startDirectory);
   const guardable = guardOffered(startDirectory);
   const planKey = { sessionId: context.sessionId, callId: context.callId, tool, cwd, command };

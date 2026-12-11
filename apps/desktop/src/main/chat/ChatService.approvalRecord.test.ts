@@ -322,6 +322,28 @@ describe('ChatService approval record', () => {
     expect(grant).not.toHaveBeenCalled();
   });
 
+  it('logs a read refused inside the tool, before any approval step, as refused', async () => {
+    const outside = await realpath(await mkdtemp(join(tmpdir(), 'b4m-record-outside-')));
+    await writeFile(join(outside, 'secret.txt'), 'x\n', 'utf8');
+    const created = await service.createSession();
+    await service.send(created.id, 'read it');
+    await vi.waitUntil(() => streams.length === 1, { timeout: 5000, interval: 5 });
+    streams[0].write(
+      frame({
+        type: 'tool_use',
+        tools: [{ id: 'read', name: 'file_read', arguments: JSON.stringify({ path: join(outside, 'secret.txt') }) }],
+      })
+    );
+    streams[0].write(frame('[DONE]'));
+    await awaitCall('read', 'denied');
+    await vi.waitUntil(() => logged.some(entry => entry.tool === 'file_read'), { timeout: 5000, interval: 5 });
+    const entry = logged.find(each => each.tool === 'file_read');
+    expect(entry).toMatchObject({
+      reasonCodes: ['outside-folders'],
+      approval: { outcome: 'refused', asked: false },
+    });
+  });
+
   it('revokes the exact shell allowance recorded by the live approval path', async () => {
     const sessionId = await run('ask', 'touch made.txt');
     const asked = await awaitCall('c1', 'awaiting-approval');

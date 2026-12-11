@@ -213,10 +213,17 @@ export const requestDirectory: ToolDefinition = {
       return `${path} is already shared with you in this conversation. Use your file tools on it directly.`;
     }
     if (outcome.status === 'granted') {
+      const linked = outcome.linked?.length
+        ? `\n\nReads, never writes:\n${outcome.linked.map(place => `  ${place}`).join('\n')}`
+        : '';
       return (
         `The user added ${path} to this conversation. Your file tools can now read and change files ` +
         'in it, for the rest of this conversation, and they are offered from your next call on: this ' +
-        'replaces anything said earlier about having no file access. Continue with the task.'
+        'replaces anything said earlier about having no file access. Continue with the task.' +
+        (outcome.linked?.length
+          ? ' Links directly inside it also let you READ (never write) the places listed below.'
+          : '') +
+        linked
       );
     }
     if (outcome.status === 'declined') {
