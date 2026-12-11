@@ -7,6 +7,7 @@ import CircularProgress from '@mui/joy/CircularProgress';
 import Dropdown from '@mui/joy/Dropdown';
 import IconButton from '@mui/joy/IconButton';
 import Input from '@mui/joy/Input';
+import Link from '@mui/joy/Link';
 import Menu from '@mui/joy/Menu';
 import MenuButton from '@mui/joy/MenuButton';
 import MenuItem from '@mui/joy/MenuItem';
@@ -30,6 +31,7 @@ import { ASK_USER_TOOL_NAME, parseOutcome, parseQuestions } from '@shared/questi
 import { own } from '@shared/ownKeys';
 import { WEB_FETCH_TOOL_NAME } from '@shared/webSearch';
 import { ApprovalChoiceButtons } from './ApprovalChoice';
+import { openExportApprovalLog } from './exportApprovalLogRequests';
 import { describeApproval } from './approvalAttribution';
 import { ClippedBlock } from './ClippedBlock';
 import { useRevealFindTarget } from './ThreadFindContext';
@@ -352,10 +354,13 @@ function ApprovalPrompt({
   call,
   approvalId,
   onRespond,
+  sessionId,
 }: {
   call: ChatToolCall;
   approvalId: string;
   onRespond: RespondToApproval;
+  /** The chat this card is in; the feedback link opens the export for it. */
+  sessionId?: string;
 }) {
   const diffs = call.approvalDiffs ?? (call.approvalDiff ? [call.approvalDiff] : []);
   const diff = diffs[0];
@@ -536,6 +541,20 @@ function ApprovalPrompt({
           {!noAlways && <AlwaysScopeLine call={call} />}
         </>
       )}
+      <Box sx={{ display: 'flex', justifyContent: 'flex-end', mt: 0.5 }}>
+        <Link
+          component="button"
+          type="button"
+          level="body-xs"
+          color="neutral"
+          underline="hover"
+          aria-label="Why did this ask? Send feedback"
+          onClick={() => openExportApprovalLog(sessionId)}
+          data-testid="chat-tool-approval-feedback-link"
+        >
+          Why did this ask? Send feedback
+        </Link>
+      </Box>
     </Sheet>
   );
 }
@@ -1134,9 +1153,12 @@ export function ToolCallList({
   calls,
   onRespond,
   onMove,
+  sessionId,
 }: {
   calls: ChatToolCall[];
   onRespond: RespondToApproval;
+  /** The open chat, so an approval card's feedback link can scope the export to it. */
+  sessionId?: string;
   /** Absent where there is no conversation to move a command in; the control is then not drawn. */
   onMove?: MoveCallToBackground;
 }) {
@@ -1216,7 +1238,13 @@ export function ToolCallList({
           );
         }
         return group.status === 'awaiting-approval' && waiting.approvalId ? (
-          <ApprovalPrompt key={group.id} call={waiting} approvalId={waiting.approvalId} onRespond={onRespond} />
+          <ApprovalPrompt
+            key={group.id}
+            call={waiting}
+            approvalId={waiting.approvalId}
+            onRespond={onRespond}
+            {...(sessionId ? { sessionId } : {})}
+          />
         ) : (
           <ToolGroupRow key={group.id} group={group} {...(onMove ? { onMove } : {})} />
         );

@@ -95,6 +95,8 @@ export function buildAppMenuTemplate(options: AppMenuTemplateOptions): MenuItemC
     role: 'help',
     submenu: [
       { label: `${options.appName} Documentation`, click: () => options.openDocs() },
+      { type: 'separator' },
+      { label: 'Export approval log...', click: () => options.runAction('export-approval-log') },
       ...(isMac ? [] : ([{ type: 'separator' }, { role: 'about' }] as const)),
     ],
   };
