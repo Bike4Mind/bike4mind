@@ -33,7 +33,7 @@ vi.mock('@bike4mind/database/models/auth/SessionModel', () => ({
 vi.mock('@bike4mind/database/models/content/QuestModel', () => ({
   questRepository: { upsertRealtimeVoiceTurn: h.upsertRealtimeVoiceTurn },
 }));
-vi.mock('@bike4mind/utils', () => ({
+vi.mock('@bike4mind/utils/settings', () => ({
   getSettingsMap: h.getSettingsMap,
   getSettingsValue: (name: string, settings: Record<string, unknown>) => settings[name],
 }));

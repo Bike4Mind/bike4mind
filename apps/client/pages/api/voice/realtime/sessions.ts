@@ -55,6 +55,14 @@ const MAX_CONCURRENT_VOICE_SESSIONS = 2;
 
 const bodySchema = z.object({ sessionId: z.string().optional() });
 
+const notConfiguredError = () =>
+  new HTTPError(503, 'Realtime voice is not configured. Ask an admin to check Voice settings.', {
+    errorCode: 'provider_not_configured',
+  });
+
+const holdUnaffordableError = (reservedCredits: number) =>
+  insufficientCreditsError(`Insufficient credits for voice session (requires ~${reservedCredits} credits)`);
+
 const handler = baseApi({ auth: 'jwtOnly' }).post<Request>(async (req, res) => {
   const user = req.user!;
   assertAiAccessAllowed(user);
@@ -95,11 +103,7 @@ const handler = baseApi({ auth: 'jwtOnly' }).post<Request>(async (req, res) => {
 
   const apiKey = getSettingsValue('elevenLabsServerApiKey', settings);
   const agentId = getSettingsValue('voiceRealtimeAgentId', settings);
-  if (!apiKey || !agentId) {
-    throw new HTTPError(503, 'Realtime voice is not configured. Ask an admin to check Voice settings.', {
-      errorCode: 'provider_not_configured',
-    });
-  }
+  if (!apiKey || !agentId) throw notConfiguredError();
 
   const admission = await createModelAdmission(user);
   await admission.assert(CONVERSATIONAL_VOICE_MODEL_ID);
@@ -119,7 +123,7 @@ const handler = baseApi({ auth: 'jwtOnly' }).post<Request>(async (req, res) => {
 
   if (enforceCredits && (user.currentCredits ?? 0) < reservedCredits) {
     await recordVoiceRefusal(user.id, reservedCredits, user.currentCredits ?? 0);
-    throw insufficientCreditsError(`Insufficient credits for voice session (requires ~${reservedCredits} credits)`);
+    throw holdUnaffordableError(reservedCredits);
   }
 
   let conversationToken: string;
@@ -134,11 +138,7 @@ const handler = baseApi({ auth: 'jwtOnly' }).post<Request>(async (req, res) => {
     req.logger.error('[voice-realtime/sessions] provider call failed', {
       err: error instanceof Error ? error.message : String(error),
     });
-    if (error instanceof RealtimeAgentNotReadyError) {
-      throw new HTTPError(503, 'Realtime voice is not configured. Ask an admin to check Voice settings.', {
-        errorCode: 'provider_not_configured',
-      });
-    }
+    if (error instanceof RealtimeAgentNotReadyError) throw notConfiguredError();
     throw new BadGatewayError('Failed to provision voice transport');
   }
 
@@ -182,7 +182,7 @@ const handler = baseApi({ auth: 'jwtOnly' }).post<Request>(async (req, res) => {
     realtime: false,
     unaffordable: () => {
       void recordVoiceRefusal(user.id, reservedCredits);
-      return insufficientCreditsError(`Insufficient credits for voice session (requires ~${reservedCredits} credits)`);
+      return holdUnaffordableError(reservedCredits);
     },
     newAccountSpendCap: newAccountSpendCapAdaptersWithAlert,
   });

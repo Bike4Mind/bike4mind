@@ -7,7 +7,7 @@ import { adminSettingsRepository } from '@bike4mind/database/models/infra/ops/Ad
 import { questRepository } from '@bike4mind/database/models/content/QuestModel';
 import { sessionRepository } from '@bike4mind/database/models/auth/SessionModel';
 import { chatMessageResponseSchema } from '@bike4mind/common';
-import { getSettingsMap, getSettingsValue } from '@bike4mind/utils';
+import { getSettingsMap, getSettingsValue } from '@bike4mind/utils/settings';
 import { baseApi } from '@server/middlewares/baseApi';
 import { BadRequestError, ForbiddenError, NotFoundError } from '@bike4mind/server-utils/utils/errors';
 import { isValidObjectId } from '@bike4mind/server-utils/utils/objectId';
