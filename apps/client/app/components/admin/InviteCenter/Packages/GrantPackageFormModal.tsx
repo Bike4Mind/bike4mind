@@ -51,6 +51,7 @@ type Props = {
   open: boolean;
   onClose: () => void;
   onSaved: () => void;
+  onCreated?: () => void;
   /** Null creates a package; otherwise the package being edited. */
   editing: IGrantPackageDocument | null;
   reasonPolicy: GrantPackageReasonPolicy;
@@ -157,7 +158,7 @@ const changedFields = (fields: PackageFields, pkg: IGrantPackageDocument): Parti
 export const INVITER_CAP_NEEDS_DAILY_CAP_HINT =
   'A package that inviters can be assigned needs a daily signups cap, which bounds what their invites pay out per day.';
 
-export function GrantPackageFormModal({ open, onClose, onSaved, editing, reasonPolicy }: Props) {
+export function GrantPackageFormModal({ open, onClose, onSaved, onCreated, editing, reasonPolicy }: Props) {
   const [draft, setDraft] = useState<Draft>(() => toDraft(editing));
   const [reason, setReason] = useState<AdminReasonDraft>(EMPTY_ADMIN_REASON);
   const [formError, setFormError] = useState<string | null>(null);
@@ -271,6 +272,7 @@ export function GrantPackageFormModal({ open, onClose, onSaved, editing, reasonP
     },
     onSuccess: ({ pkg, failure }) => {
       onSaved();
+      if (!current) onCreated?.();
       if (failure) {
         setSaved(pkg);
         setQueuedCodes([]);

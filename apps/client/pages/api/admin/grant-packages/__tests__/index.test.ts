@@ -246,7 +246,7 @@ describe('/api/admin/grant-packages (GET)', () => {
     repo.listPackages.mockResolvedValue({ data: [], meta: { currentPage: 1, totalPages: 0, total: 0 } });
     const { req, res } = makeReqRes('GET', { query: { page: '2' } });
     await handlers.get(req, res);
-    expect(repo.listPackages).toHaveBeenCalledWith({ page: 2, limit: 25 });
+    expect(repo.listPackages).toHaveBeenCalledWith({ page: 2, limit: 25, status: 'all' });
     expect(res._getJSONData().reasonPolicy).toEqual({ singleGrantCredits: 50_000, dailyTotalCredits: 200_000 });
     expect(usageRepos.usageByGrantPackage).not.toHaveBeenCalled();
     expect(usageRepos.countByGrantPackage).not.toHaveBeenCalled();
@@ -268,7 +268,7 @@ describe('/api/admin/grant-packages (GET)', () => {
     const { req, res } = makeReqRes('GET', { query: { usage: '1' } });
     await handlers.get(req, res);
 
-    expect(repo.listPackages).toHaveBeenCalledWith({ page: 1, limit: 25 });
+    expect(repo.listPackages).toHaveBeenCalledWith({ page: 1, limit: 25, status: 'all' });
     expect(usageRepos.usageByGrantPackage).toHaveBeenCalledWith(['a', 'b']);
     expect(usageRepos.countByGrantPackage).toHaveBeenCalledWith(['a', 'b']);
     const [a, b] = res._getJSONData().data;
@@ -286,6 +286,19 @@ describe('/api/admin/grant-packages (GET)', () => {
       partnerDomains: 0,
       enabledPartnerDomains: 0,
     });
+  });
+
+  it.each(['active', 'inactive', 'all'])('passes status=%s to the repository', async status => {
+    repo.listPackages.mockResolvedValue({ data: [], meta: { currentPage: 1, totalPages: 0, total: 0 } });
+    const { req, res } = makeReqRes('GET', { query: { status } });
+    await handlers.get(req, res);
+    expect(repo.listPackages).toHaveBeenCalledWith({ page: 1, limit: 25, status });
+  });
+
+  it('rejects an unknown status with a 400', async () => {
+    const { req, res } = makeReqRes('GET', { query: { status: 'archived' } });
+    await expect(handlers.get(req, res)).rejects.toThrow(/status:/);
+    expect(repo.listPackages).not.toHaveBeenCalled();
   });
 
   it.each(['0', 'false', 'true'])('rejects usage=%s with a 400', async value => {

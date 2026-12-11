@@ -4,6 +4,7 @@ import {
   INVITE_CENTER_SECTION_IDS,
   INVITE_CENTER_SECTION_PARAM,
   INVITE_CENTER_TAB_PARAMS,
+  PACKAGES_STATUS_PARAM,
   PENDING_ACTIVE_DAYS,
   PENDING_ACTIVE_DAYS_PARAM,
   PENDING_INVITE_PARAM,
@@ -25,6 +26,7 @@ describe('invite center section parser', () => {
   it('registers the section and the pending filter params, each once', () => {
     expect(INVITE_CENTER_TAB_PARAMS).toEqual([
       INVITE_CENTER_SECTION_PARAM,
+      'packagesStatus',
       'pendingStatus',
       'pendingReason',
       'pendingSource',
@@ -46,6 +48,13 @@ describe('invite center section parser', () => {
     expect(INVITE_CENTER_SEARCH_PARSERS[PENDING_INVITE_PARAM]('')).toBeUndefined();
     expect(INVITE_CENTER_SEARCH_PARSERS.heldGrants('open')).toBe('open');
     expect(INVITE_CENTER_SEARCH_PARSERS.heldGrants('closed')).toBeUndefined();
+  });
+
+  it('accepts the packages status values and drops the rest, so unset means Active', () => {
+    const parse = INVITE_CENTER_SEARCH_PARSERS[PACKAGES_STATUS_PARAM];
+    expect(parse('inactive')).toBe('inactive');
+    expect(parse('all')).toBe('all');
+    for (const value of [undefined, '', 'active', 'junk', 1]) expect(parse(value)).toBeUndefined();
   });
 
   it('accepts the activity presets and drops other values', () => {
