@@ -1,7 +1,18 @@
 import { test, expect } from './fixtures';
 import { SKILLS_MEMBER_KEY, TIMEOUTS } from './constants';
 import { getTestUsers, type TestUser } from './helpers/test-users';
-import { apiCreateSkill, apiDeleteAllSkills, apiShareSkill } from './helpers/api';
+import { apiCreateSkill, apiCreateThrowawayUser, apiDeleteAllSkills, apiShareSkill } from './helpers/api';
+import { apiMintUserApiKeySecret } from './helpers/api-keys';
+import {
+  apiDeleteListing,
+  apiV1CreateSkill,
+  skillMd,
+  skillsApi,
+  skillsApiJson,
+  type V1Listing,
+  type V1Skill,
+  type V1SubmitResult,
+} from './helpers/skill-market';
 import { newWafRequestContext } from './helpers/waf-bypass';
 
 /**
@@ -368,5 +379,157 @@ test.describe('Skills - list, create, detail, edit, share', () => {
       expect(response.status()).toBe(400);
       await expect(page).toHaveURL(/\/skills\/new$/);
     });
+  });
+});
+
+// API only, as its own throwaway user: each route accepts any one of the scopes its contract lists
+// (b4m-core/common/src/api-contract/contracts/skills*.contract.ts and skillMarket*.contract.ts).
+test.describe('Skills API key scopes', () => {
+  test('skills and Skill Market routes accept only their listed scopes', async ({ request }) => {
+    test.slow();
+    const owner = await apiCreateThrowawayUser(request, 'skillscopes', { apiKeyTrustApproved: true });
+    const mint = (scope: string) =>
+      apiMintUserApiKeySecret(request, owner.accessToken, { name: `E2E ${scope}`, scopes: [scope] });
+    const readKey = await mint('skills:read');
+    const writeKey = await mint('skills:write');
+    const reviewKey = await mint('skills:review');
+
+    /** A 403 from the scope check names the scopes the route accepts. */
+    const expectScopeRefused = async (
+      key: string,
+      method: 'GET' | 'POST' | 'PUT' | 'DELETE',
+      path: string,
+      scope: string,
+      data?: unknown
+    ) => {
+      const response = await skillsApi(request, key, method, path, data);
+      const text = await response.text();
+      expect(response.status(), `${method} ${path}: ${text.slice(0, 300)}`).toBe(403);
+      expect((JSON.parse(text) as { required_scopes?: string[] }).required_scopes, `${method} ${path}`).toContain(
+        scope
+      );
+    };
+
+    const name = `e2e-scopes-${TEST_RUN_ID}`;
+    const md = (description: string) =>
+      skillMd(name, description, `Summarize the topic in three bullet points. Run ${TEST_RUN_ID}.`);
+    let skill: V1Skill;
+    let listingId = '';
+
+    try {
+      await test.step('/api/v1/skills: skills:write creates, reads and updates', async () => {
+        skill = await apiV1CreateSkill(request, writeKey, { skill_md: md('Summarize a topic in three bullets') });
+        expect(skill.name).toBe(name);
+        const mine = await skillsApiJson<{ data: Array<{ id: string }> }>(
+          request,
+          writeKey,
+          'GET',
+          '/api/v1/skills/mine',
+          200
+        );
+        expect(mine.data.map(s => s.id)).toContain(skill.id);
+        await skillsApiJson(request, writeKey, 'GET', `/api/v1/skills/${skill.id}`, 200);
+        await skillsApiJson(request, writeKey, 'PUT', `/api/v1/skills/${skill.id}`, 200, {
+          skill_md: md('Summarize any topic in three short bullets'),
+        });
+      });
+
+      await test.step('/api/v1/skills: skills:read is refused, even on a read', async () => {
+        await expectScopeRefused(readKey, 'POST', '/api/v1/skills', 'skills:write', { skill_md: md('Refused') });
+        await expectScopeRefused(readKey, 'GET', '/api/v1/skills/mine', 'skills:write');
+        await expectScopeRefused(readKey, 'GET', `/api/v1/skills/${skill.id}`, 'skills:write');
+        await expectScopeRefused(readKey, 'PUT', `/api/v1/skills/${skill.id}`, 'skills:write', {
+          skill_md: md('Refused'),
+        });
+      });
+
+      let publish: V1SubmitResult;
+      await test.step('Market publish needs skills:write', async () => {
+        const body = { skill_id: skill.id, visibility: 'unlisted' };
+        await expectScopeRefused(readKey, 'POST', '/api/v1/skills/market/listings', 'skills:write', body);
+        publish = await skillsApiJson<V1SubmitResult>(
+          request,
+          writeKey,
+          'POST',
+          '/api/v1/skills/market/listings',
+          201,
+          body
+        );
+        listingId = publish.listing.id;
+        expect(publish.listing.visibility).toBe('unlisted');
+        expect(publish.version.version).toBe(1);
+      });
+
+      await test.step('Market listings: skills:read or skills:write, and only skills:write sees the author fields', async () => {
+        for (const key of [readKey, writeKey]) {
+          await skillsApiJson(request, key, 'GET', '/api/v1/skills/market/listings', 200);
+        }
+        await expectScopeRefused(reviewKey, 'GET', '/api/v1/skills/market/listings', 'skills:read');
+        await expectScopeRefused(reviewKey, 'GET', `/api/v1/skills/market/listings/${listingId}`, 'skills:read');
+
+        const path = `/api/v1/skills/market/listings/${listingId}`;
+        const publicView = await skillsApiJson<{ listing: V1Listing }>(request, readKey, 'GET', path, 200);
+        expect(publicView.listing.id).toBe(listingId);
+        expect(publicView.listing).not.toHaveProperty('share_token');
+        expect(publicView.listing).not.toHaveProperty('source_skill_id');
+
+        const authorView = await skillsApiJson<{ listing: V1Listing }>(request, writeKey, 'GET', path, 200);
+        expect(authorView.listing.share_token).toBeTruthy();
+        expect(authorView.listing.source_skill_id).toBe(skill.id);
+        expect(authorView.listing.latest_version).toBe(1);
+      });
+
+      await test.step('Market mine, versions, import, rescan and withdraw refuse skills:read', async () => {
+        const versionId = publish.version.id;
+        await expectScopeRefused(readKey, 'GET', '/api/v1/skills/market/listings/mine', 'skills:write');
+        await expectScopeRefused(
+          readKey,
+          'POST',
+          `/api/v1/skills/market/listings/${listingId}/versions`,
+          'skills:write',
+          {}
+        );
+        await expectScopeRefused(
+          readKey,
+          'POST',
+          `/api/v1/skills/market/listings/${listingId}/import`,
+          'skills:write',
+          {}
+        );
+        await expectScopeRefused(readKey, 'POST', `/api/v1/skills/market/versions/${versionId}/rescan`, 'skills:write');
+        await expectScopeRefused(readKey, 'DELETE', `/api/v1/skills/market/listings/${listingId}`, 'skills:write');
+
+        const mine = await skillsApiJson<{ data: V1Listing[] }>(
+          request,
+          writeKey,
+          'GET',
+          '/api/v1/skills/market/listings/mine',
+          200
+        );
+        expect(mine.data.map(l => l.id)).toContain(listingId);
+      });
+
+      await test.step('review needs skills:review, and its owner must also be a reviewer', async () => {
+        const versionId = publish.version.id;
+        const queue = '/api/v1/skills/market/review-queue';
+        const review = `/api/v1/skills/market/versions/${versionId}/review`;
+        const approve = { action: 'approve', ack_high_risk: true, ack_mismatch: true };
+        await expectScopeRefused(writeKey, 'GET', queue, 'skills:review');
+        await expectScopeRefused(writeKey, 'POST', review, 'skills:review', approve);
+
+        // The scope passes, but a non-admin administers no organization, so the reviewer gate refuses.
+        for (const [method, path] of [
+          ['GET', queue],
+          ['POST', review],
+        ] as const) {
+          const refused = await skillsApi(request, reviewKey, method, path, method === 'POST' ? approve : undefined);
+          const text = await refused.text();
+          expect(refused.status(), `${method} ${path}: ${text.slice(0, 300)}`).toBe(403);
+          expect(JSON.parse(text)).not.toHaveProperty('required_scopes');
+        }
+      });
+    } finally {
+      if (listingId) await apiDeleteListing(request, owner.accessToken, listingId);
+    }
   });
 });
