@@ -46,7 +46,7 @@ review stay `objective+human-pending` until a person signs them off.
       the report built from it, attached to the decision.
 - [ ] Human sign-off on every `objective+human-pending` outcome.
 - [ ] Unattributed or incomplete-usage attempts listed and explained; a cost total
-      that is null because of them is not a pass.
+      that is null because of missing usage is not a pass.
 
 ## Known limitations
 

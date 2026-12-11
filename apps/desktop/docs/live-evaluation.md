@@ -87,12 +87,15 @@ fields and defaults: `orchestrationArms` (`A`, `B`, `C`), `temperatures` (`cold`
 `warm`), `repeats` (1, up to 5), `maxWorkers` (2), `maxEscalationsPerTask` (1, up to
 2). Both models are resolved by exact catalog ID; the run refuses before dispatch
 when either is missing, disabled, unpriced or without tool support, or when the
-two IDs are the same. Writes stay inside each task's fixture directory.
+two IDs are the same, or when the run has more cells than the 200-request cap.
+Each cell gets an equal share of that cap, and arms alternate task by task; a
+request refused by the share or the spend cap is recorded as a budget stop.
+Writes are refused anywhere outside each task's fixture project.
 
 Results are checkpointed per cell in `checkpoint-orchestration.json` and written to
 `results-orchestration.json` in the evaluation directory. A cell that was in flight
 when a run stopped is recorded as `interrupted-not-replayed` on resume, never
-re-sent. Build the report from the results with `buildOrchestrationReport`
+re-sent; the attempts it already paid for stay in its results. Build the report from the results with `buildOrchestrationReport`
 (`src/main/chat/orchestrationEvaluation/report.ts`); no command does that step yet.
 
 ## Independent controls
