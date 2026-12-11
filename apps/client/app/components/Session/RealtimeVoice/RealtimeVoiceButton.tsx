@@ -29,6 +29,7 @@ const RealtimeVoiceButton: React.FC<RealtimeVoiceButtonProps> = ({ currentSessio
   const hintId = useId();
   const isMobile = useIsMobile();
   const connecting = useRealtimeVoiceStore(s => s.phase === 'connecting');
+  const requesting = useRealtimeVoiceStore(s => s.requesting);
   const end = useRealtimeVoiceStore(s => s.end);
 
   if (!enabled) return null;
@@ -58,11 +59,13 @@ const RealtimeVoiceButton: React.FC<RealtimeVoiceButtonProps> = ({ currentSessio
           size="sm"
           variant="outlined"
           color="neutral"
-          onClick={connecting ? end : startCall}
+          // Cancelling before the start request is answered would only waste its hold.
+          onClick={connecting ? (requesting ? undefined : end) : startCall}
           data-testid="realtime-voice-btn"
           data-connecting={connecting || undefined}
-          aria-label={connecting ? 'Cancel call' : START_LABEL}
+          aria-label={requesting ? 'Starting call' : connecting ? 'Cancel call' : START_LABEL}
           aria-busy={connecting}
+          aria-disabled={requesting || undefined}
           aria-describedby={hintId}
           sx={{
             ...(isMobile && { width: 38 }),

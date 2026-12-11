@@ -24,6 +24,7 @@ const storeState = {
   mode: null as string | null,
   muted: false,
   errorMessage: null as string | null,
+  requesting: false,
   start: vi.fn(),
   end: vi.fn(),
   toggleMute: vi.fn(),
@@ -46,7 +47,14 @@ const renderButton = (currentSessionId: string | null = 'nb-1') =>
 describe('RealtimeVoiceButton', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    Object.assign(storeState, { open: false, phase: 'idle', mode: null, muted: false, errorMessage: null });
+    Object.assign(storeState, {
+      open: false,
+      phase: 'idle',
+      mode: null,
+      muted: false,
+      errorMessage: null,
+      requesting: false,
+    });
     settings.voiceRealtimeEnabled = true;
     settings.enforceCredits = true;
     userState.currentUser = { currentCredits: 1_000_000 };
@@ -62,6 +70,19 @@ describe('RealtimeVoiceButton', () => {
 
     fireEvent.click(button);
     expect(storeState.end).toHaveBeenCalledTimes(1);
+    expect(storeState.start).not.toHaveBeenCalled();
+  });
+
+  it('ignores taps until the start request is answered', () => {
+    Object.assign(storeState, { phase: 'connecting', requesting: true });
+    renderButton();
+    const button = screen.getByTestId('realtime-voice-btn');
+    expect(button).toHaveAccessibleName('Starting call');
+    expect(button).toHaveAttribute('aria-disabled', 'true');
+
+    fireEvent.click(button);
+    fireEvent.click(button);
+    expect(storeState.end).not.toHaveBeenCalled();
     expect(storeState.start).not.toHaveBeenCalled();
   });
 

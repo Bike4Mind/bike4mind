@@ -141,6 +141,47 @@ describe('useRealtimeVoiceStore', () => {
     });
   });
 
+  describe('repeated presses', () => {
+    it('starts one call when start is pressed again before the request is answered', async () => {
+      let answer!: (value: unknown) => void;
+      h.post.mockImplementationOnce(() => new Promise(resolve => (answer = resolve)));
+
+      const first = store.getState().start();
+      await store.getState().start();
+      await flush();
+      expect(store.getState().requesting).toBe(true);
+      answer({ data: { sessionId: 'nb-new', isNewSession: true, conversationToken: 'tok' } });
+      await first;
+
+      expect(postsTo(SESSIONS)).toHaveLength(1);
+      expect(h.startSession).toHaveBeenCalledTimes(1);
+      expect(store.getState().requesting).toBe(false);
+    });
+
+    it('takes a new start once the previous request failed', async () => {
+      h.post.mockRejectedValueOnce(new Error('network'));
+      await store.getState().start('nb-1');
+      expect(store.getState()).toMatchObject({ phase: 'error', requesting: false });
+
+      await store.getState().start('nb-1');
+      expect(h.startSession).toHaveBeenCalledTimes(1);
+    });
+
+    it('takes a new start once a call cancelled mid-request was hung up', async () => {
+      let answer!: (value: unknown) => void;
+      h.post.mockImplementationOnce(() => new Promise(resolve => (answer = resolve)));
+      const first = store.getState().start('nb-1');
+      await flush();
+      store.getState().end();
+      expect(store.getState().requesting).toBe(false);
+      answer({ data: { sessionId: 'nb-1', isNewSession: false, conversationToken: 'tok' } });
+      await first;
+
+      await store.getState().start('nb-1');
+      expect(h.startSession).toHaveBeenCalledTimes(1);
+    });
+  });
+
   it('leaves opening the microphone to the SDK', async () => {
     await store.getState().start('nb-1');
     await flush();

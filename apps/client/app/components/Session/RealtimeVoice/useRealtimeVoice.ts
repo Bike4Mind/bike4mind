@@ -43,6 +43,8 @@ interface RealtimeVoiceState {
   /** The notebook the dropped call was writing to; the drop belongs to it. */
   droppedSessionId: string | null;
   errorMessage: string | null;
+  /** The start request is out; another start is ignored until it is answered. */
+  requesting: boolean;
   /**
    * Opens the call screen and starts a call billed to `sessionId`, or to a new notebook of its own.
    * The call's exchanges are saved to that notebook as chat messages.
@@ -192,8 +194,11 @@ export const useRealtimeVoiceStore = create<RealtimeVoiceState>((set, get) => ({
   dropped: false,
   droppedSessionId: null,
   errorMessage: null,
+  requesting: false,
 
   start: async (sessionId, options) => {
+    // A second press that lands before the button re-renders.
+    if (get().requesting) return;
     // Before the first await, while the click that started the call still counts as a gesture.
     primeCallCues();
     hangUp();
@@ -211,6 +216,7 @@ export const useRealtimeVoiceStore = create<RealtimeVoiceState>((set, get) => ({
       dropped: false,
       droppedSessionId: null,
       errorMessage: null,
+      requesting: true,
     });
 
     let boot: SessionsResponse;
@@ -225,7 +231,7 @@ export const useRealtimeVoiceStore = create<RealtimeVoiceState>((set, get) => ({
     } catch (err) {
       if (stale()) return;
       endConnectProbe();
-      set({ phase: 'error', errorMessage: formatStartError(err) });
+      set({ phase: 'error', errorMessage: formatStartError(err), requesting: false });
       return;
     }
     // Hung up while the request was out: the hold it opened still has to be settled.
@@ -234,6 +240,7 @@ export const useRealtimeVoiceStore = create<RealtimeVoiceState>((set, get) => ({
       return;
     }
     markConnectStep('session');
+    set({ requesting: false });
     liveSessionId = boot.sessionId;
     transcript = createTranscript(boot.sessionId);
     options?.onSessionResolved?.(boot.sessionId, boot.isNewSession);
@@ -319,6 +326,7 @@ export const useRealtimeVoiceStore = create<RealtimeVoiceState>((set, get) => ({
       dropped: false,
       droppedSessionId: null,
       errorMessage: null,
+      requesting: false,
     });
   },
 
