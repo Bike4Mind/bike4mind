@@ -230,14 +230,7 @@ private struct ChatScreen: View {
       .scrollDismissesKeyboard(.interactively)
       .defaultScrollAnchor(.bottom)
       // Links in model output never reach the system directly (see `TranscriptLinkPolicy`).
-      .environment(
-        \.openURL,
-        OpenURLAction { url in
-          guard let page = TranscriptLinkPolicy.webPage(for: url) else { return .discarded }
-          linkedPage = page
-          return .handled
-        }
-      )
+      .environment(\.openURL, TranscriptLinkPolicy.openURLAction { linkedPage = $0 })
       .onChange(of: model.messages.last) { _, last in
         // From iOS 18 the bottom anchor also holds through size changes. An animated scrollTo racing a
         // reply's height change can leave the lazy stack blank until the next scroll, so it is not animated.
