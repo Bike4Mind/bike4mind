@@ -238,13 +238,17 @@ export function scanWritesUnread(scan: ShellScan | null): boolean {
 /** Variables naming a file of startup code a shell runs before its script. */
 const STARTUP_FILE_ASSIGNMENT = /(?:^|\s)(?:BASH_ENV|ENV)=/;
 
-/** A `PATH=` or `PATH+=` word with a folder the scan cannot place: anything but a plain path or the inherited `$PATH`. */
-function unplacedPathAssignment(word: string): boolean {
+/**
+ * A `PATH=` or `PATH+=` word with a folder the scan cannot place: anything but a plain path, the inherited `$PATH`,
+ * or, when the scan knows the current folder (`pwdPlaced`), a path under `$PWD`.
+ */
+function unplacedPathAssignment(word: string, pwdPlaced = false): boolean {
   const match = /^PATH\+?=([^]*)$/.exec(word);
   if (!match) return false;
   return (match[1] as string)
     .replace(/["']/g, '')
     .split(':')
+    .map(entry => (pwdPlaced ? entry.replace(/^\$(?:\{PWD\}|PWD(?!\w))/, '.') : entry))
     .some(entry => entry !== '$PATH' && entry !== '${PATH}' && !/^[\w@%+=,./~-]*$/.test(entry));
 }
 
@@ -10007,8 +10011,8 @@ export async function scanShell(
       }
       // `PATH=$X:$PATH git status`, `env PATH=... make`: the program found may be one the scan never saw.
       if (
-        assignments.some(child => unplacedPathAssignment(unquote(child?.text ?? ''))) ||
-        wrapperWords.some(unplacedPathAssignment) ||
+        assignments.some(child => unplacedPathAssignment(unquote(child?.text ?? ''), !state.lost)) ||
+        wrapperWords.some(word => unplacedPathAssignment(word, !state.lost)) ||
         (name === 'hash' && hashPathUnplaced(wrappedRest))
       ) {
         programPathUnplaced = true;
@@ -11181,7 +11185,7 @@ export async function scanShell(
           node.type === 'variable_assignment'
             ? [node]
             : node.namedChildren.filter(child => child?.type === 'variable_assignment');
-        if (statementAssignments.some(child => unplacedPathAssignment(unquote(child?.text ?? '')))) {
+        if (statementAssignments.some(child => unplacedPathAssignment(unquote(child?.text ?? ''), !state.lost))) {
           programPathUnplaced = true;
         }
         // A name derivedNames binds is lowercase with no underscore, which is no variable a listed program reads,

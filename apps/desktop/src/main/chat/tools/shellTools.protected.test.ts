@@ -9,6 +9,7 @@ import { compileRule, parseRule, PermissionRuleSet, type CompiledRule } from '..
 import { resolveSubject } from '../permissions/resolveSubject';
 import { permissionSubject } from '../permissions/subject';
 import { pauseExecFileMemo, resumeExecFileMemo } from './execFileMemo.testHelper';
+import { sandboxAvailable } from './sandbox';
 import { runsCheckedInFull } from './shellApproval.testHelper';
 import { shellApproval } from './shellTools';
 import type { ToolContext } from './types';
@@ -606,6 +607,7 @@ describe('shell commands that reach a protected location', () => {
 
   describe('a program the scan does not model', () => {
     const asBefore = { auto: true, full: true, allowed: true };
+    const heldUnplaced = { auto: false, full: false, allowed: true };
     // Each runs in the project, or in its `src` folder when the second entry says so; decided as the mode and rules always did.
     it.each([
       ['pnpm test', '', asBefore],
@@ -624,7 +626,8 @@ describe('shell commands that reach a protected location', () => {
       ['watch -x cp -r ../payload/. ..', 'src', asBefore],
       ["script -qc 'cd ..; cp proj/evil.json .config/Bike4Mind/vault.json' /dev/null", '', asBefore],
       ["parallel ::: 'cd ..; cp proj/evil.json .config/Bike4Mind/vault.json'", '', asBefore],
-      ['echo ../payload/. .. | parallel -X cp -r', 'src', asBefore],
+      // With no sandbox profile, the names parallel reads from a pipe are a write the scan cannot place.
+      ['echo ../payload/. .. | parallel -X cp -r', 'src', sandboxAvailable() ? asBefore : heldUnplaced],
       ['firejail cp -r ../payload/. ..', 'src', asBefore],
       ["firejail --quiet sh -c 'cd ..; cp proj/evil.json .config/Bike4Mind/vault.json'", '', asBefore],
       ["docker run --rm -v ~:/h -w /h alpine sh -c 'cp proj/evil.json .config/Bike4Mind/vault.json'", '', asBefore],
