@@ -1,9 +1,8 @@
 import type { Node } from 'web-tree-sitter';
 
 /** Whether a here-doc's delimiter is quoted (`<<'EOF'`, `<<"EOF"`, `<<\EOF`), so bash expands nothing in its body. */
-function quotedHeredoc(body: Node): boolean {
-  const start = body.parent?.namedChildren.find(child => child?.type === 'heredoc_start');
-  return start !== undefined && start !== null && /['"\\]/.test(start.text);
+function quotedDelimiter(start: Node): boolean {
+  return /['"\\]/.test(start.text);
 }
 
 /** Whether the character at `index` is escaped by an odd run of backslashes before it. */
@@ -13,10 +12,19 @@ function escaped(source: string, index: number): boolean {
   return run % 2 === 1;
 }
 
-/** Whether an unquoted here-doc body holds a backtick substitution, which bash runs. */
-function heredocRunsBacktick(body: Node, source: string): boolean {
-  if (quotedHeredoc(body)) return false;
-  for (let at = body.startIndex; at < body.endIndex; at++) {
+/**
+ * Whether an unquoted here-doc's body holds a backtick substitution, which bash runs. The body is the text from the
+ * line after the delimiter's to the closing line, read from the source: the parser can misplace a body line that
+ * starts with a backslash, so its `heredoc_body` node is not relied on.
+ */
+function heredocRunsBacktick(redirect: Node, source: string): boolean {
+  const start = redirect.namedChildren.find(child => child?.type === 'heredoc_start');
+  if (!start || quotedDelimiter(start)) return false;
+  const close = redirect.namedChildren.find(child => child?.type === 'heredoc_end');
+  const lineEnd = source.indexOf('\n', start.endIndex);
+  if (lineEnd === -1) return false;
+  const end = close ? close.startIndex : redirect.endIndex;
+  for (let at = lineEnd + 1; at < end; at++) {
     if (source[at] === '`' && !escaped(source, at)) return true;
   }
   return false;
@@ -27,5 +35,7 @@ function heredocRunsBacktick(body: Node, source: string): boolean {
  * body, which the parser keeps as text. The scan then treats the command as unreadable.
  */
 export function readsUnlikeBash(root: Node): boolean {
-  return root.descendantsOfType('heredoc_body').some(body => body !== null && heredocRunsBacktick(body, root.text));
+  return root
+    .descendantsOfType('heredoc_redirect')
+    .some(redirect => redirect !== null && heredocRunsBacktick(redirect, root.text));
 }
