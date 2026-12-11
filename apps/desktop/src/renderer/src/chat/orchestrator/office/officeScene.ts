@@ -1,3 +1,4 @@
+import type { SceneDialogueTokens } from '@shared/mods';
 import type { SceneDefinition } from '../scene/sceneDefinition';
 import { MANAGER_ART, OFFICE_BACKDROP, OFFICE_CAST } from './officeArt';
 
@@ -5,6 +6,75 @@ import { MANAGER_ART, OFFICE_BACKDROP, OFFICE_CAST } from './officeArt';
 // below is picked on that grid and turned into the percent of the scene box the framework reads.
 const at = (x: number, y: number) => ({ x: x / 10, y: (y * 100) / 640 });
 const row = (y: number, ...xs: number[]) => xs.map(x => at(x, y));
+
+/** Paper and ink: a flat panel with a green rule down its left, sans-serif, and white index cards on the board. */
+const OFFICE_DIALOGUE: SceneDialogueTokens = {
+  light: {
+    panel: '#f7f8f3',
+    frame: '#aebbab',
+    inner: '#aebbab',
+    accent: '#34493c',
+    accentInk: '#fff',
+    accentEdge: '#27382d',
+    name: '#27382d',
+    ink: '#33403a',
+    muted: '#5d6a62',
+    button: '#fff',
+    buttonInk: '#33403a',
+    keyBg: '#e9ede4',
+    codeBg: '#fff',
+    codeInk: '#27382d',
+    gutter: '#8a968e',
+    note: '#fff',
+    noteInk: '#27382d',
+    noteEdge: '#b8c0b6',
+    pin: '#8a8f8c',
+    pinEdge: '#5b605d',
+    cork: '#b4bfb0',
+  },
+  dark: {
+    panel: '#222d2a',
+    frame: '#4c5f58',
+    inner: '#4c5f58',
+    accent: '#4f7a62',
+    accentInk: '#fff',
+    accentEdge: '#8fb59f',
+    name: '#e8efd8',
+    ink: '#dfe7da',
+    muted: '#9fb0a6',
+    button: '#2c3a36',
+    buttonInk: '#dfe7da',
+    keyBg: '#18211e',
+    codeBg: '#161e1c',
+    codeInk: '#e3eadb',
+    gutter: '#6d7f76',
+    note: '#f4f6ef',
+    noteInk: '#27382d',
+    noteEdge: '#9aa89f',
+    pin: '#8a8f8c',
+    pinEdge: '#5b605d',
+    cork: '#33423c',
+  },
+  font: 'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif',
+  radius: 2,
+  edge: 'flat',
+  rule: 4,
+  portrait: 'square',
+  shadow: '#141d1c',
+  bubble: {
+    fill: 'rgba(255, 255, 255, 0.96)',
+    border: '#27382d',
+    ink: '#27382d',
+    hover: '#f0f4ec',
+    strong: '#34493c',
+    replyFill: 'rgba(255, 255, 255, 0.98)',
+    link: '#34493c',
+    linkActive: '#1d2b22',
+    chipFill: 'rgba(20, 29, 28, 0.85)',
+    chipInk: '#f4edcd',
+    option: 'rgba(240, 244, 236, 0.9)',
+  },
+};
 
 /**
  * The Office as a scene definition: the Paper company floor plan, its staff and the Manager, and the
@@ -120,6 +190,7 @@ export const OFFICE_SCENE: SceneDefinition = {
       ink: '#f4edcd',
     },
     finale: 'office',
+    dialogue: OFFICE_DIALOGUE,
   },
   copy: {
     name: 'Office',
