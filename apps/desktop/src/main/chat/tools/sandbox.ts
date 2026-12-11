@@ -4,12 +4,13 @@ import { homedir, platform, tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { claudeConfigDirectory } from '../skills/claudeConfigDirectory';
 import {
+  CLAUDE_FOLDER_NAME,
   configFolderPlaces,
   configFolders,
   homePlaces,
   isProjectSettingsPath,
   MANAGED_FOLDERS,
-  projectSettingsProfileRegex,
+  projectSettingsNamePrefix,
   type PlaceKind,
   type ProtectedPlace,
 } from '../permissions/protectedPlaces';
@@ -149,40 +150,47 @@ function protectedPlaceRules(reads: boolean, engine = false): string[] {
   const entry = (place: ProtectedPlace, base: string): void => {
     if (engine && place.engineState) return;
     for (const path of withRealPath(base)) {
+      const folder = caselessRegexLiteral(path);
       if ('otherFiles' in place.name) {
-        const directlyIn = `#"^${profileRegexLiteral(path)}/[^/]+$"`;
         for (const type of ['REGULAR-FILE', 'SYMLINK']) {
-          lines.push(`(deny file-write* (require-all (regex ${directlyIn}) (vnode-type ${type})))`);
+          lines.push(`(deny file-write* (require-all (regex #"^${folder}/[^/]+$") (vnode-type ${type})))`);
         }
         continue;
       }
       const operations = reads && !place.readable ? 'file-read* file-write*' : 'file-write*';
-      const filter = 'prefix' in place.name ? 'prefix' : 'subpath';
-      const target =
-        'whole' in place.name ? path : join(path, 'exact' in place.name ? place.name.exact : place.name.prefix);
-      lines.push(`(deny ${operations} (${filter} "${escapeProfilePath(target)}"))`);
+      if ('whole' in place.name) {
+        lines.push(`(deny ${operations} (regex #"^${folder}(/|$)"))`);
+        continue;
+      }
+      const name = caselessRegexLiteral('exact' in place.name ? place.name.exact : place.name.prefix);
+      const end = 'prefix' in place.name ? '' : '(/|$)';
+      lines.push(`(deny ${operations} (regex #"^${folder}/${name}${end}"))`);
     }
   };
   for (const folder of configFolders(home)) {
     for (const place of configFolderPlaces()) entry(place, folder);
-    for (const path of withRealPath(folder))
-      lines.push(`(deny file-write-unlink (literal "${escapeProfilePath(path)}"))`);
+    for (const path of withRealPath(folder)) {
+      lines.push(`(deny file-write-unlink (regex #"^${caselessRegexLiteral(path)}$"))`);
+    }
   }
   for (const place of homePlaces()) entry(place, home);
   for (const folder of MANAGED_FOLDERS) {
-    for (const path of withRealPath(folder)) lines.push(`(deny file-write* (subpath "${escapeProfilePath(path)}"))`);
+    for (const path of withRealPath(folder)) {
+      lines.push(`(deny file-write* (regex #"^${caselessRegexLiteral(path)}(/|$)"))`);
+    }
   }
   return lines;
 }
 
 /** The names under which any folder's `.claude` may not be linked or unlinked, and a project's settings written. */
 function claudeFolderRules(): string[] {
+  const claude = caselessRegexLiteral(CLAUDE_FOLDER_NAME);
   return [
-    `(deny file-write* (regex ${projectSettingsProfileRegex()}))`,
+    `(deny file-write* (regex #"/${claude}/${caselessRegexLiteral(projectSettingsNamePrefix())}[^/]*$"))`,
     // A `.claude` symlink, or a project config folder renamed away and back, would carry settings past the
     // regex above, which only ever sees the resolved path.
-    '(deny file-write-create (require-all (regex #"/\\.claude$") (vnode-type SYMLINK)))',
-    '(deny file-write-unlink (regex #"/\\.claude$"))',
+    `(deny file-write-create (require-all (regex #"/${claude}$") (vnode-type SYMLINK)))`,
+    `(deny file-write-unlink (regex #"/${claude}$"))`,
   ];
 }
 
@@ -280,6 +288,17 @@ export function sandboxAvailable(): boolean {
  */
 function escapeProfilePath(value: string): string {
   return value.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+}
+
+/** `value` as `profileRegexLiteral` writes it, with every letter matching either case: the file system ignores case. */
+export function caselessRegexLiteral(value: string): string {
+  return [...value]
+    .map(character =>
+      /[a-z]/i.test(character)
+        ? `[${character.toLowerCase()}${character.toUpperCase()}]`
+        : profileRegexLiteral(character)
+    )
+    .join('');
 }
 
 /**

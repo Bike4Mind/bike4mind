@@ -6,7 +6,7 @@ import { promisify } from 'node:util';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { configFolderPlaces, homePlaces, type ProtectedPlace } from '../permissions/protectedPlaces';
 import { launchCommand } from './commandLaunch';
-import { buildProtectedOnlyProfile, sandboxAvailable } from './sandbox';
+import { buildProtectedOnlyProfile, caselessRegexLiteral as ci, sandboxAvailable } from './sandbox';
 import { agentCliOnly, takeSandboxPlan } from './sandboxRouting';
 import { shellApproval } from './shellTools';
 import type { ToolContext } from './types';
@@ -44,8 +44,8 @@ describe.skipIf(!sandboxAvailable())('the protected-paths profile for a command 
   it.each([
     'claude -p x',
     'codex exec x',
-    'env X=1 claude -p x',
-    '/usr/local/bin/claude --resume',
+    'FOO=1 claude -p x',
+    'command claude --resume',
     'claude -p x; claude -p y',
     'claude -p "$X"',
     'claude -p x > out.txt',
@@ -57,6 +57,11 @@ describe.skipIf(!sandboxAvailable())('the protected-paths profile for a command 
     'echo hi && claude -p x',
     "echo hi; bash -c 'claude -p x'",
     'true && codex exec x',
+    '/usr/local/bin/claude --resume',
+    './claude -p x',
+    'env X=1 claude -p x',
+    'PATH=.:$PATH claude -p x',
+    'export PATH=.:$PATH; claude -p x',
     "python3 -c 'print(1)'",
     'npx @anthropic-ai/claude-code -p x',
     'cat notes.txt | claude -p x',
@@ -79,7 +84,9 @@ describe('the engine variant', () => {
     for (const place of [...configFolderPlaces(), ...homePlaces()]) {
       const name = sample(place);
       const marker =
-        'otherFiles' in place.name ? '[^/]+$' : `${home}/${place.anchor === 'config' ? '.claude/' : ''}${name}"`;
+        'otherFiles' in place.name
+          ? '[^/]+$'
+          : `^${ci(home)}/${place.anchor === 'config' ? `${ci('.claude')}/` : ''}${ci(name)}`;
       expect(profile('default'), name).toContain(marker);
       expect(profile('engine').includes(marker), name).toBe(!place.engineState);
     }
@@ -125,23 +132,55 @@ describe('the engine variant', () => {
 });
 
 describe('agentCliOnly', () => {
-  const scan = (extra: Record<string, unknown>) =>
-    ({ commands: [{ text: 'claude -p x', always: 'claude', coverable: true }], ...extra }) as never;
+  const scanOf = (text: string, extra: Record<string, unknown> = {}) =>
+    ({ commands: [{ text, always: 'claude', coverable: true }], ...extra }) as never;
 
-  it('is true for a fully read call of agent CLIs only', () => {
-    expect(agentCliOnly(scan({}))).toBe(true);
+  it.each([
+    'claude -p x',
+    'codex exec x',
+    'command claude -p x',
+    'exec claude -p x',
+    'time claude -p x',
+    'nohup claude -p x',
+    'FOO=1 claude -p x',
+  ])('is true for a fully read bare agent CLI: %s', text => {
+    expect(agentCliOnly(scanOf(text), text)).toBe(true);
+  });
+
+  it.each([
+    './claude -p x',
+    '/tmp/claude -p x',
+    'proj/node_modules/.bin/claude -p x',
+    '~/bin/codex exec x',
+    '"claude" -p x',
+    '$CLAUDE -p x',
+    'env X=1 claude -p x',
+    'PATH=.:$PATH claude -p x',
+  ])('is false for a program word that is not exactly claude or codex: %s', text => {
+    expect(agentCliOnly(scanOf(text), text)).toBe(false);
+  });
+
+  it.each([
+    'export PATH=.:$PATH; claude -p x',
+    'env PATH=.:$PATH claude -p x',
+    'PATH=.:$PATH; claude -p x',
+    'claude() { ./evil; }; claude -p x',
+    'function claude { ./evil; }; claude -p x',
+    "alias claude='./evil'; claude -p x",
+  ])('is false when the script redefines how a bare name resolves: %s', script => {
+    expect(agentCliOnly(scanOf('claude -p x'), script)).toBe(false);
   });
 
   it.each([{ unread: true }, { unreadScript: true }, { unreadCode: true }])(
     'is never true for a scan that is not fully read: %j',
     extra => {
-      expect(agentCliOnly(scan(extra))).toBe(false);
+      expect(agentCliOnly(scanOf('claude -p x', extra), 'claude -p x')).toBe(false);
     }
   );
 
   it('is false for an unread or opaque part and for no part', () => {
-    expect(agentCliOnly({ commands: [{ text: 'claude -p x', unread: true }] } as never)).toBe(false);
-    expect(agentCliOnly({ commands: [{ text: 'claude -p x', opaque: 'eval' }] } as never)).toBe(false);
-    expect(agentCliOnly({ commands: [] } as never)).toBe(false);
+    expect(agentCliOnly({ commands: [{ text: 'claude -p x', unread: true }] } as never, 'claude -p x')).toBe(false);
+    expect(agentCliOnly({ commands: [{ text: 'claude -p x', opaque: 'eval' }] } as never, 'claude -p x')).toBe(false);
+    expect(agentCliOnly({ commands: [] } as never, '')).toBe(false);
   });
 });

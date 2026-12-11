@@ -2,6 +2,11 @@ import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { CLAUDE_CODE_TRANSCRIPTS_FOLDER } from '../../claudeImport/transcriptsFolder';
+import { USER_SETTINGS_FILES } from './ClaudeCodeSettings';
+import { USER_INSTRUCTION_FILE } from '../project/instructions';
+import { MEMORY_PROJECTS_FOLDER } from '../project/memory';
+import { COMMAND_DIRS } from '../skills/SkillCatalog';
 import {
   configFolders,
   isConfigFolder,
@@ -105,18 +110,30 @@ describe('the protected-places table', () => {
   });
 });
 
+describe('names a file system treats as the same', () => {
+  it.each(['skills.', 'skills ', 'Skills', 'SKILLS. ', 'local', 'LOCAL.', 'bin', 'node_modules', 'downloads'])(
+    '%s is the protected folder of that name',
+    name => {
+      expect(at(name, 'x')).toBeDefined();
+    }
+  );
+});
+
 /**
  * The paths under the config folder that Desktop's own loaders read. A loader that starts reading a new path
  * fails here until the table covers it.
  */
 describe('loader coverage', () => {
+  const USER_COMMAND_DIRS = COMMAND_DIRS.filter(([root]) => root === '.claude').map(([, ...rest]) => rest);
   const LOADED: ReadonlyArray<readonly [loader: string, path: readonly string[]]> = [
-    ['user instructions (project/instructions.ts)', ['CLAUDE.md']],
-    ['memory index (project/memory.ts)', ['projects', '-some-project', 'memory', 'MEMORY.md']],
-    ['skills (skills/SkillCatalog.ts)', ['skills', 'a-skill', 'SKILL.md']],
-    ['commands (skills/SkillCatalog.ts)', ['commands', 'review.md']],
-    ['user settings (permissions/ClaudeCodeSettings.ts)', ['settings.json']],
-    ['user local settings (permissions/ClaudeCodeSettings.ts)', ['settings.local.json']],
+    ['user instructions (project/instructions.ts)', [USER_INSTRUCTION_FILE]],
+    ['memory index (project/memory.ts)', [MEMORY_PROJECTS_FOLDER, '-some-project', 'memory', 'MEMORY.md']],
+    ['transcript import (claudeImport/ClaudeImportService.ts)', [CLAUDE_CODE_TRANSCRIPTS_FOLDER, 's', 'a.jsonl']],
+    ...USER_COMMAND_DIRS.map(
+      parts => [`commands and skills (skills/SkillCatalog.ts: ${parts.join('/')})`, [...parts, 'x', 'f.md']] as const
+    ),
+    ...USER_SETTINGS_FILES.map(file => [`user settings (permissions/ClaudeCodeSettings.ts: ${file})`, [file]] as const),
+    // Read by the engine rather than by a Desktop loader, so there is no constant to derive them from.
     ['agents (engine)', ['agents', 'reviewer.md']],
     ['hooks (engine)', ['hooks', 'pre.sh']],
     ['plugins (engine)', ['plugins', 'cache', 'p', 'plugin.json']],
@@ -124,6 +141,11 @@ describe('loader coverage', () => {
     ['rules (engine)', ['rules', 'style.md']],
     ['import target in the folder (project/instructions.ts)', ['extra-instructions.md']],
   ];
+
+  it('derives something from every Desktop loader', () => {
+    expect(USER_COMMAND_DIRS.length).toBeGreaterThan(0);
+    expect(USER_SETTINGS_FILES.length).toBeGreaterThan(0);
+  });
 
   it.each(LOADED)('covers %s', (_loader, path) => {
     expect(at(...path)).toBeDefined();

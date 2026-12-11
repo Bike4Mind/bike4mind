@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { permissionProtectedLocations } from '../protectedLocations';
-import { buildProfile, buildProtectedOnlyProfile, protectionFor } from '../tools/sandbox';
+import { buildProfile, buildProtectedOnlyProfile, caselessRegexLiteral as ci, protectionFor } from '../tools/sandbox';
 import { shellApproval } from '../tools/shellTools';
 import type { ToolContext } from '../tools/types';
 import { CLAUDE_CODE_TOOLS, compileRule, parseRule, PermissionRuleSet } from './rules';
@@ -89,13 +89,10 @@ describe.each(entries)('the table entry %s', (name, place) => {
 
   it('is denied by both sandbox profiles', () => {
     const named = 'prefix' in place.name ? place.name.prefix : name;
-    const escaped = join(claude, named).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const expected =
+      'otherFiles' in place.name ? `^${ci(claude)}/[^/]+$") (vnode-type REGULAR-FILE)` : `^${ci(claude)}/${ci(named)}`;
     for (const profile of [buildProfile([home], []), buildProtectedOnlyProfile([])]) {
-      expect(profile, name).toMatch(
-        'otherFiles' in place.name
-          ? /\(deny file-write\* \(require-all \(regex #"\^[^"]*\[\.\]claude\/\[\^\/\]\+\$"\) \(vnode-type REGULAR-FILE\)\)\)/
-          : new RegExp(`\\(deny (file-read\\* )?file-write\\* \\((subpath|prefix) "${escaped}"\\)\\)`)
-      );
+      expect(profile, name).toContain(expected);
     }
   });
 
@@ -111,7 +108,7 @@ describe.each(RELEASED)('working state below %s', name => {
     expect(await writeCodes(target)).not.toContain('protected-location');
     expect(editAllowed(target)).toBe(true);
     for (const profile of [buildProfile([home], []), buildProtectedOnlyProfile([])]) {
-      expect(profile).not.toContain(join(claude, name));
+      expect(profile).not.toContain(`^${ci(claude)}/${ci(name)}`);
     }
   });
 });
@@ -121,12 +118,33 @@ describe('the home entries', () => {
     const target = join(home, name);
     expect(await writeCodes(target)).toContain('protected-location');
     for (const profile of [buildProfile([home], []), buildProtectedOnlyProfile([])]) {
-      expect(profile).toContain(`"${join(home, '.claude.json')}"`);
+      expect(profile).toContain(`^${ci(home)}/${ci('.claude.json')}`);
     }
   });
 
   it('covers every scope of the table', () => {
     expect(new Set(PROTECTED_PLACES.map(place => place.scope))).toEqual(new Set(['app', 'managed', 'project', 'home']));
+  });
+});
+
+describe('the profiles match every table entry in any letter case', () => {
+  it.each(configFolderPlaces().map(place => [sampleName(place), place] as const))('%s', (name, place) => {
+    const named = 'prefix' in place.name ? place.name.prefix : name;
+    const lowered = 'otherFiles' in place.name ? undefined : `^${ci(claude)}/${ci(named)}`;
+    for (const profile of [buildProfile([home], []), buildProtectedOnlyProfile([])]) {
+      if (lowered === undefined) continue;
+      const rule = profile.split('\n').find(line => line.includes(lowered));
+      expect(rule, name).toBeDefined();
+      // Every letter of the name is a two-letter class, so upper, lower and mixed spellings all match.
+      const pattern = new RegExp(/#"([^"]+)"/.exec(rule ?? '')?.[1] ?? '');
+      for (const spelling of [
+        named.toUpperCase(),
+        named.toLowerCase(),
+        `${named.slice(0, 1).toUpperCase()}${named.slice(1)}`,
+      ]) {
+        expect(pattern.test(`${claude}/${spelling}`), spelling).toBe(true);
+      }
+    }
   });
 });
 
@@ -150,13 +168,14 @@ describe('the guard profile covers the whole table', () => {
     if (place.anchor === 'app') {
       expect(text).toContain(`(deny file-write* (subpath "${join(home, '.config', 'Bike4Mind')}"))`);
     } else if (place.anchor === 'managed') {
-      for (const folder of MANAGED_FOLDERS) expect(text).toContain(`(deny file-write* (subpath "${folder}"))`);
+      for (const folder of MANAGED_FOLDERS) expect(text).toContain(`^${ci(folder)}(/|$)`);
     } else if (place.anchor === 'project') {
-      expect(text).toContain('/\\.claude/settings[^/]*$');
+      expect(text).toContain(`/${ci('.claude')}/${ci('settings')}[^/]*$`);
     } else if (place.anchor === 'home') {
-      expect(text).toContain(`(prefix "${join(home, '.claude.json')}")`);
+      expect(text).toContain(`^${ci(home)}/${ci('.claude.json')}`);
     } else {
-      const named = 'otherFiles' in place.name ? '[^/]+$' : join(claude, sampleName(place).replace(/-x$/, ''));
+      const named =
+        'otherFiles' in place.name ? '[^/]+$' : `^${ci(claude)}/${ci(sampleName(place).replace(/-x$/, ''))}`;
       expect(text).toContain(named);
     }
   });

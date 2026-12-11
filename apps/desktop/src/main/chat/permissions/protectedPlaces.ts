@@ -218,6 +218,13 @@ export const PROTECTED_PLACES: readonly ProtectedPlace[] = [
     { exact: 'hooks' },
     { kind: 'code', readable: true, loader: CLAUDE_CODE, refusedByFileTools: true, engineState: false }
   ),
+  // Folders that hold programs the engine or a shell starts: the installed CLI, helper binaries, its packages and downloaded builds.
+  ...['local', 'bin', 'node_modules', 'downloads'].map(folder =>
+    configEntry(
+      { exact: folder },
+      { kind: 'code', readable: true, loader: CLAUDE_CODE, refusedByFileTools: false, engineState: false }
+    )
+  ),
   configEntry(
     { exact: 'plugins' },
     { kind: 'code', readable: true, loader: CLAUDE_CODE, refusedByFileTools: true, engineState: false }
@@ -280,10 +287,13 @@ function isRealFolder(candidate: string): boolean {
 const homeEntries = (kind: 'config' | 'home'): ProtectedPlace[] =>
   PROTECTED_PLACES.filter(place => place.scope === 'home' && place.anchor === kind);
 
+/** A name as a file system compares it: a trailing dot or space is dropped on some systems, and case is ignored. */
+const comparable = (segment: string): string => segment.replace(/[. ]+$/, '').toLowerCase();
+
 const named = (name: Name, segment: string): boolean => {
-  const lower = segment.toLowerCase();
+  const lower = comparable(segment);
   return 'exact' in name
-    ? lower === name.exact.toLowerCase()
+    ? lower === comparable(name.exact)
     : 'prefix' in name
       ? lower.startsWith(name.prefix.toLowerCase())
       : false;
@@ -340,8 +350,8 @@ const SETTINGS_PATH = new RegExp(`(^|[\\\\/])\\.claude[\\\\/]${projectSettingsPr
 /** Whether `path` is a `.claude/settings*` file of any folder, which grants permissions and hooks; any case, either separator. */
 export const isProjectSettingsPath = (path: string): boolean => SETTINGS_PATH.test(path);
 
-/** The same match as a Seatbelt regex over the resolved path; keep it in step with `isProjectSettingsPath`. */
-export const projectSettingsProfileRegex = (): string => `#"/\\${CLAUDE_FOLDER_NAME}/${projectSettingsPrefix()}[^/]*$"`;
+/** The name prefix of a project's protected settings files, for the sandbox profile's `isProjectSettingsPath` match. */
+export const projectSettingsNamePrefix = projectSettingsPrefix;
 
 /** Whether `path` names a `.claude` folder itself, whose replacement as a whole replaces the settings in it. */
 export const isClaudeFolderPath = (path: string): boolean => /[\\/]\.claude[\\/]*$/i.test(path);

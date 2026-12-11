@@ -663,7 +663,7 @@ export async function shellApproval(
     leaves: escape,
     routedOut: needsNetwork,
     nesting: nesting !== null,
-    engineOnly: agentCliOnly(scan),
+    engineOnly: agentCliOnly(scan, command),
   };
   rememberSandboxPlan(planKey, sandboxPlanFor(planned));
   // Whether the sandbox settles what the scan could not follow.

@@ -297,14 +297,38 @@ export function sandboxPlanFor(options: {
 /** Agent CLIs that keep session files in the Claude config folder; matched as `programOf` resolves a program. */
 const AGENT_CLI_PROGRAMS: ReadonlySet<string> = new Set(['claude', 'codex']);
 
-/** Whether every part of `scan` is an agent CLI and the scan read all of it; anything else, or anything unread, is false. */
-export function agentCliOnly(scan: ShellScan): boolean {
+/** Words that may precede the program without changing which program runs. */
+const ENGINE_PREFIX_WORDS: ReadonlySet<string> = new Set(['command', 'exec', 'time', 'nohup']);
+
+/** A script that could change what a bare `claude` or `codex` resolves to: a PATH assignment, a function or an alias. */
+const REDEFINES_PROGRAM_LOOKUP =
+  /(^|[\s;&|(`{])(export\s+PATH=|PATH\+?=|typeset\s+\S*PATH=|alias\s|function\s|unalias\s)|\b[A-Za-z_][\w-]*\s*\(\)/;
+
+/** The program word of one part exactly as written, past `command`, `exec`, `time`, `nohup` and non-PATH assignments. */
+function writtenProgram(text: string): string | undefined {
+  const words = text.trim().split(/\s+/).filter(Boolean);
+  for (const word of words) {
+    if (ENGINE_PREFIX_WORDS.has(word)) continue;
+    if (/^PATH\+?=/.test(word)) return undefined;
+    if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(word)) continue;
+    return word;
+  }
+  return undefined;
+}
+
+/**
+ * Whether every part of `scan` runs a bare `claude` or `codex` and the scan read all of it. The word must be
+ * written exactly so (no path, quoting or expansion) and the script must not redefine how a bare name resolves,
+ * so the name can only reach the installed CLI; anything else, or anything unread, is false.
+ */
+export function agentCliOnly(scan: ShellScan, script: string): boolean {
   if (scan.unread === true || scan.unreadScript === true || scan.unreadCode === true) return false;
   if (scan.commands.length === 0) return false;
+  if (REDEFINES_PROGRAM_LOOKUP.test(script)) return false;
   return scan.commands.every(entry => {
     if (entry.unread || entry.opaque) return false;
-    const program = programOf(entry.text)?.program;
-    return program !== undefined && AGENT_CLI_PROGRAMS.has(program);
+    const word = writtenProgram(entry.text);
+    return word !== undefined && AGENT_CLI_PROGRAMS.has(word);
   });
 }
 

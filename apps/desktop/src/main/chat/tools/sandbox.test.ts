@@ -19,6 +19,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import {
   buildProfile,
   buildProtectedOnlyProfile,
+  caselessRegexLiteral,
   gitDirectories,
   protectionFor,
   sandboxAvailable,
@@ -111,12 +112,11 @@ describe('the Claude Code folder', () => {
   it('denies reads of secrets and writes of settings after every granted root', () => {
     const profile = buildProfile([home], []);
     const allowHome = profile.indexOf(`(allow file-write* (subpath "${home}"))`);
+    const ci = caselessRegexLiteral;
 
-    expect(profile.indexOf(`(deny file-read* file-write* (subpath "${claude}/.credentials.json"))`)).toBeGreaterThan(
-      allowHome
-    );
-    expect(profile.indexOf(`(deny file-read* file-write* (prefix "${home}/.claude.json"))`)).toBeGreaterThan(allowHome);
-    expect(profile.indexOf('(deny file-write* (regex #"/\\.claude/settings[^/]*$"))')).toBeGreaterThan(allowHome);
+    expect(profile.indexOf(`^${ci(claude)}/${ci('.credentials.json')}(/|$)`)).toBeGreaterThan(allowHome);
+    expect(profile.indexOf(`^${ci(home)}/${ci('.claude.json')}`)).toBeGreaterThan(allowHome);
+    expect(profile.indexOf(`/${ci('.claude')}/${ci('settings')}[^/]*$`)).toBeGreaterThan(allowHome);
     expect(profile).not.toContain(`(subpath "${claude}"))`);
   });
 
@@ -663,6 +663,14 @@ describe.skipIf(!sandboxAvailable())('launchCommand with the protected-locations
       expectDenied(await runIn(`echo x > "${join(home(), folder, 'file')}"`));
     });
 
+    it.each(['.CLAUDE/SKILLS/x.md', '.Claude/Hooks/h.sh', '.CLAUDE/Settings.json', '.CLAUDE/Local/claude'])(
+      'refuses a write to ~/%s however its case is spelled',
+      async path => {
+        mkdirSync(join(home(), dirname(path)), { recursive: true });
+        expectDenied(await runIn(`echo x > "${join(home(), path)}"`));
+      }
+    );
+
     it.each(allowed)('lets a write to ~/%s through', async path => {
       mkdirSync(join(home(), dirname(path)), { recursive: true });
       expect((await runIn(`echo x > "${join(home(), path)}"`)).ok).toBe(true);
@@ -670,8 +678,8 @@ describe.skipIf(!sandboxAvailable())('launchCommand with the protected-locations
 
     it('holds the managed system settings entries, which a real run cannot show without root', () => {
       const profile = buildProtectedOnlyProfile([data]);
-      expect(profile).toContain('(deny file-write* (subpath "/Library/Application Support/ClaudeCode"))');
-      expect(profile).toContain('(deny file-write* (subpath "/etc/claude-code"))');
+      expect(profile).toContain(`^${caselessRegexLiteral('/Library/Application Support/ClaudeCode')}(/|$)`);
+      expect(profile).toContain(`^${caselessRegexLiteral('/etc/claude-code')}(/|$)`);
     });
   });
 
@@ -704,8 +712,7 @@ describe.skipIf(!sandboxAvailable())('launchCommand with the protected-locations
 
 describe('a relocated Claude config folder', () => {
   const folder = join(tmpdir(), 'b4m-relocated-claude');
-  const deny = (filter: string, target: string) =>
-    new RegExp(`\\(deny (file-read\\* )?file-write\\* \\(${filter} "${target}"\\)\\)`);
+  const denied = (target: string) => `^${caselessRegexLiteral(target)}`;
 
   afterEach(() => {
     vi.unstubAllEnvs();
@@ -717,12 +724,12 @@ describe('a relocated Claude config folder', () => {
   ])('%s denies writes to every protected place in it', (_name, build) => {
     vi.stubEnv('CLAUDE_CONFIG_DIR', folder);
     const profile = build();
-    expect(profile).toMatch(deny('prefix', join(folder, 'settings')));
+    expect(profile).toContain(denied(join(folder, 'settings')));
     for (const name of ['hooks', 'plugins', 'skills', 'agents', 'commands', 'projects', 'sessions', 'ide']) {
-      expect(profile).toMatch(deny('subpath', join(folder, name)));
+      expect(profile).toContain(denied(join(folder, name)));
     }
-    expect(profile).toMatch(deny('prefix', join(folder, 'daemon')));
-    expect(profile).not.toContain(join(folder, 'orchestrations'));
+    expect(profile).toContain(denied(join(folder, 'daemon')));
+    expect(profile).not.toContain(denied(join(folder, 'orchestrations')));
   });
 
   it.each([
