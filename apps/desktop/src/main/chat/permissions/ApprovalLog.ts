@@ -12,6 +12,8 @@ import type { LoggedPart } from './approvalWhy';
 export type ApprovalLogEntry = {
   /** ISO. */
   ts: string;
+  /** The build that wrote the entry, canary suffix included. Absent on entries logged before it existed. */
+  appVersion?: string;
   sessionId: string;
   sessionTitle?: string;
   mode?: ChatApprovalMode;
@@ -95,13 +97,18 @@ export function describeToolInput(
  * JsonlLog.
  */
 export class ApprovalLog extends JsonlLog<ApprovalLogEntry | ProxyRunLogEntry> {
-  constructor(filePath: string, warn: (message: string) => void, maxBytes?: number) {
+  constructor(
+    filePath: string,
+    warn: (message: string) => void,
+    maxBytes?: number,
+    private readonly appVersion?: string
+  ) {
     super(filePath, warn, 'PERMISSIONS: could not write the approval log', maxBytes);
   }
 
   /** One approval decision. */
   override append(entry: ApprovalLogEntry): Promise<void> {
-    return super.append(entry);
+    return super.append(this.appVersion ? { ...entry, appVersion: this.appVersion } : entry);
   }
 
   /** The `proxy-run` line of a call routed through the sandbox proxy, on the same write chain as the decisions. */
