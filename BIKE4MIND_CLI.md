@@ -205,7 +205,7 @@ The **Scope** column in both tables is the _recommended_ key configuration for t
 
 ### Auth and endpoint
 
-Over stdio only, when your account is entitled to a premium feature and the key carries that feature's scopes, the server may also offer that feature's tools. With an API key, the CLI first reads that key's own scopes (it can list its owner's keys) and offers the tools only when it holds the required ones; a failed lookup also leaves them unlisted. Their input schemas are fetched from your instance once at startup (a 5 second discovery budget; any failure leaves the tools unlisted), so restart the session to pick up changes. No paid compute is exposed, and HTTP mode never offers them.
+Over stdio only, when your account is entitled to the premium optimization feature and the key carries both of its read and compute scopes, the server also offers two solver tools: one lists the runnable problem families, solvers and limits, and one runs a free, bounded classical solver race. With an API key, the CLI first reads that key's own scopes (it can list its owner's keys) and offers the tools only when it holds both; a failed lookup also leaves them unlisted. The solve input schema is fetched from your instance once at startup (a 5 second discovery budget; any failure leaves the tools unlisted), so restart the session to pick up changes to its family ids, solver ids or limits; the listing tool fetches the current catalog on every call. No paid compute is exposed, and HTTP mode never offers them.
 
 If the solver tools are missing, check the account entitlement, both key scopes and API connectivity, then restart the MCP session. A failed discovery keeps them hidden for that session, even if connectivity recovers.
 
