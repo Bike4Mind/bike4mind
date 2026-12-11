@@ -24,6 +24,7 @@ import {
   ISecurityQuestion,
   IUserDocument,
   IUserRepository,
+  type LakeDigestRecipient,
   IUserNote,
   IModerationHit,
   IUserModeration,
@@ -991,6 +992,29 @@ export class UserRepository extends BaseRepository<IUserDocument> implements IUs
       .select('email')
       .lean({ virtuals: true });
     return docs.map(d => ({ id: String(d._id), email: String(d.email) }));
+  }
+
+  async findDigestRecipientsByIds(ids: string[]): Promise<LakeDigestRecipient[]> {
+    if (ids.length === 0) return [];
+    const docs = await this.model
+      .find({
+        _id: { $in: convertIds(ids) },
+        deletedAt: { $exists: false },
+        deletion: null,
+        emailVerified: true,
+        isBanned: { $ne: true },
+        email: { $nin: [null, ''] },
+      })
+      .select('email isAdmin tags lastCreditsPurchasedAt serviceAccountOrganizationId')
+      .lean({ virtuals: true });
+    return docs.map(d => ({
+      id: String(d._id),
+      email: String(d.email),
+      isAdmin: d.isAdmin === true,
+      tags: Array.isArray(d.tags) ? d.tags.map(String) : [],
+      lastCreditsPurchasedAt: d.lastCreditsPurchasedAt ?? null,
+      serviceAccountOrganizationId: d.serviceAccountOrganizationId ? String(d.serviceAccountOrganizationId) : null,
+    }));
   }
 
   /** Accounts whose self-serve deletion grace period ended at or before `now`, oldest first; served by user_deletion_scheduledFor. */

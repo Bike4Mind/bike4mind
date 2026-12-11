@@ -97,6 +97,7 @@ import { detectionClearCaseDigestDeadLetter } from './detectionClearCaseDigestDe
 import { spendMonitorDeadLetter } from './spendMonitorDeadLetter';
 import { signupGrantHeldReleaseDeadLetter } from './signupGrantHeldReleaseDeadLetter';
 import { accountDeletionSweepDeadLetter } from './accountDeletionSweepDeadLetter';
+import { lakeDigestDeadLetter } from './lakeDigestDeadLetter';
 import { organizationRetentionDeadLetter } from './organizationRetention';
 import { dataRetentionEnforcementDeadLetter } from './dataRetentionEnforcement';
 import { revenueSnapshotDeadLetter } from './revenueSnapshotDeadLetter';
@@ -763,6 +764,15 @@ if (isMonitoredStage) {
       displayName: 'Account Deletion Sweep',
       application: 'Account',
       queue: accountDeletionSweepDeadLetter.queue,
+    });
+  }
+
+  if (lakeDigestDeadLetter) {
+    createDlqAlarms({
+      label: 'lake-digest',
+      displayName: 'Lake Digest',
+      application: 'DataLakes',
+      queue: lakeDigestDeadLetter.queue,
     });
   }
 

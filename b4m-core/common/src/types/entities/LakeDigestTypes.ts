@@ -1,5 +1,8 @@
 import { IBaseRepository } from './BaseTypes';
 
+/** Client page the digest's unsubscribe links open; the token rides in the URL fragment. */
+export const LAKE_DIGEST_UNSUBSCRIBE_PATH = '/email/lake-digest/unsubscribe';
+
 export const LAKE_DIGEST_CADENCES = ['daily'] as const;
 export type LakeDigestCadence = (typeof LAKE_DIGEST_CADENCES)[number];
 
@@ -24,6 +27,13 @@ export interface ILakeDigestSubscriptionRepository extends IBaseRepository<ILake
   listByUser(userId: string): Promise<ILakeDigestSubscription[]>;
   deleteAllForUser(userId: string): Promise<number>;
   deleteAllForLake(dataLakeId: string): Promise<number>;
+  /** Every subscription, for the daily run. */
+  listAll(): Promise<ILakeDigestSubscription[]>;
+  /**
+   * Stamps `lastProcessedAt`, and moves `coveredThrough` forward to `coveredThrough` when given. It
+   * never moves backwards: a row that gained a later `coveredThrough` meanwhile keeps it.
+   */
+  recordProcessed(userId: string, dataLakeId: string, processedAt: Date, coveredThrough?: Date): Promise<void>;
 }
 
 /** Claim rows expire this many days after creation. */

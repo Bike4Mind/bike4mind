@@ -77,6 +77,15 @@ export class EmailPreferencesRepository
     return prefs!.toJSON();
   }
 
+  async findGloballyUnsubscribedEmails(emails: string[]): Promise<string[]> {
+    if (emails.length === 0) return [];
+    const rows = await this.model
+      .find({ email: { $in: [...new Set(emails.map(email => email.toLowerCase()))] }, globalUnsubscribe: true })
+      .select('email')
+      .lean();
+    return rows.map(row => String(row.email));
+  }
+
   async unsubscribeFromCategory(email: string, category: EmailCategory): Promise<void> {
     await this.model.findOneAndUpdate(
       { email: email.toLowerCase() },

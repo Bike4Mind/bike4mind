@@ -1,5 +1,5 @@
 /**
- * Email links that land on a page with a token (/verify-email, /verify-change, /email/unsubscribe) carry
+ * Email links that land on a page with a token (/verify-email, /verify-change, /email/unsubscribe, /email/lake-digest/unsubscribe) carry
  * it in the URL fragment (`#token=`, built by generateVerificationLink in packages/server-utils and by
  * the unsubscribe footer in apps/workers/src/queueHandlers/emailBatch.ts), which the browser never sends
  * to a server, so no access log, edge log or Referer header sees it. Links sent before the fragment form
@@ -17,9 +17,19 @@
 export const VERIFY_EMAIL_PATH = '/verify-email';
 export const VERIFY_EMAIL_CHANGE_PATH = '/verify-change';
 export const EMAIL_UNSUBSCRIBE_PATH = '/email/unsubscribe';
-export type EmailLinkPath = typeof VERIFY_EMAIL_PATH | typeof VERIFY_EMAIL_CHANGE_PATH | typeof EMAIL_UNSUBSCRIBE_PATH;
+export const EMAIL_LAKE_DIGEST_UNSUBSCRIBE_PATH = '/email/lake-digest/unsubscribe';
+export type EmailLinkPath =
+  | typeof VERIFY_EMAIL_PATH
+  | typeof VERIFY_EMAIL_CHANGE_PATH
+  | typeof EMAIL_UNSUBSCRIBE_PATH
+  | typeof EMAIL_LAKE_DIGEST_UNSUBSCRIBE_PATH;
 
-const EMAIL_LINK_PATHS: readonly string[] = [VERIFY_EMAIL_PATH, VERIFY_EMAIL_CHANGE_PATH, EMAIL_UNSUBSCRIBE_PATH];
+const EMAIL_LINK_PATHS: readonly string[] = [
+  VERIFY_EMAIL_PATH,
+  VERIFY_EMAIL_CHANGE_PATH,
+  EMAIL_UNSUBSCRIBE_PATH,
+  EMAIL_LAKE_DIGEST_UNSUBSCRIBE_PATH,
+];
 
 let taken: { path: string; token: string } | undefined;
 

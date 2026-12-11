@@ -67,4 +67,33 @@ describe('LakeDigestSubscriptionRepository', () => {
     expect(await repo.deleteAllForLake('lake-1')).toBe(2);
     expect((await repo.listByUser('u3')).map(r => r.dataLakeId)).toEqual(['lake-9']);
   });
+
+  it('listAll returns every row', async () => {
+    await repo.subscribe('u1', 'lake-1', new Date());
+    await repo.subscribe('u2', 'lake-2', new Date());
+    expect((await repo.listAll()).map(r => r.userId).sort()).toEqual(['u1', 'u2']);
+  });
+
+  it('recordProcessed stamps lastProcessedAt and moves coveredThrough forward only', async () => {
+    await repo.subscribe('u1', 'lake-1', new Date('2026-12-01T10:00:00Z'));
+    const stamp = new Date('2026-12-10T13:00:00Z');
+
+    await repo.recordProcessed('u1', 'lake-1', stamp, new Date('2026-12-10T12:55:00Z'));
+    let [row] = await repo.listByUser('u1');
+    expect(row.lastProcessedAt).toEqual(stamp);
+    expect(row.coveredThrough).toEqual(new Date('2026-12-10T12:55:00Z'));
+
+    await repo.recordProcessed('u1', 'lake-1', stamp, new Date('2026-12-09T12:55:00Z'));
+    [row] = await repo.listByUser('u1');
+    expect(row.coveredThrough).toEqual(new Date('2026-12-10T12:55:00Z'));
+  });
+
+  it('recordProcessed without coveredThrough leaves it unchanged', async () => {
+    const start = new Date('2026-12-01T10:00:00Z');
+    await repo.subscribe('u1', 'lake-1', start);
+    await repo.recordProcessed('u1', 'lake-1', new Date('2026-12-10T13:00:00Z'));
+    const [row] = await repo.listByUser('u1');
+    expect(row.coveredThrough).toEqual(start);
+    expect(row.lastProcessedAt).toEqual(new Date('2026-12-10T13:00:00Z'));
+  });
 });
