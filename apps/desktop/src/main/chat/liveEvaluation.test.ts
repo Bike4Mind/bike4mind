@@ -43,3 +43,42 @@ describe('effective evaluation arms', () => {
     expect(() => evaluationConfigSchema.parse({ version: 1, loopDepth: 1000 })).toThrow();
   });
 });
+
+describe('orchestration suite config', () => {
+  const orchestration = { premiumModelId: 'premium', workerModelId: 'worker', spendCapUsd: 5 };
+
+  it('keeps the controlled-cost defaults when no suite is named', () => {
+    const parsed = evaluationConfigSchema.parse({ version: 1 });
+    expect(parsed.suite).toBe('controlled-cost');
+    expect(parsed.arms).toEqual(['reference', 'deferred-zero', 'ttl-only', 'compaction-only']);
+    expect(parsed.orchestration).toBeUndefined();
+  });
+
+  it('requires the orchestration block, and only for the orchestration suite', () => {
+    expect(evaluationConfigSchema.safeParse({ version: 1, suite: 'orchestration' }).success).toBe(false);
+    expect(evaluationConfigSchema.safeParse({ version: 1, orchestration }).success).toBe(false);
+    const parsed = evaluationConfigSchema.parse({ version: 1, suite: 'orchestration', orchestration });
+    expect(parsed.orchestration).toMatchObject({ orchestrationArms: ['A', 'B', 'C'], repeats: 1, maxWorkers: 2 });
+  });
+
+  it.each([
+    ['no spend cap', { spendCapUsd: undefined }],
+    ['a zero cap', { spendCapUsd: 0 }],
+    ['a cap above the fixed ceiling', { spendCapUsd: 151 }],
+    ['too many repeats', { repeats: 6 }],
+    ['more cells than the request cap', { repeats: 5 }],
+    ['too many workers', { maxWorkers: 5 }],
+    ['too many escalations', { maxEscalationsPerTask: 3 }],
+    ['an unknown arm', { orchestrationArms: ['D'] }],
+    ['a repeated arm', { orchestrationArms: ['A', 'A'] }],
+    ['an unknown key', { extra: true }],
+  ])('refuses %s', (_, override) => {
+    expect(
+      evaluationConfigSchema.safeParse({
+        version: 1,
+        suite: 'orchestration',
+        orchestration: { ...orchestration, ...override },
+      }).success
+    ).toBe(false);
+  });
+});
