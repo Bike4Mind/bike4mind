@@ -410,7 +410,9 @@ export async function runOrchestrationEvaluation(
               }
               if (
                 workerTask.state.status !== 'escalation-requested' ||
-                handledDecisions.has(workerTask.state.decisionId)
+                handledDecisions.has(workerTask.state.decisionId) ||
+                // The request is recorded mid-turn; deciding before the attempt stops is refused.
+                service.isSessionBusy(child.id)
               )
                 continue;
               handledDecisions.add(workerTask.state.decisionId);
