@@ -4,8 +4,8 @@ import type { Mode } from '@elevenlabs/client';
 import axios from 'axios';
 import { api } from '@client/app/contexts/ApiContext';
 import { MAX_SESSION_SECONDS } from '@bike4mind/server-utils/voice/voiceSessionLimits';
-import type { ConnectTimings } from '@bike4mind/server-utils/voice/connectTimings';
 import { muteAgentAudioElements, stopMutingLateAgentAudio } from './agentAudio';
+import { holdsSettled, settleHold, startActivityBeats } from './callHold';
 import { playEndCue, playReadyCue, primeCallCues, releaseCallCues } from './callCues';
 import { createCallTranscript, type CallTranscript } from './callTranscript';
 import { beginConnectProbe, endConnectProbe, markConnectStep, markSessionRequest } from './connectProbe';
@@ -67,9 +67,6 @@ export interface StartOptions {
 
 type ConversationHandle = Awaited<ReturnType<typeof Conversation.startSession>>;
 
-// Connected-time billing reads these reports: the first marks the call connected and each one
-// advances its last activity, so a tab closed mid-call is billed up to its last beat.
-const VOICE_HEARTBEAT_MS = 30_000;
 const START_GRACE_MS = 3_000;
 
 // Module-level so the call outlives the toolbar button that started it.
@@ -81,21 +78,8 @@ let transcript: CallTranscript | null = null;
 // Bumped by every start and every hang-up. A start and the SDK callbacks it registered act only
 // while their generation is current, so a superseded call cannot touch the live one.
 let generation = 0;
-let heartbeatTimer: ReturnType<typeof setInterval> | null = null;
+let stopBeats: (() => void) | null = null;
 let capTimer: ReturnType<typeof setTimeout> | null = null;
-// /end settles whatever hold its notebook has open, so one landing after the next call's start
-// would settle that call's hold. Starts wait for this chain.
-let settled: Promise<unknown> = Promise.resolve();
-
-function settle(sessionId: string | null): void {
-  if (!sessionId) return;
-  settled = settled.then(() => api.post(`/api/voice/v2/sessions/${sessionId}/end`, {})).catch(() => {});
-}
-
-function reportActivity(sessionId: string, connectTimings?: ConnectTimings | null): void {
-  const body = connectTimings ? { connectTimings } : {};
-  api.post(`/api/voice/v2/sessions/${sessionId}/activity`, body).catch(() => {});
-}
 
 // Tools the agent declares as client tools run here, as the caller, so they are billed and rate-limited
 // like any other use. A thrown error reaches the agent as a failed call it can explain.
@@ -118,16 +102,16 @@ function hangUp(): void {
   generation++;
   endConnectProbe();
   transcript = null;
-  if (heartbeatTimer) clearInterval(heartbeatTimer);
+  stopBeats?.();
   if (capTimer) clearTimeout(capTimer);
-  heartbeatTimer = null;
+  stopBeats = null;
   capTimer = null;
   const ended = conversation;
   conversation = null;
   void ended?.endSession().catch(() => {});
   const sessionId = liveSessionId;
   liveSessionId = null;
-  settle(sessionId);
+  settleHold(sessionId);
 }
 
 function formatStartError(err: unknown): string {
@@ -187,7 +171,7 @@ export const useRealtimeVoiceStore = create<RealtimeVoiceState>((set, get) => ({
 
     let boot: SessionsResponse;
     try {
-      await settled;
+      await holdsSettled();
       if (stale()) return;
       markConnectStep('settled');
       const res = await api.post<SessionsResponse>('/api/voice/realtime/sessions', {
@@ -202,7 +186,7 @@ export const useRealtimeVoiceStore = create<RealtimeVoiceState>((set, get) => ({
     }
     // Hung up while the request was out: the hold it opened still has to be settled.
     if (stale()) {
-      settle(boot.sessionId);
+      settleHold(boot.sessionId);
       return;
     }
     markConnectStep('session');
@@ -228,8 +212,7 @@ export const useRealtimeVoiceStore = create<RealtimeVoiceState>((set, get) => ({
           markConnectStep('connected');
           // Read only now: the browser files a request's timing a while after its response is handled.
           markSessionRequest('/api/voice/realtime/sessions');
-          reportActivity(boot.sessionId, endConnectProbe());
-          heartbeatTimer = setInterval(() => reportActivity(boot.sessionId), VOICE_HEARTBEAT_MS);
+          stopBeats = startActivityBeats(boot.sessionId, endConnectProbe());
           // The hold covers a call this long and no longer.
           capTimer = setTimeout(() => get().end(), MAX_SESSION_SECONDS * 1000);
           // Last, so a sound that fails to play cannot cut the connect handling short.
