@@ -19,7 +19,6 @@ b4m-core/common/src/types/entities/SystemPromptTypes.ts
 b4m-core/resource/src/manifestCoverage.repo.test.ts
 infra/__tests__/ecsSecretsWiring.test.ts
 re:infra/__tests__/o[p]tihashiRunCompletionQueue\.test\.ts
-infra/__tests__/toolRuntimeAssets.test.ts
 infra/dlqAlarms.ts
 infra/queues.ts
 infra/toolRuntimeAssets.ts
@@ -33,7 +32,6 @@ packages/database/src/models/infra/integrations/IntegrationAuditLogModel.ts
 packages/scripts/src/selfhostParityPolicy.ts
 packages/server-utils/src/utils/dlqRegistry.test.ts
 packages/server-utils/src/utils/dlqRegistry.ts
-pnpm-workspace.yaml
 sst.config.ts
 apps/client/app/components/admin/__tests__/adminSettingsGrouping.test.ts
 packages/scripts/migrate/migrations/20260911000000_drop-dead-feature-default-settings.ts
