@@ -22,7 +22,8 @@ export default nextRouteForContract(createCompletionRunContract, {
   if (req.validated.evaluation) await assertEvaluationAuthorized(req.user.id);
   const caller = await resolveCompletionRunCaller(
     { userId: req.user.id, apiKeyInfo: req.apiKeyInfo },
-    req.validated.organization_id
+    req.validated.organization_id,
+    req
   );
   const run = await completionRunRepository.create({
     userId: req.user.id,
