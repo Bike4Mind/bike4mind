@@ -500,6 +500,38 @@ describe('orchestration evaluation on scripted responses', () => {
     }
   }, 120_000);
 
+  it('fills a late provider cost from an earlier process when the run is started again', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'b4m-orchestration-scenario-'));
+    roots.push(root);
+    const config = evaluationConfigSchema.parse({
+      version: 1,
+      suite: 'orchestration',
+      orchestration: {
+        premiumModelId: premium.id,
+        workerModelId: worker.id,
+        orchestrationArms: ['A'],
+        temperatures: ['cold'],
+        spendCapUsd: EVALUATION_LIMITS.usd,
+        maxWorkers: 1,
+      },
+    });
+    let settled = false;
+    const { auth } = scriptedServer(evaluationCells(config.orchestration!, ORCHESTRATION_SUITE_V1.tasks), {
+      settled: () => settled,
+    });
+    const costs = async () => {
+      const saved = JSON.parse(await readFile(join(root, 'results-orchestration.json'), 'utf8'));
+      return (saved.results[0] as OrchestrationResult).attempts.map(attempt => attempt.providerUsd);
+    };
+    await runOrchestrationEvaluation(auth, root, config, { quietMs: 50 });
+    expect(await costs()).toContain(null);
+    // The receipts turn final while no process runs; the next start has no cell of its own to collect.
+    settled = true;
+    await runOrchestrationEvaluation(auth, root, config, { quietMs: 50 });
+    const filled = await costs();
+    expect(filled).toEqual(filled.map(() => 0.001));
+  }, 120_000);
+
   it('resumes a stopped run at the next cell without replaying the interrupted one', async () => {
     let interrupted: Cell | undefined;
     const { result, completions } = await runArm('B', {}, {}, async (root, config, cells) => {

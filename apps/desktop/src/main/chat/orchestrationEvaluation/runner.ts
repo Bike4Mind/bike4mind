@@ -259,7 +259,6 @@ export async function runOrchestrationEvaluation(
       checkpoint.results.push(created);
       return created;
     };
-    const collected = new Map<string, { result: OrchestrationResult; task: string }>();
     /** Moves the cell's ledger rows, found by their stage tag, into its result; re-running it replaces, never duplicates. */
     const collectAttempts = (
       cell: Cell,
@@ -268,7 +267,6 @@ export async function runOrchestrationEvaluation(
       upgraded: ReadonlyMap<string, string> = new Map()
     ) => {
       const prefix = `orchestration/${cellKey(cell)}/${cell.task}/`;
-      collected.set(prefix, { result, task: cell.task });
       const rows = budget.sessionAttempts().filter(row => row.stage?.startsWith(prefix));
       result.attempts = result.attempts.filter(attempt => attempt.task !== cell.task);
       for (const row of rows) {
@@ -306,19 +304,22 @@ export async function runOrchestrationEvaluation(
         entry.effort ??= rows.find(row => row.model === entry.id && row.reasoningEffort)?.reasoningEffort ?? null;
     };
     // collectAttempts pushes a task's rows in ledger order, so the attempts line up with the rows by index.
+    // It walks every saved cell, so cells an earlier process collected settle after a resume too.
     settleCosts = () => {
       const rows = budget.sessionAttempts();
-      for (const [prefix, { result, task }] of collected) {
-        const settled = rows.filter(row => row.stage?.startsWith(prefix));
-        result.attempts
-          .filter(attempt => attempt.task === task)
-          .forEach((attempt, index) => {
-            const row = settled[index];
-            if (attempt.providerUsd !== null || row?.status !== 'complete') return;
-            attempt.providerUsd = row.providerUsd;
-            attempt.status = attemptStatus(row.status);
-          });
-      }
+      for (const result of checkpoint.results)
+        for (const task of new Set(result.attempts.map(attempt => attempt.task))) {
+          const prefix = `orchestration/${cellKey(result.run)}/${task}/`;
+          const settled = rows.filter(row => row.stage?.startsWith(prefix));
+          result.attempts
+            .filter(attempt => attempt.task === task)
+            .forEach((attempt, index) => {
+              const row = settled[index];
+              if (attempt.providerUsd !== null || row?.status !== 'complete') return;
+              attempt.providerUsd = row.providerUsd;
+              attempt.status = attemptStatus(row.status);
+            });
+        }
     };
     if (checkpoint.inFlight) {
       const cell = cells[checkpoint.cellIndex];
