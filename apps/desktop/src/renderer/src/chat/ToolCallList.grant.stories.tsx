@@ -2,6 +2,8 @@ import Box from '@mui/joy/Box';
 import Stack from '@mui/joy/Stack';
 import Typography from '@mui/joy/Typography';
 import type { ChatToolCall } from '@shared/chat';
+import { grantedResultText } from '@shared/directoryRequest';
+import { useEffect, useRef } from 'react';
 import type { Story, StoryDefault } from '../stories/ladleTypes';
 import { ToolCallList } from './ToolCallList';
 
@@ -12,13 +14,12 @@ const links = (count: number): string[] =>
   Array.from({ length: count }, (_, index) => `${STORE}/${String.fromCharCode(97 + index)}${index}-skill/SKILL.md`);
 
 function grant(id: string, folder: string, linked: string[]): ChatToolCall {
-  const reads = linked.length > 0 ? `\n\nReads, never writes:\n${linked.map(place => `  ${place}`).join('\n')}` : '';
   return {
     id,
     name: 'request_directory',
     status: 'done',
     input: { path: folder, reason: 'Read the installed skills', outcome: { status: 'granted', linked } },
-    preview: `The user added ${folder} to this conversation.${reads}`,
+    preview: grantedResultText(folder, linked),
   };
 }
 
@@ -30,10 +31,14 @@ const STATES: ReadonlyArray<[string, ChatToolCall]> = [
   ['Five links', grant('e', '~/.claude/skills', links(5))],
 ];
 
-function Rows({ width }: { width: number }) {
+function Rows({ width, expanded = false }: { width: number; expanded?: boolean }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (expanded) ref.current?.querySelectorAll('summary').forEach(summary => summary.click());
+  }, [expanded]);
   return (
-    <Stack spacing={2} sx={{ width, maxWidth: '100%' }}>
-      {STATES.map(([label, call]) => (
+    <Stack ref={ref} spacing={2} sx={{ width, maxWidth: '100%' }}>
+      {(expanded ? STATES.slice(-1) : STATES).map(([label, call]) => (
         <Box key={call.id}>
           <Typography level="body-xs" textColor="text.tertiary">
             {label}
@@ -47,3 +52,5 @@ function Rows({ width }: { width: number }) {
 
 export const GrantRowDesktop: Story = () => <Rows width={820} />;
 export const GrantRowNarrow: Story = () => <Rows width={340} />;
+export const GrantRowExpandedDesktop: Story = () => <Rows width={820} expanded />;
+export const GrantRowExpandedNarrow: Story = () => <Rows width={340} expanded />;

@@ -46,3 +46,20 @@ export type ShareDirectoryResult =
   | { status: 'already'; path: string }
   | { status: 'refused'; error: string }
   | { status: 'cancelled' };
+
+/**
+ * What the `request_directory` tool returns to the model, and so what the row's expanded detail shows,
+ * for a folder the user added. `linked` is listed alphabetically, one path per line, as the row label names them.
+ */
+export function grantedResultText(path: string, linked: readonly string[] | undefined): string {
+  const paths = [...(linked ?? [])].sort();
+  return (
+    `The user added ${path} to this conversation. Your file tools can now read and change files ` +
+    'in it, for the rest of this conversation, and they are offered from your next call on: this ' +
+    'replaces anything said earlier about having no file access. Continue with the task.' +
+    (paths.length > 0
+      ? ' Links directly inside it also let you READ (never write) the places listed below.' +
+        `\n\nReads, never writes:\n${paths.map(place => `  ${place}`).join('\n')}`
+      : '')
+  );
+}

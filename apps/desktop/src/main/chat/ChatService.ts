@@ -10483,7 +10483,7 @@ export class ChatService {
     return {
       input: withOutcome({
         status: 'granted',
-        ...(linked.length > 0 ? { linked: linked.map(place => tildify(place, homedir())) } : {}),
+        ...(linked.length > 0 ? { linked: linked.map(place => tildify(place, homedir())).sort() } : {}),
       }),
       approval: granted,
     };

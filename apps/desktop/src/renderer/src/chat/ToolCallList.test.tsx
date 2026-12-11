@@ -917,6 +917,28 @@ describe('toolRows', () => {
   }
 
   describe('toolRowLabel', () => {
+    it('names the first three and counts the rest for four or more linked locations', () => {
+      const places = ['/d', '/c', '/b', '/a'];
+      const granted = {
+        ...call('g', 'request_directory', { path: '~/s', outcome: { status: 'granted', linked: places } }),
+        status: 'done' as const,
+      };
+      expect(toolRowLabel(granted)).toBe('Added ~/s (also reads 4 linked locations: /a, /b, /c, and 1 more)');
+    });
+
+    it('draws the grant row without noWrap only when it names linked locations', () => {
+      const granted = (linked?: string[]) => ({
+        ...call('g', 'request_directory', {
+          path: '~/s',
+          outcome: { status: 'granted', ...(linked ? { linked } : {}) },
+        }),
+        status: 'done' as const,
+      });
+      const label = (html: string) => /<p [^>]*data-testid="chat-tool-row-label"[^>]*>/.exec(html)?.[0] ?? '';
+      expect(label(markup([granted()]))).toContain('noWrap');
+      expect(label(markup([granted(['/a'])]))).not.toContain('noWrap');
+    });
+
     it('adds the linked locations a granted folder also reads, and lets that row wrap', () => {
       const granted = (linked?: string[]) => ({
         ...call('g', 'request_directory', {
