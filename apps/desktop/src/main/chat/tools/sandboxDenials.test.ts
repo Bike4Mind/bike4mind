@@ -4,7 +4,7 @@ import { PassThrough } from 'node:stream';
 import { existsSync, mkdirSync, readdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { delimiter, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mkdtempOutsideTemp } from '../../../../vitest.tempRoot';
 import { commandEnv, launchCommand } from './commandLaunch';
@@ -23,6 +23,11 @@ vi.mock('./userPath', () => ({
   resolveUserPath: async () => process.env.PATH ?? '/usr/bin:/bin',
   resolveLoginShellVariables: async () => ({}),
 }));
+
+function findOnPath(program: string): string | null {
+  const folders = (process.env.PATH ?? '').split(delimiter).filter(Boolean);
+  return folders.map(folder => join(folder, program)).find(path => existsSync(path)) ?? null;
+}
 
 describe('tagDenyRules', () => {
   it('tags each deny rule and leaves every other line alone', () => {
@@ -126,9 +131,10 @@ describe.skipIf(!sandboxAvailable())('denials of a sandboxed run', () => {
     expect(newDenialTag()).not.toBe(newDenialTag());
   });
 
-  const turbo = resolve(__dirname, '../../../../../../node_modules/.bin/turbo');
+  // From PATH, where pnpm puts the workspace's bin folder, so the test reads nothing outside this package.
+  const turbo = findOnPath('turbo');
 
-  it.skipIf(!existsSync(turbo))(
+  it.skipIf(!turbo)(
     'lets turbo read a shared cache outside the shared folders without writing to it',
     async () => {
       const cache = join(outside, 'turbo-cache');
@@ -152,19 +158,19 @@ describe.skipIf(!sandboxAvailable())('denials of a sandboxed run', () => {
       vi.stubEnv('TURBO_CACHE', undefined);
       try {
         // A miss is when turbo would write the cache.
-        const miss = await runSandboxed(`'${turbo}' run build`);
+        const miss = await runSandboxed(`'${turbo as string}' run build`);
         expect(miss.output).toMatch(/cache miss/);
         expect(miss.output).not.toMatch(/IO error|Operation not permitted/);
         expect(miss.note).toBeNull();
         expect(readdirSync(cache)).toEqual([]);
 
         // Seeded unsandboxed, as an earlier run in a terminal would have; a sandboxed run still restores from it.
-        execFileSync(turbo, ['run', 'build'], { cwd: project, stdio: 'ignore' });
+        execFileSync(turbo as string, ['run', 'build'], { cwd: project, stdio: 'ignore' });
         const seeded = readdirSync(cache).sort();
         expect(seeded.length).toBeGreaterThan(0);
         await rm(join(project, 'pkgs', 'a', 'out.txt'));
 
-        const hit = await runSandboxed(`'${turbo}' run build`);
+        const hit = await runSandboxed(`'${turbo as string}' run build`);
 
         expect(hit.output).toMatch(/cache hit/);
         expect(await readFile(join(project, 'pkgs', 'a', 'out.txt'), 'utf8')).toBe('built\n');
