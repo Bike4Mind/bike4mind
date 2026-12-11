@@ -40,12 +40,30 @@ const CHANNEL_NAME = 'b4m.auth';
 /** Same bound the callers used before: a cold Lambda must not hang every queued 401 behind it. */
 const REFRESH_TIMEOUT_MS = 10_000;
 
+// Worst case a queued 401 waits RATE_LIMIT_RETRIES x RATE_LIMIT_MAX_WAIT_MS on top of the per-attempt timeout above.
+const RATE_LIMIT_RETRIES = 2;
+const RATE_LIMIT_DEFAULT_WAIT_MS = 1_000;
+const RATE_LIMIT_MAX_WAIT_MS = 5_000;
+
 let inFlight: Promise<RefreshedSession> | null = null;
+/** The last 429 that outlasted its retries. Callers whose 401 lands just after the flight gave up
+ *  get it back instead of starting another exchange, since `inFlight` has already cleared. */
+let rateLimited: { until: number; error: unknown } | null = null;
 
 /** Drop any cached in-flight exchange. Call on identity changes (login, logout, impersonation
  *  swap) so a promise from the previous session can't be awaited by the next one. */
 export function resetRefreshCoordinator(): void {
   inFlight = null;
+  rateLimited = null;
+}
+
+/** How long a 429 asks us to wait, bounded so a hostile or buggy header can't park every query;
+ *  null for anything that is not a 429. */
+function rateLimitWaitMs(error: unknown): number | null {
+  if (!axios.isAxiosError(error) || error.response?.status !== 429) return null;
+  const seconds = Number(error.response.headers?.['retry-after']);
+  const ms = Number.isFinite(seconds) && seconds > 0 ? seconds * 1000 : RATE_LIMIT_DEFAULT_WAIT_MS;
+  return Math.min(ms, RATE_LIMIT_MAX_WAIT_MS);
 }
 
 /* ------------------------------------------------------------------ cross-tab token propagation */
@@ -141,30 +159,51 @@ async function exchange(): Promise<RefreshedSession> {
     // `cookie: true` so the server migrates it onto a cookie instead of logging the user out.
     const legacy = takeLegacyRefreshToken();
 
-    const response = await api
-      .post<RefreshedSession>('/api/auth/refreshToken', legacy ? { token: legacy, cookie: true } : {}, {
-        // skipAuthRefresh: a 401 here means "no session", not "refresh me". Letting the 401
-        // interceptor react would recurse straight back into this function.
-        skipAuthRefresh: true,
-        timeout: REFRESH_TIMEOUT_MS,
-      })
-      .catch(async error => {
-        // A reload has no in-memory impersonation flag; the parked cookie is the recovery credential.
-        if (!axios.isAxiosError(error) || error.response?.data?.code !== 'impersonation_return_required') throw error;
-        const restored = await fetch('/api/auth/returnToAdmin', {
-          method: 'POST',
-          credentials: 'same-origin',
-          signal: AbortSignal.timeout(REFRESH_TIMEOUT_MS),
-        }).catch(() => {
-          throw error;
+    const requestSession = () =>
+      api
+        .post<RefreshedSession>('/api/auth/refreshToken', legacy ? { token: legacy, cookie: true } : {}, {
+          // skipAuthRefresh: a 401 here means "no session", not "refresh me". Letting the 401
+          // interceptor react would recurse straight back into this function.
+          skipAuthRefresh: true,
+          timeout: REFRESH_TIMEOUT_MS,
+        })
+        .catch(async error => {
+          // A reload has no in-memory impersonation flag; the parked cookie is the recovery credential.
+          if (!axios.isAxiosError(error) || error.response?.data?.code !== 'impersonation_return_required') throw error;
+          const restored = await fetch('/api/auth/returnToAdmin', {
+            method: 'POST',
+            credentials: 'same-origin',
+            signal: AbortSignal.timeout(REFRESH_TIMEOUT_MS),
+          }).catch(() => {
+            throw error;
+          });
+          if (!restored.ok) throw error;
+          const session = (await restored.json()) as RefreshedSession;
+          window.location.replace('/new');
+          return { data: session };
         });
-        if (!restored.ok) throw error;
-        const session = (await restored.json()) as RefreshedSession;
-        window.location.replace('/new');
-        return { data: session };
-      });
+
+    // A 429 is the limiter, not an answer about the session. Waiting here, still inside the one
+    // flight (and the lock), lets every queued 401 share the eventual token instead of each one
+    // starting its own exchange and feeding the limiter.
+    let response;
+    for (let attempt = 0; ; attempt += 1) {
+      try {
+        response = await requestSession();
+        break;
+      } catch (error) {
+        const waitMs = rateLimitWaitMs(error);
+        if (waitMs === null) throw error;
+        if (attempt >= RATE_LIMIT_RETRIES) {
+          rateLimited = { until: Date.now() + waitMs, error };
+          throw error;
+        }
+        await new Promise(resolve => setTimeout(resolve, waitMs));
+      }
+    }
     const { data } = response;
 
+    rateLimited = null;
     applySession(data);
     const sid = decodeSid(data.accessToken);
     // No sid claim means siblings cannot verify this belongs to their session, so don't broadcast
@@ -188,6 +227,10 @@ async function exchange(): Promise<RefreshedSession> {
  */
 export function refreshSession(): Promise<RefreshedSession> {
   if (inFlight) return inFlight;
+  if (rateLimited) {
+    if (Date.now() < rateLimited.until) return Promise.reject(rateLimited.error);
+    rateLimited = null;
+  }
   const flight = exchange().finally(() => {
     // Guard the identity: resetRefreshCoordinator may have already cleared it for a new session.
     if (inFlight === flight) inFlight = null;
