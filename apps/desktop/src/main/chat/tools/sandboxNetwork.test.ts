@@ -8,6 +8,7 @@ import {
   networkHosts,
   proxiedRunFallback,
   proxyLaunch,
+  redactLaunchSecrets,
   SANDBOX_NETWORK_ENV,
   SandboxNetworkGateway,
   type ProxiedRunEvidence,
@@ -21,6 +22,10 @@ vi.mock('./userPath', async importOriginal => ({
 }));
 
 const URL = 'http://call-abc:x@127.0.0.1:4100';
+/** Shaped like a gh token; never a real one. */
+const FAKE_TOKEN = `gho_${'T'.repeat(36)}`;
+const GITHUB = { token: FAKE_TOKEN, gh: '/opt/homebrew/bin/gh' };
+const PROXY_HELPER_RESET = ['credential.http://127.0.0.1:4100.helper', ''];
 
 describe('proxyLaunch', () => {
   it('sets every proxy variable in both cases, loopback in NO_PROXY, npm config and the network marker', () => {
@@ -34,7 +39,31 @@ describe('proxyLaunch', () => {
     expect(env.npm_config_proxy).toBe(URL);
     expect(env.npm_config_https_proxy).toBe(URL);
     expect(env[SANDBOX_NETWORK_ENV]).toBe('1');
-    expect(gitConfig).toEqual([['http.proxy', URL]]);
+    expect(gitConfig).toEqual([['http.proxy', URL], PROXY_HELPER_RESET]);
+    expect(env.GH_TOKEN).toBeUndefined();
+  });
+
+  it('adds the GitHub login and the ssh rewrite only when given one, all in command scope', () => {
+    const { env, gitConfig } = proxyLaunch(URL, GITHUB);
+    expect(env.GH_TOKEN).toBe(FAKE_TOKEN);
+    expect(gitConfig).toEqual([
+      ['http.proxy', URL],
+      PROXY_HELPER_RESET,
+      ['credential.https://github.com.helper', ''],
+      ['credential.https://github.com.helper', '!/opt/homebrew/bin/gh auth git-credential'],
+      ['url.https://github.com/.insteadOf', 'git@github.com:'],
+      ['url.https://github.com/.insteadOf', 'ssh://git@github.com/'],
+    ]);
+    // The token reaches git through gh and GH_TOKEN, never as a config value.
+    expect(JSON.stringify(gitConfig)).not.toContain(FAKE_TOKEN);
+  });
+
+  it('redacts the token a launch carried, and leaves other text alone', () => {
+    const launch = proxyLaunch(URL, GITHUB);
+    expect(redactLaunchSecrets(`a ${FAKE_TOKEN} b ${FAKE_TOKEN}`, launch)).toBe(
+      'a [GH_TOKEN redacted] b [GH_TOKEN redacted]'
+    );
+    expect(redactLaunchSecrets(`a ${FAKE_TOKEN}`, proxyLaunch(URL))).toBe(`a ${FAKE_TOKEN}`);
   });
 
   it('reaches the child through commandEnv, appending git config after the user own entries', async () => {
@@ -56,8 +85,9 @@ describe('proxyLaunch', () => {
       expect(child.GIT_CONFIG_KEY_0).toBe('user.name');
       expect(child.GIT_CONFIG_KEY_1).toBe('http.proxy');
       expect(child.GIT_CONFIG_VALUE_1).toBe(URL);
-      expect(child.GIT_CONFIG_KEY_2).toBe('safe.bareRepository');
-      expect(child.GIT_CONFIG_COUNT).toBe('3');
+      expect(child.GIT_CONFIG_KEY_2).toBe('credential.http://127.0.0.1:4100.helper');
+      expect(child.GIT_CONFIG_KEY_3).toBe('safe.bareRepository');
+      expect(child.GIT_CONFIG_COUNT).toBe('4');
     } finally {
       process.env = saved;
     }
@@ -292,6 +322,26 @@ describe('SandboxNetworkGateway', () => {
       start
     );
     expect(await gateway.open({ callId: 'c1' })).toBeNull();
+  });
+
+  it('reads the GitHub login only for a call opened with it, and opens nothing when there is none', async () => {
+    const login = { get: vi.fn(async () => GITHUB as typeof GITHUB | null) };
+    gateway = new SandboxNetworkGateway(source, dataDirectory, warn, start, Date.now, login);
+
+    const plain = await gateway.open({ sessionId: 's', callId: 'plain' });
+    expect(login.get).not.toHaveBeenCalled();
+    expect(plain?.launch.env.GH_TOKEN).toBeUndefined();
+    plain?.release();
+
+    const github = await gateway.open({ sessionId: 's', callId: 'github' }, { github: true });
+    expect(github?.launch.env.GH_TOKEN).toBe(FAKE_TOKEN);
+    github?.release();
+    expect(await gateway.githubCredentials()).toBe(true);
+
+    login.get.mockResolvedValue(null);
+    expect(await gateway.githubCredentials()).toBe(false);
+    expect(await gateway.open({ sessionId: 's', callId: 'gone' }, { github: true })).toBeNull();
+    expect(warn.mock.calls.flat().join('\n')).not.toContain(FAKE_TOKEN);
   });
 
   it('reads the preference as off when it cannot be read', async () => {
