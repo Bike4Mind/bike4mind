@@ -1325,6 +1325,25 @@ describe('why an approval card asks', () => {
     });
   });
 
+  it.each(['ask-rule', 'loop', 'escape', 'identity'] as const)(
+    'shows a %s reason once when the detail repeats it exactly',
+    by => {
+      const reason = 'Asked because of the rule Bash(touch:*).';
+      const html = markup([awaiting({ approvalDetail: `touch made.txt\n\n${reason}`, approvalWhy: { by, reason } })]);
+      expect(html.split(reason).length - 1).toBe(1);
+    }
+  );
+
+  it('keeps a detail paragraph that says more than the chip line', () => {
+    const reason = 'Runs outside the sandbox.';
+    const longer = 'Runs outside the sandbox. It needs the network to install a package.';
+    const html = markup([
+      awaiting({ approvalDetail: `brew install jq\n\n${longer}`, approvalWhy: { by: 'escape', reason } }),
+    ]);
+    expect(html).toContain(longer);
+    expect(html).toContain('chat-tool-approval-why');
+  });
+
   it('draws no line for a card the approval mode alone raised', () => {
     expect(markup([awaiting()])).not.toContain('chat-tool-approval-why');
   });

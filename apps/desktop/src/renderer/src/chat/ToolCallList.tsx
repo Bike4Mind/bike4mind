@@ -326,12 +326,13 @@ function ApprovalWhyLine({ why }: { why: ApprovalWhy }) {
 }
 
 /**
- * The card's detail text. A floor card's reason is also a paragraph of `approvalDetail`; the why
- * line already says it, so it is dropped here rather than shown twice.
+ * The card's detail text. A why reason is sometimes also a paragraph of `approvalDetail`; the why
+ * line already says it, so a paragraph that is exactly the reason is dropped rather than shown twice.
+ * A paragraph that says anything more (a rule's text, a site, a second reason) stays whole.
  */
 function shownApprovalDetail(call: ChatToolCall): string | undefined {
   const detail = call.approvalDetail;
-  if (detail === undefined || call.approvalWhy?.by !== 'floor') return detail;
+  if (detail === undefined || !call.approvalWhy) return detail;
   const reason = call.approvalWhy.reason.trim();
   return detail
     .split('\n\n')
