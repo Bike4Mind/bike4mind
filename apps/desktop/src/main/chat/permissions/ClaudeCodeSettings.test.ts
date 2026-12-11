@@ -3,13 +3,15 @@ import { mkdir, mkdtemp, rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { fakeFsWatch } from '../../../../test-utils/fakeFsWatch';
 import { ClaudeCodeSettings } from './ClaudeCodeSettings';
 
 vi.mock('node:fs', async importOriginal => {
   const actual = await importOriginal<typeof import('node:fs')>();
   const watchFile = (path: string, options: { persistent?: boolean }, listener: () => void) =>
     actual.watchFile(path, { ...options, interval: 20 }, listener);
-  return { ...actual, watch: vi.fn(actual.watch), unwatchFile: vi.fn(actual.unwatchFile), watchFile };
+  const { fakeFsWatch } = await import('../../../../test-utils/fakeFsWatch');
+  return { ...actual, watch: vi.fn(fakeFsWatch.watch), unwatchFile: vi.fn(actual.unwatchFile), watchFile };
 });
 
 describe('ClaudeCodeSettings failure and replacement handling', () => {
@@ -19,6 +21,7 @@ describe('ClaudeCodeSettings failure and replacement handling', () => {
   const changed = vi.fn<() => void>();
 
   beforeEach(async () => {
+    fakeFsWatch.reset();
     vi.mocked(watch).mockClear();
     vi.mocked(unwatchFile).mockClear();
     warn.mockReset();
@@ -60,14 +63,13 @@ describe('ClaudeCodeSettings failure and replacement handling', () => {
     const path = join(home, '.claude', 'settings.json');
     await mkdir(join(home, '.claude'));
     await writeFile(path, '{"permissions":{"deny":["Bash(rm:*)"]}}');
-    const actual = await vi.importActual<typeof import('node:fs')>('node:fs');
     vi.mocked(watch).mockImplementation(() => {
       throw new Error('EMFILE');
     });
     try {
       await settings.loadUser();
     } finally {
-      vi.mocked(watch).mockImplementation(actual.watch);
+      vi.mocked(watch).mockImplementation(fakeFsWatch.watch);
     }
     expect(warn).toHaveBeenCalledWith(expect.stringContaining('polling settings files instead'));
     await writeFile(path, '{"permissions":{"deny":["Bash(curl:*)"]}}');
@@ -85,16 +87,17 @@ describe('ClaudeCodeSettings failure and replacement handling', () => {
     await mkdir(folder);
     await writeFile(join(folder, 'settings.json'), '{"permissions":{"deny":["Bash(rm:*)"]}}');
     await settings.loadUser();
-    // Let the OS finish installing watchers before simulating editor operations.
-    await new Promise(resolve => setTimeout(resolve, 100));
     await rename(folder, join(home, 'old-claude'));
+    fakeFsWatch.emitChange(folder);
     await mkdir(folder);
     await writeFile(join(folder, 'settings.json'), '{"permissions":{"deny":["Bash(curl:*)"]}}');
+    fakeFsWatch.emitChange(folder);
     await vi.waitFor(
       () => expect(settings.filesFor(null).find(file => file.id === 'cc-user')?.lists.deny).toEqual(['Bash(curl:*)']),
       { timeout: 5000 }
     );
     await writeFile(join(folder, 'settings.json'), '{"permissions":{"deny":["Bash(git push:*)"]}}');
+    fakeFsWatch.emitChange(join(folder, 'settings.json'));
     await vi.waitFor(
       () =>
         expect(settings.filesFor(null).find(file => file.id === 'cc-user')?.lists.deny).toEqual(['Bash(git push:*)']),
@@ -115,22 +118,25 @@ describe('ClaudeCodeSettings failure and replacement handling', () => {
     });
     await settings.loadUser();
     expect(settings.filesFor(null).find(file => file.id === 'cc-managed')?.status).toBe('missing');
-    await new Promise(resolve => setTimeout(resolve, 100));
     await mkdir(folder);
     await writeFile(path, '{"permissions":{"deny":["Bash(rm:*)"]}}');
+    fakeFsWatch.emitChange(folder);
     await vi.waitFor(
       () => expect(settings.filesFor(null).find(file => file.id === 'cc-managed')?.lists.deny).toEqual(['Bash(rm:*)']),
       { timeout: 5000 }
     );
     await rename(folder, join(home, 'old-managed'));
+    fakeFsWatch.emitChange(folder);
     await mkdir(folder);
     await writeFile(path, '{"permissions":{"deny":["Bash(curl:*)"]}}');
+    fakeFsWatch.emitChange(folder);
     await vi.waitFor(
       () =>
         expect(settings.filesFor(null).find(file => file.id === 'cc-managed')?.lists.deny).toEqual(['Bash(curl:*)']),
       { timeout: 5000 }
     );
     await writeFile(path, '{"permissions":{"deny":["Bash(git push:*)"]}}');
+    fakeFsWatch.emitChange(path);
     await vi.waitFor(
       () =>
         expect(settings.filesFor(null).find(file => file.id === 'cc-managed')?.lists.deny).toEqual([
