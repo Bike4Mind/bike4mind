@@ -1039,22 +1039,17 @@ function generateSystemPromptCategories(packages) {
 // which also drops a name outside the known tool catalog. Pure data like the labels above.
 function generateHighRiskTools(packages) {
   const outPath = join(SERVER_UTILS_GENERATED_DIR, 'premiumHighRiskTools.generated.ts');
+  const fail = (pkg, detail) => {
+    throw new Error(`[codegen] invalid highRiskTools from package "${pkg.name}": ${detail}`);
+  };
   const names = new Set();
   for (const pkg of packages) {
     const declared = pkg.contributions.highRiskTools;
     if (declared === undefined) continue;
-    if (!Array.isArray(declared)) {
-      throw new Error(
-        `[codegen] invalid highRiskTools from package "${pkg.name}": expected an array of tool names, ` +
-          `got ${JSON.stringify(declared)}`
-      );
-    }
+    if (!Array.isArray(declared)) fail(pkg, `expected an array of tool names, got ${JSON.stringify(declared)}`);
     for (const name of declared) {
       if (typeof name !== 'string' || !TOOL_ID_RE.test(name)) {
-        throw new Error(
-          `[codegen] invalid highRiskTools from package "${pkg.name}": tool name ${JSON.stringify(name)} ` +
-            `must match ${TOOL_ID_RE}`
-        );
+        fail(pkg, `tool name ${JSON.stringify(name)} must match ${TOOL_ID_RE}`);
       }
       names.add(name);
     }
