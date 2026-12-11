@@ -283,9 +283,9 @@ type ApprovalWhy = NonNullable<ChatToolCall['approvalWhy']>;
 
 const WHY_TAG: Record<ApprovalWhy['by'], { label: string; color: ColorPaletteProp; variant: VariantProp }> = {
   floor: { label: 'Always asks', color: 'danger', variant: 'outlined' },
-  'ask-rule': { label: 'Your rule', color: 'warning', variant: 'soft' },
-  loop: { label: 'Repeated call', color: 'warning', variant: 'soft' },
-  escape: { label: 'Leaves the sandbox', color: 'warning', variant: 'soft' },
+  'ask-rule': { label: 'Your rule', color: 'neutral', variant: 'soft' },
+  loop: { label: 'Repeated call', color: 'neutral', variant: 'soft' },
+  escape: { label: 'Leaves the sandbox', color: 'neutral', variant: 'soft' },
   identity: { label: 'Signed-in site', color: 'neutral', variant: 'soft' },
 };
 
