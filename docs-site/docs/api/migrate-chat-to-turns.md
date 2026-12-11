@@ -11,7 +11,7 @@ tags: [api, migration, chat]
 
 ## What you will see on /api/chat
 
-Every response from `POST /api/chat`, including errors, now carries these headers:
+Every response the `POST /api/chat` handler sends, including its errors, now carries these headers. Authentication, scope and method errors (401, 403, 405) are sent before that step, so they do not carry them:
 
 ```text
 Deprecation: @1796947200
