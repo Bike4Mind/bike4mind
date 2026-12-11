@@ -46,11 +46,13 @@ export interface ThreadFind {
  */
 export function useThreadFind({
   messages,
+  openingTask,
   host,
   enabled,
   onReveal,
 }: {
   messages: readonly ChatMessage[];
+  openingTask?: ChatMessage | undefined;
   host: RefObject<HTMLElement | null>;
   /** Off, the shortcuts are not bound: a second thread on screen (a peek drawer) has no bar. */
   enabled: boolean;
@@ -65,7 +67,7 @@ export function useThreadFind({
   const key = `${caseSensitive ? 'Aa' : 'aa'}:${deferredQuery}`;
   const [selection, setSelection] = useState({ key: '', index: -1, moves: 0 });
 
-  const segments = useMemo(() => (open ? threadSegments(messages) : []), [open, messages]);
+  const segments = useMemo(() => (open ? threadSegments(messages, openingTask) : []), [open, messages, openingTask]);
   const matches = useMemo(
     () => collectMatches(segments, deferredQuery, caseSensitive),
     [segments, deferredQuery, caseSensitive]

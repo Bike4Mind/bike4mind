@@ -678,6 +678,7 @@ export function AgentPeekDrawer({ agent, onClose, actions, skin, visible = true,
         <MessageThread
           compact
           messages={messages}
+          seedPrompt={agent.seedPrompt}
           sessionId={agent.id}
           streaming={agent.state === 'working'}
           status={

@@ -1,4 +1,5 @@
 import type { ChatToolCall, ChatToolStatus } from '@shared/chat';
+import { CHECKING_BACKGROUND_OUTPUT } from '@shared/agentActivity';
 import { own } from '@shared/ownKeys';
 import { parseDirectoryOutcome, REQUEST_DIRECTORY_TOOL_NAME } from '@shared/directoryRequest';
 import { MODEL_REQUEST_REFUSED } from '@shared/orchestration';
@@ -173,7 +174,7 @@ const PHRASES: Record<string, ToolPhrases> = {
     didAlone: 'Checked background output',
     toAlone: 'check background output',
     many: n => `Checked background output ${n} times`,
-    active: 'Checking background output...',
+    active: `${CHECKING_BACKGROUND_OUTPUT}...`,
   },
   bash_list: {
     didAlone: 'Listed background processes',

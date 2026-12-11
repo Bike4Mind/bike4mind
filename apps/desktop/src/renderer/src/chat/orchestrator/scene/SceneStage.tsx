@@ -1052,7 +1052,7 @@ export function SceneStage({
             anchor={map.reply}
             board={map.board}
             snippet={reply.snippet}
-            onReadAll={() => {
+            onOpenConversation={() => {
               setDismissedReply(reply.id);
               desk.onReadReply(reply.id);
             }}

@@ -34,12 +34,13 @@ interface AgentsPlaceProps {
   groups: readonly BoardGroup[];
   /** Opens the session in its own place: Chat, Code or Studio. */
   onOpen(sessionId: string): void;
+  onMarkRead(sessionId: string): void;
   /** Every orchestration at a glance; the board lists only what waits on the user. */
   onOpenMissionControl?: () => void;
 }
 
 /** The Agents place: one board of every session waiting on the user, whatever place it lives in. */
-export function AgentsPlace({ groups, onOpen, onOpenMissionControl }: AgentsPlaceProps) {
+export function AgentsPlace({ groups, onOpen, onMarkRead, onOpenMissionControl }: AgentsPlaceProps) {
   const now = Date.now();
   return (
     <Stack sx={{ flex: 1, minWidth: 0, ...columnStackSx }} data-testid="agents-place">
@@ -68,7 +69,7 @@ export function AgentsPlace({ groups, onOpen, onOpenMissionControl }: AgentsPlac
           ) : (
             <Stack spacing={2.5}>
               {groups.map(group => (
-                <BoardSection key={group.key} group={group} now={now} onOpen={onOpen} />
+                <BoardSection key={group.key} group={group} now={now} onOpen={onOpen} onMarkRead={onMarkRead} />
               ))}
             </Stack>
           )}
@@ -92,17 +93,38 @@ function EmptyBoard() {
   );
 }
 
-function BoardSection({ group, now, onOpen }: { group: BoardGroup; now: number; onOpen(sessionId: string): void }) {
+function BoardSection({
+  group,
+  now,
+  onOpen,
+  onMarkRead,
+}: {
+  group: BoardGroup;
+  now: number;
+  onOpen(sessionId: string): void;
+  onMarkRead(sessionId: string): void;
+}) {
   const headingId = `agents-place-group-${group.key}`;
   return (
     <Box component="section" aria-labelledby={headingId} data-testid={`agents-place-group-${group.key}`}>
-      <Stack direction="row" alignItems="center" spacing={1} sx={{ mb: 0.75 }}>
+      <Stack direction="row" alignItems="center" spacing={1} useFlexGap flexWrap="wrap" sx={{ mb: 0.75 }}>
         <Typography id={headingId} level="title-sm" textColor="text.secondary">
           {group.label}
         </Typography>
         <Chip size="sm" variant="soft" color={stateJoyColor(GROUP_STATE[group.key])}>
           {group.entries.length}
         </Chip>
+        {group.key === 'finished' && (
+          <Button
+            size="sm"
+            variant="outlined"
+            color="neutral"
+            onClick={() => group.entries.forEach(entry => onMarkRead(entry.id))}
+            data-testid="agents-place-mark-finished-read-btn"
+          >
+            Mark all as read
+          </Button>
+        )}
       </Stack>
       <List
         variant="outlined"

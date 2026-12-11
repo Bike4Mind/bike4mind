@@ -329,7 +329,7 @@ describe('SceneStage features on any definition', () => {
     );
     const reply = el('orchestrator-test-yard-reply-bubble');
     expect(reply.textContent).toContain('All done.');
-    await act(async () => el('orchestrator-test-yard-reply-read-btn').click());
+    await act(async () => el('orchestrator-test-yard-reply-text').click());
     expect(onReadReply).toHaveBeenCalledWith('r1');
     expect(query('orchestrator-test-yard-reply-bubble')).toBeNull();
     expect(el('orchestrator-test-yard-host-greeting').textContent).toBe('Anything for me?');
