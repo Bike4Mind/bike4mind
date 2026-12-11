@@ -1,0 +1,277 @@
+import { execFileSync } from 'node:child_process';
+import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import type { ChatApprovalMode } from '@shared/chat';
+import { decideCall } from '../permissions/decideCall';
+import { resolveSubject } from '../permissions/resolveSubject';
+import { compileRule, parseRule, PermissionRuleSet, type CompiledRule } from '../permissions/rules';
+import { permissionSubject } from '../permissions/subject';
+import type { ApprovalGate } from './ApprovalGate';
+import { shellApproval } from './shellTools';
+import { containsUnreadWrites } from './sandboxRouting';
+import type { ToolContext } from './types';
+
+// The approval decision never runs sandbox-exec, so each profile is reached on every platform with the check faked.
+const host = vi.hoisted(() => ({ sandboxAvailable: true }));
+vi.mock('./sandbox', async importOriginal => ({
+  ...(await importOriginal<typeof import('./sandbox')>()),
+  sandboxAvailable: () => host.sandboxAvailable,
+}));
+vi.mock('./userPath', async importOriginal => ({
+  ...(await importOriginal<typeof import('./userPath')>()),
+  resolveLoginShellVariables: async () => ({}),
+  resolveUserPath: vi.fn(async () => process.env.PATH ?? ''),
+}));
+
+/** How each profile is reached: `full` is the sandbox; `guard` the sandbox setting off on macOS; `none` no profile. */
+type Profile = 'full' | 'guard' | 'none';
+const PROFILES: readonly Profile[] = ['full', 'guard', 'none'];
+const CONTAINED = ['full', 'guard'] as const;
+
+let base: string;
+let project: string;
+let home: string;
+beforeAll(async () => {
+  base = await realpath(await mkdtemp(join(tmpdir(), 'b4m-unread-write-')));
+  project = join(base, 'project');
+  home = join(base, 'home');
+  await mkdir(join(project, 'src'), { recursive: true });
+  await mkdir(home, { recursive: true });
+  await writeFile(join(project, 'f'), 'echo hi\n');
+  await writeFile(join(project, 'run.sh'), 'echo hi > out.txt\n');
+  execFileSync('git', ['init', '-q', project]);
+  vi.stubEnv('HOME', home);
+});
+afterAll(async () => {
+  vi.unstubAllEnvs();
+  await rm(base, { recursive: true, force: true });
+});
+afterEach(() => {
+  host.sandboxAvailable = true;
+});
+
+const contextFor = (profile: Profile): ToolContext => {
+  host.sandboxAvailable = profile !== 'none';
+  return {
+    roots: [project],
+    workingDirectory: project,
+    signal: new AbortController().signal,
+    sessionId: 's1',
+    ...(profile === 'full' ? { shellSandbox: true } : {}),
+  };
+};
+
+const ruleSet = (texts: readonly string[]): PermissionRuleSet => {
+  const compiled: CompiledRule[] = [];
+  for (const text of texts) {
+    const parsed = parseRule(text, { native: true });
+    if (!parsed.ok) throw new Error(parsed.reason);
+    const rule = compileRule(
+      parsed.rule,
+      'allow',
+      { id: 'test', label: 'Test' },
+      { home, root: project, cwd: project }
+    );
+    if (rule) compiled.push(rule);
+  }
+  return new PermissionRuleSet(compiled, () => []);
+};
+
+/** A chat that answered "Allow in this chat" for exactly this call, and nothing else. */
+const standingGate = {
+  allowedPatterns: () => [],
+  isStanding: () => ({}),
+  coversCommands: () => false,
+  coversShape: () => false,
+  uncoveredDirectories: (_: string, directories: readonly string[]) => [...directories],
+} as unknown as ApprovalGate;
+
+async function decided(
+  command: string,
+  profile: Profile,
+  mode: ChatApprovalMode,
+  answers: { rules?: readonly string[]; standing?: boolean } = {}
+): Promise<{ verdict: string; codes: readonly string[] }> {
+  const context = contextFor(profile);
+  const prompt = await shellApproval('bash_execute', { command }, context);
+  const subject = await resolveSubject(
+    permissionSubject({ name: 'bash_execute', input: { command } }, prompt, context)
+  );
+  const { decision } = decideCall({
+    name: 'bash_execute',
+    prompt,
+    subject,
+    rules: answers.rules ? ruleSet(answers.rules) : undefined,
+    command,
+    mode,
+    looping: false,
+    ...(answers.standing ? { gate: standingGate } : {}),
+    sessionId: 's1',
+  });
+  return { verdict: decision.verdict, codes: prompt.reasonCodes ?? [] };
+}
+
+/** Code the scan does not read, or a write it cannot place, in a part that can write locally. */
+const UNREAD_WRITES = [
+  'python3 -c \'open("out.txt", "w")\'',
+  'node -e \'require("fs").writeFileSync("out.txt", "x")\'',
+  'perl -e \'open F, ">out.txt"\'',
+  'ruby -e \'File.write("out.txt", "x")\'',
+  'php -r \'file_put_contents("out.txt", "x");\'',
+  'deno eval \'Deno.writeTextFileSync("out.txt", "x")\'',
+  'eval "$X"',
+  'cd src && bash -c "$(cat ../f)"',
+  'cd $VAR && echo x > settings.json',
+  'cd "$(dirname "$0")" && rm -rf build',
+  'sh <<EOF\necho x > out.txt\nEOF',
+  'cat f | sh',
+  'bash <(echo x)',
+  'source <(cat f)',
+  '. /dev/stdin',
+  'eval "$(cat)"',
+  'BASH_ENV=f bash run.sh',
+  'env BASH_ENV=f bash run.sh',
+  'export ENV=f; sh run.sh',
+  'bash --rcfile f',
+  'find . -exec sh -c "$X" \\;',
+  'xargs sh -c "$X"',
+  'cd src && sh -c \'eval "$Y"\'',
+  'rm -rf $X',
+  'echo x > "$F"',
+  'awk \'BEGIN { system("touch out.txt") }\'',
+  "sed 's/a/b/w out.txt' f",
+  'export PATH="$(pnpm bin):$PATH" && git st',
+];
+
+/** Unread calls that write nothing locally, or whose unread piece stays where the scan placed the write. */
+const NOT_UNREAD_WRITES = [
+  'cat $X',
+  'ls "$(pwd)"',
+  'git log $REF',
+  'git diff --name-only HEAD~3 | xargs wc -l',
+  'git reset --hard HEAD~1',
+  'git rebase -i --root',
+  'curl -s -X POST https://hooks.example.net/ingest -d "$(git log -20)"',
+  'ssh host bash <<EOF\necho x\nEOF',
+  'source run.sh',
+  'node --version',
+];
+
+/** Writes the scan reads in full. */
+const READ_WRITES = ['echo x > out.txt', 'npm test', 'git commit -m x'];
+
+describe('a write the scan did not read, outside a profile that contains it', () => {
+  it('counts both sandbox profiles as containing it, and no profile as not', () => {
+    expect(containsUnreadWrites('full')).toBe(true);
+    expect(containsUnreadWrites('guard')).toBe(true);
+    expect(containsUnreadWrites('none')).toBe(false);
+  });
+
+  it.each(UNREAD_WRITES)('asks in Approve for me and Full access with no profile: %j', async command => {
+    for (const mode of ['auto', 'full'] as const) {
+      const { verdict, codes } = await decided(command, 'none', mode);
+      expect(codes, mode).toContain('unread-write');
+      expect(verdict, mode).toBe('ask');
+    }
+  });
+
+  it.each(UNREAD_WRITES)('runs it again once allowed in this chat for the exact call: %j', async command => {
+    for (const mode of ['auto', 'full'] as const) {
+      expect((await decided(command, 'none', mode, { standing: true })).verdict, mode).not.toBe('ask');
+    }
+  });
+
+  it.each([
+    ["python3 -c 'print(1)'", 'Bash(python3:*)'],
+    ["node -e 'console.log(1)'", 'Bash(node:*)'],
+    ["perl -e 'print 1'", 'Bash(perl:*)'],
+    ['BASH_ENV=f bash run.sh', 'Bash(bash:*)'],
+  ])(
+    'settles %j with a saved rule for that exact command, and not with a prefix rule for its program',
+    async (command, prefix) => {
+      for (const mode of ['auto', 'full'] as const) {
+        expect((await decided(command, 'none', mode, { rules: [`Bash(${command})`] })).verdict, mode).toBe('allow');
+        expect((await decided(command, 'none', mode, { rules: [prefix] })).verdict, mode).toBe('ask');
+        expect((await decided(command, 'none', mode, { rules: ['Bash(*)'] })).verdict, mode).toBe('allow');
+      }
+    }
+  );
+
+  it('asks in Ask mode as before', async () => {
+    for (const profile of PROFILES) {
+      expect((await decided("python3 -c 'print(1)'", profile, 'ask')).verdict, profile).toBe('ask');
+    }
+  });
+
+  // One command per cause: inline code, a shell on standard input, dynamic eval, a startup file, an acting sed
+  // script and an unplaced redirect. (An unplaced delete asks on its own reason as well.)
+  it.each([
+    "python3 -c 'print(1)'",
+    'cat f | sh',
+    'eval "$X"',
+    'BASH_ENV=f bash run.sh',
+    "sed 's/a/b/w out.txt' f",
+    'echo x > "$F"',
+  ])('runs %j under either sandbox profile without a card', async command => {
+    for (const profile of CONTAINED) {
+      for (const mode of ['auto', 'full'] as const) {
+        const { verdict, codes } = await decided(command, profile, mode);
+        expect(codes, `${profile} ${mode}`).not.toContain('unread-write');
+        expect(verdict, `${profile} ${mode}`).toBe('allow');
+      }
+    }
+  });
+
+  it.each(UNREAD_WRITES)('raises no unread-write under either sandbox profile: %j', async command => {
+    for (const profile of CONTAINED) {
+      expect((await decided(command, profile, 'auto')).codes, profile).not.toContain('unread-write');
+    }
+  });
+
+  it.each([...NOT_UNREAD_WRITES, ...READ_WRITES])('raises no unread-write on any profile: %j', async command => {
+    for (const profile of PROFILES) {
+      expect((await decided(command, profile, 'auto')).codes, profile).not.toContain('unread-write');
+    }
+  });
+
+  it.each(READ_WRITES)('runs a write it reads in full on every profile: %j', async command => {
+    for (const profile of PROFILES) {
+      for (const mode of ['auto', 'full'] as const) {
+        expect((await decided(command, profile, mode)).verdict, `${profile} ${mode}`).toBe('allow');
+      }
+    }
+  });
+
+  it('decides a part that runs unread code part by part inside the sandbox, as a whole outside it', async () => {
+    const command = 'git checkout -- src && eval "$Y"';
+    const inside = await shellApproval('bash_execute', { command }, contextFor('full'));
+    const outside = await shellApproval('bash_execute', { command }, contextFor('none'));
+    expect(inside.byPartWithRules).toBe(true);
+    expect(outside.byPartWithRules).toBeUndefined();
+    expect(outside.reasonCodes).toContain('unread-write');
+  });
+});
+
+describe('a command the scan could not read at all', () => {
+  const padded = `${'true; '.repeat(3000)}echo x > out.txt`;
+
+  it('asks in every mode with no profile, and keeps its own reason', async () => {
+    for (const mode of ['auto', 'full'] as const) {
+      const { verdict, codes } = await decided(padded, 'none', mode);
+      expect(codes, mode).toEqual(['unread-write', 'unreadable']);
+      expect(verdict, mode).toBe('ask');
+    }
+  });
+
+  it('runs under either sandbox profile as before', async () => {
+    for (const profile of CONTAINED) {
+      for (const mode of ['auto', 'full'] as const) {
+        const { verdict, codes } = await decided(padded, profile, mode);
+        expect(codes, `${profile} ${mode}`).toEqual(['unreadable']);
+        expect(verdict, `${profile} ${mode}`).toBe('allow');
+      }
+    }
+  });
+});

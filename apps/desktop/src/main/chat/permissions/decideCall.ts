@@ -78,6 +78,7 @@ export function decideCall(call: CallToDecide): CallDecision {
   const everyCommandAllowed = Boolean(
     !perPart && always && gate && !prompt?.askInAuto && floor.kind !== 'ask' && gate.coversCommands(sessionId, always)
   );
+  const toolRule = rules?.size && allowRules ? rules.wholeToolAllow(subject) : null;
   const standing = prompt && gate ? gate.isStanding(sessionId, prompt.chatKey ?? prompt.key, call.optionIds) : null;
   const facts: GateFacts = {
     verdict: verdict.decision ? { list: verdict.decision, text: verdict.rule.text } : null,
@@ -88,6 +89,7 @@ export function decideCall(call: CallToDecide): CallDecision {
     shapeAllowed: Boolean(always?.shape && gate?.coversShape(sessionId, always.namespace, always.shape)),
     folderAllowed: directory => (gate ? gate.uncoveredDirectories(sessionId, [directory]).length === 0 : false),
     refused: floor.kind === 'refuse',
+    toolRule: toolRule ? { list: 'allow', text: toolRule.text } : null,
   };
   const stuck = call.looping && mode === 'auto' && !prompt?.repeatSafe;
   const parts = withFloor(partsFromEffects(prompt, facts, call.name), floor);

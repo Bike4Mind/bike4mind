@@ -9,6 +9,12 @@ const DEBIAN = '\\\\wsl.localhost\\Debian\\home\\me';
 
 const scanned = vi.hoisted(() => ({ ungranted: [] as string[], unreadable: false }));
 
+// The approval depends on the sandbox profile, which a test host would otherwise pick: decide as on macOS,
+// where the guard profile wraps every unsandboxed call (shellTools.unreadWrite.test.ts covers no profile).
+vi.mock('./sandbox', async importOriginal => ({
+  ...(await importOriginal<typeof import('./sandbox')>()),
+  sandboxAvailable: () => true,
+}));
 vi.mock('node:path', async importOriginal => {
   const { win32 } = await importOriginal<typeof import('node:path')>();
   return { ...win32, default: win32 };
@@ -125,7 +131,11 @@ describe('a shell command the scan could not read', () => {
     expect(prompt.always?.ungranted).toEqual([UNREAD_WSL_COMMAND]);
     expect(prompt.detail).toContain('Could not read this command');
     expect(prompt.unchecked).toBe(true);
-    expect(prompt.reasons).toEqual([expect.stringContaining('may reach a WSL distro')]);
+    // No profile wraps a WSL command, so `unread-write` leads.
+    expect(prompt.reasons).toEqual([
+      expect.stringContaining('not running in the sandbox'),
+      expect.stringContaining('may reach a WSL distro'),
+    ]);
 
     const parsed = parseRule(`Bash(${call.input.command})`, { native: true });
     if (!parsed.ok) throw new Error(parsed.reason);

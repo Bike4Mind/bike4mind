@@ -101,6 +101,11 @@ export interface ShellCommand {
    * stdin): the leading words that name that form. A permission rule covers it only by naming them.
    */
   opaque?: string;
+  /**
+   * The code this part's opaque form runs was read after all: a nested script folded into the call, or a script file
+   * it sources, which counts as read as `bash file` does. Only `scanWritesUnread` consults it.
+   */
+  opaqueRead?: true;
   /** The words of each part of a nested script this part runs (`bash -c`, `eval`), whose effects are this part's. */
   nestedWords?: string[];
   /** This part has something the scan cannot follow; never set when the whole script is unread (`ShellScan.unreadScript`). */
@@ -179,11 +184,18 @@ export interface ShellScan {
   /** A command has words written after one of its redirects (`git push > /dev/null --force`); it asks every time. */
   argumentsAfterRedirect?: true;
   /**
-   * The script runs code the scan did not read: inline interpreter code, a shell reading its script from stdin, or a
-   * nested shell script the scan could not follow. It stays opaque to rules and modes; only the settings-place check
+   * The script runs code the scan did not read: inline interpreter code, a shell reading its script from stdin, a
+   * sed or awk script that acts itself, or a nested shell script the scan could not follow. It stays opaque to rules and modes; only the settings-place check
    * of shellTools reads it.
    */
   unreadCode?: true;
+  /**
+   * The script sets `BASH_ENV` or `ENV` (an assignment, `export` or `env VAR=`), or starts a shell with `--rcfile` or
+   * `--init-file`: the shell runs startup code from a file the scan does not read.
+   */
+  startupCode?: true;
+  /** A command writes at a target the scan cannot place: a computed path, or a relative one after a lost directory change. */
+  unplacedWrite?: true;
   /** Set when the script exports or rebinds an environment variable every later part inherits, so its parts are not decided one by one. */
   setsEnvironment?: true;
   /** A `git config` key the script sets that makes git run a program, such as `core.fsmonitor`. */
@@ -193,6 +205,34 @@ export interface ShellScan {
   /** Set when a command checks out a tree from another computer, whose files no scan can list beforehand. */
   remoteTree?: true;
 }
+
+/**
+ * Whether the call may write locally through something the scan did not read: no scan at all; code it does not read
+ * (inline interpreter code, a shell reading its script from stdin, a dynamic `eval`, a nested script it could not
+ * fold, a sed or awk script that acts itself, shell startup files, a PATH folder it cannot place ahead of git); or a
+ * write or delete whose target it cannot place. An unread operand of a program whose effect stays where the scan
+ * placed it (a git ref, a file `wc` reads) is not one. Drives shellTools.ts `unread-write` (design section 8).
+ */
+export function scanWritesUnread(scan: ShellScan | null): boolean {
+  if (scan === null) return true;
+  return (
+    scan.unreadCode === true ||
+    scan.startupCode === true ||
+    scan.gitPathUnplaced === true ||
+    scan.unplacedWrite === true ||
+    scan.commands.some(
+      entry =>
+        (entry.opaque !== undefined && !entry.opaqueRead) ||
+        (entry.deletes === true && (entry.unread === true || !entry.deletedPlaces || scan.unreadScript === true))
+    )
+  );
+}
+
+/** Variables naming a file of startup code a shell runs before its script. */
+const STARTUP_FILE_ASSIGNMENT = /(?:^|\s)(?:BASH_ENV|ENV)=/;
+/** Shells and their options that name a file of startup code. */
+const SHELL_PROGRAM = /^(ba|z|da|k|mk)?sh$/;
+const STARTUP_FILE_OPTION = /^--(rcfile|init-file)(=|$)/;
 
 const CHANGES_DIRECTORY = new Set(['cd', 'chdir', 'pushd', 'popd']);
 const COPIES = new Set(['cp', 'mv', 'install', 'ln', 'rsync', 'scp']);
@@ -5330,6 +5370,28 @@ export function opaqueForm(tokens: readonly string[]): string | null {
   return operands.length === 0 || operands[0] === '-' || STDIN_SCRIPT_ARG.test(operands[0]) ? head(1) : null;
 }
 
+/** Whether `source` or `.` runs a script file it names, rather than its standard input or a substitution. */
+function sourcesScriptFile(name: string, args: readonly string[]): boolean {
+  if (name !== 'source' && name !== '.') return false;
+  const [script] = args.map(unquote);
+  return script !== undefined && script !== '-' && !STDIN_SCRIPT_ARG.test(script);
+}
+
+/**
+ * Whether an interpreter is given no script, inline or on its standard input (`node --version`, `python3 -V`): its
+ * opaque form is the program alone and nothing feeds it, so it runs no code the scan has not read.
+ */
+function idleInterpreter(
+  name: string,
+  opaque: string,
+  tokens: readonly string[],
+  rest: readonly string[],
+  node: Node
+): boolean {
+  if (name === 'source' || name === '.' || !STDIN_SCRIPT.test(name)) return false;
+  return opaque === tokens.slice(0, tokens.length - rest.length).join(' ') && !readsStdin(node);
+}
+
 /** Arguments that name the command's own standard input rather than a script file. */
 const STDIN_SCRIPT_ARG = /^(\/(dev|proc\/self)\/fd\/[\d]+|\/dev\/stdin|[<>]\()/;
 
@@ -7697,6 +7759,10 @@ export async function scanShell(
     const laterChecks: { own: ReadonlySet<number>; anywhere: boolean; alongside: ReadonlySet<number> }[] = [];
     let readOnly = true;
     let unreadCode = false;
+    let startupCode = false;
+    let unplacedWrite = false;
+    /** Parts running a sed or awk script that may act itself (`runsOpaqueScript`); unread ones are unread code. */
+    const actingScripts = new Set<ShellCommand>();
     // A script run by `sh -c` or `eval` with words after one of its redirects.
     let nestedArgumentsAfterRedirect = false;
     // What each command names, and whether it only reads; a writer's places, cwd included, go to `writtenPlaces`.
@@ -9513,9 +9579,16 @@ export async function scanShell(
         env: gitEnvironment,
         roots,
       });
-      if (inPlace.unread) unreadOperands++;
+      if (inPlace.unread) {
+        unreadOperands++;
+        // What git rewrites stays in the repository the scan placed; only the ref or path it is given is unread.
+        if (inner !== 'git') unplacedWrite = true;
+      }
       // In-place writes come back resolved against a folder that may not be where bash is.
-      if (state.lost && inPlace.files.length + inPlace.trees.length > 0) unreadOperands++;
+      if (state.lost && inPlace.files.length + inPlace.trees.length > 0) {
+        unreadOperands++;
+        unplacedWrite = true;
+      }
       for (const file of inPlace.files) noteWrite(file);
       for (const tree of inPlace.trees) noteWrite(tree, writtenTrees);
       if (
@@ -9664,6 +9737,15 @@ export async function scanShell(
       const writes = writtenCommands.has(node.id) || hasWriteRedirect(node);
       const arithmetic = tokens.some(token => EVALUATES_ARITHMETIC.test(token));
       const name = programName(unquote(wrapped ?? ''));
+      // `BASH_ENV=f bash x`, `env ENV=f sh x`, `bash --rcfile f`: the words before the program, and its options.
+      const wrapperWords = tokens.slice(0, tokens.length - 1 - wrappedRest.length).map(unquote);
+      if (
+        assignments.some(child => STARTUP_FILE_ASSIGNMENT.test(` ${child?.text ?? ''}`)) ||
+        wrapperWords.some(word => STARTUP_FILE_ASSIGNMENT.test(` ${word}`)) ||
+        (SHELL_PROGRAM.test(name) && wrappedRest.some(arg => STARTUP_FILE_OPTION.test(unquote(arg))))
+      ) {
+        startupCode = true;
+      }
       const findRun = name === 'find' ? findActions(wrappedRest) : null;
       // A program find runs on each name reads code the scan did not read as its xargs form would.
       for (const found of findRun?.runs ?? []) {
@@ -9702,9 +9784,16 @@ export async function scanShell(
             ? [...assignments.map(child => child?.text ?? ''), ...tokens].join(' ')
             : original,
         ...(opaque ? { opaque } : {}),
+        ...(opaque &&
+        (nestedScan !== null ||
+          sourcesScriptFile(name, wrappedRest) ||
+          idleInterpreter(name, opaque, tokens, wrappedRest, node))
+          ? { opaqueRead: true as const }
+          : {}),
         ...(trailing ? { unread: true as const } : {}),
       };
       commands.push(entry);
+      if (runsOpaqueScript(name, wrappedRest)) actingScripts.add(entry);
       entries.set(node.id, { entry, original });
       const reason =
         [tokens, ...(findRun?.runs ?? [])].map(run => outboundReason(run, readsStdin(node))).find(Boolean) ?? null;
@@ -10309,6 +10398,7 @@ export async function scanShell(
         const homeWord = rebound && /^~|\$\{?HOME\b/.test(unquote(raw));
         if (isDynamic(text) || (state.lost && !isAbsolutePath(text)) || processPath(text, state.cwd) || homeWord) {
           unreadOperands++;
+          unplacedWrite = true;
           return;
         }
         for (const target of operandTargets(state.cwd, text)) {
@@ -10482,6 +10572,7 @@ export async function scanShell(
         return { folded: null, words };
       }
       if (inner.unreadCode) unreadCode = true;
+      if (inner.startupCode) startupCode = true;
       for (const path of inner.paths ?? []) addPath(path);
       for (const path of inner.writes) writes.add(path);
       for (const path of inner.writtenTrees) writtenTrees.add(path);
@@ -10691,6 +10782,7 @@ export async function scanShell(
         (node.type === 'variable_assignment' && !ASSIGNMENT_OWNERS.has(node.parent?.type ?? ''))
       ) {
         commands.push({ text: node.text, always: node.text, coverable: false, words: node.text });
+        if (STARTUP_FILE_ASSIGNMENT.test(node.text)) startupCode = true;
         // A name derivedNames binds is lowercase with no underscore, which is no variable a listed program reads,
         // as the loop header reasons for its own variable; its loop binding already holds what it reads as.
         const derived = derivedAssignments.has(node.id);
@@ -10984,6 +11076,8 @@ export async function scanShell(
       tree.rootNode
         .descendantsOfType(['file_redirect', 'heredoc_redirect'])
         .some(redirect => redirect !== null && holdsWordsAfterTarget(redirect));
+    // A sed or awk script the scan left unread (`system(`, `w`, `e`) is code it does not read.
+    if ([...actingScripts].some(entry => entry.unread)) unreadCode = true;
     if (unreadScript) {
       for (const entry of commands) {
         entry.coverable = false;
@@ -11012,6 +11106,8 @@ export async function scanShell(
       ...(unreadScript ? { unreadScript: true as const } : {}),
       ...(argumentsAfterRedirect ? { argumentsAfterRedirect: true as const } : {}),
       ...(unreadCode ? { unreadCode: true as const } : {}),
+      ...(startupCode ? { startupCode: true as const } : {}),
+      ...(unplacedWrite ? { unplacedWrite: true as const } : {}),
       ...(setsEnvironment ? { setsEnvironment: true as const } : {}),
       ...(gitProgram ? { gitProgram } : {}),
       ...(pathUnplaced ? { gitPathUnplaced: true as const } : {}),

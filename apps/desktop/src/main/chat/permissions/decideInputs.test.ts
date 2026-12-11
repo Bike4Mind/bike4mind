@@ -64,6 +64,8 @@ describe('effectOfCode', () => {
 
   it('reads the stops Approve for me and Full access share, and the ones only the user answers', () => {
     expect(effectOfCode('unfollowable', { auto: true, full: true })).toBe('unverifiable');
+    expect(effectOfCode('unread-write', { auto: true, full: true })).toBe('unread-write');
+    expect(isFloorCode('unread-write')).toBe(false);
     expect(effectOfCode('sandbox-escape', { auto: true, full: true })).toBe('escape');
     expect(effectOfCode('git-signing', { auto: true, full: true })).toBe('consent');
     expect(effectOfCode('unreadable-wsl', { auto: true, full: true })).toBe('consent');
@@ -251,6 +253,11 @@ describe('partsFromEffects', () => {
     ['a .env file read', { askInAuto: true }, ['guarded']],
     ['a screen capture, a simulator call that reaches out, or a loop', { askInAuto: true }, ['guarded']],
     ['an unreadable command', { reasonCodes: ['unreadable'], askInAuto: true, askInFull: true }, ['unverifiable']],
+    [
+      'an unreadable command no profile contains',
+      { reasonCodes: ['unread-write', 'unreadable'], askInAuto: true, askInFull: true },
+      ['unread-write', 'unverifiable'],
+    ],
     [
       'an unreadable command outside the sandbox',
       { reasonCodes: ['sandbox-escape', 'unreadable'], askInAuto: true, askInFull: true },

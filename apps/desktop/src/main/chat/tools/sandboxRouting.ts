@@ -291,6 +291,16 @@ export function sandboxPlanFor(options: {
   return options.guardable ? 'guard' : 'none';
 }
 
+/**
+ * Whether a call run under `plan` is contained whatever it runs: a sandbox profile limits what it can write. Both
+ * `full` and `guard` count; `guard` denies the protected paths it lists, and reads the shell check's protected-places
+ * table once both share one. A call that may write through what the scan did not read (shellScan.ts
+ * `scanWritesUnread`) asks in every mode when this is false (shellTools.ts `unread-write`).
+ */
+export function containsUnreadWrites(plan: SandboxPlan): boolean {
+  return plan === 'full' || plan === 'guard';
+}
+
 /** True when this session's commands may run under the sandbox at all: the setting is on and this machine has it. */
 export function sandboxOffered(context: Pick<ToolContext, 'shellSandbox'>, cwd: string): boolean {
   return context.shellSandbox === true && sandboxAvailable() && wslLocation(cwd) === null;

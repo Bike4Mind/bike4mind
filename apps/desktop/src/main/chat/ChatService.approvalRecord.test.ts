@@ -40,10 +40,10 @@ const signedInPage = {
   stop: () => undefined,
 } as unknown as BrowserPage;
 
-const host = vi.hoisted(() => ({ shellSandbox: false }));
+const host = vi.hoisted(() => ({ shellSandbox: false, sandboxAvailable: true }));
 vi.mock('./tools/sandbox', async importOriginal => ({
   ...(await importOriginal<typeof import('./tools/sandbox')>()),
-  sandboxAvailable: () => true,
+  sandboxAvailable: () => host.sandboxAvailable,
 }));
 
 vi.mock('../git/hostGitArgs', async importOriginal =>
@@ -157,6 +157,7 @@ describe('ChatService approval record', () => {
 
   afterEach(() => {
     host.shellSandbox = false;
+    host.sandboxAvailable = true;
     service.dispose();
     for (const stream of streams) stream.end();
     vi.restoreAllMocks();
@@ -630,6 +631,11 @@ describe('ChatService approval record', () => {
       'ask-rule': async () => {
         rules = ruleSet({ ask: ['Bash(touch:*)'] });
         await run('auto', 'touch made.txt');
+        return 'c1';
+      },
+      'unread-write': async () => {
+        host.sandboxAvailable = false;
+        await run('auto', "python3 -c 'print(1)'");
         return 'c1';
       },
       'sandbox-escape': async () => {

@@ -158,6 +158,35 @@ describe('Approve for me and Full access', () => {
     }
   });
 
+  it('asks in every mode for a write it cannot read outside a containing profile, which an exact answer or rule settles', () => {
+    for (const mode of ['ask', 'auto', 'full'] as const) {
+      expect(run([part(['unread-write'])], { mode }).parts[0]).toMatchObject({ verdict: 'ask', step: 'mode' });
+      expect(run([part(['unread-write'], { allowance: 'exact' })], { mode }).verdict).toBe('allow');
+      expect(run([part(['unread-write'], { rule: allow })], { mode }).verdict).toBe('allow');
+      for (const allowance of ['pattern', 'shape', 'folder'] as const) {
+        expect(run([part(['unread-write'], { allowance })], { mode }).verdict, allowance).toBe('ask');
+      }
+      expect(run([part(['unread-write'], { allowance: 'exact', once: true })], { mode }).verdict).toBe('ask');
+      expect(run([part(['unread-write'], { rule: { list: 'deny', text: 'Bash(x)' } })], { mode }).verdict).toBe('deny');
+    }
+    expect(MODE_TABLE['unread-write']).toEqual({ ask: 'ask', auto: 'ask', full: 'ask' });
+    expect(COVER['unread-write']).toEqual({ rule: true, wholeTool: true, allowances: ['exact'] });
+  });
+
+  it('lets an allow rule for the whole tool settle a write it cannot read, and no other effect', () => {
+    const toolRule = { list: 'allow' as const, text: 'Bash(*)' };
+    for (const mode of ['ask', 'auto', 'full'] as const) {
+      expect(run([part(['unread-write'], { toolRule })], { mode }).parts[0]).toMatchObject({
+        verdict: 'allow',
+        step: 'allow-rule',
+        rule: 'Bash(*)',
+      });
+    }
+    expect(run([part(['unread-write', 'escape'], { toolRule })], { mode: 'auto' }).verdict).toBe('ask');
+    expect(run([part(['unread-write', 'protected'], { toolRule })], { mode: 'full' }).verdict).toBe('ask');
+    expect(run([part(['unread-write'], { toolRule, rule: { list: 'ask', text: 'Bash(x)' } })]).verdict).toBe('ask');
+  });
+
   it('asks for a run outside the sandbox in Approve for me and in Ask, and runs it in Full', () => {
     expect(run([part(['escape'])]).verdict).toBe('ask');
     expect(run([part(['escape'])], { mode: 'ask' }).verdict).toBe('ask');

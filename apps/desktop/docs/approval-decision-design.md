@@ -83,6 +83,7 @@ The set is closed: a new reason to stop must be one of these or a deliberate add
 | `foreign-code` | Runs code the project does not pin (a remote package, a remote clone, a git program) |
 | `guarded` | A tool's own reason to stop, with no finer class; also a sub-command beside one with an effect of its own (section 5) |
 | `unverifiable` | The app cannot read what the command does (section 8) |
+| `unread-write` | May write through code or to a target the app did not read, and no sandbox profile contains it (section 8) |
 | `consent` | The risk is not one a mode is a decision about (git signing, an unreadable WSL command) |
 | `identity` | Acts as the user on a signed-in site |
 | `escape` | Runs outside the sandbox the conversation is in, at the model's request |
@@ -104,7 +105,7 @@ specific effect, and because a policy change is then one cell.
 | `read`, `write` | ask | allow | allow |
 | `write-outside`, `secret-read`, `remote-write`, `discard`, `foreign-code`, `guarded`, `unverifiable`, `consent` | ask | allow | allow |
 | `identity`, `escape` | ask | ask | allow |
-| `protected`, `irreversible` | ask | ask | ask |
+| `unread-write`, `protected`, `irreversible` | ask | ask | ask |
 | `refused` | refuse | refuse | refuse |
 
 This is `MODE_TABLE` in `decide.ts`, and it is the whole mode policy. Approve for me has two more
@@ -121,6 +122,7 @@ Full access has no repeat-call guard, no sandbox-escape ask and no signed-in-sit
 | `secret-read` | yes | exact call; a pattern given on a card that showed this reason |
 | `remote-write`, `discard`, `foreign-code`, `guarded` | yes | exact call |
 | `unverifiable` | yes | exact call, shape |
+| `unread-write` | yes | exact call |
 | `consent` | yes | exact call |
 | `identity` | yes | exact call |
 | `escape` | no | none |
@@ -218,6 +220,43 @@ When there is no scan at all, the call is `unverifiable` too.
 
 When the sandbox contains the command (the sandbox is on, the command is not routed out of it, and
 no unread sub-command is git) the scan's `unfollowable` is not raised.
+
+### 8.1 Contained or asked
+
+A shell call that may write locally through something the scan did not read either runs under a
+profile that contains its writes, or asks in every mode. The tool raises `unread-write` (effect
+`unread-write`, asked in Ask, Approve for me and Full access) when all three hold:
+
+1. **Not contained.** The routing plan the launch uses (`sandboxPlanFor`) is not one that contains
+   unread writes: `containsUnreadWrites(plan)` in `sandboxRouting.ts`. Both profiles do: `full`
+   (the sandbox), and `guard` (the sandbox setting off on macOS, and a call the sandbox routes out
+   for the network or for signing), which denies the protected paths it lists and reads the shell
+   check's protected-places table once both share one. A command run under the protected-paths
+   profile is treated as contained. `none` (Windows, Linux, a WSL folder, no `sandbox-exec`, a
+   nesting program, an approved escape) never is.
+2. **Not read-only.** The scan does not report the call as only reading.
+3. **Writes through what the scan did not read** (`scanWritesUnread` in `shellScan.ts`): no scan at
+   all; code the scan does not read (inline interpreter code, a shell reading its script from
+   standard input, a dynamic `eval`, a nested script it could not fold, a sed or awk script that
+   writes or runs something itself, `BASH_ENV`/`ENV` or `--rcfile`/`--init-file` startup files, a
+   PATH folder it cannot place ahead of git); or a write or delete whose target it cannot place (a
+   computed target, or a relative one after a directory change it lost).
+
+An unread operand of a program whose effect stays where the scan placed it is not an unread write:
+a file `wc` reads, a ref `git reset --hard` moves (its discard reasons are unchanged), a value
+`curl` sends (its outbound reasons are unchanged). Nor is an opaque form whose code the scan did
+read: a nested script it folded, a script file `source` runs (read as `bash file` is), or an
+interpreter given no script at all (`node --version`). A remote shell's script (`ssh host bash`)
+is not a local write.
+
+`unread-write` is not a floor item. Its card offers Allow once, Allow in this chat (this exact
+call), a saved rule for the exact command, and Deny. An allow rule for the whole tool (`Bash(*)`)
+settles it too (`COVER.wholeTool`, `PermissionRuleSet.wholeToolAllow`), as it settles every reason
+that is not always-ask; a prefix or program rule (`Bash(python3:*)`) does not, since an unread form
+is covered only by a rule that names that form. The reason the card shows
+is "Desktop cannot read everything this command runs, and it is not running in the sandbox."
+`unfollowable` keeps the effect `unverifiable`, so a contained or read-only unread call is decided
+as before, and Ask mode is unchanged.
 
 The rest of this section records design decisions, not behaviour:
 

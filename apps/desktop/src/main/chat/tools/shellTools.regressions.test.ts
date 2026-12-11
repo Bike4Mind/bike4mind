@@ -14,6 +14,11 @@ import { shellApproval } from './shellTools';
 import { gitRefusesImplicitBare } from './shellWrites';
 import type { ToolContext } from './types';
 
+// These pins describe a host with the protected-paths profile (macOS); shellTools.unreadWrite.test.ts asserts no profile.
+vi.mock('./sandbox', async importOriginal => ({
+  ...(await importOriginal<typeof import('./sandbox')>()),
+  sandboxAvailable: () => true,
+}));
 vi.mock('node:child_process', async importOriginal => {
   const actual = await importOriginal<typeof import('node:child_process')>();
   const { memoizedExecFile } = await import('./execFileMemo.testHelper');
