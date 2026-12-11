@@ -111,55 +111,16 @@ describe.skipIf(!sandboxAvailable())('denials of a sandboxed run', () => {
     }
   }
 
-  // TEMPORARY diagnostic for the CI runner; removed before review.
-  it('DIAG reports how late a denial arrives on this machine', async () => {
-    const results: unknown[] = [];
-    for (let i = 0; i < 5; i++) {
-      const target = join(outside, `diag-${i}.txt`);
-      const launch = await launchCommand(`echo x > '${target}'`, [project], [], project, { sandboxed: true });
-      try {
-        const env = await commandEnv(launch);
-        const watch = await watchDenials(launch.denialTag as string);
-        const started = Date.now();
-        await new Promise(done => execFile(launch.executable, launch.args, { cwd: project, env }, () => done(null)));
-        const exited = Date.now();
-        const denials = await watch?.finish({ waitMs: 5_000, untilDenial: true });
-        const shown = await new Promise<string>(done =>
-          execFile(
-            '/usr/bin/log',
-            [
-              'show',
-              '--last',
-              '1m',
-              '--style',
-              'compact',
-              '--predicate',
-              `eventMessage CONTAINS "${launch.denialTag}"`,
-            ],
-            (_error, stdout) => done(stdout)
-          )
-        );
-        results.push({
-          runMs: exited - started,
-          reportAfterExitMs: denials && denials.length > 0 ? Date.now() - exited : null,
-          denials,
-          logShowLines: shown.split('\n').filter(line => line.includes('deny')).length,
-        });
-      } finally {
-        await launch.cleanup();
-      }
-    }
-    process.stderr.write(`B4M_DENIAL_DIAG ${JSON.stringify(results)}\n`);
-  }, 120_000);
-
   it('names the path of a write outside the shared folders', async () => {
+    // A report made while the shared stream is still starting can be missed, so a first run warms it.
+    await runSandboxed(`echo x > '${join(outside, 'warm-up.txt')}'`, { expectDenial: true });
     const target = join(outside, 'written.txt');
     const { note, denials } = await runSandboxed(`echo x > '${target}'`, { expectDenial: true });
 
     expect(denials).toContainEqual({ operation: 'file-write-create', target });
     expect(note).toContain(`file-write-create ${target}`);
     expect(note).toContain('unsandboxed: true');
-  });
+  }, 20_000);
 
   it('adds no note to a command that fails for its own reasons', async () => {
     const node = process.execPath;
