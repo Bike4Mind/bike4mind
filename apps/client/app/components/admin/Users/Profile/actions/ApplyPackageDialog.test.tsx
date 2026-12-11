@@ -24,6 +24,8 @@ vi.mock('@client/app/utils/grantPackageAPICalls', async importOriginal => ({
         redeemedTotal: 0,
         entitlements: ['partner:pro'],
         tags: ['spring-cohort'],
+        storageMb: 2048,
+        landingPath: '/welcome',
       },
     ],
     meta: { totalPages: 1 },
@@ -61,11 +63,15 @@ describe('ApplyPackageDialog', () => {
     setup();
     fireEvent.click(screen.getByTestId('apply-package-select'));
     expect(await screen.findByTestId('apply-package-select-grants-pk1')).toHaveTextContent(
-      'Grants entitlements: partner:pro; tags: spring-cohort'
+      'Grants entitlements: partner:pro; tags: spring-cohort; storage: 2,048 MB; landing: /welcome'
     );
     fireEvent.click(screen.getByTestId('apply-package-select-option-pk1'));
-    expect(await screen.findByTestId('apply-package-grants-entitlement-partner:pro')).toBeInTheDocument();
-    expect(screen.getByTestId('apply-package-grants-tag-spring-cohort')).toBeInTheDocument();
+    expect(
+      await screen.findByTestId('apply-package-select-selected-grants-entitlement-partner:pro')
+    ).toBeInTheDocument();
+    expect(screen.getByTestId('apply-package-select-selected-grants-tag-spring-cohort')).toBeInTheDocument();
+    expect(screen.getByTestId('apply-package-select-selected-grants-storage')).toHaveTextContent('2,048 MB storage');
+    expect(screen.getByTestId('apply-package-select-selected-grants-landing')).toHaveTextContent('lands on /welcome');
   });
 
   it('posts the package with the composed reason, then closes', async () => {

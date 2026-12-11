@@ -58,6 +58,15 @@ const DelegatedBulkSend = () => {
   const landingInvalid = landingPath.trim() !== '' && sanitizeLandingPath(landingPath.trim()) === null;
   const tooMany = emails.length > MAX_DELEGATED_ADMIN_SEND;
   const canSend = !!packageId && emails.length > 0 && !tooMany && !landingInvalid;
+  const blockedHint = !packageId
+    ? 'Choose a package'
+    : emails.length === 0
+      ? 'Add at least one address'
+      : tooMany
+        ? `Too many addresses: ${emails.length} entered, the limit is ${MAX_DELEGATED_ADMIN_SEND}`
+        : landingInvalid
+          ? 'Fix the landing path'
+          : null;
 
   const handleSend = async () => {
     if (!packageId || !canSend) return;
@@ -85,6 +94,7 @@ const DelegatedBulkSend = () => {
         onChange={setPackageId}
         disabled={send.isPending}
         testId="bulk-invite-send-package-select"
+        required
         helperText="Invitees get this package when they register with the invite."
       />
       <UserSelector
@@ -120,7 +130,12 @@ const DelegatedBulkSend = () => {
             : `${emails.length} valid address${emails.length === 1 ? '' : 'es'}. Separate with commas, spaces or new lines.`}
         </FormHelperText>
       </FormControl>
-      <Stack direction="row" justifyContent="flex-end">
+      <Stack direction="row" justifyContent="flex-end" alignItems="center" gap={1.5}>
+        {!canSend && !send.isPending && blockedHint && (
+          <Typography level="body-sm" data-testid="bulk-invite-send-blocked-hint">
+            {blockedHint}
+          </Typography>
+        )}
         <Button
           startDecorator={<SendIcon />}
           loading={send.isPending}

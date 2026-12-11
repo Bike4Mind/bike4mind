@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { MAX_DELEGATED_ADMIN_SEND } from '@bike4mind/common';
 import DelegatedBulkSend from './DelegatedBulkSend';
 
 const mocks = vi.hoisted(() => ({ send: vi.fn(), toastError: vi.fn() }));
@@ -37,6 +38,24 @@ describe('DelegatedBulkSend', () => {
     type('bulk-invite-send-emails-input', 'a@example.com, not-an-email');
     expect(screen.getByTestId('bulk-invite-send-email-count')).toHaveTextContent('1 valid address');
     expect(screen.getByTestId('bulk-invite-send-invites-btn')).toBeEnabled();
+  });
+
+  it('names the first missing piece while Send is blocked', () => {
+    render(<DelegatedBulkSend />);
+    const hint = () => screen.queryByTestId('bulk-invite-send-blocked-hint');
+    expect(hint()).toHaveTextContent('Choose a package');
+    fireEvent.click(screen.getByTestId('bulk-invite-send-package-select'));
+    expect(hint()).toHaveTextContent('Add at least one address');
+    type('bulk-invite-send-emails-input', 'a@example.com');
+    type('bulk-invite-send-landing-input', 'nope');
+    expect(hint()).toHaveTextContent('Fix the landing path');
+    type('bulk-invite-send-landing-input', '/ok');
+    expect(hint()).not.toBeInTheDocument();
+    const many = Array.from({ length: MAX_DELEGATED_ADMIN_SEND + 1 }, (_, i) => `u${i}@example.com`).join(' ');
+    type('bulk-invite-send-emails-input', many);
+    expect(hint()).toHaveTextContent(
+      `Too many addresses: ${MAX_DELEGATED_ADMIN_SEND + 1} entered, the limit is ${MAX_DELEGATED_ADMIN_SEND}`
+    );
   });
 
   it('sends with on-behalf-of and landing, then lists each outcome', async () => {
