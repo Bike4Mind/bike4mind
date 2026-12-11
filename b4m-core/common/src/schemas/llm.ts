@@ -201,6 +201,17 @@ export type RechartsChartType = z.infer<typeof RechartsChartTypeSchema>;
 
 export const RechartsChartTypeList = RechartsChartTypeSchema.enum;
 
+/** A Research Mode configuration's generation settings, also stored on each result it produced. */
+export const ResearchModeParametersSchema = z.object({
+  temperature: z.number().optional(),
+  maxTokens: z.number().optional(),
+  topP: z.number().optional(),
+  presencePenalty: z.number().optional(),
+  frequencyPenalty: z.number().optional(),
+});
+
+export type ResearchModeParameters = z.infer<typeof ResearchModeParametersSchema>;
+
 /**
  * Schema for LLM model fallback information
  */

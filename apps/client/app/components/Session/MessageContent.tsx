@@ -13,6 +13,7 @@ import FallbackModelNote from '@client/app/components/Session/FallbackModelNote'
 import UserPrompt from '@client/app/components/Session/UserPrompt';
 import PromptAuthor from './PromptAuthor';
 import ResearchModeResponseDisplay from '@client/app/components/Session/ResearchModeResponseDisplay';
+import { parametersForResult } from '@client/app/components/Session/researchModeResults';
 import { useSessions, useWorkBenchFiles, useWorkBenchActions } from '@client/app/contexts/SessionsContext';
 import { useUser } from '@client/app/contexts/UserContext';
 import {
@@ -997,6 +998,7 @@ const MessageContent: React.FC<ContentProps> = memo(
             quest={messageData}
             configurations={researchMode?.configurations || []}
             results={messageData.researchModeResults}
+            getModelDisplayName={getModelDisplayName}
             onExport={results => {
               console.log('Research Mode results exported:', results);
             }}
@@ -1030,7 +1032,7 @@ const MessageContent: React.FC<ContentProps> = memo(
                 }
               }
             }}
-            onSelectResponse={async (_configId, response, modelInfo) => {
+            onSelectResponse={async (configId, response, modelInfo) => {
               // Update the original message to show which response was selected
               if (messageData.id) {
                 try {
@@ -1044,8 +1046,12 @@ const MessageContent: React.FC<ContentProps> = memo(
                     },
                   });
 
-                  // Find the selected research configuration to use its settings
-                  const selectedConfig = researchMode?.configurations?.find(config => config.model === modelInfo.model);
+                  const parameters = parametersForResult(researchMode?.configurations, {
+                    configurationId: configId,
+                    model: modelInfo.model,
+                    parameters: messageData.researchModeResults?.find(result => result.configurationId === configId)
+                      ?.parameters,
+                  });
 
                   // Disable Research Mode and switch to selected model/parameters
                   setLLM({
@@ -1053,18 +1059,20 @@ const MessageContent: React.FC<ContentProps> = memo(
                       ...researchMode,
                       enabled: false,
                     },
-                    model: modelInfo.model,
-                    ...(selectedConfig?.parameters && {
-                      temperature: selectedConfig.parameters.temperature,
-                      max_tokens: selectedConfig.parameters.maxTokens,
-                      top_p: selectedConfig.parameters.topP,
-                      ...(selectedConfig.parameters.frequencyPenalty !== undefined && {
-                        frequency_penalty: selectedConfig.parameters.frequencyPenalty,
+                    ...(modelInfo.model ? { model: modelInfo.model } : {}),
+                    ...(parameters && {
+                      temperature: parameters.temperature,
+                      max_tokens: parameters.maxTokens,
+                      top_p: parameters.topP,
+                      ...(parameters.frequencyPenalty !== undefined && {
+                        frequency_penalty: parameters.frequencyPenalty,
                       }),
                     }),
                   });
 
-                  toast.success(`Selected ${modelInfo.label || modelInfo.model} response. Research Mode disabled.`);
+                  toast.success(
+                    `Selected ${modelInfo.label || modelInfo.model || 'the'} response. Research Mode disabled.`
+                  );
 
                   queryClient.invalidateQueries({ queryKey: ['quests', 'session', sessionId] });
                 } catch (error) {
