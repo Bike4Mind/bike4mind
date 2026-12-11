@@ -4,6 +4,7 @@ import { redact } from '../../devlog/redact';
 import { JsonlLog } from '../JsonlLog';
 import type { McpToolHints } from '@bike4mind/mcp';
 import type { ApprovalReasonCode } from './approvalReasons';
+import type { LoggedPart } from './approvalWhy';
 
 /** One line of the log: one approval decision. */
 export type ApprovalLogEntry = {
@@ -22,6 +23,12 @@ export type ApprovalLogEntry = {
   inputTruncated?: true;
   /** What "always allow" would remember for each sub-command (`git commit *`), redacted like `input`. */
   patterns?: string[];
+  /**
+   * What the kernel decided for each part of the call: every sub-command in script order (so they line up with
+   * `patterns`), then each folder and the call as a whole. Absent where no decision was made (a tool that does not
+   * go through the kernel, entries logged before it).
+   */
+  parts?: LoggedPart[];
   /** What made the gate show a card; on every entry whose `approval.asked` is true, `unknown` when no cause was recorded. */
   askedFor?: ApprovalReasonCode[];
   /** Every reason code on the tool's prompt, including ones that did not stop the call (`outbound` in Approve for me). */
