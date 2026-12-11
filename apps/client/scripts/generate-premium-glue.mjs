@@ -988,9 +988,10 @@ function generateToolStringMap(packages, { key, file, typeName, exportName }) {
 // one while core lists it).
 const SYSTEM_PROMPT_CATEGORY_VALUE_RE = /^[a-z][a-z0-9_]{0,63}$/;
 const SYSTEM_PROMPT_CATEGORY_LABEL_MAX = 60;
-// GRANT_LABEL_RE plus no format characters (bidi overrides included).
+// GRANT_LABEL_RE plus no format characters (bidi overrides included) other than the zero-width joiners.
 const SYSTEM_PROMPT_CATEGORY_LABEL_RE =
-  /^[^\s\p{Cc}\p{Cf}\p{Zl}\p{Zp}](?:[^\p{Cc}\p{Cf}\p{Zl}\p{Zp}]*[^\s\p{Cc}\p{Cf}\p{Zl}\p{Zp}])?$/u;
+  /^[^\s\p{Cc}\p{Zl}\p{Zp}](?:[^\p{Cc}\p{Zl}\p{Zp}]*[^\s\p{Cc}\p{Zl}\p{Zp}])?$/u;
+const SYSTEM_PROMPT_CATEGORY_LABEL_FORMAT_CHAR_RE = /(?![\u200C\u200D])\p{Cf}/u;
 
 function generateSystemPromptCategories(packages) {
   const outPath = join(SERVER_UTILS_GENERATED_DIR, 'premiumSystemPromptCategories.generated.ts');
@@ -1012,7 +1013,8 @@ function generateSystemPromptCategories(packages) {
       if (
         typeof label !== 'string' ||
         label.length > SYSTEM_PROMPT_CATEGORY_LABEL_MAX ||
-        !SYSTEM_PROMPT_CATEGORY_LABEL_RE.test(label)
+        !SYSTEM_PROMPT_CATEGORY_LABEL_RE.test(label) ||
+        SYSTEM_PROMPT_CATEGORY_LABEL_FORMAT_CHAR_RE.test(label)
       ) {
         fail(
           pkg,

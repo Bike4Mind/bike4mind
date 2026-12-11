@@ -21,6 +21,11 @@ describe('registerSystemPromptCategories', () => {
     expect(contributedSystemPromptCategories()).toEqual([acme]);
   });
 
+  it('accepts a label holding the zero-width joiners some scripts need', () => {
+    const entry = { value: 'acme_ops', label: 'Acme\u200cOps\u200dx' };
+    expect(registerSystemPromptCategories([entry]).registered).toEqual(['acme_ops']);
+  });
+
   it('keeps the core category when a contribution reuses its value', () => {
     const result = registerSystemPromptCategories([{ value: AdminSystemPromptCategory.ADMIN, label: 'Not Admin' }]);
     expect(result.coreCollisions).toEqual([AdminSystemPromptCategory.ADMIN]);
@@ -44,6 +49,7 @@ describe('registerSystemPromptCategories', () => {
     ['label with a newline', { value: 'acme_ops', label: 'Acme\nOps' }, '"acme_ops"'],
     ['label with edge whitespace', { value: 'acme_ops', label: ' Acme' }, '"acme_ops"'],
     ['label with a bidi override', { value: 'acme_ops', label: 'Acme \u202eOps' }, '"acme_ops"'],
+    ['label with a zero-width space', { value: 'acme_ops', label: 'Acme\u200bOps' }, '"acme_ops"'],
     ['label that is one control character', { value: 'acme_ops', label: '\u0001' }, '"acme_ops"'],
     ['empty label', { value: 'acme_ops', label: '' }, '"acme_ops"'],
     ['label over 60 characters', { value: 'acme_ops', label: 'a'.repeat(61) }, '"acme_ops"'],

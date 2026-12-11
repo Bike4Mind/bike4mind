@@ -96,10 +96,11 @@ export interface SystemPromptCategoriesRegistration {
 
 const SYSTEM_PROMPT_CATEGORY_VALUE_RE = /^[a-z][a-z0-9_]{0,63}$/;
 const SYSTEM_PROMPT_CATEGORY_LABEL_MAX = 60;
-// One line with no leading or trailing whitespace and no control or format characters (bidi overrides
-// included). Mirrored in apps/client/scripts/generate-premium-glue.mjs; keep the two in sync.
-const SYSTEM_PROMPT_CATEGORY_LABEL_RE =
-  /^[^\s\p{Cc}\p{Cf}\p{Zl}\p{Zp}](?:[^\p{Cc}\p{Cf}\p{Zl}\p{Zp}]*[^\s\p{Cc}\p{Cf}\p{Zl}\p{Zp}])?$/u;
+// One line with no leading or trailing whitespace, no control characters, and no format characters
+// (bidi overrides included) other than the zero-width joiners that Persian, Indic scripts and emoji
+// sequences need. Mirrored in apps/client/scripts/generate-premium-glue.mjs; keep the two in sync.
+const SYSTEM_PROMPT_CATEGORY_LABEL_RE = /^[^\s\p{Cc}\p{Zl}\p{Zp}](?:[^\p{Cc}\p{Zl}\p{Zp}]*[^\s\p{Cc}\p{Zl}\p{Zp}])?$/u;
+const SYSTEM_PROMPT_CATEGORY_LABEL_FORMAT_CHAR_RE = /(?![\u200C\u200D])\p{Cf}/u;
 const RESERVED_CATEGORY_VALUES = new Set(['__proto__', 'constructor', 'prototype']);
 const CORE_CATEGORY_VALUES = new Set<string>(Object.values(AdminSystemPromptCategory));
 
@@ -114,7 +115,8 @@ function isUsableCategory(entry: unknown): entry is SystemPromptCategoryContribu
     !RESERVED_CATEGORY_VALUES.has(value) &&
     typeof label === 'string' &&
     label.length <= SYSTEM_PROMPT_CATEGORY_LABEL_MAX &&
-    SYSTEM_PROMPT_CATEGORY_LABEL_RE.test(label)
+    SYSTEM_PROMPT_CATEGORY_LABEL_RE.test(label) &&
+    !SYSTEM_PROMPT_CATEGORY_LABEL_FORMAT_CHAR_RE.test(label)
   );
 }
 

@@ -75,6 +75,11 @@ describe('generateSystemPromptCategories', () => {
     ]);
   });
 
+  it('accepts a label holding the zero-width joiners some scripts need', () => {
+    writeOverlay('acme', { systemPromptCategories: { acme_ops: 'Acme\u200cOps\u200dx' } });
+    expect(emitted(generate())).toEqual([{ value: 'acme_ops', label: 'Acme\u200cOps\u200dx' }]);
+  });
+
   it('merges the same label declared by two packages', () => {
     writeOverlay('acme', { systemPromptCategories: { acme_ops: 'Acme Ops' } });
     writeOverlay('beta', { systemPromptCategories: { acme_ops: 'Acme Ops' } });
@@ -94,6 +99,7 @@ describe('generateSystemPromptCategories', () => {
     ['a reserved value', { constructor: 'Acme' }],
     ['a label with a newline', { acme_ops: 'Acme\nOps' }],
     ['a label with a bidi override', { acme_ops: 'Acme \u202eOps' }],
+    ['a label with a zero-width space', { acme_ops: 'Acme\u200bOps' }],
     ['an empty label', { acme_ops: '' }],
     ['a label over 60 characters', { acme_ops: 'a'.repeat(61) }],
     ['a non-string label', { acme_ops: 1 }],
