@@ -3,7 +3,7 @@
  */
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { previewStageNumber, sharedRuleConditions, sharedRulePriorities } from '../previewSharedChatOrigin';
+import { previewRuleSlot, sharedRuleConditions, sharedRulePriorities } from '../previewSharedChatOrigin';
 
 // infra/chatCompletion.ts only loads inside `sst`, so wiring is asserted against its source text.
 const source = readFileSync(new URL('../chatCompletion.ts', import.meta.url), 'utf8');
@@ -13,16 +13,26 @@ const contract = JSON.parse(readFileSync(new URL('../deploy-contract.json', impo
   deployEnv: string[];
 };
 
-describe('previewStageNumber', () => {
+describe('previewRuleSlot', () => {
   it.each([
     ['pr8616', 8616],
     ['pr1', 1],
-  ])('reads %s as %d', (stage, expected) => {
-    expect(previewStageNumber(stage)).toBe(expected);
+  ])('keeps the PR number %s -> %d for plain previews', (stage, expected) => {
+    expect(previewRuleSlot(stage)).toBe(expected);
   });
 
-  it.each(['production', 'dev', 'pr', 'pr12a', 'xpr12', 'jude', 'pr-demo-123'])('has no number for %s', stage => {
-    expect(previewStageNumber(stage)).toBeUndefined();
+  it('gives a tagged preview a stable hashed slot inside the range', () => {
+    expect(previewRuleSlot('pr-bob-3212')).toBe(11990);
+    expect(previewRuleSlot('pr-bob-3212')).toBe(previewRuleSlot('pr-bob-3212'));
+  });
+
+  it('hashes the full stage name, so tags with the same PR number differ', () => {
+    expect(previewRuleSlot('pr-ow-3212')).toBe(5185);
+    expect(previewRuleSlot('pr-ow-3212')).not.toBe(previewRuleSlot('pr-bob-3212'));
+  });
+
+  it.each(['production', 'dev', 'pr', 'pr12a', 'xpr12', 'jude', 'pr-Bob-1', 'pr-bob-'])('has no slot for %s', stage => {
+    expect(previewRuleSlot(stage)).toBeUndefined();
   });
 });
 
@@ -95,7 +105,7 @@ describe('sharedRuleConditions', () => {
 describe('ChatCompletion wiring for the shared preview load balancer', () => {
   it('reads the listener only on preview stages that use the shared certificate', () => {
     expect(squashed).toContain(
-      'const sharedListenerArn = sharedOriginCertificateArn && originDomain && previewNumber !== undefined ? process.env.PREVIEW_CHAT_SHARED_LISTENER_ARN || undefined : undefined;'
+      'const sharedListenerArn = sharedOriginCertificateArn && originDomain && previewSlot !== undefined ? process.env.PREVIEW_CHAT_SHARED_LISTENER_ARN || undefined : undefined;'
     );
     expect(source).toMatch(
       /const sharedOriginCertificateArn =\s*isPreviewStage && !\$dev \? process\.env\.PREVIEW_CHAT_ORIGIN_CERT_ARN/

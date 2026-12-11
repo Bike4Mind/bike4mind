@@ -6,7 +6,7 @@ plus a public IPv4 address per availability zone whether or not the preview is u
 can instead share one load balancer and add only a target group and host-based listener rules.
 
 `infra/chatCompletion.ts` does this when `PREVIEW_CHAT_SHARED_LISTENER_ARN` is set on a
-`pr<digits>` preview stage that also uses the shared certificate
+preview stage (`pr<N>` or a tagged `pr-<tag>-<N>`) that also uses the shared certificate
 (`PREVIEW_CHAT_ORIGIN_CERT_ARN`, see `infra/preview-shared-origin-certificate.md`):
 
 - The Service gets no `loadBalancer`, so SST creates no load balancer, security group,
@@ -20,8 +20,11 @@ can instead share one load balancer and add only a target group and host-based l
     the status probe.
 
   With `DISABLE_ORIGIN_VERIFY=true` a single host-only rule replaces both.
-- Rule priorities come from the PR number (`sharedRulePriorities` in
-  `infra/previewSharedChatOrigin.ts`), so concurrent deploys never race for one.
+- Rule priorities come from the stage's rule slot (`previewRuleSlot` and `sharedRulePriorities`
+  in `infra/previewSharedChatOrigin.ts`), so concurrent deploys never race for one. A plain
+  `pr<N>` preview uses its PR number. A tagged preview uses a sha256 hash of its full stage name.
+  A hashed slot can, rarely, match a live preview's slot; the load balancer then rejects the
+  priority as in use and that deploy fails, without touching any traffic.
 - The stage still writes its own alias record for the host, now pointing at the shared load
   balancer, which it looks up from the listener ARN.
 - A Service without a load balancer links no URL, so the frontend receives the origin as
@@ -31,8 +34,8 @@ can instead share one load balancer and add only a target group and host-based l
 
 The target group and rules are tagged `b4m:preview-stage=<stage>` and removed with the stage.
 
-With the variable unset nothing changes. Production, staging, personal `sst dev` stages and
-non-`pr<digits>` previews never read it.
+With the variable unset nothing changes. Production, staging and personal `sst dev` stages never
+read it.
 
 ## Ownership
 

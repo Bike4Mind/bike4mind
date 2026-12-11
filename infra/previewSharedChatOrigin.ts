@@ -2,20 +2,30 @@
 // (infra/chatCompletion.ts, infra/preview-shared-chat-origin-alb.md). No SST globals, so they are unit-tested
 // directly.
 
+import { createHash } from 'node:crypto';
+import { PREVIEW_STAGE_PATTERN } from '@bike4mind/infra';
+
 export const PREVIEW_SHARED_STAGE_TAG = 'b4m:preview-stage';
 
 const PRIORITY_SLOTS = 24999;
 
-export function previewStageNumber(stage: string): number | undefined {
-  const match = /^pr(\d+)$/.exec(stage);
-  return match ? Number(match[1]) : undefined;
+// The slot a preview stage takes its listener rule priorities from: the PR number for `pr<N>`, a hash of the full
+// stage name for tagged `pr-<tag>-<N>` stages (so `pr-a-50` and `pr-b-50` differ), undefined for any other stage.
+// ponytail: a hashed slot can collide with a live preview's slot. The ALB then rejects the used priority and that
+// deploy fails loudly; traffic is never mixed. Odds are tiny (about 25 live previews in 24999 slots). Upgrade to a
+// reserved range or a free-priority lookup if it ever happens.
+export function previewRuleSlot(stage: string): number | undefined {
+  if (!PREVIEW_STAGE_PATTERN.test(stage)) return undefined;
+  const plain = /^pr(\d+)$/.exec(stage);
+  if (plain) return Number(plain[1]);
+  return createHash('sha256').update(stage).digest().readUInt32BE(0) % PRIORITY_SLOTS;
 }
 
-// Each preview owns two adjacent priorities on the shared listener, derived from its PR number so concurrent
+// Each preview owns two adjacent priorities on the shared listener, derived from its rule slot so concurrent
 // deploys never race for one. Hosts are unique per preview, so ordering between previews does not matter; only
 // uniqueness does. Range 1..49999 (ALB allows 1..50000).
-export function sharedRulePriorities(prNumber: number): { cloudfront: number; direct: number } {
-  const base = 2 * (prNumber % PRIORITY_SLOTS) + 1;
+export function sharedRulePriorities(slot: number): { cloudfront: number; direct: number } {
+  const base = 2 * (slot % PRIORITY_SLOTS) + 1;
   return { cloudfront: base, direct: base + 1 };
 }
 
