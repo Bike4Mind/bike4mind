@@ -71,6 +71,8 @@ vi.mock('@client/app/components/Session/RealtimeVoice/RealtimeVoiceButton', () =
 }));
 vi.mock('@client/app/components/Session/RealtimeVoice/RealtimeVoiceCallBar', () => ({
   RealtimeVoiceCallBar: () => <div data-testid="realtime-voice-call-bar" />,
+}));
+vi.mock('@client/app/components/Session/RealtimeVoice/composerCall', () => ({
   useRealtimeCallErrorToast: () => undefined,
 }));
 vi.mock('@client/app/hooks/data/settings', () => ({

@@ -88,7 +88,7 @@ import { sendPromptViaComposer } from './sendPromptViaComposer';
 import {
   getInCallPlaceholder,
   sendComposerTextIntoCall,
-} from '@client/app/components/Session/RealtimeVoice/RealtimeVoiceCallBar';
+} from '@client/app/components/Session/RealtimeVoice/composerCall';
 import { CALL_DOCK_ATTR, getComposerCallKind } from '@client/app/components/Session/RealtimeVoice/callBarState';
 import { useRealtimeVoiceStore } from '@client/app/components/Session/RealtimeVoice/useRealtimeVoice';
 import { RealtimeVoiceHorizon } from '@client/app/components/Session/RealtimeVoice/RealtimeVoiceHorizon';

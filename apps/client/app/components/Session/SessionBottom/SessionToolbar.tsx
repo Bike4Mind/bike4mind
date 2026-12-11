@@ -27,10 +27,8 @@ import VoiceInlineButton, {
 } from '@client/app/components/Session/VoiceSessionModal/VoiceInlineIndicator';
 import ConversationalVoiceButton from '@client/app/components/Session/ConversationalVoice/ConversationalVoiceButton';
 import RealtimeVoiceButton from '@client/app/components/Session/RealtimeVoice/RealtimeVoiceButton';
-import {
-  RealtimeVoiceCallBar,
-  useRealtimeCallErrorToast,
-} from '@client/app/components/Session/RealtimeVoice/RealtimeVoiceCallBar';
+import { RealtimeVoiceCallBar } from '@client/app/components/Session/RealtimeVoice/RealtimeVoiceCallBar';
+import { useRealtimeCallErrorToast } from '@client/app/components/Session/RealtimeVoice/composerCall';
 import { getComposerCallKind } from '@client/app/components/Session/RealtimeVoice/callBarState';
 import { useRealtimeVoiceStore } from '@client/app/components/Session/RealtimeVoice/useRealtimeVoice';
 import { useRealtimeTurnsInChat } from '@client/app/components/Session/RealtimeVoice/useRealtimeTurnsInChat';
