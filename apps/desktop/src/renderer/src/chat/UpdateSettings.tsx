@@ -1,12 +1,13 @@
 import Alert from '@mui/joy/Alert';
 import Button from '@mui/joy/Button';
+import Divider from '@mui/joy/Divider';
 import LinearProgress from '@mui/joy/LinearProgress';
 import Stack from '@mui/joy/Stack';
 import Typography from '@mui/joy/Typography';
 import { describeBusy, type UpdateBusyReport } from '@shared/update';
 import { CopyMessageButton } from './CopyMessageButton';
-import { ExternalLinkIcon } from './icons';
 import type { AppUpdateController } from './useAppUpdate';
+import { WhatsNewSection } from './WhatsNewSection';
 
 function lastChecked(at: number | null): string {
   if (at === null) return 'Not checked yet';
@@ -99,19 +100,6 @@ export function UpdateSettings({ controller }: { controller: AppUpdateController
       )}
 
       <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap sx={{ justifyContent: 'flex-end' }}>
-        {releaseUrl && (
-          <Button
-            size="sm"
-            variant="plain"
-            color="neutral"
-            endDecorator={<ExternalLinkIcon />}
-            onClick={() => void window.b4m.shell.openExternal(releaseUrl)}
-            sx={{ mr: 'auto' }}
-            data-testid="update-release-notes-btn"
-          >
-            Release notes
-          </Button>
-        )}
         {state.status !== 'unsupported' && !blockedBy && (
           <Button
             size="sm"
@@ -138,6 +126,9 @@ export function UpdateSettings({ controller }: { controller: AppUpdateController
           </Button>
         )}
       </Stack>
+
+      <Divider />
+      <WhatsNewSection currentVersion={state.currentVersion} releaseUrl={releaseUrl} />
     </Stack>
   );
 }

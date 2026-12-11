@@ -230,6 +230,7 @@ class DesktopWorkflowTriggersTest(unittest.TestCase):
             'apps/desktop/**', '.github/workflows/desktop-release.yml',
             'scripts/desktop_release_version.py', 'scripts/test_desktop_release_version.py',
             'scripts/desktop_affected.py', 'scripts/test_desktop_affected.py',
+            'scripts/desktop_whats_new.py', 'scripts/test_desktop_whats_new.py',
             'catalog/model-hub/**',
             'b4m-core/local-models/**',
             'b4m-core/common/src/schemas/modelHub.ts',

@@ -4,6 +4,7 @@ import { mkdtemp, readFile, writeFile, mkdir, readdir, rm } from 'node:fs/promis
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DismissedUpdatePreference } from './DismissedUpdatePreference';
+import type { WhatsNewMemory } from './WhatsNewPreference';
 import { releasePageUrl, resolveFeedUrl } from './feed';
 import { createHash, generateKeyPairSync, sign, type KeyObject } from 'node:crypto';
 import { existsSync } from 'node:fs';
@@ -888,6 +889,12 @@ describe('registerUpdates install', () => {
     quitAndInstall.mockClear();
   });
 
+  // Keeps these tests from writing a last-run file into the mocked userData (/tmp).
+  const NO_WHATS_NEW_MEMORY: WhatsNewMemory = {
+    read: async () => ({ lastRunVersion: null, seenVersion: null }),
+    recordLastRun: async () => {},
+    recordSeen: async () => {},
+  };
   const FEED = 'https://example.com/releases/latest/download/';
   const KEY = generateKeyPairSync('ed25519').publicKey.export({ format: 'der', type: 'spki' }).toString('base64');
 
@@ -898,6 +905,7 @@ describe('registerUpdates install', () => {
     const { service, dispose } = registerUpdates({
       busy: () => ({ replying: 0, awaitingApproval: 0, background: 0 }),
       prepareQuit: async () => {},
+      whatsNewMemory: NO_WHATS_NEW_MEMORY,
     });
     service.apply({ type: 'downloaded', version: '9.9.9' });
 
@@ -920,6 +928,7 @@ describe('registerUpdates install', () => {
     const { service, dispose } = registerUpdates({
       busy: () => ({ replying: 0, awaitingApproval: 0, background: 0 }),
       prepareQuit: async () => {},
+      whatsNewMemory: NO_WHATS_NEW_MEMORY,
     });
     dispose();
     warn.mockRestore();
