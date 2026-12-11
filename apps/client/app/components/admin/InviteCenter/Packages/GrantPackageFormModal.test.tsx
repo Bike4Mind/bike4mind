@@ -3,9 +3,10 @@ import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
-import type { IGrantPackageDocument } from '@bike4mind/common';
+import { createGrantPackageSchema, updateGrantPackageSchema, type IGrantPackageDocument } from '@bike4mind/common';
+import { KNOWN_ENTITLEMENT_KEYS } from '@bike4mind/server-utils/lib/entitlements/registry';
 import { getThemeConfig } from '@client/app/utils/themes';
-import { GrantPackageFormModal } from './GrantPackageFormModal';
+import { GrantPackageFormModal, INVITER_CAP_NEEDS_DAILY_CAP_HINT } from './GrantPackageFormModal';
 
 const api = vi.hoisted(() => ({
   createGrantPackage: vi.fn(),
@@ -610,5 +611,242 @@ describe('GrantPackageFormModal expiry error', () => {
 
     type('grant-package-expires-input', '2099-01-01');
     expect(expiryRoot()).not.toHaveClass('MuiInput-colorDanger');
+  });
+});
+
+const kebab = (field: string) => field.replace(/[A-Z]/g, letter => `-${letter.toLowerCase()}`);
+
+// Package input fields that are deliberately not form controls, each with why. `reason` is not
+// listed: the create schema already omits it, and the form collects it with ReasonPicker.
+const NOT_FORM_CONTROLS: Record<string, string> = {};
+
+describe('GrantPackageFormModal parity with the package input schema', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    user.current = { id: 'admin-1', isAdmin: true };
+    api.fetchGrantPackageLinks.mockResolvedValue(links());
+  });
+
+  it('has a form control for every field the create schema accepts', () => {
+    renderModal(pkg);
+    const fields = Object.keys(createGrantPackageSchema.shape).filter(field => !(field in NOT_FORM_CONTROLS));
+    expect(fields.length).toBeGreaterThan(0);
+    const missing = fields.filter(field => !screen.queryByTestId(`grant-package-${kebab(field)}-field`));
+    expect(missing).toEqual([]);
+  });
+
+  it('edits the same fields it creates, and allowlists only real schema fields', () => {
+    expect(Object.keys(updateGrantPackageSchema.shape).sort()).toEqual(
+      Object.keys(createGrantPackageSchema.shape).sort()
+    );
+    for (const field of Object.keys(NOT_FORM_CONTROLS)) expect(createGrantPackageSchema.shape).toHaveProperty(field);
+  });
+});
+
+describe('GrantPackageFormModal grants, storage and inviter cap', () => {
+  const key = KNOWN_ENTITLEMENT_KEYS[0];
+  const addChip = async (testId: string, value: string) => {
+    await userEvent.type(screen.getByTestId(testId), `${value}{Enter}`);
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    user.current = { id: 'admin-1', isAdmin: true };
+    api.fetchGrantPackageLinks.mockResolvedValue(links());
+    api.createGrantPackage.mockResolvedValue({ ...pkg, id: 'p2', name: 'Fresh' });
+    api.updateGrantPackage.mockResolvedValue(pkg);
+  });
+
+  it('creates a package with entitlements, tags, storage and an inviter cap', async () => {
+    const props = renderModal(null);
+    fillNewPackage();
+    await addChip('grant-package-entitlements-input', key);
+    await addChip('grant-package-tags-input', 'spring-cohort');
+    type('grant-package-storage-mb-input', '2048');
+    type('grant-package-daily-cap-input', '5');
+    type('grant-package-inviter-default-pending-cap-input', '25');
+    fireEvent.click(screen.getByTestId('grant-package-save-btn'));
+
+    await waitFor(() => expect(props.onClose).toHaveBeenCalled());
+    expect(api.createGrantPackage).toHaveBeenCalledWith(
+      expect.objectContaining({
+        entitlements: [key],
+        tags: ['spring-cohort'],
+        storageMb: 2048,
+        dailyCap: 5,
+        inviterDefaultPendingCap: 25,
+      })
+    );
+  });
+
+  it('sends empty grants and nulls for storage and the inviter cap when left blank', async () => {
+    const props = renderModal(null);
+    fillNewPackage();
+    fireEvent.click(screen.getByTestId('grant-package-save-btn'));
+    await waitFor(() => expect(props.onClose).toHaveBeenCalled());
+    expect(api.createGrantPackage).toHaveBeenCalledWith(
+      expect.objectContaining({ entitlements: [], tags: [], storageMb: null, inviterDefaultPendingCap: null })
+    );
+  });
+
+  it('prefills all four fields on edit and sends them back changed', async () => {
+    const stored = {
+      ...pkg,
+      dailyCap: 4,
+      entitlements: [key],
+      tags: ['spring-cohort'],
+      storageMb: 1024,
+      inviterDefaultPendingCap: 10,
+    } as IGrantPackageDocument;
+    const props = renderModal(stored);
+    expect(screen.getByTestId('grant-package-entitlements-field')).toHaveTextContent(key);
+    expect(screen.getByTestId('grant-package-tags-field')).toHaveTextContent('spring-cohort');
+    expect(screen.getByTestId('grant-package-storage-mb-input')).toHaveValue('1024');
+    expect(screen.getByTestId('grant-package-inviter-default-pending-cap-input')).toHaveValue('10');
+
+    await addChip('grant-package-tags-input', 'beta');
+    type('grant-package-storage-mb-input', '');
+    type('grant-package-inviter-default-pending-cap-input', '12');
+    fireEvent.click(screen.getByTestId('grant-package-save-btn'));
+
+    await waitFor(() => expect(props.onClose).toHaveBeenCalled());
+    expect(api.updateGrantPackage).toHaveBeenCalledWith(
+      'p1',
+      expect.objectContaining({
+        entitlements: [key],
+        tags: ['spring-cohort', 'beta'],
+        storageMb: null,
+        inviterDefaultPendingCap: 12,
+      })
+    );
+  });
+
+  it('blocks an inviter cap without a daily cap and explains why', () => {
+    renderModal(null);
+    fillNewPackage();
+    type('grant-package-inviter-default-pending-cap-input', '25');
+    expect(screen.getByTestId('grant-package-save-btn')).toBeDisabled();
+    expect(screen.getByTestId('grant-package-inviter-cap-hint')).toHaveTextContent(INVITER_CAP_NEEDS_DAILY_CAP_HINT);
+    expect(screen.getByTestId('grant-package-blocked-hint')).toHaveTextContent(INVITER_CAP_NEEDS_DAILY_CAP_HINT);
+
+    type('grant-package-daily-cap-input', '5');
+    expect(screen.getByTestId('grant-package-save-btn')).toBeEnabled();
+  });
+
+  it.each(['0', '1001', 'ten'])('rejects inviter cap %j', value => {
+    renderModal(null);
+    fillNewPackage();
+    type('grant-package-daily-cap-input', '5');
+    type('grant-package-inviter-default-pending-cap-input', value);
+    expect(screen.getByTestId('grant-package-save-btn')).toBeDisabled();
+  });
+
+  it('rejects a storage value below 1', () => {
+    renderModal(null);
+    fillNewPackage();
+    type('grant-package-storage-mb-input', '0');
+    expect(screen.getByTestId('grant-package-save-btn')).toBeDisabled();
+  });
+
+  it('locks entitlements for an admin who is not a full administrator', () => {
+    user.current = { id: 'delegate-1', isAdmin: false };
+    renderModal(null);
+    expect(screen.getByTestId('grant-package-entitlements-input')).toBeDisabled();
+    expect(screen.getByTestId('grant-package-entitlements-field')).toHaveTextContent(
+      'Only full administrators can change entitlements'
+    );
+  });
+});
+
+describe('GrantPackageFormModal pinned actions and no-op saves', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    user.current = { id: 'admin-1', isAdmin: true };
+    api.fetchGrantPackageLinks.mockResolvedValue(links());
+    api.createGrantPackage.mockResolvedValue({ ...pkg, id: 'p2', name: 'Fresh' });
+    api.updateGrantPackage.mockResolvedValue(pkg);
+  });
+  const backdrop = () => document.querySelector('.MuiModal-backdrop') as Element;
+
+  it('shows a server refusal inside the footer region', async () => {
+    api.updateGrantPackage.mockRejectedValue(new Error('Refused by server'));
+    renderModal(pkg);
+    type('grant-package-name-input', 'Renamed');
+    fireEvent.click(screen.getByTestId('grant-package-save-btn'));
+    const error = await screen.findByTestId('grant-package-form-error');
+    expect(error).toHaveTextContent('Refused by server');
+    expect(screen.getByTestId('grant-package-form-footer')).toContainElement(error);
+    expect(screen.getByTestId('grant-package-form-footer')).toContainElement(
+      screen.getByTestId('grant-package-save-btn')
+    );
+  });
+
+  it('puts Cancel before Save', () => {
+    renderModal(pkg);
+    const cancel = screen.getByTestId('grant-package-cancel-btn');
+    const saveBtn = screen.getByTestId('grant-package-save-btn');
+    expect(cancel.compareDocumentPosition(saveBtn) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it('disables Save and says so when an edit changes nothing', () => {
+    renderModal(pkg);
+    expect(screen.getByTestId('grant-package-save-btn')).toBeDisabled();
+    expect(screen.getByTestId('grant-package-no-changes-hint')).toHaveTextContent('No changes to save');
+    type('grant-package-name-input', 'Renamed');
+    expect(screen.getByTestId('grant-package-save-btn')).not.toBeDisabled();
+    expect(screen.queryByTestId('grant-package-no-changes-hint')).not.toBeInTheDocument();
+  });
+
+  it('does not count a whitespace-only name change as a change', () => {
+    renderModal(pkg);
+    type('grant-package-name-input', '  Launch  ');
+    expect(screen.getByTestId('grant-package-save-btn')).toBeDisabled();
+  });
+
+  it('ignores backdrop and Escape while the edit is dirty, but not Cancel', () => {
+    const props = renderModal(pkg);
+    type('grant-package-name-input', 'Renamed');
+    fireEvent.click(backdrop());
+    fireEvent.keyDown(screen.getByTestId('grant-package-form'), { key: 'Escape' });
+    expect(props.onClose).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByTestId('grant-package-cancel-btn'));
+    expect(props.onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('closes from the backdrop when nothing changed', () => {
+    const props = renderModal(pkg);
+    fireEvent.click(backdrop());
+    expect(props.onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not count whitespace typed into a new package name as dirty', () => {
+    const props = renderModal(null);
+    type('grant-package-name-input', '   ');
+    fireEvent.click(backdrop());
+    expect(props.onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('ignores every close while a save is in flight', async () => {
+    api.updateGrantPackage.mockReturnValue(new Promise(() => {}));
+    const props = renderModal(pkg);
+    type('grant-package-name-input', 'Renamed');
+    fireEvent.click(screen.getByTestId('grant-package-save-btn'));
+    await waitFor(() => expect(api.updateGrantPackage).toHaveBeenCalled());
+    await waitFor(() => expect(screen.getByTestId('grant-package-cancel-btn')).toBeDisabled());
+    expect(screen.getByTestId('grant-package-form-close-btn')).toBeDisabled();
+    fireEvent.click(screen.getByTestId('grant-package-form-close-btn'));
+    fireEvent.click(screen.getByTestId('grant-package-cancel-btn'));
+    fireEvent.click(backdrop());
+    fireEvent.keyDown(screen.getByTestId('grant-package-form'), { key: 'Escape' });
+    expect(props.onClose).not.toHaveBeenCalled();
+  });
+
+  it('counts a create with only a queued code as dirty', () => {
+    const props = renderModal(null);
+    fireEvent.click(backdrop());
+    expect(props.onClose).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByTestId('grant-package-add-code-btn'));
+    fireEvent.click(backdrop());
+    expect(props.onClose).toHaveBeenCalledTimes(1);
   });
 });

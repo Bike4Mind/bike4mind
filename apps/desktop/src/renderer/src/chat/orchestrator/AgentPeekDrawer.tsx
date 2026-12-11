@@ -316,6 +316,7 @@ export function ReplyBox({
       const result = await hostChat.sendMessage({
         sessionId: agentId,
         text: text.trim(),
+        typedText: text.trim(),
         ...(draft.attachments.length > 0 && { attachments: draft.attachments }),
       });
       if (!result.ok) {

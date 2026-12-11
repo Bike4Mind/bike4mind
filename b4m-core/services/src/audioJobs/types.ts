@@ -14,6 +14,7 @@ import type { Logger } from '@bike4mind/observability';
 import type { SoundEffectProviderRequest, SpeechProviderRequest } from '@bike4mind/utils/audioProviders';
 import type { SyncGenerationProvider } from '@bike4mind/utils/generationProviders';
 import type { CreditHoldAdapters } from '../creditService/creditHold';
+import type { KeySpendMeterDb } from '../billing/keyMonthlySpendCap';
 import type { GenerationJobEngine } from '../generationJobs/engine';
 import type { RunBudgetAdapters } from '../generationJobs/types';
 import type { SaveGeneratedAssetResult } from '../generatedAssets';
@@ -53,6 +54,8 @@ export type AudioJobDeps = {
   runBudget?: RunBudgetAdapters;
   enqueue(jobId: string, delaySeconds: number): Promise<void>;
   now(): Date;
+  /** Per-key monthly spend cap and meter (billing/keyMonthlySpendCap.ts); see createJob.ts and settlement.ts. */
+  keySpend?: KeySpendMeterDb;
   logger: Logger;
 };
 

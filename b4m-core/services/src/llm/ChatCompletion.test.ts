@@ -107,10 +107,17 @@ import type { MusicToolConfig } from './tools/implementation/musicGeneration';
 import { SYSTEM_PROMPT_PRIORITY, TURN_CONTEXT_END, TURN_CONTEXT_HEADER } from './systemPromptSources';
 import { SkillsFeature } from './features/SkillsFeature';
 import { LakeMemoryFeature, KnowledgeRetrievalFeature } from './ChatCompletionFeatures';
+import { monthlySpendPeriod } from '@bike4mind/common';
 import type { ISkill, IDataLakeDocument, IUserDocument } from '@bike4mind/common';
 import { runWithFakeTimers } from './__tests__/helpers/fakeTimers';
 import { INCOMPLETE_ANSWER_NOTICE, TRUNCATED_ANSWER_NOTICE } from './earlyStopStamp';
-import { AiAccessRefusedError, EmptyConversationError, insufficientCreditsError } from '@bike4mind/common';
+import {
+  AiAccessRefusedError,
+  EmptyConversationError,
+  ModerationThrottleError,
+  TooManyRequestsError,
+  insufficientCreditsError,
+} from '@bike4mind/common';
 import { FlaggedContentError, BedrockGuardrailsService, OpenaiModerationsService } from '@bike4mind/utils';
 import { applyModerationHit } from '../userService/moderationPolicy';
 
@@ -6536,6 +6543,37 @@ describe('ChatCompletionProcess', () => {
         });
 
         expect(mockQuest.errorCode).toBe('spend_frozen');
+      });
+
+      it('settles the quest as spend_cap_exceeded for a key at its monthly cap, with no hold and no provider call', async () => {
+        const { complete } = reservationOrgSetup();
+        fundedOrg();
+        mockQuest.sessionId = 'session1';
+        mockDb.users.incrementCredits = vi.fn();
+        mockDb.keySpend = {
+          userApiKeys: {
+            findSpendState: vi.fn().mockResolvedValue({
+              name: 'k',
+              userId: 'user1',
+              monthlySpendCap: 1,
+              monthSpend: { period: monthlySpendPeriod(new Date()), credits: 5 },
+            }),
+            incrementSpend: vi.fn(),
+          },
+          oauthGrants: { findSpendState: vi.fn(), incrementMonthlySpend: vi.fn() },
+        };
+
+        await service.process({
+          body: { ...reservationBody(), authOrigin: 'apiKey', apiKeyId: 'key-1' },
+          logger: mockLogger,
+        });
+
+        expect(mockDb.keySpend.userApiKeys.findSpendState).toHaveBeenCalledWith('key-1');
+        expect(mockQuest.type).toBe('error');
+        expect(mockQuest.errorCode).toBe('spend_cap_exceeded');
+        expect(mockDb.organizations.incrementCredits).not.toHaveBeenCalled();
+        expect(mockDb.users.incrementCredits).not.toHaveBeenCalled();
+        expect(complete).not.toHaveBeenCalled();
       });
 
       it('propagates a freeze lookup failure instead of treating the subject as unfrozen', async () => {
@@ -16746,6 +16784,24 @@ describe('prompt moderation', () => {
       expect(mockedGetLlmWithFallback).not.toHaveBeenCalled();
     }
   );
+
+  it('throws ModerationThrottleError when a throttled user is over the rate limit', async () => {
+    wireModMocks({ openaiKey: 'demo-key', guardrailId: null });
+    const internals = service as unknown as { user: IUserDocument; cacheRepository: unknown };
+    internals.user = {
+      ...internals.user,
+      moderation: { status: 'throttled', throttledUntil: new Date(Date.now() + 60_000) },
+    } as IUserDocument;
+    internals.cacheRepository = {
+      tryIncrementWithinLimitFixedWindow: vi.fn().mockResolvedValue({ success: false }),
+    };
+
+    const failure = await service.process({ body: startParams, logger: mockLogger }).catch((e: unknown) => e);
+
+    expect(failure).toBeInstanceOf(ModerationThrottleError);
+    expect(failure).toBeInstanceOf(TooManyRequestsError);
+    expect((failure as ModerationThrottleError).statusCode).toBe(429);
+  });
 
   it('leaves errorCode unset on a turn that fails for an unclassified reason', async () => {
     wireModMocks({ openaiKey: 'demo-key', guardrailId: null });

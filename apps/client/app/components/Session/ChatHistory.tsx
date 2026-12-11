@@ -16,6 +16,7 @@ import { useSearch } from '@tanstack/react-router';
 type VirtuosoContext = {
   sessionId: string;
   footer: React.ReactNode;
+  clearPhoneTemporaryPill: boolean;
 };
 
 // --- Stable module-level custom components for Virtuoso ---
@@ -39,8 +40,18 @@ const VirtuosoScroller = React.forwardRef<HTMLDivElement, React.HTMLAttributes<H
   }
 );
 
+// On a phone the Temporary chat pill hangs over the top of the transcript (Notebook Header): 40px is
+// the pill's 32px and 8px under it, so the first turn starts clear of it. xs matches that header.
 const VirtuosoHeader: React.FC<{ context?: VirtuosoContext }> = ({ context }) => (
-  <Box sx={{ display: 'flex', justifyContent: 'center', mb: 1 }}>
+  <Box
+    data-testid="chat-history-header"
+    sx={{
+      display: 'flex',
+      justifyContent: 'center',
+      mb: 1,
+      pt: context?.clearPhoneTemporaryPill ? { xs: '40px', sm: 0 } : 0,
+    }}
+  >
     <FallbackModelBadge sessionId={context?.sessionId ?? ''} />
   </Box>
 );
@@ -67,7 +78,6 @@ interface ChatHistoryProps {
   onDelete: (messageData: IChatHistoryItem) => void;
   onPinToggle: (messageData: IChatHistoryItem) => void;
   onSendMessage: (messageData: Partial<IChatHistoryItem>, options: SendMessageOptions) => Promise<void>;
-  search: string;
   model: string;
   canUseAdminTools: boolean;
   virtuosoRef: React.RefObject<VirtuosoHandle | null>;
@@ -78,6 +88,8 @@ interface ChatHistoryProps {
   /** Max width for chat content. The Virtuoso scroller spans full width (scrollbar at
    *  window edge) while content is centered within this constraint. */
   contentMaxWidth?: string;
+  /** A user's temporary chat: on a phone, leave room at the top for its pill. */
+  temporaryChat?: boolean;
   /** Callback to capture Virtuoso's scroller DOM element for native scroll operations
    *  (auto-scroll during streaming, scroll-to-bottom button). */
   scrollerRef?: (ref: HTMLElement | Window | null) => void;
@@ -96,7 +108,6 @@ const ChatHistory: React.FC<ChatHistoryProps> = memo(
     onDelete,
     onPinToggle,
     onSendMessage,
-    search,
     model,
     canUseAdminTools,
     virtuosoRef,
@@ -105,6 +116,7 @@ const ChatHistory: React.FC<ChatHistoryProps> = memo(
     onAtBottomStateChange,
     scrollbarWidth,
     contentMaxWidth,
+    temporaryChat = false,
     scrollerRef,
     footer,
   }) => {
@@ -132,7 +144,6 @@ const ChatHistory: React.FC<ChatHistoryProps> = memo(
             onPinToggle={onPinToggle}
             onSendMessage={onSendMessage}
             isLastMessage={dataIndex === reversedHistory.length - 1}
-            search={search}
             model={model}
             totalMessages={reversedHistory.length}
             chatCompletion={isStreamingItem ? chatCompletion : undefined}
@@ -156,7 +167,6 @@ const ChatHistory: React.FC<ChatHistoryProps> = memo(
         onDelete,
         onPinToggle,
         onSendMessage,
-        search,
         model,
         canUseAdminTools,
         reversedHistory.length,
@@ -167,7 +177,10 @@ const ChatHistory: React.FC<ChatHistoryProps> = memo(
       ]
     );
 
-    const virtuosoContext = useMemo<VirtuosoContext>(() => ({ sessionId, footer }), [sessionId, footer]);
+    const virtuosoContext = useMemo<VirtuosoContext>(
+      () => ({ sessionId, footer, clearPhoneTemporaryPill: temporaryChat }),
+      [sessionId, footer, temporaryChat]
+    );
 
     // Virtuoso's index API reaches messages that are currently virtualized out and have no DOM
     // node, so neither caller below can use a DOM query. Returns false when the turn is not in

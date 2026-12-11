@@ -8,6 +8,7 @@ import {
   AdminPageHeader,
   DataTable,
   EmptyState,
+  FilterBar,
   StatusChip,
   type DataColumn,
 } from '@client/app/components/admin/shared';
@@ -15,8 +16,12 @@ import {
   fetchGrantPackages,
   GRANT_PACKAGES_QUERY_KEY,
   type GrantPackageRow,
+  type GrantPackageStatusFilter,
 } from '@client/app/utils/grantPackageAPICalls';
 import { getErrorMessage } from '@client/app/utils/error';
+import { PACKAGES_SEARCH_KEYS, PACKAGES_STATUSES } from '../../inviteCenterSearch';
+import { useAdminListUrlState } from '../../shared/useAdminListUrlState';
+import { GrantPackageGrants } from '../shared/GrantPackageGrants';
 import { GrantPackageFormModal } from './GrantPackageFormModal';
 import { capState } from './capState';
 
@@ -40,6 +45,44 @@ const columns: DataColumn<GrantPackageRow>[] = [
     ),
   },
   { id: 'credits', label: 'Credits', numeric: true, width: '5.5rem', render: row => formatCount(row.credits) },
+  {
+    id: 'grants',
+    label: 'Grants',
+    width: '14rem',
+    render: row => <GrantPackageGrants pkg={row} testId={`grant-package-grants-${row.id}`} />,
+  },
+  {
+    id: 'storage',
+    label: 'Storage',
+    numeric: true,
+    width: '6rem',
+    render: row => (
+      <span data-testid={`grant-package-storage-${row.id}`}>
+        {row.storageMb != null ? `${formatCount(row.storageMb)} MB` : 'Default'}
+      </span>
+    ),
+  },
+  {
+    id: 'landing',
+    label: 'Landing',
+    width: '9rem',
+    render: row => <span data-testid={`grant-package-landing-${row.id}`}>{row.landingPath || 'Default'}</span>,
+  },
+  {
+    id: 'assignable',
+    label: 'Assignable',
+    width: '8rem',
+    render: row =>
+      row.inviterDefaultPendingCap != null ? (
+        <Tooltip title="Can be assigned to inviters; each new assignment starts with this many open invites">
+          <Chip size="sm" variant="soft" color="success" data-testid={`grant-package-assignable-${row.id}`}>
+            Inviters: {formatCount(row.inviterDefaultPendingCap)}
+          </Chip>
+        </Tooltip>
+      ) : (
+        <span data-testid={`grant-package-not-assignable-${row.id}`}>-</span>
+      ),
+  },
   {
     id: 'total',
     label: 'Redeemed',
@@ -144,6 +187,18 @@ const columns: DataColumn<GrantPackageRow>[] = [
   },
 ];
 
+const STATUS_FILTERS = [
+  {
+    id: 'status',
+    label: 'Status',
+    options: [
+      { value: 'active', label: 'Active' },
+      { value: 'inactive', label: 'Inactive' },
+      { value: 'all', label: 'All' },
+    ],
+  },
+] as const;
+
 const GrantPackagesTab = ({ embedded = false }: { embedded?: boolean }) => {
   const queryClient = useQueryClient();
   const [page, setPage] = useState(1);
@@ -151,9 +206,13 @@ const GrantPackagesTab = ({ embedded = false }: { embedded?: boolean }) => {
   const [formOpen, setFormOpen] = useState(false);
   const [editing, setEditing] = useState<IGrantPackageDocument | null>(null);
 
+  const [listState, setListState] = useAdminListUrlState(PACKAGES_SEARCH_KEYS);
+  const status: GrantPackageStatusFilter =
+    PACKAGES_STATUSES.find(value => value === listState.filters.status) ?? 'active';
+
   const { data, isPending, error, refetch } = useQuery({
-    queryKey: [GRANT_PACKAGES_QUERY_KEY, { page, pageSize, usage: true }],
-    queryFn: () => fetchGrantPackages({ page, limit: pageSize, usage: true }),
+    queryKey: [GRANT_PACKAGES_QUERY_KEY, { page, pageSize, usage: true, status }],
+    queryFn: () => fetchGrantPackages({ page, limit: pageSize, usage: true, status }),
   });
 
   const openForm = (pkg: IGrantPackageDocument | null) => {
@@ -181,12 +240,22 @@ const GrantPackagesTab = ({ embedded = false }: { embedded?: boolean }) => {
         description="Signup credits that invite codes and partner rules draw from, with optional caps."
         actions={createButton}
       />
+      <FilterBar
+        state={{ ...listState, filters: { status } }}
+        filters={STATUS_FILTERS}
+        search={false}
+        onChange={patch => {
+          const next = patch.filters?.status;
+          setListState({ filters: { status: !next || next === 'active' ? '' : next } });
+          setPage(1);
+        }}
+      />
       <DataTable
         rows={data?.data ?? []}
         columns={columns}
         getRowId={row => row.id}
         label="Grant packages"
-        minWidth="72rem"
+        minWidth="116rem"
         loading={isPending}
         error={error ? getErrorMessage(error) : undefined}
         onRetry={() => void refetch()}
@@ -206,8 +275,12 @@ const GrantPackagesTab = ({ embedded = false }: { embedded?: boolean }) => {
         )}
         empty={
           <EmptyState
-            title="No grant packages yet"
-            description="Create one to give invite signups a capped credit grant."
+            title={status === 'all' ? 'No grant packages yet' : `No ${status} grant packages`}
+            description={
+              status === 'all'
+                ? 'Create one to give invite signups a capped credit grant.'
+                : 'The Status filter shows the rest.'
+            }
             action={createButton}
           />
         }
@@ -235,6 +308,12 @@ const GrantPackagesTab = ({ embedded = false }: { embedded?: boolean }) => {
           reasonPolicy={data.reasonPolicy}
           onClose={() => setFormOpen(false)}
           onSaved={() => void queryClient.invalidateQueries({ queryKey: [GRANT_PACKAGES_QUERY_KEY] })}
+          onCreated={() => {
+            // New packages are always active, so the Inactive view would never show the row.
+            if (status !== 'inactive') return;
+            setListState({ filters: { status: '' } });
+            setPage(1);
+          }}
         />
       )}
     </Box>

@@ -20,6 +20,7 @@ const stayingOnPage: BlockArgs = {
 
 const h = vi.hoisted(() => ({
   updateMutate: vi.fn(),
+  upload: vi.fn(),
   pickedFiles: [] as unknown[],
   blocker: {
     options: null as null | { shouldBlockFn: (args: BlockArgs) => boolean; enableBeforeUnload: boolean },
@@ -31,6 +32,16 @@ const h = vi.hoisted(() => ({
 
 vi.mock('@tanstack/react-router', async importOriginal => ({
   ...(await importOriginal<typeof import('@tanstack/react-router')>()),
+  Link: forwardRef<HTMLAnchorElement, { to: string; children?: ReactNode }>(function LinkStub(
+    { to, children, ...rest },
+    ref
+  ) {
+    return (
+      <a ref={ref} href={to} {...rest}>
+        {children}
+      </a>
+    );
+  }),
   useBlocker: (options: { shouldBlockFn: (args: BlockArgs) => boolean; enableBeforeUnload: boolean }) => {
     h.blocker.options = options;
     return { status: h.blocker.status, proceed: h.blocker.proceed, reset: h.blocker.reset };
@@ -52,6 +63,7 @@ vi.mock('@client/app/hooks/data/studioCompositions', () => ({
   }),
 }));
 vi.mock('@client/app/utils/filesAPICalls', () => ({
+  createFabFileOnServerWithUpload: (...args: unknown[]) => h.upload(...args),
   getFabFileByIdFromServer: async (id: string) => ({
     id,
     fileName: 'hero.mp4',
@@ -95,6 +107,7 @@ vi.mock('@client/app/components/Files/EmbeddedFileBrowser', () => ({
 import ProductionEditor from './ProductionEditor';
 import { ProductionActionsContext, type ProductionActions } from './productionActionsContext';
 import { FIELD_AUTOSAVE_DELAY_MS } from './useFieldAutosave';
+import { forgetStages } from './productionStages';
 import { SAVE_DEBOUNCE_MS } from './useTimelineAutosave';
 
 const appTheme = extendTheme({ ...getThemeConfig() });
@@ -102,7 +115,8 @@ const appTheme = extendTheme({ ...getThemeConfig() });
 const renderEditor = (
   composition: StudioCompositionResponse,
   locked = false,
-  actions: Partial<ProductionActions> | null = null
+  actions: Partial<ProductionActions> | null = null,
+  exportSignal = 0
 ) => {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const value: ProductionActions | null = actions && {
@@ -118,7 +132,14 @@ const renderEditor = (
       </CssVarsProvider>
     </QueryClientProvider>
   );
-  return render(<ProductionEditor composition={composition} locked={locked} />, { wrapper: Wrapper });
+  const result = render(<ProductionEditor composition={composition} locked={locked} exportSignal={exportSignal} />, {
+    wrapper: Wrapper,
+  });
+  return {
+    ...result,
+    rerenderWithSignal: (signal: number) =>
+      result.rerender(<ProductionEditor composition={composition} locked={locked} exportSignal={signal} />),
+  };
 };
 
 const composition = (): StudioCompositionResponse => ({
@@ -133,13 +154,16 @@ const composition = (): StudioCompositionResponse => ({
   updatedAt: new Date(),
 });
 
-const clipsIn = (lane: string) => within(screen.getByTestId(`production-lane-${lane}`)).queryAllByRole('button');
+// Stages stay mounted but hidden, so role queries must include hidden elements.
+const clipsIn = (lane: string) =>
+  within(screen.getByTestId(`production-lane-${lane}`)).queryAllByRole('button', { hidden: true });
 
 beforeEach(() => {
   vi.clearAllMocks();
   h.pickedFiles = [];
   h.blocker.status = 'idle';
   h.blocker.options = null;
+  forgetStages();
 });
 
 afterEach(() => {
@@ -149,25 +173,134 @@ afterEach(() => {
 const elapse = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
 
 describe('ProductionEditor', () => {
-  it('draws an empty lane per track kind and previews the first output', () => {
+  it('draws only the captions lane for an empty timeline and previews the first output', () => {
     renderEditor(composition());
-    for (const kind of ['video', 'voice', 'sfx', 'music', 'captions']) {
-      expect(screen.getByTestId(`production-lane-${kind}`)).toBeInTheDocument();
+    expect(screen.getByTestId('production-lane-captions')).toBeInTheDocument();
+    for (const kind of ['video', 'voice', 'sfx', 'music']) {
+      expect(screen.queryByTestId(`production-lane-${kind}`)).toBeNull();
     }
+    expect(screen.getByTestId('production-add-video-btn')).toBeInTheDocument();
     expect(screen.getByTestId('production-preview-stage')).toHaveAttribute('data-aspect-ratio', '16:9');
     expect(screen.getByTestId('production-save-status')).toHaveAttribute('data-status', 'saved');
   });
 
-  it('switches the preview between the 16:9, 9:16 and 1:1 outputs', () => {
+  it('cycles the preview through the header sizes from its corner tag', () => {
     renderEditor(composition());
-    for (const [testId, ratio] of [
-      ['9x16', '9:16'],
-      ['1x1', '1:1'],
-      ['16x9', '16:9'],
-    ]) {
-      fireEvent.click(screen.getByTestId(`production-preview-size-${testId}`));
+    const tag = screen.getByTestId('production-preview-size-tag');
+    for (const ratio of ['9:16', '1:1', '16:9']) {
+      fireEvent.click(tag);
       expect(screen.getByTestId('production-preview-stage')).toHaveAttribute('data-aspect-ratio', ratio);
     }
+  });
+
+  it('opens a new production on Brief, one with shots on Shots and one with clips on Edit', () => {
+    const { unmount } = renderEditor(composition());
+    expect(screen.getByTestId('production-stage-tab-brief')).toHaveAttribute('aria-selected', 'true');
+    unmount();
+    forgetStages();
+    const second = renderEditor({ ...composition(), shots: [{ id: 's1', title: 'Hook', fileIds: [] }] });
+    expect(screen.getByTestId('production-stage-tab-shots')).toHaveAttribute('aria-selected', 'true');
+    second.unmount();
+    forgetStages();
+    const timeline = defaultStudioTimeline('ad_campaign');
+    renderEditor({
+      ...composition(),
+      timeline: {
+        ...timeline,
+        tracks: timeline.tracks.map(track =>
+          track.kind === 'video'
+            ? { ...track, clips: [{ id: 'v1', fileId: VIDEO_FILE_ID, startMs: 0, durationMs: 1000 }] }
+            : track
+        ),
+      } as StudioCompositionResponse['timeline'],
+    });
+    expect(screen.getByTestId('production-stage-tab-edit')).toHaveAttribute('aria-selected', 'true');
+  });
+
+  it('remembers the stage picked for a production when it opens again', () => {
+    const { unmount } = renderEditor(composition());
+    fireEvent.click(screen.getByTestId('production-stage-tab-export'));
+    expect(screen.getByTestId('production-stage-tab-export')).toHaveAttribute('aria-selected', 'true');
+    unmount();
+    renderEditor(composition());
+    expect(screen.getByTestId('production-stage-tab-export')).toHaveAttribute('aria-selected', 'true');
+  });
+
+  it('jumps to Export when the export signal changes, and reopens there', () => {
+    const { rerenderWithSignal, unmount } = renderEditor(composition(), false, null, 0);
+    expect(screen.getByTestId('production-stage-tab-brief')).toHaveAttribute('aria-selected', 'true');
+    rerenderWithSignal(1);
+    expect(screen.getByTestId('production-stage-tab-export')).toHaveAttribute('aria-selected', 'true');
+    unmount();
+    renderEditor(composition(), false, null, 1);
+    expect(screen.getByTestId('production-stage-tab-export')).toHaveAttribute('aria-selected', 'true');
+  });
+
+  it('saves the title on Enter and restores it on Escape', () => {
+    renderEditor(composition());
+    const title = screen.getByTestId('production-title-input');
+    title.focus();
+    fireEvent.change(title, { target: { value: 'Summer ad' } });
+    fireEvent.keyDown(title, { key: 'Enter' });
+    expect(h.updateMutate).toHaveBeenLastCalledWith({ title: 'Summer ad' }, expect.anything());
+
+    title.focus();
+    fireEvent.change(title, { target: { value: 'Typo' } });
+    fireEvent.keyDown(title, { key: 'Escape' });
+    expect(title).toHaveValue('Spring ad');
+  });
+
+  it('merges the brief save state into the one header status', () => {
+    renderEditor(composition());
+    fireEvent.change(screen.getByTestId('production-brief-summary-input'), { target: { value: 'Cold brew' } });
+    expect(screen.getByTestId('production-save-status')).toHaveAttribute('data-status', 'pending');
+    expect(screen.queryByTestId('production-brief-save-status')).toBeNull();
+  });
+
+  it('shows a failed brief save in the header status', async () => {
+    vi.useFakeTimers();
+    h.updateMutate.mockRejectedValueOnce(new Error('boom'));
+    renderEditor(composition());
+    fireEvent.change(screen.getByTestId('production-brief-summary-input'), { target: { value: 'Cold brew' } });
+    await elapse(FIELD_AUTOSAVE_DELAY_MS);
+    const status = screen.getByTestId('production-save-status');
+    expect(status).toHaveAttribute('data-status', 'error');
+    expect(status).toHaveTextContent('Not saved: failed');
+  });
+
+  it('holds Direct while a brief product photo uploads', async () => {
+    let finish: (file: { id: string; fileName: string; mimeType: string }) => void = () => undefined;
+    h.upload.mockReturnValue(new Promise(resolve => (finish = resolve)));
+    renderEditor({ ...composition(), template: 'ad_campaign' });
+    const input = screen.getByTestId('production-brief-product-photo-upload-input');
+    fireEvent.change(input, { target: { files: [new File(['x'], 'shoe.png', { type: 'image/png' })] } });
+    await waitFor(() => expect(screen.getByTestId('production-direct-btn')).toBeDisabled());
+    await act(async () => finish({ id: VIDEO_FILE_ID, fileName: 'shoe.png', mimeType: 'image/png' }));
+    await waitFor(() => expect(screen.getByTestId('production-direct-btn')).toBeEnabled());
+  });
+
+  it('drops only the chosen take from a shot', async () => {
+    const takes = ['1', '2'].map(digit => ({
+      id: digit.repeat(24),
+      fileName: `take-${digit}.mp4`,
+      mimeType: 'video/mp4',
+      fileUrl: `https://files.test/take-${digit}.mp4`,
+    }));
+    renderEditor({
+      ...composition(),
+      shots: [{ id: 'shot-1', title: 'Hook', fileIds: takes.map(take => take.id), chosenFileId: takes[0].id }],
+    });
+    fireEvent.click(screen.getByTestId('production-shot-0-drop-take-btn'));
+    expect(screen.queryByTestId(`production-shot-0-take-${takes[0].id}`)).toBeNull();
+    expect(screen.getByTestId(`production-shot-0-take-${takes[1].id}`)).toBeInTheDocument();
+  });
+
+  it('opens the clip inspector as a popover and closes it on Escape', () => {
+    renderEditor(composition());
+    fireEvent.click(screen.getByTestId('production-add-captions-btn'));
+    expect(screen.getByTestId('production-inspector-popover')).toBeInTheDocument();
+    fireEvent.keyDown(document.body, { key: 'Escape' });
+    expect(screen.queryByTestId('production-inspector-popover')).toBeNull();
   });
 
   it('adds a caption, edits its text in the inspector and shows it in the preview', () => {
@@ -190,7 +323,10 @@ describe('ProductionEditor', () => {
     fireEvent.click(screen.getByTestId('picker-stub-add'));
 
     await waitFor(() => expect(clipsIn('video')).toHaveLength(1));
-    expect(await screen.findByText('hero.mp4', { selector: 'span' })).toBeInTheDocument();
+    const [clip] = clipsIn('video');
+    // A clip shows a readable name, never the raw file name.
+    await waitFor(() => expect(within(clip).getByText('Hero')).toBeInTheDocument());
+    expect(clip).not.toHaveTextContent('hero.mp4');
     expect(screen.getByTestId('production-inspector-duration-input')).toHaveValue(6);
   });
 
@@ -331,11 +467,11 @@ describe('ProductionEditor', () => {
       ],
     });
     const toolbarDirect = screen.getByTestId('production-direct-btn');
-    expect(toolbarDirect).toHaveTextContent('Direct with AI');
+    expect(toolbarDirect).toHaveTextContent('Direct');
     expect(toolbarDirect).toBeEnabled();
     expect(screen.getByTestId('production-shots-unstarted')).toBeInTheDocument();
-    expect(screen.getByTestId('production-shots-unstarted')).toHaveTextContent('Use Direct with AI above');
-    expect(screen.getByTestId('production-timeline-empty')).toHaveTextContent('Use Direct with AI above');
+    expect(screen.getByTestId('production-shots-unstarted')).toHaveTextContent('Use Direct to build it');
+    expect(screen.getByTestId('production-timeline-empty')).toHaveTextContent('Use Direct above');
     expect(screen.queryByTestId('production-shots-empty-direct-btn')).toBeNull();
     expect(screen.queryByTestId('production-timeline-empty-direct-btn')).toBeNull();
   });
@@ -490,6 +626,6 @@ describe('ProductionEditor', () => {
     fireEvent.click(screen.getByTestId('production-add-captions-btn'));
     fireEvent.click(screen.getByTestId('production-inspector-remove-btn'));
     expect(clipsIn('captions')).toHaveLength(0);
-    expect(screen.getByTestId('production-inspector-empty')).toBeInTheDocument();
+    expect(screen.queryByTestId('production-inspector-popover')).toBeNull();
   });
 });

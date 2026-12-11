@@ -12,7 +12,6 @@ import { SendMessageOptions } from '@client/app/utils/llm';
 export type UserPromptProps = {
   prompt: string;
   messageFiles: IFabFileDocument[];
-  search?: string;
   onEdit?: (prompt: string) => void;
   onSendMessage: PromptReplyProps['onSendMessage'];
   messageId?: string;
@@ -47,7 +46,6 @@ export interface PromptReplyProps {
   };
   onSendMessage: (message: Partial<IChatHistoryItemDocument>, options: SendMessageOptions) => Promise<void>;
   showSyntaxHighlight?: boolean;
-  search?: string;
   isExpandable?: boolean;
   messageId?: string;
   onEdit?: (newReply: string) => void;
@@ -66,7 +64,6 @@ export interface ReplyContainerProps {
   generationJobs?: GenerationJobRef[];
   /** Audio tracks a tool generated this turn (audio_generation, or a pre-job music turn), rendered as inline players. */
   audio?: string[];
-  search?: string;
   isExpandable?: boolean;
   completed?: boolean;
   /** True once the turn is finished, whether it completed or was stopped. */

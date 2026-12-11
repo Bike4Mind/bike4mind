@@ -225,6 +225,21 @@ describe('GrantPackageRepository admin reads and writes', () => {
     expect(byId.get(open)).toMatchObject({ redeemedToday: 0 });
   });
 
+  it('filters the list and its total by status, counting an expired active package as active', async () => {
+    const active = await createPackage({});
+    const expired = await createPackage({ expiresAt: new Date('2020-01-01T00:00:00Z') });
+    const inactive = await createPackage({ active: false });
+    const ids = async (status?: 'active' | 'inactive' | 'all') => {
+      const page = await grantPackageRepository.listPackages({ page: 1, limit: 25, status });
+      return { ids: page.data.map(pkg => pkg.id).sort(), total: page.meta.total };
+    };
+
+    expect(await ids('active')).toEqual({ ids: [active, expired].sort(), total: 2 });
+    expect(await ids('inactive')).toEqual({ ids: [inactive], total: 1 });
+    expect(await ids('all')).toEqual({ ids: [active, expired, inactive].sort(), total: 3 });
+    expect(await ids()).toEqual({ ids: [active, expired, inactive].sort(), total: 3 });
+  });
+
   it('creates and patches a package, and returns null for an unknown id', async () => {
     const created = await grantPackageRepository.create({
       name: 'Launch',
@@ -241,5 +256,25 @@ describe('GrantPackageRepository admin reads and writes', () => {
     expect(
       await grantPackageRepository.updatePackage(new mongoose.Types.ObjectId().toString(), { active: false })
     ).toBeNull();
+  });
+});
+
+describe('GrantPackageRepository entitlements', () => {
+  it('defaults entitlements to empty and stores them on create and update', async () => {
+    const id = await createPackage({});
+    expect((await reload(id)).entitlements).toEqual([]);
+
+    const created = await grantPackageRepository.create({
+      name: 'Partner prospect',
+      credits: 0,
+      totalCap: null,
+      dailyCap: null,
+      entitlements: ['partner:pro'],
+      createdBy: 'synthetic-admin',
+    });
+    expect(created.entitlements).toEqual(['partner:pro']);
+
+    const updated = await grantPackageRepository.updatePackage(created.id, { entitlements: [] });
+    expect(updated?.entitlements).toEqual([]);
   });
 });

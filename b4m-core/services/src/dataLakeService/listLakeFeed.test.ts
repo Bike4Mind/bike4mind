@@ -108,10 +108,7 @@ const adapters = (): ListLakeFeedAdapters => ({
   },
 });
 
-const file = (
-  id: string,
-  opts: { member?: boolean; deleted?: boolean; archived?: boolean; createdAt?: Date } = {}
-) => {
+const file = (id: string, opts: { member?: boolean; deleted?: boolean; archived?: boolean; createdAt?: Date } = {}) => {
   world.files.set(id, {
     id,
     userId: 'alice',
@@ -471,6 +468,26 @@ describe('listLakeFeed - provenance and projection', () => {
     const curator = await feed({ ctx: ctx('dave'), grants });
     expect(curator.pinned).toEqual({ kind: 'decisions_waiting', count: 1 });
     expect(curator.items[0]).toHaveProperty('run');
+  });
+
+  it("forces the reader view for a manager with projection 'reader': no spend, no zero-admit runs, no pinned count", async () => {
+    world.pending = 3;
+    file('f1');
+    memberEvent('f1', 10);
+    run(20, { autoAdmitted: 0 });
+    run(30, { autoAdmitted: 2 });
+
+    const asManager = await feed(manager);
+    expect(asManager.pinned).toEqual({ kind: 'decisions_waiting', count: 3 });
+    expect(asManager.items).toHaveLength(3);
+
+    const forced = await listLakeFeed(lake, manager, {}, adapters(), { projection: 'reader' });
+    expect(forced.pinned).toBeUndefined();
+    expect(forced.items).toHaveLength(2);
+    const raw = JSON.stringify(forced);
+    for (const word of ['spentMicroUsd', 'belowRelevance', 'stopReason', 'decisions_waiting']) {
+      expect(raw).not.toContain(word);
+    }
   });
 
   it('returns nothing for a built-in lake', async () => {

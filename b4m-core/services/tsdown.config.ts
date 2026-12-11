@@ -17,6 +17,7 @@ export default defineConfig({
     'src/apiKeyService/index.ts',
     'src/creditService/index.ts',
     'src/billing/completionMeter.ts',
+    'src/billing/keyMonthlySpendCap.ts',
     'src/generationJobs/index.ts',
     'src/videoJobs/index.ts',
     'src/musicJobs/index.ts',

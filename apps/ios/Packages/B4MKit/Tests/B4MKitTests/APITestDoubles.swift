@@ -107,10 +107,23 @@ actor FakeAPI: B4MAPI {
     heldSessionLists.removeAll()
   }
 
+  private var heldSessionCursors: Set<String?> = []
+  private var parkedSessionCursors: [String?: CheckedContinuation<Void, Never>] = [:]
+
+  /// Parks the next `listSessions` for `cursor` until `releaseSessionList(cursor:)`; the scripted page is read
+  /// on release.
+  func holdSessionList(cursor: String?) { heldSessionCursors.insert(cursor) }
+
+  func releaseSessionList(cursor: String?) { parkedSessionCursors.removeValue(forKey: cursor)?.resume() }
+
   func listSessions(cursor: String?, limit: Int) async throws -> Page<SessionSummary> {
     sessionCursors.append(cursor)
     if holdingSessionLists { await withCheckedContinuation { heldSessionLists.append($0) } }
-    try Task.checkCancellation()
+    if heldSessionCursors.remove(cursor) != nil {
+      await withCheckedContinuation { parkedSessionCursors[cursor] = $0 }
+    }
+    // Mirrors AuthorizedRequester, which maps a cancelled URLSession request to `.offline`.
+    if Task.isCancelled { throw APIError.offline }
     if let failure { throw failure }
     return sessionPages[cursor] ?? Page(items: [], nextCursor: nil)
   }
@@ -122,9 +135,24 @@ actor FakeAPI: B4MAPI {
     if holdingNextQuestHistory {
       holdingNextQuestHistory = false
       await withCheckedContinuation { heldQuestHistory.append($0) }
-      if Task.isCancelled { throw CancellationError() }
+    } else if let cursor, cursor == heldQuestCursor {
+      heldQuestCursor = nil
+      await withCheckedContinuation { heldCursorRequest = $0 }
     }
+    // Mirrors AuthorizedRequester, which maps a cancelled URLSession request to `.offline`.
+    if Task.isCancelled { throw APIError.offline }
     return page
+  }
+
+  private var heldQuestCursor: String?
+  private var heldCursorRequest: CheckedContinuation<Void, Never>?
+
+  /// Holds the next request for `cursor` (response captured first), released apart from `releaseQuestHistory()`.
+  func holdQuestHistory(cursor: String) { heldQuestCursor = cursor }
+
+  func releaseHeldQuestCursor() {
+    heldCursorRequest?.resume()
+    heldCursorRequest = nil
   }
 
   private var holdingNextQuestHistory = false

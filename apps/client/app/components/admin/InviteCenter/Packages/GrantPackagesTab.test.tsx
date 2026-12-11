@@ -5,10 +5,15 @@ import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
 import { getThemeConfig } from '@client/app/utils/themes';
 import GrantPackagesTab from './GrantPackagesTab';
 
-const { fetchGrantPackages, createGrantPackage, updateGrantPackage } = vi.hoisted(() => ({
+const { fetchGrantPackages, createGrantPackage, updateGrantPackage, router } = vi.hoisted(() => ({
   fetchGrantPackages: vi.fn(),
   createGrantPackage: vi.fn(),
   updateGrantPackage: vi.fn(),
+  router: { search: {} as Record<string, unknown>, navigate: vi.fn() },
+}));
+vi.mock('@tanstack/react-router', () => ({
+  useSearch: () => router.search,
+  useNavigate: () => router.navigate,
 }));
 vi.mock('@client/app/utils/grantPackageAPICalls', () => ({
   fetchGrantPackages,
@@ -25,14 +30,15 @@ vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 
 const appTheme = extendTheme({ ...getThemeConfig() });
 
-const renderTab = () =>
-  render(
-    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-      <CssVarsProvider theme={appTheme}>
-        <GrantPackagesTab />
-      </CssVarsProvider>
-    </QueryClientProvider>
-  );
+const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+const tree = () => (
+  <QueryClientProvider client={queryClient}>
+    <CssVarsProvider theme={appTheme}>
+      <GrantPackagesTab />
+    </CssVarsProvider>
+  </QueryClientProvider>
+);
+const renderTab = () => render(tree());
 
 const row = {
   id: 'p1',
@@ -52,6 +58,13 @@ const type = (testId: string, value: string) => fireEvent.change(screen.getByTes
 describe('GrantPackagesTab', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    queryClient.clear();
+    router.search = {};
+    router.navigate.mockImplementation(
+      ({ search }: { search: (prev: Record<string, unknown>) => Record<string, unknown> }) => {
+        router.search = search(router.search);
+      }
+    );
     fetchGrantPackages.mockResolvedValue({
       data: [row],
       meta: { currentPage: 1, totalPages: 1, total: 1 },
@@ -64,6 +77,38 @@ describe('GrantPackagesTab', () => {
     renderTab();
     expect(await screen.findByTestId('grant-package-cap-hits-p1')).toHaveTextContent('3');
     expect(screen.getByTestId('grant-package-row-p1')).toHaveTextContent('1 / 1');
+  });
+
+  it('shows what a package grants, its storage, landing and whether inviters can be assigned it', async () => {
+    fetchGrantPackages.mockResolvedValue({
+      data: [
+        {
+          ...row,
+          entitlements: ['partner:pro'],
+          tags: ['spring-cohort'],
+          storageMb: 2048,
+          landingPath: '/welcome',
+          dailyCap: 5,
+          inviterDefaultPendingCap: 25,
+        },
+        { ...row, id: 'p3', name: 'Plain' },
+      ],
+      meta: { currentPage: 1, totalPages: 1, total: 2 },
+      reasonPolicy: { singleGrantCredits: 50_000, dailyTotalCredits: 200_000 },
+    });
+    renderTab();
+    expect(await screen.findByTestId('grant-package-grants-p1-entitlement-partner:pro')).toHaveTextContent(
+      'partner:pro'
+    );
+    expect(screen.getByTestId('grant-package-grants-p1-tag-spring-cohort')).toHaveTextContent('spring-cohort');
+    expect(screen.getByTestId('grant-package-storage-p1')).toHaveTextContent('2,048 MB');
+    expect(screen.getByTestId('grant-package-landing-p1')).toHaveTextContent('/welcome');
+    expect(screen.getByTestId('grant-package-assignable-p1')).toHaveTextContent('Inviters: 25');
+
+    expect(screen.getByTestId('grant-package-grants-p3-none')).toBeInTheDocument();
+    expect(screen.getByTestId('grant-package-storage-p3')).toHaveTextContent('Default');
+    expect(screen.getByTestId('grant-package-landing-p3')).toHaveTextContent('Default');
+    expect(screen.getByTestId('grant-package-not-assignable-p3')).toBeInTheDocument();
   });
 
   it('marks legacy packages and shows a dash for Today when there is no daily cap', async () => {
@@ -93,7 +138,88 @@ describe('GrantPackagesTab', () => {
   it('asks the list for usage', async () => {
     renderTab();
     await screen.findByTestId('grant-package-row-p1');
-    expect(fetchGrantPackages).toHaveBeenCalledWith({ page: 1, limit: 25, usage: true });
+    expect(fetchGrantPackages).toHaveBeenCalledWith({ page: 1, limit: 25, usage: true, status: 'active' });
+  });
+
+  describe('status filter', () => {
+    const chooseStatus = async (value: string) => {
+      fireEvent.click(screen.getByTestId('admin-filter-status'));
+      fireEvent.click(await screen.findByTestId(`admin-filter-status-${value}`));
+    };
+
+    it('opens on Active and reads "Status: Active"', async () => {
+      renderTab();
+      await screen.findByTestId('grant-package-row-p1');
+      expect(screen.getByTestId('admin-filter-status')).toHaveTextContent('Status: Active');
+      expect(fetchGrantPackages).toHaveBeenLastCalledWith(expect.objectContaining({ status: 'active' }));
+    });
+
+    it('refetches with Inactive and All from page 1, and clears the key for Active', async () => {
+      const { rerender } = renderTab();
+      await screen.findByTestId('grant-package-row-p1');
+
+      await chooseStatus('inactive');
+      expect(router.search).toMatchObject({ packagesStatus: 'inactive' });
+      rerender(tree());
+      await waitFor(() =>
+        expect(fetchGrantPackages).toHaveBeenLastCalledWith({ page: 1, limit: 25, usage: true, status: 'inactive' })
+      );
+
+      await chooseStatus('all');
+      expect(router.search).toMatchObject({ packagesStatus: 'all' });
+      rerender(tree());
+      await waitFor(() =>
+        expect(fetchGrantPackages).toHaveBeenLastCalledWith({ page: 1, limit: 25, usage: true, status: 'all' })
+      );
+
+      await chooseStatus('active');
+      expect(router.search).toMatchObject({ packagesStatus: undefined });
+      rerender(tree());
+      await waitFor(() =>
+        expect(fetchGrantPackages).toHaveBeenLastCalledWith({ page: 1, limit: 25, usage: true, status: 'active' })
+      );
+    });
+
+    it('resets paging to page 1 when the status changes', async () => {
+      fetchGrantPackages.mockResolvedValue({
+        data: [row],
+        meta: { currentPage: 1, totalPages: 3, total: 60 },
+        reasonPolicy: { singleGrantCredits: 50_000, dailyTotalCredits: 200_000 },
+      });
+      const { rerender } = renderTab();
+      await screen.findByTestId('grant-package-row-p1');
+      fireEvent.click(screen.getByRole('button', { name: /next page/i }));
+      await waitFor(() => expect(fetchGrantPackages).toHaveBeenLastCalledWith(expect.objectContaining({ page: 2 })));
+
+      await chooseStatus('inactive');
+      rerender(tree());
+      await waitFor(() =>
+        expect(fetchGrantPackages).toHaveBeenLastCalledWith(expect.objectContaining({ page: 1, status: 'inactive' }))
+      );
+    });
+
+    it.each([
+      ['active', 'No active grant packages'],
+      ['inactive', 'No inactive grant packages'],
+      ['all', 'No grant packages yet'],
+    ])('names the %s status in the empty list', async (status, title) => {
+      router.search = status === 'active' ? {} : { packagesStatus: status };
+      fetchGrantPackages.mockResolvedValue({
+        data: [],
+        meta: { currentPage: 1, totalPages: 0, total: 0 },
+        reasonPolicy: { singleGrantCredits: 50_000, dailyTotalCredits: 200_000 },
+      });
+      renderTab();
+      expect(await screen.findByText(title)).toBeInTheDocument();
+    });
+
+    it('restores the status from the URL on a fresh mount', async () => {
+      router.search = { packagesStatus: 'inactive' };
+      renderTab();
+      await screen.findByTestId('grant-package-row-p1');
+      expect(screen.getByTestId('admin-filter-status')).toHaveTextContent('Status: Inactive');
+      expect(fetchGrantPackages).toHaveBeenLastCalledWith(expect.objectContaining({ status: 'inactive' }));
+    });
   });
 
   it('shows linked codes, partner domains and the next code expiry', async () => {
@@ -162,8 +288,28 @@ describe('GrantPackagesTab', () => {
         active: true,
         expiresAt: null,
         landingPath: null,
+        entitlements: [],
+        tags: [],
+        storageMb: null,
+        inviterDefaultPendingCap: null,
       })
     );
+  });
+
+  it('switches an Inactive view back to Active when a package is created', async () => {
+    router.search = { packagesStatus: 'inactive' };
+    renderTab();
+    await waitFor(() => expect(screen.getByTestId('grant-packages-create-btn')).toBeEnabled());
+    fireEvent.click(screen.getByTestId('grant-packages-create-btn'));
+    type('grant-package-name-input', 'Conference');
+    type('grant-package-credits-input', '100');
+    type('grant-package-total-cap-input', '1');
+    fireEvent.click(screen.getByTestId('grant-package-save-btn'));
+    await waitFor(() => expect(createGrantPackage).toHaveBeenCalled());
+    await waitFor(() =>
+      expect(fetchGrantPackages).toHaveBeenLastCalledWith({ page: 1, limit: 25, usage: true, status: 'active' })
+    );
+    expect(screen.getByTestId('admin-filter-status')).toHaveTextContent('Status: Active');
   });
 
   it('asks for a reason once the package crosses the threshold and blocks save until given', async () => {

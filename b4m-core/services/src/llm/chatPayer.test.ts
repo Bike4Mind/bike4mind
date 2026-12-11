@@ -266,6 +266,70 @@ describe('organization payer', () => {
   });
 });
 
+describe('per-key spend metering', () => {
+  const keySpendDb = () => ({
+    userApiKeys: {
+      findSpendState: vi.fn().mockResolvedValue(null),
+      incrementSpend: vi.fn().mockResolvedValue(undefined),
+    },
+    oauthGrants: {
+      findSpendState: vi.fn().mockResolvedValue(null),
+      incrementMonthlySpend: vi.fn().mockResolvedValue(undefined),
+    },
+  });
+  const withKeySpend = (org: IOrganizationDocument | null) => {
+    const base = deps(org);
+    const keySpend = keySpendDb();
+    base.value.db = { ...base.value.db, keySpend };
+    base.value.logger = { warn: vi.fn() } as unknown as ILogger;
+    return { value: base.value, keySpend };
+  };
+  const payers = [
+    ['user payer', () => null],
+    ['organization payer', () => organization()],
+  ] as const;
+
+  describe.each(payers)('%s', (_name, orgFor) => {
+    it('meters a text turn against its key for the credits on the ledger row', async () => {
+      const { value, keySpend } = withKeySpend(orgFor());
+      await resolveChatPayer(value).recordTextUsage(textEntry, holder);
+      expect(keySpend.userApiKeys.incrementSpend).toHaveBeenCalledTimes(1);
+      expect(keySpend.userApiKeys.incrementSpend).toHaveBeenCalledWith(
+        'key1',
+        12,
+        expect.stringMatching(/^\d{4}-\d{2}$/)
+      );
+    });
+
+    it('meters a tool charge against its key', async () => {
+      const { value, keySpend } = withKeySpend(orgFor());
+      await resolveChatPayer(value).recordToolUsage(toolEntry, holder);
+      expect(keySpend.userApiKeys.incrementSpend).toHaveBeenCalledWith('key1', 7, expect.any(String));
+    });
+
+    it('meters nothing for a turn with no API key', async () => {
+      const { value, keySpend } = withKeySpend(orgFor());
+      const payer = resolveChatPayer(value);
+      await payer.recordTextUsage({ ...textEntry, apiKeyId: undefined }, holder);
+      await payer.recordToolUsage({ ...toolEntry, apiKeyId: undefined }, holder);
+      expect(keySpend.userApiKeys.incrementSpend).not.toHaveBeenCalled();
+    });
+
+    it('records the ledger row without metering when no meter is wired', async () => {
+      const { value } = deps(orgFor());
+      const payer = resolveChatPayer(value);
+      await expect(payer.recordTextUsage(textEntry, holder)).resolves.toBeUndefined();
+      await expect(payer.recordToolUsage(toolEntry, holder)).resolves.toBeUndefined();
+    });
+
+    it('does not fail a settled turn when the meter write fails', async () => {
+      const { value, keySpend } = withKeySpend(orgFor());
+      keySpend.userApiKeys.incrementSpend.mockRejectedValue(new Error('db down'));
+      await expect(resolveChatPayer(value).recordTextUsage(textEntry, holder)).resolves.toBeUndefined();
+    });
+  });
+});
+
 describe('ledger rows without a credit store', () => {
   it('fail loudly rather than drop the row', async () => {
     const { value } = deps(null);

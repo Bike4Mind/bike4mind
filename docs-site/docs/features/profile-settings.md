@@ -85,6 +85,16 @@ If your account has access to an additional workspace, the **Workspaces** card l
 
 Hiding is a display preference only. Your access does not change: a direct link to the workspace still opens it, notebooks already in that workspace keep working, and turning the switch back on shows it again. The card does not appear if you have no workspace you can hide.
 
+### Lake digests
+
+The **Lake digests** card lists the data lakes you get a daily digest email about. The digest is one email that lists the new files added to your subscribed lakes. On a day with nothing new you get no email.
+
+- Each row shows the lake's name, with a **Remove** button that stops its digest.
+- A lake you can no longer read shows as "A lake you no longer have access to". You can still remove it.
+- With no subscriptions, the card reads "You are not subscribed to any lake digests."
+
+To subscribe, open a lake's page and choose **Email me a daily digest** from its **More** menu. See [Data Lakes](./data-lakes.md#daily-digest). The unsubscribe link in the email also works.
+
 ### Experimental Features
 
 Bike4Mind offers several cutting-edge features that are opt-in. **You must enable each feature here before it appears in your sidebar or UI.** For example, if you don't see "Agents" in your left navigation, it's because the Agents toggle hasn't been turned on yet.

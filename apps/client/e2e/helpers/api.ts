@@ -57,6 +57,51 @@ export async function apiRenameSession(
   }
 }
 
+/**
+ * Stores a finished prompt/reply turn in a session without calling a model (POST /api/sessions/:id/chat),
+ * so a spec can seed chat history for free. Also bumps the session's lastUpdated, which orders the sidenav.
+ */
+export async function apiAddSessionMessage(
+  request: APIRequestContext,
+  token: string,
+  sessionId: string,
+  message: { prompt: string; reply: string }
+): Promise<string> {
+  const baseURL = process.env.API_URL || 'http://localhost:3000';
+  const response = await request.post(`${baseURL}/api/sessions/${sessionId}/chat`, {
+    headers: { Authorization: `Bearer ${token}` },
+    data: {
+      timestamp: new Date().toISOString(),
+      type: 'message',
+      prompt: message.prompt,
+      reply: message.reply,
+      replies: [message.reply],
+    },
+  });
+
+  if (!response.ok()) {
+    throw new Error(`Add session message failed: ${response.status()}`);
+  }
+
+  const body = await response.json();
+  return body.id || body._id;
+}
+
+export async function apiCreateProject(request: APIRequestContext, token: string, name: string): Promise<string> {
+  const baseURL = process.env.API_URL || 'http://localhost:3000';
+  const response = await request.post(`${baseURL}/api/projects`, {
+    headers: { Authorization: `Bearer ${token}` },
+    data: { name },
+  });
+
+  if (!response.ok()) {
+    throw new Error(`Create project failed: ${response.status()}`);
+  }
+
+  const body = await response.json();
+  return body.id || body._id;
+}
+
 export async function apiDeleteProject(request: APIRequestContext, token: string, projectId: string): Promise<void> {
   const baseURL = process.env.API_URL || 'http://localhost:3000';
   await request.delete(`${baseURL}/api/projects/${projectId}`, {

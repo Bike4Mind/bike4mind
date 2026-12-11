@@ -1,3 +1,4 @@
+import { premiumWorkspaceSurfaces } from '@bike4mind/server-utils/premium-generated/premiumWorkspaceSurfaces.generated';
 import { sessionService } from '@bike4mind/services';
 import { nextRouteForContract } from '@server/middlewares/defineNextRoute';
 import { rateLimit } from '@bike4mind/server-utils/middlewares/rateLimit';
@@ -60,6 +61,7 @@ const handler = nextRouteForContract(sessionCloneContract, {
         resolveLakeAccess: async () =>
           (await import('@bike4mind/server-utils/dataLakes/resolveRetrievalLakeScope')).resolveRetrievalLakeScope(req),
         resolveSurfaceAccess: copySurfaceAccessForRequest(req),
+        workspaceSurfaces: premiumWorkspaceSurfaces,
         workspaceSessionSettings: premiumWorkspaceSessionSettings,
       }
     )

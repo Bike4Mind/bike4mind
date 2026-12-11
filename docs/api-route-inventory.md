@@ -219,6 +219,7 @@ are left out of this file so that branches adding different routes do not confli
 | `/api/admin/moderation-incidents/[id]/view` | GET | jwt | `admin:*` | GET: `logs:read_restricted` | no | - | 1: `hooks/data/moderationIncidents.ts` |
 | `/api/admin/moderation-incidents/summary` | GET | jwt | `admin:*` | GET: `support:read` or `users:moderate` or `logs:read_restricted` | no | - | 1: `hooks/data/moderationIncidents.ts` |
 | `/api/admin/moderation-review` | GET | jwt | `admin:*` | GET: `support:read` or `users:moderate` | no | - | 1: `hooks/data/textModerationReview.ts` |
+| `/api/admin/moderation-review/[userId]/flagged-message` | GET | jwt | `admin:*` | GET: `support:read` | no | - | 1: `hooks/data/textModerationReview.ts` |
 | `/api/admin/morning-brief` | GET | jwt | - | GET: `support:read` | no | - | 1: `components/admin/MorningBriefCard.tsx` |
 | `/api/admin/oauth-clients` | GET, POST | jwt+key | `admin:*` | GET: `support:read` or `identity:manage`; POST: `settings:manage` | no | - | 1: `utils/oauthClientAPICalls.ts` |
 | `/api/admin/oauth-clients/[id]` | PATCH | jwt+key | `admin:*` | PATCH: `identity:manage` | no | - | 1: `utils/oauthClientAPICalls.ts` |
@@ -828,6 +829,7 @@ are left out of this file so that branches adding different routes do not confli
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | `/api/email/cancel-change` | POST | jwt+key | - | - | no | - | 1: `components/profile/ChangeEmailCard.tsx` |
 | `/api/email/change` | POST | jwt | - | - | no | - | 1: `components/profile/ChangeEmailCard.tsx` |
+| `/api/email/lake-digest/unsubscribe` | POST | handler | - | - | no | - | 1: `routes/email/lakeDigestUnsubscribe.tsx` |
 | `/api/email/resend-verification` | POST | jwt+key | - | - | no | - | 4: `components/EmailVerificationBanner.tsx`, `components/Session/ZeroCreditWarning.tsx`, `components/profile/ChangeEmailCard.tsx` +1 more |
 | `/api/email/send` | POST | jwt+key | - | - | no | - | 2: `components/common/ShareModal.tsx`, `hooks/data/notebooks.ts` |
 | `/api/email/send-verification` | POST | jwt+key | - | - | no | - | 1: `hooks/data/auth.ts` |
@@ -1075,6 +1077,13 @@ are left out of this file so that branches adding different routes do not confli
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | `/api/keep/command` | GET, POST | jwt | - | - | no | - | 0 |
 
+### lake-digest
+
+| Route | Methods | Auth | Scopes | Permissions | Contract | Alias of | Callers |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `/api/lake-digest/subscriptions` | GET, POST | jwt | - | - | no | - | 1: `hooks/data/dataLakes.ts` |
+| `/api/lake-digest/subscriptions/[lakeId]` | DELETE | jwt | - | - | no | - | 1: `hooks/data/dataLakes.ts` |
+
 ### lattice
 
 | Route | Methods | Auth | Scopes | Permissions | Contract | Alias of | Callers |
@@ -1208,6 +1217,7 @@ are left out of this file so that branches adding different routes do not confli
 | Route | Methods | Auth | Scopes | Permissions | Contract | Alias of | Callers |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | `/api/oauth/ai-token` | POST | handler | - | - | no | - | 0 |
+| `/api/oauth/authorization-server` | GET | handler | - | - | no | - | 0 |
 | `/api/oauth/code` | POST | jwt | - | - | no | - | 1: `routes/oauth/authorize.tsx` |
 | `/api/oauth/device/initiate` | POST | handler | - | - | no | - | 0 |
 | `/api/oauth/device/token` | POST | handler | - | - | no | - | 0 |
@@ -1215,9 +1225,10 @@ are left out of this file so that branches adding different routes do not confli
 | `/api/oauth/end-session` | POST | handler | - | - | no | - | 1: `routes/oauth/logout.tsx` |
 | `/api/oauth/federated-admin` | POST | handler | - | - | no | - | 0 |
 | `/api/oauth/grants` | GET | jwt | - | - | no | - | 1: `hooks/data/oauthGrants.ts` |
-| `/api/oauth/grants/[clientId]` | DELETE | jwt | - | - | no | - | 1: `hooks/data/oauthGrants.ts` |
+| `/api/oauth/grants/[clientId]` | PATCH, DELETE | jwt | - | - | no | - | 1: `hooks/data/oauthGrants.ts` |
 | `/api/oauth/jwks` | GET | handler | - | - | no | - | 0 |
 | `/api/oauth/openid-configuration` | GET | handler | - | - | no | - | 0 |
+| `/api/oauth/protected-resource` | GET | handler | - | - | no | - | 0 |
 | `/api/oauth/refresh` | POST | handler | - | - | no | - | 0 |
 | `/api/oauth/token` | POST | handler | - | - | no | - | 0 |
 | `/api/oauth/userinfo` | GET | jwt+key | `admin:*`, `me:read` | - | no | - | 0 |
@@ -1506,7 +1517,7 @@ are left out of this file so that branches adding different routes do not confli
 | Route | Methods | Auth | Scopes | Permissions | Contract | Alias of | Callers |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | `/api/sessions` | GET, DELETE | jwt+key | `admin:*`, `notebooks:read`, `notebooks:write` | - | no | - | 4: `components/ProfileModal/SettingsTabContent/SlackIntegrationSection.tsx`, `hooks/data/sessions.ts`, `hooks/useGearCta.ts` +1 more |
-| `/api/sessions/[id]` | GET, PUT, DELETE | jwt+key | GET: `notebooks:read`, `notebooks:write`; PUT, DELETE: `notebooks:write` | - | yes | - | 3: `components/Knowledge/KnowledgeViewer.tsx`, `hooks/data/artifacts.ts`, `utils/sessionsAPICalls.ts` |
+| `/api/sessions/[id]` | GET, PUT, DELETE | jwt+key | GET: `notebooks:read`, `notebooks:write`; PUT, DELETE: `notebooks:write` | - | yes | - | 4: `components/Knowledge/KnowledgeViewer.tsx`, `hooks/data/artifacts.ts`, `hooks/useCloseTemporaryChat.ts` +1 more |
 | `/api/sessions/[id]/agents` | GET, POST, DELETE | jwt+key | - | - | no | - | 5: `components/Session/AISettings/AgentsSection.tsx`, `components/Session/AgentBench.tsx`, `contexts/SessionsContext.tsx` +2 more |
 | `/api/sessions/[id]/agents/[agentId]/config` | GET, PUT, DELETE | jwt+key | - | - | no | - | 1: `hooks/data/agentProactiveMessaging.ts` |
 | `/api/sessions/[id]/agents/configs` | GET | jwt+key | - | - | no | - | 1: `hooks/data/agentProactiveMessaging.ts` |
@@ -1771,6 +1782,7 @@ are left out of this file so that branches adding different routes do not confli
 | `/api/user-api-keys/[id]/rate-limit` | PATCH | jwt+key | `admin:*`, `api-keys:manage` | - | no | - | 0 |
 | `/api/user-api-keys/[id]/revoke` | POST | jwt+key | `admin:*`, `api-keys:manage` | - | no | - | 1: `hooks/data/userApiKeys.ts` |
 | `/api/user-api-keys/[id]/rotate` | POST | jwt+key | `admin:*`, `api-keys:manage` | - | no | - | 1: `hooks/data/userApiKeys.ts` |
+| `/api/user-api-keys/[id]/spend-cap` | PUT | jwt | - | - | no | - | 1: `hooks/data/userApiKeys.ts` |
 | `/api/user-api-keys/billing-organizations` | GET | jwt+key | `admin:*`, `api-keys:manage` | - | no | - | 1: `hooks/data/userApiKeys.ts` |
 | `/api/user-api-keys/eligibility` | GET | jwt | - | - | no | - | 1: `hooks/data/userApiKeys.ts` |
 

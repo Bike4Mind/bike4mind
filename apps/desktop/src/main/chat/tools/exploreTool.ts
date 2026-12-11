@@ -88,6 +88,7 @@ export const exploreTool: ToolDefinition = {
     // calls must not be able to reach anything the three read tools do not.
     const readContext: ToolContext = {
       roots: context.roots,
+      ...(context.readOnlyRoots ? { readOnlyRoots: context.readOnlyRoots } : {}),
       workingDirectory: context.workingDirectory,
       signal: context.signal,
       protectedPaths: context.protectedPaths,

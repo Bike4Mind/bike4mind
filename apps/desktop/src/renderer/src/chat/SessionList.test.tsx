@@ -703,7 +703,7 @@ describe('messaging a session from the sidebar', () => {
     });
     await act(async () => el('message-session-send-btn').click());
 
-    expect(sendMessage).toHaveBeenCalledWith({ sessionId: 'b', text: 'hello' });
+    expect(sendMessage).toHaveBeenCalledWith({ sessionId: 'b', text: 'hello', typedText: 'hello' });
     expect(onSelect).not.toHaveBeenCalled();
     expect(query('message-session-dialog')).toBeNull();
   });

@@ -761,6 +761,19 @@ const DLQ_REGISTRY = [
     staleWhen: 'superseded-schedule',
   },
   {
+    label: 'lake-digest',
+    displayName: 'Lake Digest',
+    application: 'DataLakes',
+    sourceQueue: null,
+    replay: 'unsafe',
+    description: 'Retains failed lake digest invocations for inspection.',
+    replayNote:
+      'No SQS replay destination; the next daily run re-covers the window, so inspect the failure before acting.',
+    owner: 'Data Lakes',
+    describe: noEntity,
+    staleWhen: 'superseded-schedule',
+  },
+  {
     label: 'organization-retention',
     displayName: 'Organization Retention',
     application: 'Organization',

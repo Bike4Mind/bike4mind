@@ -20,6 +20,7 @@ const GrantPackageSchema = new Schema<IGrantPackage>(
     credits: { type: Number, required: true, min: 0 },
     storageMb: { type: Number, default: null },
     tags: { type: [String], default: [] },
+    entitlements: { type: [String], default: [] },
     totalCap: { type: Number, default: null },
     dailyCap: { type: Number, default: null },
     redeemedTotal: { type: Number, default: 0 },
@@ -104,19 +105,23 @@ export class GrantPackageRepository implements IGrantPackageRepository {
   async listPackages({
     page,
     limit,
+    status = 'all',
     now = new Date(),
   }: {
     page: number;
     limit: number;
+    status?: 'active' | 'inactive' | 'all';
     now?: Date;
   }): Promise<PaginatedResponse<IGrantPackageDocument & { redeemedToday: number }>> {
+    // The stored flag only: an active package past its expiry still lists as active.
+    const filter = status === 'all' ? {} : { active: status === 'active' };
     const [docs, total] = await Promise.all([
-      GrantPackage.find()
+      GrantPackage.find(filter)
         .sort({ createdAt: -1 })
         .skip((page - 1) * limit)
         .limit(limit)
         .lean(),
-      GrantPackage.countDocuments(),
+      GrantPackage.countDocuments(filter),
     ]);
     const ids = docs.map(doc => String(doc._id));
     const dayCounts = await GrantPackageDayCount.find({ packageId: { $in: ids }, day: grantPackageDay(now) }).lean();

@@ -26,7 +26,17 @@ export type GrantPackageRow = IGrantPackageDocument & { redeemedToday: number; u
 
 export type GrantPackageList = PaginatedResponse<GrantPackageRow> & { reasonPolicy: GrantPackageReasonPolicy };
 
-export const fetchGrantPackages = async ({ usage, ...params }: { page?: number; limit?: number; usage?: boolean }) => {
+export type GrantPackageStatusFilter = 'active' | 'inactive' | 'all';
+
+export const fetchGrantPackages = async ({
+  usage,
+  ...params
+}: {
+  page?: number;
+  limit?: number;
+  usage?: boolean;
+  status?: GrantPackageStatusFilter;
+}) => {
   const response = await api.get<GrantPackageList>(BASE, { params: usage ? { ...params, usage: '1' } : params });
   return response.data;
 };

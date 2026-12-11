@@ -4,13 +4,17 @@ import { act, fireEvent, render, screen } from '@testing-library/react';
 import { CssVarsProvider } from '@mui/joy/styles';
 import { ClientOutdatedBanner } from './ClientOutdatedBanner';
 import { useClientOutdatedStore } from '../stores/useClientOutdatedStore';
+import { useTemporaryChatPillAnchor } from '../stores/useTemporaryChatPillAnchor';
 
 const TestWrapper = ({ children }: { children: React.ReactNode }) => <CssVarsProvider>{children}</CssVarsProvider>;
 
 const renderBanner = () => render(<ClientOutdatedBanner />, { wrapper: TestWrapper });
 
 describe('ClientOutdatedBanner', () => {
-  beforeEach(() => useClientOutdatedStore.setState({ outdated: false }));
+  beforeEach(() => {
+    useClientOutdatedStore.setState({ outdated: false });
+    useTemporaryChatPillAnchor.setState({ anchor: null });
+  });
 
   it('renders nothing while the page load is current', () => {
     renderBanner();
@@ -49,5 +53,29 @@ describe('ClientOutdatedBanner', () => {
     } finally {
       Object.defineProperty(window, 'location', { configurable: true, value: originalLocation });
     }
+  });
+
+  it('keeps its place at the top centre when no Temporary chat pill holds it', () => {
+    useClientOutdatedStore.setState({ outdated: true });
+    renderBanner();
+
+    const style = getComputedStyle(screen.getByTestId('client-outdated-banner'));
+    expect(style.top).toBe('12px');
+    expect(style.left).toBe('50%');
+  });
+
+  // A started temporary chat centres its pill in the top bar (TemporaryChatPill reportAnchor).
+  it('drops 8px below the Temporary chat pill, on its centre, instead of covering it', () => {
+    useClientOutdatedStore.setState({ outdated: true });
+    renderBanner();
+
+    act(() => useTemporaryChatPillAnchor.setState({ anchor: { centerX: 640, bottom: 46 } }));
+    let style = getComputedStyle(screen.getByTestId('client-outdated-banner'));
+    expect(style.top).toBe('54px');
+    expect(style.left).toBe('640px');
+
+    act(() => useTemporaryChatPillAnchor.setState({ anchor: null }));
+    style = getComputedStyle(screen.getByTestId('client-outdated-banner'));
+    expect(style.top).toBe('12px');
   });
 });

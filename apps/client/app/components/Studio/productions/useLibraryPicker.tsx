@@ -16,8 +16,11 @@ export type LibraryPickRequest = {
 export function useLibraryPicker(): { pick: (request: LibraryPickRequest) => void; picker: ReactNode } {
   const ref = useRef<EmbeddedFileBrowserHandle>(null);
   const [request, setRequest] = useState<LibraryPickRequest | null>(null);
+  // The browser can hand files back before the state update lands, so the callback reads the latest request here.
+  const requestRef = useRef<LibraryPickRequest | null>(null);
 
   const pick = useCallback((next: LibraryPickRequest) => {
+    requestRef.current = next;
     setRequest(next);
     ref.current?.handleOpen();
   }, []);
@@ -40,7 +43,7 @@ export function useLibraryPicker(): { pick: (request: LibraryPickRequest) => voi
       lockedFilters={lockedFilters}
       initialFilters={initialFilters}
       addButtonLabelKey="file_browser.add_files_to_production"
-      onAdd={files => request?.onPicked(files)}
+      onAdd={files => requestRef.current?.onPicked(files)}
     />
   );
   return { pick, picker };

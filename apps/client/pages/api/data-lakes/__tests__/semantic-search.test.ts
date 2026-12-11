@@ -46,6 +46,18 @@ vi.mock('@server/dataLakes/resolveCallerFollowedLakeIds', () => ({
 
 // Only the middleware chain and the seams below are mocked; @bike4mind/common stays real so
 // the embedding-model allowlist and provider enums behave as they do in production.
+vi.mock('@bike4mind/server-utils/billing/keySpendMeter', () => ({
+  keySpendMeterDb: {
+    userApiKeys: {
+      findSpendState: vi.fn().mockResolvedValue(null),
+      incrementSpend: vi.fn().mockResolvedValue(undefined),
+    },
+    oauthGrants: {
+      findSpendState: vi.fn().mockResolvedValue(null),
+      incrementMonthlySpend: vi.fn().mockResolvedValue(undefined),
+    },
+  },
+}));
 vi.mock('@server/middlewares/baseApi', () => ({
   baseApi: () => {
     const chain: Record<string, unknown> = {};

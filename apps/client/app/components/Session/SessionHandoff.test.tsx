@@ -41,6 +41,15 @@ describe('session handoff UI', () => {
     });
     h.post.mockResolvedValue({ data: { status: 'sent' } });
   });
+  it.each([false, true])('is an outlined icon button named for screen readers (compact: %s)', async compact => {
+    wrap(<SessionHandoffButton sessionId={sessionId} compact={compact} />);
+    const button = screen.getByRole('button', { name: 'Open on another device' });
+    expect(button).not.toHaveTextContent('Open on another device');
+    expect(button.className).toMatch(/variantOutlined/);
+    fireEvent.mouseOver(button);
+    expect(await screen.findByRole('tooltip')).toHaveTextContent('Open on another device');
+  });
+
   it('sends the exact session to the selected device and disables inactive destinations', async () => {
     wrap(<SessionHandoffButton sessionId={sessionId} />);
     fireEvent.click(screen.getByTestId('session-handoff-open-btn'));

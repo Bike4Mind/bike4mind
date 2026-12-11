@@ -51,6 +51,25 @@
       AccountScenario(rawValue: ProcessInfo.processInfo.environment["B4M_UI_FIXTURE_ACCOUNT"] ?? "") ?? .success
     }
 
+    /// `B4M_UI_FIXTURE_PAGE_DELAY=<seconds>` splits the notebooks, artifacts, lake files and media lists into small
+    /// pages and delays every page after the first, so a pull to refresh can land while a load-more is in flight.
+    static var pageDelay: Duration? {
+      guard let raw = ProcessInfo.processInfo.environment["B4M_UI_FIXTURE_PAGE_DELAY"], let seconds = Double(raw),
+        seconds > 0
+      else { return nil }
+      return .seconds(seconds)
+    }
+
+    /// One page of `items` behind an offset cursor when `pageDelay` is set; otherwise every item in one page.
+    static func page<Item: Sendable>(_ items: [Item], cursor: String?, size: Int = 2) async throws -> Page<Item> {
+      guard let pageDelay else { return Page(items: items, nextCursor: nil) }
+      let start = cursor.flatMap(Int.init) ?? 0
+      if start > 0 { try await Task.sleep(for: pageDelay) }
+      let end = min(start + size, items.count)
+      guard start < end else { return Page(items: [], nextCursor: nil) }
+      return Page(items: Array(items[start..<end]), nextCursor: end < items.count ? String(end) : nil)
+    }
+
     /// One ready brief with pending, lapsed and replaced approvals and an open question; composing a new one "takes" a few seconds, then returns it.
     private struct FixtureBriefAPI: BriefAPI {
       private static let brief: Brief = {
@@ -418,8 +437,7 @@
       private static let now = Date()
 
       func session(id: String) async throws -> SessionSummary {
-        let page = try await listSessions(cursor: nil, limit: 50)
-        guard let session = page.items.first(where: { $0.id == id }) else { throw APIError.notFound }
+        guard let session = Self.sessions.first(where: { $0.id == id }) else { throw APIError.notFound }
         return session
       }
 
@@ -432,15 +450,18 @@
 
       func deleteSession(id: String) async throws {}
 
-      func listSessions(cursor: String?, limit: Int) async throws -> Page<SessionSummary> {
+      private static let sessions: [SessionSummary] = {
         let names = ["Trip planning", "Quarterly metrics review", "Untitled", "Recipe ideas", "Contract summary"]
-        let sessions = names.enumerated().map { index, name in
+        return names.enumerated().map { index, name in
           SessionSummary(
             id: "fixture-\(index)", name: name, lastUsedModel: index.isMultiple(of: 2) ? "claude-sonnet-4" : nil,
             firstCreated: Self.now.addingTimeInterval(-Double(index + 1) * 86_400),
             lastUpdated: Self.now.addingTimeInterval(-Double(index) * 5_400))
         }
-        return Page(items: sessions, nextCursor: nil)
+      }()
+
+      func listSessions(cursor: String?, limit: Int) async throws -> Page<SessionSummary> {
+        try await FixtureServices.page(Self.sessions, cursor: cursor)
       }
 
       func listSessionQuests(sessionID: String, cursor: String?, limit: Int) async throws -> Page<QuestTurn> {
@@ -555,6 +576,11 @@
       }
 
       func listMedia(kind: MediaKind?, page: Int, limit: Int) async throws -> MediaPage {
+        var limit = limit
+        if let delay = FixtureServices.pageDelay {
+          limit = 6
+          if page > 1 { try await Task.sleep(for: delay) }
+        }
         let matching = Self.all.filter { kind == nil || $0.kind == kind }
         let start = (page - 1) * limit
         guard start < matching.count else { return MediaPage(items: [], hasMore: false) }

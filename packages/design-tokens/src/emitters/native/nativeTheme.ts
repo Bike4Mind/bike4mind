@@ -158,19 +158,15 @@ export const NATIVE_COLOR_ROLES: readonly ColorRoleSpec[] = [
   },
   {
     name: 'sendButton',
-    description:
-      'Send button fill (web primary solidBg light; dark is the accent, ' +
-      'see apps/client/app/components/Session/SessionBottom/composerActionSx.ts).',
+    description: 'Send button fill (web primary solidBg; dark keeps the brand blue, not the reading accent).',
     light: ramp('blue', '600'),
-    dark: ramp('blue', '550'),
+    dark: ramp('brand', '800'),
   },
   {
     name: 'sendButtonGlyph',
-    description:
-      'Glyph on the send button fill (web Joy solid white light; dark is background.body, ' +
-      'see apps/client/app/components/Session/SessionBottom/composerActionSx.ts).',
+    description: 'Glyph on the send button fill (web Joy solid white in both modes).',
     light: ramp('gray', '0'),
-    dark: scheme('background.body'),
+    dark: ramp('gray', '0'),
   },
   {
     name: 'codeSurface',
