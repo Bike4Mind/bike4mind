@@ -13,8 +13,9 @@ public enum LakeFileDownloadError: Error, Equatable, Sendable {
 /// Uses a plain session fetch, never `AuthorizedRequester`: the signed URL points at object storage and
 /// carries its own authorization, so the app's bearer token must not travel with it.
 public struct LakeFileDownloader: Sendable {
-  /// Returns the body as a temporary file, so a large file never sits in memory.
-  public typealias Fetch = @Sendable (URLRequest) async throws -> (URL, URLResponse)
+  /// Returns the body as a temporary file, so a large file never sits in memory. A body past `maxBytes`
+  /// should stop the transfer and throw `LakeFileDownloadError.tooLarge`.
+  public typealias Fetch = @Sendable (URLRequest, _ maxBytes: Int) async throws -> (URL, URLResponse)
 
   /// Files larger than this (200 MB) are refused rather than downloaded.
   public static let maxDownloadBytes = 200 * 1_024 * 1_024
@@ -29,7 +30,7 @@ public struct LakeFileDownloader: Sendable {
   public init(
     directory: URL = FileManager.default.temporaryDirectory.appendingPathComponent("lake-files", isDirectory: true),
     maxBytes: Int = maxDownloadBytes,
-    fetch: @escaping Fetch = { try await URLSession.shared.download(for: $0) }
+    fetch: @escaping Fetch = streamingFetch()
   ) {
     self.directory = directory
     self.maxBytes = maxBytes
@@ -40,7 +41,7 @@ public struct LakeFileDownloader: Sendable {
   /// (the listed size, in bytes) refuses an oversized file before any request is made.
   public func download(from url: URL, fileID: String, fileName: String, expectedSize: Int? = nil) async throws -> URL {
     if let expectedSize, expectedSize > maxBytes { throw LakeFileDownloadError.tooLarge }
-    let (temporary, response) = try await fetch(URLRequest(url: url))
+    let (temporary, response) = try await fetch(URLRequest(url: url), maxBytes)
     defer { try? FileManager.default.removeItem(at: temporary) }
     if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
       throw LakeFileDownloadError.http(status: http.statusCode)
@@ -54,6 +55,22 @@ public struct LakeFileDownloader: Sendable {
     try? FileManager.default.removeItem(at: target)
     try FileManager.default.moveItem(at: temporary, to: target)
     return target
+  }
+
+  /// Streams the body to a file under `temporaryDirectory`, cancelling the transfer as soon as the declared
+  /// length or the bytes received pass `maxBytes`, so a mislisted size cannot fill the disk. A non-2xx response
+  /// returns with an empty file and its body unread.
+  public static func streamingFetch(
+    configuration: URLSessionConfiguration = .default,
+    temporaryDirectory: URL = FileManager.default.temporaryDirectory
+  ) -> Fetch {
+    // Only copied into each download's own session, never mutated.
+    nonisolated(unsafe) let configuration = configuration
+    return { request, maxBytes in
+      let destination = temporaryDirectory.appendingPathComponent(UUID().uuidString)
+      return try await CappedDownload(maxBytes: maxBytes, destination: destination)
+        .run(request, configuration: configuration)
+    }
   }
 
   /// Deletes everything downloaded for `fileID`.
@@ -94,5 +111,134 @@ public struct LakeFileDownloader: Sendable {
     let truncated = data.count > maxPreviewBytes
     let slice = truncated ? data.prefix(maxPreviewBytes) : data
     return (String(decoding: slice, as: UTF8.self), truncated)
+  }
+}
+
+/// One capped data-task download. Its session retains it as delegate until `finishTasksAndInvalidate` lets go.
+private final class CappedDownload: NSObject, URLSessionDataDelegate, @unchecked Sendable {
+  private let maxBytes: Int
+  private let destination: URL
+  private let lock = NSLock()
+  private var continuation: CheckedContinuation<(URL, URLResponse), Error>?
+  private var finished = false
+  private var handle: FileHandle?
+  private var task: URLSessionDataTask?
+  private var response: URLResponse?
+  private var received = 0
+
+  init(maxBytes: Int, destination: URL) {
+    self.maxBytes = maxBytes
+    self.destination = destination
+  }
+
+  func run(_ request: URLRequest, configuration: URLSessionConfiguration) async throws -> (URL, URLResponse) {
+    try await withTaskCancellationHandler {
+      try await withCheckedThrowingContinuation { continuation in
+        start(request, configuration: configuration, continuation: continuation)
+      }
+    } onCancel: {
+      finish(.failure(CancellationError()))
+    }
+  }
+
+  private func start(
+    _ request: URLRequest, configuration: URLSessionConfiguration,
+    continuation: CheckedContinuation<(URL, URLResponse), Error>
+  ) {
+    let file: FileHandle
+    do {
+      guard FileManager.default.createFile(atPath: destination.path, contents: nil) else {
+        throw CocoaError(.fileWriteUnknown)
+      }
+      file = try FileHandle(forWritingTo: destination)
+    } catch {
+      try? FileManager.default.removeItem(at: destination)
+      continuation.resume(throwing: error)
+      return
+    }
+    let session = URLSession(configuration: configuration, delegate: self, delegateQueue: nil)
+    let task = session.dataTask(with: request)
+    let cancelledFirst: Bool = lock.withLock {
+      if finished { return true }
+      self.continuation = continuation
+      self.handle = file
+      self.task = task
+      return false
+    }
+    if cancelledFirst {
+      try? file.close()
+      try? FileManager.default.removeItem(at: destination)
+      session.invalidateAndCancel()
+      continuation.resume(throwing: CancellationError())
+      return
+    }
+    task.resume()
+    session.finishTasksAndInvalidate()
+  }
+
+  /// Resumes the caller exactly once; later calls (e.g. the completion that follows a cancel) are ignored.
+  private func finish(_ result: Result<(URL, URLResponse), Error>) {
+    let (continuation, file, task):
+      (CheckedContinuation<(URL, URLResponse), Error>?, FileHandle?, URLSessionDataTask?) =
+        lock.withLock {
+          finished = true
+          defer {
+            self.continuation = nil
+            handle = nil
+            self.task = nil
+          }
+          return (self.continuation, handle, self.task)
+        }
+    guard let continuation else { return }
+    try? file?.close()
+    switch result {
+    case .success(let value):
+      continuation.resume(returning: value)
+    case .failure(let error):
+      task?.cancel()
+      try? FileManager.default.removeItem(at: destination)
+      continuation.resume(throwing: error)
+    }
+  }
+
+  func urlSession(
+    _ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
+    completionHandler: @escaping @Sendable (URLSession.ResponseDisposition) -> Void
+  ) {
+    if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
+      finish(.success((destination, response)))
+      completionHandler(.cancel)
+    } else if response.expectedContentLength > maxBytes {
+      finish(.failure(LakeFileDownloadError.tooLarge))
+      completionHandler(.cancel)
+    } else {
+      lock.withLock { self.response = response }
+      completionHandler(.allow)
+    }
+  }
+
+  func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+    let failure: Error? = lock.withLock {
+      guard let handle else { return nil }
+      received += data.count
+      if received > maxBytes { return LakeFileDownloadError.tooLarge }
+      do {
+        try handle.write(contentsOf: data)
+        return nil
+      } catch {
+        return error
+      }
+    }
+    if let failure { finish(.failure(failure)) }
+  }
+
+  func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+    if let error {
+      finish(.failure(error))
+    } else if let response = lock.withLock({ self.response }) ?? task.response {
+      finish(.success((destination, response)))
+    } else {
+      finish(.failure(URLError(.badServerResponse)))
+    }
   }
 }
