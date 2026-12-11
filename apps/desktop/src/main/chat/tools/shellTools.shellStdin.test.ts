@@ -103,6 +103,8 @@ describe('a shell reading its script from standard input', () => {
     ['Bash(bash:*)', '{ bash; } <<EOF\ngit push --force\nEOF'],
     ['Bash(g:*)', 'g() { bash; }; g <<EOF\ngit push --force\nEOF'],
     ['Bash(read:*)', 'while read l; do sh; done < run.sh'],
+    ['Bash(bash:*)', '! bash < run.sh'],
+    ['Bash(sh:*)', '! sh <<EOF\ngit push --force\nEOF'],
   ])('asks in every mode, and an allow rule %s does not cover %j', async (rule, command) => {
     const result = await asked(command);
     expect(result.codes).toContain('unfollowable');
@@ -114,6 +116,7 @@ describe('a shell reading its script from standard input', () => {
     ['bash', { codes: [], auto: false, full: false }],
     ['bash run.sh', { codes: [], auto: false, full: false }],
     ['bash run.sh < data.txt', { codes: [], auto: false, full: false }],
+    ['! bash run.sh < data.txt', { codes: [], auto: false, full: false }],
     ['python3 <<EOF\nprint(1)\nEOF', { codes: ['outbound'], auto: false, full: false }],
   ] as const)(
     'leaves a shell given no script on its input, and other interpreters, as they were: %j',
@@ -121,4 +124,8 @@ describe('a shell reading its script from standard input', () => {
       expect(await asked(command)).toEqual(expected);
     }
   );
+
+  it('reads a shell with only another descriptor redirected as a bare shell, since only descriptor 0 feeds its script', async () => {
+    expect(await asked('bash 2< data.txt')).toEqual(await asked('bash'));
+  });
 });

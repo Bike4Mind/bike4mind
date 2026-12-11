@@ -5324,6 +5324,13 @@ export function opaqueForm(tokens: readonly string[]): string | null {
 /** Arguments that name the command's own standard input rather than a script file. */
 const STDIN_SCRIPT_ARG = /^(\/(dev|proc\/self)\/fd\/[\d]+|\/dev\/stdin|[<>]\()/;
 
+/** The `!` command wrapping `node`, which its redirects and pipe sit around, or `node` itself. */
+function negatedFrom(node: Node): Node {
+  let at = node;
+  while (at.parent?.type === 'negated_command') at = at.parent;
+  return at;
+}
+
 /** Whether a redirect operator gives input (`<`, `<&`, `<>`), rather than closing it (`<&-`) or taking output. */
 function inputOperator(operator: string | undefined): boolean {
   return operator !== undefined && operator.includes('<') && operator !== '<&-';
@@ -5343,15 +5350,17 @@ function readsStdin(node: Node): boolean {
   ) {
     return true;
   }
-  let self: Node = node;
-  let parent = node.parent;
+  let self: Node = negatedFrom(node);
+  let parent = self.parent;
   if (parent?.type === 'redirected_statement') {
     const fed = parent.namedChildren.some(
       child =>
         child !== null &&
         (child.type === 'heredoc_redirect' ||
           child.type === 'herestring_redirect' ||
-          (child.type === 'file_redirect' && inputOperator(redirectOperator(child))))
+          (child.type === 'file_redirect' &&
+            inputOperator(redirectOperator(child)) &&
+            (child.children.find(each => each?.type === 'file_descriptor')?.text ?? '0') === '0'))
     );
     if (fed) return true;
     self = parent;
@@ -6439,6 +6448,7 @@ const STDIN_SHELLS = new Set(['sh', 'bash', 'dash', 'zsh', 'ksh', 'csh', 'tcsh',
 
 /** Constructs whose commands inherit standard input from the statement around them. */
 const INPUT_INHERITING = new Set([
+  'negated_command',
   'subshell',
   'compound_statement',
   'while_statement',
@@ -6457,8 +6467,9 @@ const INPUT_INHERITING = new Set([
  */
 function touchingDescriptor(node: Node): { digits: string; input: boolean } | null {
   const last = node.namedChildren[node.namedChildren.length - 1];
-  if (last?.type !== 'number' || node.parent?.type !== 'redirected_statement') return null;
-  const redirect = node.parent.namedChildren.find(child => child?.startIndex === last.endIndex);
+  const statement = negatedFrom(node).parent;
+  if (last?.type !== 'number' || statement?.type !== 'redirected_statement') return null;
+  const redirect = statement.namedChildren.find(child => child?.startIndex === last.endIndex);
   if (redirect?.type !== 'file_redirect') return null;
   return { digits: last.text, input: inputOperator(redirectOperator(redirect)) };
 }
