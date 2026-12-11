@@ -4,6 +4,7 @@ import {
   QA_FLAKY_THRESHOLD,
   QA_FLAKY_WINDOW,
   QA_MEDIA_RETENTION_DAYS,
+  QaMetricSchema,
   type IQaRun,
   type IQaTestResult,
   type QaArtifactKind,
@@ -73,6 +74,8 @@ export interface QaFacets {
   envs: string[];
   branches: string[];
   triggers: string[];
+  /** Metric kinds the product has ever reported, so the page can leave out charts that never apply. */
+  metricKinds: QaMetric['kind'][];
 }
 
 export interface QaRunSummary {
@@ -203,6 +206,8 @@ const normalizedStrings = (values: unknown[]): string[] =>
 
 const strings = (values: unknown[]): string[] => normalizedStrings(values).slice(0, 200);
 
+const METRIC_KINDS = QaMetricSchema.shape.kind.options;
+
 function runMatch(f: QaFilters): Record<string, unknown> {
   return {
     product: f.product,
@@ -234,12 +239,13 @@ function toSummary(run: LeanRun): QaRunSummary {
 
 export async function getQaFacets(product?: string): Promise<QaFacets> {
   const scope = product ? { product } : {};
-  const [products, tenants, envs, branches, triggers] = await Promise.all([
+  const [products, tenants, envs, branches, triggers, metricKinds] = await Promise.all([
     QaRun.distinct('product'),
     QaRun.distinct('tenant', scope),
     QaRun.distinct('env', scope),
     QaRun.distinct('branch', scope),
     QaRun.distinct('trigger', scope),
+    QaRun.distinct('metrics.kind', scope),
   ]);
   return {
     products: strings(products),
@@ -247,6 +253,7 @@ export async function getQaFacets(product?: string): Promise<QaFacets> {
     envs: strings(envs),
     branches: strings(branches),
     triggers: strings(triggers),
+    metricKinds: METRIC_KINDS.filter(k => metricKinds.includes(k)),
   };
 }
 

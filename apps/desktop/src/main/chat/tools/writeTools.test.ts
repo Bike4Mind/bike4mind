@@ -118,6 +118,17 @@ describe('write tools', () => {
       ).rejects.toThrow();
       await expect(readFile(join(skill, 'SKILL.md'), 'utf8')).resolves.toBe('original\n');
     });
+
+    it('never writes where a link inside a shared folder points, however it is named', async () => {
+      const target = join(outside, 'secret.txt');
+      await symlink(target, join(root, 'linked.txt'));
+      const linked: ToolContext = { ...context, readOnlyRoots: [target], linkedRoots: [target] };
+      for (const path of [target, join(root, 'linked.txt')]) {
+        await expect(fileWrite.run({ path, content: 'x\n' }, linked)).rejects.toThrow();
+        await expect(fileEdit.run({ path, oldText: 'not yours', newText: 'changed' }, linked)).rejects.toThrow();
+      }
+      await expect(readFile(target, 'utf8')).resolves.toBe('not yours\n');
+    });
   });
 
   describe('file_write', () => {

@@ -4,6 +4,8 @@ import {
   networkNeed,
   networkReason,
   nestingReason,
+  packageStorePaths,
+  proxyDeferral,
   proxyRouting,
   sandboxPlanFor,
   type NetworkNeed,
@@ -182,5 +184,86 @@ describe('proxyRouting', () => {
     ['not-proxyable', false, false, 'outside'],
   ])('%s with preference %s and proxy %s is %s', (need, preference, proxyAvailable, expected) => {
     expect(proxyRouting(need, { preference, proxyAvailable })).toBe(expected);
+  });
+});
+
+describe('proxyDeferral', () => {
+  const home = '/Users/dev';
+  const roots = ['/Users/dev/work/app'];
+  const deferral = (text: string, env: NodeJS.ProcessEnv = {}) =>
+    proxyDeferral(scanOf(text.split(' && ')), roots, env, home);
+
+  it.each([
+    ['gh pr list', 'gh-credentials'],
+    ['gh api repos/o/r', 'gh-credentials'],
+    ['curl https://x && gh pr view 1', 'gh-credentials'],
+    ['pnpm install', 'store-outside-roots'],
+    ['pnpm i', 'store-outside-roots'],
+    ['pnpm --filter @scope/pkg add zod', 'store-outside-roots'],
+    ['npm ci', 'store-outside-roots'],
+    ['npm i left-pad', 'store-outside-roots'],
+    ['yarn', 'store-outside-roots'],
+    ['yarn add zod', 'store-outside-roots'],
+    ['bun install', 'store-outside-roots'],
+    ['npx tsx x.ts', 'store-outside-roots'],
+    ['env FOO=1 npx tsx x.ts', 'store-outside-roots'],
+    ['curl https://example.com', null],
+    ['wget https://example.com/x', null],
+    ['git clone https://github.com/o/r.git', null],
+    ['pip install requests', 'store-outside-roots'],
+    ['pip3 install -r requirements.txt', 'store-outside-roots'],
+    ['python3 -m pip install requests', 'store-outside-roots'],
+    ['pipx install ruff', 'store-outside-roots'],
+    ['uv add httpx', 'store-outside-roots'],
+    ['uv pip install requests', 'store-outside-roots'],
+    ['uv sync', 'store-outside-roots'],
+    ['uvx ruff check', 'store-outside-roots'],
+    ['poetry install', 'store-outside-roots'],
+    ['poetry add requests', 'store-outside-roots'],
+    ['cargo add serde', 'store-outside-roots'],
+    ['cargo fetch', 'store-outside-roots'],
+    ['cargo install ripgrep', 'store-outside-roots'],
+    ['cargo build --release', 'store-outside-roots'],
+    ['go get example.com/m@latest', 'store-outside-roots'],
+    ['go mod download', 'store-outside-roots'],
+    ['go install example.com/cmd@latest', 'store-outside-roots'],
+    ['go mod init example.com/m', null],
+    ['uv pip list', null],
+    ['pip list', null],
+    ['poetry show', null],
+    ['cargo --version', null],
+    ['pnpm test', null],
+  ])('%s -> %s', (text, expected) => {
+    expect(deferral(text)).toBe(expected);
+  });
+
+  it('lets an install through when its store resolves inside the roots', () => {
+    expect(deferral('pnpm install', { npm_config_store_dir: '/Users/dev/work/app/.pnpm-store' })).toBeNull();
+    expect(deferral('npm ci', { npm_config_cache: '/Users/dev/work/app/.npm' })).toBeNull();
+    expect(proxyDeferral(scanOf(['pnpm install']), ['/Users/dev'], {}, home)).toBeNull();
+    expect(deferral('pnpm install', { npm_config_store_dir: '/elsewhere/store' })).toBe('store-outside-roots');
+    // pip needs its cache and its install target inside: a virtualenv in the project, never an unknown Python.
+    const pipInside = { PIP_CACHE_DIR: '/Users/dev/work/app/.pip', VIRTUAL_ENV: '/Users/dev/work/app/.venv' };
+    expect(deferral('pip install requests', pipInside)).toBeNull();
+    expect(deferral('pip install requests', { PIP_CACHE_DIR: '/Users/dev/work/app/.pip' })).toBe('store-outside-roots');
+    expect(deferral('go get example.com/m', { GOPATH: '/Users/dev/work/app/.go' })).toBeNull();
+    expect(deferral('cargo fetch', { CARGO_HOME: '/Users/dev/work/app/.cargo' })).toBeNull();
+  });
+
+  it("finds each manager's stores from its own variables, else its macOS default", () => {
+    expect(packageStorePaths('pnpm', {}, home)).toEqual(['/Users/dev/Library/pnpm/store']);
+    expect(packageStorePaths('pnpm', { PNPM_HOME: '/opt/pnpm' }, home)).toEqual(['/opt/pnpm/store']);
+    expect(packageStorePaths('npm', {}, home)).toEqual(['/Users/dev/.npm']);
+    expect(packageStorePaths('yarn', {}, home)).toEqual(['/Users/dev/Library/Caches/Yarn']);
+    expect(packageStorePaths('bun', {}, home)).toEqual(['/Users/dev/.bun/install/cache']);
+    expect(packageStorePaths('bun', { BUN_INSTALL_CACHE_DIR: '/c' }, home)).toEqual(['/c']);
+    expect(packageStorePaths('pip', {}, home)).toEqual(['/Users/dev/Library/Caches/pip', undefined]);
+    expect(packageStorePaths('pipx', {}, home)).toEqual(['/Users/dev/.local/pipx', '/Users/dev/.local/bin']);
+    expect(packageStorePaths('uv', {}, home)).toEqual(['/Users/dev/.cache/uv']);
+    expect(packageStorePaths('poetry', {}, home)).toEqual(['/Users/dev/Library/Caches/pypoetry']);
+    expect(packageStorePaths('cargo', {}, home)).toEqual(['/Users/dev/.cargo']);
+    expect(packageStorePaths('cargo', { CARGO_HOME: '/c' }, home)).toEqual(['/c']);
+    expect(packageStorePaths('go', {}, home)).toEqual(['/Users/dev/go/pkg/mod', '/Users/dev/go/bin']);
+    expect(packageStorePaths('go', { GOMODCACHE: '/m', GOBIN: '/b' }, home)).toEqual(['/m', '/b']);
   });
 });

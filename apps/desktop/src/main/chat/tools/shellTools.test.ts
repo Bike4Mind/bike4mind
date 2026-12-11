@@ -1163,6 +1163,17 @@ describe('shellApproval for folders a command only reads', () => {
     expect(prompt.always?.writtenDirectories).toEqual([]);
   });
 
+  it('treats a read of a linked location as inside the shared folders, and a write there as outside', async () => {
+    const file = join(outside, 'SKILL.md');
+    await writeFile(file, 'skill\n');
+    expect((await approval(`cat ${file}`)).always?.directories).toContain(outside);
+    context = { ...context, linkedRoots: [outside] } as typeof context;
+    const read = await approval(`cat ${file}`);
+    expect(read.always?.directories ?? []).not.toContain(outside);
+    expect(read.always?.writtenDirectories).toEqual([]);
+    expect((await approval(`echo a > ${file}`)).always?.directories).toContain(outside);
+  });
+
   it.each([
     ['a write there', (dir: string) => `echo a > ${dir}/x`],
     ['a command that may write, run from there', (dir: string) => `cd ${dir} && make`],
