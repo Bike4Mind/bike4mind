@@ -17,6 +17,7 @@ const FIELD_LABELS: Record<string, string> = {
   resolution: 'Resolution',
   resolutionDuplicateId: 'Duplicate of',
   assigneeId: 'Owner',
+  escalationLevel: 'Escalation step',
 };
 
 const changeValue = (field: string, value: unknown) => {

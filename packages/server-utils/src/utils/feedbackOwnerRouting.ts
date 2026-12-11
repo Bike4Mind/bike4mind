@@ -1,11 +1,26 @@
-import { classifyStage, type AdminAuditAction, type AuditChange } from '@bike4mind/common';
+import {
+  classifyStage,
+  FEEDBACK_ESCALATION_DEFAULT_HOURS,
+  FeedbackStatus,
+  type AdminAuditAction,
+  type AuditChange,
+} from '@bike4mind/common';
 import { Logger } from '@bike4mind/observability';
 import { getSettingsMap, getSettingsValue } from '@bike4mind/utils/settings';
 import { escapeHtml } from '@bike4mind/utils/escapeHtml';
 import { adminSettingsRepository } from '@bike4mind/database/models/infra/ops/AdminSettingsModel';
 import { adminAuditLogRepository } from '@bike4mind/database/models/infra/admin/AdminAuditLogModel';
 import { User } from '@bike4mind/database/models/auth/UserModel';
-import { assignFeedback } from '@bike4mind/database/models/social/feedbackRouting';
+import {
+  assignFeedback,
+  claimEscalationStep,
+  escalationDue,
+  FEEDBACK_ESCALATION_MAX_LEVEL,
+  type RoutingTeam,
+} from '@bike4mind/database/models/social/feedbackRouting';
+import { FeedbackModel } from '@bike4mind/database/models/social/FeedbackModel';
+import { FeedbackAiModel } from '@bike4mind/database/models/social/FeedbackAiModel';
+import { FeedbackRoutingTeamModel } from '@bike4mind/database/models/social/FeedbackRoutingModel';
 import * as adminAuditService from '@bike4mind/services/adminAuditService';
 import { resolveFeedbackSlackRoute } from '../integrations/slack/slack';
 import { Config } from './config';
@@ -167,4 +182,111 @@ export async function routeNewFeedback(feedbackId: string, { notify = true } = {
     Logger.error('[feedback-routing] could not route a new report', { feedbackId, error });
     return null;
   }
+}
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+/** Older unowned reports are left alone, so turning routing on does not wake up a stale backlog. */
+const SWEEP_ASSIGN_WINDOW_DAYS = 30;
+/**
+ * Older unowned reports are a backlog (e.g. filed before the first triage team was saved), so they
+ * are assigned silently, like the migration's backfill, instead of pinging everyone at once.
+ */
+const SWEEP_NOTIFY_MAX_AGE_MS = 2 * 60 * 60 * 1000;
+// ponytail: fixed batch caps; a backlog beyond them drains over the next hourly runs.
+const SWEEP_ASSIGN_LIMIT = 500;
+const SWEEP_ESCALATE_LIMIT = 2000;
+
+const STEP_HEADLINES: Record<number, string> = {
+  1: 'Reminder: a feedback report assigned to you is still New',
+  2: 'A feedback report on your team is still New and needs an owner to act',
+  3: 'A feedback report is still New after every reminder; triage, please take a look',
+};
+
+const present = (team: RoutingTeam | undefined) => team?.members.filter(member => !member.away) ?? [];
+
+/**
+ * The hourly escalation job (apps/workers/src/cron/feedbackEscalationSweep.ts). First gives an owner
+ * to any recent New report that has none (routing failed, or no triage team existed yet), then walks
+ * each owned New report one ladder step: remind the owner, then ping their team, then the triage
+ * team. Each step is claimed in the database before it is sent (claimEscalationStep), so overlapping
+ * runs send it at most once (a send that fails after the claim is not retried); a report that
+ * leaves New drops out of the query and stops.
+ */
+export async function runFeedbackEscalationSweep(now = new Date()) {
+  // Until an admin sets up a team, nothing can be assigned; skip the hourly retry of every report.
+  const routingConfigured = !!(await FeedbackRoutingTeamModel.exists({}));
+  const unowned = !routingConfigured
+    ? []
+    : await FeedbackModel.find({
+        status: FeedbackStatus.New,
+        assigneeId: { $exists: false },
+        createdAt: { $gte: new Date(now.getTime() - SWEEP_ASSIGN_WINDOW_DAYS * DAY_MS) },
+      })
+        .select('_id createdAt')
+        .sort({ createdAt: -1 })
+        .limit(SWEEP_ASSIGN_LIMIT)
+        .lean();
+  let assigned = 0;
+  for (const report of unowned) {
+    const notify = now.getTime() - report.createdAt.getTime() <= SWEEP_NOTIFY_MAX_AGE_MS;
+    if (await routeNewFeedback(String(report._id), { notify })) assigned++;
+  }
+
+  const owned = await FeedbackModel.find({
+    status: FeedbackStatus.New,
+    assigneeId: { $exists: true },
+    escalationLevel: { $ne: FEEDBACK_ESCALATION_MAX_LEVEL },
+  })
+    .select('userId assigneeId assignedAt escalationLevel routingTeamId')
+    .sort({ assignedAt: 1 })
+    .limit(SWEEP_ESCALATE_LIMIT)
+    .lean();
+  if (owned.length === 0) return { assigned, escalated: 0 };
+
+  const [teams, labels] = await Promise.all([
+    FeedbackRoutingTeamModel.find().lean<RoutingTeam[]>(),
+    FeedbackAiModel.find({ feedbackId: { $in: owned.map(report => String(report._id)) } })
+      .select('feedbackId labels override')
+      .lean(),
+  ]);
+  const teamById = new Map(teams.map(team => [String(team._id), team]));
+  const triage = teams.find(team => team.isTriage);
+  const severityById = new Map(labels.map(row => [row.feedbackId, (row.override ?? row.labels)?.severity]));
+
+  let escalated = 0;
+  for (const report of owned) {
+    const feedbackId = String(report._id);
+    const assigneeId = report.assigneeId!;
+    const team = (report.routingTeamId && teamById.get(report.routingTeamId)) || triage;
+    const level = report.escalationLevel ?? 0;
+    const step = escalationDue(
+      report,
+      team?.escalationHours ?? FEEDBACK_ESCALATION_DEFAULT_HOURS,
+      severityById.get(feedbackId),
+      now
+    );
+    if (!step || !(await claimEscalationStep(feedbackId, assigneeId, report.assignedAt!, level, now))) continue;
+    escalated++;
+
+    const owner = team?.members.find(member => member.userId === assigneeId) ?? { userId: assigneeId };
+    const [recipients, slackWebhookUrl] =
+      step === 1
+        ? [[owner], team?.slackWebhookUrl]
+        : step === 2
+          ? [present(team), team?.slackWebhookUrl]
+          : [present(triage), triage?.slackWebhookUrl];
+    await auditFeedbackRouting({
+      action: 'feedback.escalated',
+      feedbackId,
+      reporterUserId: report.userId,
+      summary: `escalation step ${step}: ${['', 'reminded the owner', 'pinged the team', 'sent to triage'][step]}`,
+      changes: [{ field: 'escalationLevel', before: level, after: step }],
+    });
+    // A report whose own team is triage already reached triage at step 2; don't ping them twice.
+    const alreadySent = step === 3 && team === triage;
+    if (recipients.length > 0 && !alreadySent) {
+      await sendOwnerNotice({ feedbackId, recipients, slackWebhookUrl, headline: STEP_HEADLINES[step] });
+    }
+  }
+  return { assigned, escalated };
 }

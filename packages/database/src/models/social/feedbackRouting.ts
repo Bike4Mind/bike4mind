@@ -154,3 +154,55 @@ export async function assignFeedback(feedbackId: string, now = new Date()): Prom
   ).catch(error => Logger.error('[feedback-routing] could not record the round-robin pick', { error }));
   return { assigneeId: member.userId, member, team, ruleId, assignedAt: now, reporterUserId: feedback.userId };
 }
+
+export const FEEDBACK_ESCALATION_MAX_LEVEL = 3;
+/** The top AI severity escalates this much faster (hours are divided by it). */
+export const FEEDBACK_ESCALATION_SEVERITY_SPEEDUP = 2;
+const HOUR_MS = 60 * 60 * 1000;
+
+/**
+ * The escalation step due now (1 remind, 2 team, 3 triage), or null. One step past `level` at most:
+ * after a missed run the ladder catches up one step per run, so every step is still sent once.
+ * Hours are wall-clock, counted from `assignedAt`.
+ */
+export function escalationDue(
+  report: { assignedAt?: Date; escalationLevel?: number },
+  hours: IFeedbackRoutingTeam['escalationHours'],
+  severity: string | undefined,
+  now: Date
+): number | null {
+  const level = report.escalationLevel ?? 0;
+  if (!report.assignedAt || level >= FEEDBACK_ESCALATION_MAX_LEVEL) return null;
+  const next = level + 1;
+  const threshold = [hours.remind, hours.team, hours.triage][level];
+  const factor = severity === 'blocking' ? FEEDBACK_ESCALATION_SEVERITY_SPEEDUP : 1;
+  return now.getTime() - report.assignedAt.getTime() >= (threshold * HOUR_MS) / factor ? next : null;
+}
+
+/**
+ * Moves a report from `fromLevel` to `fromLevel + 1`, only if it is still New, still owned by
+ * `assigneeId`, still on the `assignedAt` clock the caller checked, and still at `fromLevel`. True
+ * means this caller won the step and must send it; two overlapping sweeps can never both win, and a
+ * status change stops the ladder, and a reassign or reopen (each moves `assignedAt`) voids a stale claim.
+ */
+export async function claimEscalationStep(
+  feedbackId: string,
+  assigneeId: string,
+  assignedAt: Date,
+  fromLevel: number,
+  now: Date
+): Promise<boolean> {
+  const { modifiedCount } = await FeedbackModel.updateOne(
+    {
+      _id: feedbackId,
+      status: FeedbackStatus.New,
+      assigneeId,
+      assignedAt,
+      // A report from before routing has no level stored; it counts as 0.
+      ...(fromLevel === 0 ? { escalationLevel: { $in: [0, null] } } : { escalationLevel: fromLevel }),
+    },
+    { $set: { escalationLevel: fromLevel + 1, lastEscalatedAt: now } },
+    { runValidators: true }
+  );
+  return modifiedCount === 1;
+}

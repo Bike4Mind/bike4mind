@@ -46,6 +46,7 @@ import './sideAppHealthAlerts';
 import './statusPage';
 import './statusBreakGlassOperators';
 import './imageModerationReviewSweep';
+import './feedbackEscalationSweep';
 import './adminMorningBrief';
 import './organizationRetention';
 import './dataRetentionEnforcement';
