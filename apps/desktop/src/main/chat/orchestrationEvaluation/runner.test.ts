@@ -106,7 +106,7 @@ describe('decideEscalation', () => {
 });
 
 describe('evaluationCells', () => {
-  it('orders every arm, temperature, repeat and task with warm right after cold', () => {
+  it('alternates arms task by task, with warm right after cold', () => {
     const cells = evaluationCells(
       {
         premiumModelId: 'premium',
@@ -123,6 +123,7 @@ describe('evaluationCells', () => {
     expect(cells).toHaveLength(2 * 2 * 2 * ORCHESTRATION_SUITE_V1.tasks.length);
     expect(cells[0]).toMatchObject({ arm: 'A', temperature: 'cold', repeat: 1 });
     expect(cells[1]).toMatchObject({ arm: 'A', temperature: 'warm', repeat: 1, task: cells[0].task });
+    expect(cells[2]).toMatchObject({ arm: 'C', temperature: 'cold', repeat: 1, task: cells[0].task });
     expect(cells.at(-1)).toMatchObject({ arm: 'C', temperature: 'warm', repeat: 2 });
   });
 });

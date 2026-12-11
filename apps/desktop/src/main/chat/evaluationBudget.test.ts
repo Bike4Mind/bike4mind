@@ -232,6 +232,44 @@ describe('durable evaluation admission', () => {
     await budget.connect(remote() as unknown as AxiosInstance, [model.id]);
     budget.limitRun(0.000001, 1);
     expect(() => budget.reserve(randomUUID(), request(), model)).toThrow('exhausted');
+    expect(budget.budgetRefusals).toBe(1);
+  });
+
+  it('counts a refused reservation as a budget refusal, and holds each cell to its request allowance', async () => {
+    const { budget } = await setup();
+    const server = remote();
+    await budget.connect(server as unknown as AxiosInstance, [model.id]);
+    budget.startCell(1);
+    const id = randomUUID();
+    budget.reserve(id, request(), model)();
+    budget.record(id, [{ type: 'settled', requestId: id, usdCost: 4, creditsCharged: 7 }], false);
+    // An unresolved charge is not a budget stop.
+    expect(() => budget.reserve(randomUUID(), request(), model)).toThrow('unresolved');
+    expect(budget.budgetRefusals).toBe(0);
+    server.get.mockResolvedValue({ data: snapshot([receipt(id)]) });
+    await budget.reconcile();
+    expect(() => budget.reserve(randomUUID(), request(), model)).toThrow('cell request allowance');
+    expect(budget.budgetRefusals).toBe(1);
+    budget.startCell(1);
+    budget.reserve(randomUUID(), request(), model)();
+  });
+
+  it('mints the server run with the narrowed spend cap', async () => {
+    const { budget } = await setup();
+    budget.limitRun(10, 1);
+    const narrowed = { ...snapshot(), limits: { ...limits, maxProviderUsd: 10 } };
+    const server = {
+      post: vi.fn().mockResolvedValue({ data: { runId, evaluation: narrowed, createdAt: new Date().toISOString() } }),
+      get: vi.fn().mockResolvedValue({ data: narrowed }),
+    };
+    await budget.connect(server as unknown as AxiosInstance, [model.id]);
+    expect(server.post).toHaveBeenCalledWith(
+      '/api/v1/completion-runs',
+      expect.objectContaining({ evaluation: expect.objectContaining({ maxProviderUsd: 10 }) }),
+      expect.anything()
+    );
+    server.get.mockResolvedValue({ data: snapshot() });
+    await expect(budget.reconcile()).rejects.toThrow('exceeds local authorization');
   });
 
   it('keeps the session id for the runner but out of the shared report', async () => {

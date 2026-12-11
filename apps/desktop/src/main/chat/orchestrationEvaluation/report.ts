@@ -53,9 +53,12 @@ function spread(values: readonly number[]): Spread | null {
   return { min: Math.min(...values), median: median(values) as number, max: Math.max(...values) };
 }
 
-/** A total is known only when every attempt reported it and none is unattributed; otherwise null, never a partial sum. */
+/**
+ * A total is known only when every attempt reported it; otherwise null, never a partial sum.
+ * An unattributed attempt still belongs to its cell, so it counts here and is listed separately.
+ */
 function knownTotal(attempts: readonly OrchestrationAttempt[], field: 'providerUsd' | 'credits'): number | null {
-  if (attempts.some(attempt => attempt[field] === null || attempt.role === 'unattributed')) return null;
+  if (attempts.some(attempt => attempt[field] === null)) return null;
   return sum(attempts.map(attempt => attempt[field] as number));
 }
 
@@ -243,7 +246,9 @@ function gates(results: readonly OrchestrationResult[]) {
   const newFailures = shared.filter(key => bCells.get(key)!.accepted && !cCells.get(key)!.accepted);
   const vsB = reduction(c?.costPerAcceptedUsd ?? null, b?.costPerAcceptedUsd ?? null);
   return {
-    acceptedAtLeastB: b && c ? c.accepted >= b.accepted : null,
+    acceptedAtLeastB: shared.length
+      ? shared.filter(key => cCells.get(key)!.accepted).length >= shared.filter(key => bCells.get(key)!.accepted).length
+      : null,
     noNewFailuresVsB: shared.length ? newFailures.length === 0 : null,
     newFailuresVsB: newFailures,
     costPerAcceptedReductionVsB: vsB,

@@ -91,13 +91,13 @@ describe('buildOrchestrationReport', () => {
     expect(report.cells[0].byType[second.type]).toMatchObject({ rejected: 1, acceptanceRate: 0 });
   });
 
-  it('nulls the total for missing or unattributed usage and lists those attempts', () => {
+  it('nulls the total for missing usage, counts unattributed usage, and lists both', () => {
     const missing = buildOrchestrationReport([run('A', [{ usd: 1 }, { usd: null }], { [first.id]: true })]);
     expect(missing.cells[0].providerUsd).toBeNull();
     expect(missing.cells[0].costPerAcceptedUsd).toBeNull();
     expect(missing.cells[0].missingUsage).toHaveLength(1);
     const orphan = buildOrchestrationReport([run('A', [{ usd: 1 }, { role: 'unattributed' }], { [first.id]: true })]);
-    expect(orphan.cells[0].providerUsd).toBeNull();
+    expect(orphan.cells[0].providerUsd).toBe(orphan.raw[0].attempts.reduce((total, a) => total + a.providerUsd!, 0));
     expect(orphan.cells[0].unattributed).toEqual([expect.objectContaining({ arm: 'A', sessionOrdinal: 1 })]);
   });
 
@@ -165,6 +165,18 @@ describe('buildOrchestrationReport', () => {
       noNewFailuresVsB: null,
       costPerAcceptedReductionVsB: null,
     });
+  });
+
+  it('compares accepted counts over matched B/C cells only', () => {
+    const report = buildOrchestrationReport([
+      run('B', [{}], { [first.id]: true }, { repeat: 1 }),
+      run('B', [{}], { [first.id]: true }, { repeat: 2 }),
+      run('C', [{}], { [first.id]: true }, { repeat: 1 }),
+      run('C', [{}], { [first.id]: false }, { repeat: 2 }),
+      // Unmatched in B, so it cannot make up for the repeat C lost.
+      run('C', [{}], { [first.id]: true }, { repeat: 3 }),
+    ]);
+    expect(report.gates.acceptedAtLeastB).toBe(false);
   });
 
   it('recomputes the same figures from the embedded raw measurements', () => {

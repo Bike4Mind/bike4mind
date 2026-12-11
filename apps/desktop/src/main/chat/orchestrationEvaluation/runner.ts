@@ -100,12 +100,15 @@ export interface Cell {
   task: string;
 }
 
-/** Each warm cell directly follows its cold sibling on the same prompt prefix, so it lands inside the cache TTL. */
+/**
+ * Arms alternate task by task, so a run cut short by the shared spend cap loses about the same work from each.
+ * Each warm cell directly follows its cold sibling on the same prompt prefix, so it lands inside the cache TTL.
+ */
 export function evaluationCells(config: OrchestrationConfig, tasks: readonly OrchestrationTask[]): Cell[] {
   const cells: Cell[] = [];
   for (let repeat = 1; repeat <= config.repeats; repeat++)
-    for (const arm of config.orchestrationArms)
-      for (const task of tasks)
+    for (const task of tasks)
+      for (const arm of config.orchestrationArms)
         for (const temperature of (['cold', 'warm'] as const).filter(value => config.temperatures.includes(value)))
           cells.push({ arm, temperature, repeat, task: task.id });
   return cells;
@@ -148,6 +151,23 @@ async function resetProject(root: string, files: Readonly<Record<string, string>
 const attemptStatus = (status: string): OrchestrationAttempt['status'] =>
   status === 'failed-unknown-charge' ? 'failed' : status === 'unknown' ? 'interrupted' : 'completed';
 
+/** An error's message for the saved results, with any filesystem path removed. */
+const reasonOf = (error: unknown) =>
+  (error instanceof Error ? error.message : String(error))
+    .replace(/(?:[A-Za-z]:)?(?:[\\/][\w.@~-]+){2,}[\\/]?/g, '<path>')
+    .slice(0, 200);
+
+async function sessionRoles(store: SessionStore): Promise<Map<string, OrchestrationAttempt['role']>> {
+  const roles = new Map<string, OrchestrationAttempt['role']>();
+  for (const { id } of await store.list()) {
+    const session = await store.get(id);
+    if (!session) continue;
+    if (!session.origin) roles.set(id, 'parent');
+    else if (session.workerTask) roles.set(id, session.workerTask.contract.role);
+  }
+  return roles;
+}
+
 /** Only an explicit launch argument reaches here; see runLiveEvaluation. */
 export async function runOrchestrationEvaluation(
   auth: AuthService,
@@ -164,6 +184,7 @@ export async function runOrchestrationEvaluation(
   const checkpointPath = join(directory, 'checkpoint-orchestration.json');
   let state: Checkpoint | undefined;
   let status = 'failed-before-dispatch';
+  let reason: string | undefined;
   try {
     budget.limitRun(settings.spendCapUsd, settings.maxWorkers);
     const api = auth.getSessionBoundApiClient();
@@ -194,9 +215,11 @@ export async function runOrchestrationEvaluation(
         };
     if (state.suiteRevision !== suiteRevision || JSON.stringify(state.config) !== JSON.stringify(config))
       throw new Error('Evaluation checkpoint configuration changed.');
+    const cells = evaluationCells(settings, tasks);
+    const requestShare = Math.floor(EVALUATION_LIMITS.requests / cells.length);
+    if (requestShare < 1) throw new Error('The run has more cells than the request cap allows; lower the repeats.');
     await budget.connect(api.getAxiosInstance(), [premium.id, worker.id], options.recoverRunId);
     const checkpoint = state;
-    const cells = evaluationCells(settings, tasks);
     const resultFor = (cell: Cell): OrchestrationResult => {
       const existing = checkpoint.results.find(result => cellKey(result.run) === cellKey(cell));
       if (existing) return existing;
@@ -228,9 +251,59 @@ export async function runOrchestrationEvaluation(
       checkpoint.results.push(created);
       return created;
     };
+    /** Moves the cell's ledger rows, found by their stage tag, into its result; re-running it replaces, never duplicates. */
+    const collectAttempts = (
+      cell: Cell,
+      result: OrchestrationResult,
+      roles: ReadonlyMap<string, OrchestrationAttempt['role']>,
+      upgraded: ReadonlyMap<string, string> = new Map()
+    ) => {
+      const prefix = `orchestration/${cellKey(cell)}/${cell.task}/`;
+      const rows = budget.sessionAttempts().filter(row => row.stage?.startsWith(prefix));
+      result.attempts = result.attempts.filter(attempt => attempt.task !== cell.task);
+      for (const row of rows) {
+        const kind = row.stage!.slice(prefix.length);
+        let ordinal: number | undefined;
+        if (row.sessionId) {
+          checkpoint.sessionOrdinals[row.sessionId] ??= Object.keys(checkpoint.sessionOrdinals).length;
+          ordinal = checkpoint.sessionOrdinals[row.sessionId];
+        }
+        result.attempts.push({
+          task: cell.task,
+          role: (row.sessionId && roles.get(row.sessionId)) || 'unattributed',
+          sessionOrdinal: ordinal ?? 0,
+          model: row.model,
+          status: attemptStatus(row.status),
+          usage: normalizeUsage({
+            uncachedInput: row.usage?.inputTokens,
+            cacheWrite: row.usage?.cacheCreationInputTokens,
+            cacheRead: row.usage?.cacheReadInputTokens,
+            output: row.usage?.outputTokens,
+            reasoning: row.usage?.reasoningTokens,
+          }),
+          providerUsd: row.status === 'complete' ? row.providerUsd : null,
+          credits: row.credits,
+          latencyMs: null,
+          kind:
+            row.sessionId && upgraded.get(row.sessionId) === row.model
+              ? 'escalation'
+              : kind === 'repair' || kind === 'retry'
+                ? kind
+                : 'first',
+        });
+      }
+      for (const entry of result.models)
+        entry.effort ??= rows.find(row => row.model === entry.id && row.reasoningEffort)?.reasoningEffort ?? null;
+    };
     if (checkpoint.inFlight) {
       const cell = cells[checkpoint.cellIndex];
       const task = tasks.find(candidate => candidate.id === cell.task)!;
+      const prefix = checkpoint.prefixes[`${cell.arm}/${cell.repeat}/${task.id}`];
+      const roles = prefix
+        ? await sessionRoles(new SessionStore(join(directory, prefix, 'sessions'), premium.id))
+        : new Map<string, OrchestrationAttempt['role']>();
+      // The attempts it paid for before the stop still count, though the cell is not replayed.
+      collectAttempts(cell, resultFor(cell), roles);
       resultFor(cell).outcomes.push({
         task: task.id,
         type: task.type,
@@ -254,6 +327,10 @@ export async function runOrchestrationEvaluation(
         const task = tasks.find(candidate => candidate.id === cell.task)!;
         const result = resultFor(cell);
         const policy = armPolicy(cell.arm, premium.id, worker.id);
+        const stage = (kind: OrchestrationAttempt['kind']) => {
+          budget.stage = `orchestration/${cellKey(cell)}/${task.id}/${kind}`;
+        };
+        stage('first');
         const prefixKey = `${cell.arm}/${cell.repeat}/${task.id}`;
         if (cell.temperature === 'cold' || !checkpoint.prefixes[prefixKey])
           checkpoint.prefixes[prefixKey] = randomUUID();
@@ -284,16 +361,16 @@ export async function runOrchestrationEvaluation(
           emit: () => {},
         });
         const startedAt = Date.now();
-        const attemptsBefore = budget.sessionAttempts().length;
+        budget.startCell(requestShare);
+        const refusalsBefore = budget.budgetRefusals;
         const escalations = new Map<string, number>();
+        const upgraded = new Map<string, string>();
         const handledDecisions = new Set<string>();
         const children = new Set<string>();
         let budgetStops = 0;
         let parentId: string | undefined;
-        const stage = (kind: OrchestrationAttempt['kind']) => {
-          budget.stage = `orchestration/${cellKey(cell)}/${task.id}/${kind}`;
-        };
-        const settle = async () => {
+        /** False when the sessions were still busy at the deadline. */
+        const settle = async (): Promise<boolean> => {
           const deadline = Date.now() + 300_000;
           let quietSince = Date.now();
           while (Date.now() < deadline) {
@@ -325,19 +402,21 @@ export async function runOrchestrationEvaluation(
               if (!action) continue;
               if (action.kind === 'upgrade') {
                 escalations.set(task.id, (escalations.get(task.id) ?? 0) + 1);
-                stage('escalation');
+                upgraded.set(child.id, action.modelId);
               }
               await service.actOnTask(null, child.id, action);
             }
             const busy = [parentId!, ...children].some(id => service.isSessionBusy(id));
             if (busy) quietSince = Date.now();
-            if (!busy && Date.now() - quietSince > (options.quietMs ?? 1000)) return;
+            if (!busy && Date.now() - quietSince > (options.quietMs ?? 1000)) return true;
             await new Promise(resolve => setTimeout(resolve, 50));
           }
+          return false;
         };
         let accepted = false;
         let failures: string[] = [];
         let repairs = 0;
+        let thrown: unknown;
         try {
           const created = await service.createCodeSession({ directory: root, branch: '', workspace: false });
           if (!created.ok) throw new Error('Fixture creation failed.');
@@ -345,6 +424,7 @@ export async function runOrchestrationEvaluation(
           await store.setModel(parentId, premium.id);
           await store.rename(parentId, 'Orchestration evaluation');
           await store.setPromptCacheTtl(parentId, '5m');
+          budget.writeRoot = root;
           budget.allowWrites = true;
           budget.workersStarted = 0;
           budget.allowWorker = policy !== null;
@@ -353,7 +433,6 @@ export async function runOrchestrationEvaluation(
             await service.setSessionOrchestrate(parentId, true);
           }
           const brief = `${task.prompt}\n\nAcceptance criteria:\n${task.contract.acceptanceCriteria.map(item => `- ${item}`).join('\n')}`;
-          stage('first');
           for (let turn = 0; ; turn++) {
             const sent = await service.send(
               parentId,
@@ -362,51 +441,33 @@ export async function runOrchestrationEvaluation(
                 : `The acceptance check failed:\n${failures.map(item => `- ${item}`).join('\n')}\nRepair the files so every criterion holds.`
             );
             if (!sent.ok) throw new Error('Fixture send failed.');
-            await settle();
+            if (!(await settle())) {
+              accepted = false;
+              failures = ['The sessions were still running at the evaluation deadline.'];
+              break;
+            }
             ({ passed: accepted, failures } = runCheck(task, await readTree(root)));
-            if (accepted || repairs >= task.maxRepairs) break;
+            if (accepted || repairs >= task.maxRepairs || budget.budgetRefusals > refusalsBefore) break;
             repairs++;
             stage('repair');
           }
+        } catch (error) {
+          thrown = error;
+          accepted = false;
+          failures = [`The cell stopped: ${reasonOf(error)}`];
         } finally {
           budget.allowWorker = false;
           budget.allowWrites = false;
+          budget.writeRoot = null;
           for (const session of await store.list()) service.stop(session.id);
           if (parentId && policy) await service.setSessionOrchestrate(parentId, false);
           service.dispose();
           await budget.serialize(async () => {});
         }
-        const roles = new Map<string, OrchestrationAttempt['role']>();
-        if (parentId) roles.set(parentId, 'parent');
-        for (const id of children) {
-          const role = (await store.get(id))?.workerTask?.contract.role;
-          if (role) roles.set(id, role);
-        }
-        for (const row of budget.sessionAttempts().slice(attemptsBefore)) {
-          const kind = row.stage?.split('/').at(-1);
-          let ordinal: number | undefined;
-          if (row.sessionId) {
-            checkpoint.sessionOrdinals[row.sessionId] ??= Object.keys(checkpoint.sessionOrdinals).length;
-            ordinal = checkpoint.sessionOrdinals[row.sessionId];
-          }
-          result.attempts.push({
-            task: task.id,
-            role: (row.sessionId && roles.get(row.sessionId)) || 'unattributed',
-            sessionOrdinal: ordinal ?? 0,
-            model: row.model,
-            status: attemptStatus(row.status),
-            usage: normalizeUsage({
-              uncachedInput: row.usage?.inputTokens,
-              cacheWrite: row.usage?.cacheCreationInputTokens,
-              cacheRead: row.usage?.cacheReadInputTokens,
-              output: row.usage?.outputTokens,
-              reasoning: row.usage?.reasoningTokens,
-            }),
-            providerUsd: row.status === 'complete' ? row.providerUsd : null,
-            credits: row.credits,
-            latencyMs: null,
-            kind: kind === 'repair' || kind === 'escalation' || kind === 'retry' ? kind : 'first',
-          });
+        collectAttempts(cell, result, await sessionRoles(store), upgraded);
+        if (budget.budgetRefusals > refusalsBefore) {
+          budgetStops += budget.budgetRefusals - refusalsBefore;
+          failures = [...failures, 'The evaluation budget refused a request for this cell.'];
         }
         result.outcomes.push({
           task: task.id,
@@ -424,11 +485,13 @@ export async function runOrchestrationEvaluation(
         // Save the next cell before admitting another paid turn.
         checkpoint.cellIndex++;
         await save(checkpointPath, checkpoint);
+        if (thrown) throw thrown;
         checkpoint.cellIndex--;
       }
       status = 'complete';
     });
   } catch (error) {
+    reason = reasonOf(error);
     status =
       isAxiosError(error) && error.response?.status === 403
         ? 'server-administrative-authorization-required'
@@ -439,6 +502,7 @@ export async function runOrchestrationEvaluation(
     await save(join(directory, 'results-orchestration.json'), {
       kind: 'desktop-orchestration-evaluation-v1',
       status,
+      ...(reason ? { reason } : {}),
       suiteRevision,
       config,
       results: state?.results ?? [],

@@ -6,7 +6,8 @@ import { randomUUID } from 'node:crypto';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ChatModels } from '@bike4mind/common';
 import type { AuthService } from '../auth/AuthService';
-import { EVALUATION_LIMITS } from './evaluationBudget';
+import { ChatService } from './ChatService';
+import { EvaluationBudget, EVALUATION_LIMITS } from './evaluationBudget';
 import { evaluationConfigSchema } from './liveEvaluation';
 import { buildOrchestrationReport, serializeOrchestrationReport } from './orchestrationEvaluation/report';
 import { evaluationCells, runOrchestrationEvaluation, type Cell } from './orchestrationEvaluation/runner';
@@ -269,6 +270,201 @@ describe('orchestration evaluation on scripted responses', () => {
     expect(serialized).not.toContain(tmpdir());
     for (const task of ORCHESTRATION_SUITE_V1.tasks) expect(serialized).not.toContain(task.prompt);
     for (const body of completions) expect(serialized).not.toContain(body.sessionId);
+  }, 120_000);
+
+  it.each(['B', 'C'] as const)(
+    'routes arm %s worker turns to the arm policy model',
+    async arm => {
+      const root = await mkdtemp(join(tmpdir(), 'b4m-orchestration-route-'));
+      roots.push(root);
+      const config = evaluationConfigSchema.parse({
+        version: 1,
+        suite: 'orchestration',
+        orchestration: {
+          premiumModelId: premium.id,
+          workerModelId: worker.id,
+          orchestrationArms: [arm],
+          temperatures: ['cold'],
+          spendCapUsd: EVALUATION_LIMITS.usd,
+          maxWorkers: 1,
+        },
+      });
+      const cells = evaluationCells(config.orchestration!, ORCHESTRATION_SUITE_V1.tasks);
+      const { auth, completions } = scriptedServer(cells, { spawn: 1 });
+      await runOrchestrationEvaluation(auth, root, config, { quietMs: 50 });
+      const saved = JSON.parse(await readFile(join(root, 'results-orchestration.json'), 'utf8'));
+      expect(saved.status).toBe('complete');
+      const report = buildOrchestrationReport(saved.results.map((r: unknown) => orchestrationResultSchema.parse(r)));
+      const expectedWorker = arm === 'C' ? worker.id : premium.id;
+      const workerRows = report.breakdown.filter(row => row.role === 'implementation');
+      expect(workerRows.length, JSON.stringify(report.breakdown)).toBeGreaterThan(0);
+      expect(workerRows.every(row => row.model === expectedWorker)).toBe(true);
+      expect(report.breakdown.filter(row => row.role === 'parent').every(row => row.model === premium.id)).toBe(true);
+      expect(report.cells[0].workerCount).toBeGreaterThan(0);
+      if (arm === 'B') expect(completions.every(body => body.model === premium.id)).toBe(true);
+    },
+    120_000
+  );
+
+  it.each([1, 2])(
+    'refuses a worker spawn past maxWorkers=%i and counts only the started ones',
+    async maxWorkers => {
+      const { result, completions } = await runArm('C', { spawn: 3 }, { maxWorkers });
+      expect(result.outcomes.map(outcome => outcome.workerCount)).toEqual(
+        ORCHESTRATION_SUITE_V1.tasks.map(() => maxWorkers)
+      );
+      const workerSessions = new Set(completions.filter(body => body.model === worker.id).map(body => body.sessionId));
+      expect(workerSessions.size).toBe(maxWorkers * ORCHESTRATION_SUITE_V1.tasks.length);
+    },
+    120_000
+  );
+
+  it('does not accept a task on the model claim alone: a completed report without the files is rejected', async () => {
+    const reported = new Set<string>();
+    const { result, report } = await runArm('C', {
+      spawn: 1,
+      script: ({ body, task, child }) => {
+        if (!child) return undefined;
+        if (reported.has(body.sessionId)) return { type: 'content', text: 'All acceptance criteria are met.' };
+        reported.add(body.sessionId);
+        return toolUse('task_report', {
+          report: {
+            status: 'completed',
+            changedPaths: Object.keys(task.referenceSolution),
+            verification: task.contract.acceptanceCriteria.map(criterion => ({
+              criterion,
+              command: 'self-check',
+              outcome: 'passed',
+              evidence: 'Checked by reading the output.',
+            })),
+            unmetCriteria: [],
+            handoff: 'Every criterion holds.',
+          },
+        });
+      },
+    });
+    expect(reported.size).toBeGreaterThan(0);
+    for (const outcome of result.outcomes) {
+      const task = ORCHESTRATION_SUITE_V1.tasks.find(candidate => candidate.id === outcome.task)!;
+      expect(outcome.accepted, outcome.task).toBe(false);
+      expect(outcome.failures.length, outcome.task).toBeGreaterThan(0);
+      expect(outcome.retries, outcome.task).toBe(task.maxRepairs);
+    }
+    expect(result.attempts.some(attempt => attempt.kind === 'repair')).toBe(true);
+    expect(report.cells[0].accepted).toBe(0);
+    expect(report.cells[0].costPerAcceptedUsd).toBeNull();
+  }, 120_000);
+
+  it('keeps the attempts a stopped cell paid for, through the stop and a crash resume', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'b4m-orchestration-scenario-'));
+    roots.push(root);
+    const config = evaluationConfigSchema.parse({
+      version: 1,
+      suite: 'orchestration',
+      orchestration: {
+        premiumModelId: premium.id,
+        workerModelId: worker.id,
+        orchestrationArms: ['B'],
+        temperatures: ['cold'],
+        spendCapUsd: EVALUATION_LIMITS.usd,
+        maxWorkers: 1,
+      },
+    });
+    const cells = evaluationCells(config.orchestration!, ORCHESTRATION_SUITE_V1.tasks);
+    const target = ORCHESTRATION_SUITE_V1.tasks.find(task => task.id === cells[1].task)!;
+    const { auth, completions } = scriptedServer(cells);
+    const send = ChatService.prototype.send;
+    // The target cell's first turn is paid for, then the cell throws.
+    const spy = vi.spyOn(ChatService.prototype, 'send').mockImplementation(async function (
+      this: ChatService,
+      ...args: Parameters<ChatService['send']>
+    ) {
+      const sent = await send.apply(this, args);
+      if (!String(args[1]).startsWith(target.prompt)) return sent;
+      while (this.isSessionBusy(args[0])) await new Promise(resolve => setTimeout(resolve, 20));
+      throw new Error('Fixture send failed.');
+    });
+    try {
+      await runOrchestrationEvaluation(auth, root, config, { quietMs: 50 });
+    } finally {
+      spy.mockRestore();
+    }
+    const saved = async () => JSON.parse(await readFile(join(root, 'results-orchestration.json'), 'utf8'));
+    const stopped = await saved();
+    expect(stopped.status).toBe('stopped-recovery-or-authorization-required');
+    expect(stopped.reason).toBe('Fixture send failed.');
+    const stoppedResult = orchestrationResultSchema.parse(stopped.results[0]);
+    const paid = stoppedResult.attempts.filter(attempt => attempt.task === target.id);
+    expect(paid.length).toBeGreaterThan(0);
+    expect(paid.every(attempt => attempt.role === 'parent' && attempt.providerUsd !== null)).toBe(true);
+    expect(stoppedResult.outcomes.at(-1)).toMatchObject({
+      task: target.id,
+      accepted: false,
+      failures: ['The cell stopped: Fixture send failed.'],
+    });
+
+    // A crash after the paid turn: the checkpoint still marks the cell in flight and holds none of its rows.
+    const checkpointPath = join(root, 'checkpoint-orchestration.json');
+    const checkpoint = JSON.parse(await readFile(checkpointPath, 'utf8'));
+    checkpoint.inFlight = true;
+    checkpoint.cellIndex = 1;
+    for (const result of checkpoint.results as OrchestrationResult[]) {
+      result.attempts = result.attempts.filter(attempt => attempt.task !== target.id);
+      result.outcomes = result.outcomes.filter(outcome => outcome.task !== target.id);
+    }
+    await writeFile(checkpointPath, JSON.stringify(checkpoint));
+    const before = completions.length;
+    await runOrchestrationEvaluation(auth, root, config, { quietMs: 50 });
+    const resumed = await saved();
+    expect(resumed.status).toBe('complete');
+    const result = orchestrationResultSchema.parse(resumed.results[0]);
+    expect(result.attempts.filter(attempt => attempt.task === target.id)).toEqual(paid);
+    expect(result.outcomes.find(outcome => outcome.task === target.id)).toMatchObject({
+      accepted: false,
+      failures: ['interrupted-not-replayed'],
+    });
+    for (const body of completions.slice(before)) expect(JSON.stringify(body.messages)).not.toContain(target.prompt);
+    expect(result.outcomes).toHaveLength(ORCHESTRATION_SUITE_V1.tasks.length);
+    expect(result.outcomes.filter(outcome => outcome.task !== target.id).every(outcome => outcome.accepted)).toBe(true);
+  }, 120_000);
+
+  it('denies a worker upgrade when the committed spend leaves no room under the cap', async () => {
+    const target = ORCHESTRATION_SUITE_V1.tasks[0].id;
+    const asked = new Set<string>();
+    const committed = vi.spyOn(EvaluationBudget.prototype, 'committedUsd').mockImplementation(function (
+      this: EvaluationBudget
+    ) {
+      return this.capUsd;
+    });
+    try {
+      const { result, completions } = await runArm(
+        'C',
+        {
+          spawn: 1,
+          script: ({ body, task, child }) => {
+            if (!child || task.id !== target) return undefined;
+            if (asked.has(body.sessionId)) return { type: 'content', text: 'Done.' };
+            asked.add(body.sessionId);
+            return toolUse('task_report', {
+              report: {
+                status: 'escalation-requested',
+                reason: 'The task needs a stronger model.',
+                evidence: ['The first attempt could not resolve the rules.'],
+                decisionId: `first-${body.sessionId}`,
+              },
+            });
+          },
+        },
+        { maxEscalationsPerTask: 2 }
+      );
+      expect(asked.size).toBe(1);
+      const [child] = asked;
+      expect(completions.some(body => body.sessionId === child && body.model === premium.id)).toBe(false);
+      expect(result.outcomes.find(entry => entry.task === target)!.escalations).toBe(0);
+      expect(result.attempts.some(attempt => attempt.kind === 'escalation')).toBe(false);
+    } finally {
+      committed.mockRestore();
+    }
   }, 120_000);
 
   it.each(['B', 'C'] as const)(
