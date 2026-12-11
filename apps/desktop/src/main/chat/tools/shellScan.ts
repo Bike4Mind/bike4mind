@@ -1083,6 +1083,44 @@ function descendantsUnderBranch(root: Node, types: ReadonlySet<string>): { node:
   }
 }
 
+/** An arithmetic assignment operator (`=`, `+=`, `<<=`, ...), not a comparison (`==`, `<=`, `!=`). */
+const ARITHMETIC_ASSIGN = String.raw`(?<![<>!=])(?:[-+*/%&^|]|<<|>>)?=(?!=)`;
+
+/** Names an arithmetic text assigns: `A=1`, `A[i]+=1`, `A++`, `--A`. */
+const ARITHMETIC_TARGETS = new RegExp(
+  String.raw`([A-Za-z_]\w*)\s*(?:\[[^\]]*\])?\s*(?:${ARITHMETIC_ASSIGN}|\+\+|--)|(?:\+\+|--)\s*([A-Za-z_]\w*)`,
+  'g'
+);
+
+/**
+ * The variables an arithmetic text (`(( ))`, `$(( ))`, a C-style `for` header) assigns. When it assigns and holds a
+ * `$` or backtick, the name may be computed (`(( $A = 1 ))`), so `$` is returned too and the scan follows no name.
+ */
+function arithmeticAssignments(text: string): string[] {
+  const names = [...text.matchAll(ARITHMETIC_TARGETS)].map(match => match[1] ?? match[2] ?? '');
+  return names.length > 0 && /[$`]/.test(text) ? [...names, '$'] : names;
+}
+
+/** The text bash reads as arithmetic in `node`, or null: a whole `(( ))`/`$(( ))`, or a C-style `for` header. */
+function arithmeticText(node: Node): string | null {
+  if (node.type === 'arithmetic_expansion') return node.text;
+  if (node.type === 'test_command') return node.text.startsWith('((') ? node.text : null;
+  if (node.type !== 'c_style_for_statement') return null;
+  const end = node.text.indexOf('))');
+  return end === -1 ? node.text : node.text.slice(0, end);
+}
+
+/** The variable a `{NAME}>` redirect before which `node`'s last word sits stores the new descriptor in. */
+function descriptorVariable(node: Node): string | null {
+  const last = node.namedChildren[node.namedChildren.length - 1];
+  const name = last ? /^\{([A-Za-z_]\w*)\}$/.exec(last.text)?.[1] : undefined;
+  if (!last || name === undefined || node.parent?.type !== 'redirected_statement') return null;
+  const touching = node.parent.namedChildren.some(
+    child => child?.type === 'file_redirect' && child.startIndex === last.endIndex
+  );
+  return touching ? name : null;
+}
+
 export function scriptVariables(root: Node): ScriptVariables {
   const set: VariableSet[] = [];
   let splits = false;
@@ -1108,7 +1146,16 @@ export function scriptVariables(root: Node): ScriptVariables {
     add(name, value === null || equals === -1 ? value : word.slice(equals + 1), nameref, word[equals - 1] === '+');
     if (nameref && equals !== -1) add(word.slice(equals + 1), null);
   };
-  const types = new Set(['variable_assignment', 'expansion', 'for_statement', 'declaration_command', 'command']);
+  const types = new Set([
+    'variable_assignment',
+    'expansion',
+    'for_statement',
+    'declaration_command',
+    'command',
+    'arithmetic_expansion',
+    'test_command',
+    'c_style_for_statement',
+  ]);
   for (const { node, underBranch } of descendantsUnderBranch(root, types)) {
     startIndex = node.startIndex;
     uncertainOrder = underBranch;
@@ -1132,6 +1179,13 @@ export function scriptVariables(root: Node): ScriptVariables {
       add(node.childForFieldName('variable')?.text ?? '', null);
       continue;
     }
+    const arithmetic = arithmeticText(node);
+    if (arithmetic !== null) {
+      for (const name of arithmeticAssignments(arithmetic)) add(name, null);
+    }
+    if (node.type !== 'command' && node.type !== 'declaration_command') continue;
+    const descriptor = node.type === 'command' ? descriptorVariable(node) : null;
+    if (descriptor !== null) add(descriptor, null);
     const list = (node.type === 'command' ? words(node) : declarationWords(node)).map(wordValue);
     let at = 0;
     for (let word = list[0]; word !== undefined; word = list[at]) {
