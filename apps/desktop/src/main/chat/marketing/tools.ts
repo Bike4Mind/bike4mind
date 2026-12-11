@@ -23,7 +23,7 @@ import type { MarketingGrant, MarketingRunCounters, MarketingToolContext, Market
 import { createMailpitClient } from './mailbox';
 import { checkComposition, renderCut } from './render';
 import { decideCursor, saveDraft, type DraftInput } from './saveDraft';
-import { ffprobeDurationMs, synthesizeVoice } from './voice';
+import { ffmpegPeakDb, ffprobeDurationMs, synthesizeVoice } from './voice';
 
 /** How long one approved install or seed command may run, in ms. */
 const BOOT_COMMAND_TIMEOUT_MS = 10 * 60_000;
@@ -400,6 +400,7 @@ export const marketingVoice = marketingTool(
       name: parsed.name,
       signal: context.signal,
       measureDurationMs: ffprobeDurationMs(toolchain, exec),
+      measurePeakDb: ffmpegPeakDb(toolchain, exec),
     });
     return JSON.stringify({
       audio: toRunRelative(grant, voice.path),

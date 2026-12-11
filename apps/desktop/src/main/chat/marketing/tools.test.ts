@@ -474,6 +474,7 @@ describe('marketing tools', () => {
 
       expect(result).toMatchObject({ timing: 'estimated', note: expect.stringMatching(/estimated/) });
       expect(vi.mocked(synthesizeVoice).mock.lastCall?.[1].measureDurationMs).toEqual(expect.any(Function));
+      expect(vi.mocked(synthesizeVoice).mock.lastCall?.[1].measurePeakDb).toEqual(expect.any(Function));
     });
   });
 

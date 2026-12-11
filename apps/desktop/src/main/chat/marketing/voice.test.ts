@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import type { ProductBrandFrontmatter } from '@bike4mind/common';
-import { estimateWordTimings, ffprobeDurationMs, MAX_TTS_CHARS, synthesizeVoice } from './voice';
+import { estimateWordTimings, ffmpegPeakDb, ffprobeDurationMs, MAX_TTS_CHARS, synthesizeVoice } from './voice';
 
 const brand: Pick<ProductBrandFrontmatter, 'voice'> = {
   voice: { voiceId: 'voice_test_1', model: 'eleven_test', stability: 0.4, similarityBoost: 0.8 },
@@ -88,7 +88,7 @@ describe('synthesizeVoice', () => {
     expect(await readdir(folder)).toEqual([]);
   });
 
-  it('fails without writing words when measuring the clip fails', async () => {
+  it('fails and removes the clip when measuring it fails', async () => {
     const synthesizeSpeech = vi.fn().mockResolvedValue({ ...okResponse, word_timings: undefined });
     const folder = await runFolder();
     const measureDurationMs = vi.fn().mockRejectedValue(new Error('Could not read the narration length with ffprobe.'));
@@ -99,7 +99,96 @@ describe('synthesizeVoice', () => {
         { text: 'Hi', brand, runFolder: folder, name: 'main', signal, measureDurationMs }
       )
     ).rejects.toThrow(/ffprobe/);
-    expect(await readdir(join(folder, 'voice'))).toEqual(['main.mp3']);
+    expect(await readdir(join(folder, 'voice'))).toEqual([]);
+  });
+
+  describe('unusable speech', () => {
+    // 40 words: a fast narrator needs ~8.9 s, so anything under ~4.4 s cannot be the narration.
+    const LONG_TEXT = Array.from({ length: 40 }, (_, index) => `word${index}`).join(' ');
+
+    it('refuses a placeholder clip far too short for its text and removes it', async () => {
+      const synthesizeSpeech = vi.fn().mockResolvedValue({ ...okResponse, word_timings: undefined });
+      const folder = await runFolder();
+      const measureDurationMs = vi.fn().mockResolvedValue(1008);
+
+      await expect(
+        synthesizeVoice(
+          { synthesizeSpeech },
+          { text: LONG_TEXT, brand, runFolder: folder, name: 'main', signal, measureDurationMs }
+        )
+      ).rejects.toThrow(
+        'Refused: the narration audio is 1.0 s for 40 words (expected at least ~4.4 s); the speech service returned no usable speech.'
+      );
+      expect(await readdir(join(folder, 'voice'))).toEqual([]);
+    });
+
+    it('checks the measured clip even when the server sent word timings', async () => {
+      const synthesizeSpeech = vi.fn().mockResolvedValue(okResponse);
+      const folder = await runFolder();
+      const measureDurationMs = vi.fn().mockResolvedValue(1000);
+
+      await expect(
+        synthesizeVoice(
+          { synthesizeSpeech },
+          { text: LONG_TEXT, brand, runFolder: folder, name: 'main', signal, measureDurationMs }
+        )
+      ).rejects.toThrow(/1\.0 s for 40 words/);
+      expect(await readdir(join(folder, 'voice'))).toEqual([]);
+    });
+
+    it('falls back to the word timings for the length check without a measurer', async () => {
+      const synthesizeSpeech = vi.fn().mockResolvedValue(okResponse);
+      await expect(
+        synthesizeVoice(
+          { synthesizeSpeech },
+          { text: LONG_TEXT, brand, runFolder: await runFolder(), name: 'main', signal }
+        )
+      ).rejects.toThrow(/0\.9 s for 40 words/);
+    });
+
+    it('refuses a silent clip and removes it', async () => {
+      const synthesizeSpeech = vi.fn().mockResolvedValue({ ...okResponse, word_timings: undefined });
+      const folder = await runFolder();
+      const measurePeakDb = vi.fn().mockResolvedValue(-91);
+
+      await expect(
+        synthesizeVoice(
+          { synthesizeSpeech },
+          {
+            text: 'Hello Acme',
+            brand,
+            runFolder: folder,
+            name: 'main',
+            signal,
+            measureDurationMs: vi.fn().mockResolvedValue(2000),
+            measurePeakDb,
+          }
+        )
+      ).rejects.toThrow(/silent \(peak -91\.0 dB.*no usable speech/);
+      expect(measurePeakDb).toHaveBeenCalledWith(join(await realpath(folder), 'voice', 'main.mp3'), signal);
+      expect(await readdir(join(folder, 'voice'))).toEqual([]);
+    });
+
+    it('keeps an audible clip of plausible length', async () => {
+      const synthesizeSpeech = vi.fn().mockResolvedValue({ ...okResponse, word_timings: undefined });
+      const folder = await runFolder();
+
+      const result = await synthesizeVoice(
+        { synthesizeSpeech },
+        {
+          text: LONG_TEXT,
+          brand,
+          runFolder: folder,
+          name: 'main',
+          signal,
+          measureDurationMs: vi.fn().mockResolvedValue(12_000),
+          measurePeakDb: vi.fn().mockResolvedValue(-2.5),
+        }
+      );
+
+      expect(result).toMatchObject({ timing: 'estimated', durationMs: 12_000 });
+      expect((await readdir(join(folder, 'voice'))).sort()).toEqual(['main.mp3', 'main.words.json']);
+    });
   });
 
   it('fails loudly without a saved file id', async () => {
@@ -284,5 +373,41 @@ describe('ffprobeDurationMs', () => {
     const exec = vi.fn().mockResolvedValue({ stderr: '', ...result });
 
     await expect(ffprobeDurationMs(toolchain, exec)('/a.mp3', signal)).rejects.toThrow(/ffprobe/);
+  });
+});
+
+describe('ffmpegPeakDb', () => {
+  const toolchain = { env: () => ({ PATH: '/usr/bin' }) };
+  const volumedetect = (maxVolume: string) =>
+    `[Parsed_volumedetect_0 @ 0x1] mean_volume: -91.0 dB\n[Parsed_volumedetect_0 @ 0x1] max_volume: ${maxVolume} dB\n`;
+
+  it('reads the peak from volumedetect on stderr', async () => {
+    const exec = vi.fn().mockResolvedValue({ stdout: '', stderr: volumedetect('-91.0'), code: 0 });
+
+    await expect(ffmpegPeakDb(toolchain, exec)('/run/voice/main.mp3', signal)).resolves.toBe(-91);
+    expect(exec).toHaveBeenCalledWith(
+      'ffmpeg',
+      expect.arrayContaining(['-i', '/run/voice/main.mp3', '-af', 'volumedetect', '-f', 'null', '-']),
+      expect.objectContaining({ env: { PATH: '/usr/bin' }, signal })
+    );
+  });
+
+  it('reads a full-scale and an infinitely quiet peak', async () => {
+    const peak = (maxVolume: string) =>
+      ffmpegPeakDb(toolchain, vi.fn().mockResolvedValue({ stdout: '', stderr: volumedetect(maxVolume), code: 0 }))(
+        '/a.mp3',
+        signal
+      );
+    await expect(peak('0.0')).resolves.toBe(0);
+    await expect(peak('-inf')).resolves.toBe(Number.NEGATIVE_INFINITY);
+  });
+
+  it.each([
+    { stderr: 'no audio stream', code: 0 },
+    { stderr: '', code: 1 },
+  ])('fails on unreadable output %o', async result => {
+    const exec = vi.fn().mockResolvedValue({ stdout: '', ...result });
+
+    await expect(ffmpegPeakDb(toolchain, exec)('/a.mp3', signal)).rejects.toThrow(/ffmpeg/);
   });
 });

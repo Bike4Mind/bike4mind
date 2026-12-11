@@ -1,4 +1,4 @@
-import { mkdir, realpath, writeFile } from 'node:fs/promises';
+import { mkdir, realpath, rm, writeFile } from 'node:fs/promises';
 import { join, sep } from 'node:path';
 import type { ProductBrandFrontmatter, TtsWordTiming } from '@bike4mind/common';
 import type { MediaApiClient } from '../media/MediaApiClient';
@@ -10,6 +10,8 @@ const VOICE_NAME = /^[a-z0-9-]{1,40}$/;
 
 /** The length of an audio file, in ms. */
 export type MeasureAudioMs = (path: string, signal: AbortSignal) => Promise<number>;
+/** The loudest sample of an audio file, in dBFS (0 is full scale; digital silence reads about -91). */
+export type MeasurePeakDb = (path: string, signal: AbortSignal) => Promise<number>;
 
 export interface SynthesizeVoiceInput {
   text: string;
@@ -17,8 +19,13 @@ export interface SynthesizeVoiceInput {
   runFolder: string;
   name: string;
   signal: AbortSignal;
-  /** Used only when the server returns no word timings; without it, missing timings fail the call. */
+  /**
+   * Measures the saved clip, to check it is long enough for its text and, when the server returns no word timings,
+   * to estimate them; without it, missing timings fail the call.
+   */
   measureDurationMs?: MeasureAudioMs;
+  /** When given, a clip whose peak is below SILENCE_PEAK_DB is refused as silent. */
+  measurePeakDb?: MeasurePeakDb;
 }
 
 /** `provider`: real per-word timings; `estimated`: spread over the measured clip length by word length. */
@@ -35,6 +42,14 @@ export interface SynthesizedVoice {
 const MAX_AUDIO_BYTES = 25 * 1024 * 1024;
 const DOWNLOAD_TIMEOUT_MS = 60_000;
 const PROBE_TIMEOUT_MS = 60_000;
+/**
+ * A clip shorter than half of what a fast narrator (4.5 words/s) would need is not the narration: a keyless or
+ * test speech provider answers with a short silent placeholder instead of failing.
+ */
+const FAST_WORDS_PER_SECOND = 4.5;
+const MIN_DURATION_FRACTION = 0.5;
+/** Speech peaks near 0 dBFS; anything this quiet is silence or noise floor. */
+export const SILENCE_PEAK_DB = -60;
 /** Extra weight, in characters, for the pause after a word that ends a sentence or a clause. */
 const SENTENCE_PAUSE_CHARS = 6;
 const CLAUSE_PAUSE_CHARS = 3;
@@ -53,6 +68,49 @@ export function ffprobeDurationMs(toolchain: Pick<Toolchain, 'env'>, exec: ExecF
     }
     return Math.round(seconds * 1000);
   };
+}
+
+/** Reads the peak level of an audio file with ffmpeg's volumedetect filter, which reports on stderr. */
+export function ffmpegPeakDb(toolchain: Pick<Toolchain, 'env'>, exec: ExecFn): MeasurePeakDb {
+  return async (path, signal) => {
+    const result = await exec(
+      'ffmpeg',
+      ['-hide_banner', '-nostats', '-i', path, '-af', 'volumedetect', '-vn', '-sn', '-dn', '-f', 'null', '-'],
+      { env: toolchain.env(), timeoutMs: PROBE_TIMEOUT_MS, signal }
+    );
+    const match = /max_volume:\s*(-?(?:\d+(?:\.\d+)?|inf))\s*dB/.exec(result.stderr);
+    if (result.code !== 0 || match?.[1] === undefined) {
+      throw new Error('Could not read the narration loudness with ffmpeg.');
+    }
+    return match[1] === '-inf' ? Number.NEGATIVE_INFINITY : Number.parseFloat(match[1]);
+  };
+}
+
+/** Throws when the clip is too short for its text to have been spoken, or silent. */
+async function assertUsableSpeech(
+  path: string,
+  text: string,
+  durationMs: number,
+  measurePeakDb: MeasurePeakDb | undefined,
+  signal: AbortSignal
+): Promise<void> {
+  const wordCount = text.split(/\s+/).filter(Boolean).length;
+  const minimumMs = (wordCount / FAST_WORDS_PER_SECOND) * MIN_DURATION_FRACTION * 1000;
+  if (durationMs < minimumMs) {
+    throw new Error(
+      `Refused: the narration audio is ${(durationMs / 1000).toFixed(1)} s for ${wordCount} words ` +
+        `(expected at least ~${(minimumMs / 1000).toFixed(1)} s); the speech service returned no usable speech.`
+    );
+  }
+  if (measurePeakDb === undefined) return;
+  const peakDb = await measurePeakDb(path, signal);
+  if (peakDb < SILENCE_PEAK_DB) {
+    const peak = Number.isFinite(peakDb) ? `${peakDb.toFixed(1)} dB` : '-inf dB';
+    throw new Error(
+      `Refused: the narration audio is silent (peak ${peak}, speech peaks above ${SILENCE_PEAK_DB} dB); ` +
+        'the speech service returned no usable speech.'
+    );
+  }
 }
 
 /**
@@ -115,8 +173,9 @@ async function audioBytes(
 /**
  * Narrates `text` in the brand voice and saves `<runFolder>/voice/<name>.mp3` plus `<name>.words.json`.
  * Throws before writing anything when the brand voice was not used or the file was not saved: the saved
- * Production depends on both. A server that returns no word timings (one that predates them) gets
- * estimated timings from the measured clip length when `measureDurationMs` is given, and fails otherwise.
+ * Production depends on both. A server that returns no word timings (one that predates them, or a test provider)
+ * gets estimated timings from the measured clip length when `measureDurationMs` is given, and fails otherwise.
+ * A clip too short for its text, or silent, is refused and removed.
  */
 export async function synthesizeVoice(
   client: Pick<MediaApiClient, 'synthesizeSpeech'>,
@@ -159,13 +218,23 @@ export async function synthesizeVoice(
 
   let words: TtsWordTiming[];
   let durationMs: number;
-  if (timings.kind === 'provider') {
-    words = timings.words;
-    durationMs = Math.max(...words.map(word => word.end_ms));
-  } else {
-    durationMs = await timings.measure(path, input.signal);
-    words = estimateWordTimings(input.text, durationMs);
-    if (words.length === 0) throw new Error('The narration has no words to time, so captions cannot be built.');
+  try {
+    let clipMs: number;
+    if (timings.kind === 'provider') {
+      words = timings.words;
+      durationMs = Math.max(...words.map(word => word.end_ms));
+      clipMs = input.measureDurationMs ? await input.measureDurationMs(path, input.signal) : durationMs;
+    } else {
+      durationMs = await timings.measure(path, input.signal);
+      clipMs = durationMs;
+      words = estimateWordTimings(input.text, durationMs);
+      if (words.length === 0) throw new Error('The narration has no words to time, so captions cannot be built.');
+    }
+    await assertUsableSpeech(path, input.text, clipMs, input.measurePeakDb, input.signal);
+  } catch (error) {
+    // A clip that failed its checks must not sit in the run folder where a later step could pick it up.
+    await rm(path, { force: true });
+    throw error;
   }
   await writeFile(join(folder, `${input.name}.words.json`), JSON.stringify(words));
 
