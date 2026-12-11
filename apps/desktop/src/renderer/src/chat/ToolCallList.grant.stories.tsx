@@ -34,7 +34,15 @@ const STATES: ReadonlyArray<[string, ChatToolCall]> = [
 function Rows({ width, expanded = false }: { width: number; expanded?: boolean }) {
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    if (expanded) ref.current?.querySelectorAll('summary').forEach(summary => summary.click());
+    if (!expanded) return;
+    ref.current?.querySelectorAll('summary').forEach(summary => summary.click());
+    // The output clips at a fixed height; open it so the whole list is shown.
+    const timer = setTimeout(() => {
+      ref.current
+        ?.querySelectorAll('button')
+        .forEach(button => button.textContent?.includes('Expand') && button.click());
+    }, 300);
+    return () => clearTimeout(timer);
   }, [expanded]);
   return (
     <Stack ref={ref} spacing={2} sx={{ width, maxWidth: '100%' }}>
