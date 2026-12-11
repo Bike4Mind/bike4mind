@@ -15,6 +15,7 @@ import type {
   ChatImageAction,
   ChatImageRef,
   OrchestratorLabel,
+  SandboxNetworkListScope,
   StartSpawnSuggestionRequest,
   StartSideChatRequest,
   UpdateProjectRequest,
@@ -355,6 +356,12 @@ const api: DesktopApi = {
     setTurnExtensions: (extensions: number) => ipcRenderer.invoke(IPC_CHANNELS.chatSetTurnExtensions, extensions),
     getShellSandbox: () => ipcRenderer.invoke(IPC_CHANNELS.chatGetShellSandbox),
     setShellSandbox: (enabled: boolean | null) => ipcRenderer.invoke(IPC_CHANNELS.chatSetShellSandbox, enabled),
+    getSandboxNetwork: () => ipcRenderer.invoke(IPC_CHANNELS.chatGetSandboxNetwork),
+    setSandboxNetwork: (enabled: boolean | null) => ipcRenderer.invoke(IPC_CHANNELS.chatSetSandboxNetwork, enabled),
+    addSandboxHost: (scope: SandboxNetworkListScope, host: string, project?: string) =>
+      ipcRenderer.invoke(IPC_CHANNELS.chatAddSandboxHost, scope, host, project),
+    removeSandboxHost: (scope: SandboxNetworkListScope, host: string, project?: string) =>
+      ipcRenderer.invoke(IPC_CHANNELS.chatRemoveSandboxHost, scope, host, project),
     getModelSettings: (modelId: string) => ipcRenderer.invoke(IPC_CHANNELS.chatGetModelSettings, modelId),
     getUnsupportedModelSettings: (modelId: string) =>
       ipcRenderer.invoke(IPC_CHANNELS.chatGetUnsupportedModelSettings, modelId),

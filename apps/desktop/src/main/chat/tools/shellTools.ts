@@ -51,11 +51,13 @@ import {
   sandboxPlanFor,
   SANDBOX_DESCRIPTION,
   sandboxFailureNote,
+  looksLikeSandboxFailure,
   sandboxOffered,
   takeSandboxPlan,
   UNSANDBOXED_PROPERTIES,
   UNSANDBOXED_REASON_INPUT,
 } from './sandboxRouting';
+import { watchDenials, type DenialWatch } from './sandboxDenials';
 import { shownPath, wslLocation } from '../../wsl/wslPath';
 import {
   MAX_TOOL_OUTPUT_CHARS,
@@ -802,6 +804,14 @@ export async function shellApproval(
           }),
         ]
       : []),
+    ...(scan.argumentsAfterRedirect
+      ? [
+          shellReason('redirect-arguments', 'Has arguments written after a redirect, so Desktop asks each time.', {
+            auto: true,
+            full: true,
+          }),
+        ]
+      : []),
     ...(uncheckedSettingsWrite
       ? [
           shellReason(
@@ -1026,8 +1036,8 @@ type ShellReason = {
 /**
  * The effects of a shell call, per sub-command and for the call as a whole (permissions/decide.ts).
  * A reason a sub-command's own words give is that sub-command's; a part's `.env` ask is a secret read
- * there; the rest of the reasons that stop a mode hold for the call. Must stay in step with what
- * `partsFromPrompt` (permissions/decideInputs.ts) reads back from the codes.
+ * there; the rest of the reasons that stop a mode hold for the call. `effectOfCode`
+ * (permissions/decideInputs.ts) gives the effect of each code.
  */
 function shellEffects(
   reasonList: readonly ShellReason[],
@@ -1295,8 +1305,10 @@ export const bashExecute: ToolDefinition = {
     });
     const startedAt = new Date().toISOString();
     let moved = false;
+    let denialWatch: DenialWatch | null = null;
     try {
       const env = await commandEnv(launch);
+      denialWatch = launch.denialTag ? await watchDenials(launch.denialTag) : null;
       const outcome = await runCommand(launch, cwd, env, timeoutMs, context.signal, {
         ...bashExecuteRunOptions,
         ...movableOptions(context, { command, cwd, startedAt, launch }),
@@ -1308,15 +1320,35 @@ export const bashExecute: ToolDefinition = {
         return formatMoved(command, cwd, outcome.movedToBackground);
       }
       const formatted = formatOutcome(command, cwd, timeoutMs, outcome);
-      const note = launch.sandboxed ? sandboxFailureNote(outcome) : null;
+      const note = launch.sandboxed ? await failureNote(outcome, denialWatch) : null;
       return capOutputMiddle(note ? `${formatted}\n\n${note}` : formatted);
     } finally {
+      denialWatch?.release();
       // The background registry owns the launch once it has the child, and runs this cleanup
       // itself when the command finally ends.
       if (!moved) await launch.cleanup();
     }
   },
 };
+
+/** Denial reports normally arrive before the exit does; output that reads like a denial waits longer for one. */
+const DENIAL_SETTLE_MS = 25;
+const DENIAL_EXPECTED_MS = 250;
+
+function denialWait(outcome: { exitCode: number | null; stdout: string; stderr: string }) {
+  if (outcome.exitCode === 0) return { waitMs: 0 };
+  return looksLikeSandboxFailure(outcome)
+    ? { waitMs: DENIAL_EXPECTED_MS, untilDenial: true }
+    : { waitMs: DENIAL_SETTLE_MS };
+}
+
+async function failureNote(
+  outcome: { exitCode: number | null; stdout: string; stderr: string },
+  watch: DenialWatch | null
+): Promise<string | null> {
+  const denials = watch ? await watch.finish(denialWait(outcome)) : null;
+  return sandboxFailureNote(outcome, denials);
+}
 
 /**
  * The main checkout a linked git worktree belongs to, or null when `directory` is not one. Both

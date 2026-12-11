@@ -12,7 +12,13 @@ afterEach(() => vi.useRealTimers());
 
 const dateInput = (id: string) => screen.getByTestId(id).querySelector('input') as HTMLInputElement;
 
-const facets = { products: ['product-a', 'product-b'], tenants: ['tenant-a'], envs: ['staging'], branches: ['main'] };
+const facets = {
+  products: ['product-a', 'product-b'],
+  tenants: ['tenant-a'],
+  envs: ['staging'],
+  branches: ['main'],
+  triggers: ['Run via Dispatch', 'Run via Schedule'],
+};
 
 describe('StatusFilters', () => {
   it('switches product and clears tenant and env', () => {
@@ -27,6 +33,29 @@ describe('StatusFilters', () => {
     fireEvent.click(screen.getByRole('combobox', { name: 'Product' }));
     fireEvent.click(screen.getByRole('option', { name: 'product-b' }));
     expect(onChange).toHaveBeenCalledWith({ product: 'product-b', tenant: undefined, env: undefined });
+  });
+
+  it('filters by trigger, and clears it with All triggers', () => {
+    const onChange = vi.fn();
+    const { rerender } = render(
+      <StatusFilters search={{ product: 'product-a' }} facets={facets} onChange={onChange} />,
+      {
+        wrapper: QaTestWrapper,
+      }
+    );
+    fireEvent.click(screen.getByRole('combobox', { name: 'Trigger' }));
+    fireEvent.click(screen.getByRole('option', { name: 'Run via Schedule' }));
+    expect(onChange).toHaveBeenLastCalledWith({ trigger: 'Run via Schedule' });
+    rerender(
+      <StatusFilters
+        search={{ product: 'product-a', trigger: 'Run via Schedule' }}
+        facets={facets}
+        onChange={onChange}
+      />
+    );
+    fireEvent.click(screen.getByRole('combobox', { name: 'Trigger' }));
+    fireEvent.click(screen.getByRole('option', { name: 'All triggers' }));
+    expect(onChange).toHaveBeenLastCalledWith({ trigger: undefined });
   });
 
   it('shows the last 7 days by default with that preset pressed', () => {

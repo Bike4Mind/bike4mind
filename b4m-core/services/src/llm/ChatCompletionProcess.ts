@@ -337,6 +337,7 @@ import { ResearchModeService, researchConfigMaxTokens, type ResearchModeResult }
 import { assertInterventionSpendAllowed } from '../creditService';
 import { assertSpendNotFrozen } from '../spendFreezeService/assertSpendNotFrozen';
 import { spendFreezeSubjectForHold } from '../spendFreezeService/spendFreezeSubjectForHold';
+import { assertKeyMonthlySpendWithinCap } from '../billing/keyMonthlySpendCap';
 import {
   TelemetryBuilder,
   mapBackendToProvider,
@@ -2259,6 +2260,7 @@ export class ChatCompletionProcess {
     prefetchedSession,
     prefetchedOrganization,
     externalTools,
+    desktopShellTool,
     contributedToolNames,
     videoToolConfigResolver,
     musicToolConfigResolver,
@@ -2277,6 +2279,7 @@ export class ChatCompletionProcess {
     prefetchedOrganization?: IOrganizationDocument | null;
     /** External tool definitions (e.g., Slack tools) that can't be serialized through EventBridge */
     externalTools?: Record<string, ToolDefinition>;
+    desktopShellTool?: (getTurnSignal: () => AbortSignal | undefined) => ICompletionOptionTools;
     /** Premium tool map keys: the only externalTools names the org tool policy governs (externalTools also carries admin/slack/lattice tools). */
     contributedToolNames: ReadonlySet<string>;
     /** Resolves the video tool's capability; only invoked when video_generation is enabled. */
@@ -3232,6 +3235,7 @@ export class ChatCompletionProcess {
         }),
         { db: { spendFreezes: this.db.spendFreezes } }
       );
+      if (this.db.keySpend) await assertKeyMonthlySpendWithinCap(this.turnApiKeyId, this.db.keySpend);
 
       if (adminModerationEnabled) {
         const moderationStartTime = Date.now();
@@ -4069,6 +4073,9 @@ export class ChatCompletionProcess {
         toolAvailability,
       };
       let allTools = toolBuilder.buildTools(buildToolsArgs);
+      const localShell =
+        !skipAutoOffers && !isResearchMode ? desktopShellTool?.(() => abortSignalHolder.signal) : undefined;
+      if (localShell) allTools = [...(allTools ?? []), localShell];
 
       // Final denylist pass on the built tool list. The enabledTools filter above
       // can't catch tools injected inside buildTools (e.g. the auto-added
@@ -4083,7 +4090,7 @@ export class ChatCompletionProcess {
         const orgFiltered = applyOrgToolPolicy(
           allTools,
           readOrgModelPolicy(organization?.modelPolicy),
-          contributedToolNames
+          localShell ? new Set([...contributedToolNames, localShell.toolSchema.name]) : contributedToolNames
         );
         if (orgFiltered.stripped.length > 0) {
           logger.info('[OrgToolPolicy] stripped tools the organization does not allow', {
@@ -5675,8 +5682,10 @@ export class ChatCompletionProcess {
         // Update quest with Research Mode results. A Stop makes the cancellation watcher
         // abort the controller, so the terminal status has to reflect that rather than
         // unconditionally claiming the turn finished.
-        // runModel stays server-side: the client only ever sees the requested model.
-        quest.researchModeResults = researchResults.map(({ runModel: _runModel, ...result }) => result);
+        // runModel and streamedChars stay server-side: the client only ever sees the requested model.
+        quest.researchModeResults = researchResults.map(
+          ({ runModel: _runModel, streamedChars: _streamedChars, ...result }) => result
+        );
         setTerminalQuestStatus(quest, successStatus());
 
         if (shadowSettings) {

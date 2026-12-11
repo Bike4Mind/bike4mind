@@ -19,3 +19,4 @@ export * from './QuerySubscriptionModel';
 export * from './realtimeConnectionRepository';
 export * from './FeedbackRoutingModel';
 export * from './feedbackRouting';
+export * from './OrgFeedbackSummaryAttemptModel';

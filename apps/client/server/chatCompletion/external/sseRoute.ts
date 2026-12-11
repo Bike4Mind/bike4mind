@@ -9,6 +9,7 @@ import { createCompletionCreditHolds } from '@server/billing/completionCreditHol
 import { assertEvaluationAuthorized, evaluationTransport } from '@server/completionRuns/evaluation';
 import { assertSpendNotFrozen } from '@bike4mind/services/creditService';
 import { spendFreezeSubjectForRequest } from '@bike4mind/server-utils/billing/spendFreezeSubject';
+import { keySpendMeterDb } from '@bike4mind/server-utils/billing/keySpendMeter';
 import { checkFreeTierDailySpendCap } from '@bike4mind/server-utils/billing/freeTierDailyCapGate';
 import { actorScopeForKey } from '@bike4mind/server-utils/auth/apiKeyAdminScope';
 import express, { type Request, type Response, type Express, type NextFunction } from 'express';
@@ -320,6 +321,7 @@ export function registerExternalRoutes(app: Express, track: (p: Promise<void>) =
         apiKeyInfo,
         requestedOrgId: body.organization_id,
         userId,
+        audit: req,
       });
 
       const run = body.run
@@ -383,6 +385,7 @@ export function registerExternalRoutes(app: Express, track: (p: Promise<void>) =
           organizations: organizationRepository,
           cache: cacheRepository,
           recordLimitEvent: recordUserLimitEvent,
+          keySpend: keySpendMeterDb,
           spendFreezes: spendFreezeRepository,
         },
         apiKeyInfo: apiKeyInfoForCompletion,

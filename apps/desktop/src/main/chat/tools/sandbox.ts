@@ -3,6 +3,7 @@ import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { homedir, platform, tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { claudeConfigDirectory } from '../skills/claudeConfigDirectory';
+import { newDenialTag, tagDenyRules } from './sandboxDenials';
 import { guardForm, guardFormWithin, withDriveSpellings, withRealPath } from './paths';
 
 const SANDBOX_EXEC = '/usr/bin/sandbox-exec';
@@ -91,6 +92,8 @@ export interface SandboxedCommand {
   wslDistro?: string;
   /** Set when the command runs under the Seatbelt profile (sandbox.ts). */
   sandboxed?: true;
+  /** With `sandboxed`: the tag the profile's deny rules report under (sandboxDenials.ts). */
+  denialTag?: string;
   /** Removes the generated profile. Always call it, including on failure. */
   cleanup(): Promise<void>;
 }
@@ -139,6 +142,23 @@ function relocatedClaudeConfigRules(): string[] {
   return targets.flatMap(([filter, target]) =>
     withRealPath(target).map(path => `(deny file-write* (${filter} "${escapeProfilePath(path)}"))`)
   );
+}
+
+const protectedWrites = new Set<string>();
+
+/**
+ * Names a file whose writes both profiles deny, whatever folders a command was granted: the sandbox network
+ * allowlist (SandboxNetworkStore), which only the main process may change. The prefix match also covers the
+ * temporary sibling an atomic write uses.
+ */
+export function registerProtectedWrite(path: string): void {
+  protectedWrites.add(path);
+}
+
+function protectedWriteRules(): string[] {
+  return [...protectedWrites]
+    .flatMap(withRealPath)
+    .map(path => `(deny file-write* (prefix "${escapeProfilePath(path)}"))`);
 }
 
 /** The secret stores, home-expanded: what no tool may read, let alone write. */
@@ -361,6 +381,7 @@ export function buildProfile(
     lines.push(`(deny file-write-unlink (literal "${escapeProfilePath(ancestor)}"))`);
   }
 
+  lines.push(...protectedWriteRules());
   return `${lines.join('\n')}\n`;
 }
 
@@ -394,6 +415,7 @@ export function buildProtectedOnlyProfile(alwaysDenied: readonly string[]): stri
   for (const ancestor of new Set(alwaysDenied.flatMap(withRealPath).flatMap(ancestorsOf))) {
     lines.push(`(deny file-write-unlink (literal "${escapeProfilePath(ancestor)}"))`);
   }
+  lines.push(...protectedWriteRules());
   return `${lines.join('\n')}\n`;
 }
 
@@ -428,7 +450,8 @@ export async function sandboxCommand(
   const directory = await mkdtemp(join(tmpdir(), 'b4m-desktop-sandbox-'));
   const profilePath = join(directory, 'profile.sb');
   const git = await gitDirectories(writableRoots);
-  await writeFile(profilePath, buildProfile(writableRoots, alwaysDenied, git, directory), {
+  const denialTag = newDenialTag();
+  await writeFile(profilePath, tagDenyRules(buildProfile(writableRoots, alwaysDenied, git, directory), denialTag), {
     encoding: 'utf8',
     mode: 0o600,
   });
@@ -439,6 +462,7 @@ export async function sandboxCommand(
     // nothing here can be re-split or re-expanded on the way.
     args: ['-f', profilePath, '/bin/bash', '-c', command],
     sandboxed: true,
+    denialTag,
     cleanup: () => rm(directory, { recursive: true, force: true }).catch(() => undefined),
   };
 }

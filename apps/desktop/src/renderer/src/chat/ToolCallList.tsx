@@ -588,10 +588,6 @@ function batchNotes(call: ChatToolCall): string[] {
     .filter(Boolean);
 }
 
-function newBatchId(): string {
-  return crypto.randomUUID();
-}
-
 /**
  * Several plain approval cards from one round, as one card: tools in a round run in parallel,
  * so their cards arrive together and answering them one by one is a wall of the same question.
@@ -615,8 +611,7 @@ function ApprovalBatchCard({
   const noun = calls.every(call => SHELL_TOOLS.has(call.name)) ? 'commands' : 'actions';
 
   const answerAll = (answer: ChatApprovalAnswer) => {
-    const batch = newBatchId();
-    for (const call of calls) if (call.approvalId) onRespond(call.approvalId, { ...answer, batch });
+    for (const call of calls) if (call.approvalId) onRespond(call.approvalId, answer);
   };
   const sendNote = () => {
     const trimmed = note.trim();

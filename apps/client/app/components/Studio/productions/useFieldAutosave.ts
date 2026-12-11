@@ -30,6 +30,21 @@ export const useReportDirty = (key: string, isDirty: boolean) => {
   useEffect(() => () => reportDirty?.(key, false), [reportDirty, key]);
 };
 
+/** Collects each field's save state, so the editor header shows one status for the whole production. */
+export const FieldStatusReporterContext = createContext<((key: string, status: FieldSaveStatus | null) => void) | null>(
+  null
+);
+
+const useReportStatus = (key: string, status: FieldSaveStatus) => {
+  const reportStatus = useContext(FieldStatusReporterContext);
+  const message = status.kind === 'error' ? status.message : undefined;
+  const { kind } = status;
+  useEffect(() => {
+    reportStatus?.(key, kind === 'error' ? { kind, message: message ?? '' } : { kind });
+  }, [reportStatus, key, kind, message]);
+  useEffect(() => () => reportStatus?.(key, null), [reportStatus, key]);
+};
+
 /** True while a Direct run is editing the production: the field drafts send nothing, not even on unmount. */
 export const AutosavePausedContext = createContext(false);
 
@@ -113,6 +128,7 @@ export function useFieldAutosave<Field extends AutosavedField>(
     if (savingCount > 0) return { kind: 'saving' };
     return isDirty ? { kind: 'pending' } : { kind: 'saved' };
   })();
+  useReportStatus(field, status);
 
   return { value, set: setValue, status, isDirty };
 }

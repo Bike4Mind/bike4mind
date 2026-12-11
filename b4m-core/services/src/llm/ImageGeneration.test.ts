@@ -12,6 +12,7 @@ import {
   ModelBackend,
   type ISessionDocument,
   type ModelInfo,
+  monthlySpendPeriod,
   insufficientCreditsError,
   usdToCredits,
 } from '@bike4mind/common';
@@ -32,6 +33,10 @@ import { moderateImageOrThrow } from './imageModerationGate';
 import { startQuestHeartbeat } from './questHeartbeat';
 
 const notFrozen = { findActiveForSubject: async () => null };
+const noKeySpend = {
+  userApiKeys: { findSpendState: async () => null, incrementSpend: async () => undefined },
+  oauthGrants: { findSpendState: async () => null, incrementMonthlySpend: async () => undefined },
+};
 
 // The real stochastic rounding, with its draw pinned so the final debit is assertable.
 const { settlementDraw } = vi.hoisted(() => ({ settlementDraw: vi.fn(() => 0.5) }));
@@ -568,6 +573,7 @@ describe('ImageGenerationService.invoke (image-parameter passthrough)', () => {
       assertModelAdmission: async () => {},
       db: {
         spendFreezes: notFrozen,
+        keySpend: noKeySpend,
         sessions: { findById },
         quests: { create, update, getMostRecentChatHistory, findById: questsFindById },
       },
@@ -719,6 +725,7 @@ describe('ImageGenerationService.process (Gemini provider-dispatch parameter pas
       assertModelAdmission: async () => {},
       db: {
         spendFreezes: notFrozen,
+        keySpend: noKeySpend,
         quests: { findById, update, updateMany },
         users: { findById: vi.fn(async () => ({ id: 'user1', currentCredits: 1_000_000 })) },
         organizations: { findById: vi.fn(async () => null) },
@@ -795,6 +802,7 @@ describe('ImageGenerationService.process (Gemini edit-path model passthrough)', 
       assertModelAdmission: async () => {},
       db: {
         spendFreezes: notFrozen,
+        keySpend: noKeySpend,
         quests: { findById, update, updateMany },
         users: { findById: vi.fn(async () => ({ id: 'user1', currentCredits: 1_000_000 })) },
         organizations: { findById: vi.fn(async () => null) },
@@ -863,6 +871,7 @@ describe('ImageGenerationService.process (prompt truncation)', () => {
       assertModelAdmission: async () => {},
       db: {
         spendFreezes: notFrozen,
+        keySpend: noKeySpend,
         quests: { findById: vi.fn(async () => quest as any), update: vi.fn(), updateMany: vi.fn() },
         users: { findById: vi.fn(async () => ({ id: 'user1', currentCredits: 1_000_000 })) },
         organizations: { findById: vi.fn(async () => null) },
@@ -966,6 +975,7 @@ describe('ImageGenerationService.process (usage event on a charged generation)',
       creditHolds,
       db: {
         spendFreezes: notFrozen,
+        keySpend: noKeySpend,
         quests: {
           findById: vi.fn(async () => quest),
           update: vi.fn(),
@@ -1364,6 +1374,7 @@ describe('ImageGenerationService.process (GPT-Image omitted-quality pin)', () =>
       assertModelAdmission: async () => {},
       db: {
         spendFreezes: notFrozen,
+        keySpend: noKeySpend,
         quests: { findById: vi.fn(async () => quest as any), update: vi.fn(), updateMany: vi.fn() },
         users: { findById: vi.fn(async () => ({ id: 'user1', currentCredits: 1_000_000 })) },
         organizations: { findById: vi.fn(async () => null) },
@@ -1436,6 +1447,7 @@ describe('ImageGenerationService.process (size normalization)', () => {
       creditHolds: makeCreditHolds(),
       db: {
         spendFreezes: notFrozen,
+        keySpend: noKeySpend,
         quests: {
           findById: vi.fn(async () => quest as any),
           update: vi.fn(),
@@ -1710,6 +1722,7 @@ describe('ImageGenerationService.invoke (retry quest bound to its session)', () 
       assertModelAdmission: async () => {},
       db: {
         spendFreezes: notFrozen,
+        keySpend: noKeySpend,
         sessions: { findById: vi.fn(async () => ({ id: 'session1' }) as ISessionDocument) },
         quests: {
           update,
@@ -1788,6 +1801,7 @@ describe('ImageGenerationService quest partial writes', () => {
       startImageGenerationProcess?: ReturnType<typeof vi.fn>;
       saveGeneratedAsset?: SaveGeneratedAssetFn;
       spendFreezes?: { findActiveForSubject: ReturnType<typeof vi.fn> };
+      keySpend?: typeof noKeySpend;
     } = {}
   ) => {
     const quest: Record<string, unknown> = {
@@ -1805,6 +1819,7 @@ describe('ImageGenerationService quest partial writes', () => {
       creditHolds,
       db: {
         spendFreezes: opts.spendFreezes ?? notFrozen,
+        keySpend: opts.keySpend ?? noKeySpend,
         sessions: { findById: vi.fn(async () => ({ id: 'session1' }) as ISessionDocument) },
         quests: {
           findById: vi.fn(async () => quest as never),
@@ -2067,6 +2082,40 @@ describe('ImageGenerationService quest partial writes', () => {
     expect(creditHolds.hold).not.toHaveBeenCalled();
     expect(creditHolds.settle).not.toHaveBeenCalled();
     expect(callArgs(update).find(arg => arg.status === 'done')?.creditsUsed).toBe(7);
+  });
+
+  it('refuses a key at its monthly spend cap with spend_cap_exceeded before the hold and the provider call', async () => {
+    vi.mocked(getAvailableModels).mockResolvedValue([geminiModelInfo]);
+    mockGeminiEdit.mockReset();
+    const findSpendState = vi.fn(async () => ({
+      name: 'capped key',
+      userId: 'user1',
+      monthlySpendCap: 1,
+      monthSpend: { period: monthlySpendPeriod(new Date()), credits: 5 },
+    }));
+    const { service, update, creditHolds } = makeService({
+      keySpend: { ...noKeySpend, userApiKeys: { ...noKeySpend.userApiKeys, findSpendState } },
+    });
+    enforceCredits(service);
+
+    await service.process({
+      body: {
+        sessionId: 'session1',
+        questId: 'quest1',
+        userId: 'user1',
+        prompt: 'make it blue',
+        model: ImageModels.GEMINI_3_PRO_IMAGE,
+        fabFileIds: ['f1'],
+        intent: 'continuation',
+        apiKeyId: 'key-1',
+      } as never,
+      logger: silentLogger,
+    });
+
+    expect(findSpendState).toHaveBeenCalledWith('key-1');
+    expect(creditHolds.hold).not.toHaveBeenCalled();
+    expect(mockGeminiEdit).not.toHaveBeenCalled();
+    expect(callArgs(update).find(arg => arg.type === 'error')?.errorCode).toBe('spend_cap_exceeded');
   });
 
   describe('spend freeze with credit enforcement off', () => {
@@ -2435,6 +2484,7 @@ describe('ImageGenerationService.process (terminal state on early failure)', () 
       assertModelAdmission: async () => {},
       db: {
         spendFreezes: notFrozen,
+        keySpend: noKeySpend,
         quests: { findById: vi.fn(async () => quest), update, updateMany: vi.fn(async () => undefined) },
         users: { findById: usersFindById },
         organizations: { findById: vi.fn(async () => null) },

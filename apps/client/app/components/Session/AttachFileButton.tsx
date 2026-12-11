@@ -62,9 +62,9 @@ import ImageOptionsPanel from '@client/app/components/Session/AISettings/ImageOp
 import { useComposerMenuOpen } from '@client/app/stores/useComposerMenuOpen';
 
 import { ATTACH_SCOPE_MODES, type AttachScopeMode } from '@bike4mind/common';
-import { brandAlpha, grayAlpha } from '@client/app/utils/themes/colors';
 import { toolbarIconSx } from '@client/app/components/Session/toolbarIconSx';
 import SquareSlideToggle from '@client/app/components/SquareSlideToggle';
+import { MENU_TOGGLE_H as TOGGLE_H, MENU_TOGGLE_W as TOGGLE_W, plusMenuListSx } from './menuListSx';
 
 ensureGoogleDrivePickerStyles();
 
@@ -84,36 +84,6 @@ const ATTACH_SCOPE_COPY: Record<AttachScopeMode, { label: string; description: s
     label: 'Just this message',
     description: 'Nothing is kept - files attach to one message only.',
   },
-};
-
-// The green square toggle the Tools panel uses (SquareSlideToggle), scaled down to sit inside a
-// 32px row; its thumb is sized in percent, so it keeps its proportions.
-const TOGGLE_W = 34;
-const TOGGLE_H = 20;
-
-// Rows styled like the sidebar's Quick Filters (Notebook/Search/QuickFilters.tsx): 32px rows,
-// 6px corners, 8px side padding, 12px from icon to label and the same hover fill - keep the two in
-// sync. 14px labels and 4px between rows are this menu's own. Joy paints the hover through its
-// variant vars, not a plain &:hover.
-const plusMenuListSx = (mode: 'light' | 'dark', isMobile: boolean) => {
-  const hoverBg = mode === 'dark' ? grayAlpha[775][30] : brandAlpha[100][12];
-  return {
-    '--List-padding': '0px',
-    '--List-gap': '4px',
-    // Taller rows in the phone sheet, so each is easy to tap.
-    '--ListItem-minHeight': isMobile ? '44px' : '32px',
-    '--ListItem-radius': '6px',
-    '--ListItem-paddingX': '8px',
-    '--ListItem-paddingY': '0px',
-    '--ListItemDecorator-size': '30px',
-    '& .MuiListItemButton-root': {
-      fontSize: '14px',
-      '--variant-plainHoverBg': hoverBg,
-      '--variant-plainActiveBg': hoverBg,
-      transition: 'background-color 0.15s ease',
-    },
-    '& .MuiListItemButton-root.Mui-selected': { backgroundColor: hoverBg, color: 'text.primary' },
-  };
 };
 
 // Groups the rows of one view without adding a box. A Fragment here would receive the

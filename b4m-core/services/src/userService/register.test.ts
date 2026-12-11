@@ -251,6 +251,13 @@ describe('registerUser', () => {
       mockAdapters.db.grantPackages = grantPackages;
     });
 
+    it('adds the package entitlement keys to the account tags', async () => {
+      grantPackages.findById.mockResolvedValue({ ...pkg, entitlements: ['partner:pro'] });
+      await registerUser(baseParams, mockAdapters);
+      const created = mockAdapters.db.users.create.mock.calls[0][0];
+      expect(created.tags).toEqual(expect.arrayContaining(['pkg-tag', 'partner:pro']));
+    });
+
     it('takes credits, storage and tags from the package and records the redemption', async () => {
       await registerUser(baseParams, mockAdapters);
       const created = mockAdapters.db.users.create.mock.calls[0][0];

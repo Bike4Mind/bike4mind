@@ -176,7 +176,8 @@ export function parseRule(text: string, options: { native?: boolean; list?: Perm
   if (name === BROWSER_SITE_RULE && options.list === 'allow' && coversEverySite(spec)) {
     return { ok: false, reason: `${name} allow rules name one site or a subdomain wildcard: ${name}(domain:<host>)` };
   }
-  if (name === BROWSER_SITE_RULE && !options.native) {
+  // A Claude Code settings file may not grant it; its deny and ask rules only restrict, so they stay.
+  if (name === BROWSER_SITE_RULE && !options.native && options.list !== 'ask' && options.list !== 'deny') {
     return { ok: false, reason: `${name} is Desktop's own rule: a Claude Code settings file cannot grant it` };
   }
   if (spec === undefined || spec === '*')

@@ -165,6 +165,8 @@ export const ADMIN_AUDIT_CATALOGUE = {
   'org.settings.updated': { category: 'org', severity: 'notice', write: 'bestEffort' },
   // A platform admin reading an org they do not belong to. strict, like the other staff read audits.
   'org.viewed': { category: 'org', severity: 'info', write: 'strict' },
+  // A platform admin naming an org they do not belong to as the payer of a request. strict: the entry is written before the spend.
+  'org.billing.admin_non_member': { category: 'credits', severity: 'notice', write: 'strict' },
   'org.logo.updated': { category: 'org', severity: 'info', write: 'bestEffort' },
   // strict: written inside the delete transaction, so the delete never lands without its entry.
   'org.deleted': { category: 'org', severity: 'notice', write: 'strict' },
@@ -411,6 +413,7 @@ export const ADMIN_AUDIT_CATALOGUE = {
   // No credits move when a package is defined, so these are not credit-grant actions.
   'credits.grant_package.created': { category: 'credits', severity: 'notice', write: 'strict' },
   'credits.grant_package.updated': { category: 'credits', severity: 'notice', write: 'strict' },
+  'credits.grant_package.deleted': { category: 'credits', severity: 'notice', write: 'strict' },
   'user.accounts.migrated': { category: 'account', severity: 'notice', write: 'bestEffort' },
   'user.reg_invite.updated': { category: 'access', severity: 'notice', write: 'strict' },
   'user.reg_invite.created': { category: 'access', severity: 'notice', write: 'strict' },

@@ -488,6 +488,7 @@ export const dispatch = dispatchWithLogger(async (event, context, logger) => {
               requiredCredits: usdToCredits(missCostUsd),
               enforceCredits: true,
               featureLabel: 'file indexing',
+              ...(existingFabFile.apiKeyId && { spendFreezeApiKey: { keyId: existingFabFile.apiKeyId } }),
             });
           } catch (err) {
             await releaseFileEmbeddingWindow(fileWindowGrant, 'credit refusal', logger);

@@ -29,7 +29,7 @@ describe('TanStackRouterProvider', () => {
     window.history.replaceState(null, '', '/');
   });
 
-  it.each(['/verify-email', '/email/unsubscribe'] as const)(
+  it.each(['/verify-email', '/email/unsubscribe', '/email/lake-digest/unsubscribe'] as const)(
     'clears a %s link token that Next wrote back after router.tsx took it, before any effect runs',
     async path => {
       window.history.replaceState(null, '', `${path}?token=tok-1`);

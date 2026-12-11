@@ -90,6 +90,7 @@ public final class TranscriptViewModel {
       publish(cacheToken: requestToken)
       state = .loaded
     } catch {
+      guard !Task.isCancelled else { return }
       state = .failed((error as? APIError) ?? .malformedResponse)
     }
   }
@@ -182,6 +183,31 @@ public final class TranscriptViewModel {
       guard loadGuard.accept(ticket) else { return }
       loadMoreError = (error as? APIError) ?? .malformedResponse
     }
+  }
+
+  /// Pages forward until every turn is held, so an export reaches the newest turns (pages run
+  /// oldest-first). Waits out a refresh or a page already in flight. Returns false on a failed page, a
+  /// page that makes no progress, or cancellation; the turns already held stay either way.
+  @discardableResult
+  public func loadAll() async -> Bool {
+    while isRefreshing, !Task.isCancelled {
+      try? await Task.sleep(for: .milliseconds(50))
+    }
+    guard !Task.isCancelled else { return false }
+    if !pages.hasLoadedFirstPage || revalidateLastPage {
+      await load()
+      if !pages.hasLoadedFirstPage || revalidateLastPage { return false }
+    }
+    while hasMore, !Task.isCancelled {
+      if isRefreshing || isLoadingMore {
+        try? await Task.sleep(for: .milliseconds(50))
+        continue
+      }
+      let cursorBefore = pages.nextCursor
+      await loadMore()
+      if loadMoreError != nil || pages.nextCursor == cursorBefore { return false }
+    }
+    return !hasMore && loadMoreError == nil
   }
 
   /// Runs the load-more a refresh dropped, once neither that refresh nor a load-more is still running.

@@ -22,6 +22,14 @@ export interface IOAuthRefreshTokenDocument extends IMongoDocument {
   tokenVersion: number;
   expiresAt: Date;
   revokedAt?: Date | null;
+  /**
+   * Set only on an MCP connector family: the RFC 8707 resource its tokens are bound to, plus the sha256 of the one
+   * live opaque access token and when it expires. Rotation replaces both, and revoking the family kills the access
+   * token with it (apps/client/server/auth/mcpConnector/accessToken.ts).
+   */
+  resource?: string | null;
+  accessTokenHash?: string | null;
+  accessExpiresAt?: Date | null;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -34,12 +42,18 @@ export interface IOAuthRefreshTokenRepository extends IBaseRepository<IOAuthRefr
    */
   rotate(
     familyId: string,
-    params: { expectedHash: string; nextHash: string; newExpiresAt: Date }
+    params: { expectedHash: string; nextHash: string; newExpiresAt: Date; nextAccess?: ConnectorAccessToken }
   ): Promise<IOAuthRefreshTokenDocument | null>;
   revokeFamily(familyId: string): Promise<void>;
   /** Revoke every live family for a (user, client) pair, e.g. when the user revokes the grant. */
   revokeAllForGrant(userId: string, clientId: string): Promise<void>;
   revokeAllForUser(userId: string): Promise<number>;
+}
+
+/** The live access token of an MCP connector family: its sha256 and expiry. */
+export interface ConnectorAccessToken {
+  hash: string;
+  expiresAt: Date;
 }
 
 type IOAuthRefreshTokenModel = Model<IOAuthRefreshTokenDocument>;
@@ -54,6 +68,9 @@ const OAuthRefreshTokenSchema = new Schema<IOAuthRefreshTokenDocument>(
     tokenVersion: { type: Number, default: 0 },
     expiresAt: { type: Date, required: true },
     revokedAt: { type: Date, default: null },
+    resource: { type: String, default: null },
+    accessTokenHash: { type: String, default: null },
+    accessExpiresAt: { type: Date, default: null },
   },
   { timestamps: true }
 );
@@ -74,11 +91,17 @@ class OAuthRefreshTokenRepository
     return this.model.findOne({ familyId }).exec();
   }
 
-  rotate(familyId: string, params: { expectedHash: string; nextHash: string; newExpiresAt: Date }) {
+  rotate(
+    familyId: string,
+    params: { expectedHash: string; nextHash: string; newExpiresAt: Date; nextAccess?: ConnectorAccessToken }
+  ) {
+    const access = params.nextAccess
+      ? { accessTokenHash: params.nextAccess.hash, accessExpiresAt: params.nextAccess.expiresAt }
+      : {};
     return this.model
       .findOneAndUpdate(
         { familyId, tokenHash: params.expectedHash, revokedAt: null, expiresAt: { $gt: new Date() } },
-        { $set: { tokenHash: params.nextHash, expiresAt: params.newExpiresAt } },
+        { $set: { tokenHash: params.nextHash, expiresAt: params.newExpiresAt, ...access } },
         { new: true }
       )
       .exec();

@@ -57,6 +57,51 @@ export async function apiRenameSession(
   }
 }
 
+/**
+ * Stores a finished prompt/reply turn in a session without calling a model (POST /api/sessions/:id/chat),
+ * so a spec can seed chat history for free. Also bumps the session's lastUpdated, which orders the sidenav.
+ */
+export async function apiAddSessionMessage(
+  request: APIRequestContext,
+  token: string,
+  sessionId: string,
+  message: { prompt: string; reply: string }
+): Promise<string> {
+  const baseURL = process.env.API_URL || 'http://localhost:3000';
+  const response = await request.post(`${baseURL}/api/sessions/${sessionId}/chat`, {
+    headers: { Authorization: `Bearer ${token}` },
+    data: {
+      timestamp: new Date().toISOString(),
+      type: 'message',
+      prompt: message.prompt,
+      reply: message.reply,
+      replies: [message.reply],
+    },
+  });
+
+  if (!response.ok()) {
+    throw new Error(`Add session message failed: ${response.status()}`);
+  }
+
+  const body = await response.json();
+  return body.id || body._id;
+}
+
+export async function apiCreateProject(request: APIRequestContext, token: string, name: string): Promise<string> {
+  const baseURL = process.env.API_URL || 'http://localhost:3000';
+  const response = await request.post(`${baseURL}/api/projects`, {
+    headers: { Authorization: `Bearer ${token}` },
+    data: { name },
+  });
+
+  if (!response.ok()) {
+    throw new Error(`Create project failed: ${response.status()}`);
+  }
+
+  const body = await response.json();
+  return body.id || body._id;
+}
+
 export async function apiDeleteProject(request: APIRequestContext, token: string, projectId: string): Promise<void> {
   const baseURL = process.env.API_URL || 'http://localhost:3000';
   await request.delete(`${baseURL}/api/projects/${projectId}`, {
@@ -170,7 +215,13 @@ export async function apiCreateThrowawayUser(
   // the free-tier rate limit and daily caps.
   options: Pick<
     Parameters<typeof apiCreateTestUser>[1],
-    'initialCredits' | 'includePredefinedTags' | 'emailVerified' | 'apiKeyTrustApproved' | 'mfaEnforcement' | 'mfa'
+    | 'initialCredits'
+    | 'includePredefinedTags'
+    | 'emailVerified'
+    | 'apiKeyTrustApproved'
+    | 'mfaEnforcement'
+    | 'mfa'
+    | 'acceptedPolicies'
   > = {}
 ) {
   const e2eId = getE2ETestId();
@@ -631,9 +682,32 @@ export async function apiRevokeInviterAssignment(request: APIRequestContext, adm
   await adminApiCall(request, adminToken, 'delete', `/api/admin/delegated-invites/assignments/${id}`);
 }
 
-/** Packages are never deleted, so cleanup deactivates them. */
+/** Deactivation is the first step of deleting a package through the admin UI. */
 export async function apiDeactivateGrantPackage(request: APIRequestContext, adminToken: string, id: string) {
   await adminApiCall(request, adminToken, 'patch', `/api/admin/grant-packages/${id}`, { active: false });
+}
+
+/**
+ * Teardown for a package a spec created: the test route removes it with its codes, rules and assignments,
+ * and refuses any package that is not named `E2E ...` and created by an e2e account.
+ */
+export async function apiDeleteTestGrantPackage(request: APIRequestContext, id: string) {
+  const baseURL = process.env.API_URL || 'http://localhost:3000';
+  const secret = process.env.E2E_CLEANUP_SECRET || Resource.E2E_CLEANUP_SECRET?.value;
+  if (!secret) {
+    throw new Error('E2E_CLEANUP_SECRET must be set in .env.e2e');
+  }
+  const response = await request.delete(`${baseURL}/api/test/grant-packages`, {
+    data: { ids: [id] },
+    headers: { 'x-e2e-cleanup-secret': secret },
+  });
+  if (!response.ok()) {
+    throw new Error(`DELETE /api/test/grant-packages failed: ${response.status()} ${response.statusText()}`);
+  }
+  const { results } = (await response.json()) as { results: Record<string, string> };
+  if (results[id] !== 'deleted' && results[id] !== 'not_found') {
+    throw new Error(`Grant package ${id} was not deleted: ${results[id]}`);
+  }
 }
 
 export async function apiCreatePackageInviteCode(

@@ -1,7 +1,13 @@
 import React from 'react';
 import { Box, Button, Chip, Divider, Stack, Typography } from '@mui/joy';
 import { toast } from 'sonner';
-import { useOAuthGrants, useRevokeOAuthGrant } from '@client/app/hooks/data/oauthGrants';
+import {
+  useOAuthGrants,
+  useRevokeOAuthGrant,
+  useSetOAuthGrantSpendCap,
+  type OAuthGrant,
+} from '@client/app/hooks/data/oauthGrants';
+import MonthlySpendCapModal, { formatMonthlySpend } from '@client/app/components/profile/MonthlySpendCapModal';
 import { useAccessToken } from '@client/app/hooks/useAccessToken';
 import { toConsentScopes } from '@client/app/routes/oauth/consentScopes';
 import { cardSurfaceSx } from '@client/app/components/ProfileModal/settingsStyles';
@@ -21,6 +27,25 @@ const ApprovedAppsSection: React.FC = () => {
   const [pendingRevokes, setPendingRevokes] = React.useState<Set<string>>(new Set());
   // While impersonating we would be acting on the real customer's grants; mirror ActiveSessionsSection.
   const impersonating = useAccessToken(s => s.impersonating);
+  const setSpendCap = useSetOAuthGrantSpendCap();
+  const [grantEditingCap, setGrantEditingCap] = React.useState<OAuthGrant | null>(null);
+
+  const handleSaveCap = (monthlySpendCap: number | null) => {
+    if (!grantEditingCap) return;
+    const { clientId, clientName } = grantEditingCap;
+    setSpendCap.mutate(
+      { clientId, monthlySpendCap },
+      {
+        onSuccess: () => {
+          toast.success(
+            monthlySpendCap === null ? `Spend cap cleared for ${clientName}` : `Spend cap saved for ${clientName}`
+          );
+          setGrantEditingCap(null);
+        },
+        onError: () => toast.error(`Could not save the spend cap for ${clientName}`),
+      }
+    );
+  };
 
   const handleRevoke = (clientId: string, clientName: string) => {
     setPendingRevokes(prev => new Set(prev).add(clientId));
@@ -78,26 +103,51 @@ const ApprovedAppsSection: React.FC = () => {
                       </Chip>
                     ))}
                   </Box>
+                  <Typography level="body-xs" sx={{ mt: 0.5 }} data-testid={`approved-app-spend-${grant.clientId}`}>
+                    {formatMonthlySpend(grant.monthSpentCredits ?? 0, grant.monthlySpendCap)}
+                    {grant.monthlySpendCap === null && ' \u00b7 no monthly cap'}
+                  </Typography>
                 </Box>
                 {!impersonating && (
-                  <Button
-                    size="sm"
-                    color="danger"
-                    variant="outlined"
-                    sx={{ flexShrink: 0 }}
-                    data-testid={`approved-app-revoke-btn-${grant.clientId}`}
-                    loading={pendingRevokes.has(grant.clientId)}
-                    aria-busy={pendingRevokes.has(grant.clientId) || undefined}
-                    onClick={() => handleRevoke(grant.clientId, grant.clientName)}
-                  >
-                    Revoke
-                  </Button>
+                  <Stack direction="row" spacing={1} sx={{ flexShrink: 0 }}>
+                    <Button
+                      size="sm"
+                      color="neutral"
+                      variant="outlined"
+                      data-testid={`approved-app-spend-cap-btn-${grant.clientId}`}
+                      onClick={() => setGrantEditingCap(grant)}
+                    >
+                      Spend cap
+                    </Button>
+                    <Button
+                      size="sm"
+                      color="danger"
+                      variant="outlined"
+                      sx={{ flexShrink: 0 }}
+                      data-testid={`approved-app-revoke-btn-${grant.clientId}`}
+                      loading={pendingRevokes.has(grant.clientId)}
+                      aria-busy={pendingRevokes.has(grant.clientId) || undefined}
+                      onClick={() => handleRevoke(grant.clientId, grant.clientName)}
+                    >
+                      Revoke
+                    </Button>
+                  </Stack>
                 )}
               </Box>
             );
           })}
         </Stack>
       )}
+
+      <MonthlySpendCapModal
+        open={grantEditingCap !== null}
+        onClose={() => setGrantEditingCap(null)}
+        subjectName={grantEditingCap?.clientName ?? ''}
+        currentCap={grantEditingCap?.monthlySpendCap ?? null}
+        spentCredits={grantEditingCap?.monthSpentCredits ?? 0}
+        saving={setSpendCap.isPending}
+        onSave={handleSaveCap}
+      />
     </Box>
   );
 };

@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
 import type { AuthenticatedApiClient } from '@bike4mind/client-auth';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { userTypedText } from './typedUserText';
 import { ChatService } from './ChatService';
 import { SessionStore } from './SessionStore';
 import { MessageQueue } from './MessageQueue';
@@ -54,7 +55,12 @@ describe('ChatService /loop', () => {
           : null,
       getEnvironmentUrl: () => 'http://localhost:3000',
       queue: new MessageQueue(() => undefined),
-      skills: { get: getSkill, forModel: async () => [], dispose: vi.fn() } as unknown as SkillCatalog,
+      skills: {
+        get: getSkill,
+        forModel: async () => [],
+        readableDirectories: async () => [],
+        dispose: vi.fn(),
+      } as unknown as SkillCatalog,
       emit: () => undefined,
     });
     id = (await service.createSession()).id;
@@ -91,6 +97,15 @@ describe('ChatService /loop', () => {
     expect(
       (await store.get(id))?.messages.filter(message => message.role === 'user').map(message => message.content)
     ).toEqual(['check the job', 'check the job']);
+  });
+
+  it('stores a loop prompt as text nobody typed', async () => {
+    expect((await service.loopCommand(id, '30s check the job')).ok).toBe(true);
+    await waitForPosts(1);
+    const user = (await store.get(id))?.messages.filter(message => message.role === 'user') ?? [];
+    expect(user.map(message => message.typedText)).toEqual([undefined]);
+    expect(await userTypedText(store, id)).toEqual([]);
+    await finish();
   });
 
   it('starts no run after its --until end time and ends with a notice', async () => {
@@ -368,7 +383,12 @@ describe('loopTool', () => {
         access: { list: async () => [] } as unknown as AccessStore,
         approvals,
         queue: new MessageQueue(() => undefined),
-        skills: { get: getSkill, forModel: async () => [], dispose: vi.fn() } as unknown as SkillCatalog,
+        skills: {
+          get: getSkill,
+          forModel: async () => [],
+          readableDirectories: async () => [],
+          dispose: vi.fn(),
+        } as unknown as SkillCatalog,
         logger: { debug: vi.fn(), warn: vi.fn() },
         getApiClient: () =>
           ({

@@ -1,7 +1,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/react';
 import { QaTestWrapper } from './testTheme';
-import RunDetail from './RunDetail';
+import RunDetail, { suiteChip } from './RunDetail';
 import type { QaRunDetail, QaTestView } from '@client/app/hooks/data/qaStatus';
 
 const detail = (o: Partial<QaRunDetail> = {}): QaRunDetail => ({
@@ -280,5 +280,29 @@ describe('RunDetail', () => {
   it('does not show the imported note for a CI run', () => {
     render(<RunDetail detail={detail()} onOpenTest={vi.fn()} />, { wrapper: QaTestWrapper });
     expect(screen.queryByTestId('qa-run-backfill-note')).toBeNull();
+  });
+});
+
+describe('suiteChip', () => {
+  const suite = { name: 'Tutorial Basics', passed: 0, ran: 0, notRun: 0 };
+
+  it('greys out a spec whose tests were all skipped', () => {
+    expect(suiteChip({ ...suite, skipped: 2 })).toEqual({ color: 'neutral', label: 'Tutorial Basics: 2 skipped' });
+  });
+
+  it('keeps a full pass green and notes skipped tests beside it', () => {
+    expect(suiteChip({ ...suite, name: 'Auth', passed: 8, ran: 8, skipped: 1 })).toEqual({
+      color: 'success',
+      label: 'Auth 8/8, 1 skipped',
+    });
+    expect(suiteChip({ ...suite, name: 'Mfa', passed: 9, ran: 9 })).toEqual({ color: 'success', label: 'Mfa 9/9' });
+  });
+
+  it('marks failures red and tests that did not run amber', () => {
+    expect(suiteChip({ ...suite, name: 'Profile', passed: 13, ran: 14 }).color).toBe('danger');
+    expect(suiteChip({ ...suite, name: 'Data Lake', notRun: 1 })).toEqual({
+      color: 'warning',
+      label: 'Data Lake: 1 did not run',
+    });
   });
 });

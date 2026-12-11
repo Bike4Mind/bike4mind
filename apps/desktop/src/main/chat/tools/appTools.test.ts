@@ -184,8 +184,8 @@ describe('app tools', () => {
 
   it('stops Full access and allow rules too, as an unsandboxed bash_background does', async () => {
     const prompt = await ask('app_launch', { command: 'pnpm dev' });
-    // askInFull is what autoApproves checks before 'full' runs a call; the sandbox-escape code is
-    // what keeps a matching allow rule from running it (ChatService's rule check).
+    // The `escape` effect is what the decision kernel (permissions/decide.ts) reads: no allow rule
+    // covers it, and Approve for me asks for it.
     expect(prompt).toMatchObject({
       askInFull: true,
       reasonCodes: ['sandbox-escape'],

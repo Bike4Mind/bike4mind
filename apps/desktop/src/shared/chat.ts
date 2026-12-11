@@ -486,11 +486,6 @@ export interface ChatApprovalAnswer {
   project?: boolean;
   /** With decision 'deny': what the user typed for the agent to do instead. Main trims and caps it. */
   note?: string;
-  /**
-   * Set by a batched card on every answer one footer click sent, the same id on each, so the
-   * answers from one click can be told apart from separate clicks.
-   */
-  batch?: string;
 }
 
 /**
@@ -990,6 +985,12 @@ export interface ChatMessage {
    * a session mention in it must not open another project to session_read (ChatService.knownTo).
    */
   seed?: true;
+  /**
+   * What the person typed in this app's composer, without any quote above it; set only by the user-message
+   * build in ChatService.acceptTurn. A named site is read from this alone, so a message stored without it
+   * names none.
+   */
+  typedText?: string;
   /**
    * What the THREAD shows in place of `content`, on messages the app wrote rather than either
    * speaker.
@@ -1554,6 +1555,20 @@ export interface ShellSandboxSetting {
   available: boolean;
 }
 
+export type SandboxNetworkListScope = 'user' | 'project';
+
+/** The Settings > Sandbox network section: the shipped defaults (read-only) and the user's additions. */
+export interface SandboxNetworkSettings {
+  /** The `sandboxNetwork` preference: the user's choice, else on in prerelease builds and off on stable. */
+  enabled: boolean;
+  explicit: boolean;
+  defaults: string[];
+  /** Hosts added for every project. */
+  user: string[];
+  /** Hosts added for one project, keyed by its path. */
+  projects: { project: string; hosts: string[] }[];
+}
+
 /**
  * What a Code session is grounded in, once the user has chosen it.
  *
@@ -2057,6 +2072,12 @@ export interface SendMessageRequest {
    * e.g. the part a point-and-edit request in the 3D pane is about.
    */
   notes?: string[];
+  /**
+   * What the person typed in the composer, without any quote above it. Sent only where a person typed the
+   * text and pressed send; absent, the stored message counts as nothing the person typed (a named signed-in
+   * site is read from it). Never set by app-written prompts, replays, edits or regenerates.
+   */
+  typedText?: string;
 }
 
 /**
@@ -2083,6 +2104,8 @@ export interface ChatQueuedMessage {
   /** Descriptors whose bytes are already on disk; they are held back from pruning while queued. */
   attachments?: ChatAttachment[];
   queuedAt: string;
+  /** The composer's own words in this entry, when every line of it came from the composer. */
+  typedText?: string;
   /**
    * Set when another conversation sent this rather than the user typing it. A relay never
    * merges with what the user is typing and never goes back to their composer; see

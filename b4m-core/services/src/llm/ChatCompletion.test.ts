@@ -107,6 +107,7 @@ import type { MusicToolConfig } from './tools/implementation/musicGeneration';
 import { SYSTEM_PROMPT_PRIORITY, TURN_CONTEXT_END, TURN_CONTEXT_HEADER } from './systemPromptSources';
 import { SkillsFeature } from './features/SkillsFeature';
 import { LakeMemoryFeature, KnowledgeRetrievalFeature } from './ChatCompletionFeatures';
+import { monthlySpendPeriod } from '@bike4mind/common';
 import type { ISkill, IDataLakeDocument, IUserDocument } from '@bike4mind/common';
 import { runWithFakeTimers } from './__tests__/helpers/fakeTimers';
 import { INCOMPLETE_ANSWER_NOTICE, TRUNCATED_ANSWER_NOTICE } from './earlyStopStamp';
@@ -123,7 +124,9 @@ import { applyModerationHit } from '../userService/moderationPolicy';
 vi.mock('../userService/moderationPolicy', async importOriginal => {
   const actual = await importOriginal<typeof import('../userService/moderationPolicy')>();
   return {
-    applyModerationHit: vi.fn().mockResolvedValue({ hitsInWindow: 1, status: 'active', transitionedTo: null }),
+    applyModerationHit: vi
+      .fn()
+      .mockResolvedValue({ hitsInWindow: 1, status: 'active', transitionedTo: null, firstUnreviewedWelfareHit: false }),
     MODERATION_POLICY: {},
     moderationThrottleKey: vi.fn(),
     // Real: the alert decision is pure, and these tests assert which hits raise one.
@@ -3857,10 +3860,10 @@ describe('ChatCompletionProcess', () => {
             model: RESEARCH_MODEL,
             success: true,
             response: 'Answer complete',
-            streamedChars: 'Answer complete'.length,
             completionInfo: undefined,
           },
         ]);
+        expect(mockQuest.researchModeResults[0]).not.toHaveProperty('streamedChars');
       });
 
       it('sends the relocated per-turn context to each configuration', async () => {
@@ -6542,6 +6545,37 @@ describe('ChatCompletionProcess', () => {
         });
 
         expect(mockQuest.errorCode).toBe('spend_frozen');
+      });
+
+      it('settles the quest as spend_cap_exceeded for a key at its monthly cap, with no hold and no provider call', async () => {
+        const { complete } = reservationOrgSetup();
+        fundedOrg();
+        mockQuest.sessionId = 'session1';
+        mockDb.users.incrementCredits = vi.fn();
+        mockDb.keySpend = {
+          userApiKeys: {
+            findSpendState: vi.fn().mockResolvedValue({
+              name: 'k',
+              userId: 'user1',
+              monthlySpendCap: 1,
+              monthSpend: { period: monthlySpendPeriod(new Date()), credits: 5 },
+            }),
+            incrementSpend: vi.fn(),
+          },
+          oauthGrants: { findSpendState: vi.fn(), incrementMonthlySpend: vi.fn() },
+        };
+
+        await service.process({
+          body: { ...reservationBody(), authOrigin: 'apiKey', apiKeyId: 'key-1' },
+          logger: mockLogger,
+        });
+
+        expect(mockDb.keySpend.userApiKeys.findSpendState).toHaveBeenCalledWith('key-1');
+        expect(mockQuest.type).toBe('error');
+        expect(mockQuest.errorCode).toBe('spend_cap_exceeded');
+        expect(mockDb.organizations.incrementCredits).not.toHaveBeenCalled();
+        expect(mockDb.users.incrementCredits).not.toHaveBeenCalled();
+        expect(complete).not.toHaveBeenCalled();
       });
 
       it('propagates a freeze lookup failure instead of treating the subject as unfrozen', async () => {
@@ -16818,6 +16852,7 @@ describe('prompt moderation', () => {
         action: 'suspend_pending',
         status: 'suspend_pending',
         transitionedTo: 'suspend_pending',
+        firstUnreviewedWelfareHit: false,
       });
       const notify = vi.fn().mockResolvedValue(undefined);
       service.notifyModerationEscalation = notify;

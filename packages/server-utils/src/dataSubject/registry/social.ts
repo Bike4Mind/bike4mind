@@ -105,6 +105,30 @@ export const socialHolders = {
     kind: 'noUserData',
     note: 'Platform announcement content and view/agree counters; no per-person data.',
   },
+  OrgFeedbackSummaryAttempt: {
+    kind: 'holder',
+    beforeErasure: ['purgeOrgFeedbackSummaryAttempts'],
+    references: [
+      {
+        path: 'requestedBy',
+        matchBy: 'userId',
+        action: 'anonymize',
+        alsoRedact: ['organizationId', 'summaryJobId', 'requestId', 'outcome', 'dispatchToken'],
+      },
+    ],
+    secretPaths: ['outcome', 'dispatchToken'],
+  },
+  OrgFeedbackSummaryResult: {
+    kind: 'viaParent',
+    parent: 'OrgFeedbackSummaryAttempt',
+    foreignKey: '_id',
+    deleteWhenParentAnonymized: true,
+    secretPaths: ['outcome'],
+  },
+  OrgFeedbackSummarySubjectFence: {
+    kind: 'pseudonymous',
+    note: 'Irreversible hashed subject fence prevents recording recovery from restoring erased identities.',
+  },
   OrgFeedbackSummaryJob: {
     kind: 'holder',
     references: [{ path: 'requestedBy', matchBy: 'userId', action: 'anonymize' }],

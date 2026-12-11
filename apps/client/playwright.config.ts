@@ -81,6 +81,13 @@ const specProjects: readonly SpecProject[] = [
     testMatch: /(?:^|\/)search\.spec\.ts$/,
     auth: './e2e/.auth/search-user.json',
   },
+  // Seeds its chats through the API; one test sends a single cheap prompt, so it keeps the warmup.
+  {
+    name: 'chat-history',
+    setupMatch: /(?:^|\/)chat-history\.setup\.ts$/,
+    testMatch: /(?:^|\/)chat-history\.spec\.ts$/,
+    auth: './e2e/.auth/chat-history-user.json',
+  },
   {
     name: 'data-lake',
     setupMatch: /(?:^|\/)data-lake\.setup\.ts$/,
@@ -319,6 +326,7 @@ const config = defineConfig({
         /(?:^|\/)admin-approvals\.spec\.ts$/,
         /(?:^|\/)admin-tutorials\.spec\.ts$/,
         /(?:^|\/)oauth-logout\.spec\.ts$/,
+        /(?:^|\/)oauth-authorize\.spec\.ts$/,
         /(?:^|\/)admin-oauth-client-roles\.spec\.ts$/,
       ],
     },

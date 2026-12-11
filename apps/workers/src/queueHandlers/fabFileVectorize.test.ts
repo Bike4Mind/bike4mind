@@ -1844,6 +1844,22 @@ describe('fabFileVectorize handler - credit billing outside a data lake', () => 
     expect(h.reservationSettle).toHaveBeenCalledWith(1, expect.objectContaining({ apiKeyId: 'key-1' }));
   });
 
+  it('passes the uploading API key to the reserve so its spend freeze and monthly cap gate the indexing', async () => {
+    h.findAccessibleById.mockResolvedValue({ ...unvectorizedFile(undefined), apiKeyId: 'key-1' });
+
+    await dispatch(makeEvent(payload), {} as never, mockLogger);
+
+    expect(h.reserveRequestCredits).toHaveBeenCalledWith(
+      expect.objectContaining({ spendFreezeApiKey: { keyId: 'key-1' } })
+    );
+  });
+
+  it('passes no spend-freeze API key to the reserve for a JWT upload', async () => {
+    await dispatch(makeEvent(payload), {} as never, mockLogger);
+
+    expect(h.reserveRequestCredits.mock.calls[0][0]).not.toHaveProperty('spendFreezeApiKey');
+  });
+
   it('attributes no API key to the indexing charge of a JWT upload', async () => {
     await dispatch(makeEvent(payload), {} as never, mockLogger);
 

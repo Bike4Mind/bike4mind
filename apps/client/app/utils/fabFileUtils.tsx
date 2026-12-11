@@ -104,8 +104,9 @@ export async function extractTextFromFile(
       // load; PdfViewer.tsx passes an explicit worker port so that global cannot hijack it.
       const { getDocumentProxy, extractText } = await import('unpdf');
       const pdf = await getDocumentProxy(new Uint8Array(Buffer.from(arrayBuffer)));
-      const { text } = await extractText(pdf, { mergePages: true });
-      content = text as string; // Text should be a string due to mergePages: true
+      // mergePages would collapse all whitespace, erasing the line breaks pdf.js reports.
+      const { text } = await extractText(pdf);
+      content = text.join('\n\n');
       break;
     }
     case SupportedFabFileMimeTypes.DOCX:

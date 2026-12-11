@@ -53,6 +53,8 @@ export * from './setLakeVisibility';
 export * from './listDataLakes';
 export * from './describeLakeForViewer';
 export * from './listLakeFeed';
+export * from './renderLakeDigestEmail';
+export * from './runLakeDigest';
 export * from './redactLakeForActor';
 export * from './browsePublicDataLakes';
 export * from './archiveDataLake';

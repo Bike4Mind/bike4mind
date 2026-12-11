@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import {
   Alert,
   Box,
@@ -53,11 +53,23 @@ const DelegatedBulkSend = () => {
   const [results, setResults] = useState<DelegatedSendResult[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const selectedPackage = useSelectedGrantPackage(packageId);
+  const hintId = useId();
 
   const emails = parseEmails(emailText);
   const landingInvalid = landingPath.trim() !== '' && sanitizeLandingPath(landingPath.trim()) === null;
   const tooMany = emails.length > MAX_DELEGATED_ADMIN_SEND;
   const canSend = !!packageId && emails.length > 0 && !tooMany && !landingInvalid;
+  const blockedHint = !packageId
+    ? 'Choose a package'
+    : emails.length === 0
+      ? 'Add at least one address'
+      : tooMany
+        ? `Too many addresses: ${emails.length} entered, the limit is ${MAX_DELEGATED_ADMIN_SEND}`
+        : landingInvalid
+          ? 'Fix the landing path'
+          : null;
+  // A successful send clears the addresses; its results, not a blocked hint, explain the disabled button.
+  const showHint = !canSend && !send.isPending && !!blockedHint && !(results && emails.length === 0);
 
   const handleSend = async () => {
     if (!packageId || !canSend) return;
@@ -85,6 +97,7 @@ const DelegatedBulkSend = () => {
         onChange={setPackageId}
         disabled={send.isPending}
         testId="bulk-invite-send-package-select"
+        required
         helperText="Invitees get this package when they register with the invite."
       />
       <UserSelector
@@ -120,11 +133,17 @@ const DelegatedBulkSend = () => {
             : `${emails.length} valid address${emails.length === 1 ? '' : 'es'}. Separate with commas, spaces or new lines.`}
         </FormHelperText>
       </FormControl>
-      <Stack direction="row" justifyContent="flex-end">
+      <Stack direction="row" justifyContent="flex-end" alignItems="center" gap={1.5}>
+        {showHint && (
+          <Typography id={hintId} level="body-sm" data-testid="bulk-invite-send-blocked-hint">
+            {blockedHint}
+          </Typography>
+        )}
         <Button
           startDecorator={<SendIcon />}
           loading={send.isPending}
           disabled={!canSend}
+          aria-describedby={showHint ? hintId : undefined}
           onClick={() => void handleSend()}
           data-testid="bulk-invite-send-invites-btn"
         >

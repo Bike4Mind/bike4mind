@@ -173,6 +173,32 @@ describe('Approve for me and Full access', () => {
   });
 });
 
+describe('a signed-in site the user named', () => {
+  it('runs acting on it in Approve for me only, and not past the repeat-call guard', () => {
+    const named = [part(['identity'])];
+    expect(run(named, { namedSite: true }).parts[0]).toMatchObject({ verdict: 'allow', step: 'named-site' });
+    expect(run(named, { namedSite: true, mode: 'ask' }).verdict).toBe('ask');
+    expect(run(named, { namedSite: true, looping: true }).parts[0]).toMatchObject({ verdict: 'ask', step: 'loop' });
+    expect(run(named).verdict).toBe('ask');
+  });
+
+  it('waives nothing on a part that carries another guarded effect beside it', () => {
+    for (const other of ['write-outside', 'guarded', 'remote-write', 'secret-read'] as const) {
+      const decision = run([part(['identity', other])], { namedSite: true });
+      expect(decision.verdict, other).toBe('ask');
+      expect(decision.parts[0].step, other).not.toBe('named-site');
+    }
+  });
+
+  it('still asks for another part of the same call that the waiver does not reach', () => {
+    const decision = run([part(['identity']), part(['escape'], { kind: 'call' })], { namedSite: true });
+    expect(decision.parts.map(item => [item.verdict, item.step])).toEqual([
+      ['allow', 'named-site'],
+      ['ask', 'mode'],
+    ]);
+  });
+});
+
 describe('combining parts', () => {
   it('decides a part by its least allowed effect', () => {
     expect(run([part(['write', 'escape'], { rule: allow })]).parts[0]).toMatchObject({

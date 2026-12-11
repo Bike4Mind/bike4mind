@@ -379,6 +379,8 @@ apps/client/pages/api/elabs/voice/[id]/index.ts
 apps/client/pages/api/elabs/voice/[id]/set-active.ts
 apps/client/pages/api/elabs/voice/index.ts
 apps/client/pages/api/email/cancel-change.ts
+apps/client/pages/api/email/lake-digest/preferences.ts # unauthenticated email-link route, HMAC token in the body
+apps/client/pages/api/email/lake-digest/unsubscribe.ts # unauthenticated email-link route, HMAC token in the body
 apps/client/pages/api/email/resend-verification.ts
 apps/client/pages/api/email/send-verification.ts
 apps/client/pages/api/email/send.ts
@@ -530,6 +532,7 @@ apps/client/pages/api/notebooks/export.ts
 apps/client/pages/api/notebooks/import.ts
 apps/client/pages/api/notebooks/import/upload.ts
 apps/client/pages/api/oauth/ai-token.ts
+apps/client/pages/api/oauth/authorization-server.ts  # public RFC 8414 metadata (auth: false), fetched by MCP clients before sign-in
 apps/client/pages/api/oauth/code.ts
 apps/client/pages/api/oauth/device/initiate.ts
 apps/client/pages/api/oauth/device/token.ts
@@ -538,6 +541,7 @@ apps/client/pages/api/oauth/end-session.ts  # deliberately unauthenticated (auth
 apps/client/pages/api/oauth/federated-admin.ts
 apps/client/pages/api/oauth/jwks.ts
 apps/client/pages/api/oauth/openid-configuration.ts
+apps/client/pages/api/oauth/protected-resource.ts  # public RFC 9728 metadata (auth: false), named by the /mcp 401 challenge
 apps/client/pages/api/oauth/refresh.ts
 apps/client/pages/api/oauth/token.ts
 apps/client/pages/api/oauth/userinfo.ts
@@ -731,6 +735,7 @@ apps/client/pages/api/test/admin-approval.ts  # deliberately unauthenticated (au
 apps/client/pages/api/test/cleanup.ts
 apps/client/pages/api/test/create-user.ts
 apps/client/pages/api/test/expire-account-deletion.ts  # deliberately unauthenticated (auth: false) like the other api/test routes: E2E stages only, gated by the x-e2e-cleanup-secret header and -e2e@test.com emails
+apps/client/pages/api/test/grant-packages.ts  # deliberately unauthenticated (auth: false) like the other api/test routes: E2E stages only, gated by the x-e2e-cleanup-secret header, deletes only E2E-named packages created by -e2e@test.com users
 apps/client/pages/api/test/mfa-code.ts  # deliberately unauthenticated (auth: false) like the other api/test routes: E2E stages only, gated by the x-e2e-cleanup-secret header and -e2e@test.com emails
 apps/client/pages/api/test/otc-code.ts
 apps/client/pages/api/test/preview-sleep.ts  # deliberately unauthenticated (auth: false) like the other api/test routes: E2E preview stages only, gated by the x-e2e-cleanup-secret header, rate limited, takes no caller input

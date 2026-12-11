@@ -2,6 +2,8 @@ import { mkdtemp, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { decideCall } from '../permissions/decideCall';
+import type { PermissionSubject } from '../permissions/rules';
 import { hardFloor } from '../permissions/hardFloor';
 import { shellApproval } from './shellTools';
 import type { ToolContext } from './types';
@@ -56,6 +58,31 @@ describe('hard floor on a command the scan cannot read', () => {
   ])('holds %j padded past the scan limit', async (command, code) => {
     expect(await stops(`${PADDING}${command}`)).toContain(code);
   });
+
+  it.each(['git push \\\n--force origin main', 'npm \\\npublish', 'env | sort'])(
+    'holds %j padded past the scan limit at the floor, so every mode asks',
+    async command => {
+      const padded = `${PADDING}${command}`;
+      const prompt = await shellApproval('bash_execute', { command: padded }, context);
+      for (const mode of ['ask', 'auto', 'full'] as const) {
+        const { decision, parts } = decideCall({
+          name: 'bash_execute',
+          prompt,
+          subject: { tool: 'bash_execute' } as unknown as PermissionSubject,
+          rules: undefined,
+          command: padded,
+          mode,
+          looping: false,
+          sessionId: 's',
+        });
+        expect(decision.verdict, mode).toBe('ask');
+        expect(
+          parts.some(part => part.effects.includes('protected')),
+          mode
+        ).toBe(true);
+      }
+    }
+  );
 
   it('leaves a padded command with no floor part, or a delete inside the project, to the mode', async () => {
     expect(await stops(`${PADDING}git status`)).toEqual([]);

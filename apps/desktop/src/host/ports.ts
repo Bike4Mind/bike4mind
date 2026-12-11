@@ -14,6 +14,8 @@ export type HostEnvironment = {
   homeDirectory: string;
   appName: string;
   platform: NodeJS.Platform;
+  /** A prerelease build: the default for the sandbox network preference. */
+  prerelease?: boolean;
 };
 
 /**

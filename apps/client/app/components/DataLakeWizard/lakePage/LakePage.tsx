@@ -12,6 +12,7 @@ import LakeFollowButton from '@client/app/components/datalake/LakeFollowButton';
 import { isBuiltInLake, lakeVisibilityLabel } from '@client/app/components/datalake/lakeVisibility';
 import DataLakeViewer from '../DataLakeViewer';
 import { DataLakeProposalsPanel } from '../DataLakeProposalsPanel';
+import LakeDigestMenu from './LakeDigestMenu';
 import { toEditableLake } from './toEditableLake';
 import { STATUS_LABEL } from '../LakeConfigHistorySection';
 import { LAKE_PAGE_TAB_LABELS, type LakePageTab, type LakeSettingsSheetTab } from './lakePageSearch';
@@ -55,7 +56,10 @@ export default function LakePage({
   } = useAdminSettingsCache();
   const settingsReady = !settingsLoading && (authedSettingsLoaded || !!settingsError);
   const lakesEnabled = settingsReady && isFeatureEnabled('EnableDataLakes');
-  const { EnableLakeFollow: followEnabled } = useFeatureFlags(['EnableLakeFollow']);
+  const { EnableLakeFollow: followEnabled, EnableLakeDigest: digestEnabled } = useFeatureFlags([
+    'EnableLakeFollow',
+    'EnableLakeDigest',
+  ]);
 
   const lakeQuery = useGetDataLake(lakeId, lakesEnabled);
   const lake = lakeQuery.data;
@@ -128,6 +132,7 @@ export default function LakePage({
   }
 
   const { viewer } = lake;
+  const showDigest = digestEnabled && (lake.status ?? 'active') === 'active' && !isBuiltInLake(lake);
   const showFollow = followEnabled && !canManage && !viewer.isOwn && !!lake.isPublic;
 
   return (
@@ -162,6 +167,7 @@ export default function LakePage({
             Start chat
           </StartLakeChatButton>
           {showFollow && <LakeFollowButton lakeId={lake.id} lakeName={lake.name} isFollowed={!!viewer.isFollowed} />}
+          {showDigest && <LakeDigestMenu lakeId={lake.id} lakeName={lake.name} />}
           {canManage && editableLake && (
             <Button
               size="sm"

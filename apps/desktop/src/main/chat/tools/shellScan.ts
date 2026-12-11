@@ -173,6 +173,8 @@ export interface ShellScan {
    * check across parts, or any part that runs after a directory change the scan lost. No part is then coverable.
    */
   unreadScript?: true;
+  /** A command has words written after one of its redirects (`git push > /dev/null --force`); it asks every time. */
+  argumentsAfterRedirect?: true;
   /** Set when the script exports or rebinds an environment variable every later part inherits, so its parts are not decided one by one. */
   setsEnvironment?: true;
   /** A `git config` key the script sets that makes git run a program, such as `core.fsmonitor`. */
@@ -432,6 +434,26 @@ function writesFile(node: Node): boolean {
   if (!target || target.type === 'number') return false;
   const text = unquote(target.text);
   return !HARMLESS_REDIRECT_TARGETS.has(text) && !text.startsWith('&') && text !== '-';
+}
+
+/** The statement a redirect on `body` is opened for: the last of an `&&`/`||` list, on which tree-sitter hangs it whole. */
+function redirectedStatement(body: Node): Node {
+  let at = body;
+  while (at.type === 'list') {
+    const last = at.namedChildren.filter((child): child is Node => child !== null && child.type !== 'comment').at(-1);
+    if (!last) break;
+    at = last;
+  }
+  return at;
+}
+
+/** The simple command a redirect on `statement` feeds: the statement itself, or a pipeline's last command. */
+function redirectedCommand(statement: Node): Node | null {
+  const last =
+    statement.type === 'pipeline'
+      ? statement.namedChildren.filter((child): child is Node => child !== null && child.type !== 'comment').at(-1)
+      : statement;
+  return last?.type === 'command' ? last : null;
 }
 
 /** A write can sit inside a heredoc redirect: `cat <<'EOF' >> .git/config` nests it one level down. */
@@ -6363,6 +6385,34 @@ async function readsOnlyShellString(run: string, args: readonly string[]): Promi
   }
 }
 
+/** Redirect operators that close a descriptor (`3>&-`, `<&-`): the `-` is part of the operator, so they take no target word. */
+const CLOSING_REDIRECT_OPERATORS = new Set(['>&-', '<&-']);
+
+/**
+ * Whether a redirect holds words after its target (`> f --force`, `3>&- --force`, `<<EOF -n`), which bash
+ * runs as arguments. The parser files every such word as another `destination` of the redirect.
+ */
+function holdsWordsAfterTarget(redirect: Node): boolean {
+  if (redirect.type === 'heredoc_redirect') return redirect.childrenForFieldName('argument').length > 0;
+  if (redirect.type !== 'file_redirect') return false;
+  const closes = redirect.children.some(
+    child => child !== null && !child.isNamed && CLOSING_REDIRECT_OPERATORS.has(child.type)
+  );
+  return redirect.childrenForFieldName('destination').length > (closes ? 0 : 1);
+}
+
+/** The redirected statement around `node` one of whose redirects holds words after its target, if any. */
+function statementWithWordsAfterRedirect(node: Node): Node | null {
+  for (let at: Node | null = node.parent; at; at = at.parent) {
+    if (at.type !== 'redirected_statement') continue;
+    const body = at.childForFieldName('body');
+    if (at.namedChildren.some(child => child !== null && child.id !== body?.id && holdsWordsAfterTarget(child))) {
+      return at;
+    }
+  }
+  return null;
+}
+
 /** Options handing an interpreter (named without a version suffix) its code inline: `python3 -c`, `node -e`, `perl -pe`. */
 const INLINE_CODE_OPTIONS = new Map<string, RegExp>([
   ['python', /^-[A-Za-z]*c/],
@@ -7298,7 +7348,7 @@ export async function scanShell(
      * failed mktemp may have left the name empty, so `"$tmp/x"` would name `/x`.
      */
     const tempBindings = new Map<string, number>();
-    // Plain top-level `NAME=literal` assignments, bound in walk order so only later words see them.
+    // Plain top-level `NAME=value` assignments (bindLiteral), bound in walk order so only later words see them.
     const literalBindings = new Map<string, string>();
     // Variables set from a substitution that only reads from GitHub (readsGitHubHere): how many such sets the walk has
     // passed, and whether one may hold a value whose unquoted use bash splits or globs.
@@ -7440,6 +7490,8 @@ export async function scanShell(
     const sends: ShellScan['sends'] = [];
     let setsEnvironment = false;
     const writtenCommands = new Set<number>();
+    // A list's or pipeline's command that a write redirect on the whole statement feeds, with that redirect's text.
+    const redirectedWords = new Map<number, string>();
     const writes = new Set<string>();
     const writtenTrees = new Set<string>();
     // Commands that write, or may change what git or a walk lists, in the order read; see `trusted`.
@@ -9410,16 +9462,24 @@ export async function scanShell(
         !runsOpaqueScript(name, wrappedRest);
       // Exact rules must name the unsafe syntax too: dropping an assignment or output redirect
       // would let `Bash(git status)` cover `GIT_CONFIG_PARAMETERS=... git status` or a file write.
-      const original = node.parent?.type === 'redirected_statement' ? node.parent.text : node.text;
+      const original =
+        node.parent?.type === 'redirected_statement' ? node.parent.text : (redirectedWords.get(node.id) ?? node.text);
       const expandedText = expanded === null ? '' : commandTokens(expanded).join(' ');
+      // A statement with words after a redirect target is not coverable, and rules match its whole text.
+      const trailing = statementWithWordsAfterRedirect(node);
       const entry: ShellCommand = {
         text: normalised.join(' '),
         ...(expandedText !== '' && expandedText !== normalised.join(' ') ? { expanded: expandedText } : {}),
         always: `${arityPrefix(normalised).join(' ')} *`,
-        coverable,
+        coverable: coverable && !trailing,
         // A harmless assignment stays in `words` so a deny or ask rule naming it still matches.
-        words: coverable ? [...assignments.map(child => child?.text ?? ''), ...tokens].join(' ') : original,
+        words: trailing
+          ? trailing.text
+          : coverable
+            ? [...assignments.map(child => child?.text ?? ''), ...tokens].join(' ')
+            : original,
         ...(opaque ? { opaque } : {}),
+        ...(trailing ? { unread: true as const } : {}),
       };
       commands.push(entry);
       entries.set(node.id, { entry, original });
@@ -10172,9 +10232,31 @@ export async function scanShell(
     };
 
     /**
+     * What an assignment value made only of literal text, `$PWD`/`${PWD}` and variables bound earlier (literalBindings)
+     * is, as one plain word; null for anything else (substitution, tilde, glob, another expansion, a temp-file name).
+     */
+    const composedValue = (text: string): string | null => {
+      if (!/^[\w./+@${}-]+$/.test(text) || !text.includes('$')) return null;
+      // Bash does not brace-expand an assignment value, so a brace is allowed only inside `${NAME}`.
+      const names = [...text.matchAll(/\$(?:\{([A-Za-z_]\w*)\}|([A-Za-z_]\w*))/g)].map(
+        found => found[1] ?? found[2] ?? ''
+      );
+      if (/[{}]/.test(text.replace(/\$\{[A-Za-z_]\w*\}/g, ''))) return null;
+      // Only PWD and names bound earlier in this command; HOME, OLDPWD, `_` and the rest stay unknown.
+      if (names.some(name => name !== 'PWD' && !literalBindings.has(name))) return null;
+      for (const name of tempBindings.keys()) if (names.includes(name)) return null;
+      const resolved = operandWords(text, scope());
+      const [word] = resolved ?? [];
+      if (resolved?.length !== 1 || word === undefined || word.expandAt !== null || word.glob.includes(true))
+        return null;
+      return LITERAL_VALUE.test(word.text) ? word.text : null;
+    };
+
+    /**
      * Binds a top-level `NAME=VALUE` the script sets nowhere else, so a later `$NAME/x` reads as the path bash
-     * builds: a literal, a fresh temp file from mktemp (makesTempFile), names a lister prints (substitutionLister),
-     * or a line number (printsLineNumbers). A set the scan cannot pin (any other value, a second or conditional set,
+     * builds: a literal, a value built from literal text, `$PWD` and earlier bindings (composedValue), a fresh temp
+     * file from mktemp (makesTempFile), names a lister prints (substitutionLister), or a line number
+     * (printsLineNumbers). A set the scan cannot pin (any other value, a second or conditional set,
      * a subshell, unset, eval, sourcing, IFS) stays unbound, so a word using it stays unread.
      */
     const bindLiteral = (node: Node): void => {
@@ -10188,6 +10270,11 @@ export async function scanShell(
       if (sets.length !== 1 || sets[0]?.uncertainOrder || sets[0]?.prefixOf !== undefined) return;
       if (LITERAL_VALUE.test(value.text)) {
         literalBindings.set(name.text, value.text);
+        return;
+      }
+      const composed = composedValue(value.text);
+      if (composed !== null) {
+        literalBindings.set(name.text, composed);
         return;
       }
       const [quoted] = value.type === 'string' ? value.namedChildren : [];
@@ -10447,26 +10534,44 @@ export async function scanShell(
       for (const child of node.children) if (child) await visit(child);
     };
 
+    // Where bash stood as each `&&`/`||` list member started, for the redirect tree-sitter hangs on the whole list.
+    const statementStarts = new Map<number, Place>();
+
     /**
      * A statement with redirects. The parser hangs `a && b > f` off the whole list, but bash opens `f` for `b`,
      * where the list succeeds; true, as for visitList, when a failure could leave bash somewhere else.
      */
     const visitRedirected = async (node: Node): Promise<boolean> => {
+      const body = node.childForFieldName('body');
+      const receiver = body ? redirectedStatement(body) : null;
       if (hasWriteRedirect(node)) {
-        const body = node.childForFieldName('body');
-        if (body?.type === 'command') {
-          writtenCommands.add(body.id);
-        } else {
-          commands.push({ text: node.text, always: node.text, coverable: false, words: node.text });
-        }
+        readOnly = false;
+        const command = receiver ? redirectedCommand(receiver) : null;
+        if (command) {
+          writtenCommands.add(command.id);
+          const redirects = node.namedChildren.filter(
+            (child): child is Node => child !== null && child.id !== body?.id && child.type.endsWith('redirect')
+          );
+          redirectedWords.set(command.id, [command.text, ...redirects.map(child => child.text)].join(' '));
+        } else commands.push({ text: node.text, always: node.text, coverable: false, words: node.text });
       }
       const before = unreadOperands;
       let uncertain = false;
+      // Bash opens the redirects as the receiving statement starts, so they resolve from where it started.
+      let opened = body?.type === 'list' ? null : snapshot();
       unreadOwners++;
       try {
         for (const child of node.children) {
-          if (child?.type === 'list') uncertain = (await visitList(child)) || uncertain;
-          else if (child) await visit(child);
+          if (!child) continue;
+          if (child.type === 'list') {
+            uncertain = (await visitList(child)) || uncertain;
+            opened = (receiver && statementStarts.get(receiver.id)) ?? null;
+          } else if (child.id !== body?.id && child.type.endsWith('redirect') && opened) {
+            const after = snapshot();
+            restore(opened);
+            await visit(child);
+            restore(after);
+          } else await visit(child);
         }
       } finally {
         unreadOwners--;
@@ -10492,6 +10597,7 @@ export async function scanShell(
       }
       const statement = async (child: Node): Promise<boolean> => {
         if (child.type === 'list') return visitList(child);
+        statementStarts.set(child.id, snapshot());
         listMembers.add(child.id);
         if (child.type === 'redirected_statement') return visitRedirected(child);
         await visit(child);
@@ -10589,6 +10695,10 @@ export async function scanShell(
     }
     if (homeGuessed) return null;
     const unreadScript = unreadOperands > claimedUnread || (unreadOperands > 0 && ranLost);
+    // Anywhere in the script, whatever statement it is on.
+    const argumentsAfterRedirect = tree.rootNode
+      .descendantsOfType(['file_redirect', 'heredoc_redirect'])
+      .some(redirect => redirect !== null && holdsWordsAfterTarget(redirect));
     if (unreadScript) {
       for (const entry of commands) {
         entry.coverable = false;
@@ -10615,6 +10725,7 @@ export async function scanShell(
       writtenPlaces: [...writtenPlaces],
       ...(unreadOperands > 0 ? { unread: true as const } : {}),
       ...(unreadScript ? { unreadScript: true as const } : {}),
+      ...(argumentsAfterRedirect ? { argumentsAfterRedirect: true as const } : {}),
       ...(setsEnvironment ? { setsEnvironment: true as const } : {}),
       ...(gitProgram ? { gitProgram } : {}),
       ...(pathUnplaced ? { gitPathUnplaced: true as const } : {}),

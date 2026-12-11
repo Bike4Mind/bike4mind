@@ -75,6 +75,32 @@ describe('RunList', () => {
     expect(screen.getByTestId('qa-run-env-down-chip')).toHaveTextContent('env down: 0 of 90 ran');
   });
 
+  it('shows the trigger, and skipped and not-started counts', () => {
+    renderList([
+      run({
+        trigger: 'Run via Schedule',
+        counts: { passed: 206, failed: 2, skipped: 9, notStarted: 3, ran: 208, total: 220 },
+      }),
+    ]);
+    expect(screen.getByTestId('qa-run-row-trigger')).toHaveTextContent('Schedule');
+    expect(screen.getByTestId('qa-run-counts')).toHaveTextContent('206/208');
+    expect(screen.getByTestId('qa-run-skipped-chip')).toHaveTextContent('9 skipped');
+    expect(screen.getByTestId('qa-run-not-started-chip')).toHaveTextContent('3 not started');
+  });
+
+  it('leaves out zero counts, and the not-started chip on an env-down run', () => {
+    renderList([
+      run({ id: 'a', counts: PASSED, status: 'passed' }),
+      run({
+        id: 'b',
+        status: 'infra-error',
+        counts: { passed: 0, failed: 0, skipped: 0, notStarted: 90, ran: 0, total: 90 },
+      }),
+    ]);
+    expect(screen.queryByTestId('qa-run-skipped-chip')).toBeNull();
+    expect(screen.queryByTestId('qa-run-not-started-chip')).toBeNull();
+  });
+
   it('loads more when there is a next page', () => {
     const onLoadMore = vi.fn();
     renderList([run()], { hasMore: true, onLoadMore });

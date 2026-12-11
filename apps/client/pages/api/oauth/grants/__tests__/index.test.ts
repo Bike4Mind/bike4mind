@@ -47,11 +47,7 @@ describe('GET /api/oauth/grants', () => {
     mockListActiveByUser.mockResolvedValue(mockRefs.grants);
     mockFindByClientIds.mockImplementation((clientIds: string[]) =>
       Promise.resolve(
-        new Map(
-          clientIds
-            .filter(() => mockRefs.clientName !== null)
-            .map(id => [id, { name: mockRefs.clientName }])
-        )
+        new Map(clientIds.filter(() => mockRefs.clientName !== null).map(id => [id, { name: mockRefs.clientName }]))
       )
     );
   });
@@ -89,6 +85,33 @@ describe('GET /api/oauth/grants', () => {
     expect(body.grants[0].clientId).toBe('client-a');
     expect(body.grants[0].scopes).toEqual(['openid', 'profile']);
     expect(body.grants[0].approvedAt).toBe(new Date('2026-06-15').toISOString());
+    expect(body.grants[0].monthlySpendCap).toBeNull();
+    expect(body.grants[0].monthSpentCredits).toBe(0);
+  });
+
+  it("returns the grant's monthly cap and only the current month's spend", async () => {
+    const period = new Date().toISOString().slice(0, 7);
+    mockListActiveByUser.mockResolvedValue([
+      {
+        clientId: 'capped',
+        scopes: ['openid'],
+        updatedAt: new Date('2026-06-15'),
+        monthlySpendCap: 300,
+        monthSpend: { period, credits: 25 },
+      },
+      {
+        clientId: 'stale',
+        scopes: ['openid'],
+        updatedAt: new Date('2026-06-15'),
+        monthSpend: { period: '2000-01', credits: 999 },
+      },
+    ]);
+    const { req, res } = createMocks({ method: 'GET' });
+    req.user = { id: 'u1' };
+    await mockRefs.getHandler!(req, res);
+    const body = JSON.parse(res._getData());
+    expect(body.grants[0]).toMatchObject({ monthlySpendCap: 300, monthSpentCredits: 25 });
+    expect(body.grants[1]).toMatchObject({ monthlySpendCap: null, monthSpentCredits: 0 });
   });
 
   it('falls back to clientId as name when the client record is missing from the map', async () => {
