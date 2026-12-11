@@ -531,7 +531,7 @@ export const selfhostParityPolicy: readonly ParityPolicyEntry[] = [
   ),
   gapBecause(
     'queue:infra/queues.ts:agentProactiveMessageQueue',
-    'ccbce515136b8d1896798e8b7fcc5813e4adee178961ad5968c4a6d2f1810baf',
+    '43b90fa5cd558610c8008b2d8c240fd8419e0fe1315ca0e677c815366c9c8e72',
     'The session trigger-proactive-messages route enqueues here and no self-host consumer drains it, so triggered messages are never sent. The handler is in open core: candidate to wire.',
     ['bedrock:*', 'cloudwatch:PutMetricData']
   ),
@@ -573,7 +573,7 @@ export const selfhostParityPolicy: readonly ParityPolicyEntry[] = [
   ),
   wired(
     'queue:infra/queues.ts:dataLakeTaxonomyQueue',
-    '11448d0703ae18f0100557d8459c01ef342d9a6feff42e0b4320c9d436f3aacf',
+    '232d6dfd8ae34a59c6093e18c73a508287cab4258fc8d0d694ef24b73e55882c',
     {
       source: 'apps/workers/src/selfhost/main.ts',
       symbol: 'queue:dataLakeTaxonomyQueue',
@@ -586,7 +586,7 @@ export const selfhostParityPolicy: readonly ParityPolicyEntry[] = [
   ),
   gapBecause(
     'queue:infra/queues.ts:deepAgentWakeQueue',
-    'f4a0f6237fa95d66dea7315a843d50a17dc01c6fde4eb8cb4b0ec8a448f5e00a',
+    '067aa63785f7c3462ca07d9ac2005bbfc4c058fd8ba780416a13f32a3cb75bed',
     'Deep agent enrollment (/api/deep-agent/spin) enqueues wakes, and self-host runs neither this consumer nor the wake cron, so an enrolled agent never wakes. The handler is in open core: candidate to wire.',
     ['bedrock:InvokeModel', 'cloudwatch:PutMetricData']
   ),
@@ -596,7 +596,7 @@ export const selfhostParityPolicy: readonly ParityPolicyEntry[] = [
   ),
   wired(
     'queue:infra/queues.ts:driveDisconnectPurgeQueue',
-    'f163235495024ed55e01e0aec202d742b4a47950758a5ea8f251a4411c56bf62',
+    '85c06af0d8e3c90073a2e91b91102f9f0fa2fc588f0bc2e9beeb052d8caebd0d',
     {
       source: 'apps/workers/src/selfhost/main.ts',
       symbol: 'queue:driveDisconnectPurgeQueue',
@@ -609,7 +609,7 @@ export const selfhostParityPolicy: readonly ParityPolicyEntry[] = [
   ),
   wired(
     'queue:infra/queues.ts:driveLakeIngestQueue',
-    '3d8ff2813793a6f890af0a10ffaa59d7fb549e17b93544f0ee9276465278b52d',
+    'fe3fa9cad812095b62612c38cddc61d20e509246f584fd4527500aa6219623ba',
     {
       source: 'apps/workers/src/selfhost/main.ts',
       symbol: 'queue:driveLakeIngestQueue',
@@ -704,7 +704,7 @@ export const selfhostParityPolicy: readonly ParityPolicyEntry[] = [
   ),
   gapBecause(
     'queue:infra/queues.ts:generatedMediaPurgeQueue',
-    '12dd94be27c75119a8c784d10c6d1dbefe455d1a5ca6439e56e8cccfe8f6a22e',
+    '51ede600685f29bd2013f7c6cfcb239cba95ad0faa93a07f136809d025ebe790',
     'Optional. Notebook and message deletes hand it the generated media their request budget did not reach; with no URL set the leftovers are logged and dropped. The self-host templates declare it with a URL, as queue parity requires, but no self-host consumer is wired yet, so leftovers wait in the broker until one is.'
   ),
   broker(
@@ -745,14 +745,14 @@ export const selfhostParityPolicy: readonly ParityPolicyEntry[] = [
   ),
   gapBecause(
     'queue:infra/queues.ts:lakeInconsistencyModelQueue',
-    'b9b68e4035cfa152983a37c7507f735e7497bbdfee2c5ba5fc7df5a26a6320d1',
+    '4cf660d2b59bc36e3618b800f52841db5cae0d8c104758445eb2e5451fc79245',
     'Optional. Reached only from the inconsistencies route behind the off-by-default EnableLakeModelInconsistencyDetection flag, which refuses the run when no URL is set. Leave it unset on self-host until a consumer is wired.'
   ),
   broker(
     'queue:infra/queues.ts:lakeInconsistencyModelQueueDLQ',
     'cd3631e1e06de7bbf8bef82bac2e6c518b0f9a2cedd0881211fad77de5b969f7'
   ),
-  wired('queue:infra/queues.ts:lakeMemoryQueue', '35e0dcaa10684e6d3956da990b8f30a4ef0467fd14d0fac09d9fe9e4b3c3230f', {
+  wired('queue:infra/queues.ts:lakeMemoryQueue', '8caf55a352565d595b0d6589fbb36c6154432a3a5a8089b154ee832134e476ce', {
     source: 'apps/workers/src/selfhost/lakeMemoryQueue.ts',
     symbol: 'registerLakeMemoryQueue',
     fingerprint: 'f98f5ba76b35cde5bd0bf1761073dbe768a4d2fece50367293e1b6fee8fe2ea1',
@@ -822,7 +822,7 @@ export const selfhostParityPolicy: readonly ParityPolicyEntry[] = [
   ),
   gapBecause(
     'queue:infra/queues.ts:callableFunctionCallQueue',
-    '3a4962ab3bd5c171403f265dd43d7d0e0775752b9ceaa320d6fa0f706189f38c',
+    '28ac66563dffe2b4c90910bb1f62a4f183d2ebe63ae95e8a5c6840ffaf2c8b33',
     'Asynchronous function calls are not wired on self-host: the broker declares the queue but nothing consumes it, so an async invoke answers 503 and a synchronous call still runs.',
     ['lambda:InvokeFunction']
   ),
@@ -833,7 +833,7 @@ export const selfhostParityPolicy: readonly ParityPolicyEntry[] = [
   ),
   wired(
     'queue:infra/queues.ts:questExportQueue',
-    '4cc00d73068dd21426f3607242a99a77684116788b7641c4eeb2acfc5a9e5a57',
+    '43151d91be9cd47019a17d835caa6f846e3ed9340e368d754e8615b0831a0a12',
     {
       source: 'apps/workers/src/selfhost/questExportQueue.ts',
       symbol: 'registerQuestExportQueue',
@@ -843,7 +843,7 @@ export const selfhostParityPolicy: readonly ParityPolicyEntry[] = [
   ),
   wired(
     'queue:infra/queues.ts:accountDataExportQueue',
-    '8a6348ed5be21f47896ce26be90a7f5c3a9e5685161bd474cb2bde3354ceecb2',
+    '3e160bba96c139fc8bfeb19c59dd648275b250047a514abbadde5af08bd86afc',
     {
       source: 'apps/workers/src/selfhost/accountDataExportQueue.ts',
       symbol: 'registerAccountDataExportQueue',
@@ -931,7 +931,7 @@ export const selfhostParityPolicy: readonly ParityPolicyEntry[] = [
   ),
   gapBecause(
     'queue:infra/queues.ts:webhookDeliveryQueue',
-    'e81661d58bda4809d7f7ec3c594958d0c666c67be6691b0ee50ca0bf0cbd9704',
+    '4df1916e1785d5de35f9a37872549fbdb2dc0d7821ce54a322ac4198855f65b4',
     'Not registered, so the webhook retry and replay-dlq admin routes answer 503. The handler is in open core: it needs a self-host consumer before the queue is registered.',
     ['cloudwatch:PutMetricData']
   ),
@@ -1434,7 +1434,7 @@ export const selfhostParityPolicy: readonly ParityPolicyEntry[] = [
   gap('service:infra/searxng.ts:Searxng', 'fef5f4ce5e094d32525bb4a13828a34b67ba75a38ab72c70e526ba908c31f049'),
   gap(
     'service:infra/subscriberFanout.ts:subscriberFanoutV2',
-    'f29c11fa648dba6ef9e277094defccd8058f3cdb3128b13520183f5cd49efde7'
+    '01d5f4bc958a1713d1389bd32dd9d7c37e8ffa4f88f6b8036a7cd779d0424e41'
   ),
   gap(
     'sesRule:infra/emailIngestion.ts:emailReceiptRule',
