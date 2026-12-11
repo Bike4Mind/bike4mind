@@ -387,14 +387,8 @@ import { inspectDirectory, inspectDirectoryRequest } from './tools/requestDirect
 import { LOOP_TOOL_NAME } from './tools/loopTool';
 import type { BackgroundProcessRegistry } from './tools/BackgroundProcessRegistry';
 import { QUEST_COMPLETE_TOOL_NAME, SESSION_SPAWN_TOOL_NAME } from './tools/hostTools';
-import {
-  isNarrowReadOnlyRoot,
-  isWithin,
-  linkedReadTargets,
-  PathAccessDenied,
-  readableRoots,
-  tildify,
-} from './tools/paths';
+import { LinkedReadSnapshots } from './tools/linkedReadSnapshots';
+import { isNarrowReadOnlyRoot, isWithin, PathAccessDenied, readableRoots, tildify } from './tools/paths';
 import { BackgroundWake } from './backgroundWake';
 import type { ForegroundCommandRegistry } from './tools/ForegroundCommandRegistry';
 import { projectName, relayHoldReason, resolveAgentName, resolveSessionRef } from './sessionRef';
@@ -2314,16 +2308,22 @@ export class ChatService {
     };
   }
 
+  private readonly linkSnapshots = new LinkedReadSnapshots(() => ({
+    protectedPaths: this.deps.protectedPaths ?? [],
+    home: homedir(),
+  }));
+
   /**
-   * Where links directly inside the folders the user allowed (and the installed skill folders) point:
-   * read-only places, see linkedReadTargets. The project's own folders are not scanned.
+   * Where links directly inside the folders the user allowed (and the installed skill folders) pointed
+   * when each folder was first allowed: read-only places, see LinkedReadSnapshots. A link made later
+   * adds nothing. The project's own folders are not scanned. `refresh` rereads `allowed` at consent.
    */
-  private async linkedFolders(allowed: readonly string[], skillRoots: readonly string[]): Promise<readonly string[]> {
-    return linkedReadTargets(union(allowed, skillRoots), {
-      protectedPaths: this.deps.protectedPaths ?? [],
-      home: homedir(),
-      skillRoots,
-    }).catch(() => []);
+  private async linkedFolders(
+    allowed: readonly string[],
+    skillRoots: readonly string[],
+    refresh = false
+  ): Promise<readonly string[]> {
+    return this.linkSnapshots.targets(allowed, skillRoots, { refresh }).catch(() => []);
   }
 
   /**
@@ -7671,7 +7671,7 @@ export class ChatService {
               mode: await this.currentApprovalMode(sessionId),
               patterns: undefined,
               askedFor: undefined,
-              reasonCodes: ['outside-folders'],
+              reasonCodes: err.reasonCode ? [err.reasonCode] : [],
             });
           }
           settled = decorate({
@@ -10471,6 +10471,13 @@ export class ChatService {
       };
     }
     const granted = answered('allowed', { kind: 'user', answer: 'once' });
+    // Read at the moment of consent: the row names exactly these, and a link made later is not added to them.
+    const project = (await this.deps.store.get(sessionId))?.project;
+    const linked = await this.linkedFolders(
+      [inspection.path],
+      await this.skillFolders(project?.workingDirectory ?? null),
+      true
+    );
     if (!(await this.grantSessionDirectory(sessionId, inspection.path)).ok) {
       return settle(
         'error',
@@ -10479,7 +10486,6 @@ export class ChatService {
       );
     }
     turn.granted.push(inspection.path);
-    const linked = await this.linkedFolders([inspection.path], []);
     return {
       input: withOutcome({
         status: 'granted',

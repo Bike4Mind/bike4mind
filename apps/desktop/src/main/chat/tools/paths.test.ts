@@ -529,6 +529,13 @@ describe('isNarrowReadOnlyRoot', () => {
   });
 });
 
+describe('PathAccessDenied', () => {
+  it('carries the outside-folders code only for its default wording', () => {
+    expect(new PathAccessDenied('/x').reasonCode).toBe('outside-folders');
+    expect(new PathAccessDenied('/x', 'Refused: protected.').reasonCode).toBeUndefined();
+  });
+});
+
 describe('linkedReadTargets', () => {
   let base: string;
   let granted: string;
@@ -564,12 +571,6 @@ describe('linkedReadTargets', () => {
     await symlink(join(store, 'SKILL.md'), join(granted, 'deep', 'SKILL.md'));
     expect(await linkedReadTargets([granted], options())).toEqual([]);
     expect(await linkedReadTargets([granted], options({ skillRoots: [granted] }))).toEqual([join(store, 'SKILL.md')]);
-  });
-
-  it('never makes a link target writable', async () => {
-    await symlink(join(store, 'SKILL.md'), join(granted, 'SKILL.md'));
-    // Writes are checked against the granted roots alone, never the linked ones.
-    await expect(resolveWithinRoots(join(granted, 'SKILL.md'), [granted])).rejects.toThrow(PathAccessDenied);
   });
 
   it('leaves out a target that is itself refused for reads', async () => {

@@ -23,6 +23,9 @@ export const MAX_LINK_HOPS = 32;
  * probe for "does /Users/someone/secrets exist" must not be answerable from the wording.
  */
 export class PathAccessDenied extends Error {
+  /** Set only for the default wording, the one refusal that means "outside the shared folders". */
+  readonly reasonCode: 'outside-folders' | undefined;
+
   /** `reason` replaces the default wording for a refusal that is not about the granted set. */
   constructor(requested: string, reason?: string) {
     super(
@@ -32,6 +35,7 @@ export class PathAccessDenied extends Error {
           'add it with one click. Do not tell the user you lack access instead.'
     );
     this.name = 'PathAccessDenied';
+    this.reasonCode = reason === undefined ? 'outside-folders' : undefined;
   }
 }
 
@@ -132,6 +136,30 @@ export function tildify(path: string, home: string): string {
 /** Most linked locations one scope may add, so a folder full of links cannot grow the root list without bound. */
 export const MAX_LINKED_READ_TARGETS = 200;
 
+type LinkedTargetOptions = { protectedPaths: readonly string[]; home: string; skillRoots?: readonly string[] };
+
+/** Whether a real path is a narrow place to read and not already inside one of `realRoots`; see linkedReadTargets. */
+async function linkedTargetFilter(
+  realRoots: readonly string[],
+  options: LinkedTargetOptions
+): Promise<(real: string) => boolean> {
+  const realHome = await realpath(options.home).catch(() => resolve(options.home));
+  const realProtected = await Promise.all(
+    options.protectedPaths.map(path => realpath(path).catch(() => resolve(path)))
+  );
+  return real =>
+    parse(real).root !== real &&
+    !isWithin(real, realHome) &&
+    !realRoots.some(root => isWithin(root, real)) &&
+    !realProtected.some(path => isWithin(real, path)) &&
+    !withinGuarded(realProtected, [real]);
+}
+
+async function realRootsOf(roots: readonly string[]): Promise<string[]> {
+  const real = await Promise.all(roots.map(root => (wslLocation(root) ? null : realpath(root).catch(() => null))));
+  return real.filter((root): root is string => root !== null);
+}
+
 /**
  * The locations symlinks DIRECTLY inside `roots` point at, which a session may read (never write)
  * once those roots are allowed: a dotfiles manager (Nix home-manager, stow, chezmoi) leaves
@@ -142,44 +170,51 @@ export const MAX_LINKED_READ_TARGETS = 200;
  * elsewhere. A target that is not a narrow place (see `isNarrowReadOnlyRoot`: the filesystem root,
  * the home folder, or anything holding or inside a protected path) stays refused, and a target
  * already inside a root adds nothing. Real paths, sorted; WSL roots are not scanned.
+ *
+ * This reads the folders as they are NOW. A caller that must not widen what the user agreed to
+ * later keeps the result (LinkedReadSnapshots) instead of calling this again.
  */
-export async function linkedReadTargets(
-  roots: readonly string[],
-  options: { protectedPaths: readonly string[]; home: string; skillRoots?: readonly string[] }
-): Promise<string[]> {
-  const realRoots = (
-    await Promise.all(roots.map(root => (wslLocation(root) ? null : realpath(root).catch(() => null))))
-  ).filter((root): root is string => root !== null);
-  const realHome = await realpath(options.home).catch(() => resolve(options.home));
-  const realProtected = await Promise.all(
-    options.protectedPaths.map(path => realpath(path).catch(() => resolve(path)))
-  );
+export async function linkedReadTargets(roots: readonly string[], options: LinkedTargetOptions): Promise<string[]> {
+  const accept = await linkedTargetFilter(await realRootsOf(roots), options);
   const skillRoots = new Set(options.skillRoots ?? []);
 
   const linksIn = async (directory: string): Promise<string[]> => {
     const entries = await readdir(directory, { withFileTypes: true }).catch(() => []);
     return entries.filter(entry => entry.isSymbolicLink()).map(entry => join(directory, entry.name));
   };
-  const candidates: string[] = [];
-  for (const root of roots) {
-    if (wslLocation(root)) continue;
-    candidates.push(...(await linksIn(root)));
-    if (!skillRoots.has(root)) continue;
-    const entries = await readdir(root, { withFileTypes: true }).catch(() => []);
-    for (const entry of entries) {
-      if (entry.isDirectory()) candidates.push(...(await linksIn(join(root, entry.name))));
-    }
-  }
+  const perRoot = await Promise.all(
+    roots
+      .filter(root => !wslLocation(root))
+      .map(async root => {
+        const links = await linksIn(root);
+        if (!skillRoots.has(root)) return links;
+        const entries = await readdir(root, { withFileTypes: true }).catch(() => []);
+        const nested = await Promise.all(
+          entries.filter(entry => entry.isDirectory()).map(entry => linksIn(join(root, entry.name)))
+        );
+        return [...links, ...nested.flat()];
+      })
+  );
 
-  const targets = new Set<string>();
-  for (const link of candidates.slice(0, MAX_LINKED_READ_TARGETS * 4)) {
-    const real = await realpath(link).catch(() => null);
-    if (!real || parse(real).root === real || isWithin(real, realHome)) continue;
-    if (realRoots.some(root => isWithin(root, real))) continue;
-    if (realProtected.some(path => isWithin(real, path)) || withinGuarded(realProtected, [real])) continue;
-    targets.add(real);
-  }
+  const candidates = perRoot.flat().slice(0, MAX_LINKED_READ_TARGETS * 4);
+  const reals = await Promise.all(candidates.map(link => realpath(link).catch(() => null)));
+  const targets = new Set(reals.filter((real): real is string => real !== null && accept(real)));
   return [...targets].sort().slice(0, MAX_LINKED_READ_TARGETS);
+}
+
+/**
+ * The `targets` an earlier linkedReadTargets found that still qualify: each must still be its own
+ * real path (the place was not swapped for a link elsewhere) and still a narrow place outside `roots`.
+ * It lists no folder, so it is cheap to run every turn.
+ */
+export async function stillLinkedTargets(
+  targets: readonly string[],
+  roots: readonly string[],
+  options: LinkedTargetOptions
+): Promise<string[]> {
+  const accept = await linkedTargetFilter(await realRootsOf(roots), options);
+  const reals = await Promise.all(targets.map(target => realpath(target).catch(() => null)));
+  return targets.filter((target, index) => reals[index] === target && accept(target));
 }
 
 /** The folders a READ may reach: the granted roots plus the read-only ones. Never pass this to a write. */

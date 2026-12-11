@@ -508,7 +508,7 @@ async function withLinkedRoots(
   ) {
     return scan;
   }
-  const widened = await scanShell(command, startDirectory, [...context.roots, ...linked]).catch(() => null);
+  const widened = await scanShell(command, startDirectory, context.roots, undefined, linked).catch(() => null);
   return widened?.readOnly ? widened : scan;
 }
 
