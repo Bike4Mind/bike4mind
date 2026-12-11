@@ -11,6 +11,7 @@ import {
   droppedOnlySafeOptions,
 } from './bashArity';
 import { parseBash } from './bashParser';
+import { readsUnlikeBash } from './bashReadingGaps';
 import { isEnvFile } from './envFiles';
 import {
   commandSigning,
@@ -7266,6 +7267,10 @@ export async function scanShell(
   if (command.length > MAX_SCRIPT || !command.isWellFormed()) return null;
   const tree = await parseBash(command);
   if (!tree) return null;
+  if (readsUnlikeBash(tree.rootNode, command)) {
+    tree.delete();
+    return null;
+  }
 
   let expired = false;
   const stopped = (): boolean => expired;
