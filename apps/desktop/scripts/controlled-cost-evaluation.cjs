@@ -50,7 +50,7 @@ function main(args, spawn = spawnSync) {
     stdio: 'inherit',
     env: {
       ...process.env,
-      [suite === 'orchestration' ? 'B4M_ORCHESTRATION_DRY_RUN' : 'B4M_CONTROLLED_COST_DRY_RUN']: '1',
+      ...(suite === 'orchestration' ? {} : { B4M_CONTROLLED_COST_DRY_RUN: '1' }),
       VITEST_MAX_WORKERS: '25%',
     },
   });

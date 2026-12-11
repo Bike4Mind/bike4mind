@@ -192,6 +192,7 @@ export async function runOrchestrationEvaluation(
   let state: Checkpoint | undefined;
   let status = 'failed-before-dispatch';
   let reason: string | undefined;
+  let settleCosts: (() => void) | undefined;
   try {
     budget.limitRun(settings.spendCapUsd, settings.maxWorkers);
     const api = auth.getSessionBoundApiClient();
@@ -258,6 +259,7 @@ export async function runOrchestrationEvaluation(
       checkpoint.results.push(created);
       return created;
     };
+    const collected = new Map<string, { result: OrchestrationResult; task: string }>();
     /** Moves the cell's ledger rows, found by their stage tag, into its result; re-running it replaces, never duplicates. */
     const collectAttempts = (
       cell: Cell,
@@ -266,6 +268,7 @@ export async function runOrchestrationEvaluation(
       upgraded: ReadonlyMap<string, string> = new Map()
     ) => {
       const prefix = `orchestration/${cellKey(cell)}/${cell.task}/`;
+      collected.set(prefix, { result, task: cell.task });
       const rows = budget.sessionAttempts().filter(row => row.stage?.startsWith(prefix));
       result.attempts = result.attempts.filter(attempt => attempt.task !== cell.task);
       for (const row of rows) {
@@ -301,6 +304,21 @@ export async function runOrchestrationEvaluation(
       }
       for (const entry of result.models)
         entry.effort ??= rows.find(row => row.model === entry.id && row.reasoningEffort)?.reasoningEffort ?? null;
+    };
+    // collectAttempts pushes a task's rows in ledger order, so the attempts line up with the rows by index.
+    settleCosts = () => {
+      const rows = budget.sessionAttempts();
+      for (const [prefix, { result, task }] of collected) {
+        const settled = rows.filter(row => row.stage?.startsWith(prefix));
+        result.attempts
+          .filter(attempt => attempt.task === task)
+          .forEach((attempt, index) => {
+            const row = settled[index];
+            if (attempt.providerUsd !== null || row?.status !== 'complete') return;
+            attempt.providerUsd = row.providerUsd;
+            attempt.status = attemptStatus(row.status);
+          });
+      }
     };
     if (checkpoint.inFlight) {
       const cell = cells[checkpoint.cellIndex];
@@ -403,7 +421,7 @@ export async function runOrchestrationEvaluation(
                 maxEscalationsPerTask: settings.maxEscalationsPerTask,
                 committedUsd: budget.committedUsd(),
                 // An even share of the cap per cell stands in for the upgraded turn's unknown cost.
-                projectedUsd: settings.spendCapUsd / Math.max(cells.length, 1),
+                projectedUsd: budget.capUsd / Math.max(cells.length, 1),
                 capUsd: budget.capUsd,
               });
               if (!action) continue;
@@ -505,6 +523,8 @@ export async function runOrchestrationEvaluation(
         : 'stopped-recovery-or-authorization-required';
   } finally {
     budget.pauseDispatch();
+    // A receipt that turns final after its cell was collected would otherwise leave that cost null.
+    if (state && settleCosts) await budget.reconcile().then(settleCosts, () => undefined);
     if (state) await save(checkpointPath, state);
     await save(join(directory, 'results-orchestration.json'), {
       kind: 'desktop-orchestration-evaluation-v1',

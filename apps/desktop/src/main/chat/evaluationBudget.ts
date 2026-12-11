@@ -25,7 +25,7 @@ export const EVALUATION_LIMITS = Object.freeze({
   workers: 1,
 });
 
-/** The orchestration suite's per-run ceiling on concurrent workers; the run config picks a value at or below it. */
+/** The orchestration suite's per-cell ceiling on worker spawns (counted at spawn, never released); the run config picks a value at or below it. */
 export const ORCHESTRATION_MAX_WORKERS = 4;
 // Under an evaluation, resolveWritablePath (tools/writeTools.ts) admits writes only inside `writeRoot`.
 const WRITE_TOOLS = ['file_write', 'file_edit', 'task_assess'];

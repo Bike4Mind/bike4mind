@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { rolePolicySchema, taskContractSchema, workerRoleSchema, type RolePolicy } from '@shared/orchestration';
-import { ACCEPTANCE_CHECKS, CHECK_IDS, type AcceptanceCheck, type CheckId } from './acceptanceChecks';
+import { ACCEPTANCE_CHECKS, CHECK_HELPERS, CHECK_IDS, type AcceptanceCheck, type CheckId } from './acceptanceChecks';
 
 export const ORCHESTRATION_TASK_TYPES = [
   'direct-small',
@@ -186,6 +186,7 @@ export function computeSuiteRevision(
   return sha256Canonical({
     tasks,
     checks: Object.fromEntries(tasks.map(task => [task.checkId, String(checks[task.checkId])])),
+    helpers: Object.fromEntries(Object.entries(CHECK_HELPERS).map(([name, helper]) => [name, String(helper)])),
     tools: ORCHESTRATION_TOOL_ACCESS,
     environment: ORCHESTRATION_ENVIRONMENT,
   });

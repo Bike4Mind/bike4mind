@@ -38,6 +38,9 @@ function expectFields(path: string, actual: unknown, expected: Record<string, un
       failures.push(`${path}: ${key} must be ${JSON.stringify(value)}`);
 }
 
+/** Helpers the checks call; the suite revision hashes their source alongside the checks'. */
+export const CHECK_HELPERS = { result, readJson, isRecord, expectFields };
+
 export const ACCEPTANCE_CHECKS = {
   'greeting-typo': files => {
     const failures: string[] = [];

@@ -39,7 +39,7 @@ test('runs the orchestration dry run only with a single known suite flag', () =>
   };
   assert.equal(main(['--dry-run', '--suite=orchestration'], spy), 0);
   assert.ok(call[1].includes('src/main/chat/ChatService.orchestrationEvaluation.test.ts'));
-  assert.equal(call[2].env.B4M_ORCHESTRATION_DRY_RUN, '1');
+  assert.equal(call[2].env.B4M_CONTROLLED_COST_DRY_RUN, undefined);
   assert.equal(main([], spy), 0);
   assert.ok(call[1].includes('src/main/chat/ChatService.usage.test.ts'));
   assert.equal(main(['--dry-run'], spy), 0);
