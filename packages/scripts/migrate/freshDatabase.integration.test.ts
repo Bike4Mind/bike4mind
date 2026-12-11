@@ -46,15 +46,26 @@ it('runs every migration on an empty database before any schema index exists', E
 
   const startedAt = new Date();
   const failures: string[] = [];
-  for (const migration of selectPending(AvailableMigrations, new Set(), null)) {
+  const waiting: typeof AvailableMigrations = [];
+  const runOne = async (migration: (typeof AvailableMigrations)[number], runStartedAt: Date) => {
     try {
-      const result = await migration.up({ startedAt });
-      if (result?.incomplete) failures.push(`${migration.id} ${migration.name}: incomplete (${result.reason})`);
+      const result = await migration.up({ startedAt: runStartedAt });
+      if (result?.incomplete) return result.reason ?? 'incomplete';
       // Recorded as MigrationManager records it; some migrations wait on an earlier one's record.
-      else await Migration.create({ id: migration.id, name: migration.name });
+      await Migration.create({ id: migration.id, name: migration.name });
     } catch (error) {
       failures.push(`${migration.id} ${migration.name}: ${error instanceof Error ? error.message : String(error)}`);
     }
+    return null;
+  };
+  for (const migration of selectPending(AvailableMigrations, new Set(), null)) {
+    if ((await runOne(migration, startedAt)) !== null) waiting.push(migration);
+  }
+  // A migration that waits on an earlier run's record finishes in a later migrator run, as in a deploy.
+  const laterRun = new Date(Date.now() + 1000);
+  for (const migration of waiting) {
+    const reason = await runOne(migration, laterRun);
+    if (reason !== null) failures.push(`${migration.id} ${migration.name}: incomplete (${reason})`);
   }
   expect(failures, 'these migrations fail on a fresh database').toEqual([]);
 
