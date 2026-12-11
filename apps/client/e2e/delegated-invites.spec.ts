@@ -98,9 +98,7 @@ test.describe('Delegated invites', () => {
           console.warn(`Failed to revoke assignment ${assignmentId}:`, err);
         });
       }
-      await apiDeleteTestGrantPackage(request, pkg.id).catch(err => {
-        console.warn(`Failed to delete package ${pkg.id}:`, err);
-      });
+      await apiDeleteTestGrantPackage(request, pkg.id);
     }
   });
 });

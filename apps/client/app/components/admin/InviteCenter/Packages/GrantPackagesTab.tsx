@@ -35,16 +35,16 @@ const formatCount = (value: number) => value.toLocaleString('en-US');
 const capLabel = (used: number, cap: number | null) =>
   cap === null ? `${formatCount(used)} / unlimited` : `${formatCount(used)} / ${formatCount(cap)}`;
 
-/** Why Delete is off for the row, from what the list already knows; the server's 409 is the authority. */
+/**
+ * Why Delete is off for the row, from what the list already knows; the server's 409 is the authority.
+ * Not `redeemedTotal`: erasure deletes redemption rows and keeps the counter, so it can outlive them.
+ */
 const deleteBlockedReason = (row: GrantPackageRow): string | null => {
   if (row.active) return 'Deactivate it first';
   const used = [
     row.usage?.codes ? `${formatCount(row.usage.codes)} ${row.usage.codes === 1 ? 'code' : 'codes'}` : null,
     row.usage?.partnerDomains
       ? `${formatCount(row.usage.partnerDomains)} partner ${row.usage.partnerDomains === 1 ? 'domain' : 'domains'}`
-      : null,
-    row.redeemedTotal
-      ? `${formatCount(row.redeemedTotal)} ${row.redeemedTotal === 1 ? 'redemption' : 'redemptions'}`
       : null,
   ].filter(Boolean);
   return used.length ? `Used by ${used.join(' and ')}` : null;

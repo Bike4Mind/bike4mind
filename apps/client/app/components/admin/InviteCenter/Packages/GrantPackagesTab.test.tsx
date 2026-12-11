@@ -281,13 +281,20 @@ describe('GrantPackagesTab', () => {
         { ...inactive, usage: { ...usage, codes: 3, partnerDomains: 1 } },
         'Used by 3 codes and 1 partner domain',
       ],
-      ['redeemed', { ...inactive, redeemedTotal: 12 }, 'Used by 12 redemptions'],
     ])('disables Delete with its reason when the package is %s', async (_name, pkg, reason) => {
       listOf([pkg]);
       renderTab();
       const item = await openDelete();
       expect(item).toHaveAttribute('aria-disabled', 'true');
       expect(screen.getByTestId('grant-package-delete-reason-p1')).toHaveTextContent(reason);
+    });
+
+    it('leaves Delete to the server when only the redemption counter is set', async () => {
+      listOf([{ ...inactive, redeemedTotal: 12 }]);
+      renderTab();
+      const item = await openDelete();
+      expect(item).not.toHaveAttribute('aria-disabled', 'true');
+      expect(screen.queryByTestId('grant-package-delete-reason-p1')).toBeNull();
     });
 
     it('deletes an unused inactive package after the name and a reason are given', async () => {
