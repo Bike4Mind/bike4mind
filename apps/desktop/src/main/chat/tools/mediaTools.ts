@@ -20,7 +20,7 @@ import {
 } from '../media/audioGeneration';
 import { generateImage } from '../media/imageGeneration';
 import { MediaToolError } from '../media/MediaApiClient';
-import { planMusicRequest, type MusicPlan } from '../media/musicModels';
+import { pickMusicModel, planMusicRequest, type MusicPlan } from '../media/musicModels';
 import { locateGeneratedImage, resolveInputImage, uploadInputImage, type InputImage } from '../media/imageInput';
 import {
   describeVideoModel,
@@ -500,18 +500,9 @@ export const generateSoundEffectTool: ToolDefinition = {
   },
 };
 
-/**
- * The model for a song. The server lists only models this caller can use, so the pick skips the
- * non-production test provider - preview, dev and staging register it next to the real ones, and
- * its first non-preview entry would otherwise be a deterministic test tone - and then any
- * provider-labelled preview, which can be retired at short notice. Each falls back only when
- * nothing else is offered.
- */
+/** The model for a song, picked by pickMusicModel. */
 async function resolveMusicModel(media: MediaContext): Promise<PublicMusicModel> {
-  const offered = await media.client.listMusicModels();
-  const real = offered.filter(candidate => candidate.provider !== 'test');
-  const pool = real.length > 0 ? real : offered;
-  const model = pool.find(candidate => !candidate.preview) ?? pool[0];
+  const model = pickMusicModel(await media.client.listMusicModels());
   if (!model) throw new MediaToolError('No music models are available on this server.');
   return model;
 }

@@ -143,18 +143,32 @@ function abortableSleep(ms: number, signal?: AbortSignal): Promise<void> {
 const isScanning = (job: MusicGeneration): boolean =>
   job.state === 'succeeded' && job.output?.availability === 'pending_scan';
 
+/** What a music job needs from the API client. */
+export type MusicJobClient = Pick<
+  MediaApiClient,
+  'createMusicGeneration' | 'getMusicGeneration' | 'cancelMusicGeneration' | 'fetchGenerated'
+>;
+
+export interface GeneratedMusic {
+  bytes: Buffer;
+  contentType: string;
+  /** The browsable copy the server kept, when it kept one. */
+  fabFileId?: string;
+}
+
 /**
- * Create a music job and wait for the song, within a bounded poll.
+ * Create a music job, wait for the song within a bounded poll and download it. generateMusic
+ * stores the result for a chat; product marketing keeps it as the product's music bed.
  *
  * Hitting the deadline does not cancel: the job is billed and saved server-side either way, so
  * the error says where to find the song instead of throwing it away. Stop does cancel, since the
  * user asked for the work to end.
  */
-export async function generateMusic(
+export async function runMusicJob(
   request: MusicJobRequest,
-  deps: AudioDeps,
+  client: MusicJobClient,
   options: MusicPollOptions = {}
-): Promise<AudioOutcome> {
+): Promise<GeneratedMusic> {
   const { signal, sleep = abortableSleep, now = Date.now, idempotencyKey = randomUUID() } = options;
   const deadline = now() + MUSIC_DEADLINE_MS;
 
@@ -163,7 +177,7 @@ export async function generateMusic(
   // holding credits for a job this app never learns the id of, so it could not cancel it; the
   // idempotency key makes the submit safe to let finish, and a stop that lands during it is
   // answered right below.
-  const created = await deps.client.createMusicGeneration(
+  const created = await client.createMusicGeneration(
     {
       model: request.model,
       prompt: request.prompt,
@@ -173,16 +187,16 @@ export async function generateMusic(
     idempotencyKey
   );
   if (signal?.aborted) {
-    await cancelQuietly(created.id, deps);
+    await cancelQuietly(created.id, client);
     throw new MediaToolError(STOPPED_MESSAGE);
   }
 
   let job: MusicGeneration;
   try {
-    job = await pollUntilSettled(created, deps, { signal, sleep, now, deadline });
+    job = await pollUntilSettled(created, client, { signal, sleep, now, deadline });
   } catch (error) {
     if (!signal?.aborted) throw error;
-    await cancelQuietly(created.id, deps);
+    await cancelQuietly(created.id, client);
     throw new MediaToolError(STOPPED_MESSAGE);
   }
 
@@ -195,8 +209,18 @@ export async function generateMusic(
   if (output.availability !== 'ready' || !output.url) {
     throw new MediaToolError('The song was generated but its file was blocked or removed, so it cannot be played.');
   }
-  const { bytes } = await deps.client.fetchGenerated(output.url, 'Downloading the generated song');
-  const stored = await deps.store.save(deps.sessionId, bytes, output.content_type);
+  const { bytes } = await client.fetchGenerated(output.url, 'Downloading the generated song');
+  return { bytes, contentType: output.content_type, ...(output.file_id ? { fabFileId: output.file_id } : {}) };
+}
+
+/** runMusicJob, with the song stored in the session's media folder for the chat to play. */
+export async function generateMusic(
+  request: MusicJobRequest,
+  deps: AudioDeps,
+  options: MusicPollOptions = {}
+): Promise<AudioOutcome> {
+  const song = await runMusicJob(request, deps.client, options);
+  const stored = await deps.store.save(deps.sessionId, song.bytes, song.contentType);
   return {
     media: {
       kind: 'audio',
@@ -204,9 +228,9 @@ export async function generateMusic(
       mimeType: stored.mimeType,
       byteLength: stored.byteLength,
       caption: request.prompt,
-      ...(output.file_id ? { fabFileId: output.file_id } : {}),
+      ...(song.fabFileId ? { fabFileId: song.fabFileId } : {}),
     },
-    ...(output.file_id ? { fabFileId: output.file_id } : {}),
+    ...(song.fabFileId ? { fabFileId: song.fabFileId } : {}),
   };
 }
 
@@ -220,7 +244,7 @@ interface PollContext {
 /** Re-read the job until it succeeds with a settled output, ends badly, or the deadline passes. */
 async function pollUntilSettled(
   created: MusicGeneration,
-  deps: AudioDeps,
+  client: MusicJobClient,
   { signal, sleep, now, deadline }: PollContext
 ): Promise<MusicGeneration> {
   let job = created;
@@ -243,7 +267,7 @@ async function pollUntilSettled(
     await sleep(waitMs, signal);
     if (signal?.aborted) throw new MediaToolError(STOPPED_MESSAGE);
     try {
-      job = await deps.client.getMusicGeneration(job.id, signal);
+      job = await client.getMusicGeneration(job.id, signal);
       consecutiveFailures = 0;
       waitMs = nextWaitMs(job, waitMs);
     } catch (error) {
@@ -279,9 +303,9 @@ function nextWaitMs(job: MusicGeneration, previousMs: number): number {
   return Math.min(Math.round(previousMs * MUSIC_POLL_BACKOFF), cap);
 }
 
-async function cancelQuietly(jobId: string, deps: AudioDeps): Promise<void> {
+async function cancelQuietly(jobId: string, client: MusicJobClient): Promise<void> {
   try {
-    await deps.client.cancelMusicGeneration(jobId);
+    await client.cancelMusicGeneration(jobId);
   } catch {
     // Best effort: the user already stopped, and the stop message is the answer either way. A job
     // that could not be cancelled finishes server-side and lands in Files.

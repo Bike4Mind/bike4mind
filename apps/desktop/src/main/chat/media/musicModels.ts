@@ -17,6 +17,19 @@ export function parseMusicModels(body: unknown): PublicMusicModel[] {
   });
 }
 
+/**
+ * The model for a song. The server lists only models this caller can use, so the pick skips the
+ * non-production test provider - preview, dev and staging register it next to the real ones, and
+ * its first non-preview entry would otherwise be a deterministic test tone - and then any
+ * provider-labelled preview, which can be retired at short notice. Each falls back only when
+ * nothing else is offered. Undefined when nothing is offered.
+ */
+export function pickMusicModel(offered: readonly PublicMusicModel[]): PublicMusicModel | undefined {
+  const real = offered.filter(candidate => candidate.provider !== 'test');
+  const pool = real.length > 0 ? real : offered;
+  return pool.find(candidate => !candidate.preview) ?? pool[0];
+}
+
 export interface MusicSettings {
   durationSeconds?: number;
   instrumental?: boolean;
