@@ -17,6 +17,7 @@ const BodySchema = z.object({ token: z.string().min(1).max(2048) });
 /**
  * POST /api/email/lake-digest/preferences - body { token }. Any verified digest token lists that user's
  * lake digest subscriptions; the token's own lake only says which lake the link was for. Read-only.
+ * That includes a per-lake token: it lists all of the user's lake digests.
  * A user who is gone or not deliverable gets an empty list. Only a token that fails verification is a 400.
  */
 const handler = baseApi({ auth: false })

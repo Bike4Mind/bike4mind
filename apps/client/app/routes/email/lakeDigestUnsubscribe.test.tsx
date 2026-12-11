@@ -63,7 +63,7 @@ describe('LakeDigestUnsubscribePage', () => {
     expect(screen.getByTestId('lake-digest-unsub-link-lake-btn').textContent).toBe('Stop emails for Beta');
     const rows = screen.getByTestId('lake-digest-unsub-list').children;
     expect(rows[0].getAttribute('data-testid')).toBe('lake-digest-unsub-row-B');
-    expect(screen.getByText('A lake you no longer have access to')).toBeTruthy();
+    expect(screen.getByText('A lake that is archived or no longer available to you')).toBeTruthy();
     expectLinks();
   });
 
@@ -108,12 +108,29 @@ describe('LakeDigestUnsubscribePage', () => {
   });
 
   it('says so when there are no subscriptions', async () => {
-    mockApi(prefs({ subscriptions: [] }));
+    mockApi(prefs({ linkScope: 'all', linkLakeId: null, subscriptions: [] }));
     await openLink(URL_LAKE);
     expect((await screen.findByTestId('lake-digest-unsub-empty')).textContent).toBe(
       'You are not subscribed to any lake digests.'
     );
     expectLinks();
+  });
+
+  it('says the link lake is already off when it is not in the list, with or without other subscriptions', async () => {
+    mockApi(prefs({ linkLakeId: 'Z' }));
+    await openLink(URL_LAKE);
+    expect((await screen.findByTestId('lake-digest-link-lake-off')).textContent).toBe(
+      'The digest for that lake is already off.'
+    );
+    expect(screen.getByTestId('lake-digest-unsub-list')).toBeTruthy();
+    expect(screen.queryByTestId('lake-digest-unsub-link-lake-btn')).toBeNull();
+  });
+
+  it('says it once when the link lake is off and nothing else remains', async () => {
+    mockApi(prefs({ linkLakeId: 'Z', subscriptions: [] }));
+    await openLink(URL_LAKE);
+    await screen.findByTestId('lake-digest-link-lake-off');
+    expect(screen.queryByTestId('lake-digest-unsub-empty')).toBeNull();
   });
 
   it('asks to open the email link again when the token is gone, without calling the API', async () => {

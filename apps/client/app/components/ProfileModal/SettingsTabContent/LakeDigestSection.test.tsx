@@ -90,7 +90,7 @@ describe('LakeDigestSection', () => {
     render(<LakeDigestSection />, { wrapper: TestWrapper });
     expect(screen.getByTestId('settings-lake-digest-row-lake-a')).toHaveTextContent('Harbour notes');
     expect(screen.getByTestId('settings-lake-digest-row-lake-b')).toHaveTextContent(
-      'A lake you no longer have access to'
+      'A lake that is archived or no longer available to you'
     );
   });
 

@@ -20,6 +20,7 @@ const BodySchema = z.object({
  * digest of `lakeId`, or every digest of the user with `all: true`. With neither, it stops what the
  * link was for: that lake, or every digest when it is an `all` token. Every verified
  * token gets the same 200, whether or not a row was removed, and the response names no address or lake.
+ * Any valid token, including a per-lake one, may stop any one of the user's digests or all of them.
  * Only a token that fails verification is a 400. A GET changes nothing.
  */
 const handler = baseApi({ auth: false })

@@ -16,7 +16,7 @@ interface Preferences {
 
 type Load = { state: 'loading' } | { state: 'invalid' } | { state: 'failed' } | { state: 'ready'; prefs: Preferences };
 
-const lakeLabel = (name: string | null) => name ?? 'A lake you no longer have access to';
+const lakeLabel = (name: string | null) => name ?? 'A lake that is archived or no longer available to you';
 
 /** Lists on open and only turns digests off; a mail scanner that opens the link changes nothing. */
 export default function LakeDigestUnsubscribePage() {
@@ -92,6 +92,7 @@ export default function LakeDigestUnsubscribePage() {
           )
         : prefs.subscriptions;
     const linkLake = prefs.linkScope === 'lake' ? ordered.find(s => s.dataLakeId === prefs.linkLakeId) : undefined;
+    const linkLakeOff = prefs.linkScope === 'lake' && !linkLake;
     const allStopped = ordered.length > 0 && ordered.every(s => stopped.has(s.dataLakeId));
     const anyStopped = stopped.size > 0;
 
@@ -102,8 +103,13 @@ export default function LakeDigestUnsubscribePage() {
             This address is unsubscribed from all email, so no lake digest is sent to it anyway.
           </Alert>
         )}
+        {linkLakeOff && (
+          <Typography data-testid="lake-digest-link-lake-off">The digest for that lake is already off.</Typography>
+        )}
         {ordered.length === 0 ? (
-          <Typography data-testid="lake-digest-unsub-empty">You are not subscribed to any lake digests.</Typography>
+          !linkLakeOff && (
+            <Typography data-testid="lake-digest-unsub-empty">You are not subscribed to any lake digests.</Typography>
+          )
         ) : (
           <>
             {linkLake && !stopped.has(linkLake.dataLakeId) && (

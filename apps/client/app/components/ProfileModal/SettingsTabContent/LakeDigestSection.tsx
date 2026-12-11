@@ -5,7 +5,7 @@ import { useLakeDigestSubscriptions, useUnsubscribeLakeDigest } from '@client/ap
 import { useAccessToken } from '@client/app/hooks/useAccessToken';
 import { useFeatureFlags } from '@client/app/hooks/useAdminSettingsCache';
 
-const NO_ACCESS_LABEL = 'A lake you no longer have access to';
+const NO_ACCESS_LABEL = 'A lake that is archived or no longer available to you';
 
 /** The daily lake digests the user subscribed to, each removable. Renders nothing while EnableLakeDigest is off. */
 const LakeDigestSection = () => {

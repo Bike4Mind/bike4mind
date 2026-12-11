@@ -17,7 +17,12 @@ describe('lakeDigestLinkRateLimit', () => {
     lakeDigestLinkRateLimit();
     lakeDigestLinkRateLimit();
     const [a, b] = h.rateLimit.mock.calls.map(c => (c as unknown[])[0] as Record<string, unknown>);
-    expect(a).toMatchObject({ limit: 30, windowMs: 15 * 60 * 1000, bucket: 'lake-digest-link' });
+    expect(a).toMatchObject({
+      limit: 30,
+      windowMs: 15 * 60 * 1000,
+      bucket: 'lake-digest-link',
+      subject: lakeDigestLinkRateLimitSubject,
+    });
     expect(b.bucket).toBe(a.bucket);
   });
 
