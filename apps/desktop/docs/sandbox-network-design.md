@@ -284,9 +284,13 @@ steps would move inside (`sandboxRouting.ts` `proxyDeferral`):
 
 - `gh-credentials`: any `gh` part. gh is signed in through the keychain, which the full profile
   cannot read. Step 5 lifts this when it hands gh `GH_TOKEN` and the credential helper.
-- `store-outside-roots`: a pnpm, npm, yarn or bun install, add, ci or one-off run (`npx`, `dlx`) whose
-  shared store is outside the writable roots. The store is read from the manager's own variables,
-  else its macOS default; a store it cannot see inside the roots counts as outside.
+- `store-outside-roots`: an install, add, sync or fetch by pnpm, npm, yarn, bun, pip (and
+  `python -m pip`), pipx, uv, poetry, cargo or go, or a one-off run (`npx`, `dlx`, `uvx`), that writes a
+  store or install target outside the writable roots. That covers `go get`, `go mod download`,
+  `go install` and `cargo fetch`/`install`, and `cargo build`/`run`/`test` and `go build`/`run`/`test`,
+  which fetch whatever the cache lacks. Each place is read from the manager's own variables, else its
+  macOS default; a place it cannot see inside the roots counts as outside, as does one it cannot know
+  (pip outside a virtualenv).
 
 - The approval decision is made as for any network call, so no reason code, effect or card changes.
   Only the logged `sandboxRoute` reads `proxy` instead of `network`, and the line gains `callId`.

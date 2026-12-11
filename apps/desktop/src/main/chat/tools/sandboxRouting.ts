@@ -309,40 +309,108 @@ export function networkNeed(scan: ShellScan): NetworkNeed {
  */
 export type ProxyDeferral = 'gh-credentials' | 'store-outside-roots';
 
-/** Package managers' subcommands that fill their shared store; `''` is the bare command (`yarn` installs). */
+/**
+ * Package managers' subcommands that fill a store or install target outside the project: `''` is the bare command
+ * (`yarn` installs), and a two-word entry is a nested one (`uv pip install`, `go mod download`). `cargo build` and
+ * its kin fetch whatever the registry cache lacks, which cannot be told in advance, so they count.
+ */
 const STORE_SUBCOMMANDS: ReadonlyMap<string, ReadonlySet<string>> = new Map([
   ['pnpm', new Set(['install', 'i', 'add', 'ci', 'install-test', 'it', 'dlx'])],
   ['npm', new Set(['install', 'i', 'add', 'ci', 'install-test', 'it', 'exec'])],
   ['yarn', new Set(['', 'install', 'add', 'dlx'])],
   ['bun', new Set(['install', 'i', 'add', 'x'])],
+  ['pip', new Set(['install', 'download', 'wheel'])],
+  ['pipx', new Set(['install', 'run', 'inject', 'upgrade', 'upgrade-all', 'reinstall', 'reinstall-all'])],
+  [
+    'uv',
+    new Set(['add', 'sync', 'lock', 'run', 'pip install', 'pip sync', 'tool install', 'tool run', 'tool upgrade']),
+  ],
+  ['poetry', new Set(['install', 'add', 'update', 'lock', 'sync'])],
+  [
+    'cargo',
+    new Set([
+      'fetch',
+      'install',
+      'build',
+      'run',
+      'test',
+      'check',
+      'clippy',
+      'doc',
+      'add',
+      'update',
+      'vendor',
+      'generate-lockfile',
+    ]),
+  ],
+  ['go', new Set(['get', 'install', 'build', 'run', 'test', 'mod download', 'mod tidy', 'mod vendor'])],
 ]);
-/** Programs that are a store-filling subcommand on their own. */
+/** Programs that are a store-filling subcommand of another on their own. */
 const STORE_PROGRAMS: ReadonlyMap<string, string> = new Map([
   ['npx', 'npm'],
   ['pnpx', 'pnpm'],
   ['bunx', 'bun'],
+  ['pip3', 'pip'],
+  ['uvx', 'uv'],
 ]);
+const STORE_ALIASES_ARE_WHOLE = new Set(['npx', 'pnpx', 'bunx', 'uvx']);
 
-/** Where `manager` keeps its shared store on this machine, from its own variables, else its macOS default. */
-export function packageStorePath(manager: string, env: NodeJS.ProcessEnv = process.env, home = homedir()): string {
+/**
+ * Every place `manager` writes outside the project, from its own variables, else its macOS default. `undefined`
+ * marks a place that cannot be known here (pip outside a virtualenv installs wherever its Python lives).
+ */
+export function packageStorePaths(
+  manager: string,
+  env: NodeJS.ProcessEnv = process.env,
+  home = homedir()
+): (string | undefined)[] {
+  const caches = join(home, 'Library', 'Caches');
   switch (manager) {
     case 'pnpm':
-      return env.npm_config_store_dir ?? join(env.PNPM_HOME ?? join(home, 'Library', 'pnpm'), 'store');
+      return [env.npm_config_store_dir ?? join(env.PNPM_HOME ?? join(home, 'Library', 'pnpm'), 'store')];
     case 'yarn':
-      return env.YARN_CACHE_FOLDER ?? join(home, 'Library', 'Caches', 'Yarn');
+      return [env.YARN_CACHE_FOLDER ?? join(caches, 'Yarn')];
     case 'bun':
-      return env.BUN_INSTALL_CACHE_DIR ?? join(env.BUN_INSTALL ?? join(home, '.bun'), 'install', 'cache');
+      return [env.BUN_INSTALL_CACHE_DIR ?? join(env.BUN_INSTALL ?? join(home, '.bun'), 'install', 'cache')];
+    case 'pip':
+      return [env.PIP_CACHE_DIR ?? join(caches, 'pip'), env.VIRTUAL_ENV];
+    case 'pipx': {
+      const local = join(home, '.local');
+      return [env.PIPX_HOME ?? join(local, 'pipx'), env.PIPX_BIN_DIR ?? join(local, 'bin')];
+    }
+    case 'uv':
+      return [env.UV_CACHE_DIR ?? join(home, '.cache', 'uv')];
+    case 'poetry':
+      return [env.POETRY_CACHE_DIR ?? join(caches, 'pypoetry')];
+    case 'cargo':
+      return [env.CARGO_HOME ?? join(home, '.cargo')];
+    case 'go': {
+      const gopath = env.GOPATH ?? join(home, 'go');
+      return [env.GOMODCACHE ?? join(gopath, 'pkg', 'mod'), env.GOBIN ?? join(gopath, 'bin')];
+    }
     default:
-      return env.npm_config_cache ?? join(home, '.npm');
+      return [env.npm_config_cache ?? join(home, '.npm')];
   }
 }
 
-function storeManager(program: string, args: readonly string[]): string | null {
-  const alias = STORE_PROGRAMS.get(program);
-  if (alias) return alias;
+/** `python -m pip ...` is pip. */
+function unwrapPythonModule(program: string, args: readonly string[]): { program: string; args: readonly string[] } {
+  if (/^python(\d+(\.\d+)?)?$/.test(program) && args[0] === '-m' && args[1]) {
+    return { program: args[1], args: args.slice(2) };
+  }
+  return { program, args };
+}
+
+function storeManager(rawProgram: string, rawArgs: readonly string[]): string | null {
+  const { program: unwrapped, args } = unwrapPythonModule(rawProgram, rawArgs);
+  const alias = STORE_PROGRAMS.get(unwrapped);
+  if (alias && STORE_ALIASES_ARE_WHOLE.has(unwrapped)) return alias;
+  const program = alias ?? unwrapped;
   const subcommands = STORE_SUBCOMMANDS.get(program);
   if (!subcommands) return null;
-  return subcommands.has(subcommandOf(program, args) ?? '') ? program : null;
+  const first = subcommandOf(program, args) ?? '';
+  const second = first ? subcommandOf(program, args.slice(args.indexOf(first) + 1)) : undefined;
+  return subcommands.has(first) || (second !== undefined && subcommands.has(`${first} ${second}`)) ? program : null;
 }
 
 /**
@@ -360,8 +428,9 @@ export function proxyDeferral(
   for (const { program, args } of parts) {
     const manager = storeManager(program, args);
     if (!manager) continue;
-    const store = packageStorePath(manager, env, home);
-    if (!roots.some(root => isWithin(root, store))) return 'store-outside-roots';
+    const stores = packageStorePaths(manager, env, home);
+    const inside = (store: string | undefined) => store !== undefined && roots.some(root => isWithin(root, store));
+    if (!stores.every(inside)) return 'store-outside-roots';
   }
   return null;
 }
