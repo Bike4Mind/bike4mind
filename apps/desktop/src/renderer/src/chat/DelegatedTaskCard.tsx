@@ -52,7 +52,7 @@ export function DelegatedTaskCard({ message }: { message: ChatMessage }) {
           <CopyMessageButton text={message.content} label="Copy full brief" testId="delegated-task-copy-btn" />
         </Stack>
         <Typography id={taskId} level="body-sm" sx={briefTextSx} data-find-scope={messageScope(message.id)}>
-          <MentionedText text={long && !taskOpen ? `${preview}…` : task} />
+          <MentionedText text={long && !taskOpen ? `${preview}\u2026` : task} />
         </Typography>
         {long && (
           <Link

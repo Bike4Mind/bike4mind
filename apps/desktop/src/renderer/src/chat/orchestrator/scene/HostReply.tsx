@@ -1,3 +1,4 @@
+import { useId } from 'react';
 import Box from '@mui/joy/Box';
 import type { DialogueLook } from './dialogueTokens';
 import type { SceneDefinition } from './sceneDefinition';
@@ -34,6 +35,7 @@ export function ReplyBubble({
   onOpenConversation(): void;
   onDismiss(): void;
 }) {
+  const snippetId = useId();
   const { bubble } = look;
   const INK = bubble.border;
   const action = {
@@ -93,6 +95,7 @@ export function ReplyBubble({
         component="button"
         type="button"
         aria-label="Open conversation"
+        aria-describedby={snippetId}
         onClick={onOpenConversation}
         sx={{
           ...action,
@@ -106,6 +109,7 @@ export function ReplyBubble({
       >
         <Box
           component="span"
+          id={snippetId}
           data-testid={`${testId}-reply-text`}
           sx={{ display: '-webkit-box', WebkitLineClamp: 3, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}
         >
