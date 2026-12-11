@@ -280,6 +280,14 @@ test.describe.serial('Admin - Grant package partner domains', () => {
         await page.goto('/admin?tab=waitlist&inviteSection=packages');
         await page.getByTestId(`grant-package-row-${packageId}`).click();
         await expect(page.getByTestId('grant-package-domains-empty')).toBeVisible({ timeout: TIMEOUTS.ACTION });
+        for (const viewport of [
+          { width: 1280, height: 720 },
+          { width: 390, height: 844 },
+        ]) {
+          await page.setViewportSize(viewport);
+          await expect(page.getByTestId('grant-package-save-btn')).toBeInViewport();
+        }
+        await page.setViewportSize({ width: 1280, height: 720 });
         await page.getByTestId('grant-package-add-domain-btn').click();
         await page.getByTestId('partner-rule-domain-input').locator('input').fill(domain);
         await page.getByTestId('grant-package-domain-add-save-btn').click();

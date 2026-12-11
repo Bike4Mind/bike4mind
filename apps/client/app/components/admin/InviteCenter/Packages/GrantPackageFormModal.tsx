@@ -2,8 +2,8 @@ import { useState } from 'react';
 import {
   Alert,
   Autocomplete,
+  Box,
   Button,
-  DialogActions,
   DialogContent,
   FormControl,
   FormHelperText,
@@ -29,12 +29,14 @@ import {
   ADMIN_REASON_HINT,
   ADMIN_REASON_PRESETS,
   AdminDialog,
+  AdminDialogFooter,
   EMPTY_ADMIN_REASON,
   ReasonPicker,
   composeAdminReason,
   isAdminReasonComplete,
   type AdminReasonDraft,
 } from '@client/app/components/admin/shared';
+import type { AdminDialogCloseReason } from '@client/app/components/admin/shared/AdminDialog';
 import { useFullAdminOnlyReason } from '@client/app/components/admin/shared/MissingPermission';
 import { createGrantPackage, updateGrantPackage } from '@client/app/utils/grantPackageAPICalls';
 import { createRegInvites } from '@client/app/utils/regInviteAPICalls';
@@ -105,6 +107,40 @@ const parseInviterCap = (value: string): number | null | 'invalid' => {
   return typeof cap === 'number' && cap > MAX_INVITER_PENDING_CAP ? 'invalid' : cap;
 };
 
+type PackageFields = {
+  name: string;
+  credits: number;
+  totalCap: number | null;
+  dailyCap: number | null;
+  active: boolean;
+  landingPath: string | null;
+  entitlements: string[];
+  tags: string[];
+  storageMb: number | null;
+  inviterDefaultPendingCap: number | null;
+};
+
+/** The fields of an edit that differ from the stored package, compared the way the server compares its parsed PATCH. */
+const changedFields = (fields: PackageFields, pkg: IGrantPackageDocument): Partial<PackageFields> => {
+  const stored: PackageFields = {
+    name: pkg.name,
+    credits: pkg.credits,
+    totalCap: pkg.totalCap ?? null,
+    dailyCap: pkg.dailyCap ?? null,
+    active: pkg.active,
+    landingPath: pkg.landingPath ?? null,
+    entitlements: pkg.entitlements ?? [],
+    tags: pkg.tags ?? [],
+    storageMb: pkg.storageMb ?? null,
+    inviterDefaultPendingCap: pkg.inviterDefaultPendingCap ?? null,
+  };
+  return Object.fromEntries(
+    (Object.keys(fields) as (keyof PackageFields)[])
+      .filter(key => JSON.stringify(fields[key]) !== JSON.stringify(stored[key]))
+      .map(key => [key, fields[key]])
+  );
+};
+
 export const INVITER_CAP_NEEDS_DAILY_CAP_HINT =
   'A package that inviters can be assigned needs a daily signups cap, which bounds what their invites pay out per day.';
 
@@ -154,22 +190,32 @@ export function GrantPackageFormModal({ open, onClose, onSaved, editing, reasonP
       ? updateRequiresGrantReason(current, { credits, totalCap, active: draft.active, expiresAt }, reasonPolicy)
       : requiresGrantReason({ credits, totalCap }, reasonPolicy));
 
+  const fields = {
+    name: draft.name.trim(),
+    credits,
+    totalCap,
+    dailyCap,
+    active: draft.active,
+    landingPath: landingText === '' ? null : landingText,
+    entitlements: draft.entitlements,
+    tags: draft.tags.map(tag => tag.trim()),
+    storageMb,
+    inviterDefaultPendingCap: inviterCap,
+  } as PackageFields;
+  const patchFields = valid && current ? changedFields(fields, current) : {};
+  const dirty = current
+    ? !valid || expiryChanged || Object.keys(patchFields).length > 0
+    : JSON.stringify(draft) !== JSON.stringify(toDraft(null)) || queuedCodes.length > 0 || queuedDomains.length > 0;
+  // A package left half-created keeps Save enabled so the form can still be retried.
+  const unchanged = editing !== null && saved === null && !dirty;
+
   const save = useMutation({
     mutationFn: async () => {
       // Unreachable while the save button is disabled for an invalid draft; kept so `valid` narrows the fields.
       /* v8 ignore next */
       if (!valid) throw new Error('Fix the highlighted fields first');
       const body = {
-        name: draft.name.trim(),
-        credits,
-        totalCap,
-        dailyCap,
-        active: draft.active,
-        landingPath: landingText === '' ? null : landingText,
-        entitlements: draft.entitlements,
-        tags: draft.tags,
-        storageMb,
-        inviterDefaultPendingCap: inviterCap,
+        ...fields,
         ...(expiryChanged ? { expiresAt } : {}),
         ...(reasonRequired ? { reason: composeAdminReason(reason) } : {}),
       };
@@ -230,88 +276,142 @@ export function GrantPackageFormModal({ open, onClose, onSaved, editing, reasonP
         : null;
   const set = (patch: Partial<Draft>) => setDraft(current => ({ ...current, ...patch }));
 
+  // A stray backdrop click or Esc must not discard an edited form or a save in flight.
+  const handleClose = (closeReason?: AdminDialogCloseReason) => {
+    if ((dirty || save.isPending) && (closeReason === 'backdropClick' || closeReason === 'escapeKeyDown')) return;
+    onClose();
+  };
+
   return (
     <AdminDialog
       open={open}
-      onClose={onClose}
+      onClose={handleClose}
       title={current ? 'Edit grant package' : 'Create grant package'}
-      width={520}
+      width={760}
       data-testid="grant-package-form"
-    >
-      <DialogContent>
-        <Stack gap={1.5}>
+      footer={
+        <Stack gap={1} sx={{ pt: 1 }}>
           {formError && (
             <Alert color="danger" data-testid="grant-package-form-error">
               {formError}
             </Alert>
           )}
-          <FormControl required data-testid="grant-package-name-field">
-            <FormLabel>Name</FormLabel>
-            <Input
-              value={draft.name}
-              onChange={e => set({ name: e.target.value })}
-              slotProps={{ input: { 'data-testid': 'grant-package-name-input' } }}
-            />
-          </FormControl>
-          <FormControl
-            required
-            error={creditsText !== '' && credits === null}
-            data-testid="grant-package-credits-field"
+          {blocked && <FormHelperText data-testid="grant-package-blocked-hint">{blocked}</FormHelperText>}
+          {!blocked && unchanged && (
+            <FormHelperText data-testid="grant-package-no-changes-hint">No changes to save</FormHelperText>
+          )}
+          <AdminDialogFooter>
+            <Button variant="plain" color="neutral" onClick={() => onClose()} data-testid="grant-package-cancel-btn">
+              Cancel
+            </Button>
+            <Button
+              onClick={() => save.mutate()}
+              loading={save.isPending}
+              disabled={blocked !== null || unchanged}
+              data-testid="grant-package-save-btn"
+            >
+              {current ? 'Save package' : 'Create package'}
+            </Button>
+          </AdminDialogFooter>
+        </Stack>
+      }
+    >
+      <DialogContent>
+        <Stack gap={1.5}>
+          <Box
+            sx={{
+              display: 'grid',
+              gridTemplateColumns: '1fr 1fr',
+              gap: 1.5,
+              '@media (max-width: 599px)': { gridTemplateColumns: '1fr' },
+              '& > .grant-package-full': { gridColumn: '1 / -1' },
+            }}
+            data-testid="grant-package-fields-grid"
           >
-            <FormLabel>Credits per signup</FormLabel>
-            <Input
-              value={draft.credits}
-              inputMode="numeric"
-              onChange={e => set({ credits: e.target.value })}
-              slotProps={{ input: { 'data-testid': 'grant-package-credits-input' } }}
-            />
-          </FormControl>
-          <FormControl data-testid="grant-package-entitlements-field">
-            <FormLabel>Entitlements</FormLabel>
-            <Autocomplete
-              multiple
-              freeSolo
-              autoSelect
-              options={ENTITLEMENT_OPTIONS}
-              value={draft.entitlements}
-              disabled={entitlementsLocked}
-              onChange={(_event, entitlements) => set({ entitlements })}
-              placeholder={draft.entitlements.length ? '' : 'Select entitlements to grant'}
-              slotProps={{ input: { 'data-testid': 'grant-package-entitlements-input' } }}
-            />
-            <FormHelperText>
-              {entitlementsLocked
-                ? 'What the invitee can access. Only full administrators can change entitlements.'
-                : 'What the invitee can access. Pick a known product, or type a lake grant as datalake:<slug>.'}
-            </FormHelperText>
-          </FormControl>
-          <FormControl data-testid="grant-package-tags-field">
-            <FormLabel>Tags</FormLabel>
-            <Autocomplete
-              multiple
-              freeSolo
-              autoSelect
-              options={[]}
-              value={draft.tags}
-              onChange={(_event, tags) => set({ tags })}
-              placeholder={draft.tags.length ? '' : 'Type a tag and press Enter'}
-              slotProps={{ input: { 'data-testid': 'grant-package-tags-input' } }}
-            />
-            <FormHelperText>Labels added to the invitee&apos;s account, for grouping and reporting.</FormHelperText>
-          </FormControl>
-          <FormControl error={storageMb === 'invalid'} data-testid="grant-package-storage-mb-field">
-            <FormLabel>Storage (MB)</FormLabel>
-            <Input
-              value={draft.storageMb}
-              inputMode="numeric"
-              placeholder="Default"
-              onChange={e => set({ storageMb: e.target.value })}
-              slotProps={{ input: { 'data-testid': 'grant-package-storage-mb-input' } }}
-            />
-            <FormHelperText>Storage limit for each invitee. Leave empty to keep the default.</FormHelperText>
-          </FormControl>
-          <Stack direction="row" gap={1.5}>
-            <FormControl error={totalCap === 'invalid'} sx={{ flex: 1 }} data-testid="grant-package-total-cap-field">
+            <FormControl required data-testid="grant-package-name-field">
+              <FormLabel>Name</FormLabel>
+              <Input
+                value={draft.name}
+                onChange={e => set({ name: e.target.value })}
+                slotProps={{ input: { 'data-testid': 'grant-package-name-input' } }}
+              />
+            </FormControl>
+            <FormControl
+              required
+              error={creditsText !== '' && credits === null}
+              data-testid="grant-package-credits-field"
+            >
+              <FormLabel>Credits per signup</FormLabel>
+              <Input
+                value={draft.credits}
+                inputMode="numeric"
+                onChange={e => set({ credits: e.target.value })}
+                slotProps={{ input: { 'data-testid': 'grant-package-credits-input' } }}
+              />
+            </FormControl>
+            <FormControl className="grant-package-full" data-testid="grant-package-entitlements-field">
+              <FormLabel>Entitlements</FormLabel>
+              <Autocomplete
+                multiple
+                freeSolo
+                autoSelect
+                options={ENTITLEMENT_OPTIONS}
+                value={draft.entitlements}
+                disabled={entitlementsLocked}
+                onChange={(_event, entitlements) => set({ entitlements })}
+                placeholder={draft.entitlements.length ? '' : 'Select entitlements to grant'}
+                slotProps={{ input: { 'data-testid': 'grant-package-entitlements-input' } }}
+              />
+              <FormHelperText>
+                {entitlementsLocked
+                  ? 'What the invitee can access. Only full administrators can change entitlements.'
+                  : 'What the invitee can access. Pick a known product, or type a lake grant as datalake:<slug>.'}
+              </FormHelperText>
+            </FormControl>
+            <FormControl className="grant-package-full" data-testid="grant-package-tags-field">
+              <FormLabel>Tags</FormLabel>
+              <Autocomplete
+                multiple
+                freeSolo
+                autoSelect
+                options={[]}
+                value={draft.tags}
+                onChange={(_event, tags) => set({ tags })}
+                placeholder={draft.tags.length ? '' : 'Type a tag and press Enter'}
+                slotProps={{ input: { 'data-testid': 'grant-package-tags-input' } }}
+              />
+              <FormHelperText>Labels added to the invitee&apos;s account, for grouping and reporting.</FormHelperText>
+            </FormControl>
+            <FormControl error={storageMb === 'invalid'} data-testid="grant-package-storage-mb-field">
+              <FormLabel>Storage (MB)</FormLabel>
+              <Input
+                value={draft.storageMb}
+                inputMode="numeric"
+                placeholder="Default"
+                onChange={e => set({ storageMb: e.target.value })}
+                slotProps={{ input: { 'data-testid': 'grant-package-storage-mb-input' } }}
+              />
+              <FormHelperText>Storage limit for each invitee. Leave empty to keep the default.</FormHelperText>
+            </FormControl>
+            <FormControl
+              error={inviterCap === 'invalid' || inviterCapNeedsDailyCap}
+              data-testid="grant-package-inviter-default-pending-cap-field"
+            >
+              <FormLabel>Inviter default pending cap</FormLabel>
+              <Input
+                value={draft.inviterDefaultPendingCap}
+                inputMode="numeric"
+                placeholder="Not assignable"
+                onChange={e => set({ inviterDefaultPendingCap: e.target.value })}
+                slotProps={{ input: { 'data-testid': 'grant-package-inviter-default-pending-cap-input' } }}
+              />
+              <FormHelperText data-testid="grant-package-inviter-cap-hint">
+                {inviterCapNeedsDailyCap
+                  ? INVITER_CAP_NEEDS_DAILY_CAP_HINT
+                  : `How many open invites a new inviter assignment may hold, up to ${MAX_INVITER_PENDING_CAP}. Leave empty and the package cannot be assigned to inviters.`}
+              </FormHelperText>
+            </FormControl>
+            <FormControl error={totalCap === 'invalid'} data-testid="grant-package-total-cap-field">
               <FormLabel>Total signups cap</FormLabel>
               <Input
                 value={draft.totalCap}
@@ -323,7 +423,6 @@ export function GrantPackageFormModal({ open, onClose, onSaved, editing, reasonP
             </FormControl>
             <FormControl
               error={dailyCap === 'invalid' || inviterCapNeedsDailyCap}
-              sx={{ flex: 1 }}
               data-testid="grant-package-daily-cap-field"
             >
               <FormLabel>Daily signups cap</FormLabel>
@@ -335,64 +434,53 @@ export function GrantPackageFormModal({ open, onClose, onSaved, editing, reasonP
                 slotProps={{ input: { 'data-testid': 'grant-package-daily-cap-input' } }}
               />
             </FormControl>
-          </Stack>
-          <FormHelperText>Leave a cap empty for no limit. Daily caps reset at midnight UTC.</FormHelperText>
-          <FormControl
-            error={inviterCap === 'invalid' || inviterCapNeedsDailyCap}
-            data-testid="grant-package-inviter-default-pending-cap-field"
-          >
-            <FormLabel>Inviter default pending cap</FormLabel>
-            <Input
-              value={draft.inviterDefaultPendingCap}
-              inputMode="numeric"
-              placeholder="Not assignable"
-              onChange={e => set({ inviterDefaultPendingCap: e.target.value })}
-              slotProps={{ input: { 'data-testid': 'grant-package-inviter-default-pending-cap-input' } }}
-            />
-            <FormHelperText data-testid="grant-package-inviter-cap-hint">
-              {inviterCapNeedsDailyCap
-                ? INVITER_CAP_NEEDS_DAILY_CAP_HINT
-                : `How many open invites a new inviter assignment may hold, up to ${MAX_INVITER_PENDING_CAP}. Leave empty and the package cannot be assigned to inviters.`}
+            <FormHelperText className="grant-package-full">
+              Leave a cap empty for no limit. Daily caps reset at midnight UTC.
             </FormHelperText>
-          </FormControl>
-          <FormControl error={expiryInvalid} data-testid="grant-package-expires-at-field">
-            <FormLabel>Expires on</FormLabel>
-            <OptionalDateInput
-              value={draft.expiresOn}
-              onChange={expiresOn => set({ expiresOn })}
-              emptyLabel="No expiry"
-              setLabel="Set an expiry date"
-              clearLabel="Remove expiry date"
-              initialDate={todayUtc}
-              aria-label="Expires on"
-              testId="grant-package-expires-input"
-            />
-            <FormHelperText>
-              Redeemable through the end of this day (UTC). Without a date the package never expires.
-            </FormHelperText>
-          </FormControl>
-          <FormControl error={landingInvalid} data-testid="grant-package-landing-path-field">
-            <FormLabel>Landing path</FormLabel>
-            <Input
-              value={draft.landingPath}
-              placeholder="/new"
-              onChange={e => set({ landingPath: e.target.value })}
-              slotProps={{ input: { 'data-testid': 'grant-package-landing-path-input' } }}
-            />
-            <FormHelperText>
-              Where invitees land after their first sign-in, for example /some/route. Leave empty to keep the default.
-            </FormHelperText>
-          </FormControl>
-          {current && (
-            <FormControl orientation="horizontal" sx={{ gap: 1 }} data-testid="grant-package-active-field">
-              <Switch
-                checked={draft.active}
-                onChange={e => set({ active: e.target.checked })}
-                slotProps={{ input: { 'data-testid': 'grant-package-active-switch' } }}
+            <FormControl error={expiryInvalid} data-testid="grant-package-expires-at-field">
+              <FormLabel>Expires on</FormLabel>
+              <OptionalDateInput
+                value={draft.expiresOn}
+                onChange={expiresOn => set({ expiresOn })}
+                emptyLabel="No expiry"
+                setLabel="Set an expiry date"
+                clearLabel="Remove expiry date"
+                initialDate={todayUtc}
+                aria-label="Expires on"
+                testId="grant-package-expires-input"
               />
-              <FormLabel>Active</FormLabel>
+              <FormHelperText>
+                Redeemable through the end of this day (UTC). Without a date the package never expires.
+              </FormHelperText>
             </FormControl>
-          )}
+            <FormControl error={landingInvalid} data-testid="grant-package-landing-path-field">
+              <FormLabel>Landing path</FormLabel>
+              <Input
+                value={draft.landingPath}
+                placeholder="/new"
+                onChange={e => set({ landingPath: e.target.value })}
+                slotProps={{ input: { 'data-testid': 'grant-package-landing-path-input' } }}
+              />
+              <FormHelperText>
+                Where invitees land after their first sign-in, for example /some/route. Leave empty to keep the default.
+              </FormHelperText>
+            </FormControl>
+            {current && (
+              <FormControl
+                className="grant-package-full"
+                orientation="horizontal"
+                sx={{ gap: 1 }}
+                data-testid="grant-package-active-field"
+              >
+                <Switch
+                  checked={draft.active}
+                  onChange={e => set({ active: e.target.checked })}
+                  slotProps={{ input: { 'data-testid': 'grant-package-active-switch' } }}
+                />
+                <FormLabel>Active</FormLabel>
+              </FormControl>
+            )}
+          </Box>
           {reasonRequired && (
             <>
               <Alert color="warning" data-testid="grant-package-large-grant-alert">
@@ -408,22 +496,8 @@ export function GrantPackageFormModal({ open, onClose, onSaved, editing, reasonP
           )}
           <GrantPackageCodesSection pkg={current} queued={queuedCodes} onQueuedChange={setQueuedCodes} />
           <GrantPackageDomainsSection pkg={current} queued={queuedDomains} onQueuedChange={setQueuedDomains} />
-          {blocked && <FormHelperText data-testid="grant-package-blocked-hint">{blocked}</FormHelperText>}
         </Stack>
       </DialogContent>
-      <DialogActions>
-        <Button
-          onClick={() => save.mutate()}
-          loading={save.isPending}
-          disabled={blocked !== null}
-          data-testid="grant-package-save-btn"
-        >
-          {current ? 'Save package' : 'Create package'}
-        </Button>
-        <Button variant="plain" color="neutral" onClick={onClose} data-testid="grant-package-cancel-btn">
-          Cancel
-        </Button>
-      </DialogActions>
     </AdminDialog>
   );
 }

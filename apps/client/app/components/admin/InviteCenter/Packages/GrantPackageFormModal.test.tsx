@@ -757,3 +757,74 @@ describe('GrantPackageFormModal grants, storage and inviter cap', () => {
     );
   });
 });
+
+describe('GrantPackageFormModal pinned actions and no-op saves', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    user.current = { id: 'admin-1', isAdmin: true };
+    api.fetchGrantPackageLinks.mockResolvedValue(links());
+    api.createGrantPackage.mockResolvedValue({ ...pkg, id: 'p2', name: 'Fresh' });
+    api.updateGrantPackage.mockResolvedValue(pkg);
+  });
+  const backdrop = () => document.querySelector('.MuiModal-backdrop') as Element;
+
+  it('shows a server refusal inside the footer region', async () => {
+    api.updateGrantPackage.mockRejectedValue(new Error('Refused by server'));
+    renderModal(pkg);
+    type('grant-package-name-input', 'Renamed');
+    fireEvent.click(screen.getByTestId('grant-package-save-btn'));
+    const error = await screen.findByTestId('grant-package-form-error');
+    expect(error).toHaveTextContent('Refused by server');
+    expect(screen.getByTestId('grant-package-form-footer')).toContainElement(error);
+    expect(screen.getByTestId('grant-package-form-footer')).toContainElement(
+      screen.getByTestId('grant-package-save-btn')
+    );
+  });
+
+  it('puts Cancel before Save', () => {
+    renderModal(pkg);
+    const cancel = screen.getByTestId('grant-package-cancel-btn');
+    const saveBtn = screen.getByTestId('grant-package-save-btn');
+    expect(cancel.compareDocumentPosition(saveBtn) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it('disables Save and says so when an edit changes nothing', () => {
+    renderModal(pkg);
+    expect(screen.getByTestId('grant-package-save-btn')).toBeDisabled();
+    expect(screen.getByTestId('grant-package-no-changes-hint')).toHaveTextContent('No changes to save');
+    type('grant-package-name-input', 'Renamed');
+    expect(screen.getByTestId('grant-package-save-btn')).not.toBeDisabled();
+    expect(screen.queryByTestId('grant-package-no-changes-hint')).not.toBeInTheDocument();
+  });
+
+  it('does not count a whitespace-only name change as a change', () => {
+    renderModal(pkg);
+    type('grant-package-name-input', '  Launch  ');
+    expect(screen.getByTestId('grant-package-save-btn')).toBeDisabled();
+  });
+
+  it('ignores backdrop and Escape while the edit is dirty, but not Cancel', () => {
+    const props = renderModal(pkg);
+    type('grant-package-name-input', 'Renamed');
+    fireEvent.click(backdrop());
+    fireEvent.keyDown(screen.getByTestId('grant-package-form'), { key: 'Escape' });
+    expect(props.onClose).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByTestId('grant-package-cancel-btn'));
+    expect(props.onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('closes from the backdrop when nothing changed', () => {
+    const props = renderModal(pkg);
+    fireEvent.click(backdrop());
+    expect(props.onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('counts a create with only a queued code as dirty', () => {
+    const props = renderModal(null);
+    fireEvent.click(backdrop());
+    expect(props.onClose).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByTestId('grant-package-add-code-btn'));
+    fireEvent.click(backdrop());
+    expect(props.onClose).toHaveBeenCalledTimes(1);
+  });
+});
