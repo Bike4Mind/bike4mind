@@ -14,8 +14,8 @@ SKIP_LABEL = 'release-note: skip'
 SECURITY_TEXT = 'Strengthened a safety check.'
 # A security fix must never describe the weakness it closed, so any such subject gets neutral wording.
 SECURITY_WORDS = re.compile(
-    r'\b(?:security|secure|vulnerabilit\w*|vuln\w*|cves?(?:-\d+-\d+)?|exploit\w*|injection|bypass\w*|'
-    r'escap(?:e|es|ed|ing)|leak\w*|traversal|xss|csrf|ssrf|rce|sandbox escape|privilege|malicious|attack\w*)\b',
+    r'\b(?:security|vulnerabilit\w*|vuln\w*|cves?(?:-\d+-\d+)?|exploit\w*|injection|bypass\w*|'
+    r'leak\w*|traversal|xss|csrf|ssrf|rce|sandbox escape|privilege|malicious|attack\w*)\b',
     re.I)
 SUBJECT = re.compile(r'^(?P<type>[a-z]+)(?:\((?P<scope>[^()\n]*)\))?(?P<breaking>!)?: (?P<text>.+?)'
                      r'(?: \(#(?P<pr>\d+)\))?$')

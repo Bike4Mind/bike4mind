@@ -56,6 +56,11 @@ class UserEntryTest(unittest.TestCase):
         self.assertEqual(user_entry('fix(desktop): escapement clock renders')['category'], 'fixed')
         self.assertEqual(user_entry('fix(desktop): tapestry view')['category'], 'fixed')
 
+    def test_everyday_escape_and_secure_are_not_security(self):
+        self.assertEqual(user_entry('fix(desktop): leave Enter and Escape to the IME while composing'),
+                         {'category': 'fixed', 'text': 'Leave Enter and Escape to the IME while composing.'})
+        self.assertEqual(user_entry('feat(desktop): add the end-to-end secure channel')['category'], 'new')
+
     def test_skip_label_drops(self):
         self.assertIsNone(user_entry('feat(desktop): add thing', labels=('release-note: skip',)))
         self.assertIsNotNone(user_entry('feat(desktop): add thing', labels=('other',)))
