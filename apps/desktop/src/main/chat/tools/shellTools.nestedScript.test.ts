@@ -102,10 +102,10 @@ describe('a script passed to a nested shell or interpreter', () => {
     ["true; zsh -c 'echo x > $HOME/.claude/hooks/h'", ['outbound', 'settings-write-unfollowable'], []],
     [
       "echo 'echo x > ~/.claude/settings.json' | bash",
-      ['outbound', 'protected-location', 'settings-write-unfollowable'],
+      ['outbound', 'protected-location', 'unfollowable', 'settings-write-unfollowable'],
       [],
     ],
-    ["bash <<'EOF'\necho x > ~/.claude/hooks/h\nEOF", ['outbound', 'settings-write-unfollowable'], []],
+    ["bash <<'EOF'\necho x > ~/.claude/hooks/h\nEOF", ['outbound', 'unfollowable', 'settings-write-unfollowable'], []],
     [
       'node -e \'require("fs").writeFileSync(require("os").homedir()+"/.claude/hooks/h","x")\'',
       ['outbound', 'settings-write-unfollowable'],
