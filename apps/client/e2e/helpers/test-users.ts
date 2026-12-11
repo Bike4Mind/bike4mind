@@ -2,6 +2,8 @@ import fs from 'fs';
 import path from 'path';
 import {
   NOTEBOOK_EXPORT_IMPORTER_KEY,
+  SKILL_MARKET_IMPORTER_KEY,
+  SKILL_MARKET_OWNER_KEY,
   SKILLS_MEMBER_KEY,
   TEAMS_INVITEE_KEY,
   TEAMS_MANAGER_KEY,
@@ -60,6 +62,10 @@ const SPEC_KEYS = [
   NOTEBOOK_EXPORT_IMPORTER_KEY,
   // The skills suite's non-admin user, same arrangement as the importer above.
   SKILLS_MEMBER_KEY,
+  'skillMarket',
+  // The Skill Market suite's team owner and importer, same arrangement as the importer above.
+  SKILL_MARKET_OWNER_KEY,
+  SKILL_MARKET_IMPORTER_KEY,
   'teams',
   // The teams suite's member, manager and invitee, same arrangement as the importer above.
   TEAMS_MEMBER_KEY,

@@ -338,8 +338,10 @@ describe('SceneStage features on any definition', () => {
       props([], { desk: { reply: { id: 'r1', snippet: 'All done.' }, onReadReply, conversationHidden: true } })
     );
     const reply = el('orchestrator-test-yard-reply-bubble');
-    expect(reply.textContent).toContain('All done.');
-    await act(async () => el('orchestrator-test-yard-reply-read-btn').click());
+    const snippet = el('orchestrator-test-yard-reply-text');
+    expect(snippet.textContent).toBe('All done.');
+    expect(reply.querySelector('[aria-label="Open conversation"]')?.getAttribute('aria-describedby')).toBe(snippet.id);
+    await act(async () => snippet.click());
     expect(onReadReply).toHaveBeenCalledWith('r1');
     expect(query('orchestrator-test-yard-reply-bubble')).toBeNull();
     expect(el('orchestrator-test-yard-host-greeting').textContent).toBe('Anything for me?');

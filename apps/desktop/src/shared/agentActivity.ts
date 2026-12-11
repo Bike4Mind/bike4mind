@@ -85,7 +85,10 @@ const PHASE_LABEL = {
   responding: 'Writing a reply',
 } as const;
 
+export const CHECKING_BACKGROUND_OUTPUT = 'Checking background output';
+
 export function activityLabel(activity: AgentActivity): string {
+  if (activity.tool === 'bash_output') return CHECKING_BACKGROUND_OUTPUT;
   if (activity.kind === 'tool') return `${activity.tool} ${activity.detail}`.trim();
   if (activity.phase === 'writing-tool') return `Preparing ${activity.tool ?? 'a tool'}`;
   return PHASE_LABEL[activity.phase];

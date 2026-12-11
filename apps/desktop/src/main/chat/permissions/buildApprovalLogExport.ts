@@ -12,11 +12,13 @@ import type { ApprovalLogEntry } from './ApprovalLog';
  */
 export type ApprovalLogExportRecord = {
   ts: string;
+  /** Absent for an entry logged before versions were stamped. */
+  appVersion?: string;
   mode?: ChatApprovalMode;
   tool: string;
   reasonCodes: ApprovalReasonCode[];
   asked: boolean;
-  outcome: 'allowed' | 'denied';
+  outcome: ApprovalLogEntry['approval']['outcome'];
   patterns: string[];
   /** Opt-in only. */
   sessionTitle?: string;
@@ -51,6 +53,7 @@ function toRecord(entry: ApprovalLogEntry, includeDetails: boolean): ApprovalLog
   const reasonCodes = [...new Set([...(entry.askedFor ?? []), ...(entry.reasonCodes ?? [])])];
   const record: ApprovalLogExportRecord = {
     ts: entry.ts,
+    ...(entry.appVersion ? { appVersion: entry.appVersion } : {}),
     ...(entry.mode ? { mode: entry.mode } : {}),
     tool: entry.tool,
     reasonCodes,
