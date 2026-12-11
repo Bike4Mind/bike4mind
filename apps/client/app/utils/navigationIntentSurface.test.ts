@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { NavigationIntent } from '@bike4mind/common';
+import { buildWorkspaceSurfaces, type NavigableView, type NavigationIntent } from '@bike4mind/common';
+import { fixtureWorkspaceRow } from '@client/__tests__/fixtures/workspaceSurfaces';
 
-import { intentSurface, leadsIntoHiddenSurface } from './navigationIntentSurface';
+import { buildActionTargetSurfaces, intentSurface, leadsIntoHiddenSurface } from './navigationIntentSurface';
 
 // The view registry still files its family actions under OPTI_SURFACE, so the contributed workspace
 // here carries that id for the action cases to reach it.
@@ -12,9 +13,23 @@ vi.mock('@bike4mind/server-utils/premium-generated/premiumWorkspaceSurfaces.gene
   return {
     premiumWorkspaceSurfaces: buildWorkspaceSurfaces([
       fixtureWorkspaceRow({ id: OPTI_SURFACE, routePrefix: `/${OPTI_SURFACE}` }),
+      fixtureWorkspaceRow({ id: 'lab', routePrefix: '/lab' }),
     ]),
   };
 });
+
+const { contributedAction } = vi.hoisted(() => ({
+  contributedAction: (target: string, surface: string) =>
+    ({ id: `${surface}.${target}`, section: surface, surface, navigationType: 'action', target }) as NavigableView,
+}));
+
+vi.mock('@bike4mind/server-utils/premium-generated/premiumNavigableViews.generated', () => ({
+  premiumNavigableViews: [
+    contributedAction('bench', 'lab'),
+    contributedAction('crater', 'moon'),
+    contributedAction('scheduling', 'lab'),
+  ],
+}));
 
 const intent = (navigationType: string, target: string) => ({ navigationType, target }) as NavigationIntent;
 const outside = { hiddenSurfaces: ['opti'], pathname: '/notebooks/abc', hostHandlesFamilyInPlace: false };
@@ -32,6 +47,38 @@ describe('intentSurface', () => {
     expect(intentSurface(intent('action', 'some_future_action'))).toBeNull();
     expect(intentSurface(intent('route', '/optimize-later'))).toBeNull();
     expect(intentSurface(intent('tab', '3'))).toBeNull();
+  });
+});
+
+describe('contributed action views', () => {
+  it('maps a contributed action to its registered workspace', () => {
+    expect(intentSurface(intent('action', 'bench'))).toBe('lab');
+  });
+
+  it('maps an action under an unregistered surface to the main app', () => {
+    expect(intentSurface(intent('action', 'crater'))).toBeNull();
+  });
+
+  it('keeps the static surface when a contributed view reuses a static action target', () => {
+    expect(intentSurface(intent('action', 'scheduling'))).toBe('opti');
+  });
+});
+
+describe('buildActionTargetSurfaces', () => {
+  const surfaces = buildWorkspaceSurfaces([fixtureWorkspaceRow({ id: 'lab', routePrefix: '/lab' })]);
+
+  it('keeps only action views whose surface is a registered workspace', () => {
+    const route = { ...contributedAction('bench_route', 'lab'), navigationType: 'route' } as NavigableView;
+    const noSurface = { ...contributedAction('loose', 'lab'), surface: undefined } as NavigableView;
+    const map = buildActionTargetSurfaces(
+      [contributedAction('bench', 'lab'), contributedAction('crater', 'moon'), route, noSurface],
+      surfaces
+    );
+    expect([...map]).toEqual([['bench', 'lab']]);
+  });
+
+  it('maps nothing against the main list alone', () => {
+    expect(buildActionTargetSurfaces([contributedAction('bench', 'lab')], buildWorkspaceSurfaces([])).size).toBe(0);
   });
 });
 

@@ -600,4 +600,57 @@ describe('contributed workspace views', () => {
       rejected: [],
     });
   });
+
+  describe('once registered', () => {
+    it('is found and listed for a non-admin', () => {
+      registerContributedViews([workspaceView()], surfaces);
+      expect(getViewById('lab.bench')?.target).toBe('/lab/bench');
+      expect(getFilteredViews({ isAdmin: false }).map(v => v.id)).toContain('lab.bench');
+      expect(getFilteredViews({ section: 'lab' }).map(v => v.id)).toEqual(['lab.bench']);
+    });
+
+    it('is in the base summary under its section and never in the admin appendix', () => {
+      const adminBefore = getAdminViewSummaryForLLM();
+      registerContributedViews([workspaceView()], surfaces);
+      expect(getViewSummaryForLLM({ isAdmin: false })).toContain(
+        '[LAB]\n- lab.bench: Bench \u2014 Run experiments on the lab bench'
+      );
+      expect(getAdminViewSummaryForLLM()).toBe(adminBefore);
+    });
+
+    it('makes its route a feature path, with a strict boundary', () => {
+      expect(isNavigableFeaturePath('/lab/bench')).toBe(false);
+      registerContributedViews([workspaceView()], surfaces);
+      expect(isNavigableFeaturePath('/lab/bench')).toBe(true);
+      expect(isNavigableFeaturePath('/lab')).toBe(true);
+      expect(isNavigableFeaturePath('/labs')).toBe(false);
+    });
+
+    it('resolves to an intent for a non-admin', () => {
+      registerContributedViews([workspaceView()], surfaces);
+      expect(resolveNavigationIntents([{ viewId: 'lab.bench', reason: 'Open it' }], false)).toEqual([
+        expect.objectContaining({ viewId: 'lab.bench', navigationType: 'route', target: '/lab/bench' }),
+      ]);
+    });
+
+    it('reaches the summary and feature paths for every moved static workspace row', () => {
+      const moved = VIEW_REGISTRY.filter(v => v.surface).map(v => ({
+        ...v,
+        id: v.id.replace(/^(\w+)\./, '$1.moved.'),
+      }));
+      registerContributedViews(moved, surfaces);
+      const summary = getViewSummaryForLLM({ isAdmin: false });
+      for (const view of moved) {
+        expect(summary).toContain(`- ${view.id}: ${view.label}`);
+        if (view.navigationType === 'route') expect(isNavigableFeaturePath(view.target)).toBe(true);
+      }
+    });
+  });
+
+  it('uses a view every deployment has as the summary example', () => {
+    const summary = getViewSummaryForLLM();
+    expect(summary).toContain('viewId: "global.profile_api_keys"');
+    expect(summary).not.toContain('"opti.routing.solvers"');
+    expect(getViewById('global.profile_api_keys')).toBeDefined();
+  });
 });

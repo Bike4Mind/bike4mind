@@ -1525,8 +1525,8 @@ export function getViewSummaryForLLM(options?: { section?: ViewSection; isAdmin?
     'Only call it when the match is obvious and useful — skip it for general questions, small talk,',
     'or topics unrelated to the views listed. Do not force a navigation suggestion onto every turn.',
     '',
-    'Example - if the user asks "how do I configure the routing solvers":',
-    '1. Call navigate_view with suggestions: [{viewId: "opti.routing.solvers", reason: "Configure routing solvers here"}]',
+    'Example - if the user asks "how do I create an API key":',
+    '1. Call navigate_view with suggestions: [{viewId: "global.profile_api_keys", reason: "Create API keys here"}]',
     '2. AND write your text answer',
     '',
     sections,
@@ -1557,7 +1557,7 @@ const adminViewLine = (view: NavigableView): string => {
  * deployment-wide cached prompt prefix; this appendix rides in the per-caller tail instead.
  */
 export function getAdminViewSummaryForLLM(): string {
-  const lines = [...VIEW_REGISTRY.filter(v => v.requiresAdmin), ...contributedViews.values()].map(adminViewLine);
+  const lines = [...VIEW_REGISTRY, ...contributedViews.values()].filter(v => v.requiresAdmin).map(adminViewLine);
   return [
     '# Admin views for navigate_view',
     '',
@@ -1568,21 +1568,24 @@ export function getAdminViewSummaryForLLM(): string {
 }
 
 /**
- * Top-level path prefixes for views that are first-class routes - derived from
- * VIEW_REGISTRY so this list never drifts from the registered views. Excludes
+ * Top-level path prefixes of the given views that are first-class routes, derived
+ * so the list never drifts from the registered views. Excludes
  * the main chat page (`/`) since it isn't a "feature page" for navigation
  * suggestions, and tab/action views since they don't have their own path.
  *
  * `/profile/security` and `/profile/api-keys` both collapse to `/profile`.
  */
-export const FEATURE_PATH_PREFIXES: readonly string[] = Array.from(
-  new Set(
-    VIEW_REGISTRY.filter(v => v.navigationType === 'route' && v.target.startsWith('/') && v.target !== '/').map(v => {
-      const [, top] = v.target.split('/');
-      return `/${top}`;
-    })
-  )
-);
+const featurePathPrefixesOf = (views: Iterable<NavigableView>): string[] =>
+  Array.from(
+    new Set(
+      [...views]
+        .filter(v => v.navigationType === 'route' && v.target.startsWith('/') && v.target !== '/')
+        .map(v => `/${v.target.split('/')[1]}`)
+    )
+  );
+
+/** The static views' prefixes; `isNavigableFeaturePath` also checks contributed route views. */
+export const FEATURE_PATH_PREFIXES: readonly string[] = featurePathPrefixesOf(VIEW_REGISTRY);
 
 /**
  * Extract the user's current path from the `[Current View Context]` system
@@ -1604,7 +1607,11 @@ export function getCurrentPathFromContext(messages: ReadonlyArray<{ content: unk
  */
 export function isNavigableFeaturePath(path: string | null | undefined): boolean {
   if (!path) return false;
-  return FEATURE_PATH_PREFIXES.some(prefix => path === prefix || path.startsWith(`${prefix}/`));
+  const prefixes =
+    contributedViews.size === 0
+      ? FEATURE_PATH_PREFIXES
+      : [...FEATURE_PATH_PREFIXES, ...featurePathPrefixesOf(contributedViews.values())];
+  return prefixes.some(prefix => path === prefix || path.startsWith(`${prefix}/`));
 }
 
 /**
