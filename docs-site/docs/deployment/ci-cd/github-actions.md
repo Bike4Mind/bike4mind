@@ -100,9 +100,9 @@ The deployment workflow follows a clear branching strategy that maps branches to
 Preview stages scale their chat completion and realtime fanout services to zero tasks over the weekend and when nobody uses them, so idle previews stop billing for containers:
 
 - **Sleep**: Saturday 02:00 UTC. **Wake**: Sunday 23:00 UTC, which is Monday morning across Asia-Pacific. Both are scheduled scaling actions on the stage's own services; the window is set in `infra/previewSleepConfig.ts`.
-- **Idle sleep**: on any day, a preview whose app nobody has had open for 4 hours also scales both services to zero. An open tab counts as use, because the app keeps its realtime connection alive while the tab is open. A fresh deploy or a click on **Wake** starts new tasks, which keeps the preview awake for at least 4 hours.
+- **Idle sleep**: on any day, a preview whose app nobody has had open for 4 hours also scales both services to zero. An open tab counts as use, because the app keeps its realtime connection alive while the tab is open. A fresh deploy or a click on **Wake** keeps the preview awake for at least 4 hours.
 - **Waking early**: while a preview is asleep, the app shows a banner with a **Wake** button. It restores the regular task counts and shows progress until the tasks are running and passing their load balancer health checks, which can take a few minutes on Spot capacity. The banner works without the realtime connection, since that is one of the sleeping services.
-- **A deploy wakes a preview that slept for being idle, but not one asleep for the weekend.** A deploy does not reset scheduled scaling, so a push to a PR asleep for the weekend leaves the services at zero until the scheduled wake or a click on **Wake**.
+- **A deploy wakes a preview that slept for being idle, but not one put to sleep by the weekend schedule.** A deploy does not reset scheduled scaling, so a push to a PR the weekend schedule put to sleep leaves the services at zero until the scheduled wake or a click on **Wake**. A preview that went idle before the weekend started still wakes on a deploy.
 - Production and `dev` never sleep. A preview that opts into service health alarms with `ENABLE_MONITORING=true` does not sleep either, since those alarms treat zero tasks as an outage.
 
 ### Environment Isolation
