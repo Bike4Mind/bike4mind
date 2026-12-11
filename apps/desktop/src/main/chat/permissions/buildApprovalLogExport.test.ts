@@ -75,6 +75,21 @@ describe('buildApprovalLogExport allow-list', () => {
     expect(on.chatsNamed).toBe(1);
   });
 
+  it('counts distinct chats named, not calls', () => {
+    const calls = [
+      entry({ sessionId: 'a', sessionTitle: 'Release prep' }),
+      entry({ sessionId: 'a', sessionTitle: 'Release prep' }),
+      entry({ sessionId: 'b', sessionTitle: 'Other' }),
+    ];
+    expect(buildApprovalLogExport(calls, options({ includeDetails: true })).chatsNamed).toBe(2);
+  });
+
+  it.each(['24h', '7d', '30d', 'all'] as const)('never includes a call after asOf (range %s)', range => {
+    const later = entry({ ts: new Date(NOW + 1000).toISOString() });
+    const atInstant = entry({ ts: new Date(NOW).toISOString() });
+    expect(buildApprovalLogExport([later, atInstant], options({ range })).records).toHaveLength(1);
+  });
+
   it.each([false, true])(
     'never exports the excluded fields (includeDetails %s), nor an unknown extra field',
     includeDetails => {

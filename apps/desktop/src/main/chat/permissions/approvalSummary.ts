@@ -42,11 +42,21 @@ export type PatternRow = {
 
 const TOP_ROWS = 25;
 
-/** Every entry in these log files, oldest file first; unreadable files and malformed lines are skipped. */
-export async function readApprovalLog(paths: readonly string[]): Promise<ApprovalLogEntry[]> {
+/**
+ * Every entry in these log files, oldest file first; malformed lines are skipped. A file that cannot
+ * be read is skipped too, unless `strict` is set: then only a missing file is, and any other read
+ * error rejects so the caller can tell an unreadable log from an empty one.
+ */
+export async function readApprovalLog(
+  paths: readonly string[],
+  { strict = false }: { strict?: boolean } = {}
+): Promise<ApprovalLogEntry[]> {
   const entries: ApprovalLogEntry[] = [];
   for (const path of paths) {
-    const text = await readFile(path, 'utf8').catch(() => '');
+    const text = await readFile(path, 'utf8').catch((error: unknown) => {
+      if (!strict || (error as NodeJS.ErrnoException).code === 'ENOENT') return '';
+      throw error;
+    });
     for (const line of text.split('\n')) {
       if (!line.trim()) continue;
       try {

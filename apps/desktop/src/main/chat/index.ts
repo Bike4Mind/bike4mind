@@ -906,7 +906,7 @@ export function registerChat(
     return true;
   });
   registerApprovalLogExportIpc(ipcMain, {
-    readEntries: () => readApprovalLog([approvalLog.rotatedPath, approvalLog.filePath]),
+    readEntries: () => readApprovalLog([approvalLog.rotatedPath, approvalLog.filePath], { strict: true }),
     pickSavePath: async (sender, options) => {
       const window = BrowserWindow.fromWebContents(sender);
       const picked = await (window ? dialog.showSaveDialog(window, options) : dialog.showSaveDialog(options));

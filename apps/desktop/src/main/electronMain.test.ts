@@ -139,8 +139,8 @@ describe('app menu', () => {
       const { template, runAction } = build();
       const help = submenu(template, 'help');
       const labels = help.map(entry => entry.label ?? entry.type);
-      expect(labels.slice(0, 3)).toEqual(['Bike4Mind Documentation', 'separator', 'Export approval log...']);
-      click(item(help, 'Export approval log...'));
+      expect(labels.slice(0, 3)).toEqual(['Bike4Mind Documentation', 'separator', 'Export approval log\u2026']);
+      click(item(help, 'Export approval log\u2026'));
       expect(runAction).toHaveBeenCalledWith('export-approval-log');
     });
 

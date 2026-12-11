@@ -68,6 +68,16 @@ describe('approval log export IPC', () => {
     expect(deps.writeFile).toHaveBeenCalledWith('/tmp/out.jsonl', preview.ok ? preview.text : '');
   });
 
+  it('does not save a call recorded after the preview was built', async () => {
+    let log = entries;
+    const { deps, call } = setup({ readEntries: async () => log });
+    const opts = options({ range: 'all', onlyAsked: false });
+    const preview = (await call(IPC_CHANNELS.permissionsApprovalLogExportPreview, opts)) as ApprovalLogExportPreview;
+    log = [...entries, { ...entries[0], ts: new Date(NOW + 5000).toISOString() }];
+    await call(IPC_CHANNELS.permissionsApprovalLogExportSave, opts);
+    expect(deps.writeFile).toHaveBeenCalledWith('/tmp/out.jsonl', preview.ok ? preview.text : '');
+  });
+
   it('names the save dialog and default file as specified', async () => {
     const { deps, call } = setup();
     await call(IPC_CHANNELS.permissionsApprovalLogExportSave, options());

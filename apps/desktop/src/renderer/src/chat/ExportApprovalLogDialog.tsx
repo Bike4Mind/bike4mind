@@ -67,16 +67,6 @@ export function ExportApprovalLogDialog({
   const [saveError, setSaveError] = useState<SaveError>(null);
   const requestCounter = useRef(0);
 
-  // Each time the dialog opens it starts from the defaults, for the chat it was opened for.
-  useEffect(() => {
-    if (!open) return;
-    setRange('7d');
-    setOnlyAsked(true);
-    setIncludeDetails(false);
-    setChatFilter(sessionId);
-    setSaveError(null);
-  }, [open, sessionId]);
-
   const optionsFor = useCallback(
     (asOf: number): ApprovalLogExportOptions => ({
       range,

@@ -39,10 +39,12 @@ const RANGE_MS: Record<Exclude<ApprovalLogExportRange, 'all'>, number> = {
 };
 
 function withinRange(entry: ApprovalLogEntry, range: ApprovalLogExportRange, asOf: number): boolean {
-  if (range === 'all') return true;
   const at = Date.parse(entry.ts);
   // An unparseable time cannot be placed in a range, so it is left out rather than guessed at.
-  return Number.isFinite(at) && at >= asOf - RANGE_MS[range];
+  if (!Number.isFinite(at)) return false;
+  // asOf caps every range, so a save built after the preview cannot add calls the user never saw.
+  if (at > asOf) return false;
+  return range === 'all' || at >= asOf - RANGE_MS[range];
 }
 
 function toRecord(entry: ApprovalLogEntry, includeDetails: boolean): ApprovalLogExportRecord {
@@ -71,14 +73,18 @@ export function buildApprovalLogExport(
   entries: readonly ApprovalLogEntry[],
   options: ApprovalLogExportOptions
 ): ApprovalLogExport {
-  const records = entries
+  const selected = entries
     .filter(entry => withinRange(entry, options.range, options.asOf))
     .filter(entry => !options.onlyAsked || entry.approval.asked === true)
-    .filter(entry => !options.sessionId || entry.sessionId === options.sessionId)
-    .map(entry => toRecord(entry, options.includeDetails));
+    .filter(entry => !options.sessionId || entry.sessionId === options.sessionId);
+  const records = selected.map(entry => toRecord(entry, options.includeDetails));
+  // The session id only counts distinct chats here; it is never written to the export.
+  const namedChats = new Set(
+    options.includeDetails ? selected.filter(entry => entry.sessionTitle).map(entry => entry.sessionId) : []
+  );
   return {
     records,
     text: records.map(record => `${JSON.stringify(record)}\n`).join(''),
-    chatsNamed: records.filter(record => record.sessionTitle !== undefined).length,
+    chatsNamed: namedChats.size,
   };
 }

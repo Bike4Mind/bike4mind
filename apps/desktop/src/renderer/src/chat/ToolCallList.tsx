@@ -548,7 +548,6 @@ function ApprovalPrompt({
           level="body-xs"
           color="neutral"
           underline="hover"
-          aria-label="Why did this ask? Send feedback"
           onClick={() => openExportApprovalLog(sessionId)}
           data-testid="chat-tool-approval-feedback-link"
         >

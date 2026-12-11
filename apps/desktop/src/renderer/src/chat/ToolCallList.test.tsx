@@ -1560,7 +1560,6 @@ describe('ToolCallList approval feedback link', () => {
   it('opens the export dialog filtered to the current chat', async () => {
     await renderCard('chat-a');
     expect(link()?.textContent).toBe('Why did this ask? Send feedback');
-    expect(link()?.getAttribute('aria-label')).toBe('Why did this ask? Send feedback');
     await act(async () => link()?.click());
     expect(useExportApprovalLogRequest.getState()).toMatchObject({ open: true, sessionId: 'chat-a' });
   });

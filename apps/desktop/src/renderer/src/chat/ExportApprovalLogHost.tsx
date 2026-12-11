@@ -9,15 +9,18 @@ export function ExportApprovalLogHost() {
   const [saved, setSaved] = useState(false);
   return (
     <>
-      <ExportApprovalLogDialog
-        open={open}
-        sessionId={sessionId}
-        onClose={close}
-        onSaved={() => {
-          close();
-          setSaved(true);
-        }}
-      />
+      {/* Mounted only while open, so each opening starts from the defaults without a stale first preview. */}
+      {open && (
+        <ExportApprovalLogDialog
+          open
+          sessionId={sessionId}
+          onClose={close}
+          onSaved={() => {
+            close();
+            setSaved(true);
+          }}
+        />
+      )}
       <Snackbar
         open={saved}
         onClose={() => setSaved(false)}
