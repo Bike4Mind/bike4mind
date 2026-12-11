@@ -3,6 +3,9 @@ import mongoose from 'mongoose';
 import { withTransaction } from '@bike4mind/db-core';
 import { createMongoReplSet, MONGO_TEST_TIMEOUT_MS, settleAutoIndexBuilds } from '../../__test__/createMongoServer';
 import { User } from '../auth/UserModel';
+import { RegistrationInvite } from '../auth/RegistrationInviteModel';
+import { PartnerSignupRule } from '../auth/PartnerSignupRuleModel';
+import { PackageInviterAssignment } from '../auth/PackageInviterAssignmentModel';
 import {
   GrantPackage,
   GrantPackageDayCount,
@@ -12,7 +15,15 @@ import {
 
 vi.setConfig({ testTimeout: MONGO_TEST_TIMEOUT_MS, hookTimeout: MONGO_TEST_TIMEOUT_MS });
 let server: Awaited<ReturnType<typeof createMongoReplSet>>;
-const models = [GrantPackage, GrantPackageRedemption, GrantPackageDayCount, User];
+const models = [
+  GrantPackage,
+  GrantPackageRedemption,
+  GrantPackageDayCount,
+  User,
+  RegistrationInvite,
+  PartnerSignupRule,
+  PackageInviterAssignment,
+];
 
 beforeAll(async () => {
   server = await createMongoReplSet();
@@ -276,5 +287,62 @@ describe('GrantPackageRepository entitlements', () => {
 
     const updated = await grantPackageRepository.updatePackage(created.id, { entitlements: [] });
     expect(updated?.entitlements).toEqual([]);
+  });
+});
+
+describe('GrantPackageRepository delete', () => {
+  const addReferences = async (id: string) => {
+    await GrantPackageRedemption.create({ packageId: id, userId: 'u1', day: '2026-03-01', dayCounted: true });
+    await GrantPackageDayCount.create({ packageId: id, day: '2026-03-01', count: 1 });
+    await RegistrationInvite.collection.insertOne({ grantPackageId: id, code: 'ZZ1', status: 'expired' });
+    await PartnerSignupRule.collection.insertOne({ grantPackageId: id, domain: 'example.test' });
+    await PackageInviterAssignment.collection.insertOne({ grantPackageId: id, userId: 'u2', revokedAt: new Date() });
+    await User.collection.insertOne({ grantPackageId: id, email: 'stamped@example.test' });
+  };
+
+  it('counts every kind of reference, revoked assignments and spent invites included', async () => {
+    const id = await createPackage({ active: false });
+    expect(await grantPackageRepository.referenceCounts(id)).toEqual({
+      redemptions: 0,
+      invites: 0,
+      partnerRules: 0,
+      assignments: 0,
+      users: 0,
+    });
+    await addReferences(id);
+    expect(await grantPackageRepository.referenceCounts(id)).toEqual({
+      redemptions: 1,
+      invites: 1,
+      partnerRules: 1,
+      assignments: 1,
+      users: 1,
+    });
+  });
+
+  it('deletes the package and its day counts, and nothing for another package', async () => {
+    const id = await createPackage({ active: false });
+    const other = await createPackage({});
+    await GrantPackageDayCount.create({ packageId: id, day: '2026-03-01', count: 1 });
+    await GrantPackageDayCount.create({ packageId: other, day: '2026-03-01', count: 1 });
+    expect(await grantPackageRepository.deletePackage(id)).toBe(true);
+    expect(await GrantPackage.findById(id)).toBeNull();
+    expect(await GrantPackageDayCount.countDocuments({ packageId: id })).toBe(0);
+    expect(await GrantPackageDayCount.countDocuments({ packageId: other })).toBe(1);
+    expect(await grantPackageRepository.deletePackage(id)).toBe(false);
+    expect(await grantPackageRepository.deletePackage('not-an-id')).toBe(false);
+  });
+
+  it('cascades for test teardown and clears the stamp on users', async () => {
+    const id = await createPackage({ active: false });
+    await addReferences(id);
+    expect(await grantPackageRepository.deletePackageCascade(id)).toBe(true);
+    expect(await grantPackageRepository.referenceCounts(id)).toEqual({
+      redemptions: 0,
+      invites: 0,
+      partnerRules: 0,
+      assignments: 0,
+      users: 0,
+    });
+    expect(await User.countDocuments({ email: 'stamped@example.test' })).toBe(1);
   });
 });

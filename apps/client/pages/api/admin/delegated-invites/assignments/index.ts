@@ -77,6 +77,7 @@ const handler = adminApi({
       const body = parseOrBadRequest(assignSchema, req.body);
       const pkg = await grantPackageRepository.findById(body.grantPackageId);
       if (!pkg) throw new NotFoundError('Grant package not found');
+      if (!pkg.active) throw new BadRequestError('This package is inactive and cannot be assigned');
       if (pkg.inviterDefaultPendingCap == null)
         throw new BadRequestError('This package cannot be assigned to inviters');
       if (pkg.dailyCap == null) throw new BadRequestError('An assignable package needs a daily cap');

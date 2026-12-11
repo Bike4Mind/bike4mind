@@ -734,6 +734,7 @@ apps/client/pages/api/test/admin-approval.ts  # deliberately unauthenticated (au
 apps/client/pages/api/test/cleanup.ts
 apps/client/pages/api/test/create-user.ts
 apps/client/pages/api/test/expire-account-deletion.ts  # deliberately unauthenticated (auth: false) like the other api/test routes: E2E stages only, gated by the x-e2e-cleanup-secret header and -e2e@test.com emails
+apps/client/pages/api/test/grant-packages.ts  # deliberately unauthenticated (auth: false) like the other api/test routes: E2E stages only, gated by the x-e2e-cleanup-secret header, deletes only E2E-named packages created by -e2e@test.com users
 apps/client/pages/api/test/mfa-code.ts  # deliberately unauthenticated (auth: false) like the other api/test routes: E2E stages only, gated by the x-e2e-cleanup-secret header and -e2e@test.com emails
 apps/client/pages/api/test/otc-code.ts
 apps/client/pages/api/test/preview-sleep.ts  # deliberately unauthenticated (auth: false) like the other api/test routes: E2E preview stages only, gated by the x-e2e-cleanup-secret header, rate limited, takes no caller input

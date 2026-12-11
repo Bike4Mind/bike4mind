@@ -682,9 +682,32 @@ export async function apiRevokeInviterAssignment(request: APIRequestContext, adm
   await adminApiCall(request, adminToken, 'delete', `/api/admin/delegated-invites/assignments/${id}`);
 }
 
-/** Packages are never deleted, so cleanup deactivates them. */
+/** Deactivation is the first step of deleting a package through the admin UI. */
 export async function apiDeactivateGrantPackage(request: APIRequestContext, adminToken: string, id: string) {
   await adminApiCall(request, adminToken, 'patch', `/api/admin/grant-packages/${id}`, { active: false });
+}
+
+/**
+ * Teardown for a package a spec created: the test route removes it with its codes, rules and assignments,
+ * and refuses any package that is not named `E2E ...` and created by an e2e account.
+ */
+export async function apiDeleteTestGrantPackage(request: APIRequestContext, id: string) {
+  const baseURL = process.env.API_URL || 'http://localhost:3000';
+  const secret = process.env.E2E_CLEANUP_SECRET || Resource.E2E_CLEANUP_SECRET?.value;
+  if (!secret) {
+    throw new Error('E2E_CLEANUP_SECRET must be set in .env.e2e');
+  }
+  const response = await request.delete(`${baseURL}/api/test/grant-packages`, {
+    data: { ids: [id] },
+    headers: { 'x-e2e-cleanup-secret': secret },
+  });
+  if (!response.ok()) {
+    throw new Error(`DELETE /api/test/grant-packages failed: ${response.status()} ${response.statusText()}`);
+  }
+  const { results } = (await response.json()) as { results: Record<string, string> };
+  if (results[id] !== 'deleted' && results[id] !== 'not_found') {
+    throw new Error(`Grant package ${id} was not deleted: ${results[id]}`);
+  }
 }
 
 export async function apiCreatePackageInviteCode(
