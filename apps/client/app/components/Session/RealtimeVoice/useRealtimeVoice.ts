@@ -4,14 +4,12 @@ import type { Mode } from '@elevenlabs/client';
 import axios from 'axios';
 import { api } from '@client/app/contexts/ApiContext';
 import { MAX_SESSION_SECONDS } from '@bike4mind/server-utils/voice/voiceSessionLimits';
-import { randomUuid, type IChatHistoryItem } from '@bike4mind/common';
 import type { ConnectTimings } from '@bike4mind/server-utils/voice/connectTimings';
 import { muteAgentAudioElements, stopMutingLateAgentAudio } from './agentAudio';
 import { playEndCue, playReadyCue, primeCallCues, releaseCallCues } from './callCues';
+import { createCallTranscript, type CallTranscript } from './callTranscript';
 import { beginConnectProbe, endConnectProbe, markConnectStep, markSessionRequest } from './connectProbe';
-import { addAgentLine, addUserLine, applyCorrection, type VoiceTurn } from './realtimeTurns';
 import { getPreferredVoiceId } from './realtimeVoices';
-import { createTurnWriter } from './turnWriter';
 import { executeVoiceTool } from '../VoiceSessionModal/voiceToolExecutor';
 
 interface SessionsResponse {
@@ -79,7 +77,7 @@ let conversation: ConversationHandle | null = null;
 // Notebook whose credit hold the live call opened; /end settles it.
 let liveSessionId: string | null = null;
 // The live call's transcript; it turns the provider's lines into saved exchanges.
-let transcript: Transcript | null = null;
+let transcript: CallTranscript | null = null;
 // Bumped by every start and every hang-up. A start and the SDK callbacks it registered act only
 // while their generation is current, so a superseded call cannot touch the live one.
 let generation = 0;
@@ -97,45 +95,6 @@ function settle(sessionId: string | null): void {
 function reportActivity(sessionId: string, connectTimings?: ConnectTimings | null): void {
   const body = connectTimings ? { connectTimings } : {};
   api.post(`/api/voice/v2/sessions/${sessionId}/activity`, body).catch(() => {});
-}
-
-type SavedTurnListener = (sessionId: string, quest: IChatHistoryItem) => void;
-const savedTurnListeners = new Set<SavedTurnListener>();
-
-/** Hears every exchange the server saves, so the open chat can show it without a refetch. */
-export function onRealtimeTurnSaved(listener: SavedTurnListener): () => void {
-  savedTurnListeners.add(listener);
-  return () => {
-    savedTurnListeners.delete(listener);
-  };
-}
-
-interface Transcript {
-  user: (text: string) => void;
-  agent: (text: string) => void;
-  correct: (original: string, corrected: string) => void;
-}
-
-function createTranscript(sessionId: string): Transcript {
-  let turns: VoiceTurn[] = [];
-  const writer = createTurnWriter(async turn => {
-    const res = await api.post<{ quest: IChatHistoryItem }>(`/api/voice/realtime/sessions/${sessionId}/turns`, {
-      turnId: turn.id,
-      prompt: turn.prompt,
-      reply: turn.reply,
-    });
-    savedTurnListeners.forEach(listener => listener(sessionId, res.data.quest));
-  });
-  const apply = (change: { turns: VoiceTurn[]; turn: VoiceTurn } | null) => {
-    if (!change) return;
-    turns = change.turns;
-    writer.write(change.turn);
-  };
-  return {
-    user: text => apply(addUserLine(turns, text, randomUuid())),
-    agent: text => apply(addAgentLine(turns, text, randomUuid())),
-    correct: (original, corrected) => apply(applyCorrection(turns, original, corrected)),
-  };
 }
 
 // Tools the agent declares as client tools run here, as the caller, so they are billed and rate-limited
@@ -249,7 +208,7 @@ export const useRealtimeVoiceStore = create<RealtimeVoiceState>((set, get) => ({
     markConnectStep('session');
     set({ requesting: false });
     liveSessionId = boot.sessionId;
-    transcript = createTranscript(boot.sessionId);
+    transcript = createCallTranscript(boot.sessionId);
     options?.onSessionResolved?.(boot.sessionId, boot.isNewSession);
     // An agent that does not take the override refuses the whole call, so it is sent only when allowed.
     const voiceId = boot.voiceOverride ? getPreferredVoiceId() : null;

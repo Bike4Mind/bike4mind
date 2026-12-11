@@ -8,7 +8,7 @@ const h = vi.hoisted(() => ({
   listener: null as null | ((sessionId: string, quest: unknown) => void),
   unsubscribe: vi.fn(),
 }));
-vi.mock('./useRealtimeVoice', () => ({
+vi.mock('./callTranscript', () => ({
   onRealtimeTurnSaved: (listener: (sessionId: string, quest: unknown) => void) => {
     h.listener = listener;
     return h.unsubscribe;

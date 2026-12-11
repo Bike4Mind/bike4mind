@@ -1,7 +1,7 @@
 import { useEffect } from 'react';
 import { useQueryClient, type InfiniteData, type QueryClient } from '@tanstack/react-query';
 import type { IChatHistoryItem } from '@bike4mind/common';
-import { onRealtimeTurnSaved } from './useRealtimeVoice';
+import { onRealtimeTurnSaved } from './callTranscript';
 
 type QuestPages = InfiniteData<{ data: IChatHistoryItem[]; hasMore: boolean }, unknown>;
 

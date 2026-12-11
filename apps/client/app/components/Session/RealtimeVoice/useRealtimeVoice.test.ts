@@ -719,7 +719,7 @@ describe('useRealtimeVoiceStore', () => {
     });
 
     it('tells listeners the saved quest with its notebook', async () => {
-      const { onRealtimeTurnSaved } = await import('./useRealtimeVoice');
+      const { onRealtimeTurnSaved } = await import('./callTranscript');
       const heard = vi.fn();
       const stop = onRealtimeTurnSaved(heard);
       await connect();
