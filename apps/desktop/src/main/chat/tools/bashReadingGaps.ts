@@ -31,11 +31,11 @@ function heredocRunsBacktick(redirect: Node, source: string): boolean {
 }
 
 /**
- * Whether the parse of `source` leaves out a command bash runs: a backtick substitution in an unquoted here-doc
+ * Whether the parse of `source` (the whole command, from which `root`'s positions count) leaves out a command bash runs: a backtick substitution in an unquoted here-doc
  * body, which the parser keeps as text. The scan then treats the command as unreadable.
  */
-export function readsUnlikeBash(root: Node): boolean {
+export function readsUnlikeBash(root: Node, source: string): boolean {
   return root
     .descendantsOfType('heredoc_redirect')
-    .some(redirect => redirect !== null && heredocRunsBacktick(redirect, root.text));
+    .some(redirect => redirect !== null && heredocRunsBacktick(redirect, source));
 }
