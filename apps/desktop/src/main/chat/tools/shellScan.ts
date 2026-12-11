@@ -1092,12 +1092,14 @@ const ARITHMETIC_TARGETS = new RegExp(
   'g'
 );
 
-/** An assignment whose target is built at run time: `$(echo A)=1`, `${N}++`, `++$N`. */
-const COMPUTED_TARGET = new RegExp(String.raw`[$\`)}]\s*(?:${ARITHMETIC_ASSIGN}|\+\+|--)|(?:\+\+|--)\s*[$\`]`);
+/** An assignment whose target is built at run time: `$(echo A)=1`, `${N}++`, `"$N"=1`, `${N}[0]=1`, `++$N`. */
+const COMPUTED_TARGET = new RegExp(
+  String.raw`[$\`)}"](?:\[[^\]]*\])?\s*(?:${ARITHMETIC_ASSIGN}|\+\+|--)|(?:\+\+|--)\s*["$\`]`
+);
 
 /**
- * The variables an arithmetic text (`(( ))`, `$(( ))`, a C-style `for` header) assigns. When it assigns and holds a
- * `$` or backtick, the name may be computed (`(( $A = 1 ))`), so `$` is returned too and the scan follows no name.
+ * The variables an arithmetic text (`(( ))`, `$(( ))`, a C-style `for` header) assigns. When a target is computed
+ * (`(( $A = 1 ))`), or it assigns and holds a `$` or backtick, `$` is returned too and the scan follows no name.
  */
 function arithmeticAssignments(text: string): string[] {
   const names = [...text.matchAll(ARITHMETIC_TARGETS)].map(match => match[1] ?? match[2] ?? '');
@@ -1123,9 +1125,15 @@ function arithmeticSource(node: Node): string {
   return text + node.text.slice(at - node.startIndex);
 }
 
+/** The subscripts of the `-v` operands (`-v 'arr[A=1]'`, quoted or not) in the text of a `test` or `[`. */
+function testVariableSubscripts(text: string): string | null {
+  const subscripts = [...text.matchAll(/(?:^|\s)-v\s+['"]?[A-Za-z_]\w*\[([^\]]*)\]/g)].map(match => match[1]);
+  return subscripts.length > 0 ? subscripts.join(';') : null;
+}
+
 /**
  * The text bash reads as arithmetic in `node`, or null: a whole `(( ))`/`$(( ))`, a C-style `for` header, an array
- * subscript, or the operands of a `[[ ]]` arithmetic comparison.
+ * subscript, the operands of a `[[ ]]` arithmetic comparison, or the subscript of a `-v` operand of `test` or `[`.
  */
 function arithmeticText(node: Node): string | null {
   if (node.type === 'arithmetic_expansion') return arithmeticSource(node);
@@ -1135,7 +1143,11 @@ function arithmeticText(node: Node): string | null {
     if (node.text.startsWith('[[')) {
       return [...arithmeticSource(node).matchAll(/[A-Za-z_]\w*\[([^\]]*)\]/g)].map(match => match[1]).join(';');
     }
-    return null;
+    // `[ -v arr[i] ]`: bash evaluates the subscript of a `-v` operand.
+    return node.text.startsWith('[') ? testVariableSubscripts(arithmeticSource(node)) : null;
+  }
+  if (node.type === 'command' && node.childForFieldName('name')?.text === 'test') {
+    return testVariableSubscripts(arithmeticSource(node));
   }
   const parts = (keep: (child: Node) => boolean): string =>
     node.namedChildren.flatMap(child => (child !== null && keep(child) ? [arithmeticSource(child)] : [])).join(';');

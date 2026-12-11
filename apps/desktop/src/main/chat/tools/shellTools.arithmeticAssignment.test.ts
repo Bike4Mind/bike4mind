@@ -105,6 +105,10 @@ describe('a variable an arithmetic expression assigns', () => {
     'A=src; N=A; (( ${N}++ )); rm -rf $A',
     'A=src; N=A; (( ++$N )); rm -rf $A',
     'A=src; [[ -v arr[A=1] ]]; rm -rf $A',
+    "A=src; test -v 'arr[A=1]'; rm -rf $A",
+    "A=src; [ -v 'arr[A=1]' ]; rm -rf $A",
+    'A=src; N=A; (( "$N"=1 )); rm -rf $A',
+    'A=src; N=A; (( $N[0]=1 )); rm -rf $A',
   ])(
     'follows no binding when an assignment names its variable at run time, or sits in a [[ ]] subscript: %j',
     async command => {
@@ -118,6 +122,8 @@ describe('a variable an arithmetic expression assigns', () => {
     'A=src; (( (a+b)==1 )); rm -rf $A',
     'A=src; (( (a+b)>=1 )); rm -rf $A',
     'A=src; [[ -v arr[0] ]]; rm -rf $A',
+    'A=src; test -v name; rm -rf $A',
+    'A=src; [ -f "$A" ]; rm -rf $A',
   ])('keeps the binding for a comparison or a subscript that assigns nothing: %j', async command => {
     expect(await asked(command)).toEqual({ codes: ['recursive-delete'], auto: false, full: false });
   });
