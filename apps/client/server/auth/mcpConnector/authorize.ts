@@ -6,11 +6,18 @@
 import type { Response } from 'express';
 import {
   ApiKeyScope,
+  CreditHolderType,
   MCP_API_KEY_SCOPES,
   MCP_OPT_IN_API_KEY_SCOPES,
   isMcpConnectorRequestableScope,
 } from '@bike4mind/common';
 import { oauthGrantRepository } from '@bike4mind/database/models/auth/OAuthGrantModel';
+import { resolveApiKeyAccessTier, type ApiKeyAccessUser } from '@bike4mind/server-utils/utils/apiKeyAccessGate';
+import {
+  apiKeyUpgradeUrl,
+  narrowKeyToNonSpending,
+  paidScopesRefusal,
+} from '@bike4mind/server-utils/utils/apiKeyNonSpendingScopes';
 import { decideConsent } from '@server/auth/oauthConsent';
 import { generateAuthCode } from '@server/auth/oauthServer';
 import {
@@ -66,6 +73,8 @@ const consentName = (client: ConnectorClient): string => {
 export async function authorizeConnector(
   res: Response,
   params: {
+    user: ApiKeyAccessUser;
+    req?: Parameters<typeof resolveApiKeyAccessTier>[2];
     userId: string;
     client: ConnectorClient;
     redirectUri: string;
@@ -109,6 +118,26 @@ export async function authorizeConnector(
   if (!scopes.some(s => (MCP_API_KEY_SCOPES as readonly string[]).includes(s))) {
     logError('invalid_scope', 400);
     return res.status(400).json({ error: 'invalid_scope', error_description: 'Request at least one MCP scope', iss });
+  }
+
+  // Refuse here what the request would later narrow away, so the consent screen never offers it.
+  const accessTier = await resolveApiKeyAccessTier(
+    params.user,
+    { billingOwnerType: CreditHolderType.User, explicitScopeOnly: true },
+    params.req
+  );
+  if (accessTier === 'nonSpending') {
+    const { paidScopes } = narrowKeyToNonSpending(scopes);
+    if (paidScopes.length > 0) {
+      logError('access_denied', 403);
+      return res.status(403).json({
+        error: 'access_denied',
+        error_description: paidScopesRefusal(paidScopes).message,
+        paid_scopes: paidScopes,
+        upgrade_url: apiKeyUpgradeUrl(),
+        iss,
+      });
+    }
   }
 
   const grant = await oauthGrantRepository.findGrant(userId, client.clientId);
