@@ -856,6 +856,8 @@ export interface ApprovalPrompt {
   sandboxed?: boolean;
   /** Why a shell command was routed out of the sandbox, for the approval log. */
   sandboxRoute?: SandboxRoute;
+  /** A `network` route whose network parts could all run through the sandbox proxy. Not yet acted on. */
+  networkProxyable?: true;
   /**
    * Asked in every mode, 'full' included, and so stronger than `askInAuto` - a call 'full' must
    * stop for is not one 'auto' may run. For a call whose risk is NOT the filesystem risk that
