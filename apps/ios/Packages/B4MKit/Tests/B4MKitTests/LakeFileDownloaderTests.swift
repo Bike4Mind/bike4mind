@@ -135,10 +135,13 @@ final class LakeFileDownloaderTests: XCTestCase {
 
   private let url = URL(string: "https://bucket.test/a?sig=1")!
 
-  private func streaming(_ plan: StreamingStub.Plan, maxBytes: Int) -> (LakeFileDownloader, URL) {
+  private func streaming(
+    _ plan: StreamingStub.Plan, maxBytes: Int, cache: URLCache? = nil
+  ) -> (LakeFileDownloader, URL) {
     StreamingStub.reset(plan)
     let configuration = URLSessionConfiguration.ephemeral
     configuration.protocolClasses = [StreamingStub.self]
+    if let cache { configuration.urlCache = cache }
     let temporary = directory.appendingPathComponent("tmp", isDirectory: true)
     try? FileManager.default.createDirectory(at: temporary, withIntermediateDirectories: true)
     let fetch = LakeFileDownloader.streamingFetch(configuration: configuration, temporaryDirectory: temporary)
@@ -166,7 +169,7 @@ final class LakeFileDownloaderTests: XCTestCase {
     }
     try await waitForStop()
     let state = StreamingStub.state.value
-    XCTAssertTrue(state.stopped)
+    XCTAssertFalse(state.completed)
     XCTAssertLessThan(state.sent, 64)
     XCTAssertEqual(leftovers(in: temporary), [])
     XCTAssertFalse(FileManager.default.fileExists(atPath: directory.appendingPathComponent("files/f1").path))
@@ -174,7 +177,8 @@ final class LakeFileDownloaderTests: XCTestCase {
 
   func testStreamingRefusesADeclaredLengthOverTheCap() async throws {
     // The body itself fits, so only the declared length can refuse it.
-    let plan = StreamingStub.Plan(headers: ["Content-Length": "\(4 * 1_024 * 1_024)"], chunk: 1_024, chunks: 4)
+    let plan = StreamingStub.Plan(
+      headers: ["Content-Length": "\(4 * 1_024 * 1_024)"], chunk: 1_024, chunks: 64, delay: 0.005)
     let (downloader, temporary) = streaming(plan, maxBytes: 256 * 1_024)
     do {
       _ = try await downloader.download(from: url, fileID: "f1", fileName: "a")
@@ -182,6 +186,9 @@ final class LakeFileDownloaderTests: XCTestCase {
     } catch {
       XCTAssertEqual(error as? LakeFileDownloadError, .tooLarge)
     }
+    try await waitForStop()
+    XCTAssertFalse(StreamingStub.state.value.completed)
+    XCTAssertLessThan(StreamingStub.state.value.sent, 64)
     XCTAssertEqual(leftovers(in: temporary), [])
   }
 
@@ -191,6 +198,15 @@ final class LakeFileDownloaderTests: XCTestCase {
     XCTAssertEqual(try Data(contentsOf: local), Data(repeating: 0x61, count: 4 * 1_024))
     XCTAssertNil(StreamingStub.state.value.request?.value(forHTTPHeaderField: "Authorization"))
     XCTAssertEqual(leftovers(in: temporary), [])
+  }
+
+  func testStreamingKeepsTheBodyOutOfTheURLCache() async throws {
+    let cache = URLCache(memoryCapacity: 16 * 1_024 * 1_024, diskCapacity: 0)
+    let plan = StreamingStub.Plan(headers: ["Cache-Control": "max-age=3600"], chunk: 1_024, chunks: 4, cacheable: true)
+    let (downloader, _) = streaming(plan, maxBytes: 4 * 1_024, cache: cache)
+    _ = try await downloader.download(from: url, fileID: "f1", fileName: "a.bin")
+    try await Task.sleep(for: .milliseconds(200))
+    XCTAssertNil(cache.cachedResponse(for: URLRequest(url: url)))
   }
 
   func testStreamingReportsARefusedURL() async throws {
@@ -219,7 +235,7 @@ final class LakeFileDownloaderTests: XCTestCase {
       XCTAssertTrue(error is CancellationError, "\(error)")
     }
     try await waitForStop()
-    XCTAssertTrue(StreamingStub.state.value.stopped)
+    XCTAssertFalse(StreamingStub.state.value.completed)
     XCTAssertLessThan(StreamingStub.state.value.sent, 400)
     XCTAssertEqual(leftovers(in: temporary), [])
   }
@@ -241,6 +257,7 @@ private final class StreamingStub: URLProtocol, @unchecked Sendable {
     var chunk = 64 * 1_024
     var chunks = 4
     var delay: TimeInterval = 0.002
+    var cacheable = false
   }
 
   struct State: Sendable {
@@ -249,6 +266,8 @@ private final class StreamingStub: URLProtocol, @unchecked Sendable {
     var request: URLRequest?
     var sent = 0
     var stopped = false
+    /// Set only when the whole body was served; `stopped` is also set by a normal completion.
+    var completed = false
   }
 
   static let state = StubBox(State())
@@ -274,7 +293,7 @@ private final class StreamingStub: URLProtocol, @unchecked Sendable {
     record { $0.request = request }
     let response = HTTPURLResponse(
       url: request.url!, statusCode: plan.status, httpVersion: nil, headerFields: plan.headers)!
-    client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+    client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: plan.cacheable ? .allowed : .notAllowed)
     DispatchQueue.global().async {
       let chunk = Data(repeating: 0x61, count: plan.chunk)
       for _ in 0..<plan.chunks {
@@ -283,7 +302,9 @@ private final class StreamingStub: URLProtocol, @unchecked Sendable {
         self.record { $0.sent += 1 }
         Thread.sleep(forTimeInterval: plan.delay)
       }
-      if !self.stopped.value { self.client?.urlProtocolDidFinishLoading(self) }
+      if self.stopped.value { return }
+      self.record { $0.completed = true }
+      self.client?.urlProtocolDidFinishLoading(self)
     }
   }
 

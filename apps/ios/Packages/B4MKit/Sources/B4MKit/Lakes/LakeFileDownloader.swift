@@ -59,7 +59,8 @@ public struct LakeFileDownloader: Sendable {
 
   /// Streams the body to a file under `temporaryDirectory`, cancelling the transfer as soon as the declared
   /// length or the bytes received pass `maxBytes`, so a mislisted size cannot fill the disk. A non-2xx response
-  /// returns with an empty file and its body unread.
+  /// returns with an empty file and its body unread. The body is never stored in the session's `URLCache`, which
+  /// `removeFiles` could not clear.
   public static func streamingFetch(
     configuration: URLSessionConfiguration = .default,
     temporaryDirectory: URL = FileManager.default.temporaryDirectory
@@ -230,6 +231,13 @@ private final class CappedDownload: NSObject, URLSessionDataDelegate, @unchecked
       }
     }
     if let failure { finish(.failure(failure)) }
+  }
+
+  func urlSession(
+    _ session: URLSession, dataTask: URLSessionDataTask, willCacheResponse proposedResponse: CachedURLResponse,
+    completionHandler: @escaping @Sendable (CachedURLResponse?) -> Void
+  ) {
+    completionHandler(nil)
   }
 
   func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
