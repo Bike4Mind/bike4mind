@@ -12,7 +12,10 @@ function escaped(source: string, index: number): boolean {
   return run % 2 === 1;
 }
 
-/** Whether the backslash at `at` ends its line (LF or CRLF), making a line continuation. */
+/**
+ * Whether the backslash at `at` ends its line, making a line continuation. bash keeps a backslash before CR LF as
+ * text, so a CRLF split joins nothing; it is flagged anyway, to be safe.
+ */
 function endsLine(source: string, at: number): boolean {
   return source[at + 1] === '\n' || source.startsWith('\r\n', at + 1);
 }

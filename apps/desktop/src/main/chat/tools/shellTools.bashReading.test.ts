@@ -152,7 +152,6 @@ describe('reading shell text as bash does', () => {
     it.each([
       ['Bash(cat:*)', 'cat <<EOF\n$\\\n(git push --force)\nEOF'],
       ['Bash(cat:*)', 'cat <<EOF\n$(\\\n( 1 + 2 ))\nEOF'],
-      ['Bash(cat:*)', 'cat <<EOF\n$\\\r\n(git push --force)\nEOF'],
       ['Bash(cat:*)', 'cat <<EOF\n$\\\n{HOME}\nEOF'],
       ['Bash(cat:*)', 'cat <<EOF\nsee \\\n`git push --force`\nEOF'],
       ['Bash(cat:*)', 'cat <<EOF\n$(git pu\\\nsh --force)\nEOF'],
@@ -163,6 +162,12 @@ describe('reading shell text as bash does', () => {
     ])('is read as unreadable, and %s does not cover %j', async (rule, command) => {
       await unreadable(command);
       expect(await decision(ruleSet([[rule, 'allow']]), command)).not.toBe('allow');
+    });
+
+    it('flags a CRLF split too, though bash keeps a backslash before CR LF as text', async () => {
+      const command = 'cat <<EOF\n$\\\r\n(git push --force)\nEOF';
+      await unreadable(command);
+      expect(await decision(ruleSet([['Bash(cat:*)', 'allow']]), command)).not.toBe('allow');
     });
 
     it.each(["cat <<'EOF'\n$\\\n(git push --force)\nEOF", 'cat <<EOF\nC:\\\\dir\\\\\nEOF'])(
