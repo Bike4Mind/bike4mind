@@ -136,6 +136,15 @@ describe('SceneDialogue', () => {
     field.remove();
   });
 
+  it('says an always-ask card covers the exact command in this chat', async () => {
+    decisions.byId = new Map([
+      ['a', [approval('a', 'p1', { approvalWhy: { by: 'floor', reason: 'It force-pushes.' } })]],
+    ]);
+    await render();
+    expect(query('scene-dialogue-allow-chat')?.textContent).toContain('Allow this exact');
+    expect(query('scene-dialogue-scope')?.textContent).toContain('"Allow this exact');
+  });
+
   it('hides Allow in this chat for a once-only approval', async () => {
     decisions.byId = new Map([['a', [approval('a', 'p1', { approvalOnceOnly: true })]]]);
     await render();

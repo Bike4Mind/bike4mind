@@ -1308,7 +1308,7 @@ describe('why an approval card asks', () => {
       awaiting({ name: 'bash_execute', input: { command: 'git push --force' }, ...overrides });
     const floor = { by: 'floor', reason: 'It force-pushes.' } as const;
 
-    it('says an always-ask shell card covers the exact command, and offers no saved option', async () => {
+    it('says an always-ask shell card covers the exact command', async () => {
       expect(await optionLabels(shellCall({ approvalWhy: floor }))).toEqual(['Allow this exact command in this chat']);
     });
 

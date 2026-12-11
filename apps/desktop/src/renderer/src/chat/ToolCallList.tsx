@@ -13,6 +13,7 @@ import MenuItem from '@mui/joy/MenuItem';
 import Sheet from '@mui/joy/Sheet';
 import Stack from '@mui/joy/Stack';
 import Typography from '@mui/joy/Typography';
+import { chatAllowLabel } from './approvalModes';
 import type { ColorPaletteProp, VariantProp } from '@mui/joy/styles';
 import type {
   ChatApprovalAnswer,
@@ -325,12 +326,12 @@ function ApprovalWhyLine({ why }: { why: ApprovalWhy }) {
 }
 
 /**
- * The card's detail text. A why reason is often also a paragraph of `approvalDetail`; the why
+ * The card's detail text. A floor card's reason is also a paragraph of `approvalDetail`; the why
  * line already says it, so it is dropped here rather than shown twice.
  */
 function shownApprovalDetail(call: ChatToolCall): string | undefined {
   const detail = call.approvalDetail;
-  if (detail === undefined || !call.approvalWhy) return detail;
+  if (detail === undefined || call.approvalWhy?.by !== 'floor') return detail;
   const reason = call.approvalWhy.reason.trim();
   return detail
     .split('\n\n')
@@ -346,12 +347,6 @@ function shownApprovalDetail(call: ChatToolCall): string | undefined {
  * is the one thing in the transcript that is NOT a quiet grey line - a row nobody notices is a
  * turn that sits blocked until they wonder why.
  */
-/** A card held by the always-ask list remembers only the exact call, and its label says so. */
-function chatAllowLabel(call: ChatToolCall): string {
-  if (call.approvalWhy?.by !== 'floor') return 'Allow in this chat';
-  return `Allow this exact ${SHELL_TOOLS.has(call.name) ? 'command' : 'call'} in this chat`;
-}
-
 function ApprovalPrompt({
   call,
   approvalId,

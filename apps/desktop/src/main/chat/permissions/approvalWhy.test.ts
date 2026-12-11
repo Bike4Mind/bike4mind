@@ -60,6 +60,13 @@ describe('askedForOf, one row of the mapping each', () => {
     expect(askedFor('full', [call(['protected'])], prompt)).toEqual(['publish']);
   });
 
+  it('names a floor-held call by the always-ask code alone', () => {
+    const decision = decide({ mode: 'full', parts: [call(['protected'])] });
+    expect(askedForOf(decision, 'full', promptWith([]), ['publish'])).toEqual(['publish']);
+    const inAsk = decide({ mode: 'ask', parts: [command(0, ['read']), call(['protected'])] });
+    expect(askedForOf(inAsk, 'ask', promptWith([]), ['publish'])).toEqual(['publish']);
+  });
+
   it('falls back to tool-asks-in-full when the effect asks in Full access and no code matches', () => {
     expect(askedFor('full', [call(['protected'])], promptWith([]))).toEqual(['tool-asks-in-full']);
   });

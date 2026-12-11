@@ -1526,6 +1526,15 @@ export interface ChatReplyStats {
 export type ChatSessionMode = 'chat' | 'code' | 'studio';
 
 /**
+ * The step that raised an approval card, one chip each: the always-ask list and irreversible calls
+ * (`floor`), a rule of the user's (`ask-rule`), a repeated call (`loop`), a run outside the sandbox
+ * (`escape`) and a signed-in site (`identity`) in Approve for me. The first three are steps of the
+ * kernel (main/chat/permissions/decide.ts DecisionStep), the last two its effects settled at the
+ * `mode` step; permissions/approvalWhy.ts checks the values against both.
+ */
+export type ChatApprovalWhyBy = 'floor' | 'ask-rule' | 'loop' | 'escape' | 'identity';
+
+/**
  * How much the user has agreed to be asked before a tool that runs code or changes a file
  * goes ahead.
  *
@@ -1544,15 +1553,6 @@ export type ChatSessionMode = 'chat' | 'code' | 'studio';
  * Changed by the user in the renderer and nowhere else. No tool, no MCP server and no model
  * output can raise it; see ChatService.setApprovalMode and HostContext.
  */
-/**
- * The step that raised an approval card, one chip each: the always-ask list and irreversible calls
- * (`floor`), a rule of the user's (`ask-rule`), a repeated call (`loop`), a run outside the sandbox
- * (`escape`) and a signed-in site (`identity`) in Approve for me. The first three are steps of the
- * kernel (main/chat/permissions/decide.ts DecisionStep), the last two its effects settled at the
- * `mode` step; permissions/approvalWhy.ts checks the values against both.
- */
-export type ChatApprovalWhyBy = 'floor' | 'ask-rule' | 'loop' | 'escape' | 'identity';
-
 export type ChatApprovalMode = 'ask' | 'auto' | 'full';
 
 /** The Settings switch for running shell commands in the macOS sandbox; `available` is false off macOS. */

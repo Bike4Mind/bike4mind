@@ -101,7 +101,8 @@ export function askedForOf(
   floorCodes: readonly ApprovalReasonCode[] = []
 ): ApprovalReasonCode[] {
   const codes = askedPartsOf(decision).flatMap(part => codesOfPart(part, mode, prompt));
-  const named = floorCodes.length > 0 ? codes.filter(code => code !== 'ask-mode') : codes;
+  const generic: ApprovalReasonCode[] = ['ask-mode', 'tool-asks-in-full', 'tool-asks-in-auto'];
+  const named = floorCodes.length > 0 ? codes.filter(code => !generic.includes(code)) : codes;
   return [...new Set([...named, ...floorCodes])];
 }
 
