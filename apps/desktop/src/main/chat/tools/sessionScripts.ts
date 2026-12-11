@@ -400,11 +400,13 @@ export interface SessionScriptRun {
 export async function sessionScriptRun(
   command: string,
   startDirectory: string,
-  sessionId: string | undefined
+  sessionId: string | undefined,
+  ownWrites: readonly string[] = []
 ): Promise<SessionScriptRun | null> {
   const found: FoundRuns = new Map();
   const hooks = new Map<string, number>();
-  await scanScripts(command, startDirectory, sessionId, found, hooks);
+  const own = new Set(await Promise.all(ownWrites.map(path => physicalFrom(startDirectory, path))));
+  await scanScripts(command, startDirectory, sessionId, found, hooks, own);
   if (found.size === 0 && hooks.size === 0) return null;
   const runs = [...found.values()];
   return {
@@ -439,7 +441,8 @@ async function scanScripts(
   startDirectory: string,
   sessionId: string | undefined,
   found: FoundRuns,
-  hooks: Map<string, number>
+  hooks: Map<string, number>,
+  ownWrites: ReadonlySet<string>
 ): Promise<void> {
   const stored = sessionId ? await sessionRecord(sessionId) : undefined;
   const record = stored ?? (sessionId && evicted.has(sessionId) ? undefined : null);
@@ -473,13 +476,19 @@ async function scanScripts(
   };
 
   // Also resolved from the starting folder, since a `cd` inside a subshell is not undone here.
-  const consider = async (raw: string, directory: string, exact = false): Promise<void> => {
+  /** `skip`: files a candidate may not be, here the files this same call writes. */
+  const consider = async (
+    raw: string,
+    directory: string,
+    exact = false,
+    skip: ReadonlySet<string> = new Set()
+  ): Promise<void> => {
     const text = expandHome(unquote(raw), home);
     if (!text || text.includes('$') || text.includes('`')) return;
     for (const base of new Set(exact ? [directory] : [directory, startDirectory])) {
       for (const target of operandTargets(base, text)) {
         const physical = await physicalFrom(base, target);
-        if (found.has(physical)) continue;
+        if (found.has(physical) || skip.has(physical)) continue;
         const own = written.get(physical);
         const inTree = await treeGeneration(physical);
         const generation = own === undefined ? inTree : Math.max(own, inTree ?? own);
@@ -618,7 +627,7 @@ async function scanScripts(
   const visitCommand = async (node: Node, piped: boolean): Promise<void> => {
     const tokens = words(node).map(unquote);
     const split = splitString(words(node));
-    if (split) await scanScripts(split.command, cwd, sessionId, found, hooks);
+    if (split) await scanScripts(split.command, cwd, sessionId, found, hooks, ownWrites);
     const { start, wrapped, launched, launchers } = skipWrappers(tokens);
     // `env -C DIR` runs the command from DIR.
     const from = wrapperEffects(words(node)).folders.reduce(
@@ -657,9 +666,16 @@ async function scanScripts(
     const runs = !TEST_RUNNERS.has(runner) && (wrapped || piped || INTERPRETER.test(name));
     // A launcher's own tool (`npx prettier src.ts`) only reads its operands; an interpreter runs them.
     const operands = wrapped ? tokens : args;
+    // A `-c` string is also scanned as a script below; the files this call writes, which it names as targets, are not runs.
+    const inline = SHELLS.test(name) ? args.findIndex(arg => /^[-+][a-z]*c[a-z]*$/.test(arg)) : -1;
+    const inlineScript = inline === -1 ? undefined : args[inline + 1];
     if (runs) {
       // Behind a wrapper the program is not reliably the first word, so every word is a candidate.
-      for (const word of operands) for (const path of pathsIn(word)) await consider(path, from);
+      for (const word of operands) {
+        // `eval` in the string can run a file it just wrote, which the scan of the string does not find.
+        const skip = word === inlineScript && !/\beval\b/.test(word) ? ownWrites : undefined;
+        for (const path of pathsIn(word)) await consider(path, from, false, skip);
+      }
       for (const target of inputRedirects(node)) await consider(target, cwd);
     }
     if (runs || PROJECT_FILES.has(name)) {
@@ -668,10 +684,7 @@ async function scanScripts(
         for (const path of pathsIn(child.childForFieldName('value')?.text ?? '')) await consider(path, from);
       }
     }
-    const inline = SHELLS.test(name) ? args.findIndex(arg => /^[-+][a-z]*c[a-z]*$/.test(arg)) : -1;
-    if (inline !== -1 && args[inline + 1] !== undefined) {
-      await scanScripts(args[inline + 1], cwd, sessionId, found, hooks);
-    }
+    if (inlineScript !== undefined) await scanScripts(inlineScript, cwd, sessionId, found, hooks, ownWrites);
     const project = PROJECT_FILES.get(runner);
     if (project) {
       const named = [...directoryOptionValues(tokens.slice(start)), ...cwdOptionValues(args)];
