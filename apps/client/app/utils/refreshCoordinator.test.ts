@@ -138,17 +138,105 @@ describe('refreshCoordinator', () => {
     await expect(refreshSession()).resolves.toMatchObject({ accessToken: token(SID, 'fresh') });
   });
 
+  describe('rate-limited refresh endpoint', () => {
+    const make429 = (config: InternalAxiosRequestConfig, retryAfterSeconds?: number): AxiosError =>
+      new AxiosError('Too Many Requests', 'ERR_BAD_REQUEST', config, {}, {
+        status: 429,
+        statusText: 'Too Many Requests',
+        data: {},
+        headers: retryAfterSeconds === undefined ? {} : { 'retry-after': String(retryAfterSeconds) },
+        config,
+      } as AxiosResponse);
+
+    beforeEach(() => vi.useFakeTimers());
+    afterEach(() => vi.useRealTimers());
+
+    it('waits out a 429 inside the one flight, so every waiting caller gets the token', async () => {
+      let calls = 0;
+      api.defaults.adapter = (async (config: InternalAxiosRequestConfig) => {
+        calls += 1;
+        if (calls === 1) throw make429(config, 1);
+        return ok(config, { accessToken: token(SID, 'fresh') });
+      }) as AxiosAdapter;
+
+      const first = refreshSession();
+      const second = refreshSession();
+      await vi.advanceTimersByTimeAsync(0);
+      const late = refreshSession();
+      await vi.advanceTimersByTimeAsync(5_000);
+
+      const results = await Promise.all([first, second, late]);
+      expect(calls).toBe(2);
+      expect(results.every(r => r.accessToken === token(SID, 'fresh'))).toBe(true);
+    });
+
+    it('does not start a fresh exchange for a caller arriving right after a rate-limited flight gave up', async () => {
+      let calls = 0;
+      api.defaults.adapter = (async (config: InternalAxiosRequestConfig) => {
+        calls += 1;
+        throw make429(config, 2);
+      }) as AxiosAdapter;
+
+      const failed = refreshSession().catch(error => error);
+      await vi.runAllTimersAsync();
+      await expect(failed).resolves.toMatchObject({ response: { status: 429 } });
+      const callsAfterFlight = calls;
+
+      const stragglers = [refreshSession(), refreshSession(), refreshSession()].map(p => p.catch(error => error));
+      await vi.advanceTimersByTimeAsync(0);
+
+      await expect(Promise.all(stragglers)).resolves.toEqual(
+        expect.arrayContaining([expect.objectContaining({ response: expect.objectContaining({ status: 429 }) })])
+      );
+      expect(calls).toBe(callsAfterFlight);
+    });
+
+    it('lets a caller exchange again once the cooldown has lapsed', async () => {
+      let calls = 0;
+      let limited = true;
+      api.defaults.adapter = (async (config: InternalAxiosRequestConfig) => {
+        calls += 1;
+        if (limited) throw make429(config, 2);
+        return ok(config, { accessToken: token(SID, 'fresh') });
+      }) as AxiosAdapter;
+
+      const failed = refreshSession().catch(error => error);
+      await vi.runAllTimersAsync();
+      await failed;
+      const callsAfterFlight = calls;
+
+      limited = false;
+      await vi.advanceTimersByTimeAsync(2_000);
+
+      await expect(refreshSession()).resolves.toMatchObject({ accessToken: token(SID, 'fresh') });
+      expect(calls).toBe(callsAfterFlight + 1);
+    });
+
+    it('caps an oversized Retry-After so queued callers are not parked behind it', async () => {
+      let calls = 0;
+      api.defaults.adapter = (async (config: InternalAxiosRequestConfig) => {
+        calls += 1;
+        if (calls === 1) throw make429(config, 3_600);
+        return ok(config, { accessToken: token(SID, 'fresh') });
+      }) as AxiosAdapter;
+
+      const pending = refreshSession();
+      await vi.advanceTimersByTimeAsync(5_000);
+
+      await expect(pending).resolves.toMatchObject({ accessToken: token(SID, 'fresh') });
+      expect(calls).toBe(2);
+    });
+  });
+
   describe('sibling-tab adoption', () => {
     it('restores the parked admin when the server reports impersonation expiry', async () => {
       const replace = vi.fn();
       const originalLocation = window.location;
       Object.defineProperty(window, 'location', { configurable: true, value: { ...originalLocation, replace } });
-      const restore = vi
-        .fn()
-        .mockResolvedValue({
-          ok: true,
-          json: async () => ({ accessToken: token('admin', 'restored'), impersonating: false }),
-        });
+      const restore = vi.fn().mockResolvedValue({
+        ok: true,
+        json: async () => ({ accessToken: token('admin', 'restored'), impersonating: false }),
+      });
       vi.stubGlobal('fetch', restore);
       api.defaults.adapter = (async (config: InternalAxiosRequestConfig) => {
         const error = make401(config);
