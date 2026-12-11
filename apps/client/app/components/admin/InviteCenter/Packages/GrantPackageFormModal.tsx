@@ -95,6 +95,19 @@ const toDraft = (pkg: IGrantPackageDocument | null): Draft => ({
 
 const WHOLE = /^\d+$/;
 
+const trimmedDraft = (draft: Draft): Draft => ({
+  ...draft,
+  name: draft.name.trim(),
+  credits: draft.credits.trim(),
+  totalCap: draft.totalCap.trim(),
+  dailyCap: draft.dailyCap.trim(),
+  expiresOn: draft.expiresOn.trim(),
+  landingPath: draft.landingPath.trim(),
+  tags: draft.tags.map(tag => tag.trim()),
+  storageMb: draft.storageMb.trim(),
+  inviterDefaultPendingCap: draft.inviterDefaultPendingCap.trim(),
+});
+
 /** Empty means unlimited; anything else must be a whole number of at least 1. */
 const parseCap = (value: string): number | null | 'invalid' => {
   const trimmed = value.trim();
@@ -120,7 +133,7 @@ type PackageFields = {
   inviterDefaultPendingCap: number | null;
 };
 
-/** The fields of an edit that differ from the stored package, compared the way the server compares its parsed PATCH. */
+/** The fields that differ from the stored package, normalized as the server normalizes them; drives the no-op check. */
 const changedFields = (fields: PackageFields, pkg: IGrantPackageDocument): Partial<PackageFields> => {
   const stored: PackageFields = {
     name: pkg.name,
@@ -190,30 +203,34 @@ export function GrantPackageFormModal({ open, onClose, onSaved, editing, reasonP
       ? updateRequiresGrantReason(current, { credits, totalCap, active: draft.active, expiresAt }, reasonPolicy)
       : requiresGrantReason({ credits, totalCap }, reasonPolicy));
 
-  const fields = {
-    name: draft.name.trim(),
-    credits,
-    totalCap,
-    dailyCap,
-    active: draft.active,
-    landingPath: landingText === '' ? null : landingText,
-    entitlements: draft.entitlements,
-    tags: draft.tags.map(tag => tag.trim()),
-    storageMb,
-    inviterDefaultPendingCap: inviterCap,
-  } as PackageFields;
-  const patchFields = valid && current ? changedFields(fields, current) : {};
+  const fields: PackageFields | null = valid
+    ? {
+        name: draft.name.trim(),
+        credits,
+        totalCap,
+        dailyCap,
+        active: draft.active,
+        landingPath: landingText === '' ? null : landingText,
+        entitlements: draft.entitlements,
+        tags: draft.tags.map(tag => tag.trim()),
+        storageMb,
+        inviterDefaultPendingCap: inviterCap,
+      }
+    : null;
+  const patchFields = fields && current ? changedFields(fields, current) : {};
   const dirty = current
     ? !valid || expiryChanged || Object.keys(patchFields).length > 0
-    : JSON.stringify(draft) !== JSON.stringify(toDraft(null)) || queuedCodes.length > 0 || queuedDomains.length > 0;
+    : JSON.stringify(trimmedDraft(draft)) !== JSON.stringify(trimmedDraft(toDraft(null))) ||
+      queuedCodes.length > 0 ||
+      queuedDomains.length > 0;
   // A package left half-created keeps Save enabled so the form can still be retried.
   const unchanged = editing !== null && saved === null && !dirty;
 
   const save = useMutation({
     mutationFn: async () => {
-      // Unreachable while the save button is disabled for an invalid draft; kept so `valid` narrows the fields.
+      // Unreachable while the save button is disabled for an invalid draft; kept so `fields` is non-null below.
       /* v8 ignore next */
-      if (!valid) throw new Error('Fix the highlighted fields first');
+      if (!fields) throw new Error('Fix the highlighted fields first');
       const body = {
         ...fields,
         ...(expiryChanged ? { expiresAt } : {}),
@@ -276,9 +293,10 @@ export function GrantPackageFormModal({ open, onClose, onSaved, editing, reasonP
         : null;
   const set = (patch: Partial<Draft>) => setDraft(current => ({ ...current, ...patch }));
 
-  // A stray backdrop click or Esc must not discard an edited form or a save in flight.
+  // A save in flight ignores every close; a dirty form ignores only a stray backdrop click or Esc.
   const handleClose = (closeReason?: AdminDialogCloseReason) => {
-    if ((dirty || save.isPending) && (closeReason === 'backdropClick' || closeReason === 'escapeKeyDown')) return;
+    if (save.isPending) return;
+    if (dirty && (closeReason === 'backdropClick' || closeReason === 'escapeKeyDown')) return;
     onClose();
   };
 
@@ -286,6 +304,7 @@ export function GrantPackageFormModal({ open, onClose, onSaved, editing, reasonP
     <AdminDialog
       open={open}
       onClose={handleClose}
+      closeDisabled={save.isPending}
       title={current ? 'Edit grant package' : 'Create grant package'}
       width={760}
       data-testid="grant-package-form"
@@ -301,7 +320,13 @@ export function GrantPackageFormModal({ open, onClose, onSaved, editing, reasonP
             <FormHelperText data-testid="grant-package-no-changes-hint">No changes to save</FormHelperText>
           )}
           <AdminDialogFooter>
-            <Button variant="plain" color="neutral" onClick={() => onClose()} data-testid="grant-package-cancel-btn">
+            <Button
+              variant="plain"
+              color="neutral"
+              onClick={() => onClose()}
+              disabled={save.isPending}
+              data-testid="grant-package-cancel-btn"
+            >
               Cancel
             </Button>
             <Button

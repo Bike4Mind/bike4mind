@@ -819,6 +819,28 @@ describe('GrantPackageFormModal pinned actions and no-op saves', () => {
     expect(props.onClose).toHaveBeenCalledTimes(1);
   });
 
+  it('does not count whitespace typed into a new package name as dirty', () => {
+    const props = renderModal(null);
+    type('grant-package-name-input', '   ');
+    fireEvent.click(backdrop());
+    expect(props.onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('ignores every close while a save is in flight', async () => {
+    api.updateGrantPackage.mockReturnValue(new Promise(() => {}));
+    const props = renderModal(pkg);
+    type('grant-package-name-input', 'Renamed');
+    fireEvent.click(screen.getByTestId('grant-package-save-btn'));
+    await waitFor(() => expect(api.updateGrantPackage).toHaveBeenCalled());
+    await waitFor(() => expect(screen.getByTestId('grant-package-cancel-btn')).toBeDisabled());
+    expect(screen.getByTestId('grant-package-form-close-btn')).toBeDisabled();
+    fireEvent.click(screen.getByTestId('grant-package-form-close-btn'));
+    fireEvent.click(screen.getByTestId('grant-package-cancel-btn'));
+    fireEvent.click(backdrop());
+    fireEvent.keyDown(screen.getByTestId('grant-package-form'), { key: 'Escape' });
+    expect(props.onClose).not.toHaveBeenCalled();
+  });
+
   it('counts a create with only a queued code as dirty', () => {
     const props = renderModal(null);
     fireEvent.click(backdrop());
