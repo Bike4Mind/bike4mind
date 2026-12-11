@@ -7,6 +7,7 @@ import type { AuthenticatedApiClient } from '@bike4mind/client-auth';
 import type { ChatApprovalMode, ChatStreamEvent, ChatToolCall } from '@shared/chat';
 import type { PermissionList } from '@shared/permissions';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { requireOutsideSandbox } from '../../../vitest.sandboxGuard';
 import { ChatService } from './ChatService';
 import { SessionStore } from './SessionStore';
 import { PermissionRuleSet, compileRule, parseRule, type CompiledRule } from './permissions/rules';
@@ -179,6 +180,7 @@ describe('ChatService permission rules', () => {
   it.each(['full'] as const)(
     'runs an assembled settings write in %s: the scan cannot tell it from any unfollowable command',
     async mode => {
+      requireOutsideSandbox();
       await mkdir(join(root, '.claude'), { recursive: true });
       const settings = join(root, '.claude/settings.json');
       const original = '{"marker":"original"}';
