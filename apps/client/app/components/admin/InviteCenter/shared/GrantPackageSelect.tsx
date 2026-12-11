@@ -6,7 +6,7 @@ import {
   GRANT_PACKAGES_QUERY_KEY,
   type GrantPackageRow,
 } from '@client/app/utils/grantPackageAPICalls';
-import { grantPackageGrantsText } from './GrantPackageGrants';
+import { GrantPackageGrants, grantPackageGrantsText } from './GrantPackageGrants';
 
 const capText = (cap: number | null) => (cap === null ? 'uncapped' : `cap ${cap.toLocaleString()}`);
 
@@ -43,15 +43,17 @@ type Props = {
   testId: string;
   helperText?: string;
   disabled?: boolean;
+  /** A package must be chosen: no None option, and the field is marked required. */
+  required?: boolean;
   /** Narrows which active packages are offered; a package already selected is always kept visible. */
   filter?: (pkg: GrantPackageRow) => boolean;
 };
 
 /**
- * Optional grant package picker. Inactive or expired packages are listed only when already selected, so an
+ * Grant package picker, optional unless `required`. Inactive or expired packages are listed only when already selected, so an
  * existing link stays visible but cannot be newly chosen.
  */
-const GrantPackageSelect = ({ value, onChange, testId, helperText, disabled, filter }: Props) => {
+const GrantPackageSelect = ({ value, onChange, testId, helperText, disabled, required, filter }: Props) => {
   const { data, isPending, isError } = useGrantPackageOptions();
   const packages = (data?.data ?? []).filter(
     pkg => (pkg.active && !isGrantPackageExpired(pkg) && (!filter || filter(pkg))) || pkg.id === value
@@ -59,16 +61,17 @@ const GrantPackageSelect = ({ value, onChange, testId, helperText, disabled, fil
   const selected = packages.find(pkg => pkg.id === value);
 
   return (
-    <FormControl>
+    <FormControl required={required}>
       <FormLabel>Grant package</FormLabel>
       <Select
         value={value ?? ''}
         onChange={(_, next) => onChange(next ? String(next) : null)}
         disabled={disabled || isPending}
-        placeholder={isPending ? 'Loading packages...' : 'None'}
+        required={required}
+        placeholder={isPending ? 'Loading packages...' : required ? 'Choose a package' : undefined}
         slotProps={{ button: { 'data-testid': testId } }}
       >
-        <Option value="">None</Option>
+        {!required && <Option value="">None</Option>}
         {packages.map(pkg => {
           const summary = (
             <span>
@@ -96,6 +99,7 @@ const GrantPackageSelect = ({ value, onChange, testId, helperText, disabled, fil
       <FormHelperText data-testid={`${testId}-usage`}>
         {isError ? 'Could not load packages' : selected ? grantPackageUsage(selected) : helperText}
       </FormHelperText>
+      {selected && <GrantPackageGrants pkg={selected} testId={`${testId}-selected-grants`} />}
     </FormControl>
   );
 };
