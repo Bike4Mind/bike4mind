@@ -34,6 +34,9 @@ vi.mock('@bike4mind/database', () => ({
     tryIncrementWithinLimitFixedWindow: vi.fn(async () => ({ success: true, expiresAt: new Date() })),
   },
 }));
+vi.mock('@bike4mind/database/models/auth/UserModel', () => ({ userRepository: { update: db.updateUser } }));
+vi.mock('@bike4mind/database/models/billing/SpendFreezeModel', () => ({ spendFreezeRepository: {} }));
+vi.mock('@bike4mind/database/models/billing/UsageEventModel', () => ({ usageEventRepository: {} }));
 
 const resolveUserRateLimitPerMin = vi.hoisted(() => vi.fn());
 vi.mock('@bike4mind/server-utils/utils/userRateTier', () => ({ resolveUserRateLimitPerMin }));
@@ -64,6 +67,7 @@ vi.mock('@bike4mind/utils', async importOriginal => ({
   },
   SQSService: class {},
 }));
+vi.mock('@bike4mind/utils/queue', () => ({ SQSService: class {} }));
 
 vi.mock('@bike4mind/server-utils/auth/ability', () => ({ default: () => ({}) }));
 vi.mock('@bike4mind/server-utils/auth/adminRoles', () => ({ resolveRoleAdminPermissions: vi.fn() }));

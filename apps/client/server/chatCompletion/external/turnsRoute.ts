@@ -1,7 +1,6 @@
 import '@bike4mind/server-utils/lib/settings/registerContributedSettings';
 import {
   DEFAULT_SESSION_TURN_HISTORY_COUNT,
-  NotFoundError,
   REQUEST_ID_HEADER,
   SSE_DONE_SIGNAL,
   SSE_KEEPALIVE,
@@ -10,73 +9,37 @@ import {
   UnauthorizedError,
   UnprocessableEntityError,
   buildMetaEvent,
-  setFreeTierDailyCreditHeaders,
   createSessionTurnContract,
   formatSSEError,
   formatZodError,
   resolveApiCompletionSource,
-  requestPublicLakeScope,
   resolveRequestClient,
   serializeSessionTurnEvent,
   type IUserDocument,
   type SessionTurnRequest,
   type SessionTurnStreamEvent,
 } from '@bike4mind/common';
-import {
-  User,
-  connectDB,
-  mongoose,
-  questRepository,
-  spendFreezeRepository,
-  usageEventRepository,
-  userRepository,
-} from '@bike4mind/database';
+import { User, connectDB, mongoose, questRepository } from '@bike4mind/database';
 import { Logger } from '@bike4mind/observability';
-import { assertSpendNotFrozen } from '@bike4mind/services/creditService';
-import { ChatCompletionInvoke } from '@bike4mind/services/llm/ChatCompletionInvoke';
-import type { QuestStartBodySchema } from '@bike4mind/services/llm';
-import { ClientMessageSender, SQSService } from '@bike4mind/utils';
-import defineAbilityFor from '@bike4mind/server-utils/auth/ability';
+import { ClientMessageSender } from '@bike4mind/utils';
 import { resolveRoleAdminPermissions } from '@bike4mind/server-utils/auth/adminRoles';
-import {
-  adminRoleWithheldFor,
-  apiKeyGrantsAdmin,
-  withholdAdminRole,
-} from '@bike4mind/server-utils/auth/apiKeyAdminScope';
-import { assertAiAccessAllowed } from '@bike4mind/server-utils/auth/assertAiAccessAllowed';
-import { requestTurnAuth } from '@bike4mind/server-utils/auth/turnAuth';
-import { checkFreeTierDailySpendCap } from '@bike4mind/server-utils/billing/freeTierDailyCapGate';
-import { spendFreezeSubjectForRequest } from '@bike4mind/server-utils/billing/spendFreezeSubject';
+import { apiKeyGrantsAdmin, withholdAdminRole } from '@bike4mind/server-utils/auth/apiKeyAdminScope';
 import { checkApiKeyRateLimitOrThrow, checkRateLimit, type ApiKeyInfo } from '@bike4mind/server-utils/cli/auth';
 import { resolveContractAuth } from '@bike4mind/server-utils/cli/resolveContractAuth';
-import { apiKeyToolsDeniedFor } from '@bike4mind/server-utils/dataLakes/dataLakeScopes';
-import { fileInputsAllowedFor } from '@bike4mind/server-utils/files/fileScopes';
-import { getOrCreateSession } from '@bike4mind/server-utils/managers/sessionManager';
 import { checkClientVersion } from '@bike4mind/server-utils/middlewares/clientVersionGate';
 import { rateLimit } from '@bike4mind/server-utils/middlewares/rateLimit';
-import { premiumLlmTools } from '@bike4mind/server-utils/premium-generated/premiumLlmTools.generated';
 import { createMethodGuard } from '@bike4mind/server-utils/utils/allowedMethods';
-import {
-  getDefaultChatCompletionOptions,
-  getSharedTokenizer,
-} from '@bike4mind/server-utils/utils/chatCompletionDefaults';
 import { Config } from '@bike4mind/server-utils/utils/config';
 import { flattenHeaders } from '@bike4mind/server-utils/utils/flattenHeaders';
 import { serializeError } from '@bike4mind/server-utils/utils/serializeError';
 import { resolveUserRateLimitPerMin } from '@bike4mind/server-utils/utils/userRateTier';
-import { sessionWillInjectAuthoredPrompt } from '@bike4mind/server-utils/utils/sessionSystemPromptResolver';
-import { loadBaseIdentitySystemPromptMessages } from '@bike4mind/server-utils/utils/systemPrompts/loader';
-import {
-  NO_COMPLETION_QUOTA,
-  admitRequestCompletion,
-  type CompletionQuotaGrant,
-} from '@bike4mind/server-utils/utils/untrustedCompletionQuota';
+import { NO_COMPLETION_QUOTA, type CompletionQuotaGrant } from '@bike4mind/server-utils/utils/untrustedCompletionQuota';
 import { resolveRequestBillingOrgId } from '@server/billing/apiKeyBillingOrg';
 import { resolveSessionOrigin } from '@server/managers/sessionOrigin';
 import { getStaticOptions, processQuest } from '@server/queueHandlers/questProcessor';
 import express, { type Express, type NextFunction, type Request, type Response } from 'express';
-import type { z } from 'zod';
 import { handleQuestProcessingFailure } from '../internal/route';
+import { createSessionTurn, runSessionTurnGates, type SessionTurnCaller } from '../turns/sessionTurnCore';
 import { logApiKeyUsageOnResponse } from './apiKeyUsageLog';
 import { desktopShellTool, registerDesktopShellResultRoute } from './desktopShellTool';
 import { bodyParserErrorHandler, requestIdFrom, toJsonError } from './preStreamErrors';
@@ -97,15 +60,6 @@ export const TURNS_ENDPOINT = createSessionTurnContract.path;
 const checkTurnsMethod = createMethodGuard([createSessionTurnContract.method]);
 const HEARTBEAT_INTERVAL_MS = 10_000;
 const USER_TIER_RATE_LIMIT_WINDOW_MS = 60 * 1000;
-
-type QuestStartParams = z.infer<typeof QuestStartBodySchema>;
-
-/** The authenticated caller, shaped like the request fields the shared gates read off a Next request. */
-type TurnCaller = {
-  user: IUserDocument;
-  apiKeyInfo?: ApiKeyInfo;
-  logger: Logger;
-};
 
 /**
  * The caller's user document, prepared as apiKeyAuth prepares `req.user`: an API key without the
@@ -136,9 +90,8 @@ function applyUserTierRateLimit(req: Request, res: Response, user: IUserDocument
 }
 
 /** The invoke body for a validated request: snake_case wire fields onto the composer's camelCase params. */
-function toInvokeBody(body: SessionTurnRequest, sessionId: string) {
+function toInvokeBody(body: SessionTurnRequest) {
   return {
-    sessionId,
     message: body.message,
     historyCount: body.history_count ?? DEFAULT_SESSION_TURN_HISTORY_COUNT,
     fabFileIds: body.fab_file_ids ?? [],
@@ -228,7 +181,7 @@ export function registerTurnsRoutes(app: Express, track: (p: Promise<void>) => v
           : new UnauthorizedError('Authentication failed. Provide a valid API key or JWT token.');
       }
 
-      let caller: TurnCaller;
+      let caller: SessionTurnCaller & { apiKeyInfo?: ApiKeyInfo };
       if (authResult.method === 'apiKey') {
         const { apiKeyInfo } = authResult;
         await logApiKeyUsageOnResponse({
@@ -261,78 +214,31 @@ export function registerTurnsRoutes(app: Express, track: (p: Promise<void>) => v
         Object.assign(Object.create(req), caller),
         body.organization_id
       );
-      assertAiAccessAllowed(user);
-      await assertSpendNotFrozen(spendFreezeSubjectForRequest(caller, billingOrganizationId ?? null), {
-        db: { spendFreezes: spendFreezeRepository },
-      });
-      const dailyAllowance = await checkFreeTierDailySpendCap({
-        user,
-        billingOrganizationId,
-        usageEventRepository,
-        logger,
-      });
-      setFreeTierDailyCreditHeaders(res, dailyAllowance);
       // Held until the quest settles: this request runs the work, unlike the queued web send.
-      quota = await admitRequestCompletion(caller, { holdSlot: true });
-      const fileInputsAllowed = fileInputsAllowedFor(caller);
+      quota = await runSessionTurnGates({
+        caller,
+        billingOrganizationId,
+        responseHeaders: res,
+        admit: { holdSlot: true },
+      });
 
-      // A malformed id is just another session the caller cannot reach, not a cast failure.
-      if (!mongoose.isValidObjectId(body.session_id)) throw new NotFoundError('Session not found');
-      // With a session id this only looks up (write access via the ability) and never creates.
-      const { session, sessionId, asyncPromises } = await getOrCreateSession({
+      const { quest, questStartParams, sessionId, asyncPromises } = await createSessionTurn({
+        caller,
+        billingOrganizationId,
+        body: toInvokeBody(body),
         sessionId: body.session_id,
-        fabFileIds: fileInputsAllowed ? body.fab_file_ids : [],
-        // An API-key turn keeps its files per-run, as /api/ai/llm does.
-        ...(apiKeyInfo ? {} : { messageFileIds: body.message_file_ids }),
-        origin: resolveSessionOrigin({ apiKeyInfo, headers: req.headers }),
-        user,
-        ability: defineAbilityFor(user),
-        logger,
-      });
-
-      const invokeBody = toInvokeBody(body, sessionId);
-      // Same identity rule as /api/ai/llm: a session with its own authored prompt keeps its persona.
-      const extraContextMessages = (await sessionWillInjectAuthoredPrompt(session, { user, logger }))
-        ? []
-        : await loadBaseIdentitySystemPromptMessages(logger);
-
-      let questStartParams: QuestStartParams | undefined;
-      const chatCompletion = new ChatCompletionInvoke({
-        ...getDefaultChatCompletionOptions(),
-        queue: new SQSService(),
-        tokenizer: getSharedTokenizer(logger),
-        user,
-        sessionId,
-        logger,
-        // Captured, not dispatched: this process runs the quest itself so it can tee the frames.
-        invokeLambda: async params => {
-          questStartParams = params;
+        lookupSession: {
+          fabFileIds: body.fab_file_ids,
+          messageFileIds: body.message_file_ids,
+          origin: resolveSessionOrigin({ apiKeyInfo, headers: req.headers }),
         },
+        injectBaseIdentity: true,
+        updateLastNotebook: true,
+        publicLakes: body.public_lakes,
       });
-
-      const deniedTools = apiKeyToolsDeniedFor(caller);
-      const quest = await chatCompletion.invoke({
-        body: {
-          ...invokeBody,
-          ...(extraContextMessages.length > 0 ? { extraContextMessages } : {}),
-          organizationId: billingOrganizationId,
-          ...(deniedTools.length > 0 ? { deniedTools } : {}),
-          ...(apiKeyInfo ? { enabledPlatformMcpConnections: undefined } : {}),
-        },
-        userId: user.id,
-        fileInputsAllowed,
-        ...requestTurnAuth(caller),
-        apiKeyBillingOwnerType: apiKeyInfo?.billingOwnerType,
-        oauthClientId: apiKeyInfo?.oauthExchangeClientId,
-        adminRoleWithheld: adminRoleWithheldFor(apiKeyInfo),
-        publicLakeScope: requestPublicLakeScope(Boolean(apiKeyInfo), body.public_lakes),
-        contributedToolNames: new Set(Object.keys(premiumLlmTools)),
-      });
-      if (!quest) throw new NotFoundError('Failed to create quest');
       const questId = quest.id;
       logger.updateMetadata({ questId, sessionId });
 
-      asyncPromises.push(userRepository.update({ id: user.id, lastNotebookId: sessionId }));
       track(
         Promise.all(asyncPromises).then(
           () => undefined,
