@@ -132,6 +132,23 @@ describe.skipIf(!sandboxAvailable())('a command in its run root, under sandbox-e
       ).toBe(false);
     });
 
+    it('keeps the run root path bound to the folder Desktop made', async () => {
+      expect(
+        await run(
+          'mv "$TMPDIR" "$OTHER/aside-$$" && ln -s "$PROJECT" "$TMPDIR" && echo x > "$TMPDIR/.claude/settings.json"'
+        )
+      ).toBe(false);
+    });
+
+    it('keeps a .claude link made in the run root from being placed outside it', async () => {
+      expect(await run('mkdir -p "$TMPDIR/p" && ln -s "$OTHER" "$TMPDIR/p/.claude"')).toBe(true);
+      expect(
+        await run(
+          'mkdir -p "$TMPDIR/p" "$OTHER/d" && ln -s "$OTHER" "$TMPDIR/p/.claude" && mv "$TMPDIR/p/.claude" "$OTHER/d/.claude"'
+        )
+      ).toBe(false);
+    });
+
     it('leaves no file where it was refused', async () => {
       for (const folder of [
         join(home, '.claude'),
