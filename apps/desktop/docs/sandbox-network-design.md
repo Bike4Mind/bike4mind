@@ -253,14 +253,19 @@ can use. It is never set for a call that has an unread sub-command.
 - The main process reads the token with `gh auth token --hostname github.com`, outside the sandbox,
   with the user's own PATH and variables (`tools/githubToken.ts`). It keeps it in memory only, for
   10 minutes, and remembers a failed read for 1 minute, so a machine without gh does not run it for
-  every call. It reads only for a call that could take the proxy route and names gh or a GitHub
+  every call. The cache follows the account: it is keyed on the modification time and size of gh's
+  `hosts.yml` (never its content), it is not kept when that file cannot be read, and it is dropped
+  when any shell call naming `gh auth` finishes. It reads only for a call that could take the proxy route and names gh or a GitHub
   remote. It never runs a gh found (directly or through a link) under the call's writable folders,
   where a sandboxed command could have put one.
 - `githubLoginUse` (`sandboxRouting.ts`): `required` for any `gh` part or an ssh GitHub remote,
   `optional` for a git part naming `https://github.com/`, `none` otherwise. A call that is not gh
-  or git never gets the token. Without the login a `required` call runs outside, where every part
-  of it can reach the login anyway. An `optional` call runs inside without it, so it gets the token
-  only when it is git alone (beside `cd`), run by name rather than by path.
+  or git never gets the token. A `required` call gets the same login it has on its other route,
+  and inside the sandbox it reaches only the allowed hosts. An `optional` call runs inside without
+  it, so it gets the token only when it is git alone (beside `cd`).
+- The login goes only to gh and git run by bare name, in a script that does not change program
+  lookup (no `PATH=`, function or alias that could redefine them): `./gh`, `/abs/gh` and
+  `PATH=$PWD:$PATH gh` keep today's route.
 - With no token, a `required` call keeps the `gh-credentials` deferral, so it routes as before. An
   `optional` one still runs inside without the token, as in step 4. `gh auth` always keeps the
   deferral: it manages the keychain login itself.
@@ -270,7 +275,8 @@ can use. It is never set for a call that has an unread sub-command.
 - Every proxied call also gets an empty helper for the proxy's own address: git hands the per-call
   proxy login to its helpers once the proxy accepts it, and a keychain helper waits on a keychain
   the sandbox cannot reach.
-- The tool result of a proxied run has the token replaced by `[GH_TOKEN redacted]`. The approval
+- The tool result of a proxied run has the token, its base64 form and the base64 of
+  `x-access-token:<token>` replaced by `[GH_TOKEN redacted]`; redaction covers only these forms. The approval
   log, the proxy log and the warnings never see it.
 - If the token is gone between approval and the run, the call runs outside and the `proxy-run`
   line says `credentials-unavailable`.

@@ -64,6 +64,13 @@ describe('proxyLaunch', () => {
       'a [GH_TOKEN redacted] b [GH_TOKEN redacted]'
     );
     expect(redactLaunchSecrets(`a ${FAKE_TOKEN}`, proxyLaunch(URL))).toBe(`a ${FAKE_TOKEN}`);
+    const base64 = (value: string) => Buffer.from(value).toString('base64');
+    expect(
+      redactLaunchSecrets(
+        `Authorization: Basic ${base64(`x-access-token:${FAKE_TOKEN}`)} ${base64(FAKE_TOKEN)}`,
+        launch
+      )
+    ).toBe('Authorization: Basic [GH_TOKEN redacted] [GH_TOKEN redacted]');
   });
 
   it('reaches the child through commandEnv, appending git config after the user own entries', async () => {

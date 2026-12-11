@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
   commandNetworkReason,
+  githubLoginAllowed,
   githubLoginUse,
+  namesGhAuth,
   networkNeed,
   networkReason,
   nestingReason,
@@ -303,12 +305,10 @@ describe('githubLoginUse', () => {
     ['git ls-remote https://github.com/o/r.git', 'optional'],
     ['git ls-remote https://GitHub.com/o/r.git', 'optional'],
     ['cd sub && git fetch https://github.com/o/r.git main', 'optional'],
-    // An optional login goes only to git alone, run by name: it runs inside without one anyway.
+    // An optional login goes only to git alone (by path is githubLoginAllowed's call).
     ['git ls-remote https://github.com/o/r.git && ./build.sh', 'none'],
     ['git fetch https://github.com/o/r.git && npm test', 'none'],
-    ['./git ls-remote https://github.com/o/r.git', 'none'],
-    ['/tmp/x/git ls-remote https://github.com/o/r.git', 'none'],
-    // Without one a required call runs outside, where every part reaches the login anyway.
+    // A required call gets the login it has on its other route.
     ['gh pr view 1 && npm test', 'required'],
     ['git ls-remote https://gitlab.com/o/r.git', 'none'],
     ['git ls-remote https://github.com.evil.test/o/r.git', 'none'],
@@ -338,5 +338,35 @@ describe('the proxy route approval records for the run', () => {
     expect(takeProxyRoute(key)).toBeNull();
     rememberProxyRoute(key);
     expect(takeProxyRoute(key)).toEqual({ github: false });
+  });
+});
+
+describe('githubLoginAllowed', () => {
+  it.each([
+    ['gh pr list', true],
+    ['cd x && gh pr list', true],
+    ['git ls-remote git@github.com:o/r.git', true],
+    ['./gh pr list', false],
+    ['/abs/project/gh pr list', false],
+    ['node_modules/.bin/gh pr list', false],
+    ['./git ls-remote https://github.com/o/r.git', false],
+    ['PATH=$PWD:$PATH gh pr list', false],
+    ['gh() { echo x; }; gh pr list', false],
+    ['function gh { echo x; }; gh pr list', false],
+    ["alias gh='./x'; gh pr list", false],
+  ])('%s -> %s', (text, expected) => {
+    expect(githubLoginAllowed(scanOf(text.split(' && ')), text)).toBe(expected);
+  });
+});
+
+describe('namesGhAuth', () => {
+  it.each([
+    ['gh auth switch', true],
+    ['gh -R o/r auth login', true],
+    ['gh pr list && gh auth logout', true],
+    ['gh pr list', false],
+    ['echo gh auth', false],
+  ])('%s -> %s', (text, expected) => {
+    expect(namesGhAuth(scanOf(text.split(' && ')))).toBe(expected);
   });
 });
