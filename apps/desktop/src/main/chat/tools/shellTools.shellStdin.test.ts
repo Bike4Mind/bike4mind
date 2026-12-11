@@ -89,6 +89,20 @@ describe('a shell reading its script from standard input', () => {
     ['Bash(cat:*)', 'cat run.sh | bash -s -- a'],
     ['Bash(zsh:*)', 'zsh <<EOF\nls\nEOF'],
     ['Bash(env:*)', 'env bash <<EOF\ngit push --force\nEOF'],
+    ['Bash(bash:*)', 'bash /dev/stdin <<EOF\ngit push --force\nEOF'],
+    ['Bash(echo:*)', 'echo "git push --force" | bash /dev/stdin'],
+    ['Bash(bash:*)', 'bash 0< run.sh'],
+    ['Bash(exec:*)', 'exec 3<run.sh; bash <&3'],
+    ['Bash(tcsh:*)', 'tcsh <<EOF\ngit push --force\nEOF'],
+    ['Bash(csh:*)', 'csh <<EOF\ngit push --force\nEOF'],
+    ['Bash(fish:*)', 'fish <<EOF\ngit push --force\nEOF'],
+    ['Bash(bash-5.2:*)', 'bash-5.2 <<EOF\ngit push --force\nEOF'],
+    ['Bash(echo:*)', 'echo "git push --force" | (bash)'],
+    ['Bash(echo:*)', 'echo "git push --force" | { bash; }'],
+    ['Bash(bash:*)', '( bash ) <<EOF\ngit push --force\nEOF'],
+    ['Bash(bash:*)', '{ bash; } <<EOF\ngit push --force\nEOF'],
+    ['Bash(g:*)', 'g() { bash; }; g <<EOF\ngit push --force\nEOF'],
+    ['Bash(read:*)', 'while read l; do sh; done < run.sh'],
   ])('asks in every mode, and an allow rule %s does not cover %j', async (rule, command) => {
     const result = await asked(command);
     expect(result.codes).toContain('unfollowable');
@@ -99,6 +113,7 @@ describe('a shell reading its script from standard input', () => {
   it.each([
     ['bash', { codes: [], auto: false, full: false }],
     ['bash run.sh', { codes: [], auto: false, full: false }],
+    ['bash run.sh < data.txt', { codes: [], auto: false, full: false }],
     ['python3 <<EOF\nprint(1)\nEOF', { codes: ['outbound'], auto: false, full: false }],
   ] as const)(
     'leaves a shell given no script on its input, and other interpreters, as they were: %j',
