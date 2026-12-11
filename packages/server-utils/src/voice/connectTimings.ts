@@ -11,8 +11,7 @@ export const CONNECT_STEPS = [
   'sessionReceived',
   // Our server answered with the call's token.
   'session',
-  // Microphone requests in the order they were made: the warm-up opened with the click, then the
-  // SDK's own two.
+  // Microphone requests, in the order the SDK makes them; we open none of our own.
   'mic1Start',
   'mic1Done',
   'mic2Start',
