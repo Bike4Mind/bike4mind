@@ -7631,6 +7631,8 @@ export async function scanShell(
     const laterChecks: { own: ReadonlySet<number>; anywhere: boolean; alongside: ReadonlySet<number> }[] = [];
     let readOnly = true;
     let unreadCode = false;
+    // A script run by `sh -c` or `eval` with words after one of its redirects.
+    let nestedArgumentsAfterRedirect = false;
     // What each command names, and whether it only reads; a writer's places, cwd included, go to `writtenPlaces`.
     let part: { places: string[]; reads: boolean } | null = null;
     const writtenPlaces = new Set<string>();
@@ -10389,6 +10391,7 @@ export async function scanShell(
       node: Node
     ): Promise<{ folded: ShellScan | null; words: string[] }> => {
       const inner = script === null ? null : await scanShell(script, state.cwd, roots);
+      if (inner?.argumentsAfterRedirect) nestedArgumentsAfterRedirect = true;
       // What each command says it does holds whether or not the script is followed, down every level of nesting.
       const words = (inner?.commands ?? []).flatMap(entry => [entry.words, ...(entry.nestedWords ?? [])]);
       const followable =
@@ -10907,10 +10910,12 @@ export async function scanShell(
     }
     if (homeGuessed) return null;
     const unreadScript = unreadOperands > claimedUnread || (unreadOperands > 0 && ranLost);
-    // Anywhere in the script, whatever statement it is on.
-    const argumentsAfterRedirect = tree.rootNode
-      .descendantsOfType(['file_redirect', 'heredoc_redirect'])
-      .some(redirect => redirect !== null && holdsWordsAfterTarget(redirect));
+    // Anywhere in the script, whatever statement it is on, or in a script it runs.
+    const argumentsAfterRedirect =
+      nestedArgumentsAfterRedirect ||
+      tree.rootNode
+        .descendantsOfType(['file_redirect', 'heredoc_redirect'])
+        .some(redirect => redirect !== null && holdsWordsAfterTarget(redirect));
     if (unreadScript) {
       for (const entry of commands) {
         entry.coverable = false;

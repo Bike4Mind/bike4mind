@@ -217,6 +217,26 @@ describe('a script passed to a nested shell or interpreter', () => {
     });
   });
 
+  it.each([
+    "true; bash -c 'git push 2>/dev/null --force'",
+    "true; sh -c 'rm > /dev/null -rf src'",
+    "eval 'npm >&- publish'",
+    'true; bash -c "bash -c \'git push 2>&1 --force\'"',
+    "cd src && bash -c 'git push 3>&- --force'",
+  ])('asks each time for a nested script with arguments after a redirect: %s', async command => {
+    const prompt = await shellApproval('bash_execute', { command }, context);
+    expect(prompt.askInAuto).toBe(true);
+    expect(prompt.askInFull).toBe(true);
+    expect((await approval(command)).stops).toContain('redirect-arguments');
+  });
+
+  it.each(["true; bash -c 'git status 2>/dev/null'", "true; sh -c 'ls > /dev/null 2>&1'"])(
+    'does not add the redirect reason for a nested script with nothing after its redirects: %s',
+    async command => {
+      expect((await approval(command)).codes).not.toContain('redirect-arguments');
+    }
+  );
+
   it('gives the call the reasons of a nested script it does not read', async () => {
     const command = "true; bash -c 'git reset --hard'";
     expect((await scanShell(command, proj, [proj]))?.unreadCode).toBe(true);
