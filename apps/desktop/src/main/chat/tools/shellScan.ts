@@ -1092,25 +1092,32 @@ const ARITHMETIC_TARGETS = new RegExp(
   'g'
 );
 
+/** An assignment whose target is built at run time: `$(echo A)=1`, `${N}++`, `++$N`. */
+const COMPUTED_TARGET = new RegExp(String.raw`[$\`)}]\s*(?:${ARITHMETIC_ASSIGN}|\+\+|--)|(?:\+\+|--)\s*[$\`]`);
+
 /**
  * The variables an arithmetic text (`(( ))`, `$(( ))`, a C-style `for` header) assigns. When it assigns and holds a
  * `$` or backtick, the name may be computed (`(( $A = 1 ))`), so `$` is returned too and the scan follows no name.
  */
 function arithmeticAssignments(text: string): string[] {
   const names = [...text.matchAll(ARITHMETIC_TARGETS)].map(match => match[1] ?? match[2] ?? '');
-  return names.length > 0 && /[$`]/.test(text) ? [...names, '$'] : names;
+  const computed = COMPUTED_TARGET.test(text) || (names.length > 0 && /[$`]/.test(text));
+  return computed ? [...names, '$'] : names;
 }
 
 /** Operators of `[[ ]]` whose operands bash reads as arithmetic. */
 const ARITHMETIC_TEST = /^-(eq|ne|lt|le|gt|ge)$/;
 
-/** `node`'s text with each command or process substitution in it read as `0`, since its words are commands. */
+/**
+ * `node`'s text with each command or process substitution in it read as `${}`, since its words are commands; the
+ * `}` keeps a substitution used as a target name visible to COMPUTED_TARGET.
+ */
 function arithmeticSource(node: Node): string {
   let text = '';
   let at = node.startIndex;
   for (const inner of node.descendantsOfType(['command_substitution', 'process_substitution'])) {
     if (inner === null || inner.startIndex < at) continue;
-    text += node.text.slice(at - node.startIndex, inner.startIndex - node.startIndex) + '0';
+    text += node.text.slice(at - node.startIndex, inner.startIndex - node.startIndex) + '${}';
     at = inner.endIndex;
   }
   return text + node.text.slice(at - node.startIndex);
@@ -1122,7 +1129,14 @@ function arithmeticSource(node: Node): string {
  */
 function arithmeticText(node: Node): string | null {
   if (node.type === 'arithmetic_expansion') return arithmeticSource(node);
-  if (node.type === 'test_command') return node.text.startsWith('((') ? arithmeticSource(node) : null;
+  if (node.type === 'test_command') {
+    if (node.text.startsWith('((')) return arithmeticSource(node);
+    // Any subscript in `[[ ]]`, `-v arr[i]` included, is arithmetic the parse may keep inside a word.
+    if (node.text.startsWith('[[')) {
+      return [...arithmeticSource(node).matchAll(/[A-Za-z_]\w*\[([^\]]*)\]/g)].map(match => match[1]).join(';');
+    }
+    return null;
+  }
   const parts = (keep: (child: Node) => boolean): string =>
     node.namedChildren.flatMap(child => (child !== null && keep(child) ? [arithmeticSource(child)] : [])).join(';');
   if (node.type === 'c_style_for_statement') {

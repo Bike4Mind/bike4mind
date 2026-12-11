@@ -97,4 +97,28 @@ describe('a variable an arithmetic expression assigns', () => {
       expect(result).toMatchObject({ auto: true, full: true });
     }
   });
+
+  it.each([
+    'A=src; (( $(echo A)=1 )); rm -rf $A',
+    'A=src; [[ $(echo A)=3 -eq 3 ]]; rm -rf $A',
+    'A=src; echo $(( $(echo A)=4 )); rm -rf $A',
+    'A=src; N=A; (( ${N}++ )); rm -rf $A',
+    'A=src; N=A; (( ++$N )); rm -rf $A',
+    'A=src; [[ -v arr[A=1] ]]; rm -rf $A',
+  ])(
+    'follows no binding when an assignment names its variable at run time, or sits in a [[ ]] subscript: %j',
+    async command => {
+      const result = await asked(command);
+      expect(result.codes).toContain('unfollowable');
+      expect(result).toMatchObject({ auto: true, full: true });
+    }
+  );
+
+  it.each([
+    'A=src; (( (a+b)==1 )); rm -rf $A',
+    'A=src; (( (a+b)>=1 )); rm -rf $A',
+    'A=src; [[ -v arr[0] ]]; rm -rf $A',
+  ])('keeps the binding for a comparison or a subscript that assigns nothing: %j', async command => {
+    expect(await asked(command)).toEqual({ codes: ['recursive-delete'], auto: false, full: false });
+  });
 });
