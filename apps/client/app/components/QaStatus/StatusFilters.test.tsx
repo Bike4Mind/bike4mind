@@ -18,6 +18,7 @@ const facets = {
   envs: ['staging'],
   branches: ['main'],
   triggers: ['Run via Dispatch', 'Run via Schedule'],
+  metricKinds: [],
 };
 
 describe('StatusFilters', () => {
