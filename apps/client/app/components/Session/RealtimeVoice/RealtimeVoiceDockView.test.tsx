@@ -26,6 +26,7 @@ const baseProps: RealtimeVoiceDockViewProps = {
   state: 'listening',
   micMuted: false,
   agentMuted: false,
+  elapsed: '02:14',
   ...handlers,
 };
 

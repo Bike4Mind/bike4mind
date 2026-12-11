@@ -29,11 +29,12 @@ const Root = styled('div')({
   '--dock-fg': '#fff',
   '--dock-dim': 'rgba(255, 255, 255, .58)',
   '--dock-glass': 'rgba(14, 16, 22, .5)',
+  '--dock-solid': '#14161c',
   '--dock-edge': 'rgba(255, 255, 255, .1)',
   '--dock-btn': 'rgba(255, 255, 255, .1)',
   '--dock-on-bg': '#fff',
   '--dock-on-fg': '#0b0c10',
-  '--dock-shadow': '0 10px 30px rgba(0, 0, 0, .3)',
+  '--dock-shadow': 'rgba(0, 0, 0, .3)',
   '--dock-glow': 1,
   '--dock-caller': 'oklch(0.76 0.13 250)',
   '--dock-agent': 'oklch(0.8 0.12 192)',
@@ -42,11 +43,12 @@ const Root = styled('div')({
     '--dock-fg': '#14161a',
     '--dock-dim': 'rgba(20, 22, 26, .58)',
     '--dock-glass': 'rgba(255, 255, 255, .7)',
+    '--dock-solid': '#fff',
     '--dock-edge': 'rgba(20, 22, 26, .08)',
     '--dock-btn': 'rgba(20, 22, 26, .07)',
     '--dock-on-bg': '#14161a',
     '--dock-on-fg': '#fff',
-    '--dock-shadow': '0 10px 30px rgba(20, 30, 60, .14)',
+    '--dock-shadow': 'rgba(20, 30, 60, .14)',
     '--dock-glow': 0.8,
     '--dock-caller': 'oklch(0.5 0.17 255)',
     '--dock-agent': 'oklch(0.5 0.1 195)',
@@ -134,12 +136,84 @@ const glass = {
 
 const Row = styled('div')({ position: 'relative', width: '100%', display: 'flex', justifyContent: 'center' });
 
+const PILL_HEIGHT = 72;
+const TAB_HEIGHT = 30;
+const FILLET = 14;
+
+// The timer tab and the pill are one opaque shape: glass would double up where the two overlap.
+// The edge and shadow are drop-shadows on the union, so they trace the joined outline.
+const Fused = styled('div')({
+  position: 'relative',
+  display: 'flex',
+  flexDirection: 'column',
+  alignItems: 'center',
+  filter: 'drop-shadow(0 0 .5px var(--dock-edge)) drop-shadow(0 10px 30px var(--dock-shadow))',
+  opacity: 0,
+  transform: 'translate3d(0, 22px, 0) scale(.86)',
+  transition: 'opacity 150ms ease, transform 240ms ease',
+  [OPEN]: {
+    opacity: 1,
+    transform: 'none',
+    transition: `opacity 340ms ease 70ms, transform 640ms ${SPRING} 70ms`,
+  },
+  [REDUCED]: { transform: 'none' },
+});
+
+// Sits behind the pill and slides up out of it once the dock is open.
+const Tab = styled('div')({
+  position: 'relative',
+  display: 'flex',
+  alignItems: 'center',
+  gap: 8,
+  height: TAB_HEIGHT,
+  padding: '2px 14px 0',
+  marginBottom: -1,
+  borderRadius: `${TAB_HEIGHT / 2}px ${TAB_HEIGHT / 2}px 0 0`,
+  background: 'var(--dock-solid)',
+  fontSize: 13,
+  fontVariantNumeric: 'tabular-nums',
+  letterSpacing: '.02em',
+  color: 'var(--dock-dim)',
+  transform: `translate3d(0, ${TAB_HEIGHT}px, 0)`,
+  transition: 'transform 200ms ease',
+  [OPEN]: { transform: 'none', transition: `transform 560ms ${SPRING} 260ms` },
+  [REDUCED]: { transform: 'none' },
+  // Concave corners where the tab meets the pill's flat top.
+  '&::before, &::after': {
+    content: '""',
+    position: 'absolute',
+    bottom: 0,
+    width: FILLET,
+    height: FILLET,
+  },
+  '&::before': {
+    left: -FILLET,
+    background: `radial-gradient(circle at 0 0, transparent ${FILLET - 0.5}px, var(--dock-solid) ${FILLET}px)`,
+  },
+  '&::after': {
+    right: -FILLET,
+    background: `radial-gradient(circle at 100% 0, transparent ${FILLET - 0.5}px, var(--dock-solid) ${FILLET}px)`,
+  },
+});
+
+const StateDot = styled('span')({
+  width: 7,
+  height: 7,
+  borderRadius: '50%',
+  background: 'var(--dot)',
+  boxShadow: '0 0 8px var(--dot)',
+  transition: 'background-color .4s ease, box-shadow .4s ease',
+  '--dot': 'var(--dock-dim)',
+  '[data-state="listening"] &': { '--dot': 'var(--dock-caller)' },
+  '[data-state="speaking"] &': { '--dot': 'var(--dock-agent)' },
+  '[data-state="dropped"] &': { '--dot': 'var(--dock-alert)' },
+});
+
 const SettingsButton = styled('button')({
   ...glass,
   position: 'absolute',
   right: 16,
-  top: '50%',
-  marginTop: -20,
+  bottom: (PILL_HEIGHT - 40) / 2,
   width: 40,
   height: 40,
   borderRadius: '50%',
@@ -163,26 +237,16 @@ const SettingsButton = styled('button')({
   [REDUCED]: { transform: 'none' },
 });
 
-// The transition sits on the pill itself: fading an ancestor would cut its backdrop blur off from
-// the glow behind until the fade ends.
 const Pill = styled('div')({
-  ...glass,
   position: 'relative',
   display: 'grid',
   alignItems: 'center',
   justifyItems: 'center',
+  height: PILL_HEIGHT,
+  boxSizing: 'border-box',
   padding: 8,
-  borderRadius: 40,
-  boxShadow: 'var(--dock-shadow)',
-  opacity: 0,
-  transform: 'translate3d(0, 22px, 0) scale(.86)',
-  transition: 'opacity 150ms ease, transform 240ms ease',
-  [OPEN]: {
-    opacity: 1,
-    transform: 'none',
-    transition: `opacity 340ms ease 70ms, transform 640ms ${SPRING} 70ms`,
-  },
-  [REDUCED]: { transform: 'none' },
+  borderRadius: PILL_HEIGHT / 2,
+  background: 'var(--dock-solid)',
 });
 
 const Group = styled('div')({
@@ -255,6 +319,8 @@ export interface RealtimeVoiceDockViewProps {
   state: GlowState;
   micMuted: boolean;
   agentMuted: boolean;
+  /** How long the call has lasted, e.g. "02:14". */
+  elapsed: string;
   onToggleMic: () => void;
   onToggleAgent: () => void;
   onEnd: () => void;
@@ -270,6 +336,7 @@ export function RealtimeVoiceDockView({
   state,
   micMuted,
   agentMuted,
+  elapsed,
   onToggleMic,
   onToggleAgent,
   onEnd,
@@ -311,63 +378,69 @@ export function RealtimeVoiceDockView({
           </GlowLift>
         </GlowClip>
         <Row>
-          <Pill data-testid="realtime-voice-dock-controls" style={{ pointerEvents: armed ? 'auto' : 'none' }}>
-            <Group data-on={!dropped} aria-hidden={dropped}>
-              <RoundControl
-                type="button"
-                aria-label={micMuted ? 'Unmute microphone' : 'Mute microphone'}
-                aria-pressed={micMuted}
-                disabled={connecting}
-                tabIndex={dropped ? -1 : 0}
-                data-testid="realtime-voice-dock-mic-btn"
-                onClick={onToggleMic}
-              >
-                {micMuted ? <MicOff sx={{ fontSize: 24 }} /> : <Mic sx={{ fontSize: 24 }} />}
-              </RoundControl>
-              <WideControl
-                type="button"
-                aria-label={connecting ? 'Cancel' : 'End call'}
-                tabIndex={dropped ? -1 : 0}
-                data-testid="realtime-voice-dock-end-btn"
-                onClick={onEnd}
-              >
-                <CallEnd sx={{ fontSize: 22 }} />
-                End
-              </WideControl>
-              <RoundControl
-                type="button"
-                aria-label={agentMuted ? 'Unmute voice replies' : 'Mute voice replies'}
-                aria-pressed={agentMuted}
-                disabled={connecting}
-                tabIndex={dropped ? -1 : 0}
-                data-testid="realtime-voice-dock-agent-btn"
-                onClick={onToggleAgent}
-              >
-                {agentMuted ? <VolumeOff sx={{ fontSize: 24 }} /> : <VolumeUp sx={{ fontSize: 24 }} />}
-              </RoundControl>
-            </Group>
-            <Group data-on={dropped} aria-hidden={!dropped}>
-              <WideControl
-                type="button"
-                data-tone="plain"
-                tabIndex={dropped ? 0 : -1}
-                data-testid="realtime-voice-dock-again-btn"
-                onClick={onCallAgain}
-              >
-                <GraphicEq sx={{ fontSize: 22 }} />
-                Call again
-              </WideControl>
-              <RoundControl
-                type="button"
-                aria-label="Close"
-                tabIndex={dropped ? 0 : -1}
-                data-testid="realtime-voice-dock-dismiss-btn"
-                onClick={onDismiss}
-              >
-                <Close sx={{ fontSize: 24 }} />
-              </RoundControl>
-            </Group>
-          </Pill>
+          <Fused>
+            <Tab data-testid="realtime-voice-dock-timer" role="timer" aria-label={`Call time ${elapsed}`}>
+              <StateDot />
+              {elapsed}
+            </Tab>
+            <Pill data-testid="realtime-voice-dock-controls" style={{ pointerEvents: armed ? 'auto' : 'none' }}>
+              <Group data-on={!dropped} aria-hidden={dropped}>
+                <RoundControl
+                  type="button"
+                  aria-label={micMuted ? 'Unmute microphone' : 'Mute microphone'}
+                  aria-pressed={micMuted}
+                  disabled={connecting}
+                  tabIndex={dropped ? -1 : 0}
+                  data-testid="realtime-voice-dock-mic-btn"
+                  onClick={onToggleMic}
+                >
+                  {micMuted ? <MicOff sx={{ fontSize: 24 }} /> : <Mic sx={{ fontSize: 24 }} />}
+                </RoundControl>
+                <WideControl
+                  type="button"
+                  aria-label={connecting ? 'Cancel' : 'End call'}
+                  tabIndex={dropped ? -1 : 0}
+                  data-testid="realtime-voice-dock-end-btn"
+                  onClick={onEnd}
+                >
+                  <CallEnd sx={{ fontSize: 22 }} />
+                  End
+                </WideControl>
+                <RoundControl
+                  type="button"
+                  aria-label={agentMuted ? 'Unmute voice replies' : 'Mute voice replies'}
+                  aria-pressed={agentMuted}
+                  disabled={connecting}
+                  tabIndex={dropped ? -1 : 0}
+                  data-testid="realtime-voice-dock-agent-btn"
+                  onClick={onToggleAgent}
+                >
+                  {agentMuted ? <VolumeOff sx={{ fontSize: 24 }} /> : <VolumeUp sx={{ fontSize: 24 }} />}
+                </RoundControl>
+              </Group>
+              <Group data-on={dropped} aria-hidden={!dropped}>
+                <WideControl
+                  type="button"
+                  data-tone="plain"
+                  tabIndex={dropped ? 0 : -1}
+                  data-testid="realtime-voice-dock-again-btn"
+                  onClick={onCallAgain}
+                >
+                  <GraphicEq sx={{ fontSize: 22 }} />
+                  Call again
+                </WideControl>
+                <RoundControl
+                  type="button"
+                  aria-label="Close"
+                  tabIndex={dropped ? 0 : -1}
+                  data-testid="realtime-voice-dock-dismiss-btn"
+                  onClick={onDismiss}
+                >
+                  <Close sx={{ fontSize: 24 }} />
+                </RoundControl>
+              </Group>
+            </Pill>
+          </Fused>
           {voice && (
             <SettingsButton
               type="button"

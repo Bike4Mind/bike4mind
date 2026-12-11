@@ -7,12 +7,13 @@ import { REALTIME_VOICES, getPreferredVoiceId, useRealtimeVoicePreference } from
 import { DOCK_EXIT_MS, RealtimeVoiceDockView, type RealtimeVoiceDockViewProps } from './RealtimeVoiceDockView';
 import { usePresence } from './usePresence';
 import { useRealtimeVoiceStore } from './useRealtimeVoice';
+import { useCallElapsed } from './useCallElapsed';
 import { useStartRealtimeCall } from './useStartRealtimeCall';
 
-type CallLook = Pick<RealtimeVoiceDockViewProps, 'state' | 'micMuted' | 'agentMuted'>;
+type CallLook = Pick<RealtimeVoiceDockViewProps, 'state' | 'micMuted' | 'agentMuted' | 'elapsed'>;
 
 const sameLook = (a: CallLook, b: CallLook) =>
-  a.state === b.state && a.micMuted === b.micMuted && a.agentMuted === b.agentMuted;
+  a.state === b.state && a.micMuted === b.micMuted && a.agentMuted === b.agentMuted && a.elapsed === b.elapsed;
 
 const Dock: React.FC = () => {
   const phase = useRealtimeVoiceStore(s => s.phase);
@@ -23,6 +24,7 @@ const Dock: React.FC = () => {
   const agentMuted = useRealtimeVoiceStore(s => s.agentMuted);
   const canPickVoice = useRealtimeVoiceStore(s => s.canPickVoice);
   const callVoiceId = useRealtimeVoiceStore(s => s.callVoiceId);
+  const connectedAt = useRealtimeVoiceStore(s => s.connectedAt);
   const toggleMute = useRealtimeVoiceStore(s => s.toggleMute);
   const toggleAgentMute = useRealtimeVoiceStore(s => s.toggleAgentMute);
   const end = useRealtimeVoiceStore(s => s.end);
@@ -37,6 +39,7 @@ const Dock: React.FC = () => {
   const kind = getCallBarKind(phase, dropped);
   const state = getDockState(kind, { mode, muted: micMuted });
   const shown = state !== null;
+  const elapsed = useCallElapsed(kind, connectedAt) || '00:00';
   const { mounted, visible } = usePresence(shown, DOCK_EXIT_MS, opening => {
     document.documentElement.toggleAttribute(CALL_DOCK_ATTR, opening);
     // Puts the keyboard away: the composer it belongs to is leaving.
@@ -44,7 +47,7 @@ const Dock: React.FC = () => {
   });
   useEffect(() => () => document.documentElement.removeAttribute(CALL_DOCK_ATTR), []);
 
-  const current: CallLook | null = state && { state, micMuted, agentMuted };
+  const current: CallLook | null = state && { state, micMuted, agentMuted, elapsed };
   // The store resets the moment a call ends; the closing transition still shows its last look.
   const [lastLook, setLastLook] = useState(current);
   if (current && (!lastLook || !sameLook(current, lastLook))) setLastLook(current);
