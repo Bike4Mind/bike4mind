@@ -78,6 +78,7 @@
     "backfill:pending-free-credits": "tsx backfillPendingFreeCredits.ts",
     "backfill:oauth-starting-grant": "tsx backfillOAuthStartingGrant.ts",
     "audit:partial-credit-purchases": "tsx src/audit-partial-credit-purchases.ts",
+    "replay:signup-burst-policy": "tsx src/replay-signup-burst-policy.ts",
     "audit:organization-stripe-customers": "tsx src/audit-organization-stripe-customers.ts",
     "balance-cap:cleanup": "tsx src/balance-cap-cleanup.ts",
     "backfill:fabfile-moderation-status": "tsx src/backfill-fabfile-moderation-status.ts",

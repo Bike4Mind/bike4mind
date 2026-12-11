@@ -91,6 +91,7 @@ import {
   type ShadowDetectionRow,
 } from '@client/app/hooks/data/shadowDetections';
 import { ShadowDetectionAssessmentPanel } from './ShadowDetectionAssessmentPanel';
+import { signupCorroborationText } from './signupCorroborationText';
 import { CaseBriefSummary, DetectionCaseBriefSection, caseBriefReason } from './DetectionCaseBrief';
 import { CaseBriefActionButton, CaseBriefActionDialog, caseBriefAccountAction } from './DetectionCaseBriefAction';
 import type { UsersBulkActionOutcome } from './Users/List/UsersBulkActionDialog';
@@ -523,6 +524,27 @@ const RULE_TEXT: Record<ShadowDetectionSignalRule, (threshold: string) => string
   atLeast: threshold => `${threshold} or more`,
   below: threshold => `under ${threshold}`,
   atMost: threshold => `${threshold} or less`,
+};
+
+const DetectionSummaryCell: React.FC<{ row: ShadowDetectionRow; brief: DetectionCaseBrief | undefined }> = ({
+  row,
+  brief,
+}) => {
+  const corroboration = signupCorroborationText(row);
+  return (
+    <Stack gap={0.5} sx={{ minWidth: 0 }}>
+      <CaseBriefSummary rowId={row.id} brief={brief} summary={row.summary} />
+      {corroboration && (
+        <Typography
+          level="body-xs"
+          sx={{ color: 'admin.ink', overflowWrap: 'anywhere' }}
+          data-testid={`shadow-detection-corroboration-${row.id}`}
+        >
+          {corroboration}
+        </Typography>
+      )}
+    </Stack>
+  );
 };
 
 /**
@@ -1665,7 +1687,7 @@ export const ShadowDetectionsTab: React.FC = () => {
       id: 'summary',
       label: 'Summary',
       wrap: true,
-      render: row => <CaseBriefSummary rowId={row.id} brief={context.briefs.get(row.id)} summary={row.summary} />,
+      render: row => <DetectionSummaryCell row={row} brief={context.briefs.get(row.id)} />,
     },
     {
       id: 'wouldAction',
