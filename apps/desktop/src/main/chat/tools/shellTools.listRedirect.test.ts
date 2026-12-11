@@ -49,7 +49,7 @@ describe('a redirect on a command list', () => {
     vi.stubEnv('HOME', home);
     const permissionRoots = permissionProtectedLocations(userData, home, join(base, 'managed'), {
       warn: () => {},
-    }).paths();
+    }).roots();
     context = {
       roots: [proj],
       workingDirectory: proj,

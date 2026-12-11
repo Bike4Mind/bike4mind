@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process';
+import type { ProtectedRoot } from '../permissions/protectedPlaces';
 import { mkdir, mkdtemp, realpath, rm, stat, symlink, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -40,7 +41,7 @@ describe('shell commands that reach a protected location', () => {
   let managed: string;
   let proj: string;
   let rules: PermissionRuleSet;
-  let permissionRoots: readonly string[];
+  let permissionRoots: readonly ProtectedRoot[];
 
   beforeAll(async () => {
     pauseExecFileMemo();
@@ -181,7 +182,7 @@ describe('shell commands that reach a protected location', () => {
     await mkdir(join(base, 'tmp'));
     vi.stubEnv('TMPDIR', join(base, 'tmp'));
     vi.stubEnv('HOME', home);
-    permissionRoots = permissionProtectedLocations(userData, home, managed, { warn: () => {} }).paths();
+    permissionRoots = permissionProtectedLocations(userData, home, managed, { warn: () => {} }).roots();
     const compiled: CompiledRule[] = [];
     for (const program of PROGRAMS) {
       const parsed = parseRule(`Bash(${program}:*)`, { native: true });

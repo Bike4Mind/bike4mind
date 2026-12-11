@@ -32,7 +32,7 @@ const handler = baseApi().get(
 
     await recordFeedbackRead(req, [{ id: feedback.id, userId: feedback.userId }]);
 
-    const [hydrated] = await hydrateFeedbackText([toRedactedFeedback(feedback)]);
+    const [hydrated] = await hydrateFeedbackText([toRedactedFeedback(feedback, req.user?.isAdmin === true)]);
     return res.json(hydrated);
   })
 );

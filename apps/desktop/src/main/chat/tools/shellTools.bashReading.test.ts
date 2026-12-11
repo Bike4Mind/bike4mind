@@ -1,4 +1,5 @@
 import { execFileSync } from 'node:child_process';
+import type { ProtectedRoot } from '../permissions/protectedPlaces';
 import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -23,7 +24,7 @@ describe('reading shell text as bash does', () => {
   let home: string;
   let proj: string;
   let context: ToolContext;
-  let permissionRoots: readonly string[];
+  let permissionRoots: readonly ProtectedRoot[];
 
   beforeAll(async () => {
     base = await realpath(await mkdtemp(join(tmpdir(), 'b4m-bash-reading-')));
@@ -40,7 +41,7 @@ describe('reading shell text as bash does', () => {
     vi.stubEnv('HOME', home);
     permissionRoots = permissionProtectedLocations(userData, home, join(base, 'managed'), {
       warn: () => {},
-    }).paths();
+    }).roots();
     context = {
       roots: [proj],
       workingDirectory: proj,

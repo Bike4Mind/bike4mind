@@ -35,6 +35,16 @@ import {
   type SandboxedCommand,
 } from './sandbox';
 import { folderReaches, namesSettingsPlace, shellReachesProtected } from '../permissions/rules';
+import {
+  isClaudeFolderPath,
+  isConfigFolder,
+  isProjectSettingsPath,
+  placeForm,
+  protectedPlaceAt,
+  splitRoots,
+  treeReachesProtected,
+  type ProtectedRoot,
+} from '../permissions/protectedPlaces';
 import type { ApprovalReasonCode, SandboxRoute } from '../permissions/approvalReasons';
 import type { Effect } from '../permissions/decide';
 import { effectOfCode, guardBesideEffects } from '../permissions/decideInputs';
@@ -44,6 +54,7 @@ import { shellEffectReasons } from '../permissions/shellEffects';
 import { commandShape, SHAPE_PLACEHOLDER } from './commandShape';
 import { impliedPushBranch } from './ownRepository';
 import {
+  agentCliOnly,
   containsUnreadWrites,
   gitUnread,
   networkNeed,
@@ -414,14 +425,13 @@ export async function resolveCwd(
   return roots[0];
 }
 
-const CLAUDE_FOLDER = /[\\/]\.claude[\\/]*$/i;
-const CLAUDE_SETTINGS_NAME = /[\\/]\.claude[\\/]settings[^\\/]*$/i;
-
 /** Whether a folder the scan reaches whole holds or lies in one of `guarded`. */
-function foldersReach(scan: ShellScan, guarded: readonly string[]): boolean {
+function foldersReach(scan: ShellScan, guarded: readonly string[], configRoots: readonly string[] = []): boolean {
   const roots = guarded.map(path => guardForm(path));
+  const configs = configRoots.map(path => placeForm(path));
   const reached = (folder: string, dotless: boolean): boolean =>
-    roots.some(root => folderReaches(guardForm(folder), root, dotless));
+    roots.some(root => folderReaches(guardForm(folder), root, dotless)) ||
+    configs.some(config => treeReachesProtected(config, placeForm(folder), dotless));
   return (
     [...(scan.globFolders ?? []), ...scan.writtenTrees].some(folder => reached(folder, false)) ||
     (scan.dotlessGlobFolders ?? []).some(folder => reached(folder, true))
@@ -429,29 +439,48 @@ function foldersReach(scan: ShellScan, guarded: readonly string[]): boolean {
 }
 
 /**
- * Whether a scanned command reaches a protected location: the app's own folders, a path the file tools
- * refuse to write (sandbox.ts `protectionFor`), a write that replaces a whole `.claude` folder, or anything
- * the permission rules' protected floor refuses (rules.ts `shellReachesProtected`). As with the file tools,
- * a script that only reads may read project settings unasked.
+ * Whether a scanned command reaches a protected location: the app's own folders, a place of the protected-places
+ * table in a Claude config folder, a path the file tools refuse to write (sandbox.ts `protectionFor`), a write
+ * that replaces a whole `.claude` folder, or anything the permission rules' protected floor refuses (rules.ts
+ * `shellReachesProtected`). As with the file tools, a script that only reads may read project settings unasked.
  */
 function reachesProtected(
   command: string,
   scan: ShellScan,
   protectedPaths: readonly string[],
-  permissionPaths: readonly string[],
+  permissionRoots: readonly ProtectedRoot[],
   spellings: GuardSpellings
 ): boolean {
-  const named = [...(scan.paths ?? []), ...scan.writes].filter(
-    path => !scan.readOnly || !CLAUDE_SETTINGS_NAME.test(path)
-  );
-  const guarded = [...protectedPaths, ...permissionPaths];
+  const named = [...(scan.paths ?? []), ...scan.writes].filter(path => !scan.readOnly || !isProjectSettingsPath(path));
+  const { trees, configFolders } = splitRoots(permissionRoots);
+  const guarded = [...protectedPaths, ...trees];
+  const configs = configFolders.map(placeForm);
+  const inConfigFolder = (path: string): boolean =>
+    configs.some(config => protectedPlaceAt(config, placeForm(path)) !== undefined);
   // The scan names a `.claude` folder itself when a write reaches it whole (`cp x .claude`, `find . -delete`).
   const replaced = [...scan.writes, ...scan.writtenTrees, ...(scan.readOnly ? [] : (scan.paths ?? []))];
   return (
-    named.some(path => withinGuarded(guarded, [path]) || protectionFor([path], 'write', spellings) !== undefined) ||
-    replaced.some(path => CLAUDE_FOLDER.test(path)) ||
-    foldersReach(scan, guarded) ||
-    shellReachesProtected({ script: command, ...scan, paths: named }, guarded)
+    named.some(
+      path =>
+        withinGuarded(guarded, [path]) ||
+        inConfigFolder(path) ||
+        protectionFor([path], 'write', spellings) !== undefined
+    ) ||
+    replaced.some(
+      path => isClaudeFolderPath(path) || configs.some(config => isConfigFolder(config, placeForm(path)))
+    ) ||
+    foldersReach(scan, guarded, configFolders) ||
+    shellReachesProtected({ script: command, ...scan, paths: named, followed: !scanUnfollowed(scan) }, permissionRoots)
+  );
+}
+
+/** Whether the scan could not read some part of the command, so what it names is not all it can reach. */
+function scanUnfollowed(scan: ShellScan): boolean {
+  return (
+    scan.unread === true ||
+    scan.unreadScript === true ||
+    scan.unreadCode === true ||
+    scan.commands.some(entry => entry.unread || entry.gitUnlisted)
   );
 }
 
@@ -641,6 +670,7 @@ export async function shellApproval(
     leaves: escape,
     routedOut: needsNetwork,
     nesting: nesting !== null,
+    engineOnly: agentCliOnly(scan, command),
   };
   rememberSandboxPlan(planKey, sandboxPlanFor(planned));
   // Whether the sandbox settles what the scan could not follow.
@@ -696,8 +726,8 @@ export async function shellApproval(
   const opaque = gitUnlisted.length > 0 || unfollowable;
   const unchecked = scanUnchecked(scan);
   // The scan cannot rule out a protected write in what it cannot follow, but the command's own words can name one.
-  const uncheckedSettingsWrite =
-    (unchecked || scan.unreadCode === true) && !scan.readOnly && namesSettingsPlace(command);
+  const unfollowed = unchecked || unfollowable || scanUnfollowed(scan);
+  const uncheckedSettingsWrite = unfollowed && !scan.readOnly && namesSettingsPlace(command);
   const runsSessionCode = !!script || scriptCheckFailed;
   const partsAsk = parts.some(ask => ask !== undefined && ask.mode !== 'ask');
   const skillRead =
@@ -1030,6 +1060,7 @@ export async function shellApproval(
       ...(scan.dotlessGlobFolders ? { dotlessGlobFolders: scan.dotlessGlobFolders } : {}),
       writes: scan.writes,
       writtenTrees: scan.writtenTrees,
+      ...(unfollowed ? {} : { followed: true as const }),
       ungranted: unreachable,
     },
   };
@@ -1316,7 +1347,8 @@ export const bashExecute: ToolDefinition = {
     );
     const launch = await launchCommand(command, context.roots, context.protectedPaths ?? [], cwd, {
       sandboxed: plan === 'full',
-      guarded: plan === 'guard',
+      guarded: plan === 'guard' || plan === 'guard-engine',
+      ...(plan === 'guard-engine' ? { engineState: true } : {}),
     });
     const startedAt = new Date().toISOString();
     let moved = false;

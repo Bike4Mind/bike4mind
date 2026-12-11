@@ -316,7 +316,7 @@ export class HostRuntime {
         return protection.tool.unresolved();
       },
       get uncoverablePaths() {
-        return protection.permission.paths();
+        return protection.permission.roots();
       },
       get deferredTools() {
         return deferredTools.current();

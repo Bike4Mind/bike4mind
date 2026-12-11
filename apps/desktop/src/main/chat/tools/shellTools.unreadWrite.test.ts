@@ -184,10 +184,11 @@ const NOT_UNREAD_WRITES = [
 const READ_WRITES = ['echo x > out.txt', 'npm test', 'git commit -m x'];
 
 describe('a write the scan did not read, outside a profile that contains it', () => {
-  it('counts both sandbox profiles as containing it, and no profile as not', () => {
+  it('counts the sandbox and the protected-paths profile as containing it, and the engine variant and no profile as not', () => {
     expect(containsUnreadWrites('full')).toBe(true);
     expect(containsUnreadWrites('guard')).toBe(true);
     expect(containsUnreadWrites('none')).toBe(false);
+    expect(containsUnreadWrites('guard-engine')).toBe(false);
   });
 
   it.each(UNREAD_WRITES)('asks in Approve for me and Full access with no profile: %j', async command => {

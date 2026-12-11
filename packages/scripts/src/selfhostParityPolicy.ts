@@ -308,6 +308,14 @@ export const selfhostParityPolicy: readonly ParityPolicyEntry[] = [
     'bedrock:*',
   ]),
   gap(
+    'schedule:infra/feedbackEscalationSweep.ts:feedbackEscalationSweep',
+    '6b564a65cbe693115be0da46b21be898b9ef98f6d61c25d02cbb7da479ed7334'
+  ),
+  broker(
+    'queue:infra/feedbackEscalationSweepDeadLetter.ts:feedbackEscalationSweepDlq',
+    '82d7817c65a60e6930eb753dd7116bc10c99b69de3e02f8b4ea738a5866206e3'
+  ),
+  gap(
     'schedule:infra/imageModerationReviewSweep.ts:imageModerationReviewSweep',
     '4692bf5c8bc68e0c4ccaa782775fc5694d8f403f22fbaa9afa8cd03bd9ba0a73',
     ['cloudwatch:PutMetricData', 'import:@aws-sdk/client-cloudwatch']
