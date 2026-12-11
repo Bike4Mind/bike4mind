@@ -63,6 +63,7 @@ import {
   guardOffered,
   nestingReason,
   RAN_SANDBOXED_FIRST_NOTE,
+  ranSandboxedFirstNote,
   requestsUnsandboxed,
   sandboxPlanFor,
   SANDBOX_DESCRIPTION,
@@ -76,6 +77,7 @@ import {
 import { watchDenials, type DenialWatch } from './sandboxDenials';
 import { denialWait, sandboxRunResult } from './sandboxRunNote';
 import { wasDeniedRecently } from './sandboxDenialRecord';
+import type { SandboxRunReport } from './sandboxRunNote';
 import {
   networkHosts as networkHostsOf,
   proxiedRunFallback,
@@ -589,10 +591,18 @@ async function impliedPushDestination(scan: ShellScan): Promise<{ entry: ShellCo
  */
 function leavesSandbox(
   input: Record<string, unknown>,
-  call: { tool: string; offered: boolean; chatId: string | undefined; command: string; cwd: string | null }
+  call: {
+    tool: string;
+    offered: boolean;
+    mode: string | undefined;
+    chatId: string | undefined;
+    command: string;
+    cwd: string | null;
+  }
 ): boolean {
   if (!requestsUnsandboxed(input)) return false;
-  if (!call.offered || call.tool !== 'bash_execute') return true;
+  // Ask already shows a card for the call, which says it leaves the sandbox: trying first would make two decisions.
+  if (!call.offered || call.tool !== 'bash_execute' || call.mode === 'ask') return true;
   return call.chatId !== undefined && call.cwd !== null && wasDeniedRecently(call.chatId, call.command, call.cwd);
 }
 
@@ -653,7 +663,14 @@ export async function shellApproval(
     // Leaving a profile, the full sandbox or only the guard, is consented to each time.
     const escape =
       (offered || guardable) &&
-      leavesSandbox(input, { tool, offered, chatId: context.sessionId, command, cwd: runDirectory });
+      leavesSandbox(input, {
+        tool,
+        offered,
+        mode: context.approvalMode,
+        chatId: context.sessionId,
+        command,
+        cwd: runDirectory,
+      });
     const sandboxed = offered && !escape;
     rememberSandboxPlan(
       planKey,
@@ -710,7 +727,14 @@ export async function shellApproval(
   const escape =
     (offered || guardable) &&
     !routedOut &&
-    leavesSandbox(input, { tool, offered, chatId: context.sessionId, command, cwd: runDirectory });
+    leavesSandbox(input, {
+      tool,
+      offered,
+      mode: context.approvalMode,
+      chatId: context.sessionId,
+      command,
+      cwd: runDirectory,
+    });
   const sandboxed = offered && !routedOut && !escape;
   // Recorded whether or not the sandbox setting is on, so nesting routing can be counted.
   const sandboxRoute: SandboxRoute | undefined =
@@ -1408,9 +1432,23 @@ export const bashExecute: ToolDefinition = {
       if (typeof proxied === 'string') return proxied;
       context.reportSandboxNetwork?.(proxied);
     }
-    const result = await runPlanned(command, cwd, timeoutMs, context, plan);
-    // Asked to leave the sandbox but not allowed to yet: the model learns why it ran inside.
-    return plan === 'full' && requestsUnsandboxed(input) ? `${result}\n\n${RAN_SANDBOXED_FIRST_NOTE}` : result;
+    const asked = plan === 'full' && requestsUnsandboxed(input);
+    let ended: SandboxRunReport | undefined;
+    const watched = asked
+      ? {
+          ...context,
+          reportSandboxRun: (report: SandboxRunReport) => {
+            ended = report;
+            context.reportSandboxRun?.(report);
+          },
+        }
+      : context;
+    const result = await runPlanned(command, cwd, timeoutMs, watched, plan);
+    // Asked to leave the sandbox but not allowed to yet: the model learns why it ran inside, and what to do next.
+    if (!asked) return result;
+    const denied = context.sessionId !== undefined && wasDeniedRecently(context.sessionId, command, cwd);
+    const note = ended ? ranSandboxedFirstNote({ exitCode: ended.exitCode, denied }) : RAN_SANDBOXED_FIRST_NOTE;
+    return `${result}\n\n${note}`;
   },
 };
 

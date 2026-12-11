@@ -31,6 +31,7 @@ import type {
   OrchestratorLabel,
   RelayRefusal,
   SpawnRefusal,
+  ChatApprovalMode,
 } from '@shared/chat';
 
 import { HEAD_SHARE } from './cappedOutput';
@@ -443,6 +444,8 @@ export interface ToolContext {
   protectedPaths?: readonly string[];
   /** The user turned on the shell sandbox (sandboxRouting.ts); commands are routed into it at approval. */
   shellSandbox?: boolean;
+  /** The chat's approval mode; Ask keeps asking to leave the sandbox on every request (shellTools.ts `leavesSandbox`). */
+  approvalMode?: ChatApprovalMode;
   /** Network inside the sandbox through the app's proxy (sandboxNetwork.ts). Absent: network calls run outside. */
   sandboxNetwork?: SandboxNetworkAccess;
   /** The project folder the session belongs to; keys the proxy's per-project allowlist. */

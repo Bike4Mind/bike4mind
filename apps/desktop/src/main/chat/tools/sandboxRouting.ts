@@ -636,7 +636,15 @@ export const SANDBOX_DESCRIPTION =
 /** Added to the result of a `bash_execute` call that set `unsandboxed: true` but ran in the sandbox (see shellTools.ts). */
 export const RAN_SANDBOXED_FIRST_NOTE =
   'Ran in the sandbox: `unsandboxed: true` is honored only after a sandboxed run of this same command, in this ' +
-  'folder, failed with a sandbox denial. If it fails with a denial now, call again with `unsandboxed: true`.';
+  'folder, failed with a sandbox denial.';
+
+/** What the note adds by how the sandboxed run ended; nothing after exit 0. */
+export function ranSandboxedFirstNote(outcome: { exitCode: number | null; denied: boolean }): string {
+  if (outcome.exitCode === 0) return RAN_SANDBOXED_FIRST_NOTE;
+  return outcome.denied
+    ? `${RAN_SANDBOXED_FIRST_NOTE} It failed with a sandbox denial, so you may now call again with \`unsandboxed: true\`.`
+    : `${RAN_SANDBOXED_FIRST_NOTE} It failed with no sandbox denial; running outside the sandbox will not fix it.`;
+}
 
 /**
  * `callId` tells apart two identical commands approved in one batch, whose runs go concurrently; without it

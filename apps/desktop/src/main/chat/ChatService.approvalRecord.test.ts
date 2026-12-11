@@ -258,7 +258,7 @@ describe('ChatService approval record', () => {
       });
       const sessionId = await run('auto', 'touch made.txt');
       await awaitCall('c1', 'done');
-      await vi.waitUntil(() => sandboxRuns.length === 1, { timeout: 5000, interval: 5 });
+      await vi.waitUntil(() => sandboxRuns.length === 1 && logged.length === 1, { timeout: 5000, interval: 5 });
       expect(logged[0]).toMatchObject({ sessionId, sandboxed: true, callId: 'c1' });
       expect(sandboxRuns[0]).toMatchObject({
         event: 'sandbox-run',

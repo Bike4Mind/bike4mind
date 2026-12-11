@@ -7548,6 +7548,7 @@ export class ChatService {
           protectedPaths: this.deps.protectedPaths,
           uncoverablePaths: this.deps.uncoverablePaths,
           shellSandbox: await this.shellSandboxOn(sessionId),
+          approvalMode: await this.deps.store.approvalMode(sessionId),
           ...(this.deps.sandboxNetwork ? { sandboxNetwork: this.deps.sandboxNetwork } : {}),
           ...(scope.permissions?.project ? { projectDirectory: scope.permissions.project } : {}),
           reportSandboxNetwork: report => reportNetwork(report),
