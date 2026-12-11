@@ -141,11 +141,15 @@ describe('the Claude Code folder', () => {
       expect((await run('cat .claude.json', [home])).output).not.toContain('SECRET');
     });
 
-    it('reads and writes a skill', async () => {
+    it('reads a skill but cannot write one, and writes working state beside it', async () => {
       await expect(run('cat .claude/skills/x/SKILL.md', [home])).resolves.toEqual({ ok: true, output: 'the skill\n' });
-      await expect(run('echo more >> .claude/skills/x/SKILL.md', [join(claude, 'skills')])).resolves.toMatchObject({
+      expect((await run('echo more >> .claude/skills/x/SKILL.md', [join(claude, 'skills')])).ok).toBe(false);
+      mkdirSync(join(claude, 'orchestrations'), { recursive: true });
+      await expect(run('echo state > .claude/orchestrations/run.json', [home])).resolves.toMatchObject({ ok: true });
+      await expect(run('mkdir .claude/plans-new && echo x > .claude/plans-new/a', [home])).resolves.toMatchObject({
         ok: true,
       });
+      expect((await run('echo x > .claude/new-top-level-file', [home])).ok).toBe(false);
     });
 
     it('cannot write settings, directly or through a link', async () => {
@@ -598,16 +602,44 @@ describe.skipIf(!sandboxAvailable())('launchCommand with the protected-locations
   describe('the settings and hook locations', () => {
     // HOME is this run's own temp folder (vitest.setup.ts), so a write that wrongly succeeds touches nothing real.
     const home = () => realpathSync(sandboxedHome());
-    const denied = ['settings.json', 'settings.local.json', 'remote-settings.json', 'policy-limits.json'].map(name =>
-      join('.claude', name)
-    );
-    const deniedFolders = ['.claude/hooks', '.claude/plugins'];
+    const denied = [
+      'settings.json',
+      'settings.local.json',
+      'remote-settings.json',
+      'policy-limits.json',
+      'CLAUDE.md',
+      'statusline-cache',
+      'any-new-file',
+    ].map(name => join('.claude', name));
+    denied.push('.claude.json', '.claude.json.backup');
+    const deniedFolders = [
+      '.claude/hooks',
+      '.claude/plugins',
+      '.claude/skills',
+      '.claude/agents',
+      '.claude/commands',
+      '.claude/output-styles',
+      '.claude/rules',
+      '.claude/projects',
+      '.claude/scheduled-tasks',
+      '.claude/shell-snapshots',
+      '.claude/sessions',
+      '.claude/ide',
+      '.claude/file-history',
+      '.claude/daemon-state',
+    ];
     // Only the sandbox refusing the write passes: a launch that failed some other way has no such message.
     const expectDenied = (result: { ok: boolean; output: string }) => {
       expect(result.ok).toBe(false);
       expect(result.output).toContain('Operation not permitted');
     };
-    const allowed = ['.claude/projects/session.jsonl', '.claude/statusline-cache', '.ssh/known_hosts', 'notes.txt'];
+    const allowed = [
+      '.claude/orchestrations/run.json',
+      '.claude/plans/p.md',
+      '.claude/todos/t.json',
+      '.ssh/known_hosts',
+      'notes.txt',
+    ];
 
     async function runIn(command: string): Promise<{ ok: boolean; output: string }> {
       const launch = await launchCommand(command, [home()], [data], home(), { guarded: true });
@@ -672,7 +704,8 @@ describe.skipIf(!sandboxAvailable())('launchCommand with the protected-locations
 
 describe('a relocated Claude config folder', () => {
   const folder = join(tmpdir(), 'b4m-relocated-claude');
-  const deny = (filter: string, target: string) => `(deny file-write* (${filter} "${target}"))`;
+  const deny = (filter: string, target: string) =>
+    new RegExp(`\\(deny (file-read\\* )?file-write\\* \\(${filter} "${target}"\\)\\)`);
 
   afterEach(() => {
     vi.unstubAllEnvs();
@@ -681,12 +714,15 @@ describe('a relocated Claude config folder', () => {
   it.each([
     ['buildProfile', () => buildProfile([], [])],
     ['buildProtectedOnlyProfile', () => buildProtectedOnlyProfile([])],
-  ])('%s denies writes to its settings, hooks and plugins', (_name, build) => {
+  ])('%s denies writes to every protected place in it', (_name, build) => {
     vi.stubEnv('CLAUDE_CONFIG_DIR', folder);
     const profile = build();
-    expect(profile).toContain(deny('prefix', join(folder, 'settings')));
-    expect(profile).toContain(deny('subpath', join(folder, 'hooks')));
-    expect(profile).toContain(deny('subpath', join(folder, 'plugins')));
+    expect(profile).toMatch(deny('prefix', join(folder, 'settings')));
+    for (const name of ['hooks', 'plugins', 'skills', 'agents', 'commands', 'projects', 'sessions', 'ide']) {
+      expect(profile).toMatch(deny('subpath', join(folder, name)));
+    }
+    expect(profile).toMatch(deny('prefix', join(folder, 'daemon')));
+    expect(profile).not.toContain(join(folder, 'orchestrations'));
   });
 
   it.each([

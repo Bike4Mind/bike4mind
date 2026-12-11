@@ -1,5 +1,5 @@
 import { lstatSync } from 'node:fs';
-import { basename, dirname, isAbsolute, join } from 'node:path';
+import { dirname, isAbsolute, join } from 'node:path';
 import type { PermissionList } from '@shared/permissions';
 import { MCP_TOOL_PREFIX, serverSlug } from '../mcp/names';
 import { own } from '@shared/ownKeys';
@@ -11,6 +11,13 @@ import {
   realpathSyncNearest,
   withDriveSpellings,
 } from '../tools/paths';
+import {
+  isConfigFolder,
+  isProjectSettingsPath,
+  protectedPlaceAt,
+  treeReachesProtected,
+  type ProtectedRoot,
+} from './protectedPlaces';
 
 type RuleKind = 'shell' | 'path' | 'domain' | 'plain';
 
@@ -318,6 +325,11 @@ export interface PermissionSubject {
     commands: readonly ShellSubjectCommand[];
     directories: readonly string[];
     paths?: readonly string[];
+    /**
+     * The scan read every part of the script, so what it names is in `paths`, `writes` and the folders below; absent
+     * for a script it could not follow, where text that names `.claude` anywhere is no allow rule's to cover.
+     */
+    followed?: boolean;
     /** Folders a glob or an expanded operand reaches anything under: a protected folder within or below one is reached. */
     globFolders?: readonly string[];
     /** As globFolders, but reached only through names without a leading dot directly under each. */
@@ -355,32 +367,42 @@ function wslMountSpelling(guardRoot: string): string | null {
 }
 
 /** The protected roots, or a provider that is read on each decision. */
-export type ProtectedRoots = readonly string[] | (() => readonly string[]);
+export type ProtectedRoots = readonly ProtectedRoot[] | (() => readonly ProtectedRoot[]);
 
-/** A protected root in each spelling the checks compare against. */
+/**
+ * A protected root in each spelling the checks compare against. `config` for a Claude config folder, whose
+ * entries the protected-places table lists; any other root is protected whole.
+ */
 interface GuardRoot {
   folded: string;
   form: string;
   mount: string | null;
+  config: boolean;
 }
 
-function guardRoot(root: string): GuardRoot {
-  const form = guardForm(root);
-  return { folded: caseFolded(root), form, mount: process.platform === 'win32' ? wslMountSpelling(form) : null };
+function guardRoot(root: ProtectedRoot): GuardRoot {
+  const path = typeof root === 'string' ? root : root.configFolder;
+  const form = guardForm(path);
+  return {
+    folded: caseFolded(path),
+    form,
+    mount: process.platform === 'win32' ? wslMountSpelling(form) : null,
+    config: typeof root !== 'string',
+  };
 }
 
-function scriptNamesRoot(script: string, roots: readonly GuardRoot[]): boolean {
+/**
+ * Whether shell text names a root. A config folder named in text only counts when the scan could not follow the
+ * script (`followed` false): a followed script's paths are checked against the table instead.
+ */
+function scriptNamesRoot(script: string, roots: readonly GuardRoot[], followed: boolean): boolean {
   const folded = caseFolded(script);
   const text = guardForm(script);
   return roots.some(
     root =>
-      folded.includes(root.folded) || text.includes(root.form) || (root.mount !== null && text.includes(root.mount))
+      !(followed && root.config) &&
+      (folded.includes(root.folded) || text.includes(root.form) || (root.mount !== null && text.includes(root.mount)))
   );
-}
-
-function isSettingsFile(path: string): boolean {
-  const name = basename(path);
-  return (name === 'settings.json' || name === 'settings.local.json') && basename(dirname(path)) === '.claude';
 }
 
 function isProtectedPath(path: string, roots: readonly GuardRoot[]): boolean {
@@ -389,7 +411,14 @@ function isProtectedPath(path: string, roots: readonly GuardRoot[]): boolean {
     all === null ||
     all.some(spelling => {
       const form = guardForm(spelling);
-      return isSettingsFile(spelling) || roots.some(root => guardFormWithin(root.form, form));
+      return (
+        isProjectSettingsPath(form) ||
+        roots.some(root =>
+          root.config
+            ? isConfigFolder(root.form, form) || protectedPlaceAt(root.form, form) !== undefined
+            : guardFormWithin(root.form, form)
+        )
+      );
     })
   );
 }
@@ -404,7 +433,9 @@ function isProtectedFolder(directory: string, roots: readonly GuardRoot[], dotle
     all === null ||
     all.some(spelling => {
       const form = guardForm(spelling);
-      return roots.some(root => folderReaches(form, root.form, dotless));
+      return roots.some(root =>
+        root.config ? treeReachesProtected(root.form, form, dotless) : folderReaches(form, root.form, dotless)
+      );
     })
   );
 }
@@ -412,11 +443,13 @@ function isProtectedFolder(directory: string, roots: readonly GuardRoot[], dotle
 /** The parts of a shell call the protected floor reads. */
 export type ShellReach = Pick<
   NonNullable<PermissionSubject['shell']>,
-  'script' | 'paths' | 'globFolders' | 'dotlessGlobFolders' | 'writes' | 'writtenTrees'
+  'script' | 'paths' | 'globFolders' | 'dotlessGlobFolders' | 'writes' | 'writtenTrees' | 'followed'
 >;
 
 /** Whether a path, or shell text, names `.claude` or the permission rules file anywhere. */
 export const namesRuleFile = (path: string): boolean => NAMES_RULE_FILE.test(caseFolded(path));
+
+const NAMES_RULES_ONLY = /permission-rules/;
 
 /**
  * `.claude` where it can open a path component, or the rules file. Right after literal file-name characters it is
@@ -441,10 +474,26 @@ function holdsSettings(tree: string): boolean {
   }
 }
 
-/** `byName` refuses any text or path that merely names `.claude` or the rules file, as no allow rule may cover it. */
+/**
+ * `byName` refuses any text that merely names the rules file, as no allow rule may cover it, and, for a script the
+ * scan could not follow, any text or path that names `.claude`. A followed script's paths are checked against the
+ * protected-places table, so naming a released folder of `.claude` is no reason to refuse.
+ */
 function floorRefuses(shell: ShellReach, roots: readonly GuardRoot[], byName = true): boolean {
-  if ((byName && NAMES_RULE_FILE.test(caseFolded(shell.script))) || scriptNamesRoot(shell.script, roots)) return true;
-  const named = (path: string): boolean => byName && namesRuleFile(path);
+  const followed = shell.followed === true;
+  const textTest = followed ? NAMES_RULES_ONLY : NAMES_RULE_FILE;
+  if ((byName && textTest.test(caseFolded(shell.script))) || scriptNamesRoot(shell.script, roots, followed))
+    return true;
+  // A path below a config folder is decided by the table; any other `.claude` (a project's) is named as before.
+  const belowConfigFolder = (path: string): boolean => {
+    const form = guardForm(path);
+    return roots.some(root => root.config && form !== root.form && guardFormWithin(root.form, form));
+  };
+  const named = (path: string): boolean =>
+    byName &&
+    (followed
+      ? NAMES_RULE_FILE.test(caseFolded(path)) && !belowConfigFolder(path)
+      : NAMES_RULE_FILE.test(caseFolded(path)));
   const files = [...(shell.paths ?? []), ...(shell.writes ?? [])];
   if (files.some(path => isProtectedPath(path, roots) || named(path))) return true;
   if (shell.globFolders?.some(folder => isProtectedFolder(folder, roots))) return true;
@@ -458,7 +507,7 @@ function floorRefuses(shell: ShellReach, roots: readonly GuardRoot[], byName = t
  * no allow rule lifts, less the refusal of anything that merely names `.claude`, which auto mode leaves to the
  * file tools' rules.
  */
-export function shellReachesProtected(shell: ShellReach, roots: readonly string[]): boolean {
+export function shellReachesProtected(shell: ShellReach, roots: readonly ProtectedRoot[]): boolean {
   return floorRefuses(shell, roots.map(guardRoot), false);
 }
 
@@ -482,8 +531,8 @@ export class PermissionRuleSet {
   private readonly byTool = new Map<string, CompiledRule[]>();
   private readonly mcp: CompiledRule[] = [];
   private readonly folderAllows: CompiledRule[] = [];
-  private readonly protectedRoots: () => readonly string[];
-  private guards: { roots: readonly string[]; compiled: readonly GuardRoot[] } | null = null;
+  private readonly protectedRoots: () => readonly ProtectedRoot[];
+  private guards: { roots: readonly ProtectedRoot[]; compiled: readonly GuardRoot[] } | null = null;
 
   constructor(
     readonly rules: readonly CompiledRule[],

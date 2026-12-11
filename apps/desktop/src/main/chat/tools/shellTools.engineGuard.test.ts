@@ -1,0 +1,122 @@
+import { execFile } from 'node:child_process';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { promisify } from 'node:util';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { configFolderPlaces, homePlaces, type ProtectedPlace } from '../permissions/protectedPlaces';
+import { launchCommand } from './commandLaunch';
+import { buildProtectedOnlyProfile, sandboxAvailable } from './sandbox';
+import { takeSandboxPlan } from './sandboxRouting';
+import { shellApproval } from './shellTools';
+import type { ToolContext } from './types';
+
+vi.mock('./userPath', async importOriginal => ({
+  ...(await importOriginal<typeof import('./userPath')>()),
+  resolveLoginShellVariables: async () => ({}),
+  resolveUserPath: vi.fn(async () => process.env.PATH ?? ''),
+}));
+
+let base: string;
+let project: string;
+
+beforeAll(() => {
+  base = realpathSync(mkdtempSync(join(tmpdir(), 'b4m-engine-guard-')));
+  project = join(base, 'project');
+  mkdirSync(project);
+});
+afterAll(() => rmSync(base, { recursive: true, force: true }));
+
+/** The plan an approved call records, with the sandbox off and the guard offered. */
+async function planOf(command: string): Promise<string> {
+  const context: ToolContext = {
+    roots: [project],
+    workingDirectory: project,
+    signal: new AbortController().signal,
+    sessionId: 's',
+    callId: 'c',
+  };
+  await shellApproval('bash_execute', { command }, context);
+  return takeSandboxPlan({ sessionId: 's', callId: 'c', tool: 'bash_execute', cwd: '', command }, false, true);
+}
+
+describe.skipIf(!sandboxAvailable())('the protected-paths profile for a command that only runs an agent CLI', () => {
+  it.each([
+    'claude -p x',
+    'codex exec x',
+    'env X=1 claude -p x',
+    '/usr/local/bin/claude --resume',
+    'claude -p x; claude -p y',
+    'claude -p "$X"',
+    'claude -p x > out.txt',
+  ])('uses the engine variant for %s', async command => {
+    expect(await planOf(command)).toBe('guard-engine');
+  });
+
+  it.each([
+    'echo hi && claude -p x',
+    "echo hi; bash -c 'claude -p x'",
+    'true && codex exec x',
+    "python3 -c 'print(1)'",
+    'npx @anthropic-ai/claude-code -p x',
+    'cat notes.txt | claude -p x',
+  ])('keeps the default variant for %s', async command => {
+    expect(await planOf(command)).not.toBe('guard-engine');
+  });
+});
+
+/** Per entry, whether the profile has a rule for it: the sample is the entry's name in the config folder. */
+const sample = (place: ProtectedPlace): string =>
+  'exact' in place.name ? place.name.exact : 'prefix' in place.name ? place.name.prefix : '';
+
+describe('the engine variant', () => {
+  it('writes exactly the places the table flags engineState', () => {
+    const profile = (variant: 'default' | 'engine') => buildProtectedOnlyProfile([], variant);
+    const home = process.env.HOME ?? '';
+    for (const place of [...configFolderPlaces(), ...homePlaces()]) {
+      const name = sample(place);
+      const marker =
+        'otherFiles' in place.name ? '[^/]+$' : `${home}/${place.anchor === 'config' ? '.claude/' : ''}${name}"`;
+      expect(profile('default'), name).toContain(marker);
+      expect(profile('engine').includes(marker), name).toBe(!place.engineState);
+    }
+  });
+
+  describe.skipIf(!sandboxAvailable())('under sandbox-exec', () => {
+    const home = () => realpathSync(process.env.HOME ?? '');
+    const run = async (command: string, engineState: boolean) => {
+      const launch = await launchCommand(command, [home()], [], home(), { guarded: true, engineState });
+      try {
+        await promisify(execFile)(launch.executable, launch.args, { cwd: home() });
+        return true;
+      } catch {
+        return false;
+      } finally {
+        await launch.cleanup();
+      }
+    };
+
+    it.each([
+      ['projects/p/session.jsonl', true],
+      ['sessions/s.json', true],
+      ['history.jsonl', true],
+      ['skills/x/SKILL.md', false],
+      ['hooks/h.sh', false],
+      ['settings.json', false],
+      ['CLAUDE.md', false],
+      ['keybindings.json', false],
+    ])('the engine variant writing ~/.claude/%s: %s', async (path, allowed) => {
+      mkdirSync(join(home(), '.claude', path, '..'), { recursive: true });
+      expect(await run(`echo x > "${join(home(), '.claude', path)}"`, true)).toBe(allowed);
+    });
+
+    it('the default variant refuses a write under projects', async () => {
+      mkdirSync(join(home(), '.claude', 'projects'), { recursive: true });
+      expect(await run(`echo x > "${join(home(), '.claude', 'projects', 'a.jsonl')}"`, false)).toBe(false);
+    });
+
+    it('the engine variant writes ~/.claude.json', async () => {
+      expect(await run(`echo x > "${join(home(), '.claude.json')}"`, true)).toBe(true);
+    });
+  });
+});

@@ -176,7 +176,8 @@ export const bashBackground: ToolDefinition = {
       roots: context.roots,
       protectedPaths: context.protectedPaths ?? [],
       sandboxed: plan === 'full',
-      guarded: plan === 'guard',
+      guarded: plan === 'guard' || plan === 'guard-engine',
+      engineState: plan === 'guard-engine',
       wakeOnExit: true,
       longRunning: input.keeps_running === true,
     });

@@ -274,7 +274,7 @@ export function guardOffered(cwd: string): boolean {
  * Which OS profile a call runs under: `full` (the sandbox), `guard` (only the protected-locations deny, sandbox.ts
  * `protectedOnlyCommand`) or `none`. Decided at approval and read at the run, so the two cannot disagree.
  */
-export type SandboxPlan = 'full' | 'guard' | 'none';
+export type SandboxPlan = 'full' | 'guard' | 'guard-engine' | 'none';
 
 export function sandboxPlanFor(options: {
   /** The full sandbox is on for this call. */
@@ -285,10 +285,27 @@ export function sandboxPlanFor(options: {
   /** Routed outside the full sandbox because it needs the network (or signs). */
   routedOut: boolean;
   nesting: boolean;
+  /** Every part is an agent CLI and the scan read all of it (`agentCliOnly`): its guard keeps the CLI's own state writable. */
+  engineOnly?: boolean;
 }): SandboxPlan {
   if (options.leaves || options.nesting) return 'none';
   if (options.offered && !options.routedOut) return 'full';
-  return options.guardable ? 'guard' : 'none';
+  if (!options.guardable) return 'none';
+  return options.engineOnly ? 'guard-engine' : 'guard';
+}
+
+/** Agent CLIs that keep session files in the Claude config folder; matched as `programOf` resolves a program. */
+const AGENT_CLI_PROGRAMS: ReadonlySet<string> = new Set(['claude', 'codex']);
+
+/** Whether every part of `scan` is an agent CLI and the scan read all of it; anything else, or anything unread, is false. */
+export function agentCliOnly(scan: ShellScan): boolean {
+  if (scan.unread === true || scan.unreadScript === true || scan.unreadCode === true) return false;
+  if (scan.commands.length === 0) return false;
+  return scan.commands.every(entry => {
+    if (entry.unread || entry.opaque) return false;
+    const program = programOf(entry.text)?.program;
+    return program !== undefined && AGENT_CLI_PROGRAMS.has(program);
+  });
 }
 
 /** True when this session's commands may run under the sandbox at all: the setting is on and this machine has it. */

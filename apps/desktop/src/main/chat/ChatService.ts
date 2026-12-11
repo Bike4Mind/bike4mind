@@ -397,6 +397,7 @@ import { DoomLoopTracker, THRESHOLD as LOOP_THRESHOLD } from './tools/doomLoop';
 import { WEB_SEARCH_TURN_BUDGET, WebSearchLimiter } from './tools/webSearchLimits';
 import { INTERRUPTED_MESSAGE, STOPPED_BEFORE_CHANGE, untilStopped } from './tools/interruptible';
 import type { PermissionScopeKey, PermissionService } from './permissions/PermissionService';
+import type { ProtectedRoot } from './permissions/protectedPlaces';
 import { describeRule, everySessionRules, permissionSubject, projectRules } from './permissions/subject';
 import { describeToolInput, summarizeToolInput, type ApprovalLog } from './permissions/ApprovalLog';
 import type { ApprovalReasonCode, CodedReason } from './permissions/approvalReasons';
@@ -841,7 +842,7 @@ export interface ChatServiceDeps {
   /** Protected folders not yet resolved; the file tools refuse every write while any is. */
   unresolvedProtectedPaths?: readonly string[];
   /** Folders no permission allow rule covers; a shell command reaching one asks in auto mode too. */
-  uncoverablePaths?: readonly string[];
+  uncoverablePaths?: readonly ProtectedRoot[];
   /**
    * Where the user's own CLAUDE.md lives. Overridden only by tests, which must not read - or
    * depend on the contents of - the real ~/.claude of whoever runs them.

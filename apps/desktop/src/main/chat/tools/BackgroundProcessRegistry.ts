@@ -52,6 +52,8 @@ export interface StartRequest {
   protectedPaths: readonly string[];
   /** Run under the macOS sandbox, as approval routed it (sandboxRouting.ts). */
   sandboxed?: boolean;
+  /** With `guarded`: the engine variant of the profile (sandbox.ts `GuardVariant`). */
+  engineState?: boolean;
   /** Run under only the protected-locations profile (sandbox.ts `protectedOnlyCommand`). */
   guarded?: boolean;
   /** The agent started it, so its exit is worth telling the conversation about. See `exited`. */
@@ -169,6 +171,7 @@ export class BackgroundProcessRegistry {
     const launch = await launchCommand(wrapped, request.roots, request.protectedPaths, request.cwd, {
       sandboxed: request.sandboxed,
       guarded: request.guarded,
+      engineState: request.engineState,
     });
 
     const info = this.newInfo(request.sessionId, request.command, request.cwd, new Date().toISOString());

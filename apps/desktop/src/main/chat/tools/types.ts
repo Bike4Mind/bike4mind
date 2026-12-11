@@ -45,6 +45,7 @@ import type { Effect } from '../permissions/decide';
 import type { BackgroundProcessRegistry } from './BackgroundProcessRegistry';
 import type { ForegroundCommandRegistry } from './ForegroundCommandRegistry';
 import type { WebSearchTurn } from './webSearchLimits';
+import type { ProtectedRoot } from '../permissions/protectedPlaces';
 import type { ProductionToolContext } from './productionTools';
 
 /**
@@ -442,7 +443,7 @@ export interface ToolContext {
    * Folders no allow rule may cover (see protectedLocations.ts). A shell command reaching one asks in auto
    * mode, as the rules would refuse it.
    */
-  uncoverablePaths?: readonly string[];
+  uncoverablePaths?: readonly ProtectedRoot[];
   /**
    * The conversation this call belongs to. Background processes are scoped by it, so one
    * conversation cannot read or stop another's just by naming a handle.
@@ -957,6 +958,8 @@ export interface ApprovalAlways {
   writes?: readonly string[];
   /** See ShellScan.writtenTrees. */
   writtenTrees?: readonly string[];
+  /** The scan read every part of the command, so the paths above are all it can reach (PermissionSubject.shell.followed). */
+  followed?: true;
 }
 
 /** See ChatApprovalOption: this is that, plus what main does with the answer. */

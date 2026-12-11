@@ -42,7 +42,7 @@ describe('a script passed to a nested shell or interpreter', () => {
     vi.stubEnv('HOME', home);
     const permissionRoots = permissionProtectedLocations(userData, home, join(base, 'managed'), {
       warn: () => {},
-    }).paths();
+    }).roots();
     context = {
       roots: [proj],
       workingDirectory: proj,
