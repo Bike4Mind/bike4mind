@@ -322,20 +322,32 @@ export function networkNeed(scan: ShellScan): NetworkNeed {
  * Whether a proxied call gets the GitHub login (design 4.7): `required` when it cannot work without one (gh, or an
  * ssh GitHub remote, which the rewrite turns into https), `optional` when a git part names a GitHub https remote,
  * which a public repository serves signed out, and `none` for anything else, which never gets the token.
+ *
+ * Without the login a `required` call runs outside the sandbox, where every part of it can reach the login anyway,
+ * so the token inside narrows what it can do. An `optional` call runs inside without it, so it gets the token only
+ * when it is git alone, run by name rather than by a path a command could have written.
  */
 export type GitHubLoginUse = 'none' | 'optional' | 'required';
 
+const OPTIONAL_LOGIN_COMPANIONS = new Set(['cd']);
+
 export function githubLoginUse(scan: ShellScan): GitHubLoginUse {
   let use: GitHubLoginUse = 'none';
+  let gitAlone = true;
   for (const entry of scan.commands) {
     const parsed = programOf(entry.text);
-    if (!parsed) continue;
+    if (!parsed) {
+      gitAlone = false;
+      continue;
+    }
     if (parsed.program === 'gh') return 'required';
+    const companion = OPTIONAL_LOGIN_COMPANIONS.has(parsed.raw);
+    if (parsed.raw !== 'git' && !companion) gitAlone = false;
     if (parsed.program !== 'git' || commandNetworkReason(entry.text) === null) continue;
     if (parsed.args.some(isGitHubSshRemote)) return 'required';
     if (parsed.args.some(isGitHubHttpsRemote)) use = 'optional';
   }
-  return use;
+  return use === 'optional' && !gitAlone ? 'none' : use;
 }
 
 /**
@@ -513,7 +525,7 @@ export function nestingReason(scan: ShellScan): string | null {
 }
 
 /** The program a simple command runs and the words after it, past wrappers and `VAR=` assignments. */
-function programOf(text: string): { program: string; args: string[] } | null {
+function programOf(text: string): { program: string; raw: string; args: string[] } | null {
   const words = text.trim().split(/\s+/).filter(Boolean);
   let at = 0;
   let wrapped = false;
@@ -529,7 +541,7 @@ function programOf(text: string): { program: string; args: string[] } | null {
     at++;
   }
   const raw = words[at];
-  return raw ? { program: basename(raw), args: words.slice(at + 1) } : null;
+  return raw ? { program: basename(raw), raw, args: words.slice(at + 1) } : null;
 }
 
 /** The first word after `args`' leading options, skipping the value of each option `program` reads one for. */

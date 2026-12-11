@@ -160,12 +160,16 @@ export type SandboxNetworkAccess = {
    * Whether a GitHub login can be handed to proxied calls (design 4.7); absent means it cannot. Never throws.
    * Asked only for a call that names gh or a GitHub remote, so other calls never run gh to find out.
    */
-  githubCredentials?: () => Promise<boolean>;
+  githubCredentials?: (writable: readonly string[]) => Promise<boolean>;
   /**
    * A registered call, or null when the proxy or the allowlist is unavailable, or `github` asks for a login that
-   * cannot be read. Only a call opened with `github` carries the login. Never throws.
+   * cannot be read. Only a call opened with `github` carries the login. `writable`: the call's writable folders, where
+   * a gh is never run (see `GitHubCredentialSource`). Never throws.
    */
-  open: (identity: SandboxCallRequest, options?: { github?: boolean }) => Promise<ProxiedCall | null>;
+  open: (
+    identity: SandboxCallRequest,
+    options?: { github?: boolean; writable?: readonly string[] }
+  ) => Promise<ProxiedCall | null>;
 };
 
 export type SandboxCallRequest = { sessionId?: string; callId?: string; project?: string };
@@ -196,12 +200,15 @@ export class SandboxNetworkGateway implements SandboxNetworkAccess {
     return this.source.enabled().catch(() => false);
   }
 
-  async githubCredentials(): Promise<boolean> {
-    return (await this.github.get().catch(() => null)) !== null;
+  async githubCredentials(writable: readonly string[]): Promise<boolean> {
+    return (await this.github.get(writable).catch(() => null)) !== null;
   }
 
-  async open(identity: SandboxCallRequest, options: { github?: boolean } = {}): Promise<ProxiedCall | null> {
-    const github = options.github ? await this.github.get().catch(() => null) : undefined;
+  async open(
+    identity: SandboxCallRequest,
+    options: { github?: boolean; writable?: readonly string[] } = {}
+  ): Promise<ProxiedCall | null> {
+    const github = options.github ? await this.github.get(options.writable ?? []).catch(() => null) : undefined;
     if (github === null) return null;
     const proxy = await this.running();
     if (!proxy) return null;

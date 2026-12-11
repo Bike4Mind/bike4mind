@@ -336,10 +336,10 @@ describe('SandboxNetworkGateway', () => {
     const github = await gateway.open({ sessionId: 's', callId: 'github' }, { github: true });
     expect(github?.launch.env.GH_TOKEN).toBe(FAKE_TOKEN);
     github?.release();
-    expect(await gateway.githubCredentials()).toBe(true);
+    expect(await gateway.githubCredentials([])).toBe(true);
 
     login.get.mockResolvedValue(null);
-    expect(await gateway.githubCredentials()).toBe(false);
+    expect(await gateway.githubCredentials([])).toBe(false);
     expect(await gateway.open({ sessionId: 's', callId: 'gone' }, { github: true })).toBeNull();
     expect(warn.mock.calls.flat().join('\n')).not.toContain(FAKE_TOKEN);
   });

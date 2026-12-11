@@ -425,7 +425,8 @@ describe.skipIf(process.platform === 'win32')('bash_execute on the sandbox proxy
 
       const result = await approveAndRun('gh pr list');
 
-      expect(network.opened).toHaveBeenCalledWith(expect.anything(), { github: true });
+      expect(network.opened).toHaveBeenCalledWith(expect.anything(), { github: true, writable: [root] });
+      expect(network.githubAsked).toHaveBeenCalledWith([root]);
       expect(launches()).toEqual([
         expect.objectContaining({ sandboxed: true, network: proxyLaunch(PROXY_URL, GITHUB) }),
       ]);
