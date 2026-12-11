@@ -1,8 +1,8 @@
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { GitHubTokenCache, readWithGh, type GitHubCredentials } from './githubToken';
+import { GitHubTokenCache, locateGh, readWithGh, type GitHubCredentials } from './githubToken';
 
 const userPath = vi.hoisted(() => ({ path: '' }));
 vi.mock('./userPath', async importOriginal => ({
@@ -13,15 +13,25 @@ vi.mock('./userPath', async importOriginal => ({
 
 const LOGIN: GitHubCredentials = { token: `gho_${'T'.repeat(36)}`, gh: '/opt/homebrew/bin/gh' };
 
+const AT = { path: LOGIN.gh, real: LOGIN.gh };
+const locatedAt =
+  (path: string, real = path) =>
+  async () => ({ path, real });
+
 describe('GitHubTokenCache', () => {
   it('reads once, shares a read in flight, and reads again after ten minutes', async () => {
     let now = 0;
     const read = vi.fn(async () => LOGIN);
-    const cache = new GitHubTokenCache(read, () => now);
+    const cache = new GitHubTokenCache(
+      read,
+      () => now,
+      async () => AT
+    );
 
     const [first, second] = await Promise.all([cache.get(), cache.get()]);
     expect(first).toEqual(LOGIN);
     expect(second).toEqual(LOGIN);
+    expect(read).toHaveBeenCalledWith(LOGIN.gh);
     now = 9 * 60_000;
     await cache.get();
     expect(read).toHaveBeenCalledTimes(1);
@@ -33,7 +43,11 @@ describe('GitHubTokenCache', () => {
   it('remembers a missing login for a minute, so a machine without gh does not run it for every call', async () => {
     let now = 0;
     const read = vi.fn(async (): Promise<GitHubCredentials | null> => null);
-    const cache = new GitHubTokenCache(read, () => now);
+    const cache = new GitHubTokenCache(
+      read,
+      () => now,
+      async () => AT
+    );
 
     expect(await cache.get()).toBeNull();
     now = 59_000;
@@ -44,17 +58,41 @@ describe('GitHubTokenCache', () => {
     expect(await cache.get()).toEqual(LOGIN);
   });
 
-  it('answers null, never throws, when the read fails', async () => {
-    const cache = new GitHubTokenCache(async () => Promise.reject(new Error('gh crashed')));
-    expect(await cache.get()).toBeNull();
+  it('answers null, never throws, when the read fails or there is no gh', async () => {
+    expect(
+      await new GitHubTokenCache(
+        async () => Promise.reject(new Error('gh crashed')),
+        Date.now,
+        async () => AT
+      ).get()
+    ).toBeNull();
+    const read = vi.fn(async () => LOGIN);
+    expect(await new GitHubTokenCache(read, Date.now, async () => null).get()).toBeNull();
+    expect(read).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['on PATH under a writable folder', locatedAt('/Users/dev/app/bin/gh')],
+    ['linked from a writable folder', locatedAt('/usr/local/bin/gh', '/Users/dev/app/bin/gh')],
+  ])('never runs, or hands out from the cache, a gh %s', async (_label, locate) => {
+    const read = vi.fn(async () => LOGIN);
+    const writable = ['/Users/dev/app'];
+    expect(await new GitHubTokenCache(read, Date.now, locate).get(writable)).toBeNull();
+    expect(read).not.toHaveBeenCalled();
+
+    let where = locatedAt(LOGIN.gh);
+    const cache = new GitHubTokenCache(read, Date.now, () => where());
+    expect(await cache.get(writable)).toEqual(LOGIN);
+    where = locate;
+    expect(await cache.get(writable)).toBeNull();
   });
 });
 
-describe.skipIf(process.platform === 'win32')('readWithGh', () => {
+describe.skipIf(process.platform === 'win32')('readWithGh and locateGh', () => {
   let directory: string;
 
   beforeEach(async () => {
-    directory = await mkdtemp(join(tmpdir(), 'b4m-gh-token-'));
+    directory = await realpath(await mkdtemp(join(tmpdir(), 'b4m-gh-token-')));
   });
   afterEach(async () => {
     await rm(directory, { recursive: true, force: true });
@@ -75,7 +113,8 @@ describe.skipIf(process.platform === 'win32')('readWithGh', () => {
 
   it('reads the token gh prints for github.com, with the gh that printed it', async () => {
     const gh = await fakeGh(join(directory, 'bin'), LOGIN.token);
-    expect(await readWithGh()).toEqual({ token: LOGIN.token, gh });
+    expect(await locateGh()).toEqual({ path: gh, real: gh });
+    expect(await readWithGh(gh)).toEqual({ token: LOGIN.token, gh });
   });
 
   it.each([
@@ -83,17 +122,17 @@ describe.skipIf(process.platform === 'win32')('readWithGh', () => {
     ['an empty answer', ''],
     ['a value with spaces', 'gho_abc def ghi jkl mno pqr'],
   ])('hands on nothing for %s', async (_label, output) => {
-    await fakeGh(join(directory, 'bin'), output);
-    expect(await readWithGh()).toBeNull();
+    const gh = await fakeGh(join(directory, 'bin'), output);
+    expect(await readWithGh(gh)).toBeNull();
   });
 
   it('uses no gh whose path git could not run safely as a helper', async () => {
     await fakeGh(join(directory, 'my bin'), LOGIN.token);
-    expect(await readWithGh()).toBeNull();
+    expect(await locateGh()).toBeNull();
   });
 
   it('answers null when there is no gh', async () => {
     userPath.path = directory;
-    expect(await readWithGh()).toBeNull();
+    expect(await locateGh()).toBeNull();
   });
 });

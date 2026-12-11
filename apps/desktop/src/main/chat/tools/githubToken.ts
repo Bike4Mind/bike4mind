@@ -1,4 +1,6 @@
 import { execFile } from 'node:child_process';
+import { realpath } from 'node:fs/promises';
+import { isWithin } from './paths';
 import { findOnPath, resolveLoginShellVariables, resolveUserPath } from './userPath';
 
 /**
@@ -12,8 +14,11 @@ import { findOnPath, resolveLoginShellVariables, resolveUserPath } from './userP
 export type GitHubCredentials = { token: string; gh: string };
 
 export type GitHubCredentialSource = {
-  /** The credentials, or null when gh is missing, signed out or slow. Never throws. */
-  get: () => Promise<GitHubCredentials | null>;
+  /**
+   * The credentials, or null when gh is missing, signed out or slow, or when the gh on PATH lies under one of
+   * `writable` (folders a sandboxed command may write), which is then never run. Never throws.
+   */
+  get: (writable?: readonly string[]) => Promise<GitHubCredentials | null>;
 };
 
 /** How long a read token is reused (ms): a token gh refreshed or the user revoked is picked up within this. */
@@ -29,11 +34,17 @@ const TOKEN_SHAPE = /^[A-Za-z0-9_]{20,255}$/;
  */
 const SAFE_PROGRAM_PATH = /^\/[A-Za-z0-9._+/-]+$/;
 
-/** `gh auth token` for github.com, run outside the sandbox with the user's own PATH and variables. */
-export async function readWithGh(): Promise<GitHubCredentials | null> {
-  const [login, path] = await Promise.all([resolveLoginShellVariables(), resolveUserPath()]);
-  const gh = await findOnPath('gh', path);
+/** The gh the user's PATH runs, with its real path; null when there is none or its path is unsafe for git. */
+export async function locateGh(): Promise<{ path: string; real: string } | null> {
+  const gh = await findOnPath('gh', await resolveUserPath());
   if (!gh || !SAFE_PROGRAM_PATH.test(gh)) return null;
+  const real = await realpath(gh).catch(() => null);
+  return real ? { path: gh, real } : null;
+}
+
+/** `gh auth token` for github.com from `gh`, run outside the sandbox with the user's own PATH and variables. */
+export async function readWithGh(gh: string): Promise<GitHubCredentials | null> {
+  const [login, path] = await Promise.all([resolveLoginShellVariables(), resolveUserPath()]);
   const env = { ...login, ...process.env, PATH: path };
   const stdout = await new Promise<string | null>(resolve => {
     execFile(
@@ -47,19 +58,32 @@ export async function readWithGh(): Promise<GitHubCredentials | null> {
   return TOKEN_SHAPE.test(token) ? { token, gh } : null;
 }
 
-/** Reads once and reuses the answer for a short while; concurrent callers share one read. */
+/** Whether any of `paths` lies under one of `roots`, as given or with links resolved. */
+async function underAny(roots: readonly string[], paths: readonly string[]): Promise<boolean> {
+  const resolved = await Promise.all(roots.map(root => realpath(root).catch(() => root)));
+  return [...roots, ...resolved].some(root => paths.some(path => isWithin(root, path)));
+}
+
+/**
+ * Reads once and reuses the answer for a short while; concurrent callers share one read. gh is located before
+ * every answer, so a gh a sandboxed command could have planted is never run, and never handed out from the cache.
+ */
 export class GitHubTokenCache implements GitHubCredentialSource {
   private value: { credentials: GitHubCredentials | null; until: number } | null = null;
   private reading: Promise<GitHubCredentials | null> | null = null;
 
   constructor(
-    private readonly read: () => Promise<GitHubCredentials | null> = readWithGh,
-    private readonly now: () => number = Date.now
+    private readonly read: (gh: string) => Promise<GitHubCredentials | null> = readWithGh,
+    private readonly now: () => number = Date.now,
+    private readonly locate: () => Promise<{ path: string; real: string } | null> = locateGh
   ) {}
 
-  async get(): Promise<GitHubCredentials | null> {
-    if (this.value && this.now() < this.value.until) return this.value.credentials;
-    this.reading ??= this.read()
+  async get(writable: readonly string[] = []): Promise<GitHubCredentials | null> {
+    const gh = await this.locate().catch(() => null);
+    if (!gh || (await underAny(writable, [gh.path, gh.real]))) return null;
+    const cached = this.value && this.now() < this.value.until ? this.value : null;
+    if (cached && (cached.credentials === null || cached.credentials.gh === gh.path)) return cached.credentials;
+    this.reading ??= this.read(gh.path)
       .catch(() => null)
       .then(credentials => {
         const lifetime = credentials ? TOKEN_LIFETIME_MS : MISSING_LIFETIME_MS;

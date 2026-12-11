@@ -302,6 +302,14 @@ describe('githubLoginUse', () => {
     ['git fetch ssh://git@github.com/o/r.git main', 'required'],
     ['git ls-remote https://github.com/o/r.git', 'optional'],
     ['git ls-remote https://GitHub.com/o/r.git', 'optional'],
+    ['cd sub && git fetch https://github.com/o/r.git main', 'optional'],
+    // An optional login goes only to git alone, run by name: it runs inside without one anyway.
+    ['git ls-remote https://github.com/o/r.git && ./build.sh', 'none'],
+    ['git fetch https://github.com/o/r.git && npm test', 'none'],
+    ['./git ls-remote https://github.com/o/r.git', 'none'],
+    ['/tmp/x/git ls-remote https://github.com/o/r.git', 'none'],
+    // Without one a required call runs outside, where every part reaches the login anyway.
+    ['gh pr view 1 && npm test', 'required'],
     ['git ls-remote https://gitlab.com/o/r.git', 'none'],
     ['git ls-remote https://github.com.evil.test/o/r.git', 'none'],
     ['git log https://github.com/o/r', 'none'],

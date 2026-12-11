@@ -254,10 +254,13 @@ can use. It is never set for a call that has an unread sub-command.
   with the user's own PATH and variables (`tools/githubToken.ts`). It keeps it in memory only, for
   10 minutes, and remembers a failed read for 1 minute, so a machine without gh does not run it for
   every call. It reads only for a call that could take the proxy route and names gh or a GitHub
-  remote.
+  remote. It never runs a gh found (directly or through a link) under the call's writable folders,
+  where a sandboxed command could have put one.
 - `githubLoginUse` (`sandboxRouting.ts`): `required` for any `gh` part or an ssh GitHub remote,
   `optional` for a git part naming `https://github.com/`, `none` otherwise. A call that is not gh
-  or git never gets the token.
+  or git never gets the token. Without the login a `required` call runs outside, where every part
+  of it can reach the login anyway. An `optional` call runs inside without it, so it gets the token
+  only when it is git alone (beside `cd`), run by name rather than by path.
 - With no token, a `required` call keeps the `gh-credentials` deferral, so it routes as before. An
   `optional` one still runs inside without the token, as in step 4. `gh auth` always keeps the
   deferral: it manages the keychain login itself.

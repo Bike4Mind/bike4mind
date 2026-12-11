@@ -749,7 +749,7 @@ export async function shellApproval(
     routable &&
     githubLoginUse(scan) !== 'none' &&
     proxyDeferral(scan, context.roots, { github: true }) === null &&
-    (await context.sandboxNetwork?.githubCredentials?.().catch(() => false)) === true;
+    (await context.sandboxNetwork?.githubCredentials?.(context.roots).catch(() => false)) === true;
   const proxyDeferred = proxyCandidate ? proxyDeferral(scan, context.roots, { github: githubLogin }) : null;
   const proxied = routable && proxyDeferred === null;
   if (proxied) rememberProxyRoute(planKey, { github: githubLogin });
@@ -1455,10 +1455,10 @@ async function runProxied(
   route: ProxyRoute
 ): Promise<string | Required<SandboxNetworkReport>> {
   const identity = { sessionId: context.sessionId, callId: context.callId, project: context.projectDirectory };
-  const call = await network.open(identity, route.github ? { github: true } : {});
+  const call = await network.open(identity, route.github ? { github: true, writable: context.roots } : {});
   if (!call) {
     // The login approval saw may have expired since; the call then runs as planned rather than inside without it.
-    const login = route.github && (await network.githubCredentials?.().catch(() => false)) !== true;
+    const login = route.github && (await network.githubCredentials?.(context.roots).catch(() => false)) !== true;
     return { networkHosts: [], fallback: login ? 'credentials-unavailable' : 'proxy-unavailable' };
   }
   let launch: SandboxedCommand;
