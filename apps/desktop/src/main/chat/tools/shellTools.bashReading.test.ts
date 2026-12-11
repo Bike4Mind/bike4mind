@@ -18,8 +18,8 @@ vi.mock('./userPath', async importOriginal => ({
   resolveUserPath: vi.fn(async () => process.env.PATH ?? ''),
 }));
 
-// A backtick substitution or an arithmetic expansion in an unquoted here-doc body is misread by the parse, so such a
-// command is unreadable; a quoted one stays literal.
+// A backtick substitution, an arithmetic expansion or a line continuation in an unquoted here-doc body is misread by
+// the parse, so such a command is unreadable; a quoted one stays literal.
 describe('reading shell text as bash does', () => {
   let base: string;
   let home: string;
@@ -146,5 +146,35 @@ describe('reading shell text as bash does', () => {
       expect(prompt.reasonCodes).not.toContain('unreadable');
       expect(prompt.reasonCodes).toContain('force-push');
     });
+  });
+
+  describe('a line continuation in a here-doc body', () => {
+    it.each([
+      ['Bash(cat:*)', 'cat <<EOF\n$\\\n(git push --force)\nEOF'],
+      ['Bash(cat:*)', 'cat <<EOF\n$(\\\n( 1 + 2 ))\nEOF'],
+      ['Bash(cat:*)', 'cat <<EOF\n$\\\n{HOME}\nEOF'],
+      ['Bash(cat:*)', 'cat <<EOF\nsee \\\n`git push --force`\nEOF'],
+      ['Bash(cat:*)', 'cat <<EOF\n$(git pu\\\nsh --force)\nEOF'],
+      ['Bash(cat:*)', 'cat <<EOF\n$(r\\\nm -rf /tmp/x)\nEOF'],
+      ['Bash(cat:*)', 'cat <<EOF\nEO\\\nF\ngit push --force\nEOF'],
+      ['Bash(cat:*)', 'cat <<EOF\na long line \\\ncontinued here\nEOF'],
+      ['Bash(git commit:*)', 'git commit -F - <<EOF\nfix: a long \\\nsubject\nEOF'],
+    ])('is read as unreadable, and %s does not cover %j', async (rule, command) => {
+      await unreadable(command);
+      expect(await decision(ruleSet([[rule, 'allow']]), command)).not.toBe('allow');
+    });
+
+    it('flags a CRLF split too, though bash keeps a backslash before CR LF as text', async () => {
+      const command = 'cat <<EOF\n$\\\r\n(git push --force)\nEOF';
+      await unreadable(command);
+      expect(await decision(ruleSet([['Bash(cat:*)', 'allow']]), command)).not.toBe('allow');
+    });
+
+    it.each(["cat <<'EOF'\n$\\\n(git push --force)\nEOF", 'cat <<EOF\nC:\\\\dir\\\\\nEOF'])(
+      'keeps reading a quoted body, and a backslash that is itself escaped: %j',
+      async command => {
+        expect(await scan(command)).not.toBeNull();
+      }
+    );
   });
 });
