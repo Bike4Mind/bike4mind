@@ -63,9 +63,14 @@ export class SandboxDenialRecord {
   }
 }
 
+/** The note stays one short line however long or multi-line the command was. */
+const MAX_NOTE_COMMAND = 120;
+
 function lateNote(command: string, denial: SandboxDenial): string {
+  const oneLine = command.replace(/\s+/g, ' ').trim();
+  const shown = oneLine.length > MAX_NOTE_COMMAND ? `${oneLine.slice(0, MAX_NOTE_COMMAND)}...` : oneLine;
   const what = `${denial.operation}${denial.target ? ` ${denial.target}` : ''}`;
-  return `Sandbox note: the macOS sandbox also denied the earlier command \`${command}\` (${what}), reported after its result was returned.`;
+  return `Sandbox note: the macOS sandbox also denied the earlier command \`${shown}\` (${what}), reported after its result was returned.`;
 }
 
 /** The app's one record, shared by the shell tools that write it and the chat loop that delivers its notes. */

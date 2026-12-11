@@ -37,7 +37,12 @@ export async function sandboxRunNote(
         };
   const denials = watch ? await watch.finish(denialWait(outcome, onLate)) : null;
   if (chatId !== undefined && denials && outcome.exitCode !== 0) {
-    sandboxDenialRecord.record(chatId, command, cwd, denials.filter(denial => !isHarmlessDenial(denial)));
+    sandboxDenialRecord.record(
+      chatId,
+      command,
+      cwd,
+      denials.filter(denial => !isHarmlessDenial(denial))
+    );
   }
   return sandboxFailureNote(outcome, denials);
 }

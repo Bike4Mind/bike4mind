@@ -30,6 +30,17 @@ describe('SandboxDenialRecord', () => {
     expect(record.takeLateNotes('chat-2')).toBeNull();
   });
 
+  it('keeps the note to one short line for a long multi-line command', () => {
+    const record = new SandboxDenialRecord();
+    const command = `cat <<'EOF' > run.sh\n${'echo step\n'.repeat(500)}EOF\nbash run.sh &`;
+    record.recordLate('chat-1', command, '/project', denial);
+
+    const notes = record.takeLateNotes('chat-1') ?? '';
+    expect(notes.split('\n')).toHaveLength(1);
+    expect(notes.length).toBeLessThan(300);
+    expect(record.wasDeniedRecently('chat-1', command, '/project')).toBe(true);
+  });
+
   it('records nothing for a run without denials', () => {
     const record = new SandboxDenialRecord();
     record.record('chat-1', 'false', '/project', []);

@@ -3,8 +3,7 @@ import { EventEmitter } from 'node:events';
 import { PassThrough } from 'node:stream';
 import { existsSync, mkdirSync, readdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { cpus } from 'node:os';
+import { cpus, tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mkdtempOutsideTemp } from '../../../../vitest.tempRoot';
@@ -129,7 +128,7 @@ describe.skipIf(!sandboxAvailable())('denials of a sandboxed run', () => {
     }
   }
 
-  it('names a blocked write in that run\'s result while the machine is busy', async () => {
+  it("names a blocked write in that run's result while the machine is busy", async () => {
     const busy = Array.from({ length: cpus().length * 2 }, () => spawn('/usr/bin/yes', { stdio: 'ignore' }));
     try {
       const chatId = `chat-${newDenialTag()}`;
@@ -161,7 +160,7 @@ describe.skipIf(!sandboxAvailable())('denials of a sandboxed run', () => {
     }
     expect(sandboxDenialRecord.wasDeniedRecently(chatId, command, project)).toBe(true);
     const next = withLateDenialNotes(chatId, 'next');
-    expect(next).toContain(command);
+    expect(next).toContain(command.slice(0, 60));
     expect(next).toContain(`file-write-create ${target}`);
     expect(withLateDenialNotes(chatId, 'after')).toBe('after');
   }, 30_000);
@@ -278,15 +277,22 @@ describe('DenialStream', () => {
     queueMicrotask(() => log.say('Filtering the log data using "..."'));
     return log as unknown as ChildProcess;
   });
-  /** A marker probe that has the fake log report `before` for the run, then the marker, after `delayMs`. */
-  const markerProbe = (before: Array<[string, string]> = [], delayMs = 5) =>
+  const probeChild = () => Object.assign(new EventEmitter(), { unref: () => undefined }) as unknown as ChildProcess;
+  const echoMarker = (tag: string) =>
+    logs.at(-1)?.report(tag, 'Sandbox: sandbox-exec(9) deny(1) process-exec* /usr/bin/false');
+  const markerTag = (profile: string) => /with message "([^"]+)"/.exec(profile)?.[1] as string;
+  /** Answers the stream's readiness markers at once; run markers only when `runMarkers` is set. */
+  const markerProbe = (before: Array<[string, string]> = [], delayMs = 5, runMarkers = true) =>
     vi.fn((profile: string) => {
-      const tag = /with message "([^"]+)"/.exec(profile)?.[1] as string;
-      setTimeout(() => {
-        for (const [runTag, report] of before) logs[0]?.report(runTag, report);
-        logs[0]?.report(tag, 'Sandbox: sandbox-exec(9) deny(1) process-exec* /usr/bin/false');
-      }, delayMs);
-      return Object.assign(new EventEmitter(), { unref: () => undefined }) as unknown as ChildProcess;
+      const tag = markerTag(profile);
+      if (tag.startsWith(`${DENIAL_TAG_PREFIX}ready-`)) queueMicrotask(() => echoMarker(tag));
+      else if (runMarkers) {
+        setTimeout(() => {
+          for (const [runTag, report] of before) logs.at(-1)?.report(runTag, report);
+          echoMarker(tag);
+        }, delayMs);
+      }
+      return probeChild();
     });
   const newStream = (probe = markerProbe()) => new DenialStream(spawnFake, () => clock, probe);
   const flush = () => new Promise(resolve => setTimeout(resolve, 0));
@@ -320,7 +326,7 @@ describe('DenialStream', () => {
 
     const denials = await watch?.finish({ waitMs: 0, untilMarker: true, onLate: late });
     expect(denials).toEqual([{ operation: 'file-write-create', target: '/a' }]);
-    expect(probe).toHaveBeenCalledTimes(1);
+    expect(probe.mock.calls.filter(([profile]) => markerTag(profile).includes('-marker-'))).toHaveLength(1);
 
     logs[0]?.report(tag, 'Sandbox: mkdir(5) deny(1) file-write-create /a');
     logs[0]?.report(tag, 'Sandbox: mkdir(5) deny(1) file-write-create /b');
@@ -332,22 +338,60 @@ describe('DenialStream', () => {
   it('gives up on a marker at the cap, then uses the fixed wait for a while', async () => {
     vi.useFakeTimers();
     try {
-      const probe = vi.fn(() => Object.assign(new EventEmitter(), { unref: () => undefined }) as unknown as ChildProcess);
-      const stream = new DenialStream(spawnFake, () => clock, probe);
-      const first = await stream.watch(`${DENIAL_TAG_PREFIX}1`);
-      const finished = first?.finish({ waitMs: 0, untilMarker: true });
-      await vi.advanceTimersByTimeAsync(MARKER_CAP_MS);
-      expect(await finished).toEqual([]);
+      const probe = markerProbe([], 0, false);
+      const stream = newStream(probe);
+      for (let run = 1; run <= 3; run++) {
+        const watch = await stream.watch(`${DENIAL_TAG_PREFIX}${run}`);
+        const finished = watch?.finish({ waitMs: 0, untilMarker: true });
+        await vi.advanceTimersByTimeAsync(MARKER_CAP_MS);
+        expect(await finished).toEqual([]);
+      }
+      const runMarkers = () => probe.mock.calls.filter(([profile]) => markerTag(profile).includes('-marker-')).length;
+      expect(runMarkers()).toBe(3);
 
-      const second = await stream.watch(`${DENIAL_TAG_PREFIX}2`);
-      const fixed = second?.finish({ waitMs: 25, untilMarker: true });
+      const after = await stream.watch(`${DENIAL_TAG_PREFIX}4`);
+      const fixed = after?.finish({ waitMs: 25, untilMarker: true });
       await vi.advanceTimersByTimeAsync(25);
       expect(await fixed).toEqual([]);
-      expect(probe).toHaveBeenCalledTimes(1);
+      expect(runMarkers()).toBe(3);
       stream.stop();
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('counts the stream ready only once it reads back a marker', async () => {
+    let answer = false;
+    const probe = vi.fn((profile: string) => {
+      if (answer) queueMicrotask(() => echoMarker(markerTag(profile)));
+      return probeChild();
+    });
+    const stream = newStream(probe);
+    let ready = false;
+    const watching = stream.watch(`${DENIAL_TAG_PREFIX}1`).then(watch => {
+      ready = true;
+      return watch;
+    });
+    await new Promise(resolve => setTimeout(resolve, 150));
+    expect(ready).toBe(false);
+    answer = true;
+
+    expect(await watching).not.toBeNull();
+    expect(probe.mock.calls.length).toBeGreaterThan(1);
+    stream.stop();
+  });
+
+  it('ends a marker wait at once when the stream dies, without distrusting markers', async () => {
+    const stream = newStream(markerProbe([], 0, false));
+    const watch = await stream.watch(`${DENIAL_TAG_PREFIX}1`);
+    const started = performance.now();
+    const finished = watch?.finish({ waitMs: 0, untilMarker: true });
+    await flush();
+    logs[0]?.emit('exit', 1, null);
+
+    expect(await finished).toBeNull();
+    expect(performance.now() - started).toBeLessThan(MARKER_CAP_MS);
+    stream.stop();
   });
 
   it('falls back to the fixed wait when the marker cannot be sent', async () => {

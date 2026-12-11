@@ -30,6 +30,14 @@ const MAX_DENIALS = 50;
 export const MARKER_CAP_MS = 2_000;
 /** A finished run's tag is still listened for this long, for reports the system delivers late. */
 const LATE_WINDOW_MS = 30_000;
+/**
+ * The stream prints its first line before it delivers reports, so a run started at once could lose its own. A
+ * marker is resent this often, up to READY_ATTEMPTS times, until one is read back.
+ */
+const READY_RETRY_MS = 100;
+const READY_ATTEMPTS = 15;
+/** Markers stop being used for RETRY_AFTER_MS after this many in a row never arrive. */
+const MARKER_FAILURES_TO_DISTRUST = 3;
 
 export function newDenialTag(): string {
   return `${DENIAL_TAG_PREFIX}${randomUUID()}`;
@@ -84,7 +92,7 @@ export type DenialWatch = {
 
 type Run = { denials: SandboxDenial[]; lost: boolean; wake?: () => void; onLate?: (denial: SandboxDenial) => void };
 
-type MarkerResult = 'arrived' | 'timed-out' | 'unsent';
+type MarkerResult = 'arrived' | 'timed-out' | 'unsent' | 'lost';
 
 export type SpawnLog = (args: readonly string[]) => ChildProcess;
 export type SpawnProbe = (profile: string) => ChildProcess;
@@ -100,9 +108,10 @@ export class DenialStream {
   private readonly runs = new Map<string, Run>();
   /** Finished runs still listening for late reports. */
   private readonly late = new Map<string, Run>();
-  private readonly markers = new Map<string, () => void>();
-  /** After a marker never arrives, runs go back to the fixed wait for a while rather than each waiting out the cap. */
+  private readonly markers = new Map<string, (result: MarkerResult) => void>();
+  /** When markers keep not arriving, runs go back to the fixed wait for a while rather than each waiting out the cap. */
   private markerFailedAt = Number.NEGATIVE_INFINITY;
+  private markerFailures = 0;
   private idleTimer: NodeJS.Timeout | null = null;
   private pending = '';
 
@@ -125,7 +134,7 @@ export class DenialStream {
     return {
       finish: async options => {
         const marker = options.untilMarker && !run.lost && this.markersTrusted() ? await this.sendMarker() : 'unsent';
-        if (marker === 'timed-out') this.markerFailedAt = this.now();
+        this.countMarker(marker);
         if (marker === 'unsent') await this.settle(run, options);
         run.wake = undefined;
         this.end(tag);
@@ -138,6 +147,20 @@ export class DenialStream {
 
   private markersTrusted(): boolean {
     return this.now() - this.markerFailedAt >= RETRY_AFTER_MS;
+  }
+
+  private countMarker(result: MarkerResult): void {
+    if (result === 'arrived') this.markerFailures = 0;
+    if (result !== 'timed-out' || ++this.markerFailures < MARKER_FAILURES_TO_DISTRUST) return;
+    this.markerFailures = 0;
+    this.markerFailedAt = this.now();
+  }
+
+  /** Waits until the stream reads back a marker, so it delivers reports; gives up quietly, as before markers. */
+  private async confirmReady(child: ChildProcess): Promise<void> {
+    for (let attempt = 0; attempt < READY_ATTEMPTS && this.child === child; attempt++) {
+      if ((await this.sendMarker(READY_RETRY_MS, 'ready')) !== 'timed-out') return;
+    }
   }
 
   private settle(run: Run, { waitMs, untilDenial = false }: FinishOptions): Promise<void> {
@@ -154,16 +177,16 @@ export class DenialStream {
   }
 
   /** Sends a marker through the kernel's sandbox reports and waits for the stream to read it back. */
-  private sendMarker(): Promise<MarkerResult> {
-    const tag = `${DENIAL_TAG_PREFIX}marker-${randomUUID()}`;
+  private sendMarker(capMs: number = MARKER_CAP_MS, kind: 'marker' | 'ready' = 'marker'): Promise<MarkerResult> {
+    const tag = `${DENIAL_TAG_PREFIX}${kind}-${randomUUID()}`;
     return new Promise(resolve => {
       const done = (result: MarkerResult) => {
         if (!this.markers.delete(tag)) return;
         clearTimeout(timer);
         resolve(result);
       };
-      const timer = setTimeout(() => done('timed-out'), MARKER_CAP_MS);
-      this.markers.set(tag, () => done('arrived'));
+      const timer = setTimeout(() => done('timed-out'), capMs);
+      this.markers.set(tag, done);
       try {
         const probe = this.spawnMarker(markerProfile(tag));
         probe.on('error', () => done('unsent'));
@@ -187,8 +210,7 @@ export class DenialStream {
     const child = this.child;
     this.child = null;
     this.ready = null;
-    for (const run of this.runs.values()) run.lost = true;
-    this.late.clear();
+    this.loseAll();
     child?.kill();
   }
 
@@ -228,16 +250,18 @@ export class DenialStream {
       }, READY_TIMEOUT_MS);
       child.stdout?.setEncoding('utf8');
       child.stdout?.on('data', (chunk: string) => {
-        clearTimeout(timer);
-        started = true;
-        resolve(true);
+        if (!started) {
+          clearTimeout(timer);
+          started = true;
+          void this.confirmReady(child).then(() => resolve(true));
+        }
         this.read(chunk);
       });
       const gone = () => {
         clearTimeout(timer);
         if (!started) failed();
         if (this.child !== child) return;
-        for (const run of this.runs.values()) run.lost = true;
+        this.loseAll();
         this.child = null;
         this.ready = null;
       };
@@ -248,6 +272,13 @@ export class DenialStream {
       (child.stdout as { unref?: () => void } | null)?.unref?.();
     });
     return this.ready;
+  }
+
+  /** Everything waiting on the stream learns it is gone, rather than waiting out its timers. */
+  private loseAll(): void {
+    for (const run of this.runs.values()) run.lost = true;
+    this.late.clear();
+    for (const marker of [...this.markers.values()]) marker('lost');
   }
 
   private read(chunk: string): void {
@@ -272,7 +303,7 @@ export class DenialStream {
     const report = parseDenialReport(message);
     if (!report) return;
     const marker = this.markers.get(report.tag);
-    if (marker) return marker();
+    if (marker) return marker('arrived');
     const run = this.runs.get(report.tag) ?? this.late.get(report.tag);
     if (!run || run.denials.length >= MAX_DENIALS) return;
     const { operation, target } = report.denial;
