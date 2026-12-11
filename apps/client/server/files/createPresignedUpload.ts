@@ -157,7 +157,7 @@ export async function createPresignedUpload<Params, ResBody, ReqBody, Query>(
   // A Studio deliverable (purpose opted in by the caller) may be an MP4 render. It is media-only:
   // the object-created handler skips chunking for video/* (isMediaOnlyMimeType), so it is stored
   // and never indexed. Without the purpose, and on the batch door and the global allowlist, mp4 is
-  // refused as before.
+  // refused as before. A still deliverable (png, jpeg) needs no exception: images are on the allowlist.
   const studioDeliverable = data.purpose === 'studio_deliverable';
   const { mimeType, supported } =
     studioDeliverable && isMp4Upload(data.fileName, data.mimeType)

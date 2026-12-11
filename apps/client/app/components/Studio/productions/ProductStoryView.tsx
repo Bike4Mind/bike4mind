@@ -3,6 +3,8 @@ import { Chip, Stack, Typography } from '@mui/joy';
 import {
   STUDIO_COMPOSITION_TEMPLATE_DEFINITIONS,
   type StudioCompositionResponse,
+  type StudioDeliverable,
+  type StudioImageDeliverable,
   type StudioReviewStatus,
 } from '@bike4mind/common';
 import { fabFileKeys } from '@client/app/hooks/data/fabFileKeys';
@@ -40,9 +42,74 @@ const useFileUrls = (fileIds: readonly string[]) => {
   return new Map(fileIds.map((id, index) => [id, urls[index]]));
 };
 
+const aspectTestId = (aspectRatio: string) => aspectRatio.replace(':', 'x');
+
+const isImage = (deliverable: StudioDeliverable): deliverable is StudioImageDeliverable => deliverable.kind === 'image';
+
+const STILL_STYLE = { display: 'block', width: '240px', maxWidth: '100%', borderRadius: '8px' } as const;
+
+/**
+ * An image or carousel draft's stills. Frames with an order are the carousel, a numbered strip in that order;
+ * the rest are single-image tiles, 1:1 before 4:5.
+ */
+const StillDeliverables = ({
+  stills,
+  urls,
+}: {
+  stills: readonly StudioImageDeliverable[];
+  urls: ReadonlyMap<string, string | undefined>;
+}) => {
+  const frames = stills
+    .filter(still => still.order !== undefined)
+    .sort((left, right) => (left.order ?? 0) - (right.order ?? 0));
+  const singles = stills
+    .filter(still => still.order === undefined)
+    .sort((left, right) => Number(left.aspectRatio !== '1:1') - Number(right.aspectRatio !== '1:1'));
+
+  return (
+    <>
+      {singles.length > 0 && (
+        <Stack direction="row" spacing={2} flexWrap="wrap" useFlexGap>
+          {singles.map(({ aspectRatio, fileId }) => {
+            const url = urls.get(fileId);
+            if (!url) return null;
+            return (
+              <Stack key={fileId} spacing={0.5} data-testid={`product-story-image-tile-${aspectTestId(aspectRatio)}`}>
+                <StudioSectionLabel>{aspectRatio}</StudioSectionLabel>
+                <img src={url} alt={`${aspectRatio} image`} style={STILL_STYLE} />
+              </Stack>
+            );
+          })}
+        </Stack>
+      )}
+      {frames.length > 0 && (
+        <Stack direction="row" spacing={2} sx={{ overflowX: 'auto', pb: 0.5 }} data-testid="product-story-carousel">
+          {frames.map(({ fileId }, index) => {
+            const url = urls.get(fileId);
+            const label = `Frame ${index + 1} of ${frames.length}`;
+            return (
+              <Stack
+                key={fileId}
+                spacing={0.5}
+                sx={{ flex: '0 0 auto' }}
+                data-testid={`product-story-carousel-frame-${index + 1}`}
+              >
+                <StudioSectionLabel>{label}</StudioSectionLabel>
+                {url && <img src={url} alt={label} style={STILL_STYLE} />}
+              </Stack>
+            );
+          })}
+        </Stack>
+      )}
+    </>
+  );
+};
+
 /** A `product_story` Production, read-only: the web never edits one; review and redo happen in Desktop. */
 const ProductStoryView = ({ composition }: { composition: StudioCompositionResponse }) => {
   const deliverables = composition.deliverables ?? [];
+  const videos = deliverables.filter(deliverable => !isImage(deliverable));
+  const stills = deliverables.filter(isImage);
   const urls = useFileUrls(
     deliverables.flatMap(({ fileId, posterFileId }) => (posterFileId ? [fileId, posterFileId] : [fileId]))
   );
@@ -67,7 +134,7 @@ const ProductStoryView = ({ composition }: { composition: StudioCompositionRespo
           )}
         </Stack>
         <Stack direction="row" spacing={2} flexWrap="wrap" useFlexGap>
-          {deliverables.map(({ aspectRatio, fileId, posterFileId }) => {
+          {videos.map(({ aspectRatio, fileId, posterFileId }) => {
             const url = urls.get(fileId);
             if (!url) return null;
             return (
@@ -80,12 +147,13 @@ const ProductStoryView = ({ composition }: { composition: StudioCompositionRespo
                   src={url}
                   poster={posterFileId ? urls.get(posterFileId) : undefined}
                   style={{ maxWidth: '100%', maxHeight: '420px' }}
-                  data-testid={`product-story-deliverable-${aspectRatio.replace(':', 'x')}`}
+                  data-testid={`product-story-deliverable-${aspectTestId(aspectRatio)}`}
                 />
               </Stack>
             );
           })}
         </Stack>
+        {stills.length > 0 && <StillDeliverables stills={stills} urls={urls} />}
         {SOCIAL_PLATFORMS.map(([key, label]) => {
           const copy = socialCopy?.[key];
           if (!copy) return null;

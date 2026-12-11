@@ -369,6 +369,15 @@ describe('createPresignedUpload - video/mp4', () => {
     ).rejects.toThrow(/unsupported file type/);
   });
 
+  it.each([
+    ['image-1x1.png', 'image/png'],
+    ['frame-1.jpg', 'image/jpeg'],
+  ])('presigns a still %s as a Studio deliverable', async (fileName, mimeType) => {
+    await createPresignedUpload(req, mp4({ fileName, mimeType }));
+
+    expect((h.createFabFile.mock.calls[0][0] as { mimeType: string }).mimeType).toBe(mimeType);
+  });
+
   it('refuses an mp4 over MaxFileSize with file_too_large and limit_bytes', async () => {
     const limitBytes = MAX_FILE_SIZE_DEFAULT_MB * 1024 * 1024;
 
