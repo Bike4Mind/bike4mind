@@ -32,7 +32,8 @@ export const MARKER_CAP_MS = 2_000;
 const LATE_WINDOW_MS = 30_000;
 /**
  * The stream prints its first line before it delivers reports, so a run started at once could lose its own. A
- * marker is resent this often, up to READY_ATTEMPTS times, until one is read back.
+ * marker is resent this often, up to READY_ATTEMPTS times, until it is read back. Every send uses the same tag, so a
+ * slow answer to an early send still counts.
  */
 const READY_RETRY_MS = 100;
 const READY_ATTEMPTS = 15;
@@ -158,9 +159,7 @@ export class DenialStream {
 
   /** Waits until the stream reads back a marker, so it delivers reports; gives up quietly, as before markers. */
   private async confirmReady(child: ChildProcess): Promise<void> {
-    for (let attempt = 0; attempt < READY_ATTEMPTS && this.child === child; attempt++) {
-      if ((await this.sendMarker(READY_RETRY_MS, 'ready')) !== 'timed-out') return;
-    }
+    if (this.child === child) await this.sendMarker(READY_RETRY_MS * READY_ATTEMPTS, 'ready', READY_RETRY_MS);
   }
 
   private settle(run: Run, { waitMs, untilDenial = false }: FinishOptions): Promise<void> {
@@ -177,23 +176,33 @@ export class DenialStream {
   }
 
   /** Sends a marker through the kernel's sandbox reports and waits for the stream to read it back. */
-  private sendMarker(capMs: number = MARKER_CAP_MS, kind: 'marker' | 'ready' = 'marker'): Promise<MarkerResult> {
+  private sendMarker(
+    capMs: number = MARKER_CAP_MS,
+    kind: 'marker' | 'ready' = 'marker',
+    resendMs?: number
+  ): Promise<MarkerResult> {
     const tag = `${DENIAL_TAG_PREFIX}${kind}-${randomUUID()}`;
     return new Promise(resolve => {
+      let resend: NodeJS.Timeout | undefined;
       const done = (result: MarkerResult) => {
         if (!this.markers.delete(tag)) return;
         clearTimeout(timer);
+        clearInterval(resend);
         resolve(result);
       };
       const timer = setTimeout(() => done('timed-out'), capMs);
       this.markers.set(tag, done);
-      try {
-        const probe = this.spawnMarker(markerProfile(tag));
-        probe.on('error', () => done('unsent'));
-        probe.unref();
-      } catch {
-        done('unsent');
-      }
+      const send = () => {
+        try {
+          const probe = this.spawnMarker(markerProfile(tag));
+          probe.on('error', () => done('unsent'));
+          probe.unref();
+        } catch {
+          done('unsent');
+        }
+      };
+      send();
+      if (resendMs && this.markers.has(tag)) resend = setInterval(send, resendMs);
     });
   }
 

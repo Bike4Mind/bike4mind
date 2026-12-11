@@ -389,6 +389,20 @@ describe('DenialStream', () => {
     stream.stop();
   });
 
+  it('counts the stream ready when the marker comes back slower than it is resent', async () => {
+    const probe = vi.fn((profile: string) => {
+      const tag = markerTag(profile);
+      setTimeout(() => echoMarker(tag), 150);
+      return probeChild();
+    });
+    const stream = newStream(probe);
+    const started = performance.now();
+
+    expect(await stream.watch(`${DENIAL_TAG_PREFIX}1`)).not.toBeNull();
+    expect(performance.now() - started).toBeLessThan(1_000);
+    stream.stop();
+  });
+
   it('ends a marker wait at once when the stream dies, without distrusting markers', async () => {
     const stream = newStream(markerProbe([], 0, false));
     const watch = await stream.watch(`${DENIAL_TAG_PREFIX}1`);
