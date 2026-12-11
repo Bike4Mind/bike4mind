@@ -84,6 +84,23 @@ final class TranscriptLinkPolicyTests: XCTestCase {
       XCTAssertNil(TranscriptLinkPolicy.webPage(for: url), text)
     }
   }
+
+  func testOpenURLRouteSendsWebPagesToTheChosenBrowser() throws {
+    let url = try XCTUnwrap(URL(string: "https://example.com/a"))
+    XCTAssertEqual(TranscriptLinkPolicy.route(for: url, inApp: true), .inApp(url))
+    XCTAssertEqual(TranscriptLinkPolicy.route(for: url, inApp: false), .system(url))
+  }
+
+  func testOpenURLRouteDropsEveryOtherLinkInBothModes() throws {
+    for text in [
+      "tel:5551234", "sms:5551234", "facetime:someone@example.com", "shortcuts://run-shortcut?name=x",
+      "myapp://open", "javascript:alert(1)", "https:relative",
+    ] {
+      let url = try XCTUnwrap(URL(string: text), text)
+      XCTAssertEqual(TranscriptLinkPolicy.route(for: url, inApp: true), .discarded, text)
+      XCTAssertEqual(TranscriptLinkPolicy.route(for: url, inApp: false), .discarded, text)
+    }
+  }
 }
 
 final class RelativeTimeTests: XCTestCase {
