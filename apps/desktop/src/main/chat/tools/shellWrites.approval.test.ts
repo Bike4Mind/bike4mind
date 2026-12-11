@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promi
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { requireOutsideSandbox } from '../../../../vitest.sandboxGuard';
 import { compileRule, parseRule, PermissionRuleSet } from '../permissions/rules';
 import { everySessionRules, permissionSubject } from '../permissions/subject';
 import { runsCheckedInAuto, runsCheckedInFull } from './shellApproval.testHelper';
@@ -16,6 +17,7 @@ vi.mock('./userPath', async importOriginal => ({
 }));
 
 describe('shell write target approval', () => {
+  beforeAll(requireOutsideSandbox);
   let root: string;
 
   const git = (...args: string[]): void => {
