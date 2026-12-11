@@ -152,6 +152,7 @@ const mockAbility = (canResult: boolean): Ability =>
 const logger = { log: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() } as unknown as Logger;
 const user = { id: 'user-1' } as unknown as IUserDocument;
 const EXISTING_ID = '0123456789abcdef01234567';
+const OWNED_ID = '0123456789abcdef01234569';
 const allowAbility = mockAbility(true);
 
 describe('sessionCrud', () => {
@@ -215,18 +216,20 @@ describe('sessionCrud', () => {
     });
 
     it('falls back to an owner-only lookup when no ability is supplied (e.g. the Slack path)', async () => {
-      sessionRepoFindByIdAndUserId.mockResolvedValueOnce({ id: 'owned', name: 'Owned' });
+      sessionRepoFindByIdAndUserId.mockResolvedValueOnce({ id: OWNED_ID, name: 'Owned' });
 
-      const result = await getOrCreateSession({ sessionId: 'owned', user, logger });
+      const result = await getOrCreateSession({ sessionId: OWNED_ID, user, logger });
 
-      expect(result.sessionId).toBe('owned');
-      expect(sessionRepoFindByIdAndUserId).toHaveBeenCalledWith('owned', 'user-1');
+      expect(result.sessionId).toBe(OWNED_ID);
+      expect(sessionRepoFindByIdAndUserId).toHaveBeenCalledWith(OWNED_ID, 'user-1');
       expect(sessionRepoFindById).not.toHaveBeenCalled();
     });
 
     it('throws NotFoundError when the owner-only fallback finds nothing', async () => {
       sessionRepoFindByIdAndUserId.mockResolvedValueOnce(null);
-      await expect(getOrCreateSession({ sessionId: 'not-owned', user, logger })).rejects.toThrow('Session not found');
+      await expect(getOrCreateSession({ sessionId: '0123456789abcdef0123456a', user, logger })).rejects.toThrow(
+        'Session not found'
+      );
     });
 
     it('hands the retention resolver to the session service', async () => {
@@ -268,8 +271,8 @@ describe('sessionCrud', () => {
     });
 
     it('does not create (or stamp) when an existing session is resolved', async () => {
-      sessionRepoFindByIdAndUserId.mockResolvedValueOnce({ id: 'owned', name: 'Owned' });
-      await getOrCreateSession({ sessionId: 'owned', user, logger, origin: { channel: 'api' } });
+      sessionRepoFindByIdAndUserId.mockResolvedValueOnce({ id: OWNED_ID, name: 'Owned' });
+      await getOrCreateSession({ sessionId: OWNED_ID, user, logger, origin: { channel: 'api' } });
       expect(createSessionService).not.toHaveBeenCalled();
     });
 
@@ -304,9 +307,9 @@ describe('sessionCrud', () => {
     });
 
     it('ignores agentIds when an existing session is resolved (no create, no attach)', async () => {
-      sessionRepoFindByIdAndUserId.mockResolvedValueOnce({ id: 'owned', name: 'Owned' });
+      sessionRepoFindByIdAndUserId.mockResolvedValueOnce({ id: OWNED_ID, name: 'Owned' });
 
-      const result = await getOrCreateSession({ sessionId: 'owned', user, logger, agentIds: ['a1'] });
+      const result = await getOrCreateSession({ sessionId: OWNED_ID, user, logger, agentIds: ['a1'] });
 
       expect(result.wasCreated).toBe(false);
       expect(createSessionService).not.toHaveBeenCalled();
@@ -356,14 +359,14 @@ describe('sessionCrud', () => {
     });
 
     it('persists new fabFileIds on the owner-only (no ability) path too', async () => {
-      sessionRepoFindByIdAndUserId.mockResolvedValueOnce({ id: 'owned' });
-      updateSessionService.mockResolvedValueOnce({ id: 'owned', knowledgeIds: ['f1'] });
+      sessionRepoFindByIdAndUserId.mockResolvedValueOnce({ id: OWNED_ID });
+      updateSessionService.mockResolvedValueOnce({ id: OWNED_ID, knowledgeIds: ['f1'] });
 
-      await getOrCreateSession({ sessionId: 'owned', fabFileIds: ['f1'], persistFabFileIds: true, user, logger });
+      await getOrCreateSession({ sessionId: OWNED_ID, fabFileIds: ['f1'], persistFabFileIds: true, user, logger });
 
       expect(updateSessionService).toHaveBeenCalledWith(
         user,
-        { id: 'owned', knowledgeIds: ['f1'], knowledgeIdsMode: 'add', propagateToProjects: false },
+        { id: OWNED_ID, knowledgeIds: ['f1'], knowledgeIdsMode: 'add', propagateToProjects: false },
         expect.objectContaining({
           resolveLakeAccess: expect.any(Function),
           resolveAttachmentLakeAccess: expect.any(Function),

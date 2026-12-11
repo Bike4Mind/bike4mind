@@ -252,14 +252,16 @@ export async function getOrCreateSession(params: GetOrCreateSessionParams): Prom
     // A miss (not found OR no access) falls through to the NotFoundError below - a 404 that
     // does not distinguish the two, matching orgAccess's anti-enumeration behavior.
     // A non-ObjectId id (e.g. a client's optimistic placeholder) is a miss, as in the repository branch.
-    session = ability
-      ? isValidObjectId(reqSessionId)
-        ? await Session.findOne({
-            _id: reqSessionId,
-            ...accessibleBy(ability, Permission.update).ofType(SessionModel),
-          })
-        : null
-      : await sessionRepository.findByIdAndUserId(reqSessionId, userId);
+    if (!ability) {
+      session = await sessionRepository.findByIdAndUserId(reqSessionId, userId);
+    } else if (isValidObjectId(reqSessionId)) {
+      session = await Session.findOne({
+        _id: reqSessionId,
+        ...accessibleBy(ability, Permission.update).ofType(SessionModel),
+      });
+    } else {
+      session = null;
+    }
 
     // Persist the notebook-scope files this turn adds - otherwise a file rides this turn only (later
     // turns read session.knowledgeIds). fabFileIds only when the caller vouches they are new.
