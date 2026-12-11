@@ -1443,7 +1443,7 @@ export const bashExecute: ToolDefinition = {
           },
         }
       : context;
-    const result = await runPlanned(command, cwd, timeoutMs, watched, plan);
+    const result = await runPlanned(command, cwd, timeoutMs, watched, plan, asked);
     // Asked to leave the sandbox but not allowed to yet: the model learns why it ran inside, and what to do next.
     if (!asked) return result;
     const denied = context.sessionId !== undefined && wasDeniedRecently(context.sessionId, command, cwd);
@@ -1458,7 +1458,8 @@ async function runPlanned(
   cwd: string,
   timeoutMs: number,
   context: ToolContext,
-  plan: SandboxPlan
+  plan: SandboxPlan,
+  unsandboxedRequested = false
 ): Promise<string> {
   const launch = await launchCommand(command, context.roots, context.protectedPaths ?? [], cwd, {
     sandboxed: plan === 'full',
@@ -1471,10 +1472,12 @@ async function runPlanned(
   try {
     const env = await commandEnv(launch);
     denialWatch = launch.denialTag ? await watchDenials(launch.denialTag) : null;
+    const began = Date.now();
     const outcome = await runCommand(launch, cwd, env, timeoutMs, context.signal, {
       ...bashExecuteRunOptions,
       ...movableOptions(context, { command, cwd, startedAt, launch }),
     });
+    const durationMs = Date.now() - began;
 
     if (outcome.movedToBackground) {
       moved = true;
@@ -1486,8 +1489,8 @@ async function runPlanned(
       ? await sandboxRunResult(outcome, denialWatch, { chatId: context.sessionId, command, cwd })
       : null;
     if (sandboxRun) {
-      const { exitCode, denialCount, denialFolders } = sandboxRun;
-      context.reportSandboxRun?.({ exitCode, denialCount, denialFolders });
+      const { note: _note, ...facts } = sandboxRun;
+      context.reportSandboxRun?.({ ...facts, durationMs, unsandboxedRequested });
     }
     return capOutputMiddle(sandboxRun?.note ? `${formatted}\n\n${sandboxRun.note}` : formatted);
   } finally {

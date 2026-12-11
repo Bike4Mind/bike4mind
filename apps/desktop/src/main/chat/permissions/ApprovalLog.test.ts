@@ -172,6 +172,9 @@ describe('the sandbox-run line', () => {
       exitCode: 0,
       denialCount: 2,
       denialFolders: ['~/.cache/turbo'],
+      durationMs: 40,
+      unsandboxedRequested: false,
+      keyHash: '0123456789abcdef',
     });
 
     const lines = (await readFile(file, 'utf8'))

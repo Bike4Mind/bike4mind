@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { sandboxDenialRecord } from './sandboxDenialRecord';
 import type { DenialWatch, SandboxDenial } from './sandboxDenials';
-import { denialFolders, sandboxRunResult } from './sandboxRunNote';
+import { denialFolders, sandboxRunResult, tryFirstKeyHash } from './sandboxRunNote';
 
 const watchOf = (denials: SandboxDenial[] | null): DenialWatch => ({
   finish: async () => denials,
@@ -57,5 +57,22 @@ describe('sandboxRunResult', () => {
   it('reports unknown denials as a null count and adds no exit-0 note', async () => {
     expect(await run(0, null)).toMatchObject({ exitCode: 0, denialCount: null, denialFolders: [], note: null });
     expect(await run(0, [])).toMatchObject({ denialCount: 0, note: null });
+  });
+});
+
+describe('the facts a sandboxed run logs', () => {
+  it('splits the refusals into all and blocking, ignoring tool state writes', async () => {
+    const home = process.env.HOME ?? '';
+    const state = { operation: 'file-write-data', target: `${home}/.local/state/x/slot` };
+    expect(await run(0, [refused, state, state])).toMatchObject({ denialCount: 3, blockingDenialCount: 1 });
+    expect(await run(0, null)).toMatchObject({ denialCount: null, blockingDenialCount: null });
+  });
+
+  it('hashes folder and normalized command, so a retry matches and another command does not', () => {
+    const key = tryFirstKeyHash('make test\n', '/project');
+    expect(key).toMatch(/^[0-9a-f]{16}$/);
+    expect(tryFirstKeyHash('make test  ', '/project')).toBe(key);
+    expect(tryFirstKeyHash('make test', '/other')).not.toBe(key);
+    expect(tryFirstKeyHash('make  test', '/project')).not.toBe(key);
   });
 });

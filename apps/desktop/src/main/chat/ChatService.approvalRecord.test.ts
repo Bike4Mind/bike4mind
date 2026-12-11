@@ -253,7 +253,15 @@ describe('ChatService approval record', () => {
 
     it('logs the decision with its call id, then how the run ended in a sandbox-run line', async () => {
       vi.spyOn(bashExecute, 'run').mockImplementation(async (_input, context) => {
-        context.reportSandboxRun?.({ exitCode: 0, denialCount: 2, denialFolders: ['~/.cache/turbo'] });
+        context.reportSandboxRun?.({
+          exitCode: 0,
+          denialCount: 2,
+          blockingDenialCount: 1,
+          denialFolders: ['~/.cache/turbo'],
+          durationMs: 1200,
+          unsandboxedRequested: true,
+          keyHash: 'abc123',
+        });
         return 'ok';
       });
       const sessionId = await run('auto', 'touch made.txt');
@@ -267,14 +275,26 @@ describe('ChatService approval record', () => {
         tool: 'bash_execute',
         exitCode: 0,
         denialCount: 2,
+        blockingDenialCount: 1,
         denialFolders: ['~/.cache/turbo'],
+        durationMs: 1200,
+        unsandboxedRequested: true,
+        keyHash: 'abc123',
       });
       expect(logged).toHaveLength(1);
     });
 
     it('leaves out an exit status and a count the run did not have', async () => {
       vi.spyOn(bashExecute, 'run').mockImplementation(async (_input, context) => {
-        context.reportSandboxRun?.({ exitCode: null, denialCount: null, denialFolders: [] });
+        context.reportSandboxRun?.({
+          exitCode: null,
+          denialCount: null,
+          blockingDenialCount: null,
+          denialFolders: [],
+          durationMs: 5,
+          unsandboxedRequested: false,
+          keyHash: 'abc123',
+        });
         return 'ok';
       });
       await run('auto', 'touch made.txt');
@@ -282,6 +302,8 @@ describe('ChatService approval record', () => {
       expect(sandboxRuns[0]?.exitCode).toBeUndefined();
       expect(sandboxRuns[0]?.denialCount).toBeUndefined();
       expect(sandboxRuns[0]?.denialFolders).toBeUndefined();
+      expect(sandboxRuns[0]?.blockingDenialCount).toBeUndefined();
+      expect(sandboxRuns[0]).toMatchObject({ durationMs: 5, unsandboxedRequested: false });
     });
 
     it('writes no sandbox-run line for a call that reported nothing', async () => {

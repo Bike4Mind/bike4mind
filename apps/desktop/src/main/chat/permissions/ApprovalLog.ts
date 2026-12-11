@@ -81,6 +81,17 @@ export type SandboxRunLogEntry = {
   exitCode?: number;
   /** How many operations the sandbox refused; absent when its reports were unavailable. */
   denialCount?: number;
+  /** Of `denialCount`, those that are not writes to tool state or cache files; the rest are harmless. */
+  blockingDenialCount?: number;
+  /** Milliseconds the command ran. */
+  durationMs: number;
+  /**
+   * The call carried `unsandboxed: true` and ran in the sandbox because no earlier run of it was refused. A request
+   * that was honored never ran here: its decision line carries `sandbox-escape` and `sandboxed: false` instead.
+   */
+  unsandboxedRequested: boolean;
+  /** Hash of the try-first key (folder and normalized command): equal hashes in one chat are the same command. */
+  keyHash: string;
   /** The folders holding the refused paths, home as `~`. */
   denialFolders?: string[];
 };

@@ -9968,6 +9968,10 @@ export class ChatService {
         tool,
         ...(report.exitCode !== null ? { exitCode: report.exitCode } : {}),
         ...(report.denialCount !== null ? { denialCount: report.denialCount } : {}),
+        ...(report.blockingDenialCount !== null ? { blockingDenialCount: report.blockingDenialCount } : {}),
+        durationMs: report.durationMs,
+        unsandboxedRequested: report.unsandboxedRequested,
+        keyHash: report.keyHash,
         ...(report.denialFolders.length > 0 ? { denialFolders: report.denialFolders } : {}),
       })
       .catch((error: unknown) => this.deps.logger.warn(`PERMISSIONS: could not log a sandboxed run: ${String(error)}`));

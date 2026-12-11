@@ -1,5 +1,6 @@
-import { sandboxDenialRecord } from './sandboxDenialRecord';
+import { sandboxDenialRecord, normalizeCommand } from './sandboxDenialRecord';
 import type { DenialWatch, FinishOptions, SandboxDenial } from './sandboxDenials';
+import { createHash } from 'node:crypto';
 import { dirname } from 'node:path';
 import {
   isHarmlessDenial,
@@ -36,12 +37,28 @@ export type SandboxRunReport = {
   exitCode: number | null;
   /** Null when the denials are unknown (the stream stopped, or no watch). */
   denialCount: number | null;
+  /** Of `denialCount`, the ones that are not writes to tool state or cache files (the ones a retry may be honored for). */
+  blockingDenialCount: number | null;
   /** Folders holding the denied paths, home as `~`, at most MAX_LOGGED_FOLDERS. */
   denialFolders: string[];
+  /** Milliseconds from start to exit, before waiting for the sandbox's reports. */
+  durationMs: number;
+  /** The call carried `unsandboxed: true` and ran here anyway, because no earlier run of it was refused. */
+  unsandboxedRequested: boolean;
+  /** Hash of the try-first key (folder and normalized command), so a retry can be matched with no more command text. */
+  keyHash: string;
 };
 
+/** The first 16 hex digits of a SHA-256 of the try-first key; stable across runs and chats. */
+export function tryFirstKeyHash(command: string, cwd: string): string {
+  return createHash('sha256')
+    .update(`${cwd}\0${normalizeCommand(command)}`)
+    .digest('hex')
+    .slice(0, 16);
+}
+
 /** What a sandboxed run came to: the note for its result, and its report. */
-export type SandboxRunResult = SandboxRunReport & { note: string | null };
+export type SandboxRunResult = Omit<SandboxRunReport, 'durationMs' | 'unsandboxedRequested'> & { note: string | null };
 
 const MAX_LOGGED_FOLDERS = 5;
 
@@ -80,6 +97,8 @@ export async function sandboxRunResult(
     note: sandboxExitedZeroNote(outcome, denials) ?? sandboxFailureNote(outcome, denials),
     exitCode: outcome.exitCode,
     denialCount: denials ? denials.length : null,
+    blockingDenialCount: denials ? denials.filter(denial => !isHarmlessDenial(denial)).length : null,
+    keyHash: tryFirstKeyHash(command, cwd),
     denialFolders: denials ? denialFolders(denials) : [],
   };
 }
