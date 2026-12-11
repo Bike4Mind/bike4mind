@@ -16,7 +16,8 @@ vi.mock('@bike4mind/database', () => ({
   sessionRepository: { findStaleVoiceHolds, claimVoiceHold },
 }));
 // The settle path imports these from their own modules.
-vi.mock('@bike4mind/db-core', () => ({
+vi.mock('@bike4mind/db-core', async importOriginal => ({
+  ...(await importOriginal<object>()),
   withTransaction: async <T>(fn: () => Promise<T>): Promise<T> => fn(),
 }));
 vi.mock('@bike4mind/database/models/billing/exchangeAttribution', () => ({
