@@ -81,12 +81,16 @@ const writeSolution = (task: SuiteTask, directory: string) => ({
  * arms B and C write the task's reference solution on a session's first request.
  * With `spawn`, the parent's first request starts that many workers instead.
  */
-function scriptedServer(cells: readonly Cell[], options: { spawn?: number; script?: Script } = {}) {
+function scriptedServer(
+  cells: readonly Cell[],
+  options: { spawn?: number; script?: Script; settled?: () => boolean } = {}
+) {
   const spawn = (options.spawn ?? 0) > 0;
   const parents = new Map<string, string>();
   // Each cold cell gets a fresh fixture directory, so the n-th new directory is the n-th cell.
   const directories: string[] = [];
   const receipts: ReturnType<typeof receipt>[] = [];
+  const late = new Set<string>();
   const wrote = new Set<string>();
   const spawned = new Set<string>();
   const limits = {
@@ -103,7 +107,16 @@ function scriptedServer(cells: readonly Cell[], options: { spawn?: number; scrip
     committedProviderUsd: 0,
     committedTokens: 0,
     committedRequests: receipts.length,
-    receipts,
+    // Until `settled` turns true the last cell's receipts stay pending, with no cost yet; a pending
+    // receipt earlier would hold back the next dispatch.
+    receipts:
+      options.settled && !options.settled()
+        ? receipts.map(entry => {
+            if (!late.has(entry.requestId)) return entry;
+            const { providerUsd: _cost, provenance: _provenance, ...rest } = entry;
+            return { ...rest, revision: 1, status: 'pending' };
+          })
+        : receipts,
   });
   const completions: Wire[] = [];
   const axios = {
@@ -119,6 +132,7 @@ function scriptedServer(cells: readonly Cell[], options: { spawn?: number; scrip
         const directory = text.match(/Working directory[^\n]*?([^\s"\\]+\/project)/i)?.[1];
         if (directory && !directories.includes(directory)) directories.push(directory);
         if (directory && !parents.has(directory)) parents.set(directory, body.sessionId);
+        if (directory && directories.indexOf(directory) === cells.length - 1) late.add(body.evaluation.requestId);
         const cell = directory ? cells[directories.indexOf(directory)] : undefined;
         const task = ORCHESTRATION_SUITE_V1.tasks.find(candidate => candidate.id === cell?.task);
         const scripted =
@@ -187,7 +201,7 @@ afterEach(async () => {
 /** Runs one arm over the whole suite against the scripted server and returns the saved run. */
 async function runArm(
   arm: 'A' | 'B' | 'C',
-  server: { spawn?: number; script?: Script } = {},
+  server: { spawn?: number; script?: Script; settled?: () => boolean } = {},
   settings: { maxWorkers?: number; maxEscalationsPerTask?: number } = {},
   before?: (root: string, config: ReturnType<typeof evaluationConfigSchema.parse>, cells: Cell[]) => Promise<Cell[]>
 ) {
@@ -464,6 +478,24 @@ describe('orchestration evaluation on scripted responses', () => {
       expect(result.attempts.some(attempt => attempt.kind === 'escalation')).toBe(false);
     } finally {
       committed.mockRestore();
+    }
+  }, 120_000);
+
+  it('fills a provider cost whose receipt settles only after its cell was collected', async () => {
+    let settled = false;
+    const pause = EvaluationBudget.prototype.pauseDispatch;
+    const spy = vi.spyOn(EvaluationBudget.prototype, 'pauseDispatch').mockImplementation(function (
+      this: EvaluationBudget
+    ) {
+      settled = true;
+      pause.call(this);
+    });
+    try {
+      const { result } = await runArm('A', { settled: () => settled });
+      expect(result.attempts.length).toBeGreaterThanOrEqual(ORCHESTRATION_SUITE_V1.tasks.length);
+      expect(result.attempts.map(attempt => attempt.providerUsd)).toEqual(result.attempts.map(() => 0.001));
+    } finally {
+      spy.mockRestore();
     }
   }, 120_000);
 
