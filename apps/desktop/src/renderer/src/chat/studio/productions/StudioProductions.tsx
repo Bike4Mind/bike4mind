@@ -513,17 +513,24 @@ function ProductionsList({
             Cut your takes into a finished piece, then export it for every screen.
           </Typography>
         </Stack>
-        {!creating && (
-          <Button
-            size="sm"
-            startDecorator={<PlusIcon />}
-            onClick={() => setCreating(true)}
-            sx={{ flexShrink: 0, bgcolor: studioColor('accent'), '&:hover': { bgcolor: studioColor('accent-hover') } }}
-            data-testid="studio-productions-new-btn"
-          >
-            New production
-          </Button>
-        )}
+        {!creating &&
+          (marketing ? (
+            <NewProductionMenu state={marketing.state} act={marketing.act} onCreateByHand={() => setCreating(true)} />
+          ) : (
+            <Button
+              size="sm"
+              startDecorator={<PlusIcon />}
+              onClick={() => setCreating(true)}
+              sx={{
+                flexShrink: 0,
+                bgcolor: studioColor('accent'),
+                '&:hover': { bgcolor: studioColor('accent-hover') },
+              }}
+              data-testid="studio-productions-new-btn"
+            >
+              New production
+            </Button>
+          ))}
       </Stack>
       {creating && <CreateProductionForm api={api} onCreated={onCreated} onCancel={() => setCreating(false)} />}
       {!marketing && productsPending && (
@@ -535,7 +542,6 @@ function ProductionsList({
         <>
           <ProductsStrip state={marketing.state} act={marketing.act} onOpenSession={marketing.onOpenSession} />
           <Stack direction="row" alignItems="center" spacing={1}>
-            <NewProductionMenu state={marketing.state} act={marketing.act} />
             <Button
               size="sm"
               variant={marketing.filterOn ? 'soft' : 'outlined'}

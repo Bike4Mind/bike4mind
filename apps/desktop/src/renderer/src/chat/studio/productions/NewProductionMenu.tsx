@@ -12,6 +12,7 @@ import Stack from '@mui/joy/Stack';
 import Textarea from '@mui/joy/Textarea';
 import Typography from '@mui/joy/Typography';
 import type { MarketingState } from '@shared/marketing';
+import { PlusIcon } from '../../icons';
 import { studioColor } from '../design/studioTokens';
 import { APPROVED_STATUSES, makePostsBlockedReason } from './ProductsStrip';
 import type { MarketingAct } from './useMarketing';
@@ -108,16 +109,41 @@ function FromProductDialog({ state, act, onClose }: { state: MarketingState; act
   );
 }
 
-/** The "New production" menu. Only the product-marketing experiment adds it; creating by hand stays on the web. */
-export function NewProductionMenu({ state, act }: { state: MarketingState; act: MarketingAct }) {
+/** The one "New production" control while the product-marketing experiment is on: by hand, or from a product. */
+export function NewProductionMenu({
+  state,
+  act,
+  onCreateByHand,
+}: {
+  state: MarketingState;
+  act: MarketingAct;
+  onCreateByHand: () => void;
+}) {
   const [open, setOpen] = useState(false);
   return (
     <>
       <Dropdown>
-        <MenuButton size="sm" variant="outlined" color="neutral" data-testid="studio-productions-new-menu">
+        <MenuButton
+          size="sm"
+          startDecorator={<PlusIcon />}
+          slotProps={{
+            root: {
+              sx: {
+                flexShrink: 0,
+                color: 'common.white',
+                bgcolor: studioColor('accent'),
+                '&:hover': { bgcolor: studioColor('accent-hover') },
+              },
+            },
+          }}
+          data-testid="studio-productions-new-menu"
+        >
           New production
         </MenuButton>
-        <Menu placement="bottom-start">
+        <Menu placement="bottom-end">
+          <MenuItem onClick={onCreateByHand} data-testid="studio-productions-new-by-hand-item">
+            Blank production
+          </MenuItem>
           <MenuItem onClick={() => setOpen(true)} data-testid="studio-productions-from-product-item">
             From your product
           </MenuItem>

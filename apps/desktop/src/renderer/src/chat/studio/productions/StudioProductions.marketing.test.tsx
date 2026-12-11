@@ -360,6 +360,18 @@ describe('StudioProductions with product marketing', () => {
     expect(find('studio-products-strip')).not.toBeNull();
   });
 
+  it('offers a single New production control that opens the menu, with the manual create path', async () => {
+    await mount(fakeProductionsApi(), fakeMarketing(marketingState()));
+    expect(find('studio-productions-new-btn')).toBeNull();
+    const labelled = [...document.querySelectorAll('button')].filter(button =>
+      button.textContent?.includes('New production')
+    );
+    expect(labelled).toHaveLength(1);
+    await click('studio-productions-new-menu');
+    await click('studio-productions-new-by-hand-item');
+    expect(find('studio-productions-create-title-input')).not.toBeNull();
+  });
+
   it('keeps a pushed state over a slower reply to the first read', async () => {
     let answer: (state: MarketingState) => void = () => undefined;
     let push: (state: MarketingState) => void = () => undefined;
