@@ -41,7 +41,6 @@ const FLOOR_CODES: ReadonlySet<ApprovalReasonCode> = new Set<ApprovalReasonCode>
   'irreversible',
   'protected-location',
   'settings-write-unfollowable',
-  'redirect-arguments',
   'protected-unresolved',
   'wsl-distro-outside-project',
   'wsl-unnamed-distro',
@@ -78,7 +77,13 @@ const CLEAR: FloorVerdict = { kind: 'clear' };
  * when the tool does not ask; `shellCommand` is the command text of a shell tool call.
  */
 export function hardFloor(prompt: ApprovalPrompt | undefined, shellCommand?: string): FloorVerdict {
-  const refused = shellCommand === undefined ? null : refusedShellCommand(shellCommand);
+  // Each part's own words too, as the scan read them: `kill 2>/dev/null -9 1` is `kill -9 1` once its redirect is set aside.
+  const refused =
+    shellCommand === undefined
+      ? null
+      : ([shellCommand, ...(prompt?.always?.commands ?? []).map(part => part.text)]
+          .map(refusedShellCommand)
+          .find(reason => reason !== null) ?? null);
   if (refused) return { kind: 'refuse', reason: `This command ${refused}.` };
   if (!prompt) return CLEAR;
   const stops = floorStops(prompt);
