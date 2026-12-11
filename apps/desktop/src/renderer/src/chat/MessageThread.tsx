@@ -31,7 +31,7 @@ import {
   type ChatMessage,
 } from '@shared/chat';
 import { modelEditSummary } from '@shared/modelEdit';
-import { splitTaskPreamble } from '@shared/taskPreamble';
+import { openingDelegatedTask, splitTaskPreamble } from '@shared/taskPreamble';
 import {
   editWarnings,
   regenerableReply,
@@ -42,6 +42,7 @@ import {
 import { ArtifactList } from './ArtifactCard';
 import { presentReply } from './codeStream';
 import { CopyMessageButton, revealCopyButtonSx } from './CopyMessageButton';
+import { DelegatedTaskCard } from './DelegatedTaskCard';
 import { LinkifiedText } from './ExternalLink';
 import { ReasoningRow } from './ReasoningRow';
 import { EditMessageButton, PromptEditor, RegenerateButton } from './RewindControls';
@@ -1187,6 +1188,7 @@ export function MessageThread({
   onRegenerate,
   findable = false,
   childSessions,
+  seedPrompt,
   compact = false,
   autoCompaction = null,
   onCompactStatusInView,
@@ -1242,6 +1244,7 @@ export function MessageThread({
   findable?: boolean;
   /** Live state of the sessions this one started, for their cards; without it a card goes by its latest notice. */
   childSessions?: ChildCardsLive;
+  seedPrompt?: string;
   /** A narrow panel (the agent drawer): prompts fold their task preamble and clamp when long. */
   compact?: boolean;
   /** An automatic compaction: its live row in the turn line's slot, or its failure under the prompt. */
@@ -1265,6 +1268,7 @@ export function MessageThread({
   // By id: a queued prompt or a relayed message can land after the reply while it is still written.
   const liveReplyId = streaming ? (liveTurn?.messageId ?? last?.id) : undefined;
   const warnings = useMemo(() => editWarnings(messages), [messages]);
+  const openingTask = useMemo(() => openingDelegatedTask(messages, seedPrompt), [messages, seedPrompt]);
   const regenerable = !streaming && onRegenerate ? regenerableReply(messages) : null;
   const budgetPaused = useMemo(() => budgetPausedReplyIndex(messages), [messages]);
   const regenerateWarns = useMemo(() => (regenerable ? turnsChangedThings([regenerable]) : false), [regenerable]);
@@ -1318,12 +1322,16 @@ export function MessageThread({
       // Always a fragment, so the prompt is not remounted when the failure row comes and goes.
       return (
         <Fragment key={message.id}>
-          <UserTurn
-            message={message}
-            sessionId={sessionId}
-            compact={compact}
-            {...(onEditMessage && editWarning ? { editWarning, editDisabled: streaming, onEdit } : {})}
-          />
+          {message === openingTask ? (
+            <DelegatedTaskCard message={message} />
+          ) : (
+            <UserTurn
+              message={message}
+              sessionId={sessionId}
+              compact={compact}
+              {...(onEditMessage && editWarning ? { editWarning, editDisabled: streaming, onEdit } : {})}
+            />
+          )}
           {autoCompaction?.status === 'failed' && compactFailedAfter === message.id && (
             <CompactFailedRow error={autoCompaction.error} />
           )}
@@ -1403,6 +1411,7 @@ export function MessageThread({
 
   const find = useThreadFind({
     messages,
+    openingTask,
     host,
     enabled: findable && !empty,
     onReveal: () => {
