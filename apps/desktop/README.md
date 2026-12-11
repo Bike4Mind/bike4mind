@@ -592,6 +592,11 @@ until the Apple credentials are ready. PR packaging remains available; main dist
 stays blocked, and no unsigned installer becomes an automatic update.
 
 Release notes list desktop-relevant first-parent changes and explain the semantic bump.
+The release body leads with a plain-language "What's new" section built by
+`scripts/desktop_whats_new.py`; the raw commit list sits under a collapsed "Commits" section.
+The same notes are written to `whats-new.json`, which the build job copies over
+`apps/desktop/src/shared/whats-new.json` before building. Keep the committed copy of that file
+as the `{ "versions": [] }` placeholder.
 The publication script is `apps/desktop/scripts/publish-release.sh`, shared with
 `apps/desktop/scripts/verify-publication.sh`. Run the latter from the repository root
 with an explicitly selected sandbox `owner/repo` argument and a gh login with write
