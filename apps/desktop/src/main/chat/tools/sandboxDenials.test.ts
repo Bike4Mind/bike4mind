@@ -1,9 +1,9 @@
-import { execFile, execFileSync, type ChildProcess } from 'node:child_process';
+import { execFile, execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import { PassThrough } from 'node:stream';
 import { existsSync, mkdirSync, readdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { cpus, tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mkdtempOutsideTemp } from '../../../../vitest.tempRoot';
@@ -12,12 +12,15 @@ import { sandboxAvailable } from './sandbox';
 import {
   DenialStream,
   DENIAL_TAG_PREFIX,
+  MARKER_CAP_MS,
   newDenialTag,
   parseDenialReport,
   tagDenyRules,
   watchDenials,
 } from './sandboxDenials';
+import { sandboxDenialRecord, withLateDenialNotes } from './sandboxDenialRecord';
 import { sandboxFailureNote } from './sandboxRouting';
+import { sandboxRunNote } from './sandboxRunNote';
 
 vi.mock('./userPath', () => ({
   resolveUserPath: async () => process.env.PATH ?? '/usr/bin:/bin',
@@ -110,6 +113,73 @@ describe.skipIf(!sandboxAvailable())('denials of a sandboxed run', () => {
       await launch.cleanup();
     }
   }
+
+  /** Runs `command` the way bash_execute does, through the marker wait and the chat's denial record. */
+  async function runNoted(command: string, chatId: string): Promise<{ note: string | null; finishMs: number }> {
+    const launch = await launchCommand(command, [project], [], project, { sandboxed: true });
+    try {
+      const env = await commandEnv(launch);
+      const watch = await watchDenials(launch.denialTag as string);
+      expect(watch).not.toBeNull();
+      const outcome = await new Promise<{ exitCode: number | null; stdout: string; stderr: string }>(done => {
+        execFile(launch.executable, launch.args, { cwd: project, env }, (error, stdout, stderr) =>
+          done({ exitCode: error ? (typeof error.code === 'number' ? error.code : 1) : 0, stdout, stderr })
+        );
+      });
+      const started = performance.now();
+      const note = await sandboxRunNote(outcome, watch, { chatId, command, cwd: project });
+      return { note, finishMs: performance.now() - started };
+    } finally {
+      await launch.cleanup();
+    }
+  }
+
+  it("names a blocked write in that run's result while the machine is busy", async () => {
+    const busy = Array.from({ length: cpus().length * 2 }, () => spawn('/usr/bin/yes', { stdio: 'ignore' }));
+    try {
+      const chatId = `chat-${newDenialTag()}`;
+      const target = join(outside, 'loaded.txt');
+      const command = `echo x > '${target}'`;
+      const { note } = await runNoted(command, chatId);
+
+      expect(note).toContain(`file-write-create ${target}`);
+      expect(sandboxDenialRecord.wasDeniedRecently(chatId, command, project)).toBe(true);
+    } finally {
+      for (const child of busy) child.kill();
+    }
+  }, 30_000);
+
+  it('carries a report that arrives past the cap into the next result and the denial record', async () => {
+    const chatId = `chat-${newDenialTag()}`;
+    const target = join(outside, 'late.txt');
+    // The write happens in a child left running after the command exits, so its report comes past the cap.
+    const command = `(sleep ${(MARKER_CAP_MS + 500) / 1000}; echo x > '${target}') >/dev/null 2>&1 & exit 3`;
+    const { note, finishMs } = await runNoted(command, chatId);
+
+    expect(note).toBeNull();
+    expect(finishMs).toBeLessThan(MARKER_CAP_MS);
+    expect(withLateDenialNotes(chatId, 'next')).toBe('next');
+
+    const deadline = performance.now() + 10_000;
+    while (!sandboxDenialRecord.wasDeniedRecently(chatId, command, project) && performance.now() < deadline) {
+      await new Promise(resolve => setTimeout(resolve, 100));
+    }
+    expect(sandboxDenialRecord.wasDeniedRecently(chatId, command, project)).toBe(true);
+    const next = withLateDenialNotes(chatId, 'next');
+    expect(next).toContain(command.slice(0, 60));
+    expect(next).toContain(`file-write-create ${target}`);
+    expect(withLateDenialNotes(chatId, 'after')).toBe('after');
+  }, 30_000);
+
+  it('adds no note to a plain failing command and returns within the budget', async () => {
+    const chatId = `chat-${newDenialTag()}`;
+    const command = 'echo "not found" >&2; exit 1';
+    const { note, finishMs } = await runNoted(command, chatId);
+
+    expect(note).toBeNull();
+    expect(finishMs).toBeLessThan(MARKER_CAP_MS);
+    expect(sandboxDenialRecord.wasDeniedRecently(chatId, command, project)).toBe(false);
+  });
 
   it('names the path of a write outside the shared folders', async () => {
     // A report made while the shared stream is still starting can be missed, so a first run warms it.
@@ -215,7 +285,24 @@ describe('DenialStream', () => {
     queueMicrotask(() => log.say('Filtering the log data using "..."'));
     return log as unknown as ChildProcess;
   });
-  const newStream = () => new DenialStream(spawnFake, () => clock);
+  const probeChild = () => Object.assign(new EventEmitter(), { unref: () => undefined }) as unknown as ChildProcess;
+  const echoMarker = (tag: string) =>
+    logs.at(-1)?.report(tag, 'Sandbox: sandbox-exec(9) deny(1) process-exec* /usr/bin/false');
+  const markerTag = (profile: string) => /with message "([^"]+)"/.exec(profile)?.[1] as string;
+  /** Answers the stream's readiness markers at once; run markers only when `runMarkers` is set. */
+  const markerProbe = (before: Array<[string, string]> = [], delayMs = 5, runMarkers = true) =>
+    vi.fn((profile: string) => {
+      const tag = markerTag(profile);
+      if (tag.startsWith(`${DENIAL_TAG_PREFIX}ready-`)) queueMicrotask(() => echoMarker(tag));
+      else if (runMarkers) {
+        setTimeout(() => {
+          for (const [runTag, report] of before) logs.at(-1)?.report(runTag, report);
+          echoMarker(tag);
+        }, delayMs);
+      }
+      return probeChild();
+    });
+  const newStream = (probe = markerProbe()) => new DenialStream(spawnFake, () => clock, probe);
   const flush = () => new Promise(resolve => setTimeout(resolve, 0));
 
   beforeEach(() => {
@@ -235,6 +322,110 @@ describe('DenialStream', () => {
     expect(await first?.finish({ waitMs: 0 })).toEqual([{ operation: 'file-write-create', target: '/a' }]);
     expect(await second?.finish({ waitMs: 0 })).toEqual([{ operation: 'file-read-data', target: '/b' }]);
     expect(spawnFake).toHaveBeenCalledTimes(1);
+    stream.stop();
+  });
+
+  it('waits for the marker, keeps the reports before it, and hands later ones to onLate', async () => {
+    const tag = `${DENIAL_TAG_PREFIX}1`;
+    const probe = markerProbe([[tag, 'Sandbox: mkdir(5) deny(1) file-write-create /a']], 50);
+    const stream = newStream(probe);
+    const watch = await stream.watch(tag);
+    const late = vi.fn();
+
+    const denials = await watch?.finish({ waitMs: 0, untilMarker: true, onLate: late });
+    expect(denials).toEqual([{ operation: 'file-write-create', target: '/a' }]);
+    expect(probe.mock.calls.filter(([profile]) => markerTag(profile).includes('-marker-'))).toHaveLength(1);
+
+    logs[0]?.report(tag, 'Sandbox: mkdir(5) deny(1) file-write-create /a');
+    logs[0]?.report(tag, 'Sandbox: mkdir(5) deny(1) file-write-create /b');
+    await flush();
+    expect(late.mock.calls).toEqual([[{ operation: 'file-write-create', target: '/b' }]]);
+    stream.stop();
+  });
+
+  it('gives up on a marker at the cap, then uses the fixed wait for a while', async () => {
+    vi.useFakeTimers();
+    try {
+      const probe = markerProbe([], 0, false);
+      const stream = newStream(probe);
+      for (let run = 1; run <= 3; run++) {
+        const watch = await stream.watch(`${DENIAL_TAG_PREFIX}${run}`);
+        const finished = watch?.finish({ waitMs: 0, untilMarker: true });
+        await vi.advanceTimersByTimeAsync(MARKER_CAP_MS);
+        expect(await finished).toEqual([]);
+      }
+      const runMarkers = () => probe.mock.calls.filter(([profile]) => markerTag(profile).includes('-marker-')).length;
+      expect(runMarkers()).toBe(3);
+
+      const after = await stream.watch(`${DENIAL_TAG_PREFIX}4`);
+      const fixed = after?.finish({ waitMs: 25, untilMarker: true });
+      await vi.advanceTimersByTimeAsync(25);
+      expect(await fixed).toEqual([]);
+      expect(runMarkers()).toBe(3);
+      stream.stop();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('counts the stream ready only once it reads back a marker', async () => {
+    let answer = false;
+    const probe = vi.fn((profile: string) => {
+      if (answer) queueMicrotask(() => echoMarker(markerTag(profile)));
+      return probeChild();
+    });
+    const stream = newStream(probe);
+    let ready = false;
+    const watching = stream.watch(`${DENIAL_TAG_PREFIX}1`).then(watch => {
+      ready = true;
+      return watch;
+    });
+    await new Promise(resolve => setTimeout(resolve, 150));
+    expect(ready).toBe(false);
+    answer = true;
+
+    expect(await watching).not.toBeNull();
+    expect(probe.mock.calls.length).toBeGreaterThan(1);
+    stream.stop();
+  });
+
+  it('counts the stream ready when the marker comes back slower than it is resent', async () => {
+    const probe = vi.fn((profile: string) => {
+      const tag = markerTag(profile);
+      setTimeout(() => echoMarker(tag), 150);
+      return probeChild();
+    });
+    const stream = newStream(probe);
+    const started = performance.now();
+
+    expect(await stream.watch(`${DENIAL_TAG_PREFIX}1`)).not.toBeNull();
+    expect(performance.now() - started).toBeLessThan(1_000);
+    stream.stop();
+  });
+
+  it('ends a marker wait at once when the stream dies, without distrusting markers', async () => {
+    const stream = newStream(markerProbe([], 0, false));
+    const watch = await stream.watch(`${DENIAL_TAG_PREFIX}1`);
+    const started = performance.now();
+    const finished = watch?.finish({ waitMs: 0, untilMarker: true });
+    await flush();
+    logs[0]?.emit('exit', 1, null);
+
+    expect(await finished).toBeNull();
+    expect(performance.now() - started).toBeLessThan(MARKER_CAP_MS);
+    stream.stop();
+  });
+
+  it('falls back to the fixed wait when the marker cannot be sent', async () => {
+    const probe = vi.fn((): ChildProcess => {
+      throw new Error('spawn failed');
+    });
+    const stream = new DenialStream(spawnFake, () => clock, probe);
+    const watch = await stream.watch(`${DENIAL_TAG_PREFIX}1`);
+    const started = performance.now();
+
+    expect(await watch?.finish({ waitMs: 20, untilMarker: true })).toEqual([]);
+    expect(performance.now() - started).toBeLessThan(MARKER_CAP_MS);
     stream.stop();
   });
 

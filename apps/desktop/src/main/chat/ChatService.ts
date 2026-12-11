@@ -307,6 +307,7 @@ import type { BillingPayer } from '@shared/account';
 import { currentBillingPayer } from '../account/billingPayer';
 import { type MediaStore, parseMediaUrl } from './media/MediaStore';
 import { fitToolImage, MAX_TOOL_IMAGE_INPUT_BYTES, sniffImageType } from './tools/toolImages';
+import { withLateDenialNotes } from './tools/sandboxDenialRecord';
 import type { VideoJobScheduler } from './media/VideoJobScheduler';
 import type { MessageQueue } from './MessageQueue';
 import { resolveDefaultModel, type ModelCatalog } from './ModelCatalog';
@@ -7623,7 +7624,8 @@ export class ChatService {
             // 'moved' is not a quieter 'done': the command is still running in the task panel,
             // and a green row would tell the reader it had finished here.
             status: moved ? 'moved' : 'done',
-            preview: capOutput(outcome.value, outputCapFor(request.name)),
+            // Appended past the cap, so a long output cannot cut the note about an earlier command.
+            preview: withLateDenialNotes(sessionId, capOutput(outcome.value, outputCapFor(request.name))),
           });
         } else {
           const err = outcome.error;
@@ -7636,7 +7638,7 @@ export class ChatService {
             ...call,
             // A refusal is its own state: the UI says "denied", not "something broke".
             status: err instanceof Error && err.name === 'PathAccessDenied' ? 'denied' : 'error',
-            error: stored,
+            error: withLateDenialNotes(sessionId, stored),
           });
         }
 
