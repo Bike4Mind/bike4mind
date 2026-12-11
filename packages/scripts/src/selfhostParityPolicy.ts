@@ -1426,7 +1426,7 @@ export const selfhostParityPolicy: readonly ParityPolicyEntry[] = [
   gap('service:infra/searxng.ts:Searxng', 'fef5f4ce5e094d32525bb4a13828a34b67ba75a38ab72c70e526ba908c31f049'),
   gap(
     'service:infra/subscriberFanout.ts:subscriberFanoutV2',
-    'f29c11fa648dba6ef9e277094defccd8058f3cdb3128b13520183f5cd49efde7'
+    '01d5f4bc958a1713d1389bd32dd9d7c37e8ffa4f88f6b8036a7cd779d0424e41'
   ),
   gap(
     'sesRule:infra/emailIngestion.ts:emailReceiptRule',
