@@ -7,7 +7,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { configFolderPlaces, homePlaces, type ProtectedPlace } from '../permissions/protectedPlaces';
 import { launchCommand } from './commandLaunch';
 import { buildProtectedOnlyProfile, sandboxAvailable } from './sandbox';
-import { takeSandboxPlan } from './sandboxRouting';
+import { agentCliOnly, takeSandboxPlan } from './sandboxRouting';
 import { shellApproval } from './shellTools';
 import type { ToolContext } from './types';
 
@@ -60,6 +60,9 @@ describe.skipIf(!sandboxAvailable())('the protected-paths profile for a command 
     "python3 -c 'print(1)'",
     'npx @anthropic-ai/claude-code -p x',
     'cat notes.txt | claude -p x',
+    '$CMD; claude -p x',
+    'claude -p x; eval "$X"',
+    "claude -p x; bash -c 'echo $1' _ y",
   ])('keeps the default variant for %s', async command => {
     expect(await planOf(command)).not.toBe('guard-engine');
   });
@@ -118,5 +121,27 @@ describe('the engine variant', () => {
     it('the engine variant writes ~/.claude.json', async () => {
       expect(await run(`echo x > "${join(home(), '.claude.json')}"`, true)).toBe(true);
     });
+  });
+});
+
+describe('agentCliOnly', () => {
+  const scan = (extra: Record<string, unknown>) =>
+    ({ commands: [{ text: 'claude -p x', always: 'claude', coverable: true }], ...extra }) as never;
+
+  it('is true for a fully read call of agent CLIs only', () => {
+    expect(agentCliOnly(scan({}))).toBe(true);
+  });
+
+  it.each([{ unread: true }, { unreadScript: true }, { unreadCode: true }])(
+    'is never true for a scan that is not fully read: %j',
+    extra => {
+      expect(agentCliOnly(scan(extra))).toBe(false);
+    }
+  );
+
+  it('is false for an unread or opaque part and for no part', () => {
+    expect(agentCliOnly({ commands: [{ text: 'claude -p x', unread: true }] } as never)).toBe(false);
+    expect(agentCliOnly({ commands: [{ text: 'claude -p x', opaque: 'eval' }] } as never)).toBe(false);
+    expect(agentCliOnly({ commands: [] } as never)).toBe(false);
   });
 });
