@@ -54,6 +54,7 @@ export const APPROVAL_MODE_OPTIONS: readonly ApprovalModeOption[] = [
 export const APPROVAL_ALWAYS_ASK: Readonly<Partial<Record<ApprovalReasonCode, string>>> = {
   'protected-location': 'a command that reaches a location Desktop protects',
   'settings-write-unfollowable': 'a command that may write permission or hook settings',
+  'redirect-arguments': 'a command with arguments written after a redirect',
   'protected-unresolved': 'a write while Desktop cannot resolve a protected folder',
   irreversible: 'an action that cannot be undone, such as deleting a conversation',
   'delete-outside-folders': 'a delete outside your folders',
