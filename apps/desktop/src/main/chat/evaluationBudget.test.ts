@@ -201,6 +201,52 @@ describe('durable evaluation admission', () => {
     });
   });
 
+  it('allows write tools only when the run enables them and never allows bash', async () => {
+    const { budget } = await setup();
+    evaluationContext.run(budget, () => {
+      expect(() => assertEvaluationTool('file_write')).toThrow('not permitted');
+      budget.allowWrites = true;
+      for (const name of ['file_write', 'file_edit', 'task_assess'])
+        expect(() => assertEvaluationTool(name)).not.toThrow();
+      expect(() => assertEvaluationTool('bash')).toThrow('not permitted');
+    });
+  });
+
+  it('caps workers per run and clamps the run limits to the fixed ceilings', async () => {
+    const { budget } = await setup();
+    budget.limitRun(10, 2);
+    budget.allowWorker = true;
+    evaluationContext.run(budget, () => {
+      assertEvaluationTool('session_spawn');
+      assertEvaluationTool('session_spawn');
+      expect(() => assertEvaluationTool('session_spawn')).toThrow('worker limit');
+    });
+    budget.limitRun(EVALUATION_LIMITS.usd * 2, 99);
+    expect(budget.capUsd).toBe(EVALUATION_LIMITS.usd);
+    expect(budget.maxWorkers).toBe(4);
+    expect(() => budget.limitRun(0, 1)).toThrow('invalid');
+  });
+
+  it('refuses a reservation past the run spend cap', async () => {
+    const { budget } = await setup();
+    await budget.connect(remote() as unknown as AxiosInstance, [model.id]);
+    budget.limitRun(0.000001, 1);
+    expect(() => budget.reserve(randomUUID(), request(), model)).toThrow('exhausted');
+  });
+
+  it('keeps the session id for the runner but out of the shared report', async () => {
+    const { budget } = await setup();
+    await budget.connect(remote() as unknown as AxiosInstance, [model.id]);
+    const id = randomUUID();
+    budget.reserve(id, request(), model)();
+    budget.measure(id, { ...request(), sessionId: 'session-fixture', reasoningEffort: 'high' });
+    expect(budget.sessionAttempts()).toEqual([
+      expect.objectContaining({ sessionId: 'session-fixture', reasoningEffort: 'high', model: model.id, usage: null }),
+    ]);
+    expect(JSON.stringify(budget.report())).not.toContain('session-fixture');
+    expect(budget.committedUsd()).toBeGreaterThan(0);
+  });
+
   it('does nothing without opt-in and records missing signed-in authorization without paid dispatch', async () => {
     const { root } = await setup();
     const getSessionBoundApiClient = vi.fn(() => null);

@@ -1,0 +1,128 @@
+import { describe, expect, it } from 'vitest';
+import type { ChatModelOption } from '@shared/chat';
+import { workerTaskSchema, type WorkerTask } from '@shared/orchestration';
+import { armPolicy, decideEscalation, evaluationCells, resolveArmModels } from './runner';
+import { ORCHESTRATION_SUITE_V1 } from './suite';
+
+const priced = { 200_000: { input: 0.000001, output: 0.000004 } };
+const catalog: ChatModelOption[] = [
+  { id: 'premium', name: 'Premium', backend: 'anthropic', pricing: priced },
+  { id: 'worker', name: 'Worker', backend: 'openai', pricing: priced },
+  { id: 'off', name: 'Off', backend: 'openai', pricing: priced, disabled: true },
+  { id: 'free', name: 'Unpriced', backend: 'openai' },
+  { id: 'mute', name: 'No tools', backend: 'openai', pricing: priced, supportsTools: false },
+];
+
+describe('resolveArmModels', () => {
+  it('resolves both models by exact id', () => {
+    const { premium, worker } = resolveArmModels(catalog, 'premium', 'worker');
+    expect([premium.id, worker.id]).toEqual(['premium', 'worker']);
+  });
+
+  it.each([
+    ['missing', 'nope', 'not in the catalog'],
+    ['disabled', 'off', 'disabled'],
+    ['unpriced', 'free', 'no pricing'],
+    ['tool-less', 'mute', 'cannot call tools'],
+  ])('refuses a %s worker before dispatch', (_, id, message) => {
+    expect(() => resolveArmModels(catalog, 'premium', id)).toThrow(message);
+  });
+
+  it('refuses a worker equal to the premium model', () => {
+    expect(() => resolveArmModels(catalog, 'premium', 'premium')).toThrow('arm C is arm B');
+  });
+});
+
+describe('armPolicy', () => {
+  it('runs arm A without orchestration and arm B all on premium', () => {
+    expect(armPolicy('A', 'premium', 'worker')).toBeNull();
+    const b = armPolicy('B', 'premium', 'worker')!;
+    expect(Object.values(b.roles)).toEqual(['premium', 'premium', 'premium']);
+    expect(b.escalation).toEqual({ mode: 'ask', allowedRoles: [], allowedModels: [], maxAutomaticUpgrades: 0 });
+  });
+
+  it('routes only implementation to the worker in arm C, escalating by ask', () => {
+    const c = armPolicy('C', 'premium', 'worker')!;
+    expect(c.roles).toEqual({ implementation: 'worker', exploration: 'premium', review: 'premium' });
+    expect(c.escalation).toEqual({
+      mode: 'ask',
+      allowedRoles: ['implementation'],
+      allowedModels: ['premium'],
+      maxAutomaticUpgrades: 0,
+    });
+  });
+});
+
+describe('decideEscalation', () => {
+  const task = (role: 'implementation' | 'review' = 'implementation', requestedModelId?: string): WorkerTask =>
+    workerTaskSchema.parse({
+      version: 1,
+      contract: { outcome: 'Done', role, acceptanceCriteria: ['It works'] },
+      state: {
+        status: 'escalation-requested',
+        reason: 'Too hard',
+        evidence: ['Tried twice'],
+        decisionId: 'decision-1',
+        ...(requestedModelId ? { requestedModelId } : {}),
+      },
+      attempts: [{ id: 'attempt-1', model: 'worker', startedAt: '2026-01-01T00:00:00.000Z', trigger: 'initial' }],
+      automaticUpgrades: 0,
+      resolvedDecisions: [],
+    });
+  const base = {
+    policy: armPolicy('C', 'premium', 'worker')!,
+    escalationsSoFar: 0,
+    maxEscalationsPerTask: 1,
+    committedUsd: 1,
+    projectedUsd: 1,
+    capUsd: 5,
+  };
+
+  it('upgrades inside the policy, count and cap', () => {
+    expect(decideEscalation({ ...base, task: task() })).toEqual({
+      kind: 'upgrade',
+      modelId: 'premium',
+      decisionId: 'decision-1',
+    });
+  });
+
+  it.each([
+    ['at the per-task count', { escalationsSoFar: 1 }, task()],
+    ['when the projection reaches the cap', { committedUsd: 4 }, task()],
+    ['for a role the policy excludes', {}, task('review')],
+    ['for a model outside the policy', {}, task('implementation', 'other')],
+    ['in arm B', { policy: armPolicy('B', 'premium', 'worker')! }, task()],
+  ])('denies %s', (_, override, value) => {
+    expect(decideEscalation({ ...base, ...override, task: value })).toMatchObject({
+      kind: 'deny',
+      decisionId: 'decision-1',
+    });
+  });
+
+  it('ignores a task that is not asking', () => {
+    const running = { ...task(), state: { status: 'running' as const } };
+    expect(decideEscalation({ ...base, task: running })).toBeNull();
+  });
+});
+
+describe('evaluationCells', () => {
+  it('orders every arm, temperature, repeat and task with warm right after cold', () => {
+    const cells = evaluationCells(
+      {
+        premiumModelId: 'premium',
+        workerModelId: 'worker',
+        orchestrationArms: ['A', 'C'],
+        temperatures: ['warm', 'cold'],
+        repeats: 2,
+        spendCapUsd: 5,
+        maxWorkers: 1,
+        maxEscalationsPerTask: 1,
+      },
+      ORCHESTRATION_SUITE_V1.tasks
+    );
+    expect(cells).toHaveLength(2 * 2 * 2 * ORCHESTRATION_SUITE_V1.tasks.length);
+    expect(cells[0]).toMatchObject({ arm: 'A', temperature: 'cold', repeat: 1 });
+    expect(cells[1]).toMatchObject({ arm: 'A', temperature: 'warm', repeat: 1, task: cells[0].task });
+    expect(cells.at(-1)).toMatchObject({ arm: 'C', temperature: 'warm', repeat: 2 });
+  });
+});
