@@ -87,6 +87,26 @@ describe('SandboxNetworkStore', () => {
     expect(settings.projects).toEqual([{ project: '/p', hosts: ['*.fine.example'] }]);
   });
 
+  it('normalizes project keys read from the file and drops relative ones', async () => {
+    await writeFile(
+      file,
+      JSON.stringify({
+        projects: { '/work/a/': ['a.example.com'], '/work/a': ['b.example.com'], 'relative/p': ['c.example.com'] },
+      })
+    );
+    const store = make();
+    expect((await store.settings()).projects).toEqual([
+      { project: '/work/a', hosts: ['a.example.com', 'b.example.com'] },
+    ]);
+    expect((await store.remove('project', 'a.example.com', '/work/a')).projects[0]?.hosts).toEqual(['b.example.com']);
+  });
+
+  it('removes a host given in a different spelling', async () => {
+    const store = make();
+    await store.add('user', 'b\u00fccher.example');
+    expect((await store.remove('user', 'B\u00dcCHER.example')).user).toEqual([]);
+  });
+
   it('replaces a damaged file on the next write', async () => {
     await writeFile(file, 'not json');
     await make().add('user', 'example.com');

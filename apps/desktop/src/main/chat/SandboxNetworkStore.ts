@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
-import { dirname, resolve } from 'node:path';
+import { dirname, isAbsolute, resolve } from 'node:path';
 import type { SandboxNetworkListScope, SandboxNetworkSettings } from '@shared/chat';
 import { registerProtectedWrite } from './tools/sandbox';
 import { DEFAULT_ALLOWED_HOSTS, discoverRemoteHosts, validateHostInput } from './tools/sandboxHosts';
@@ -32,8 +32,10 @@ function parse(raw: unknown): Stored {
   const projects: Record<string, string[]> = Object.create(null) as Record<string, string[]>;
   if (typeof record.projects === 'object' && record.projects !== null && !Array.isArray(record.projects)) {
     for (const [path, hosts] of Object.entries(record.projects)) {
-      const valid = validHosts(hosts);
-      if (valid.length > 0) projects[path] = valid;
+      if (!isAbsolute(path)) continue;
+      const key = projectKey(path);
+      const merged = validHosts([...(projects[key] ?? []), ...(Array.isArray(hosts) ? hosts : [])]);
+      if (merged.length > 0) projects[key] = merged;
     }
   }
   return {
@@ -125,8 +127,10 @@ export class SandboxNetworkStore {
 
   async remove(scope: SandboxNetworkListScope, host: string, rawProject?: string): Promise<SandboxNetworkSettings> {
     const project = rawProject && projectKey(rawProject);
+    const checked = validateHostInput(host);
+    const target = checked.ok ? checked.host : host;
     await this.update(current =>
-      this.withList(current, scope, project, hosts => hosts.filter(entry => entry !== host))
+      this.withList(current, scope, project, hosts => hosts.filter(entry => entry !== target))
     );
     return this.settings();
   }
