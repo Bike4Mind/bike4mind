@@ -364,6 +364,44 @@ describe('orchestration contracts and role routing', () => {
       )
     ).toBe(false);
   });
+
+  it.each([
+    ['budget not admitted', {}, 'premium', false],
+    ['upgrade count at the cap', { automaticUpgrades: 1 }, 'premium', true],
+    ['role outside the policy', { contract: { ...task().contract, role: 'review' as const } }, 'premium', true],
+    ['model outside the policy', {}, 'unlisted', true],
+    ['not an escalation request', { state: { status: 'running' as const } }, 'premium', true],
+  ])('refuses an automatic upgrade when %s', (_name, override, model, admitted) => {
+    const policy = {
+      ...inheritancePolicy(),
+      escalation: {
+        mode: 'automatic' as const,
+        allowedModels: ['premium'],
+        allowedRoles: ['implementation' as const],
+        maxAutomaticUpgrades: 1 as const,
+      },
+    };
+    const pending = {
+      ...task(),
+      state: {
+        status: 'escalation-requested' as const,
+        decisionId: 'decision-1',
+        reason: 'Invalid assumption',
+        evidence: ['Focused test failed'],
+        requestedModelId: 'premium',
+      },
+      ...override,
+    } as WorkerTask;
+    expect(automaticUpgradeAllowed(pending, policy, model, admitted)).toBe(false);
+    expect(
+      automaticUpgradeAllowed(
+        pending,
+        { ...policy, escalation: { ...policy.escalation, mode: 'ask' } },
+        'premium',
+        true
+      )
+    ).toBe(false);
+  });
 });
 
 describe('decision requests in a blocked report', () => {

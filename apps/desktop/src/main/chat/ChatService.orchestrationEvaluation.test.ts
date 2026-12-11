@@ -1,0 +1,256 @@
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { PassThrough } from 'node:stream';
+import { randomUUID } from 'node:crypto';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { ChatModels } from '@bike4mind/common';
+import type { AuthService } from '../auth/AuthService';
+import { EVALUATION_LIMITS } from './evaluationBudget';
+import { evaluationConfigSchema } from './liveEvaluation';
+import { buildOrchestrationReport, serializeOrchestrationReport } from './orchestrationEvaluation/report';
+import { evaluationCells, runOrchestrationEvaluation, type Cell } from './orchestrationEvaluation/runner';
+import {
+  ORCHESTRATION_SUITE_V1,
+  orchestrationResultSchema,
+  type OrchestrationResult,
+} from './orchestrationEvaluation/suite';
+
+vi.mock('../git/hostGitArgs', async importOriginal =>
+  (await import('./plainFolderGit.testHelper')).skipGitOutsideRepositories(await importOriginal())
+);
+
+const worker = {
+  id: 'gpt-6.1-sol',
+  name: 'Worker fixture',
+  backend: 'openai',
+  pricing: { 200_000: { input: 0.000001, output: 0.000004 } },
+};
+const premium = { ...worker, id: ChatModels.CLAUDE_5_5_OPUS, name: 'Premium fixture', backend: 'anthropic' };
+const runId = randomUUID();
+const frame = (value: unknown) => `data: ${typeof value === 'string' ? value : JSON.stringify(value)}\n\n`;
+
+type Wire = { model: string; sessionId: string; messages: unknown[]; evaluation: { requestId: string } };
+
+function receipt(requestId: string, modelId: string) {
+  return {
+    version: 1,
+    requestId,
+    attemptId: requestId,
+    revision: 2,
+    status: 'complete',
+    modelId,
+    backend: modelId === premium.id ? 'anthropic' : 'openai',
+    pricingRevision: 'fixed-test-rates',
+    maxProviderUsd: 0.270336,
+    maxTokens: 1000,
+    providerUsd: 0.001,
+    inputTokens: 100,
+    outputTokens: 4,
+    maxInputTokens: 900,
+    maxOutputTokens: 100,
+    cacheWrite5mTokens: 0,
+    cacheWrite1hTokens: 0,
+    cacheReadTokens: 50,
+    reasoningTokens: 1,
+    provenance: 'provider-reported-usage/catalog-rates',
+    rates: [{ tier: 200_000, input: 0.000001, output: 0.000004, cacheRead: 0.000001 }],
+  };
+}
+
+/**
+ * A scripted server: arm A never writes, so every task fails;
+ * arms B and C write the task's reference solution on a session's first request.
+ */
+function scriptedServer(cells: readonly Cell[], spawn = false) {
+  // Each cold cell gets a fresh fixture directory, so the n-th new directory is the n-th cell.
+  const directories: string[] = [];
+  const receipts: ReturnType<typeof receipt>[] = [];
+  const wrote = new Set<string>();
+  const spawned = new Set<string>();
+  const limits = {
+    version: 1,
+    maxProviderUsd: EVALUATION_LIMITS.usd,
+    maxTokens: EVALUATION_LIMITS.totalTokens,
+    maxRequests: EVALUATION_LIMITS.requests,
+    modelIds: [premium.id, worker.id],
+  };
+  const snapshot = () => ({
+    version: 1,
+    limits,
+    revision: 1,
+    committedProviderUsd: 0,
+    committedTokens: 0,
+    committedRequests: receipts.length,
+    receipts,
+  });
+  const completions: Wire[] = [];
+  const axios = {
+    get: vi.fn(async () => ({ data: snapshot() })),
+    post: vi.fn(async (url: string, body: Wire) => {
+      if (url === '/api/v1/completion-runs')
+        return { data: { runId, createdAt: new Date().toISOString(), evaluation: snapshot() } };
+      completions.push(body);
+      receipts.push(receipt(body.evaluation.requestId, body.model));
+      const text = JSON.stringify(body.messages);
+      const stream = new PassThrough();
+      setTimeout(() => {
+        const directory = text.match(/Working directory[^\n]*?([^\s"\\]+\/project)/i)?.[1];
+        if (directory && !directories.includes(directory)) directories.push(directory);
+        const cell = directory ? cells[directories.indexOf(directory)] : undefined;
+        const task = ORCHESTRATION_SUITE_V1.tasks.find(candidate => candidate.id === cell?.task);
+        if (spawn && task && body.model === premium.id && !spawned.has(directory!)) {
+          spawned.add(directory!);
+          stream.write(
+            frame({
+              type: 'tool_use',
+              tools: [
+                {
+                  id: 'spawn-0',
+                  name: 'session_spawn',
+                  arguments: JSON.stringify({ prompt: task.prompt, title: task.id, contract: task.contract }),
+                },
+              ],
+            })
+          );
+        } else if (
+          directory &&
+          task &&
+          cell?.arm !== 'A' &&
+          (!spawn || body.model === worker.id) &&
+          !wrote.has(body.sessionId)
+        ) {
+          wrote.add(body.sessionId);
+          stream.write(
+            frame({
+              type: 'tool_use',
+              tools: Object.entries(task.referenceSolution).map(([path, content], index) => ({
+                id: `write-${index}`,
+                name: 'file_write',
+                arguments: JSON.stringify({ path: join(directory, path), content }),
+              })),
+            })
+          );
+        } else stream.write(frame({ type: 'content', text: 'Done.' }));
+        stream.end(frame('[DONE]'));
+      }, 5);
+      return { data: stream, status: 200 };
+    }),
+  };
+  const api = {
+    getAxiosInstance: () => axios,
+    get: async (url: string) =>
+      url === '/api/models'
+        ? {
+            models: [premium, worker].map(option => ({
+              ...option,
+              type: 'text',
+              contextWindow: 131072,
+              max_tokens: 2048,
+              supportsTools: true,
+            })),
+          }
+        : {},
+  };
+  const auth = {
+    getSessionBoundApiClient: () => api,
+    getState: () => ({ environment: { url: 'https://fixture.invalid' } }),
+  } as unknown as AuthService;
+  return { auth, completions };
+}
+
+const roots: string[] = [];
+afterEach(async () => {
+  for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true });
+});
+
+describe('orchestration evaluation on scripted responses', () => {
+  it('orchestrationDryRun: runs arms A/B/C over the whole suite and writes a sanitized report', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'b4m-orchestration-eval-'));
+    roots.push(root);
+    const config = evaluationConfigSchema.parse({
+      version: 1,
+      suite: 'orchestration',
+      orchestration: {
+        premiumModelId: premium.id,
+        workerModelId: worker.id,
+        temperatures: ['cold'],
+        spendCapUsd: EVALUATION_LIMITS.usd,
+        maxWorkers: 1,
+      },
+    });
+    const { auth, completions } = scriptedServer(evaluationCells(config.orchestration!, ORCHESTRATION_SUITE_V1.tasks));
+    await runOrchestrationEvaluation(auth, root, config, { quietMs: 50 });
+    const saved = JSON.parse(await readFile(join(root, 'results-orchestration.json'), 'utf8'));
+    expect(saved.status, JSON.stringify(saved).slice(0, 2000)).toBe('complete');
+    const results: OrchestrationResult[] = saved.results.map((result: unknown) =>
+      orchestrationResultSchema.parse(result)
+    );
+    const report = buildOrchestrationReport(results, {
+      command: 'controlled-cost-evaluation --dry-run --suite=orchestration',
+      config,
+    });
+    const out = process.env.B4M_ORCHESTRATION_DRY_RUN_OUT ?? join(tmpdir(), 'b4m-orchestration-dry-run');
+    await mkdir(out, { recursive: true });
+    const serialized = serializeOrchestrationReport(report);
+    await writeFile(join(out, 'report.json'), serialized);
+
+    const taskCount = ORCHESTRATION_SUITE_V1.tasks.length;
+    expect(report.cells.map(cell => cell.arm)).toEqual(['A', 'B', 'C']);
+    for (const cell of report.cells) {
+      expect(Object.values(cell.byType).reduce((n, row) => n + row.accepted + row.rejected + row.unresolved, 0)).toBe(
+        taskCount
+      );
+    }
+    const [a, b, c] = report.cells;
+    expect(a.accepted).toBe(0);
+    expect(a.workerCount).toBe(0);
+    expect(a.costPerAcceptedUsd).toBeNull();
+    expect(a.providerUsd).toBeGreaterThan(0);
+    expect(b.accepted).toBe(taskCount);
+    expect(c.accepted).toBe(taskCount);
+    // Every request reached the report, the failing arm's repairs included.
+    expect(report.cells.reduce((n, cell) => n + cell.attempts, 0)).toBe(completions.length);
+    expect(a.attempts).toBeGreaterThan(taskCount);
+    const unattributed = results.flatMap(r => r.attempts.filter(attempt => attempt.role === 'unattributed'));
+    expect(report.cells.reduce((n, cell) => n + cell.unattributed.length, 0)).toBe(unattributed.length);
+    expect(serialized).not.toContain(root);
+    expect(serialized).not.toContain(tmpdir());
+    for (const task of ORCHESTRATION_SUITE_V1.tasks) expect(serialized).not.toContain(task.prompt);
+    for (const body of completions) expect(serialized).not.toContain(body.sessionId);
+  }, 120_000);
+
+  it.each(['B', 'C'] as const)(
+    'routes arm %s worker turns to the arm policy model',
+    async arm => {
+      const root = await mkdtemp(join(tmpdir(), 'b4m-orchestration-route-'));
+      roots.push(root);
+      const config = evaluationConfigSchema.parse({
+        version: 1,
+        suite: 'orchestration',
+        orchestration: {
+          premiumModelId: premium.id,
+          workerModelId: worker.id,
+          orchestrationArms: [arm],
+          temperatures: ['cold'],
+          spendCapUsd: EVALUATION_LIMITS.usd,
+          maxWorkers: 1,
+        },
+      });
+      const cells = evaluationCells(config.orchestration!, ORCHESTRATION_SUITE_V1.tasks);
+      const { auth, completions } = scriptedServer(cells, true);
+      await runOrchestrationEvaluation(auth, root, config, { quietMs: 50 });
+      const saved = JSON.parse(await readFile(join(root, 'results-orchestration.json'), 'utf8'));
+      expect(saved.status).toBe('complete');
+      const report = buildOrchestrationReport(saved.results.map((r: unknown) => orchestrationResultSchema.parse(r)));
+      const expectedWorker = arm === 'C' ? worker.id : premium.id;
+      const workerRows = report.breakdown.filter(row => row.role === 'implementation');
+      expect(workerRows.length, JSON.stringify(report.breakdown)).toBeGreaterThan(0);
+      expect(workerRows.every(row => row.model === expectedWorker)).toBe(true);
+      expect(report.breakdown.filter(row => row.role === 'parent').every(row => row.model === premium.id)).toBe(true);
+      expect(report.cells[0].workerCount).toBeGreaterThan(0);
+      if (arm === 'B') expect(completions.every(body => body.model === premium.id)).toBe(true);
+    },
+    120_000
+  );
+});
