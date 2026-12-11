@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
 import { getThemeConfig } from '@client/app/utils/themes';
+import { useAccessToken } from '@client/app/hooks/useAccessToken';
 import LakePage from './LakePage';
 import type { LakePageTab, LakeSettingsSheetTab } from './lakePageSearch';
 
@@ -621,6 +622,35 @@ describe('LakePage digest deep link', () => {
     await waitFor(() => expect(onDigestHandled).toHaveBeenCalledTimes(1));
     expect(screen.queryByTestId('lake-page-digest-confirm')).toBeNull();
     expect(calledUrls()).not.toContain('/api/lake-digest/subscriptions');
+    expect(h.post).not.toHaveBeenCalled();
+  });
+
+  it('impersonation starting while the subscription read is in flight clears the param and never asks', async () => {
+    // The lake and subscription reads are both disabled while impersonating, so the session can only flip mid-flight.
+    let release: (value: unknown) => void = () => {};
+    const pending = new Promise(resolve => {
+      release = resolve;
+    });
+    h.get.mockImplementation((url: string, config?: { params?: { before?: string } }) =>
+      url === '/api/lake-digest/subscriptions' ? pending : routeGet(url, config)
+    );
+    const { onDigestHandled } = renderPage('knows', 'lake1', undefined, 'on');
+    await waitFor(() => expect(calledUrls()).toContain('/api/lake-digest/subscriptions'));
+    try {
+      act(() => useAccessToken.setState({ impersonating: true }));
+      await waitFor(() => expect(onDigestHandled).toHaveBeenCalledTimes(1));
+      await act(async () => release({ data: { data: [] } }));
+      expect(screen.queryByTestId('lake-page-digest-confirm')).toBeNull();
+      expect(h.post).not.toHaveBeenCalled();
+    } finally {
+      useAccessToken.setState({ impersonating: false });
+    }
+  });
+
+  it('on a built-in lake there is no modal, no subscribe, and the param is cleared', async () => {
+    const { onDigestHandled } = renderPage(undefined, 'builtin1', undefined, 'on');
+    await waitFor(() => expect(onDigestHandled).toHaveBeenCalledTimes(1));
+    expect(screen.queryByTestId('lake-page-digest-confirm')).toBeNull();
     expect(h.post).not.toHaveBeenCalled();
   });
 });
