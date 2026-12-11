@@ -3,7 +3,7 @@ import type { Request } from 'express';
 
 const h = vi.hoisted(() => ({
   resolve: vi.fn(),
-  isApiKeyAccessAllowed: vi.fn(async () => true),
+  resolveApiKeyAccessTier: vi.fn(async (): Promise<'full' | 'nonSpending' | 'none'> => 'full'),
   resolveUntrustedKeyLimits: vi.fn(async (_u: unknown, key: { rateLimit: unknown }) => ({
     rateLimit: key.rateLimit,
     ownerUntrusted: false,
@@ -16,7 +16,7 @@ vi.mock('@server/auth/mcpConnector/accessToken', () => ({
 }));
 vi.mock('@bike4mind/server-utils/utils/apiKeyAccessGate', () => ({
   API_KEY_ACCESS_DENIED_MESSAGE: 'denied',
-  isApiKeyAccessAllowed: h.isApiKeyAccessAllowed,
+  resolveApiKeyAccessTier: h.resolveApiKeyAccessTier,
 }));
 vi.mock('@bike4mind/server-utils/utils/apiKeyTrust', () => ({
   resolveUntrustedKeyLimits: h.resolveUntrustedKeyLimits,
@@ -59,6 +59,7 @@ const run = async (
 describe('connectorGrantAuth', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    (h.resolveApiKeyAccessTier as Mock).mockResolvedValue('full');
     (h.resolve as Mock).mockResolvedValue({ ok: true, grant: grant() });
   });
 
@@ -125,7 +126,7 @@ describe('connectorGrantAuth', () => {
   });
 
   it('applies the API-access setting the key path applies', async () => {
-    (h.isApiKeyAccessAllowed as Mock).mockResolvedValueOnce(false);
+    (h.resolveApiKeyAccessTier as Mock).mockResolvedValueOnce('none');
     const result = await run(
       connectorGrantAuth({ requiredScopes: [ApiKeyScope.ME_READ], acceptConnectorTokens: true }),
       request(`Bearer ${TOKEN}`)
@@ -136,9 +137,9 @@ describe('connectorGrantAuth', () => {
   it('checks access and trust as a personal (User-billed) key with the MCP rate limits', async () => {
     const req = request(`Bearer ${TOKEN}`);
     await run(connectorGrantAuth({ requiredScopes: [ApiKeyScope.ME_READ], acceptConnectorTokens: true }), req);
-    expect(h.isApiKeyAccessAllowed).toHaveBeenCalledWith(
+    expect(h.resolveApiKeyAccessTier).toHaveBeenCalledWith(
       expect.objectContaining({ id: 'u1' }),
-      { billingOwnerType: 'User' },
+      { billingOwnerType: 'User', explicitScopeOnly: true },
       req
     );
     expect(h.resolveUntrustedKeyLimits).toHaveBeenCalledWith(
@@ -146,5 +147,64 @@ describe('connectorGrantAuth', () => {
       { rateLimit: { ...MCP_CONNECTOR_RATE_LIMIT }, billingOwnerType: 'User' },
       req
     );
+  });
+
+  describe('without paid standing', () => {
+    beforeEach(() => {
+      (h.resolveApiKeyAccessTier as Mock).mockResolvedValue('nonSpending');
+      (h.resolve as Mock).mockResolvedValue({
+        ok: true,
+        grant: { ...grant(), scopes: [ApiKeyScope.ME_READ, ApiKeyScope.AI_CHAT] },
+      });
+    });
+
+    it('narrows the grant to its non-spending scopes at request time', async () => {
+      const req = request(`Bearer ${TOKEN}`);
+      const result = await run(
+        connectorGrantAuth({ requiredScopes: [ApiKeyScope.ME_READ], acceptConnectorTokens: true }),
+        req
+      );
+      expect(result).toEqual({ nexted: true });
+      expect(req.apiKeyInfo?.scopes).toEqual([ApiKeyScope.ME_READ]);
+      expect(req.apiKeyInfo?.exposureCeiling).toBe('private');
+    });
+
+    it('refuses a credit-spending route even when the grant holds a non-spending scope it accepts', async () => {
+      const result = await run(
+        connectorGrantAuth({ requiredScopes: [ApiKeyScope.ME_READ], spendsCredits: true, acceptConnectorTokens: true }),
+        request(`Bearer ${TOKEN}`)
+      );
+      expect(result.error).toBeInstanceOf(ForbiddenError);
+      expect((result.error as Error).message).toContain('requires an active paid subscription');
+    });
+
+    it('refuses a route that needs a scope the grant lost, with the paid-scope message', async () => {
+      const result = await run(
+        connectorGrantAuth({ requiredScopes: [ApiKeyScope.AI_CHAT], acceptConnectorTokens: true }),
+        request(`Bearer ${TOKEN}`)
+      );
+      expect(result.error).toBeInstanceOf(ForbiddenError);
+      expect((result.error as Error).message).toContain('require an active paid subscription');
+      expect((result.error as Error).message).toContain(ApiKeyScope.AI_CHAT);
+    });
+  });
+
+  it('admits a paid owner grant on a credit-spending route', async () => {
+    const req = request(`Bearer ${TOKEN}`);
+    const result = await run(
+      connectorGrantAuth({ requiredScopes: [ApiKeyScope.ME_READ], spendsCredits: true, acceptConnectorTokens: true }),
+      req
+    );
+    expect(result).toEqual({ nexted: true });
+  });
+
+  it('leaves a paid owner grant untouched, spending scopes included', async () => {
+    (h.resolve as Mock).mockResolvedValue({
+      ok: true,
+      grant: { ...grant(), scopes: [ApiKeyScope.ME_READ, ApiKeyScope.AI_CHAT] },
+    });
+    const req = request(`Bearer ${TOKEN}`);
+    await run(connectorGrantAuth({ requiredScopes: [ApiKeyScope.AI_CHAT], acceptConnectorTokens: true }), req);
+    expect(req.apiKeyInfo?.scopes).toEqual([ApiKeyScope.ME_READ, ApiKeyScope.AI_CHAT]);
   });
 });
