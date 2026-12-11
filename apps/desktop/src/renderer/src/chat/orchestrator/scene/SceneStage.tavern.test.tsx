@@ -150,13 +150,13 @@ describe('TavernView', () => {
     const lead = personas.get('lead')?.label ?? '';
     const helper = personas.get('helper')?.label ?? '';
     expect(el('orchestrator-tavern-agent-helper').getAttribute('title')).toBe(
-      `${helper}: ${personas.get('helper')?.shortTitle} \u00B7 via ${lead}`
+      `${helper}: ${personas.get('helper')?.shortTitle} \u00B7 via ${lead}\nModel: m`
     );
     expect(el('orchestrator-tavern-agent-helper').getAttribute('aria-label')).toBe(
       `${helper}: Check the helpers \u00B7 via ${lead}: Working`
     );
     expect(el('orchestrator-tavern-name-helper').textContent).toBe(helper);
-    expect(el('orchestrator-tavern-agent-lead').getAttribute('title')).toBe(`${lead}: Lead the audit`);
+    expect(el('orchestrator-tavern-agent-lead').getAttribute('title')).toBe(`${lead}: Lead the audit\nModel: m`);
     expect(el('orchestrator-tavern-agent-lead').getAttribute('aria-label')).toBe(`${lead}: Lead the audit: Working`);
     expect(el('orchestrator-tavern-name-lead').textContent, 'the persona, not the title, on the plate').toBe(lead);
   });
@@ -168,7 +168,7 @@ describe('TavernView', () => {
     ];
     await renderTavern(agents);
     const label = assignPersonas(agents).get('a')?.label ?? '';
-    expect(el('orchestrator-tavern-agent-a').getAttribute('title')).toBe(`${label}: unused files`);
+    expect(el('orchestrator-tavern-agent-a').getAttribute('title')).toBe(`${label}: unused files\nModel: m`);
     expect(el('orchestrator-tavern-agent-a').getAttribute('aria-label')).toBe(
       `${label}: Desktop audit: unused files: Working`
     );

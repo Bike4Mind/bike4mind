@@ -13,13 +13,12 @@ packages:
   # pre-commit), cleared locally by `pnpm lockfile:restore`. See CONTRIBUTING.md
   # "Premium overlays and the tracked lockfile".
   - packages/premium/*
-  # cc-bridge ships nested inside the tavern overlay; surface it as a workspace
-  # member so its workspace:* deps link whenever the overlay is present.
+  # cc-bridge ships nested inside an overlay; surface it as a workspace member so its
+  # workspace:* deps link whenever the overlay is present.
   - packages/premium/*/cc-bridge
-  # OptiHashi solver engine + its compute container ship nested inside the OptiHashi
-  # overlay (M-engine); surface them as workspace members so @bike4mind/optihashi-engine and
-  # @bike4mind/optihashi-engine-container link whenever the overlay is present. Absent in the
-  # open-core fork (no overlay), where nothing references them.
+  # A solver engine + its compute container ship nested inside an overlay; surface them as
+  # workspace members so their workspace:* deps link whenever the overlay is present. Absent
+  # in the open-core fork (no overlay), where nothing references them.
   - packages/premium/*/engine
   - packages/premium/*/engine-container
   - b4m-core/*

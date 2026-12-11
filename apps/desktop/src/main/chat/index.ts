@@ -1,5 +1,8 @@
 import { registerOrchestrationIpc } from './orchestrationIpc';
 import { registerShellSandboxIpc } from './shellSandboxIpc';
+import { registerSandboxNetworkIpc } from './sandboxNetworkIpc';
+import { parseVersion } from '@shared/semver';
+import { currentVersion } from '../appVersion';
 import { createStudioDiagnostics } from './studio/StudioDiagnostics';
 import { registerStudio } from './studio/registerStudio';
 import { homedir } from 'node:os';
@@ -362,6 +365,7 @@ export function registerChat(
     homeDirectory: app.getPath('home'),
     appName: app.getName(),
     platform: process.platform,
+    prerelease: (parseVersion(currentVersion())?.prerelease.length ?? 0) > 0,
   };
   const userData = environment.dataDirectory;
   const capabilityLedger = new CapabilityLedger(join(userData, 'capability-ledger.json'));
@@ -816,6 +820,7 @@ export function registerChat(
     runtime.turnExtensions.record(extensions)
   );
   registerShellSandboxIpc(ipcMain, runtime.shellSandbox);
+  registerSandboxNetworkIpc(ipcMain, runtime.sandboxNetwork);
   registerModelSettingsIpc(ipcMain, modelSettings, {
     offer: (modelId, draftTokens) => local.loadOffer(modelId, draftTokens),
     changed: modelSettingsChanged({

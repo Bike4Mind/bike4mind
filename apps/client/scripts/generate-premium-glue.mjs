@@ -36,6 +36,7 @@
  *   premiumSlackInteractiveActions.generated.ts - Slack interactive action handlers
  *   premiumWorkspaceSessionSettings.generated.ts - session fields owned per workspace
  *   premiumWorkspaceDeniedTools.generated.ts - tools denied per workspace
+ *   premiumHighRiskTools.generated.ts - tools the Skill Market scan holds for review
  *   premiumWorkspaceSurfaces.generated.ts - the registered workspace table
  *   premiumEntitlementGrants.generated.ts - entitlement registry rows
  *   premiumApiKeyScopes.generated.ts - contributed API-key scopes
@@ -976,6 +977,93 @@ function generateToolStringMap(packages, { key, file, typeName, exportName }) {
   const body = entries.length === 0 ? '{}' : `{\n${entries.join('\n')}\n}`;
 
   writeFile(outPath, `${GENERATED_BANNER}\n${typeImport}\n\nexport const ${exportName}: ${typeName} = ${body};\n`);
+}
+
+// --- Generate system prompt categories ---
+
+// Admin system prompt categories (b4mContributions.systemPromptCategories, `{ "<value>": "Label" }`),
+// registered by server-utils' lib/systemPrompts/registerContributedSystemPromptCategories.ts. The value
+// and label rules must stay in sync with registerSystemPromptCategories in @bike4mind/common, which
+// also skips a value a core category already uses (not checked here: a package may still contribute
+// one while core lists it).
+const SYSTEM_PROMPT_CATEGORY_VALUE_RE = /^[a-z][a-z0-9_]{0,63}$/;
+const SYSTEM_PROMPT_CATEGORY_LABEL_MAX = 60;
+// GRANT_LABEL_RE plus no format characters (bidi overrides included) other than the zero-width joiners.
+const SYSTEM_PROMPT_CATEGORY_LABEL_RE =
+  /^[^\s\p{Cc}\p{Zl}\p{Zp}](?:[^\p{Cc}\p{Zl}\p{Zp}]*[^\s\p{Cc}\p{Zl}\p{Zp}])?$/u;
+const SYSTEM_PROMPT_CATEGORY_LABEL_FORMAT_CHAR_RE = /(?![\u200C\u200D])\p{Cf}/u;
+
+function generateSystemPromptCategories(packages) {
+  const outPath = join(SERVER_UTILS_GENERATED_DIR, 'premiumSystemPromptCategories.generated.ts');
+  const typeImport = `import type { SystemPromptCategoryContribution } from '@bike4mind/common';`;
+  const fail = (pkg, detail) => {
+    throw new Error(`[codegen] invalid systemPromptCategories from package "${pkg.name}": ${detail}`);
+  };
+
+  // value -> { label, from }
+  const merged = new Map();
+  for (const pkg of packages) {
+    const declared = pkg.contributions.systemPromptCategories;
+    if (declared === undefined) continue;
+    if (!isPlainObject(declared)) fail(pkg, `expected an object of value -> label, got ${JSON.stringify(declared)}`);
+    for (const [value, label] of Object.entries(declared)) {
+      if (!SYSTEM_PROMPT_CATEGORY_VALUE_RE.test(value) || RESERVED_OBJECT_KEYS.has(value)) {
+        fail(pkg, `value ${JSON.stringify(value)} must match ${SYSTEM_PROMPT_CATEGORY_VALUE_RE}`);
+      }
+      if (
+        typeof label !== 'string' ||
+        label.length > SYSTEM_PROMPT_CATEGORY_LABEL_MAX ||
+        !SYSTEM_PROMPT_CATEGORY_LABEL_RE.test(label) ||
+        SYSTEM_PROMPT_CATEGORY_LABEL_FORMAT_CHAR_RE.test(label)
+      ) {
+        fail(
+          pkg,
+          `label for "${value}" ${JSON.stringify(label)} must be one trimmed line of at most ` +
+            `${SYSTEM_PROMPT_CATEGORY_LABEL_MAX} characters`
+        );
+      }
+      const prior = merged.get(value);
+      if (prior && prior.label !== label) {
+        throw new Error(
+          `[codegen] systemPromptCategories names "${value}" differently in packages "${prior.from}" and ` +
+            `"${pkg.name}"; declare its label in one.`
+        );
+      }
+      if (!prior) merged.set(value, { label, from: pkg.name });
+    }
+  }
+
+  const rows = [...merged].map(([value, { label }]) => ({ value, label }));
+  writeFile(
+    outPath,
+    `${GENERATED_BANNER}\n${typeImport}\n\nexport const premiumSystemPromptCategories: readonly SystemPromptCategoryContribution[] = ${JSON.stringify(rows, null, 2)};\n`
+  );
+}
+
+// Tools the Skill Market scan holds for human review (b4mContributions.highRiskTools), added to
+// DEFAULT_HIGH_RISK_TOOLS by registerHighRiskTools in apps/client/server/skillMarket/scanRules.ts,
+// which also drops a name outside the known tool catalog. Pure data like the labels above.
+function generateHighRiskTools(packages) {
+  const outPath = join(SERVER_UTILS_GENERATED_DIR, 'premiumHighRiskTools.generated.ts');
+  const fail = (pkg, detail) => {
+    throw new Error(`[codegen] invalid highRiskTools from package "${pkg.name}": ${detail}`);
+  };
+  const names = new Set();
+  for (const pkg of packages) {
+    const declared = pkg.contributions.highRiskTools;
+    if (declared === undefined) continue;
+    if (!Array.isArray(declared)) fail(pkg, `expected an array of tool names, got ${JSON.stringify(declared)}`);
+    for (const name of declared) {
+      if (typeof name !== 'string' || !TOOL_ID_RE.test(name)) {
+        fail(pkg, `tool name ${JSON.stringify(name)} must match ${TOOL_ID_RE}`);
+      }
+      names.add(name);
+    }
+  }
+  writeFile(
+    outPath,
+    `${GENERATED_BANNER}\nexport const premiumHighRiskTools: readonly string[] = ${JSON.stringify([...names], null, 2)};\n`
+  );
 }
 
 // --- Generate entitlement grants ---
@@ -2897,6 +2985,8 @@ generateWorkspaceDeniedTools(packages);
 generateWorkspaceSurfaces(packages);
 generateToolDisplayLabels(packages);
 generateToolRunningCopy(packages);
+generateSystemPromptCategories(packages);
+generateHighRiskTools(packages);
 generateEntitlementGrants(packages);
 generateApiKeyScopes(packages);
 generateMcpTools(packages);

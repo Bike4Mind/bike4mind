@@ -9,6 +9,7 @@ import { guardForm, isWithin, realpathNearest, resolveWithinRoots, withinGuarded
 import {
   inUngrantedDistro,
   scanShell,
+  scanUnchecked,
   SYSTEM_DISTRO,
   UNNAMED_DISTRO,
   WSL_MANAGEMENT,
@@ -33,6 +34,16 @@ import {
   type SandboxedCommand,
 } from './sandbox';
 import { folderReaches, namesSettingsPlace, shellReachesProtected } from '../permissions/rules';
+import {
+  isClaudeFolderPath,
+  isConfigFolder,
+  isProjectSettingsPath,
+  placeForm,
+  protectedPlaceAt,
+  splitRoots,
+  treeReachesProtected,
+  type ProtectedRoot,
+} from '../permissions/protectedPlaces';
 import type { ApprovalReasonCode, SandboxRoute } from '../permissions/approvalReasons';
 import type { Effect } from '../permissions/decide';
 import { effectOfCode, guardBesideEffects } from '../permissions/decideInputs';
@@ -42,7 +53,9 @@ import { shellEffectReasons } from '../permissions/shellEffects';
 import { commandShape, SHAPE_PLACEHOLDER } from './commandShape';
 import { impliedPushBranch } from './ownRepository';
 import {
+  agentCliOnly,
   gitUnread,
+  networkNeed,
   networkReason,
   rememberSandboxPlan,
   guardOffered,
@@ -50,12 +63,13 @@ import {
   requestsUnsandboxed,
   sandboxPlanFor,
   SANDBOX_DESCRIPTION,
-  sandboxFailureNote,
   sandboxOffered,
   takeSandboxPlan,
   UNSANDBOXED_PROPERTIES,
   UNSANDBOXED_REASON_INPUT,
 } from './sandboxRouting';
+import { watchDenials, type DenialWatch } from './sandboxDenials';
+import { sandboxRunNote } from './sandboxRunNote';
 import { shownPath, wslLocation } from '../../wsl/wslPath';
 import {
   MAX_TOOL_OUTPUT_CHARS,
@@ -409,14 +423,13 @@ export async function resolveCwd(
   return roots[0];
 }
 
-const CLAUDE_FOLDER = /[\\/]\.claude[\\/]*$/i;
-const CLAUDE_SETTINGS_NAME = /[\\/]\.claude[\\/]settings[^\\/]*$/i;
-
 /** Whether a folder the scan reaches whole holds or lies in one of `guarded`. */
-function foldersReach(scan: ShellScan, guarded: readonly string[]): boolean {
+function foldersReach(scan: ShellScan, guarded: readonly string[], configRoots: readonly string[] = []): boolean {
   const roots = guarded.map(path => guardForm(path));
+  const configs = configRoots.map(path => placeForm(path));
   const reached = (folder: string, dotless: boolean): boolean =>
-    roots.some(root => folderReaches(guardForm(folder), root, dotless));
+    roots.some(root => folderReaches(guardForm(folder), root, dotless)) ||
+    configs.some(config => treeReachesProtected(config, placeForm(folder), dotless));
   return (
     [...(scan.globFolders ?? []), ...scan.writtenTrees].some(folder => reached(folder, false)) ||
     (scan.dotlessGlobFolders ?? []).some(folder => reached(folder, true))
@@ -424,29 +437,48 @@ function foldersReach(scan: ShellScan, guarded: readonly string[]): boolean {
 }
 
 /**
- * Whether a scanned command reaches a protected location: the app's own folders, a path the file tools
- * refuse to write (sandbox.ts `protectionFor`), a write that replaces a whole `.claude` folder, or anything
- * the permission rules' protected floor refuses (rules.ts `shellReachesProtected`). As with the file tools,
- * a script that only reads may read project settings unasked.
+ * Whether a scanned command reaches a protected location: the app's own folders, a place of the protected-places
+ * table in a Claude config folder, a path the file tools refuse to write (sandbox.ts `protectionFor`), a write
+ * that replaces a whole `.claude` folder, or anything the permission rules' protected floor refuses (rules.ts
+ * `shellReachesProtected`). As with the file tools, a script that only reads may read project settings unasked.
  */
 function reachesProtected(
   command: string,
   scan: ShellScan,
   protectedPaths: readonly string[],
-  permissionPaths: readonly string[],
+  permissionRoots: readonly ProtectedRoot[],
   spellings: GuardSpellings
 ): boolean {
-  const named = [...(scan.paths ?? []), ...scan.writes].filter(
-    path => !scan.readOnly || !CLAUDE_SETTINGS_NAME.test(path)
-  );
-  const guarded = [...protectedPaths, ...permissionPaths];
+  const named = [...(scan.paths ?? []), ...scan.writes].filter(path => !scan.readOnly || !isProjectSettingsPath(path));
+  const { trees, configFolders } = splitRoots(permissionRoots);
+  const guarded = [...protectedPaths, ...trees];
+  const configs = configFolders.map(placeForm);
+  const inConfigFolder = (path: string): boolean =>
+    configs.some(config => protectedPlaceAt(config, placeForm(path)) !== undefined);
   // The scan names a `.claude` folder itself when a write reaches it whole (`cp x .claude`, `find . -delete`).
   const replaced = [...scan.writes, ...scan.writtenTrees, ...(scan.readOnly ? [] : (scan.paths ?? []))];
   return (
-    named.some(path => withinGuarded(guarded, [path]) || protectionFor([path], 'write', spellings) !== undefined) ||
-    replaced.some(path => CLAUDE_FOLDER.test(path)) ||
-    foldersReach(scan, guarded) ||
-    shellReachesProtected({ script: command, ...scan, paths: named }, guarded)
+    named.some(
+      path =>
+        withinGuarded(guarded, [path]) ||
+        inConfigFolder(path) ||
+        protectionFor([path], 'write', spellings) !== undefined
+    ) ||
+    replaced.some(
+      path => isClaudeFolderPath(path) || configs.some(config => isConfigFolder(config, placeForm(path)))
+    ) ||
+    foldersReach(scan, guarded, configFolders) ||
+    shellReachesProtected({ script: command, ...scan, paths: named, followed: !scanUnfollowed(scan) }, permissionRoots)
+  );
+}
+
+/** Whether the scan could not read some part of the command, so what it names is not all it can reach. */
+function scanUnfollowed(scan: ShellScan): boolean {
+  return (
+    scan.unread === true ||
+    scan.unreadScript === true ||
+    scan.unreadCode === true ||
+    scan.commands.some(entry => entry.unread || entry.gitUnlisted)
   );
 }
 
@@ -626,12 +658,15 @@ export async function shellApproval(
   // Recorded whether or not the sandbox setting is on, so nesting routing can be counted.
   const sandboxRoute: SandboxRoute | undefined =
     nesting !== null ? 'nesting' : needsNetwork ? (signingRisk ? 'signing' : 'network') : undefined;
+  // Classification only (design 4.6): launches are wired in a later step, so this changes no routing.
+  const networkProxyable = needsNetwork && !signingRisk && nesting === null && networkNeed(scan) === 'proxyable';
   const planned = {
     offered,
     guardable,
     leaves: escape,
     routedOut: needsNetwork,
     nesting: nesting !== null,
+    engineOnly: agentCliOnly(scan, command),
   };
   rememberSandboxPlan(planKey, sandboxPlanFor(planned));
   // Whether the sandbox settles what the scan could not follow.
@@ -641,7 +676,7 @@ export async function shellApproval(
   for (const written of scan.writes) await recordSessionWrite(context, written);
   for (const tree of scan.writtenTrees) await recordSessionTreeWrite(context, tree);
   let scriptCheckFailed = false;
-  const script = await sessionScriptRun(command, startDirectory, context.sessionId).catch(() => {
+  const script = await sessionScriptRun(command, startDirectory, context.sessionId, scan.writes).catch(() => {
     scriptCheckFailed = true;
     return null;
   });
@@ -680,12 +715,10 @@ export async function shellApproval(
     (scan.unread === true && !scan.commands.some(entry => entry.refsMovedOnly)) ||
     scan.commands.some(entry => entry.unread && !entry.refsMovedOnly);
   const opaque = gitUnlisted.length > 0 || unfollowable;
-  const unchecked =
-    scan.unread === true ||
-    scan.unreadScript === true ||
-    scan.commands.some(entry => entry.unread || entry.gitUnlisted);
+  const unchecked = scanUnchecked(scan);
   // The scan cannot rule out a protected write in what it cannot follow, but the command's own words can name one.
-  const uncheckedSettingsWrite = unchecked && !scan.readOnly && namesSettingsPlace(command);
+  const unfollowed = unchecked || unfollowable || scanUnfollowed(scan);
+  const uncheckedSettingsWrite = unfollowed && !scan.readOnly && namesSettingsPlace(command);
   const runsSessionCode = !!script || scriptCheckFailed;
   const partsAsk = parts.some(ask => ask !== undefined && ask.mode !== 'ask');
   const skillRead =
@@ -797,6 +830,14 @@ export async function shellApproval(
     ...(gitUnlisted.length > 0
       ? [
           shellReason('git-unlisted', `Runs git in a form Desktop does not list as safe (${gitUnlisted.join(', ')}).`, {
+            auto: true,
+            full: true,
+          }),
+        ]
+      : []),
+    ...(scan.argumentsAfterRedirect
+      ? [
+          shellReason('redirect-arguments', 'Has arguments written after a redirect, so Desktop asks each time.', {
             auto: true,
             full: true,
           }),
@@ -977,6 +1018,7 @@ export async function shellApproval(
     ...(scriptCheckFailed || signingRisk || escape ? { allowOnce: true as const } : {}),
     ...(offered ? { sandboxed } : {}),
     ...(sandboxRoute ? { sandboxRoute } : {}),
+    ...(networkProxyable ? { networkProxyable: true as const } : {}),
     ...(byPart ? { byPart: true as const } : {}),
     ...(byPartWithRules ? { byPartWithRules: true as const } : {}),
     always: {
@@ -1008,6 +1050,7 @@ export async function shellApproval(
       ...(scan.dotlessGlobFolders ? { dotlessGlobFolders: scan.dotlessGlobFolders } : {}),
       writes: scan.writes,
       writtenTrees: scan.writtenTrees,
+      ...(unfollowed ? {} : { followed: true as const }),
       ungranted: unreachable,
     },
   };
@@ -1026,8 +1069,8 @@ type ShellReason = {
 /**
  * The effects of a shell call, per sub-command and for the call as a whole (permissions/decide.ts).
  * A reason a sub-command's own words give is that sub-command's; a part's `.env` ask is a secret read
- * there; the rest of the reasons that stop a mode hold for the call. Must stay in step with what
- * `partsFromPrompt` (permissions/decideInputs.ts) reads back from the codes.
+ * there; the rest of the reasons that stop a mode hold for the call. `effectOfCode`
+ * (permissions/decideInputs.ts) gives the effect of each code.
  */
 function shellEffects(
   reasonList: readonly ShellReason[],
@@ -1291,12 +1334,15 @@ export const bashExecute: ToolDefinition = {
     );
     const launch = await launchCommand(command, context.roots, context.protectedPaths ?? [], cwd, {
       sandboxed: plan === 'full',
-      guarded: plan === 'guard',
+      guarded: plan === 'guard' || plan === 'guard-engine',
+      ...(plan === 'guard-engine' ? { engineState: true } : {}),
     });
     const startedAt = new Date().toISOString();
     let moved = false;
+    let denialWatch: DenialWatch | null = null;
     try {
       const env = await commandEnv(launch);
+      denialWatch = launch.denialTag ? await watchDenials(launch.denialTag) : null;
       const outcome = await runCommand(launch, cwd, env, timeoutMs, context.signal, {
         ...bashExecuteRunOptions,
         ...movableOptions(context, { command, cwd, startedAt, launch }),
@@ -1308,9 +1354,12 @@ export const bashExecute: ToolDefinition = {
         return formatMoved(command, cwd, outcome.movedToBackground);
       }
       const formatted = formatOutcome(command, cwd, timeoutMs, outcome);
-      const note = launch.sandboxed ? sandboxFailureNote(outcome) : null;
+      const note = launch.sandboxed
+        ? await sandboxRunNote(outcome, denialWatch, { chatId: context.sessionId, command, cwd })
+        : null;
       return capOutputMiddle(note ? `${formatted}\n\n${note}` : formatted);
     } finally {
+      denialWatch?.release();
       // The background registry owns the launch once it has the child, and runs this cleanup
       // itself when the command finally ends.
       if (!moved) await launch.cleanup();

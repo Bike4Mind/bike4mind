@@ -185,7 +185,7 @@ fun AppRoot(
 
         @Composable
         fun Sessions() = ScreenScope(key = Screen.Sessions(graph)) {
-            SessionListScreen(
+            SessionListRoute(
                 graph = graph,
                 onOpen = { if (it != startedChatShown(openChat, startedChat)) showChat(it) },
                 onNewChat = {

@@ -602,6 +602,64 @@ describe('ShadowDetectionsTab', () => {
     expect(screen.getByText('No conclusive verdicts yet')).toBeTruthy();
   });
 
+  it('renders a policy v3 signup burst strip beside v1', () => {
+    m.useShadowDetections.mockReturnValue(
+      queryResult(
+        list({
+          data: [
+            detection({
+              policyVersion: 3,
+              signals: [
+                { key: 'ipSignups', label: 'Self-serve signups from this IP', observed: 2, threshold: 1 },
+                { key: 'sharedEgress', label: 'Shared-egress network (carrier)', observed: 1, threshold: null },
+              ],
+            }),
+          ],
+          summary: [summaryRow(), summaryRow({ policyVersion: 3, recorded: 1 })],
+        })
+      )
+    );
+    renderTab();
+    expect(screen.getByTestId('shadow-detection-summary-signupNetworkBurst-v1')).toBeTruthy();
+    expect(screen.getByTestId('shadow-detection-summary-signupNetworkBurst-v3')).toBeTruthy();
+  });
+
+  it('names the corroborating signal on v3 signup burst rows and leaves v2 rows unchanged', () => {
+    const BLOCKED_ID = 'dddddddddddddddddddddddd';
+    const LOCKSTEP_ID = 'eeeeeeeeeeeeeeeeeeeeeeee';
+    const V2_ID = 'ffffffffffffffffffffffff';
+    const ipSignups = { key: 'ipSignups', label: 'Self-serve signups from this IP', observed: 2, threshold: 1 };
+    const carrier = { key: 'sharedEgress', label: 'Shared-egress network (carrier)', observed: 1, threshold: null };
+    const corroboration = (key: string) => ({ key, label: `${key} (1 yes)`, observed: 1, threshold: null });
+    m.useShadowDetections.mockReturnValue(
+      queryResult(
+        list({
+          data: [
+            detection({
+              id: BLOCKED_ID,
+              policyVersion: 3,
+              signals: [ipSignups, corroboration('siblingBlocked'), carrier],
+            }),
+            detection({
+              id: LOCKSTEP_ID,
+              policyVersion: 3,
+              signals: [ipSignups, corroboration('siblingLockstep'), carrier],
+            }),
+            detection({ id: V2_ID, policyVersion: 2, signals: [ipSignups, corroboration('sharedJa4')] }),
+          ],
+        })
+      )
+    );
+    renderTab();
+    expect(screen.getByTestId(`shadow-detection-corroboration-${BLOCKED_ID}`).textContent).toBe(
+      'Corroborated by: an earlier signup on this IP is banned, suspended or dispute-locked'
+    );
+    expect(screen.getByTestId(`shadow-detection-corroboration-${LOCKSTEP_ID}`).textContent).toBe(
+      'Corroborated by: signed up within minutes of an earlier signup on this IP'
+    );
+    expect(screen.queryByTestId(`shadow-detection-corroboration-${V2_ID}`)).toBeNull();
+  });
+
   it('shows the empty state for the unreviewed filter', () => {
     m.useShadowDetections.mockReturnValue(queryResult(list({ data: [], summary: [] })));
     renderTab();

@@ -88,6 +88,13 @@ const specProjects: readonly SpecProject[] = [
     testMatch: /(?:^|\/)chat-history\.spec\.ts$/,
     auth: './e2e/.auth/chat-history-user.json',
   },
+  // One cheap Haiku prompt per tool; the tools reach live providers (web, weather, Wolfram, FMP).
+  {
+    name: 'chat-tools',
+    setupMatch: /(?:^|\/)chat-tools\.setup\.ts$/,
+    testMatch: /(?:^|\/)chat-tools\.spec\.ts$/,
+    auth: './e2e/.auth/chat-tools-user.json',
+  },
   {
     name: 'data-lake',
     setupMatch: /(?:^|\/)data-lake\.setup\.ts$/,

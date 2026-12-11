@@ -1,5 +1,11 @@
 # @bike4mind/cli
 
+## 5.5.2
+
+### Patch Changes
+
+- [#10078](https://github.com/Bike4Mind/bike4mind/pull/10078) [`84bf4ff`](https://github.com/Bike4Mind/bike4mind/commit/84bf4ffd26680662dffd93f6b8de4efa3f340194) Thanks [@cleffrem-dev](https://github.com/cleffrem-dev)! - move product scope and entitlement rows out of core
+
 ## 5.5.1
 
 ### Patch Changes

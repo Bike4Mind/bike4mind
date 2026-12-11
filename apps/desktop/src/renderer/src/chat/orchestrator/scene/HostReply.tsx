@@ -1,13 +1,9 @@
 import Box from '@mui/joy/Box';
+import type { DialogueLook } from './dialogueTokens';
 import type { SceneDefinition } from './sceneDefinition';
 
-const PARCHMENT = 'rgba(255, 250, 240, 0.96)';
-const INK = '#2a1d10';
-const WOOD = '#6b4523';
-const WOOD_DARK = '#4a2e14';
-
 /** A border of whole pixels with notched corners, the pixel-art way, plus a hard drop shadow; no radius. */
-const pixelFrame = (width: number) =>
+const pixelFrame = (width: number, INK: string) =>
   [
     `0 -${width}px 0 0 ${INK}`,
     `0 ${width}px 0 0 ${INK}`,
@@ -16,44 +12,12 @@ const pixelFrame = (width: number) =>
     `${width * 2}px ${width * 3}px 0 0 rgba(0, 0, 0, 0.3)`,
   ].join(', ');
 
-const SEND_TEXT = '#fbe9c8';
-const inkTint = (alpha: number) => `rgba(42, 29, 16, ${alpha})`;
-
-/**
- * Joy reads every variant colour through a `--variant-*` var before the theme's palette, so setting
- * them on parchment gives its controls ink-on-parchment rest, hover, press and disabled states in both
- * colour schemes. The focus ring is the theme's `palette-focusVisible`, retinted to wood the same way.
- */
-export const PARCHMENT_CONTROLS = {
-  '--joy-palette-focusVisible': WOOD,
-  '--focus-outline-offset': '2px',
-  '--Icon-color': INK,
-  '--variant-plainColor': INK,
-  '--variant-plainHoverColor': INK,
-  '--variant-plainHoverBg': inkTint(0.08),
-  '--variant-plainActiveBg': inkTint(0.16),
-  '--variant-plainDisabledColor': inkTint(0.4),
-  '--variant-outlinedColor': INK,
-  '--variant-outlinedBorder': inkTint(0.4),
-  '--variant-outlinedHoverColor': INK,
-  '--variant-outlinedHoverBorder': inkTint(0.65),
-  '--variant-outlinedHoverBg': inkTint(0.08),
-  '--variant-outlinedActiveBg': inkTint(0.16),
-  '--variant-outlinedDisabledColor': inkTint(0.4),
-  '--variant-outlinedDisabledBorder': inkTint(0.2),
-  '--variant-solidColor': SEND_TEXT,
-  '--variant-solidBg': WOOD,
-  '--variant-solidHoverBg': WOOD_DARK,
-  '--variant-solidActiveBg': '#3a230f',
-  '--variant-solidDisabledColor': inkTint(0.45),
-  '--variant-solidDisabledBg': inkTint(0.12),
-} as const;
-
 /**
  * The host's latest reply as a speech bubble beside it, for while the conversation is out of sight:
  * its opening line or two, and the way to the whole reply.
  */
 export function ReplyBubble({
+  look,
   testId,
   anchor,
   board,
@@ -61,6 +25,7 @@ export function ReplyBubble({
   onOpenConversation,
   onDismiss,
 }: {
+  look: DialogueLook;
   testId: string;
   anchor: SceneDefinition['map']['reply'];
   /** Kept clear of on a narrow scene. */
@@ -69,17 +34,19 @@ export function ReplyBubble({
   onOpenConversation(): void;
   onDismiss(): void;
 }) {
+  const { bubble } = look;
+  const INK = bubble.border;
   const action = {
     p: 0,
     border: 0,
     bgcolor: 'transparent',
-    color: INK,
+    color: bubble.ink,
     font: 'inherit',
     cursor: 'pointer',
     textUnderlineOffset: '2px',
-    '&:hover': { color: WOOD, textDecoration: 'underline' },
-    '&:active': { color: WOOD_DARK },
-    '&:focus-visible': { outline: `2px solid ${WOOD}`, outlineOffset: 2 },
+    '&:hover': { color: bubble.link, textDecoration: 'underline' },
+    '&:active': { color: bubble.linkActive },
+    '&:focus-visible': { outline: `2px solid ${bubble.link}`, outlineOffset: 2 },
   } as const;
   // Ends just beside the host, its tail pointing at it. On a narrow scene the 180px floor would reach
   // over the quest board; shrink instead.
@@ -108,9 +75,9 @@ export function ReplyBubble({
         width: 'clamp(180px, 34%, 320px)',
         px: '0.75em',
         py: '0.5em',
-        boxShadow: pixelFrame(2),
-        bgcolor: PARCHMENT,
-        color: INK,
+        boxShadow: pixelFrame(2, INK),
+        bgcolor: bubble.replyFill,
+        color: bubble.ink,
         fontSize: 'clamp(11px, 2.4cqh, 14px)',
         lineHeight: 1.35,
         '&::after': {
@@ -134,7 +101,7 @@ export function ReplyBubble({
           textAlign: 'left',
           '&::before': { content: '""', position: 'absolute', inset: 0 },
           '&:focus-visible': { outline: 'none' },
-          '&:focus-visible::before': { outline: `2px solid ${WOOD}`, outlineOffset: 3 },
+          '&:focus-visible::before': { outline: `2px solid ${bubble.link}`, outlineOffset: 3 },
         }}
       >
         <Box

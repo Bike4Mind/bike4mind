@@ -19,7 +19,7 @@ export async function launchCommand(
   roots: readonly string[],
   protectedPaths: readonly string[],
   cwd: string,
-  options: { sandboxed?: boolean; guarded?: boolean } = {}
+  options: { sandboxed?: boolean; guarded?: boolean; engineState?: boolean } = {}
 ): Promise<SandboxedCommand> {
   // Decided before approval by sandboxRouting.ts, which never picks the sandbox for a WSL folder or off macOS.
   if (options.sandboxed) {
@@ -31,7 +31,8 @@ export async function launchCommand(
   const wsl = wslLocation(cwd);
   // A guarded command runs under a profile that denies writes to protected locations whatever path the command
   // builds. Without sandbox-exec it runs unprofiled.
-  if (options.guarded && !wsl && sandboxAvailable()) return protectedOnlyCommand(command, protectedPaths);
+  if (options.guarded && !wsl && sandboxAvailable())
+    return protectedOnlyCommand(command, protectedPaths, options.engineState ? 'engine' : 'default');
   if (wsl) {
     // The distro's own bash, so the command gets Linux git, hooks, node_modules and toolchain.
     const enter = wslCommand(wsl, 'bash', []);
@@ -143,6 +144,8 @@ export async function commandEnv(launch: SandboxedCommand, extra: NodeJS.Process
     // told up front that there is none, rather than failing on the connect.
     env = Object.fromEntries(Object.entries(env).filter(([name]) => !SANDBOX_DROPPED_ENV.test(name)));
     env.B4M_DESKTOP_SANDBOX = '1';
+    // A shared turbo cache lies outside the writable folders: read hits from it, write nothing back.
+    env.TURBO_CACHE ??= 'local:r';
   }
   if (launch.processTag) env[COMMAND_TAG_ENV] = launch.processTag;
   return env;

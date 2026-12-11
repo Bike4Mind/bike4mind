@@ -8,6 +8,7 @@ import {
   apiCreateGrantPackage,
   apiCreateInviteCode,
   apiCreatePackageInviteCode,
+  apiDeleteTestGrantPackage,
   apiDeactivateGrantPackage,
   apiDeleteInviteCode,
   apiDeletePartnerRuleByDomain,
@@ -320,7 +321,7 @@ test.describe.serial('Admin - Grant package partner domains', () => {
       });
     } finally {
       await apiDeletePartnerRuleByDomain(request, accessToken, domain);
-      await apiDeactivateGrantPackage(request, accessToken, packageId);
+      await apiDeleteTestGrantPackage(request, packageId);
     }
   });
 
@@ -353,7 +354,46 @@ test.describe.serial('Admin - Grant package partner domains', () => {
       });
     } finally {
       await apiDeleteInviteCode(request, accessToken, inviteId);
+      await apiDeleteTestGrantPackage(request, packageId);
+    }
+  });
+});
+
+test.describe.serial('Admin - Grant package delete', () => {
+  test('deletes an unused inactive package with a reason', async ({ adminPage, request }) => {
+    const { accessToken } = getTestUsers().admin;
+    const name = `E2E delete ${timestamp}`;
+    const { id: packageId } = await apiCreateGrantPackage(request, accessToken, name);
+    const page = adminPage.page;
+
+    try {
+      await test.step('an active package cannot be deleted', async () => {
+        await page.goto('/admin?tab=waitlist&inviteSection=packages');
+        await page.getByTestId(`grant-package-actions-${packageId}`).click();
+        await expect(page.getByTestId(`grant-package-delete-item-${packageId}`)).toBeDisabled();
+        await page.keyboard.press('Escape');
+      });
+
       await apiDeactivateGrantPackage(request, accessToken, packageId);
+
+      await test.step('delete it from the Inactive view with a reason', async () => {
+        await page.goto('/admin?tab=waitlist&inviteSection=packages&packagesStatus=inactive');
+        await page.getByTestId(`grant-package-actions-${packageId}`).click();
+        await page.getByTestId(`grant-package-delete-item-${packageId}`).click();
+
+        const dialog = page.getByTestId('grant-package-delete-dialog');
+        await expect(dialog).toBeVisible({ timeout: TIMEOUTS.MODAL });
+        await page.getByTestId('grant-package-delete-dialog-reason-input-preset-0').click();
+        await page.getByTestId('grant-package-delete-dialog-typed-input').fill(name);
+        await page.getByTestId('grant-package-delete-dialog-confirm-btn').click();
+        await expect(dialog).toBeHidden({ timeout: TIMEOUTS.ACTION });
+      });
+
+      await test.step('the row is gone', async () => {
+        await expect(page.getByTestId(`grant-package-row-${packageId}`)).toBeHidden({ timeout: TIMEOUTS.ACTION });
+      });
+    } finally {
+      await apiDeleteTestGrantPackage(request, packageId);
     }
   });
 });

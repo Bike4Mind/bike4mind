@@ -4,14 +4,16 @@ name: SST / infra preview gate
 # deploy behind it before it can merge. The one that bit us (an app-only sst
 # bump with no matching overlay pins) was invisible until a real deploy ran,
 # and it ran for the first time on staging. This gate reuses the deployer's
-# `preview-deployed` label as the "a real hydrate+deploy has happened" signal.
+# `preview-deployed` label as the "a real hydrate+deploy has happened" signal, and
+# fails while `preview-stale` says that preview runs an older commit than the head.
 #
 # The trusted trigger has no path filter and decides applicability internally, so
 # that as a required check it reports success on unrelated PRs instead of
 # hanging pending. Label changes do not start a run here: a job-level filter on the
 # label name is not an option (a skipped required check counts as passing), and
 # every review-state swap would cost a run. sst-infra-preview-gate-relay.yml
-# re-runs the head's latest run when `preview-deployed` or `skip-preview` moves.
+# re-runs the head's latest run when `preview-deployed`, `preview-stale` or
+# `skip-preview` moves.
 
 # Label cleanup needs a write token on fork PRs. This workflow reads metadata only;
 # never check out or execute the PR head here.
@@ -167,6 +169,11 @@ jobs:
           fi
 
           if grep -qx 'preview-deployed' <<< "$preview_labels"; then
+            # The deployer adds `preview-stale` when the preview's commit is no longer the PR head.
+            if grep -qx 'preview-stale' <<< "$preview_labels"; then
+              echo "::error title=Preview stale::This PR has a preview, but it runs an older commit than the current head. Ask a repository maintainer to redeploy the preview for the current head, or apply the skip-preview label when no deployment verification is needed."
+              exit 1
+            fi
             echo "Found 'preview-deployed' label -> a preview has been deployed. Gate satisfied."
             exit 0
           fi

@@ -8,6 +8,7 @@ import { PathAccessDenied, physicalTarget, resolveWithinRoots, withRealPath } fr
 import type { ToolContext } from './types';
 import { shellHome } from './shellScan';
 import { fileEdit, fileWrite, resolveWritablePath } from './writeTools';
+import { evaluationContext, type EvaluationBudget } from '../evaluationBudget';
 
 // The fixtures' "outside" folders sit under the temp folder, which the write tools now accept: no temp folders here unless a test says so.
 vi.mock('./shellScan', async importOriginal => ({
@@ -156,6 +157,27 @@ describe('write tools', () => {
         await expect(fileWrite.approval?.({ path: target, content: 'x' }, guarded)).rejects.toBeInstanceOf(
           PathAccessDenied
         );
+      } finally {
+        vi.mocked(shellHome).mockResolvedValue({ home: '/', known: true, temp: [] });
+      }
+    });
+
+    it('confines an evaluation to its write root: no temp folder or other granted root', async () => {
+      vi.mocked(shellHome).mockResolvedValue({ home: '/', known: true, temp: [outside] });
+      const project = join(root, 'project');
+      await mkdir(project);
+      const budget = { writeRoot: project } as unknown as EvaluationBudget;
+      try {
+        await evaluationContext.run(budget, async () => {
+          await fileWrite.run({ path: join(project, 'ok.txt'), content: 'ok\n' }, context);
+          for (const path of [join(outside, 'scratch.txt'), join(root, 'escape.txt'), join(project, '../escape.txt')])
+            await expect(fileWrite.run({ path, content: 'x' }, context)).rejects.toBeInstanceOf(PathAccessDenied);
+          budget.writeRoot = null;
+          await expect(fileWrite.run({ path: join(project, 'ok.txt'), content: 'x' }, context)).rejects.toBeInstanceOf(
+            PathAccessDenied
+          );
+        });
+        await expect(readFile(join(project, 'ok.txt'), 'utf8')).resolves.toBe('ok\n');
       } finally {
         vi.mocked(shellHome).mockResolvedValue({ home: '/', known: true, temp: [] });
       }

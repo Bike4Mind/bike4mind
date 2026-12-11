@@ -96,6 +96,7 @@ const call = async (route: string, method: string, over: { user?: object; body?:
 const PKG = {
   id: 'pk1',
   name: 'Partner prospect',
+  active: true,
   credits: 100,
   tags: ['prospect'],
   landingPath: null,
@@ -155,6 +156,8 @@ describe('assignments', () => {
     h.packages.findById.mockResolvedValue({ ...PKG, inviterDefaultPendingCap: null });
     expect((await call('index', 'post', { body })).error?.statusCode).toBe(400);
     h.packages.findById.mockResolvedValue({ ...PKG, dailyCap: null });
+    expect((await call('index', 'post', { body })).error?.statusCode).toBe(400);
+    h.packages.findById.mockResolvedValue({ ...PKG, active: false });
     expect((await call('index', 'post', { body })).error?.statusCode).toBe(400);
     h.packages.findById.mockResolvedValue(PKG);
     h.assignments.assign.mockResolvedValue(null);

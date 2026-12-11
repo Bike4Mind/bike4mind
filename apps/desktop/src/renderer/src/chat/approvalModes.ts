@@ -1,5 +1,5 @@
 import type { ApprovalReasonCode } from '@shared/approvalReasons';
-import type { ChatApprovalMode } from '@shared/chat';
+import type { ChatApprovalMode, ChatToolCall } from '@shared/chat';
 
 /**
  * How one approval mode reads in the popover and on the pill.
@@ -54,6 +54,7 @@ export const APPROVAL_MODE_OPTIONS: readonly ApprovalModeOption[] = [
 export const APPROVAL_ALWAYS_ASK: Readonly<Partial<Record<ApprovalReasonCode, string>>> = {
   'protected-location': 'a command that reaches a location Desktop protects',
   'settings-write-unfollowable': 'a command that may write permission or hook settings',
+  'redirect-arguments': 'a command with arguments written after a redirect',
   'protected-unresolved': 'a write while Desktop cannot resolve a protected folder',
   irreversible: 'an action that cannot be undone, such as deleting a conversation',
   'delete-outside-folders': 'a delete outside your folders',
@@ -104,4 +105,11 @@ export function approvalModeOption(mode: ChatApprovalMode): ApprovalModeOption {
 /** What the pill reads when there is a conversation open. Short enough not to crowd the row. */
 export function approvalModeLabel(mode: ChatApprovalMode): string {
   return approvalModeOption(mode).label;
+}
+
+/** A card held by the always-ask list remembers only the exact call, and its chat option says so. */
+export function chatAllowLabel(call: Pick<ChatToolCall, 'name' | 'approvalWhy'>): string {
+  if (call.approvalWhy?.by !== 'floor') return 'Allow in this chat';
+  const shell = call.name === 'bash_execute' || call.name === 'bash_background';
+  return `Allow this exact ${shell ? 'command' : 'call'} in this chat`;
 }

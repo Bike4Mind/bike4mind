@@ -9,6 +9,9 @@ import type { AuthService } from '../auth/AuthService';
 // so the composition runs end to end and the test reads what reached the host runtime.
 const state = vi.hoisted(() => ({ userData: '', runtimeOptions: [] as unknown[] }));
 
+// The version module reads a global that only the electron-vite build defines.
+vi.mock('../appVersion', () => ({ currentVersion: () => '0.0.0', currentVersionBasis: () => undefined }));
+
 vi.mock('electron', () => {
   const standIn = (): unknown =>
     new Proxy(function standIn() {}, {

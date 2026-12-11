@@ -1,5 +1,6 @@
 import Box from '@mui/joy/Box';
 import { stateLampColor } from '../statePalette';
+import type { DialogueLook } from './dialogueTokens';
 import { ASK_STATE_LABEL, type AskState, type SceneAsk } from './sceneAsk';
 
 /** What the bubble over a waiting agent says: its heading ("Needs you!"), the ask, and where it stands. */
@@ -9,15 +10,19 @@ export interface SpriteAsk {
   ask: SceneAsk;
 }
 
-const INK = '#2a1d10';
-
-// Fixed colours: the bubble sits on scene art, which is the same in either app theme.
-const FILL: Record<AskState, string> = {
-  waiting: stateLampColor('needs-you'),
-  approved: '#cfe8c4',
-  denied: '#f3c9c0',
-  answered: 'rgba(255, 250, 240, 0.94)',
-  elsewhere: 'rgba(255, 250, 240, 0.94)',
+// The bubble sits on scene art, which is the same in either app theme, so its look is the scene's alone.
+const fillOf = (state: AskState, plain: string): string => {
+  switch (state) {
+    case 'waiting':
+      return stateLampColor('needs-you');
+    case 'approved':
+      return '#cfe8c4';
+    case 'denied':
+      return '#f3c9c0';
+    case 'answered':
+    case 'elsewhere':
+      return plain;
+  }
 };
 
 /**
@@ -25,7 +30,9 @@ const FILL: Record<AskState, string> = {
  * the question and its options, and the request's state. It answers nothing itself; a click reaches the
  * sprite, which brings the request to the front of the box with its own Approve and Deny.
  */
-export function AskBubble({ testId, ask }: { testId: string; ask: SpriteAsk }) {
+export function AskBubble({ look, testId, ask }: { look: DialogueLook; testId: string; ask: SpriteAsk }) {
+  const { bubble } = look;
+  const INK = bubble.border;
   const waiting = ask.state === 'waiting';
   return (
     <Box
@@ -46,8 +53,8 @@ export function AskBubble({ testId, ask }: { testId: string; ask: SpriteAsk }) {
         py: '0.3em',
         borderRadius: '6px',
         border: `2px solid ${INK}`,
-        bgcolor: FILL[ask.state],
-        color: INK,
+        bgcolor: fillOf(ask.state, bubble.fill),
+        color: bubble.ink,
         fontSize: 'clamp(9px, 2.1cqh, 13px)',
         lineHeight: 1.2,
         textAlign: 'center',
@@ -83,7 +90,7 @@ export function AskBubble({ testId, ask }: { testId: string; ask: SpriteAsk }) {
                 px: '0.35em',
                 border: `1px solid ${INK}`,
                 borderRadius: '3px',
-                bgcolor: 'rgba(255, 250, 240, 0.7)',
+                bgcolor: bubble.option,
               }}
             >
               {option}

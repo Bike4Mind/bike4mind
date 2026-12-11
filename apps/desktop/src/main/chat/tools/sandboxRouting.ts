@@ -1,7 +1,9 @@
+import { homedir } from 'node:os';
 import { basename } from 'node:path';
 import { wslLocation } from '../../wsl/wslPath';
 import { sandboxAvailable } from './sandbox';
-import type { ShellScan } from './shellScan';
+import type { SandboxDenial } from './sandboxDenials';
+import { scanNotFullyRead, type ShellScan } from './shellScan';
 import type { ToolContext } from './types';
 
 /**
@@ -147,6 +149,7 @@ const WRAPPER_VALUE_FLAGS = new Set(['-u', '--unset', '-C', '--chdir', '-P', '-n
  * reads `push` and `pnpm --filter web add zod` reads `add`. The `--flag=value` form is one word already.
  */
 const VALUE_OPTIONS = new Map<string, ReadonlySet<string>>([
+  ['gh', new Set(['-R', '--repo'])],
   ['git', new Set(['-C', '-c', '--git-dir', '--work-tree', '--namespace', '--exec-path'])],
   ['npm', new Set(['--prefix', '-w', '--workspace'])],
   ['pnpm', new Set(['-C', '--dir', '-F', '--filter', '--workspace-dir'])],
@@ -186,6 +189,132 @@ export function networkReason(scan: ShellScan): string | null {
     if (reason) return reason;
   }
   return null;
+}
+
+/**
+ * Network programs that cannot run through the sandbox proxy (design 4.6): raw or non-HTTP clients, daemons
+ * reached over a socket the profile does not allow, tools whose credentials live in guarded folders, and JVM
+ * tools that ignore the proxy variables. Database CLIs are listed so a call that mixes one with a proxyable
+ * program is not mistaken for proxyable; on their own they are not network programs today and stay inside.
+ */
+const NOT_PROXYABLE_PROGRAMS = new Set([
+  'aws',
+  'az',
+  'cqlsh',
+  'dig',
+  'docker',
+  'ftp',
+  'gcloud',
+  'gradle',
+  'gradlew',
+  'gsutil',
+  'helm',
+  'host',
+  'kubectl',
+  'mariadb',
+  'mongodump',
+  'mongorestore',
+  'mongosh',
+  'mvn',
+  'mysql',
+  'mysqldump',
+  'nc',
+  'ncat',
+  'netcat',
+  'nslookup',
+  'ping',
+  'ping6',
+  'podman',
+  'psql',
+  'pg_dump',
+  'pg_restore',
+  'pulumi',
+  'redis-cli',
+  'rsync',
+  'scp',
+  'sftp',
+  'socat',
+  'ssh',
+  'telnet',
+  'terraform',
+  'tofu',
+  'traceroute',
+  'whois',
+]);
+
+/** `gh run` forms whose bodies come from per-run storage hosts that no exact allowlist entry covers. */
+const GH_RUN_LOG_FLAGS = new Set(['--log', '--log-failed']);
+
+/** How a call's network parts could run: `none` when it has no network part. */
+export type NetworkNeed = 'none' | 'proxyable' | 'not-proxyable';
+
+function isGitRemoteOverHttps(args: readonly string[]): boolean {
+  const sshLike = (arg: string) =>
+    /^ssh:\/\//i.test(arg) || /^[\w.-]+@[\w.-]+:/.test(arg) || /^[\w.-]+\.[\w.-]+:(?!\/\/)/.test(arg);
+  return args.some(arg => /^https?:\/\//i.test(arg)) && !args.some(sshLike);
+}
+
+/** Whether one simple command's network use can go through the proxy; only called for a network part. */
+function commandProxyable(program: string, args: readonly string[]): boolean {
+  if (NOT_PROXYABLE_PROGRAMS.has(program)) return false;
+  // Git over ssh stays outside in this step; a remote that is not spelled as an https URL may be ssh.
+  if (program === 'git') return isGitRemoteOverHttps(args);
+  if (program === 'gh') {
+    if (subcommandOf('gh', args) !== 'run') return true;
+    const afterRun = args.slice(args.indexOf('run') + 1);
+    const action = subcommandOf('gh', afterRun);
+    if (action === 'download') return false;
+    return !(action === 'view' && afterRun.some(arg => GH_RUN_LOG_FLAGS.has(arg)));
+  }
+  return true;
+}
+
+/**
+ * Whether the network parts of `scan` all go through the sandbox proxy. Classification only: a call is never
+ * routed differently because of it unless `proxyRouting` says the preference and the proxy allow it.
+ */
+export function networkNeed(scan: ShellScan): NetworkNeed {
+  let any = false;
+  let unreadCode = false;
+  for (const reason of scan.outbound) {
+    if (!sendsOverNetwork(reason)) {
+      // `eval`, `bash -c`, a script piped to a shell: code the scan cannot read.
+      unreadCode = true;
+      continue;
+    }
+    any = true;
+    const program = basename(reason.split(/\s+/)[0] ?? '');
+    if (NOT_PROXYABLE_PROGRAMS.has(program) || program === 'git') return 'not-proxyable';
+  }
+  if (scan.remoteTree) return 'not-proxyable';
+  for (const entry of scan.commands) {
+    const parsed = programOf(entry.text);
+    if (!parsed) continue;
+    const networked = commandNetworkReason(entry.text) !== null || NOT_PROXYABLE_PROGRAMS.has(parsed.program);
+    if (!networked) continue;
+    any = true;
+    if (!commandProxyable(parsed.program, parsed.args)) return 'not-proxyable';
+  }
+  if (!any) return 'none';
+  // The always-ask checks cover only the parts the scan reads, so an unread part could do what they would stop.
+  const unread = unreadCode || scanNotFullyRead(scan) || gitUnread(scan);
+  return unread ? 'not-proxyable' : 'proxyable';
+}
+
+/** What the routing order of design 4.6 decides for a call that is not nesting and does not sign. */
+export type NetworkRouting = 'outside' | 'proxy' | 'sandbox';
+
+/**
+ * Steps 3 to 6 of the routing order. A proxyable call gets the full profile with the proxy only when the
+ * `sandboxNetwork` preference is on AND the proxy is available; otherwise it routes outside as it always has.
+ */
+export function proxyRouting(
+  need: NetworkNeed,
+  gate: { preference: boolean; proxyAvailable: boolean }
+): NetworkRouting {
+  if (need === 'none') return 'sandbox';
+  if (need === 'proxyable' && gate.preference && gate.proxyAvailable) return 'proxy';
+  return 'outside';
 }
 
 /**
@@ -272,7 +401,7 @@ export function guardOffered(cwd: string): boolean {
  * Which OS profile a call runs under: `full` (the sandbox), `guard` (only the protected-locations deny, sandbox.ts
  * `protectedOnlyCommand`) or `none`. Decided at approval and read at the run, so the two cannot disagree.
  */
-export type SandboxPlan = 'full' | 'guard' | 'none';
+export type SandboxPlan = 'full' | 'guard' | 'guard-engine' | 'none';
 
 export function sandboxPlanFor(options: {
   /** The full sandbox is on for this call. */
@@ -283,10 +412,53 @@ export function sandboxPlanFor(options: {
   /** Routed outside the full sandbox because it needs the network (or signs). */
   routedOut: boolean;
   nesting: boolean;
+  /** Every part is an agent CLI and the scan read all of it (`agentCliOnly`): its guard keeps the CLI's own state writable. */
+  engineOnly?: boolean;
 }): SandboxPlan {
   if (options.leaves || options.nesting) return 'none';
   if (options.offered && !options.routedOut) return 'full';
-  return options.guardable ? 'guard' : 'none';
+  if (!options.guardable) return 'none';
+  return options.engineOnly ? 'guard-engine' : 'guard';
+}
+
+/** Agent CLIs that keep session files in the Claude config folder; matched as `programOf` resolves a program. */
+const AGENT_CLI_PROGRAMS: ReadonlySet<string> = new Set(['claude', 'codex']);
+
+/** Words that may precede the program without changing which program runs. */
+const ENGINE_PREFIX_WORDS: ReadonlySet<string> = new Set(['command', 'exec', 'time', 'nohup']);
+
+/**
+ * A script that could change what a bare `claude` or `codex` runs or how it behaves: any variable assignment
+ * (it can load code into the process, as `NODE_OPTIONS` or `DYLD_INSERT_LIBRARIES` do, or move its config or
+ * home folder or its search path), a function or an alias.
+ */
+const REDEFINES_PROGRAM_LOOKUP =
+  /(^|[\s;&|(`{])([A-Za-z_][A-Za-z0-9_]*\+?=|alias\s|function\s|unalias\s)|\b[A-Za-z_][\w-]*\s*\(\)/;
+
+/** The program word of one part exactly as written, past `command`, `exec`, `time` and `nohup` written bare; an assignment before it gives none. */
+function writtenProgram(text: string): string | undefined {
+  const words = text.trim().split(/\s+/).filter(Boolean);
+  for (const word of words) {
+    if (ENGINE_PREFIX_WORDS.has(word)) continue;
+    return /^[A-Za-z_][A-Za-z0-9_]*\+?=/.test(word) ? undefined : word;
+  }
+  return undefined;
+}
+
+/**
+ * Whether every part of `scan` runs a bare `claude` or `codex` and the scan read all of it. The word must be
+ * written exactly so (no path, quoting or expansion) and the script must hold no assignment, function or alias,
+ * so the name can only reach the installed CLI run as it is; anything else, or anything unread, is false.
+ */
+export function agentCliOnly(scan: ShellScan, script: string): boolean {
+  if (scan.unread === true || scan.unreadScript === true || scan.unreadCode === true) return false;
+  if (scan.commands.length === 0) return false;
+  if (REDEFINES_PROGRAM_LOOKUP.test(script)) return false;
+  return scan.commands.every(entry => {
+    if (entry.unread || entry.opaque) return false;
+    const word = writtenProgram(entry.text);
+    return word !== undefined && AGENT_CLI_PROGRAMS.has(word);
+  });
 }
 
 /** True when this session's commands may run under the sandbox at all: the setting is on and this machine has it. */
@@ -320,8 +492,10 @@ export const SANDBOX_DESCRIPTION =
   'When the user has turned on the sandbox, a command that does not plainly need the network runs in a ' +
   'macOS sandbox: it can write only inside the shared folders, their git folders and the temp folder, ' +
   'reach nothing beyond this computer, read no credential folders, and not open apps. Such a command ' +
-  'is approved more readily. If a command fails because of the sandbox, or because it writes a protected ' +
-  'location the task needs, call again with `unsandboxed: true` and an `unsandboxed_reason`; the user is asked first.';
+  'is approved more readily. When a sandboxed command fails, its result lists what the sandbox denied, if ' +
+  'anything. Only if one of those denials, or a blocked write to a protected location, is something the task ' +
+  'needs, call again with `unsandboxed: true` and an `unsandboxed_reason`; the user is asked first. A failure ' +
+  'with no such denial has another cause, which running outside the sandbox does not fix.';
 
 /**
  * `callId` tells apart two identical commands approved in one batch, whose runs go concurrently; without it
@@ -357,21 +531,71 @@ export function takeSandboxPlan(key: PlanKey, offered: boolean, guardable: boole
   return guardable ? 'guard' : 'none';
 }
 
+/** Output that may be the sandbox: the whole test when the run's denials are unknown, else a reason to wait for them. */
 const SANDBOX_SIGNS =
   /Operation not permitted|Could not resolve host|ENOTFOUND|EAI_AGAIN|getaddrinfo|nodename nor servname|Name or service not known|Temporary failure in name resolution|Read-only file system|sandbox/i;
 
-/** The note a sandboxed run's result carries when it failed in a way the sandbox may have caused, or null. */
-export function sandboxFailureNote(outcome: {
-  exitCode: number | null;
-  stdout: string;
-  stderr: string;
-}): string | null {
-  if (outcome.exitCode === 0) return null;
-  if (!SANDBOX_SIGNS.test(outcome.stderr) && !SANDBOX_SIGNS.test(outcome.stdout)) return null;
+/** Home-relative folders where tools keep their own state and caches; a denied write there does not stop a command. */
+const HARMLESS_WRITE_FOLDERS = ['.local/state/', '.cache/turbo'];
+
+const MAX_LISTED = 8;
+
+export function isHarmlessDenial(denial: SandboxDenial, home: string = homedir()): boolean {
+  if (!denial.operation.startsWith('file-write')) return false;
+  // The trailing slash also counts a denial on the folder itself, such as `mkdir -p` creating it.
+  return HARMLESS_WRITE_FOLDERS.some(folder => `${denial.target}/`.startsWith(`${home}/${folder}`));
+}
+
+function listDenials(denials: readonly SandboxDenial[]): string {
+  const lines = denials
+    .slice(0, MAX_LISTED)
+    .map(({ operation, target }) => `- ${operation}${target ? ` ${target}` : ''}`);
+  if (denials.length > MAX_LISTED) lines.push(`- and ${denials.length - MAX_LISTED} more`);
+  return lines.join('\n');
+}
+
+export function looksLikeSandboxFailure(outcome: { stdout: string; stderr: string }): boolean {
+  return SANDBOX_SIGNS.test(outcome.stderr) || SANDBOX_SIGNS.test(outcome.stdout);
+}
+
+function guessedNote(outcome: { stdout: string; stderr: string }): string | null {
+  if (!looksLikeSandboxFailure(outcome)) return null;
   return [
     'This command ran in the macOS sandbox, which may be what stopped it: it can write only inside the',
     'shared folders, their git folders and the temp folder, has no network beyond this computer, and',
     'cannot read credential folders. If that is the cause, run it again with `unsandboxed: true` and an',
     '`unsandboxed_reason` saying what it needs; the user is asked first.',
   ].join(' ');
+}
+
+/**
+ * The note a failed sandboxed run's result carries, or null. `denials` are what the sandbox denied during the run
+ * (sandboxDenials.ts); null means they are unknown, and the output is matched for signs of the sandbox instead.
+ */
+export function sandboxFailureNote(
+  outcome: { exitCode: number | null; stdout: string; stderr: string },
+  denials: readonly SandboxDenial[] | null,
+  home: string = homedir()
+): string | null {
+  if (outcome.exitCode === 0) return null;
+  if (denials === null) return guessedNote(outcome);
+  if (denials.length === 0) return null;
+  const harmless = denials.filter(denial => isHarmlessDenial(denial, home));
+  const blocking = denials.filter(denial => !isHarmlessDenial(denial, home));
+  if (blocking.length === 0) {
+    return [
+      'The macOS sandbox denied only writes to tool state or cache files, which do not stop a command:',
+      listDenials(harmless),
+      'The failure has another cause; running outside the sandbox will not fix it.',
+    ].join('\n');
+  }
+  return [
+    'The macOS sandbox denied this command:',
+    listDenials(blocking),
+    'If the task needs one of these, call again with `unsandboxed: true` and an `unsandboxed_reason` naming it; ' +
+      'the user is asked first. If none of them is what failed, the failure has another cause.',
+    ...(harmless.length > 0
+      ? ['It also denied writes to tool state or cache files, which do not stop a command:', listDenials(harmless)]
+      : []),
+  ].join('\n');
 }

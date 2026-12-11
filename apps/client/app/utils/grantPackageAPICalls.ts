@@ -51,6 +51,10 @@ export const updateGrantPackage = async (id: string, data: UpdateGrantPackageInp
   return response.data;
 };
 
+export const deleteGrantPackage = async (id: string, reason: string) => {
+  await api.delete(`${BASE}/${id}`, { data: { reason } });
+};
+
 export type GrantPackageLinkPage<T> = { data: T[]; truncated: boolean };
 
 /** Codes and partner signup rules linked to one package, newest first. */

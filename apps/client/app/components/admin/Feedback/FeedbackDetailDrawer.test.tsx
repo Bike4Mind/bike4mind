@@ -21,6 +21,7 @@ vi.mock('@client/app/utils/feedbackAPICalls', () => ({
   getFeedbackReporterSummaryFromServer: mocks.getFeedbackReporterSummaryFromServer,
 }));
 vi.mock('./FeedbackHistory', () => ({ default: () => <div data-testid="feedback-history-stub" /> }));
+vi.mock('./FeedbackRouting', () => ({ FeedbackOwnerControl: () => null }));
 vi.mock('./FeedbackSimilarReports', () => ({ default: () => <div data-testid="feedback-similar-stub" /> }));
 vi.mock('@client/app/hooks/useHelpPanel', () => ({
   openHelpPanel: mocks.openHelpPanel,

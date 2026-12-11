@@ -28,7 +28,13 @@ import {
   useCreateSystemPrompt,
   useDeleteSystemPrompt,
 } from '@client/app/hooks/data/systemPrompts';
-import { IAdminSystemPrompt, IAdminSystemPromptHistory } from '@bike4mind/common';
+import '@bike4mind/server-utils/lib/systemPrompts/registerContributedSystemPromptCategories';
+import {
+  AdminSystemPromptCategory,
+  contributedSystemPromptCategories,
+  IAdminSystemPrompt,
+  IAdminSystemPromptHistory,
+} from '@bike4mind/common';
 import { toast } from 'sonner';
 import { api } from '@client/app/contexts/ApiContext';
 import {
@@ -99,6 +105,21 @@ type EnabledFilter = 'all' | 'true' | 'false';
 const CATEGORY_FILTER = 'prompt-category';
 const SOURCE_FILTER = 'prompt-source';
 const STATUS_FILTER = 'prompt-status';
+
+// Must match the core <Option>s of the category Select, which lists every core category but voice.
+const LISTED_CORE_CATEGORIES: readonly string[] = Object.values(AdminSystemPromptCategory).filter(
+  value => value !== AdminSystemPromptCategory.VOICE
+);
+
+// A prompt saved under a category the Select does not list (voice, or one whose contributing package
+// is not installed) keeps it as an option, so opening it in the editor does not blank or change it.
+function isUnlistedCategory(category: string): boolean {
+  return (
+    category !== '' &&
+    !LISTED_CORE_CATEGORIES.includes(category) &&
+    !contributedSystemPromptCategories().some(c => c.value === category)
+  );
+}
 
 const toSourceFilter = (value: string | undefined): SourceFilter =>
   value === 'code' || value === 'db' ? value : 'all';
@@ -1281,12 +1302,22 @@ const SystemPromptEditor: React.FC<SystemPromptEditorProps> = ({ renderHeader })
 
           <FormControl>
             <FormLabel>Category</FormLabel>
-            <Select value={category} onChange={(_, value) => setCategory(value as string)}>
+            <Select
+              data-testid="system-prompt-category-select"
+              value={category}
+              onChange={(_, value) => setCategory(value as string)}
+            >
               <Option value="system">System</Option>
               <Option value="admin">Admin</Option>
               <Option value="automation">Automation</Option>
               <Option value="optihashi">OptiHashi</Option>
               <Option value="sales_intelligence">Sales Intelligence</Option>
+              {contributedSystemPromptCategories().map(c => (
+                <Option key={c.value} value={c.value}>
+                  {c.label}
+                </Option>
+              ))}
+              {isUnlistedCategory(category) && <Option value={category}>{category}</Option>}
             </Select>
             <Typography level="body-xs" sx={{ mt: 0.5 }}>
               Category for organization and filtering.

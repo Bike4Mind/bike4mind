@@ -60,7 +60,13 @@ describe('launchCommand with the sandbox routing', () => {
 
     expect(launch.sandboxed).toBeUndefined();
     expect(launch.args).toEqual(['-f', 'guard.sb']);
-    expect(protectedOnlyCommand).toHaveBeenCalledWith('echo hi', ['/work/.env']);
+    expect(protectedOnlyCommand).toHaveBeenCalledWith('echo hi', ['/work/.env'], 'default');
+  });
+
+  it('launches an agent CLI under the engine variant of the protected-locations profile', async () => {
+    const { protectedOnlyCommand } = await import('./sandbox');
+    await launchCommand('claude -p x', ['/work'], ['/work/.env'], '/work', { guarded: true, engineState: true });
+    expect(protectedOnlyCommand).toHaveBeenLastCalledWith('claude -p x', ['/work/.env'], 'engine');
   });
 
   it('launches a guarded command as before when this machine has no sandbox-exec', async () => {
@@ -91,6 +97,21 @@ describe('commandEnv for a sandboxed launch', () => {
     expect(names).not.toContain('SSH_AUTH_SOCK');
     expect(names.filter(name => name.startsWith('TMUX'))).toEqual([]);
     expect(env.B4M_DESKTOP_SANDBOX).toBe('1');
+  });
+
+  it('makes the turbo cache read-only, unless the user already chose a cache setting', async () => {
+    vi.stubEnv('TURBO_CACHE', undefined);
+    const launch = await launchCommand('true', [], [], '/work', { sandboxed: true });
+    expect((await commandEnv(launch)).TURBO_CACHE).toBe('local:r');
+
+    vi.stubEnv('TURBO_CACHE', 'local:rw,remote:r');
+    expect((await commandEnv(launch)).TURBO_CACHE).toBe('local:rw,remote:r');
+  });
+
+  it.skipIf(process.platform === 'win32')('leaves the turbo cache alone outside the sandbox', async () => {
+    vi.stubEnv('TURBO_CACHE', undefined);
+    const launch = await launchCommand('true', [], [], '/work', { sandboxed: false });
+    expect((await commandEnv(launch)).TURBO_CACHE).toBeUndefined();
   });
 
   it.skipIf(process.platform === 'win32')('keeps them for a command that is not sandboxed', async () => {

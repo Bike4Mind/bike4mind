@@ -217,11 +217,10 @@ export interface ChatToolCall {
   /** Set with `approvalId` when main will honour only an allow-once, so the card offers no "always". */
   approvalOnceOnly?: boolean;
   /**
-   * Set with `approvalId` when the card asks for a reason the user may not expect: a hard-floor
-   * stop (`floor`), a verdict recorded by an approval check (`judge`), or a check that could not or would
-   * no longer rate the call (`unchecked`). `reason` is one sentence, ready to display.
+   * Set with `approvalId` when a step beyond the approval mode raised the card, named by the step
+   * that decided (`ChatApprovalWhyBy`). `reason` is one sentence, ready to display.
    */
-  approvalWhy?: { by: 'judge' | 'floor' | 'unchecked'; reason: string };
+  approvalWhy?: { by: ChatApprovalWhyBy; reason: string };
   /**
    * Set with `approvalId` when the gate asks about this call in every mode because it acts as the
    * signed-in user (`askInFull`). Only the full app card may answer it, never the menu bar.
@@ -486,11 +485,6 @@ export interface ChatApprovalAnswer {
   project?: boolean;
   /** With decision 'deny': what the user typed for the agent to do instead. Main trims and caps it. */
   note?: string;
-  /**
-   * Set by a batched card on every answer one footer click sent, the same id on each, so the
-   * answers from one click can be told apart from separate clicks.
-   */
-  batch?: string;
 }
 
 /**
@@ -1532,6 +1526,15 @@ export interface ChatReplyStats {
 export type ChatSessionMode = 'chat' | 'code' | 'studio';
 
 /**
+ * The step that raised an approval card, one chip each: the always-ask list and irreversible calls
+ * (`floor`), a rule of the user's (`ask-rule`), a repeated call (`loop`), a run outside the sandbox
+ * (`escape`) and a signed-in site (`identity`) in Approve for me. The first three are steps of the
+ * kernel (main/chat/permissions/decide.ts DecisionStep), the last two its effects settled at the
+ * `mode` step; permissions/approvalWhy.ts checks the values against both.
+ */
+export type ChatApprovalWhyBy = 'floor' | 'ask-rule' | 'loop' | 'escape' | 'identity';
+
+/**
  * How much the user has agreed to be asked before a tool that runs code or changes a file
  * goes ahead.
  *
@@ -1558,6 +1561,20 @@ export interface ShellSandboxSetting {
   /** False until the user chooses; then Approve for me turns the sandbox on and other modes leave it off. */
   explicit: boolean;
   available: boolean;
+}
+
+export type SandboxNetworkListScope = 'user' | 'project';
+
+/** The Settings > Sandbox network section: the shipped defaults (read-only) and the user's additions. */
+export interface SandboxNetworkSettings {
+  /** The `sandboxNetwork` preference: the user's choice, else on in prerelease builds and off on stable. */
+  enabled: boolean;
+  explicit: boolean;
+  defaults: string[];
+  /** Hosts added for every project. */
+  user: string[];
+  /** Hosts added for one project, keyed by its path. */
+  projects: { project: string; hosts: string[] }[];
 }
 
 /**

@@ -81,6 +81,8 @@ const handler = baseApi({ auth: 'jwtOnly' }).post(async (req, res) => {
   }
 
   const connectorParams = {
+    user,
+    req,
     userId: user.id,
     redirectUri: redirect_uri,
     scope: parsed.data.scope,
