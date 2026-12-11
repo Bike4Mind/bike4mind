@@ -32,6 +32,14 @@ import { z } from 'zod';
 const ARRAY_FIELDS: ReadonlySet<string> = new Set(['tags', 'entitlements']);
 const auditValue = (field: string, value: unknown): unknown => value ?? (ARRAY_FIELDS.has(field) ? [] : null);
 
+const IN_USE_LABELS = {
+  redemptions: 'redemptions',
+  invites: 'invites',
+  partnerRules: 'partner rules',
+  assignments: 'inviter assignments',
+  users: 'users',
+} as const;
+
 const handler = adminApi({
   adminPermissions: { PATCH: 'settings:manage', DELETE: 'settings:manage' },
   fullAdminMethods: ['DELETE'],
@@ -121,7 +129,11 @@ const handler = adminApi({
         }
         const counts = await grantPackageRepository.referenceCounts(id);
         if (Object.values(counts).some(count => count > 0)) {
-          throw new ConflictError('This package is still referenced and cannot be deleted.', {
+          const held = Object.entries(counts)
+            .filter(([, count]) => count > 0)
+            .map(([kind, count]) => `${count} ${IN_USE_LABELS[kind as keyof typeof counts]}`)
+            .join(', ');
+          throw new ConflictError(`This package is still referenced (${held}) and cannot be deleted.`, {
             code: 'GRANT_PACKAGE_IN_USE',
             counts,
           });

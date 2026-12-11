@@ -616,6 +616,7 @@ describe('/api/admin/grant-packages/[id] (DELETE)', () => {
     await expect(handlers.delete(req, res)).rejects.toMatchObject({
       statusCode: 409,
       additionalInfo: { code: 'GRANT_PACKAGE_IN_USE', counts },
+      message: expect.stringMatching(/\(3 [a-z ]+\)/),
     });
     expect(repo.deletePackage).not.toHaveBeenCalled();
     expect(audit).not.toHaveBeenCalled();
