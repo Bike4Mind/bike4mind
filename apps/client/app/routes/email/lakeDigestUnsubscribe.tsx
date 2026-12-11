@@ -137,16 +137,20 @@ export default function LakeDigestUnsubscribePage() {
                   sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 2 }}
                   data-testid={`lake-digest-unsub-row-${sub.dataLakeId}`}
                 >
-                  <Typography>{lakeLabel(sub.name)}</Typography>
+                  <Typography sx={{ minWidth: 0, overflowWrap: 'anywhere' }}>{lakeLabel(sub.name)}</Typography>
                   {stopped.has(sub.dataLakeId) ? (
-                    <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
+                    <Stack
+                      direction="row"
+                      spacing={1}
+                      sx={{ alignItems: 'center', flexShrink: 0, whiteSpace: 'nowrap' }}
+                    >
                       <Typography level="body-sm" data-testid={`lake-digest-unsub-stopped-${sub.dataLakeId}`}>
                         Stopped
                       </Typography>
                       {sub.name !== null && (
                         <Link
                           level="body-sm"
-                          href={`/lakes/${sub.dataLakeId}`}
+                          href={`/lakes/${sub.dataLakeId}?digest=on`}
                           data-testid={`lake-digest-unsub-reenable-${sub.dataLakeId}-link`}
                         >
                           Turn back on
@@ -157,6 +161,7 @@ export default function LakeDigestUnsubscribePage() {
                     <Button
                       size="sm"
                       variant="outlined"
+                      sx={{ flexShrink: 0, whiteSpace: 'nowrap' }}
                       onClick={() => stop({ lakeId: sub.dataLakeId })}
                       loading={working === sub.dataLakeId}
                       data-testid={`lake-digest-unsub-stop-${sub.dataLakeId}-btn`}
@@ -187,7 +192,7 @@ export default function LakeDigestUnsubscribePage() {
         )}
         {anyStopped && (
           <Typography level="body-sm" data-testid="lake-digest-unsub-undo-note">
-            Changed your mind? Open the lake and turn the digest back on from its More menu.
+            Changed your mind? Turn back on opens the lake and asks before switching the digest on.
           </Typography>
         )}
       </Stack>

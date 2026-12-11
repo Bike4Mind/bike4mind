@@ -131,10 +131,11 @@ const routeGet = (url: string, config?: { params?: { before?: string } }) => {
   return Promise.reject(Object.assign(new Error('not found'), { isAxiosError: true, response: { status: 404 } }));
 };
 
-const renderPage = (tab?: LakePageTab, lakeId = 'lake1', settings?: LakeSettingsSheetTab) => {
+const renderPage = (tab?: LakePageTab, lakeId = 'lake1', settings?: LakeSettingsSheetTab, digest?: 'on') => {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const onTabChange = vi.fn();
   const onSettingsClose = vi.fn();
+  const onDigestHandled = vi.fn();
   const tree = (t?: LakePageTab) => (
     <QueryClientProvider client={client}>
       <CssVarsProvider theme={appTheme}>
@@ -144,12 +145,14 @@ const renderPage = (tab?: LakePageTab, lakeId = 'lake1', settings?: LakeSettings
           onTabChange={onTabChange}
           settings={settings}
           onSettingsClose={onSettingsClose}
+          digest={digest}
+          onDigestHandled={onDigestHandled}
         />
       </CssVarsProvider>
     </QueryClientProvider>
   );
   const view = render(tree(tab));
-  return { onTabChange, onSettingsClose, setTab: (t: LakePageTab) => view.rerender(tree(t)) };
+  return { onTabChange, onSettingsClose, onDigestHandled, setTab: (t: LakePageTab) => view.rerender(tree(t)) };
 };
 
 const feedPages = (pages: { items: unknown[]; hasMore: boolean }[]) => (config?: { params?: { before?: string } }) => {
@@ -567,6 +570,57 @@ describe('LakePage daily digest toggle', () => {
 
     await user.click(toggle);
     expect(h.del).toHaveBeenCalledWith('/api/lake-digest/subscriptions/lake1');
+    expect(h.post).not.toHaveBeenCalled();
+  });
+});
+
+describe('LakePage digest deep link', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    h.flags = { EnableDataLakes: true, EnableLakeDigest: true };
+    h.get.mockImplementation(routeGet);
+    lakeResponse = () => ({ ...LAKE, viewer: readerViewer });
+    feedResponse = feedWith([]);
+    runsResponse = () => [];
+    digestRows = [];
+    h.post.mockResolvedValue({ data: {} });
+  });
+
+  it('asks before subscribing, and Turn on subscribes once and clears the param', async () => {
+    const { onDigestHandled } = renderPage('knows', 'lake1', undefined, 'on');
+    const modal = await screen.findByTestId('lake-page-digest-confirm');
+    expect(modal).toHaveTextContent('Turn the daily digest back on for Harbour notes?');
+    expect(h.post).not.toHaveBeenCalled();
+    expect(onDigestHandled).not.toHaveBeenCalled();
+
+    await userEvent.setup({ delay: null }).click(screen.getByTestId('lake-page-digest-confirm-on-btn'));
+    await waitFor(() => expect(h.post).toHaveBeenCalledTimes(1));
+    expect(h.post).toHaveBeenCalledWith('/api/lake-digest/subscriptions', { dataLakeId: 'lake1' });
+    expect(onDigestHandled).toHaveBeenCalledTimes(1);
+  });
+
+  it('Not now never subscribes and clears the param', async () => {
+    const { onDigestHandled } = renderPage('knows', 'lake1', undefined, 'on');
+    await screen.findByTestId('lake-page-digest-confirm');
+    await userEvent.setup({ delay: null }).click(screen.getByTestId('lake-page-digest-confirm-cancel-btn'));
+    expect(h.post).not.toHaveBeenCalled();
+    expect(onDigestHandled).toHaveBeenCalledTimes(1);
+  });
+
+  it('an already subscribed user sees no modal and the param is cleared', async () => {
+    digestRows = [{ dataLakeId: 'lake1', name: 'Harbour notes', subscribedAt: '2026-12-01T00:00:00.000Z' }];
+    const { onDigestHandled } = renderPage('knows', 'lake1', undefined, 'on');
+    await waitFor(() => expect(onDigestHandled).toHaveBeenCalledTimes(1));
+    expect(screen.queryByTestId('lake-page-digest-confirm')).toBeNull();
+    expect(h.post).not.toHaveBeenCalled();
+  });
+
+  it('with the flag off there is no modal, no subscription read, and the param is cleared', async () => {
+    h.flags = { EnableDataLakes: true };
+    const { onDigestHandled } = renderPage('knows', 'lake1', undefined, 'on');
+    await waitFor(() => expect(onDigestHandled).toHaveBeenCalledTimes(1));
+    expect(screen.queryByTestId('lake-page-digest-confirm')).toBeNull();
+    expect(calledUrls()).not.toContain('/api/lake-digest/subscriptions');
     expect(h.post).not.toHaveBeenCalled();
   });
 });
