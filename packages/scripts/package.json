@@ -1,6 +1,6 @@
 {
   "name": "@bike4mind/scripts",
-  "version": "0.1.122",
+  "version": "0.1.123",
   "private": true,
   "type": "module",
   "main": "index.ts",
