@@ -46,6 +46,8 @@ const pageTypeActionSchema = z.object({
   element: z.enum(['input', 'textarea', 'editable']),
   label: z.string(),
   inputType: z.string().optional(),
+  /** The input's maxlength attribute, when it sets one. */
+  maxLength: z.number().int().positive().optional(),
 });
 
 const pageSelectActionSchema = z.object({
@@ -91,7 +93,10 @@ export const browserPageModelSchema = z
   })
   .superRefine((model, context) => {
     const blocks = new Map(model.blocks.map(block => [block.id, block]));
-    for (const [kind, items] of [['blocks', model.blocks], ['claims', model.claims]] as const) {
+    for (const [kind, items] of [
+      ['blocks', model.blocks],
+      ['claims', model.claims],
+    ] as const) {
       const ids = new Set<string>();
       for (const [index, item] of items.entries()) {
         if (ids.has(item.id)) {

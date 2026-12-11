@@ -22,6 +22,7 @@ import {
   checkStorageLimitForOwner,
   getSettingsMap,
   getSettingsValue,
+  isMp4Upload,
   resolveSupportedMimeType,
 } from '@bike4mind/utils';
 import { toAccessContext } from '@bike4mind/server-utils/dataLakes/toAccessContext';
@@ -153,7 +154,15 @@ export async function createPresignedUpload<Params, ResBody, ReqBody, Query>(
   // Reject unsupported/binary types (e.g. .exe) - the chunker can't
   // vectorize them, and the prior `mime.extension()` guard let generic
   // binaries (application/octet-stream mapped to "bin") slip through.
-  const { mimeType, supported } = resolveSupportedMimeType(data.fileName, data.mimeType);
+  // A Studio deliverable (purpose opted in by the caller) may be an MP4 render. It is media-only:
+  // the object-created handler skips chunking for video/* (isMediaOnlyMimeType), so it is stored
+  // and never indexed. Without the purpose, and on the batch door and the global allowlist, mp4 is
+  // refused as before.
+  const studioDeliverable = data.purpose === 'studio_deliverable';
+  const { mimeType, supported } =
+    studioDeliverable && isMp4Upload(data.fileName, data.mimeType)
+      ? { mimeType: 'video/mp4', supported: true }
+      : resolveSupportedMimeType(data.fileName, data.mimeType);
   if (!supported)
     throw new BadRequestError(
       `File "${data.fileName}" has an unsupported file type${

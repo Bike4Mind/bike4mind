@@ -96,6 +96,13 @@ export function toSummary(composition: StudioCompositionSummaryResponse): Produc
     title: composition.title,
     template: composition.template,
     updatedAt: composition.updatedAt.toISOString(),
+    ...(composition.review && {
+      review: {
+        status: composition.review.status,
+        ...(composition.review.note !== undefined && { note: composition.review.note }),
+      },
+    }),
+    ...(composition.source && { source: composition.source }),
   };
 }
 
@@ -140,6 +147,8 @@ export function toDetail(composition: StudioCompositionResponse): ProductionDeta
     otherClipCount,
     brief: composition.brief,
     brandKit: composition.brandKit,
+    deliverables: composition.deliverables ?? [],
+    ...(composition.socialCopy && { socialCopy: composition.socialCopy }),
   };
 }
 
@@ -204,7 +213,11 @@ export class ProductionsService {
   list(request: ProductionsListRequest): Promise<ProductionsResult<ProductionsPage>> {
     return settle(async () => {
       const skip = request.skip ?? 0;
-      const rows = await this.connect().productions.list({ limit: PRODUCTIONS_PAGE_SIZE, skip });
+      const rows = await this.connect().productions.list({
+        limit: PRODUCTIONS_PAGE_SIZE,
+        skip,
+        ...(request.review && { review: request.review }),
+      });
       return {
         items: rows.map(toSummary),
         nextSkip: rows.length < PRODUCTIONS_PAGE_SIZE ? null : skip + rows.length,

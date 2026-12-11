@@ -59,6 +59,8 @@ export const synthesizeSpeechContract = defineEndpoint({
     '422 before any provider cost is incurred. ' +
     '`organization_id` picks the payer: an organization you belong to, or null for your personal ' +
     'credits; omitted bills your personal credits, as this endpoint always has. ' +
+    'A base64 response from ElevenLabs also carries `word_timings` (per-word `start_ms`/`end_ms` from the clip start) ' +
+    'when the provider reports alignment. ' +
     GENERATED_AUDIO_DESCRIPTION,
   tags: ['Audio'],
   auth: 'apiKeyOrJwt',

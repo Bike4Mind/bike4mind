@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { SupportedFabFileMimeTypes, isStorableFabFileMimeType } from '@bike4mind/common';
-import { resolveSupportedMimeType, getMimeTypeByExtension } from './file';
+import { resolveSupportedMimeType, getMimeTypeByExtension, isMp4Upload } from './file';
 
 // resolveSupportedMimeType is the shared ingest allow-list gate: it
 // decides whether an uploaded file is supported and what MIME type to persist.
@@ -402,5 +402,24 @@ describe('resolveSupportedMimeType extensionlessFallback option', () => {
       mimeType: SupportedFabFileMimeTypes.PDF,
       supported: true,
     });
+  });
+});
+
+describe('isMp4Upload', () => {
+  it('admits an .mp4 name that claims video/mp4', () => {
+    expect(isMp4Upload('cut-9x16.mp4', 'video/mp4')).toBe(true);
+    expect(isMp4Upload('CUT.MP4', 'video/mp4')).toBe(true);
+  });
+
+  it('refuses a mismatched name or claim', () => {
+    expect(isMp4Upload('clip.mov', 'video/quicktime')).toBe(false);
+    expect(isMp4Upload('clip.mov', 'video/mp4')).toBe(false);
+    expect(isMp4Upload('page.html', 'video/mp4')).toBe(false);
+    expect(isMp4Upload('cut.mp4', 'text/plain')).toBe(false);
+    expect(isMp4Upload('cut.mp4', '')).toBe(false);
+  });
+
+  it('does not make the default gate admit .mp4', () => {
+    expect(resolveSupportedMimeType('a.mp4', 'video/mp4').supported).toBe(false);
   });
 });

@@ -18,6 +18,7 @@ const AUTOMATIC_HEADS: Record<ChatAutomaticOrigin['kind'], string> = {
   'auto-review': 'Started by auto review',
   'background-exit': 'Background command finished',
   'agents-settled': 'Agents finished',
+  'marketing-run': 'Started by product marketing',
 };
 
 /** Short labels for the queue, keyed like AUTOMATIC_HEADS. */
@@ -26,6 +27,7 @@ export const AUTOMATIC_TAGS: Record<ChatAutomaticOrigin['kind'], string> = {
   'auto-review': 'Auto review',
   'background-exit': 'Background',
   'agents-settled': 'Agents',
+  'marketing-run': 'Marketing',
 };
 
 /** The collapsed row for a turn the app started: who started it, then what it is about. */

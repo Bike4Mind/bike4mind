@@ -10,6 +10,7 @@
 import { z } from 'zod';
 import {
   STUDIO_COMPOSITION_LIMITS,
+  STUDIO_REVIEW_STATUSES,
   StudioCompositionCreateInputSchema,
   StudioCompositionResponseSchema,
   StudioCompositionSummaryResponseSchema,
@@ -29,6 +30,7 @@ const ListResponseSchema = z.object({ data: z.array(StudioCompositionSummaryResp
 const ListQuerySchema = z.object({
   limit: z.coerce.number().int().min(1).max(STUDIO_COMPOSITION_LIMITS.listLimitMax).default(50),
   skip: z.coerce.number().int().min(0).default(0),
+  review: z.enum(STUDIO_REVIEW_STATUSES).optional(),
 });
 
 const handler = baseApi({ auth: 'jwtOnly' })
@@ -54,11 +56,11 @@ const handler = baseApi({ auth: 'jwtOnly' })
     asyncHandler(async (req, res) => {
       const query = ListQuerySchema.safeParse(req.query);
       if (!query.success) return res.status(400).json({ error: 'invalid_request', issues: query.error.issues });
-      const compositions = await studioCompositionService.listCompositions(
-        req.user.id,
-        studioCompositionAdapters,
-        query.data
-      );
+      const compositions = await studioCompositionService.listCompositions(req.user.id, studioCompositionAdapters, {
+        limit: query.data.limit,
+        skip: query.data.skip,
+        reviewStatus: query.data.review,
+      });
       return respond(res, ListResponseSchema, { data: compositions });
     })
   );

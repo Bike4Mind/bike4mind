@@ -3,11 +3,13 @@ import mongoose from 'mongoose';
 import {
   STUDIO_COMPOSITION_LIMITS,
   STUDIO_COMPOSITION_TEMPLATES,
+  STUDIO_REVIEW_STATUSES,
   type IStudioComposition,
   type IStudioCompositionDocument,
   type IStudioCompositionRepository,
   type IStudioCompositionSummary,
   type StudioCompositionContent,
+  type StudioReviewStatus,
 } from '@bike4mind/common';
 
 /**
@@ -36,9 +38,13 @@ class StudioCompositionRepository implements IStudioCompositionRepository {
     return found ? withId(found) : null;
   }
 
-  async listOwned(userId: string, page: { limit: number; skip: number }): Promise<IStudioCompositionSummary[]> {
+  async listOwned(
+    userId: string,
+    page: { limit: number; skip: number },
+    filter: { reviewStatus?: StudioReviewStatus } = {}
+  ): Promise<IStudioCompositionSummary[]> {
     const found = await this.model
-      .find({ userId }, SUMMARY_PROJECTION)
+      .find({ userId, ...(filter.reviewStatus && { 'review.status': filter.reviewStatus }) }, SUMMARY_PROJECTION)
       .sort({ updatedAt: -1, _id: -1 })
       .skip(page.skip)
       .limit(page.limit)
@@ -124,6 +130,17 @@ const DirectorStepsSchema = new mongoose.Schema(
   { _id: false }
 );
 
+// No default: a production made by hand has no review, and the list filter relies on the path being absent.
+const ReviewSchema = new mongoose.Schema(
+  {
+    status: { type: String, enum: STUDIO_REVIEW_STATUSES, required: true },
+    // Matches StudioReviewSchema.note.
+    note: { type: String, maxlength: 1000 },
+    decidedAt: { type: Date },
+  },
+  { _id: false }
+);
+
 const StudioCompositionMongooseSchema = new mongoose.Schema<IStudioCompositionDocument>(
   {
     userId: { type: String, required: true },
@@ -138,6 +155,11 @@ const StudioCompositionMongooseSchema = new mongoose.Schema<IStudioCompositionDo
     shots: { type: mongoose.Schema.Types.Mixed, default: () => [] },
     timeline: { type: mongoose.Schema.Types.Mixed, required: true },
     directorSteps: { type: DirectorStepsSchema },
+    review: { type: ReviewSchema },
+    // Zod validates these on write; Mixed with no default keeps them absent on hand-made productions.
+    source: { type: mongoose.Schema.Types.Mixed },
+    deliverables: { type: mongoose.Schema.Types.Mixed },
+    socialCopy: { type: mongoose.Schema.Types.Mixed },
   },
   // minimize: false keeps an empty brief as {} so reads match the Zod output shape.
   { timestamps: true, versionKey: false, minimize: false }

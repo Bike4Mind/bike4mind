@@ -13,6 +13,8 @@ import {
   type StudioCompositionCreateInput,
   type StudioCompositionReferences,
   type StudioCompositionUpdateInput,
+  type StudioReview,
+  type StudioReviewStatus,
 } from '@bike4mind/common';
 import type { StudioCompositionServiceAdapters } from './ports';
 
@@ -86,10 +88,19 @@ export async function getComposition(
 export async function listCompositions(
   userId: string,
   { db }: StudioCompositionServiceAdapters,
-  page: { limit: number; skip: number }
+  page: { limit: number; skip: number; reviewStatus?: StudioReviewStatus }
 ): Promise<IStudioCompositionSummary[]> {
   const limit = Math.min(Math.max(page.limit, 1), STUDIO_COMPOSITION_LIMITS.listLimitMax);
-  return db.compositions.listOwned(userId, { limit, skip: Math.max(page.skip, 0) });
+  return db.compositions.listOwned(
+    userId,
+    { limit, skip: Math.max(page.skip, 0) },
+    { reviewStatus: page.reviewStatus }
+  );
+}
+
+/** The server's clock decides when a review was decided; a client's `decidedAt` is never stored. */
+function stampedReview({ decidedAt: _ignored, ...review }: StudioReview): StudioReview {
+  return review.status === 'needs_review' ? review : { ...review, decidedAt: new Date() };
 }
 
 /** Each field in the patch replaces the stored one whole; `projectId: null` unlinks the project. */
@@ -100,8 +111,12 @@ export async function updateComposition(
   input: StudioCompositionUpdateInput
 ): Promise<IStudioCompositionDocument> {
   const existing = await getComposition(userId, adapters, id);
-  const { projectId, ...fields } = input;
-  const patch = omitUndefined<Partial<StudioCompositionContent>>({ ...fields, ...(projectId && { projectId }) });
+  const { projectId, review, ...fields } = input;
+  const patch = omitUndefined<Partial<StudioCompositionContent>>({
+    ...fields,
+    ...(projectId && { projectId }),
+    ...(review && { review: stampedReview(review) }),
+  });
 
   if (patch.projectId && patch.projectId !== existing.projectId) {
     await assertProjectOwned(adapters, userId, patch.projectId);
@@ -112,6 +127,7 @@ export async function updateComposition(
       brandKit: patch.brandKit ?? existing.brandKit,
       shots: patch.shots ?? existing.shots,
       timeline: patch.timeline ?? existing.timeline,
+      deliverables: existing.deliverables,
     };
     await assertContentValid(adapters, userId, merged, new Set(studioCompositionFileIds(existing)));
   }

@@ -31,6 +31,8 @@ import {
 } from './mediaTools';
 import { MCP_READ_TOOLS, MCP_TOOLS } from './mcpTools';
 import { loopTool } from './loopTool';
+import { isMarketingRunTool } from '../marketing/grant';
+import { MARKETING_TOOLS } from '../marketing/tools';
 import { memoryDelete, memoryRead, memoryWrite } from './memoryTools';
 import { orchestratorLabelTool } from './orchestratorLabelTool';
 import { PRODUCTION_TOOLS } from './productionTools';
@@ -177,6 +179,7 @@ const BY_NAME = new Map(
     ...MCP_TOOLS,
     ...WEB_TOOLS,
     ...PRODUCTION_TOOLS,
+    ...MARKETING_TOOLS,
   ].map(tool => [tool.schema.name, tool])
 );
 
@@ -313,8 +316,21 @@ export function toolsForRequest(options: {
    * agent executor re-adds them. Needs a signed-in session, like the generation tools.
    */
   production?: boolean;
+  /**
+   * The session is a product marketing run holding a grant (see marketing/grant.ts). It is offered
+   * only marketing/grant.ts MARKETING_RUN_TOOLS, whatever the other flags say, with the marketing
+   * tools after the rest. Without it no other session's list changes.
+   */
+  marketing?: boolean;
 }): { toolSchema: ToolSchema }[] {
   if (options.studio) return studioTools(options);
+  if (options.marketing) {
+    const offered = toolsForRequest({ ...options, marketing: false, mcp: [] });
+    return [
+      ...offered.filter(entry => isMarketingRunTool(entry.toolSchema.name)),
+      ...MARKETING_TOOLS.map(tool => ({ toolSchema: tool.schema })),
+    ];
+  }
   // Shared families first and per-session ones last, so a spawned worker's list is a prefix of
   // its parent's and sibling workers share one cached prefix; see ChatService.promptPrefix.test.ts.
   const available = [

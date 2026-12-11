@@ -37,6 +37,7 @@ import type { CompletionStreamEvent } from '../streamEvents';
 
 import type { MemoryStore } from '../project/memory';
 import type { BranchReservation } from '../project/workspace';
+import type { MarketingToolContext } from '../marketing/grant';
 import type { MediaApiClient } from '../media/MediaApiClient';
 import type { MediaStore } from '../media/MediaStore';
 import type { VideoJobScheduler } from '../media/VideoJobScheduler';
@@ -178,6 +179,16 @@ export interface BrowserPage {
   drainEvents(): string[];
   /** Wait for in-flight navigation and network to go quiet, bounded by `timeoutMs`. */
   settle(timeoutMs: number): Promise<void>;
+  /**
+   * Lay the page out at a fixed size (in DIP) for a capture, off the pane; null restores the
+   * default 1280x800 and puts the page back where the pane last asked for it.
+   */
+  setViewport(size: { width: number; height: number } | null): Promise<void>;
+  /**
+   * Clear the agent browser's cookies and storage for `origin`, signing it out of that site. Cookies
+   * are kept per host, not per port, so a localhost origin clears every localhost port's cookies.
+   */
+  clearSiteData?(origin: string): Promise<void>;
   close(): Promise<void>;
 }
 
@@ -437,6 +448,12 @@ export interface ToolContext {
   shellSandbox?: boolean;
   /** Folders inside protectedPaths that request_directory may still share, such as chat attachments. */
   shareableUnderProtected?: readonly string[];
+  /**
+   * Folders inside protectedPaths this session's write tools may still write to: a marketing run's
+   * own run folder while its grant lasts. A function, read at approval and again at execution, so
+   * a revoked grant closes the folder for a call already approved.
+   */
+  writableUnderProtected?: () => readonly string[];
   /** Protected folders not yet resolved: where a write lands relative to them is unknown, so every write is refused. */
   unresolvedProtectedPaths?: readonly string[];
   /**
@@ -499,6 +516,11 @@ export interface ToolContext {
   orchestratorLabel?: OrchestratorLabelContext;
   /** The calling session's /loop. Absent when no user is present; the `loop` tool then refuses. */
   loop?: LoopContext;
+  /**
+   * The session's product marketing run: its grant and the services its tools call. Absent in every
+   * other session, and then the marketing_* tools are not declared and refuse if called.
+   */
+  marketing?: MarketingToolContext;
   /** Absent outside the chat loop; every tool treats it as optional. */
   report?: ToolReporter;
   /**

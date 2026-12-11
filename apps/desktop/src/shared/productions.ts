@@ -3,6 +3,7 @@ import {
   STUDIO_COMPOSITION_TEMPLATES,
   STUDIO_OUTPUT_ASPECT_RATIOS,
   STUDIO_SHORT_FILM_LENGTHS_MS,
+  STUDIO_REVIEW_STATUSES,
   DirectorStepsSchema,
   StudioBrandKitSchema,
   StudioCompositionBriefSchema,
@@ -10,8 +11,12 @@ import {
   type GenerationJobState,
   type StudioBrandKit,
   type StudioCompositionBrief,
+  type StudioCompositionSource,
   type StudioCompositionTemplate,
+  type StudioDeliverable,
   type StudioOutputAspectRatio,
+  type StudioReviewStatus,
+  type StudioSocialCopy,
 } from '@bike4mind/common';
 import {
   ProductionActionSchema,
@@ -43,7 +48,9 @@ const timelineIdSchema = z
   .max(64)
   .regex(/^[A-Za-z0-9_-]+$/);
 
-export const productionsListRequestSchema = z.object({ skip: z.number().int().min(0).max(10_000).optional() }).strict();
+export const productionsListRequestSchema = z
+  .object({ skip: z.number().int().min(0).max(10_000).optional(), review: z.enum(STUDIO_REVIEW_STATUSES).optional() })
+  .strict();
 export type ProductionsListRequest = z.infer<typeof productionsListRequestSchema>;
 
 export const productionRefSchema = z.object({ id: productionIdSchema }).strict();
@@ -104,6 +111,9 @@ export interface ProductionSummary {
   template: StudioCompositionTemplate;
   /** ISO 8601. */
   updatedAt: string;
+  /** Present on an agent-made draft; absent on a production made by hand. */
+  review?: { status: StudioReviewStatus; note?: string };
+  source?: StudioCompositionSource;
 }
 
 export interface ProductionsPage {
@@ -142,6 +152,9 @@ export interface ProductionDetail extends ProductionSummary {
   otherClipCount: number;
   brief: StudioCompositionBrief;
   brandKit: StudioBrandKit;
+  /** The finished cuts of a product story; empty for any other production. */
+  deliverables: StudioDeliverable[];
+  socialCopy?: StudioSocialCopy;
 }
 
 export interface ProductionRenderJob {

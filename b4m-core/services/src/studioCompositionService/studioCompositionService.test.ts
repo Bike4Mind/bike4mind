@@ -201,11 +201,61 @@ describe('owner-only access', () => {
 
     const listed = await listCompositions(OWNER, adapters, { limit: 1000, skip: -5 });
     expect(listed.map(item => item.title)).toEqual(['Mine']);
-    expect(adapters.db.compositions.listOwned).toHaveBeenCalledWith(OWNER, { limit: 100, skip: 0 });
+    expect(adapters.db.compositions.listOwned).toHaveBeenCalledWith(
+      OWNER,
+      { limit: 100, skip: 0 },
+      { reviewStatus: undefined }
+    );
+  });
+});
+
+describe('listCompositions review filter', () => {
+  it('passes the review filter to the repository', async () => {
+    const adapters = createFakeAdapters();
+    await listCompositions(OWNER, adapters, { limit: 10, skip: 0, reviewStatus: 'needs_review' });
+    expect(adapters.db.compositions.listOwned).toHaveBeenCalledWith(
+      OWNER,
+      { limit: 10, skip: 0 },
+      { reviewStatus: 'needs_review' }
+    );
   });
 });
 
 describe('updateComposition', () => {
+  it('accepts a review patch without re-checking files', async () => {
+    const adapters = createFakeAdapters();
+    const created = await create(adapters, { title: 'Launch', timeline: videoTimeline(FILE_MINE) });
+    adapters.db.fabFiles.findAccessibleInIds.mockClear();
+
+    const updated = await update(adapters, created.id, { review: { status: 'approved' } });
+    expect(updated.review).toEqual({ status: 'approved', decidedAt: expect.any(Date) });
+    expect(adapters.db.fabFiles.findAccessibleInIds).not.toHaveBeenCalled();
+  });
+
+  it("stamps decidedAt with the server's time, ignoring the client's", async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-05T12:00:00.000Z') });
+    try {
+      const adapters = createFakeAdapters();
+      const created = await create(adapters, { title: 'Launch', timeline: videoTimeline(FILE_MINE) });
+
+      const decided = await update(adapters, created.id, {
+        review: { status: 'rejected', note: 'Off brand', decidedAt: new Date('2001-01-01T00:00:00.000Z') },
+      });
+      const reopened = await update(adapters, created.id, {
+        review: { status: 'needs_review', decidedAt: new Date('2001-01-01T00:00:00.000Z') },
+      });
+
+      expect(decided.review).toEqual({
+        status: 'rejected',
+        note: 'Off brand',
+        decidedAt: new Date('2026-12-05T12:00:00.000Z'),
+      });
+      expect(reopened.review).toEqual({ status: 'needs_review' });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('keeps an inaccessible stored file valid while requiring access to new ones', async () => {
     const adapters = createFakeAdapters([FILE_MINE, FILE_NEW]);
     const created = await create(adapters, { title: 'Launch', timeline: videoTimeline(FILE_MINE) });

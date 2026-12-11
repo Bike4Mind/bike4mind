@@ -43,6 +43,8 @@ export type AppCollaborators = Pick<
   | 'discardUnsentWebNotebook'
   | 'pullRequests'
   | 'modelServerNames'
+  | 'marketing'
+  | 'shareableUnderProtected'
 >;
 
 /**
@@ -181,8 +183,8 @@ export function composeHost(options: ComposeHostOptions): ComposedHost {
       ...(history ? { history } : {}),
       // Attachments sit inside the data directory but hold only what the user attached, so the
       // agent may be given a folder of them to hand to another tool; the file tools still refuse
-      // every write there.
-      shareableUnderProtected: [attachmentsDirectory],
+      // every write there. The app may add folders of the same kind (product marketing run folders).
+      shareableUnderProtected: [attachmentsDirectory, ...(options.collaborators?.shareableUnderProtected ?? [])],
     },
     ...(options.hooks ? { hooks: options.hooks } : {}),
   });

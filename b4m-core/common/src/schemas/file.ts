@@ -1,5 +1,6 @@
 import z from 'zod';
 import { IFabFile, KnowledgeType } from '../types';
+import { FileUploadPurposeSchema } from './fileUploadPurpose';
 
 /**
  * Content types a browser executes as an active document on the origin that serves them.
@@ -49,6 +50,8 @@ export const FileGeneratePresignedUrlRequestInput = z.object({
   relativePath: z.string().optional(),
   /** Tags to apply to the file on creation */
   tags: z.array(z.object({ name: z.string(), strength: z.number() })).optional(),
+  /** Opts in to a purpose-only type (see FILE_UPLOAD_PURPOSES). */
+  purpose: FileUploadPurposeSchema.optional(),
 });
 export type FileGeneratePresignedUrlRequestInputType = z.infer<typeof FileGeneratePresignedUrlRequestInput>;
 

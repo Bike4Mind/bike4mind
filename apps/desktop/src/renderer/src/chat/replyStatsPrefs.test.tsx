@@ -20,6 +20,7 @@ import { MessageThread } from './MessageThread';
 import { SettingsScreen } from './SettingsPanel';
 import { TurnStatus } from './TurnStatus';
 import { localHostConnections } from '../__fixtures__/chatBackedHostBridge';
+import { marketingBridgeOff } from '../__fixtures__/marketingBridge';
 import { DEFAULT_WATCH_PREFERENCES } from '@shared/watch';
 import { CssVarsProvider } from '@mui/joy/styles';
 
@@ -486,6 +487,7 @@ describe('the reply stats settings', () => {
     // SettingsScreen's menu-bar switch reads its preference from main.
     vi.stubGlobal('b4m', {
       host: localHostConnections(),
+      marketing: marketingBridgeOff(),
       watch: {
         getPreferences: async () => DEFAULT_WATCH_PREFERENCES,
         setPreferences: async () => DEFAULT_WATCH_PREFERENCES,

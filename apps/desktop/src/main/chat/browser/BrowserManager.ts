@@ -47,6 +47,11 @@ import {
  */
 const PARTITION = 'persist:b4m-agent-browser';
 const VIEWPORT = { width: 1280, height: 800 };
+
+interface ViewportSize {
+  width: number;
+  height: number;
+}
 const NAVIGATION_TIMEOUT_MS = 30_000;
 /** How long a page script (snapshot, click, fill, evaluate) may take before the load holding it is stopped. */
 const SCRIPT_TIMEOUT_MS = 15_000;
@@ -55,6 +60,11 @@ const EVALUATE_TIMEOUT_MS = 30_000;
 /** How long a script held by a load gets to run once that load is stopped. Measured at under 10ms. */
 const STOP_RELEASE_MS = 2_000;
 const CAPTURE_TIMEOUT_MS = 15_000;
+/** How Electron words any exception a page script throws, whatever the exception said. */
+const ELECTRON_SCRIPT_THREW = 'Script failed to execute';
+const ORIGIN_CHANGED = 'The page changed origin before this step could run. Read the new page before retrying.';
+const LOAD_FAILED_HINT =
+  'Load it again with browser_navigate once it answers; if it is a local dev server, check that it is still running.';
 const CAPTURE_FAILED =
   'Could not capture a screenshot of this page. browser_snapshot still reads its text and elements; ' +
   "if a picture is needed, ask the user to open this conversation's browser pane, then try browser_screenshot again.";
@@ -154,6 +164,12 @@ class ElectronPage implements BrowserPage {
   private closing = false;
   /** In the app window but hidden for a moment; see hold(). */
   private held = false;
+  /** A fixed capture size set by setViewport; while set, the view stays parked at it. */
+  private fixedViewport: ViewportSize | null = null;
+  /** Where the pane last asked for this page, so releasing a fixed viewport can put it back. */
+  private placement: { window: BrowserWindow; bounds: BrowserPaneBounds } | undefined;
+  /** A pane hold that arrived (or was in force) during a fixed viewport, re-applied when it is released. */
+  private holdDeferred = false;
   /**
    * Live screenshots using the debugger, and whether they own its attachment. A timeout
    * releases only its own use so overlapping captures can finish within their deadlines.
@@ -312,6 +328,10 @@ class ElectronPage implements BrowserPage {
   /** Put the view in the app window at the pane's bounds, which are window-relative and in DIP. */
   showIn(window: BrowserWindow, bounds: BrowserPaneBounds): void {
     if (this.gone || window.isDestroyed()) return;
+    this.placement = { window, bounds };
+    this.holdDeferred = false;
+    // A capture at a fixed size owns the view until setViewport(null); the pane gets it back then.
+    if (this.fixedViewport) return;
     this.moveTo(window);
     this.view.setBounds(bounds);
     this.view.setVisible(true);
@@ -324,6 +344,10 @@ class ElectronPage implements BrowserPage {
    */
   hold(): void {
     if (this.gone) return;
+    if (this.fixedViewport) {
+      this.holdDeferred = true;
+      return;
+    }
     this.view.setVisible(false);
     this.held = true;
   }
@@ -331,6 +355,8 @@ class ElectronPage implements BrowserPage {
   /** Take the view back out of the app window, at the size every tool has always seen. */
   park(): void {
     this.held = false;
+    this.holdDeferred = false;
+    this.placement = undefined;
     if (this.host.isDestroyed()) {
       this.detach();
       return;
@@ -339,6 +365,28 @@ class ElectronPage implements BrowserPage {
     this.view.setVisible(true);
     if (this.parent === this.host) return;
     this.moveTo(this.host);
+    this.view.setBounds({ x: 0, y: 0, ...(this.fixedViewport ?? VIEWPORT) });
+  }
+
+  async setViewport(size: ViewportSize | null): Promise<void> {
+    if (this.gone) return;
+    if (size) {
+      if (!this.fixedViewport) this.holdDeferred = this.held;
+      this.fixedViewport = { width: size.width, height: size.height };
+      this.held = false;
+      this.moveTo(this.host);
+      this.view.setVisible(true);
+      this.view.setBounds({ x: 0, y: 0, ...this.fixedViewport });
+      return;
+    }
+    this.fixedViewport = null;
+    const placement = this.placement;
+    if (placement) {
+      const hold = this.holdDeferred;
+      this.showIn(placement.window, placement.bounds);
+      if (hold) this.hold();
+      return;
+    }
     this.view.setBounds({ x: 0, y: 0, ...VIEWPORT });
   }
 
@@ -426,6 +474,7 @@ class ElectronPage implements BrowserPage {
 
   async navigate(url: string): Promise<{ url: string; title: string; status?: number; stillLoading?: boolean }> {
     this.lastStatus = undefined;
+    this.lastError = '';
     const commitsBefore = this.commits;
     let loaded: unknown;
     try {
@@ -433,6 +482,9 @@ class ElectronPage implements BrowserPage {
     } catch (err) {
       // A redirect aborts the first load but still lands somewhere; only fail if it landed nowhere.
       if (!hasContent(this.currentUrl())) throw err;
+      // A load that failed outright (did-fail-load, never for an abort) leaves Chromium's error
+      // page under the url asked for, where no page script can run.
+      if (this.lastError) throw new Error(`${this.lastError}. ${LOAD_FAILED_HINT}`);
     }
     if (loaded === TIMED_OUT) {
       // Stopped rather than left running: Electron holds every page script until the main frame
@@ -451,6 +503,10 @@ class ElectronPage implements BrowserPage {
 
   stop(): void {
     if (!this.webContents.isDestroyed()) this.webContents.stop();
+  }
+
+  async clearSiteData(origin: string): Promise<void> {
+    await this.contents.session.clearStorageData({ origin: new URL(origin).origin });
   }
 
   /**
@@ -480,8 +536,10 @@ class ElectronPage implements BrowserPage {
     const contents = this.contents;
     // Chromium may defer execution until a navigation finishes; bind the code to this call's origin.
     const origin = new URL(contents.getURL()).origin;
-    const guarded = `(() => { if (location.origin !== ${JSON.stringify(origin)}) throw new Error("The page changed origin before this step could run. Read the new page before retrying."); return (${code}); })()`;
-    const run = contents.executeJavaScript(guarded, userGesture) as Promise<T>;
+    const guarded = `(() => { if (location.origin !== ${JSON.stringify(origin)}) throw new Error(${JSON.stringify(ORIGIN_CHANGED)}); return (${code}); })()`;
+    const run = (contents.executeJavaScript(guarded, userGesture) as Promise<T>).catch((error: unknown) => {
+      throw this.scriptFailure(error, origin);
+    });
     const first = await within(run, timeoutMs);
     if (first !== TIMED_OUT) return first;
     if (!contents.isDestroyed() && contents.isLoadingMainFrame()) {
@@ -495,6 +553,25 @@ class ElectronPage implements BrowserPage {
         'running its own scripts. If this was an action it may still happen once the page recovers. ' +
         'Load the page again with browser_navigate, or try a different one.'
     );
+  }
+
+  /**
+   * Electron reports anything a page script throws as one opaque message. Said plainly instead
+   * when the page is not one a script can run in: crashed, Chromium's error page after a failed
+   * load (origin "null"), or another origin than the one the call was bound to.
+   */
+  private scriptFailure(error: unknown, origin: string): unknown {
+    if (!(error instanceof Error) || !error.message.startsWith(ELECTRON_SCRIPT_THREW)) return error;
+    const contents = this.webContents;
+    if (contents.isDestroyed()) return new Error('The browser was closed.');
+    if (contents.isCrashed()) return new Error(`The page crashed. ${LOAD_FAILED_HINT}`);
+    const frameOrigin = contents.mainFrame.origin;
+    if (frameOrigin === 'null') {
+      const reason = this.lastError || `${this.currentUrl()} did not load`;
+      return new Error(`There is no page to read: ${reason}. ${LOAD_FAILED_HINT}`);
+    }
+    if (frameOrigin !== origin) return new Error(ORIGIN_CHANGED);
+    return error;
   }
 
   async back(): Promise<void> {
@@ -568,7 +645,8 @@ class ElectronPage implements BrowserPage {
       if (image.isEmpty()) throw new Error('The page rendered nothing to capture yet. Try again once it has loaded.');
       // A Retina capture is twice the viewport; the extra pixels only cost the model image tokens.
       const { width } = image.getSize();
-      return (width > VIEWPORT.width ? image.resize({ width: VIEWPORT.width, quality: 'best' }) : image).toPNG();
+      const target = (this.fixedViewport ?? VIEWPORT).width;
+      return (width > target ? image.resize({ width: target, quality: 'best' }) : image).toPNG();
     } finally {
       controller.abort();
     }

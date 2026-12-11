@@ -21,6 +21,8 @@ import { TITLE_INSTRUCTION } from './sessionTitle';
 import type { AccessStore } from './tools/AccessStore';
 import type { ChatStreamEvent } from '@shared/chat';
 import { WEB_SEARCH_TURN_BUDGET } from './tools/webSearchLimits';
+import { MARKETING_TOOL_NAMES } from './marketing/grant';
+import { toolsForRequest } from './tools/registry';
 
 vi.mock('../git/hostGitArgs', async importOriginal =>
   (await import('./plainFolderGit.testHelper')).skipGitOutsideRepositories(await importOriginal())
@@ -476,5 +478,79 @@ describe('orchestratorGuidance', () => {
       }
       expect(splitTaskPreamble('[a note]\n\ndo the thing')).toBeNull();
     });
+  });
+});
+
+describe('marketing tools in the tool prefix', () => {
+  const everyFamily = {
+    roots: ['/project'],
+    media: true,
+    host: true,
+    explore: true,
+    browser: true,
+    screen: true,
+    simulator: true,
+    model: true,
+    memory: true,
+    skills: true,
+    web: true,
+    ask: true,
+    delegates: true,
+    structuredTask: true,
+    mcpServers: true,
+    pullRequest: true,
+    mcp: [
+      { name: 'mcp__docs__search', description: 'Search', parameters: { type: 'object' as const, properties: {} } },
+    ],
+  };
+
+  it("a non-marketing session's tool list is unchanged by the flag", () => {
+    expect(JSON.stringify(toolsForRequest({ ...everyFamily, marketing: false }))).toBe(
+      JSON.stringify(toolsForRequest(everyFamily))
+    );
+  });
+
+  it('offers a marketing session only the tools its grant can cover and its reads, marketing tools last', () => {
+    const names = toolsForRequest({ ...everyFamily, marketing: true }).map(entry => entry.toolSchema.name);
+    expect(names.slice(-MARKETING_TOOL_NAMES.length)).toEqual([...MARKETING_TOOL_NAMES]);
+    expect([...names].sort()).toEqual(
+      [
+        ...MARKETING_TOOL_NAMES,
+        'file_read',
+        'glob_files',
+        'grep_search',
+        'skill',
+        'file_write',
+        'file_edit',
+        'generate_music',
+        'browser_navigate',
+        'browser_tabs',
+        'browser_snapshot',
+        'browser_click',
+        'browser_type',
+        'browser_press',
+        'browser_scroll',
+        'browser_screenshot',
+      ].sort()
+    );
+    for (const excluded of ['bash_execute', 'web_fetch', 'web_search', 'mcp__docs__search', 'session_spawn']) {
+      expect(names).not.toContain(excluded);
+    }
+    expect(names.filter(name => name.startsWith('mcp_'))).toEqual([]);
+  });
+
+  it('offers a patch model apply_patch, not file_edit, in a marketing session', () => {
+    const names = toolsForRequest({ ...everyFamily, modelId: 'gpt-5', marketing: true }).map(
+      entry => entry.toolSchema.name
+    );
+    expect(names).toContain('apply_patch');
+    expect(names).not.toContain('file_edit');
+  });
+
+  it('never offers marketing tools to a Studio session', () => {
+    const names = toolsForRequest({ ...everyFamily, studio: true, marketing: true }).map(
+      entry => entry.toolSchema.name
+    );
+    expect(names.filter(name => name.startsWith('marketing_'))).toEqual([]);
   });
 });

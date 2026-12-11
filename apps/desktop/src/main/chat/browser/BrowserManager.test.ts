@@ -13,11 +13,16 @@ const contents = vi.hoisted(() => {
   const state = {
     handlers: new Map<string, Handler[]>(),
     url: '',
+    /** The main frame's origin when it is not the url's, e.g. "null" on Chromium's error page. */
+    frameOrigin: undefined as string | undefined,
+    crashed: false,
     loadingMainFrame: false,
     /** Urls of the frames below the top one. */
     subframes: [] as string[],
     stops: 0,
     inputEvents: [] as unknown[],
+    /** Every clearStorageData call's options, in order. */
+    clearedStorage: [] as unknown[],
     nextId: 0,
     /** Every contents made, in order, so a test can reach a tab's own handlers. */
     made: [] as Array<{
@@ -41,6 +46,8 @@ const contents = vi.hoisted(() => {
     protocols: new Map<string, (request: { url: string }) => Response>(),
     attaches: 0,
     detaches: 0,
+    /** Every view made, in order, so a test can read where a tab's view was placed. */
+    views: [] as Array<{ bounds: unknown; visible: boolean }>,
     emit(event: string, ...args: unknown[]) {
       for (const handler of state.handlers.get(event) ?? []) handler({}, ...args);
     },
@@ -75,8 +82,10 @@ vi.mock('electron', () => {
       isDestroyed: () => destroyed,
       getURL: () => contents.url,
       get mainFrame() {
-        return { framesInSubtree: [contents.url, ...contents.subframes].map(url => ({ url })) };
+        const origin = contents.frameOrigin ?? (URL.canParse(contents.url) ? new URL(contents.url).origin : 'null');
+        return { origin, framesInSubtree: [contents.url, ...contents.subframes].map(url => ({ url })) };
       },
+      isCrashed: () => contents.crashed,
       getTitle: () => 'Title',
       isLoading: () => contents.loadingMainFrame,
       isLoadingMainFrame: () => contents.loadingMainFrame,
@@ -87,6 +96,9 @@ vi.mock('electron', () => {
       focus: () => undefined,
       reload: () => void contents.reloads.push(id),
       sendInputEvent: (input: unknown) => contents.inputEvents.push(input),
+      session: {
+        clearStorageData: async (options: unknown) => void contents.clearedStorage.push(options),
+      },
       executeJavaScript: (code: string) => contents.script(code),
       capturePage: (...args: unknown[]) => contents.capture(...args),
       debugger: {
@@ -152,6 +164,9 @@ vi.mock('electron', () => {
       webContents: ReturnType<typeof makeContents> | undefined = makeContents(this);
       bounds: unknown;
       visible = true;
+      constructor() {
+        contents.views.push(this);
+      }
       setBounds = (bounds: unknown) => {
         this.bounds = bounds;
       };
@@ -215,9 +230,76 @@ describe('BrowserManager page deadlines', () => {
     contents.stops = 0;
     contents.load = () => Promise.resolve();
     contents.script = () => Promise.resolve(null);
+    contents.frameOrigin = undefined;
+    contents.crashed = false;
   });
   afterEach(() => {
     vi.useRealTimers();
+  });
+
+  const ELECTRON_THREW = new Error(
+    'Script failed to execute, this normally means an error was thrown. Check the renderer console for the error.'
+  );
+
+  it("fails a load that ended on Chromium's error page instead of reading it", async () => {
+    const page = await openPage();
+    contents.load = url => {
+      contents.url = url;
+      contents.frameOrigin = 'null';
+      contents.emit('did-fail-load', -102, 'ERR_CONNECTION_REFUSED', url, true);
+      return Promise.reject(new Error(`ERR_CONNECTION_REFUSED (-102) loading '${url}'`));
+    };
+
+    await expect(page.navigate('http://localhost:3005/login')).rejects.toThrow(
+      /^http:\/\/localhost:3005\/login could not be loaded: ERR_CONNECTION_REFUSED\. Load it again with browser_navigate/
+    );
+  });
+
+  it('names the failed load when a script finds the error page, and recovers once a load succeeds', async () => {
+    const page = await openPage();
+    contents.url = 'http://localhost:3005/login';
+    contents.frameOrigin = 'null';
+    contents.emit('did-fail-load', -102, 'ERR_CONNECTION_REFUSED', contents.url, true);
+    contents.script = () => Promise.reject(ELECTRON_THREW);
+
+    await expect(page.evaluate('1')).rejects.toThrow(
+      'There is no page to read: http://localhost:3005/login could not be loaded: ERR_CONNECTION_REFUSED. Load it again'
+    );
+
+    contents.load = url => {
+      contents.url = url;
+      contents.frameOrigin = undefined;
+      contents.emit('did-navigate', url, 200);
+      return Promise.resolve();
+    };
+    contents.script = () => Promise.resolve('read');
+    await expect(page.navigate('http://localhost:3005/login')).resolves.toMatchObject({ status: 200 });
+    await expect(page.evaluate('1')).resolves.toBe('read');
+  });
+
+  it('says a page crashed rather than passing on the opaque script error', async () => {
+    const page = await openPage();
+    contents.crashed = true;
+    contents.script = () => Promise.reject(ELECTRON_THREW);
+
+    await expect(page.snapshot(1000)).rejects.toThrow(/^The page crashed\. Load it again with browser_navigate/);
+  });
+
+  it('reports the origin guard plainly when Electron hides its message', async () => {
+    const page = await openPage();
+    contents.script = async () => {
+      contents.frameOrigin = 'https://mail.example.com';
+      throw ELECTRON_THREW;
+    };
+
+    await expect(page.evaluate('1')).rejects.toThrow(/changed origin before this step/);
+  });
+
+  it('passes on a script error from a page that is where it should be', async () => {
+    const page = await openPage();
+    contents.script = () => Promise.reject(ELECTRON_THREW);
+
+    await expect(page.evaluate('1')).rejects.toBe(ELECTRON_THREW);
   });
 
   /** Held until stop(), which is how Electron treats a script behind a load that never ends. */
@@ -229,6 +311,15 @@ describe('BrowserManager page deadlines', () => {
         () => resolve(value),
       ]);
     });
+
+  it('clears site data for exactly the origin it is given', async () => {
+    const page = await openPage();
+    contents.clearedStorage.length = 0;
+
+    await page.clearSiteData?.('http://localhost:3005/login?next=1');
+
+    expect(contents.clearedStorage).toEqual([{ origin: 'http://localhost:3005' }]);
+  });
 
   it('refuses deferred execution in an origin adopted after the call was made', async () => {
     const page = await openPage();
@@ -1480,5 +1571,70 @@ describe('BrowserManager opening an artifact', () => {
   it('still refuses the scheme when it is typed into the url bar', async () => {
     await expect(manager.navigate('s', 'b4m-artifact://view/abc')).rejects.toThrow(/http and https/);
     expect(contents.loads).toEqual([]);
+  });
+});
+
+describe('BrowserManager fixed viewport', () => {
+  const paneBounds = { x: 1440, y: 40, width: 560, height: 760 };
+  let manager: InstanceType<typeof BrowserManager>;
+
+  beforeEach(() => {
+    contents.handlers.clear();
+    contents.url = 'http://localhost:3000/';
+    contents.debuggerAttached = false;
+    contents.views.length = 0;
+    contents.cdp = () => Promise.resolve({ data: Buffer.from('devtools').toString('base64') });
+    manager = new BrowserManager();
+  });
+
+  const openTab = () => manager.context('s', async () => undefined).page();
+
+  it('setViewport resizes the hidden view and null restores 1280x800', async () => {
+    const tab = await openTab();
+    const view = contents.views.at(-1);
+
+    await tab.setViewport({ width: 1080, height: 1920 });
+    expect(view?.bounds).toEqual({ x: 0, y: 0, width: 1080, height: 1920 });
+
+    await tab.setViewport(null);
+    expect(view?.bounds).toEqual({ x: 0, y: 0, width: 1280, height: 800 });
+  });
+
+  it('keeps a Retina capture at the fixed width rather than shrinking it to the tool viewport', async () => {
+    const tab = await openTab();
+
+    await tab.setViewport({ width: 1920, height: 1080 });
+
+    await expect(tab.screenshot()).resolves.toEqual(Buffer.from('devtools@1920'));
+  });
+
+  it('holds the fixed size against the pane, then hands the page back to the pane', async () => {
+    const window = new BrowserWindow() as InstanceType<typeof BrowserWindow> & { children: Set<unknown> };
+    const tab = await openTab();
+    const view = contents.views.at(-1);
+    manager.setPane(window, 's', paneBounds);
+    expect(view?.bounds).toEqual(paneBounds);
+
+    await tab.setViewport({ width: 1080, height: 1920 });
+    expect(window.children.has(view)).toBe(false);
+    manager.setPane(window, 's', { ...paneBounds, width: 600 });
+    expect(view?.bounds).toEqual({ x: 0, y: 0, width: 1080, height: 1920 });
+
+    await tab.setViewport(null);
+    expect(window.children.has(view)).toBe(true);
+    expect(view?.bounds).toEqual({ ...paneBounds, width: 600 });
+  });
+
+  it('keeps a pane hold that arrived during the fixed viewport once it is released', async () => {
+    const window = new BrowserWindow();
+    const tab = await openTab();
+    const view = contents.views.at(-1);
+    manager.setPane(window, 's', paneBounds);
+
+    await tab.setViewport({ width: 1080, height: 1920 });
+    manager.setPane(window, 's', null);
+    await tab.setViewport(null);
+
+    expect(view).toMatchObject({ visible: false, bounds: paneBounds });
   });
 });

@@ -64,6 +64,7 @@ vi.mock('@bike4mind/server-utils/dataLakes/lakeMembershipAuditDb', () => ({
 }));
 
 import { createPresignedUpload } from './createPresignedUpload';
+import { MAX_FILE_SIZE_DEFAULT_MB } from '@bike4mind/server-utils/utils/maxFileSizeDefault';
 
 beforeEach(() => {
   h.pendingBytes.clear();
@@ -332,5 +333,48 @@ describe('createPresignedUpload - join event', () => {
     await expect(
       createPresignedUpload(req, upload([{ name: 'datalake:team', strength: 1 }]) as never)
     ).resolves.toMatchObject({ fileId: 'f1' });
+  });
+});
+
+describe('createPresignedUpload - video/mp4', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    h.createFabFile.mockImplementation(async () => ({ id: 'f1' }));
+  });
+
+  const mp4 = (overrides: Record<string, unknown> = {}) =>
+    ({
+      ...upload(),
+      fileName: 'cut-9x16.mp4',
+      mimeType: 'video/mp4',
+      purpose: 'studio_deliverable',
+      ...overrides,
+    }) as never;
+
+  it('presigns an mp4 render that opts in as a Studio deliverable', async () => {
+    const result = await createPresignedUpload(req, mp4());
+
+    expect(result.url).toBe('https://s3.test/put');
+    expect((h.createFabFile.mock.calls[0][0] as { mimeType: string }).mimeType).toBe('video/mp4');
+  });
+
+  it('refuses an mp4 without the studio_deliverable purpose, as before', async () => {
+    await expect(createPresignedUpload(req, mp4({ purpose: undefined }))).rejects.toThrow(/unsupported file type/);
+    expect(h.createFabFile).not.toHaveBeenCalled();
+  });
+
+  it('still refuses other video types', async () => {
+    await expect(
+      createPresignedUpload(req, mp4({ fileName: 'clip.mov', mimeType: 'video/quicktime' }))
+    ).rejects.toThrow(/unsupported file type/);
+  });
+
+  it('refuses an mp4 over MaxFileSize with file_too_large and limit_bytes', async () => {
+    const limitBytes = MAX_FILE_SIZE_DEFAULT_MB * 1024 * 1024;
+
+    const refusal = await createPresignedUpload(req, mp4({ fileSize: limitBytes + 1 })).catch((e: unknown) => e);
+
+    expect(refusal).toBeInstanceOf(StorageLimitError);
+    expect(refusal).toMatchObject({ info: { errorCode: 'file_too_large', limit_bytes: limitBytes } });
   });
 });

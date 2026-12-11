@@ -50,6 +50,7 @@ function fakePage(start = ''): BrowserPage & { url: string; events: string[] } {
     evaluate: vi.fn(async () => ({ level: 2 })),
     drainEvents: () => page.events.splice(0),
     settle: vi.fn(async () => undefined),
+    setViewport: vi.fn(async () => undefined),
     close: vi.fn(async () => undefined),
     stop: vi.fn(),
   };

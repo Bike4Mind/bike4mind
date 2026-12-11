@@ -12,6 +12,7 @@ export class PreferenceFile<T> {
   private value: T;
   // Serialised so a burst of bound saves lands in order and never interleaves two renames.
   private writes: Promise<void> = Promise.resolve();
+  private writeFailed = false;
 
   constructor(
     private readonly filePath: string,
@@ -36,6 +37,14 @@ export class PreferenceFile<T> {
     return this.value;
   }
 
+  /**
+   * Whether the latest settled write failed, so memory holds a value the file does not. Read only by
+   * callers that must not act on unsaved state; everyone else keeps the log-and-continue behaviour.
+   */
+  lastWriteFailed(): boolean {
+    return this.writeFailed;
+  }
+
   update(patch: Partial<T>): Promise<T> {
     return this.replace({ ...this.value, ...patch });
   }
@@ -46,7 +55,11 @@ export class PreferenceFile<T> {
     const snapshot = this.value;
     this.writes = this.writes
       .then(() => this.write(snapshot))
+      .then(() => {
+        this.writeFailed = false;
+      })
       .catch((error: unknown) => {
+        this.writeFailed = true;
         console.warn(`${this.logLabel}: could not save preferences: ${String(error)}`);
       });
     return this.writes.then(() => snapshot);

@@ -305,6 +305,14 @@ import { buildExploreContext, shouldOfferExplore } from './explore';
 import { MediaApiClient, type MediaRun } from './media/MediaApiClient';
 import type { BillingPayer } from '@shared/account';
 import { currentBillingPayer } from '../account/billingPayer';
+import {
+  MARKETING_TOOL_REFUSAL,
+  grantCanCover,
+  isMarketingRunTool,
+  marketingGrantCovers,
+  recordGrantUse,
+  type MarketingGrants,
+} from './marketing/grant';
 import { type MediaStore, parseMediaUrl } from './media/MediaStore';
 import { fitToolImage, MAX_TOOL_IMAGE_INPUT_BYTES, sniffImageType } from './tools/toolImages';
 import { withLateDenialNotes } from './tools/sandboxDenialRecord';
@@ -617,14 +625,19 @@ const SESSION_PAUSED_MESSAGE = 'Your session expired before this reply finished.
 const RUN_LOST_MESSAGE =
   'The server no longer recognises this orchestration run, so its budget cannot be enforced and this turn was not sent. Turn Orchestrate off and on to start a new run.';
 
+/** How a turn's reply ended, for a caller waiting on it; `error` is set when the turn failed. */
+type SettledReply = { content: string; stopReason?: string; error?: string };
+
 type SendOptions = {
   loop?: {
     signal: AbortSignal;
     valid(session: ChatSession): Promise<boolean>;
     workspacePrepared(previous: ChatProject, session: ChatSession): void;
     skill: string;
-    settled(outcome: TurnOutcome, reply: { content: string; stopReason?: string }): void;
+    settled(outcome: TurnOutcome, reply: SettledReply): void;
   };
+  /** Called once when the turn this send starts has ended, however it ended. Not with `loop`. */
+  settled?: (outcome: TurnOutcome, reply: SettledReply) => void;
   /** Only launchSpawned may consume the initial-turn reservation. */
   spawnSeed?: true;
   /**
@@ -845,6 +858,12 @@ export interface ChatServiceDeps {
   /** Folders no permission allow rule covers; a shell command reaching one asks in auto mode too. */
   uncoverablePaths?: readonly ProtectedRoot[];
   /**
+   * Product marketing runs (the experiment, off by default). A session holding a grant is offered
+   * the marketing_* tools, may write to its run folder, and has the grant's narrow set of calls let
+   * through without a card; every other session behaves exactly as without this dep.
+   */
+  marketing?: MarketingGrants;
+  /**
    * Where the user's own CLAUDE.md lives. Overridden only by tests, which must not read - or
    * depend on the contents of - the real ~/.claude of whoever runs them.
    */
@@ -1009,6 +1028,9 @@ function childProject(project: ChatProject, worktree: { branch: string; base: st
  */
 export type AutomaticTurnResult = { ok: true } | { ok: false; busy: boolean; error: string };
 
+/** How an accepted automatic turn ended; `error` is the failure's message when it failed. */
+export type AutomaticTurnSettlement = { outcome: TurnOutcome; error?: string };
+
 /** What a linked web turn tells the send waiting on it (ChatService.sendLinkedTurn). */
 type LinkedTurnReport =
   | { kind: 'started'; replyId: string }
@@ -1153,7 +1175,7 @@ export class ChatService {
                 ]
               : ['This is a user-requested recurring loop. Run the task once. Do not create another loop.'];
           return new Promise<LoopOutcome>(resolve => {
-            const settled = (outcome: TurnOutcome, reply: { content: string; stopReason?: string }) => {
+            const settled = (outcome: TurnOutcome, reply: SettledReply) => {
               if (outcome !== 'completed') {
                 resolve({ ok: false, error: `Loop paused: turn ${outcome}. Start /loop again to resume.` });
                 return;
@@ -1551,11 +1573,13 @@ export class ChatService {
    * relay take. Refused while a turn runs or is being accepted, and while the user's own
    * messages are waiting (a failed turn holds them): the caller waits rather than lining up.
    * Resolves once the turn is accepted or refused, so a refusal is never mistaken for a start.
+   * `onSettled` runs once when an accepted turn ends, whatever the outcome; never for a refused one.
    */
   async startAutomaticTurn(
     sessionId: string,
     text: string,
-    automatic: ChatAutomaticOrigin
+    automatic: ChatAutomaticOrigin,
+    onSettled?: (settlement: AutomaticTurnSettlement) => void
   ): Promise<AutomaticTurnResult> {
     const queue = this.deps.queue;
     if (!queue) return { ok: false, busy: false, error: 'This conversation cannot take automatic turns.' };
@@ -1565,7 +1589,11 @@ export class ChatService {
     const entry = queue.enqueueAutomatic(sessionId, text, automatic);
     const taken = queue.take(sessionId, entry.id);
     if (!taken) return { ok: false, busy: true, error: 'This conversation is busy.' };
-    const result = await this.send(sessionId, taken.text, [], { released: taken });
+    const settled = onSettled
+      ? (outcome: TurnOutcome, reply: SettledReply) =>
+          onSettled({ outcome, ...(reply.error === undefined ? {} : { error: reply.error }) })
+      : undefined;
+    const result = await this.send(sessionId, taken.text, [], { released: taken, ...(settled ? { settled } : {}) });
     if (result.ok) return { ok: true };
     // Announces the entry gone; an automatic one is never handed to the composer.
     queue.giveBack(sessionId, [taken], 'refused', result.error);
@@ -2250,6 +2278,19 @@ export class ChatService {
     });
   }
 
+  /** The run folder of this session's marketing grant, the one place under protectedPaths its writes may land. */
+  private marketingRunFolders(sessionId: string): readonly string[] {
+    const grant = this.deps.marketing?.grantFor(sessionId);
+    return grant && grant.sessionId === sessionId ? [grant.runFolder] : [];
+  }
+
+  /** The marketing run's tool context for this session, or nothing: looked up per call, so a revoked grant stops at once. */
+  private marketingContextFor(sessionId: string): Pick<ToolContext, 'marketing'> {
+    const grant = this.deps.marketing?.grantFor(sessionId);
+    const services = grant ? this.deps.marketing?.services() : undefined;
+    return grant && services && grant.sessionId === sessionId ? { marketing: { ...services, grant } } : {};
+  }
+
   /**
    * The folders this session's tools may touch, and where they run.
    *
@@ -2282,9 +2323,12 @@ export class ChatService {
     if (session.mode === 'studio') return { roots: [], listedRoots: [], readOnlyRoots: [] };
     const project = await this.repairBareWorkingDirectory(session);
     const readOnlyRoots = await this.skillFolders(project?.workingDirectory ?? null);
+    // A marketing run writes its captures, voice and renders here, outside the product.
+    const runFolder = this.deps.marketing?.grantFor(session.id)?.runFolder;
+    const marketing = runFolder ? [runFolder] : [];
     if (!project) {
       const global = session.mode === 'code' ? [] : await this.deps.access.list();
-      const roots = union(global, own);
+      const roots = union(union(global, own), marketing);
       return { roots, listedRoots: roots, readOnlyRoots };
     }
 
@@ -2292,8 +2336,8 @@ export class ChatService {
     const owned = union([project.workingDirectory, ...project.contextDirectories], own);
     const agents = this.mayHaveAgentWorktrees(session) ? await this.agentWorktrees(session.id, project.directory) : [];
     const scratch = await ensureScratchDirectory(session.id);
-    const roots = union(union(union(owned, agents), granted), scratch ? [scratch] : []);
-    const listed = new Set(union(union(owned, granted), scratch ? [scratch] : []));
+    const roots = union(union(union(union(owned, agents), granted), scratch ? [scratch] : []), marketing);
+    const listed = new Set(union(union(union(owned, granted), scratch ? [scratch] : []), marketing));
     return {
       roots,
       listedRoots: roots.filter(root => listed.has(root)),
@@ -4955,7 +4999,7 @@ export class ChatService {
       historyScope,
       undefined,
       released?.relay?.hops ?? seedHops ?? 0,
-      options.loop?.settled,
+      options.loop?.settled ?? options.settled,
       Boolean(options.loop)
     );
     this.noteNotify(sessionId, released?.relay);
@@ -5460,7 +5504,7 @@ export class ChatService {
      * `continueReply`, which is carrying an existing turn on and keeps the depth it had.
      */
     hops?: number,
-    onSettled?: (outcome: TurnOutcome, reply: { content: string; stopReason?: string }) => void,
+    onSettled?: (outcome: TurnOutcome, reply: SettledReply) => void,
     isLoopTurn = false
   ): string {
     const sessionId = session.id;
@@ -5472,7 +5516,7 @@ export class ChatService {
     this.turnMarkers.start(sessionId, { replyId, startedAt: new Date().toISOString() });
     if (hops !== undefined) this.turnRelay.set(sessionId, { hops, sends: 0 });
 
-    let finalReply = { content: '' } as { content: string; stopReason?: string };
+    let finalReply: SettledReply = { content: '' };
     void this.runReply(
       session,
       replyId,
@@ -5725,7 +5769,7 @@ export class ChatService {
     controller: AbortController,
     historyScope: string | null,
     resume?: ResumedReply,
-    completed?: (reply: { content: string; stopReason?: string }) => void,
+    completed?: (reply: SettledReply) => void,
     isLoopTurn = false
   ): Promise<TurnOutcome> {
     const sessionId = session.id;
@@ -6023,6 +6067,7 @@ export class ChatService {
               mcpServers: !!this.deps.mcp,
               pullRequest: session.mode === 'code' && !!this.deps.pullRequests,
               production: !!production,
+              marketing: !!this.deps.marketing?.grantFor(sessionId),
             });
       const toolsFor = (granted: readonly string[]) =>
         modelOption?.supportsTools === false ? [] : filterEvaluationTools(offeredTools(granted));
@@ -6819,6 +6864,7 @@ export class ChatService {
             ? { stopReason: SERVER_CREDENTIALS_STOP }
             : {};
 
+      completed?.({ content, error: message, ...stop });
       if (segmentSettled) {
         // settleSegment already stored this reply whole, rounds and artifacts included; a
         // rewrite from the raw stream would drop them, so only the failure is added.
@@ -7375,6 +7421,20 @@ export class ChatService {
         const recordedInput = call.input;
         const looping = interactive ? false : this.doomLoop.record(sessionId, call.name, recordedInput);
 
+        // Before any lookup, so no MCP server, unoffered built-in or invented name reaches a card.
+        const marketingRun = this.deps.marketing?.grantFor(sessionId);
+        if (marketingRun && !isMarketingRunTool(request.name)) {
+          const refused: ChatToolCall = {
+            ...call,
+            status: 'denied',
+            error: MARKETING_TOOL_REFUSAL,
+            approval: approvalRecord('denied', { kind: 'marketing-grant', runId: marketingRun.runId }),
+          };
+          this.emit({ type: 'tool-start', sessionId, messageId, call });
+          this.emit({ type: 'tool-end', sessionId, messageId, call: refused });
+          return refused;
+        }
+
         // Built-ins are resolved FIRST and MCP tools only after, so no server can shadow one
         // even if the `mcp__` namespacing in mcp/names.ts were ever to let a name through.
         const tool = isOfferedEditTool(request.name, patchEdits)
@@ -7502,6 +7562,7 @@ export class ChatService {
           unresolvedProtectedPaths: this.deps.unresolvedProtectedPaths,
           shareableUnderProtected: this.deps.shareableUnderProtected,
           protectedPaths: this.deps.protectedPaths,
+          ...(this.deps.marketing ? { writableUnderProtected: () => this.marketingRunFolders(sessionId) } : {}),
           uncoverablePaths: this.deps.uncoverablePaths,
           shellSandbox: await this.shellSandboxOn(sessionId),
           sessionId,
@@ -7522,6 +7583,7 @@ export class ChatService {
           ...(skills ? { skills } : {}),
           ...(web ? { web } : {}),
           ...(this.deps.mcp ? { mcp: this.deps.mcp } : {}),
+          ...this.marketingContextFor(sessionId),
           // Not on the declaration alone: an undeclared tool still resolves by name, and in a turn
           // the user did not type nobody can have asked for the change.
           ...(pullRequests && attended
@@ -9879,7 +9941,8 @@ export class ChatService {
     linkedShell = false
   ): Promise<ApprovalOutcome> {
     const gate = this.deps.approvals;
-    if (!gate && !tool.interactive) return { input: call.input };
+    const marketingGrant = this.deps.marketing?.grantFor(sessionId);
+    if (!gate && !tool.interactive && !marketingGrant) return { input: call.input };
     // Settles a call refused before any card was shown, recording what refused it.
     const refuseUnasked = (
       status: 'denied' | 'error',
@@ -9972,6 +10035,37 @@ export class ChatService {
       const reason = floor.kind === 'refuse' ? floor.reason : 'It is refused in every approval mode.';
       const decidedBy: ChatApprovalDecidedBy = { kind: 'floor', reason };
       return { ...refuseUnasked('denied', deniedMessage(decidedBy), decidedBy), reasonCodes: ['refused'] };
+    }
+    // A marketing run runs unattended and must never reach a card or a standing answer (allow
+    // rules, "Allow in this chat", the mode). A tool the grant can cover runs only when it does,
+    // asked or not (a local navigation asks nobody); the run's reads run only when unasked.
+    if (marketingGrant) {
+      const { verdict, floor } = unmoded;
+      const floorHeld = floor.kind === 'ask' && floor.stops.length > 0;
+      const refuse = () =>
+        refuseUnasked('denied', MARKETING_TOOL_REFUSAL, { kind: 'marketing-grant', runId: marketingGrant.runId });
+      if (tool.interactive || verdict.decision === 'ask' || !isMarketingRunTool(call.name)) return refuse();
+      if (!grantCanCover(call.name)) return gatedPrompt ? refuse() : { input: call.input };
+      const repeating = looping && !!gatedPrompt && !gatedPrompt.repeatSafe;
+      if (floorHeld || gatedPrompt?.irreversible || repeating) return refuse();
+      const covered = await marketingGrantCovers(marketingGrant, {
+        sessionId,
+        name: call.name,
+        input: call.input,
+        ...(context.workingDirectory ? { workingDirectory: context.workingDirectory } : {}),
+        ...activePageUrl(context),
+      });
+      if (!covered) return refuse();
+      recordGrantUse(marketingGrant, call.name);
+      return {
+        input: applyOption(call.input, runnable[0]),
+        approval: approvalRecord('allowed', { kind: 'marketing-grant', runId: marketingGrant.runId }),
+        mode: await this.deps.store.approvalMode(sessionId),
+        patterns: gatedPrompt?.always?.commands.map(command => command.pattern),
+        reasonCodes: gatedPrompt?.reasonCodes ? [...gatedPrompt.reasonCodes] : undefined,
+        sandboxed: gatedPrompt?.sandboxed,
+        sandboxRoute: gatedPrompt?.sandboxRoute,
+      };
     }
     // Interactive tools never reach the approval mode below, so no mode - "Approve for me" and
     // full access included - can answer a folder request on the user's behalf.
@@ -12724,6 +12818,12 @@ function frameRelay(message: ChatMessage, text: string): string {
   ].join('\n');
 }
 
+/** The session's active tab, which the browser tools act on; read without opening a page. */
+function activePageUrl(context: ToolContext): { currentPageUrl?: string } {
+  const url = context.browser?.tabs().find(tab => tab.active)?.url;
+  return url ? { currentPageUrl: url } : {};
+}
+
 /** The thread's line for a turn the app started; see ChatMessage.display. */
 function automaticDisplay(automatic: ChatAutomaticOrigin): string {
   switch (automatic.kind) {
@@ -12735,6 +12835,8 @@ function automaticDisplay(automatic: ChatAutomaticOrigin): string {
       return `Auto-fix: ${automatic.summary}`;
     case 'auto-review':
       return `Auto review: ${automatic.summary}`;
+    case 'marketing-run':
+      return `Product marketing: ${automatic.summary}`;
   }
 }
 

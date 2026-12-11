@@ -17,6 +17,8 @@ const harness = vi.hoisted(() => {
     showMessageBox: vi.fn(async () => ({ response: 0, checkboxChecked: false })),
     cookies: { clearOnQuit: shutdown() },
     spareWorktrees: { dispose: shutdown() },
+    marketing: { stop: shutdown(), start: shutdown() },
+    clearLoops: vi.fn(),
     stopLocalServers: shutdown(),
     initialize: shutdown(),
     runLiveEvaluation: vi.fn(async () => undefined),
@@ -124,7 +126,8 @@ vi.mock('./localHost', () => ({ registerLocalHost: () => ({ sessions: { dispose:
 vi.mock('./host/remote/registerSshHosts', () => ({ registerSshHosts: () => ({ dispose: vi.fn() }) }));
 vi.mock('./chat', () => ({
   registerChat: () => ({
-    service: { sessionStatuses: harness.sessionStatuses },
+    service: { sessionStatuses: harness.sessionStatuses, clearLoops: harness.clearLoops },
+    marketing: harness.marketing,
     background: harness.background,
     mcp: harness.mcp,
     modelServers: harness.modelServers,
@@ -146,6 +149,7 @@ const cleanupTasks = [
   harness.cookies.clearOnQuit,
   harness.spareWorktrees.dispose,
   harness.stopLocalServers,
+  harness.marketing.stop,
 ];
 const originalPlatform = process.platform;
 
@@ -164,10 +168,13 @@ describe('application quit', () => {
     harness.models.runningCount.mockReset().mockReturnValue(0);
     harness.modelServers.runningLocalServerCount.mockReset().mockReturnValue(0);
     for (const task of cleanupTasks) task.mockReset().mockResolvedValue(undefined);
+    harness.clearLoops.mockReset();
     app.removeAllListeners();
     Object.defineProperty(process, 'platform', { value: originalPlatform });
     vi.spyOn(process, 'on').mockReturnValue(process);
     vi.useFakeTimers({ toFake: ['setImmediate'] });
+    // Listeners from an earlier test's copy of index would otherwise still be on the mock.
+    vi.mocked((await import('./auth')).onAuthStateChanged).mockClear();
     await import('./index');
     // The window opens once its saved placement has loaded, a few promise turns into whenReady.
     await vi.waitFor(() => expect(harness.windows.length).toBeGreaterThan(0));
@@ -200,6 +207,23 @@ describe('application quit', () => {
       harness.runLiveEvaluation.mock.invocationCallOrder[0]
     );
     expect(harness.quit).not.toHaveBeenCalled();
+  });
+
+  it('stops marketing runs on sign-out, next to clearing the loops', async () => {
+    const { onAuthStateChanged } = await import('./auth');
+    const listeners = vi.mocked(onAuthStateChanged).mock.calls.map(([listener]) => listener);
+    expect(listeners.length).toBeGreaterThan(0);
+    harness.marketing.start.mockReset().mockResolvedValue(undefined);
+
+    for (const listener of listeners) {
+      if (typeof listener === 'function') listener({ busy: 'signing-out' } as Parameters<typeof listener>[0]);
+    }
+
+    expect(harness.clearLoops).toHaveBeenCalledOnce();
+    expect(harness.marketing.stop).toHaveBeenCalledOnce();
+    await settlePromises(0);
+    // Signed out (no scope): nothing restarts it.
+    expect(harness.marketing.start).not.toHaveBeenCalled();
   });
 
   it('resumes a single quit on a new event-loop turn after cleanup', async () => {

@@ -147,7 +147,27 @@ describe('/api/studio/compositions routes', () => {
       expect(status).toBe(200);
       const { shots: _s, timeline: _t, ...summaryJson } = COMPOSITION_JSON;
       expect(body).toEqual({ data: [summaryJson] });
-      expect(mocks.service.listCompositions).toHaveBeenCalledWith(USER.id, ADAPTERS, { limit: 50, skip: 0 });
+      expect(mocks.service.listCompositions).toHaveBeenCalledWith(USER.id, ADAPTERS, {
+        limit: 50,
+        skip: 0,
+        reviewStatus: undefined,
+      });
+    });
+
+    it('lists only compositions awaiting review', async () => {
+      mocks.service.listCompositions.mockResolvedValue([]);
+      const { status } = await call(collectionHandler, { method: 'GET', query: { review: 'needs_review' } });
+      expect(status).toBe(200);
+      expect(mocks.service.listCompositions).toHaveBeenCalledWith(USER.id, ADAPTERS, {
+        limit: 50,
+        skip: 0,
+        reviewStatus: 'needs_review',
+      });
+    });
+
+    it('answers 400 for an unknown review filter', async () => {
+      expect((await call(collectionHandler, { method: 'GET', query: { review: 'maybe' } })).status).toBe(400);
+      expect(mocks.service.listCompositions).not.toHaveBeenCalled();
     });
 
     it('answers 400 for a page size past the cap', async () => {

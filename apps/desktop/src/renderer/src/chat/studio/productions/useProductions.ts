@@ -7,6 +7,7 @@ import type {
   ProductionsResult,
   ProductionSummary,
 } from '@shared/productions';
+import type { StudioReviewStatus } from '@bike4mind/common';
 import { describeLibraryError } from '../../library/useLibraryFeed';
 import { MEDIA_RETRY } from './renderPolling';
 
@@ -25,7 +26,14 @@ export async function call<T>(send: () => Promise<ProductionsResult<T>>): Promis
  * The production list. Loads the first page once per account; later pages only on `loadMore`, so
  * nothing here fetches in a loop.
  */
-export function useProductionList(api: Pick<ProductionsApi, 'list'>, accountKey: string) {
+export function useProductionList(
+  api: Pick<ProductionsApi, 'list'>,
+  accountKey: string,
+  options: { review?: StudioReviewStatus; enabled?: boolean } = {}
+) {
+  const { review, enabled = true } = options;
+  // The server filters, so a page and the count are always of the same query.
+  const filterOf = useCallback((): { review?: StudioReviewStatus } => (review ? { review } : {}), [review]);
   const [items, setItems] = useState<ProductionSummary[]>([]);
   const [nextSkip, setNextSkip] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
@@ -39,8 +47,9 @@ export function useProductionList(api: Pick<ProductionsApi, 'list'>, accountKey:
     setItems([]);
     setNextSkip(null);
     setError(null);
-    setLoading(true);
-    void call(() => api.list({})).then(result => {
+    setLoading(enabled);
+    if (!enabled) return;
+    void call(() => api.list(filterOf())).then(result => {
       if (current !== generation.current) return;
       if (result.ok) {
         setItems(result.value.items);
@@ -48,20 +57,20 @@ export function useProductionList(api: Pick<ProductionsApi, 'list'>, accountKey:
       } else setError(result.error);
       setLoading(false);
     });
-  }, [api, accountKey, run]);
+  }, [api, accountKey, run, filterOf, enabled]);
 
   const loadMore = useCallback(async () => {
     if (nextSkip === null || loading) return;
     const current = generation.current;
     setLoading(true);
-    const result = await call(() => api.list({ skip: nextSkip }));
+    const result = await call(() => api.list({ ...filterOf(), skip: nextSkip }));
     if (current !== generation.current) return;
     if (result.ok) {
       setItems(previous => [...previous, ...result.value.items]);
       setNextSkip(result.value.nextSkip);
     } else setError(result.error);
     setLoading(false);
-  }, [api, nextSkip, loading]);
+  }, [api, nextSkip, loading, filterOf]);
 
   /** Patch one row in place after an edit in the editor, so going back shows it without a reload. */
   const update = useCallback((summary: ProductionSummary) => {

@@ -19,6 +19,7 @@ import { ProductionActionsContext } from './productionActionsContext';
 import { useDirectedProductionRun } from './useDirectedProductionRun';
 import { useDirectRunProgress } from './useDirectRunProgress';
 import { useProductionActions } from './useProductionActions';
+import ProductStoryView from './ProductStoryView';
 
 /**
  * The production's stored Direct notebook, once its session loads (the session route answers only its owner) and
@@ -139,6 +140,8 @@ const ProductionEditorPage = ({
               : compositionErrorMessage(composition.error)}
           </Typography>
         </StudioPanel>
+      ) : composition.data.template === 'product_story' ? (
+        <ProductStoryView composition={composition.data} />
       ) : (
         <Box
           sx={{ display: 'flex', flexDirection: { xs: 'column', lg: 'row' }, alignItems: { lg: 'flex-start' }, gap: 2 }}

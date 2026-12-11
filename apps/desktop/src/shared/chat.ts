@@ -368,6 +368,8 @@ export type ChatApprovalDecidedBy =
       /** The rules the card's "Always allow" would have saved for this call. */
       rules?: string[];
     }
+  /** A product marketing run's grant (main/chat/marketing/grant.ts): let through unasked, or refused unasked. */
+  | { kind: 'marketing-grant'; runId: string }
   | { kind: 'system'; reason: ChatApprovalSystemReason; detail?: string };
 
 export interface ChatToolApproval {
@@ -877,6 +879,13 @@ export type ChatAutomaticOrigin =
       /** The agents whose turns ended since the parent was last woken. */
       sessionIds: string[];
       /** One line for the thread's collapsed row, e.g. "3 agents: 2 done, 1 failed". */
+      summary: string;
+    }
+  | {
+      kind: 'marketing-run';
+      productId: string;
+      runId: string;
+      /** One line for the thread's collapsed row, e.g. "Acme Notes, 3 merges since the last run". */
       summary: string;
     };
 

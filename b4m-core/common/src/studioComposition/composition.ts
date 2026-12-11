@@ -12,6 +12,7 @@ import {
   type StudioTimelineTrackKind,
 } from './timeline';
 import { DirectorStepsSchema } from './directorSteps';
+import { PRODUCT_MARKETING_ANGLES } from '../productMarketing/brandFile';
 
 /**
  * A Studio Production: a brief, a small brand kit, a shot list and a timeline that arrange many generated assets
@@ -19,7 +20,8 @@ import { DirectorStepsSchema } from './directorSteps';
  * reads as the prod environment. Assets are referenced by FabFile id only, never copied.
  *
  * The Mongoose model (packages/database models/content/StudioCompositionModel.ts) must declare exactly the
- * fields of StudioCompositionSchema; its parity test fails when they drift.
+ * fields of StudioCompositionSchema (including the optional review, source, deliverables and socialCopy of a
+ * product story); its parity test fails when they drift.
  */
 
 export const STUDIO_COMPOSITION_TEMPLATES = [
@@ -29,6 +31,7 @@ export const STUDIO_COMPOSITION_TEMPLATES = [
   'explainer',
   'short_film',
   'blank',
+  'product_story',
 ] as const;
 export type StudioCompositionTemplate = (typeof STUDIO_COMPOSITION_TEMPLATES)[number];
 
@@ -118,6 +121,56 @@ export const StudioShotSchema = z.object({
 });
 export type StudioShot = z.infer<typeof StudioShotSchema>;
 
+export const STUDIO_REVIEW_STATUSES = ['needs_review', 'approved', 'rejected'] as const;
+export type StudioReviewStatus = (typeof STUDIO_REVIEW_STATUSES)[number];
+
+/** The human decision on a draft Production; absent on every Production made by hand. */
+export const StudioReviewSchema = z.object({
+  status: z.enum(STUDIO_REVIEW_STATUSES),
+  note: z.string().max(1000).optional(),
+  decidedAt: z.coerce.date().optional(),
+});
+export type StudioReview = z.infer<typeof StudioReviewSchema>;
+
+/** Where an agent-made draft came from. Create-only: a PATCH cannot rewrite provenance. */
+export const StudioCompositionSourceSchema = z.object({
+  kind: z.literal('repo'),
+  product: z.string().min(1).max(80),
+  prNumber: z.number().int().positive().optional(),
+  commitSha: z
+    .string()
+    .regex(/^[0-9a-f]{7,40}$/, 'Not a valid commit sha')
+    .optional(),
+  angle: z.enum(PRODUCT_MARKETING_ANGLES),
+  // `rebuilt` footage is redrawn, never captured from the running product; the UI must label it.
+  footage: z.enum(['real', 'rebuilt']),
+  runId: StudioItemIdSchema,
+  // The Production this one is a redo of.
+  supersedes: StudioCompositionIdSchema.optional(),
+  costCredits: z.number().min(0).optional(),
+});
+export type StudioCompositionSource = z.infer<typeof StudioCompositionSourceSchema>;
+
+/** One finished cut of a product story, one per aspect ratio; both ids are FabFile ids. */
+export const StudioDeliverableSchema = z.object({
+  aspectRatio: z.enum(STUDIO_OUTPUT_ASPECT_RATIOS),
+  fileId: StudioFileIdSchema,
+  posterFileId: StudioFileIdSchema.optional(),
+  durationMs: z.number().int().positive(),
+});
+export type StudioDeliverable = z.infer<typeof StudioDeliverableSchema>;
+
+const StudioDeliverableListSchema = z.array(StudioDeliverableSchema).max(4);
+
+/** Draft captions per platform, within each platform's length limit. */
+export const StudioSocialCopySchema = z.object({
+  x: z.string().max(280).optional(),
+  linkedin: z.string().max(3000).optional(),
+  instagram: z.string().max(2200).optional(),
+  tiktok: z.string().max(2200).optional(),
+});
+export type StudioSocialCopy = z.infer<typeof StudioSocialCopySchema>;
+
 const StudioShotListSchema = z.array(StudioShotSchema).max(limits.shotsMax);
 
 /** The client-writable content of a composition. Ownership fields are server-set and live on the entity below. */
@@ -134,6 +187,10 @@ export const StudioCompositionContentSchema = z.object({
     .optional(),
   // The Direct steps turned on or off for this production (directorSteps.ts).
   directorSteps: DirectorStepsSchema.optional(),
+  review: StudioReviewSchema.optional(),
+  source: StudioCompositionSourceSchema.optional(),
+  deliverables: StudioDeliverableListSchema.optional(),
+  socialCopy: StudioSocialCopySchema.optional(),
 });
 export type StudioCompositionContent = z.infer<typeof StudioCompositionContentSchema>;
 
@@ -178,7 +235,10 @@ export const StudioCompositionCreateInputSchema = z.strictObject({
 export type StudioCompositionCreateBody = z.input<typeof StudioCompositionCreateInputSchema>;
 export type StudioCompositionCreateInput = z.output<typeof StudioCompositionCreateInputSchema>;
 
-/** PATCH body: any content field replaces the stored one whole; `projectId: null` unlinks the project. */
+/**
+ * PATCH body: any content field replaces the stored one whole; `projectId: null` unlinks the project. Of the
+ * product-story fields only `review` is patchable; source, deliverables and socialCopy are create-only.
+ */
 export const StudioCompositionUpdateInputSchema = z
   .strictObject({
     title: StudioCompositionContentSchema.shape.title.optional(),
@@ -189,6 +249,7 @@ export const StudioCompositionUpdateInputSchema = z
     timeline: StudioTimelineSchema.optional(),
     projectId: StudioCompositionContentSchema.shape.projectId.unwrap().nullable().optional(),
     directorSteps: DirectorStepsSchema.optional(),
+    review: StudioReviewSchema.optional(),
   })
   .refine(update => Object.values(update).some(value => value !== undefined), 'Nothing to update');
 export type StudioCompositionUpdateBody = z.input<typeof StudioCompositionUpdateInputSchema>;
@@ -209,6 +270,8 @@ export type StudioCompositionTemplateDefinition = {
   trackKinds: StudioTimelineTrackKind[];
   /** The shot list's opening outline; each starter becomes a shot with no takes yet. */
   starterShots: { title: string; intent: string }[];
+  /** Left out of the web template picker; the template is still valid to create, store and render. */
+  hiddenFromPicker?: boolean;
 };
 
 const AD_SHOTS = [
@@ -289,7 +352,21 @@ export const STUDIO_COMPOSITION_TEMPLATE_DEFINITIONS: Record<
     trackKinds: ['video'],
     starterShots: [],
   },
+  product_story: {
+    label: 'Product story',
+    description: 'A 20s product clip from real screenshots, cut for 9:16 and 16:9.',
+    durationMs: 20_000,
+    aspects: ['9:16', '16:9'],
+    trackKinds: ['video', 'voice', 'music', 'captions'],
+    starterShots: [],
+    hiddenFromPicker: true,
+  },
 };
+
+/** The templates the web picker offers: every template not marked `hiddenFromPicker`. */
+export const STUDIO_PICKER_TEMPLATES: readonly StudioCompositionTemplate[] = STUDIO_COMPOSITION_TEMPLATES.filter(
+  template => !STUDIO_COMPOSITION_TEMPLATE_DEFINITIONS[template].hiddenFromPicker
+);
 
 /** The lengths and output shapes the Short film brief offers; the chosen ones size its starting timeline. */
 export const STUDIO_SHORT_FILM_LENGTHS_MS = [30_000, 60_000, 90_000, 120_000] as const;
@@ -338,9 +415,12 @@ export const defaultStudioShots = (template: StudioCompositionTemplate): StudioS
   }));
 
 /** The content fields that reference Library files. */
-export type StudioCompositionReferences = Pick<StudioCompositionContent, 'brief' | 'brandKit' | 'shots' | 'timeline'>;
+export type StudioCompositionReferences = Pick<
+  StudioCompositionContent,
+  'brief' | 'brandKit' | 'shots' | 'timeline' | 'deliverables'
+>;
 
-/** Every FabFile id the composition references (brief, brand kit, shots, timeline), deduplicated. */
+/** Every FabFile id the composition references (brief, brand kit, shots, timeline, deliverables), deduplicated. */
 export const studioCompositionFileIds = (content: StudioCompositionReferences): string[] => {
   const ids = [
     ...(content.brief.productFileId ? [content.brief.productFileId] : []),
@@ -353,6 +433,10 @@ export const studioCompositionFileIds = (content: StudioCompositionReferences): 
       ...(shot.clipFileId ? [shot.clipFileId] : []),
     ]),
     ...studioTimelineFileIds(content.timeline),
+    ...(content.deliverables ?? []).flatMap(({ fileId, posterFileId }) => [
+      fileId,
+      ...(posterFileId ? [posterFileId] : []),
+    ]),
   ];
   return [...new Set(ids)];
 };

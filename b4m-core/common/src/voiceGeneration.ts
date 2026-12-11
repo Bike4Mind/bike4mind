@@ -43,6 +43,18 @@ export const SpeechWordTimingSchema = z.object({
 
 export type SpeechWordTiming = z.infer<typeof SpeechWordTimingSchema>;
 
+/** Wire shape of one word's timing on the `/api/ai/tts` response (snake_case, like the rest of the public surface). */
+export const TtsWordTimingSchema = z.object({
+  text: z.string().min(1),
+  start_ms: z.number().int().nonnegative(),
+  end_ms: z.number().int().nonnegative(),
+});
+
+export type TtsWordTiming = z.infer<typeof TtsWordTimingSchema>;
+
+export const toTtsWordTimings = (timings: readonly SpeechWordTiming[]): TtsWordTiming[] =>
+  timings.map(({ text, startMs, endMs }) => ({ text, start_ms: startMs, end_ms: endMs }));
+
 // Output container the caller wants back. All providers accept mp3; the rest are
 // best-effort per provider (OpenAI supports the full set, ElevenLabs maps a
 // subset). The vendor implementation is responsible for the format -> API param
@@ -151,6 +163,10 @@ export const ttsBase64ResponseSchema = extendGeneratedAudioResponseSchema({
   provider: supportedVoiceGenerationVendor.optional(),
   /** The originally requested provider that could not serve the request. */
   fallbackFrom: supportedVoiceGenerationVendor.optional(),
+  word_timings: z
+    .array(TtsWordTimingSchema)
+    .optional()
+    .describe('Per-word timing in ms from the clip start, present when the provider reports alignment (ElevenLabs)'),
 });
 
 export type TtsBase64Response = z.infer<typeof ttsBase64ResponseSchema>;

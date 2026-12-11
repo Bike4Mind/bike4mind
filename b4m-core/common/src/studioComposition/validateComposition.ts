@@ -39,6 +39,8 @@ const CLIP_KINDS: readonly StudioFileMediaKind[] = ['video'];
 const LOGO_KINDS: readonly StudioFileMediaKind[] = ['image'];
 const PRODUCT_KINDS: readonly StudioFileMediaKind[] = ['image', 'video'];
 const CHARACTER_KINDS: readonly StudioFileMediaKind[] = ['image'];
+const DELIVERABLE_KINDS: readonly StudioFileMediaKind[] = ['video'];
+const DELIVERABLE_POSTER_KINDS: readonly StudioFileMediaKind[] = ['image'];
 
 const validateChosenTakes = (content: Pick<StudioCompositionContent, 'shots'>): StudioCompositionIssue[] =>
   content.shots.flatMap((shot, index): StudioCompositionIssue[] =>
@@ -53,8 +55,27 @@ const validateChosenTakes = (content: Pick<StudioCompositionContent, 'shots'>): 
       : []
   );
 
+const validateDeliverableAspects = (
+  content: Pick<StudioCompositionContent, 'deliverables'>
+): StudioCompositionIssue[] => {
+  const seen = new Set<string>();
+  return (content.deliverables ?? []).flatMap(({ aspectRatio }, index): StudioCompositionIssue[] => {
+    const duplicate = seen.has(aspectRatio);
+    seen.add(aspectRatio);
+    return duplicate
+      ? [
+          {
+            code: 'duplicate_id',
+            path: ['deliverables', index, 'aspectRatio'],
+            message: `A deliverable for ${aspectRatio} is listed more than once`,
+          },
+        ]
+      : [];
+  });
+};
+
 const validateFileReferences = (
-  content: Pick<StudioCompositionContent, 'brief' | 'brandKit' | 'shots'>,
+  content: Pick<StudioCompositionContent, 'brief' | 'brandKit' | 'shots' | 'deliverables'>,
   { knownFileIds, fileKinds }: StudioTimelineReferenceContext
 ): StudioCompositionIssue[] => {
   const references: FileReference[] = [
@@ -74,6 +95,12 @@ const validateFileReferences = (
       path: ['brandKit', 'characters', index, 'fileId'],
       kinds: CHARACTER_KINDS,
     })),
+    ...(content.deliverables ?? []).flatMap(({ fileId, posterFileId }, index) => [
+      { fileId, path: ['deliverables', index, 'fileId'], kinds: DELIVERABLE_KINDS },
+      ...(posterFileId
+        ? [{ fileId: posterFileId, path: ['deliverables', index, 'posterFileId'], kinds: DELIVERABLE_POSTER_KINDS }]
+        : []),
+    ]),
     ...content.shots.flatMap((shot, shotIndex) => [
       ...shot.fileIds.map((fileId, index) => ({ fileId, path: ['shots', shotIndex, 'fileIds', index] })),
       ...(shot.clipFileId
@@ -95,8 +122,8 @@ const validateFileReferences = (
 
 /**
  * Every rule a parsed composition must meet beyond its schema: the timeline rules (paths prefixed with
- * `timeline`), unique shot and character ids, chosen takes that are among the shot's takes, and, given the context, that the brief,
- * brand kit and shots reference only known files of a kind their slot accepts.
+ * `timeline`), unique shot and character ids, chosen takes that are among the shot's takes, one deliverable per aspect ratio, and, given the context, that the brief,
+ * brand kit, shots and deliverables reference only known files of a kind their slot accepts.
  */
 export const validateStudioComposition = (
   content: StudioCompositionReferences,
@@ -106,5 +133,6 @@ export const validateStudioComposition = (
   ...duplicateIds(content.shots, ['shots'], 'Shot'),
   ...duplicateIds(content.brandKit.characters, ['brandKit', 'characters'], 'Character'),
   ...validateChosenTakes(content),
+  ...validateDeliverableAspects(content),
   ...validateFileReferences(content, context),
 ];

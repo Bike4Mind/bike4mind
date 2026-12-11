@@ -71,6 +71,7 @@ describe('ChatService agent browser', () => {
     evaluate: async () => ({ ok: true }),
     drainEvents: () => [],
     settle: async () => undefined,
+    setViewport: async () => undefined,
     close: async () => undefined,
     stop: () => undefined,
   };

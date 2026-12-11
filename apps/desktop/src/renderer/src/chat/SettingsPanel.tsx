@@ -76,6 +76,7 @@ import {
 import { nestedSessionsSummary, useNestedSessions } from './nestedSessions';
 import { prAttentionSortSummary, usePrAttentionSort } from './prAttentionSort';
 import { useMenuBarSetting } from './menuBarSetting';
+import { PRODUCT_MARKETING_DESCRIPTION, PRODUCT_MARKETING_LABEL, useMarketingExperiment } from './marketingSetting';
 import type { NotifyScope } from '@shared/attention';
 import { notifyScopeSummary, useNotifyScope } from './notifyScopeSetting';
 import { spawnLocationSummary, useSpawnLocation } from './spawnLocationSetting';
@@ -483,6 +484,33 @@ function menuBarEntry(shown: boolean, toggle: () => void): ConfigEntry {
         onChange={toggle}
         slotProps={{ input: { 'aria-label': 'Show in menu bar', 'data-testid': 'settings-menu-bar-switch' } }}
       />
+    ),
+  };
+}
+
+function productMarketingEntry(enabled: boolean, toggle: () => void, error: string | null): ConfigEntry {
+  return {
+    id: 'product-marketing',
+    icon: null,
+    label: PRODUCT_MARKETING_LABEL,
+    summary: enabled ? 'On. Drafts are made for opted-in projects.' : 'Off.',
+    description: PRODUCT_MARKETING_DESCRIPTION,
+    control: (
+      <Stack spacing={1}>
+        <Switch
+          size="sm"
+          checked={enabled}
+          onChange={toggle}
+          slotProps={{
+            input: { 'aria-label': PRODUCT_MARKETING_LABEL, 'data-testid': 'settings-product-marketing-switch' },
+          }}
+        />
+        {error && (
+          <Typography level="body-sm" color="danger" data-testid="settings-product-marketing-error">
+            {error}
+          </Typography>
+        )}
+      </Stack>
     ),
   };
 }
@@ -907,6 +935,7 @@ function useSettingsEntries(
   const [turnExtensions, setTurnExtensions, turnExtensionsError] = useTurnExtensions();
   const [shellSandbox, setShellSandbox, shellSandboxError] = useShellSandbox();
   const [menuBar, toggleMenuBar] = useMenuBarSetting();
+  const [productMarketing, toggleProductMarketing, productMarketingError] = useMarketingExperiment();
   const [notifyScope, setNotifyScope] = useNotifyScope();
   const [spawnLocation, setSpawnLocation] = useSpawnLocation();
   const [localContext, setLocalContext, localContextError, localContextFit] = useLocalContextSetting();
@@ -971,6 +1000,7 @@ function useSettingsEntries(
     claudeImportEntry(claudeImport, setClaudeImport, importError, retryImport, importFocus),
     ...(auth ? [serverEntry(auth)] : []),
     worktreesEntry(),
+    productMarketingEntry(productMarketing, toggleProductMarketing, productMarketingError),
     ...(import.meta.env.DEV ? [dollarCostsEntry(showDollarCosts, setShowDollarCosts)] : []),
     updatesEntry(update),
   ];

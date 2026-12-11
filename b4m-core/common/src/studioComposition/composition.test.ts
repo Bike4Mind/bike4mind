@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   STUDIO_COMPOSITION_TEMPLATE_DEFINITIONS,
   STUDIO_COMPOSITION_TEMPLATES,
+  STUDIO_PICKER_TEMPLATES,
   STUDIO_SHORT_FILM_ASPECTS,
   STUDIO_SHORT_FILM_LENGTHS_MS,
   StudioCompositionBriefSchema,
@@ -223,5 +224,116 @@ describe('shot picks', () => {
     expect(validateStudioComposition(content).map(issue => [issue.code, issue.path.join('.')])).toEqual([
       ['unknown_take', 'shots.0.chosenFileId'],
     ]);
+  });
+});
+
+describe('product marketing fields', () => {
+  const VIDEO_9X16 = 'f'.repeat(24);
+  const VIDEO_16X9 = '1'.repeat(24);
+  const POSTER = '2'.repeat(24);
+  const storyBody = {
+    title: 'Acme Notes launch',
+    template: 'product_story' as const,
+    review: { status: 'needs_review' as const },
+    source: {
+      kind: 'repo' as const,
+      product: 'Acme Notes',
+      prNumber: 412,
+      angle: 'launch_clip' as const,
+      footage: 'real' as const,
+      runId: 'run_1',
+    },
+    deliverables: [
+      { aspectRatio: '9:16' as const, fileId: VIDEO_9X16, posterFileId: POSTER, durationMs: 20_000 },
+      { aspectRatio: '16:9' as const, fileId: VIDEO_16X9, durationMs: 20_000 },
+    ],
+    socialCopy: { x: 'Acme Notes ships tags.', linkedin: 'Tags are here.' },
+  };
+
+  it('parses a stored composition written before the marketing fields', () => {
+    const parsed = StudioCompositionContentSchema.parse({
+      title: 'Old production',
+      timeline: defaultStudioTimeline('ad_campaign'),
+    });
+    expect(parsed.review).toBeUndefined();
+    expect(parsed.source).toBeUndefined();
+    expect(parsed.deliverables).toBeUndefined();
+    expect(parsed.socialCopy).toBeUndefined();
+  });
+
+  it('hides product_story from the picker but keeps it a real template', () => {
+    expect(STUDIO_COMPOSITION_TEMPLATES).toContain('product_story');
+    expect(STUDIO_PICKER_TEMPLATES).not.toContain('product_story');
+    expect(STUDIO_PICKER_TEMPLATES).toContain('ad_campaign');
+    expect(defaultStudioTimeline('product_story').outputs.map(output => output.aspectRatio)).toEqual(['9:16', '16:9']);
+    expect(defaultStudioShots('product_story')).toEqual([]);
+  });
+
+  it('accepts a product_story create body with source, deliverables and copy', () => {
+    const parsed = StudioCompositionCreateInputSchema.parse(storyBody);
+    expect(parsed.source?.runId).toBe('run_1');
+    expect(parsed.deliverables).toHaveLength(2);
+    expect(parsed.socialCopy?.x).toBe('Acme Notes ships tags.');
+  });
+
+  it('accepts review on PATCH and refuses source on PATCH', () => {
+    expect(StudioCompositionUpdateInputSchema.parse({ review: { status: 'approved', note: 'Ship it' } })).toEqual({
+      review: { status: 'approved', note: 'Ship it' },
+    });
+    expect(StudioCompositionUpdateInputSchema.safeParse({ source: storyBody.source }).success).toBe(false);
+  });
+
+  it('lists deliverable and poster files among the referenced ids', () => {
+    const content = StudioCompositionContentSchema.parse({
+      ...storyBody,
+      timeline: defaultStudioTimeline('product_story'),
+    });
+    expect(studioCompositionFileIds(content)).toEqual([VIDEO_9X16, POSTER, VIDEO_16X9]);
+  });
+
+  it('flags a deliverable that is not a video and a duplicated aspect', () => {
+    const content = StudioCompositionContentSchema.parse({
+      ...storyBody,
+      deliverables: [
+        { aspectRatio: '9:16', fileId: VIDEO_9X16, durationMs: 20_000 },
+        { aspectRatio: '9:16', fileId: VIDEO_16X9, posterFileId: POSTER, durationMs: 20_000 },
+      ],
+      timeline: defaultStudioTimeline('product_story'),
+    });
+    const issues = validateStudioComposition(content, {
+      fileKinds: new Map([
+        [VIDEO_9X16, 'image' as const],
+        [POSTER, 'video' as const],
+      ]),
+    });
+    const summary = issues.map(issue => [issue.code, issue.path.join('.')]);
+    expect(summary).toContainEqual(['unsupported_file_kind', 'deliverables.0.fileId']);
+    expect(summary).toContainEqual(['unsupported_file_kind', 'deliverables.1.posterFileId']);
+    expect(summary).toContainEqual(['duplicate_id', 'deliverables.1.aspectRatio']);
+  });
+
+  it("reports a deliverable file that is not the owner's as unknown", () => {
+    const content = StudioCompositionContentSchema.parse({
+      ...storyBody,
+      timeline: defaultStudioTimeline('product_story'),
+    });
+    const issues = validateStudioComposition(content, { knownFileIds: new Set([VIDEO_9X16, POSTER]) });
+    expect(issues.map(issue => [issue.code, issue.path.join('.')])).toContainEqual([
+      'unknown_file',
+      'deliverables.1.fileId',
+    ]);
+  });
+
+  it('refuses an X caption over 280 characters', () => {
+    const copy = StudioCompositionContentSchema.shape.socialCopy.unwrap();
+    expect(copy.safeParse({ x: 'x'.repeat(280) }).success).toBe(true);
+    expect(copy.safeParse({ x: 'x'.repeat(281) }).success).toBe(false);
+  });
+
+  it('refuses more than four deliverables', () => {
+    const one = { aspectRatio: '9:16', fileId: VIDEO_9X16, durationMs: 1000 };
+    expect(StudioCompositionContentSchema.shape.deliverables.unwrap().safeParse(Array(5).fill(one)).success).toBe(
+      false
+    );
   });
 });

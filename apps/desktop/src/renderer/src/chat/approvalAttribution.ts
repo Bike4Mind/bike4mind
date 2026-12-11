@@ -33,6 +33,8 @@ export function describeApproval(approval: ChatToolApproval): string | null {
     case 'named-site':
       // Recorded only as allowed.
       return null;
+    case 'marketing-grant':
+      return 'Blocked - not part of this marketing run';
     case 'mode':
       // A mode decision is only ever recorded as allowed today.
       return 'Denied by the approval mode';

@@ -2,7 +2,11 @@ import type { ReactNode } from 'react';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { defaultStudioTimeline, type StudioCompositionSummaryResponse } from '@bike4mind/common';
+import {
+  defaultStudioTimeline,
+  STUDIO_PICKER_TEMPLATES,
+  type StudioCompositionSummaryResponse,
+} from '@bike4mind/common';
 import { getThemeConfig } from '@client/app/utils/themes';
 
 const h = vi.hoisted(() => ({
@@ -103,6 +107,11 @@ describe('ProductionsList', () => {
     render(<ProductionsList />, { wrapper: TestWrapper });
     expect(screen.getByTestId('productions-template-ad_campaign')).toHaveAttribute('aria-checked', 'true');
     expect(screen.getByTestId('productions-template-ad_campaign')).toHaveTextContent('15s, 16:9 + 9:16 + 1:1');
+    const offered = screen
+      .getAllByTestId(/^productions-template-/)
+      .map(node => node.getAttribute('data-testid')?.replace('productions-template-', ''));
+    expect(offered).toEqual([...STUDIO_PICKER_TEMPLATES]);
+    expect(screen.queryByTestId('productions-template-product_story')).toBeNull();
 
     fireEvent.click(screen.getByTestId('productions-template-explainer'));
     expect(screen.getByTestId('productions-template-explainer')).toHaveAttribute('aria-checked', 'true');
@@ -111,6 +120,12 @@ describe('ProductionsList', () => {
     fireEvent.change(screen.getByTestId('productions-create-title-input'), { target: { value: 'How it works' } });
     fireEvent.click(screen.getByTestId('productions-create-btn'));
     expect(h.create).toHaveBeenCalledWith({ title: 'How it works', template: 'explainer' }, expect.anything());
+  });
+
+  it('labels a product_story row in the list', () => {
+    h.list = { ...h.list, data: [{ ...summary, template: 'product_story' }] };
+    render(<ProductionsList />, { wrapper: TestWrapper });
+    expect(screen.getByTestId(`productions-row-${ID}`)).toHaveTextContent('Product story');
   });
 
   it('shows the short film brief only while the Short film template is picked', () => {
