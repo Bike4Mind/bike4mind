@@ -13,8 +13,8 @@ packages:
   # pre-commit), cleared locally by `pnpm lockfile:restore`. See CONTRIBUTING.md
   # "Premium overlays and the tracked lockfile".
   - packages/premium/*
-  # cc-bridge ships nested inside the tavern overlay; surface it as a workspace
-  # member so its workspace:* deps link whenever the overlay is present.
+  # cc-bridge ships nested inside an overlay; surface it as a workspace member so its
+  # workspace:* deps link whenever the overlay is present.
   - packages/premium/*/cc-bridge
   # A solver engine + its compute container ship nested inside an overlay; surface them as
   # workspace members so their workspace:* deps link whenever the overlay is present. Absent
