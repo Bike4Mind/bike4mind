@@ -73,6 +73,11 @@ vi.mock('@bike4mind/server-utils/integrations/slack/slack', () => ({
   postFeedbackToSlack: (...args: unknown[]) => mockPostFeedbackToSlack(...args),
 }));
 
+const mockRouteNewFeedback = vi.fn();
+vi.mock('@bike4mind/server-utils/utils/feedbackOwnerRouting', () => ({
+  routeNewFeedback: (...args: unknown[]) => mockRouteNewFeedback(...args),
+}));
+
 const mockEmailPublish = vi.fn();
 vi.mock('@bike4mind/server-utils/utils/eventBus', () => ({
   EmailEvents: { Send: { publish: (...args: unknown[]) => mockEmailPublish(...args) } },
@@ -422,6 +427,31 @@ describe('POST /api/feedback - delivery outcome', () => {
     expect(body.delivery.channels.email).toEqual({ outcome: 'skipped', reason: 'nonprod_unconfigured' });
     expect(Logger.warn).toHaveBeenCalled();
     expect(Logger.error).not.toHaveBeenCalled();
+  });
+});
+
+describe('POST /api/feedback - owner routing', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockRouteNewFeedback.mockResolvedValue(null);
+  });
+
+  it('routes a New report to an owner', async () => {
+    const { req, res } = run();
+    await mockRefs.postHandler!(req, res);
+    expect(mockRouteNewFeedback).toHaveBeenCalledWith('fb1');
+    expect(res._getStatusCode()).toBe(201);
+  });
+
+  it('does not route an auto-closed report', async () => {
+    const { req, res } = createMocks({
+      method: 'POST',
+      body: { userId: 'user-1', content: '', tags: [], username: 'r', userEmail: 'r@example.com', type: 'Thumbs Up' },
+    });
+    (req as unknown as { isAuthenticated: () => boolean }).isAuthenticated = () => false;
+    await mockRefs.postHandler!(req, res);
+    expect(res._getStatusCode()).toBe(201);
+    expect(mockRouteNewFeedback).not.toHaveBeenCalled();
   });
 });
 

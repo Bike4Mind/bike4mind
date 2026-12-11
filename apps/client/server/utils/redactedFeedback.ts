@@ -13,9 +13,15 @@ import { HydratedDocument } from 'mongoose';
  * .toJSON() first: spreading a hydrated Mongoose subdocument directly leaks the unredacted value
  * back in through its _doc/$__ internals.
  */
-export function toRedactedFeedback(doc: HydratedDocument<IFeedbackDocument>) {
+export function toRedactedFeedback(doc: HydratedDocument<IFeedbackDocument>, viewerIsAdmin: boolean) {
   const plain = doc.toJSON();
-  return { ...plain, promptMeta: redactPromptMetaForViewer(plain.promptMeta, false) };
+  const redacted = { ...plain, promptMeta: redactPromptMetaForViewer(plain.promptMeta, false) };
+  if (viewerIsAdmin) return redacted;
+  // Who owns a report and how far it escalated is staff-only (same split as the list route's
+  // FEEDBACK_ADMIN_LIST_FIELDS in pages/api/feedback/index.ts).
+  const { assigneeId, assignedAt, routingRuleId, routingTeamId, escalationLevel, lastEscalatedAt, ...reporterView } =
+    redacted;
+  return reporterView;
 }
 
 /**

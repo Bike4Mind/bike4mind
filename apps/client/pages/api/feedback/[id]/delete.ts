@@ -63,7 +63,7 @@ const handler = baseApi().delete(
 
     await logEvent({ userId, type: FeedbackEvents.DELETE_FEEDBACK, metadata: { id } }, { ability: req.ability });
 
-    return res.status(200).json(toRedactedFeedback(feedback));
+    return res.status(200).json(toRedactedFeedback(feedback, req.user?.isAdmin === true));
   })
 );
 
