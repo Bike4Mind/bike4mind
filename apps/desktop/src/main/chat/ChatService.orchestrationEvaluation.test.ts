@@ -83,7 +83,7 @@ const writeSolution = (task: SuiteTask, directory: string) => ({
  */
 function scriptedServer(
   cells: readonly Cell[],
-  options: { spawn?: number; script?: Script; settled?: () => boolean } = {}
+  options: { spawn?: number; script?: Script; settled?: () => boolean; delayMs?: (body: Wire) => number } = {}
 ) {
   const spawn = (options.spawn ?? 0) > 0;
   const parents = new Map<string, string>();
@@ -128,6 +128,7 @@ function scriptedServer(
       receipts.push(receipt(body.evaluation.requestId, body.model));
       const text = JSON.stringify(body.messages);
       const stream = new PassThrough();
+      const delay = options.delayMs?.(body) ?? 5;
       setTimeout(() => {
         const directory = text.match(/Working directory[^\n]*?([^\s"\\]+\/project)/i)?.[1];
         if (directory && !directories.includes(directory)) directories.push(directory);
@@ -167,7 +168,7 @@ function scriptedServer(
           stream.write(frame(writeSolution(task, directory)));
         } else stream.write(frame({ type: 'content', text: 'Done.' }));
         stream.end(frame('[DONE]'));
-      }, 5);
+      }, delay);
       return { data: stream, status: 200 };
     }),
   };
@@ -201,7 +202,7 @@ afterEach(async () => {
 /** Runs one arm over the whole suite against the scripted server and returns the saved run. */
 async function runArm(
   arm: 'A' | 'B' | 'C',
-  server: { spawn?: number; script?: Script; settled?: () => boolean } = {},
+  server: { spawn?: number; script?: Script; settled?: () => boolean; delayMs?: (body: Wire) => number } = {},
   settings: { maxWorkers?: number; maxEscalationsPerTask?: number } = {},
   before?: (root: string, config: ReturnType<typeof evaluationConfigSchema.parse>, cells: Cell[]) => Promise<Cell[]>
 ) {
@@ -578,4 +579,32 @@ describe('orchestration evaluation on scripted responses', () => {
     },
     120_000
   );
+
+  it('waits for a worker turn to stop before acting on its escalation request', async () => {
+    const target = ORCHESTRATION_SUITE_V1.tasks[0].id;
+    const asked = new Set<string>();
+    const { result } = await runArm(
+      'C',
+      {
+        spawn: 1,
+        script: ({ body, task, child }) => {
+          if (!child || task.id !== target || body.model !== worker.id) return undefined;
+          if (asked.has(body.sessionId)) return { type: 'content', text: 'Done.' };
+          asked.add(body.sessionId);
+          return toolUse('task_report', {
+            report: {
+              status: 'escalation-requested',
+              reason: 'The task needs a stronger model.',
+              evidence: ['The first attempt could not resolve the rules.'],
+              decisionId: `first-${body.sessionId}`,
+            },
+          });
+        },
+        // The worker's reply after its report is slow, so its turn is still running when the request shows.
+        delayMs: body => (asked.has(body.sessionId) && body.model === worker.id ? 500 : 5),
+      },
+      { maxEscalationsPerTask: 1 }
+    );
+    expect(result.outcomes.find(entry => entry.task === target)!.escalations).toBe(1);
+  }, 120_000);
 });
