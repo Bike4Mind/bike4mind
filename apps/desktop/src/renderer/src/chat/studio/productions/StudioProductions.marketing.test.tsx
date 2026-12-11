@@ -347,6 +347,19 @@ describe('StudioProductions with product marketing', () => {
     expect(el(`studio-products-status-${PRODUCT_ID}`).textContent).toBe('Starting...');
   });
 
+  it('holds the Products section with a placeholder until main answers', async () => {
+    let answer: (state: MarketingState) => void = () => undefined;
+    const marketing = fakeMarketing(marketingState(), {
+      state: vi.fn(() => new Promise<MarketingState>(resolve => (answer = resolve))),
+    });
+    await mount(fakeProductionsApi(), marketing);
+    expect(find('studio-products-loading')).not.toBeNull();
+    expect(find('studio-products-strip')).toBeNull();
+    await act(async () => answer(marketingState()));
+    expect(find('studio-products-loading')).toBeNull();
+    expect(find('studio-products-strip')).not.toBeNull();
+  });
+
   it('keeps a pushed state over a slower reply to the first read', async () => {
     let answer: (state: MarketingState) => void = () => undefined;
     let push: (state: MarketingState) => void = () => undefined;

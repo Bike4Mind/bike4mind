@@ -477,12 +477,15 @@ function ProductionsList({
   onOpen,
   onCreated,
   marketing,
+  productsPending = false,
 }: {
   api: Pick<ProductionsApi, 'create' | 'remove' | 'poster'>;
   list: ReturnType<typeof useProductionList>;
   onOpen: (id: string) => void;
   onCreated: (detail: ProductionDetail) => void;
   marketing?: MarketingPanel;
+  /** The experiment is on but main has not answered yet: hold the Products section's place so the page does not jump. */
+  productsPending?: boolean;
 }) {
   const [creating, setCreating] = useState(false);
   const [deleting, setDeleting] = useState<ProductionSummary | null>(null);
@@ -523,6 +526,11 @@ function ProductionsList({
         )}
       </Stack>
       {creating && <CreateProductionForm api={api} onCreated={onCreated} onCancel={() => setCreating(false)} />}
+      {!marketing && productsPending && (
+        <Stack alignItems="center" sx={{ py: 3 }} data-testid="studio-products-loading">
+          <CircularProgress size="sm" />
+        </Stack>
+      )}
       {marketing && (
         <>
           <ProductsStrip state={marketing.state} act={marketing.act} onOpenSession={marketing.onOpenSession} />
@@ -1183,7 +1191,14 @@ function MarketingProductionsList({
           {error}
         </Typography>
       )}
-      <ProductionsList api={api} list={list} onOpen={onOpen} onCreated={onCreated} marketing={panel} />
+      <ProductionsList
+        api={api}
+        list={list}
+        onOpen={onOpen}
+        onCreated={onCreated}
+        marketing={panel}
+        productsPending={!panel && !error}
+      />
     </>
   );
 }

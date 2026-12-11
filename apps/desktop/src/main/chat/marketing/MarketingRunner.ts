@@ -929,7 +929,17 @@ export class MarketingRunner implements MarketingGrants {
     return this.deps.store.current().experimentEnabled;
   }
 
+  /**
+   * With a cached scan the answer is immediate and a rescan follows, pushed when it completes
+   * unless a newer push superseded it; without one the full scan is awaited.
+   */
   async state(): Promise<MarketingState> {
+    if (!this.experimentEnabled() || !this.lastScan) return this.rescan();
+    this.pushState({ pushCached: false });
+    return this.assemble();
+  }
+
+  private async rescan(): Promise<MarketingState> {
     if (!this.experimentEnabled()) return this.assemble();
     const [discovered, waiting] = await Promise.all([this.deps.discover(), this.waitingCounts()]);
     this.lastScan = { discovered, waiting };
@@ -1041,7 +1051,7 @@ export class MarketingRunner implements MarketingGrants {
   }
 
   private async stateAndPush(): Promise<MarketingState> {
-    const state = await this.state();
+    const state = await this.rescan();
     this.deps.onState(state);
     return state;
   }
@@ -1052,10 +1062,10 @@ export class MarketingRunner implements MarketingGrants {
    * holds in memory is pushed first from the last scan; the rescan follows unless a newer push
    * superseded it, so a slow scan never overwrites a newer state.
    */
-  private pushState(): void {
+  private pushState({ pushCached = true } = {}): void {
     const sequence = ++this.pushSequence;
-    if (this.lastScan) this.deps.onState(this.assemble());
-    void this.state()
+    if (pushCached && this.lastScan) this.deps.onState(this.assemble());
+    void this.rescan()
       .then(state => {
         if (sequence === this.pushSequence) this.deps.onState(state);
       })

@@ -301,9 +301,12 @@ describe('MarketingRunner', () => {
     await expect(runner.approveCommands(id, shown)).rejects.toThrow('The commands changed. Review them again.');
 
     expect(store.current().products[id]?.approved).toBeUndefined();
-    const product = (await runner.state()).products.find(entry => entry.id === id);
-    expect(product?.pendingApproval?.commands.start).toBe('pnpm dev && curl example.com');
-    expect(product?.pendingApproval?.hash).not.toBe(shown);
+    await runner.state();
+    await vi.waitFor(() => {
+      const product = states.at(-1)?.products.find(entry => entry.id === id);
+      expect(product?.pendingApproval?.commands.start).toBe('pnpm dev && curl example.com');
+      expect(product?.pendingApproval?.hash).not.toBe(shown);
+    });
   });
 
   it('deletes the empty session when the run is stopped right after it was created', async () => {
@@ -646,6 +649,32 @@ describe('MarketingRunner', () => {
 
       expect(recordRun).toHaveBeenCalledOnce();
       expect(store.current().products[id]?.lastRun?.message).not.toMatch(/late/);
+    });
+  });
+
+  describe('state', () => {
+    it('answers from the last scan without waiting on the server, then pushes the rescan', async () => {
+      const id = await ready(notes);
+      const scanned = await runner.state();
+      connection.productions.list.mockReturnValue(new Promise(() => undefined));
+      states = [];
+
+      const cached = await runner.state();
+
+      expect(cached.products.map(product => product.id)).toEqual(scanned.products.map(product => product.id));
+      expect(cached.products.find(product => product.id === id)).toBeDefined();
+      expect(states).toEqual([]);
+    });
+
+    it('pushes the rescan when it completes', async () => {
+      await ready(notes);
+      await runner.state();
+      connection.productions.list.mockResolvedValue([{ source: { product: 'Notes' } }]);
+      states = [];
+
+      await runner.state();
+
+      await vi.waitFor(() => expect(states).toHaveLength(1));
     });
   });
 
