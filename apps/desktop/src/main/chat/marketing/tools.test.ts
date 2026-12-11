@@ -21,6 +21,7 @@ import { createMailpitClient, type MailboxClient } from './mailbox';
 import type { MarketingGrant, MarketingServices } from './grant';
 import { TEST_APP_URL, testBrand, testGrant } from './grantFixture.testHelper';
 import { MarketingStore, marketingStatePath } from './MarketingStore';
+import { prepareMusicBed } from './music';
 import { checkComposition, renderCut } from './render';
 import { MARKETING_TOOLS } from './tools';
 import type { Toolchain } from './toolchain';
@@ -51,6 +52,10 @@ vi.mock('./dismissOverlays', () => ({ dismissOverlays: vi.fn() }));
 vi.mock('./voice', async importOriginal => ({
   ...(await importOriginal<typeof import('./voice')>()),
   synthesizeVoice: vi.fn(),
+}));
+vi.mock('./music', async importOriginal => ({
+  ...(await importOriginal<typeof import('./music')>()),
+  prepareMusicBed: vi.fn(),
 }));
 vi.mock('./render', async importOriginal => ({
   ...(await importOriginal<typeof import('./render')>()),
@@ -106,6 +111,7 @@ describe('marketing tools', () => {
     vi.mocked(synthesizeVoice).mockReset();
     vi.mocked(renderCut).mockReset();
     vi.mocked(checkComposition).mockReset();
+    vi.mocked(prepareMusicBed).mockReset();
     const base = await realpath(await mkdtemp(join(tmpdir(), 'b4m-mtools-')));
     root = join(base, 'product');
     runFolder = join(base, 'userData', 'marketing', PRODUCT, 'run-1');
@@ -149,6 +155,7 @@ describe('marketing tools', () => {
       'marketing_boot_app',
       'marketing_capture',
       'marketing_voice',
+      'marketing_music',
       'marketing_check',
       'marketing_render',
       'marketing_save_draft',
@@ -475,6 +482,62 @@ describe('marketing tools', () => {
       expect(result).toMatchObject({ timing: 'estimated', note: expect.stringMatching(/estimated/) });
       expect(vi.mocked(synthesizeVoice).mock.lastCall?.[1].measureDurationMs).toEqual(expect.any(Function));
       expect(vi.mocked(synthesizeVoice).mock.lastCall?.[1].measurePeakDb).toEqual(expect.any(Function));
+    });
+  });
+
+  describe('marketing_music', () => {
+    const withMusic = (music: Record<string, unknown>) => {
+      grant = testGrant(root, runFolder, { brand: testBrand({ music }) });
+    };
+
+    it('refuses when the brand file sets no music, telling the model to use none', async () => {
+      await expect(run('marketing_music', { cut_seconds: 18 })).rejects.toThrow(/no music bed.*no music/);
+      expect(vi.mocked(prepareMusicBed)).not.toHaveBeenCalled();
+    });
+
+    it('prepares the bed once per run and returns an element timed to the cut', async () => {
+      withMusic({ generate: true });
+      vi.mocked(prepareMusicBed).mockResolvedValue({
+        path: join(runFolder, 'music', 'bed.mp3'),
+        source: 'generated',
+        sourceDurationMs: 30_000,
+        prompt: 'calm',
+      });
+
+      const first = JSON.parse(await run('marketing_music', { cut_seconds: 18.6 })) as Record<string, string>;
+      expect(first.audio).toBe('music/bed.mp3');
+      expect(first.element).toContain('data-duration="18.6"');
+      expect(first.element).toContain('{"t":17.6,"v":0.12}');
+      expect(first.note).toMatch(/generated for this product.*30\.0 s/);
+
+      const second = JSON.parse(await run('marketing_music', { cut_seconds: 20 })) as Record<string, string>;
+      expect(second.element).toContain('data-duration="20"');
+      expect(vi.mocked(prepareMusicBed)).toHaveBeenCalledOnce();
+      const [deps, input] = vi.mocked(prepareMusicBed).mock.calls[0]!;
+      expect(input).toMatchObject({
+        music: { generate: true },
+        projectRoot: root,
+        productFolder: join(runFolder, '..'),
+        runFolder,
+        idempotencyKey: 'marketing-music:run-1',
+      });
+      expect(deps.client).toBe(services.media);
+    });
+
+    it('caps generation at one per run through beforeGenerate', async () => {
+      withMusic({ generate: true });
+      vi.mocked(prepareMusicBed).mockImplementation(async deps => {
+        deps.beforeGenerate?.();
+        throw new Error('The music job ended as failed.');
+      });
+      await expect(run('marketing_music', { cut_seconds: 18 })).rejects.toThrow(/ended as failed/);
+      await expect(run('marketing_music', { cut_seconds: 18 })).rejects.toThrow(/1 music generations/);
+      expect(grant.counters.music).toBe(1);
+    });
+
+    it('refuses a cut length out of range', async () => {
+      withMusic({ file: 'bed.mp3' });
+      await expect(run('marketing_music', { cut_seconds: 40 })).rejects.toThrow(/cut_seconds/);
     });
   });
 

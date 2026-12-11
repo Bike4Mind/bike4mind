@@ -1,9 +1,15 @@
 import { copyFile, lstat, mkdir, readdir, realpath, rm } from 'node:fs/promises';
-import { join, sep } from 'node:path';
+import { basename, join, sep } from 'node:path';
 import { RUN_FOLDER_RETENTION_MS } from './caps';
 
 /** What a redo may reuse from the earlier draft's run, as the run prompt lays the folder out. */
-export const PREVIOUS_ASSET_FOLDERS = ['screens', 'voice', 'composition-9x16', 'composition-16x9'] as const;
+export const PREVIOUS_ASSET_FOLDERS = ['screens', 'voice', 'music', 'composition-9x16', 'composition-16x9'] as const;
+
+/**
+ * `<root>/<productId>/music`: the product's generated music bed (music.ts), kept across runs and never pruned.
+ * Run ids are a timestamp and a hex suffix, so none is ever named this.
+ */
+export const PRODUCT_MUSIC_FOLDER = 'music';
 
 const RUN_ID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
 
@@ -22,7 +28,8 @@ async function directoriesIn(folder: string): Promise<string[]> {
 
 /**
  * Deletes run folders last changed more than RUN_FOLDER_RETENTION_MS before `now`, except `keep`
- * (the active run's). Each failure is logged and skipped; pruning never fails a run.
+ * (the active run's) and each product's PRODUCT_MUSIC_FOLDER. Each failure is logged and skipped;
+ * pruning never fails a run.
  */
 export async function pruneRunFolders(
   root: string,
@@ -35,6 +42,7 @@ export async function pruneRunFolders(
   let removed = 0;
   for (const productFolder of await directoriesIn(root)) {
     for (const runFolder of await directoriesIn(productFolder)) {
+      if (basename(runFolder) === PRODUCT_MUSIC_FOLDER) continue;
       try {
         const real = await realpath(runFolder);
         if (kept.has(runFolder) || kept.has(real)) continue;

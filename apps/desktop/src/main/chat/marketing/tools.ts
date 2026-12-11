@@ -1,6 +1,6 @@
 import { realpath } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { isAbsolute, join, relative, sep } from 'node:path';
+import { dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { z } from 'zod';
 import { PRODUCT_MARKETING_ANGLES, PRODUCT_MARKETING_DEFAULT_MAX_DRAFTS_PER_DAY } from '@bike4mind/common';
 import { isLocalUrl } from '@shared/browserUrl';
@@ -11,6 +11,7 @@ import {
   MAX_BOOTS_PER_RUN,
   MAX_CAPTURES_PER_RUN,
   MAX_CHECKS_PER_RUN,
+  MAX_MUSIC_CALLS_PER_RUN,
   MAX_RENDERS_PER_RUN,
   MAX_VOICE_CALLS_PER_RUN,
   type ProductLedger,
@@ -21,6 +22,7 @@ import { dismissOverlays } from './dismissOverlays';
 import { performEmailCodeLogin } from './emailCodeLogin';
 import type { MarketingGrant, MarketingRunCounters, MarketingToolContext, MarketingToolName } from './grant';
 import { createMailpitClient } from './mailbox';
+import { MUSIC_BED_GAIN, musicBedElement, prepareMusicBed, RUN_MUSIC_BED_PATH } from './music';
 import { checkComposition, renderCut } from './render';
 import { decideCursor, saveDraft, type DraftInput } from './saveDraft';
 import { ffmpegPeakDb, ffprobeDurationMs, synthesizeVoice } from './voice';
@@ -415,13 +417,73 @@ export const marketingVoice = marketingTool(
   }
 );
 
+/** Wider than the 15 to 25.5 s render.ts accepts, so a cut still being sized is timed rather than refused. */
+const musicInput = z.object({ cut_seconds: z.number().min(5).max(26) }).strict();
+
+export const marketingMusic = marketingTool(
+  schema(
+    'marketing_music',
+    'Put the brand\'s music bed in the run folder (music/bed.mp3) and return the <audio id="music"> element ' +
+      'for a cut of cut_seconds: trimmed to the cut, low under the narration, with a fade at each end. ' +
+      'Call it again with the new length whenever the cut length changes. Refused when the brand sets no music.',
+    { cut_seconds: { type: 'number', description: "The cut's length in seconds: the root data-duration." } },
+    ['cut_seconds']
+  ),
+  "Add the brand's music bed (a generated bed is billed to your account once, then reused)",
+  async (input, { grant, media, toolchain, exec }, context) => {
+    const parsed = parseInput(musicInput, input);
+    const music = grant.brand.music;
+    if (music === undefined) {
+      throw new MarketingToolError('This brand file sets no music bed, so make the video with no music.');
+    }
+    let note = 'The bed is already in the run folder; the element is re-timed for this cut.';
+    if (!grant.state.musicReady) {
+      await requireToolchain(toolchain, context.signal);
+      const bed = await prepareMusicBed(
+        {
+          client: media,
+          exec,
+          toolchain,
+          measureDurationMs: ffprobeDurationMs(toolchain, exec),
+          beforeGenerate: () => claim(grant, 'music', 1, MAX_MUSIC_CALLS_PER_RUN, 'music generations'),
+        },
+        {
+          music,
+          brand: grant.brand,
+          projectRoot: grant.root,
+          productFolder: dirname(grant.runFolder),
+          runFolder: grant.runFolder,
+          signal: context.signal,
+          idempotencyKey: `marketing-music:${grant.runId}`,
+        }
+      );
+      grant.state.musicReady = true;
+      note = {
+        file: "The bed is the brand file's own track",
+        generated: 'The bed was generated for this product and is kept for later runs',
+        reused: 'The bed is the one generated for this product on an earlier run',
+      }[bed.source];
+      note += `, ${(bed.sourceDurationMs / 1000).toFixed(1)} s long, looped or trimmed to fit any cut.`;
+    }
+    return JSON.stringify({
+      audio: RUN_MUSIC_BED_PATH,
+      element: musicBedElement(parsed.cut_seconds),
+      note:
+        `${note} Paste the element inside the root element after <audio id="voice">, as it is: it sits at ` +
+        `${MUSIC_BED_GAIN} volume under the narration and fades in and out. Keep its data-duration equal to the ` +
+        "root's data-duration; if the cut length changes, call marketing_music again for a new element.",
+    });
+  }
+);
+
 const checkInput = z.object({ composition_dir: runPathSchema }).strict();
 
 export const marketingCheck = marketingTool(
   schema(
     'marketing_check',
-    "Run `hyperframes check` on one composition in the run folder, after copying the run's screens/ and voice/ " +
-      'into it. Renders nothing and uses no render; call it after every edit until it passes, then marketing_render.',
+    "Run `hyperframes check` on one composition in the run folder, after copying the run's screens/, voice/ and " +
+      'music/ into it, and refuse it unless the narration starts within 1 s and ends at most 1.5 s before the ' +
+      'video. Renders nothing and uses no render; call it after every edit until it passes, then marketing_render.',
     { composition_dir: { type: 'string', description: 'The composition folder, relative to the run folder.' } },
     ['composition_dir']
   ),
@@ -678,6 +740,7 @@ export const MARKETING_TOOLS: readonly ToolDefinition[] = [
   marketingBootApp,
   marketingCapture,
   marketingVoice,
+  marketingMusic,
   marketingCheck,
   marketingRender,
   marketingSaveDraft,

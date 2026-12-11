@@ -310,7 +310,6 @@ import {
   grantCanCover,
   isMarketingRunTool,
   marketingGrantCovers,
-  recordGrantUse,
   type MarketingGrants,
 } from './marketing/grant';
 import { type MediaStore, parseMediaUrl } from './media/MediaStore';
@@ -10056,7 +10055,6 @@ export class ChatService {
         ...activePageUrl(context),
       });
       if (!covered) return refuse();
-      recordGrantUse(marketingGrant, call.name);
       return {
         input: applyOption(call.input, runnable[0]),
         approval: approvalRecord('allowed', { kind: 'marketing-grant', runId: marketingGrant.runId }),

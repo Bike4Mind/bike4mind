@@ -1,5 +1,5 @@
 import { mkdir, realpath, rm, writeFile } from 'node:fs/promises';
-import { join, sep } from 'node:path';
+import { basename, join, sep } from 'node:path';
 import type { ProductBrandFrontmatter, TtsWordTiming } from '@bike4mind/common';
 import type { MediaApiClient } from '../media/MediaApiClient';
 import type { ExecFn, Toolchain } from './toolchain';
@@ -64,7 +64,7 @@ export function ffprobeDurationMs(toolchain: Pick<Toolchain, 'env'>, exec: ExecF
     });
     const seconds = Number.parseFloat(result.stdout.trim());
     if (result.code !== 0 || !Number.isFinite(seconds) || seconds <= 0) {
-      throw new Error('Could not read the narration length with ffprobe.');
+      throw new Error(`Could not read the length of ${basename(path)} with ffprobe.`);
     }
     return Math.round(seconds * 1000);
   };

@@ -47,6 +47,7 @@ import {
   type MarketingServices,
 } from './grant';
 import { productIdFor, type MarketingRunRecord, type MarketingStore, type MarketingStoreState } from './MarketingStore';
+import type { MusicBedClient } from './music';
 import type { DiscoveredProduct } from './products';
 import { readProjectEnv } from './projectEnv';
 import { redoPrompt, runPrompt, setupPrompt } from './prompts';
@@ -85,7 +86,7 @@ const CAP_MESSAGES = {
 export type MarketingConnection = {
   files: Pick<FilesApiClient, 'upload' | 'get'>;
   productions: Pick<ProductionsClient, 'create' | 'update' | 'get' | 'list'>;
-  media: Pick<MediaApiClient, 'synthesizeSpeech' | 'openVideoDownload'>;
+  media: Pick<MediaApiClient, 'synthesizeSpeech' | 'openVideoDownload'> & MusicBedClient;
 };
 
 export type MarketingRunnerDeps = {
@@ -529,6 +530,7 @@ export class MarketingRunner implements MarketingGrants {
           brandBody: prepared.brandBody,
           remainingDrafts: prepared.maxDraftsPerDay - draftsToday(prepared.ledger, startedAt),
           didYouKnowLeft: didYouKnowToday(prepared.ledger, startedAt) < MAX_DID_YOU_KNOW_PER_DAY,
+          music: prepared.brand.music !== undefined,
           ...(request.note ? { note: request.note } : {}),
           runFolder,
         });
@@ -574,6 +576,7 @@ export class MarketingRunner implements MarketingGrants {
         ...(entry.feature ? { featureName: entry.feature } : {}),
       },
       note: redo.note,
+      music: prepared.brand.music !== undefined,
       runFolder,
     });
     if (previousCopied) return prompt;

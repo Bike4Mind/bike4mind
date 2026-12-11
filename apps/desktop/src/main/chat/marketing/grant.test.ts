@@ -2,13 +2,11 @@ import { mkdir, mkdtemp, realpath, rm, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { beforeEach, describe, expect, it } from 'vitest';
-import { MAX_MUSIC_CALLS_PER_RUN } from './caps';
 import {
   MARKETING_RUN_TOOLS,
   grantCanCover,
   isMarketingRunTool,
   marketingGrantCovers,
-  recordGrantUse,
   type MarketingGrant,
 } from './grant';
 import { TEST_APP_URL, testGrant } from './grantFixture.testHelper';
@@ -139,11 +137,10 @@ describe('marketingGrantCovers', () => {
     expect(await covers('browser_navigate', { url: 'https://acme-notes.example.com/' })).toBe(false);
   });
 
-  it('covers one music call per run', async () => {
-    expect(MAX_MUSIC_CALLS_PER_RUN).toBe(1);
-    expect(await covers('generate_music', { prompt: 'calm' })).toBe(true);
-    recordGrantUse(grant, 'generate_music');
+  it('never covers generate_music: the bed comes only from marketing_music', async () => {
     expect(await covers('generate_music', { prompt: 'calm' })).toBe(false);
+    expect(await covers('marketing_music', { cut_seconds: 18 })).toBe(true);
+    expect(MARKETING_RUN_TOOLS.has('generate_music')).toBe(false);
   });
 
   it('covers every marketing tool and no other tool', async () => {

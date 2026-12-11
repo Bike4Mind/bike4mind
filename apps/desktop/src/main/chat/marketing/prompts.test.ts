@@ -15,17 +15,21 @@ const runInput = {
   brandBody: 'Acme Notes helps people jot things down.',
   remainingDrafts: 2,
   didYouKnowLeft: true,
+  music: false,
 };
 const redoInput = {
   productName: 'Acme Notes',
   previous: { id: 'prod_1', title: 'Pin your notes', angle: 'launch_clip', source: { commitSha: 'a'.repeat(40) } },
   note: 'Make the hook faster.',
+  music: false,
 };
 const setupInput = { root: '/work/acme-notes', toolchainProblems: [] };
 
 const everyPrompt = (): string[] => [
   runPrompt(runInput),
+  runPrompt({ ...runInput, music: true }),
   redoPrompt(redoInput),
+  redoPrompt({ ...redoInput, music: true }),
   setupPrompt(setupInput),
   ...TEMPLATES.map(read),
 ];
@@ -36,7 +40,7 @@ const marketingToolNames = (): string[] =>
 describe('bundled marketing prompts', () => {
   it('run prompt names every marketing tool', () => {
     const names = marketingToolNames();
-    expect(names).toHaveLength(8);
+    expect(names).toHaveLength(9);
     const rendered = runPrompt(runInput);
     for (const name of names) expect(rendered).toContain(name);
     expect(read('run.md')).toContain('load each one by its exact name');
@@ -134,17 +138,27 @@ describe('bundled marketing prompts', () => {
     expect(BRAG_LICENSE_TEXT).toContain('Permission is hereby granted');
   });
 
-  it('no prompt asks for music outside generate_music', () => {
+  it('takes music only from marketing_music, and only when the brand file sets a bed', () => {
     for (const text of everyPrompt()) {
-      const lines = text.split('\n');
-      const musicLines = lines.filter(line => /music/i.test(line));
-      expect(musicLines.length).toBeGreaterThan(0);
-      for (const line of musicLines) expect(line).toMatch(/generate_music|no music/i);
-      for (const line of lines) {
+      expect(text).not.toMatch(/generate_music/);
+      for (const line of text.split('\n')) {
         expect(line).not.toMatch(/https?:\/\//i);
         expect(line).not.toMatch(/\.(mp3|wav|m4a|aac|ogg|flac)\b/i);
       }
     }
+    for (const render of [
+      (music: boolean) => runPrompt({ ...runInput, music }),
+      (music: boolean) => redoPrompt({ ...redoInput, music }),
+    ]) {
+      expect(render(false)).toContain('The only music is the bed `marketing_music` returns');
+      expect(render(false)).toContain('this brand sets no music bed, so make the video with no music.');
+      expect(render(false)).not.toContain('call `marketing_music` with it');
+      expect(render(true)).toContain('call `marketing_music` with it');
+      expect(render(true)).toContain('never change its volume or timing by hand');
+      expect(render(true)).not.toContain('sets no music bed');
+    }
+    expect(setupPrompt(setupInput)).toContain('`music` (optional; leave it out for no music)');
+    expect(setupPrompt(setupInput)).toMatch(/`generate: true` with an optional `prompt`/);
   });
 
   it('fences the brand file and the note as data', () => {

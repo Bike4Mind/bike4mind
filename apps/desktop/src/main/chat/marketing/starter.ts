@@ -16,7 +16,7 @@ export const STARTER_COMPOSITIONS: Readonly<Record<'composition-9x16' | 'composi
  * Run-folder asset folders a composition may use. Hyperframes refuses an asset path that climbs
  * out of the composition folder ("../"), so each check and render copies these into it first.
  */
-export const RUN_ASSET_FOLDERS = ['screens', 'voice'] as const;
+export const RUN_ASSET_FOLDERS = ['screens', 'voice', 'music'] as const;
 
 /**
  * Writes each starter as `<runFolder>/<dir>/index.html`, leaving any composition already there

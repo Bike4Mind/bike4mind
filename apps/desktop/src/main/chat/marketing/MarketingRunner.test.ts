@@ -124,7 +124,16 @@ describe('MarketingRunner', () => {
       get: ReturnType<typeof vi.fn>;
       list: ReturnType<typeof vi.fn>;
     };
-    media: { synthesizeSpeech: ReturnType<typeof vi.fn>; openVideoDownload: ReturnType<typeof vi.fn> };
+    media: Record<
+      | 'synthesizeSpeech'
+      | 'openVideoDownload'
+      | 'listMusicModels'
+      | 'createMusicGeneration'
+      | 'getMusicGeneration'
+      | 'cancelMusicGeneration'
+      | 'fetchGenerated',
+      ReturnType<typeof vi.fn>
+    >;
   };
   let reveal: ReturnType<typeof vi.fn<(path: string) => void>>;
   let openPath: ReturnType<typeof vi.fn<(path: string) => Promise<string>>>;
@@ -214,7 +223,15 @@ describe('MarketingRunner', () => {
         get: vi.fn(),
         list: vi.fn(async () => []),
       },
-      media: { synthesizeSpeech: vi.fn(), openVideoDownload: vi.fn() },
+      media: {
+        synthesizeSpeech: vi.fn(),
+        openVideoDownload: vi.fn(),
+        listMusicModels: vi.fn(),
+        createMusicGeneration: vi.fn(),
+        getMusicGeneration: vi.fn(),
+        cancelMusicGeneration: vi.fn(),
+        fetchGenerated: vi.fn(),
+      },
     };
     reveal = vi.fn((_path: string) => undefined);
     openPath = vi.fn(async (_path: string) => '');

@@ -522,7 +522,6 @@ describe('marketing tools in the tool prefix', () => {
         'skill',
         'file_write',
         'file_edit',
-        'generate_music',
         'browser_navigate',
         'browser_tabs',
         'browser_snapshot',

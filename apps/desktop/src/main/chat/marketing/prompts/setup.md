@@ -8,7 +8,7 @@ Hard rules:
 - Never put a password, token or key in any file except `.env`, and never in `brand.md` or the seed script. Credentials live in the project's `.env` file, and the brand file names only the variables. Make sure `.env` is git-ignored; if it is not, add it to the ignore file (that edit shows an approval card).
 - This session has no pre-approved commands: every shell or background command you run shows the user an approval card, so say what a command does before you run it.
 - Capture targets only the local app (localhost, 127.0.0.1, [::1] or *.localhost).
-- No music files. A music bed may only come from the `generate_music` tool; the default is no music.
+- Music is set only by the brand file's optional `music` key below; without it the videos have no music. Never write a music file yourself.
 
 ## 1. Read the code
 
@@ -30,6 +30,7 @@ Write `.bike4mind/marketing/brand.md`: front matter between `---` lines, then a 
   - or `kind: email-code` with `path`, `emailEnv` (a variable name such as `DEMO_EMAIL`), `codeLength` (4 to 8, default 6), `codeWaitSec` (optional, how long to wait for the code mail, 10 to 600, default 120) and `mailbox` with `kind: mailpit` and `url` (the local Mailpit web address, usually port 8025 on localhost). Pick it only when the app signs in with an emailed one-time code and the user runs a local Mailpit that receives the app's mail; the code is read from there
 - `seed`: `command`, the command that runs the seed script
 - `cadence` (optional): `maxDraftsPerDay`
+- `music` (optional; leave it out for no music): either `file`, a track the user owns, placed in the brand file's folder and given as a path relative to `brand.md` (no `..`), or `generate: true` with an optional `prompt` describing the music bed. A generated bed is made once, billed to the user's account, and reused by every later run; ask the user which they want, and say no music is fine
 
 ## 3. Write the demo seed script
 

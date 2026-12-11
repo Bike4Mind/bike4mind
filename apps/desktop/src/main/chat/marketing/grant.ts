@@ -8,9 +8,9 @@ import type { MediaApiClient } from '../media/MediaApiClient';
 import type { ProductionsClient } from '../productions/ProductionsClient';
 import { findPatchText, parsePatch } from '../tools/patch';
 import { physicalTarget } from '../tools/paths';
-import { MAX_MUSIC_CALLS_PER_RUN } from './caps';
 import type { MarketingCandidate } from './candidates';
 import type { MarketingStore } from './MarketingStore';
+import type { MusicBedClient } from './music';
 import type { readProjectEnv } from './projectEnv';
 import type { ExecFn, Toolchain } from './toolchain';
 
@@ -20,6 +20,7 @@ export const MARKETING_TOOL_NAMES = [
   'marketing_boot_app',
   'marketing_capture',
   'marketing_voice',
+  'marketing_music',
   'marketing_check',
   'marketing_render',
   'marketing_save_draft',
@@ -45,9 +46,14 @@ export type MarketingRunScratch = {
   supersedes?: { id: string; depth: number; note: string };
   /** Set by marketing_finish_run: the run has ended and every marketing tool refuses from then on. */
   finished?: boolean;
+  /** Set once marketing_music has put the brand's bed in the run folder; later calls only re-time it. */
+  musicReady?: boolean;
 };
 
-/** Per-run tool counters, each bumped before the call it counts so a failing loop still reaches its cap. */
+/**
+ * Per-run tool counters, each bumped before the call it counts so a failing loop still reaches its cap.
+ * `music` counts music beds generated, not marketing_music calls: a kept or owned bed costs nothing.
+ */
 export type MarketingRunCounters = {
   boots: number;
   captures: number;
@@ -84,7 +90,7 @@ export interface MarketingGrant {
 export type MarketingServices = {
   files: Pick<FilesApiClient, 'upload'>;
   productions: Pick<ProductionsClient, 'create' | 'update'>;
-  media: Pick<MediaApiClient, 'synthesizeSpeech'>;
+  media: Pick<MediaApiClient, 'synthesizeSpeech'> & MusicBedClient;
   store: Pick<MarketingStore, 'appendDraft' | 'current'>;
   toolchain: Toolchain;
   exec: ExecFn;
@@ -208,7 +214,6 @@ const GRANT_COVERABLE_TOOLS: ReadonlySet<string> = new Set([
   'file_write',
   'file_edit',
   'apply_patch',
-  'generate_music',
   'browser_navigate',
   'browser_tabs',
   ...COVERED_PAGE_TOOLS,
@@ -249,7 +254,8 @@ function coversBrowser(grant: MarketingGrant, call: GrantedCall): boolean {
 /**
  * Whether the run's grant lets `call` through without a card. Deliberately narrow: no shell
  * command ever (marketing_boot_app is the only path that runs the approved commands), writes only
- * inside the run folder, the browser only on the product's own local origin, and one music call.
+ * inside the run folder and the browser only on the product's own local origin. Music comes only from
+ * marketing_music, which caps its own generation.
  * ChatService asks this after the deny rules and the hard floor, never instead of them, and refuses
  * a gated call it does not cover rather than showing a card.
  */
@@ -265,14 +271,7 @@ export async function marketingGrantCovers(grant: MarketingGrant, call: GrantedC
       const targets = patchTargets(call.input);
       return targets !== null && allInsideRunFolder(grant, base, targets);
     }
-    case 'generate_music':
-      return grant.counters.music < MAX_MUSIC_CALLS_PER_RUN;
     default:
       return coversBrowser(grant, call);
   }
-}
-
-/** Counts a call the grant let through against the run's caps; called before the call runs. */
-export function recordGrantUse(grant: MarketingGrant, name: string): void {
-  if (name === 'generate_music') grant.counters.music += 1;
 }

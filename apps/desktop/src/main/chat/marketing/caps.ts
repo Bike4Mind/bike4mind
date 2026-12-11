@@ -25,6 +25,7 @@ export const MAX_RENDERS_PER_RUN = 6;
 /** `hyperframes check` runs, from marketing_check and from each render's own check; bounds a fix loop. */
 export const MAX_CHECKS_PER_RUN = 15;
 export const MAX_UPLOADS_PER_DRAFT = 40;
+/** Music beds marketing_music may generate per run; reusing a kept or owned bed is free and uncounted. */
 export const MAX_MUSIC_CALLS_PER_RUN = 1;
 
 export type LedgerDraft = {
