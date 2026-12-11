@@ -174,7 +174,12 @@ export class HostRuntime {
     this.recentFolders = new RecentFolderStore(join(dataDirectory, 'recent-folders.json'));
 
     // App-wide like approval-mode.json: a record of decisions, kept after their conversations.
-    this.approvalLog = new ApprovalLog(join(dataDirectory, 'approval-log.jsonl'), message => logger.warn(message));
+    this.approvalLog = new ApprovalLog(
+      join(dataDirectory, 'approval-log.jsonl'),
+      message => logger.warn(message),
+      undefined,
+      environment.appVersion
+    );
     // Beside approval-mode.json and app-wide like it; see ModelPreference for why.
     const modelPreference = new ModelPreference(join(dataDirectory, 'model-preference.json'));
     // Unconditional: it is the one way to check which model a launch will start conversations on

@@ -59,6 +59,30 @@ describe('ApprovalLog', () => {
     expect((await stat(path)).mode & 0o777).toBe(0o600);
   });
 
+  it('stamps the app version on every decision it writes', async () => {
+    const path = join(await mkdtemp(join(tmpdir(), 'b4m-approval-log-')), 'approval-log.jsonl');
+    const log = new ApprovalLog(path, vi.fn(), undefined, '0.9.0-canary.12');
+
+    await log.append(entry());
+    await log.append(entry({ sessionId: 'session-b' }));
+
+    const written = await lines(path);
+    expect(written).toEqual([
+      entry({ appVersion: '0.9.0-canary.12' }),
+      entry({ sessionId: 'session-b', appVersion: '0.9.0-canary.12' }),
+    ]);
+  });
+
+  it('writes no appVersion when none was given, and reads an old entry without one', async () => {
+    const path = join(await mkdtemp(join(tmpdir(), 'b4m-approval-log-')), 'approval-log.jsonl');
+    const log = new ApprovalLog(path, vi.fn());
+
+    await log.append(entry());
+
+    expect(await lines(path)).toEqual([entry()]);
+    expect(await lines(path)).not.toContainEqual(expect.objectContaining({ appVersion: expect.anything() }));
+  });
+
   it('rotates to one previous file once the size cap would be passed', async () => {
     const path = join(await mkdtemp(join(tmpdir(), 'b4m-approval-log-')), 'approval-log.jsonl');
     const lineBytes = Buffer.byteLength(`${JSON.stringify(entry())}\n`);

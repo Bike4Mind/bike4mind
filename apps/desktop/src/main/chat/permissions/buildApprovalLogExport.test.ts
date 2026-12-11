@@ -64,6 +64,15 @@ describe('buildApprovalLogExport allow-list', () => {
     ]);
   });
 
+  it('exports the app version by default and omits it for an entry logged without one', () => {
+    const stamped = entry({ appVersion: '0.9.0-canary.12' });
+    const { records, text } = buildApprovalLogExport([stamped, entry()], options());
+    expect(records[0].appVersion).toBe('0.9.0-canary.12');
+    expect(lines(text)[0].appVersion).toBe('0.9.0-canary.12');
+    expect(records[1]).not.toHaveProperty('appVersion');
+    expect(text.split('\n')[1]).not.toContain('appVersion');
+  });
+
   it('exports a refused entry with the default fields only', () => {
     const refused = entry({ approval: { ...entry().approval, outcome: 'refused', asked: false } });
     const { records, text } = buildApprovalLogExport([refused], options());

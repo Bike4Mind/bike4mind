@@ -367,6 +367,7 @@ export function registerChat(
     appName: app.getName(),
     platform: process.platform,
     prerelease: (parseVersion(currentVersion())?.prerelease.length ?? 0) > 0,
+    appVersion: currentVersion(),
   };
   const userData = environment.dataDirectory;
   const capabilityLedger = new CapabilityLedger(join(userData, 'capability-ledger.json'));
