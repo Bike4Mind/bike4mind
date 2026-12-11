@@ -1,7 +1,9 @@
 <!doctype html>
 <!--
-  Starter composition, 16:9 (1920x1080), 20 s. Keep the root element's data-composition-id,
-  data-width, data-height and data-duration, and the window.__timelines registration at the end.
+  Starter composition, 16:9 (1920x1080), laid out over 20 s. Keep the root element's data-composition-id,
+  data-width and data-height, and the window.__timelines registration at the end. Set the root's
+  data-duration to the narration's length plus an end card of at most 1.5 s, and retime the clips
+  to fill it: the check refuses a cut that runs on more than 1.5 s after the narration ends.
 
   Layers, back to front: background, screenshot frame (z-index 1), scene text (z-index 10),
   captions (z-index 20). Text never sits under a screenshot or an opaque panel: scene text lives
@@ -14,7 +16,8 @@
   Replace each screenshot slot's src with a capture, for example screens/<name>-1920x1080.png,
   and the scene text, captions and brand values below with the plan's own. Assets are referenced
   only from inside this folder (screens/..., voice/...), never with "../". Add the narration inside
-  the root as <audio id="voice" data-start="0" data-duration="20" src="voice/<name>.mp3"></audio>.
+  the root as <audio id="voice" data-start="0" data-duration="<seconds>" src="voice/<name>.mp3"></audio>,
+  where <seconds> is the length marketing_voice returned.
 -->
 <html lang="en">
   <head>

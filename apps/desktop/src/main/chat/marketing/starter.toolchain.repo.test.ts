@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { execProcess } from './exec';
-import { checkComposition } from './render';
+import { checkHyperframesOnly } from './render';
 import { STARTER_COMPOSITIONS, seedStarterCompositions } from './starter';
 import { Toolchain } from './toolchain';
 
@@ -34,7 +34,7 @@ describe.skipIf(!enabled)('starter compositions under the pinned hyperframes che
       await seedStarterCompositions(runFolder);
 
       await expect(
-        checkComposition(toolchain, execProcess, {
+        checkHyperframesOnly(toolchain, execProcess, {
           compositionDir: join(runFolder, directory),
           runFolder,
           signal: AbortSignal.timeout(CHECK_TIMEOUT_MS),

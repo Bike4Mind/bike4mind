@@ -2,6 +2,8 @@ import { mkdir, realpath, stat } from 'node:fs/promises';
 import { join, sep } from 'node:path';
 import { syncRunAssets } from './starter';
 import { hyperframesArgs, type ExecFn, type Toolchain } from './toolchain';
+import { ffprobeDurationMs } from './voice';
+import { checkVoiceCoverage } from './voiceCoverage';
 
 export type RenderAspect = '9:16' | '16:9';
 
@@ -95,7 +97,7 @@ async function containedPaths(input: CheckCompositionInput): Promise<{ root: str
   return { root, compositionDir };
 }
 
-async function runCheck(
+async function runHyperframesCheck(
   toolchain: Toolchain,
   exec: ExecFn,
   root: string,
@@ -120,9 +122,22 @@ async function runCheck(
   }
 }
 
+/** syncRunAssets, then the narration gate (voiceCoverage.ts), then `hyperframes check`; the gate is cheaper. */
+async function runCheck(
+  toolchain: Toolchain,
+  exec: ExecFn,
+  root: string,
+  compositionDir: string,
+  signal: AbortSignal
+): Promise<void> {
+  await syncRunAssets(root, compositionDir);
+  await checkVoiceCoverage(compositionDir, ffprobeDurationMs(toolchain, exec), signal);
+  await runHyperframesCheck(toolchain, exec, root, compositionDir, signal);
+}
+
 /**
- * Copies the run's screens and voice into the composition (see syncRunAssets) and runs
- * `hyperframes check` on it; throws naming the error findings. Renders nothing.
+ * Copies the run's assets into the composition (see syncRunAssets), refuses it unless the narration covers the
+ * video (checkVoiceCoverage) and runs `hyperframes check` on it; throws naming the problems. Renders nothing.
  */
 export async function checkComposition(
   toolchain: Toolchain,
@@ -131,6 +146,16 @@ export async function checkComposition(
 ): Promise<void> {
   const { root, compositionDir } = await containedPaths(input);
   await runCheck(toolchain, exec, root, compositionDir, input.signal);
+}
+
+/** `hyperframes check` alone, without the narration gate: for the starters, which ship without a voice. */
+export async function checkHyperframesOnly(
+  toolchain: Toolchain,
+  exec: ExecFn,
+  input: CheckCompositionInput
+): Promise<void> {
+  const { root, compositionDir } = await containedPaths(input);
+  await runHyperframesCheck(toolchain, exec, root, compositionDir, input.signal);
 }
 
 /**

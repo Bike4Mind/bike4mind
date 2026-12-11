@@ -72,6 +72,16 @@ describe('bundled marketing prompts', () => {
     }
   });
 
+  it('sizes the narration to the cut and the cut to the narration', () => {
+    const rendered = runPrompt(runInput);
+    expect(rendered).toMatch(/about 2\.5 words per second/);
+    expect(rendered).toMatch(/voice every beat/);
+    expect(rendered).toMatch(/end card of at most 1\.5 seconds/);
+    expect(rendered).toMatch(/Never keep the starter's 20 seconds/);
+    expect(rendered).not.toMatch(/data-duration="20"/);
+    expect(redoPrompt(redoInput)).toMatch(/about 2\.5 words per second and voices every beat/);
+  });
+
   it('redo prompt reuses previous/ and maps the item exactly', () => {
     const rendered = redoPrompt({ ...redoInput, previous: { ...redoInput.previous, featureName: 'Pinned notes' } });
     expect(rendered).toContain('`previous/` inside this run');

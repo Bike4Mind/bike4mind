@@ -45,12 +45,12 @@ Work on one chosen item at a time, steps 2 to 8, and finish its draft before sta
 
 Write a short plan in the run folder before building anything. Keep it specific to this exact change; generic software phrases such as "streamline your workflow" are not allowed. Use the product's real wording.
 
-- Length: 15 to 25 seconds in total.
+- Length: pick a target between 16 and 23 seconds. The narration sets the real length: the cut ends at most 1.5 seconds after the last spoken word, so the voice runs the whole way through.
 - Shape: a hook, a reveal, two or three sharp highlights, then a closing line.
 - The hook must land in the first 2 seconds: the most surprising or useful thing on screen, with a line that makes someone stop scrolling.
 - Pacing: motion and cuts keep it fast, never flashing text. A short label stays readable for about 0.8 seconds once settled; a sentence needs about 0.3 seconds per word. Arrive quickly, then hold.
 - Show the real thing: every highlight is backed by a screen of the actual product.
-- Write the narration script now, a few short lines that add to what is on screen instead of reading it out. Obey the brand `tone` and never use anything from `neverSay`.
+- Write the narration script now, a few short lines that add to what is on screen instead of reading it out. Size it to the target length at about 2.5 words per second (a 20 second cut is about 50 words), and voice every beat: the hook, the reveal, each highlight and the closing line each get their own line. A script that covers only the first beats leaves the end silent, and the check refuses it. Obey the brand `tone` and never use anything from `neverSay`.
 - List the screens and app states to capture for each scene.
 
 ## Step 3: Capture
@@ -63,14 +63,16 @@ If boot fails, do not stop and do not pretend. Continue in fallback mode: rebuil
 
 ## Step 4: Voice
 
-Call `marketing_voice` with the narration, one call for the whole script. It saves the narration audio and `voice/<name>.words.json`, which holds the word timings. Keep the narration within 1500 characters.
+Call `marketing_voice` with the narration, one call for the whole script. It saves the narration audio and `voice/<name>.words.json`, which holds the word timings, and returns `durationMs`, the narration's real length. Keep the narration within 1500 characters.
+
+The cut's length is that narration length plus a short end card of at most 1.5 seconds. If that comes to under 15 seconds, the script is too short: write a longer one that still voices every beat and call `marketing_voice` again.
 
 ## Step 5: Compose
 
-Make one Hyperframes composition per aspect: `composition-9x16/` (primary, 1080x1920) and `composition-16x9/` (adapted, 1920x1080), both inside the run folder. Each already holds a working starter, `index.html`, that passes the check as it is. Start from it: read it first, then edit it. Never write a composition from scratch. Share assets, timing and wording between the two so they tell the same story.
+Make one Hyperframes composition per aspect: `composition-9x16/` (primary, 1080x1920) and `composition-16x9/` (adapted, 1920x1080), both inside the run folder. Each already holds a working starter, `index.html`, that passes the layout check as it is; `marketing_check` also needs the narration, which you add below. Start from it: read it first, then edit it. Never write a composition from scratch. Share assets, timing and wording between the two so they tell the same story.
 
 Keep from the starter:
-- The root element and its attributes: `data-composition-id`, `data-start`, `data-duration`, `data-width`, `data-height`. Change only `data-duration`, to the cut's length.
+- The root element and its attributes: `data-composition-id`, `data-start`, `data-duration`, `data-width`, `data-height`. Change only `data-duration`, to the cut's length: the narration's `durationMs` in seconds plus an end card of at most 1.5 seconds (17.6 seconds of narration makes an 18.6 second cut). Never keep the starter's 20 seconds; retime its scenes, captions and end card to fill the new length.
 - The timeline script at the end: one paused GSAP timeline registered as `window.__timelines["main"]`. Add your tweens to it; never replace the registration.
 - The scene structure: every timed element is a `clip` with `data-start` and `data-duration`, and scenes on the same track never overlap in time. Only the scene on screen at a moment may be visible then.
 
@@ -79,7 +81,7 @@ Edit:
 - Captions: the caption clips come from the words file, grouped into short phrases that match the voice, each phrase a clip timed to its words, never two at once.
 - The title card (the hook, inside the first 2 seconds) and the end card (the closing line).
 - The brand: colors, typography and logo in the starter's CSS variables. Keep contrast high.
-- Voice: add it inside the root element as `<audio id="voice" data-start="0" data-duration="<seconds>" src="<audio>"></audio>`, where `<audio>` is the `audio` path `marketing_voice` returned. A music bed is optional and only from `generate_music`.
+- Voice: add it inside the root element as `<audio id="voice" data-start="0" data-duration="<seconds>" src="<audio>"></audio>`, where `<audio>` is the `audio` path `marketing_voice` returned and `<seconds>` is its `durationMs` in seconds. The scenes follow the narration: each beat is on screen while its line is spoken, and the end card holds for the last moment after the final word. A music bed is optional and only from `generate_music`.
 
 Layout rules the check enforces:
 - Text always sits above images and opaque panels, never under them: give text a higher `z-index` than any image or panel it overlaps, or keep them apart as the starter does (scene text above the screenshot frame, captions below it).
@@ -88,7 +90,7 @@ Layout rules the check enforces:
 
 ## Step 6: Check, then render
 
-Call `marketing_check` after each round of edits, with the composition folder. It runs the check and renders nothing; it does not use a render. Fix every error it reports and check again until it passes. The run has 15 checks; each result says how many checks and renders are left.
+Call `marketing_check` after each round of edits, with the composition folder. It runs the check and renders nothing; it does not use a render. It also measures the narration and refuses a composition whose narration starts later than 1 second, is cut off, or ends more than 1.5 seconds before the video does; the error says what to change. Fix every error it reports and check again until it passes. The run has 15 checks; each result says how many checks and renders are left.
 
 Once a composition passes, call `marketing_render` once per aspect with the composition folder and the aspect, which is exactly `9:16` or `16:9`. It checks the composition again, renders `out/9x16.mp4` or `out/16x9.mp4`, makes a poster frame and refuses files that are too large. Only a render that passed its check and started uses one of the run's 6 renders. If it reports a size problem, simplify the composition (fewer layers, shorter) and try again within the run's limits.
 
