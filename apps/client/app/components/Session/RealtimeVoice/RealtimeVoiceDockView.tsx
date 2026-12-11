@@ -127,13 +127,6 @@ const GlowLift = styled('div')({
   [REDUCED]: { transform: 'translate3d(0, -40px, 0)' },
 });
 
-const glass = {
-  background: 'var(--dock-glass)',
-  backdropFilter: 'blur(24px) saturate(1.4)',
-  WebkitBackdropFilter: 'blur(24px) saturate(1.4)',
-  border: '1px solid var(--dock-edge)',
-} as const;
-
 const Row = styled('div')({ position: 'relative', width: '100%', display: 'flex', justifyContent: 'center' });
 
 const PILL_HEIGHT = 72;
@@ -209,34 +202,6 @@ const StateDot = styled('span')({
   '[data-state="dropped"] &': { '--dot': 'var(--dock-alert)' },
 });
 
-const SettingsButton = styled('button')({
-  ...glass,
-  position: 'absolute',
-  right: 16,
-  bottom: (PILL_HEIGHT - 40) / 2,
-  width: 40,
-  height: 40,
-  borderRadius: '50%',
-  padding: 0,
-  display: 'grid',
-  placeItems: 'center',
-  color: 'inherit',
-  cursor: 'pointer',
-  pointerEvents: 'auto',
-  WebkitTapHighlightColor: 'transparent',
-  opacity: 0,
-  transform: 'translate3d(0, 16px, 0) scale(.8)',
-  transition: 'opacity 150ms ease, transform 240ms ease',
-  [OPEN]: {
-    opacity: 1,
-    transform: 'none',
-    transition: `opacity 340ms ease 160ms, transform 600ms ${SPRING} 160ms`,
-  },
-  '&:active': { transform: 'scale(.9)' },
-  '&:focus-visible': { outline: '2px solid currentColor', outlineOffset: 2 },
-  [REDUCED]: { transform: 'none' },
-});
-
 const Pill = styled('div')({
   position: 'relative',
   display: 'grid',
@@ -253,7 +218,7 @@ const Group = styled('div')({
   gridArea: '1 / 1',
   display: 'flex',
   alignItems: 'center',
-  gap: 12,
+  gap: 10,
   opacity: 0,
   transform: 'scale(.92)',
   visibility: 'hidden',
@@ -385,6 +350,18 @@ export function RealtimeVoiceDockView({
             </Tab>
             <Pill data-testid="realtime-voice-dock-controls" style={{ pointerEvents: armed ? 'auto' : 'none' }}>
               <Group data-on={!dropped} aria-hidden={dropped}>
+                {voice && (
+                  <RoundControl
+                    type="button"
+                    aria-label="Voice settings"
+                    aria-expanded={sheetOpen}
+                    tabIndex={dropped ? -1 : 0}
+                    data-testid="realtime-voice-dock-settings-btn"
+                    onClick={() => setSheetOpen(true)}
+                  >
+                    <SettingsOutlined sx={{ fontSize: 24 }} />
+                  </RoundControl>
+                )}
                 <RoundControl
                   type="button"
                   aria-label={micMuted ? 'Unmute microphone' : 'Mute microphone'}
@@ -396,16 +373,6 @@ export function RealtimeVoiceDockView({
                 >
                   {micMuted ? <MicOff sx={{ fontSize: 24 }} /> : <Mic sx={{ fontSize: 24 }} />}
                 </RoundControl>
-                <WideControl
-                  type="button"
-                  aria-label={connecting ? 'Cancel' : 'End call'}
-                  tabIndex={dropped ? -1 : 0}
-                  data-testid="realtime-voice-dock-end-btn"
-                  onClick={onEnd}
-                >
-                  <CallEnd sx={{ fontSize: 22 }} />
-                  End
-                </WideControl>
                 <RoundControl
                   type="button"
                   aria-label={agentMuted ? 'Unmute voice replies' : 'Mute voice replies'}
@@ -417,6 +384,16 @@ export function RealtimeVoiceDockView({
                 >
                   {agentMuted ? <VolumeOff sx={{ fontSize: 24 }} /> : <VolumeUp sx={{ fontSize: 24 }} />}
                 </RoundControl>
+                <WideControl
+                  type="button"
+                  aria-label={connecting ? 'Cancel' : 'End call'}
+                  tabIndex={dropped ? -1 : 0}
+                  data-testid="realtime-voice-dock-end-btn"
+                  onClick={onEnd}
+                >
+                  <CallEnd sx={{ fontSize: 22 }} />
+                  End
+                </WideControl>
               </Group>
               <Group data-on={dropped} aria-hidden={!dropped}>
                 <WideControl
@@ -441,18 +418,6 @@ export function RealtimeVoiceDockView({
               </Group>
             </Pill>
           </Fused>
-          {voice && (
-            <SettingsButton
-              type="button"
-              aria-label="Voice settings"
-              aria-expanded={sheetOpen}
-              data-testid="realtime-voice-dock-settings-btn"
-              style={{ pointerEvents: armed ? 'auto' : 'none' }}
-              onClick={() => setSheetOpen(true)}
-            >
-              <SettingsOutlined sx={{ fontSize: 21 }} />
-            </SettingsButton>
-          )}
         </Row>
         <EdgeBand />
       </Root>
