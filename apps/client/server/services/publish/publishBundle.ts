@@ -31,6 +31,7 @@ import {
   BILLING_ORGANIZATION_UNAVAILABLE_ERROR_CODE,
   TEMPORARY_SESSION_REFUSAL,
   normalizePublishTags,
+  parseShareImageUrl,
   VISIBILITY_ORDER,
   type ArtifactFile,
   type PublishResult,
@@ -376,6 +377,7 @@ export async function createBundleUpload(input: CreateBundleUploadInput): Promis
     slug: body.slug,
     title: body.title,
     description: body.description,
+    shareImageUrl: body.shareImageUrl ? (parseShareImageUrl(body.shareImageUrl) ?? undefined) : undefined,
     // Carried on the draft so finalize writes them with the artifact. Normalize FIRST and only carry
     // a non-empty result, so neither `[]` nor `['  ']` travels as "clear the tags"; finalize guards
     // the same way.
@@ -435,6 +437,7 @@ const DraftManifestSchema = z.object({
   slug: z.string(),
   title: z.string(),
   description: z.string().optional(),
+  shareImageUrl: z.string().optional(),
   tags: z.array(z.string()).optional(),
   visibility: z.enum(['private', 'project', 'organization', 'public']),
   gatedToGroupId: z.string().optional(),
@@ -831,6 +834,7 @@ export async function finalizeBundle(input: FinalizeBundleInput): Promise<Publis
   // 7. Upsert record (versionsToPush from 5d)
   const publicId = previous?.publicId ?? uuidPublicId();
   const publishTags = normalizePublishTags(manifest.tags ?? []);
+  const shareImageUrl = manifest.shareImageUrl ? parseShareImageUrl(manifest.shareImageUrl) : null;
   const ownerId = previous ? previous.ownerId : user.id;
   const update = {
     $set: {
@@ -841,6 +845,8 @@ export async function finalizeBundle(input: FinalizeBundleInput): Promise<Publis
       // `[]`, so a client that always sends the field would otherwise clear tags on every re-publish.
       // A publish can only ADD tags; clearing belongs to the PATCH path.
       ...(publishTags.length ? { tags: publishTags } : {}),
+      // Same add-only rule as tags: a re-publish that omits it keeps the stored image; PATCH clears it.
+      ...(shareImageUrl ? { shareImageUrl } : {}),
       visibility: manifest.visibility,
       gatedToGroupId: manifest.gatedToGroupId,
       // An omitted policy keeps the current one on a republish.

@@ -45,6 +45,7 @@ vi.mock('@bike4mind/server-utils/services/gears/toolGearObserver', () => ({ regi
 vi.mock('@bike4mind/server-utils/lib/settings/registerContributedSettings', () => ({}));
 vi.mock('@server/middlewares/logging', () => ({ logging: () => {} }));
 vi.mock('@server/middlewares/errorHandler', () => ({ default: () => {} }));
+vi.mock('@server/middlewares/connectorGrantAuth', () => ({ connectorGrantAuth: () => () => {} }));
 vi.mock('@server/middlewares/apiKeyAuth', () => ({ apiKeyAuth: () => () => {} }));
 vi.mock('@server/middlewares/apiKeyAnomalyDetection', () => ({ apiKeyAnomalyDetection: () => () => {} }));
 vi.mock('@server/middlewares/apiKeyRateLimit', () => ({ apiKeyRateLimit: () => () => {} }));

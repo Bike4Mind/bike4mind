@@ -693,6 +693,15 @@ export const ChatHistoryItemSchema: Schema<IChatHistoryItemDocument> = new Schem
     researchModeResults: [
       {
         configurationId: { type: String, required: true },
+        model: { type: String, required: false },
+        label: { type: String, required: false },
+        parameters: {
+          temperature: { type: Number, required: false },
+          maxTokens: { type: Number, required: false },
+          topP: { type: Number, required: false },
+          presencePenalty: { type: Number, required: false },
+          frequencyPenalty: { type: Number, required: false },
+        },
         success: { type: Boolean, required: true },
         response: { type: String, required: false },
         error: { type: String, required: false },

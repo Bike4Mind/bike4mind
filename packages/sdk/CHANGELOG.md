@@ -1,5 +1,37 @@
 # @bike4mind/sdk
 
+## 7.5.0
+
+### Minor Changes
+
+- [#10023](https://github.com/Bike4Mind/bike4mind/pull/10023) [`7d44569`](https://github.com/Bike4Mind/bike4mind/commit/7d445691d525f68840a7ea7a5a3af70a859ce95e) Thanks [@cleffrem-dev](https://github.com/cleffrem-dev)! - add v1 endpoints to create, list and revoke session share links
+
+- [#10027](https://github.com/Bike4Mind/bike4mind/pull/10027) [`4898920`](https://github.com/Bike4Mind/bike4mind/commit/4898920936fa9b0cb167674e8d6e03449c80f9ba) Thanks [@cleffrem-dev](https://github.com/cleffrem-dev)! - list and open a lake's files over the public API
+
+- [#10107](https://github.com/Bike4Mind/bike4mind/pull/10107) [`fd252e3`](https://github.com/Bike4Mind/bike4mind/commit/fd252e3f6091980a3bb918810a6bd0b513eeb9de) Thanks [@onoya](https://github.com/onoya)! - per-key monthly spend meter and cap at every settlement site
+
+- [#10111](https://github.com/Bike4Mind/bike4mind/pull/10111) [`6354162`](https://github.com/Bike4Mind/bike4mind/commit/635416252dc3d634e914a314cceb9657a88aa6d5) Thanks [@vinchi777](https://github.com/vinchi777)! - run local shell commands in web-synced chats
+
+- [#9401](https://github.com/Bike4Mind/bike4mind/pull/9401) [`55c734d`](https://github.com/Bike4Mind/bike4mind/commit/55c734d5d44eb9d382a26be141ed0e1d0b9b7a07) Thanks [@onoya](https://github.com/onoya)! - installed-app records, bundles and org policy
+
+- [#9997](https://github.com/Bike4Mind/bike4mind/pull/9997) [`46f5689`](https://github.com/Bike4Mind/bike4mind/commit/46f56890a8dd1f0d3ea5878a3067fe7b8e4887d5) Thanks [@jjmarfa](https://github.com/jjmarfa)! - add live artifact read and comment tools, triage prompt and resources
+
+## 7.4.0
+
+### Minor Changes
+
+- [#9808](https://github.com/Bike4Mind/bike4mind/pull/9808) [`863a253`](https://github.com/Bike4Mind/bike4mind/commit/863a2533c2067ef320b6ed3ba02c4e9a149ad7e1) Thanks [@jjmarfa](https://github.com/jjmarfa)! - generate_image, send_message and job kinds
+
+- [#9809](https://github.com/Bike4Mind/bike4mind/pull/9809) [`374fe19`](https://github.com/Bike4Mind/bike4mind/commit/374fe1980dc1cd2dc07227c496e36a90b9509f99) Thanks [@onoya](https://github.com/onoya)! - add the describe-for-medium route for Turn into prefill
+
+- [#9854](https://github.com/Bike4Mind/bike4mind/pull/9854) [`1fbb37b`](https://github.com/Bike4Mind/bike4mind/commit/1fbb37bc03502f3a9863acb3eb865945fe1f04dd) Thanks [@jjmarfa](https://github.com/jjmarfa)! - cancel agent executions over REST
+
+- [#9949](https://github.com/Bike4Mind/bike4mind/pull/9949) [`b6bc915`](https://github.com/Bike4Mind/bike4mind/commit/b6bc91570e56d57686fc114a2922e44afc054b41) Thanks [@cleffrem-dev](https://github.com/cleffrem-dev)! - let a new chat start as a temporary chat
+
+### Patch Changes
+
+- [#9578](https://github.com/Bike4Mind/bike4mind/pull/9578) [`6f1561a`](https://github.com/Bike4Mind/bike4mind/commit/6f1561a653c0443dfe05c19bcee502fc208d98b9) Thanks [@angelolao](https://github.com/angelolao)! - record completed tool turns when a later round fails
+
 ## 7.3.0
 
 ### Minor Changes

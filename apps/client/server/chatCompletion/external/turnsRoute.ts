@@ -78,6 +78,7 @@ import express, { type Express, type NextFunction, type Request, type Response }
 import type { z } from 'zod';
 import { handleQuestProcessingFailure } from '../internal/route';
 import { logApiKeyUsageOnResponse } from './apiKeyUsageLog';
+import { desktopShellTool, registerDesktopShellResultRoute } from './desktopShellTool';
 import { bodyParserErrorHandler, requestIdFrom, toJsonError } from './preStreamErrors';
 import { TurnReplyDiffer, createTurnFrameTee, type QuestSnapshot } from './turnFrameStream';
 
@@ -175,6 +176,8 @@ async function storedSnapshot(questId: string): Promise<QuestSnapshot | null> {
  *   drain set, so a turn still running when a deploy starts finishes (bounded by DRAIN_TIMEOUT_MS).
  */
 export function registerTurnsRoutes(app: Express, track: (p: Promise<void>) => void): void {
+  registerDesktopShellResultRoute(app);
+
   app.post(TURNS_ENDPOINT, express.json({ limit: '25mb' }), async (req: Request, res: Response) => {
     track(
       new Promise<void>(resolve => {
@@ -253,7 +256,11 @@ export function registerTurnsRoutes(app: Express, track: (p: Promise<void>) => v
       await applyUserTierRateLimit(req, res, user);
 
       // The same gates, in the same order, as the web composer's /api/ai/llm.
-      const billingOrganizationId = await resolveRequestBillingOrgId(caller, body.organization_id);
+      // An admin naming an organization is audited from this request, which `caller` alone cannot supply.
+      const billingOrganizationId = await resolveRequestBillingOrgId(
+        Object.assign(Object.create(req), caller),
+        body.organization_id
+      );
       assertAiAccessAllowed(user);
       await assertSpendNotFrozen(spendFreezeSubjectForRequest(caller, billingOrganizationId ?? null), {
         db: { spendFreezes: spendFreezeRepository },
@@ -365,7 +372,16 @@ export function registerTurnsRoutes(app: Express, track: (p: Promise<void>) => v
         });
         quotaHandedOff = true;
         const releaseQuota = quota;
-        const task = processQuest(params, logger, { clientMessageSender: tee })
+        const disconnected = new AbortController();
+        if (res.destroyed) disconnected.abort();
+        else res.once('close', () => disconnected.abort());
+        const task = processQuest(params, logger, {
+          clientMessageSender: tee,
+          ...(body.desktop_shell &&
+            !apiKeyInfo && {
+              desktopShellTool: desktopShellTool(questId, user.id, disconnected.signal, write),
+            }),
+        })
           .catch(error => handleQuestProcessingFailure(error, { questId, logger, track, surface: 'session-turns' }))
           .finally(() => releaseQuota.release());
         track(task);

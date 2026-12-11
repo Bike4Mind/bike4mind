@@ -1,7 +1,7 @@
 // Core's tutorial drafts: the profile's capture wiring and store.
 // Server-only, like the registry (see registry.clientImports.repo.test.ts).
-import { WORKSPACE_SURFACES } from '@bike4mind/common';
 import { questRepository, sessionRepository } from '@bike4mind/database';
+import { premiumWorkspaceSurfaces } from '../premium-generated/premiumWorkspaceSurfaces.generated';
 import { coreModels } from './core';
 import { CORE_DRAFT_PROFILE, coreDraftCore, coreDraftKnownSelectors } from './coreDraftProfile';
 import { scrubPlainTranscript, type CaptureDeps, type CaptureHooks } from './drafts/capture';
@@ -19,7 +19,7 @@ const captureDeps: CaptureDeps = {
 
 const captureHooks: CaptureHooks<{ turn: number }> = {
   acceptsSurface: surface => !surface,
-  foreignToolPrefixes: WORKSPACE_SURFACES.flatMap(s => (s.toolNamePrefix ? [s.toolNamePrefix] : [])),
+  foreignToolPrefixes: premiumWorkspaceSurfaces.flatMap(s => (s.toolNamePrefix ? [s.toolNamePrefix] : [])),
   scrub: scrubPlainTranscript,
 };
 

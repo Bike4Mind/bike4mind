@@ -30,11 +30,13 @@ describe('FeedbackModel indexes', () => {
   }
 
   const EXPECTED_INDEX_NAMES = [
+    'feedback_assignee_status_createdAt',
     'feedback_helpContext_eventId',
     'feedback_org_createdAt',
     'feedback_org_subject_createdAt',
     'feedback_questId_createdAt',
     'feedback_sessionId_createdAt',
+    'feedback_status_assignee_assignedAt',
     'feedback_status_contentStored_createdAt',
     'feedback_status_createdAt',
     'feedback_userId_createdAt',

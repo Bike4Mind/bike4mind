@@ -33,6 +33,7 @@ import { buildPublishS3KeyPrefix } from '../services/publish/paths';
 import { withdrawAuthorListings } from '../skillMarket/market';
 import { retainDeletedSignupTraces } from '../auth/signupNetworkLimits';
 import { purgeUserPublishedArtifacts } from '../services/publish/purgeUserPublishedArtifacts';
+import { purgeUserInstalledAppFiles, retireInstallsOfDeletedArtifacts } from '../installedApps/installedAppAdapters';
 
 type PurgeOptions = { logger: Pick<Logger, 'info' | 'warn' | 'error'>; assertLease: () => Promise<void> };
 const BATCH_SIZE = 100;
@@ -188,6 +189,16 @@ async function purgeArtifacts(
       .limit(BATCH_SIZE)
       .toArray();
     if (batch.length === 0) return;
+    // Before the rows go: other users' installs hold copies of the content, found by artifact id. The
+    // batch is marked deleted first, so an install still in progress rolls itself back (install.ts). A
+    // failure aborts the purge with this batch intact, so the retried deletion retires it again.
+    await assertLease();
+    // update-validators-off: Native-driver mark that only sets deletedAt on rows about to be deleted.
+    await artifacts.updateMany(
+      { _id: { $in: batch.map(artifact => artifact._id) }, ...personalFilter(userId, personalOrganizationIds) },
+      { $set: { deletedAt: new Date() } }
+    );
+    await retireInstallsOfDeletedArtifacts(batch.map(artifact => z.string().min(1).parse(artifact.id)));
     for (const artifact of batch) {
       await assertLease();
       const artifactId = z.string().min(1).parse(artifact.id);
@@ -552,6 +563,7 @@ export async function purgeAccountContent(userId: string, { logger, assertLease 
   await eraseOrganizationRetentionForUser(userId, { assertLease });
   const personalOrganizationIds = await findPersonalOrganizationIds(userId);
   await purgeUserPublishedArtifacts(userId, { deletedBy: userId, logger });
+  await purgeUserInstalledAppFiles(userId);
   await withdrawAuthorListings(userId);
   await purgePublishedOriginals(userId, personalOrganizationIds, assertLease);
   await purgePersonalSkills(userId, personalOrganizationIds, assertLease);

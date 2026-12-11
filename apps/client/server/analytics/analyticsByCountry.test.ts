@@ -97,3 +97,36 @@ describe('buildByCountry, new signups', () => {
     expect(result.missingDays).toEqual(['2026-06-11']);
   });
 });
+
+describe('buildByCountry, paying customers', () => {
+  it('reads the latest paying snapshot even when a later day has none, and compares one range earlier', () => {
+    const result = buildByCountry({
+      window: window(),
+      measure: 'paying',
+      signupsMode: 'legit',
+      rows: [
+        row('2026-06-07', { mau: {}, signups: {}, paying: { DE: 2 } }),
+        row('2026-06-13', { mau: {}, signups: {}, paying: { DE: 3, unknown: 1 } }),
+        row('2026-06-14', { mau: {}, signups: {} }),
+      ],
+    });
+    expect(result.asOfDay).toBe('2026-06-13');
+    expect(result.total).toBe(4);
+    expect(result.previousTotal).toBe(2);
+    expect(result.countries).toEqual([{ country: 'DE', value: 3, previous: 2, share: 75 }]);
+    expect(result.unknown).toMatchObject({ value: 1, previous: 0 });
+    expect(result.missingDays).toEqual([]);
+  });
+
+  it('is missing, not zero, when the range has no paying snapshot', () => {
+    const result = buildByCountry({
+      window: window(),
+      measure: 'paying',
+      signupsMode: 'legit',
+      rows: [row('2026-06-14', { mau: { JP: 1 }, signups: {} })],
+    });
+    expect(result.total).toBeNull();
+    expect(result.asOfDay).toBeNull();
+    expect(result.countries).toEqual([]);
+  });
+});

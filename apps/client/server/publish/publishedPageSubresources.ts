@@ -50,6 +50,7 @@ export function toCommentResource(dto: AnnotationDto): PublishedPageCommentResou
           ...(anchor.y !== undefined && { y: anchor.y }),
           ...(anchor.selector !== undefined && { selector: anchor.selector }),
           ...(anchor.scrollSection !== undefined && { scroll_section: anchor.scrollSection }),
+          ...(anchor.elementText !== undefined && { element_text: anchor.elementText }),
         }
       : null,
     thread_root_id: dto.threadRootId ?? null,

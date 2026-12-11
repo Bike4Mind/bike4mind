@@ -49,6 +49,7 @@ const USER_API_KEY_RESPONSE_FIELDS = {
   exposureCeiling: true,
   branding: true,
   spendCap: true,
+  monthlySpendCap: true,
   ownerHasWhitelabel: true,
   createdAt: true,
   updatedAt: true,

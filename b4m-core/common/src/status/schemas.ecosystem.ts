@@ -5,6 +5,10 @@ import type { PublicSchemaMode } from './schemas.public';
 import { DISPLAY_STATES } from './stateOrder';
 import { PUBLIC_SLUG_PATTERN, STATUS_SCHEMA_VERSION, TEXT_LIMITS } from './types';
 
+/** Same as status-kit's check name rule, so every name a conforming endpoint sends passes. */
+export const PRODUCT_CHECK_NAME_PATTERN = /^[a-z0-9][a-z0-9_.-]{0,63}$/;
+export const MAX_PRODUCT_CHECKS = 100;
+
 const ISO_TIMESTAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/;
 const CalendarTimestampSchema = z.iso.datetime();
 
@@ -27,6 +31,7 @@ function buildEcosystemSchemas(mode: PublicSchemaMode) {
   const threshold = mode === 'strict' ? z.number().int().positive() : z.number().int().positive().optional();
 
   const site = obj({ slug, name, url: httpsUrl, order, state });
+  const checks = z.array(obj({ name: z.string().regex(PRODUCT_CHECK_NAME_PATTERN), state })).max(MAX_PRODUCT_CHECKS);
 
   const product = obj({
     slug,
@@ -37,6 +42,8 @@ function buildEcosystemSchemas(mode: PublicSchemaMode) {
     state,
     dependsOn: z.array(slug).max(MAX_PRODUCT_DEPENDENCIES),
     sites: z.array(site).max(MAX_PRODUCT_SITES),
+    // Files written before child checks existed have none.
+    checks: mode === 'strict' ? checks : checks.default([]),
   });
 
   const index = obj({
@@ -97,6 +104,9 @@ export const ECOSYSTEM_KEY_PATHS: readonly string[] = [
   'product.generatedAt',
   'product.hardStaleAfterSeconds',
   'product.product',
+  'product.product.checks',
+  'product.product.checks[].name',
+  'product.product.checks[].state',
   'product.product.dependsOn',
   'product.product.description',
   'product.product.name',

@@ -5,6 +5,9 @@ import {
   networkReason,
   rememberSandboxPlan,
   sandboxFailureNote,
+  isHarmlessDenial,
+  nestingReason,
+  sandboxPlanFor,
   takeSandboxPlan,
 } from './sandboxRouting';
 import type { ShellScan } from './shellScan';
@@ -103,38 +106,166 @@ describe('sandbox plans', () => {
   const key = { sessionId: 's1', tool: 'bash_execute', cwd: '', command: 'ls' };
 
   it('carries the approval routing to the run, once', () => {
-    rememberSandboxPlan(key, false);
-    expect(takeSandboxPlan(key, true, false)).toBe(false);
+    rememberSandboxPlan(key, 'none');
+    expect(takeSandboxPlan(key, true, true)).toBe('none');
     // Consumed: an unrouted repeat falls back to the sandbox.
-    expect(takeSandboxPlan(key, true, false)).toBe(true);
+    expect(takeSandboxPlan(key, true, true)).toBe('full');
+    expect(takeSandboxPlan(key, false, true)).toBe('guard');
+    expect(takeSandboxPlan(key, false, false)).toBe('none');
   });
 
   it('keeps each call of a batch to its own routing when the same command appears twice', () => {
     const first = { ...key, command: 'gh run view 1', callId: 'call-1' };
     const second = { ...first, callId: 'call-2' };
-    rememberSandboxPlan(first, false);
-    rememberSandboxPlan(second, false);
-    expect(takeSandboxPlan(first, true, false)).toBe(false);
-    expect(takeSandboxPlan(second, true, false)).toBe(false);
+    rememberSandboxPlan(first, 'guard');
+    rememberSandboxPlan(second, 'none');
+    expect(takeSandboxPlan(first, true, true)).toBe('guard');
+    expect(takeSandboxPlan(second, true, true)).toBe('none');
   });
 
-  it('never sandboxes when the sandbox is not offered or the model asked to leave it', () => {
-    rememberSandboxPlan(key, true);
-    expect(takeSandboxPlan(key, false, false)).toBe(false);
-    rememberSandboxPlan(key, true);
-    expect(takeSandboxPlan(key, true, true)).toBe(false);
+  it('ignores the unsandboxed flag at the run: only the plan approval recorded decides', () => {
+    rememberSandboxPlan(key, 'full');
+    expect(takeSandboxPlan(key, true, true)).toBe('full');
+  });
+});
+
+describe('sandboxPlanFor', () => {
+  const base = { offered: true, guardable: true, leaves: false, routedOut: false, nesting: false };
+
+  it.each([
+    ['the full sandbox', base, 'full'],
+    ['a network call, which keeps only the guard', { ...base, routedOut: true }, 'guard'],
+    ['a call with the sandbox off', { ...base, offered: false }, 'guard'],
+    ['a call on a machine with no profile support', { ...base, offered: false, guardable: false }, 'none'],
+    ['an escape or a protected-location approval', { ...base, leaves: true }, 'none'],
+    ['a program that starts its own sandbox', { ...base, nesting: true }, 'none'],
+    ['the same with the sandbox off', { ...base, offered: false, nesting: true }, 'none'],
+  ] as const)('plans %s', (_label, options, expected) => {
+    expect(sandboxPlanFor(options)).toBe(expected);
+  });
+});
+
+describe('nestingReason', () => {
+  const scanOf = (...texts: string[]) => ({ commands: texts.map(text => ({ text })) }) as unknown as ShellScan;
+
+  it.each([
+    'swift build',
+    'xcodebuild -scheme App',
+    'nix build .#x',
+    'nix flake check',
+    'nix eval .#x',
+    'nix store gc',
+    'nix profile list',
+    'nix-build',
+    'nix-env -i x',
+    'nix-store --gc',
+    'darwin-rebuild switch',
+    'home-manager switch',
+    'bazel build //...',
+    'bazelisk test //...',
+    'FOO=1 /usr/bin/swift package resolve',
+  ])('routes %s out of both profiles', text => {
+    expect(nestingReason(scanOf(text))).not.toBeNull();
+    expect(nestingReason(scanOf('cd app', text))).not.toBeNull();
+  });
+
+  it.each([
+    'xcrun simctl list',
+    'sandbox-exec -n no-network true',
+    'nix-shell -p git',
+    'nix run .#x',
+    'nix develop',
+    'swift main.swift',
+    'swiftc main.swift',
+  ])('leaves %s under the guard', text => {
+    expect(nestingReason(scanOf(text))).toBeNull();
+  });
+
+  it('keeps the guard for the whole call when any part is something else', () => {
+    expect(nestingReason(scanOf('swift build', 'touch built'))).toBeNull();
+    expect(nestingReason(scanOf('echo hi', 'swift build'))).toBeNull();
+  });
+
+  it('does not match an ordinary or unreadable program', () => {
+    expect(nestingReason(scanOf('ls', 'git status'))).toBeNull();
+    expect(nestingReason(scanOf('$PROGRAM build', '"$X" run'))).toBeNull();
+    expect(nestingReason(scanOf())).toBeNull();
   });
 });
 
 describe('sandboxFailureNote', () => {
-  it('explains a failure that looks like the sandbox', () => {
-    const note = sandboxFailureNote({ exitCode: 6, stdout: '', stderr: 'curl: (6) Could not resolve host: x' });
-    expect(note).toContain('unsandboxed: true');
-    expect(sandboxFailureNote({ exitCode: 1, stdout: '', stderr: 'bash: x: Operation not permitted' })).not.toBeNull();
+  const home = '/Users/someone';
+  const failed = { exitCode: 1, stdout: '', stderr: 'bash: x: Operation not permitted' };
+  const wrapperState = { operation: 'file-write-create', target: `${home}/.local/state/wrapper/slot` };
+
+  describe("when the run's denials are unknown", () => {
+    it('explains a failure that looks like the sandbox', () => {
+      const note = sandboxFailureNote({ exitCode: 6, stdout: '', stderr: 'curl: (6) Could not resolve host: x' }, null);
+      expect(note).toContain('unsandboxed: true');
+      expect(sandboxFailureNote(failed, null)).not.toBeNull();
+    });
+
+    it('stays out of a success or an unrelated failure', () => {
+      expect(sandboxFailureNote({ exitCode: 0, stdout: 'Operation not permitted', stderr: '' }, null)).toBeNull();
+      expect(sandboxFailureNote({ exitCode: 1, stdout: '', stderr: 'FAIL src/a.test.ts' }, null)).toBeNull();
+    });
   });
 
-  it('stays out of a success or an unrelated failure', () => {
-    expect(sandboxFailureNote({ exitCode: 0, stdout: 'Operation not permitted', stderr: '' })).toBeNull();
-    expect(sandboxFailureNote({ exitCode: 1, stdout: '', stderr: 'FAIL src/a.test.ts' })).toBeNull();
+  it('adds nothing to a run the sandbox denied nothing, whatever its output says', () => {
+    expect(sandboxFailureNote(failed, [], home)).toBeNull();
+  });
+
+  it('adds nothing to a success, even one with denials', () => {
+    expect(
+      sandboxFailureNote({ ...failed, exitCode: 0 }, [{ operation: 'file-write-create', target: '/x' }], home)
+    ).toBeNull();
+  });
+
+  it('names each blocking denial and offers leaving the sandbox', () => {
+    const note = sandboxFailureNote(
+      failed,
+      [
+        { operation: 'file-write-create', target: '/Users/someone/elsewhere/out.txt' },
+        { operation: 'network-outbound', target: '/private/var/run/mDNSResponder' },
+        wrapperState,
+      ],
+      home
+    );
+    expect(note).toContain('- file-write-create /Users/someone/elsewhere/out.txt');
+    expect(note).toContain('- network-outbound /private/var/run/mDNSResponder');
+    expect(note).toContain('unsandboxed: true');
+    expect(note).toMatch(/also denied writes to tool state or cache files[^]*\.local\/state\/wrapper\/slot/);
+  });
+
+  it('reports denials only on tool state and cache folders without suggesting leaving the sandbox', () => {
+    const note = sandboxFailureNote(
+      failed,
+      [wrapperState, { operation: 'file-write-create', target: `${home}/.cache/turbo/abc.tar.zst` }],
+      home
+    );
+    expect(note).toContain(`- file-write-create ${home}/.local/state/wrapper/slot`);
+    expect(note).toContain('another cause');
+    expect(note).not.toContain('unsandboxed');
+  });
+
+  it('counts a denial on a tool state folder itself as harmless, but not on a look-alike sibling', () => {
+    expect(isHarmlessDenial({ operation: 'file-write-create', target: `${home}/.local/state` }, home)).toBe(true);
+    expect(isHarmlessDenial({ operation: 'file-write-create', target: `${home}/.local/stateful` }, home)).toBe(false);
+  });
+
+  it('treats a read of a tool state folder as blocking, since only writes there are harmless', () => {
+    const note = sandboxFailureNote(failed, [{ operation: 'file-read-data', target: `${home}/.local/state/x` }], home);
+    expect(note).toContain('unsandboxed: true');
+  });
+
+  it('caps a long list', () => {
+    const denials = Array.from({ length: 12 }, (_, index) => ({
+      operation: 'file-write-create',
+      target: `/out/${index}`,
+    }));
+    const note = sandboxFailureNote(failed, denials, home) ?? '';
+    expect(note).toContain('- file-write-create /out/7');
+    expect(note).not.toContain('/out/8');
+    expect(note).toContain('- and 4 more');
   });
 });

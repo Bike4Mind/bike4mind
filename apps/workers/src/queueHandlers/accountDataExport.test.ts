@@ -1210,7 +1210,9 @@ describe('admin export give-up window', () => {
   it('outlasts the slowest successful job on AWS', () => {
     const from = QUEUES.indexOf("new sst.aws.Queue('accountDataExportQueue'");
     const queue = QUEUES.slice(from, QUEUES.indexOf('});', from));
-    const subscription = QUEUES.slice(QUEUES.indexOf('accountDataExportQueue.subscribe('));
+    const subscription = QUEUES.slice(
+      QUEUES.indexOf('const accountDataExportQueueSubscription = subscribeUnlessPreview(')
+    );
     // SST passes dlq.retry through as the redrive maxReceiveCount.
     const receives = Number(queue.match(/retry: (\d+)/)?.[1]);
     expect(receives).toBeGreaterThan(0);

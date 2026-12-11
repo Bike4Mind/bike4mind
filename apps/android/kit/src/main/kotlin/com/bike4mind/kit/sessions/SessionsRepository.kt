@@ -2,6 +2,7 @@ package com.bike4mind.kit.sessions
 
 import com.bike4mind.client.apis.AIApi
 import com.bike4mind.client.apis.SessionsApi
+import com.bike4mind.client.models.ListSessionQuestsResponse200DataInner
 import com.bike4mind.client.models.ListSessionQuestsResponse200DataInnerPendingAction
 import com.bike4mind.kit.networking.requireBody
 
@@ -20,17 +21,19 @@ class SessionsRepository(private val sessions: SessionsApi, private val ai: AIAp
     /** The transcript, oldest first. */
     suspend fun quests(sessionId: String, limit: Int = 50): List<Quest> =
         sessions.listSessionQuests(sessionId, limit = limit).requireBody().`data`.sortedBy { it.createdAt }.map {
-            Quest(
-                id = it.id,
-                sessionId = sessionId,
-                prompt = it.prompt,
-                reply = it.reply?.takeIf(String::isNotEmpty),
-                status = QuestStatus.from(it.status),
-                type = it.type,
-                errorCode = it.errorCode,
-                pendingAction = it.pendingAction?.toPendingAction(),
-            )
+            it.toQuest(sessionId)
         }
+
+    /** Every turn for Copy/Share transcript, past the 50 [quests] loads, up to [maxPages] pages of 100. */
+    suspend fun transcriptExport(sessionId: String, maxPages: Int = 20): TranscriptExport {
+        val title = sessions.getSession(sessionId).requireBody().name
+        val pages = collectPages(maxPages) { cursor ->
+            val page = sessions.listSessionQuests(sessionId, limit = 100, cursor = cursor).requireBody()
+            page.`data` to page.nextCursor
+        }
+        val quests = pages.items.sortedBy { it.createdAt }.map { it.toQuest(sessionId) }
+        return TranscriptExport(title, quests, pages.partial)
+    }
 
     suspend fun quest(id: String): Quest {
         val quest = ai.getQuest(id).requireBody()
@@ -45,6 +48,17 @@ class SessionsRepository(private val sessions: SessionsApi, private val ai: AIAp
         )
     }
 }
+
+private fun ListSessionQuestsResponse200DataInner.toQuest(sessionId: String) = Quest(
+    id = id,
+    sessionId = sessionId,
+    prompt = prompt,
+    reply = reply?.takeIf(String::isNotEmpty),
+    status = status?.let(QuestStatus::from) ?: QuestStatus.LEGACY,
+    type = type,
+    errorCode = errorCode,
+    pendingAction = pendingAction?.toPendingAction(),
+)
 
 /** Null when a custom connector does not name itself and its host, matching the realtime frame parser. */
 internal fun ListSessionQuestsResponse200DataInnerPendingAction.toPendingAction(): PendingAction? {

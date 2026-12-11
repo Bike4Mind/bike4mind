@@ -7,6 +7,9 @@ import type {
   ModelViewState,
 } from '@shared/model3d';
 import type { SpawnOptions, TaskAction } from '@shared/orchestration';
+import type { SandboxRoute } from '../permissions/approvalReasons';
+import type { SandboxNetworkAccess, SandboxNetworkReport } from './sandboxNetwork';
+import type { ProxyDeferral } from './sandboxRouting';
 import type { CustomCommand } from '@bike4mind/cli/skills';
 import type { VideoModel } from '@bike4mind/common';
 import type { McpToolHints } from '@bike4mind/mcp';
@@ -44,6 +47,8 @@ import type { Effect } from '../permissions/decide';
 import type { BackgroundProcessRegistry } from './BackgroundProcessRegistry';
 import type { ForegroundCommandRegistry } from './ForegroundCommandRegistry';
 import type { WebSearchTurn } from './webSearchLimits';
+import type { ProtectedRoot } from '../permissions/protectedPlaces';
+import type { ProductionToolContext } from './productionTools';
 
 /**
  * What the server-backed generation tools need, and nothing else.
@@ -401,6 +406,18 @@ export interface ToolContext {
   /** Granted roots. Empty means the user has allowed nothing, and every path tool denies. */
   roots: readonly string[];
   /**
+   * Folders the read tools may also open but nothing may write to or run in: the installed skills'
+   * own folders (SkillCatalog.readableDirectories), so a running skill reads its files without a
+   * folder card. Only file_read, glob_files, grep_search and skill `@file` inlining take these, via
+   * readableRoots; every other path tool keeps to `roots`.
+   */
+  readOnlyRoots?: readonly string[];
+  /**
+   * Where links directly inside the shared folders point (linkedReadTargets); also in `readOnlyRoots`.
+   * A shell scan counts them as inside the shared folders for a command that only reads.
+   */
+  linkedRoots?: readonly string[];
+  /**
    * Where this session's work happens: a Code session's resolved working directory, which is
    * its worktree when the workspace toggle is on. Commands default to running here and
    * relative paths resolve against it.
@@ -425,6 +442,12 @@ export interface ToolContext {
   protectedPaths?: readonly string[];
   /** The user turned on the shell sandbox (sandboxRouting.ts); commands are routed into it at approval. */
   shellSandbox?: boolean;
+  /** Network inside the sandbox through the app's proxy (sandboxNetwork.ts). Absent: network calls run outside. */
+  sandboxNetwork?: SandboxNetworkAccess;
+  /** The project folder the session belongs to; keys the proxy's per-project allowlist. */
+  projectDirectory?: string;
+  /** Receives what a call routed through the proxy reached, once it ends, for the approval log. */
+  reportSandboxNetwork?: (report: SandboxNetworkReport) => void;
   /** Folders inside protectedPaths that request_directory may still share, such as chat attachments. */
   shareableUnderProtected?: readonly string[];
   /** Protected folders not yet resolved: where a write lands relative to them is unknown, so every write is refused. */
@@ -433,7 +456,7 @@ export interface ToolContext {
    * Folders no allow rule may cover (see protectedLocations.ts). A shell command reaching one asks in auto
    * mode, as the rules would refuse it.
    */
-  uncoverablePaths?: readonly string[];
+  uncoverablePaths?: readonly ProtectedRoot[];
   /**
    * The conversation this call belongs to. Background processes are scoped by it, so one
    * conversation cannot read or stop another's just by naming a handle.
@@ -450,6 +473,8 @@ export interface ToolContext {
   foreground?: ForegroundCommandRegistry;
   /** Absent when signed out, and in tests; the generation tools then refuse rather than run. */
   media?: MediaContext;
+  /** Set only in a directed session (ChatSession.productionId); the production tools refuse without it. */
+  production?: ProductionToolContext;
   /** Absent outside a Code session; the host-control tools are then not declared at all. */
   host?: HostContext;
   /** Absent in tests and when signed out; `explore` then refuses rather than runs. */
@@ -504,6 +529,11 @@ export interface ToolContext {
   approvedKey?: string;
   /** Whether the user said "always" to this key in this conversation. Absent outside the chat loop. */
   isStanding?(key: string): boolean;
+  /**
+   * What the user typed in this conversation, oldest first. Never page content, tool output, an
+   * attachment or a skill body: a tool that treats a site as named by the user reads only this.
+   */
+  userText?(): Promise<readonly string[]>;
 }
 
 /**
@@ -825,6 +855,11 @@ export interface ApprovalPrompt {
    */
   askInAuto?: true;
   /**
+   * Set on a signed-in-site card when the user's own typed messages name that site (the host). The tool still
+   * reports the ask; ChatService decides in Approve for me whether that naming waives it.
+   */
+  namedSite?: string;
+  /**
    * Repeating this exact call is not a sign the model is stuck: it only observes (a read-only shell
    * command, or `sleep N && <read-only command>` polling), so the repeat-call guard leaves it alone.
    */
@@ -833,6 +868,12 @@ export interface ApprovalPrompt {
   allowOnce?: true;
   /** A shell command that will run under the macOS sandbox, for the approval log. */
   sandboxed?: boolean;
+  /** Why a shell command was routed out of the sandbox, for the approval log. */
+  sandboxRoute?: SandboxRoute;
+  /** A `network` route whose network parts could all run through the sandbox proxy; `proxy` routes it there. */
+  networkProxyable?: true;
+  /** A proxyable call kept on the `network` route for now, and why (sandboxRouting.ts `proxyDeferral`); logged only. */
+  proxyDeferred?: ProxyDeferral;
   /**
    * Asked in every mode, 'full' included, and so stronger than `askInAuto` - a call 'full' must
    * stop for is not one 'auto' may run. For a call whose risk is NOT the filesystem risk that
@@ -882,6 +923,8 @@ export interface ApprovalPart {
   words?: string;
   expanded?: string;
   opaque?: string;
+  /** A text-level part of a script the scan could not read (shellText.ts): a deny rule naming it asks instead. */
+  fromText?: true;
   /**
    * Why this part asks, and the most permissive mode that still asks: 'ask' only in "Ask for approval",
    * 'auto' there and in "Approve for me". Only set with `byPart` or `byPartWithRules`.
@@ -932,6 +975,8 @@ export interface ApprovalAlways {
   writes?: readonly string[];
   /** See ShellScan.writtenTrees. */
   writtenTrees?: readonly string[];
+  /** The scan read every part of the command, so the paths above are all it can reach (PermissionSubject.shell.followed). */
+  followed?: true;
 }
 
 /** See ChatApprovalOption: this is that, plus what main does with the answer. */

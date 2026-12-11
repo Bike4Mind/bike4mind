@@ -59,7 +59,7 @@
 # handle and the path 404s from the app. Recreate caddy and app
 # afterwards (up -d --force-recreate caddy app): neither re-reads its config live.
 #
-# 	@completions path /api/ai/v1/completions /api/v1/turns
+# 	@completions path /api/ai/v1/completions /api/v1/turns /api/v1/turns/desktop-shell-result
 # 	handle @completions {
 # 		reverse_proxy chatcompletion:8080
 # 	}

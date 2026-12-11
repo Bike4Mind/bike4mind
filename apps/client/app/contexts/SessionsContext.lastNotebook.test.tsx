@@ -73,6 +73,7 @@ vi.mock('@client/app/hooks/useFeatureEnabled', () => ({
 }));
 
 import { SessionsProvider, useSessions } from './SessionsContext';
+import useSessionLayout from '@client/app/hooks/useSessionLayout';
 
 const NEW_SESSION_ID = 'session-new';
 
@@ -176,5 +177,42 @@ describe('SessionsContext - lastNotebookId write on session switch', () => {
 
     expect(result.current.currentSessionId).toBe(NEW_SESSION_ID);
     expect(result.current.currentSession?.id).toBe(NEW_SESSION_ID);
+  });
+});
+
+describe('SessionsContext - restored-layout marker when a session cannot be opened', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.currentUser = { id: 'u1', lastNotebookId: 'session-old' };
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    useSessionLayout.setState({ layoutRestoredOnLoad: true });
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    useSessionLayout.setState({ layoutRestoredOnLoad: false });
+  });
+
+  it('ends the marker when the open fails, so a restored pane does not keep spinning', async () => {
+    const { result } = renderSessions();
+    vi.spyOn(QueryClient.prototype, 'ensureQueryData').mockRejectedValue(new Error('404'));
+
+    await act(async () => {
+      await result.current.changeSession('session-missing');
+    });
+
+    expect(result.current.currentSessionId).toBeNull();
+    expect(useSessionLayout.getState().layoutRestoredOnLoad).toBe(false);
+  });
+
+  it('keeps the marker when the open succeeds', async () => {
+    const { result } = renderSessions();
+
+    await act(async () => {
+      await result.current.changeSession(NEW_SESSION_ID);
+    });
+
+    expect(result.current.currentSessionId).toBe(NEW_SESSION_ID);
+    expect(useSessionLayout.getState().layoutRestoredOnLoad).toBe(true);
   });
 });

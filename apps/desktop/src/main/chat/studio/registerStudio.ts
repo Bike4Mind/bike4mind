@@ -1,6 +1,5 @@
 import { app, dialog, shell, type IpcMain } from 'electron';
-import { copyFile, open, realpath } from 'node:fs/promises';
-import { constants } from 'node:fs';
+import { copyFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
@@ -18,6 +17,7 @@ import type { MediaStore } from '../media/MediaStore';
 import type { ModelCatalog } from '../ModelCatalog';
 import type { ChatVideoJob } from '@shared/chat';
 import { MediaApiClient } from '../media/MediaApiClient';
+import { pickAndUploadImage } from '../media/uploadPickedImage';
 import { readStudioCatalog } from './StudioCatalog';
 import { planStudioCreation } from './StudioPlan';
 import { StudioWorkspaceStore } from './StudioWorkspaceStore';
@@ -231,49 +231,11 @@ export function registerStudio(deps: {
     const scope = sessions.scopeKey();
     const api = auth.getSessionBoundApiClient();
     if (!api || !(await sessions.get(sessionId))) throw new Error('Sign in and open a session first.');
-    const picked = await dialog.showOpenDialog({
+    return pickAndUploadImage({
+      api,
       title: 'Upload reference image to Files',
-      buttonLabel: 'Upload image',
-      message: 'The selected image is uploaded to your account.',
-      properties: ['openFile'],
-      filters: [{ name: 'Reference image', extensions: ['png', 'jpg', 'jpeg', 'webp'] }],
+      stillCurrent: async () => scope === sessions.scopeKey() && Boolean(await sessions.get(sessionId)),
     });
-    if (picked.canceled || !picked.filePaths[0]) return null;
-    if (scope !== sessions.scopeKey()) throw new Error('Account changed.');
-    // The native-dialog pick is the user's consent, so this upload is not checked against folder grants
-    // (those scope the agent, in any session). O_NOFOLLOW still refuses a symlink swapped in after the pick.
-    const path = await realpath(picked.filePaths[0]);
-    const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
-    let bytes: Buffer;
-    try {
-      const info = await file.stat();
-      if (!info.isFile() || info.size < 1 || info.size > 20 * 1024 * 1024)
-        throw new Error('Choose an image up to 20 MB.');
-      bytes = Buffer.alloc(info.size + 1);
-      let length = 0;
-      while (length < bytes.length) {
-        const read = await file.read(bytes, length, bytes.length - length, length);
-        if (!read.bytesRead) break;
-        length += read.bytesRead;
-      }
-      if (length !== info.size) throw new Error('The image changed. Select it again.');
-      bytes = bytes.subarray(0, length);
-    } finally {
-      await file.close();
-    }
-    if (scope !== sessions.scopeKey() || !(await sessions.get(sessionId))) throw new Error('Session changed.');
-    const mime =
-      bytes[0] === 0x89 && bytes.subarray(1, 4).toString() === 'PNG'
-        ? 'image/png'
-        : bytes[0] === 0xff && bytes[1] === 0xd8
-          ? 'image/jpeg'
-          : bytes.subarray(0, 4).toString() === 'RIFF' && bytes.subarray(8, 12).toString() === 'WEBP'
-            ? 'image/webp'
-            : null;
-    if (!mime) throw new Error('Choose a PNG, JPEG, or WebP image.');
-    const uploaded = await new MediaApiClient(api).uploadFile(basename(path), mime, bytes);
-    if (scope !== sessions.scopeKey()) throw new Error('Account changed.');
-    return { fileId: uploaded.id, name: basename(path) };
   });
   ipc.handle(IPC_CHANNELS.studioPickFiles, async (_event, id: unknown) => {
     const sessionId = studioIdSchema.parse(id);

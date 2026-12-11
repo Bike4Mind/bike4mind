@@ -182,11 +182,38 @@ function projectCompletionSequence(detection: ShadowDetectionItem, kept: AbuseAs
 
 export const accountRef = (index: number) => `acct_${index + 1}`;
 
+/**
+ * The detection with its accounts in the order the summary numbers them. A campaign record is
+ * rewritten every sweep with its members ranked by link count, which shifts as the scan window
+ * slides; ranking direct members first, then by signup time, keeps the same accounts on the same refs
+ * (and inside ABUSE_ASSESSMENT_MAX_ACCOUNTS) while the membership holds.
+ */
+export function inSummaryOrder(detection: ShadowDetectionItem): ShadowDetectionItem {
+  const members = detection.group?.members;
+  if (!members) return detection;
+  const byId = new Map(members.map(member => [member.userId, member]));
+  const rank = (userId: string) => {
+    const member = byId.get(userId);
+    if (!member) return { tier: 2, signedUpAt: Number.POSITIVE_INFINITY };
+    return { tier: member.membership === 'direct' ? 0 : 1, signedUpAt: member.signedUpAt.getTime() };
+  };
+  const userIds = [...detection.userIds].sort((left, right) => {
+    const a = rank(left);
+    const b = rank(right);
+    return a.tier - b.tier || a.signedUpAt - b.signedUpAt || left.localeCompare(right);
+  });
+  return { ...detection, userIds };
+}
+
 function projectCampaign(detection: ShadowDetectionItem, kept: AbuseAssessmentAccount[]) {
   if (detection.detector !== 'accountCampaign' || !detection.group) return undefined;
   const group = detection.group;
-  const refs = new Map(detection.userIds.slice(0, kept.length).map((id, index) => [id, accountRef(index)]));
-  const memberRefs = (ids: string[]) => [...new Set(ids.flatMap(id => refs.get(id) ?? []))];
+  const order = new Map(detection.userIds.slice(0, kept.length).map((id, index) => [id, index]));
+  const refs = new Map([...order].map(([id, index]) => [id, accountRef(index)]));
+  // In ref order, not the stored order, which follows link counts (see inSummaryOrder).
+  const byRef = (ids: string[]) =>
+    [...new Set(ids)].filter(id => order.has(id)).sort((a, b) => (order.get(a) ?? 0) - (order.get(b) ?? 0));
+  const memberRefs = (ids: string[]) => byRef(ids).flatMap(id => refs.get(id) ?? []);
   const evidence = group.evidence
     .map(entry => ({
       relationship: entry.relationship,
@@ -196,9 +223,10 @@ function projectCampaign(detection: ShadowDetectionItem, kept: AbuseAssessmentAc
     }))
     .filter(entry => entry.memberRefs.length >= 2);
   return {
-    members: group.members.flatMap(member => {
-      const ref = refs.get(member.userId);
-      return ref ? [{ ref, membership: member.membership }] : [];
+    members: byRef(group.members.map(member => member.userId)).flatMap(userId => {
+      const member = group.members.find(entry => entry.userId === userId);
+      const ref = refs.get(userId);
+      return member && ref ? [{ ref, membership: member.membership }] : [];
     }),
     evidence: evidence.slice(0, ABUSE_ASSESSMENT_MAX_SIGNALS),
     ignored: group.ignored.slice(0, ABUSE_ASSESSMENT_MAX_SIGNALS).map(entry => ({
@@ -279,12 +307,17 @@ const band = (value: number) => {
   return Math.sign(value) * 2 ** Math.ceil(Math.log2(magnitude));
 };
 
+// Measured from the detection to whenever an account's evidence was last recomputed, which any
+// sign-in moves: the facts it dates are hashed, the age itself is not.
+const UNHASHED_KEYS: ReadonlySet<string> = new Set(['evidenceAgeHours']);
+
 const coarsen = (value: unknown): unknown => {
   if (typeof value === 'number') return band(value);
   if (Array.isArray(value)) return value.map(coarsen);
   if (value && typeof value === 'object') {
     return Object.fromEntries(
       Object.entries(value)
+        .filter(([key]) => !UNHASHED_KEYS.has(key))
         .sort(([a], [b]) => a.localeCompare(b))
         .map(([key, nested]) => [key, coarsen(nested)])
     );
@@ -292,10 +325,14 @@ const coarsen = (value: unknown): unknown => {
   return value;
 };
 
-/** Stable hash of the summary at the resolution that counts as a meaningful change. */
-export const evidenceHash = (summary: AbuseAssessmentFeatureSummary): string =>
+/**
+ * Stable hash of the summary at the resolution that counts as a meaningful change, plus the
+ * detection's full account set: an account past the summary's cap changes no summarized fact, but a
+ * changed set is still new evidence.
+ */
+export const evidenceHash = (summary: AbuseAssessmentFeatureSummary, accountIds: readonly string[]): string =>
   createHash('sha256')
-    .update(JSON.stringify(coarsen(summary)))
+    .update(JSON.stringify({ summary: coarsen(summary), accounts: [...new Set(accountIds)].sort() }))
     .digest('hex');
 
 export const assessmentCacheKey = (detectionId: string, hash: string, model: DecisionModelId): string =>

@@ -251,8 +251,14 @@ class PaymentAttemptRepository {
 
   /** Distinct accounts that have used this card, successfully or not. Null when the scan is truncated. */
   async countAccountsForCard(cardFingerprint: string): Promise<number | null> {
+    const userIds = await this.listAccountsForCard(cardFingerprint);
+    return userIds?.length ?? null;
+  }
+
+  /** The distinct accounts that have used this card. Null when the scan is truncated. */
+  async listAccountsForCard(cardFingerprint: string): Promise<string[] | null> {
     const userIds = await PaymentAttemptModel.distinct('userId', { cardFingerprints: cardFingerprint }).maxTimeMS(2000);
-    return userIds.length > MAX_COUNTED_ROWS ? null : userIds.length;
+    return userIds.length > MAX_COUNTED_ROWS ? null : userIds.map(String);
   }
 
   /** Distinct cards tried by this account, and from this network, since `since`. Null = unknown. */

@@ -81,9 +81,13 @@ Tools are listed in alphabetical order. A key sees only the tools its scopes all
 | Tool                              | Toolset          | Scope               | What it does                                                                                             |
 | --------------------------------- | ---------------- | ------------------- | -------------------------------------------------------------------------------------------------------- |
 | `about_bike4mind`                 | `about`          | none                | Explains what Bike4Mind is, how to get an MCP key and how to connect.                                    |
+| `get_live_artifact`               | `live_artifacts` | `artifacts:publish` | Reads one of your pages: settings, open comment count, versions, files and share-link view counts.       |
+| `list_live_artifact_comments`     | `live_artifacts` | `artifacts:publish` | Lists the comments on one page, or your inbox of comments across all your pages, paginated.              |
+| `list_live_artifacts`             | `live_artifacts` | `artifacts:publish` | Lists your published pages, paginated.                                                                   |
 | `list_public_models`              | `about`          | none to list        | Lists the AI models available, paginated. A call needs a key with `me:read`. |
 | `manage_live_artifact_share_link` | `live_artifacts` | `artifacts:publish` | Lists, creates or revokes the no-sign-in share links of a page.                                          |
 | `publish_live_artifact`           | `live_artifacts` | `artifacts:publish` | Publishes a page, private by default, then reads it back and checks the served bytes.                    |
+| `reply_to_live_artifact_comment`  | `live_artifacts` | `artifacts:publish` | Replies to a comment on your page, resolves it or reopens it.                                            |
 | `stage_live_artifact_upload`      | `live_artifacts` | `artifacts:publish` | Starts a publish for a bundle too large to send inline and returns an upload URL for each file.          |
 | `stop_job`                        | `jobs`           | none                | Cancels a running job. For a confirmation, this withdraws it.                                            |
 | `unpublish_live_artifact`         | `live_artifacts` | `artifacts:publish` | Takes a page down. Always needs your confirmation.                                                       |
@@ -106,6 +110,12 @@ For a bundle too large to send inline, the client calls `stage_live_artifact_upl
 
 When you publish through MCP, the client also gets the `publish-live-artifact` prompt and the `b4m://docs/publish-rules` resource, which describe what a page may contain. They are listed only when `publish_live_artifact` is visible to your key.
 
+### Read and triage comments
+
+`list_live_artifacts` and `get_live_artifact` read your pages. `list_live_artifact_comments` lists the comments on one page, or without a page, your inbox across all your pages; pass `since` to catch up. `reply_to_live_artifact_comment` replies, resolves or reopens. With `resolve: true` it resolves your reply too. A reply on a page shared beyond your key's exposure ceiling waits for your confirmation. Comment text is returned in `untrusted_*` fields.
+
+The client also gets the `triage-comments` prompt, which walks through the comments and fixes them, and the `b4m://live-artifact/{publicId}` and `b4m://live-artifact/{publicId}/comments` resources. They are listed only when the tools they use are visible to your key.
+
 ### Share and unpublish
 
 `manage_live_artifact_share_link` lists a page's links, creates one or revokes one. A new link's URL is returned once and never shown again, so store it. The list shows only a four-character hint of each link.
@@ -125,13 +135,13 @@ https://app.bike4mind.com/mcp?toolsets=about,account,live_artifacts
 | `about`          | `about_bike4mind`, `list_public_models`, `whats_new`                              |
 | `account`        | `whoami`                                                                          |
 | `jobs`           | `wait_for_job`, `stop_job`. Always on.                                            |
-| `live_artifacts` | The five Live Artifact tools                                                      |
+| `live_artifacts` | The nine Live Artifact tools                                                      |
 
 Separate ids with commas or spaces. `default` enables the default set and `all` enables every toolset. The default set is `about`, `account`, `jobs` and `live_artifacts`. An unknown id answers `400` and names the valid ids.
 
 ## Scopes
 
-A tool is listed only when your key holds the scope it needs. The `about`, `account` and `jobs` tools need no scope, so every key lists them. The five Live Artifact tools need `artifacts:publish`.
+A tool is listed only when your key holds the scope it needs. The `about`, `account` and `jobs` tools need no scope, so every key lists them. The nine Live Artifact tools need `artifacts:publish`.
 
 An MCP key can hold only these scopes: `me:read`, `notebooks:read`, `files:read`, `artifacts:publish`, `functions:invoke` and `functions:author`. It never holds an admin scope or the ability to manage API keys.
 

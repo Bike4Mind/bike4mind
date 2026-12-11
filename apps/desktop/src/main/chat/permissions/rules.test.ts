@@ -1,3 +1,4 @@
+import type { ProtectedRoot } from './protectedPlaces';
 import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -28,7 +29,7 @@ function parsed(text: string, native = false) {
   return result.rule;
 }
 
-function set(lists: { allow?: string[]; ask?: string[]; deny?: string[] }, protectedRoots: string[] = []) {
+function set(lists: { allow?: string[]; ask?: string[]; deny?: string[] }, protectedRoots: ProtectedRoot[] = []) {
   const rules: CompiledRule[] = [];
   for (const list of ['allow', 'ask', 'deny'] as const) {
     for (const text of lists[list] ?? []) {
@@ -66,7 +67,10 @@ describe('parseRule', () => {
     expect(parsed('Write').tools).toEqual(['file_write']);
     expect(parsed('WebFetch').tools).toEqual(['web_fetch']);
     expect(parsed('WebSearch').tools).toEqual(['web_search']);
-    for (const [name, mapping] of Object.entries(CLAUDE_CODE_TOOLS)) expect(parsed(name).tools).toEqual(mapping.tools);
+    for (const [name, mapping] of Object.entries(CLAUDE_CODE_TOOLS)) {
+      // BrowserSite is Desktop's own rule: it parses only as a native one.
+      expect(parsed(name, name === 'BrowserSite').tools).toEqual(mapping.tools);
+    }
   });
 
   it('reads both prefix forms and the exact form of a Bash rule', () => {
@@ -92,6 +96,13 @@ describe('parseRule', () => {
       host: 'example.com',
       wildcard: true,
     });
+    expect(parsed('BrowserSite(domain:mail.example.com)', true).tools).toContain('browser_navigate');
+    expect(parsed('BrowserSite(domain:mail.example.com)', true).matcher).toEqual({
+      kind: 'domain',
+      host: 'mail.example.com',
+      wildcard: false,
+    });
+    expect(parseRule('BrowserSite(domain:*.example.com)', { native: true, list: 'allow' }).ok).toBe(true);
     expect(parsed('mcp__My Server__search'.replace(' ', '-')).matcher).toEqual({
       kind: 'mcp',
       server: 'my-server',
@@ -353,7 +364,7 @@ describe('PermissionRuleSet', () => {
       const roots = [
         ...permissionProtectedLocations(join(base, 'cfg-link', 'App'), join(base, 'home'), join(base, 'managed'), {
           warn: () => {},
-        }).paths(),
+        }).roots(),
       ];
       expect(decide(set({ allow: ['Bash(cp:*)'] }, roots), subject)).toBeNull();
       expect(decide(set({ allow: ['Bash(cp:*)'] }, [join(base, 'cfg-link', 'App')]), subject)).toBe('allow');
@@ -537,7 +548,7 @@ describe('PermissionRuleSet', () => {
           {
             warn: () => {},
           }
-        ).paths();
+        ).roots();
         return decide(set({ allow: [...allow, 'Bash(grep:*)'] }, [...roots]), {
           tool: 'bash_execute',
           shell: { script, ...scan },
@@ -635,7 +646,7 @@ describe('PermissionRuleSet', () => {
     ): Promise<string | null> => {
       const scan = await scanShell(script, cwd, shared);
       if (!scan) throw new Error(`Expected ${script} to parse`);
-      const roots = permissionProtectedLocations(userData, home, join(base, 'managed'), { warn: () => {} }).paths();
+      const roots = permissionProtectedLocations(userData, home, join(base, 'managed'), { warn: () => {} }).roots();
       return decide(set({ allow }, [...roots]), { tool: 'bash_execute', shell: { script, ...scan } });
     };
     const fromShared = (script: string) => decideIn(script, directory, join(directory, 'app-data'));
@@ -997,5 +1008,32 @@ describe('PermissionRuleSet', () => {
   it('reports the rule that decided, with its source', () => {
     const verdict = set({ deny: ['Bash(rm:*)'] }).evaluate(shell('rm x', ['rm x']));
     expect(verdict).toMatchObject({ decision: 'deny', rule: { text: 'Bash(rm:*)', source: SOURCE } });
+  });
+});
+
+describe('a BrowserSite rule with no site', () => {
+  it.each(['BrowserSite', 'BrowserSite(*)', 'BrowserSite(domain:*)', 'BrowserSite(domain:*.com)'])(
+    'is refused as an allow rule: %s',
+    text => {
+      const parsed = parseRule(text, { native: true, list: 'allow' });
+      expect(parsed).toEqual({ ok: false, reason: expect.stringContaining('BrowserSite(domain:<host>)') });
+    }
+  );
+
+  it.each(['deny', 'ask'] as const)('stays valid as a %s rule', list => {
+    expect(parseRule('BrowserSite', { native: true, list }).ok).toBe(true);
+    expect(parseRule('BrowserSite(*)', { native: true, list }).ok).toBe(true);
+    expect(parseRule('BrowserSite(domain:*.com)', { native: true, list }).ok).toBe(true);
+  });
+
+  it('is refused as an allow from a Claude Code settings file, while its deny and ask stay in force', () => {
+    expect(parseRule('BrowserSite(domain:mail.example.com)', { list: 'allow' }).ok).toBe(false);
+    expect(parseRule('BrowserSite(domain:mail.example.com)').ok).toBe(false);
+    expect(parseRule('BrowserSite(domain:mail.example.com)', { list: 'ask' }).ok).toBe(true);
+    expect(parseRule('BrowserSite(domain:mail.example.com)', { list: 'deny' }).ok).toBe(true);
+  });
+
+  it('accepts a wildcard over a multi-label suffix, as documented on coversEverySite', () => {
+    expect(parseRule('BrowserSite(domain:*.co.uk)', { native: true, list: 'allow' }).ok).toBe(true);
   });
 });

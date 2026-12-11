@@ -5,6 +5,8 @@ export * from './ArtifactModel';
 export * from './ArtifactVersionModel';
 export * from './AssistantBriefModel';
 export * from './AssistantInstructionModel';
+export * from './InstalledAppBundleModel';
+export * from './InstalledAppModel';
 export * from './DelegatedItemModel';
 export * from './ObligationModel';
 export * from './BriefcasePromptModel';

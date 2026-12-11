@@ -214,12 +214,18 @@ export const HelpModal: React.FC = () => {
       >
         <DialogContent>
           {/* The title shrinks and wraps (minWidth 0) so the fixed-size logo and buttons never push
-              the row wider than the dialog on a phone-width screen. */}
+              the row wider than the dialog on a phone-width screen. One title fits both openers (Send
+              Feedback and the Settings help toggle): showHelp is a persisted preference, so a dialog
+              restored after a reload has no record of which one opened it. */}
           <Stack direction="row" alignItems="flex-start" spacing={2} sx={{ mb: 2 }}>
             <img src={logoUrl} alt={`${theme.branding.name} logo`} height={40} style={{ flexShrink: 0 }} />
 
-            <Typography level="h4" sx={{ flex: 1, minWidth: 0, overflowWrap: 'anywhere', alignSelf: 'center' }}>
-              Welcome{productTitle ? ` to ${productTitle}` : ''}!
+            <Typography
+              level="h4"
+              data-testid="help-modal-title"
+              sx={{ flex: 1, minWidth: 0, overflowWrap: 'anywhere', alignSelf: 'center' }}
+            >
+              Help &amp; Feedback
             </Typography>
             <Stack direction="row" spacing={1} sx={{ flexShrink: 0 }}>
               <Tooltip title="Settings">

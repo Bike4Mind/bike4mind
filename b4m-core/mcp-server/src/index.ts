@@ -3,6 +3,10 @@ export { registerBike4MindPrompts, type UpstreamPrompts } from './prompts';
 export { registerBike4MindResources, PUBLISH_RULES_URI } from './resources';
 export { defineResource, type Resource, type ResourceEntry } from './resource';
 export { definePrompt, type Prompt, type PromptDefinition } from './prompt';
+export {
+  LIVE_ARTIFACT_COMMENTS_URI_TEMPLATE,
+  LIVE_ARTIFACT_URI_TEMPLATE,
+} from './toolsets/liveArtifacts/liveArtifactResources';
 export { MCP_INLINE_CONTENT_MAX_BYTES, WAIT_BUDGET_SECONDS, type ExposureCeiling, type ToolContext } from './context';
 export type { ApiTransport, TransportRequest, TransportResponse } from './transport/types';
 export { OPERATIONS, type OperationDef, type OperationName } from './transport/operations';

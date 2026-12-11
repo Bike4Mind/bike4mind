@@ -39,7 +39,7 @@ export const CREDIT_BALANCE_ENDPOINT = '/api/v1/credits';
  * Keys that are the user's own mint: org-billed, agent and product keys and keys minted by a
  * first-party sign-in exchange are not. Shared by the API-share and quick-key reads so they agree.
  */
-const PERSONAL_KEY_FILTER = {
+export const PERSONAL_KEY_FILTER = {
   billingOwnerType: { $ne: CreditHolderType.Organization },
   agentId: null,
   productId: null,

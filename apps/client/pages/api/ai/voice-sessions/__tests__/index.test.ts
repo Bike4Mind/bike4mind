@@ -25,12 +25,20 @@ const mockGetSession = vi.fn();
 const mockClaimVoiceHold = vi.fn();
 const mockOpenVoiceHold = vi.fn();
 const mockFindActiveFreeze = vi.fn();
+const mockFindKeySpendState = vi.fn();
 const { mockGetSettingsMap } = vi.hoisted(() => ({ mockGetSettingsMap: vi.fn(async () => ({})) }));
 
 vi.mock('axios', () => ({
   default: {
     post: (...a: unknown[]) => mockPost(...a),
     isAxiosError: (e: any) => e?.isAxiosError === true,
+  },
+}));
+
+vi.mock('@bike4mind/server-utils/billing/keySpendMeter', () => ({
+  keySpendMeterDb: {
+    userApiKeys: { findSpendState: (...a: unknown[]) => mockFindKeySpendState(...a), incrementSpend: vi.fn() },
+    oauthGrants: { findSpendState: vi.fn().mockResolvedValue(null), incrementMonthlySpend: vi.fn() },
   },
 }));
 
@@ -147,11 +155,16 @@ import { usdToCredits } from '@bike4mind/utils';
 import { VOICE_SESSION_ERROR } from '@client/shared/voiceSessionErrors';
 
 /** baseApi is collapsed above, so route a thrown error through errorHandler the way its onError does. */
-async function callRoute(body: Record<string, unknown> = {}, currentCredits = 1_000_000) {
+async function callRoute(
+  body: Record<string, unknown> = {},
+  currentCredits = 1_000_000,
+  apiKeyInfo?: Record<string, unknown>
+) {
   const { req, res } = createMocks({ method: 'POST', body });
   const logger = { warn: vi.fn(), error: vi.fn() };
   (req as any).user = { id: 'user-1', currentCredits, organizationId: 'home-org' };
   (req as any).logger = logger;
+  Object.assign(req, { apiKeyInfo });
   try {
     await (voiceSessionsHandler as any)(req, res);
   } catch (error) {
@@ -173,6 +186,7 @@ beforeEach(() => {
   }));
   mockOpenVoiceHold.mockResolvedValue(true);
   mockFindActiveFreeze.mockResolvedValue(null);
+  mockFindKeySpendState.mockResolvedValue(null);
 });
 
 afterEach(() => {
@@ -596,5 +610,25 @@ describe('POST /api/ai/voice-sessions spend freeze', () => {
     const { res } = await callRoute();
     expect(res._getStatusCode()).toBe(200);
     expect(mockFindActiveFreeze).toHaveBeenCalledWith({ userId: 'user-1', organizationId: null, apiKeyId: null });
+  });
+});
+
+describe('POST /api/ai/voice-sessions monthly key spend cap', () => {
+  it('refuses a key at its cap with 422 spend_cap_exceeded before admission, the provider or any hold', async () => {
+    const period = new Date().toISOString().slice(0, 7);
+    mockFindKeySpendState.mockResolvedValue({
+      userId: 'user-1',
+      name: 'k',
+      monthlySpendCap: 100,
+      monthSpend: { period, credits: 100 },
+    });
+    const { res } = await callRoute({}, 1_000_000, { keyId: 'key-1', scopes: [] });
+    expect(res._getStatusCode()).toBe(422);
+    expect(res._getData()).toContain('spend_cap_exceeded');
+    expect(mockFindKeySpendState).toHaveBeenCalledWith('key-1');
+    expect(createModelAdmission).not.toHaveBeenCalled();
+    expect(mockPost).not.toHaveBeenCalled();
+    expect(mockOpenVoiceHold).not.toHaveBeenCalled();
+    expect(mockIncrementCredits).not.toHaveBeenCalled();
   });
 });

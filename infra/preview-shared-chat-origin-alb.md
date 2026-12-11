@@ -6,8 +6,10 @@ plus a public IPv4 address per availability zone whether or not the preview is u
 can instead share one load balancer and add only a target group and host-based listener rules.
 
 `infra/chatCompletion.ts` does this when `PREVIEW_CHAT_SHARED_LISTENER_ARN` is set on a
-`pr<digits>` preview stage that also uses the shared certificate
-(`PREVIEW_CHAT_ORIGIN_CERT_ARN`, see `infra/preview-shared-origin-certificate.md`):
+preview stage that also uses the shared certificate (`PREVIEW_CHAT_ORIGIN_CERT_ARN`, see
+`infra/preview-shared-origin-certificate.md`). A `pr<digits>` stage always qualifies. A tagged
+stage (`pr-<tag>-<digits>`) qualifies when `PREVIEW_CHAT_SHARED_TAG_BANDS` gives its tag a band
+(see Rule priorities below).
 
 - The Service gets no `loadBalancer`, so SST creates no load balancer, security group,
   listener or target group for it.
@@ -20,7 +22,8 @@ can instead share one load balancer and add only a target group and host-based l
     the status probe.
 
   With `DISABLE_ORIGIN_VERIFY=true` a single host-only rule replaces both.
-- Rule priorities come from the PR number (`sharedRulePriorities` in
+
+- Rule priorities come from the stage name (`sharedPrioritySlot` and `sharedRulePriorities` in
   `infra/previewSharedChatOrigin.ts`), so concurrent deploys never race for one.
 - The stage still writes its own alias record for the host, now pointing at the shared load
   balancer, which it looks up from the listener ARN.
@@ -31,8 +34,41 @@ can instead share one load balancer and add only a target group and host-based l
 
 The target group and rules are tagged `b4m:preview-stage=<stage>` and removed with the stage.
 
-With the variable unset nothing changes. Production, staging, personal `sst dev` stages and
-non-`pr<digits>` previews never read it.
+With the variable unset nothing changes. Production, staging and personal `sst dev` stages
+never read it. A tagged preview whose tag has no band keeps its own load balancer.
+
+## Rule priorities
+
+A listener rule priority is unique on the listener, and a deploy that asks for one already in
+use fails. A listener has priorities 1 to 50000 and each preview takes two adjacent ones, so
+there are 25000 slots, split into ranges that never overlap:
+
+| Stage          | Slot                                 | Priorities                                       |
+| -------------- | ------------------------------------ | ------------------------------------------------ |
+| `pr<N>`        | `N mod 15000`                        | 1 to 30000                                       |
+| `pr-<tag>-<N>` | `15000 + 1000 * band + (N mod 1000)` | 2000 per band, starting at `30001 + 2000 * band` |
+
+A slot's priorities are `2 * slot + 1` and the next integer.
+
+A tagged stage carries another repository's pull request number, so it cannot share the numeric
+range: it would land on the `pr<N>` stage with the same number. Each tag instead owns one of
+ten bands, named in `PREVIEW_CHAT_SHARED_TAG_BANDS` as comma separated `<tag>:<band>` pairs with
+bands 0 to 9, for example `demo:0,other:1`. Two tags can never hold the same band (the deploy
+of a tagged stage refuses such a value), so two tags with the same number never collide, and no
+tagged stage collides with a numeric one.
+
+Inside one range the slot wraps, as it always has: `pr<N>` and `pr<N + 15000>` share a slot, and
+so do `pr-<tag>-<N>` and `pr-<tag>-<N + 1000>`. That only matters if both are alive at once.
+
+Rules for the variable:
+
+- Adding a tag with an unused band is always safe. Until a tag is listed, its previews keep
+  their own load balancer.
+- Never change the band of a tag that has a live preview, and never hand a band to a new tag
+  while a preview of its previous tag is alive. Bands are written out, not taken from the
+  position, so removing or reordering entries moves nothing.
+- A value that is malformed, or that gives one band to two tags, fails the deploy of tagged
+  stages only. `pr<digits>` stages do not read it.
 
 ## Ownership
 
@@ -58,4 +94,6 @@ deployer's preview sweep.
 A preview that already has its own load balancer moves on its first deploy with the variable
 set: SST deletes its load balancer and the alias record is updated in place to point at the
 shared one. Chat on that preview can fail for a few minutes during that one deploy. To move a
-preview back, unset the variable; its next deploy recreates its own load balancer.
+preview back, unset the variable; its next deploy recreates its own load balancer. A tagged
+preview moves the same way on its first deploy after its tag gets a band, and moves back when
+the band is removed.

@@ -13,6 +13,8 @@ import { warmExchangeAttribution } from '@bike4mind/database/models/billing/exch
 import { withTransaction } from '@bike4mind/db-core';
 import { Logger } from '@bike4mind/observability';
 import * as creditService from '@bike4mind/services/creditService';
+import { recordKeySpendSafely } from '@bike4mind/services/billing/keyMonthlySpendCap';
+import { keySpendMeterDb } from '../billing/keySpendMeter';
 import { spendFreezeSubjectForRequest } from '../billing/spendFreezeSubject';
 import { creditsForElapsed, realtimeCreditsFloor } from './voiceSessionLimits';
 
@@ -161,10 +163,14 @@ export async function settleVoiceHold(
   let settlement: VoiceHoldSettlement;
   // Set by the claimer of an ElevenLabs hold, for the usage event written after the transaction commits.
   let agentCall: AgentCallUsage | null = null;
+  // The ledger row this settlement wrote, metered onto its API key once the transaction commits.
+  // A holder, not a `let`: control-flow analysis does not see the assignment inside the callback.
+  const metered: { keySpend?: { apiKeyId: string | null | undefined; credits: number } } = {};
   await warmExchangeAttribution(hold.voiceHoldApiKeyId);
   try {
     settlement = await withTransaction(async (): Promise<VoiceHoldSettlement> => {
       agentCall = null;
+      delete metered.keySpend;
       const claimed = await sessionRepository.claimVoiceHold(hold.id, hold.voiceSessionStartedAt);
       if (!claimed) return { settled: false };
 
@@ -201,6 +207,7 @@ export async function settleVoiceHold(
           transactionId: voiceHoldSettleTransactionId(hold.id, hold.voiceSessionStartedAt),
           apiKeyId: claimed.apiKeyId,
         });
+        metered.keySpend = { apiKeyId: claimed.apiKeyId, credits: unrecorded };
       }
       return { settled: true, connected, chargedCredits, refundedCredits };
     }, VOICE_SETTLE_TRANSACTION_OPTIONS);
@@ -209,6 +216,9 @@ export async function settleVoiceHold(
     throw err;
   }
 
+  if (settlement.settled && metered.keySpend) {
+    await recordKeySpendSafely(metered.keySpend.apiKeyId, metered.keySpend.credits, keySpendMeterDb, logger);
+  }
   if (settlement.settled && agentCall) {
     await recordAgentCallUsage(hold, agentCall, settlement.chargedCredits);
   }

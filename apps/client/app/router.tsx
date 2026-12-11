@@ -52,6 +52,7 @@ import { parseSubscriptionDetailSearch } from './components/admin/Subscriptions/
 import { parseModelDetailSearch } from './components/admin/Models/modelDetailSearch';
 import { parseLakePageSearch } from './components/DataLakeWizard/lakePage/lakePageSearch';
 import { optionalStringSearchValue } from './utils/optionalStringSearchValue';
+import { parseOAuthAuthorizeSearch } from './routes/oauth/authorizeSearch';
 import {
   isIntegrationsPageSource,
   PERSONA_LOGIN_PAGE_PATH,
@@ -128,6 +129,7 @@ const SlackInstallPage = lazy(() => import('./routes/integrations/slack/install'
 const SlackSuccessPage = lazy(() => import('./routes/integrations/slack/success'));
 const SlackErrorPage = lazy(() => import('./routes/integrations/slack/error'));
 const EmailUnsubscribePage = lazy(() => import('./routes/email/unsubscribe'));
+const LakeDigestUnsubscribePage = lazy(() => import('./routes/email/lakeDigestUnsubscribe'));
 const DesktopDownloadPage = lazy(() => import('./routes/desktop'));
 const ArenaPage = lazy(() => import('./routes/arena'));
 const McpOAuthCallbackPage = lazy(() => import('./routes/integrations/mcp-oauth-callback'));
@@ -1585,6 +1587,17 @@ const emailUnsubscribeRoute = createRoute({
   ),
 });
 
+// Lake digest unsubscribe: public, token taken from the address like the route above.
+const lakeDigestUnsubscribeRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/email/lake-digest/unsubscribe',
+  component: () => (
+    <Suspense fallback={<RouteLoadingFallback />}>
+      <LakeDigestUnsubscribePage />
+    </Suspense>
+  ),
+});
+
 // Desktop app download page - no layout, public, so it can be linked from anywhere.
 const desktopDownloadRoute = createRoute({
   getParentRoute: () => rootRoute,
@@ -1638,27 +1651,7 @@ const oauthAuthorizeRoute = createRoute({
       <OAuthAuthorizePage />
     </Suspense>
   ),
-  validateSearch: (
-    search: Record<string, unknown>
-  ): {
-    client_id?: string;
-    redirect_uri?: string;
-    response_type?: string;
-    scope?: string;
-    state?: string;
-    code_challenge?: string;
-    code_challenge_method?: string;
-    nonce?: string;
-  } => ({
-    client_id: optionalStringParam(search, 'client_id'),
-    redirect_uri: optionalStringParam(search, 'redirect_uri'),
-    response_type: optionalStringParam(search, 'response_type'),
-    scope: optionalStringParam(search, 'scope'),
-    state: optionalStringParam(search, 'state'),
-    code_challenge: optionalStringParam(search, 'code_challenge'),
-    code_challenge_method: optionalStringParam(search, 'code_challenge_method'),
-    nonce: optionalStringParam(search, 'nonce'),
-  }),
+  validateSearch: parseOAuthAuthorizeSearch,
 });
 
 // OIDC RP-Initiated Logout (end_session_endpoint) - no layout, public. No consent redirect: signing
@@ -1785,6 +1778,7 @@ const routeTree = rootRoute.addChildren([
   slackSuccessRoute,
   slackErrorRoute,
   emailUnsubscribeRoute,
+  lakeDigestUnsubscribeRoute,
   desktopDownloadRoute,
   // Atlassian integration routes (no layout)
   atlassianSelectSiteRoute,

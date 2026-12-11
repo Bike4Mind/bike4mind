@@ -181,7 +181,7 @@ If you see unexpected type errors after pulling from `main`, rebuild: `pnpm i -r
 ├── b4m-core/@bike4mind/*    # The core engine — published npm packages
 │   ├── agents/ services/ utils/ common/   # Agent framework
 │   ├── llm-adapters/        # Anthropic, OpenAI, Gemini, X.ai, Ollama adapters
-│   └── mcp/ slack/ voice/ optihashi/ ...    # Capabilities
+│   └── mcp/ slack/ voice/ ...              # Capabilities
 ├── packages/
 │   ├── database/            # Mongoose models & migrations
 │   └── typescript-config/   # Shared tsconfig

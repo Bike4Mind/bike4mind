@@ -66,7 +66,7 @@ const domainSchema = z
   });
 
 /** Entitlement key token: lowercase, matches the registry `normalizeTag` shape. */
-const entitlementKeySchema = z
+export const entitlementKeySchema = z
   .string()
   .trim()
   .toLowerCase()
@@ -75,7 +75,7 @@ const entitlementKeySchema = z
 
 // Shared field schemas so create and update validate identically (DRY) without
 // the update path inheriting create's defaults.
-const entitlementsSchema = z.array(entitlementKeySchema).max(20, 'Too many entitlements');
+export const entitlementKeysSchema = z.array(entitlementKeySchema).max(20, 'Too many entitlements');
 /** When set, the package supplies the signup credits (and its caps) instead of signupCredits. */
 const grantPackageIdSchema = z.string().trim().min(1, 'Grant package id is required').nullable();
 
@@ -126,7 +126,7 @@ const organizationIdSchema = z
  */
 export const createPartnerSignupRuleSchema = z.object({
   domain: domainSchema,
-  entitlements: entitlementsSchema,
+  entitlements: entitlementKeysSchema,
   signupCredits: signupCreditsSchema,
   grantPackageId: grantPackageIdSchema.optional(),
   organizationId: organizationIdSchema.optional(),
@@ -144,7 +144,7 @@ export const createPartnerSignupRuleSchema = z.object({
  */
 export const updatePartnerSignupRuleSchema = z
   .object({
-    entitlements: entitlementsSchema.optional(),
+    entitlements: entitlementKeysSchema.optional(),
     signupCredits: signupCreditsSchema.optional(),
     // `null` unlinks the package so the rule's own signupCredits apply again.
     grantPackageId: grantPackageIdSchema.optional(),

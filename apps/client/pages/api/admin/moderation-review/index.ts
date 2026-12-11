@@ -6,7 +6,7 @@ import { userRepository } from '@bike4mind/database';
 
 /**
  * Admin review list for text-prompt moderation flags: users awaiting a decision (`throttled`,
- * `suspend_pending`) and users with a severe-category hit no admin has acted on yet.
+ * `suspend_pending`) and users with a severe-category or self-harm (welfare) hit no admin has acted on yet.
  *
  * Read-only. Decisions (confirm suspend, clear, keep throttled) go through PUT /api/users/[id]/update
  * with `moderationStatus`, which gates on `users:moderate` and writes the audit entry.

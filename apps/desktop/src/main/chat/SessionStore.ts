@@ -143,6 +143,13 @@ export interface CreateOptions {
   title?: string;
   /** A thread to start from: a local copy of a synced web chat (ChatService.continueAsLocalCopy). */
   messages?: readonly ChatMessage[];
+  /** Marks a directed session; see ChatSession.productionId. */
+  productionId?: string;
+}
+
+/** A production id as the compositions routes take it; anything else read back from a file is dropped. */
+export function normalizeProductionId(value: unknown): string | undefined {
+  return typeof value === 'string' && /^[a-f0-9]{24}$/.test(value) ? value : undefined;
 }
 
 /**
@@ -749,6 +756,7 @@ export class SessionStore implements SessionWritesStore, ChatAllowanceStore, App
         : {}),
       ...(options.workerSelection ? { workerSelection: modelSelectionSchema.parse(options.workerSelection) } : {}),
       ...(options.workerTask ? { workerTask: workerTaskSchema.parse(options.workerTask) } : {}),
+      ...(normalizeProductionId(options.productionId) ? { productionId: options.productionId } : {}),
       messages: options.messages ? structuredClone([...options.messages]) : [],
     };
     const family =
@@ -1712,7 +1720,7 @@ export class SessionStore implements SessionWritesStore, ChatAllowanceStore, App
           : {};
         const imported = { ...existing, ...session, ...kept };
         if (existing && session.importOrigin?.kind === 'b4m-web') {
-          imported.messages = keepSentAttachments(session.messages, existing.messages);
+          imported.messages = keepDesktopMessageDetails(session.messages, existing.messages);
         }
         // A carried-over binding whose checkout has since been removed (the normal end of a
         // worktree) yields to the importer's fresh one, which projectFor already checked.
@@ -2119,6 +2127,7 @@ export class SessionStore implements SessionWritesStore, ChatAllowanceStore, App
     const orchestrationPolicy = rootPolicySchema.safeParse(parsed.orchestrationPolicy);
     const workerSelection = modelSelectionSchema.safeParse(parsed.workerSelection);
     const workerTask = workerTaskSchema.safeParse(parsed.workerTask);
+    const productionId = normalizeProductionId(parsed.productionId);
     for (const [field, result] of [
       ['orchestrationPolicy', orchestrationPolicy],
       ['workerSelection', workerSelection],
@@ -2168,6 +2177,7 @@ export class SessionStore implements SessionWritesStore, ChatAllowanceStore, App
         : {}),
       ...(parsed.archived ? { archived: true } : {}),
       ...(parsed.historyEnabled ? { historyEnabled: true } : {}),
+      ...(productionId ? { productionId } : {}),
       ...(orchestrationPolicy.success ? { orchestrationPolicy: orchestrationPolicy.data } : {}),
       ...(workerSelection.success ? { workerSelection: workerSelection.data } : {}),
       ...(workerTask.success ? { workerTask: workerTask.data } : {}),
@@ -2201,17 +2211,24 @@ export class SessionStore implements SessionWritesStore, ChatAllowanceStore, App
 }
 
 /**
- * A synced web chat's re-sync brings messages without files (webSessionMapper maps none), so a
- * prompt sent from here with attachments keeps them; dropping them would let prune delete their
- * bytes. Same rule as carryAttachments (claudeImport/ClaudeCodeSync.ts).
+ * Web sync replaces message text. Keep the local files that attachment pruning tracks and the
+ * shell cards recorded here for the same web turn.
  */
-function keepSentAttachments(incoming: ChatMessage[], existing: readonly ChatMessage[]): ChatMessage[] {
-  const held = new Map<string, NonNullable<ChatMessage['attachments']>>();
-  for (const message of existing) if (message.attachments?.length) held.set(message.id, message.attachments);
+function keepDesktopMessageDetails(incoming: ChatMessage[], existing: readonly ChatMessage[]): ChatMessage[] {
+  const held = new Map(
+    existing
+      .filter(message => message.attachments?.length || message.toolCalls?.length)
+      .map(message => [message.id, message])
+  );
   if (held.size === 0) return incoming;
   return incoming.map(message => {
     const kept = held.get(message.id);
-    return kept && !message.attachments?.length ? { ...message, attachments: kept } : message;
+    if (!kept) return message;
+    return {
+      ...message,
+      ...(!message.attachments?.length && kept.attachments?.length ? { attachments: kept.attachments } : {}),
+      ...(!message.toolCalls?.length && kept.toolCalls?.length ? { toolCalls: kept.toolCalls } : {}),
+    };
   });
 }
 

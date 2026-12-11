@@ -68,6 +68,15 @@ export function ChevronIcon({ open }: { open: boolean }) {
   );
 }
 
+/** A row that opens somewhere else, as the account menu's version row does. */
+export function ChevronRightIcon() {
+  return (
+    <Glyph>
+      <path d="M6 4l4 4-4 4" />
+    </Glyph>
+  );
+}
+
 /** A find step: up to the previous match, or down to the next. */
 export function FindStepIcon({ direction }: { direction: 'up' | 'down' }) {
   return (
@@ -180,6 +189,16 @@ export function PaperclipIcon() {
 }
 
 /** Which b4m backend answers. A server, not a laptop: this app's agent always runs here. */
+export function CpuIcon({ size }: { size?: number } = {}) {
+  return (
+    <Glyph size={size}>
+      <rect x="4" y="4" width="8" height="8" rx="1.2" />
+      <rect x="6.5" y="6.5" width="3" height="3" rx="0.5" />
+      <path d="M6 1.5v2.5M10 1.5v2.5M6 12v2.5M10 12v2.5M1.5 6h2.5M1.5 10h2.5M12 6h2.5M12 10h2.5" />
+    </Glyph>
+  );
+}
+
 export function ServerIcon({ size }: { size?: number } = {}) {
   return (
     <Glyph size={size}>
@@ -474,6 +493,33 @@ export function StopIcon() {
   return (
     <Glyph>
       <rect x="4.5" y="4.5" width="7" height="7" rx="1.2" fill="currentColor" stroke="none" />
+    </Glyph>
+  );
+}
+
+export function PlayIcon() {
+  return (
+    <Glyph>
+      <path d="M5 3.25v9.5L12.5 8z" fill="currentColor" />
+    </Glyph>
+  );
+}
+
+export function PauseIcon() {
+  return (
+    <Glyph>
+      <rect x="4" y="3.5" width="2.75" height="9" rx="0.6" fill="currentColor" stroke="none" />
+      <rect x="9.25" y="3.5" width="2.75" height="9" rx="0.6" fill="currentColor" stroke="none" />
+    </Glyph>
+  );
+}
+
+/** A spoken line: a speaker with one sound wave. */
+export function SpeakerIcon() {
+  return (
+    <Glyph>
+      <path d="M3 6.25h2.25L8.5 3.5v9L5.25 9.75H3z" />
+      <path d="M10.75 5.75a3.25 3.25 0 0 1 0 4.5" />
     </Glyph>
   );
 }
@@ -774,6 +820,17 @@ export function ImageIcon() {
       <rect x="2.5" y="3" width="11" height="10" rx="1.5" />
       <circle cx="6" cy="6.5" r="1.1" />
       <path d="M2.75 11.5 6.5 8.25l2.25 2 1.75-1.5 3 2.5" />
+    </Glyph>
+  );
+}
+
+/** Direct, the AI director: a clapperboard. */
+export function ClapperIcon() {
+  return (
+    <Glyph>
+      <rect x="2.5" y="7" width="11" height="6.5" rx="1" />
+      <path d="M2.5 7 12.7 4a.8.8 0 0 1 1 .55l.3 1L3.1 8.8" />
+      <path d="M6 6l1.2 1.6M9.4 5l1.2 1.6" />
     </Glyph>
   );
 }

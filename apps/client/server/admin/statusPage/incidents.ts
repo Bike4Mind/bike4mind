@@ -20,6 +20,7 @@ import {
   type IncidentChange,
 } from '@bike4mind/server-utils/status/incidents';
 import { recordAdminActionFromRequest } from '@bike4mind/server-utils/utils/adminAudit';
+import { productIntervalKey } from '@bike4mind/server-utils/status/ecosystem';
 import type {
   IncidentCreateSchema,
   IncidentListQuerySchema,
@@ -48,6 +49,7 @@ import {
   requireStatusStepUp,
   resolveComponentSlugs,
   sha256,
+  replaceComponents,
   slugsForKeys,
   withoutStorageFields,
   type StatusRequest,
@@ -152,7 +154,12 @@ export async function getIncidentDetail(req: StatusRequest, publicId: string) {
   const slugs = await slugsForKeys(doc.components.map(c => c.componentKey));
   return {
     incident: incidentView(req, doc),
-    components: doc.components.map(c => ({ ...c, slug: slugs.get(c.componentKey) ?? null })),
+    // A product key has no component slug to send back on an edit, so its label goes in `name` instead.
+    components: doc.components.map(c =>
+      c.componentKey.startsWith(productIntervalKey(''))
+        ? { ...c, slug: null, name: slugs.get(c.componentKey) ?? null }
+        : { ...c, slug: slugs.get(c.componentKey) ?? null, name: null }
+    ),
   };
 }
 
@@ -249,7 +256,7 @@ export async function patchIncident(req: StatusRequest, publicId: string, input:
     ...(fields.body !== undefined ? { body: checkPublicText('updateBody', fields.body, options).text } : {}),
     ...(fields.status ? { status: fields.status } : {}),
     ...(fields.impact ? { impact: fields.impact } : {}),
-    ...(fields.components ? { components: await resolveComponentSlugs(fields.components) } : {}),
+    ...(fields.components ? { components: await replaceComponents(doc.components, fields.components) } : {}),
     ...(fields.scheduledStartAt ? { scheduledStartAt: fields.scheduledStartAt } : {}),
     ...(fields.scheduledEndAt ? { scheduledEndAt: fields.scheduledEndAt } : {}),
     ...(fields.plannedMessages
@@ -336,7 +343,7 @@ export async function addIncidentUpdate(
     classification: doc.classification,
     acknowledged: input.acknowledgedWarnings,
   });
-  const components = input.components ? await resolveComponentSlugs(input.components) : undefined;
+  const components = input.components ? await replaceComponents(doc.components, input.components) : undefined;
   const change = await atomically(
     req,
     () =>

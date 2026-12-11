@@ -146,19 +146,19 @@ describe('GET /api/admin/api-keys/scope-preflight', () => {
   });
 
   it('marks a key as surviving only on staging when the scope is staged', async () => {
-    process.env.API_KEY_SCOPE_STAGING = 'optihashi:read';
+    process.env.API_KEY_SCOPE_STAGING = 'hearth:read';
     findKeyTrafficByEndpointPrefix.mockResolvedValue([
       { keyId: GRANDFATHERED, userId: 'u1', requests: 7, lastUsed: new Date() },
     ]);
     find.mockResolvedValue([{ id: GRANDFATHERED, scopes: [] }]);
 
-    const body = (await invoke({ endpointPrefix: '/api/x', scopes: 'optihashi:read' }))._getJSONData();
+    const body = (await invoke({ endpointPrefix: '/api/x', scopes: 'hearth:read' }))._getJSONData();
     expect(body.rows[0].outcome).toBe('stagedAllow');
-    expect(body.stagedScopes).toEqual(['optihashi:read']);
+    expect(body.stagedScopes).toEqual(['hearth:read']);
   });
 
   it('predicts a deny for an exchange key where a personal key rides the staging window', async () => {
-    process.env.API_KEY_SCOPE_STAGING = 'optihashi:read';
+    process.env.API_KEY_SCOPE_STAGING = 'hearth:read';
     findKeyTrafficByEndpointPrefix.mockResolvedValue([
       { keyId: PASSES, userId: 'u1', requests: 7, lastUsed: new Date() },
       { keyId: BREAKS, userId: 'u2', requests: 7, lastUsed: new Date() },
@@ -168,7 +168,7 @@ describe('GET /api/admin/api-keys/scope-preflight', () => {
       { id: BREAKS, scopes: ['ai:generate'], metadata: { createdFrom: 'oauth-exchange', oauthClientId: 'client-1' } },
     ]);
 
-    const body = (await invoke({ endpointPrefix: '/api/x', scopes: 'optihashi:read' }))._getJSONData();
+    const body = (await invoke({ endpointPrefix: '/api/x', scopes: 'hearth:read' }))._getJSONData();
     const outcomeOf = (id: string) =>
       (body.rows as { keyId: string; outcome: string }[]).find(r => r.keyId === id)?.outcome;
     expect(outcomeOf(PASSES)).toBe('stagedAllow');
@@ -176,7 +176,7 @@ describe('GET /api/admin/api-keys/scope-preflight', () => {
   });
 
   it('predicts a deny for an explicit-scope-only key where an ordinary key rides the staging window', async () => {
-    process.env.API_KEY_SCOPE_STAGING = 'optihashi:read';
+    process.env.API_KEY_SCOPE_STAGING = 'hearth:read';
     findKeyTrafficByEndpointPrefix.mockResolvedValue([
       { keyId: PASSES, userId: 'u1', requests: 7, lastUsed: new Date() },
       { keyId: BREAKS, userId: 'u2', requests: 7, lastUsed: new Date() },
@@ -186,7 +186,7 @@ describe('GET /api/admin/api-keys/scope-preflight', () => {
       { id: BREAKS, scopes: ['me:read'], explicitScopeOnly: true },
     ]);
 
-    const body = (await invoke({ endpointPrefix: '/api/x', scopes: 'optihashi:read' }))._getJSONData();
+    const body = (await invoke({ endpointPrefix: '/api/x', scopes: 'hearth:read' }))._getJSONData();
     const outcomeOf = (id: string) =>
       (body.rows as { keyId: string; outcome: string }[]).find(r => r.keyId === id)?.outcome;
     expect(outcomeOf(PASSES)).toBe('stagedAllow');

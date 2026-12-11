@@ -103,7 +103,10 @@ describe('qaRunFromWire', () => {
     const wire = QaRunIngestRequestSchema.parse({
       ...validRun,
       counts: { passed: 1, failed: 1, skipped: 0, not_started: 3, ran: 2, total: 2 },
-      suite_summary: [{ name: 'Notebook', passed: 1, ran: 2, not_run: 3 }],
+      suite_summary: [
+        { name: 'Notebook', passed: 1, ran: 2, not_run: 3, skipped: 1 },
+        { name: 'Data Lake', passed: 0, ran: 0, not_run: 1 },
+      ],
       report_prefix: 'product-a/1-1/report/',
       tests: [{ test_key: 'a.spec.ts > a', title: 'a', status: 'failed', duration_ms: 5, retries: 2, error: 'boom' }],
     });
@@ -115,7 +118,10 @@ describe('qaRunFromWire', () => {
       externalRunId: '1-1',
       reportPrefix: 'product-a/1-1/report/',
       counts: { notStarted: 3, ran: 2 },
-      suiteSummary: [{ name: 'Notebook', passed: 1, ran: 2, notRun: 3 }],
+      suiteSummary: [
+        { name: 'Notebook', passed: 1, ran: 2, notRun: 3, skipped: 1 },
+        { name: 'Data Lake', passed: 0, ran: 0, notRun: 1 },
+      ],
       tests: [{ testKey: 'a.spec.ts > a', durationMs: 5, retries: 2, error: 'boom', artifacts: [] }],
     });
   });

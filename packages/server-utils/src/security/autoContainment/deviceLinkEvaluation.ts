@@ -1,12 +1,9 @@
 import type { DeviceLinkRow } from '@bike4mind/database';
-import {
-  countSignupsWithFingerprint,
-  findBannedDeviceLinkAccounts,
-  findDeviceBaselineAccounts,
-} from '@bike4mind/database';
+import { findBannedDeviceLinkAccounts, findDeviceBaselineAccounts } from '@bike4mind/database';
 import { userService } from '@bike4mind/services';
 import { truncateIp } from '../../utils/ip';
 import { hostingNetworkOf } from '../../auth/datacenterAsns';
+import { isCommonSignupFingerprint } from '../../auth/commonFingerprint';
 
 /**
  * The read side of the ban-evasion device rule: loads the banned accounts and the baseline a set of
@@ -23,8 +20,6 @@ const BANNED_LIMIT = 500;
 const USER_AGENT_CHUNK = 50;
 // Single-user-agent re-reads allowed per evaluation after a truncated chunk; the rest fail closed.
 const MAX_SINGLE_AGENT_READS = 10;
-// Same thresholds as the account campaign sweep's common-JA4 guard (cron/accountCampaignSweep.ts).
-const COMMON_FINGERPRINT_MIN_SIGNUPS = 50;
 
 export type DeviceLinkConfig = { windowHours: number; commonNetworks: number };
 
@@ -43,9 +38,7 @@ export type DeviceLinkReaders = {
 export const liveDeviceLinkReaders: DeviceLinkReaders = {
   findBanned: userAgents => findBannedDeviceLinkAccounts({ userAgents, limit: BANNED_LIMIT }),
   findBaseline: (userAgents, since) => findDeviceBaselineAccounts({ userAgents, since, limit: BASELINE_LIMIT }),
-  isCommonFingerprint: async ja4 =>
-    (await countSignupsWithFingerprint({ ja4, since: new Date(Date.now() - BASELINE_DAYS * 24 * HOUR_MS) })) >=
-    COMMON_FINGERPRINT_MIN_SIGNUPS,
+  isCommonFingerprint: ja4 => isCommonSignupFingerprint(ja4),
   now: () => new Date(),
 };
 

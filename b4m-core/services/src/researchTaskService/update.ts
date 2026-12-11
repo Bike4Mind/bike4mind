@@ -1,3 +1,4 @@
+import { NotFoundError } from '@bike4mind/common';
 import { secureParameters, UnprocessableEntityError } from '@bike4mind/utils';
 import {
   IResearchTaskRepository,
@@ -39,7 +40,7 @@ export const update = async (
   const researchTask = await adapters.db.researchTasks.findByIdAndUserId(id, user.id);
 
   if (!researchTask) {
-    throw new Error('Research task not found');
+    throw new NotFoundError('Research task not found');
   }
 
   if (researchTask.status === ResearchTaskStatus.PROCESSING) {

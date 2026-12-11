@@ -145,6 +145,7 @@ Some actions have no delegated permission yet and require full admin access:
 - Reviewing new signups and exporting the full user list from the user list API.
 - Reading admin-only help articles, in the help center and in help chat.
 - Adding or removing an account tag, grant package tag or default tag that a data lake uses as its access gate.
+- Deleting a grant package. It must be inactive and unreferenced, and the deletion is audited with the package as it was.
 
 ## Admin roles
 

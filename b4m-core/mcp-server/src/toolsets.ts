@@ -3,7 +3,10 @@ export const TOOLSETS = {
   account: { description: "The caller's own account and what this credential can do." },
   jobs: { description: 'Wait on or stop long-running work. Always on.' },
   lakes: { description: 'List data lakes and search their passages.' },
-  live_artifacts: { description: 'Publish, update, share and unpublish Live Artifacts (published pages).' },
+  live_artifacts: {
+    description:
+      'Publish, read, update, share and unpublish Live Artifacts (published pages), and triage their comments.',
+  },
   notebooks: { description: 'Search and read notebooks, and list and read their artifacts.' },
   generate: { description: 'Generate images. Spends credits; needs the ai:generate scope.' },
   chat: { description: 'Chat with Bike4Mind AI models. Spends credits; needs the ai:chat scope.' },

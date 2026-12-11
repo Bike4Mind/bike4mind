@@ -20,8 +20,10 @@ import {
   ProductionActionResponseSchema,
   SpeechWordTimingSchema,
   type ProductionAction,
+  type ProductionActionRequest,
   type ProductionActionResponse,
   type StudioCompositionCreateBody,
+  type StudioCompositionUpdateInput,
   type StudioShot,
 } from '@bike4mind/common';
 import type { ProductionSpeechScript } from '@shared/productions';
@@ -178,6 +180,34 @@ export class ProductionsClient {
     }
   }
 
+  /** PATCH of any content fields, each replaced whole; used by the director tools. */
+  async updateContent(
+    id: string,
+    patch: Partial<StudioCompositionUpdateInput>,
+    action: string
+  ): Promise<StudioCompositionResponse> {
+    try {
+      const response = await this.api
+        .getAxiosInstance()
+        .patch<unknown>(itemPath(id), patch, { timeout: TIMEOUT_MS.write });
+      return ItemResponseSchema.parse(response.data).composition;
+    } catch (error) {
+      throw toProductionsError(error, action, 'item');
+    }
+  }
+
+  /** One server-run generation action; `pending` means call again with the same runId. */
+  async runAction(id: string, request: ProductionActionRequest): Promise<ProductionActionResponse> {
+    try {
+      const response = await this.api.post<unknown>(`${itemPath(id)}/actions`, request, {
+        timeout: ACTION_TIMEOUT_MS,
+      });
+      return ProductionActionResponseSchema.parse(response);
+    } catch (error) {
+      throw toProductionsError(error, 'Running the production step', 'item');
+    }
+  }
+
   /** The caller's readable Library images; the search route is not paginated, so this is the best `limit`. */
   async searchImages(query: string | undefined, limit: number): Promise<FileResponse[]> {
     try {
@@ -229,6 +259,9 @@ export class ProductionsClient {
     }
   }
 }
+
+/** ms. A ceiling well over the actions route's own wait (about 40 s, under its 60 s Lambda limit) before it answers pending. */
+const ACTION_TIMEOUT_MS = 200_000;
 
 const SpeechScriptResponseSchema = z.object({
   script: z

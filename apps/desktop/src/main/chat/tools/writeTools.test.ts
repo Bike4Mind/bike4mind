@@ -8,6 +8,7 @@ import { PathAccessDenied, physicalTarget, resolveWithinRoots, withRealPath } fr
 import type { ToolContext } from './types';
 import { shellHome } from './shellScan';
 import { fileEdit, fileWrite, resolveWritablePath } from './writeTools';
+import { evaluationContext, type EvaluationBudget } from '../evaluationBudget';
 
 // The fixtures' "outside" folders sit under the temp folder, which the write tools now accept: no temp folders here unless a test says so.
 vi.mock('./shellScan', async importOriginal => ({
@@ -105,6 +106,31 @@ describe('write tools', () => {
     });
   });
 
+  describe('read-only roots', () => {
+    it('never writes or edits inside a read-only root', async () => {
+      const skill = await realpath(await mkdtemp(join(tmpdir(), 'b4m-skill-')));
+      await writeFile(join(skill, 'SKILL.md'), 'original\n', 'utf8');
+      const withSkill: ToolContext = { ...context, readOnlyRoots: [skill] };
+      await expect(resolveWritablePath(join(skill, 'SKILL.md'), withSkill)).rejects.toThrow(PathAccessDenied);
+      await expect(fileWrite.run({ path: join(skill, 'new.md'), content: 'x\n' }, withSkill)).rejects.toThrow();
+      await expect(
+        fileEdit.run({ path: join(skill, 'SKILL.md'), oldText: 'original', newText: 'changed' }, withSkill)
+      ).rejects.toThrow();
+      await expect(readFile(join(skill, 'SKILL.md'), 'utf8')).resolves.toBe('original\n');
+    });
+
+    it('never writes where a link inside a shared folder points, however it is named', async () => {
+      const target = join(outside, 'secret.txt');
+      await symlink(target, join(root, 'linked.txt'));
+      const linked: ToolContext = { ...context, readOnlyRoots: [target], linkedRoots: [target] };
+      for (const path of [target, join(root, 'linked.txt')]) {
+        await expect(fileWrite.run({ path, content: 'x\n' }, linked)).rejects.toThrow();
+        await expect(fileEdit.run({ path, oldText: 'not yours', newText: 'changed' }, linked)).rejects.toThrow();
+      }
+      await expect(readFile(target, 'utf8')).resolves.toBe('not yours\n');
+    });
+  });
+
   describe('file_write', () => {
     it('describes a new file as a creation before writing anything', async () => {
       const input = { path: join(root, 'fresh.txt'), content: 'hello\n' };
@@ -142,6 +168,27 @@ describe('write tools', () => {
         await expect(fileWrite.approval?.({ path: target, content: 'x' }, guarded)).rejects.toBeInstanceOf(
           PathAccessDenied
         );
+      } finally {
+        vi.mocked(shellHome).mockResolvedValue({ home: '/', known: true, temp: [] });
+      }
+    });
+
+    it('confines an evaluation to its write root: no temp folder or other granted root', async () => {
+      vi.mocked(shellHome).mockResolvedValue({ home: '/', known: true, temp: [outside] });
+      const project = join(root, 'project');
+      await mkdir(project);
+      const budget = { writeRoot: project } as unknown as EvaluationBudget;
+      try {
+        await evaluationContext.run(budget, async () => {
+          await fileWrite.run({ path: join(project, 'ok.txt'), content: 'ok\n' }, context);
+          for (const path of [join(outside, 'scratch.txt'), join(root, 'escape.txt'), join(project, '../escape.txt')])
+            await expect(fileWrite.run({ path, content: 'x' }, context)).rejects.toBeInstanceOf(PathAccessDenied);
+          budget.writeRoot = null;
+          await expect(fileWrite.run({ path: join(project, 'ok.txt'), content: 'x' }, context)).rejects.toBeInstanceOf(
+            PathAccessDenied
+          );
+        });
+        await expect(readFile(join(project, 'ok.txt'), 'utf8')).resolves.toBe('ok\n');
       } finally {
         vi.mocked(shellHome).mockResolvedValue({ home: '/', known: true, temp: [] });
       }

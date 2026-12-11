@@ -34,8 +34,8 @@ const DELETE_VERBS: ReadonlySet<string> = new Set(['delete', 'destroy', 'drop', 
  *
  * The server's annotations (`readOnlyHint`, `destructiveHint`) are its own claims, so they only ever
  * make a call ask more, never less than its name: a tool marked read-only, or unmarked with a name
- * that only reads, runs as today. Any other tool stops "Approve for me", where the judge weighs the
- * code; a tool whose name deletes is held by the floor (hardFloor.ts) as a remote delete in every mode.
+ * that only reads, runs as today. Any other tool stops "Approve for me" only for a fact the card
+ * can name; a tool whose name deletes is held by the floor (hardFloor.ts) as a remote delete in every mode.
  */
 export function mcpApprovalFacts(remoteName: string, hints?: McpToolHints): McpApprovalFacts {
   const verb = leadingVerb(remoteName);

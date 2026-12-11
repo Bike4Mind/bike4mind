@@ -3,7 +3,13 @@ import { AppIdSchema } from './appId';
 import { AppContentHashSchema } from './bundle';
 import { AppManifestSchema } from './manifest';
 import { AppCapabilityRequestSchema, AppGrantedCapabilitySchema } from './capabilities';
-import { ArtifactVersionNumberSchema, hasUniqueKeys, IsoTimestampSchema, ObjectIdStringSchema } from './primitives';
+import {
+  ArtifactIdStringSchema,
+  ArtifactVersionNumberSchema,
+  IsoTimestampSchema,
+  ObjectIdStringSchema,
+  hasUniqueKeys,
+} from './primitives';
 
 // Strict shapes: what the server writes and validates. A client reads them through
 // readInstalledAppForClient (clientRead.ts), which tolerates values a newer server adds.
@@ -39,6 +45,8 @@ export type AppCapabilityDecline = z.infer<typeof AppCapabilityDeclineSchema>;
 export const APP_DISABLE_REASONS = [
   /** The install's organization turned the installed-apps feature off. */
   'organization_setting',
+  /** The platform turned installed apps (or artifacts) off. */
+  'platform_setting',
   /** The owner can no longer read the artifact (for example, they left the organization). */
   'access_lost',
   /** An organization admin paused the install. */
@@ -89,11 +97,13 @@ export const InstalledAppSchema = z
     app_id: AppIdSchema,
     owner_id: ObjectIdStringSchema,
     organization_id: ObjectIdStringSchema.nullable(),
-    artifact_id: ObjectIdStringSchema,
+    artifact_id: ArtifactIdStringSchema,
     artifact_version: ArtifactVersionNumberSchema,
     bundle_hash: AppContentHashSchema,
     /** The pinned manifest's name, so a list renders without fetching bundles. */
     name: AppManifestSchema.shape.name,
+    /** The pinned manifest's description, so a rebuild of the pinned version reproduces its hash. */
+    description: AppManifestSchema.shape.description,
     grants: z
       .array(AppCapabilityGrantSchema)
       .refine(grants => hasUniqueKeys(grants, grant => grant.capability.kind), ONE_PER_KIND),

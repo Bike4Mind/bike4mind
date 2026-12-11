@@ -3,6 +3,7 @@ import {
   DEFAULT_STORAGE_LIMIT_MB,
   GRANT_PACKAGE_INBOX_CLAIMED_MESSAGE,
   grantPackageRefusalMessage,
+  grantPackageUserTags,
   isGrantPackageExpired,
   type IGrantPackageDocument,
   type IGrantPackageRepository,
@@ -122,7 +123,7 @@ export async function resolveInviteGrant(
     ) {
       return refused(GRANT_PACKAGE_INBOX_CLAIMED_MESSAGE);
     }
-    packageTags = grantPackage.tags ?? [];
+    packageTags = grantPackageUserTags(grantPackage);
   }
 
   // A referral invitee always takes the default staged grant, so a referral code sizes no credits.

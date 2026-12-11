@@ -28,15 +28,17 @@ Your notebook is automatically saved and will appear in your sidebar for easy ac
 
 ### Temporary Chat
 
-Turn on **Temporary chat** next to the message box on a new notebook, before you send the first message. The chat then:
+Turn on **Temporary chat** with the clock button in the top right corner of a new notebook (on a phone, at the right of the top bar), before you send the first message. The chat then:
 
 - Works as usual while it is open, and uses credits as usual
 - Does not appear in your notebook list or in search
 - Cannot be shared, exported, published, moved, or added to a project
 - Is not used for memory
-- Is deleted 30 days after it was started
+- Is deleted as soon as you close it: when you open another chat or a new one, leave the page, or close or reload the tab. It cannot be opened again from its link
 
-The switch is not shown inside a project or in Data Lake mode.
+The button is not shown inside a project or in Data Lake mode.
+
+Once the chat has started, a **Temporary chat** label at the top of the chat marks it. Hover over it, or tap it, to see what a temporary chat does.
 
 ---
 
@@ -158,13 +160,6 @@ Control response creativity:
 
 ## Advanced Features
 
-### Search Within Notebook
-
-Use the search bar in the header to:
-- Find specific messages by text
-- Filter to show only pinned messages
-- Navigate long conversation histories
-
 ### Layout Options
 
 Customize your workspace:
@@ -231,9 +226,8 @@ See [Smart Tools](./smart-tools.md) for the full guide on every available tool.
 ### Managing Long Conversations
 
 1. **Fork** when starting a new direction
-2. **Search** to find specific exchanges
-3. **Pin** milestones and key decisions
-4. **Create snippets** to preserve important context
+2. **Pin** milestones and key decisions
+3. **Create snippets** to preserve important context
 
 ---
 

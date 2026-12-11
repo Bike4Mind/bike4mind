@@ -634,7 +634,12 @@ const AssistantTurn = memo(function AssistantTurn({
                   : 'An artifact was cut off before it was finished, so it was not saved.'}
               </Typography>
             )}
-            <ToolCallList calls={callsIn(round, toolCalls)} onRespond={onRespond} {...(onMove ? { onMove } : {})} />
+            <ToolCallList
+              calls={callsIn(round, toolCalls)}
+              onRespond={onRespond}
+              {...(onMove ? { onMove } : {})}
+              {...(sessionId ? { sessionId } : {})}
+            />
           </Box>
         );
       })}
@@ -1265,6 +1270,20 @@ export function MessageThread({
   const regenerateWarns = useMemo(() => (regenerable ? turnsChangedThings([regenerable]) : false), [regenerable]);
   const childCards = useMemo(() => childCardLayout(messages, childSessions), [messages, childSessions]);
   const compactFailedAfter = useMemo(() => failureAnchor(autoCompaction, messages), [autoCompaction, messages]);
+  // A host-stopped notice is stale once a later reply has finished: that turn ran after the host came back.
+  const lastSettledReply = useMemo(() => {
+    for (let index = messages.length - 1; index >= 0; index--) {
+      const message = messages[index];
+      if (
+        message.role === 'assistant' &&
+        !message.system &&
+        message.id !== liveReplyId &&
+        message.stopReason !== HOST_STOPPED_STOP
+      )
+        return index;
+    }
+    return -1;
+  }, [messages, liveReplyId]);
   const drawnAt = (index: number) => {
     const message = messages[index];
     return !message || !childCards.folded.has(message.id) || index === childCards.anchor;
@@ -1289,7 +1308,10 @@ export function MessageThread({
         <ChildSessionCards key="child-session-cards" cards={childCards.cards} />
       ) : null;
     }
-    if (message.system) return <SystemTurn key={message.id} message={message} />;
+    if (message.system) {
+      const stale = message.hostStopped && !message.sideChatOf && !message.childReport && index < lastSettledReply;
+      return stale ? null : <SystemTurn key={message.id} message={message} />;
+    }
     if (message.role === 'user') {
       // An optimistic prompt has no stored id yet for main to rewind to.
       const editWarning = message.id.startsWith(OPTIMISTIC_ID_PREFIX) ? undefined : warnings.get(message.id);

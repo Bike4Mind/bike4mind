@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import type { SuspensionReasonCategory } from '../accountSuspensionCategories';
 import { accountCampaignGroupSchema } from './accountCampaign';
 import { completionSynchronyEvidenceSchema } from './completionSynchrony';
 import { completionSequenceEvidenceSchema } from './completionSequence';
@@ -30,6 +31,8 @@ export const SHADOW_DETECTORS = [
   'scriptedGrantDrain',
   /** An actor the API probe detector reported (apps/workers/src/cron/apiProbeDetector.ts). */
   'apiProbe',
+  /** A self-serve free account that turned on 2FA and minted an API key soon after signup, with no non-API use. */
+  'fastKeyFarming',
 ] as const;
 export type ShadowDetector = (typeof SHADOW_DETECTORS)[number];
 
@@ -243,13 +246,14 @@ export type ShadowDetectionAccountStatus = (typeof SHADOW_DETECTION_ACCOUNT_STAT
 
 /**
  * An account a listed detection names, as it is now, so a reviewer sees a suspended or drained account
- * without opening its profile. `missing` is an id with no user record.
+ * and its live API keys without opening its profile. `missing` is an id with no user record.
  */
 export const shadowDetectionAccountSchema = z.object({
   userId: z.string(),
   status: z.enum(SHADOW_DETECTION_ACCOUNT_STATUSES),
   signupMethod: z.string().nullable(),
   currentCredits: z.number().nullable(),
+  activeApiKeys: z.number().int().min(0),
 });
 export type ShadowDetectionAccount = z.infer<typeof shadowDetectionAccountSchema>;
 
@@ -346,6 +350,22 @@ export const ABUSE_SUSPENSION_REASONS = ['Abuse / automated signups', 'Payment f
 
 export function isAbuseSuspensionReason(reason: string): boolean {
   return ABUSE_SUSPENSION_REASONS.some(preset => reason === preset || reason.startsWith(`${preset}: `));
+}
+
+/**
+ * Suspension categories (the reason shown to the user, accountSuspensionCategories.ts) that are an abuse
+ * judgment on their own, so they grade the account's open detections whatever the audit note says.
+ * Left out: prohibited_content is not evidence of the farming or fraud these detectors look for, and
+ * terms_violation is the catch-all an admin picks for non-abuse suspensions too.
+ */
+export const ABUSE_SUSPENSION_CATEGORIES = [
+  'multiple_accounts',
+  'automated_misuse',
+  'payment_fraud',
+] as const satisfies readonly SuspensionReasonCategory[];
+
+export function isAbuseSuspensionCategory(category: string | null | undefined): boolean {
+  return ABUSE_SUSPENSION_CATEGORIES.some(abuse => abuse === category);
 }
 
 /**

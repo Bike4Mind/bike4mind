@@ -13,6 +13,7 @@ import { clearAttributionCookies, flushUtmCapture } from '@client/app/utils/utmC
 import { releaseVisitBeacon } from '@client/app/utils/visitBeacon';
 import { beaconPage } from '@client/app/utils/pageBeacon';
 import { useTutorialPicker } from '@client/app/components/tutorial/core/tutorialPickerStore';
+import { reloadKeepingTemporaryChat } from '@client/app/utils/reloadKeepingTemporaryChat';
 import { COOKIE_BANNER_HEIGHT_VAR } from '@client/app/utils/cookieBannerSpace';
 
 type Consent = 'granted' | 'denied';
@@ -173,7 +174,7 @@ export function CookieConsentBanner() {
     closeSettings();
     // An injected pixel script cannot be unloaded, so a withdrawal only takes effect this
     // session through a reload. gtag honors it live; the ads pixels would keep running.
-    if (current === 'granted' && value === 'denied') window.location.reload();
+    if (current === 'granted' && value === 'denied') reloadKeepingTemporaryChat();
   };
 
   return (

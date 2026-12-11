@@ -28,21 +28,32 @@ function main(args, spawn = spawnSync) {
     );
     return result.status ?? 1;
   }
-  if (args.length > 1 || (args.length === 1 && args[0] !== '--dry-run')) {
+  const suites = args.filter(arg => arg.startsWith('--suite='));
+  const suite = suites.length ? suites[0].slice('--suite='.length) : 'controlled-cost';
+  if (
+    (args.length > 0 && args[0] !== '--dry-run') ||
+    args.length > 1 + suites.length ||
+    suites.length > 1 ||
+    !['controlled-cost', 'orchestration'].includes(suite)
+  ) {
     console.error(
-      'Usage: --dry-run OR --live --accept-paid-requests [--config=path] [--final] [--recover-run=UUID]. Live requires separate server administrator authorization.'
+      'Usage: --dry-run [--suite=controlled-cost|orchestration] OR --live --accept-paid-requests [--config=path] [--final] [--recover-run=UUID]. Live requires separate server administrator authorization.'
     );
     return 2;
   }
-  const result = spawn(
-    'pnpm',
-    ['exec', 'vitest', 'run', 'src/main/chat/ChatService.usage.test.ts', '-t', 'controlledCost', '--maxWorkers=1'],
-    {
-      cwd: resolve(__dirname, '..'),
-      stdio: 'inherit',
-      env: { ...process.env, B4M_CONTROLLED_COST_DRY_RUN: '1', VITEST_MAX_WORKERS: '25%' },
-    }
-  );
+  const vitestArgs =
+    suite === 'orchestration'
+      ? ['src/main/chat/ChatService.orchestrationEvaluation.test.ts', '-t', 'orchestrationDryRun']
+      : ['src/main/chat/ChatService.usage.test.ts', '-t', 'controlledCost'];
+  const result = spawn('pnpm', ['exec', 'vitest', 'run', ...vitestArgs, '--maxWorkers=1'], {
+    cwd: resolve(__dirname, '..'),
+    stdio: 'inherit',
+    env: {
+      ...process.env,
+      ...(suite === 'orchestration' ? {} : { B4M_CONTROLLED_COST_DRY_RUN: '1' }),
+      VITEST_MAX_WORKERS: '25%',
+    },
+  });
   return result.status ?? 1;
 }
 

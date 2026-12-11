@@ -13,6 +13,8 @@ export interface SignupRiskFacts {
   wafAnonIp?: boolean | null;
   /** The edge labeled the signup request as bot traffic (`signupMeta.wafBotSignal`). */
   wafBotSignal?: boolean | null;
+  /** The signup came through a listed consumer privacy relay (./anonymizingRelays.ts). */
+  anonymizingRelay?: boolean | null;
   /** Minutes from signup to the first API key; null when no key was minted. */
   minutesToFirstApiKey?: number | null;
   /** Credits spent in the first 24 hours after signup. */
@@ -66,6 +68,7 @@ export function scoreSignupRisk(facts: SignupRiskFacts, scoring: SignupRiskScori
   if (facts.isDatacenter) add('datacenterNetwork', 1, 'Signed up from a hosting or datacenter network');
   if (facts.wafAnonIp) add('wafAnonIp', 1, 'Signup request labeled as an anonymous IP (VPN, proxy or hosting)');
   if (facts.wafBotSignal) add('wafBotSignal', 1, 'Signup request labeled as bot traffic');
+  if (facts.anonymizingRelay) add('anonymizingRelay', 1, 'Signed up through a consumer privacy relay');
   const subdomainSignups = facts.emailSubdomainSignups;
   if (subdomainSignups != null && subdomainSignups >= scoring.emailSubdomainBurstAccounts) {
     add(

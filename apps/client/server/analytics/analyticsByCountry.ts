@@ -53,7 +53,8 @@ function toRows(current: Counts, previous: Counts | null, total: number) {
 /**
  * Pure: splits the range's rollup rows by country. Active users read the MAU split of the last complete
  * day with a rollup row, exactly the day the Active users (MAU) tile reads (buildOverview), so the total
- * equals that tile; new signups sum the complete days, like the New signups tile.
+ * equals that tile; new signups sum the complete days, like the New signups tile; paying customers read
+ * the latest paying snapshot in the range, compared with the snapshot one range length earlier.
  */
 export function buildByCountry({
   window,
@@ -70,8 +71,14 @@ export function buildByCountry({
   const completeDays =
     window.completeDays > 0 ? daysBetween(window.from, shiftDay(window.from, window.completeDays - 1)) : [];
   const previousDays = window.previous ? daysBetween(window.previous.from, window.previous.to) : [];
+  const countsOf = (day: string): Counts | undefined => {
+    const byCountry = byDay.get(day)?.byCountry;
+    if (measure === 'active') return byCountry?.mau;
+    if (measure === 'paying') return byCountry?.paying;
+    return undefined;
+  };
   const hasCountries = (day: string) =>
-    measure === 'active' ? Boolean(byDay.get(day)?.byCountry?.mau) : Boolean(byDay.get(day)?.byCountry?.signups);
+    measure === 'signups' ? Boolean(byDay.get(day)?.byCountry?.signups) : Boolean(countsOf(day));
 
   let asOfDay: string | null = null;
   let current: Counts | null = null;
@@ -81,6 +88,11 @@ export function buildByCountry({
     current = (asOfDay && byDay.get(asOfDay)?.byCountry?.mau) || null;
     previous =
       (window.previous && asOfDay && byDay.get(shiftDay(asOfDay, -window.completeDays))?.byCountry?.mau) || null;
+  } else if (measure === 'paying') {
+    // A paying snapshot is only taken for the day that just ended, so read the latest day that has one.
+    asOfDay = [...completeDays].reverse().find(day => countsOf(day)) ?? null;
+    current = (asOfDay && countsOf(asOfDay)) || null;
+    previous = (window.previous && asOfDay && countsOf(shiftDay(asOfDay, -window.completeDays))) || null;
   } else {
     const present = completeDays.filter(day => byDay.has(day));
     current = present.length && present.every(hasCountries) ? signupsOver(present, byDay, signupsMode) : null;
@@ -107,7 +119,8 @@ export function buildByCountry({
     countries: current ? countries : [],
     unknown,
     knownShare: total ? (total - unknown.value) / total : null,
-    missingDays: completeDays.filter(day => byDay.has(day) && !hasCountries(day)),
+    // One snapshot is the whole paying split, so days without one leave nothing out.
+    missingDays: measure === 'paying' ? [] : completeDays.filter(day => byDay.has(day) && !hasCountries(day)),
     lastUpdated: computedTimes.length ? new Date(Math.max(...computedTimes)).toISOString() : null,
   };
 }

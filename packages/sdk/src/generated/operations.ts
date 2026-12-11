@@ -165,6 +165,10 @@ export const operations = {
     method: 'POST',
     path: '/api/v1/sessions',
   },
+  createSessionInvite: {
+    method: 'POST',
+    path: '/api/v1/sessions/{id}/invites',
+  },
   createSessionTurn: {
     method: 'POST',
     path: '/api/v1/turns',
@@ -397,6 +401,10 @@ export const operations = {
     method: 'GET',
     path: '/api/v1/data-lakes/{id}/files/{file_id}',
   },
+  getDataLakeFileDownload: {
+    method: 'GET',
+    path: '/api/v1/data-lakes/{id}/files/{file_id}/download',
+  },
   getDataLakeResearchConfig: {
     method: 'GET',
     path: '/api/v1/data-lakes/{id}/research/configs/{config_id}',
@@ -440,6 +448,10 @@ export const operations = {
   getImageJob: {
     method: 'GET',
     path: '/api/v1/image-jobs/{id}',
+  },
+  getInstalledAppBundle: {
+    method: 'GET',
+    path: '/api/v1/installed-apps/{appId}/bundle',
   },
   getInterruptionFeedback: {
     method: 'GET',
@@ -521,6 +533,10 @@ export const operations = {
     method: 'POST',
     path: '/api/v1/skills/market/listings/{id}/import',
   },
+  installApp: {
+    method: 'POST',
+    path: '/api/v1/installed-apps',
+  },
   invokeFunction: {
     method: 'POST',
     path: '/api/v1/functions/{id}/invoke',
@@ -556,6 +572,10 @@ export const operations = {
   listCreditTransactions: {
     method: 'GET',
     path: '/api/v1/credits/transactions',
+  },
+  listDataLakeFiles: {
+    method: 'GET',
+    path: '/api/v1/data-lakes/{id}/files',
   },
   listDataLakeProposals: {
     method: 'GET',
@@ -600,6 +620,10 @@ export const operations = {
   listImageModels: {
     method: 'GET',
     path: '/api/v1/image-models',
+  },
+  listInstalledApps: {
+    method: 'GET',
+    path: '/api/v1/installed-apps',
   },
   listModels: {
     method: 'GET',
@@ -680,6 +704,10 @@ export const operations = {
   listSessionFiles: {
     method: 'GET',
     path: '/api/v1/sessions/{id}/files',
+  },
+  listSessionInvites: {
+    method: 'GET',
+    path: '/api/v1/sessions/{id}/invites',
   },
   listSessionQuests: {
     method: 'GET',
@@ -809,6 +837,10 @@ export const operations = {
     method: 'POST',
     path: '/api/v1/skills/market/versions/{vid}/review',
   },
+  revokeInstalledApp: {
+    method: 'DELETE',
+    path: '/api/v1/installed-apps/{appId}',
+  },
   revokePublishedPageAgentPermission: {
     method: 'DELETE',
     path: '/api/v1/published-pages/{public_id}/agent-permission',
@@ -820,6 +852,10 @@ export const operations = {
   revokeRemoteDevice: {
     method: 'POST',
     path: '/api/v1/remote-hosts/devices/{deviceId}/revoke',
+  },
+  revokeSessionInvite: {
+    method: 'DELETE',
+    path: '/api/v1/sessions/{id}/invites/{invite_id}',
   },
   runFunctionTests: {
     method: 'POST',

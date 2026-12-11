@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { DATA_LAKE_STATUSES } from '../types/entities/DataLakeTypes';
 import { LAKE_ACCESS_REASONS, MAX_LAKE_FILE_TAG_NAME_LENGTH, MAX_TAXONOMY_TAGS } from '../constants/dataLakes';
 import { PaginationQuerySchema, paginatedResponseSchema } from './pagination';
+import { FileSummarySchema } from './publicFile';
 import { PUBLIC_LAKES_LIST_DESCRIPTION, PublicLakeScopeSchema } from './publicLakes';
 
 /**
@@ -142,6 +143,15 @@ export const DataLakeFileResponseSchema = z.object({
   error: z.string().nullable(),
 });
 export type DataLakeFileResponse = z.infer<typeof DataLakeFileResponseSchema>;
+
+/** A lake member in the list: the file summary (no download URL) plus its ingestion status. */
+export const DataLakeFileListItemSchema = FileSummarySchema.extend({
+  ingestion_status: z.enum(DATA_LAKE_FILE_INGESTION_STATUSES),
+});
+export type DataLakeFileListItem = z.infer<typeof DataLakeFileListItemSchema>;
+
+export const ListDataLakeFilesResponseSchema = paginatedResponseSchema(DataLakeFileListItemSchema);
+export type ListDataLakeFilesResponse = z.infer<typeof ListDataLakeFilesResponseSchema>;
 
 export const DataLakeFileMembershipResponseSchema = z.object({
   lake_id: z.string(),

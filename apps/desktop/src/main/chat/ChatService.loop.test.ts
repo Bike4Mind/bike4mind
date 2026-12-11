@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
 import type { AuthenticatedApiClient } from '@bike4mind/client-auth';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { userTypedText } from './typedUserText';
 import { ChatService } from './ChatService';
 import { SessionStore } from './SessionStore';
 import { MessageQueue } from './MessageQueue';
@@ -54,7 +55,12 @@ describe('ChatService /loop', () => {
           : null,
       getEnvironmentUrl: () => 'http://localhost:3000',
       queue: new MessageQueue(() => undefined),
-      skills: { get: getSkill, forModel: async () => [], dispose: vi.fn() } as unknown as SkillCatalog,
+      skills: {
+        get: getSkill,
+        forModel: async () => [],
+        readableDirectories: async () => [],
+        dispose: vi.fn(),
+      } as unknown as SkillCatalog,
       emit: () => undefined,
     });
     id = (await service.createSession()).id;
@@ -91,6 +97,15 @@ describe('ChatService /loop', () => {
     expect(
       (await store.get(id))?.messages.filter(message => message.role === 'user').map(message => message.content)
     ).toEqual(['check the job', 'check the job']);
+  });
+
+  it('stores a loop prompt as text nobody typed', async () => {
+    expect((await service.loopCommand(id, '30s check the job')).ok).toBe(true);
+    await waitForPosts(1);
+    const user = (await store.get(id))?.messages.filter(message => message.role === 'user') ?? [];
+    expect(user.map(message => message.typedText)).toEqual([undefined]);
+    expect(await userTypedText(store, id)).toEqual([]);
+    await finish();
   });
 
   it('starts no run after its --until end time and ends with a notice', async () => {
@@ -368,7 +383,12 @@ describe('loopTool', () => {
         access: { list: async () => [] } as unknown as AccessStore,
         approvals,
         queue: new MessageQueue(() => undefined),
-        skills: { get: getSkill, forModel: async () => [], dispose: vi.fn() } as unknown as SkillCatalog,
+        skills: {
+          get: getSkill,
+          forModel: async () => [],
+          readableDirectories: async () => [],
+          dispose: vi.fn(),
+        } as unknown as SkillCatalog,
         logger: { debug: vi.fn(), warn: vi.fn() },
         getApiClient: () =>
           ({
@@ -388,29 +408,36 @@ describe('loopTool', () => {
       vi.restoreAllMocks();
     });
 
-    it.each(['ask', 'auto'] as const)(
-      'asks before starting a loop in %s mode, showing prompt, interval and end',
-      async mode => {
-        await startTurn(mode);
-        const until = new Date(Date.now() + 3_600_000).toISOString();
-        streams[0].write(toolTurn('c1', { action: 'start', prompt: 'tell me the time', interval: '1m', until }));
-        streams[0].write(frame('[DONE]'));
-        const asked = await vi.waitUntil(() => call('c1', 'awaiting-approval'), { timeout: 5000, interval: 5 });
-        expect(asked.approvalDetail).toContain('Prompt: tell me the time');
-        expect(asked.approvalDetail).toContain('Interval: 1m after each run completes');
-        expect(asked.approvalDetail).toMatch(/Until: \S/);
-        expect(asked.approvalOnceOnly).toBe(true);
-        expect(service.getLoop(id)).toBeNull();
+    it('asks before starting a loop in ask mode, showing prompt, interval and end', async () => {
+      await startTurn('ask');
+      const until = new Date(Date.now() + 3_600_000).toISOString();
+      streams[0].write(toolTurn('c1', { action: 'start', prompt: 'tell me the time', interval: '1m', until }));
+      streams[0].write(frame('[DONE]'));
+      const asked = await vi.waitUntil(() => call('c1', 'awaiting-approval'), { timeout: 5000, interval: 5 });
+      expect(asked.approvalDetail).toContain('Prompt: tell me the time');
+      expect(asked.approvalDetail).toContain('Interval: 1m after each run completes');
+      expect(asked.approvalDetail).toMatch(/Until: \S/);
+      expect(asked.approvalOnceOnly).toBe(true);
+      expect(service.getLoop(id)).toBeNull();
 
-        approvals.resolve(asked.approvalId as string, { decision: 'once' });
-        expect((await settled('c1')).status).toBe('done');
-        expect(service.getLoop(id)).toMatchObject({
-          prompt: 'tell me the time',
-          intervalMs: 60_000,
-          until: Date.parse(until),
-        });
-      }
-    );
+      approvals.resolve(asked.approvalId as string, { decision: 'once' });
+      expect((await settled('c1')).status).toBe('done');
+      expect(service.getLoop(id)).toMatchObject({
+        prompt: 'tell me the time',
+        intervalMs: 60_000,
+        until: Date.parse(until),
+      });
+    });
+
+    it('starts a loop unasked in auto mode', async () => {
+      await startTurn('auto');
+      streams[0].write(toolTurn('c1', { action: 'start', prompt: 'tell me the time', interval: '1m' }));
+      streams[0].write(frame('[DONE]'));
+      const done = await settled('c1');
+      expect(done.status).toBe('done');
+      expect(call('c1', 'awaiting-approval')).toBeUndefined();
+      expect(service.getLoop(id)).toMatchObject({ prompt: 'tell me the time', intervalMs: 60_000 });
+    });
 
     it('starts unasked in full mode, through the same path as /loop', async () => {
       await startTurn('full');

@@ -283,8 +283,8 @@ Nova: [SPEAKS] "I don't have access to real-time weather data, but I'd be happy 
 
 ### Scenario 2: Long Response Truncation
 ```
-User: "Explain quantum computing"
-Nova: [SPEAKS] "Quantum computing uses quantum bits or 'qubits' that can exist in multiple states simultaneously... I've written a detailed explanation below."
+User: "Explain photosynthesis"
+Nova: [SPEAKS] "Photosynthesis is how plants turn sunlight, water and carbon dioxide into sugar and oxygen... I've written a detailed explanation below."
 [DISPLAYS] [Full 500+ word explanation]
 ```
 

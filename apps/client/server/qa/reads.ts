@@ -4,6 +4,7 @@ import {
   QA_FLAKY_THRESHOLD,
   QA_FLAKY_WINDOW,
   QA_MEDIA_RETENTION_DAYS,
+  QaMetricSchema,
   type IQaRun,
   type IQaTestResult,
   type QaArtifactKind,
@@ -72,6 +73,9 @@ export interface QaFacets {
   tenants: string[];
   envs: string[];
   branches: string[];
+  triggers: string[];
+  /** Metric kinds the product has ever reported, so the page can leave out charts that never apply. */
+  metricKinds: QaMetric['kind'][];
 }
 
 export interface QaRunSummary {
@@ -202,12 +206,15 @@ const normalizedStrings = (values: unknown[]): string[] =>
 
 const strings = (values: unknown[]): string[] => normalizedStrings(values).slice(0, 200);
 
+const METRIC_KINDS = QaMetricSchema.shape.kind.options;
+
 function runMatch(f: QaFilters): Record<string, unknown> {
   return {
     product: f.product,
     branch: f.branch,
     ...(f.tenant ? { tenant: f.tenant } : {}),
     ...(f.env ? { env: f.env } : {}),
+    ...(f.trigger ? { trigger: f.trigger } : {}),
   };
 }
 
@@ -232,13 +239,22 @@ function toSummary(run: LeanRun): QaRunSummary {
 
 export async function getQaFacets(product?: string): Promise<QaFacets> {
   const scope = product ? { product } : {};
-  const [products, tenants, envs, branches] = await Promise.all([
+  const [products, tenants, envs, branches, triggers, metricKinds] = await Promise.all([
     QaRun.distinct('product'),
     QaRun.distinct('tenant', scope),
     QaRun.distinct('env', scope),
     QaRun.distinct('branch', scope),
+    QaRun.distinct('trigger', scope),
+    QaRun.distinct('metrics.kind', scope),
   ]);
-  return { products: strings(products), tenants: strings(tenants), envs: strings(envs), branches: strings(branches) };
+  return {
+    products: strings(products),
+    tenants: strings(tenants),
+    envs: strings(envs),
+    branches: strings(branches),
+    triggers: strings(triggers),
+    metricKinds: METRIC_KINDS.filter(k => metricKinds.includes(k)),
+  };
 }
 
 export async function getQaOverview(f: QaFilters): Promise<QaOverview> {
@@ -251,10 +267,11 @@ export async function getQaOverview(f: QaFilters): Promise<QaOverview> {
   ]);
   const tiles = await Promise.all(
     latest.map(async ({ run }): Promise<QaTile> => {
+      // The streak follows the trigger filter, so it never counts runs the filtered list hides.
       const history =
         run.status === 'passed'
           ? []
-          : await QaRun.find(stateKeyFilter(run))
+          : await QaRun.find({ ...stateKeyFilter(run), ...(f.trigger ? { trigger: f.trigger } : {}) })
               .sort({ startedAt: -1 })
               .limit(STREAK_LOOKBACK)
               .select('status startedAt')

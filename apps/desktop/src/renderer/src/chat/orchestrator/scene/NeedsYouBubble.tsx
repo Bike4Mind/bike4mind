@@ -7,6 +7,7 @@ import { hostChat } from '../../../host/hostChat';
 import { refreshKeyOf, useSessionMessages } from '../AgentPeekDrawer';
 import type { AgentView } from '../roster';
 import { type BubblePlan, planForCall, planForQuestion } from './bubbleAnswer';
+import type { DialogueLook } from './dialogueTokens';
 import { ASK_STATE_LABEL, type AskOutcome } from './sceneAsk';
 
 const PROMPT_MAX = 70;
@@ -38,23 +39,30 @@ function waitIdOf(plan: BubblePlan): string | undefined {
 }
 
 // Pixel-sign buttons, drawn in the bubble's own ink so they read as part of it.
-const buttonSx = {
-  font: 'inherit',
-  fontSize: '0.92em',
-  lineHeight: 1.2,
-  px: '0.55em',
-  py: '0.2em',
-  border: '2px solid #2a1d10',
-  borderRadius: '4px',
-  cursor: 'pointer',
-  bgcolor: 'rgba(255, 250, 240, 0.94)',
-  color: '#2a1d10',
-  '&:hover': { bgcolor: '#fff7df' },
-  '&:focus-visible': { outline: '2px solid #2a1d10', outlineOffset: 2 },
-  '&:disabled': { opacity: 0.5, cursor: 'default' },
-} as const;
-
-const primarySx = { ...buttonSx, bgcolor: '#2a1d10', color: '#f5c542', '&:hover': { bgcolor: '#3d2a17' } } as const;
+const bubbleButtons = ({ bubble }: DialogueLook) => {
+  const buttonSx = {
+    font: 'inherit',
+    fontSize: '0.92em',
+    lineHeight: 1.2,
+    px: '0.55em',
+    py: '0.2em',
+    border: `2px solid ${bubble.border}`,
+    borderRadius: '4px',
+    cursor: 'pointer',
+    bgcolor: bubble.fill,
+    color: bubble.ink,
+    '&:hover': { bgcolor: bubble.hover },
+    '&:focus-visible': { outline: `2px solid ${bubble.border}`, outlineOffset: 2 },
+    '&:disabled': { opacity: 0.5, cursor: 'default' },
+  } as const;
+  const primarySx = {
+    ...buttonSx,
+    bgcolor: bubble.border,
+    color: '#f5c542',
+    '&:hover': { bgcolor: bubble.strong },
+  } as const;
+  return { buttonSx, primarySx };
+};
 
 /**
  * The zone's "needs you" bubble with the focused agent's answer in it: Approve / Deny for a call at
@@ -64,11 +72,13 @@ const primarySx = { ...buttonSx, bgcolor: '#2a1d10', color: '#f5c542', '&:hover'
  * notifications all clear with it (main/attention/needsYouMonitor.ts). Never offers "always allow".
  */
 export function NeedsYouBubble({
+  look,
   waiting,
   nameOf,
   onOpen,
   testId,
 }: {
+  look: DialogueLook;
   /** The zone's waiting agents, left to right. */
   waiting: readonly AgentView[];
   nameOf(agent: AgentView): string;
@@ -76,6 +86,7 @@ export function NeedsYouBubble({
   onOpen(id: string): void;
   testId: string;
 }) {
+  const { buttonSx } = bubbleButtons(look);
   const [focusedId, setFocusedId] = useState<string | undefined>(undefined);
   const index = Math.max(
     0,
@@ -97,9 +108,9 @@ export function NeedsYouBubble({
         px: '0.6em',
         py: '0.35em',
         borderRadius: '6px',
-        border: '2px solid #2a1d10',
+        border: `2px solid ${look.bubble.border}`,
         bgcolor: '#f5c542',
-        color: '#2a1d10',
+        color: look.bubble.ink,
         fontSize: 'clamp(10px, 2.2cqh, 14px)',
         lineHeight: 1.2,
         pointerEvents: 'auto',
@@ -123,6 +134,7 @@ export function NeedsYouBubble({
       {/* Keyed on the agent so a half-sent answer never carries over to the next one in the cycle. */}
       <AgentAnswer
         key={agent.id}
+        look={look}
         agent={agent}
         name={nameOf(agent)}
         named={waiting.length > 1}
@@ -134,12 +146,14 @@ export function NeedsYouBubble({
 }
 
 function AgentAnswer({
+  look,
   agent,
   name,
   named,
   onOpen,
   testId,
 }: {
+  look: DialogueLook;
   agent: AgentView;
   name: string;
   /** Several agents share the bubble, so say which one this answer goes to. */
@@ -147,6 +161,7 @@ function AgentAnswer({
   onOpen(id: string): void;
   testId: string;
 }) {
+  const { buttonSx, primarySx } = bubbleButtons(look);
   const plan = usePlan(agent);
   // Ids of the waits already answered (or in flight). One agent can hold several waits at once, so
   // this is per wait, not a single flag: the next wait stays answerable, and the one just answered

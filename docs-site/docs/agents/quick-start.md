@@ -73,7 +73,7 @@ Set up @mention triggers:
 ### Quick Test
 1. Save your agent
 2. Start a new conversation
-3. Type: `@research Can you help me understand quantum computing?`
+3. Type: `@research Can you help me understand photosynthesis?`
 4. Your agent should be automatically attached and will respond with its unique personality!
 
 ## Step 3: Advanced Features

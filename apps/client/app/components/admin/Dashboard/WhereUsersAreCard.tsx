@@ -6,7 +6,7 @@ import { formatCount, formatPercent } from '../Analytics/analyticsFormat';
 import { CountryMap } from '../Analytics/ByCountry/CountryMap';
 import { countryName, formatSignedCount } from '../Analytics/ByCountry/countryFormat';
 import { ANALYTICS_BY_COUNTRY_ANCHOR } from '../Analytics/analyticsTabSearch';
-import { ADMIN_ANALYTICS_TAB_SLUG, adminSearchForTab, type AdminSearch } from '../adminTabParams';
+import { ADMIN_ANALYTICS_TAB_SLUG, adminSearchForTab, usersCountrySearch, type AdminSearch } from '../adminTabParams';
 import type { DashboardRange } from './dashboardRange';
 import { countryValues, MIN_MAP_KNOWN_SHARE, shouldShowCountryMap, topCountries } from './whereUsersAre';
 
@@ -24,7 +24,15 @@ const COLUMNS: DataColumn<CountryRow>[] = [
   },
 ];
 
-function CardBody({ data, onRetry }: { data: AnalyticsByCountry; onRetry: () => void }) {
+function CardBody({
+  data,
+  onRetry,
+  onSelectCountry,
+}: {
+  data: AnalyticsByCountry;
+  onRetry: () => void;
+  onSelectCountry: (country: string) => void;
+}) {
   if (data.total === null) {
     return (
       <Typography level="body-sm" sx={{ color: 'admin.inkMuted' }} data-testid="admin-dashboard-countries-missing">
@@ -45,6 +53,7 @@ function CardBody({ data, onRetry }: { data: AnalyticsByCountry; onRetry: () => 
             label="Active users by country"
             formatValue={formatCount}
             testId="admin-dashboard-countries-map"
+            onSelectCountry={onSelectCountry}
           />
         </Box>
       ) : (
@@ -61,6 +70,8 @@ function CardBody({ data, onRetry }: { data: AnalyticsByCountry; onRetry: () => 
         minWidth="16rem"
         empty="No known countries yet."
         onRetry={onRetry}
+        onRowActivate={row => onSelectCountry(row.country)}
+        rowTestId={row => `admin-dashboard-countries-row-${row.country}`}
         testId="admin-dashboard-countries-table"
       />
       <Typography level="body-sm" sx={{ color: 'admin.inkMuted' }} data-testid="admin-dashboard-countries-unknown">
@@ -85,6 +96,11 @@ export function WhereUsersAreCard({
       search: (previous: AdminSearch) => ({ ...adminSearchForTab(previous, ADMIN_ANALYTICS_TAB_SLUG), range }),
       hash: ANALYTICS_BY_COUNTRY_ANCHOR,
     });
+  const openCountry = (country: string) =>
+    void navigate({
+      to: '/admin',
+      search: (previous: AdminSearch) => usersCountrySearch(previous, country),
+    });
 
   let body;
   if (byCountry.isLoading) body = <LoadingState label="Loading countries" />;
@@ -99,7 +115,8 @@ export function WhereUsersAreCard({
         </Button>
       </Stack>
     );
-  } else body = <CardBody data={byCountry.data} onRetry={() => void byCountry.refetch()} />;
+  } else
+    body = <CardBody data={byCountry.data} onRetry={() => void byCountry.refetch()} onSelectCountry={openCountry} />;
 
   return (
     <SectionCard

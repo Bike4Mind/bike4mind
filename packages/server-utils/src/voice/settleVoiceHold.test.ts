@@ -20,6 +20,19 @@ const {
   logInfo: vi.fn(),
   logError: vi.fn(),
 }));
+const { findSpendState, incrementSpend } = vi.hoisted(() => ({
+  findSpendState: vi.fn(),
+  incrementSpend: vi.fn(),
+}));
+vi.mock('../billing/keySpendMeter', () => ({
+  keySpendMeterDb: {
+    userApiKeys: { findSpendState, incrementSpend },
+    oauthGrants: {
+      findSpendState: vi.fn().mockResolvedValue(null),
+      incrementMonthlySpend: vi.fn().mockResolvedValue(undefined),
+    },
+  },
+}));
 vi.mock('@bike4mind/db-core', () => ({
   withTransaction: async <T>(fn: () => Promise<T>): Promise<T> => fn(),
 }));
@@ -79,6 +92,57 @@ describe('settleVoiceHold', () => {
     incrementCredits.mockResolvedValue(undefined);
     createTransaction.mockImplementation(async (_type: string, row: object) => ({ id: 'tx', ...row }));
     recordUsageEvent.mockResolvedValue(null);
+    findSpendState.mockResolvedValue(null);
+    incrementSpend.mockResolvedValue(undefined);
+  });
+
+  describe('per-key spend meter', () => {
+    const PERIOD = /^\d{4}-\d{2}$/;
+
+    it('meters the unrecorded settlement charge onto the claimed key', async () => {
+      claimVoiceHold.mockResolvedValue({ billedCredits: null, payerId: 'payer', apiKeyId: 'key-1' });
+
+      const result = await settleVoiceHold({ ...HOLD, voiceConnectedAt: at(0) }, at(60), 'end');
+
+      expect(result).toMatchObject({ settled: true, chargedCredits: 120 });
+      expect(incrementSpend).toHaveBeenCalledTimes(1);
+      expect(incrementSpend).toHaveBeenCalledWith('key-1', 120, expect.stringMatching(PERIOD));
+    });
+
+    it('meters only the part realtime responses did not already record', async () => {
+      claimVoiceHold.mockResolvedValue({ billedCredits: 100, apiKeyId: 'key-1' });
+
+      const result = await settleVoiceHold({ ...HOLD, voiceConnectedAt: at(0) }, at(60), 'end');
+
+      expect(result).toMatchObject({ settled: true, chargedCredits: 600 });
+      expect(incrementSpend).toHaveBeenCalledWith('key-1', 500, expect.stringMatching(PERIOD));
+    });
+
+    it('meters nothing when the claim is lost', async () => {
+      claimVoiceHold.mockResolvedValue(null);
+
+      const result = await settleVoiceHold({ ...HOLD, voiceConnectedAt: at(0) }, at(60), 'end');
+
+      expect(result).toEqual({ settled: false });
+      expect(incrementSpend).not.toHaveBeenCalled();
+    });
+
+    it('meters nothing when no new usage was recorded', async () => {
+      claimVoiceHold.mockResolvedValue({ billedCredits: null, apiKeyId: 'key-1' });
+
+      await settleVoiceHold(HOLD, at(60), 'end');
+
+      expect(incrementSpend).not.toHaveBeenCalled();
+    });
+
+    it('does not fail a committed settlement when the meter write throws', async () => {
+      claimVoiceHold.mockResolvedValue({ billedCredits: null, apiKeyId: 'key-1' });
+      incrementSpend.mockRejectedValue(new Error('mongo down'));
+
+      await expect(settleVoiceHold({ ...HOLD, voiceConnectedAt: at(0) }, at(60), 'end')).resolves.toMatchObject({
+        settled: true,
+      });
+    });
   });
 
   describe('agent call usage event', () => {

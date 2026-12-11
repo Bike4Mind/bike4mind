@@ -2,6 +2,20 @@ import { accessSync, constants } from 'node:fs';
 import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { homedir, platform, tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
+import { claudeConfigDirectory } from '../skills/claudeConfigDirectory';
+import {
+  CLAUDE_FOLDER_NAME,
+  configFolderPlaces,
+  configFolders,
+  homePlaces,
+  isProjectSettingsPath,
+  MANAGED_FOLDERS,
+  projectSettingsNamePrefix,
+  type PlaceKind,
+  type ProtectedPlace,
+} from '../permissions/protectedPlaces';
+import { newDenialTag, tagDenyRules } from './sandboxDenials';
+import type { SandboxNetworkLaunch } from './sandboxNetwork';
 import { guardForm, guardFormWithin, withDriveSpellings, withRealPath } from './paths';
 
 const SANDBOX_EXEC = '/usr/bin/sandbox-exec';
@@ -28,7 +42,8 @@ interface Guard {
   prefix?: boolean;
 }
 
-const GUARDS: readonly Guard[] = [
+/** Secret stores outside Claude's folders, which no tool may read or write. */
+const SECRET_GUARDS: readonly Guard[] = [
   { path: '~/.ssh', readable: false, reason: CREDENTIALS },
   { path: '~/.aws', readable: false, reason: CREDENTIALS },
   { path: '~/.gnupg', readable: false, reason: CREDENTIALS },
@@ -36,29 +51,41 @@ const GUARDS: readonly Guard[] = [
   { path: '~/.bike4mind', readable: false, reason: CREDENTIALS },
   { path: '~/Library/Keychains', readable: false, reason: CREDENTIALS },
   { path: '/etc/shadow', readable: false, reason: CREDENTIALS },
-  { path: '~/.claude/.credentials.json', readable: false, reason: CREDENTIALS },
-  // Account data and MCP server configs, whose `env` holds API keys.
-  { path: '~/.claude.json', prefix: true, readable: false, reason: CREDENTIALS },
-  { path: '~/.claude/sessions', readable: false, reason: CREDENTIALS },
-  { path: '~/.claude/daemon', prefix: true, readable: false, reason: CREDENTIALS },
-  // Unreadable as well as unwritable: its `env` is where API keys and exporter auth headers go.
-  { path: '~/.claude/settings', prefix: true, readable: false, reason: SETTINGS },
-  { path: '~/.claude/remote-settings', prefix: true, readable: true, reason: SETTINGS },
-  { path: '~/.claude/policy-limits', prefix: true, readable: true, reason: SETTINGS },
-  { path: '/Library/Application Support/ClaudeCode', readable: true, reason: SETTINGS },
-  { path: '/etc/claude-code', readable: true, reason: SETTINGS },
-  { path: '~/.claude/hooks', readable: true, reason: EXECUTED },
-  { path: '~/.claude/plugins', readable: true, reason: EXECUTED },
-  { path: '~/.claude/statusline', prefix: true, readable: true, reason: EXECUTED },
-  { path: '~/.claude/projects', readable: true, reason: HISTORY },
 ];
 
-/**
- * Project settings, in any shared repo as well as the user's own: their permission rules and
- * hooks are as much a grant as ~/.claude/settings.json. The two spellings must stay in sync.
- */
-const CLAUDE_SETTINGS = /[\\/]\.claude[\\/]settings[^\\/]*$/;
-const CLAUDE_SETTINGS_PROFILE = '#"/\\.claude/settings[^/]*$"';
+const REASONS: Readonly<Record<PlaceKind, string>> = {
+  credentials: CREDENTIALS,
+  permissions: SETTINGS,
+  code: EXECUTED,
+  instructions: HISTORY,
+};
+
+/** What a place of the protected-places table is as a guard: a subpath, or a prefix for a name that has siblings. */
+function guardOf(place: ProtectedPlace, base: string): Guard | null {
+  if ('otherFiles' in place.name) return null;
+  const path = 'whole' in place.name ? base : join(base, 'exact' in place.name ? place.name.exact : place.name.prefix);
+  return {
+    path,
+    readable: place.readable,
+    reason: REASONS[place.kind],
+    ...('prefix' in place.name ? { prefix: true } : {}),
+  };
+}
+
+/** The guards the file tools refuse whatever was granted: the table's entries flagged for them, in each config folder. */
+function tableGuards(home: string): Guard[] {
+  const folders = configFolders(home);
+  const guardsOf = (places: readonly ProtectedPlace[], bases: readonly string[]): Guard[] =>
+    places
+      .filter(place => place.refusedByFileTools)
+      .flatMap(place => bases.map(base => guardOf(place, base)))
+      .filter((guard): guard is Guard => guard !== null);
+  return [
+    ...guardsOf(configFolderPlaces(), folders),
+    ...guardsOf(homePlaces(), [home]),
+    ...MANAGED_FOLDERS.map(path => ({ path, readable: true, reason: SETTINGS })),
+  ];
+}
 
 /**
  * Character devices a command must be able to write to.
@@ -86,23 +113,105 @@ export interface SandboxedCommand {
   processTag?: string;
   /** Variables the launch needs in the child's environment, merged in by `commandEnv`. */
   env?: Readonly<Record<string, string>>;
+  /** Git config entries `commandEnv` appends to the environment's own `GIT_CONFIG_*` entries. */
+  gitConfig?: readonly (readonly [key: string, value: string])[];
   /** Set when the command runs in this WSL distro through wsl.exe. */
   wslDistro?: string;
   /** Set when the command runs under the Seatbelt profile (sandbox.ts). */
   sandboxed?: true;
+  /** With `sandboxed`: the tag the profile's deny rules report under (sandboxDenials.ts). */
+  denialTag?: string;
   /** Removes the generated profile. Always call it, including on failure. */
   cleanup(): Promise<void>;
 }
 
-let expanded: { home: string; guards: readonly Guard[] } | null = null;
+let expanded: { key: string; guards: readonly Guard[] } | null = null;
 
-/** Expanded once per home folder; tests point HOME somewhere else per run. */
+/** Expanded once per home folder and config folder; tests point HOME somewhere else per run. */
 function guards(): readonly Guard[] {
   const home = homedir();
-  if (expanded?.home !== home) {
-    expanded = { home, guards: GUARDS.map(guard => ({ ...guard, path: expandHome(guard.path) })) };
+  const key = `${home}\0${claudeConfigDirectory(process.env, home)}`;
+  if (expanded?.key !== key) {
+    expanded = {
+      key,
+      guards: [...SECRET_GUARDS.map(guard => ({ ...guard, path: expandHome(guard.path) })), ...tableGuards(home)],
+    };
   }
   return expanded.guards;
+}
+
+/**
+ * Seatbelt rules for every place of the protected-places table in each Claude config folder and in the home
+ * folder, so both profiles deny exactly the table: `reads` also denies reading the unreadable places. A file
+ * directly in a config folder is matched by its vnode type, as a folder directly in it is working state; the
+ * folder itself may not be unlinked, renamed or replaced by a link. `engine` leaves the entries flagged `engineState`
+ * writable: what an agent CLI keeps in the folder in normal operation.
+ */
+function protectedPlaceRules(reads: boolean, engine = false): string[] {
+  const home = homedir();
+  const lines: string[] = [];
+  const entry = (place: ProtectedPlace, base: string): void => {
+    if (engine && place.engineState) return;
+    for (const path of withRealPath(base)) {
+      const folder = caselessRegexLiteral(path);
+      if ('otherFiles' in place.name) {
+        for (const type of ['REGULAR-FILE', 'SYMLINK']) {
+          lines.push(`(deny file-write* (require-all (regex #"^${folder}/[^/]+$") (vnode-type ${type})))`);
+        }
+        continue;
+      }
+      const operations = reads && !place.readable ? 'file-read* file-write*' : 'file-write*';
+      if ('whole' in place.name) {
+        lines.push(`(deny ${operations} (regex #"^${folder}(/|$)"))`);
+        continue;
+      }
+      const name = caselessRegexLiteral('exact' in place.name ? place.name.exact : place.name.prefix);
+      const end = 'prefix' in place.name ? '' : '(/|$)';
+      lines.push(`(deny ${operations} (regex #"^${folder}/${name}${end}"))`);
+    }
+  };
+  for (const folder of configFolders(home)) {
+    for (const place of configFolderPlaces()) entry(place, folder);
+    for (const path of withRealPath(folder)) {
+      lines.push(`(deny file-write-unlink (regex #"^${caselessRegexLiteral(path)}$"))`);
+    }
+  }
+  for (const place of homePlaces()) entry(place, home);
+  for (const folder of MANAGED_FOLDERS) {
+    for (const path of withRealPath(folder)) {
+      lines.push(`(deny file-write* (regex #"^${caselessRegexLiteral(path)}(/|$)"))`);
+    }
+  }
+  return lines;
+}
+
+/** The names under which any folder's `.claude` may not be linked or unlinked, and a project's settings written. */
+function claudeFolderRules(): string[] {
+  const claude = caselessRegexLiteral(CLAUDE_FOLDER_NAME);
+  return [
+    `(deny file-write* (regex #"/${claude}/${caselessRegexLiteral(projectSettingsNamePrefix())}[^/]*$"))`,
+    // A `.claude` symlink, or a project config folder renamed away and back, would carry settings past the
+    // regex above, which only ever sees the resolved path.
+    `(deny file-write-create (require-all (regex #"/${claude}$") (vnode-type SYMLINK)))`,
+    `(deny file-write-unlink (regex #"/${claude}$"))`,
+  ];
+}
+
+const protectedWrites = new Set<string>();
+
+/**
+ * Names a file whose writes both profiles deny, whatever folders a command was granted: the sandbox network
+ * allowlist (SandboxNetworkStore), which only the main process may change. The prefix match also covers the
+ * temporary sibling an atomic write uses.
+ */
+export function registerProtectedWrite(path: string): void {
+  protectedWrites.add(path);
+}
+
+function protectedWriteRules(): string[] {
+  return [...protectedWrites]
+    .flatMap(withRealPath)
+    .map(path => `(deny file-write* (prefix "${escapeProfilePath(path)}"))`);
 }
 
 /** The secret stores, home-expanded: what no tool may read, let alone write. */
@@ -158,7 +267,7 @@ export function protectionFor(
       }
     }
   }
-  if (access === 'write' && folded.some(candidate => CLAUDE_SETTINGS.test(candidate))) return SETTINGS;
+  if (access === 'write' && folded.some(candidate => isProjectSettingsPath(candidate))) return SETTINGS;
   return undefined;
 }
 
@@ -182,6 +291,17 @@ export function sandboxAvailable(): boolean {
  */
 function escapeProfilePath(value: string): string {
   return value.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+}
+
+/** `value` as `profileRegexLiteral` writes it, with every letter matching either case: the file system ignores case. */
+export function caselessRegexLiteral(value: string): string {
+  return [...value]
+    .map(character =>
+      /[a-z]/i.test(character)
+        ? `[${character.toLowerCase()}${character.toUpperCase()}]`
+        : profileRegexLiteral(character)
+    )
+    .join('');
 }
 
 /**
@@ -288,16 +408,7 @@ export function buildProfile(
     lines.push(`(deny file-write* (regex #"${gitControl(`^${profileRegexLiteral(folder)}`)}"))`);
   }
 
-  lines.push(
-    `(deny file-write* (regex ${CLAUDE_SETTINGS_PROFILE}))`,
-    // A `.claude` symlink, or a project config folder renamed away and back, would carry settings past the
-    // regex above, which only ever sees the resolved path.
-    '(deny file-write-create (require-all (regex #"/\\.claude$") (vnode-type SYMLINK)))',
-    '(deny file-write-unlink (regex #"/\\.claude$"))',
-    ...withRealPath(expandHome('~/.claude')).map(
-      path => `(deny file-write-unlink (literal "${escapeProfilePath(path)}"))`
-    )
-  );
+  lines.push(...claudeFolderRules());
   for (const guard of guards()) {
     const operations = guard.readable ? 'file-write*' : 'file-read* file-write*';
     const filter = guard.prefix ? 'prefix' : 'subpath';
@@ -305,6 +416,7 @@ export function buildProfile(
       lines.push(`(deny ${operations} (${filter} "${escapeProfilePath(path)}"))`);
     }
   }
+  lines.push(...protectedPlaceRules(true));
   for (const denied of alwaysDenied.flatMap(withRealPath)) {
     lines.push(`(deny file-read* file-write* (subpath "${escapeProfilePath(denied)}"))`);
   }
@@ -319,7 +431,51 @@ export function buildProfile(
     lines.push(`(deny file-write-unlink (literal "${escapeProfilePath(ancestor)}"))`);
   }
 
+  lines.push(...protectedWriteRules());
   return `${lines.join('\n')}\n`;
+}
+
+/**
+ * The profile for a command that runs outside the full sandbox: everything is allowed except writing the
+ * protected locations (`alwaysDenied`: Desktop's own data) and every place of the protected-places table. No
+ * read, network or folder limits, so tools behave as they do unconfined. Seatbelt resolves each path as the
+ * command runs, so a path built at run time is denied the same as one written out. Both profiles take their
+ * Claude places from `protectedPlaceRules`.
+ */
+export function buildProtectedOnlyProfile(alwaysDenied: readonly string[], variant: GuardVariant = 'default'): string {
+  const lines = ['(version 1)', '(allow default)', '', ...protectedPlaceRules(false, variant === 'engine')];
+  for (const denied of alwaysDenied.flatMap(withRealPath)) {
+    lines.push(`(deny file-write* (subpath "${escapeProfilePath(denied)}"))`);
+  }
+  lines.push(...claudeFolderRules());
+  // A path rule follows the name, not the folder: renaming a protected path's parent would carry it out.
+  for (const ancestor of new Set(alwaysDenied.flatMap(withRealPath).flatMap(ancestorsOf))) {
+    lines.push(`(deny file-write-unlink (literal "${escapeProfilePath(ancestor)}"))`);
+  }
+  lines.push(...protectedWriteRules());
+  return `${lines.join('\n')}\n`;
+}
+
+/**
+ * Which protected-paths profile: `default` denies every place of the table; `engine` leaves the `engineState` ones
+ * writable, for a command that only runs an agent CLI (sandboxRouting.ts `agentCliOnly`).
+ */
+export type GuardVariant = 'default' | 'engine';
+
+/** Wrap `command` in the protected-locations-only profile (buildProtectedOnlyProfile). */
+export async function protectedOnlyCommand(
+  command: string,
+  alwaysDenied: readonly string[],
+  variant: GuardVariant = 'default'
+): Promise<SandboxedCommand> {
+  const directory = await mkdtemp(join(tmpdir(), 'b4m-desktop-guard-'));
+  const profilePath = join(directory, 'profile.sb');
+  await writeFile(profilePath, buildProtectedOnlyProfile(alwaysDenied, variant), { encoding: 'utf8', mode: 0o600 });
+  return {
+    executable: SANDBOX_EXEC,
+    args: ['-f', profilePath, '/bin/bash', '-c', command],
+    cleanup: () => rm(directory, { recursive: true, force: true }).catch(() => undefined),
+  };
 }
 
 /**
@@ -333,12 +489,15 @@ export function buildProfile(
 export async function sandboxCommand(
   command: string,
   writableRoots: readonly string[],
-  alwaysDenied: readonly string[]
+  alwaysDenied: readonly string[],
+  /** Set only for a call routed through the sandbox proxy (sandboxNetwork.ts); the profile is the same either way. */
+  network?: SandboxNetworkLaunch
 ): Promise<SandboxedCommand> {
   const directory = await mkdtemp(join(tmpdir(), 'b4m-desktop-sandbox-'));
   const profilePath = join(directory, 'profile.sb');
   const git = await gitDirectories(writableRoots);
-  await writeFile(profilePath, buildProfile(writableRoots, alwaysDenied, git, directory), {
+  const denialTag = newDenialTag();
+  await writeFile(profilePath, tagDenyRules(buildProfile(writableRoots, alwaysDenied, git, directory), denialTag), {
     encoding: 'utf8',
     mode: 0o600,
   });
@@ -349,6 +508,8 @@ export async function sandboxCommand(
     // nothing here can be re-split or re-expanded on the way.
     args: ['-f', profilePath, '/bin/bash', '-c', command],
     sandboxed: true,
+    denialTag,
+    ...(network ? { env: network.env, gitConfig: network.gitConfig } : {}),
     cleanup: () => rm(directory, { recursive: true, force: true }).catch(() => undefined),
   };
 }

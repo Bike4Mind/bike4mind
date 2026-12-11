@@ -1,5 +1,7 @@
 package com.bike4mind.app.ui
 
+import com.bike4mind.client.B4MClientJson
+import com.bike4mind.client.models.GetClientConfigResponse200
 import com.bike4mind.kit.artifacts.ArtifactError
 import com.bike4mind.kit.networking.ApiException
 import com.bike4mind.kit.sessions.SessionPage
@@ -106,4 +108,36 @@ class SessionListViewModelTest {
         advanceUntilIdle()
         assertFalse(model.state.value.loadError!!.isRetryable)
     }
+
+    @Test
+    fun theLakesEntryFollowsTheDataLakesFeature() = runTest {
+        fun gated(dataLakes: Boolean?): Boolean {
+            val model = SessionListViewModel(
+                listPage = { SessionPage(emptyList(), null) },
+                clientConfig = { dataLakes?.let { config(it) } ?: throw IOException("offline") },
+                scope = this,
+            )
+            advanceUntilIdle()
+            return model.state.value.lakesEnabled
+        }
+        assertTrue(gated(true))
+        assertFalse(gated(false))
+        assertFalse(gated(null))
+    }
+
+    private fun config(dataLakes: Boolean): GetClientConfigResponse200 = B4MClientJson.decodeFromString(
+        GetClientConfigResponse200.serializer(),
+        """
+        {
+          "server": { "status": "ok", "app_url": "https://app.example.test", "support_email": null },
+          "features": {
+            "agents": true, "agent_mode": true, "artifacts": true, "data_lakes": $dataLakes, "deep_research": false,
+            "knowledge_base_search": true, "mcp_server": false, "custom_mcp_connectors": false, "mementos": true,
+            "quest_master": false, "rapid_reply": true, "research_engine": false, "team_plan": false, "voice_sessions": false
+          },
+          "limits": { "max_upload_size_mb": 30, "credits_enforced": true, "low_credits_threshold": 1000 },
+          "models": { "default_id": "m1", "recommended_ids": [], "available": [] }
+        }
+        """.trimIndent(),
+    )
 }

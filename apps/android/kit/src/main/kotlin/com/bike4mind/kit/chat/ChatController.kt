@@ -250,7 +250,8 @@ class ChatController(
             prompt = prompt,
             reply = if (questId == null) UNTRACKED_RUN_REPLY else null,
             status = if (questId == null) QuestStatus.DONE else QuestStatus.PENDING,
-            type = null,
+            // A client-side notice, not a reply: "system" keeps it out of Copy/Share (Quest.shareableReply).
+            type = if (questId == null) "system" else null,
             errorCode = null,
         )
     }

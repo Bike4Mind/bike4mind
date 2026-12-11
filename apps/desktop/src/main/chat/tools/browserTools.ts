@@ -1,6 +1,7 @@
 import { MAX_BROWSER_TABS } from '@shared/browserTabs';
 import { isLocalUrl, normalizeUrl } from '@shared/browserUrl';
 import type { ScrollTarget } from '../browser/pageScripts';
+import { userNamesSite } from './siteNames';
 import type { ApprovalPrompt, BrowserContext, BrowserPage, BrowserTabInfo, ToolContext, ToolDefinition } from './types';
 import { capOutput, requireString } from './types';
 
@@ -62,8 +63,13 @@ function onUserSession(context: ToolContext, url: string): boolean {
   return !!url && !isLocalUrl(url) && (context.browser?.usesImportedCookies(url) ?? false);
 }
 
-/** Added to an approval the user has to answer themselves, whatever mode they set. */
-const AS_THE_USER = { askInAuto: true, askInFull: true, effects: ['consent'] } as const;
+/** Acting as the user on a signed-in site: Approve for me and Ask mode ask (once per site per chat); Full access runs. */
+const AS_THE_USER = {
+  askInAuto: true,
+  reasonCodes: ['signed-in-site'],
+  stopCodes: { auto: ['signed-in-site'], full: [] },
+  effects: ['identity'],
+} as const;
 
 function originOf(url: string): string {
   try {
@@ -73,11 +79,19 @@ function originOf(url: string): string {
   }
 }
 
-/** Opening a signed-in site: the one card for it, shared by browser_navigate and a new tab. */
-function readAsYouApproval(url: string, verb: string): ApprovalPrompt {
+/**
+ * Opening a signed-in site: the one card for it, shared by browser_navigate and a new tab. It always
+ * reports the ask; when the user's own messages name the site it also carries the host, and Approve for
+ * me (ChatService.awaitApproval) is what waives the card for it.
+ */
+async function readAsYouApproval(context: ToolContext, url: string, verb: string): Promise<ApprovalPrompt> {
+  const { origin, hostname } = new URL(url);
+  const named = userNamesSite((await context.userText?.()) ?? [], origin);
   return {
-    detail: `${verb} ${url} as your signed-in ${new URL(url).hostname} session`,
-    key: `browser-open-as-you:${new URL(url).origin}`,
+    detail: `${verb} ${url} as your signed-in ${hostname} session`,
+    key: `browser-open-as-you:${origin}`,
+    reasons: [`${hostname} is a site you are signed in to, so this acts as you there.`],
+    ...(named ? { namedSite: hostname } : {}),
     ...AS_THE_USER,
   };
 }
@@ -135,7 +149,8 @@ function withheldFrame(page: BrowserPage, url: string): string {
 /** Reading the open page as the signed-in user is asked about as opening it would have been. */
 const gatedRead: Pick<ToolDefinition, 'needsApproval' | 'approval'> = {
   needsApproval: async (_input, context) => !mayRead(context, (await requireBrowser(context).page()).currentUrl()),
-  approval: async (_input, context) => readAsYouApproval((await requireBrowser(context).page()).currentUrl(), 'Read'),
+  approval: async (_input, context) =>
+    readAsYouApproval(context, (await requireBrowser(context).page()).currentUrl(), 'Read'),
 };
 
 async function actionApproval(
@@ -146,7 +161,7 @@ async function actionApproval(
   const current = (await requireBrowser(context).page()).currentUrl();
   const origin = new URL(current).origin;
   const target = typeof input.ref === 'string' ? ` (element ${input.ref})` : '';
-  if (!mayRead(context, current)) return readAsYouApproval(current, verb);
+  if (!mayRead(context, current)) return readAsYouApproval(context, current, verb);
   return { detail: `${verb} on ${origin}${target}`, key: `browser-act:${origin}` };
 }
 
@@ -165,7 +180,7 @@ const gatedScript: Pick<ToolDefinition, 'needsApproval' | 'approval'> = {
   needsApproval: (_input, context) => actionNeedsApproval(context),
   async approval(_input, context) {
     const current = (await requireBrowser(context).page()).currentUrl();
-    if (!mayRead(context, current)) return readAsYouApproval(current, 'Run a script');
+    if (!mayRead(context, current)) return readAsYouApproval(context, current, 'Run a script');
     const origin = new URL(current).origin;
     return {
       detail: `Run a script on ${origin}, with that site's cookies`,
@@ -256,9 +271,9 @@ export const browserNavigate: ToolDefinition = {
     const url = normalizeUrl(requireString(input, 'url'));
     return !isLocalUrl(url) || onUserSession(context, url);
   },
-  approval(input, context) {
+  async approval(input, context) {
     const url = normalizeUrl(requireString(input, 'url'));
-    if (onUserSession(context, url)) return readAsYouApproval(url, 'Open');
+    if (onUserSession(context, url)) return readAsYouApproval(context, url, 'Open');
     return { detail: `Open ${url}`, key: `browser-open:${new URL(url).origin}` };
   },
   async run(input, context) {
@@ -345,8 +360,8 @@ export const browserTabs: ToolDefinition = {
     if (action !== 'new' || !newTabUrl(input)) return false;
     return browserNavigate.needsApproval!({ url: newTabUrl(input) }, context);
   },
-  approval(input, context) {
-    if (tabAction(input) === 'select') return readAsYouApproval(selectedTabUrl(input, context), 'Switch to');
+  async approval(input, context) {
+    if (tabAction(input) === 'select') return readAsYouApproval(context, selectedTabUrl(input, context), 'Switch to');
     return browserNavigate.approval!({ url: newTabUrl(input) }, context);
   },
   async run(input, context) {

@@ -7,7 +7,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { Logger } from '@bike4mind/observability';
 import type { Request } from 'express';
-import { BadRequestError, CreditHolderType, getQuestErrorCode } from '@bike4mind/common';
+import { BadRequestError, CreditHolderType, getQuestErrorCode, monthlySpendPeriod } from '@bike4mind/common';
 
 const {
   mockSemanticSearch,
@@ -19,6 +19,7 @@ const {
   mockRecordOperationalUsage,
   mockIsCurrentOrgMember,
   mockFindActiveFreeze,
+  mockKeySpend,
 } = vi.hoisted(() => ({
   mockSemanticSearch: vi.fn(),
   mockGetEffectiveLLMApiKeys: vi.fn(),
@@ -29,7 +30,12 @@ const {
   mockRecordOperationalUsage: vi.fn(),
   mockIsCurrentOrgMember: vi.fn(),
   mockFindActiveFreeze: vi.fn(),
+  mockKeySpend: {
+    userApiKeys: { findSpendState: vi.fn(), incrementSpend: vi.fn() },
+    oauthGrants: { findSpendState: vi.fn(), incrementMonthlySpend: vi.fn() },
+  },
 }));
+vi.mock('@bike4mind/server-utils/billing/keySpendMeter', () => ({ keySpendMeterDb: mockKeySpend }));
 
 vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', async importOriginal => {
   const root = await import('@bike4mind/database');
@@ -130,6 +136,8 @@ beforeEach(() => {
   mockBillingEnabled.mockResolvedValue(false);
   mockIsCurrentOrgMember.mockReturnValue(true);
   mockFindActiveFreeze.mockResolvedValue(null);
+  mockKeySpend.userApiKeys.findSpendState.mockResolvedValue(null);
+  mockKeySpend.oauthGrants.findSpendState.mockResolvedValue(null);
 });
 
 describe('runLakeSemanticSearch', () => {
@@ -191,6 +199,58 @@ describe('runLakeSemanticSearch billing owner and source', () => {
     mockUserFindById.mockResolvedValue(USER);
     mockOrgFindById.mockResolvedValue(KEY_ORG);
     mockFindAccessibleById.mockResolvedValue(SEAT_ORG);
+  });
+
+  describe('monthly key spend cap', () => {
+    const keyReq = apiKeyReq({ keyId: 'key-1', billingOwnerType: CreditHolderType.User });
+    const keyState = (monthlySpendCap: number | undefined, spent: number) => ({
+      name: 'search key',
+      userId: 'u1',
+      monthlySpendCap,
+      monthSpend: { period: monthlySpendPeriod(new Date()), credits: spent },
+    });
+
+    it('refuses a key at its cap with spend_cap_exceeded before embedding anything', async () => {
+      mockKeySpend.userApiKeys.findSpendState.mockResolvedValue(keyState(200, 200));
+
+      const error = await runLakeSemanticSearch(keyReq, input()).catch((err: unknown) => err);
+
+      expect(getQuestErrorCode(error)).toBe('spend_cap_exceeded');
+      expect(mockKeySpend.userApiKeys.findSpendState).toHaveBeenCalledWith('key-1');
+      expect(mockGetEffectiveLLMApiKeys).not.toHaveBeenCalled();
+      expect(mockSemanticSearch).not.toHaveBeenCalled();
+      expect(mockRecordOperationalUsage).not.toHaveBeenCalled();
+    });
+
+    it('searches normally for a key with no cap', async () => {
+      mockKeySpend.userApiKeys.findSpendState.mockResolvedValue(keyState(undefined, 1_000_000));
+
+      await runLakeSemanticSearch(keyReq, input());
+
+      expect(mockSemanticSearch).toHaveBeenCalledTimes(1);
+    });
+
+    it('searches normally for a key under its cap', async () => {
+      mockKeySpend.userApiKeys.findSpendState.mockResolvedValue(keyState(200, 199));
+
+      await runLakeSemanticSearch(keyReq, input());
+
+      expect(mockSemanticSearch).toHaveBeenCalledTimes(1);
+    });
+
+    it('does not consult the meter for a JWT caller', async () => {
+      await runLakeSemanticSearch(jwtReq, input());
+
+      expect(mockKeySpend.userApiKeys.findSpendState).not.toHaveBeenCalled();
+      expect(mockSemanticSearch).toHaveBeenCalledTimes(1);
+    });
+
+    it('hands the meter to the embedding charge so the key is metered on settlement', async () => {
+      await runLakeSemanticSearch(keyReq, input());
+
+      expect(recorded()).toMatchObject({ apiKeyId: 'key-1' });
+      expect(mockRecordOperationalUsage.mock.calls[0][1].db.keySpend).toBe(mockKeySpend);
+    });
   });
 
   it("bills an org-billed key's organization, not the caller's seat, and stamps cli for the CLI", async () => {

@@ -6,6 +6,7 @@ import {
   getWorkspaceSurface,
   type SurfaceAccessUser,
   type SurfaceId,
+  type WorkspaceSurfaceTable,
 } from '@bike4mind/common';
 import { z } from 'zod';
 
@@ -25,10 +26,11 @@ export type ResolveSurfaceAccess = () => Promise<SurfaceAccessUser>;
 export async function assertSurfaceTransition(
   from: string | null | undefined,
   to: string | null,
-  resolveSurfaceAccess: ResolveSurfaceAccess | undefined
+  resolveSurfaceAccess: ResolveSurfaceAccess | undefined,
+  surfaces: WorkspaceSurfaceTable
 ): Promise<SurfaceId> {
   const user = resolveSurfaceAccess ? await resolveSurfaceAccess() : null;
-  const result = checkSurfaceTransition(user, from, to);
+  const result = checkSurfaceTransition(user, from, to, surfaces);
   if (result.ok) return result.target;
   throw result.status === 403 ? new ForbiddenError(result.message) : new BadRequestError(result.message);
 }
@@ -51,12 +53,13 @@ export async function assertSurfaceTransition(
 export async function resolveCopySurface(
   sourceSurface: string | null | undefined,
   targetSurface: string | null | undefined,
-  resolveSurfaceAccess: ResolveSurfaceAccess | undefined
+  resolveSurfaceAccess: ResolveSurfaceAccess | undefined,
+  surfaces: WorkspaceSurfaceTable
 ): Promise<string | undefined> {
   if (targetSurface === undefined) {
-    if (!sourceSurface || !getWorkspaceSurface(sourceSurface)) return sourceSurface || undefined;
+    if (!sourceSurface || !getWorkspaceSurface(sourceSurface, surfaces)) return sourceSurface || undefined;
     const user = resolveSurfaceAccess ? await resolveSurfaceAccess() : null;
-    return canCopyWithinSurface(user, sourceSurface) ? sourceSurface : undefined;
+    return canCopyWithinSurface(user, sourceSurface, surfaces) ? sourceSurface : undefined;
   }
-  return (await assertSurfaceTransition(sourceSurface, targetSurface, resolveSurfaceAccess)) ?? undefined;
+  return (await assertSurfaceTransition(sourceSurface, targetSurface, resolveSurfaceAccess, surfaces)) ?? undefined;
 }

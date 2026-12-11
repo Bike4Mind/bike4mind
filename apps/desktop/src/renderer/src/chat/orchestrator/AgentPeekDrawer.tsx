@@ -35,7 +35,7 @@ import { hostClient } from '../../host/HostClient';
 import { sessionEvents } from '../../host/sessionEvents';
 import { useHostSessionCapabilities } from '../../host/sessionCapabilities';
 import { hostForSession, useSessionHost } from '../../host/sessionHost';
-import { CaretDownIcon, DisclosureIcon, PaperclipIcon } from '../icons';
+import { CaretDownIcon, CpuIcon, DisclosureIcon, PaperclipIcon } from '../icons';
 import { AttachmentRow } from '../Attachments';
 import { UploadChips } from '../UploadChips';
 import { useAttachmentDraft } from '../useAttachments';
@@ -47,6 +47,7 @@ import { TaskDecisionPanel } from './TaskDecisionPanel';
 import { markSessionViewed } from '../markSessionViewed';
 import { activityLabel } from './activity';
 import { AgentPrIndicator } from './AgentPrIndicator';
+import { agentModelLabel, useModelNameResolver } from './agentModelLabel';
 import { AgentStateChip } from './AgentStateChip';
 import type { AgentActions } from './OrchestratorStage';
 import type { AgentView } from './roster';
@@ -122,9 +123,10 @@ export function useSessionMessages(
   refreshKey: string,
   viewed = false,
   enabled = true
-): { messages: ChatMessage[]; loadError: string | null } {
+): { messages: ChatMessage[]; loadError: string | null; inFlight: boolean } {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [inFlight, setInFlight] = useState(false);
   useEffect(() => {
     if (!enabled) return;
     let stale = false;
@@ -143,6 +145,7 @@ export function useSessionMessages(
         if (!stale) {
           setLoadError(null);
           setMessages(session ? session.messages : []);
+          setInFlight(Boolean(session?.replyInFlight));
         }
       } catch (error: unknown) {
         if (!stale) setLoadError(errorText(error));
@@ -182,7 +185,7 @@ export function useSessionMessages(
       document.removeEventListener('visibilitychange', acknowledge);
     };
   }, [agentId, viewed, messages, refreshKey]);
-  return { messages, loadError };
+  return { messages, loadError, inFlight };
 }
 
 /**
@@ -243,7 +246,7 @@ export function PendingRequests({
   );
 }
 
-function ReplyBox({
+export function ReplyBox({
   agentId,
   hostId,
   canAttach,
@@ -314,6 +317,7 @@ function ReplyBox({
       const result = await hostChat.sendMessage({
         sessionId: agentId,
         text: text.trim(),
+        typedText: text.trim(),
         ...(draft.attachments.length > 0 && { attachments: draft.attachments }),
       });
       if (!result.ok) {
@@ -456,6 +460,7 @@ function ReplyBox({
 
 export function AgentPeekDrawer({ agent, onClose, actions, skin, visible = true, onOpenPr }: AgentPeekDrawerProps) {
   const mode = useTheme().palette.mode;
+  const modelLabel = agentModelLabel(agent, useModelNameResolver());
   const palette = skin?.[mode];
   const [actionsOpen, setActionsOpen] = useState(false);
   const [taskControlsState, setTaskControlsState] = useState<'unopened' | 'open' | 'closed'>('unopened');
@@ -562,6 +567,18 @@ export function AgentPeekDrawer({ agent, onClose, actions, skin, visible = true,
             deciding={agent.decision !== undefined}
             backgroundJobs={agent.background?.running}
           />
+          {modelLabel && (
+            <Typography
+              level="body-xs"
+              textColor="text.tertiary"
+              title={modelLabel}
+              startDecorator={<CpuIcon size={12} />}
+              data-testid="orchestrator-peek-model"
+              sx={{ minWidth: 0 }}
+            >
+              {modelLabel}
+            </Typography>
+          )}
           {agent.workerTask && capabilities.sessionActions && (
             <Button
               size="sm"

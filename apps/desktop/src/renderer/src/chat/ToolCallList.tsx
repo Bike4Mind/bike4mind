@@ -7,12 +7,14 @@ import CircularProgress from '@mui/joy/CircularProgress';
 import Dropdown from '@mui/joy/Dropdown';
 import IconButton from '@mui/joy/IconButton';
 import Input from '@mui/joy/Input';
+import Link from '@mui/joy/Link';
 import Menu from '@mui/joy/Menu';
 import MenuButton from '@mui/joy/MenuButton';
 import MenuItem from '@mui/joy/MenuItem';
 import Sheet from '@mui/joy/Sheet';
 import Stack from '@mui/joy/Stack';
 import Typography from '@mui/joy/Typography';
+import { chatAllowLabel } from './approvalModes';
 import type { ColorPaletteProp, VariantProp } from '@mui/joy/styles';
 import type {
   ChatApprovalAnswer,
@@ -29,6 +31,7 @@ import { ASK_USER_TOOL_NAME, parseOutcome, parseQuestions } from '@shared/questi
 import { own } from '@shared/ownKeys';
 import { WEB_FETCH_TOOL_NAME } from '@shared/webSearch';
 import { ApprovalChoiceButtons } from './ApprovalChoice';
+import { openExportApprovalLog } from './exportApprovalLogRequests';
 import { describeApproval } from './approvalAttribution';
 import { ClippedBlock } from './ClippedBlock';
 import { useRevealFindTarget } from './ThreadFindContext';
@@ -37,10 +40,12 @@ import { BLOCK_COPY_BUTTON_CLASS, CopyMessageButton, revealBlockCopyButtonSx } f
 import { DiffView } from './DiffView';
 import { DirectoryRequestCard } from './DirectoryRequestCard';
 import { McpServerRequestCard } from './McpServerRequestCard';
-import { CaretDownIcon, ChevronIcon } from './icons';
+import { CaretDownIcon, CheckIcon, ChevronIcon } from './icons';
 import { MediaAttachments } from './MediaAttachment';
 import { QuestionCard, QuestionSummary } from './QuestionCard';
+import { signedInSiteOf } from '@shared/signedInSite';
 import { VideoJobsForCall } from './VideoJobCard';
+import { PRODUCTION_ASSEMBLE_TOOL_NAME, ProductionCutCard } from './studio/productions/ProductionCutCard';
 import { WebResultCount, WebToolDetail, useWebSearchHits } from './WebResults';
 import {
   diffTotals,
@@ -49,6 +54,7 @@ import {
   isModelRequestRefusal,
   summarizeInput,
   toolDuration,
+  rowLabelWraps,
   toolRowLabel,
   type DiffTotals,
   type ToolCallGroup,
@@ -200,6 +206,12 @@ function ruleScope(rule: string): string {
   return `${rule} (${rule === 'WebFetch' ? 'every site' : 'every call'})`;
 }
 
+/** The hosts of a card whose rules are all saved signed-in sites, else null. */
+function siteHosts(rules: readonly string[]): string | null {
+  const hosts = rules.map(signedInSiteOf);
+  return hosts.length > 0 && hosts.every(host => host !== null) ? hosts.join(', ') : null;
+}
+
 function AlwaysScopeLine({ call }: { call: ChatToolCall }) {
   return (
     <Typography
@@ -210,8 +222,8 @@ function AlwaysScopeLine({ call }: { call: ChatToolCall }) {
       data-testid="chat-tool-approval-scope"
     >
       {call.approvalAlways
-        ? `"Allow in this chat" covers ${call.approvalAlways} for the rest of this conversation.`
-        : '"Allow in this chat" applies for the rest of this conversation.'}
+        ? `"${chatAllowLabel(call)}" covers ${call.approvalAlways} for the rest of this conversation.`
+        : `"${chatAllowLabel(call)}" applies for the rest of this conversation.`}
       {call.approvalProjectRules && call.approvalProjectRules.length > 0 && call.approvalProject && (
         <span data-testid="chat-tool-approval-project-rules">
           {` "Allow in this project" saves ${call.approvalProjectRules.join(', ')} for every session in ${folderName(call.approvalProject)}.`}
@@ -219,7 +231,9 @@ function AlwaysScopeLine({ call }: { call: ChatToolCall }) {
       )}
       {call.approvalRules && call.approvalRules.length > 0 && (
         <span data-testid="chat-tool-approval-rules">
-          {` "Always allow" saves ${call.approvalRules.map(ruleScope).join(', ')} to Settings > Permissions, so no session asks again.`}
+          {siteHosts(call.approvalRules)
+            ? ` "Always allow this site" saves ${siteHosts(call.approvalRules)} to Settings > Permissions, so no session asks again.`
+            : ` "Always allow" saves ${call.approvalRules.map(ruleScope).join(', ')} to Settings > Permissions, so no session asks again.`}
         </span>
       )}
     </Typography>
@@ -272,9 +286,11 @@ function approvalDescriptionLine(description: string | undefined): string {
 type ApprovalWhy = NonNullable<ChatToolCall['approvalWhy']>;
 
 const WHY_TAG: Record<ApprovalWhy['by'], { label: string; color: ColorPaletteProp; variant: VariantProp }> = {
-  judge: { label: 'AI check', color: 'primary', variant: 'soft' },
   floor: { label: 'Always asks', color: 'danger', variant: 'outlined' },
-  unchecked: { label: 'Not checked', color: 'neutral', variant: 'soft' },
+  'ask-rule': { label: 'Your rule', color: 'neutral', variant: 'soft' },
+  loop: { label: 'Repeated call', color: 'neutral', variant: 'soft' },
+  escape: { label: 'Leaves the sandbox', color: 'neutral', variant: 'soft' },
+  identity: { label: 'Signed-in site', color: 'neutral', variant: 'soft' },
 };
 
 /** Why this card is asking, when something beyond the approval mode raised it; see ChatToolCall.approvalWhy. */
@@ -301,8 +317,6 @@ function ApprovalWhyLine({ why }: { why: ApprovalWhy }) {
           minHeight: 0,
           py: 0,
           mt: '1px',
-          // The card is itself primary soft, so the tag takes the next shade to stay visible on it.
-          ...(why.by === 'judge' ? { bgcolor: 'primary.softActiveBg' } : {}),
         }}
       >
         {tag.label}
@@ -315,12 +329,13 @@ function ApprovalWhyLine({ why }: { why: ApprovalWhy }) {
 }
 
 /**
- * The card's detail text. A floor card's reason is also a paragraph of `approvalDetail`; the why
- * line already says it, so it is dropped here rather than shown twice.
+ * The card's detail text. A why reason is sometimes also a paragraph of `approvalDetail`; the why
+ * line already says it, so a paragraph that is exactly the reason is dropped rather than shown twice.
+ * A paragraph that says anything more (a rule's text, a site, a second reason) stays whole.
  */
 function shownApprovalDetail(call: ChatToolCall): string | undefined {
   const detail = call.approvalDetail;
-  if (detail === undefined || call.approvalWhy?.by !== 'floor') return detail;
+  if (detail === undefined || !call.approvalWhy) return detail;
   const reason = call.approvalWhy.reason.trim();
   return detail
     .split('\n\n')
@@ -340,10 +355,13 @@ function ApprovalPrompt({
   call,
   approvalId,
   onRespond,
+  sessionId,
 }: {
   call: ChatToolCall;
   approvalId: string;
   onRespond: RespondToApproval;
+  /** The chat this card is in; the feedback link opens the export for it. */
+  sessionId?: string;
 }) {
   const diffs = call.approvalDiffs ?? (call.approvalDiff ? [call.approvalDiff] : []);
   const diff = diffs[0];
@@ -479,7 +497,7 @@ function ApprovalPrompt({
                       onClick={() => onRespond(approvalId, { decision: 'always' })}
                       data-testid="chat-tool-approve-always"
                     >
-                      Allow in this chat
+                      {chatAllowLabel(call)}
                     </MenuItem>
                     {!!call.approvalProjectRules?.length && (
                       <MenuItem
@@ -496,7 +514,7 @@ function ApprovalPrompt({
                         onClick={() => onRespond(approvalId, { decision: 'always', everywhere: true })}
                         data-testid="chat-tool-approve-everywhere"
                       >
-                        Always allow
+                        {siteHosts(call.approvalRules) ? 'Always allow this site' : 'Always allow'}
                       </MenuItem>
                     )}
                   </Menu>
@@ -524,6 +542,19 @@ function ApprovalPrompt({
           {!noAlways && <AlwaysScopeLine call={call} />}
         </>
       )}
+      <Box sx={{ display: 'flex', justifyContent: 'flex-end', mt: 0.5 }}>
+        <Link
+          component="button"
+          type="button"
+          level="body-xs"
+          color="neutral"
+          underline="hover"
+          onClick={() => openExportApprovalLog(sessionId)}
+          data-testid="chat-tool-approval-feedback-link"
+        >
+          Why did this ask? Send feedback
+        </Link>
+      </Box>
     </Sheet>
   );
 }
@@ -578,17 +609,13 @@ function batchNotes(call: ChatToolCall): string[] {
     .filter(Boolean);
 }
 
-function newBatchId(): string {
-  return crypto.randomUUID();
-}
-
 /**
  * Several plain approval cards from one round, as one card: tools in a round run in parallel,
  * so their cards arrive together and answering them one by one is a wall of the same question.
  *
  * Every answer here is once or deny; a standing "always" stays on the single card, where its
  * scope line says what it covers. A footer click stamps the same `batch` id on every answer it
- * sends, so the judge breaker counts it as one denial. `othersWaiting` counts calls waiting in
+ * sends, so those answers can be told from separate clicks. `othersWaiting` counts calls waiting in
  * the same round outside this card, which "Allow all" does not reach.
  */
 function ApprovalBatchCard({
@@ -605,8 +632,7 @@ function ApprovalBatchCard({
   const noun = calls.every(call => SHELL_TOOLS.has(call.name)) ? 'commands' : 'actions';
 
   const answerAll = (answer: ChatApprovalAnswer) => {
-    const batch = newBatchId();
-    for (const call of calls) if (call.approvalId) onRespond(call.approvalId, { ...answer, batch });
+    for (const call of calls) if (call.approvalId) onRespond(call.approvalId, answer);
   };
   const sendNote = () => {
     const trimmed = note.trim();
@@ -733,6 +759,9 @@ function ApprovalBatchCard({
 
 /** Main caps a deny note at the same length; see ChatService denyNote. */
 const MAX_NOTE_CHARS = 500;
+
+/** A wrapped row's chevron stays beside its first line, where a one-line row has it. */
+const FIRST_LINE_CHEVRON_SX = { alignSelf: 'flex-start', mt: '5px' } as const;
 
 const BATCH_ROW_BUTTON_SX = { minHeight: 0, py: 0.25, px: 1, fontSize: 'xs' } as const;
 
@@ -913,7 +942,7 @@ function ToolCallEntry({ call, first, onMove }: { call: ChatToolCall; first: boo
         component="summary"
         direction="row"
         spacing={0.75}
-        alignItems="center"
+        alignItems={rowLabelWraps(call) ? 'flex-start' : 'center'}
         sx={{
           cursor: 'pointer',
           listStyle: 'none',
@@ -926,13 +955,18 @@ function ToolCallEntry({ call, first, onMove }: { call: ChatToolCall; first: boo
         data-testid="chat-tool-entry-summary"
         title={toolDuration(call)}
       >
-        <Typography level="body-sm" textColor="inherit" noWrap sx={{ minWidth: 0, flex: 1 }}>
+        <Typography
+          level="body-sm"
+          textColor="inherit"
+          noWrap={!rowLabelWraps(call)}
+          sx={{ minWidth: 0, flex: 1, ...(rowLabelWraps(call) ? { overflowWrap: 'anywhere' } : {}) }}
+        >
           {toolRowLabel(call)}
         </Typography>
         {totals && <DiffStat totals={totals} />}
         <WebResultCount call={call} />
         {onMove && isMovable(call) && <MoveToBackgroundButton call={call} onMove={onMove} />}
-        <Box sx={{ display: 'flex', opacity: 0.6 }}>
+        <Box sx={{ display: 'flex', opacity: 0.6, ...(rowLabelWraps(call) ? FIRST_LINE_CHEVRON_SX : {}) }}>
           <ChevronIcon open={open} />
         </Box>
       </Stack>
@@ -971,9 +1005,12 @@ function ToolGroupRow({ group, onMove }: { group: ToolCallGroup; onMove?: MoveCa
   );
   const running = group.status === 'running';
   const single = group.calls.length === 1;
+  const wraps = single && rowLabelWraps(group.calls[0]);
   // On the summary only when there is no ambiguity about which command it would move; a group
   // running several at once lists them, and each entry carries its own control instead.
   const movable = group.calls.filter(isMovable);
+  // A director's run reads as a list of finished steps.
+  const finishedStep = group.status === 'done' && group.calls.every(call => call.name.startsWith('production_'));
 
   return (
     <Box sx={{ borderLeft: '2px solid', borderColor: 'divider', pl: 1.25 }}>
@@ -988,7 +1025,7 @@ function ToolGroupRow({ group, onMove }: { group: ToolCallGroup; onMove?: MoveCa
           component="summary"
           direction="row"
           spacing={0.75}
-          alignItems="center"
+          alignItems={wraps ? 'flex-start' : 'center'}
           sx={{
             cursor: 'pointer',
             listStyle: 'none',
@@ -1009,11 +1046,16 @@ function ToolGroupRow({ group, onMove }: { group: ToolCallGroup; onMove?: MoveCa
               }}
             />
           )}
+          {finishedStep && (
+            <Box sx={{ display: 'flex', color: 'success.plainColor' }} data-testid="chat-tool-row-done-check">
+              <CheckIcon />
+            </Box>
+          )}
           <Typography
             level="body-sm"
             textColor="inherit"
-            noWrap
-            sx={{ minWidth: 0, flex: '0 1 auto' }}
+            noWrap={!wraps}
+            sx={{ minWidth: 0, flex: '0 1 auto', ...(wraps ? { overflowWrap: 'anywhere' } : {}) }}
             data-testid="chat-tool-row-label"
           >
             {group.label}
@@ -1021,7 +1063,7 @@ function ToolGroupRow({ group, onMove }: { group: ToolCallGroup; onMove?: MoveCa
           {group.diffstat && <DiffStat totals={group.diffstat} />}
           {single && <WebResultCount call={group.calls[0]} />}
           {onMove && movable.length === 1 && <MoveToBackgroundButton call={movable[0]} onMove={onMove} />}
-          <Box sx={{ display: 'flex', opacity: 0.6 }}>
+          <Box sx={{ display: 'flex', opacity: 0.6, ...(wraps ? FIRST_LINE_CHEVRON_SX : {}) }}>
             <ChevronIcon open={open} />
           </Box>
         </Stack>
@@ -1071,6 +1113,7 @@ function ToolGroupRow({ group, onMove }: { group: ToolCallGroup; onMove?: MoveCa
             />
           )}
           {call.name === GENERATE_VIDEO_TOOL_NAME && <VideoJobsForCall callId={call.id} />}
+          {call.name === PRODUCTION_ASSEMBLE_TOOL_NAME && call.status === 'done' && <ProductionCutCard call={call} />}
         </Box>
       ))}
     </Box>
@@ -1119,9 +1162,12 @@ export function ToolCallList({
   calls,
   onRespond,
   onMove,
+  sessionId,
 }: {
   calls: ChatToolCall[];
   onRespond: RespondToApproval;
+  /** The open chat, so an approval card's feedback link can scope the export to it. */
+  sessionId?: string;
   /** Absent where there is no conversation to move a command in; the control is then not drawn. */
   onMove?: MoveCallToBackground;
 }) {
@@ -1201,7 +1247,13 @@ export function ToolCallList({
           );
         }
         return group.status === 'awaiting-approval' && waiting.approvalId ? (
-          <ApprovalPrompt key={group.id} call={waiting} approvalId={waiting.approvalId} onRespond={onRespond} />
+          <ApprovalPrompt
+            key={group.id}
+            call={waiting}
+            approvalId={waiting.approvalId}
+            onRespond={onRespond}
+            {...(sessionId ? { sessionId } : {})}
+          />
         ) : (
           <ToolGroupRow key={group.id} group={group} {...(onMove ? { onMove } : {})} />
         );

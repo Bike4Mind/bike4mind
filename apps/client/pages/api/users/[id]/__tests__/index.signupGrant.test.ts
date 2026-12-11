@@ -36,6 +36,8 @@ const assessment = {
   status: 'evaluated',
 } satisfies SignupGrantAssessment;
 
+const TARGET_ID = '0123456789abcdef0123a002';
+
 describe('GET /api/users/:id signup assessment visibility', () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -45,7 +47,7 @@ describe('GET /api/users/:id signup assessment visibility', () => {
     mocks.findById.mockReturnValue({
       populate: () => ({
         select: async () => ({
-          id: 'target',
+          id: TARGET_ID,
           name: 'Target',
           username: 'target',
           photoUrl: '',
@@ -61,14 +63,14 @@ describe('GET /api/users/:id signup assessment visibility', () => {
 
   it.each([
     ['admin', { id: 'support', isAdmin: true }, true],
-    ['self', { id: 'target', isAdmin: false }, false],
+    ['self', { id: TARGET_ID, isAdmin: false }, false],
     ['another user', { id: 'viewer', isAdmin: false }, false],
   ])('exposes the assessment to %s only when privileged', async (_label, viewer, allowed) => {
-    const { req, res } = createMocks({ method: 'GET', query: { id: 'target' } });
+    const { req, res } = createMocks({ method: 'GET', query: { id: TARGET_ID } });
     const request = Object.assign(req, { user: viewer });
     await mocks.handler!(request, res);
     const result = res._getJSONData() as Record<string, unknown>;
-    expect(result.id).toBe('target');
+    expect(result.id).toBe(TARGET_ID);
     if (allowed) expect(result.signupGrantAssessment).toEqual(assessment);
     else expect(result).not.toHaveProperty('signupGrantAssessment');
     if (viewer.id === 'viewer') {

@@ -4,6 +4,7 @@ import {
   CreditHolderType,
   assertCanActOnAdminTarget,
   grantPackageRefusalMessage,
+  grantPackageUserTags,
   resolveUserStorageLimit,
   sanitizeLandingPath,
 } from '@bike4mind/common';
@@ -47,7 +48,8 @@ const handler = adminApi({
     const { userId, grantPackageId, reason: rawReason } = parseOrBadRequest(applySchema, req.body);
     const reason = parseAdminActionReason(rawReason);
     const pkg = await referService.requireActiveGrantPackage(grantPackageId, grantPackageRepository);
-    await assertCanSeedAccount(req, { credits: pkg.credits, tags: pkg.tags });
+    const packageTags = grantPackageUserTags(pkg);
+    await assertCanSeedAccount(req, { credits: pkg.credits, tags: packageTags });
     const target = await userRepository.findById(userId);
     if (!target) throw new NotFoundError('User not found');
     assertCanActOnAdminTarget(req.user, target, 'apply a package to');
@@ -69,7 +71,7 @@ const handler = adminApi({
         // A repeat is reported as `already`, so granting here would pay the package twice.
         if (reservation.outcome === 'already') throw new ConflictError('This user has already redeemed this package');
 
-        await userRepository.addTagsToUser(target.id, pkg.tags ?? []);
+        await userRepository.addTagsToUser(target.id, packageTags);
         const landing = sanitizeLandingPath(pkg.landingPath);
         if (landing)
           await User.updateOne(
@@ -114,10 +116,16 @@ const handler = adminApi({
           target: { kind: 'user', id: target.id, displayName: target.email ?? target.username },
           summary: `applied grant package ${pkg.name}`,
           reason,
-          details: { grantPackageId: pkg.id, credits: pkg.credits, tags: pkg.tags ?? [], storageLimitMb },
+          details: {
+            grantPackageId: pkg.id,
+            credits: pkg.credits,
+            tags: packageTags,
+            entitlements: pkg.entitlements ?? [],
+            storageLimitMb,
+          },
           related: creditTransactionId ? { creditTransactionId } : undefined,
         });
-        return { credits: pkg.credits, tags: pkg.tags ?? [], storageLimitMb };
+        return { credits: pkg.credits, tags: packageTags, storageLimitMb };
       });
       res.status(200).json({ applied: true, ...result });
     } catch (error) {

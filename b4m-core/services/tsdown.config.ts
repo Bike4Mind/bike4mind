@@ -17,6 +17,7 @@ export default defineConfig({
     'src/apiKeyService/index.ts',
     'src/creditService/index.ts',
     'src/billing/completionMeter.ts',
+    'src/billing/keyMonthlySpendCap.ts',
     'src/generationJobs/index.ts',
     'src/videoJobs/index.ts',
     'src/musicJobs/index.ts',
@@ -56,6 +57,8 @@ export default defineConfig({
     'src/sessionService/searchOwn.ts',
     'src/llm/refineText.ts',
     'src/llm/artifactGating.ts',
+    // Pure prompt-floor builder; the client credit-estimate test imports it from '@bike4mind/services/llm/alwaysOnPromptFloor'.
+    'src/llm/alwaysOnPromptFloor.ts',
     'src/llm/agents/ServerAgentStore.ts',
     'src/llm/tools/cliTools.ts',
     'src/llm/tools/index.ts',

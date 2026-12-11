@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { useEffect, type ReactNode } from 'react';
 import Stack from '@mui/joy/Stack';
 import Typography from '@mui/joy/Typography';
 import { studioColor, studioMicroLabelSx, studioPanelSx } from '../design/studioTokens';
@@ -23,24 +23,22 @@ export function FieldSaveStatus({ status, testId }: { status: Status; testId: st
   );
 }
 
-/** A planning panel: its label, its quiet save line, then its fields. */
-export function PlanningSection({
-  label,
-  status,
-  testId,
-  children,
-}: {
-  label: string;
-  status: Status;
-  testId: string;
-  children: ReactNode;
-}) {
+/** Passes a panel's save state up to the editor header, which shows one status for the whole production. */
+export function useReportStatus(status: Status, onStatusChange: ((status: Status) => void) | undefined) {
+  // Keyed on the status's content: the object itself is new on every render.
+  const { kind } = status;
+  const message = status.kind === 'error' ? status.message : '';
+  useEffect(() => {
+    onStatusChange?.(kind === 'error' ? { kind, message } : { kind });
+  }, [kind, message, onStatusChange]);
+  useEffect(() => () => onStatusChange?.({ kind: 'saved' }), [onStatusChange]);
+}
+
+/** A planning panel: its label, then its fields. Its save state shows in the editor header. */
+export function PlanningSection({ label, testId, children }: { label: string; testId: string; children: ReactNode }) {
   return (
     <Stack spacing={1.25} sx={{ ...studioPanelSx, p: 2 }} data-testid={testId} aria-label={label}>
-      <Stack direction="row" alignItems="center" spacing={1}>
-        <Typography sx={studioMicroLabelSx}>{label}</Typography>
-        <FieldSaveStatus status={status} testId={`${testId}-save-status`} />
-      </Stack>
+      <Typography sx={studioMicroLabelSx}>{label}</Typography>
       {children}
     </Stack>
   );

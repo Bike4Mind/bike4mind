@@ -16,6 +16,7 @@ import { AgentPeekDrawer, useSessionMessages } from './AgentPeekDrawer';
 import type { AgentView } from './roster';
 import { inheritancePolicy, type WorkerTask } from '@shared/orchestration';
 import { assignPersonas } from '@shared/agentPersona';
+import { redactForPresenter } from './presenter';
 import { agentFixture, createThemedMount, el, query, typeInto } from './testUtils';
 
 let queueListener: ((event: ChatQueueEvent) => void) | null = null;
@@ -221,6 +222,30 @@ describe('AgentPeekDrawer', () => {
     expect(query('orchestrator-peek-close-btn'), 'closed by Escape or a click outside, not a button').toBeNull();
   });
 
+  it('shows the model display name beside the state chip, falling back to the raw id', async () => {
+    chat.listModels.mockResolvedValue({ models: [{ id: 'gpt-5.2', name: 'GPT-5.2' } as ChatModelOption] });
+    await renderDrawer(agentFixture('a1', 'working', { model: 'gpt-5.2' }));
+    expect(el('orchestrator-peek-model').textContent).toBe('GPT-5.2');
+    expect(el('orchestrator-peek-model').getAttribute('title')).toBe('GPT-5.2');
+    expect(el('orchestrator-peek-status-row').contains(el('orchestrator-peek-model'))).toBe(true);
+
+    await renderDrawer(agentFixture('a2', 'working', { model: 'unlisted-model' }));
+    expect(el('orchestrator-peek-model').textContent).toBe('unlisted-model');
+  });
+
+  it('omits the model line when the agent has no model', async () => {
+    await renderDrawer(agentFixture('a1', 'working', { model: '' }));
+    expect(query('orchestrator-peek-model')).toBeNull();
+  });
+
+  it('still shows the model for a presenter-redacted agent', async () => {
+    const real = agentFixture('a1', 'working', { model: 'gpt-5.2', title: 'Secret customer task' });
+    const [redacted] = redactForPresenter({ agents: [real], parent: {}, approvals: [] }, new Map([['a1', 1]])).agents;
+    await renderDrawer(redacted);
+    expect(el('orchestrator-peek-model').textContent).toBe('gpt-5.2');
+    expect(document.body.textContent).not.toContain('Secret customer task');
+  });
+
   it('gives the title its own row, with the full title on hover, and the status chips beneath it', async () => {
     const title = 'Status of the very long agent task title that cannot fit beside its chips';
     await renderDrawer(agentFixture('a1', 'working', { title }));
@@ -358,7 +383,7 @@ describe('AgentPeekDrawer', () => {
     expect(chat.sendMessage).not.toHaveBeenCalled();
     await pressEnter();
     expect(chat.sendMessage).toHaveBeenCalledTimes(1);
-    expect(chat.sendMessage).toHaveBeenCalledWith({ sessionId: 'a1', text: 'hello' });
+    expect(chat.sendMessage).toHaveBeenCalledWith({ sessionId: 'a1', text: 'hello', typedText: 'hello' });
     expect(query('orchestrator-peek-queued-note')).toBeNull();
     expect(input().value).toBe('');
   });
@@ -387,7 +412,12 @@ describe('AgentPeekDrawer', () => {
     await act(async () => finishUpload({ attachments: [attachment], rejected: [], failed: [] }));
     expect(el('attachment-row').textContent).toContain('notes.txt');
     await pressEnter();
-    expect(chat.sendMessage).toHaveBeenCalledWith({ sessionId: 'worker-1', text: '', attachments: [attachment] });
+    expect(chat.sendMessage).toHaveBeenCalledWith({
+      sessionId: 'worker-1',
+      text: '',
+      typedText: '',
+      attachments: [attachment],
+    });
     expect(query('attachment-row')).toBeNull();
   });
 
@@ -403,7 +433,7 @@ describe('AgentPeekDrawer', () => {
     await renderDrawer(agentFixture('worker-2'));
     expect(query('attachment-row')).toBeNull();
     await typeAndSend('hello');
-    expect(chat.sendMessage).toHaveBeenLastCalledWith({ sessionId: 'worker-2', text: 'hello' });
+    expect(chat.sendMessage).toHaveBeenLastCalledWith({ sessionId: 'worker-2', text: 'hello', typedText: 'hello' });
   });
 
   it('shows the queued note, cancels, and sends now with the queued id', async () => {

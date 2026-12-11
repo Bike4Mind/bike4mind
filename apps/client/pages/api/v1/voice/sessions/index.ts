@@ -26,6 +26,8 @@ import {
 import { sessionService } from '@bike4mind/services';
 import { fileInputsAllowedFor } from '@bike4mind/server-utils/files/fileScopes';
 import { assertSpendNotFrozen } from '@bike4mind/services/creditService';
+import { assertKeyMonthlySpendWithinCap } from '@bike4mind/services/billing/keyMonthlySpendCap';
+import { keySpendMeterDb } from '@bike4mind/server-utils/billing/keySpendMeter';
 import {
   billedOrganizationIdForFreeze,
   spendFreezeSubjectForRequest,
@@ -99,6 +101,7 @@ const handler = nextRouteForContract(createVoiceSessionContract).post(async (req
   await assertSpendNotFrozen(spendFreezeSubjectForRequest(req, freezeOrganizationId), {
     db: { spendFreezes: spendFreezeRepository },
   });
+  await assertKeyMonthlySpendWithinCap(req.apiKeyInfo?.keyId, keySpendMeterDb);
   const { sessionId, reasoningModelId: bodyModelId, isReconnect } = req.validated;
 
   const settings = await getSettingsMap(

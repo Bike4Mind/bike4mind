@@ -161,6 +161,26 @@ jobs:
           script: |
             await require('./.github/scripts/e2e-tested-sha.cjs').resolve({ github, core, testedSha: process.env.TESTED_SHA, statusContext: process.env.STATUS_CONTEXT });
 
+      - name: Post e2e pending status
+        # Shows the run as in progress; "Post e2e commit status" below always overwrites it.
+        # Keep "cancel"/"supersed" out of the description: the deployer console reads those as cancelled.
+        if: ${{ inputs.stamp_promotable && steps.tested_sha.outputs.sha != '' }}
+        continue-on-error: true
+        uses: actions/github-script@v8
+        env:
+          TESTED_SHA: ${{ steps.tested_sha.outputs.sha }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          STATUS_CONTEXT: ${{ inputs.status_context }}
+        with:
+          github-token: ${{ github.token }}
+          script: |
+            const sha = process.env.TESTED_SHA;
+            await github.rest.repos.createCommitStatus({
+              owner: 'Bike4Mind', repo: 'bike4mind', sha,
+              state: 'pending', context: process.env.STATUS_CONTEXT, target_url: process.env.RUN_URL, description: 'E2E: Running',
+            });
+            core.info(`Posted ${process.env.STATUS_CONTEXT}=pending on ${sha.slice(0, 7)}`);
+
       - name: Install Playwright Chromium
         timeout-minutes: 12
         uses: ./.github/actions/install-playwright-chromium
@@ -452,7 +472,7 @@ jobs:
           else
             # Must stay in sync with CREDITS_THRESHOLD in apps/client/e2e/helpers/slack.ts
             # and scripts/qa-report.mjs.
-            CREDITS_THRESHOLD=60
+            CREDITS_THRESHOLD=75
             CREDITS_LINES=$(jq -r --argjson threshold "$CREDITS_THRESHOLD" '[.[] |
               (.avgCredits == null) as $missing |
               (.avgCredits != null and .avgCredits > $threshold) as $exceeded |

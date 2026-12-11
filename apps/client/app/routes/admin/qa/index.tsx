@@ -67,7 +67,11 @@ const QaStatusPage: FC = () => {
         {overview.data && (
           <>
             <StatusTiles tiles={overview.data.tiles} onOpenRun={openRun} />
-            <StatusCharts series={overview.data.series} range={chartRangeFor(resolveRange(effective))} />
+            <StatusCharts
+              series={overview.data.series}
+              range={chartRangeFor(resolveRange(effective))}
+              metricKinds={facets.data?.metricKinds}
+            />
             <FlakyTable rows={overview.data.flaky} onOpenTest={openTest} />
           </>
         )}

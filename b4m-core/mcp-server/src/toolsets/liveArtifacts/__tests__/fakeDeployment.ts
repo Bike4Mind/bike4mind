@@ -15,6 +15,8 @@ export const STORAGE = 'https://storage.example.com';
 export const PUBLIC_ID = 'pg1';
 export const USER_ID = '65a000000000000000000001';
 export const sha = (v: string | Uint8Array) => createHash('sha256').update(v).digest('hex');
+/** An older stored version every fake page lists after its current one. */
+export const OLD_SHA = 'b'.repeat(64);
 export const CONFIRMATION_ID = '11111111-2222-4333-8444-555555555555';
 
 export const needsConfirmation = (): TransportResponse => ({
@@ -102,6 +104,19 @@ export function fakeDeployment(files: Record<string, string> = {}, page: Partial
       mime_type: f.mime,
       sha256: sha(f.bytes),
     })),
+    versions: [
+      ...(current!.files.has('index.html')
+        ? [
+            {
+              sha256_index: sha(current!.files.get('index.html')!.bytes),
+              published_at: '2026-12-01T00:00:00.000Z',
+              size_bytes: 1,
+              file_count: current!.files.size,
+            },
+          ]
+        : []),
+      { sha256_index: OLD_SHA, published_at: '2026-11-01T00:00:00.000Z', size_bytes: 1, file_count: 1 },
+    ],
     source: current!.source,
   });
   const json = (status: number, body?: unknown): TransportResponse => ({ status, headers: {}, json: body });
@@ -205,6 +220,8 @@ export function fakeDeployment(files: Record<string, string> = {}, page: Partial
         'downloadPublishedPageFile',
         'listPublishedPageShareLinks',
         'listPublishedPages',
+        'listPublishedPageComments',
+        'listPublishedPageCommentInbox',
       ].includes(op)
     )
       writes.push(op);

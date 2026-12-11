@@ -86,8 +86,8 @@ vi.mock('@client/app/components/Files/Browser', () => ({
   useFileBrowser: () => ({ open: false, setOpen: vi.fn() }),
 }));
 vi.mock('@client/app/hooks/useIsMobile', () => ({ useIsMobile: () => false }));
-// Only /opti is mounted, so the Opti row is the one premium row that access can reveal here.
-vi.mock('@client/app/premium-generated/premiumRoutes.generated', () => ({ premiumRoutes: [{ path: '/opti' }] }));
+// Only the fixture workspace route is mounted, so its row is the one premium row that access can reveal here.
+vi.mock('@client/app/premium-generated/premiumRoutes.generated', () => ({ premiumRoutes: [{ path: '/acme' }] }));
 vi.mock('@client/app/premium-generated/premiumNavItems.generated', () => ({ premiumNavItems: navItems }));
 vi.mock('@tanstack/react-router', () => ({
   useNavigate: () => navigate,
@@ -110,6 +110,12 @@ vi.mock('react-i18next', () => ({
 vi.mock('..', () => ({ useNotebookLayout: () => vi.fn() }));
 
 import SidenavNav from './SidenavNav';
+import { FIXTURE_WORKSPACE_ID } from '@client/__tests__/fixtures/workspaceSurfaces';
+
+vi.mock(
+  '@bike4mind/server-utils/premium-generated/premiumWorkspaceSurfaces.generated',
+  () => import('@client/__tests__/fixtures/workspaceSurfaces')
+);
 
 const appTheme = extendTheme({ ...getThemeConfig() });
 
@@ -140,7 +146,7 @@ beforeEach(() => {
 });
 
 describe('SidenavNav Opti row', () => {
-  const optiRow = () => screen.queryByTestId('sidenav-nav-opti');
+  const optiRow = () => screen.queryByTestId('sidenav-nav-acme');
 
   it('hides without access', () => {
     renderNav();
@@ -156,14 +162,14 @@ describe('SidenavNav Opti row', () => {
 
   it('hides with access when the user hid the workspace', () => {
     userState.isAdmin = true;
-    userState.currentUser = { preferences: { hiddenSurfaces: ['opti'] } };
+    userState.currentUser = { preferences: { hiddenSurfaces: [FIXTURE_WORKSPACE_ID] } };
     renderNav();
     expect(optiRow()).not.toBeInTheDocument();
   });
 
   it('shows the workspace again when unhidden', () => {
     userState.isAdmin = true;
-    userState.currentUser = { preferences: { hiddenSurfaces: ['opti'] } };
+    userState.currentUser = { preferences: { hiddenSurfaces: [FIXTURE_WORKSPACE_ID] } };
     const { rerender } = renderNav();
     expect(optiRow()).not.toBeInTheDocument();
     userState.currentUser = { preferences: { hiddenSurfaces: [] } };
@@ -560,7 +566,7 @@ describe('SidenavNav More overflow', () => {
   it('draws no More row at exactly the limit', () => {
     useFeatureEnabledMock.mockReturnValue(true);
     userState.isAdmin = true;
-    userState.currentUser = { preferences: { hiddenSurfaces: ['opti'] } };
+    userState.currentUser = { preferences: { hiddenSurfaces: [FIXTURE_WORKSPACE_ID] } };
     const { container } = renderNav();
     expect(navRowIds(container)).toHaveLength(8);
     expect(screen.queryByTestId('sidenav-nav-more')).not.toBeInTheDocument();
@@ -572,7 +578,7 @@ describe('SidenavNav More overflow', () => {
 
     expect(navRowIds(container)).toEqual([
       'sidenav-nav-new-chat',
-      'sidenav-nav-opti',
+      'sidenav-nav-acme',
       'sidenav-nav-bob',
       'sidenav-nav-files',
       'sidenav-nav-agents',
@@ -593,7 +599,7 @@ describe('SidenavNav More overflow', () => {
   it('never folds a single row: one over the limit moves two', () => {
     useFeatureEnabledMock.mockReturnValue(true);
     userState.isAdmin = true;
-    userState.currentUser = { preferences: { hiddenSurfaces: ['opti'] } };
+    userState.currentUser = { preferences: { hiddenSurfaces: [FIXTURE_WORKSPACE_ID] } };
     useVideoModelsMock.mockReturnValue({ data: [{ id: 'v' }] });
     const { container } = renderNav();
 
@@ -642,7 +648,7 @@ describe('SidenavNav More overflow', () => {
 
   it('keeps the pinned rows out of the fold and puts More last in the scrolling section', () => {
     seeEverything();
-    expect(navRowIds(renderNav('pinned').container)).toEqual(['sidenav-nav-new-chat', 'sidenav-nav-opti']);
+    expect(navRowIds(renderNav('pinned').container)).toEqual(['sidenav-nav-new-chat', 'sidenav-nav-acme']);
     expect(navRowIds(renderNav('scroll').container).at(-1)).toBe('sidenav-nav-more');
   });
 });

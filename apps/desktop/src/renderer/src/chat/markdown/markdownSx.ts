@@ -88,9 +88,11 @@ export const markdownSx: SxProps = {
     textAlign: 'left',
     verticalAlign: 'top',
   },
+  // A narrow panel would otherwise break a header mid-word ("Lengt/h").
   '& th': {
     backgroundColor: 'var(--joy-palette-background-level1)',
     fontWeight: 'var(--joy-fontWeight-lg)',
+    whiteSpace: 'nowrap',
   },
 
   '& img': { maxWidth: '100%', height: 'auto', borderRadius: 'var(--joy-radius-sm)' },

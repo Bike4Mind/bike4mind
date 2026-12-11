@@ -13,6 +13,7 @@ import { respond } from '@server/utils/respond';
 import { holdsApiKeyScope, isLegacyApiKey } from '@bike4mind/server-utils/middlewares/apiKeyScopeGate';
 import { withSafeOrganization } from '@bike4mind/server-utils/utils/toSafeOrganizationSubdocument';
 import { accessibleHomeOrg } from '@bike4mind/server-utils/utils/homeOrgPointer';
+import { isValidObjectId } from '@bike4mind/server-utils/utils/objectId';
 import { Request } from 'express';
 
 function toPublicProfile(user: IUserDocument, isColleague: boolean): PublicUserProfile {
@@ -66,6 +67,8 @@ const handler = baseApi({ requiredScopes: [ApiKeyScope.ME_READ, ApiKeyScope.ADMI
   if (req.apiKeyInfo && !isLegacyApiKey(req.apiKeyInfo.createdAt) && req.user.id !== userId && !isAdmin) {
     return res.status(404).json({ error: 'User not found' });
   }
+
+  if (!isValidObjectId(userId)) return res.status(404).json({ error: 'User not found' });
 
   const user = await User.findById(userId).populate('organizationId').select('-password -counters');
   // Return 404 for missing users regardless of requester privilege.

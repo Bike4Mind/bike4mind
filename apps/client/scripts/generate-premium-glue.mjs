@@ -36,6 +36,8 @@
  *   premiumSlackInteractiveActions.generated.ts - Slack interactive action handlers
  *   premiumWorkspaceSessionSettings.generated.ts - session fields owned per workspace
  *   premiumWorkspaceDeniedTools.generated.ts - tools denied per workspace
+ *   premiumHighRiskTools.generated.ts - tools the Skill Market scan holds for review
+ *   premiumWorkspaceSurfaces.generated.ts - the registered workspace table
  *   premiumEntitlementGrants.generated.ts - entitlement registry rows
  *   premiumApiKeyScopes.generated.ts - contributed API-key scopes
  *   premiumMcpTools.generated.ts - MCP tools advertised by GET /api/mcp/tools
@@ -345,10 +347,9 @@ function generateRouteIndexing(packages) {
 // per-route list, so it keeps `LEGACY_SIDENAV_PATH` and warns. Delete this branch - and
 // the constant - once every overlay declares its own path.
 //
-// `LEGACY_SIDENAV_PATH` MUST stay equal to `OPTI_SURFACE`'s `routePrefix` in
-// b4m-core/common/src/surfaces.ts - the one registered workspace with a non-null id, so the bare
-// specifier's route is unambiguous today. A legacy overlay keeps its nav on hosting routes only
-// while the two match.
+// `LEGACY_SIDENAV_PATH` MUST stay equal to the route prefix of the workspace whose id is
+// `OPTI_SURFACE` (b4m-core/common/src/surfaces.ts), which that workspace's overlay now contributes
+// (workspaceSurfaces). A legacy overlay keeps its nav on hosting routes only while the two match.
 const LEGACY_SIDENAV_PATH = '/opti';
 
 // An appShell route path, interpolated raw into a generated string literal and compared
@@ -524,10 +525,11 @@ ${entries},
 const WORKSPACE_ID_RE = /^[a-z0-9][a-z0-9_-]*$/i;
 const ENTITLEMENT_KEY_RE = /^[a-z0-9][a-z0-9:_.-]*$/i;
 
-// Open workspace ids from WORKSPACE_SURFACES (b4m-core/common/src/surfaces.ts). Mirrored
-// because install-time codegen only has apps/client/scripts; the test reads the source registry.
-// Guarded ids stay in their owning package's workspaceSurfaceIds contribution.
-const REGISTERED_WORKSPACE_IDS = ['opti'];
+// Non-null workspace ids core itself registers in CORE_WORKSPACE_SURFACES
+// (b4m-core/common/src/surfaces.ts): none, since every workspace past the main list is contributed
+// (workspaceSurfaces). Mirrored because install-time codegen only has apps/client/scripts; the test
+// reads the source registry. Guarded ids stay in their owning package's workspaceSurfaceIds.
+const REGISTERED_WORKSPACE_IDS = [];
 
 // A grant entry may instead be `{ "key", "label", "sessionHref"? }`: the same grant, plus how the
 // workspace is named and opened for a user who reaches it only through that key, in place of the
@@ -694,6 +696,146 @@ function generateWorkspaceDeniedTools(packages) {
   );
 }
 
+// The workspaces a package registers beyond core's main list (b4mContributions.workspaceSurfaces, an
+// array of WorkspaceSurface rows as data, `sessionHref` a template holding one `{sessionId}`). Pure data,
+// so every consumer (client, API routes, workers) reads the same table without an overlay link.
+const SURFACE_FIELDS = new Set([
+  'id',
+  'label',
+  'iconKey',
+  'routePrefix',
+  'sessionHref',
+  'requiredEntitlement',
+  'accessTags',
+  'movable',
+  'hideable',
+  'toolNamePrefix',
+  'primaryNav',
+]);
+const ICON_KEY_RE = /^[a-z0-9][a-z0-9_-]*$/;
+const ACCESS_TAG_RE = /^[a-z0-9][a-z0-9:_.-]*$/i;
+const TOOL_PREFIX_RE = /^[a-z0-9][a-z0-9_.:-]*$/;
+// A route prefix is a path with no query: the client matches it against route paths.
+const ROUTE_PREFIX_RE = /^\/[a-z0-9._~-][a-z0-9._~/-]*$/i;
+
+function isLabel(value) {
+  return typeof value === 'string' && value.length <= GRANT_LABEL_MAX && GRANT_LABEL_RE.test(value);
+}
+
+function contributedSurfaceIds(pkg) {
+  const declared = pkg.contributions.workspaceSurfaces;
+  return Array.isArray(declared) ? declared.map(entry => entry?.id).filter(id => typeof id === 'string') : [];
+}
+
+// Validated row of one workspaceSurfaces entry, keys and tags lowercased like the grant tables.
+function readWorkspaceSurface(entry, pkg) {
+  const where = `workspaceSurfaces entry ${JSON.stringify(entry?.id)} from package "${pkg.name}"`;
+  const fail = detail => new Error(`[codegen] invalid ${where}: ${detail}`);
+  if (!isPlainObject(entry)) throw fail(`expected an object, got ${JSON.stringify(entry)}`);
+  const unknown = Object.keys(entry).filter(key => !SURFACE_FIELDS.has(key));
+  if (unknown.length > 0) throw fail(`unknown field(s) ${JSON.stringify(unknown)}`);
+  const { id, label, iconKey, routePrefix, sessionHref, requiredEntitlement, accessTags, movable, hideable } = entry;
+  const { toolNamePrefix, primaryNav } = entry;
+  if (typeof id !== 'string' || !WORKSPACE_ID_RE.test(id) || id !== id.toLowerCase() || RESERVED_OBJECT_KEYS.has(id)) {
+    throw fail('id must be a lowercase workspace id of [a-z0-9_-]');
+  }
+  if (!isLabel(label)) throw fail(`label must be one trimmed line of at most ${GRANT_LABEL_MAX} characters`);
+  if (typeof iconKey !== 'string' || !ICON_KEY_RE.test(iconKey)) throw fail('iconKey must be of [a-z0-9_-]');
+  if (typeof routePrefix !== 'string' || !ROUTE_PREFIX_RE.test(routePrefix)) {
+    throw fail(`routePrefix ${JSON.stringify(routePrefix)} must be a same-origin path with no query`);
+  }
+  // Admin pages are matched by path prefix too; a workspace there would claim them.
+  if (/^\/admin(\/|$)/i.test(routePrefix)) throw fail('routePrefix must not sit under /admin');
+  if (
+    typeof sessionHref !== 'string' ||
+    sessionHref.split(SESSION_ID_SLOT).length !== 2 ||
+    sessionHref.startsWith(`/${SESSION_ID_SLOT}`) ||
+    !GRANT_HREF_RE.test(sessionHref.replace(SESSION_ID_SLOT, ''))
+  ) {
+    throw fail(
+      `sessionHref ${JSON.stringify(sessionHref)} must be a same-origin path of [A-Za-z0-9._~/?=&%-] ` +
+        `starting with a route segment and holding exactly one ${SESSION_ID_SLOT}`
+    );
+  }
+  if (
+    requiredEntitlement !== null &&
+    (typeof requiredEntitlement !== 'string' || !ENTITLEMENT_KEY_RE.test(requiredEntitlement))
+  ) {
+    throw fail('requiredEntitlement must be null or an entitlement key of [A-Za-z0-9:_.-]');
+  }
+  if (
+    accessTags !== undefined &&
+    (!Array.isArray(accessTags) || !accessTags.every(tag => typeof tag === 'string' && ACCESS_TAG_RE.test(tag)))
+  ) {
+    throw fail('accessTags must be an array of tags of [A-Za-z0-9:_.-]');
+  }
+  if (typeof movable !== 'boolean' || typeof hideable !== 'boolean')
+    throw fail('movable and hideable must be booleans');
+  if (toolNamePrefix !== undefined && (typeof toolNamePrefix !== 'string' || !TOOL_PREFIX_RE.test(toolNamePrefix))) {
+    throw fail('toolNamePrefix must be a lowercase tool-name prefix');
+  }
+  if (primaryNav !== undefined) {
+    const { label: navLabel, logoTarget, ...extra } = isPlainObject(primaryNav) ? primaryNav : { label: undefined };
+    if (!isPlainObject(primaryNav) || Object.keys(extra).length > 0 || !isLabel(navLabel)) {
+      throw fail('primaryNav must be { label, logoTarget? } with a one-line label');
+    }
+    if (logoTarget !== undefined && typeof logoTarget !== 'boolean')
+      throw fail('primaryNav.logoTarget must be a boolean');
+  }
+  return {
+    id,
+    label,
+    iconKey,
+    routePrefix,
+    sessionHref,
+    requiredEntitlement: requiredEntitlement === null ? null : requiredEntitlement.toLowerCase(),
+    ...(accessTags === undefined ? {} : { accessTags: [...new Set(accessTags.map(tag => tag.toLowerCase()))] }),
+    movable,
+    hideable,
+    ...(toolNamePrefix === undefined ? {} : { toolNamePrefix }),
+    ...(primaryNav === undefined
+      ? {}
+      : { primaryNav: { label: primaryNav.label, ...(primaryNav.logoTarget ? { logoTarget: true } : {}) } }),
+  };
+}
+
+function generateWorkspaceSurfaces(packages) {
+  const outPath = join(SERVER_UTILS_GENERATED_DIR, 'premiumWorkspaceSurfaces.generated.ts');
+  const rows = [];
+  const owners = new Map();
+  for (const pkg of packages) {
+    const declared = pkg.contributions.workspaceSurfaces;
+    if (declared === undefined) continue;
+    if (!Array.isArray(declared)) {
+      throw new Error(
+        `[codegen] invalid workspaceSurfaces from package "${pkg.name}": expected an array, got ${JSON.stringify(declared)}`
+      );
+    }
+    for (const entry of declared) {
+      const row = readWorkspaceSurface(entry, pkg);
+      if (owners.has(row.id)) {
+        throw new Error(
+          `[codegen] duplicate workspaceSurfaces id "${row.id}": declared by both "${owners.get(row.id)}" and "${pkg.name}"`
+        );
+      }
+      owners.set(row.id, pkg.name);
+      rows.push(row);
+    }
+  }
+  const logoTargets = rows.filter(row => row.primaryNav?.logoTarget).map(row => row.id);
+  if (logoTargets.length > 1) {
+    throw new Error(
+      `[codegen] more than one workspaceSurfaces entry sets primaryNav.logoTarget: ${logoTargets.join(', ')}`
+    );
+  }
+  const body = rows.length === 0 ? '[]' : JSON.stringify(rows, null, 2);
+  writeFile(
+    outPath,
+    `${GENERATED_BANNER}\nimport { buildWorkspaceSurfaces, type WorkspaceSurfaceTable } from '@bike4mind/common';\n\n` +
+      `export const premiumWorkspaceSurfaces: WorkspaceSurfaceTable = buildWorkspaceSurfaces(${body});\n`
+  );
+}
+
 function generateWorkspaceCopyEntitlements(packages) {
   const outPath = join(GENERATED_DIR, 'premiumWorkspaceCopyEntitlements.generated.ts');
   const typeImport = `import type { PremiumWorkspaceCopyEntitlements } from '../premiumContract';`;
@@ -835,6 +977,93 @@ function generateToolStringMap(packages, { key, file, typeName, exportName }) {
   const body = entries.length === 0 ? '{}' : `{\n${entries.join('\n')}\n}`;
 
   writeFile(outPath, `${GENERATED_BANNER}\n${typeImport}\n\nexport const ${exportName}: ${typeName} = ${body};\n`);
+}
+
+// --- Generate system prompt categories ---
+
+// Admin system prompt categories (b4mContributions.systemPromptCategories, `{ "<value>": "Label" }`),
+// registered by server-utils' lib/systemPrompts/registerContributedSystemPromptCategories.ts. The value
+// and label rules must stay in sync with registerSystemPromptCategories in @bike4mind/common, which
+// also skips a value a core category already uses (not checked here: a package may still contribute
+// one while core lists it).
+const SYSTEM_PROMPT_CATEGORY_VALUE_RE = /^[a-z][a-z0-9_]{0,63}$/;
+const SYSTEM_PROMPT_CATEGORY_LABEL_MAX = 60;
+// GRANT_LABEL_RE plus no format characters (bidi overrides included) other than the zero-width joiners.
+const SYSTEM_PROMPT_CATEGORY_LABEL_RE =
+  /^[^\s\p{Cc}\p{Zl}\p{Zp}](?:[^\p{Cc}\p{Zl}\p{Zp}]*[^\s\p{Cc}\p{Zl}\p{Zp}])?$/u;
+const SYSTEM_PROMPT_CATEGORY_LABEL_FORMAT_CHAR_RE = /(?![\u200C\u200D])\p{Cf}/u;
+
+function generateSystemPromptCategories(packages) {
+  const outPath = join(SERVER_UTILS_GENERATED_DIR, 'premiumSystemPromptCategories.generated.ts');
+  const typeImport = `import type { SystemPromptCategoryContribution } from '@bike4mind/common';`;
+  const fail = (pkg, detail) => {
+    throw new Error(`[codegen] invalid systemPromptCategories from package "${pkg.name}": ${detail}`);
+  };
+
+  // value -> { label, from }
+  const merged = new Map();
+  for (const pkg of packages) {
+    const declared = pkg.contributions.systemPromptCategories;
+    if (declared === undefined) continue;
+    if (!isPlainObject(declared)) fail(pkg, `expected an object of value -> label, got ${JSON.stringify(declared)}`);
+    for (const [value, label] of Object.entries(declared)) {
+      if (!SYSTEM_PROMPT_CATEGORY_VALUE_RE.test(value) || RESERVED_OBJECT_KEYS.has(value)) {
+        fail(pkg, `value ${JSON.stringify(value)} must match ${SYSTEM_PROMPT_CATEGORY_VALUE_RE}`);
+      }
+      if (
+        typeof label !== 'string' ||
+        label.length > SYSTEM_PROMPT_CATEGORY_LABEL_MAX ||
+        !SYSTEM_PROMPT_CATEGORY_LABEL_RE.test(label) ||
+        SYSTEM_PROMPT_CATEGORY_LABEL_FORMAT_CHAR_RE.test(label)
+      ) {
+        fail(
+          pkg,
+          `label for "${value}" ${JSON.stringify(label)} must be one trimmed line of at most ` +
+            `${SYSTEM_PROMPT_CATEGORY_LABEL_MAX} characters`
+        );
+      }
+      const prior = merged.get(value);
+      if (prior && prior.label !== label) {
+        throw new Error(
+          `[codegen] systemPromptCategories names "${value}" differently in packages "${prior.from}" and ` +
+            `"${pkg.name}"; declare its label in one.`
+        );
+      }
+      if (!prior) merged.set(value, { label, from: pkg.name });
+    }
+  }
+
+  const rows = [...merged].map(([value, { label }]) => ({ value, label }));
+  writeFile(
+    outPath,
+    `${GENERATED_BANNER}\n${typeImport}\n\nexport const premiumSystemPromptCategories: readonly SystemPromptCategoryContribution[] = ${JSON.stringify(rows, null, 2)};\n`
+  );
+}
+
+// Tools the Skill Market scan holds for human review (b4mContributions.highRiskTools), added to
+// DEFAULT_HIGH_RISK_TOOLS by registerHighRiskTools in apps/client/server/skillMarket/scanRules.ts,
+// which also drops a name outside the known tool catalog. Pure data like the labels above.
+function generateHighRiskTools(packages) {
+  const outPath = join(SERVER_UTILS_GENERATED_DIR, 'premiumHighRiskTools.generated.ts');
+  const fail = (pkg, detail) => {
+    throw new Error(`[codegen] invalid highRiskTools from package "${pkg.name}": ${detail}`);
+  };
+  const names = new Set();
+  for (const pkg of packages) {
+    const declared = pkg.contributions.highRiskTools;
+    if (declared === undefined) continue;
+    if (!Array.isArray(declared)) fail(pkg, `expected an array of tool names, got ${JSON.stringify(declared)}`);
+    for (const name of declared) {
+      if (typeof name !== 'string' || !TOOL_ID_RE.test(name)) {
+        fail(pkg, `tool name ${JSON.stringify(name)} must match ${TOOL_ID_RE}`);
+      }
+      names.add(name);
+    }
+  }
+  writeFile(
+    outPath,
+    `${GENERATED_BANNER}\nexport const premiumHighRiskTools: readonly string[] = ${JSON.stringify([...names], null, 2)};\n`
+  );
 }
 
 // --- Generate entitlement grants ---
@@ -1314,7 +1543,7 @@ function generateLocalStorageKeyPrefixes(packages) {
 
 // --- Generate API route stubs ---
 
-// Resolve a validated bare specifier (e.g. '@bike4mind/premium-optihashi/api/webhooks/qwork')
+// Resolve a validated bare specifier (e.g. '@bike4mind/premium-example/api/webhooks/hook')
 // declared by `pkg` back to the real source file on disk, via that package's own
 // `exports` map in its package.json - so we can inspect the source without executing it.
 // Returns null (never throws) for any shape this doesn't confidently recognize;
@@ -2139,7 +2368,7 @@ function generateWorkspaceSessionSettings(packages) {
           'expected an array of lowercase workspace ids [a-z0-9_-] with no reserved object keys'
       );
     }
-    const registeredIds = [...new Set([...REGISTERED_WORKSPACE_IDS, ...surfaceIds])];
+    const registeredIds = [...new Set([...REGISTERED_WORKSPACE_IDS, ...surfaceIds, ...contributedSurfaceIds(pkg)])];
     const declared = pkg.contributions[field];
     if (declared === undefined) continue;
     if (!isPlainObject(declared)) {
@@ -2214,7 +2443,7 @@ function generateWorkspaceSessionSettings(packages) {
 // resolve only because they live under apps/client, where the overlay package is linked into
 // the resolution scope. This file lives under packages/scripts, which declares only
 // @bike4mind/database - the overlay is NOT resolvable from its node_modules, so a bare
-// specifier fails to bundle ("Could not resolve @bike4mind/premium-optihashi/server/migrations"
+// specifier fails to bundle ("Could not resolve @bike4mind/premium-example/server/migrations"
 // when SST esbuild-bundles the DatabaseMigrator Lambda). A relative .ts source import resolves
 // by filesystem path regardless of linking, and esbuild/vitest transpile it inline.
 function generateMigrations(packages) {
@@ -2431,8 +2660,8 @@ const INFRA_RESOURCE_TARGETS = [
 const QUEUE_HELP_MAX = { description: 200, replayNote: 400, owner: 64 };
 const QUEUE_REPLAY_VALUES = ['safe', 'side-effects', 'unsafe'];
 
-// Version of the infra contract a package was written against. Absent means 1; core refuses a
-// package below its REQUIRED_CONTRACT_LEVEL (b4m-core/infra/src/contributions.ts) at config evaluation.
+// Version of the infra contract a package was written against. Absent means 1; core refuses a package
+// that contributes secrets below its REQUIRED_CONTRACT_LEVEL (b4m-core/infra/src/contributions.ts) at config evaluation.
 function readContractLevel(pkg) {
   const raw = pkg.contributions.contractLevel;
   if (raw === undefined) return 1;
@@ -2623,9 +2852,11 @@ function generateInfraResources(packages) {
       pkg.contributions.contractLevel === undefined
     )
       continue;
-    contractLevels.push(readContractLevel(pkg));
+    const level = readContractLevel(pkg);
     if (pkg.contributions.infraResources === undefined) continue;
     const { secrets, rotations, queues } = readInfraResources(pkg);
+    // The level gates the contributed-secrets contract, so a package that contributes none is not held to it.
+    if (secrets.length > 0) contractLevels.push(level);
     merged.secrets.push(...secrets);
     merged.rotations.push(...rotations);
     merged.queues.push(...queues);
@@ -2751,8 +2982,11 @@ generateInfraGlue(packages);
 generateLocalStorageKeyPrefixes(packages);
 generateWorkspaceCopyEntitlements(packages);
 generateWorkspaceDeniedTools(packages);
+generateWorkspaceSurfaces(packages);
 generateToolDisplayLabels(packages);
 generateToolRunningCopy(packages);
+generateSystemPromptCategories(packages);
+generateHighRiskTools(packages);
 generateEntitlementGrants(packages);
 generateApiKeyScopes(packages);
 generateMcpTools(packages);

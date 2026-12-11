@@ -1,24 +1,19 @@
 import React from 'react';
-import { Box } from '@mui/joy';
-import { isTemporarySession } from '@bike4mind/common';
 import { useSessions } from '@client/app/contexts/SessionsContext';
-import { useTemporaryChat } from '@client/app/stores/useTemporaryChat';
-import TemporaryChatBanner from './TemporaryChatBanner';
+import TemporaryChatPill, { isUserTemporaryChat } from './TemporaryChatPill';
+
+type TemporaryChatMarkerProps = React.ComponentProps<typeof TemporaryChatPill>;
 
 /**
- * Shows TemporaryChatBanner for an open temporary chat, or on /new while the switch is on.
- * Rendered by SessionContainer outside the SessionTop wrapper, which is hidden below 600px.
+ * The Temporary chat pill for the open session, or nothing when it is not a user's temporary chat. Sits at
+ * the top of whichever surface shows the chat: the centre of SessionTop on desktop (reportAnchor), hanging
+ * under the phone top bar (Notebook Header), and the floating and docked chat headers. On /new the splash explains the choice
+ * instead (TemporaryChatIntro).
  */
-const TemporaryChatMarker: React.FC = () => {
-  const { currentSession, currentSessionId } = useSessions();
-  // With no session yet this is /new, the only place the switch can be on (it resets on leaving).
-  const temporaryChatOn = useTemporaryChat(s => s.enabled);
-  if (!isTemporarySession(currentSession) && !(!currentSessionId && temporaryChatOn)) return null;
-  return (
-    <Box sx={{ flexShrink: 0, px: '8px' }}>
-      <TemporaryChatBanner />
-    </Box>
-  );
+const TemporaryChatMarker: React.FC<TemporaryChatMarkerProps> = props => {
+  const { currentSession } = useSessions();
+  if (!isUserTemporaryChat(currentSession)) return null;
+  return <TemporaryChatPill {...props} />;
 };
 
 export default TemporaryChatMarker;

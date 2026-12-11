@@ -64,17 +64,24 @@ const storage: QaMediaStorage = {
   signedGetUrl: async key => `https://s3.example/${key}`,
 };
 
+const CREDITS = { kind: 'credits' as const, model: 'model-a', value: 12, unit: 'credits' };
+const LATENCY = { kind: 'latency' as const, model: 'model-a', value: 20, unit: 's', threshold: 60 };
+
 describe('getQaFacets', () => {
-  it('lists products, and tenants/envs/branches for the chosen product', async () => {
-    await seed({ hours: 1, tenant: 'tenant-a' });
+  it('lists products, and tenants/envs/branches/triggers/metric kinds for the chosen product', async () => {
+    await seed({ hours: 1, tenant: 'tenant-a', trigger: 'Run via Schedule' });
     await seed({ hours: 1, env: 'production', branch: 'feat-x' });
-    await seed({ hours: 1, product: 'product-b', env: 'dev' });
+    await seed({ hours: 1, product: 'product-b', env: 'dev', trigger: 'Run via Dispatch', metrics: [CREDITS] });
+    await seed({ hours: 2, metrics: [LATENCY] });
     expect(await getQaFacets('product-a')).toEqual({
       products: ['product-a', 'product-b'],
       tenants: ['tenant-a'],
       envs: ['production', 'staging'],
       branches: ['feat-x', 'main'],
+      triggers: ['Run via Deployer', 'Run via Schedule'],
+      metricKinds: ['latency'],
     });
+    expect((await getQaFacets('product-b')).metricKinds).toEqual(['credits']);
   });
 });
 
@@ -90,6 +97,16 @@ describe('getQaOverview', () => {
       ['Core', 'staging', 'failed', 2, 1],
     ]);
     expect(tiles[1].failingSince).toBe(hoursAgo(20));
+  });
+
+  it('counts the failing streak over runs with the chosen trigger only', async () => {
+    await seed({ hours: 30, trigger: 'Run via Dispatch' });
+    await seed({ hours: 20, trigger: 'Run via Schedule', failing: [TEST_B] });
+    await seed({ hours: 10, trigger: 'Run via Dispatch', failing: [TEST_B] });
+    const [all] = (await getQaOverview(FILTERS)).tiles;
+    expect([all.nonPassingRuns, all.failingSince]).toEqual([2, hoursAgo(20)]);
+    const [dispatch] = (await getQaOverview({ ...FILTERS, trigger: 'Run via Dispatch' })).tiles;
+    expect([dispatch.nonPassingRuns, dispatch.failingSince]).toEqual([1, hoursAgo(10)]);
   });
 
   it('applies tenant and env filters', async () => {
@@ -273,6 +290,13 @@ describe('listQaRuns', () => {
     await seed({ hours: 2 });
     const { runs } = await listQaRuns({ ...FILTERS, from: new Date(hoursAgo(48)), to: new Date(hoursAgo(12)) });
     expect(runs.map(r => r.startedAt)).toEqual([hoursAgo(30)]);
+  });
+
+  it('lists only runs with the chosen trigger', async () => {
+    await seed({ hours: 1, trigger: 'Run via Dispatch' });
+    await seed({ hours: 2, trigger: 'Run via Schedule' });
+    const { runs } = await listQaRuns({ ...FILTERS, trigger: 'Run via Schedule' });
+    expect(runs.map(r => [r.startedAt, r.trigger])).toEqual([[hoursAgo(2), 'Run via Schedule']]);
   });
 });
 

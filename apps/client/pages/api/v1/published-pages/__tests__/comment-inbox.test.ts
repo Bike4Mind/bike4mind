@@ -14,7 +14,13 @@ vi.mock('@server/services/publish/commentInbox', () => ({ listCommentInbox: mock
 import inbox from '../comments';
 import { encodeTimeIdCursor } from '@server/utils/cursorPagination';
 
-const PAGE = { publicId: 'k3x9d2', title: 'Q3 report', url: 'https://app.example.com/p/u/u1/q3', openCommentCount: 2 };
+const PAGE = {
+  publicId: 'k3x9d2',
+  title: 'Q3 report',
+  url: 'https://app.example.com/p/u/u1/q3',
+  openCommentCount: 2,
+  sha256Index: 'e'.repeat(64),
+};
 const item = (id: string, updatedAt: string) => ({
   comment: {
     id,
@@ -49,7 +55,13 @@ describe('GET /api/v1/published-pages/comments', () => {
         expect.objectContaining({
           id: '5b1f6a0e00000000000000a0',
           updated_at: '2026-10-02T09:30:00.000Z',
-          page: { public_id: 'k3x9d2', title: 'Q3 report', url: PAGE.url, open_comment_count: 2 },
+          page: {
+            public_id: 'k3x9d2',
+            title: 'Q3 report',
+            url: PAGE.url,
+            open_comment_count: 2,
+            sha256_index: 'e'.repeat(64),
+          },
         }),
       ],
       next_cursor: null,

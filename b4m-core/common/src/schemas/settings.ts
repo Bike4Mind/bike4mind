@@ -53,13 +53,7 @@ import {
   ORGANIZATION_SUBSCRIPTION_MIN_SEATS,
   TEAM_PLAN_SEATS_HARD_LIMIT,
 } from '../constants/organization';
-import {
-  APPROVAL_JUDGE_MODEL_AUTO,
-  APPROVAL_JUDGE_MODEL_OPTIONS,
-  CHAT_MODELS,
-  ChatModels,
-  supportedChatModels,
-} from '../models';
+import { CHAT_MODELS, ChatModels, supportedChatModels } from '../models';
 import { RESEARCH_RELEVANCE_MODEL_DEFAULT } from '../types/entities/DataLakeResearchTypes';
 import { DECISION_MODEL_IDS } from '../decisions/catalog';
 import {
@@ -355,6 +349,7 @@ export const SettingKeySchema = z.enum([
   'pythonArtifactDataOrigins',
   'EnableCallableFunctions',
   'EnableCallableFunctionsMcp',
+  'EnableInstalledApps',
   'CallableFunctionTimeLimitSeconds',
   'CallableFunctionPendingCallLimit',
   'CallableFunctionDataFileMaxMb',
@@ -384,6 +379,7 @@ export const SettingKeySchema = z.enum([
   'EnableDataLakeGitHub',
   'EnableDataLakeGitHubReconcile',
   'EnableLakeFollow',
+  'EnableLakeDigest',
   'EnforceLakeAdmission',
   'EnforceLakeOriginOnIngest',
   'EnableBriefcase',
@@ -765,7 +761,6 @@ export const SettingKeySchema = z.enum([
   'voiceSessionVadEagerness',
 
   'OrgFeedbackSummaryModel',
-  'ApprovalJudgeModel',
 
   // EMAIL ANALYSIS SETTINGS
   'EnableEmailAnalysis',
@@ -927,7 +922,7 @@ export const IntentClassifierConfigSchema = z.object({
   enabled: z.boolean().default(true),
   shadowMode: z.boolean().default(true),
   primaryModel: z.string().default('claude-haiku-4-5-20251001'),
-  fallbackModels: z.array(z.string()).default(['gemini-3.1-flash-lite', 'gpt-5.4-nano']),
+  fallbackModels: z.array(z.string()).default(['gemini-3.1-flash-lite', 'gpt-6-luna']),
 });
 
 export type IntentClassifierConfig = z.infer<typeof IntentClassifierConfigSchema>;
@@ -2135,6 +2130,7 @@ export const SIGNUP_RISK_SIGNALS = [
   'emailSubdomainBurst',
   'bannedEmailSubdomainSibling',
   'instantApiKey',
+  'anonymizingRelay',
 ] as const;
 export type SignupRiskSignal = (typeof SIGNUP_RISK_SIGNALS)[number];
 
@@ -2161,6 +2157,8 @@ export const SignupRiskScoringSchema = z
         emailSubdomainBurst: signupRiskWeight(30),
         bannedEmailSubdomainSibling: signupRiskWeight(30),
         instantApiKey: signupRiskWeight(20),
+        // Matched from our own relay egress list, so it applies wherever the signup IP or ASN is known.
+        anonymizingRelay: signupRiskWeight(15),
       })
       .strict()
       .prefault({}),
@@ -2805,6 +2803,7 @@ export const API_SERVICE_GROUPS = {
       { key: 'CallableFunctionPendingCallLimit', order: 24.6 },
       { key: 'CallableFunctionDataFileMaxMb', order: 24.7 },
       { key: 'CallableFunctionDataTotalMaxMb', order: 24.8 },
+      { key: 'EnableInstalledApps', order: 24.9 },
       { key: 'EnableBriefcase', order: 25 },
       { key: 'EnableBriefcaseDefault', order: 26 },
       { key: 'EnableImageTemplates', order: 27 },
@@ -3624,6 +3623,17 @@ export const settingsMap = {
     order: 96,
     dependsOn: 'EnableDataLakes',
   }),
+  EnableLakeDigest: makeBooleanSetting({
+    key: 'EnableLakeDigest',
+    name: 'Data Lakes: Daily lake digest',
+    defaultValue: false,
+    description:
+      'When on, a user who can read a data lake may subscribe to a daily email listing the files added to it. Off by default: the subscribe toggle and its routes are hidden.',
+    category: 'Experimental',
+    group: API_SERVICE_GROUPS.EXPERIMENTAL.id,
+    order: 96,
+    dependsOn: 'EnableDataLakes',
+  }),
   EnforceLakeAdmission: makeBooleanSetting({
     key: 'EnforceLakeAdmission',
     name: 'Data Lakes: Enforce the admission contract',
@@ -3870,6 +3880,19 @@ export const settingsMap = {
     order: 24,
     dependsOn: 'EnableCallableFunctions',
     // Read through resolveCallableFunctionsMcpEnabled in packages/server-utils, never as the raw platform value.
+    scope: { settableAt: [SettingScopeLevel.Organization] },
+  }),
+  EnableInstalledApps: makeBooleanSetting({
+    key: 'EnableInstalledApps',
+    name: 'Enable Installed Apps',
+    // Off until the desktop install UI ships.
+    defaultValue: false,
+    description:
+      "Lets people install an HTML or React artifact as a standalone app from the desktop app. Off: new installs are refused and existing installs are disabled until it is turned back on. Can be overridden per organization; an organization setting applies to installs of that organization's artifacts, and personal installs follow the platform value.",
+    category: 'Experimental',
+    group: API_SERVICE_GROUPS.EXPERIMENTAL.id,
+    order: 24.9,
+    // Read through installedAppService's feature gate, never as the raw platform value.
     scope: { settableAt: [SettingScopeLevel.Organization] },
   }),
   CallableFunctionTimeLimitSeconds: makeNumberSetting({
@@ -4597,7 +4620,7 @@ export const settingsMap = {
     // defaults to paid-only so the gate is live without an admin write.
     defaultValue: process.env.B4M_SELF_HOST === 'true' ? 'all' : 'paid',
     description:
-      'Who may use personal API keys and CLI/desktop cloud access. "all": anyone. "paid": active paid subscribers (including standalone plans and org seats), users who have bought credits, or org-billed keys whose org has a paid plan. Admins, developer-tagged users and admin-provisioned keys are exempt. "disabled": only those exemptions pass. Covers key minting, rotation, use and CLI/desktop device login, refresh and use. Also applies to federated AI-token exchanges (subscription_required on refusal), except that keys from an exchange are admitted for any usable account unless the app\'s OAuth client turns off "Starter and free accounts may use this app"; personal keys and CLI/desktop login stay paid-only, and "disabled" refuses exchange keys too. Changes apply within 30 seconds. Defaults to "paid" on hosted and "all" on self-host.',
+      'Who may use personal API keys and CLI/desktop cloud access. "all": anyone. "paid": active paid subscribers (including standalone plans and org seats), users who have bought credits, or org-billed keys whose org has a paid plan; anyone else may still hold an MCP key with only non-spending scopes (me:read, notebooks:read, files:read, projects:read, datalake:read, artifacts:publish) at a private exposure ceiling, and a key minted before a downgrade keeps only those scopes. Admins, developer-tagged users and admin-provisioned keys are exempt. "disabled": only those exemptions pass. Covers key minting, rotation, use and CLI/desktop device login, refresh and use. Also applies to federated AI-token exchanges (subscription_required on refusal), except that keys from an exchange are admitted for any usable account unless the app\'s OAuth client turns off "Starter and free accounts may use this app"; personal keys and CLI/desktop login stay paid-only, and "disabled" refuses exchange keys too. Changes apply within 30 seconds. Defaults to "paid" on hosted and "all" on self-host.',
     options: ['all', 'paid', 'disabled'],
     category: 'SecOps',
     group: API_SERVICE_GROUPS.RATE_LIMITING.id,
@@ -7091,7 +7114,7 @@ export const settingsMap = {
     category: 'Users',
     group: API_SERVICE_GROUPS.CREDITS.id,
     description:
-      'Households and mobile carriers put a few unrelated people behind one IP. Below this many self-serve signups from one IP within the window, an IP alert also needs a corroborating signal: a hosting or anonymous-IP network, or an earlier signup on the IP sharing the JA4, mailbox or company mail domain, or already spending credits. Set it to one more than the max per IP to alert on the count alone.',
+      'Households and mobile carriers put a few unrelated people behind one IP. Below this many self-serve signups from one IP within the window, an IP alert also needs a corroborating signal: a hosting or anonymous-IP network, or an earlier signup on the IP sharing the JA4, mailbox or company mail domain, already spending credits, or since deleted. On a shared-egress network (a privacy relay or listed mobile carrier) only an uncommon shared JA4, a shared mailbox, a deleted or blocked earlier signup, or one within 2 minutes of this one corroborates, and the hosting/VPN network threshold does not apply. Set it to one more than the max per IP to alert on the count alone.',
   }),
   signupNetworkAlertMaxPerHostingAsn: makeNumberSetting({
     key: 'signupNetworkAlertMaxPerHostingAsn',
@@ -7104,7 +7127,7 @@ export const settingsMap = {
     category: 'Users',
     group: API_SERVICE_GROUPS.CREDITS.id,
     description:
-      'Alert when more self-serve accounts than this signed up within the window from the network (ASN) of a signup made from a datacenter or WAF anonymous-IP (VPN/proxy/hosting) address. 0 turns the check off.',
+      'Alert when more self-serve accounts than this signed up within the window from the network (ASN) of a signup made from a datacenter or WAF anonymous-IP (VPN/proxy/hosting) address. Not applied on a shared-egress network (a privacy relay or listed mobile carrier), where only Max Signups per Network (any ASN) applies. 0 turns the check off.',
   }),
   signupNetworkAlertMaxPerAsn: makeNumberSetting({
     key: 'signupNetworkAlertMaxPerAsn',
@@ -8687,18 +8710,6 @@ export const settingsMap = {
     options: CHAT_MODELS,
     category: 'AI',
     order: 199,
-  }),
-  ApprovalJudgeModel: makeStringSetting({
-    key: 'ApprovalJudgeModel',
-    name: 'Desktop Approval Judge Model',
-    defaultValue: APPROVAL_JUDGE_MODEL_AUTO,
-    description:
-      'The model B4M Desktop uses to decide which agent tool calls can run without asking, in "Approve for me". ' +
-      '"auto" uses Claude Haiku 5.5 via Bedrock, then direct. Only models that passed the judge eval are listed. ' +
-      'When the chosen model is not offered, Desktop asks the user about every call the judge would decide.',
-    options: APPROVAL_JUDGE_MODEL_OPTIONS,
-    category: 'AI',
-    order: 206,
   }),
   EnableEmailAnalysis: makeBooleanSetting({
     key: 'EnableEmailAnalysis',

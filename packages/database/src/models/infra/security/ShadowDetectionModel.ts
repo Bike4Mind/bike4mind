@@ -34,8 +34,12 @@ import {
   type ShadowDetector,
   SHADOW_DETECTION_AUTOMATION_REVIEWER_ID,
   SHADOW_DETECTION_VERDICT_SOURCES,
+  isAbuseSuspensionCategory,
+  isAbuseSuspensionReason,
 } from '@bike4mind/common';
 import { User } from '../../auth/UserModel';
+import { userApiKeyRepository } from '../../auth/UserApiKeyModel';
+import { AdminAuditLogModel } from '../admin/AdminAuditLogModel';
 
 /**
  * What an abuse detector would have done, recorded without acting (contract and rationale in
@@ -345,6 +349,48 @@ const toItem = (doc: LeanShadowDetection): ShadowDetectionItem => {
   };
 };
 
+/** Fields a new record is stored with when one of its accounts is already suspended for abuse. */
+type AbuseSuspensionGrade = Pick<ShadowDetectionItem, 'verdict' | 'verdicts' | 'revision'>;
+
+/**
+ * Grades a detection at write time when it names an account that is already suspended for abuse, so it
+ * does not wait in the review queue for a status change that already happened. Same gate and verdict
+ * shape as gradeForSuspension: the suspension counts with an abuse category on the account or an abuse
+ * reason on its latest suspend audit entry (the reason text lives only there). Null when no named
+ * account qualifies, so non-abuse suspensions and active accounts stay ungraded.
+ */
+async function abuseSuspensionGrade(userIds: string[]): Promise<AbuseSuspensionGrade | null> {
+  const ids = userIds.filter(id => Types.ObjectId.isValid(id));
+  if (ids.length === 0) return null;
+  const suspended = await User.find(
+    { _id: { $in: ids }, isBanned: true },
+    { _id: 1, suspensionReasonCategory: 1 }
+  ).lean<{ _id: Types.ObjectId; suspensionReasonCategory?: string | null }[]>();
+  for (const account of suspended) {
+    const accountId = account._id.toString();
+    const suspension = await AdminAuditLogModel.findOne(
+      { 'target.kind': 'user', 'target.id': accountId, action: 'user.suspended' },
+      { reason: 1, 'actor.userId': 1 }
+    )
+      .sort({ occurredAt: -1, _id: -1 })
+      .lean<{ reason?: string; actor?: { userId?: string } }>();
+    const reason = suspension?.reason;
+    const abusive =
+      isAbuseSuspensionCategory(account.suspensionReasonCategory) || (!!reason && isAbuseSuspensionReason(reason));
+    if (!abusive) continue;
+    const entry: ShadowDetectionVerdictEntry = {
+      verdict: 'confirmed_abuse',
+      reason: `Account suspended: ${reason ?? account.suspensionReasonCategory}`,
+      reviewerId: suspension?.actor?.userId ?? SHADOW_DETECTION_AUTOMATION_REVIEWER_ID,
+      reviewedAt: new Date(),
+      source: 'suspension',
+      accountId,
+    };
+    return { verdict: 'confirmed_abuse', verdicts: [entry], revision: 1 };
+  }
+  return null;
+}
+
 class ShadowDetectionRepository {
   async recordCompletionSequence(input: RecordShadowDetectionInput): Promise<'created' | 'updated' | 'unchanged'> {
     if (input.detector !== 'completionSequence') throw new Error('Expected completionSequence');
@@ -393,7 +439,13 @@ class ShadowDetectionRepository {
     const created = await ShadowDetectionModel.updateOne(
       { _id: id },
       {
-        $setOnInsert: { ...input, userIds, createdAt: input.detectedAt, updatedAt: input.detectedAt },
+        $setOnInsert: {
+          ...input,
+          ...(await abuseSuspensionGrade(userIds)),
+          userIds,
+          createdAt: input.detectedAt,
+          updatedAt: input.detectedAt,
+        },
       },
       { upsert: true, timestamps: false }
     );
@@ -420,7 +472,7 @@ class ShadowDetectionRepository {
   }
 
   async record(input: RecordShadowDetectionInput): Promise<string> {
-    const doc = await ShadowDetectionModel.create(input);
+    const doc = await ShadowDetectionModel.create({ ...input, ...(await abuseSuspensionGrade(input.userIds)) });
     return doc._id.toString();
   }
 
@@ -463,14 +515,14 @@ class ShadowDetectionRepository {
     const existing = matchingCampaignRecord(candidates, direct);
 
     if (!existing?.group) {
-      await ShadowDetectionModel.create(record);
+      await ShadowDetectionModel.create({ ...record, ...(await abuseSuspensionGrade(record.userIds)) });
       return 'created';
     }
 
     if (existing.verdict) {
       const reviewed = new Set(directUserIds(existing.group));
       if (direct.some(userId => !reviewed.has(userId))) {
-        await ShadowDetectionModel.create(record);
+        await ShadowDetectionModel.create({ ...record, ...(await abuseSuspensionGrade(record.userIds)) });
         return 'created';
       }
       await ShadowDetectionModel.updateOne(
@@ -1003,8 +1055,8 @@ class ShadowDetectionRepository {
   /**
    * The context the Detections page shows beside listed detections: for every signupNetworkBurst
    * detection with an IP, the other accounts that signed up from that IP in its window (one user read
-   * per distinct IP, served by user_signupMeta_ip); and the current status, signup method and balance
-   * of every account the detections and those peers name.
+   * per distinct IP, served by user_signupMeta_ip); and the current status, signup method, balance and
+   * active API key count of every account the detections and those peers name.
    */
   async listContext(items: ShadowDetectionItem[]): Promise<{
     accounts: ShadowDetectionAccount[];
@@ -1014,22 +1066,27 @@ class ShadowDetectionRepository {
     const burstPeers = await this.findBurstPeers(items);
     const ids = [...new Set([...items.flatMap(item => item.userIds), ...burstPeers.flatMap(peers => peers.userIds)])];
     const validIds = ids.filter(id => Types.ObjectId.isValid(id));
-    const docs =
+    const [docs, apiKeys] = await Promise.all([
       validIds.length === 0
         ? []
-        : await User.find({ _id: { $in: validIds } })
+        : User.find({ _id: { $in: validIds } })
             .select('isBanned deletedAt currentCredits acquisition.signupMethod authProviders.strategy')
-            .lean<AccountContextDoc[]>();
+            .lean<AccountContextDoc[]>(),
+      userApiKeyRepository.countActiveByUserIds(validIds),
+    ]);
     const byId = new Map(docs.map(doc => [doc._id.toString(), doc]));
     const accounts = ids.map((userId): ShadowDetectionAccount => {
       const doc = byId.get(userId);
-      if (!doc) return { userId, status: 'missing', signupMethod: null, currentCredits: null };
+      // Counted for missing and deleted accounts too: a key that outlived its user still matters to a reviewer.
+      const activeApiKeys = apiKeys[userId] ?? 0;
+      if (!doc) return { userId, status: 'missing', signupMethod: null, currentCredits: null, activeApiKeys };
       return {
         userId,
         status: accountStatus(doc),
         // acquisition is consent-gated; the first auth provider is the durable fallback (findSignupLinkFacts).
         signupMethod: doc.acquisition?.signupMethod ?? doc.authProviders?.[0]?.strategy ?? 'email',
         currentCredits: doc.currentCredits ?? null,
+        activeApiKeys,
       };
     });
     return { accounts, burstPeers, reviewers: await this.findReviewers(items) };

@@ -29,6 +29,7 @@ import { dataLakeAccessGrantRepository } from '@bike4mind/database/models/ai/Dat
 import { dataLakeRepository } from '@bike4mind/database/models/ai/DataLakeModel';
 import { fallbackLakeSettingsRepository } from '@bike4mind/database/models/infra/ops/FallbackLakeSettingModel';
 import { userApiKeyRepository } from '@bike4mind/database/models/auth/UserApiKeyModel';
+import { keySpendMeterDb } from '../billing/keySpendMeter';
 import { newAccountSpendCapAdaptersWithAlert } from '../billing/newAccountSpendCapWithAlert';
 import { recordUserLimitEvent } from '../billing/userLimitEvents';
 import { lakeWriteToolDb } from '../dataLakes/lakeWriteToolDb';
@@ -161,6 +162,7 @@ export const getDefaultChatCompletionOptions = (): DefaultChatCompletionOptions 
       organizations: organizationRepository,
       spendFreezes: spendFreezeRepository,
       userApiKeys: userApiKeyRepository,
+      keySpend: keySpendMeterDb,
       mcpServers: mcpServerRepository,
       newAccountSpendCap: newAccountSpendCapAdaptersWithAlert,
       recordLimitEvent: recordUserLimitEvent,

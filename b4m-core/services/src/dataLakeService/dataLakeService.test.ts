@@ -335,11 +335,28 @@ describe('assertLakeAccess - hardcoded fallback lakes (no backing document)', ()
     expect(resolved.createdByUserId).toBe('');
   });
 
-  it('resolves opti-knowledge for a tag-less entitlement holder (any-of parity with the list path)', async () => {
-    const resolved = await assertLakeAccess('opti-knowledge', ctx({ entitlementKeys: ['optihashi:pro'] }), {
-      db: emptyDb(),
-    });
-    expect(resolved.id).toBe('opti-knowledge');
+  it('resolves a tag-or-entitlement fallback lake for a tag-less entitlement holder (any-of parity with the list path)', async () => {
+    // A test-only registry lake, so the assertion does not depend on which key (if any) a shipped
+    // registry lake carries. resolveFallbackLake reads DATA_LAKES live, so the push is seen.
+    const fixtureLake = {
+      id: 'test-only-entitled-fallback',
+      slug: 'test-only-entitled-fallback',
+      name: 'Test-only entitled fallback',
+      requiredUserTag: 'TestOnlyTag',
+      requiredEntitlement: 'meetings:pro',
+      fileTagPrefix: 'testonlyentitledfallback:',
+      datalakeTag: 'datalake:test-only-entitled-fallback',
+    };
+    DATA_LAKES.push(fixtureLake);
+    try {
+      const resolved = await assertLakeAccess(fixtureLake.slug, ctx({ entitlementKeys: ['meetings:pro'] }), {
+        db: emptyDb(),
+      });
+      expect(resolved.id).toBe(fixtureLake.id);
+    } finally {
+      const idx = DATA_LAKES.indexOf(fixtureLake);
+      if (idx !== -1) DATA_LAKES.splice(idx, 1);
+    }
   });
 
   it('resolves opti-knowledge for an admin without the tag or entitlement', async () => {

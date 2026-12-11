@@ -134,6 +134,8 @@ const handler = baseApi({ requiredScopes: [ApiKeyScope.READ_NOTEBOOKS, ApiKeySco
         throw new BadRequestError('Invalid artifact ID');
       }
 
+      // Loaded on delete only, so the route's other methods do not pull in bundle storage.
+      const { revokeAppAdapters } = await import('@bike4mind/server-utils/installedApps/installedAppAdapters');
       const result = await artifactService.delete(
         userId,
         { id: artifactId, hardDelete: false },
@@ -141,6 +143,7 @@ const handler = baseApi({ requiredScopes: [ApiKeyScope.READ_NOTEBOOKS, ApiKeySco
           db: {
             artifacts: artifactRepository,
           },
+          installedApps: revokeAppAdapters(),
         }
       );
 

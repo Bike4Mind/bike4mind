@@ -16,6 +16,8 @@ export interface CommentInboxPage {
   title: string;
   url: string;
   openCommentCount: number;
+  /** The page's current version, so a caller can tell a comment on an older one without reading each page. */
+  sha256Index: string | null;
 }
 
 export interface CommentInboxInput {
@@ -37,6 +39,7 @@ interface OwnedPageLean {
   tier: PublishScopeTier;
   scopeId: string;
   slug: string;
+  sha256Index?: string;
 }
 
 const liveComments = (publicIds: string[]) => ({ publicId: { $in: publicIds }, deletedAt: null, kind: 'comment' });
@@ -64,7 +67,7 @@ export async function listCommentInbox({
     deletedAt: null,
     ...(await heldPublicationsFilter(userId)),
   })
-    .select('publicId title tier scopeId slug')
+    .select('publicId title tier scopeId slug sha256Index')
     .lean<OwnedPageLean[]>();
   if (owned.length === 0) return { items: [], hasMore: false };
 
@@ -96,6 +99,7 @@ export async function listCommentInbox({
           title: p.title,
           url: absolutePublishUrl(buildPublishUrlPath(p.tier, p.scopeId, p.slug)),
           openCommentCount: counts.get(publicId) ?? 0,
+          sha256Index: p.sha256Index || null,
         },
       ];
     })

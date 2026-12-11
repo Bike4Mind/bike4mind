@@ -250,6 +250,27 @@ export function useUpdateEmbedKey({ onSuccess }: { onSuccess?: () => void } = {}
   });
 }
 
+export type SetMonthlySpendCapResponse = { keyId: string; monthlySpendCap: number | null; monthSpentCredits: number };
+
+/** PUT /api/user-api-keys/[id]/spend-cap: sets or clears (null) an MCP key's monthly credit cap. */
+export function useSetApiKeyMonthlySpendCap({ onSuccess }: { onSuccess?: () => void } = {}) {
+  const queryClient = useQueryClient();
+
+  return useMutation<SetMonthlySpendCapResponse, Error, { keyId: string; monthlySpendCap: number | null }>({
+    mutationFn: async ({ keyId, monthlySpendCap }) => {
+      const response = await api.put(`/api/user-api-keys/${keyId}/spend-cap`, { monthlySpendCap });
+      return response.data;
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['user-api-keys'] });
+      if (onSuccess) onSuccess();
+    },
+    onError: (error: Error) => {
+      toast.error(parseValidationError(error));
+    },
+  });
+}
+
 export function useAdminGenerateApiKey({ onSuccess }: { onSuccess?: (result: CreateUserApiKeyResponse) => void } = {}) {
   const queryClient = useQueryClient();
 

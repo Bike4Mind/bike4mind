@@ -36,7 +36,7 @@ import type {
 } from '@shared/productions';
 import type { ProductionActionResponse } from '@bike4mind/common';
 import type { MediaApiClient } from '../media/MediaApiClient';
-import { isSupportedMediaType, type MediaStore } from '../media/MediaStore';
+import { isSupportedMediaType, parseMediaUrl, type MediaStore } from '../media/MediaStore';
 import { ProductionsError, type ProductionsClient } from './ProductionsClient';
 import { ReorderError, reorderTrackClips } from './reorderClips';
 
@@ -85,7 +85,9 @@ export function posterFileId(composition: StudioCompositionResponse): string | n
 export interface ProductionsDeps {
   /** The bearer-bound clients and the account scope they belong to, or null when signed out. */
   connection(): { scope: string; productions: ProductionsClient; files: MediaApiClient } | null;
-  media: Pick<MediaStore, 'saveStream' | 'clearReusableBucket'>;
+  media: Pick<MediaStore, 'saveStream' | 'clearReusableBucket' | 'locate'>;
+  /** Shows a local file in the file manager. */
+  reveal?: (path: string) => void;
 }
 
 export function toSummary(composition: StudioCompositionSummaryResponse): ProductionSummary {
@@ -291,6 +293,18 @@ export class ProductionsService {
     });
   }
 
+  reveal(ref: ProductionFileRef): Promise<ProductionsResult<null>> {
+    return settle(async () => {
+      const downloaded = await this.media(ref);
+      if (!downloaded.ok) throw new ProductionsError(downloaded.error.kind, downloaded.error.message);
+      const parsed = parseMediaUrl(downloaded.value.url);
+      const located = parsed ? await this.deps.media.locate(parsed.sessionId, parsed.name) : null;
+      if (!located || !this.deps.reveal) throw new ProductionsError('failed', 'The export is not on this computer.');
+      this.deps.reveal(located.path);
+      return null;
+    });
+  }
+
   updateBrief(request: ProductionBriefUpdate): Promise<ProductionsResult<ProductionDetail>> {
     return settle(async () => {
       const saved = toDetail(
@@ -378,6 +392,11 @@ export class ProductionsService {
       this.posters.delete(request.id);
       return result;
     });
+  }
+
+  /** A director tool call changed the production, so its list poster is read again. */
+  forgetPoster(id: string): void {
+    this.posters.delete(id);
   }
 
   variation(request: ProductionVariation): Promise<ProductionsResult<ProductionDetail>> {
