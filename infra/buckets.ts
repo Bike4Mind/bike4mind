@@ -64,7 +64,7 @@ const expireNoncurrentVersionsRule = {
 
 // Production's files, app files and generated images buckets were created versioned (SST v2) and
 // staging (`dev`) mirrors them; ENABLE_BUCKET_VERSIONING still turns it on for any other stage.
-const versionLegacyBuckets =
+const versionUserContentBuckets =
   $app.stage === 'production' || $app.stage === 'dev' || process.env.ENABLE_BUCKET_VERSIONING === 'true';
 
 /**
@@ -74,7 +74,7 @@ const versionLegacyBuckets =
 const fabFileBucket = new sst.aws.Bucket(
   'fabFileBucket',
   {
-    versioning: versionLegacyBuckets,
+    versioning: versionUserContentBuckets,
     transform: {
       publicAccessBlock: BLOCK_ALL_PUBLIC_ACCESS,
       bucket: fabFileBucketName
@@ -184,7 +184,7 @@ const fabFileBucketLifecycle = new aws.s3.BucketLifecycleConfigurationV2('fabFil
 const generatedImagesBucket = new sst.aws.Bucket(
   'generatedImagesBucket',
   {
-    versioning: versionLegacyBuckets,
+    versioning: versionUserContentBuckets,
     cors: {
       allowOrigins: getAllowedOrigins(domain, $app.stage),
       allowHeaders: ['*'],
@@ -240,7 +240,7 @@ const generatedImagesBucketLifecycle = new aws.s3.BucketLifecycleConfigurationV2
 const appFilesBucket = new sst.aws.Bucket(
   'appFilesBucket',
   {
-    versioning: versionLegacyBuckets,
+    versioning: versionUserContentBuckets,
     cors: {
       allowOrigins: getAllowedOrigins(domain, $app.stage),
       allowHeaders: ['*'],
