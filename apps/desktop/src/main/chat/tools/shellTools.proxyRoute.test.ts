@@ -3,7 +3,9 @@ import { mkdtemp, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { BackgroundProcessRegistry } from './BackgroundProcessRegistry';
 import { bashBackground } from './backgroundTools';
+import { ForegroundCommandRegistry } from './ForegroundCommandRegistry';
 import { launchCommand } from './commandLaunch';
 import type { SandboxDenial } from './sandboxDenials';
 import {
@@ -91,7 +93,6 @@ function fakeNetwork(): Network {
         released();
         return entries();
       },
-      seen: entries,
       release: released,
     };
   });
@@ -260,16 +261,53 @@ describe.skipIf(process.platform === 'win32')('bash_execute on the sandbox proxy
       expect(reports).toEqual([{ networkHosts: [{ host: 'api.github.com', allowed: true }] }]);
     });
 
-    it('does not run a stopped call a second time', async () => {
+    it('does not run a call stopped mid-run a second time', async () => {
       const stop = new AbortController();
-      host.proxied = 'exit 1';
+      host.proxied = 'sleep 5';
       const context = contextFor({ signal: stop.signal });
       await shellApproval('bash_execute', { command: 'gh pr view 12' }, context);
-      stop.abort();
+      setTimeout(() => stop.abort(), 300);
 
       await bashExecute.run({ command: 'gh pr view 12' }, context).catch(() => undefined);
 
-      expect(launches().filter(options => !options.network)).toHaveLength(0);
+      expect(launches()).toHaveLength(1);
+      expect(launches()[0]?.network).toBeDefined();
+    });
+
+    it('re-runs outside a success whose every connection the proxy refused', async () => {
+      host.proxied = 'echo ""';
+      network.setConnections([{ host: 'data.example', decision: 'refused-host' }]);
+
+      const result = await approveAndRun('curl -s https://data.example/x.json | jq .name');
+
+      expect(launches()).toHaveLength(2);
+      expect(result).toContain('planned-run');
+      expect(reports[0]?.fallback).toBe('refused');
+    });
+
+    it('keeps a success that reached an allowed host, even beside a refusal', async () => {
+      network.setConnections([
+        { host: 'api.github.com', decision: 'allowed' },
+        { host: 'telemetry.example', decision: 'refused-host' },
+      ]);
+
+      const result = await approveAndRun('gh pr view 12');
+
+      expect(launches()).toHaveLength(1);
+      expect(result).toContain('proxied-run');
+    });
+
+    it('offers no move to the background on the proxied attempt, and does on the planned run', async () => {
+      const foreground = new ForegroundCommandRegistry();
+      const register = vi.spyOn(foreground, 'register');
+      const background = new BackgroundProcessRegistry({ output: () => undefined, status: () => undefined });
+      host.proxied = "echo 'Could not resolve host: x' >&2; exit 6";
+      network.setConnections([]);
+
+      await approveAndRun('gh pr view 12', contextFor({ foreground, background }));
+
+      expect(launches()).toHaveLength(2);
+      expect(register).toHaveBeenCalledTimes(1);
     });
 
     it('routes outside as before when the proxy is unavailable, and reports why', async () => {

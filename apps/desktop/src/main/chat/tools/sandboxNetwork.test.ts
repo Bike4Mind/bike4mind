@@ -10,7 +10,6 @@ import {
   proxyLaunch,
   SANDBOX_NETWORK_ENV,
   SandboxNetworkGateway,
-  withinNetworkReportWait,
   type ProxiedRunEvidence,
 } from './sandboxNetwork';
 import { startSandboxProxy, type AllowedHost, type SandboxProxy, type SandboxProxyOptions } from './sandboxProxy';
@@ -108,7 +107,20 @@ describe('proxiedRunFallback', () => {
 
   it('keeps a failure where every connection was allowed and nothing points at the route', () => {
     expect(proxiedRunFallback(evidence({ stderr: 'GraphQL: Could not find pull request 12' }))).toBeNull();
+  });
+
+  it('keeps a timeout, whatever it reached, so the wait is never doubled', () => {
     expect(proxiedRunFallback(evidence({ timedOut: true, exitCode: null }))).toBeNull();
+    expect(proxiedRunFallback(evidence({ timedOut: true, exitCode: null }, { connections: [] }))).toBeNull();
+    expect(
+      proxiedRunFallback(evidence({ timedOut: true }, { connections: [{ host: 'x', decision: 'refused-host' }] }))
+    ).toBeNull();
+  });
+
+  it('falls back for a success only when the proxy refused everything it tried', () => {
+    const refused = { host: 'x.example', decision: 'refused-host' as const };
+    expect(proxiedRunFallback(evidence({ exitCode: 0 }, { connections: [refused] }))).toBe('refused');
+    expect(proxiedRunFallback(evidence({ exitCode: 0 }, { connections: [...allowed, refused] }))).toBeNull();
   });
 
   it.each([
@@ -145,10 +157,12 @@ describe('proxiedRunFallback', () => {
     ['a reset connection', evidence({ stderr: 'Error: read ECONNRESET' }), 'network-error'],
     ['an unresolved host', evidence({ stderr: 'curl: (6) Could not resolve host: x' }), 'network-error'],
     [
-      'a timeout with a refusal',
-      evidence({ timedOut: true }, { connections: [{ host: 'x', decision: 'refused-host' }] }),
-      'refused',
+      'a git https credential the keychain held',
+      evidence({ stderr: "fatal: could not read Username for 'https://github.com'" }),
+      'network-error',
     ],
+    ['gh with no login inside', evidence({ stderr: 'please run:  gh auth login' }), 'network-error'],
+    ['an unauthenticated rate limit', evidence({ stderr: 'HTTP 403: API rate limit exceeded' }), 'network-error'],
   ])('falls back for %s', (_label, input, reason) => {
     expect(proxiedRunFallback(input as ProxiedRunEvidence)).toBe(reason);
   });
@@ -163,15 +177,6 @@ describe('proxiedRunFallback', () => {
         )
       )
     ).toBeNull();
-  });
-});
-
-describe('withinNetworkReportWait', () => {
-  it('returns the report when it comes in time, and undefined once the wait passes', async () => {
-    await expect(withinNetworkReportWait(Promise.resolve({ networkHosts: [] }), 1_000)).resolves.toEqual({
-      networkHosts: [],
-    });
-    await expect(withinNetworkReportWait(new Promise(() => undefined), 5)).resolves.toBeUndefined();
   });
 });
 

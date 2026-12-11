@@ -1,6 +1,6 @@
 import { ContextNotices } from './ContextNotices';
 import type { SandboxRoute } from './permissions/approvalReasons';
-import { withinNetworkReportWait, type SandboxNetworkAccess, type SandboxNetworkReport } from './tools/sandboxNetwork';
+import type { SandboxNetworkAccess, SandboxNetworkReport } from './tools/sandboxNetwork';
 import { effectiveShellSandbox } from './ShellSandboxPreference';
 import {
   acceptTask,
@@ -782,7 +782,7 @@ export interface ChatServiceDeps {
     Partial<Pick<PermissionService, 'dispose' | 'projectRoot' | 'rememberProjectAllows'>>;
   capabilities?: Pick<CapabilityLedger, 'grant' | 'revokeMatching'>;
   /** Where each approval decision is appended, across sessions. Absent in tests that do not read it. */
-  approvalLog?: Pick<ApprovalLog, 'append'>;
+  approvalLog?: Pick<ApprovalLog, 'append'> & Partial<Pick<ApprovalLog, 'appendProxyRun'>>;
   /** Owns long-running commands. Absent in tests, which then have no background tools. */
   background?: BackgroundProcessRegistry;
   /** How long exits are gathered into one notice before an idle conversation is woken; tests shorten it. */
@@ -7492,7 +7492,7 @@ export class ChatService {
           ...(diffs.length > 1 && settled.status === 'done' ? { diffs } : {}),
         });
 
-        // A call routed through the sandbox proxy reports what it reached when it ends; its approval line waits for it.
+        // A call routed through the sandbox proxy reports what it reached when it ends, logged after its approval line.
         let reportNetwork: (report: SandboxNetworkReport | undefined) => void = () => undefined;
         const networkReport = new Promise<SandboxNetworkReport | undefined>(resolve => {
           reportNetwork = resolve;
@@ -7599,8 +7599,11 @@ export class ChatService {
             mcpHints: tool.mcpHints,
             sandboxed: gated.sandboxed,
             sandboxRoute: gated.sandboxRoute,
-            ...(gated.sandboxRoute === 'proxy' ? { networkReport } : {}),
+            ...(gated.sandboxRoute === 'proxy' ? { callId: call.id } : {}),
           });
+          if (gated.sandboxRoute === 'proxy') {
+            void networkReport.then(report => report && this.logProxyRun(sessionId, call.id, call.name, report));
+          }
         }
         if (gated.settled) {
           reportNetwork(undefined);
@@ -9835,8 +9838,8 @@ export class ChatService {
       mcpHints?: McpToolHints;
       sandboxed?: boolean;
       sandboxRoute?: SandboxRoute;
-      /** Settles when a proxied call ends; the line is written then, or after NETWORK_REPORT_WAIT_MS at most. */
-      networkReport?: Promise<SandboxNetworkReport | undefined>;
+      /** `proxy` route only: joins the line to the call's `proxy-run` line (logProxyRun). */
+      callId?: string;
     }
   ): void {
     const log = this.deps.approvalLog;
@@ -9848,7 +9851,6 @@ export class ChatService {
         : ['unknown']
       : undefined;
     void (async () => {
-      const network = details.networkReport ? await withinNetworkReportWait(details.networkReport) : undefined;
       const session = await this.deps.store.get(sessionId).catch((error: unknown) => {
         this.deps.logger.warn(`PERMISSIONS: could not read the session title to log: ${String(error)}`);
         return null;
@@ -9870,11 +9872,28 @@ export class ChatService {
         ...(details.mcpHints ? { mcpHints: details.mcpHints } : {}),
         ...(details.sandboxed !== undefined ? { sandboxed: details.sandboxed } : {}),
         ...(details.sandboxRoute ? { sandboxRoute: details.sandboxRoute } : {}),
-        ...(network ? { networkHosts: network.networkHosts } : {}),
-        ...(network?.fallback ? { proxyFallback: network.fallback } : {}),
+        ...(details.callId ? { callId: details.callId } : {}),
         approval,
       });
     })().catch((error: unknown) => this.deps.logger.warn(`PERMISSIONS: could not log an approval: ${String(error)}`));
+  }
+
+  /**
+   * What a call on the `proxy` route reached, once it ends: a second line beside its approval line, so the decision
+   * is written when it is made and a quit during a long call cannot lose it. Readers of decisions skip this shape.
+   */
+  private logProxyRun(sessionId: string, callId: string, tool: string, report: SandboxNetworkReport): void {
+    void this.deps.approvalLog
+      ?.appendProxyRun?.({
+        ts: new Date().toISOString(),
+        event: 'proxy-run',
+        sessionId,
+        callId,
+        tool,
+        networkHosts: report.networkHosts,
+        ...(report.fallback ? { proxyFallback: report.fallback } : {}),
+      })
+      .catch((error: unknown) => this.deps.logger.warn(`PERMISSIONS: could not log a proxied run: ${String(error)}`));
   }
 
   /**

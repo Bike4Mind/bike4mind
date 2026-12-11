@@ -56,37 +56,18 @@ export type ProxyFallbackReason =
 /** What the approval log records for a call routed through the proxy, once it ends. */
 export type SandboxNetworkReport = { networkHosts: NetworkHost[]; fallback?: ProxyFallbackReason };
 
-/**
- * How long an approval log line waits for its proxied call to end (ms). Past it the line is written without
- * `networkHosts`, so a long command, or the app quitting during one, cannot hold back or lose the decision.
- */
-export const NETWORK_REPORT_WAIT_MS = 120_000;
-
-/** The report, or undefined once `waitMs` passes first. */
-export async function withinNetworkReportWait(
-  report: Promise<SandboxNetworkReport | undefined>,
-  waitMs: number = NETWORK_REPORT_WAIT_MS
-): Promise<SandboxNetworkReport | undefined> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const expired = new Promise<undefined>(resolve => {
-    timer = setTimeout(() => resolve(undefined), waitMs);
-  });
-  try {
-    return await Promise.race([report, expired]);
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
 export function networkHosts(entries: readonly Pick<SandboxNetworkLogEntry, 'host' | 'decision'>[]): NetworkHost[] {
   const hosts = new Map<string, boolean>();
   for (const { host, decision } of entries) hosts.set(host, (hosts.get(host) ?? false) || decision === 'allowed');
   return [...hosts].map(([host, allowed]) => ({ host, allowed }));
 }
 
-/** Output of a client that could not reach or talk through the proxy: refused, unauthenticated, unresolved, cut, or TLS. */
+/**
+ * Output of a client that could not reach or talk through the proxy (refused, unauthenticated, unresolved, cut, TLS),
+ * or that had no credential: inside the sandbox the keychain is unreadable, so a call signed in outside is not here.
+ */
 const NETWORK_FAILURE_SIGNS =
-  /\b407\b|proxy|ECONNREFUSED|ECONNRESET|ETIMEDOUT|EAI_AGAIN|ENOTFOUND|getaddrinfo|could not resolve|nodename nor servname|connection refused|connection reset|network is unreachable|failed to connect|unable to access|timed out|SSL|\bTLS\b|certificate|handshake/i;
+  /\b40[137]\b|proxy|ECONNREFUSED|ECONNRESET|ETIMEDOUT|EAI_AGAIN|ENOTFOUND|getaddrinfo|could not resolve|nodename nor servname|connection refused|connection reset|network is unreachable|failed to connect|unable to access|timed out|SSL|\bTLS\b|certificate|handshake|could not read (username|password)|authentication (failed|required)|bad credentials|gh auth login|keychain|rate limit/i;
 
 export type ProxiedRunEvidence = {
   outcome: { exitCode: number | null; timedOut: boolean; watchStopped: boolean; stdout: string; stderr: string };
@@ -96,14 +77,18 @@ export type ProxiedRunEvidence = {
 };
 
 /**
- * Whether a finished proxied run must be run again outside the sandbox, and why. Only a failure that plainly had
- * nothing to do with the route is kept: every connection went through the proxy and was allowed, the sandbox denied
- * nothing that matters, and the output shows no network trouble. Anything less clear goes back outside, so the
- * proxy can never turn a call that ran before into one that fails.
+ * Whether a finished proxied run must be run again outside the sandbox, and why. A failure is kept only when it
+ * plainly had nothing to do with the route: every connection went through the proxy and was allowed, the sandbox
+ * denied nothing that matters, and the output shows no network or credential trouble. A success is kept unless the
+ * proxy refused everything it tried (`curl -s URL | jq` exits 0 on an empty body). A timeout is kept, since running
+ * again would double the wait. The run again repeats any side effect the first attempt had, which is why a
+ * success that reached anything is never repeated.
  */
 export function proxiedRunFallback({ outcome, connections, denials }: ProxiedRunEvidence): ProxyFallbackReason | null {
-  if (outcome.watchStopped || (outcome.exitCode === 0 && !outcome.timedOut)) return null;
-  if (connections.some(entry => entry.decision !== 'allowed')) return 'refused';
+  if (outcome.watchStopped || outcome.timedOut) return null;
+  const refused = connections.filter(entry => entry.decision !== 'allowed');
+  if (outcome.exitCode === 0) return refused.length > 0 && refused.length === connections.length ? 'refused' : null;
+  if (refused.length > 0) return 'refused';
   const blocking =
     denials === null ? looksLikeSandboxFailure(outcome) : denials.some(denial => !isHarmlessDenial(denial));
   if (blocking) return 'sandbox-denied';
@@ -117,9 +102,7 @@ export type ProxiedCall = {
   launch: SandboxNetworkLaunch;
   /** Ends the credential and returns every connection the call made; cut connections are included. */
   finish: () => SandboxNetworkLogEntry[];
-  /** The connections recorded so far, leaving the credential live. */
-  seen: () => SandboxNetworkLogEntry[];
-  /** Ends the credential; idempotent. The cleanup of a run that moved to the background calls it when the run ends. */
+  /** Ends the credential; idempotent. */
   release: () => void;
 };
 
@@ -166,7 +149,8 @@ export class SandboxNetworkGateway implements SandboxNetworkAccess {
     if (!allowlist) return null;
     const call: SandboxCallIdentity = {
       sessionId: identity.sessionId ?? '',
-      callId: identity.callId ?? randomUUID(),
+      // Scoped to the session: a provider may reuse ids like `call_0`, and registering an id revokes its holder.
+      callId: identity.callId && identity.sessionId ? `${identity.sessionId}/${identity.callId}` : randomUUID(),
       ...(identity.project ? { project: identity.project } : {}),
     };
     const record: CallRecord = { allowlist, entries: [] };
@@ -186,7 +170,6 @@ export class SandboxNetworkGateway implements SandboxNetworkAccess {
         release();
         return [...record.entries];
       },
-      seen: () => [...record.entries],
       release,
     };
   }

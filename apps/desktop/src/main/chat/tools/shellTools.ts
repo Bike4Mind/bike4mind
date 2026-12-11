@@ -1428,7 +1428,6 @@ async function runProxied(
       sandboxed: true,
       network: call.launch,
     });
-    // A run that moves to the background keeps its credential until the registry runs this cleanup.
     launch = {
       ...sandboxed,
       cleanup: async () => {
@@ -1440,23 +1439,21 @@ async function runProxied(
     call.release();
     return { networkHosts: [], fallback: 'proxy-unavailable' };
   }
-  const startedAt = new Date().toISOString();
-  let moved = false;
   let denialWatch: DenialWatch | null = null;
   try {
-    const env = await commandEnv(launch);
-    denialWatch = launch.denialTag ? await watchDenials(launch.denialTag) : null;
-    const outcome = await runCommand(launch, cwd, env, timeoutMs, context.signal, {
-      ...bashExecuteRunOptions,
-      ...movableOptions(context, { command, cwd, startedAt, launch }),
-    });
-    if (outcome.movedToBackground) {
-      moved = true;
-      context.report?.moved();
-      context.reportSandboxNetwork?.({ networkHosts: networkHostsOf(call.seen()) });
-      return formatMoved(command, cwd, outcome.movedToBackground);
+    let outcome: CommandOutcome;
+    try {
+      const env = await commandEnv(launch);
+      denialWatch = launch.denialTag ? await watchDenials(launch.denialTag) : null;
+      // Not movable: a run in the background could not fall back, so the planned run keeps the move offer.
+      outcome = await runCommand(launch, cwd, env, timeoutMs, context.signal, bashExecuteRunOptions);
+    } catch (error) {
+      // Only a failure to start lands here, so running the call as planned cannot repeat anything.
+      if (context.signal.aborted) throw error;
+      return { networkHosts: networkHostsOf(call.finish()), fallback: 'launch-failed' };
     }
-    const denials = outcome.exitCode === 0 || !denialWatch ? null : await denialWatch.finish(denialWait(outcome));
+    const denials =
+      outcome.exitCode === 0 || !denialWatch ? null : await denialWatch.finish(denialWait(outcome)).catch(() => null);
     const connections = call.finish();
     const hosts = networkHostsOf(connections);
     // A stopped call is not run a second time.
@@ -1464,12 +1461,9 @@ async function runProxied(
     if (fallback) return { networkHosts: hosts, fallback };
     context.reportSandboxNetwork?.({ networkHosts: hosts });
     return capOutputMiddle(formatOutcome(command, cwd, timeoutMs, outcome));
-  } catch (error) {
-    if (context.signal.aborted) throw error;
-    return { networkHosts: networkHostsOf(call.finish()), fallback: 'launch-failed' };
   } finally {
     denialWatch?.release();
-    if (!moved) await launch.cleanup();
+    await launch.cleanup();
   }
 }
 
