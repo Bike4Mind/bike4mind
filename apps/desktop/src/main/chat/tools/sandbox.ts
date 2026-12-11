@@ -3,6 +3,7 @@ import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { homedir, platform, tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { claudeConfigDirectory } from '../skills/claudeConfigDirectory';
+import { newDenialTag, tagDenyRules } from './sandboxDenials';
 import { guardForm, guardFormWithin, withDriveSpellings, withRealPath } from './paths';
 
 const SANDBOX_EXEC = '/usr/bin/sandbox-exec';
@@ -91,6 +92,8 @@ export interface SandboxedCommand {
   wslDistro?: string;
   /** Set when the command runs under the Seatbelt profile (sandbox.ts). */
   sandboxed?: true;
+  /** With `sandboxed`: the tag the profile's deny rules report under (sandboxDenials.ts). */
+  denialTag?: string;
   /** Removes the generated profile. Always call it, including on failure. */
   cleanup(): Promise<void>;
 }
@@ -447,7 +450,8 @@ export async function sandboxCommand(
   const directory = await mkdtemp(join(tmpdir(), 'b4m-desktop-sandbox-'));
   const profilePath = join(directory, 'profile.sb');
   const git = await gitDirectories(writableRoots);
-  await writeFile(profilePath, buildProfile(writableRoots, alwaysDenied, git, directory), {
+  const denialTag = newDenialTag();
+  await writeFile(profilePath, tagDenyRules(buildProfile(writableRoots, alwaysDenied, git, directory), denialTag), {
     encoding: 'utf8',
     mode: 0o600,
   });
@@ -458,6 +462,7 @@ export async function sandboxCommand(
     // nothing here can be re-split or re-expanded on the way.
     args: ['-f', profilePath, '/bin/bash', '-c', command],
     sandboxed: true,
+    denialTag,
     cleanup: () => rm(directory, { recursive: true, force: true }).catch(() => undefined),
   };
 }

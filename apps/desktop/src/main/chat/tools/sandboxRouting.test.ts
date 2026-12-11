@@ -193,14 +193,73 @@ describe('nestingReason', () => {
 });
 
 describe('sandboxFailureNote', () => {
-  it('explains a failure that looks like the sandbox', () => {
-    const note = sandboxFailureNote({ exitCode: 6, stdout: '', stderr: 'curl: (6) Could not resolve host: x' });
-    expect(note).toContain('unsandboxed: true');
-    expect(sandboxFailureNote({ exitCode: 1, stdout: '', stderr: 'bash: x: Operation not permitted' })).not.toBeNull();
+  const home = '/Users/someone';
+  const failed = { exitCode: 1, stdout: '', stderr: 'bash: x: Operation not permitted' };
+  const wrapperState = { operation: 'file-write-create', target: `${home}/.local/state/wrapper/slot` };
+
+  describe("when the run's denials are unknown", () => {
+    it('explains a failure that looks like the sandbox', () => {
+      const note = sandboxFailureNote({ exitCode: 6, stdout: '', stderr: 'curl: (6) Could not resolve host: x' }, null);
+      expect(note).toContain('unsandboxed: true');
+      expect(sandboxFailureNote(failed, null)).not.toBeNull();
+    });
+
+    it('stays out of a success or an unrelated failure', () => {
+      expect(sandboxFailureNote({ exitCode: 0, stdout: 'Operation not permitted', stderr: '' }, null)).toBeNull();
+      expect(sandboxFailureNote({ exitCode: 1, stdout: '', stderr: 'FAIL src/a.test.ts' }, null)).toBeNull();
+    });
   });
 
-  it('stays out of a success or an unrelated failure', () => {
-    expect(sandboxFailureNote({ exitCode: 0, stdout: 'Operation not permitted', stderr: '' })).toBeNull();
-    expect(sandboxFailureNote({ exitCode: 1, stdout: '', stderr: 'FAIL src/a.test.ts' })).toBeNull();
+  it('adds nothing to a run the sandbox denied nothing, whatever its output says', () => {
+    expect(sandboxFailureNote(failed, [], home)).toBeNull();
+  });
+
+  it('adds nothing to a success, even one with denials', () => {
+    expect(
+      sandboxFailureNote({ ...failed, exitCode: 0 }, [{ operation: 'file-write-create', target: '/x' }], home)
+    ).toBeNull();
+  });
+
+  it('names each blocking denial and offers leaving the sandbox', () => {
+    const note = sandboxFailureNote(
+      failed,
+      [
+        { operation: 'file-write-create', target: '/Users/someone/elsewhere/out.txt' },
+        { operation: 'network-outbound', target: '/private/var/run/mDNSResponder' },
+        wrapperState,
+      ],
+      home
+    );
+    expect(note).toContain('- file-write-create /Users/someone/elsewhere/out.txt');
+    expect(note).toContain('- network-outbound /private/var/run/mDNSResponder');
+    expect(note).toContain('unsandboxed: true');
+    expect(note).toMatch(/also denied writes to tool state or cache files[^]*\.local\/state\/wrapper\/slot/);
+  });
+
+  it('reports denials only on tool state and cache folders without suggesting leaving the sandbox', () => {
+    const note = sandboxFailureNote(
+      failed,
+      [wrapperState, { operation: 'file-write-create', target: `${home}/.cache/turbo/abc.tar.zst` }],
+      home
+    );
+    expect(note).toContain(`- file-write-create ${home}/.local/state/wrapper/slot`);
+    expect(note).toContain('another cause');
+    expect(note).not.toContain('unsandboxed');
+  });
+
+  it('treats a read of a tool state folder as blocking, since only writes there are harmless', () => {
+    const note = sandboxFailureNote(failed, [{ operation: 'file-read-data', target: `${home}/.local/state/x` }], home);
+    expect(note).toContain('unsandboxed: true');
+  });
+
+  it('caps a long list', () => {
+    const denials = Array.from({ length: 12 }, (_, index) => ({
+      operation: 'file-write-create',
+      target: `/out/${index}`,
+    }));
+    const note = sandboxFailureNote(failed, denials, home) ?? '';
+    expect(note).toContain('- file-write-create /out/7');
+    expect(note).not.toContain('/out/8');
+    expect(note).toContain('- and 4 more');
   });
 });

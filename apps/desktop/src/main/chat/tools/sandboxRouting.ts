@@ -1,6 +1,8 @@
+import { homedir } from 'node:os';
 import { basename } from 'node:path';
 import { wslLocation } from '../../wsl/wslPath';
 import { sandboxAvailable } from './sandbox';
+import type { SandboxDenial } from './sandboxDenials';
 import type { ShellScan } from './shellScan';
 import type { ToolContext } from './types';
 
@@ -320,8 +322,10 @@ export const SANDBOX_DESCRIPTION =
   'When the user has turned on the sandbox, a command that does not plainly need the network runs in a ' +
   'macOS sandbox: it can write only inside the shared folders, their git folders and the temp folder, ' +
   'reach nothing beyond this computer, read no credential folders, and not open apps. Such a command ' +
-  'is approved more readily. If a command fails because of the sandbox, or because it writes a protected ' +
-  'location the task needs, call again with `unsandboxed: true` and an `unsandboxed_reason`; the user is asked first.';
+  'is approved more readily. When a sandboxed command fails, its result lists what the sandbox denied, if ' +
+  'anything. Only if one of those denials, or a blocked write to a protected location, is something the task ' +
+  'needs, call again with `unsandboxed: true` and an `unsandboxed_reason`; the user is asked first. A failure ' +
+  'with no such denial has another cause, which running outside the sandbox does not fix.';
 
 /**
  * `callId` tells apart two identical commands approved in one batch, whose runs go concurrently; without it
@@ -357,16 +361,29 @@ export function takeSandboxPlan(key: PlanKey, offered: boolean, guardable: boole
   return guardable ? 'guard' : 'none';
 }
 
+/** Used only when the run's denials are unknown (the denial stream could not run): output that may be the sandbox. */
 const SANDBOX_SIGNS =
   /Operation not permitted|Could not resolve host|ENOTFOUND|EAI_AGAIN|getaddrinfo|nodename nor servname|Name or service not known|Temporary failure in name resolution|Read-only file system|sandbox/i;
 
-/** The note a sandboxed run's result carries when it failed in a way the sandbox may have caused, or null. */
-export function sandboxFailureNote(outcome: {
-  exitCode: number | null;
-  stdout: string;
-  stderr: string;
-}): string | null {
-  if (outcome.exitCode === 0) return null;
+/** Home-relative folders where tools keep their own state and caches; a denied write there does not stop a command. */
+const HARMLESS_WRITE_FOLDERS = ['.local/state/', '.cache/turbo'];
+
+const MAX_LISTED = 8;
+
+export function isHarmlessDenial(denial: SandboxDenial, home: string = homedir()): boolean {
+  if (!denial.operation.startsWith('file-write')) return false;
+  return HARMLESS_WRITE_FOLDERS.some(folder => denial.target.startsWith(`${home}/${folder}`));
+}
+
+function listDenials(denials: readonly SandboxDenial[]): string {
+  const lines = denials
+    .slice(0, MAX_LISTED)
+    .map(({ operation, target }) => `- ${operation}${target ? ` ${target}` : ''}`);
+  if (denials.length > MAX_LISTED) lines.push(`- and ${denials.length - MAX_LISTED} more`);
+  return lines.join('\n');
+}
+
+function guessedNote(outcome: { stdout: string; stderr: string }): string | null {
   if (!SANDBOX_SIGNS.test(outcome.stderr) && !SANDBOX_SIGNS.test(outcome.stdout)) return null;
   return [
     'This command ran in the macOS sandbox, which may be what stopped it: it can write only inside the',
@@ -374,4 +391,36 @@ export function sandboxFailureNote(outcome: {
     'cannot read credential folders. If that is the cause, run it again with `unsandboxed: true` and an',
     '`unsandboxed_reason` saying what it needs; the user is asked first.',
   ].join(' ');
+}
+
+/**
+ * The note a failed sandboxed run's result carries, or null. `denials` are what the sandbox denied during the run
+ * (sandboxDenials.ts); null means they are unknown, and the output is matched for signs of the sandbox instead.
+ */
+export function sandboxFailureNote(
+  outcome: { exitCode: number | null; stdout: string; stderr: string },
+  denials: readonly SandboxDenial[] | null,
+  home: string = homedir()
+): string | null {
+  if (outcome.exitCode === 0) return null;
+  if (denials === null) return guessedNote(outcome);
+  if (denials.length === 0) return null;
+  const harmless = denials.filter(denial => isHarmlessDenial(denial, home));
+  const blocking = denials.filter(denial => !isHarmlessDenial(denial, home));
+  if (blocking.length === 0) {
+    return [
+      'The macOS sandbox denied only writes to tool state or cache files, which do not stop a command:',
+      listDenials(harmless),
+      'The failure has another cause; running outside the sandbox will not fix it.',
+    ].join('\n');
+  }
+  return [
+    'The macOS sandbox denied this command:',
+    listDenials(blocking),
+    'If the task needs one of these, call again with `unsandboxed: true` and an `unsandboxed_reason` naming it; ' +
+      'the user is asked first. If none of them is what failed, the failure has another cause.',
+    ...(harmless.length > 0
+      ? ['It also denied writes to tool state or cache files, which do not stop a command:', listDenials(harmless)]
+      : []),
+  ].join('\n');
 }

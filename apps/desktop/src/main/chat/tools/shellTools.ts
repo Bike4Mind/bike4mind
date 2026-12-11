@@ -56,6 +56,7 @@ import {
   UNSANDBOXED_PROPERTIES,
   UNSANDBOXED_REASON_INPUT,
 } from './sandboxRouting';
+import { watchDenials, type DenialWatch } from './sandboxDenials';
 import { shownPath, wslLocation } from '../../wsl/wslPath';
 import {
   MAX_TOOL_OUTPUT_CHARS,
@@ -1303,8 +1304,10 @@ export const bashExecute: ToolDefinition = {
     });
     const startedAt = new Date().toISOString();
     let moved = false;
+    let denialWatch: DenialWatch | null = null;
     try {
       const env = await commandEnv(launch);
+      denialWatch = launch.denialTag ? await watchDenials(launch.denialTag) : null;
       const outcome = await runCommand(launch, cwd, env, timeoutMs, context.signal, {
         ...bashExecuteRunOptions,
         ...movableOptions(context, { command, cwd, startedAt, launch }),
@@ -1316,15 +1319,24 @@ export const bashExecute: ToolDefinition = {
         return formatMoved(command, cwd, outcome.movedToBackground);
       }
       const formatted = formatOutcome(command, cwd, timeoutMs, outcome);
-      const note = launch.sandboxed ? sandboxFailureNote(outcome) : null;
+      const note = launch.sandboxed ? await failureNote(outcome, denialWatch) : null;
       return capOutputMiddle(note ? `${formatted}\n\n${note}` : formatted);
     } finally {
+      denialWatch?.release();
       // The background registry owns the launch once it has the child, and runs this cleanup
       // itself when the command finally ends.
       if (!moved) await launch.cleanup();
     }
   },
 };
+
+async function failureNote(
+  outcome: { exitCode: number | null; stdout: string; stderr: string },
+  watch: DenialWatch | null
+): Promise<string | null> {
+  const denials = watch ? await watch.finish({ settle: outcome.exitCode !== 0 }) : null;
+  return sandboxFailureNote(outcome, denials);
+}
 
 /**
  * The main checkout a linked git worktree belongs to, or null when `directory` is not one. Both
