@@ -16,7 +16,7 @@ export type ApprovalLogExportRecord = {
   tool: string;
   reasonCodes: ApprovalReasonCode[];
   asked: boolean;
-  outcome: 'allowed' | 'denied';
+  outcome: ApprovalLogEntry['approval']['outcome'];
   patterns: string[];
   /** Opt-in only. */
   sessionTitle?: string;
