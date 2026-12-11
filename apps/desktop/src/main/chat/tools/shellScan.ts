@@ -1092,19 +1092,21 @@ const ARITHMETIC_TARGETS = new RegExp(
   'g'
 );
 
-/** An assignment whose target is built at run time: `$(echo A)=1`, `${N}++`, `"$N"=1`, `${N}[0]=1`, `++$N`. */
+/**
+ * An assignment whose target is built at run time: `$N=1`, `$(echo A)=1`, `${N}++`, `"$N"=1`, `$N[0]=1`, `++$N`.
+ * Only the target position counts: a `$` read in a value (`i<=$N`, `n+=${#a[@]}`) names no target.
+ */
 const COMPUTED_TARGET = new RegExp(
-  String.raw`[$\`)}"](?:\[[^\]]*\])?\s*(?:${ARITHMETIC_ASSIGN}|\+\+|--)|(?:\+\+|--)\s*["$\`]`
+  String.raw`(?:\$\w*|[\`)}"])(?:\[[^\]]*\])?\s*(?:${ARITHMETIC_ASSIGN}|\+\+|--)|(?:\+\+|--)\s*["$\`]`
 );
 
 /**
  * The variables an arithmetic text (`(( ))`, `$(( ))`, a C-style `for` header) assigns. When a target is computed
- * (`(( $A = 1 ))`), or it assigns and holds a `$` or backtick, `$` is returned too and the scan follows no name.
+ * (`(( $A = 1 ))`), `$` is returned too and the scan follows no name.
  */
 function arithmeticAssignments(text: string): string[] {
   const names = [...text.matchAll(ARITHMETIC_TARGETS)].map(match => match[1] ?? match[2] ?? '');
-  const computed = COMPUTED_TARGET.test(text) || (names.length > 0 && /[$`]/.test(text));
-  return computed ? [...names, '$'] : names;
+  return COMPUTED_TARGET.test(text) ? [...names, '$'] : names;
 }
 
 /** Operators of `[[ ]]` whose operands bash reads as arithmetic. */
@@ -1161,7 +1163,7 @@ function arithmeticText(node: Node): string | null {
   return operator && ARITHMETIC_TEST.test(operator.text) ? parts(child => child.type !== 'test_operator') : null;
 }
 
-/** The variable a `{NAME}>` redirect before which `node`'s last word sits stores the new descriptor in. */
+/** The NAME of a `{NAME}>` redirect: the command's last word, touching the redirect that follows it. */
 function descriptorVariable(node: Node): string | null {
   const last = node.namedChildren[node.namedChildren.length - 1];
   const name = last ? /^\{([A-Za-z_]\w*)\}$/.exec(last.text)?.[1] : undefined;

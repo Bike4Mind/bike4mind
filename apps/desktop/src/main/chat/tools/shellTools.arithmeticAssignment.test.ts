@@ -127,4 +127,12 @@ describe('a variable an arithmetic expression assigns', () => {
   ])('keeps the binding for a comparison or a subscript that assigns nothing: %j', async command => {
     expect(await asked(command)).toEqual({ codes: ['recursive-delete'], auto: false, full: false });
   });
+
+  it.each([
+    'a=(x y); for ((i=0; i<${#a[@]}; i++)); do echo ${a[i]}; done',
+    'for ((i=1; i<=$N; i++)); do echo $i; done',
+    'ls; echo $((n+=1))',
+  ])('runs read-only arithmetic that reads a variable unasked: %j', async command => {
+    expect(await asked(command)).toEqual({ codes: [], auto: false, full: false });
+  });
 });
