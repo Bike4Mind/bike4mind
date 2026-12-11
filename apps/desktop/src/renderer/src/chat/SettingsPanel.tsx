@@ -50,6 +50,7 @@ import {
   type ShellSandboxChoice,
 } from './ShellSandboxSetting';
 import type { ShellSandboxSetting } from '@shared/chat';
+import { SandboxNetworkControl } from './SandboxNetworkSettings';
 import type { CuratedListSettings as CuratedListSettingsState } from '@shared/models';
 import { CuratedListSettings, curatedListSummary, useCuratedListSettings } from './CuratedListSettings';
 import { SettingsRow, entryAttentionChip, settingHighlightSx, type ConfigEntry } from './ConfigEntry';
@@ -697,6 +698,18 @@ function permissionsEntry(
   };
 }
 
+function sandboxNetworkEntry(): ConfigEntry {
+  return {
+    id: 'sandbox-network',
+    icon: null,
+    label: 'Sandbox network',
+    summary: 'Hosts a sandboxed command may reach through the local proxy.',
+    description:
+      'The hosts a sandboxed command will be able to reach through a local proxy: git hosts and package registries by default, plus the hosts you add. An exact name or a *.suffix (any depth below it, not the name itself). Not enforced yet: this list is stored now and takes effect in a later update.',
+    control: <SandboxNetworkControl />,
+  };
+}
+
 function shellSandboxEntry(
   setting: ShellSandboxSetting | null,
   onChange: (enabled: boolean | null) => void,
@@ -952,6 +965,7 @@ function useSettingsEntries(
     connectionsEntry(hosts),
     permissionsEntry(permissions, setPermissions, permissionsError, retryPermissions),
     shellSandboxEntry(shellSandbox, next => void setShellSandbox(next), shellSandboxError),
+    sandboxNetworkEntry(),
     localHistoryEntry(),
     localDataExportEntry(),
     claudeImportEntry(claudeImport, setClaudeImport, importError, retryImport, importFocus),

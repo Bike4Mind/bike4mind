@@ -141,6 +141,23 @@ function relocatedClaudeConfigRules(): string[] {
   );
 }
 
+const protectedWrites = new Set<string>();
+
+/**
+ * Names a file whose writes both profiles deny, whatever folders a command was granted: the sandbox network
+ * allowlist (SandboxNetworkStore), which only the main process may change. The prefix match also covers the
+ * temporary sibling an atomic write uses.
+ */
+export function registerProtectedWrite(path: string): void {
+  protectedWrites.add(path);
+}
+
+function protectedWriteRules(): string[] {
+  return [...protectedWrites]
+    .flatMap(withRealPath)
+    .map(path => `(deny file-write* (prefix "${escapeProfilePath(path)}"))`);
+}
+
 /** The secret stores, home-expanded: what no tool may read, let alone write. */
 export function secretPaths(): string[] {
   return guards()
@@ -361,6 +378,7 @@ export function buildProfile(
     lines.push(`(deny file-write-unlink (literal "${escapeProfilePath(ancestor)}"))`);
   }
 
+  lines.push(...protectedWriteRules());
   return `${lines.join('\n')}\n`;
 }
 
@@ -394,6 +412,7 @@ export function buildProtectedOnlyProfile(alwaysDenied: readonly string[]): stri
   for (const ancestor of new Set(alwaysDenied.flatMap(withRealPath).flatMap(ancestorsOf))) {
     lines.push(`(deny file-write-unlink (literal "${escapeProfilePath(ancestor)}"))`);
   }
+  lines.push(...protectedWriteRules());
   return `${lines.join('\n')}\n`;
 }
 

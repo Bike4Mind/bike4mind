@@ -1560,6 +1560,20 @@ export interface ShellSandboxSetting {
   available: boolean;
 }
 
+export type SandboxNetworkListScope = 'user' | 'project';
+
+/** The Settings > Sandbox network section: the shipped defaults (read-only) and the user's additions. */
+export interface SandboxNetworkSettings {
+  /** The `sandboxNetwork` preference: the user's choice, else on in prerelease builds and off on stable. */
+  enabled: boolean;
+  explicit: boolean;
+  defaults: string[];
+  /** Hosts added for every project. */
+  user: string[];
+  /** Hosts added for one project, keyed by its path. */
+  projects: { project: string; hosts: string[] }[];
+}
+
 /**
  * What a Code session is grounded in, once the user has chosen it.
  *
