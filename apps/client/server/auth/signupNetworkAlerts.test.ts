@@ -118,6 +118,7 @@ import {
 } from './signupNetworkAlerts';
 import { SHARED_EGRESS_CORROBORATIONS } from '@bike4mind/server-utils/auth/sharedEgressAsns';
 import { SHADOW_DETECTION_SIGNAL_RULES } from '@bike4mind/common';
+import { SIGNUP_CORROBORATION_TEXT } from '@client/app/components/admin/signupCorroborationText';
 
 const HOUR_AGO = () => new Date(Date.now() - 60 * 60_000);
 
@@ -807,6 +808,10 @@ describe('signup network burst policy v3 on shared-egress networks', () => {
 
   it('keeps the shared-egress corroborations a subset of the burst corroborations', () => {
     expect(SHARED_EGRESS_CORROBORATIONS.filter(signal => !SIGNUP_NETWORK_CORROBORATIONS.includes(signal))).toEqual([]);
+  });
+
+  it('gives every burst corroboration an admin UI description, and no other keys', () => {
+    expect(Object.keys(SIGNUP_CORROBORATION_TEXT).sort()).toEqual([...SIGNUP_NETWORK_CORROBORATIONS].sort());
   });
 
   it('drops anonymous-network and spend corroboration on a carrier pair', () => {
