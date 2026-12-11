@@ -1101,13 +1101,38 @@ function arithmeticAssignments(text: string): string[] {
   return names.length > 0 && /[$`]/.test(text) ? [...names, '$'] : names;
 }
 
-/** The text bash reads as arithmetic in `node`, or null: a whole `(( ))`/`$(( ))`, or a C-style `for` header. */
+/** Operators of `[[ ]]` whose operands bash reads as arithmetic. */
+const ARITHMETIC_TEST = /^-(eq|ne|lt|le|gt|ge)$/;
+
+/** `node`'s text with each command or process substitution in it read as `0`, since its words are commands. */
+function arithmeticSource(node: Node): string {
+  let text = '';
+  let at = node.startIndex;
+  for (const inner of node.descendantsOfType(['command_substitution', 'process_substitution'])) {
+    if (inner === null || inner.startIndex < at) continue;
+    text += node.text.slice(at - node.startIndex, inner.startIndex - node.startIndex) + '0';
+    at = inner.endIndex;
+  }
+  return text + node.text.slice(at - node.startIndex);
+}
+
+/**
+ * The text bash reads as arithmetic in `node`, or null: a whole `(( ))`/`$(( ))`, a C-style `for` header, an array
+ * subscript, or the operands of a `[[ ]]` arithmetic comparison.
+ */
 function arithmeticText(node: Node): string | null {
-  if (node.type === 'arithmetic_expansion') return node.text;
-  if (node.type === 'test_command') return node.text.startsWith('((') ? node.text : null;
-  if (node.type !== 'c_style_for_statement') return null;
-  const end = node.text.indexOf('))');
-  return end === -1 ? node.text : node.text.slice(0, end);
+  if (node.type === 'arithmetic_expansion') return arithmeticSource(node);
+  if (node.type === 'test_command') return node.text.startsWith('((') ? arithmeticSource(node) : null;
+  const parts = (keep: (child: Node) => boolean): string =>
+    node.namedChildren.flatMap(child => (child !== null && keep(child) ? [arithmeticSource(child)] : [])).join(';');
+  if (node.type === 'c_style_for_statement') {
+    return parts(child => child.type !== 'do_group' && child.type !== 'compound_statement');
+  }
+  // An associative array's key is not arithmetic, but the scan does not tell the two apart.
+  if (node.type === 'subscript') return parts(child => child.id !== node.namedChildren[0]?.id);
+  if (node.type !== 'binary_expression') return null;
+  const operator = node.namedChildren.find(child => child?.type === 'test_operator');
+  return operator && ARITHMETIC_TEST.test(operator.text) ? parts(child => child.type !== 'test_operator') : null;
 }
 
 /** The variable a `{NAME}>` redirect before which `node`'s last word sits stores the new descriptor in. */
@@ -1124,6 +1149,8 @@ function descriptorVariable(node: Node): string | null {
 export function scriptVariables(root: Node): ScriptVariables {
   const set: VariableSet[] = [];
   let splits = false;
+  // Variables declared integers (`declare -i`), whose assigned values bash reads as arithmetic.
+  const integers = new Set<string>();
   let startIndex = 0;
   let uncertainOrder = false;
   let prefixOf: number | undefined;
@@ -1155,6 +1182,8 @@ export function scriptVariables(root: Node): ScriptVariables {
     'arithmetic_expansion',
     'test_command',
     'c_style_for_statement',
+    'subscript',
+    'binary_expression',
   ]);
   for (const { node, underBranch } of descendantsUnderBranch(root, types)) {
     startIndex = node.startIndex;
@@ -1217,6 +1246,21 @@ export function scriptVariables(root: Node): ScriptVariables {
       else if (given !== undefined) named(given.slice(2), null);
       continue;
     }
+    if (
+      program === 'integer' ||
+      (/^(declare|typeset|local)$/.test(program) && args.some(arg => /^-[A-Za-z]*i/.test(arg)))
+    ) {
+      for (const arg of args) {
+        if (/^[-+]/.test(arg)) continue;
+        integers.add(
+          arg
+            .split('=')[0]
+            ?.replace(/\+$/, '')
+            .replace(/\[[^]*$/, '') ?? ''
+        );
+        if (program === 'integer' && arg.includes('=')) named(arg, undefined);
+      }
+    }
     if (!NAMES_VARIABLES.test(program)) continue;
     const runtime = SETS_AT_RUNTIME.test(program);
     const nameref = /^(declare|typeset|local)$/.test(program) && args.some(value => /^-[A-Za-z]*n/.test(value));
@@ -1236,6 +1280,15 @@ export function scriptVariables(root: Node): ScriptVariables {
         continue;
       }
       named(value, runtime ? null : undefined, nameref);
+    }
+  }
+  // An integer variable reads each value assigned to it as arithmetic (`declare -i B; B=A=5` assigns A); a value set
+  // at run time or holding an expansion is not followed.
+  for (const each of [...set]) {
+    if (each.value === undefined || !integers.has(each.name.replace(/\[[^]*$/, ''))) continue;
+    const assigned = each.value === null || /[$`]/.test(each.value) ? ['$'] : arithmeticAssignments(each.value);
+    for (const name of assigned) {
+      set.push({ name, value: null, nameref: false, startIndex: each.startIndex, uncertainOrder: each.uncertainOrder });
     }
   }
   return { set, splitsString: splits };

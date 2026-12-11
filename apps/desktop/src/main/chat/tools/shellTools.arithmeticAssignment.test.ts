@@ -63,6 +63,12 @@ describe('a variable an arithmetic expression assigns', () => {
     'A=src; ((--A)); rm -rf $A',
     'A=src; ((B=2, A+=1)); rm -rf $A',
     'A=src; exec {A}>f; rm -rf $A',
+    'A=src; for ((i=((0));i<1;i++,A++)); do :; done; rm -rf $A',
+    'A=src; arr[A=1]=x; rm -rf $A',
+    'A=src; echo "${arr[A=1]}"; rm -rf $A',
+    'A=src; [[ A=1 -eq 1 ]]; rm -rf $A',
+    'A=src; [[ 1 -eq A=1 ]]; rm -rf $A',
+    'A=src; declare -A m; m[A=1]=x; rm -rf $A',
   ])('drops the binding, as let does: %j', async command => {
     const result = await asked(command);
     expect(result).toEqual(await asked('A=src; let A=1; rm -rf $A'));
@@ -75,7 +81,20 @@ describe('a variable an arithmetic expression assigns', () => {
     'A=src; echo $((A+1)); rm -rf $A',
     'A=src; ((B=1)); rm -rf $A',
     'A=src; for ((i=0;i<2;i++)); do :; done; rm -rf $A',
+    'A=src; arr[0]=x; rm -rf $A',
+    'A=src; [[ $A == src ]]; rm -rf $A',
+    'A=src; [[ A -eq 1 ]]; rm -rf $A',
+    'A=src; [[ $(git rev-list --count HEAD) -gt 0 ]]; rm -rf $A',
+    'A=src; declare -i n=3; rm -rf $A',
   ])('keeps the binding when the expression does not assign it: %j', async command => {
     expect(await asked(command)).toEqual({ codes: ['recursive-delete'], auto: false, full: false });
+  });
+
+  it('reads a value assigned to an integer variable as arithmetic, and follows no binding for one set at run time', async () => {
+    for (const command of ['declare -i B; A=src; B=A=5; rm -rf $A', 'declare -i B; A=src; read B; rm -rf $A']) {
+      const result = await asked(command);
+      expect(result.codes).toContain('unfollowable');
+      expect(result).toMatchObject({ auto: true, full: true });
+    }
   });
 });
