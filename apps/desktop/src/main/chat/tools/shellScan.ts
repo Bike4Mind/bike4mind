@@ -436,6 +436,26 @@ function writesFile(node: Node): boolean {
   return !HARMLESS_REDIRECT_TARGETS.has(text) && !text.startsWith('&') && text !== '-';
 }
 
+/** The statement a redirect on `body` is opened for: the last of an `&&`/`||` list, on which tree-sitter hangs it whole. */
+function redirectedStatement(body: Node): Node {
+  let at = body;
+  while (at.type === 'list') {
+    const last = at.namedChildren.filter((child): child is Node => child !== null && child.type !== 'comment').at(-1);
+    if (!last) break;
+    at = last;
+  }
+  return at;
+}
+
+/** The simple command a redirect on `statement` feeds: the statement itself, or a pipeline's last command. */
+function redirectedCommand(statement: Node): Node | null {
+  const last =
+    statement.type === 'pipeline'
+      ? statement.namedChildren.filter((child): child is Node => child !== null && child.type !== 'comment').at(-1)
+      : statement;
+  return last?.type === 'command' ? last : null;
+}
+
 /** A write can sit inside a heredoc redirect: `cat <<'EOF' >> .git/config` nests it one level down. */
 function hasWriteRedirect(node: Node): boolean {
   return node.namedChildren.some(
@@ -7470,6 +7490,8 @@ export async function scanShell(
     const sends: ShellScan['sends'] = [];
     let setsEnvironment = false;
     const writtenCommands = new Set<number>();
+    // A list's or pipeline's command that a write redirect on the whole statement feeds, with that redirect's text.
+    const redirectedWords = new Map<number, string>();
     const writes = new Set<string>();
     const writtenTrees = new Set<string>();
     // Commands that write, or may change what git or a walk lists, in the order read; see `trusted`.
@@ -9440,7 +9462,8 @@ export async function scanShell(
         !runsOpaqueScript(name, wrappedRest);
       // Exact rules must name the unsafe syntax too: dropping an assignment or output redirect
       // would let `Bash(git status)` cover `GIT_CONFIG_PARAMETERS=... git status` or a file write.
-      const original = node.parent?.type === 'redirected_statement' ? node.parent.text : node.text;
+      const original =
+        node.parent?.type === 'redirected_statement' ? node.parent.text : (redirectedWords.get(node.id) ?? node.text);
       const expandedText = expanded === null ? '' : commandTokens(expanded).join(' ');
       // A statement with words after a redirect target is not coverable, and rules match its whole text.
       const trailing = statementWithWordsAfterRedirect(node);
@@ -10511,26 +10534,44 @@ export async function scanShell(
       for (const child of node.children) if (child) await visit(child);
     };
 
+    // Where bash stood as each `&&`/`||` list member started, for the redirect tree-sitter hangs on the whole list.
+    const statementStarts = new Map<number, Place>();
+
     /**
      * A statement with redirects. The parser hangs `a && b > f` off the whole list, but bash opens `f` for `b`,
      * where the list succeeds; true, as for visitList, when a failure could leave bash somewhere else.
      */
     const visitRedirected = async (node: Node): Promise<boolean> => {
+      const body = node.childForFieldName('body');
+      const receiver = body ? redirectedStatement(body) : null;
       if (hasWriteRedirect(node)) {
-        const body = node.childForFieldName('body');
-        if (body?.type === 'command') {
-          writtenCommands.add(body.id);
-        } else {
-          commands.push({ text: node.text, always: node.text, coverable: false, words: node.text });
-        }
+        readOnly = false;
+        const command = receiver ? redirectedCommand(receiver) : null;
+        if (command) {
+          writtenCommands.add(command.id);
+          const redirects = node.namedChildren.filter(
+            (child): child is Node => child !== null && child.id !== body?.id && child.type.endsWith('redirect')
+          );
+          redirectedWords.set(command.id, [command.text, ...redirects.map(child => child.text)].join(' '));
+        } else commands.push({ text: node.text, always: node.text, coverable: false, words: node.text });
       }
       const before = unreadOperands;
       let uncertain = false;
+      // Bash opens the redirects as the receiving statement starts, so they resolve from where it started.
+      let opened = body?.type === 'list' ? null : snapshot();
       unreadOwners++;
       try {
         for (const child of node.children) {
-          if (child?.type === 'list') uncertain = (await visitList(child)) || uncertain;
-          else if (child) await visit(child);
+          if (!child) continue;
+          if (child.type === 'list') {
+            uncertain = (await visitList(child)) || uncertain;
+            opened = (receiver && statementStarts.get(receiver.id)) ?? null;
+          } else if (child.id !== body?.id && child.type.endsWith('redirect') && opened) {
+            const after = snapshot();
+            restore(opened);
+            await visit(child);
+            restore(after);
+          } else await visit(child);
         }
       } finally {
         unreadOwners--;
@@ -10556,6 +10597,7 @@ export async function scanShell(
       }
       const statement = async (child: Node): Promise<boolean> => {
         if (child.type === 'list') return visitList(child);
+        statementStarts.set(child.id, snapshot());
         listMembers.add(child.id);
         if (child.type === 'redirected_statement') return visitRedirected(child);
         await visit(child);
