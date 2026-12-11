@@ -9,6 +9,7 @@ export {
   isNavigableFeaturePath,
   resolveNavigationIntents,
   registerContributedViews,
+  isAcceptableContributedView,
   resetContributedViews,
   CONTRIBUTED_ADMIN_VIEW_PATH_PREFIX,
   CONTRIBUTED_VIEW_ID_PREFIX,

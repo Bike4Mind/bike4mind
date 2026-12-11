@@ -514,7 +514,12 @@ describe('contributed workspace views', () => {
     sessionHref: `${routePrefix}/{sessionId}`,
     hideable: true,
   });
-  const surfaces = buildWorkspaceSurfaces([surfaceEntry('lab', '/lab'), surfaceEntry('opti', '/opti')]);
+  const surfaces = buildWorkspaceSurfaces([
+    surfaceEntry('lab', '/lab'),
+    surfaceEntry('opti', '/opti'),
+    surfaceEntry('admin', '/admin-ws'),
+    surfaceEntry('global', '/global'),
+  ]);
 
   const workspaceView = (overrides: Record<string, unknown> = {}): NavigableView =>
     ({
@@ -536,7 +541,10 @@ describe('contributed workspace views', () => {
   it.each<[string, Record<string, unknown>]>([
     ['a route under the surface prefix', {}],
     ['a route at the surface prefix itself', { id: 'lab.root', target: '/lab' }],
-    ['an action', { id: 'lab.bench.setup', navigationType: 'action', target: 'bench.setup' }],
+    [
+      'an opti action',
+      { id: 'opti.bench', section: 'opti', surface: 'opti', navigationType: 'action', target: 'bench' },
+    ],
     ['requiresAdmin false', { requiresAdmin: false }],
     ['keywords at the workspace limit', { keywords: Array.from({ length: 8 }, (_, i) => `k${i}`) }],
   ])('accepts %s', (_, overrides) => {
@@ -557,6 +565,13 @@ describe('contributed workspace views', () => {
     ['a route with a query', { target: '/lab/bench?x=1' }],
     ['a tab', { navigationType: 'tab', target: '1' }],
     ['an action target that is not a dotted name', { navigationType: 'action', target: '/lab/bench' }],
+    ['an action of a workspace other than opti', { navigationType: 'action', target: 'bench.setup' }],
+    [
+      'an opti action onto a static action of another surface',
+      { id: 'opti.files', section: 'opti', surface: 'opti', navigationType: 'action', target: 'file_browser' },
+    ],
+    ['a workspace named admin', { id: 'admin.bench', section: 'admin', surface: 'admin', target: '/admin-ws/bench' }],
+    ['a workspace named global', { id: 'global.bench', section: 'global', surface: 'global', target: '/global/bench' }],
     ['an id under another surface', { id: 'opti.bench' }],
     ['an id that is only the surface', { id: 'lab' }],
     ['an id in the admin extension namespace', { id: 'admin.ext.bench' }],

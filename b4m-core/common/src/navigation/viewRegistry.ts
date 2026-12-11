@@ -1338,7 +1338,7 @@ export const VIEW_REGISTRY: NavigableView[] = [
 // premiumNavigableViews.generated.ts, via navigation/registerContributedViews.ts), so a process that
 // skips that import sees only the static registry. A contributed view is either an admin-only route
 // under a reserved path, or a non-admin view of a registered workspace (a route under its route
-// prefix, or an action). The limits below bound what each kind can add to the prompt.
+// prefix, or an opti action). The limits below bound what each kind can add to the prompt.
 
 export const CONTRIBUTED_ADMIN_VIEW_PATH_PREFIX = '/admin/ext/';
 export const CONTRIBUTED_VIEW_ID_PREFIX = 'admin.ext.';
@@ -1386,6 +1386,9 @@ function isBoundedLine(value: unknown, max: number, mustBeTrimmed: boolean): val
 
 type ContributedViewKind = 'admin' | 'workspace';
 
+// Fixed sections with their own prompt headings; a workspace with one of these ids would list under it.
+const RESERVED_VIEW_SECTIONS: ReadonlySet<string> = new Set(['admin', 'global']);
+
 /** Which kind of contributed view `view` is, or null when it breaks a rule of either kind. */
 function contributedViewKind(view: unknown, surfaces: WorkspaceSurfaceTable): ContributedViewKind | null {
   if (typeof view !== 'object' || view === null || Array.isArray(view)) return null;
@@ -1420,6 +1423,7 @@ function contributedViewKind(view: unknown, surfaces: WorkspaceSurfaceTable): Co
   const workspace = typeof surface === 'string' ? surfaces.find(entry => entry.id === surface) : undefined;
   if (
     !workspace?.id ||
+    RESERVED_VIEW_SECTIONS.has(workspace.id) ||
     section !== workspace.id ||
     (requiresAdmin !== undefined && requiresAdmin !== false) ||
     keywords.length > MAX_CONTRIBUTED_WORKSPACE_VIEW_KEYWORDS ||
@@ -1432,8 +1436,26 @@ function contributedViewKind(view: unknown, surfaces: WorkspaceSurfaceTable): Co
   const targetFits =
     navigationType === 'route'
       ? target === routePrefix || target.startsWith(`${routePrefix}/`)
-      : navigationType === 'action' && VIEW_ID_SEGMENTS_PATTERN.test(target);
+      : navigationType === 'action' && isExecutableWorkspaceAction(workspace.id, target);
   return targetFits ? 'workspace' : null;
+}
+
+/**
+ * The client's navigation executor (apps/client useNavigationExecutor) runs an action as an opti
+ * family request, so only opti may contribute one, and never onto a static action of another
+ * surface (file_browser).
+ */
+function isExecutableWorkspaceAction(workspaceId: string, target: string): boolean {
+  return (
+    workspaceId === OPTI_SURFACE &&
+    VIEW_ID_SEGMENTS_PATTERN.test(target) &&
+    !VIEW_REGISTRY.some(v => v.navigationType === 'action' && v.target === target && v.surface !== workspaceId)
+  );
+}
+
+/** Whether `view` passes registerContributedViews' field rules against `surfaces` (caps aside). */
+export function isAcceptableContributedView(view: unknown, surfaces: WorkspaceSurfaceTable): boolean {
+  return contributedViewKind(view, surfaces) !== null;
 }
 
 /**

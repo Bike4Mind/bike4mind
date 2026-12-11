@@ -4,6 +4,7 @@ import { useCallback } from 'react';
 import { useLocation } from '@tanstack/react-router';
 import {
   getWorkspaceSurface,
+  isAcceptableContributedView,
   isSurfaceHidden,
   VIEW_REGISTRY,
   type NavigableView,
@@ -14,25 +15,31 @@ import { useHiddenSurfaceIds } from '@client/app/hooks/useHiddenSurfaces';
 import { useOptiNavigation } from '@client/app/hooks/useOptiNavigation';
 
 /**
- * Action target -> the registered workspace its view files under; among views whose surface is
- * registered, the first one naming a target wins. Any other action (file_browser, or one this build does not know) maps to no workspace, so it
- * is never hidden.
+ * Action target -> the registered workspace its view files under. Every static action claims its
+ * target first, surface or not, so a contributed copy cannot remap it; a contributed view counts only
+ * when registerContributedViews would accept it, which admits opti actions alone. Any other action
+ * maps to no workspace, so it is never hidden.
  */
 export function buildActionTargetSurfaces(
-  views: readonly NavigableView[],
+  staticViews: readonly NavigableView[],
+  contributedViews: readonly NavigableView[],
   surfaces: WorkspaceSurfaceTable
 ): ReadonlyMap<string, string> {
+  const claimed = new Set<string>();
   const map = new Map<string, string>();
-  for (const view of views) {
-    if (view.navigationType !== 'action' || !view.surface || map.has(view.target)) continue;
-    if (surfaces.some(entry => entry.id === view.surface)) map.set(view.target, view.surface);
-  }
+  const claim = (view: NavigableView) => {
+    if (view.navigationType !== 'action' || claimed.has(view.target)) return;
+    claimed.add(view.target);
+    if (view.surface && surfaces.some(entry => entry.id === view.surface)) map.set(view.target, view.surface);
+  };
+  staticViews.forEach(claim);
+  contributedViews.filter(view => isAcceptableContributedView(view, surfaces)).forEach(claim);
   return map;
 }
 
-// Static views first, so a contributed copy of a static action cannot remap it.
 const ACTION_TARGET_SURFACES = buildActionTargetSurfaces(
-  [...VIEW_REGISTRY, ...premiumNavigableViews],
+  VIEW_REGISTRY,
+  premiumNavigableViews,
   premiumWorkspaceSurfaces
 );
 
