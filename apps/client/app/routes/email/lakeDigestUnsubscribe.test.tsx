@@ -73,7 +73,8 @@ describe('LakeDigestUnsubscribePage', () => {
     fireEvent.click(await screen.findByTestId('lake-digest-unsub-link-lake-btn'));
     await screen.findByTestId('lake-digest-unsub-stopped-B');
     expect(api.post).toHaveBeenCalledWith('/api/email/lake-digest/unsubscribe', { token: 'abc.def', lakeId: 'B' });
-    expect(screen.getByTestId('lake-digest-unsub-undo-link').getAttribute('href')).toBe('/profile?tab=settings');
+    expect(screen.getByTestId('lake-digest-unsub-reenable-B-link').getAttribute('href')).toBe('/lakes/B');
+    expect(screen.getByTestId('lake-digest-unsub-undo-note').textContent).toContain('More menu');
     expect(screen.getByTestId('lake-digest-unsub-row-B')).toBeTruthy();
   });
 
@@ -95,6 +96,8 @@ describe('LakeDigestUnsubscribePage', () => {
     expect(api.post).toHaveBeenLastCalledWith('/api/email/lake-digest/unsubscribe', { token: 'abc.def', all: true });
     expect(screen.getByTestId('lake-digest-unsub-stopped-A')).toBeTruthy();
     expect(screen.getByTestId('lake-digest-unsub-undo-note')).toBeTruthy();
+    expect(screen.getByTestId('lake-digest-unsub-reenable-A-link').getAttribute('href')).toBe('/lakes/A');
+    expect(screen.queryByTestId('lake-digest-unsub-reenable-C-link')).toBeNull();
   });
 
   it('notes a globally unsubscribed address', async () => {

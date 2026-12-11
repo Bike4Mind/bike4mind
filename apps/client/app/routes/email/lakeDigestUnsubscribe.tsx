@@ -133,9 +133,20 @@ export default function LakeDigestUnsubscribePage() {
                 >
                   <Typography>{lakeLabel(sub.name)}</Typography>
                   {stopped.has(sub.dataLakeId) ? (
-                    <Typography level="body-sm" data-testid={`lake-digest-unsub-stopped-${sub.dataLakeId}`}>
-                      Stopped
-                    </Typography>
+                    <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
+                      <Typography level="body-sm" data-testid={`lake-digest-unsub-stopped-${sub.dataLakeId}`}>
+                        Stopped
+                      </Typography>
+                      {sub.name !== null && (
+                        <Link
+                          level="body-sm"
+                          href={`/lakes/${sub.dataLakeId}`}
+                          data-testid={`lake-digest-unsub-reenable-${sub.dataLakeId}-link`}
+                        >
+                          Turn back on
+                        </Link>
+                      )}
+                    </Stack>
                   ) : (
                     <Button
                       size="sm"
@@ -170,10 +181,7 @@ export default function LakeDigestUnsubscribePage() {
         )}
         {anyStopped && (
           <Typography level="body-sm" data-testid="lake-digest-unsub-undo-note">
-            Changed your mind?{' '}
-            <Link href={SETTINGS_URL} data-testid="lake-digest-unsub-undo-link">
-              Turn it back on in account settings.
-            </Link>
+            Changed your mind? Open the lake and turn the digest back on from its More menu.
           </Typography>
         )}
       </Stack>
