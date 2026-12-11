@@ -303,9 +303,14 @@ function useAgentMuteToast(agentMuted: boolean, quiet: boolean) {
   const presence = usePresence(toast.shown, TOAST_EXIT_MS);
 
   useEffect(() => {
-    if (sawAgentMuted.current === agentMuted) return;
+    const changed = sawAgentMuted.current !== agentMuted;
     sawAgentMuted.current = agentMuted;
-    if (quiet) return;
+    // Going quiet re-runs this effect, whose cleanup cancels the pending hide; hide it here instead.
+    if (quiet) {
+      setToast(last => (last.shown ? { ...last, shown: false } : last));
+      return;
+    }
+    if (!changed) return;
     setToast({ text: agentMuted ? MUTED_TOAST : SOUND_ON_TOAST, shown: true });
     const timer = setTimeout(() => setToast(last => ({ ...last, shown: false })), TOAST_MS);
     return () => clearTimeout(timer);

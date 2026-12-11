@@ -151,6 +151,16 @@ describe('RealtimeVoiceDockView', () => {
       expect(screen.queryByTestId('realtime-voice-dock-toast')).toBeNull();
     });
 
+    it('hides a showing toast when the call drops before it would have gone', () => {
+      const { rerender } = renderDock();
+      rerender(<RealtimeVoiceDockView {...baseProps} agentMuted />);
+      expect(screen.getByTestId('realtime-voice-dock-toast')).toBeInTheDocument();
+
+      rerender(<RealtimeVoiceDockView {...baseProps} state="dropped" agentMuted />);
+      settleToast();
+      expect(screen.queryByTestId('realtime-voice-dock-toast')).toBeNull();
+    });
+
     it('gives no toast when the mute changes while connecting', () => {
       const { rerender } = renderDock({ state: 'connecting', agentMuted: true });
       rerender(<RealtimeVoiceDockView {...baseProps} state="connecting" agentMuted={false} />);
