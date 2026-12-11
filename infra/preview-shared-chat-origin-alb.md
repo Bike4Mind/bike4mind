@@ -23,8 +23,9 @@ preview stage (`pr<N>` or a tagged `pr-<tag>-<N>`) that also uses the shared cer
 - Rule priorities come from the stage's rule slot (`previewRuleSlot` and `sharedRulePriorities`
   in `infra/previewSharedChatOrigin.ts`), so concurrent deploys never race for one. A plain
   `pr<N>` preview uses its PR number. A tagged preview uses a sha256 hash of its full stage name.
-  A hashed slot can, rarely, match a live preview's slot; the load balancer then rejects the
-  priority as in use and that deploy fails, without touching any traffic.
+  A hashed slot can, rarely, match a live preview's slot, tagged or plain. The load balancer then
+  rejects the priority as in use and the later of the two deploys fails, without touching any
+  traffic. The slot never changes, so the clash stays until one of the two stages is removed.
 - The stage still writes its own alias record for the host, now pointing at the shared load
   balancer, which it looks up from the listener ARN.
 - A Service without a load balancer links no URL, so the frontend receives the origin as

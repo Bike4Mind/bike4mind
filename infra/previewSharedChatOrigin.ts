@@ -11,8 +11,9 @@ const PRIORITY_SLOTS = 24999;
 
 // The slot a preview stage takes its listener rule priorities from: the PR number for `pr<N>`, a hash of the full
 // stage name for tagged `pr-<tag>-<N>` stages (so `pr-a-50` and `pr-b-50` differ), undefined for any other stage.
-// ponytail: a hashed slot can collide with a live preview's slot. The ALB then rejects the used priority and that
-// deploy fails loudly; traffic is never mixed. Odds are tiny (about 25 live previews in 24999 slots). Upgrade to a
+// ponytail: a hashed slot can collide with a live preview's slot (tagged or plain). The ALB then rejects the used
+// priority and the later of the two deploys fails loudly; traffic is never mixed. Odds are tiny (about 25 live
+// previews in 24999 slots). Until one deploy is removed the clash stays, since the slot is stable. Upgrade to a
 // reserved range or a free-priority lookup if it ever happens.
 export function previewRuleSlot(stage: string): number | undefined {
   if (!PREVIEW_STAGE_PATTERN.test(stage)) return undefined;
