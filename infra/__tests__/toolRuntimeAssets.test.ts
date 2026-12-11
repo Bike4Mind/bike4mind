@@ -37,8 +37,8 @@ const PREMIUM_TOOL_MAP = 'premium-generated/premiumLlmTools.generated';
  * real break (a moved or misspelled handler) and fails the test.
  *
  * The rule itself - every tool-capable handler carries `toolRuntimeAssets()` - deliberately
- * does NOT exempt them: `overwatchAnalytics`, `optihashiRunCompletion`, `bobRunWorker` and
- * `libreoncologyAudioRender` are configured in this repo (infra/queues.ts) and so are this
+ * does NOT exempt them: `overwatchAnalytics`, an overlay run-completion handler, `bobRunWorker`
+ * and `libreoncologyAudioRender` are configured in this repo (infra/queues.ts) and so are this
  * repo's to guard.
  */
 const OVERLAY_HANDLER_PREFIX = 'apps/client/server/premium-generated/';
