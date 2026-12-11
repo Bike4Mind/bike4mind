@@ -104,6 +104,7 @@ describe('a variable an arithmetic expression assigns', () => {
     'A=src; echo $(( $(echo A)=4 )); rm -rf $A',
     'A=src; N=A; (( ${N}++ )); rm -rf $A',
     'A=src; N=A; (( ++$N )); rm -rf $A',
+    'A=src; N=A; echo $(( ++$N )); rm -rf $A',
     'A=src; [[ -v arr[A=1] ]]; rm -rf $A',
     "A=src; test -v 'arr[A=1]'; rm -rf $A",
     "A=src; [ -v 'arr[A=1]' ]; rm -rf $A",
