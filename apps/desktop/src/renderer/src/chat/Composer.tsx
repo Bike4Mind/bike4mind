@@ -48,7 +48,7 @@ import {
 } from './composerInput';
 import { useShowDollarCosts } from './costDisplay';
 import { ArrowUpIcon, FolderPlusIcon, PaperclipIcon, StopIcon } from './icons';
-import { contentColumnSx } from './layout';
+import { COLUMN_PADDING, contentColumnSx } from './layout';
 import { isMac } from './platform';
 import { mergeIntoDraft } from './queuedMessages';
 import { highlightedTokens, insertSkill, matchSkills, skillChipColor, skillQuery } from './skillMenu';
@@ -827,27 +827,26 @@ export function Composer({
         </Stack>
       )}
 
-      {/* Above the input, where an autocomplete belongs: the list has to sit between what was
-          typed and the transcript, not cover the transcript the user is answering. */}
-      {pickerOpen && (
-        <SkillPicker
-          commands={commandMatches}
-          skills={matches}
-          installedCount={skills?.skills.length ?? 0}
-          query={query ?? ''}
-          activeIndex={activeIndex}
-          untrustedProject={skills?.untrustedProject ?? null}
-          skillsUnavailable={skills?.unavailable ?? false}
-          onPickCommand={runCommand}
-          onPick={skill => pick(skill.name)}
-          onTrustProject={() => void skills?.trustProject()}
-          onBrowseMarket={onBrowseSkillMarket}
-        />
-      )}
-
       {mentionOpen && <SessionMentionPicker sessions={mentionMatches} activeIndex={activeIndex} onPick={pickMention} />}
 
       <Box sx={{ ...contentColumnSx, pt: 1.5, position: 'relative' }}>
+        {pickerOpen && (
+          <Box sx={{ position: 'absolute', bottom: '100%', insetInline: `${COLUMN_PADDING}px`, zIndex: 'popup' }}>
+            <SkillPicker
+              commands={commandMatches}
+              skills={matches}
+              installedCount={skills?.skills.length ?? 0}
+              query={query ?? ''}
+              activeIndex={activeIndex}
+              untrustedProject={skills?.untrustedProject ?? null}
+              skillsUnavailable={skills?.unavailable ?? false}
+              onPickCommand={runCommand}
+              onPick={skill => pick(skill.name)}
+              onTrustProject={() => void skills?.trustProject()}
+              onBrowseMarket={onBrowseSkillMarket}
+            />
+          </Box>
+        )}
         {/* Tab indents inside a block, so the way out has to be said. Floated above the box
             rather than given a row, so the composer does not jump as the caret enters a block. */}
         {inBlock && !disabled && (

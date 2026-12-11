@@ -64,9 +64,21 @@ describe('buildApprovalLogExport allow-list', () => {
     ]);
   });
 
-  it('carries a refused outcome through', () => {
-    const refused = entry({ approval: { ...entry().approval, outcome: 'refused' } as ApprovalLogEntry['approval'] });
-    expect(lines(buildApprovalLogExport([refused], options()).text)[0]).toMatchObject({ outcome: 'refused' });
+  it('exports a refused entry with the default fields only', () => {
+    const refused = entry({ approval: { ...entry().approval, outcome: 'refused', asked: false } });
+    const { records, text } = buildApprovalLogExport([refused], options());
+    expect(records[0]?.outcome).toBe('refused');
+    expect(lines(text)).toEqual([
+      {
+        ts: '2026-12-10T11:00:00Z',
+        mode: 'auto',
+        tool: 'bash_execute',
+        reasonCodes: ['outbound', 'unknown'],
+        asked: false,
+        outcome: 'refused',
+        patterns: ['git push *'],
+      },
+    ]);
   });
 
   it('leaves out the chat title and command text unless opted in', () => {
