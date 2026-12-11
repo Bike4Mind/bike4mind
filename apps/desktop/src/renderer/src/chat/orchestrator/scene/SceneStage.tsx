@@ -31,6 +31,7 @@ import { stateLampColor } from '../statePalette';
 import { VISUALLY_HIDDEN } from '../../../visuallyHidden';
 import { useAgentAnnouncements } from './announcements';
 import { bubbleText, hostBubbleText, truncate } from './bubbleText';
+import { agentModelLabel, useModelNameResolver } from '../agentModelLabel';
 import { AskBubble, type SpriteAsk } from './AskBubble';
 import { assignSheets, hueFilter, type SceneArt } from './cast';
 import { hostAct, hostBubble } from './host';
@@ -452,10 +453,12 @@ function Sprite({
   const displayName = persona?.label ?? agent.title;
   const viaSuffix = via ? ` \u00B7 via ${via}` : '';
   const fullName = `${withPersona(persona, agent.title)}${viaSuffix}`;
-  const tooltip = withBranchLine(
+  const modelLabel = agentModelLabel(agent, useModelNameResolver());
+  const branchTooltip = withBranchLine(
     `${persona ? `${persona.label}: ${persona.shortTitle}` : agent.title}${viaSuffix}`,
     agent
   );
+  const tooltip = modelLabel ? `${branchTooltip}\nModel: ${modelLabel}` : branchTooltip;
   return (
     <Box
       role="button"

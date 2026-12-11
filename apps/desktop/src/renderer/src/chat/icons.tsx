@@ -180,6 +180,16 @@ export function PaperclipIcon() {
 }
 
 /** Which b4m backend answers. A server, not a laptop: this app's agent always runs here. */
+export function CpuIcon({ size }: { size?: number } = {}) {
+  return (
+    <Glyph size={size}>
+      <rect x="4" y="4" width="8" height="8" rx="1.2" />
+      <rect x="6.5" y="6.5" width="3" height="3" rx="0.5" />
+      <path d="M6 1.5v2.5M10 1.5v2.5M6 12v2.5M10 12v2.5M1.5 6h2.5M1.5 10h2.5M12 6h2.5M12 10h2.5" />
+    </Glyph>
+  );
+}
+
 export function ServerIcon({ size }: { size?: number } = {}) {
   return (
     <Glyph size={size}>
