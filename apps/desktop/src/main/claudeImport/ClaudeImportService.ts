@@ -57,6 +57,7 @@ import {
   type WebNotebookList,
 } from './WebSessionSync';
 import { webReplyMessage, type WebNotebook } from './webSessionMapper';
+import { CLAUDE_CODE_TRANSCRIPTS_FOLDER } from './transcriptsFolder';
 import { WebLiveSocket, type LiveSocket } from './WebLiveSocket';
 import { WebLiveUpdates } from './WebLiveUpdates';
 
@@ -341,7 +342,7 @@ export class ClaudeImportService {
   }
 
   defaultSourceFolder(): string {
-    return join(this.deps.home, '.claude', 'projects');
+    return join(this.deps.home, '.claude', CLAUDE_CODE_TRANSCRIPTS_FOLDER);
   }
 
   private sourceFolder(settings: ClaudeImportSettings): string {

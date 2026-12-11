@@ -401,7 +401,7 @@ export function guardOffered(cwd: string): boolean {
  * Which OS profile a call runs under: `full` (the sandbox), `guard` (only the protected-locations deny, sandbox.ts
  * `protectedOnlyCommand`) or `none`. Decided at approval and read at the run, so the two cannot disagree.
  */
-export type SandboxPlan = 'full' | 'guard' | 'none';
+export type SandboxPlan = 'full' | 'guard' | 'guard-engine' | 'none';
 
 export function sandboxPlanFor(options: {
   /** The full sandbox is on for this call. */
@@ -412,10 +412,53 @@ export function sandboxPlanFor(options: {
   /** Routed outside the full sandbox because it needs the network (or signs). */
   routedOut: boolean;
   nesting: boolean;
+  /** Every part is an agent CLI and the scan read all of it (`agentCliOnly`): its guard keeps the CLI's own state writable. */
+  engineOnly?: boolean;
 }): SandboxPlan {
   if (options.leaves || options.nesting) return 'none';
   if (options.offered && !options.routedOut) return 'full';
-  return options.guardable ? 'guard' : 'none';
+  if (!options.guardable) return 'none';
+  return options.engineOnly ? 'guard-engine' : 'guard';
+}
+
+/** Agent CLIs that keep session files in the Claude config folder; matched as `programOf` resolves a program. */
+const AGENT_CLI_PROGRAMS: ReadonlySet<string> = new Set(['claude', 'codex']);
+
+/** Words that may precede the program without changing which program runs. */
+const ENGINE_PREFIX_WORDS: ReadonlySet<string> = new Set(['command', 'exec', 'time', 'nohup']);
+
+/**
+ * A script that could change what a bare `claude` or `codex` runs or how it behaves: any variable assignment
+ * (it can load code into the process, as `NODE_OPTIONS` or `DYLD_INSERT_LIBRARIES` do, or move its config or
+ * home folder or its search path), a function or an alias.
+ */
+const REDEFINES_PROGRAM_LOOKUP =
+  /(^|[\s;&|(`{])([A-Za-z_][A-Za-z0-9_]*\+?=|alias\s|function\s|unalias\s)|\b[A-Za-z_][\w-]*\s*\(\)/;
+
+/** The program word of one part exactly as written, past `command`, `exec`, `time` and `nohup` written bare; an assignment before it gives none. */
+function writtenProgram(text: string): string | undefined {
+  const words = text.trim().split(/\s+/).filter(Boolean);
+  for (const word of words) {
+    if (ENGINE_PREFIX_WORDS.has(word)) continue;
+    return /^[A-Za-z_][A-Za-z0-9_]*\+?=/.test(word) ? undefined : word;
+  }
+  return undefined;
+}
+
+/**
+ * Whether every part of `scan` runs a bare `claude` or `codex` and the scan read all of it. The word must be
+ * written exactly so (no path, quoting or expansion) and the script must hold no assignment, function or alias,
+ * so the name can only reach the installed CLI run as it is; anything else, or anything unread, is false.
+ */
+export function agentCliOnly(scan: ShellScan, script: string): boolean {
+  if (scan.unread === true || scan.unreadScript === true || scan.unreadCode === true) return false;
+  if (scan.commands.length === 0) return false;
+  if (REDEFINES_PROGRAM_LOOKUP.test(script)) return false;
+  return scan.commands.every(entry => {
+    if (entry.unread || entry.opaque) return false;
+    const word = writtenProgram(entry.text);
+    return word !== undefined && AGENT_CLI_PROGRAMS.has(word);
+  });
 }
 
 /** True when this session's commands may run under the sandbox at all: the setting is on and this machine has it. */

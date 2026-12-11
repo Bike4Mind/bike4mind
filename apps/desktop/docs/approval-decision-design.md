@@ -31,24 +31,24 @@ The files:
 
 ### 2.1 Inputs
 
-| Input | Produced by | What it carries |
-|---|---|---|
-| Approval prompt | each tool's `approval()`; for the shell, `shellApproval` in `tools/shellTools.ts` | the effects each part has (`ApprovalPart.effects` per sub-command, `ApprovalPrompt.effects` for the call), reason codes and sentences for the card and the log, `allowOnce`, `irreversible`, `repeatSafe`, `namedSite`, `always` (sub-commands, folders, namespace, shape) |
-| Shell scan | `scanShell` in `tools/shellScan.ts` | facts only, no verdicts: per sub-command `coverable`, `opaque`, `unread`, `outbound`, `envFiles`, `deletes`; per script `readOnly`, `writes`, `directories`, `unreadScript`, `setsEnvironment` and more |
-| Floor | `permissions/hardFloor.ts` | whether the command is on the refuse list; whether the call is a floor item. `decideCall` adds `protected` to the call part of a call the floor holds when the tool did not report it, so hardFloor.ts stays the one list of floor items |
-| Rule verdict | `PermissionRuleSet` in `permissions/rules.ts` | `evaluate`: deny, ask or allow for the call; `shellParts`: the allow rule covering each sub-command; `coversFolder` |
-| Chat allowances | `ApprovalGate` | an answer for the exact call, remembered sub-command patterns, a remembered command shape, allowed folders |
-| Mode | the conversation | Ask, Approve for me (`auto`), Full access |
-| Repeat-call guard | `DoomLoopTracker` | the same effectful call three times in a row |
-| Named site | the user's own typed messages in the chat | a signed-in site the user named |
+| Input             | Produced by                                                                       | What it carries                                                                                                                                                                                                                                                            |
+| ----------------- | --------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Approval prompt   | each tool's `approval()`; for the shell, `shellApproval` in `tools/shellTools.ts` | the effects each part has (`ApprovalPart.effects` per sub-command, `ApprovalPrompt.effects` for the call), reason codes and sentences for the card and the log, `allowOnce`, `irreversible`, `repeatSafe`, `namedSite`, `always` (sub-commands, folders, namespace, shape) |
+| Shell scan        | `scanShell` in `tools/shellScan.ts`                                               | facts only, no verdicts: per sub-command `coverable`, `opaque`, `unread`, `outbound`, `envFiles`, `deletes`; per script `readOnly`, `writes`, `directories`, `unreadScript`, `setsEnvironment` and more                                                                    |
+| Floor             | `permissions/hardFloor.ts`                                                        | whether the command is on the refuse list; whether the call is a floor item. `decideCall` adds `protected` to the call part of a call the floor holds when the tool did not report it, so hardFloor.ts stays the one list of floor items                                   |
+| Rule verdict      | `PermissionRuleSet` in `permissions/rules.ts`                                     | `evaluate`: deny, ask or allow for the call; `shellParts`: the allow rule covering each sub-command; `coversFolder`                                                                                                                                                        |
+| Chat allowances   | `ApprovalGate`                                                                    | an answer for the exact call, remembered sub-command patterns, a remembered command shape, allowed folders                                                                                                                                                                 |
+| Mode              | the conversation                                                                  | Ask, Approve for me (`auto`), Full access                                                                                                                                                                                                                                  |
+| Repeat-call guard | `DoomLoopTracker`                                                                 | the same effectful call three times in a row                                                                                                                                                                                                                               |
+| Named site        | the user's own typed messages in the chat                                         | a signed-in site the user named                                                                                                                                                                                                                                            |
 
 ### 2.2 What `awaitApproval` does with the answer
 
-| Answer | Outcome |
-|---|---|
-| deny | refused without a card: a deny rule names a part, or the floor refuses the call |
-| allow | runs; the approval log records who allowed it: a whole-call allow rule, a chat allowance, a named-site waiver (`{kind:'named-site', host}`), part rules, or the mode. In Approve for me, a call allowed only by the mode or the named-site waiver whose turn was stopped before it was decided does not run: it goes to the card, which settles it as stopped |
-| ask | a card naming the parts that are not allowed |
+| Answer | Outcome                                                                                                                                                                                                                                                                                                                                                       |
+| ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| deny   | refused without a card: a deny rule names a part, or the floor refuses the call                                                                                                                                                                                                                                                                               |
+| allow  | runs; the approval log records who allowed it: a whole-call allow rule, a chat allowance, a named-site waiver (`{kind:'named-site', host}`), part rules, or the mode. In Approve for me, a call allowed only by the mode or the named-site waiver whose turn was stopped before it was decided does not run: it goes to the card, which settles it as stopped |
+| ask    | a card naming the parts that are not allowed                                                                                                                                                                                                                                                                                                                  |
 
 A tool's own check can also refuse a call outright (a path outside every granted root), and an
 interactive tool (a question, a folder request, an MCP server's configuration) shows its own card
@@ -72,23 +72,23 @@ finer label beneath the effect.
 
 The set is closed: a new reason to stop must be one of these or a deliberate addition to the table.
 
-| Effect | Meaning |
-|---|---|
-| `read` | Only observes, inside the granted folders |
-| `write` | Changes things inside the granted folders |
-| `write-outside` | May write in a folder outside the granted ones |
-| `secret-read` | Reads a file that usually holds secrets |
-| `remote-write` | Changes something on another system (an outbound write, an MCP tool that changes things) |
-| `discard` | Throws away local work or caches wholesale |
-| `foreign-code` | Runs code the project does not pin (a remote package, a remote clone, a git program) |
-| `guarded` | A tool's own reason to stop, with no finer class; also a sub-command beside one with an effect of its own (section 5) |
-| `unverifiable` | The app cannot read what the command does (section 8) |
-| `consent` | The risk is not one a mode is a decision about (git signing, an unreadable WSL command) |
-| `identity` | Acts as the user on a signed-in site |
-| `escape` | Runs outside the sandbox the conversation is in, at the model's request |
-| `protected` | A hard-floor item |
-| `irreversible` | Cannot be undone |
-| `refused` | On the refuse list |
+| Effect          | Meaning                                                                                                               |
+| --------------- | --------------------------------------------------------------------------------------------------------------------- |
+| `read`          | Only observes, inside the granted folders                                                                             |
+| `write`         | Changes things inside the granted folders                                                                             |
+| `write-outside` | May write in a folder outside the granted ones                                                                        |
+| `secret-read`   | Reads a file that usually holds secrets                                                                               |
+| `remote-write`  | Changes something on another system (an outbound write, an MCP tool that changes things)                              |
+| `discard`       | Throws away local work or caches wholesale                                                                            |
+| `foreign-code`  | Runs code the project does not pin (a remote package, a remote clone, a git program)                                  |
+| `guarded`       | A tool's own reason to stop, with no finer class; also a sub-command beside one with an effect of its own (section 5) |
+| `unverifiable`  | The app cannot read what the command does (section 8)                                                                 |
+| `consent`       | The risk is not one a mode is a decision about (git signing, an unreadable WSL command)                               |
+| `identity`      | Acts as the user on a signed-in site                                                                                  |
+| `escape`        | Runs outside the sandbox the conversation is in, at the model's request                                               |
+| `protected`     | A hard-floor item                                                                                                     |
+| `irreversible`  | Cannot be undone                                                                                                      |
+| `refused`       | On the refuse list                                                                                                    |
 
 There is no separate network-read effect: no mode treats a network read differently from a local
 one, so `outbound` is card context. Reading a secret and sending data in the same script is a
@@ -99,13 +99,13 @@ specific effect, and because a policy change is then one cell.
 
 ### 3.3 The mode table
 
-| Effect | Ask | Approve for me | Full access |
-|---|---|---|---|
-| `read`, `write` | ask | allow | allow |
-| `write-outside`, `secret-read`, `remote-write`, `discard`, `foreign-code`, `guarded`, `unverifiable`, `consent` | ask | allow | allow |
-| `identity`, `escape` | ask | ask | allow |
-| `protected`, `irreversible` | ask | ask | ask |
-| `refused` | refuse | refuse | refuse |
+| Effect                                                                                                          | Ask    | Approve for me | Full access |
+| --------------------------------------------------------------------------------------------------------------- | ------ | -------------- | ----------- |
+| `read`, `write`                                                                                                 | ask    | allow          | allow       |
+| `write-outside`, `secret-read`, `remote-write`, `discard`, `foreign-code`, `guarded`, `unverifiable`, `consent` | ask    | allow          | allow       |
+| `identity`, `escape`                                                                                            | ask    | ask            | allow       |
+| `protected`, `irreversible`                                                                                     | ask    | ask            | ask         |
+| `refused`                                                                                                       | refuse | refuse         | refuse      |
 
 This is `MODE_TABLE` in `decide.ts`, and it is the whole mode policy. Approve for me has two more
 conditions that are not in the table: the repeat-call guard and the named-site waiver (section 4).
@@ -113,20 +113,20 @@ Full access has no repeat-call guard, no sandbox-escape ask and no signed-in-sit
 
 ### 3.4 What a rule or a chat allowance may cover
 
-| Effect | Allow rule | "Allow in this chat" |
-|---|---|---|
-| `read` | yes | exact call, pattern, shape, folder |
-| `write` | yes | exact call, pattern, shape |
-| `write-outside` | yes | exact call, folder |
-| `secret-read` | yes | exact call; a pattern given on a card that showed this reason |
-| `remote-write`, `discard`, `foreign-code`, `guarded` | yes | exact call |
-| `unverifiable` | yes | exact call, shape |
-| `consent` | yes | exact call |
-| `identity` | yes | exact call |
-| `escape` | no | none |
-| `protected` | no | exact call, given on its own floor card |
-| `irreversible` | no | none |
-| `refused` | no | none |
+| Effect                                               | Allow rule | "Allow in this chat"                                          |
+| ---------------------------------------------------- | ---------- | ------------------------------------------------------------- |
+| `read`                                               | yes        | exact call, pattern, shape, folder                            |
+| `write`                                              | yes        | exact call, pattern, shape                                    |
+| `write-outside`                                      | yes        | exact call, folder                                            |
+| `secret-read`                                        | yes        | exact call; a pattern given on a card that showed this reason |
+| `remote-write`, `discard`, `foreign-code`, `guarded` | yes        | exact call                                                    |
+| `unverifiable`                                       | yes        | exact call, shape                                             |
+| `consent`                                            | yes        | exact call                                                    |
+| `identity`                                           | yes        | exact call                                                    |
+| `escape`                                             | no         | none                                                          |
+| `protected`                                          | no         | exact call, given on its own floor card                       |
+| `irreversible`                                       | no         | none                                                          |
+| `refused`                                            | no         | none                                                          |
 
 This is `COVER` in `decide.ts`. A saved signed-in site rule, `BrowserSite(domain:<host>)`, is an
 ordinary allow rule for the `identity` effect. Whether a given rule matches a given sub-command
@@ -141,6 +141,33 @@ by part (`byPart` or `byPartWithRules`), and only when nothing holds the call as
 other call is settled whole: an allow rule for the whole call covers each of its sub-commands,
 remembered patterns cover them only when every sub-command is covered and the tool found no reason
 to ask (`askInAuto`), and folder grants still cover folder parts.
+
+### 3.5 Protected places
+
+`protected` (section 3.2) is decided from one table, `permissions/protectedPlaces.ts`. A place is
+protected when loading it changes how Claude or Desktop behaves. Each entry has a scope (`app`,
+`home`, `managed`, `project`), a name pattern, a kind (`code`, `permissions`, `instructions`,
+`credentials`), whether it is readable and the loader that reads it. The shell check, rule coverage,
+the file tools' refusals, the full sandbox profile, the guard profile and the relocated config
+folder all read this table; none keeps a list of its own, and
+`protectedPlaces.consumers.test.ts` runs every consumer against every entry.
+
+Under the config folder (`~/.claude`, or the folder `CLAUDE_CONFIG_DIR` names):
+
+- protected: every file directly in the folder; the subfolders `skills`, `agents`, `commands`,
+  `hooks`, `plugins`, `output-styles`, `rules`, `projects`, `scheduled-tasks`, `shell-snapshots`,
+  `sessions`, `ide`, `file-history` and names starting `daemon`; and `~/.claude.json*`. Deleting,
+  renaming, moving or linking the folder itself, and a recursive write whose target contains an
+  entry, are protected too. Paths are compared after links are resolved.
+- released: any other subfolder (`orchestrations`, `plans`, `todos`, a skill's own state). It
+  follows the ordinary write rules, so an ask there can be saved and inside the sandbox it is
+  contained like any other path. A name directly in the folder that is not an existing real folder
+  counts as a file, so a new top-level file is protected; a folder made there is released.
+
+Unchanged: a command the scan cannot follow that names `.claude` anywhere still asks every time
+(`settings-write-unfollowable`); a followed command is judged by the paths it reaches. A write the
+user asks for into a protected place (creating a skill) asks on every call. A test enumerates the
+paths Desktop's loaders read and fails when one is not covered by an entry.
 
 ## 4. The decider order
 
@@ -244,11 +271,11 @@ When the full sandbox is on for a conversation, a shell command is normally run 
 **sandbox route** is a command the sandbox is offered for that runs outside the full profile for a
 named reason, and so does not wait for the user to ask for it:
 
-| Route (`SandboxRoute`) | Why the command runs outside the full profile |
-|---|---|
-| `network` | it plainly needs the network, which the sandbox does not have beyond this computer |
-| `signing` | it is git that signs, and the sandbox blocks the signing agent |
-| `nesting` | it starts a sandbox of its own, so it cannot run inside another |
+| Route (`SandboxRoute`) | Why the command runs outside the full profile                                      |
+| ---------------------- | ---------------------------------------------------------------------------------- |
+| `network`              | it plainly needs the network, which the sandbox does not have beyond this computer |
+| `signing`              | it is git that signs, and the sandbox blocks the signing agent                     |
+| `nesting`              | it starts a sandbox of its own, so it cannot run inside another                    |
 
 `shellApproval` (`tools/shellTools.ts`) computes the route from the scan and records it on the
 prompt. A routed command is decided as an ordinary unsandboxed call by the order in section 4: it is
@@ -260,19 +287,19 @@ for network routes is a separate design and is not part of this one.
 
 ## 10. Safety properties and where each is held
 
-| Property | Held by | Test |
-|---|---|---|
-| A deny rule beats everything | the deny rule step | `decide.test.ts`: "lets a deny rule beat everything" |
-| The floor holds against rules, patterns, folder grants, Full access | decider 1; `COVER` rows for `protected`, `irreversible`, `refused` | "holds the floor against an allow rule...", "cannot turn an ask or a refusal into an allow" |
-| A floor item is settled again only by an answer for the exact call | decider 1 | "settles a protected part again only by an answer for the exact call" |
-| An irreversible call is asked every time | `COVER.irreversible` | same test |
-| Leaving the sandbox is consented to on each call, and no rule covers it | `COVER.escape`; `once` | "runs a part an allow rule covers in every mode, except where no rule may" |
-| An ask rule outranks every allow | decider 2 before 3 to 7 | "puts an ask rule above allowances and the mode" |
-| Project allow rules apply only in a trusted folder | upstream: `PermissionService.compile` drops them before the rule set is built | `PermissionService.test.ts` |
-| No allow rule covers a call that reaches a permission file | upstream: `PermissionRuleSet.shellParts` | `rules.test.ts` |
-| The repeat-call guard withdraws only the mode's own cover | decider 5 | "withdraws only the cover of Approve for me" |
-| A named site is waived only by text the user typed | decider 6 and `ApprovalPrompt.namedSite` | `decide.test.ts`, `decideCall.test.ts` |
-| A looser mode never asks more, a stricter one never less | the table | "never loosens from Ask to Approve for me to Full access" |
+| Property                                                                | Held by                                                                       | Test                                                                                        |
+| ----------------------------------------------------------------------- | ----------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
+| A deny rule beats everything                                            | the deny rule step                                                            | `decide.test.ts`: "lets a deny rule beat everything"                                        |
+| The floor holds against rules, patterns, folder grants, Full access     | decider 1; `COVER` rows for `protected`, `irreversible`, `refused`            | "holds the floor against an allow rule...", "cannot turn an ask or a refusal into an allow" |
+| A floor item is settled again only by an answer for the exact call      | decider 1                                                                     | "settles a protected part again only by an answer for the exact call"                       |
+| An irreversible call is asked every time                                | `COVER.irreversible`                                                          | same test                                                                                   |
+| Leaving the sandbox is consented to on each call, and no rule covers it | `COVER.escape`; `once`                                                        | "runs a part an allow rule covers in every mode, except where no rule may"                  |
+| An ask rule outranks every allow                                        | decider 2 before 3 to 7                                                       | "puts an ask rule above allowances and the mode"                                            |
+| Project allow rules apply only in a trusted folder                      | upstream: `PermissionService.compile` drops them before the rule set is built | `PermissionService.test.ts`                                                                 |
+| No allow rule covers a call that reaches a permission file              | upstream: `PermissionRuleSet.shellParts`                                      | `rules.test.ts`                                                                             |
+| The repeat-call guard withdraws only the mode's own cover               | decider 5                                                                     | "withdraws only the cover of Approve for me"                                                |
+| A named site is waived only by text the user typed                      | decider 6 and `ApprovalPrompt.namedSite`                                      | `decide.test.ts`, `decideCall.test.ts`                                                      |
+| A looser mode never asks more, a stricter one never less                | the table                                                                     | "never loosens from Ask to Approve for me to Full access"                                   |
 
 The labelled sets (the over-ask corpus and the adversarial set under `labelled/`) run the live
 `decideCall` in `permissions/decideCall.test.ts`.

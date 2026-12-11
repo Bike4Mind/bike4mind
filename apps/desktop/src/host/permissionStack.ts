@@ -51,7 +51,7 @@ export function createHostPermissionStack(options: HostPermissionStackOptions): 
     claudeCode,
     isTrusted: directory => projectTrust.isTrusted(directory),
     home,
-    protectedRoots: () => protection.permission.paths(),
+    protectedRoots: () => protection.permission.roots(),
     unresolvedProtected: () => protection.permission.unresolved(),
     mainCheckoutOf,
     logger,
