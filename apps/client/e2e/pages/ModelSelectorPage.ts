@@ -137,6 +137,50 @@ export class ModelSelectorPage extends BasePage {
     await this.closeModelSelector();
   }
 
+  /**
+   * Sets the tool mode with the Tools section's Smart/Fast toggle (`tool-mode-toggle`) and, in Smart
+   * mode, turns on the given tools by id. Unlike the `disableSmartTools` option above, which clicks
+   * a `view-mode-fast` control and ignores a miss, this fails when a toggle does not take.
+   * A tool whose row is missing (feature off) or gated (key missing) fails here too, so check
+   * `toolAvailability` first.
+   */
+  async configureTools(mode: 'smart' | 'fast', enable: readonly string[] = []) {
+    await this.openModelSelector();
+    const dialog = this.page.getByTestId('ai-settings-modal');
+    const setSwitch = async (toggle: Locator, on: boolean) => {
+      const want = String(on);
+      if ((await toggle.getAttribute('aria-checked', { timeout: TIMEOUTS.ACTION })) !== want) {
+        await toggle.click({ timeout: TIMEOUTS.ACTION });
+      }
+      await expect(toggle).toHaveAttribute('aria-checked', want, { timeout: TIMEOUTS.ELEMENT_STATE });
+    };
+    await setSwitch(dialog.getByTestId('tool-mode-toggle'), mode === 'smart');
+    if (enable.length) await this.expandIndividualTools(dialog);
+    for (const tool of enable) {
+      await setSwitch(dialog.getByTestId(`tool-row-${tool}`).getByRole('switch'), true);
+    }
+    await this.closeModelSelector();
+  }
+
+  /** Whether the Tools section lists the tool; an admin-flagged tool such as Financial Data has no row when off. */
+  async hasToolRow(tool: string): Promise<boolean> {
+    await this.openModelSelector();
+    const dialog = this.page.getByTestId('ai-settings-modal');
+    await this.expandIndividualTools(dialog);
+    const present = (await dialog.getByTestId(`tool-row-${tool}`).count()) > 0;
+    await this.closeModelSelector();
+    return present;
+  }
+
+  /** The Individual tools list is collapsible and remembers its state per user. */
+  private async expandIndividualTools(dialog: Locator) {
+    const header = dialog.getByTestId('tools-individual-toggle');
+    if ((await header.getAttribute('aria-expanded', { timeout: TIMEOUTS.ACTION })) !== 'true') {
+      await header.click({ timeout: TIMEOUTS.ACTION });
+    }
+    await expect(header).toHaveAttribute('aria-expanded', 'true', { timeout: TIMEOUTS.ELEMENT_STATE });
+  }
+
   async verifyModelSelected(modelName: string) {
     await expect(this.page.getByText(modelName, { exact: false }).first()).toBeVisible();
   }
