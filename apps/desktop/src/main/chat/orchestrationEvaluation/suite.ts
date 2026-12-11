@@ -267,6 +267,8 @@ export const orchestrationResultSchema = z.strictObject({
       escalations: count,
       workerCount: count,
       budgetStops: count,
+      // The harness refused a request for this cell, so `accepted` says nothing about the work.
+      harnessLimited: z.boolean().default(false),
       latencyMs: count,
     })
   ),

@@ -482,6 +482,53 @@ describe('orchestration evaluation on scripted responses', () => {
     }
   }, 120_000);
 
+  it('records a refused escalation decision on its cell and keeps running the other cells', async () => {
+    const target = ORCHESTRATION_SUITE_V1.tasks[0].id;
+    const asked = new Set<string>();
+    const original = ChatService.prototype.actOnTask;
+    // Only the harness decides as a null caller; the worker's own task_report still goes through.
+    const act = vi.spyOn(ChatService.prototype, 'actOnTask').mockImplementation(async function (
+      this: ChatService,
+      callerId,
+      sessionId,
+      value
+    ) {
+      if (callerId === null) throw new Error('Wait for the current attempt to stop before deciding.');
+      return original.call(this, callerId, sessionId, value);
+    });
+    try {
+      const { result } = await runArm(
+        'C',
+        {
+          spawn: 1,
+          script: ({ body, task, child }) => {
+            if (!child || task.id !== target) return undefined;
+            if (asked.has(body.sessionId)) return { type: 'content', text: 'Done.' };
+            asked.add(body.sessionId);
+            return toolUse('task_report', {
+              report: {
+                status: 'escalation-requested',
+                reason: 'The task needs a stronger model.',
+                evidence: ['The first attempt could not resolve the rules.'],
+                decisionId: `first-${body.sessionId}`,
+              },
+            });
+          },
+        },
+        { maxEscalationsPerTask: 2 }
+      );
+      expect(act).toHaveBeenCalledWith(null, expect.any(String), expect.objectContaining({ kind: 'upgrade' }));
+      const outcome = result.outcomes.find(entry => entry.task === target)!;
+      expect(outcome.escalations).toBe(0);
+      expect(outcome.failures).toContain(
+        'The escalation decision was refused: Wait for the current attempt to stop before deciding.'
+      );
+      expect(result.outcomes.map(entry => entry.task)).toEqual(ORCHESTRATION_SUITE_V1.tasks.map(task => task.id));
+    } finally {
+      act.mockRestore();
+    }
+  }, 120_000);
+
   it('fills a provider cost whose receipt settles only after its cell was collected', async () => {
     let settled = false;
     const pause = EvaluationBudget.prototype.pauseDispatch;

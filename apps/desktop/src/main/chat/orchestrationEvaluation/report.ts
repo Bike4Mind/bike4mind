@@ -181,7 +181,7 @@ const pairKey = (task: string, temperature: Temperature, repeat: number) => `${t
 function taskCells(results: readonly OrchestrationResult[], arm: Arm) {
   const cells = new Map<
     string,
-    { task: string; temperature: Temperature; repeat: number; cost: number | null; accepted: boolean }
+    { task: string; temperature: Temperature; repeat: number; cost: number | null; accepted: boolean; limited: boolean }
   >();
   for (const result of results.filter(r => r.run.arm === arm)) {
     for (const outcome of result.outcomes) {
@@ -192,6 +192,7 @@ function taskCells(results: readonly OrchestrationResult[], arm: Arm) {
         repeat: result.run.repeat,
         cost: knownTotal(attempts, 'providerUsd'),
         accepted: outcome.accepted,
+        limited: outcome.harnessLimited,
       });
     }
   }
@@ -235,13 +236,26 @@ const reduction = (candidate: number | null, baseline: number | null) =>
   candidate !== null && baseline !== null && baseline > 0 ? 1 - candidate / baseline : null;
 
 function gates(results: readonly OrchestrationResult[]) {
+  // A cell the harness limit cut short in any arm is left out of every arm's gate inputs, so the gates
+  // compare the work and not which arm ran out of requests first.
+  const limited = new Set(
+    ARMS.flatMap(name => [...taskCells(results, name)].filter(([, cell]) => cell.limited).map(([key]) => key))
+  );
+  const gated = results.map(result => {
+    const keep = (task: string) => !limited.has(pairKey(task, result.run.temperature, result.run.repeat));
+    return {
+      ...result,
+      attempts: result.attempts.filter(attempt => keep(attempt.task)),
+      outcomes: result.outcomes.filter(outcome => keep(outcome.task)),
+    };
+  });
   const arm = (name: Arm) => {
-    const ofArm = results.filter(result => result.run.arm === name);
+    const ofArm = gated.filter(result => result.run.arm === name);
     return ofArm.length ? summarize(ofArm) : null;
   };
   const [a, b, c] = ARMS.map(arm);
-  const bCells = taskCells(results, 'B');
-  const cCells = taskCells(results, 'C');
+  const bCells = taskCells(gated, 'B');
+  const cCells = taskCells(gated, 'C');
   const shared = [...cCells.keys()].filter(key => bCells.has(key));
   const newFailures = shared.filter(key => bCells.get(key)!.accepted && !cCells.get(key)!.accepted);
   const vsB = reduction(c?.costPerAcceptedUsd ?? null, b?.costPerAcceptedUsd ?? null);
@@ -251,6 +265,7 @@ function gates(results: readonly OrchestrationResult[]) {
       : null,
     noNewFailuresVsB: shared.length ? newFailures.length === 0 : null,
     newFailuresVsB: newFailures,
+    excludedForHarnessLimit: [...limited].sort(),
     costPerAcceptedReductionVsB: vsB,
     costPerAcceptedReductionVsBPasses: vsB === null ? null : vsB >= COST_REDUCTION_GATE - EPSILON,
     costPerAcceptedReductionVsA: reduction(c?.costPerAcceptedUsd ?? null, a?.costPerAcceptedUsd ?? null),

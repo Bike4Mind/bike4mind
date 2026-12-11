@@ -20,7 +20,7 @@ function run(
   arm: Arm,
   attempts: AttemptSpec[],
   accepted: Record<string, boolean>,
-  opts: { temperature?: 'cold' | 'warm'; repeat?: number } = {}
+  opts: { temperature?: 'cold' | 'warm'; repeat?: number; limited?: string[] } = {}
 ): OrchestrationResult {
   return orchestrationResultSchema.parse({
     version: 1,
@@ -66,6 +66,7 @@ function run(
       escalations: 0,
       workerCount: 0,
       budgetStops: 0,
+      harnessLimited: opts.limited?.includes(task) ?? false,
       latencyMs: 100,
     })),
   });
@@ -177,6 +178,25 @@ describe('buildOrchestrationReport', () => {
       run('C', [{}], { [first.id]: true }, { repeat: 3 }),
     ]);
     expect(report.gates.acceptedAtLeastB).toBe(false);
+  });
+
+  it('leaves a cell the harness limit cut short out of the gates and lists it', () => {
+    const report = buildOrchestrationReport([
+      run('B', [{ usd: 10 }], { [first.id]: true }, { repeat: 1 }),
+      run('B', [{ usd: 10 }], { [first.id]: true }, { repeat: 2 }),
+      run('C', [{ usd: 1 }], { [first.id]: false }, { repeat: 1, limited: [first.id] }),
+      run('C', [{ usd: 7 }], { [first.id]: true }, { repeat: 2 }),
+    ]);
+    expect(report.gates).toMatchObject({
+      acceptedAtLeastB: true,
+      noNewFailuresVsB: true,
+      newFailuresVsB: [],
+      excludedForHarnessLimit: [`${first.id}|cold|1`],
+      costPerAcceptedReductionVsBPasses: true,
+    });
+    expect(report.gates.costPerAcceptedReductionVsB).toBeCloseTo(0.3);
+    // The arm totals still charge the cut-short cell.
+    expect(report.cells.find(cell => cell.arm === 'C')!.providerUsd).toBe(8);
   });
 
   it('recomputes the same figures from the embedded raw measurements', () => {

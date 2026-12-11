@@ -34,6 +34,11 @@ arm) and counts as not passed.
    attempts, retries, repairs, escalations, cache writes and reads. The reduction
    vs A is reported but is not a gate.
 
+A cell where the harness refused a request in any arm (`harnessLimited` on its
+outcome) is left out of all three gates, since its result says which arm ran out
+of requests first, not how good the work was. Those cells are listed in
+`excludedForHarnessLimit`; the per-arm totals still charge their cost.
+
 Acceptance is the harness's own objective check of the files the run produced.
 A model reporting success is never counted as acceptance. Tasks marked for human
 review stay `objective+human-pending` until a person signs them off.

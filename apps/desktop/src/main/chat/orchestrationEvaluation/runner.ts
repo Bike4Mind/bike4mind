@@ -315,8 +315,9 @@ export async function runOrchestrationEvaluation(
             .filter(attempt => attempt.task === task)
             .forEach((attempt, index) => {
               const row = settled[index];
-              if (attempt.providerUsd !== null || row?.status !== 'complete') return;
-              attempt.providerUsd = row.providerUsd;
+              if (row?.status !== 'complete' || (attempt.providerUsd !== null && attempt.credits !== null)) return;
+              attempt.providerUsd ??= row.providerUsd;
+              attempt.credits ??= row.credits;
               attempt.status = attemptStatus(row.status);
             });
         }
@@ -394,6 +395,7 @@ export async function runOrchestrationEvaluation(
         const handledDecisions = new Set<string>();
         const children = new Set<string>();
         let budgetStops = 0;
+        const decisionFailures: string[] = [];
         let parentId: string | undefined;
         /** False when the sessions were still busy at the deadline. */
         const settle = async (): Promise<boolean> => {
@@ -428,11 +430,16 @@ export async function runOrchestrationEvaluation(
                 capUsd: budget.capUsd,
               });
               if (!action) continue;
+              try {
+                await service.actOnTask(null, child.id, action);
+              } catch (error) {
+                decisionFailures.push(`The escalation decision was refused: ${reasonOf(error)}`);
+                continue;
+              }
               if (action.kind === 'upgrade') {
                 escalations.set(task.id, (escalations.get(task.id) ?? 0) + 1);
                 upgraded.set(child.id, action.modelId);
               }
-              await service.actOnTask(null, child.id, action);
             }
             const busy = [parentId!, ...children].some(id => service.isSessionBusy(id));
             if (busy) quietSince = Date.now();
@@ -493,10 +500,12 @@ export async function runOrchestrationEvaluation(
           await budget.serialize(async () => {});
         }
         collectAttempts(cell, result, await sessionRoles(store), upgraded);
-        if (budget.budgetRefusals > refusalsBefore) {
+        const harnessLimited = budget.budgetRefusals > refusalsBefore;
+        if (harnessLimited) {
           budgetStops += budget.budgetRefusals - refusalsBefore;
           failures = [...failures, 'The evaluation budget refused a request for this cell.'];
         }
+        failures = [...failures, ...decisionFailures];
         result.outcomes.push({
           task: task.id,
           type: task.type,
@@ -507,6 +516,7 @@ export async function runOrchestrationEvaluation(
           escalations: escalations.get(task.id) ?? 0,
           workerCount: children.size,
           budgetStops,
+          harnessLimited,
           latencyMs: Date.now() - startedAt,
         });
         checkpoint.inFlight = false;
