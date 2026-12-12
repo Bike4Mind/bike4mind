@@ -3,10 +3,11 @@
  * Used by the navigate_view LLM tool to suggest contextual navigation.
  */
 
-import { OPTI_SURFACE } from '../surfaces';
+import { CORE_WORKSPACE_SURFACES, OPTI_SURFACE, type WorkspaceSurfaceTable } from '../surfaces';
 
 export type NavigationType = 'route' | 'tab' | 'action';
-export type ViewSection = 'opti' | 'admin' | 'global';
+// A contributed workspace view files under its surface id, so the section is open-ended.
+export type ViewSection = 'opti' | 'admin' | 'global' | (string & {});
 
 export interface NavigableView {
   /** Unique key like "opti.scheduling", "admin.users" */
@@ -1332,15 +1333,18 @@ export const VIEW_REGISTRY: NavigableView[] = [
 
 // --- Contributed views ---
 //
-// An extension package adds admin pages here instead of editing VIEW_REGISTRY. Registration is a side
+// An extension package adds views here instead of editing VIEW_REGISTRY. Registration is a side
 // effect of importing the generated contribution module (@bike4mind/server-utils:
 // premiumNavigableViews.generated.ts, via navigation/registerContributedViews.ts), so a process that
-// skips that import sees only the static registry. A contributed view is an admin-only route under a
-// reserved path, and the limits below bound what the set can add to the admin prompt.
+// skips that import sees only the static registry. A contributed view is either an admin-only route
+// under a reserved path, or a non-admin view of a registered workspace (a route under its route
+// prefix, or an opti action). The limits below bound what each kind can add to the prompt.
 
 export const CONTRIBUTED_ADMIN_VIEW_PATH_PREFIX = '/admin/ext/';
 export const CONTRIBUTED_VIEW_ID_PREFIX = 'admin.ext.';
 export const MAX_CONTRIBUTED_VIEWS = 8;
+export const MAX_CONTRIBUTED_WORKSPACE_VIEWS = 32;
+export const MAX_CONTRIBUTED_WORKSPACE_VIEW_KEYWORDS = 8;
 export const MAX_CONTRIBUTED_VIEW_ID_LENGTH = 60;
 export const MAX_CONTRIBUTED_VIEW_LABEL_LENGTH = 60;
 export const MAX_CONTRIBUTED_VIEW_DESCRIPTION_LENGTH = 160;
@@ -1349,7 +1353,9 @@ export const MAX_CONTRIBUTED_VIEW_KEYWORD_LENGTH = 30;
 
 const contributedViews = new Map<string, NavigableView>();
 
-const CONTRIBUTED_VIEW_ID_PATTERN = /^admin\.ext\.[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*$/;
+const VIEW_ID_SEGMENTS = '[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*';
+const CONTRIBUTED_VIEW_ID_PATTERN = new RegExp(`^admin\\.ext\\.${VIEW_ID_SEGMENTS}$`);
+const VIEW_ID_SEGMENTS_PATTERN = new RegExp(`^${VIEW_ID_SEGMENTS}$`);
 // `%` and `\` are rejected with `..` so an encoded or backslash dot segment cannot leave the prefix.
 // eslint-disable-next-line no-control-regex -- rejecting control characters is the point
 const UNSAFE_TARGET_PATTERN = /[$?#%\\\s\u0000-\u001f\u007f-\u009f]|\.\./;
@@ -1362,8 +1368,8 @@ export interface ContributedViewsRegistration {
   /** Ids an earlier contribution already registered; the first one is kept. */
   duplicates: string[];
   /**
-   * Entries that are not objects, break a field rule (id, section, navigation type, admin flag, target,
-   * label, description or keywords), reuse a static view id, or arrive past the cap.
+   * Entries that are not objects, break a field rule (id, section, surface, navigation type, admin flag,
+   * target, label, description or keywords), reuse a static view id, or arrive past their kind's cap.
    */
   rejected: string[];
 }
@@ -1378,37 +1384,93 @@ function isBoundedLine(value: unknown, max: number, mustBeTrimmed: boolean): val
   );
 }
 
-function isValidContributedView(view: unknown): view is NavigableView {
-  if (typeof view !== 'object' || view === null || Array.isArray(view)) return false;
-  const { id, section, navigationType, requiresAdmin, target, label, description, keywords } = view as Record<
+type ContributedViewKind = 'admin' | 'workspace';
+
+// Fixed sections with their own prompt headings; a workspace with one of these ids would list under it.
+const RESERVED_VIEW_SECTIONS: ReadonlySet<string> = new Set(['admin', 'global']);
+
+/** Which kind of contributed view `view` is, or null when it breaks a rule of either kind. */
+function contributedViewKind(view: unknown, surfaces: WorkspaceSurfaceTable): ContributedViewKind | null {
+  if (typeof view !== 'object' || view === null || Array.isArray(view)) return null;
+  const { id, section, navigationType, requiresAdmin, target, label, description, keywords, surface } = view as Record<
     string,
     unknown
   >;
-  return (
+  const sharedRulesHold =
     typeof id === 'string' &&
     id.length <= MAX_CONTRIBUTED_VIEW_ID_LENGTH &&
-    CONTRIBUTED_VIEW_ID_PATTERN.test(id) &&
     !VIEW_REGISTRY.some(v => v.id === id) &&
-    section === 'admin' &&
-    navigationType === 'route' &&
-    requiresAdmin === true &&
     typeof target === 'string' &&
-    target.startsWith(CONTRIBUTED_ADMIN_VIEW_PATH_PREFIX) &&
-    target.length > CONTRIBUTED_ADMIN_VIEW_PATH_PREFIX.length &&
     !UNSAFE_TARGET_PATTERN.test(target) &&
     isBoundedLine(label, MAX_CONTRIBUTED_VIEW_LABEL_LENGTH, true) &&
     isBoundedLine(description, MAX_CONTRIBUTED_VIEW_DESCRIPTION_LENGTH, false) &&
     Array.isArray(keywords) &&
-    keywords.length <= MAX_CONTRIBUTED_VIEW_KEYWORDS &&
-    keywords.every(keyword => isBoundedLine(keyword, MAX_CONTRIBUTED_VIEW_KEYWORD_LENGTH, false))
+    keywords.every(keyword => isBoundedLine(keyword, MAX_CONTRIBUTED_VIEW_KEYWORD_LENGTH, false));
+  if (!sharedRulesHold) return null;
+
+  if (id.startsWith(CONTRIBUTED_VIEW_ID_PREFIX)) {
+    const isAdminView =
+      CONTRIBUTED_VIEW_ID_PATTERN.test(id) &&
+      section === 'admin' &&
+      navigationType === 'route' &&
+      requiresAdmin === true &&
+      target.startsWith(CONTRIBUTED_ADMIN_VIEW_PATH_PREFIX) &&
+      target.length > CONTRIBUTED_ADMIN_VIEW_PATH_PREFIX.length &&
+      keywords.length <= MAX_CONTRIBUTED_VIEW_KEYWORDS;
+    return isAdminView ? 'admin' : null;
+  }
+
+  const workspace = typeof surface === 'string' ? surfaces.find(entry => entry.id === surface) : undefined;
+  if (
+    !workspace?.id ||
+    RESERVED_VIEW_SECTIONS.has(workspace.id) ||
+    section !== workspace.id ||
+    (requiresAdmin !== undefined && requiresAdmin !== false) ||
+    keywords.length > MAX_CONTRIBUTED_WORKSPACE_VIEW_KEYWORDS ||
+    !id.startsWith(`${workspace.id}.`) ||
+    !VIEW_ID_SEGMENTS_PATTERN.test(id.slice(workspace.id.length + 1))
+  ) {
+    return null;
+  }
+  const { routePrefix } = workspace;
+  const targetFits =
+    navigationType === 'route'
+      ? target === routePrefix || target.startsWith(`${routePrefix}/`)
+      : navigationType === 'action' && isExecutableWorkspaceAction(workspace.id, target);
+  return targetFits ? 'workspace' : null;
+}
+
+/**
+ * The client's navigation executor (apps/client useNavigationExecutor) runs an action as an opti
+ * family request, so only opti may contribute one, and never onto a static action of another
+ * surface (file_browser).
+ */
+function isExecutableWorkspaceAction(workspaceId: string, target: string): boolean {
+  return (
+    workspaceId === OPTI_SURFACE &&
+    VIEW_ID_SEGMENTS_PATTERN.test(target) &&
+    !VIEW_REGISTRY.some(v => v.navigationType === 'action' && v.target === target && v.surface !== workspaceId)
   );
 }
 
-/** Adds contributed views. Never replaces an existing view. */
-export function registerContributedViews(views: readonly NavigableView[]): ContributedViewsRegistration {
+/** Whether `view` passes registerContributedViews' field rules against `surfaces` (caps aside). */
+export function isAcceptableContributedView(view: unknown, surfaces: WorkspaceSurfaceTable): boolean {
+  return contributedViewKind(view, surfaces) !== null;
+}
+
+/**
+ * Adds contributed views. Never replaces an existing view. `surfaces` is the registered workspace
+ * table; a workspace view whose surface is not in it is rejected, so core's default table (main list
+ * only) accepts admin views alone.
+ */
+export function registerContributedViews(
+  views: readonly NavigableView[],
+  surfaces: WorkspaceSurfaceTable = CORE_WORKSPACE_SURFACES
+): ContributedViewsRegistration {
   const result: ContributedViewsRegistration = { registered: [], duplicates: [], rejected: [] };
   for (const view of views) {
-    if (!isValidContributedView(view)) {
+    const kind = contributedViewKind(view, surfaces);
+    if (!kind) {
       const id = (view as { id?: unknown } | null | undefined)?.id;
       result.rejected.push(typeof id === 'string' ? id : '(no id)');
       continue;
@@ -1417,7 +1479,13 @@ export function registerContributedViews(views: readonly NavigableView[]): Contr
     if (existing) {
       // The same module can be evaluated by more than one entrypoint; that is not a clash.
       if (existing !== view) result.duplicates.push(view.id);
-    } else if (contributedViews.size >= MAX_CONTRIBUTED_VIEWS) {
+      continue;
+    }
+    // Only admin views carry requiresAdmin: true (a workspace view must leave it unset or false), so it
+    // splits the two caps.
+    const isAdmin = kind === 'admin';
+    const sameKind = [...contributedViews.values()].filter(v => (v.requiresAdmin === true) === isAdmin).length;
+    if (sameKind >= (isAdmin ? MAX_CONTRIBUTED_VIEWS : MAX_CONTRIBUTED_WORKSPACE_VIEWS)) {
       result.rejected.push(view.id);
     } else {
       contributedViews.set(view.id, view);
@@ -1479,8 +1547,8 @@ export function getViewSummaryForLLM(options?: { section?: ViewSection; isAdmin?
     'Only call it when the match is obvious and useful — skip it for general questions, small talk,',
     'or topics unrelated to the views listed. Do not force a navigation suggestion onto every turn.',
     '',
-    'Example - if the user asks "how do I configure the routing solvers":',
-    '1. Call navigate_view with suggestions: [{viewId: "opti.routing.solvers", reason: "Configure routing solvers here"}]',
+    'Example - if the user asks "how do I create an API key":',
+    '1. Call navigate_view with suggestions: [{viewId: "global.profile_api_keys", reason: "Create API keys here"}]',
     '2. AND write your text answer',
     '',
     sections,
@@ -1511,7 +1579,7 @@ const adminViewLine = (view: NavigableView): string => {
  * deployment-wide cached prompt prefix; this appendix rides in the per-caller tail instead.
  */
 export function getAdminViewSummaryForLLM(): string {
-  const lines = [...VIEW_REGISTRY.filter(v => v.requiresAdmin), ...contributedViews.values()].map(adminViewLine);
+  const lines = [...VIEW_REGISTRY, ...contributedViews.values()].filter(v => v.requiresAdmin).map(adminViewLine);
   return [
     '# Admin views for navigate_view',
     '',
@@ -1522,21 +1590,24 @@ export function getAdminViewSummaryForLLM(): string {
 }
 
 /**
- * Top-level path prefixes for views that are first-class routes - derived from
- * VIEW_REGISTRY so this list never drifts from the registered views. Excludes
+ * Top-level path prefixes of the given views that are first-class routes, derived
+ * so the list never drifts from the registered views. Excludes
  * the main chat page (`/`) since it isn't a "feature page" for navigation
  * suggestions, and tab/action views since they don't have their own path.
  *
  * `/profile/security` and `/profile/api-keys` both collapse to `/profile`.
  */
-export const FEATURE_PATH_PREFIXES: readonly string[] = Array.from(
-  new Set(
-    VIEW_REGISTRY.filter(v => v.navigationType === 'route' && v.target.startsWith('/') && v.target !== '/').map(v => {
-      const [, top] = v.target.split('/');
-      return `/${top}`;
-    })
-  )
-);
+const featurePathPrefixesOf = (views: Iterable<NavigableView>): string[] =>
+  Array.from(
+    new Set(
+      [...views]
+        .filter(v => v.navigationType === 'route' && v.target.startsWith('/') && v.target !== '/')
+        .map(v => `/${v.target.split('/')[1]}`)
+    )
+  );
+
+/** The static views' prefixes; `isNavigableFeaturePath` also checks contributed route views. */
+export const FEATURE_PATH_PREFIXES: readonly string[] = featurePathPrefixesOf(VIEW_REGISTRY);
 
 /**
  * Extract the user's current path from the `[Current View Context]` system
@@ -1558,7 +1629,11 @@ export function getCurrentPathFromContext(messages: ReadonlyArray<{ content: unk
  */
 export function isNavigableFeaturePath(path: string | null | undefined): boolean {
   if (!path) return false;
-  return FEATURE_PATH_PREFIXES.some(prefix => path === prefix || path.startsWith(`${prefix}/`));
+  const prefixes =
+    contributedViews.size === 0
+      ? FEATURE_PATH_PREFIXES
+      : [...FEATURE_PATH_PREFIXES, ...featurePathPrefixesOf(contributedViews.values())];
+  return prefixes.some(prefix => path === prefix || path.startsWith(`${prefix}/`));
 }
 
 /**
