@@ -117,7 +117,11 @@ describe('the Claude Code folder', () => {
     expect(profile.indexOf(`^${ci(claude)}/${ci('.credentials.json')}(/|$)`)).toBeGreaterThan(allowHome);
     expect(profile.indexOf(`^${ci(home)}/${ci('.claude.json')}`)).toBeGreaterThan(allowHome);
     expect(profile.indexOf(`/${ci('.claude')}/${ci('settings')}[^/]*$`)).toBeGreaterThan(allowHome);
-    expect(profile).not.toContain(`(subpath "${claude}"))`);
+    // The working-state allowances sit before every protected-places deny, and never cover the folder itself.
+    const allowOrchestrations = profile.indexOf(`${ci(claude)}/${ci('orchestrations')}(/|$)`);
+    expect(allowOrchestrations).toBeGreaterThan(-1);
+    expect(allowOrchestrations).toBeLessThan(profile.indexOf(`^${ci(claude)}/${ci('.credentials.json')}(/|$)`));
+    expect(profile).not.toContain(`(allow file-write* (subpath "${claude}"))`);
   });
 
   describe.skipIf(!sandboxAvailable())('under sandbox-exec', () => {
@@ -729,7 +733,8 @@ describe('a relocated Claude config folder', () => {
       expect(profile).toContain(denied(join(folder, name)));
     }
     expect(profile).toContain(denied(join(folder, 'daemon')));
-    expect(profile).not.toContain(denied(join(folder, 'orchestrations')));
+    const denies = profile.split('\n').filter(line => line.startsWith('(deny'));
+    expect(denies.join('\n')).not.toContain(denied(join(folder, 'orchestrations')));
   });
 
   it.each([

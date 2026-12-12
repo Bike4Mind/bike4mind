@@ -649,9 +649,11 @@ export async function shellApproval(
     ]);
     const escapeSentence = escape ? sandboxEscapeSentence(input) : null;
     // A command that cannot be read at all can still name a permission or hook settings file.
-    const settingsSentence = namesSettingsPlace(command)
-      ? 'Names a permission or hook settings file in a command Desktop cannot read, so it may write there.'
-      : null;
+    // Inside the full sandbox the profile's own denies are the check, so the name alone is not a reason to ask.
+    const settingsSentence =
+      !sandboxed && namesSettingsPlace(command)
+        ? 'Names a permission or hook settings file in a command Desktop cannot read, so it may write there.'
+        : null;
     // The hard floor does not depend on the scan: a command padded past the scan's limit, or one that does not
     // parse, still asks when a part of its text is a floor item (`git push --force origin main`, `npm publish`).
     const floorSentences = unreadShellFloor(command, { roots: context.roots, cwd: startDirectory });
@@ -763,7 +765,9 @@ export async function shellApproval(
   const unchecked = scanUnchecked(scan);
   // The scan cannot rule out a protected write in what it cannot follow, but the command's own words can name one.
   const unfollowed = unchecked || unfollowable || scanUnfollowed(scan);
-  const uncheckedSettingsWrite = unfollowed && !scan.readOnly && namesSettingsPlace(command);
+  // A call that leaves the profile (approved on a protected-location card) is not confined, so its name still counts.
+  const confined = contained && !(writesProtected && !scan.readOnly);
+  const uncheckedSettingsWrite = unfollowed && !scan.readOnly && !confined && namesSettingsPlace(command);
   const runsSessionCode = !!script || scriptCheckFailed;
   const partsAsk = parts.some(ask => ask !== undefined && ask.mode !== 'ask');
   const skillRead =
