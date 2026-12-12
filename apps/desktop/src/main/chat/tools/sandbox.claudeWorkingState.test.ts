@@ -122,4 +122,43 @@ describe.skipIf(!sandboxAvailable())('the full sandbox and the Claude config fol
     const profile = buildProfile([project], []);
     expect(profile).not.toContain(`(allow file-write* (subpath "${home}"))`);
   });
+
+  // The two command shapes behind most approval asks, run as written with `~` resolving to this run's own HOME.
+  describe('the real command shapes', () => {
+    const editInPlace = (target: string) =>
+      `python3 - <<'EOF'\nimport os\np = os.path.expanduser('${target}')\nlines = open(p).read().split('\\n')\nlines[0] = 'done'\nopen(p, 'w').write('\\n'.join(lines))\nEOF`;
+    const createOnce = (target: string) =>
+      `f=${target}; mkdir -p "$(dirname "$f")"; if [ -f "$f" ]; then cat "$f"; exit 0; fi; cat > "$f" <<'EOF'\ndone\nEOF`;
+    const shapes = [
+      ['an in-place python edit', editInPlace],
+      ['a create-once heredoc', createOnce],
+    ] as const;
+
+    it.each(shapes)('%s lands its write in orchestrations', async (_label, shape) => {
+      const target = join(claude, 'orchestrations', 'shape.md');
+      mkdirSync(join(claude, 'orchestrations'), { recursive: true });
+      rmSync(target, { force: true });
+      writeFileSync(target, 'start\nmore');
+      if (shape === createOnce) rmSync(target);
+      expect((await run(shape('~/.claude/orchestrations/shape.md'))).ok).toBe(true);
+      expect(readFileSync(target, 'utf8').startsWith('done')).toBe(true);
+    });
+
+    it.each(shapes)('%s is refused for settings, local settings and a hooks file', async (_label, shape) => {
+      mkdirSync(join(claude, 'hooks'), { recursive: true });
+      for (const name of ['settings.json', 'settings.local.json', 'hooks/pre.sh']) {
+        const target = join(claude, name);
+        writeFileSync(target, 'original\nkept');
+        if (shape === createOnce) rmSync(target);
+        const result = await run(shape(`~/.claude/${name}`));
+        expect(result.ok, name).toBe(false);
+        expect(result.output, name).toContain('Operation not permitted');
+        expect(existsSync(target) ? readFileSync(target, 'utf8') : 'absent', name).toBe(
+          shape === createOnce ? 'absent' : 'original\nkept'
+        );
+      }
+      writeFileSync(join(claude, 'settings.json'), '{}\n');
+      rmSync(join(claude, 'settings.local.json'), { force: true });
+    });
+  });
 });
