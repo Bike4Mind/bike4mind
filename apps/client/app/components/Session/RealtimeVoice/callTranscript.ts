@@ -1,6 +1,6 @@
 import { api } from '@client/app/contexts/ApiContext';
 import { randomUuid, type IChatHistoryItem } from '@bike4mind/common';
-import { addAgentLine, addUserLine, applyCorrection, type VoiceTurn } from './realtimeTurns';
+import { addAgentLine, addPause, addUserLine, applyCorrection, type VoiceTurn } from './realtimeTurns';
 import { createTurnWriter } from './turnWriter';
 
 type SavedTurnListener = (sessionId: string, quest: IChatHistoryItem) => void;
@@ -17,6 +17,8 @@ export function onRealtimeTurnSaved(listener: SavedTurnListener): () => void {
 /** A live call's transcript: it turns the provider's lines into exchanges saved to the notebook. */
 export interface CallTranscript {
   user: (text: string) => void;
+  /** The caller stayed silent; nothing is saved until the agent speaks. */
+  pause: () => void;
   agent: (text: string) => void;
   correct: (original: string, corrected: string) => void;
 }
@@ -38,6 +40,9 @@ export function createCallTranscript(sessionId: string): CallTranscript {
   };
   return {
     user: text => apply(addUserLine(turns, text, randomUuid())),
+    pause: () => {
+      turns = addPause(turns, randomUuid());
+    },
     agent: text => apply(addAgentLine(turns, text, randomUuid())),
     correct: (original, corrected) => apply(applyCorrection(turns, original, corrected)),
   };

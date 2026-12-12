@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { addAgentLine, addUserLine, applyCorrection, type VoiceTurn } from './realtimeTurns';
+import { addAgentLine, addPause, addUserLine, applyCorrection, type VoiceTurn } from './realtimeTurns';
 
 const turn = (id: string, prompt: string, reply: string): VoiceTurn => ({ id, prompt, reply });
 
@@ -59,6 +59,20 @@ describe('addAgentLine', () => {
     const { turns } = addAgentLine([first, turn('t2', 'c', '')], 'd', 'x');
     expect(turns[0]).toBe(first);
     expect(turns[1]).toEqual(turn('t2', 'c', 'd'));
+  });
+});
+
+describe('addPause', () => {
+  it('opens a fresh exchange after an answered one, so a check-in does not join the old answer', () => {
+    const turns: VoiceTurn[] = [{ id: 'a', prompt: 'hi', reply: 'hello' }];
+    const paused = addPause(turns, 'b');
+    expect(paused).toEqual([...turns, { id: 'b', prompt: '', reply: '' }]);
+    expect(addAgentLine(paused, 'Still there?', 'c').turn).toEqual({ id: 'b', prompt: '', reply: 'Still there?' });
+  });
+
+  it('leaves an exchange still waiting for its answer as it is', () => {
+    const turns: VoiceTurn[] = [{ id: 'a', prompt: 'hi', reply: '' }];
+    expect(addPause(turns, 'b')).toBe(turns);
   });
 });
 

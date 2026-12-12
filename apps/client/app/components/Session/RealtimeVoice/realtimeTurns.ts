@@ -34,6 +34,12 @@ export function addAgentLine(turns: VoiceTurn[], text: string, newId: string): {
   return { turns: [...turns.slice(0, -1), turn], turn };
 }
 
+/** Marks a silence, so the agent's check-in after it opens its own exchange rather than joining the last answer. */
+export function addPause(turns: VoiceTurn[], newId: string): VoiceTurn[] {
+  const last = turns[turns.length - 1];
+  return last && !last.reply ? turns : [...turns, { id: newId, prompt: '', reply: '' }];
+}
+
 /**
  * Cuts an answer back to what the caller heard before interrupting. The provider sends the whole
  * answer up front and the correction afterwards, by which time the caller may have spoken again.

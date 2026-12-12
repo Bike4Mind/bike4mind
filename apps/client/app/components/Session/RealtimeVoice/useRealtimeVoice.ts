@@ -285,7 +285,9 @@ export const useRealtimeVoiceStore = create<RealtimeVoiceState>((set, get) => ({
           if (stale()) return;
           const text = source === 'user' ? message.trim() : stripVoiceTags(message);
           if (!text) return;
-          if (source === 'user') transcript?.user(text);
+          // The provider reports a silence that prompts the agent to check in as a caller line of dots.
+          if (source === 'user' && /^[.\u2026]+$/.test(text)) transcript?.pause();
+          else if (source === 'user') transcript?.user(text);
           else transcript?.agent(text);
         },
         onAgentResponseCorrection: ({ original_agent_response, corrected_agent_response }) => {

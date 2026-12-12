@@ -841,6 +841,23 @@ describe('useRealtimeVoiceStore', () => {
       expect(posts.at(-1)).toMatchObject({ prompt: 'hi', reply: 'Hello...' });
     });
 
+    it('keeps the pauses the provider reports as dots out of the chat', async () => {
+      await connect();
+      callbacks().onMessage({ source: 'user', message: 'hi' });
+      await flush();
+      callbacks().onMessage({ source: 'ai', message: 'Hello there.' });
+      await flush();
+      callbacks().onMessage({ source: 'user', message: '...' });
+      await flush();
+      callbacks().onMessage({ source: 'ai', message: 'Are you still there?' });
+      await flush();
+
+      const posts = turnPosts();
+      expect(posts.map(post => post.prompt)).not.toContain('...');
+      expect(posts).toContainEqual(expect.objectContaining({ prompt: 'hi', reply: 'Hello there.' }));
+      expect(posts.at(-1)).toMatchObject({ prompt: '', reply: 'Are you still there?' });
+    });
+
     it('posts nothing for a correction that matches no answer', async () => {
       await connect();
       callbacks().onAgentResponseCorrection({ original_agent_response: 'nope', corrected_agent_response: 'n' });
