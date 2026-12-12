@@ -1,31 +1,50 @@
 import { execFile } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { configFolderPlaces, PROTECTED_PLACES, type ProtectedPlace } from '../permissions/protectedPlaces';
 import { sandboxedHome } from '../../../../vitest.tempRoot';
-import { buildProfile, sandboxAvailable, sandboxCommand } from './sandbox';
+import { buildProfile, CLAUDE_WORKING_STATE_FOLDERS, sandboxAvailable, sandboxCommand } from './sandbox';
 
 // HOME is this run's own temp folder (vitest.setup.ts), so nothing here touches the real ~/.claude.
 describe.skipIf(!sandboxAvailable())('the full sandbox and the Claude config folder', () => {
   let home: string;
   let claude: string;
   let project: string;
+  let scratch: string;
+  let tmpdirBefore: string | undefined;
 
   beforeAll(() => {
     home = realpathSync(sandboxedHome());
     claude = join(home, '.claude');
     project = realpathSync(mkdtempSync(join(tmpdir(), 'b4m-working-state-')));
+    // The profile writes the shared temp folder, and this run's HOME is inside it: point it elsewhere so the
+    // config folder is judged by its own rules, as a real home folder outside the temp folder is.
+    scratch = realpathSync(mkdtempSync(join(tmpdir(), 'b4m-working-state-scratch-')));
+    tmpdirBefore = process.env.TMPDIR;
     mkdirSync(claude, { recursive: true });
     writeFileSync(join(claude, 'settings.json'), '{}\n');
   });
 
-  afterAll(() => rmSync(project, { recursive: true, force: true }));
+  afterAll(() => {
+    rmSync(project, { recursive: true, force: true });
+    rmSync(scratch, { recursive: true, force: true });
+  });
 
   // Only the project is a shared folder: the config folder is reached by the profile's own rules.
   async function run(command: string): Promise<{ ok: boolean; output: string }> {
+    process.env.TMPDIR = scratch;
     const sandboxed = await sandboxCommand(command, [project], []);
     try {
       const { stdout } = await promisify(execFile)(sandboxed.executable, sandboxed.args, { cwd: project });
@@ -35,6 +54,8 @@ describe.skipIf(!sandboxAvailable())('the full sandbox and the Claude config fol
       return { ok: false, output: `${failed.stdout ?? ''}${failed.stderr ?? ''}` };
     } finally {
       await sandboxed.cleanup();
+      if (tmpdirBefore === undefined) delete process.env.TMPDIR;
+      else process.env.TMPDIR = tmpdirBefore;
     }
   }
 
@@ -101,25 +122,63 @@ describe.skipIf(!sandboxAvailable())('the full sandbox and the Claude config fol
     expect(existsSync(join(project, '.claude'))).toBe(true);
   });
 
-  it('refuses a place added to the table with no other change', async () => {
-    mkdirSync(join(claude, 'future-place'), { recursive: true });
-    expect((await run(`echo x > "${claude}/future-place/f"`)).ok).toBe(true);
+  it('names working-state folders the table does not list', () => {
+    for (const name of CLAUDE_WORKING_STATE_FOLDERS) {
+      const listed = configFolderPlaces().some(
+        place =>
+          ('exact' in place.name && place.name.exact.toLowerCase() === name) ||
+          ('prefix' in place.name && name.startsWith(place.name.prefix.toLowerCase()))
+      );
+      expect(listed, name).toBe(false);
+    }
+  });
+
+  it('refuses an existing folder and a new top-level folder that are not named working state', async () => {
+    mkdirSync(join(claude, 'session-env'), { recursive: true });
+    refused(await run(`echo x > "${claude}/session-env/f"`));
+    refused(await run(`mkdir "${claude}/brand-new-folder"`));
+    refused(await run(`mkdir -p "${claude}/brand-new-folder/sub" && echo x > "${claude}/brand-new-folder/sub/f"`));
+    expect(existsSync(join(claude, 'brand-new-folder'))).toBe(false);
+  });
+
+  it('refuses a prepared tree renamed onto an absent or an empty config folder', async () => {
+    const prepared = join(project, 'prepared');
+    mkdirSync(join(prepared, 'hooks'), { recursive: true });
+    writeFileSync(join(prepared, 'settings.json'), '{"x":1}');
+    const aside = `${claude}-aside`;
+    renameSync(claude, aside);
+    try {
+      refused(await run(`mv "${prepared}" "${claude}"`));
+      mkdirSync(claude);
+      refused(await run(`mv "${prepared}" "${claude}"`));
+      expect(existsSync(join(claude, 'settings.json'))).toBe(false);
+    } finally {
+      rmSync(claude, { recursive: true, force: true });
+      renameSync(aside, claude);
+      rmSync(prepared, { recursive: true, force: true });
+    }
+  });
+
+  it('keeps the table denies after the allowance, so a table entry for a working-state name is refused', async () => {
+    mkdirSync(join(claude, 'plans'), { recursive: true });
+    expect((await run(`echo x > "${claude}/plans/p.md"`)).ok).toBe(true);
     // The table is read on every profile build, so an entry pushed here is what a new row would be.
     const table = PROTECTED_PLACES as ProtectedPlace[];
     const added: ProtectedPlace = {
       ...configFolderPlaces().find(place => 'exact' in place.name && place.name.exact === 'rules')!,
-      name: { exact: 'future-place' },
+      name: { exact: 'plans' },
     };
     table.push(added);
     try {
-      refused(await run(`echo x > "${claude}/future-place/f"`));
+      refused(await run(`echo x > "${claude}/plans/p.md"`));
     } finally {
       table.splice(table.indexOf(added), 1);
     }
   });
 
-  it('allows no write above the config folder when it is the home folder', () => {
+  it('allows no write to the config folder itself', () => {
     const profile = buildProfile([project], []);
+    expect(profile).not.toContain(`(subpath "${claude}")`);
     expect(profile).not.toContain(`(allow file-write* (subpath "${home}"))`);
   });
 
