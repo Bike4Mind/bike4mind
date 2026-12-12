@@ -1,5 +1,5 @@
 /**
- * Credential scrubbing for the developer log.
+ * Credential scrubbing for the developer log, the approval log and the copied debug info.
  *
  * The first line of defence is the PUBLISHER: a source names the fields it wants logged rather
  * than spreading an object, so a token is never offered in the first place. This is the second
@@ -38,11 +38,19 @@ const NAMED_SECRET =
  */
 const OPAQUE = /[A-Za-z0-9_+/=-]{40,}/g;
 
+export type RedactOptions = {
+  /**
+   * Also scrub long opaque runs (OPAQUE). On by default; off for text made of known identifiers and
+   * paths (a debug-info block), where a long branch name or folder would otherwise match.
+   */
+  opaque?: boolean;
+};
+
 /** Scrub one string. Safe to run on anything; it only ever shortens. */
-export function redact(value: string): string {
-  return value
+export function redact(value: string, { opaque = true }: RedactOptions = {}): string {
+  const named = value
     .replace(JWT, REDACTED)
     .replace(BEARER, (_match, name: string, gap: string) => `${name}${gap}${REDACTED}`)
-    .replace(NAMED_SECRET, (_match, name: string, gap: string) => `${name}${gap}${REDACTED}`)
-    .replace(OPAQUE, REDACTED);
+    .replace(NAMED_SECRET, (_match, name: string, gap: string) => `${name}${gap}${REDACTED}`);
+  return opaque ? named.replace(OPAQUE, REDACTED) : named;
 }

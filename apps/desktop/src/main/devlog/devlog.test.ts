@@ -1,6 +1,6 @@
 import { describe, expect, it, vi, afterEach } from 'vitest';
 import { isDevLogChord, type ChordInput } from './chord';
-import { redact } from './redact';
+import { redact } from '../../shared/redact';
 import { DevLogSink, MAX_CHARS, MAX_MESSAGE_CHARS, MAX_RECORDS } from './DevLogSink';
 // The window's own filter, reached across the layer boundary on purpose: the seam test below
 // is only worth anything if it runs the code the window runs.

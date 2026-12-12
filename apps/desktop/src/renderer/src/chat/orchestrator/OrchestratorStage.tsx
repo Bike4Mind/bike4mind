@@ -11,6 +11,7 @@ import type { ColorPaletteProp } from '@mui/joy/styles';
 import { keyframes } from '@mui/system';
 import { useCallback, useEffect, useMemo, useRef, type ReactNode, useState } from 'react';
 import { CaretDownIcon } from '../icons';
+import { AgentDevMenu, agentDevActions, agentDevShortcutOf, type AgentDevTools } from './AgentDevMenu';
 import { AgentPeekDrawer } from './AgentPeekDrawer';
 import { AgentPrLinkContext } from './AgentPrDetails';
 import { AgentPrDialog } from './AgentPrDialog';
@@ -209,6 +210,8 @@ export interface OrchestratorStageProps {
   paneSessions?: PaneSessionSource;
   /** The hide-composer preference and its Message button; without it the menu offers no Hide composer. */
   composer?: StageComposer;
+  /** The clipboard and catalog behind the details panel's More menu; without it the panel has no menu. */
+  devTools?: AgentDevTools;
 }
 
 const NO_PARENT: ParentView = {};
@@ -258,6 +261,7 @@ export function OrchestratorStage({
   paneSessions,
   fillWindow,
   composer,
+  devTools,
 }: OrchestratorStageProps) {
   const [prAgentId, setPrAgentId] = useState<string | null>(null);
   const [needsYouFocusRequest, setNeedsYouFocusRequest] = useState(0);
@@ -362,6 +366,50 @@ export function OrchestratorStage({
     document.addEventListener('keydown', onKeyDown);
     return () => document.removeEventListener('keydown', onKeyDown);
   }, [hasSelection, settled, setSelectedId]);
+
+  // The real roster, like the drawer: the copied ids and paths must be the real ones in Presenter mode too.
+  const goToParent = (() => {
+    if (!selected) return undefined;
+    const parentId = selected.parentId;
+    if (rosterAgents.some(agent => agent.id === parentId)) return () => setSelectedId(parentId);
+    // A direct child's parent is the orchestrating session itself: bring its conversation forward.
+    if (parentId === rootId && onParentFocus) {
+      return () => {
+        setSelectedId(null);
+        onParentFocus();
+      };
+    }
+    return undefined;
+  })();
+  const devActions =
+    selected && devTools
+      ? agentDevActions({
+          agent: selected,
+          agents: rosterAgents,
+          tools: devTools,
+          presenting,
+          onGoToParent: goToParent,
+        })
+      : undefined;
+  const devActionsRef = useRef(devActions);
+  devActionsRef.current = devActions;
+  const devShortcuts = hasSelection && !settled && devTools !== undefined;
+  useEffect(() => {
+    if (!devShortcuts) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      const target = event.target;
+      const fromStage =
+        target === document.body ||
+        (target instanceof Element && target.closest('[data-testid="orchestrator-stage"]') !== null);
+      const shortcut = fromStage ? agentDevShortcutOf(event) : undefined;
+      const actions = devActionsRef.current;
+      if (!shortcut || !actions) return;
+      event.preventDefault();
+      void (shortcut === 'id' ? actions.copyId() : actions.copyDebugInfo());
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, [devShortcuts]);
 
   // The parent waiting on an approval counts too, as it does on the app badge.
   const rosterSummary = summarizeRoster(agents, parent);
@@ -472,6 +520,7 @@ export function OrchestratorStage({
         skin={detailsInScene ? ORCHESTRATOR_VIEW_INFO[view].detailsSkin : undefined}
         visible={!settled}
         onOpenPr={openPr}
+        headerAction={devActions && <AgentDevMenu agentId={selected.id} actions={devActions} visible={!settled} />}
       />
     </Box>
   );

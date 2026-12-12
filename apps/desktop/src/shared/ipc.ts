@@ -320,6 +320,7 @@ export const IPC_CHANNELS = {
   chatListWorktrees: 'chat:list-worktrees',
   chatRemoveWorktrees: 'chat:remove-worktrees',
   chatRevealWorktree: 'chat:reveal-worktree',
+  chatRevealSessionFolder: 'chat:reveal-session-folder',
   chatSuggestNextPrompt: 'chat:suggest-next-prompt',
   chatGetRunSpend: 'chat:get-run-spend',
   chatGetHeldRelays: 'chat:get-held-relays',
@@ -1145,6 +1146,8 @@ export interface DesktopApi {
     removeWorktrees(directory: string, paths?: string[]): Promise<WorktreeSweepItem[]>;
     /** Reveals a currently listed worktree in the file manager; false when it is not listed. */
     revealWorktree(directory: string, path: string): Promise<boolean>;
+    /** Reveals a local session's working folder in the file manager; false when it has none on disk. */
+    revealSessionFolder(sessionId: string): Promise<boolean>;
     /**
      * Guess the message the user is most likely to send next, for the composer to draw greyed
      * out in its empty input. Null when there is nothing worth offering, which includes every
