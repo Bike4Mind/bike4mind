@@ -186,16 +186,28 @@ function protectedPlaceRules(reads: boolean, engine = false): string[] {
 }
 
 /**
- * The Claude config folders a command may write below. The protected-places denies come after this allowance
- * (`protectedPlaceRules`), so only what the table does not list stays writable: working state such as
- * `orchestrations`, `plans` and `todos`. A folder that is the home folder or holds it is left out, as allowing it
- * would make everything in the home folder writable.
+ * The folders of a Claude config folder that hold only an agent's working state, which a command may write. A
+ * name is added only when nothing loads it as code, settings or instructions; every other folder of the config
+ * folder, listed in the protected-places table or not, keeps the ordinary rules. The table's denies come after
+ * these allowances, so a name that is later added to the table is refused.
  */
-function claudeWorkingStateRoots(): string[] {
+export const CLAUDE_WORKING_STATE_FOLDERS: readonly string[] = ['orchestrations', 'plans', 'todos'];
+
+/**
+ * Allowances for the working-state folders in each config folder, matched on the name with any letter case, as
+ * the file system compares it. A config folder that is the home folder or holds it is left out. The config folder
+ * itself is not matched: it may not be renamed onto or replaced.
+ */
+function claudeWorkingStateRules(): string[] {
   const home = homedir();
   return configFolders(home)
     .filter(folder => !isInside(folder, home))
-    .flatMap(withRealPath);
+    .flatMap(withRealPath)
+    .flatMap(folder =>
+      CLAUDE_WORKING_STATE_FOLDERS.map(
+        name => `(allow file-write* (regex #"^${caselessRegexLiteral(folder)}/${caselessRegexLiteral(name)}(/|$)"))`
+      )
+    );
 }
 
 /** The names under which any folder's `.claude` may not be linked or unlinked, and a project's settings written. */
@@ -372,7 +384,7 @@ export function buildProfile(
     ...writable.map(root => `(allow file-write* (subpath "${escapeProfilePath(root)}"))`),
     '(allow file-write* (subpath "/tmp"))',
     '(allow file-write* (subpath "/private/tmp"))',
-    ...claudeWorkingStateRoots().map(root => `(allow file-write* (subpath "${escapeProfilePath(root)}"))`),
+    ...claudeWorkingStateRules(),
     ...WRITABLE_DEVICES.map(device => `(allow file-write* (literal "${device}"))`),
     '(allow file-write* (subpath "/dev/fd"))',
     '',
