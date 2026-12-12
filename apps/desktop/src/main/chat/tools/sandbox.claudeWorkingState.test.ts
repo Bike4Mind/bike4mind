@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { configFolderPlaces, PROTECTED_PLACES } from '../permissions/protectedPlaces';
+import { configFolderPlaces, PROTECTED_PLACES, type ProtectedPlace } from '../permissions/protectedPlaces';
 import { sandboxedHome } from '../../../../vitest.tempRoot';
 import { buildProfile, sandboxAvailable, sandboxCommand } from './sandbox';
 
@@ -104,15 +104,17 @@ describe.skipIf(!sandboxAvailable())('the full sandbox and the Claude config fol
   it('refuses a place added to the table with no other change', async () => {
     mkdirSync(join(claude, 'future-place'), { recursive: true });
     expect((await run(`echo x > "${claude}/future-place/f"`)).ok).toBe(true);
-    const added = {
+    // The table is read on every profile build, so an entry pushed here is what a new row would be.
+    const table = PROTECTED_PLACES as ProtectedPlace[];
+    const added: ProtectedPlace = {
       ...configFolderPlaces().find(place => 'exact' in place.name && place.name.exact === 'rules')!,
       name: { exact: 'future-place' },
     };
-    PROTECTED_PLACES.push(added);
+    table.push(added);
     try {
       refused(await run(`echo x > "${claude}/future-place/f"`));
     } finally {
-      PROTECTED_PLACES.splice(PROTECTED_PLACES.indexOf(added), 1);
+      table.splice(table.indexOf(added), 1);
     }
   });
 
