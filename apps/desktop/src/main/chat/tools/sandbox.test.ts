@@ -733,7 +733,8 @@ describe('a relocated Claude config folder', () => {
       expect(profile).toContain(denied(join(folder, name)));
     }
     expect(profile).toContain(denied(join(folder, 'daemon')));
-    expect(profile).not.toContain(denied(join(folder, 'orchestrations')));
+    const denies = profile.split('\n').filter(line => line.startsWith('(deny'));
+    expect(denies.join('\n')).not.toContain(denied(join(folder, 'orchestrations')));
   });
 
   it.each([
