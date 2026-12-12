@@ -1,0 +1,347 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { ApiKeyScope, ForbiddenError, NotFoundError } from '@bike4mind/common';
+
+const m = vi.hoisted(() => ({
+  calls: [] as string[],
+  assertAiAccessAllowed: vi.fn(),
+  assertSpendNotFrozen: vi.fn(),
+  assertKeyMonthlySpendWithinCap: vi.fn(),
+  checkFreeTierDailySpendCap: vi.fn(),
+  admitRequestCompletion: vi.fn(),
+  getOrCreateSession: vi.fn(),
+  sessionWillInjectAuthoredPrompt: vi.fn(),
+  loadBaseIdentitySystemPromptMessages: vi.fn(),
+  updateUser: vi.fn(),
+  invoke: vi.fn(),
+  invokeOptions: undefined as undefined | { invokeLambda: (params: unknown) => Promise<void> },
+}));
+
+vi.mock('@bike4mind/server-utils/auth/assertAiAccessAllowed', () => ({
+  assertAiAccessAllowed: m.assertAiAccessAllowed,
+}));
+vi.mock('@bike4mind/services/creditService', () => ({ assertSpendNotFrozen: m.assertSpendNotFrozen }));
+vi.mock('@bike4mind/services/billing/keyMonthlySpendCap', () => ({
+  assertKeyMonthlySpendWithinCap: m.assertKeyMonthlySpendWithinCap,
+}));
+vi.mock('@bike4mind/server-utils/billing/keySpendMeter', () => ({ keySpendMeterDb: {} }));
+vi.mock('@bike4mind/server-utils/billing/freeTierDailyCapGate', () => ({
+  checkFreeTierDailySpendCap: m.checkFreeTierDailySpendCap,
+}));
+vi.mock('@bike4mind/server-utils/utils/untrustedCompletionQuota', () => ({
+  NO_COMPLETION_QUOTA: { release: () => Promise.resolve() },
+  admitRequestCompletion: m.admitRequestCompletion,
+}));
+vi.mock('@bike4mind/database/models/auth/UserModel', () => ({ userRepository: { update: m.updateUser } }));
+vi.mock('@bike4mind/database/models/billing/SpendFreezeModel', () => ({ spendFreezeRepository: {} }));
+vi.mock('@bike4mind/database/models/billing/UsageEventModel', () => ({ usageEventRepository: {} }));
+vi.mock('@bike4mind/server-utils/managers/sessionManager', () => ({ getOrCreateSession: m.getOrCreateSession }));
+vi.mock('@bike4mind/server-utils/auth/ability', () => ({ default: () => ({}) }));
+vi.mock('@bike4mind/server-utils/utils/sessionSystemPromptResolver', () => ({
+  sessionWillInjectAuthoredPrompt: m.sessionWillInjectAuthoredPrompt,
+}));
+vi.mock('@bike4mind/server-utils/utils/systemPrompts/loader', () => ({
+  loadBaseIdentitySystemPromptMessages: m.loadBaseIdentitySystemPromptMessages,
+}));
+vi.mock('@bike4mind/server-utils/utils/chatCompletionDefaults', () => ({
+  getDefaultChatCompletionOptions: () => ({ db: { users: {} } }),
+  getSharedTokenizer: () => ({}),
+}));
+vi.mock('@bike4mind/utils/queue', () => ({ SQSService: class {} }));
+vi.mock('@bike4mind/services/llm/ChatCompletionInvoke', () => ({
+  ChatCompletionInvoke: class {
+    constructor(options: { invokeLambda: (params: unknown) => Promise<void> }) {
+      m.invokeOptions = options;
+    }
+    invoke(args: unknown) {
+      return m.invoke(args);
+    }
+  },
+}));
+
+import { createSessionTurn, runSessionTurnGates, type SessionTurnCaller } from './sessionTurnCore';
+
+const SESSION_ID = 'a'.repeat(24);
+const logger = {
+  info: vi.fn(),
+  warn: vi.fn(),
+  error: vi.fn(),
+  debug: vi.fn(),
+} as unknown as SessionTurnCaller['logger'];
+const jwtCaller = { user: { id: 'user-1' }, logger } as unknown as SessionTurnCaller;
+const keyCaller = (scopes: string[]) =>
+  ({ user: { id: 'user-1' }, apiKeyInfo: { keyId: 'key-1', scopes }, logger }) as unknown as SessionTurnCaller;
+const IDENTITY = [{ role: 'system' as const, content: 'You are the assistant.' }];
+
+const record = (name: string) => () => {
+  m.calls.push(name);
+};
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  m.calls = [];
+  m.assertAiAccessAllowed.mockImplementation(record('aiAccess'));
+  m.assertSpendNotFrozen.mockImplementation(async () => record('spendFreeze')());
+  m.assertKeyMonthlySpendWithinCap.mockImplementation(async () => record('keyMonthlyCap')());
+  m.checkFreeTierDailySpendCap.mockImplementation(async () => {
+    m.calls.push('dailyCap');
+    return undefined;
+  });
+  m.admitRequestCompletion.mockImplementation(async () => {
+    m.calls.push('admit');
+    return { release: vi.fn() };
+  });
+  m.getOrCreateSession.mockResolvedValue({ session: { id: SESSION_ID }, sessionId: SESSION_ID, asyncPromises: [] });
+  m.sessionWillInjectAuthoredPrompt.mockResolvedValue(false);
+  m.loadBaseIdentitySystemPromptMessages.mockResolvedValue(IDENTITY);
+  m.updateUser.mockResolvedValue(undefined);
+  m.invoke.mockImplementation(async () => {
+    await m.invokeOptions?.invokeLambda({ questId: 'q-1' });
+    return { id: 'q-1' };
+  });
+});
+
+const headers = () => ({ setHeader: vi.fn(record('headers')) });
+
+describe('runSessionTurnGates', () => {
+  it('runs the gates in order, then sets the daily headers, then admits the quota', async () => {
+    await runSessionTurnGates({
+      caller: keyCaller([]),
+      billingOrganizationId: null,
+      enforceKeyMonthlySpendCap: true,
+      responseHeaders: headers(),
+      admit: { holdSlot: true },
+    });
+    expect(m.calls[0]).toBe('aiAccess');
+    expect(m.calls.slice(1, 4)).toEqual(['spendFreeze', 'keyMonthlyCap', 'dailyCap']);
+    expect(m.calls.at(-1)).toBe('admit');
+    expect(m.assertKeyMonthlySpendWithinCap).toHaveBeenCalledWith('key-1', {});
+  });
+
+  it('skips the key monthly cap unless asked', async () => {
+    await runSessionTurnGates({ caller: jwtCaller, billingOrganizationId: null, responseHeaders: headers() });
+    expect(m.assertKeyMonthlySpendWithinCap).not.toHaveBeenCalled();
+  });
+
+  it('stops at the first refusal', async () => {
+    m.assertSpendNotFrozen.mockRejectedValue(new ForbiddenError('frozen'));
+    await expect(
+      runSessionTurnGates({
+        caller: jwtCaller,
+        billingOrganizationId: null,
+        enforceKeyMonthlySpendCap: true,
+        responseHeaders: headers(),
+        admit: { holdSlot: true },
+      })
+    ).rejects.toThrow('frozen');
+    expect(m.assertKeyMonthlySpendWithinCap).not.toHaveBeenCalled();
+    expect(m.checkFreeTierDailySpendCap).not.toHaveBeenCalled();
+    expect(m.admitRequestCompletion).not.toHaveBeenCalled();
+  });
+
+  it.each([true, false])('passes holdSlot %s through to the quota', async holdSlot => {
+    const caller = keyCaller([]);
+    await runSessionTurnGates({ caller, billingOrganizationId: null, responseHeaders: headers(), admit: { holdSlot } });
+    expect(m.admitRequestCompletion).toHaveBeenCalledWith(caller, { holdSlot });
+  });
+
+  it('admits nothing without admit', async () => {
+    await runSessionTurnGates({ caller: keyCaller([]), billingOrganizationId: null, responseHeaders: headers() });
+    expect(m.admitRequestCompletion).not.toHaveBeenCalled();
+  });
+
+  it('gives the daily cap the billing org and the subscriptions memo', async () => {
+    const memo = { memo: true };
+    await runSessionTurnGates({
+      caller: jwtCaller,
+      billingOrganizationId: 'org-1',
+      subscriptionsMemo: memo as never,
+      responseHeaders: headers(),
+    });
+    expect(m.checkFreeTierDailySpendCap).toHaveBeenCalledWith(
+      expect.objectContaining({ billingOrganizationId: 'org-1', req: memo, user: jwtCaller.user })
+    );
+  });
+});
+
+const BODY = { message: 'hi', historyCount: 5, fabFileIds: [], params: { model: 'm' } };
+const LOOKUP = { fabFileIds: ['f1'], messageFileIds: ['m1'], origin: { channel: 'api' } } as never;
+const invokedBody = () => (m.invoke.mock.calls[0][0] as { body: Record<string, unknown> }).body;
+
+describe('createSessionTurn', () => {
+  it('answers a malformed session id with 404 before any lookup or invoke', async () => {
+    await expect(
+      createSessionTurn({
+        caller: jwtCaller,
+        billingOrganizationId: null,
+        body: BODY,
+        sessionId: 'not-an-id',
+        lookupSession: LOOKUP,
+      })
+    ).rejects.toBeInstanceOf(NotFoundError);
+    expect(m.getOrCreateSession).not.toHaveBeenCalled();
+    expect(m.invoke).not.toHaveBeenCalled();
+  });
+
+  it('answers an unknown or unwritable session with 404 and creates nothing', async () => {
+    m.getOrCreateSession.mockRejectedValue(new NotFoundError('Session not found'));
+    await expect(
+      createSessionTurn({
+        caller: jwtCaller,
+        billingOrganizationId: null,
+        body: BODY,
+        sessionId: SESSION_ID,
+        lookupSession: LOOKUP,
+      })
+    ).rejects.toBeInstanceOf(NotFoundError);
+    expect(m.getOrCreateSession).toHaveBeenCalledWith(
+      expect.objectContaining({ sessionId: SESSION_ID, ability: expect.anything() })
+    );
+    expect(m.invoke).not.toHaveBeenCalled();
+  });
+
+  it('keeps an API-key turn files per-run and drops fab files without files:read', async () => {
+    await createSessionTurn({
+      caller: keyCaller([ApiKeyScope.AI_CHAT]),
+      billingOrganizationId: null,
+      body: BODY,
+      sessionId: SESSION_ID,
+      lookupSession: LOOKUP,
+    });
+    const args = m.getOrCreateSession.mock.calls[0][0];
+    expect(args.fabFileIds).toEqual([]);
+    expect(args).not.toHaveProperty('messageFileIds');
+  });
+
+  it('leaves the access check to invoke without lookupSession', async () => {
+    await createSessionTurn({ caller: jwtCaller, billingOrganizationId: 'org-1', body: BODY, sessionId: 'any' });
+    expect(m.getOrCreateSession).not.toHaveBeenCalled();
+    expect(invokedBody()).toMatchObject({ sessionId: 'any', organizationId: 'org-1' });
+  });
+
+  describe('identity prompt', () => {
+    const run = (injectBaseIdentity: boolean, body: Record<string, unknown> = BODY) =>
+      createSessionTurn({
+        caller: jwtCaller,
+        billingOrganizationId: null,
+        body: body as typeof BODY,
+        sessionId: SESSION_ID,
+        lookupSession: LOOKUP,
+        injectBaseIdentity,
+      });
+
+    it('injects the base identity for a session without an authored prompt', async () => {
+      await run(true);
+      expect(invokedBody().extraContextMessages).toEqual(IDENTITY);
+    });
+
+    it('keeps an authored prompt session free of the base identity', async () => {
+      m.sessionWillInjectAuthoredPrompt.mockResolvedValue(true);
+      await run(true);
+      expect(invokedBody()).not.toHaveProperty('extraContextMessages');
+      expect(m.loadBaseIdentitySystemPromptMessages).not.toHaveBeenCalled();
+    });
+
+    it('injects nothing with the flag off and leaves the prompt fields as sent', async () => {
+      await run(false, { ...BODY, includeSystemPrompt: false, promptMode: 'raw' });
+      expect(invokedBody()).not.toHaveProperty('extraContextMessages');
+      expect(invokedBody()).toMatchObject({ includeSystemPrompt: false, promptMode: 'raw' });
+      expect(m.sessionWillInjectAuthoredPrompt).not.toHaveBeenCalled();
+    });
+
+    it('refuses the flag without a session lookup', async () => {
+      await expect(
+        createSessionTurn({
+          caller: jwtCaller,
+          billingOrganizationId: null,
+          body: BODY,
+          sessionId: SESSION_ID,
+          injectBaseIdentity: true,
+        })
+      ).rejects.toThrow('injectBaseIdentity needs lookupSession');
+    });
+  });
+
+  describe('deniedTools', () => {
+    it('denies what the key scope withholds by default', async () => {
+      await createSessionTurn({
+        caller: keyCaller([ApiKeyScope.AI_CHAT]),
+        billingOrganizationId: null,
+        body: BODY,
+        sessionId: SESSION_ID,
+      });
+      expect((invokedBody().deniedTools as string[]).length).toBeGreaterThan(0);
+      expect(invokedBody()).toHaveProperty('enabledPlatformMcpConnections', undefined);
+    });
+
+    it('passes an override through as given', async () => {
+      await createSessionTurn({
+        caller: keyCaller([ApiKeyScope.AI_CHAT]),
+        billingOrganizationId: null,
+        body: BODY,
+        sessionId: SESSION_ID,
+        deniedTools: ['web_search'],
+      });
+      expect(invokedBody().deniedTools).toEqual(['web_search']);
+    });
+
+    it('omits the field when nothing is denied', async () => {
+      await createSessionTurn({ caller: jwtCaller, billingOrganizationId: null, body: BODY, sessionId: SESSION_ID });
+      expect(invokedBody()).not.toHaveProperty('deniedTools');
+      expect(invokedBody()).not.toHaveProperty('enabledPlatformMcpConnections');
+    });
+  });
+
+  describe('lastNotebookId', () => {
+    it('is updated only when asked', async () => {
+      const turn = await createSessionTurn({
+        caller: jwtCaller,
+        billingOrganizationId: null,
+        body: BODY,
+        sessionId: SESSION_ID,
+        updateLastNotebook: true,
+      });
+      await Promise.all(turn.asyncPromises);
+      expect(m.updateUser).toHaveBeenCalledWith({ id: 'user-1', lastNotebookId: SESSION_ID });
+    });
+
+    it('is left alone by default', async () => {
+      await createSessionTurn({ caller: jwtCaller, billingOrganizationId: null, body: BODY, sessionId: SESSION_ID });
+      expect(m.updateUser).not.toHaveBeenCalled();
+    });
+  });
+
+  it('captures the start params and hands them to dispatch', async () => {
+    const dispatch = vi.fn().mockResolvedValue(undefined);
+    const turn = await createSessionTurn({
+      caller: jwtCaller,
+      billingOrganizationId: null,
+      body: BODY,
+      sessionId: SESSION_ID,
+      dispatch,
+    });
+    expect(dispatch).toHaveBeenCalledWith({ questId: 'q-1' });
+    expect(turn.questStartParams).toEqual({ questId: 'q-1' });
+    expect(turn.quest).toEqual({ id: 'q-1' });
+  });
+
+  it('stamps the key turn auth and the public lake scope on the invoke', async () => {
+    await createSessionTurn({
+      caller: keyCaller([ApiKeyScope.AI_CHAT]),
+      billingOrganizationId: null,
+      body: BODY,
+      sessionId: SESSION_ID,
+      publicLakes: 'followed',
+      visitId: 'v-1',
+    });
+    expect(m.invoke).toHaveBeenCalledWith(
+      expect.objectContaining({
+        userId: 'user-1',
+        authOrigin: 'apiKey',
+        apiKeyId: 'key-1',
+        publicLakeScope: 'followed',
+        visitId: 'v-1',
+        fileInputsAllowed: false,
+      })
+    );
+  });
+});

@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import type { APIGatewayProxyEventV2, APIGatewayProxyStructuredResultV2 } from 'aws-lambda';
 import {
-  chatContract,
+  chatContract as deprecatedChatContract,
   executeToolContract,
   ForbiddenError,
   HTTPError,
@@ -41,6 +41,9 @@ vi.mock('@bike4mind/server-utils/cli/resolveContractAuth', () => ({
 import { defineLambdaRoute } from './defineLambdaRoute';
 import { connectDB, mongoose } from '@bike4mind/database';
 import { toApiKeyAuthError } from '@bike4mind/server-utils/auth/apiKeyAuthFailure';
+
+// defineLambdaRoute refuses deprecated contracts; this suite exercises the adapter, not the deprecation.
+const chatContract = { ...deprecatedChatContract, deprecated: undefined } as typeof deprecatedChatContract;
 
 const makeEvent = (body: unknown): APIGatewayProxyEventV2 =>
   ({ headers: { authorization: 'Bearer x' }, body: JSON.stringify(body) }) as unknown as APIGatewayProxyEventV2;
