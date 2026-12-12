@@ -1,4 +1,5 @@
 import type { ChatMessage, ChatToolCall } from '@shared/chat';
+import { delegatedTaskParts } from '@shared/taskPreamble';
 import { noticeChildId } from './childCardLayout';
 import { presentReply } from './codeStream';
 import { displayText } from './relayRows';
@@ -42,6 +43,10 @@ export const MAX_FIND_MATCHES = 5000;
 
 export function messageScope(messageId: string): string {
   return `message:${messageId}`;
+}
+
+export function delegatedContextScope(messageId: string): string {
+  return `message:${messageId}:context`;
 }
 
 export function roundScope(messageId: string, round: number): string {
@@ -94,8 +99,16 @@ function messageSegments(message: ChatMessage, messageIndex: number): FindSegmen
   return segments;
 }
 
-export function threadSegments(messages: readonly ChatMessage[]): FindSegment[] {
-  return messages.flatMap((message, index) => messageSegments(message, index));
+export function threadSegments(messages: readonly ChatMessage[], openingTask?: ChatMessage): FindSegment[] {
+  return messages.flatMap((message, messageIndex) => {
+    if (message !== openingTask) return messageSegments(message, messageIndex);
+    const { task, context } = delegatedTaskParts(message);
+    const base = { messageId: message.id, messageIndex };
+    return [
+      { ...base, scope: messageScope(message.id), text: task },
+      ...(context ? [{ ...base, scope: delegatedContextScope(message.id), text: context }] : []),
+    ];
+  });
 }
 
 /**

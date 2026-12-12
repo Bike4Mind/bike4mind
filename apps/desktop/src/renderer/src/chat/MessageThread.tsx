@@ -31,7 +31,7 @@ import {
   type ChatMessage,
 } from '@shared/chat';
 import { modelEditSummary } from '@shared/modelEdit';
-import { splitTaskPreamble } from '@shared/taskPreamble';
+import { openingDelegatedTask, splitTaskPreamble } from '@shared/taskPreamble';
 import {
   editWarnings,
   regenerableReply,
@@ -42,6 +42,7 @@ import {
 import { ArtifactList } from './ArtifactCard';
 import { presentReply } from './codeStream';
 import { CopyMessageButton, revealCopyButtonSx } from './CopyMessageButton';
+import { DelegatedTaskCard } from './DelegatedTaskCard';
 import { LinkifiedText } from './ExternalLink';
 import { ReasoningRow } from './ReasoningRow';
 import { EditMessageButton, PromptEditor, RegenerateButton } from './RewindControls';
@@ -634,7 +635,12 @@ const AssistantTurn = memo(function AssistantTurn({
                   : 'An artifact was cut off before it was finished, so it was not saved.'}
               </Typography>
             )}
-            <ToolCallList calls={callsIn(round, toolCalls)} onRespond={onRespond} {...(onMove ? { onMove } : {})} />
+            <ToolCallList
+              calls={callsIn(round, toolCalls)}
+              onRespond={onRespond}
+              {...(onMove ? { onMove } : {})}
+              {...(sessionId ? { sessionId } : {})}
+            />
           </Box>
         );
       })}
@@ -1182,6 +1188,7 @@ export function MessageThread({
   onRegenerate,
   findable = false,
   childSessions,
+  seedPrompt,
   compact = false,
   autoCompaction = null,
   onCompactStatusInView,
@@ -1237,6 +1244,7 @@ export function MessageThread({
   findable?: boolean;
   /** Live state of the sessions this one started, for their cards; without it a card goes by its latest notice. */
   childSessions?: ChildCardsLive;
+  seedPrompt?: string;
   /** A narrow panel (the agent drawer): prompts fold their task preamble and clamp when long. */
   compact?: boolean;
   /** An automatic compaction: its live row in the turn line's slot, or its failure under the prompt. */
@@ -1260,11 +1268,26 @@ export function MessageThread({
   // By id: a queued prompt or a relayed message can land after the reply while it is still written.
   const liveReplyId = streaming ? (liveTurn?.messageId ?? last?.id) : undefined;
   const warnings = useMemo(() => editWarnings(messages), [messages]);
+  const openingTask = useMemo(() => openingDelegatedTask(messages, seedPrompt), [messages, seedPrompt]);
   const regenerable = !streaming && onRegenerate ? regenerableReply(messages) : null;
   const budgetPaused = useMemo(() => budgetPausedReplyIndex(messages), [messages]);
   const regenerateWarns = useMemo(() => (regenerable ? turnsChangedThings([regenerable]) : false), [regenerable]);
   const childCards = useMemo(() => childCardLayout(messages, childSessions), [messages, childSessions]);
   const compactFailedAfter = useMemo(() => failureAnchor(autoCompaction, messages), [autoCompaction, messages]);
+  // A host-stopped notice is stale once a later reply has finished: that turn ran after the host came back.
+  const lastSettledReply = useMemo(() => {
+    for (let index = messages.length - 1; index >= 0; index--) {
+      const message = messages[index];
+      if (
+        message.role === 'assistant' &&
+        !message.system &&
+        message.id !== liveReplyId &&
+        message.stopReason !== HOST_STOPPED_STOP
+      )
+        return index;
+    }
+    return -1;
+  }, [messages, liveReplyId]);
   const drawnAt = (index: number) => {
     const message = messages[index];
     return !message || !childCards.folded.has(message.id) || index === childCards.anchor;
@@ -1289,19 +1312,26 @@ export function MessageThread({
         <ChildSessionCards key="child-session-cards" cards={childCards.cards} />
       ) : null;
     }
-    if (message.system) return <SystemTurn key={message.id} message={message} />;
+    if (message.system) {
+      const stale = message.hostStopped && !message.sideChatOf && !message.childReport && index < lastSettledReply;
+      return stale ? null : <SystemTurn key={message.id} message={message} />;
+    }
     if (message.role === 'user') {
       // An optimistic prompt has no stored id yet for main to rewind to.
       const editWarning = message.id.startsWith(OPTIMISTIC_ID_PREFIX) ? undefined : warnings.get(message.id);
       // Always a fragment, so the prompt is not remounted when the failure row comes and goes.
       return (
         <Fragment key={message.id}>
-          <UserTurn
-            message={message}
-            sessionId={sessionId}
-            compact={compact}
-            {...(onEditMessage && editWarning ? { editWarning, editDisabled: streaming, onEdit } : {})}
-          />
+          {message === openingTask ? (
+            <DelegatedTaskCard message={message} />
+          ) : (
+            <UserTurn
+              message={message}
+              sessionId={sessionId}
+              compact={compact}
+              {...(onEditMessage && editWarning ? { editWarning, editDisabled: streaming, onEdit } : {})}
+            />
+          )}
           {autoCompaction?.status === 'failed' && compactFailedAfter === message.id && (
             <CompactFailedRow error={autoCompaction.error} />
           )}
@@ -1381,6 +1411,7 @@ export function MessageThread({
 
   const find = useThreadFind({
     messages,
+    openingTask,
     host,
     enabled: findable && !empty,
     onReveal: () => {

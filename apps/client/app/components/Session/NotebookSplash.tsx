@@ -22,6 +22,8 @@ import { brandAlpha, gray } from '@client/app/utils/themes/colors';
 import { APP_NAME } from '@client/config/general';
 import { useUserSettings } from '@client/app/contexts/UserSettingsContext';
 import NewUserWelcome from './NewUserWelcome';
+import TemporaryChatIntro from './TemporaryChatIntro';
+import { useTemporaryChat } from '@client/app/stores/useTemporaryChat';
 
 // Sky-greeting lines (body-md level); the box that holds them reserves their height from these.
 const SKY_LINE_FONT_SIZE = '13px';
@@ -32,6 +34,15 @@ const SKY_LINES_RESERVED = { desktop: 2, mobile: 3 };
 // or the composer below resizing never moves what is already on screen. vh, not dvh, so a mobile toolbar
 // collapsing does not move it either.
 const SPLASH_TOP_OFFSET = 'calc(16px + 8vh)';
+// Without the prompt cards the greeting is alone, so it sits mid-pane: 200px is about half of the top bar, the
+// composer and the greeting block together. Still viewport-only, so nothing moves once it is on screen.
+const SPLASH_TOP_OFFSET_CENTRED = `max(${SPLASH_TOP_OFFSET}, calc(50vh - 200px))`;
+
+// Fades the splash in after the Temporary chat button switches it, instead of swapping it at once.
+const splashSwapIn = keyframes`
+  from { opacity: 0; }
+  to { opacity: 1; }
+`;
 
 // Shake animation for the magic 8-ball logo
 const shakeAnimation = keyframes`
@@ -537,6 +548,13 @@ const NotebookSplash: React.FC = () => {
   const { currentUser } = useUser();
   const { settings } = useUserSettings();
   const isMobile = useIsMobile();
+  const temporaryChatOn = useTemporaryChat(s => s.enabled);
+  // Animate only a switch the user makes, not the splash's first appearance.
+  const [initialTemporaryChatOn] = useState(temporaryChatOn);
+  const [hasSwitched, setHasSwitched] = useState(false);
+  if (!hasSwitched && temporaryChatOn !== initialTemporaryChatOn) setHasSwitched(true);
+  // A temporary chat gets a clean screen: its intro alone, without the welcome card or prompt cards.
+  const showCards = settings.showSplashCards && !temporaryChatOn;
   const setChatInputValue = useChatInput(s => s.setChatInputValue);
   const queryClient = useQueryClient();
 
@@ -754,263 +772,289 @@ const NotebookSplash: React.FC = () => {
         flexDirection: 'column',
         justifyContent: 'flex-start',
         alignItems: 'center',
-        pt: SPLASH_TOP_OFFSET,
+        pt: showCards ? SPLASH_TOP_OFFSET : SPLASH_TOP_OFFSET_CENTRED,
         pb: { xs: 3, sm: 4 },
         px: { xs: 2, sm: 4 },
-        gap: { xs: 3, sm: 3 },
+        transition: 'padding-top 315ms ease',
+        '@media (prefers-reduced-motion: reduce)': { transition: 'none' },
       }}
     >
-      {/* Header: Logo + Greeting */}
+      {/* Keyed by the choice, so a switch remounts the content and replays its fade. */}
       <Box
+        key={temporaryChatOn ? 'temporary' : 'standard'}
+        data-testid="notebook-splash-content"
+        data-animated={hasSwitched ? 'true' : undefined}
         sx={{
+          width: '100%',
           display: 'flex',
           flexDirection: 'column',
           alignItems: 'center',
-          gap: { xs: 1.5, sm: 2 },
-          textAlign: 'center',
+          gap: { xs: 3, sm: 3 },
+          ...(hasSwitched && {
+            animation: `${splashSwapIn} 420ms ease-in-out 56ms both`,
+            '@media (prefers-reduced-motion: reduce)': { animation: 'none' },
+          }),
         }}
       >
-        <Tooltip
-          title="Shake for new connections"
-          variant="soft"
-          placement="top"
-          disableHoverListener={allSessions.length < 2 || isMobile}
-          disableFocusListener={allSessions.length < 2 || isMobile}
-          disableTouchListener
-        >
-          <Box
-            onClick={handleLogoClick}
-            sx={{
-              position: 'relative',
-              width: isMobile ? '48px' : '64px',
-              height: isMobile ? '48px' : '64px',
-              flexShrink: 0,
-              cursor: allSessions.length >= 2 ? 'pointer' : 'default',
-              transition: 'transform 0.2s ease',
-              animation: isShaking ? `${shakeAnimation} 0.5s ease-in-out` : 'none',
-              '&:hover':
-                allSessions.length >= 2
-                  ? {
-                      transform: 'scale(1.1)',
-                    }
-                  : {},
-              '&:active':
-                allSessions.length >= 2
-                  ? {
-                      transform: 'scale(0.95)',
-                    }
-                  : {},
-            }}
-          >
-            {customLogoUrl ? (
-              <img
-                src={logoSrc}
-                alt="Logo"
-                loading="eager"
-                style={{
-                  width: '100%',
-                  height: '100%',
-                  objectFit: 'contain',
-                }}
-              />
-            ) : (
-              <NextImage src={logoSrc} alt={APP_NAME ? `${APP_NAME} Logo` : 'Logo'} priority fill />
-            )}
-          </Box>
-        </Tooltip>
+        {temporaryChatOn ? (
+          <TemporaryChatIntro isMobile={isMobile} />
+        ) : (
+          <>
+            {/* Header: Logo + Greeting */}
+            <Box
+              sx={{
+                display: 'flex',
+                flexDirection: 'column',
+                alignItems: 'center',
+                gap: { xs: 1.5, sm: 2 },
+                textAlign: 'center',
+              }}
+            >
+              <Tooltip
+                title="Shake for new connections"
+                variant="soft"
+                placement="top"
+                disableHoverListener={allSessions.length < 2 || isMobile}
+                disableFocusListener={allSessions.length < 2 || isMobile}
+                disableTouchListener
+              >
+                <Box
+                  onClick={handleLogoClick}
+                  sx={{
+                    position: 'relative',
+                    width: isMobile ? '48px' : '64px',
+                    height: isMobile ? '48px' : '64px',
+                    flexShrink: 0,
+                    cursor: allSessions.length >= 2 ? 'pointer' : 'default',
+                    transition: 'transform 0.2s ease',
+                    animation: isShaking ? `${shakeAnimation} 0.5s ease-in-out` : 'none',
+                    '&:hover':
+                      allSessions.length >= 2
+                        ? {
+                            transform: 'scale(1.1)',
+                          }
+                        : {},
+                    '&:active':
+                      allSessions.length >= 2
+                        ? {
+                            transform: 'scale(0.95)',
+                          }
+                        : {},
+                  }}
+                >
+                  {customLogoUrl ? (
+                    <img
+                      src={logoSrc}
+                      alt="Logo"
+                      loading="eager"
+                      style={{
+                        width: '100%',
+                        height: '100%',
+                        objectFit: 'contain',
+                      }}
+                    />
+                  ) : (
+                    <NextImage src={logoSrc} alt={APP_NAME ? `${APP_NAME} Logo` : 'Logo'} priority fill />
+                  )}
+                </Box>
+              </Tooltip>
 
-        <Box>
-          <Typography
-            level={isMobile ? 'h3' : 'h2'}
-            sx={{
-              color: 'text.primary',
-              fontWeight: 500,
-            }}
-          >
-            {greeting}
-          </Typography>
-
-          {/* Sky Greeting - Astronomy Info */}
-          <Box
-            data-testid="notebook-splash-sky-greeting"
-            aria-hidden={skyGreeting ? undefined : true}
-            sx={theme => ({
-              mt: 1.5,
-              // Reserved from first paint: a block arriving late would push the welcome card below it down.
-              // Must match the lines' size, line height and gap.
-              minHeight: `calc(${isMobile ? SKY_LINES_RESERVED.mobile : SKY_LINES_RESERVED.desktop} * ${SKY_LINE_FONT_SIZE} * ${theme.typography['body-md'].lineHeight} + ${theme.spacing(SKY_LINE_GAP)})`,
-            })}
-          >
-            {skyGreeting && (
-              <>
+              <Box>
                 <Typography
-                  level="body-md"
+                  level={isMobile ? 'h3' : 'h2'}
                   sx={{
                     color: 'text.primary',
-                    fontSize: SKY_LINE_FONT_SIZE,
+                    fontWeight: 500,
                   }}
                 >
-                  {skyGreeting.moon.emoji} {skyGreeting.moon.phase} ({skyGreeting.moon.illumination}% illuminated)
-                  {skyGreeting.moon.daysToFullMoon <= 3 && (
+                  {greeting}
+                </Typography>
+
+                {/* Sky Greeting - Astronomy Info */}
+                <Box
+                  data-testid="notebook-splash-sky-greeting"
+                  aria-hidden={skyGreeting ? undefined : true}
+                  sx={theme => ({
+                    mt: 1.5,
+                    // Reserved from first paint: a block arriving late would push the welcome card below it down.
+                    // Must match the lines' size, line height and gap.
+                    minHeight: `calc(${isMobile ? SKY_LINES_RESERVED.mobile : SKY_LINES_RESERVED.desktop} * ${SKY_LINE_FONT_SIZE} * ${theme.typography['body-md'].lineHeight} + ${theme.spacing(SKY_LINE_GAP)})`,
+                  })}
+                >
+                  {skyGreeting && (
                     <>
-                      {' '}
-                      &bull; {skyGreeting.moon.nextFullMoonName} in {Math.round(skyGreeting.moon.daysToFullMoon)} days
+                      <Typography
+                        level="body-md"
+                        sx={{
+                          color: 'text.primary',
+                          fontSize: SKY_LINE_FONT_SIZE,
+                        }}
+                      >
+                        {skyGreeting.moon.emoji} {skyGreeting.moon.phase} ({skyGreeting.moon.illumination}% illuminated)
+                        {skyGreeting.moon.daysToFullMoon <= 3 && (
+                          <>
+                            {' '}
+                            &bull; {skyGreeting.moon.nextFullMoonName} in {Math.round(skyGreeting.moon.daysToFullMoon)}{' '}
+                            days
+                          </>
+                        )}
+                      </Typography>
+                      <Typography
+                        level="body-md"
+                        sx={{
+                          color: 'text.tertiary',
+                          fontSize: SKY_LINE_FONT_SIZE,
+                          mt: SKY_LINE_GAP,
+                        }}
+                      >
+                        {skyGreeting.planet}
+                      </Typography>
                     </>
                   )}
-                </Typography>
-                <Typography
-                  level="body-md"
-                  sx={{
-                    color: 'text.tertiary',
-                    fontSize: SKY_LINE_FONT_SIZE,
-                    mt: SKY_LINE_GAP,
-                  }}
-                >
-                  {skyGreeting.planet}
-                </Typography>
-              </>
-            )}
-          </Box>
-        </Box>
-      </Box>
+                </Box>
+              </Box>
+            </Box>
 
-      <NewUserWelcome />
+            <NewUserWelcome />
+          </>
+        )}
 
-      {/* Prompt Cards */}
-      {settings.showSplashCards &&
-        (() => {
-          // Map each card slot type to its card definition
-          const cardForSlot = (slot: CardSlotType): SplashCardProps => {
-            switch (slot) {
-              case 'connect':
-                return connectPrompts[0]
-                  ? {
-                      icon: '&#x1F517;',
-                      title: 'Connect the dots',
-                      description: connectPrompts[0].text,
-                      onClick: () => handleCardClick(connectPrompts[0].text),
-                    }
-                  : {
-                      icon: '&#x1F3AF;',
-                      title: 'Focus',
-                      description: splashContent.agencyPrompt,
-                      onClick: () => handleCardClick(splashContent.agencyPrompt),
-                    };
-              case 'remix':
-                return singleNotebookPrompts.remix
-                  ? {
-                      icon: '&#x1F500;',
-                      title: 'Remix',
-                      description: singleNotebookPrompts.remix,
-                      onClick: () => handleCardClick(singleNotebookPrompts.remix!),
-                    }
-                  : {
-                      icon: '&#x2728;',
-                      title: 'Right now',
-                      description: splashContent.contextualQuip,
-                      onClick: () => handleCardClick(splashContent.contextualQuip),
-                    };
-              case 'synthesis':
-                return singleNotebookPrompts.synthesis
-                  ? {
-                      icon: '&#x1F4A1;',
-                      title: 'Synthesis',
-                      description: singleNotebookPrompts.synthesis,
-                      onClick: () => handleCardClick(singleNotebookPrompts.synthesis!),
-                    }
-                  : {
-                      icon: '&#x1F4A1;',
-                      title: 'Explore',
-                      description: splashContent.explorePrompt,
-                      onClick: () => handleCardClick(splashContent.explorePrompt),
-                    };
-              case 'oblique':
-                return {
-                  icon: '&#x1F3B2;',
-                  title: 'Oblique Strategy',
-                  description: splashContent.obliqueStrategy,
-                  onClick: () => handleCardClick(splashContent.obliqueStrategy),
-                  source: "Brian Eno's Oblique Strategies",
-                  sourceUrl: 'https://www.enoshop.co.uk/product/oblique-strategies.html',
-                };
-              case 'focus':
-                return {
+        {/* Prompt Cards */}
+        {showCards &&
+          (() => {
+            // Map each card slot type to its card definition
+            const cardForSlot = (slot: CardSlotType): SplashCardProps => {
+              switch (slot) {
+                case 'connect':
+                  return connectPrompts[0]
+                    ? {
+                        icon: '&#x1F517;',
+                        title: 'Connect the dots',
+                        description: connectPrompts[0].text,
+                        onClick: () => handleCardClick(connectPrompts[0].text),
+                      }
+                    : {
+                        icon: '&#x1F3AF;',
+                        title: 'Focus',
+                        description: splashContent.agencyPrompt,
+                        onClick: () => handleCardClick(splashContent.agencyPrompt),
+                      };
+                case 'remix':
+                  return singleNotebookPrompts.remix
+                    ? {
+                        icon: '&#x1F500;',
+                        title: 'Remix',
+                        description: singleNotebookPrompts.remix,
+                        onClick: () => handleCardClick(singleNotebookPrompts.remix!),
+                      }
+                    : {
+                        icon: '&#x2728;',
+                        title: 'Right now',
+                        description: splashContent.contextualQuip,
+                        onClick: () => handleCardClick(splashContent.contextualQuip),
+                      };
+                case 'synthesis':
+                  return singleNotebookPrompts.synthesis
+                    ? {
+                        icon: '&#x1F4A1;',
+                        title: 'Synthesis',
+                        description: singleNotebookPrompts.synthesis,
+                        onClick: () => handleCardClick(singleNotebookPrompts.synthesis!),
+                      }
+                    : {
+                        icon: '&#x1F4A1;',
+                        title: 'Explore',
+                        description: splashContent.explorePrompt,
+                        onClick: () => handleCardClick(splashContent.explorePrompt),
+                      };
+                case 'oblique':
+                  return {
+                    icon: '&#x1F3B2;',
+                    title: 'Oblique Strategy',
+                    description: splashContent.obliqueStrategy,
+                    onClick: () => handleCardClick(splashContent.obliqueStrategy),
+                    source: "Brian Eno's Oblique Strategies",
+                    sourceUrl: 'https://www.enoshop.co.uk/product/oblique-strategies.html',
+                  };
+                case 'focus':
+                  return {
+                    icon: '&#x1F3AF;',
+                    title: 'Focus',
+                    description: splashContent.agencyPrompt,
+                    onClick: () => handleCardClick(splashContent.agencyPrompt),
+                  };
+                case 'rightNow':
+                  return {
+                    icon: '&#x2728;',
+                    title: 'Right now',
+                    description: splashContent.contextualQuip,
+                    onClick: () => handleCardClick(splashContent.contextualQuip),
+                  };
+              }
+            };
+
+            // Build 4 cards from the randomly selected slot types
+            // Deduplicate fallback titles (e.g. if 'connect' falls back to 'Focus' and 'focus' is also selected)
+            const seen = new Set<string>();
+            const cards: SplashCardProps[] = [];
+            for (const slot of cardSlotTypes) {
+              const card = cardForSlot(slot);
+              if (!seen.has(card.title)) {
+                seen.add(card.title);
+                cards.push(card);
+              }
+            }
+            // If deduplication removed cards, fill remaining from unused standalone types
+            if (cards.length < 4) {
+              const fillers: SplashCardProps[] = [
+                {
                   icon: '&#x1F3AF;',
                   title: 'Focus',
                   description: splashContent.agencyPrompt,
                   onClick: () => handleCardClick(splashContent.agencyPrompt),
-                };
-              case 'rightNow':
-                return {
+                },
+                {
                   icon: '&#x2728;',
                   title: 'Right now',
                   description: splashContent.contextualQuip,
                   onClick: () => handleCardClick(splashContent.contextualQuip),
-                };
-            }
-          };
-
-          // Build 4 cards from the randomly selected slot types
-          // Deduplicate fallback titles (e.g. if 'connect' falls back to 'Focus' and 'focus' is also selected)
-          const seen = new Set<string>();
-          const cards: SplashCardProps[] = [];
-          for (const slot of cardSlotTypes) {
-            const card = cardForSlot(slot);
-            if (!seen.has(card.title)) {
-              seen.add(card.title);
-              cards.push(card);
-            }
-          }
-          // If deduplication removed cards, fill remaining from unused standalone types
-          if (cards.length < 4) {
-            const fillers: SplashCardProps[] = [
-              {
-                icon: '&#x1F3AF;',
-                title: 'Focus',
-                description: splashContent.agencyPrompt,
-                onClick: () => handleCardClick(splashContent.agencyPrompt),
-              },
-              {
-                icon: '&#x2728;',
-                title: 'Right now',
-                description: splashContent.contextualQuip,
-                onClick: () => handleCardClick(splashContent.contextualQuip),
-              },
-              {
-                icon: '&#x1F4A1;',
-                title: 'Explore',
-                description: splashContent.explorePrompt,
-                onClick: () => handleCardClick(splashContent.explorePrompt),
-              },
-            ];
-            for (const filler of fillers) {
-              if (cards.length >= 4) break;
-              if (!seen.has(filler.title)) {
-                seen.add(filler.title);
-                cards.push(filler);
+                },
+                {
+                  icon: '&#x1F4A1;',
+                  title: 'Explore',
+                  description: splashContent.explorePrompt,
+                  onClick: () => handleCardClick(splashContent.explorePrompt),
+                },
+              ];
+              for (const filler of fillers) {
+                if (cards.length >= 4) break;
+                if (!seen.has(filler.title)) {
+                  seen.add(filler.title);
+                  cards.push(filler);
+                }
               }
             }
-          }
 
-          if (isMobile) {
-            return <MobileSplashCarousel cards={cards} />;
-          }
+            if (isMobile) {
+              return <MobileSplashCarousel cards={cards} />;
+            }
 
-          return (
-            <Box
-              sx={{
-                display: 'grid',
-                gridTemplateColumns: 'repeat(2, 1fr)',
-                gap: 2,
-                width: '100%',
-              }}
-            >
-              {cards.map((card, i) => (
-                <SplashCard key={i} {...card} />
-              ))}
-            </Box>
-          );
-        })()}
+            return (
+              <Box
+                sx={{
+                  display: 'grid',
+                  gridTemplateColumns: 'repeat(2, 1fr)',
+                  gap: 2,
+                  width: '100%',
+                }}
+              >
+                {cards.map((card, i) => (
+                  <SplashCard key={i} {...card} />
+                ))}
+              </Box>
+            );
+          })()}
+      </Box>
     </Box>
   );
 };

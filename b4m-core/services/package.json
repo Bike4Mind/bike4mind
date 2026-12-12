@@ -1,7 +1,7 @@
 {
   "name": "@bike4mind/services-core",
   "description": "This packages contains all the core business logic",
-  "version": "33.4.0",
+  "version": "33.5.0",
   "publishConfig": {
     "access": "restricted"
   },
@@ -88,6 +88,16 @@
       "require": {
         "types": "./dist/billing/completionMeter.d.cts",
         "default": "./dist/billing/completionMeter.cjs"
+      }
+    },
+    "./billing/keyMonthlySpendCap": {
+      "import": {
+        "types": "./dist/billing/keyMonthlySpendCap.d.mts",
+        "default": "./dist/billing/keyMonthlySpendCap.mjs"
+      },
+      "require": {
+        "types": "./dist/billing/keyMonthlySpendCap.d.cts",
+        "default": "./dist/billing/keyMonthlySpendCap.cjs"
       }
     },
     "./creditService": {
@@ -428,6 +438,16 @@
       "require": {
         "types": "./dist/llm/refineText.d.cts",
         "default": "./dist/llm/refineText.cjs"
+      }
+    },
+    "./llm/alwaysOnPromptFloor": {
+      "import": {
+        "types": "./dist/llm/alwaysOnPromptFloor.d.mts",
+        "default": "./dist/llm/alwaysOnPromptFloor.mjs"
+      },
+      "require": {
+        "types": "./dist/llm/alwaysOnPromptFloor.d.cts",
+        "default": "./dist/llm/alwaysOnPromptFloor.cjs"
       }
     },
     "./llm/artifactGating": {

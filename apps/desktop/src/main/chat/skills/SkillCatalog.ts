@@ -13,6 +13,7 @@ import {
 import type { AuthLogger } from '@bike4mind/client-auth';
 import type { SkillSource, SkillSummary, SkillsState } from '@shared/skills';
 import { claudeConfigDirectory } from './claudeConfigDirectory';
+import { skillDirectory } from './expand';
 import type { ProjectTrustStore } from './ProjectTrustStore';
 
 /**
@@ -54,7 +55,8 @@ const WATCH_DEBOUNCE_MS = 200;
 /** Trusted project roots watched at once. Past this the least recent falls back to the TTL. */
 const MAX_WATCHED_PROJECTS = 4;
 
-const COMMAND_DIRS = [
+/** Folders read for commands; the ones under `.claude` must be in the protected-places table (protectedPlaces.test.ts). */
+export const COMMAND_DIRS = [
   ['.bike4mind', 'commands'],
   ['.claude', 'commands'],
   ['.claude', 'skills'],
@@ -151,6 +153,19 @@ export class SkillCatalog {
     const root = projectRoot ? resolve(projectRoot) : null;
     const trusted = root ? await this.trust.isTrusted(root) : false;
     return (await this.load(root, trusted)).find(command => command.name === name);
+  }
+
+  /**
+   * The installed skills' own folders, which a session's read tools may open without asking and
+   * nothing may write to (ChatService.resolveToolScope passes them as ToolContext.readOnlyRoots).
+   * Every loaded skill counts, the user-only ones too, since the user can start those with a slash.
+   * A project's skills only once it is trusted, like everything else from the project.
+   */
+  async readableDirectories(projectRoot: string | null): Promise<readonly string[]> {
+    const root = projectRoot ? resolve(projectRoot) : null;
+    const trusted = root ? await this.trust.isTrusted(root) : false;
+    const directories = (await this.load(root, trusted)).map(skillDirectory);
+    return [...new Set(directories.filter((directory): directory is string => directory !== null))];
   }
 
   /**

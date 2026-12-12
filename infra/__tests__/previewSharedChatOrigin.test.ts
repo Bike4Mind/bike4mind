@@ -3,7 +3,13 @@
  */
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { previewStageNumber, sharedRuleConditions, sharedRulePriorities } from '../previewSharedChatOrigin';
+import {
+  parseSharedTagBands,
+  previewStageNumber,
+  sharedPrioritySlot,
+  sharedRuleConditions,
+  sharedRulePriorities,
+} from '../previewSharedChatOrigin';
 
 // infra/chatCompletion.ts only loads inside `sst`, so wiring is asserted against its source text.
 const source = readFileSync(new URL('../chatCompletion.ts', import.meta.url), 'utf8');
@@ -26,25 +32,130 @@ describe('previewStageNumber', () => {
   });
 });
 
-describe('sharedRulePriorities', () => {
-  it('gives each preview two adjacent priorities', () => {
-    expect(sharedRulePriorities(8616)).toEqual({ cloudfront: 17233, direct: 17234 });
+const BANDS = 'demo:0,other:1,last:9';
+const prioritiesFor = (stage: string, bands: string | undefined = BANDS) => {
+  const slot = sharedPrioritySlot(stage, bands);
+  return slot === undefined ? undefined : sharedRulePriorities(slot);
+};
+
+describe('parseSharedTagBands', () => {
+  it('reads tag and band pairs, ignoring blanks', () => {
+    expect([...parseSharedTagBands(' demo:0 , other:3,, ')]).toEqual([
+      ['demo', 0],
+      ['other', 3],
+    ]);
   });
 
-  it('stays inside the listener priority range', () => {
-    for (const n of [0, 1, 24998, 24999, 25000, 49999, 123456]) {
-      const { cloudfront, direct } = sharedRulePriorities(n);
-      expect(cloudfront).toBeGreaterThanOrEqual(1);
-      expect(direct).toBeLessThanOrEqual(50000);
+  it.each([undefined, '', ' , '])('has no bands for %j', raw => {
+    expect(parseSharedTagBands(raw).size).toBe(0);
+  });
+
+  it.each([
+    ['demo', /<tag>:<band>/],
+    ['demo:', /<tag>:<band>/],
+    ['Demo:1', /<tag>:<band>/],
+    ['demo:-1', /<tag>:<band>/],
+    ['demo:1.5', /<tag>:<band>/],
+    ['demo:10', /below 10/],
+    ['demo:0,demo:1', /twice/],
+    ['demo:2,other:2', /two tags/],
+  ])('refuses %s', (raw, message) => {
+    expect(() => parseSharedTagBands(raw)).toThrow(message);
+  });
+});
+
+describe('sharedPrioritySlot', () => {
+  it.each([
+    ['pr1', 1],
+    ['pr8616', 8616],
+    ['pr14999', 14999],
+    ['pr15000', 0],
+    ['pr-demo-123', 15123],
+    ['pr-demo-1123', 15123],
+    ['pr-other-123', 16123],
+    ['pr-last-999', 24999],
+  ])('puts %s in slot %d', (stage, slot) => {
+    expect(sharedPrioritySlot(stage, BANDS)).toBe(slot);
+  });
+
+  it.each([
+    'production',
+    'dev',
+    'jude',
+    'pr',
+    'pr12a',
+    'pr-demo-',
+    'pr-demo-0',
+    'pr-demo-012',
+    'pr-Demo-1',
+    'pr-demo-1-x',
+  ])('has no slot for %s', stage => {
+    expect(sharedPrioritySlot(stage, BANDS)).toBeUndefined();
+  });
+
+  it('has no slot for a tag without a band, so the stage keeps its own load balancer', () => {
+    expect(sharedPrioritySlot('pr-unlisted-7', BANDS)).toBeUndefined();
+    expect(sharedPrioritySlot('pr-demo-7', undefined)).toBeUndefined();
+    expect(sharedPrioritySlot('pr-demo-7', '')).toBeUndefined();
+  });
+
+  it('reads the bands only for a tagged stage', () => {
+    expect(sharedPrioritySlot('pr42', 'not a band list')).toBe(42);
+    expect(sharedPrioritySlot('production', 'not a band list')).toBeUndefined();
+    expect(() => sharedPrioritySlot('pr-demo-42', 'not a band list')).toThrow(/PREVIEW_CHAT_SHARED_TAG_BANDS/);
+  });
+});
+
+describe('sharedRulePriorities', () => {
+  it('gives each preview two adjacent priorities', () => {
+    expect(prioritiesFor('pr8616')).toEqual({ cloudfront: 17233, direct: 17234 });
+    expect(prioritiesFor('pr-demo-123')).toEqual({ cloudfront: 30247, direct: 30248 });
+  });
+
+  // A preview that is already live must keep its rules where they are when it redeploys.
+  it('leaves every numeric stage below the numeric range on its earlier priorities', () => {
+    for (let n = 1; n < 15000; n++) {
+      expect(prioritiesFor(`pr${n}`)?.cloudfront).toBe(2 * (n % 24999) + 1);
     }
   });
 
-  it('never overlaps between neighbouring previews', () => {
+  it('covers the listener priority range exactly', () => {
+    expect(sharedRulePriorities(0)).toEqual({ cloudfront: 1, direct: 2 });
+    expect(sharedRulePriorities(24999)).toEqual({ cloudfront: 49999, direct: 50000 });
+    for (const slot of [-1, 25000, 1.5, Number.NaN]) {
+      expect(() => sharedRulePriorities(slot)).toThrow(/outside/);
+    }
+  });
+
+  it('never gives two stages inside one window the same priority', () => {
+    const allBands = Array.from({ length: 10 }, (_, band) => `${String.fromCharCode(97 + band)}:${band}`).join(',');
+    const stages = Array.from({ length: 15000 }, (_, i) => `pr${i + 1}`);
+    for (let band = 0; band < 10; band++) {
+      for (let n = 1; n <= 1000; n++) stages.push(`pr-${String.fromCharCode(97 + band)}-${n}`);
+    }
     const used = new Set<number>();
-    for (let n = 1; n <= 24999; n++) {
-      const { cloudfront, direct } = sharedRulePriorities(n);
-      expect(used.has(cloudfront) || used.has(direct)).toBe(false);
-      used.add(cloudfront).add(direct);
+    for (const stage of stages) {
+      const priorities = prioritiesFor(stage, allBands);
+      expect(priorities).toBeDefined();
+      used.add(priorities!.cloudfront).add(priorities!.direct);
+    }
+    expect(used.size).toBe(2 * stages.length);
+    expect(Math.min(...used)).toBe(1);
+    expect(Math.max(...used)).toBe(50000);
+  });
+
+  it('keeps a tagged stage off the priorities of the numeric stage and of other tags with the same number', () => {
+    for (const n of [1, 34, 999, 1000, 1565, 3212, 14999, 15000, 24999, 123456789]) {
+      const numeric = prioritiesFor(`pr${n}`)!;
+      const demo = prioritiesFor(`pr-demo-${n}`)!;
+      const other = prioritiesFor(`pr-other-${n}`)!;
+      const all = [numeric, demo, other].flatMap(p => [p.cloudfront, p.direct]);
+      expect(new Set(all).size).toBe(6);
+      expect(numeric.direct).toBeLessThanOrEqual(30000);
+      expect(demo.cloudfront).toBeGreaterThan(30000);
+      expect(demo.direct).toBeLessThanOrEqual(32000);
+      expect(other.cloudfront).toBeGreaterThan(32000);
+      expect(other.direct).toBeLessThanOrEqual(34000);
     }
   });
 });
@@ -95,7 +206,10 @@ describe('sharedRuleConditions', () => {
 describe('ChatCompletion wiring for the shared preview load balancer', () => {
   it('reads the listener only on preview stages that use the shared certificate', () => {
     expect(squashed).toContain(
-      'const sharedListenerArn = sharedOriginCertificateArn && originDomain && previewNumber !== undefined ? process.env.PREVIEW_CHAT_SHARED_LISTENER_ARN || undefined : undefined;'
+      'const sharedListenerArn = sharedOriginCertificateArn && originDomain && prioritySlot !== undefined ? process.env.PREVIEW_CHAT_SHARED_LISTENER_ARN || undefined : undefined;'
+    );
+    expect(squashed).toContain(
+      'const prioritySlot = sharedPrioritySlot($app.stage, process.env.PREVIEW_CHAT_SHARED_TAG_BANDS);'
     );
     expect(source).toMatch(
       /const sharedOriginCertificateArn =\s*isPreviewStage && !\$dev \? process\.env\.PREVIEW_CHAT_ORIGIN_CERT_ARN/
@@ -131,7 +245,13 @@ describe('ChatCompletion wiring for the shared preview load balancer', () => {
     );
   });
 
-  it('declares the deploy-time variable in the contract', () => {
+  it('tags the rules and the target group with the stage name, tagged or not', () => {
+    expect(source).toContain('const tags = { [PREVIEW_SHARED_STAGE_TAG]: $app.stage };');
+    expect(source.match(/^\s+tags,$/gm)).toHaveLength(3);
+  });
+
+  it('declares the deploy-time variables in the contract', () => {
     expect(contract.deployEnv).toContain('PREVIEW_CHAT_SHARED_LISTENER_ARN');
+    expect(contract.deployEnv).toContain('PREVIEW_CHAT_SHARED_TAG_BANDS');
   });
 });

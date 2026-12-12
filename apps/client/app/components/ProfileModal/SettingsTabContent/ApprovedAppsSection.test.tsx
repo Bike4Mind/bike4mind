@@ -13,6 +13,7 @@ const mockUseAccessToken = vi.fn(() => false);
 vi.mock('@client/app/hooks/data/oauthGrants', () => ({
   useOAuthGrants: () => mockUseOAuthGrants(),
   useRevokeOAuthGrant: () => mockUseRevokeOAuthGrant(),
+  useSetOAuthGrantSpendCap: () => ({ mutate: vi.fn(), mutateAsync: vi.fn(), isPending: false }),
 }));
 
 vi.mock('@client/app/hooks/useAccessToken', () => ({
@@ -32,8 +33,7 @@ vi.mock('@client/app/routes/oauth/consentScopes', () => ({
 import ApprovedAppsSection from './ApprovedAppsSection';
 
 const appTheme = extendTheme({ ...getThemeConfig() });
-const renderWithTheme = (ui: React.ReactElement) =>
-  render(<CssVarsProvider theme={appTheme}>{ui}</CssVarsProvider>);
+const renderWithTheme = (ui: React.ReactElement) => render(<CssVarsProvider theme={appTheme}>{ui}</CssVarsProvider>);
 
 const GRANT_A = {
   clientId: 'client-a',

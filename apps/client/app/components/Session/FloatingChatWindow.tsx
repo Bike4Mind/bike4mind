@@ -14,6 +14,7 @@ import ChatPanelControls from './ChatPanelControls';
 import type { GetCopyMarkdown } from './useCopySessionMarkdown';
 import FloatingChatPill from './FloatingChatPill';
 import PopupsAboveModalLayer from './PopupsAboveModalLayer';
+import TemporaryChatMarker from './TemporaryChatMarker';
 import { adminSurfaceExcludeProps } from '@client/app/utils/themes/customizations/adminSkin';
 
 // react-draggable v4.7 types DraggableProps to cover nodeRef/handle/position/
@@ -427,6 +428,7 @@ const FloatingChatWindow: React.FC<FloatingChatWindowProps> = ({
                   AI Chat
                 </Typography>
               )}
+              <TemporaryChatMarker />
             </Box>
 
             {/* Stop all event propagation so react-draggable doesn't swallow taps on mobile */}

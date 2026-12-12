@@ -2,15 +2,20 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { CreditHolderType, type IUserDocument } from '@bike4mind/common';
 import type { Logger } from '@bike4mind/observability';
 
-const { mockFindById, mockResolveBillingOrgId } = vi.hoisted(() => ({
+const { mockFindById, mockResolveBillingOrgId, mockRecordNonMember } = vi.hoisted(() => ({
   mockFindById: vi.fn(),
   mockResolveBillingOrgId: vi.fn(),
+  mockRecordNonMember: vi.fn(),
 }));
 
 vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', () => ({
   organizationRepository: { findById: mockFindById },
 }));
 vi.mock('@bike4mind/server-utils/utils/orgAccess', () => ({ resolveBillingOrgId: mockResolveBillingOrgId }));
+vi.mock('@bike4mind/server-utils/utils/orgBillingAudit', async importOriginal => ({
+  ...(await importOriginal<typeof import('@bike4mind/server-utils/utils/orgBillingAudit')>()),
+  recordAdminNonMemberBilling: mockRecordNonMember,
+}));
 
 import { resolveApiKeyBillingOrg, resolveRequestBillingOrgId } from './apiKeyBillingOrg';
 import { resolveMediaBillingOrgId } from './resolveMediaBillingOrgId';
@@ -99,6 +104,47 @@ describe('resolveRequestBillingOrgId', () => {
     await expect(resolveRequestBillingOrgId(req, OTHER_ORG)).resolves.toBe('resolved-by-session-rules');
     expect(mockResolveBillingOrgId).toHaveBeenCalledWith(req, OTHER_ORG);
     expect(mockFindById).not.toHaveBeenCalled();
+  });
+
+  describe('a platform admin naming an organization', () => {
+    const adminUser = { id: 'admin', isAdmin: true } as unknown as IUserDocument;
+    const fullRequest = { user: adminUser, logger, headers: {}, url: '/api/v1/image-generations' };
+
+    beforeEach(() => {
+      mockResolveBillingOrgId.mockResolvedValue(OTHER_ORG);
+    });
+
+    it('records the billing before returning the payer', async () => {
+      await expect(resolveRequestBillingOrgId(fullRequest, OTHER_ORG)).resolves.toBe(OTHER_ORG);
+      expect(mockRecordNonMember).toHaveBeenCalledWith(fullRequest, OTHER_ORG);
+    });
+
+    it('fails the request when the audit write fails', async () => {
+      mockRecordNonMember.mockRejectedValue(new Error('audit down'));
+      await expect(resolveRequestBillingOrgId(fullRequest, OTHER_ORG)).rejects.toThrow('audit down');
+    });
+
+    it('refuses a caller that cannot supply the request to audit against', async () => {
+      await expect(resolveRequestBillingOrgId({ user: adminUser, logger }, OTHER_ORG)).rejects.toThrow(
+        'needs the full request to audit'
+      );
+      expect(mockRecordNonMember).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['no organization', undefined],
+      ['personal credits (null)', null],
+    ])('does not audit a request naming %s', async (_label, requested) => {
+      mockResolveBillingOrgId.mockResolvedValue(HOME_ORG);
+      await resolveRequestBillingOrgId(fullRequest, requested);
+      expect(mockRecordNonMember).not.toHaveBeenCalled();
+    });
+
+    it('does not audit a lookup that opts out, or a caller who is not an admin', async () => {
+      await resolveRequestBillingOrgId(fullRequest, OTHER_ORG, { audit: false });
+      await resolveRequestBillingOrgId({ ...fullRequest, user }, OTHER_ORG);
+      expect(mockRecordNonMember).not.toHaveBeenCalled();
+    });
   });
 
   it('is the function the media routes import under their own name', () => {

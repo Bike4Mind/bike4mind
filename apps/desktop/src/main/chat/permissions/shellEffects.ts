@@ -10,21 +10,23 @@ import {
 } from './commandWords';
 
 /**
- * Effects of a shell command that stop "Approve for me" but not Full access: each is a scan fact the
- * approval judge weighs (approvalJudge.ts) and, with no judge, a reason the card asks. The floor
+ * Effects of a shell command that stop "Approve for me" but not Full access: each is a scan fact and a
+ * reason the card asks. The floor
  * (hardFloor.ts) holds the irreversible ones in every mode; what is here can be undone or is a
  * normal step of some tasks, so whether the user meant it is the question.
  *
  * Must stay in sync with: hardFloor.ts (a `gh pr merge` or a volume delete is the floor's, not this
  * module's) and shellTools.ts (which reports these as stopping auto only).
  */
-export function shellEffectReasons(commands: readonly { words: string }[]): CodedReason[] {
+export function shellEffectReasons(
+  commands: readonly { words: string; nestedWords?: readonly string[] }[]
+): CodedReason[] {
   const reasons: CodedReason[] = [];
   const add = (code: ApprovalReasonCode, sentence: string): void => {
     if (!reasons.some(([existing]) => existing === code)) reasons.push([code, sentence]);
   };
-  for (const command of commands) {
-    const { words, invoked } = commandWords(command.words);
+  for (const text of commands.flatMap(command => [command.words, ...(command.nestedWords ?? [])])) {
+    const { words, invoked } = commandWords(text);
     if (writesRemotely(words)) {
       add('outbound-write', 'Sends a change to another service, such as a request with a body or a comment.');
     }

@@ -1,5 +1,5 @@
 import { readlinkSync, realpathSync } from 'node:fs';
-import { readlink, realpath, stat } from 'node:fs/promises';
+import { readdir, readlink, realpath, stat } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, parse, posix, resolve, sep } from 'node:path';
 import {
   parseWslPath,
@@ -23,6 +23,9 @@ export const MAX_LINK_HOPS = 32;
  * probe for "does /Users/someone/secrets exist" must not be answerable from the wording.
  */
 export class PathAccessDenied extends Error {
+  /** Set only for the default wording, the one refusal that means "outside the shared folders". */
+  readonly reasonCode: 'outside-folders' | undefined;
+
   /** `reason` replaces the default wording for a refusal that is not about the granted set. */
   constructor(requested: string, reason?: string) {
     super(
@@ -32,6 +35,7 @@ export class PathAccessDenied extends Error {
           'add it with one click. Do not tell the user you lack access instead.'
     );
     this.name = 'PathAccessDenied';
+    this.reasonCode = reason === undefined ? 'outside-folders' : undefined;
   }
 }
 
@@ -104,6 +108,123 @@ export function isWithin(rootPath: string, candidatePath: string): boolean {
  * checked instead - that is what makes "create a file here" verifiable without creating it
  * first, while still resolving any symlinked parent along the way.
  */
+/**
+ * Whether `directory` may be a read-only root (ToolContext.readOnlyRoots), judged by its real path:
+ * an existing folder that is not the filesystem root, does not hold `home`, and neither lies in
+ * nor holds a protected path. Those roots are read without asking, so a skill folder that is a
+ * link to somewhere broad must not open that place up. The read tools check no protected paths of
+ * their own (only `roots` keep them out), which is why both directions are refused here.
+ */
+export async function isNarrowReadOnlyRoot(
+  directory: string,
+  protectedPaths: readonly string[],
+  home: string
+): Promise<boolean> {
+  const real = await realpath(directory).catch(() => null);
+  if (!real || parse(real).root === real || !(await stat(real)).isDirectory()) return false;
+  const realHome = await realpath(home).catch(() => resolve(home));
+  if (isWithin(real, realHome)) return false;
+  const realProtected = await Promise.all(protectedPaths.map(path => realpath(path).catch(() => resolve(path))));
+  return !realProtected.some(path => isWithin(real, path)) && !withinGuarded(realProtected, [real]);
+}
+
+/** `path` with a leading `home` folder shown as `~`. */
+export function tildify(path: string, home: string): string {
+  return path === home ? '~' : isWithin(home, path) ? `~${path.slice(home.length)}` : path;
+}
+
+/** Most linked locations one scope may add, so a folder full of links cannot grow the root list without bound. */
+export const MAX_LINKED_READ_TARGETS = 200;
+
+type LinkedTargetOptions = { protectedPaths: readonly string[]; home: string; skillRoots?: readonly string[] };
+
+/** Whether a real path is a narrow place to read and not already inside one of `realRoots`; see linkedReadTargets. */
+async function linkedTargetFilter(
+  realRoots: readonly string[],
+  options: LinkedTargetOptions
+): Promise<(real: string) => boolean> {
+  const realHome = await realpath(options.home).catch(() => resolve(options.home));
+  const realProtected = await Promise.all(
+    options.protectedPaths.map(path => realpath(path).catch(() => resolve(path)))
+  );
+  return real =>
+    parse(real).root !== real &&
+    !isWithin(real, realHome) &&
+    !realRoots.some(root => isWithin(root, real)) &&
+    !realProtected.some(path => isWithin(real, path)) &&
+    !withinGuarded(realProtected, [real]);
+}
+
+async function realRootsOf(roots: readonly string[]): Promise<string[]> {
+  const real = await Promise.all(roots.map(root => (wslLocation(root) ? null : realpath(root).catch(() => null))));
+  return real.filter((root): root is string => root !== null);
+}
+
+/**
+ * The locations symlinks DIRECTLY inside `roots` point at, which a session may read (never write)
+ * once those roots are allowed: a dotfiles manager (Nix home-manager, stow, chezmoi) leaves
+ * `~/.claude/skills/<name>/SKILL.md` as a link out of the folder the user allowed.
+ *
+ * One level only: a root's own entries, plus, for each of `skillRoots`, the entries of the folders
+ * directly inside it. A link deeper down is not followed, so one buried in a project cannot reach
+ * elsewhere. A target that is not a narrow place (see `isNarrowReadOnlyRoot`: the filesystem root,
+ * the home folder, or anything holding or inside a protected path) stays refused, and a target
+ * already inside a root adds nothing. Real paths, sorted; WSL roots are not scanned.
+ *
+ * This reads the folders as they are NOW. A caller that must not widen what the user agreed to
+ * later keeps the result (LinkedReadSnapshots) instead of calling this again.
+ */
+export async function linkedReadTargets(roots: readonly string[], options: LinkedTargetOptions): Promise<string[]> {
+  const accept = await linkedTargetFilter(await realRootsOf(roots), options);
+  const skillRoots = new Set(options.skillRoots ?? []);
+
+  const linksIn = async (directory: string): Promise<string[]> => {
+    const entries = await readdir(directory, { withFileTypes: true }).catch(() => []);
+    return entries.filter(entry => entry.isSymbolicLink()).map(entry => join(directory, entry.name));
+  };
+  const perRoot = await Promise.all(
+    roots
+      .filter(root => !wslLocation(root))
+      .map(async root => {
+        const links = await linksIn(root);
+        if (!skillRoots.has(root)) return links;
+        const entries = await readdir(root, { withFileTypes: true }).catch(() => []);
+        const nested = await Promise.all(
+          entries.filter(entry => entry.isDirectory()).map(entry => linksIn(join(root, entry.name)))
+        );
+        return [...links, ...nested.flat()];
+      })
+  );
+
+  const candidates = perRoot.flat().slice(0, MAX_LINKED_READ_TARGETS * 4);
+  const reals = await Promise.all(candidates.map(link => realpath(link).catch(() => null)));
+  const targets = new Set(reals.filter((real): real is string => real !== null && accept(real)));
+  return [...targets].sort().slice(0, MAX_LINKED_READ_TARGETS);
+}
+
+/**
+ * The `targets` an earlier linkedReadTargets found that still qualify: each must still be its own
+ * real path (the place was not swapped for a link elsewhere) and still a narrow place outside `roots`.
+ * It lists no folder, so it is cheap to run every turn.
+ */
+export async function stillLinkedTargets(
+  targets: readonly string[],
+  roots: readonly string[],
+  options: LinkedTargetOptions
+): Promise<string[]> {
+  const accept = await linkedTargetFilter(await realRootsOf(roots), options);
+  const reals = await Promise.all(targets.map(target => realpath(target).catch(() => null)));
+  return targets.filter((target, index) => reals[index] === target && accept(target));
+}
+
+/** The folders a READ may reach: the granted roots plus the read-only ones. Never pass this to a write. */
+export function readableRoots(context: {
+  roots: readonly string[];
+  readOnlyRoots?: readonly string[];
+}): readonly string[] {
+  return context.readOnlyRoots?.length ? [...context.roots, ...context.readOnlyRoots] : context.roots;
+}
+
 export async function resolveWithinRoots(
   requested: string,
   roots: readonly string[],

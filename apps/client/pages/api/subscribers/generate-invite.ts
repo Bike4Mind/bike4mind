@@ -9,7 +9,8 @@ import {
 } from '@bike4mind/database';
 import { referService } from '@bike4mind/services';
 import { generateCode } from '@server/managers/regInviteManager';
-import { RegInviteStatusType, requireEnv } from '@bike4mind/common';
+import { assertCanSeedAccount } from '@server/admin/assertCanSeedAccount';
+import { grantPackageUserTags, RegInviteStatusType, requireEnv } from '@bike4mind/common';
 import { EmailEvents } from '@bike4mind/server-utils/utils/eventBus';
 import { recordAdminActionFromRequest } from '@bike4mind/server-utils/utils/adminAudit';
 import { getLogoUrl, buildEmailLogoImg, escapeHtml } from '@bike4mind/server-utils/utils/mailer/emailHelpers';
@@ -36,6 +37,8 @@ const handler = adminApi({ adminPermissions: { POST: 'credits:adjust' } }).post(
     let { startingCredits, startingStorage } = validatedData;
     if (grantPackageId) {
       const grantPackage = await referService.requireActiveGrantPackage(grantPackageId, grantPackageRepository);
+      // credits:adjust alone must not hand out a package's managed tags or entitlement keys.
+      await assertCanSeedAccount(req, { credits: grantPackage.credits, tags: grantPackageUserTags(grantPackage) });
       startingCredits = grantPackage.credits;
       startingStorage = grantPackage.storageMb ?? startingStorage;
     }

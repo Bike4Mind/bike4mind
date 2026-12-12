@@ -32,11 +32,12 @@ const item = (id: string, userIds: string[]): ShadowDetectionItem => ({
   revision: 0,
 });
 
-const status = (userId: string, currentCredits: number | null = 0): ShadowDetectionAccount => ({
+const status = (userId: string, currentCredits: number | null = 0, activeApiKeys = 0): ShadowDetectionAccount => ({
   userId,
   status: 'active',
   signupMethod: 'otc',
   currentCredits,
+  activeApiKeys,
 });
 
 const row = (userId: string, email: string, minutesAfter: number, overrides: Partial<CaseBriefAccountRow> = {}) => ({
@@ -56,7 +57,6 @@ const row = (userId: string, email: string, minutesAfter: number, overrides: Par
 function deps(
   rows: CaseBriefAccountRow[],
   spend: Record<string, number> = {},
-  keys: Record<string, number> = {},
   spread: Map<string, number> = new Map([[DEVICE_KEY, 1]])
 ) {
   const fake = {
@@ -66,7 +66,6 @@ function deps(
         Object.entries(spend).map(([id, totalCredits]) => [id, { firstSpendAt: T0, totalCredits, byModel: [] }])
       )
     ),
-    activeApiKeysByUsers: vi.fn(async () => keys),
     deviceSpread: vi.fn(async () => spread),
     now: () => NOW,
   } satisfies CaseBriefDeps;
@@ -96,7 +95,6 @@ describe('loadCaseBriefs', () => {
     expect(fake.loadAccounts).toHaveBeenCalledWith(['u1', 'u2', 'u3']);
     expect(fake.spendByUsers).toHaveBeenCalledTimes(1);
     expect(fake.spendByUsers).toHaveBeenCalledWith(['u1', 'u2', 'u3'], new Date('2026-10-03T00:00:00Z'));
-    expect(fake.activeApiKeysByUsers).toHaveBeenCalledTimes(1);
     expect(fake.deviceSpread).toHaveBeenCalledTimes(1);
     expect(fake.deviceSpread).toHaveBeenCalledWith([DEVICE, DEVICE], new Set([DEVICE_KEY]));
     expect(result.caseAccounts.map(account => account.userId)).toEqual(['u1', 'u2', 'u3']);
@@ -110,7 +108,7 @@ describe('loadCaseBriefs', () => {
   });
 
   it('does not link accounts on a device seen across many networks', async () => {
-    const fake = deps(FARM_ROWS, {}, {}, new Map([[DEVICE_KEY, COMMON_NETWORKS]]));
+    const fake = deps(FARM_ROWS, {}, new Map([[DEVICE_KEY, COMMON_NETWORKS]]));
 
     const { briefs } = await loadCaseBriefs(farmInput(), fake);
 
@@ -141,11 +139,11 @@ describe('loadCaseBriefs', () => {
     expect(fake.deviceSpread).not.toHaveBeenCalled();
   });
 
-  it('builds the per-account facts from usage spend, never from the balance, with the address masked', async () => {
-    const fake = deps([row('u1', 'User.Ab@school.example.test', 0)], { u1: 12.345 }, { u1: 2 });
+  it('builds the per-account facts from usage spend, never from the balance, with the address masked and the listed key count', async () => {
+    const fake = deps([row('u1', 'User.Ab@school.example.test', 0)], { u1: 12.345 });
 
     const { caseAccounts } = await loadCaseBriefs(
-      { items: [item('d1', ['u1'])], burstPeers: [], accounts: [status('u1', 0)], onDeviceSpreadError: vi.fn() },
+      { items: [item('d1', ['u1'])], burstPeers: [], accounts: [status('u1', 0, 2)], onDeviceSpreadError: vi.fn() },
       fake
     );
 
@@ -180,7 +178,7 @@ describe('loadCaseBriefs', () => {
       {
         items: [item('d1', ['gone'])],
         burstPeers: [],
-        accounts: [{ userId: 'gone', status: 'missing', signupMethod: null, currentCredits: null }],
+        accounts: [{ userId: 'gone', status: 'missing', signupMethod: null, currentCredits: null, activeApiKeys: 0 }],
         onDeviceSpreadError: vi.fn(),
       },
       fake

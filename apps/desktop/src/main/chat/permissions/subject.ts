@@ -3,12 +3,16 @@ import { resolve } from 'node:path';
 import type { ApprovalPrompt } from '../tools/types';
 import { requiresExactShellRule } from '../tools/shellScan';
 import { MCP_TOOL_PREFIX } from '../mcp/names';
+import { signedInSiteRule } from '@shared/signedInSite';
 import { hardFloor } from './hardFloor';
+import { unreadPartEntries } from './shellText';
 import { CLAUDE_CODE_TOOLS, type CompiledRule, NATIVE_NAME, type PermissionSubject, cleanToolName } from './rules';
 
 const SHELL_TOOLS = new Set(CLAUDE_CODE_TOOLS.Bash.tools);
 const READ_TOOLS = new Set(CLAUDE_CODE_TOOLS.Read.tools);
 const EDIT_TOOLS = new Set(CLAUDE_CODE_TOOLS.Edit.tools);
+/** The approval key of acting as the user on a signed-in site (tools/browserTools.ts), followed by the origin. */
+const SIGNED_IN_KEY = 'browser-open-as-you:';
 const FETCH_TOOLS = new Set(CLAUDE_CODE_TOOLS.WebFetch.tools);
 
 interface CallLike {
@@ -48,8 +52,13 @@ export function permissionSubject(
   if (prompt?.mcp) return { tool: call.name, mcp: prompt.mcp, ...irreversible };
   if (SHELL_TOOLS.has(call.name)) {
     const script = text(call.input.command) ?? '';
-    // A script the scan could not parse is one opaque command: only a rule naming all of it applies.
-    const commands = prompt?.always?.commands ?? [{ text: script, words: script, coverable: false }];
+    // A script the scan could not parse is one opaque command that no allow rule can cover. Its text-level
+    // parts are listed too, so an ask rule naming one still applies: a rule is anchored to the start of a
+    // command, and `cd x && git push` would otherwise slip past `Bash(git push:*)`.
+    const commands = prompt?.always?.commands ?? [
+      { text: script, words: script, coverable: false },
+      ...unreadPartEntries(script).map(({ text, words, fromText }) => ({ text, words, coverable: false, fromText })),
+    ];
     return {
       tool: call.name,
       shell: {
@@ -62,6 +71,7 @@ export function permissionSubject(
         ungranted: prompt?.always?.ungranted ?? [],
         ...(prompt?.always?.writes ? { writes: prompt.always.writes } : {}),
         ...(prompt?.always?.writtenTrees ? { writtenTrees: prompt.always.writtenTrees } : {}),
+        ...(prompt?.always?.followed ? { followed: true } : {}),
       },
       ...irreversible,
     };
@@ -88,7 +98,10 @@ export function permissionSubject(
     const host = hostOf(call.input.url);
     return { tool: call.name, ...(host ? { host } : {}), ...irreversible };
   }
-  return { tool: call.name, ...irreversible };
+  // A signed-in site's card is per site, so its rule is too: the host comes from the card's own key.
+  const signedInOrigin = prompt?.key.startsWith(SIGNED_IN_KEY) ? prompt.key.slice(SIGNED_IN_KEY.length) : undefined;
+  const signedInHost = hostOf(signedInOrigin);
+  return { tool: call.name, ...(signedInHost ? { host: signedInHost } : {}), ...irreversible };
 }
 
 /**
@@ -127,9 +140,12 @@ export function everySessionRules(subject: PermissionSubject, prompt: ApprovalPr
   if (SHELL_TOOLS.has(subject.tool) || READ_TOOLS.has(subject.tool) || EDIT_TOOLS.has(subject.tool)) return [];
   // An MCP call that reached here has no server to name, and `mcp__x` would read as a whole server.
   if (subject.tool.startsWith(MCP_TOOL_PREFIX) || !NATIVE_NAME.test(subject.tool)) return [];
-  // A browser card is per site, and a bare rule saved from an ordinary one would also skip the
-  // card for acting as the user on a signed-in site: an allow rule outranks askInFull.
-  if (subject.tool.startsWith('browser_')) return [];
+  // The card for a signed-in site saves a rule for that site alone. Any other browser card saves
+  // none: a bare rule would also skip the card for acting as the user on a signed-in site.
+  // The saved rule is host-only by design: it covers every scheme and port of that host.
+  if (subject.tool.startsWith('browser_')) {
+    return subject.host && prompt.key.startsWith(SIGNED_IN_KEY) ? [signedInSiteRule(subject.host)] : [];
+  }
   return [subject.tool];
 }
 

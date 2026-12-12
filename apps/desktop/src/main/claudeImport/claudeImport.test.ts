@@ -48,6 +48,8 @@ import {
 } from './continuation';
 import { isImportedMessageId, normalizeImportOrigin, webQuestMessageId } from '@shared/claudeImport';
 import { mapQuests, readNotebook } from './webSessionMapper';
+import { mapConversation } from './claudeChatMapper';
+import { userTypedText } from '../chat/typedUserText';
 import { DEFAULT_SETTINGS, ImportStateStore, type FileCursor } from './ImportStateStore';
 import { Readable } from 'node:stream';
 import { AxiosError } from 'axios';
@@ -2458,6 +2460,45 @@ describe('ClaudeCodeSync', () => {
       };
       expect(needsImport(transcript, failed)).toBe(true);
     });
+  });
+});
+
+describe('imported messages and typed text', () => {
+  const NAMING = 'open mail.example.com';
+  const readerOf = (messages: ChatMessage[]) => ({
+    get: async () => ({ id: 's', messages }) as never,
+  });
+
+  it('never carry typed text, from any of the three mappers', async () => {
+    const code: ChatMessage[] = [];
+    applyCodeEvent(
+      {
+        uuid: 'e-typed',
+        sessionId: 's',
+        timestamp: '2026-01-02T10:00:00.000Z',
+        isSidechain: false,
+        type: 'user',
+        message: { role: 'user', content: NAMING },
+      },
+      code,
+      {},
+      []
+    );
+    const web = mapQuests(
+      [{ id: 'q1', prompt: NAMING, status: 'done', timestamp: '2026-01-01T00:00:01Z' }],
+      '2026-01-01T00:00:00.000Z'
+    ).messages;
+    const chat =
+      mapConversation({
+        uuid: 'aaaaaaaa-0000-4000-8000-000000000009',
+        chat_messages: [{ sender: 'human', uuid: 'bbbbbbbb-0000-4000-8000-000000000009', text: NAMING }],
+      })?.messages ?? [];
+    for (const messages of [code, web, chat]) {
+      expect(
+        messages.filter(message => message.role === 'user' && message.content.includes('mail.example.com'))
+      ).toHaveLength(1);
+      expect(await userTypedText(readerOf(messages), 's')).toEqual([]);
+    }
   });
 });
 

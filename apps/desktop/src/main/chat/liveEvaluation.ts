@@ -14,11 +14,34 @@ import { AccessStore } from './tools/AccessStore';
 import { bindEvaluationModel } from './completions';
 import { DEFAULT_START_SET_MAX_TOKENS } from './DeferredToolsSetting';
 import { supportsDeferredTools } from './deferredTools';
-import { EvaluationBudget, EVALUATION_LIMITS, evaluationContext } from './evaluationBudget';
+import { EvaluationBudget, EVALUATION_LIMITS, ORCHESTRATION_MAX_WORKERS, evaluationContext } from './evaluationBudget';
+import { ORCHESTRATION_SUITE_V1 } from './orchestrationEvaluation/suite';
+
+const orchestrationConfigSchema = z.strictObject({
+  premiumModelId: z.string().min(1).max(128),
+  workerModelId: z.string().min(1).max(128),
+  orchestrationArms: z
+    .array(z.enum(['A', 'B', 'C']))
+    .min(1)
+    .max(3)
+    .default(['A', 'B', 'C']),
+  temperatures: z
+    .array(z.enum(['cold', 'warm']))
+    .min(1)
+    .max(2)
+    .default(['cold', 'warm']),
+  repeats: z.number().int().min(1).max(5).default(1),
+  spendCapUsd: z.number().positive().max(EVALUATION_LIMITS.usd),
+  maxWorkers: z.number().int().min(1).max(ORCHESTRATION_MAX_WORKERS).default(2),
+  maxEscalationsPerTask: z.number().int().min(0).max(2).default(1),
+});
+export type OrchestrationConfig = z.infer<typeof orchestrationConfigSchema>;
 
 export const evaluationConfigSchema = z
   .object({
     version: z.literal(1),
+    suite: z.enum(['controlled-cost', 'orchestration']).default('controlled-cost'),
+    orchestration: orchestrationConfigSchema.optional(),
     arms: z
       .array(z.enum(['reference', 'deferred-zero', 'deferred-default', 'ttl-only', 'compaction-only']))
       .min(1)
@@ -32,8 +55,30 @@ export const evaluationConfigSchema = z
     workers: z.boolean().default(false),
     finalModelId: z.string().min(1).max(128).optional(),
   })
-  .strict();
-type EvaluationConfig = z.infer<typeof evaluationConfigSchema>;
+  .strict()
+  .refine(config => (config.suite === 'orchestration') === !!config.orchestration, {
+    message: 'The orchestration block is required for the orchestration suite and only allowed there.',
+    path: ['orchestration'],
+  })
+  .refine(
+    config =>
+      !config.orchestration ||
+      (new Set(config.orchestration.orchestrationArms).size === config.orchestration.orchestrationArms.length &&
+        new Set(config.orchestration.temperatures).size === config.orchestration.temperatures.length),
+    { message: 'Arms and temperatures must not repeat.', path: ['orchestration'] }
+  )
+  // Every cell gets an equal share of the request cap (orchestrationEvaluation/runner.ts), so it needs at least one.
+  .refine(
+    config =>
+      !config.orchestration ||
+      config.orchestration.orchestrationArms.length *
+        config.orchestration.temperatures.length *
+        config.orchestration.repeats *
+        ORCHESTRATION_SUITE_V1.tasks.length <=
+        EVALUATION_LIMITS.requests,
+    { message: 'The run has more cells than the request cap allows; lower the repeats.', path: ['orchestration'] }
+  );
+export type EvaluationConfig = z.infer<typeof evaluationConfigSchema>;
 const checkpointSchema = z.object({
   version: z.literal(1),
   config: evaluationConfigSchema,
@@ -93,12 +138,12 @@ export function effectiveEvaluationArms(model: ChatModelOption) {
   ];
 }
 
-async function save(path: string, value: unknown): Promise<void> {
+export async function save(path: string, value: unknown): Promise<void> {
   await writeFile(`${path}.tmp`, JSON.stringify(value, null, 2), { mode: 0o600 });
   await rename(`${path}.tmp`, path);
 }
 
-async function load(path: string): Promise<unknown | undefined> {
+export async function load(path: string): Promise<unknown | undefined> {
   try {
     return JSON.parse(await readFile(path, 'utf8')) as unknown;
   } catch (error) {
@@ -107,7 +152,7 @@ async function load(path: string): Promise<unknown | undefined> {
   }
 }
 
-async function acquireLock(path: string): Promise<() => Promise<void>> {
+export async function acquireLock(path: string): Promise<() => Promise<void>> {
   try {
     const handle = await open(path, 'wx', 0o600);
     try {
@@ -157,6 +202,11 @@ export async function runLiveEvaluation(
   const suppliedConfig = configPath ? await load(configPath) : { version: 1 };
   if (!suppliedConfig) throw new Error('Evaluation config file does not exist.');
   const config = evaluationConfigSchema.parse(suppliedConfig);
+  if (config.suite === 'orchestration') {
+    // Loaded lazily: the runner imports this module's checkpoint helpers.
+    const { runOrchestrationEvaluation } = await import('./orchestrationEvaluation/runner');
+    return runOrchestrationEvaluation(auth, directory, config, { recoverRunId: options.recoverRunId });
+  }
   await mkdir(directory, { recursive: true, mode: 0o700 });
   const releaseLock = await acquireLock(join(directory, 'active.lock'));
   const budget = new EvaluationBudget(join(directory, 'budget-v2.sqlite'));

@@ -13,6 +13,7 @@
 
 import {
   accountDeletionSweep,
+  lakeDigest,
   dataLakeVectorIndexKeepWarmCron,
   disposableDomainRefreshCron,
   modelDiscoveryCronEnabled,
@@ -447,26 +448,29 @@ if (isMonitoredStage) {
    * Monitors the Lambda function itself for execution errors.
    * Complements the application-level failure metric.
    */
-  new aws.cloudwatch.MetricAlarm('webhookDeliveryLambdaErrors', {
-    name: `${$app.name}-${$app.stage}-webhook-delivery-lambda-errors`,
-    alarmDescription: 'Webhook delivery Lambda has errors',
-    comparisonOperator: 'GreaterThanThreshold',
-    evaluationPeriods: 1,
-    metricName: 'Errors',
-    namespace: 'AWS/Lambda',
-    period: 300, // 5 minutes
-    statistic: 'Sum',
-    threshold: 0, // Alert on any error
-    treatMissingData: 'notBreaching',
-    dimensions: {
-      FunctionName: webhookDeliveryQueueSubscription.nodes.function.name,
-    },
-    alarmActions: [dlqAlarmTopic.arn],
-    tags: {
-      Application: 'WebhookDelivery',
-      Severity: 'High',
-    },
-  });
+  // Undefined on a preview, which never runs this consumer (infra/previewQueueConsumers.ts).
+  if (webhookDeliveryQueueSubscription) {
+    new aws.cloudwatch.MetricAlarm('webhookDeliveryLambdaErrors', {
+      name: `${$app.name}-${$app.stage}-webhook-delivery-lambda-errors`,
+      alarmDescription: 'Webhook delivery Lambda has errors',
+      comparisonOperator: 'GreaterThanThreshold',
+      evaluationPeriods: 1,
+      metricName: 'Errors',
+      namespace: 'AWS/Lambda',
+      period: 300, // 5 minutes
+      statistic: 'Sum',
+      threshold: 0, // Alert on any error
+      treatMissingData: 'notBreaching',
+      dimensions: {
+        FunctionName: webhookDeliveryQueueSubscription.nodes.function.name,
+      },
+      alarmActions: [dlqAlarmTopic.arn],
+      tags: {
+        Application: 'WebhookDelivery',
+        Severity: 'High',
+      },
+    });
+  }
 
   /**
    * Alarm: Integration Rate Limit Near Threshold
@@ -2161,6 +2165,37 @@ if (isMonitoredStage) {
       tags: {
         Application: 'AccountDeletion',
         Severity: 'High',
+      },
+    });
+  }
+
+  /**
+   * Alarm: Lake digest failures
+   *
+   * Pages when a daily run could not deliver for any user (a failed mail, read or progress write).
+   * The run counts failures and carries on, so the metric is the signal. A day with no datapoint
+   * (flag off, or the run did not start) is not a breach; a run that dies outright reaches the DLQ.
+   *
+   * Metric emitted by: apps/workers/src/cron/lakeDigest.ts
+   * Namespace: Lumina5/LakeDigest / Failed
+   */
+  if (lakeDigest) {
+    new aws.cloudwatch.MetricAlarm('lakeDigestFailures', {
+      name: `${$app.name}-${$app.stage}-lake-digest-failures`,
+      alarmDescription: 'The daily lake digest failed for at least one user. Check the lakeDigest function logs.',
+      comparisonOperator: 'GreaterThanThreshold',
+      evaluationPeriods: 1,
+      metricName: 'Failed',
+      namespace: 'Lumina5/LakeDigest',
+      period: 86400,
+      statistic: 'Sum',
+      threshold: 0,
+      treatMissingData: 'notBreaching',
+      dimensions: { Stage: $app.stage },
+      alarmActions: [dlqAlarmTopic.arn],
+      tags: {
+        Application: 'DataLakes',
+        Severity: 'Medium',
       },
     });
   }

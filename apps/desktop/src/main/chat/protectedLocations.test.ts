@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, realpath, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
+import { configFolderRoot } from './permissions/protectedPlaces';
 import { permissionProtectedLocations, toolProtectedLocations } from './protectedLocations';
 
 async function linked() {
@@ -29,21 +30,21 @@ describe('protected locations', () => {
   it('lists the permission roots under their real paths as well as their given ones', async () => {
     const { base, userData, real } = await linked();
     vi.stubEnv('CLAUDE_CONFIG_DIR', '');
-    const roots = permissionProtectedLocations(userData, join(base, 'home'), join(base, 'managed'), logger()).paths();
+    const roots = permissionProtectedLocations(userData, join(base, 'home'), join(base, 'managed'), logger()).roots();
     vi.unstubAllEnvs();
-    expect(roots).toEqual([userData, real, join(base, 'home', '.claude'), join(base, 'managed')]);
+    expect(roots).toEqual([userData, real, configFolderRoot(join(base, 'home', '.claude')), join(base, 'managed')]);
   });
 
   it('also protects the Claude folder CLAUDE_CONFIG_DIR names', async () => {
     const { base, userData, real } = await linked();
     vi.stubEnv('CLAUDE_CONFIG_DIR', join(base, 'claude-config'));
     try {
-      const roots = permissionProtectedLocations(userData, join(base, 'home'), join(base, 'managed'), logger()).paths();
+      const roots = permissionProtectedLocations(userData, join(base, 'home'), join(base, 'managed'), logger()).roots();
       expect(roots).toEqual([
         userData,
         real,
-        join(base, 'home', '.claude'),
-        join(base, 'claude-config'),
+        configFolderRoot(join(base, 'home', '.claude')),
+        configFolderRoot(join(base, 'claude-config')),
         join(base, 'managed'),
       ]);
     } finally {
@@ -80,10 +81,10 @@ describe('protected locations', () => {
   it('keeps a resolution once it has one', async () => {
     const { base, userData, real } = await linked();
     const locations = toolProtectedLocations(userData, logger());
-    const first = locations.paths();
+    const first = locations.roots();
     const restore = denyUnder(join(base, 'cfg-link'));
     try {
-      expect(locations.paths()).toBe(first);
+      expect(locations.roots()).toBe(first);
       expect(locations.unresolved()).toEqual([]);
     } finally {
       restore();
@@ -96,8 +97,9 @@ describe('protected locations', () => {
     const locations = permissionProtectedLocations(userData, join(base, 'home'), join(base, 'managed'), logger());
     const restore = denyUnder(join(base, 'cfg-link'));
     try {
-      expect(locations.paths()).not.toContain('/');
-      expect(locations.paths()).toContain(join(base, 'home', '.claude'));
+      expect(locations.roots()).not.toContain('/');
+      expect(locations.roots()).toContainEqual(configFolderRoot(join(base, 'home', '.claude')));
+      expect(locations.paths()).not.toContain(join(base, 'home', '.claude'));
       expect(locations.unresolved()).toEqual([userData]);
     } finally {
       restore();

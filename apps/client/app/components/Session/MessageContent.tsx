@@ -1,3 +1,4 @@
+import { premiumWorkspaceSurfaces } from '@bike4mind/server-utils/premium-generated/premiumWorkspaceSurfaces.generated';
 import ConfirmActionModal from '@client/app/components/ConfirmActionModal';
 import CopyTextButton from '@client/app/components/Session/CopyTextButton';
 import { chatActionButtonSx } from '@client/app/components/Session/chatActionButtonSx';
@@ -12,6 +13,7 @@ import FallbackModelNote from '@client/app/components/Session/FallbackModelNote'
 import UserPrompt from '@client/app/components/Session/UserPrompt';
 import PromptAuthor from './PromptAuthor';
 import ResearchModeResponseDisplay from '@client/app/components/Session/ResearchModeResponseDisplay';
+import { parametersForResult } from '@client/app/components/Session/researchModeResults';
 import { useSessions, useWorkBenchFiles, useWorkBenchActions } from '@client/app/contexts/SessionsContext';
 import { useUser } from '@client/app/contexts/UserContext';
 import {
@@ -180,7 +182,6 @@ export interface ContentProps {
   onDelete: (messageData: IChatHistoryItem) => void;
   onPinToggle: (messageData: IChatHistoryItem) => void;
   onSendMessage: (messageData: Partial<IChatHistoryItem>, options: SendMessageOptions) => Promise<void>;
-  search?: string;
   isLastMessage: boolean;
   model: string;
   totalMessages: number;
@@ -198,7 +199,6 @@ const MessageContent: React.FC<ContentProps> = memo(
     onPinToggle,
     onSendMessage,
     isLastMessage,
-    search,
     sessionId,
     totalMessages,
     chatCompletion,
@@ -557,7 +557,7 @@ const MessageContent: React.FC<ContentProps> = memo(
           ...(target ? { targetSurface: target.id } : {}),
         });
         // Open the fork in its home workspace; an unregistered or unshipped one keeps the notebook route.
-        const registered = getWorkspaceSurface(data?.surface);
+        const registered = getWorkspaceSurface(data?.surface, premiumWorkspaceSurfaces);
         const home = registered && presentWorkspace(registered);
         if (home && surfaceRouteExists(home) && data?.id) navigate({ href: home.sessionHref(data.id) });
         else navigate({ to: '/notebooks/$id', params: { id: data?.id || '' } });
@@ -976,7 +976,6 @@ const MessageContent: React.FC<ContentProps> = memo(
               messageFiles={messageFiles}
               onEdit={readOnly ? undefined : prompt => onSendMessage({ ...messageData, prompt }, { isRetry: true })}
               onSendMessage={onSendMessage}
-              search={search}
               messageId={messageData.id}
             />
           </PromptAuthor>
@@ -999,6 +998,7 @@ const MessageContent: React.FC<ContentProps> = memo(
             quest={messageData}
             configurations={researchMode?.configurations || []}
             results={messageData.researchModeResults}
+            getModelDisplayName={getModelDisplayName}
             onExport={results => {
               console.log('Research Mode results exported:', results);
             }}
@@ -1032,7 +1032,7 @@ const MessageContent: React.FC<ContentProps> = memo(
                 }
               }
             }}
-            onSelectResponse={async (_configId, response, modelInfo) => {
+            onSelectResponse={async (configId, response, modelInfo) => {
               // Update the original message to show which response was selected
               if (messageData.id) {
                 try {
@@ -1046,8 +1046,12 @@ const MessageContent: React.FC<ContentProps> = memo(
                     },
                   });
 
-                  // Find the selected research configuration to use its settings
-                  const selectedConfig = researchMode?.configurations?.find(config => config.model === modelInfo.model);
+                  const parameters = parametersForResult(researchMode?.configurations, {
+                    configurationId: configId,
+                    model: modelInfo.model,
+                    parameters: messageData.researchModeResults?.find(result => result.configurationId === configId)
+                      ?.parameters,
+                  });
 
                   // Disable Research Mode and switch to selected model/parameters
                   setLLM({
@@ -1055,18 +1059,20 @@ const MessageContent: React.FC<ContentProps> = memo(
                       ...researchMode,
                       enabled: false,
                     },
-                    model: modelInfo.model,
-                    ...(selectedConfig?.parameters && {
-                      temperature: selectedConfig.parameters.temperature,
-                      max_tokens: selectedConfig.parameters.maxTokens,
-                      top_p: selectedConfig.parameters.topP,
-                      ...(selectedConfig.parameters.frequencyPenalty !== undefined && {
-                        frequency_penalty: selectedConfig.parameters.frequencyPenalty,
+                    ...(modelInfo.model ? { model: modelInfo.model } : {}),
+                    ...(parameters && {
+                      temperature: parameters.temperature,
+                      max_tokens: parameters.maxTokens,
+                      top_p: parameters.topP,
+                      ...(parameters.frequencyPenalty !== undefined && {
+                        frequency_penalty: parameters.frequencyPenalty,
                       }),
                     }),
                   });
 
-                  toast.success(`Selected ${modelInfo.label || modelInfo.model} response. Research Mode disabled.`);
+                  toast.success(
+                    `Selected ${modelInfo.label || modelInfo.model || 'the'} response. Research Mode disabled.`
+                  );
 
                   queryClient.invalidateQueries({ queryKey: ['quests', 'session', sessionId] });
                 } catch (error) {
@@ -1108,7 +1114,6 @@ const MessageContent: React.FC<ContentProps> = memo(
             messageData={messageData}
             onSendMessage={onSendMessage}
             showSyntaxHighlight={showSyntaxHighlight}
-            search={search}
             isExpandable={isExpandable}
             messageId={messageData.id}
             onEdit={
@@ -1176,7 +1181,7 @@ const MessageContent: React.FC<ContentProps> = memo(
         {/* Proactive feedback ask, gated on the turn's own diagnosis (#1873). Restricted to one
             turn: that is the frequency cap that matters, since a notebook whose retrieval is broken
             produces a whole column of failing turns. Note `isLastMessage` is last of the RENDERED
-            list, which buildChatHistory has already filtered by search text and the pinned-only
+            list, which buildChatHistory has already filtered by the pinned-only
             toggle - so under an active filter this can be an older turn rather than the newest one.
             Still exactly one banner either way, and still a genuinely failing turn, so the cap
             holds; it is only the "the turn you are still thinking about" part that weakens.
@@ -1265,7 +1270,7 @@ const MessageContent: React.FC<ContentProps> = memo(
                   </Dropdown>
 
                   {/* Always visible primary action */}
-                  <CopyTextButton text={extractedReplies ? extractedReplies[0] : ''} />
+                  <CopyTextButton text={extractedReplies ? extractedReplies[0] : ''} testId="message-copy-btn" />
                   <DownloadMenu
                     content={extractedReplies ? extractedReplies[0] : ''}
                     fileName={`${messageData.id}.md`}
@@ -1316,7 +1321,7 @@ const MessageContent: React.FC<ContentProps> = memo(
                     </IconButton>
                   </Tooltip>
                   {/* The one action kept in the row: the most common thing done with an answer. */}
-                  <CopyTextButton text={extractedReplies ? extractedReplies[0] : ''} />
+                  <CopyTextButton text={extractedReplies ? extractedReplies[0] : ''} testId="message-copy-btn" />
                   {/* Reporting lives in the sheet; a reported answer keeps its orange mark here. */}
                   {!readOnly && isReported && reportButton}
 

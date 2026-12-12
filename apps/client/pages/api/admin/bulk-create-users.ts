@@ -5,6 +5,7 @@ import {
   AuthEvents,
   GRANT_PACKAGE_INBOX_CLAIMED_MESSAGE,
   grantPackageRefusalMessage,
+  grantPackageUserTags,
   redactUserSecretsForSelf,
   sanitizeLandingPath,
   sanitizeUsername,
@@ -76,6 +77,7 @@ const handler = adminApi({ requiredScopes: [ApiKeyScope.ADMIN], adminPermissions
     const grantPackage = grantPackageId
       ? await referService.requireActiveGrantPackage(grantPackageId, grantPackageRepository)
       : null;
+    const packageTags = grantPackage ? grantPackageUserTags(grantPackage) : [];
 
     // Checked over the whole request before any row is created, so a refused grant creates nobody.
     // Rows are unvalidated here; non-numeric credits and non-string tags fail per-row validation later.
@@ -87,7 +89,7 @@ const handler = adminApi({ requiredScopes: [ApiKeyScope.ADMIN], adminPermissions
             (max, row) => (typeof row?.startingCredits === 'number' ? Math.max(max, row.startingCredits) : max),
             0
           ),
-      tags: [...(grantPackage?.tags ?? []), ...rowTags],
+      tags: [...packageTags, ...rowTags],
     });
 
     // Package rows create one at a time: each reserves against the same package caps, and parallel
@@ -169,9 +171,7 @@ const handler = adminApi({ requiredScopes: [ApiKeyScope.ADMIN], adminPermissions
           });
 
           // Same merge as invite registration (userService/register.ts): package tags join the row's tags.
-          const mergedTags = [
-            ...new Set([...(newUser.tags ?? []), ...(grantPackage?.tags ?? []), ...(validatedData.tags ?? [])]),
-          ];
+          const mergedTags = [...new Set([...(newUser.tags ?? []), ...packageTags, ...(validatedData.tags ?? [])])];
           if (mergedTags.length > 0) {
             newUser.tags = mergedTags;
           }

@@ -5,7 +5,7 @@ import {
   isAdminAssistantGateOpen,
   isAdminAssistantToolName,
 } from './adminAssistant';
-import { getWorkspaceSurface } from './surfaces';
+import { CORE_WORKSPACE_SURFACES, getWorkspaceSurface } from './surfaces';
 
 describe('isAdminAssistantGateOpen', () => {
   it('opens for an admin on the admin-assistant surface in their own session', () => {
@@ -53,5 +53,5 @@ describe('isAdminAssistantToolName', () => {
 });
 
 it('ADMIN_ASSISTANT_SURFACE is not a registered workspace surface', () => {
-  expect(getWorkspaceSurface(ADMIN_ASSISTANT_SURFACE)).toBeUndefined();
+  expect(getWorkspaceSurface(ADMIN_ASSISTANT_SURFACE, CORE_WORKSPACE_SURFACES)).toBeUndefined();
 });

@@ -1,7 +1,7 @@
 import { z } from 'zod';
 
 /** What an app-menu item asks the renderer to do; main owns the menu, the renderer owns the views. */
-export const APP_MENU_ACTIONS = ['new-chat', 'open-settings'] as const;
+export const APP_MENU_ACTIONS = ['new-chat', 'open-settings', 'export-approval-log'] as const;
 export type AppMenuAction = (typeof APP_MENU_ACTIONS)[number];
 
 /** Bounded so a runaway stack cannot flood main's log. */

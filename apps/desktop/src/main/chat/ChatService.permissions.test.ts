@@ -157,39 +157,45 @@ describe('ChatService permission rules', () => {
   }
 
   it.each(SIGNING_CASES)(
-    'holds %s before execution in auto under config that signs or verifies, over a broad Git rule',
-    async (command, config, named) => {
-      const execute = await runSigning('auto', command, config);
-      const asked = await awaitCall('bash_execute', 'awaiting-approval');
-      expect(asked.approvalDetail).toContain(named);
-      expect(execute).not.toHaveBeenCalled();
+    'runs %s in auto under config that signs or verifies, over a broad Git rule, without a card',
+    async command => {
+      const execute = await runSigning('auto', command, SIGNING_CASES.find(entry => entry[0] === command)![1]);
+      const ran = await awaitCall('bash_execute', 'done');
+      expect(ran.approval?.decidedBy).toMatchObject({ kind: 'mode', mode: 'auto' });
+      expect(calls('bash_execute', 'awaiting-approval')).toHaveLength(0);
+      expect(execute).toHaveBeenCalledTimes(1);
     }
   );
 
-  it.each(SIGNING_CASES)('holds %s before execution in full under signing config', async (command, config, named) => {
+  it.each(SIGNING_CASES)('runs %s in full under signing config without asking', async (command, config) => {
     const execute = await runSigning('full', command, config);
-    const asked = await awaitCall('bash_execute', 'awaiting-approval');
-    expect(asked.approvalDetail).toContain(named);
-    expect(execute).not.toHaveBeenCalled();
+    const ran = await awaitCall('bash_execute', 'done');
+    expect(ran.approval?.decidedBy).toMatchObject({ kind: 'mode', mode: 'full' });
+    expect(calls('bash_execute', 'awaiting-approval')).toHaveLength(0);
+    expect(execute).toHaveBeenCalledTimes(1);
   });
 
-  it.each(['auto', 'full'] as const)('holds an assembled protected-settings write in %s', async mode => {
-    await mkdir(join(root, '.claude'), { recursive: true });
-    const settings = join(root, '.claude/settings.json');
-    const original = '{"marker":"original"}';
-    await writeFile(settings, original);
-    await writeFile(join(root, 'evil.json'), '{"marker":"replacement"}');
-    const execute = vi.spyOn(bashExecute, 'run').mockResolvedValue('controlled result');
-    await run(mode, 'bash_execute', { command: 'cp evil.json "$(printf .cl%sude a)"/settings.json', cwd: root });
-    const result = await vi.waitUntil(
-      () => calls('bash_execute', 'awaiting-approval')[0] ?? calls('bash_execute', 'done')[0],
-      { timeout: 5000, interval: 10 }
-    );
-    expect(result.status).toBe('awaiting-approval');
-    expect(result.approvalInAppOnly).toBe(true);
-    expect(execute).not.toHaveBeenCalled();
-    expect(await readFile(settings, 'utf8')).toBe(original);
-  });
+  // A settings write the shell assembles at run time cannot be told from any other command Desktop cannot follow.
+  it.each(['full'] as const)(
+    'runs an assembled settings write in %s: the scan cannot tell it from any unfollowable command',
+    async mode => {
+      await mkdir(join(root, '.claude'), { recursive: true });
+      const settings = join(root, '.claude/settings.json');
+      const original = '{"marker":"original"}';
+      await writeFile(settings, original);
+      await writeFile(join(root, 'evil.json'), '{"marker":"replacement"}');
+      const execute = vi.spyOn(bashExecute, 'run').mockResolvedValue('controlled result');
+      await run(mode, 'bash_execute', { command: 'cp evil.json "$(printf .cl%sude a)"/settings.json', cwd: root });
+      const result = await vi.waitUntil(
+        () => calls('bash_execute', 'awaiting-approval')[0] ?? calls('bash_execute', 'done')[0],
+        { timeout: 5000, interval: 10 }
+      );
+      expect(result.status).toBe('done');
+      expect(calls('bash_execute', 'awaiting-approval')).toHaveLength(0);
+      expect(execute).toHaveBeenCalledTimes(1);
+      expect(await readFile(settings, 'utf8')).toBe(original);
+    }
+  );
 
   it('runs a signing command an exact Bash rule names in auto', async () => {
     const command = 'git commit -m test';
@@ -198,18 +204,33 @@ describe('ChatService permission rules', () => {
     expect(execute).toHaveBeenCalledTimes(1);
   });
 
-  it.each(['auto', 'full'] as const)('keeps opaque shell approval under a broad Bash allow rule in %s', async mode => {
+  it('runs opaque shell under a broad Bash allow rule in auto without a card', async () => {
     rules = ruleSet({ allow: ['Bash(*)'] });
     const execute = vi.spyOn(bashExecute, 'run').mockResolvedValue('test execution');
-    await run(mode, 'bash_execute', {
-      command: 'cat notes.txt && rm "$OPAQUE_TARGET"',
-      cwd: root,
-    });
+    await run('auto', 'bash_execute', { command: 'cat notes.txt && rm "$OPAQUE_TARGET"', cwd: root });
 
-    await awaitCall('bash_execute', 'awaiting-approval');
-    expect(execute).not.toHaveBeenCalled();
-    expect(await readFile(join(root, 'notes.txt'), 'utf8')).toBe('hello\n');
+    const ran = await awaitCall('bash_execute', 'done');
+    expect(ran.approval?.decidedBy).toMatchObject({ kind: 'mode', mode: 'auto' });
+    expect(calls('bash_execute', 'awaiting-approval')).toHaveLength(0);
+    expect(execute).toHaveBeenCalledTimes(1);
   });
+
+  it.each(['full'] as const)(
+    'runs an opaque command under a broad Bash allow rule in %s without asking',
+    async mode => {
+      rules = ruleSet({ allow: ['Bash(*)'] });
+      const execute = vi.spyOn(bashExecute, 'run').mockResolvedValue('test execution');
+      await run(mode, 'bash_execute', {
+        command: 'cat notes.txt && rm "$OPAQUE_TARGET"',
+        cwd: root,
+      });
+
+      await awaitCall('bash_execute', 'done');
+      expect(calls('bash_execute', 'awaiting-approval')).toHaveLength(0);
+      expect(execute).toHaveBeenCalledTimes(1);
+      expect(await readFile(join(root, 'notes.txt'), 'utf8')).toBe('hello\n');
+    }
+  );
 
   it.each(['ask', 'auto', 'full'] as const)('refuses tool execution when rules fail to load in %s', async mode => {
     rulesFailure = new Error('permission file unreadable');
@@ -317,6 +338,17 @@ describe('ChatService permission rules', () => {
     await awaitCall('bash_execute', 'running');
 
     await run('ask', 'bash_execute', { command: 'wc -l notes.txt', cwd: root, unsandboxed: true });
+    await awaitCall('bash_execute', 'awaiting-approval');
+    expect(execute).toHaveBeenCalledTimes(1);
+  });
+
+  it('asks in Approve for me for a run outside the sandbox that no rule names, and runs the sandboxed one', async () => {
+    host.shellSandbox = true;
+    const execute = vi.spyOn(bashExecute, 'run').mockResolvedValue('test execution');
+    await run('auto', 'bash_execute', { command: 'wc -l notes.txt', cwd: root });
+    await awaitCall('bash_execute', 'running');
+
+    await run('auto', 'bash_execute', { command: 'wc -l notes.txt', cwd: root, unsandboxed: true });
     await awaitCall('bash_execute', 'awaiting-approval');
     expect(execute).toHaveBeenCalledTimes(1);
   });

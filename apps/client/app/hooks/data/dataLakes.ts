@@ -1075,6 +1075,62 @@ export function useUnfollowDataLake() {
   return useLakeFollowMutation(false);
 }
 
+export interface LakeDigestSubscriptionItem {
+  dataLakeId: string;
+  /** Null when the lake is gone, no longer active or no longer readable by the caller. */
+  name: string | null;
+  subscribedAt: string;
+}
+
+export const LAKE_DIGEST_SUBSCRIPTIONS_KEY = ['lakeDigestSubscriptions'] as const;
+
+/** The caller's daily lake digest subscriptions. Pass `enabled` false while EnableLakeDigest is off. */
+export function useLakeDigestSubscriptions(enabled = true) {
+  const impersonating = useAccessToken(s => s.impersonating);
+  return useQuery({
+    queryKey: LAKE_DIGEST_SUBSCRIPTIONS_KEY,
+    enabled: enabled && !impersonating,
+    retry: false,
+    queryFn: async () => {
+      const response = await api.get<{ data: LakeDigestSubscriptionItem[] }>('/api/lake-digest/subscriptions');
+      return response.data.data;
+    },
+    refetchOnWindowFocus: false,
+  });
+}
+
+function useLakeDigestMutation(subscribe: boolean) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ id }: { id: string; name?: string }) => {
+      const response = subscribe
+        ? await api.post('/api/lake-digest/subscriptions', { dataLakeId: id })
+        : await api.delete(`/api/lake-digest/subscriptions/${encodeURIComponent(id)}`);
+      return response.data;
+    },
+    onSuccess: (_data, { name }) => {
+      queryClient.invalidateQueries({ queryKey: LAKE_DIGEST_SUBSCRIPTIONS_KEY });
+      const lake = name ? `"${name}"` : 'this lake';
+      toast.success(subscribe ? `You will get a daily digest for ${lake}` : `Daily digest turned off for ${lake}`);
+    },
+    onError: (error: Error) => {
+      toast.error(
+        serverRefusalMessage(error) ||
+          error.message ||
+          (subscribe ? 'Failed to turn on the daily digest' : 'Failed to turn off the daily digest')
+      );
+    },
+  });
+}
+
+export function useSubscribeLakeDigest() {
+  return useLakeDigestMutation(true);
+}
+
+export function useUnsubscribeLakeDigest() {
+  return useLakeDigestMutation(false);
+}
+
 type LifecycleAction = 'archive' | 'unarchive' | 'restore' | 'delete' | 'cleanup' | 'promote' | 'demote';
 
 async function postLifecycle(id: string, action: LifecycleAction) {

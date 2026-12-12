@@ -9,6 +9,8 @@ import {
 } from '@bike4mind/common';
 import '@bike4mind/server-utils/lib/settings/registerContributedSettings';
 import { premiumLlmTools } from '@bike4mind/server-utils/premium-generated/premiumLlmTools.generated';
+import { premiumHighRiskTools } from '@bike4mind/server-utils/premium-generated/premiumHighRiskTools.generated';
+import { Logger } from '@bike4mind/observability';
 
 /**
  * Deterministic layer of the Skill Market safety scan. It runs before (and independently of) the
@@ -56,6 +58,40 @@ const LOCAL_RISKY_TOOLS = [
 const toolKey = (name: string): string => name.toLowerCase().replace(/[^a-z0-9]/g, '');
 
 const KNOWN_TOOL_KEYS = new Set<string>([...b4mLLMTools.options, ...Object.keys(premiumLlmTools)].map(toolKey));
+
+const contributedHighRiskTools = new Set<string>();
+
+/**
+ * Adds package-contributed tools to the built-in high-risk list (b4mContributions.highRiskTools,
+ * emitted by generate-premium-glue.mjs). A name outside the known tool catalog is dropped and
+ * returned in `unknown`, since a misspelled entry would otherwise gate nothing; a non-string or
+ * empty entry counts as `invalid`. Re-registering a name, or a built-in one, is a no-op.
+ */
+export function registerHighRiskTools(names: readonly unknown[]): { unknown: string[]; invalid: number } {
+  const unknown: string[] = [];
+  let invalid = 0;
+  for (const name of names) {
+    if (typeof name !== 'string' || name.trim() === '') {
+      invalid++;
+    } else if (!KNOWN_TOOL_KEYS.has(toolKey(name))) {
+      unknown.push(name);
+    } else {
+      contributedHighRiskTools.add(name);
+    }
+  }
+  return { unknown, invalid };
+}
+
+/** @internal Test-only: clears every contributed high-risk tool. */
+export function resetContributedHighRiskTools(): void {
+  contributedHighRiskTools.clear();
+}
+
+const highRiskRegistration = registerHighRiskTools(premiumHighRiskTools);
+if (highRiskRegistration.unknown.length > 0 || highRiskRegistration.invalid > 0) {
+  Logger.warn('Dropped contributed high-risk tools that are not known tool names', highRiskRegistration);
+}
+
 const PROSE_EXTENSIONS = new Set(['md', 'markdown', 'txt', 'json', 'yaml', 'yml', 'csv']);
 
 export type ScanOptions = {
@@ -544,9 +580,9 @@ export function runDeterministicScan(snapshot: ISkillSnapshot, options: ScanOpti
   const allowlist = (options.urlAllowlist ?? []).map(h => h.toLowerCase());
   const { findings, text, folded } = scanText(scannableText(snapshot), allowlist);
 
-  // The admin setting ADDS to the built-in list: a custom tool must never silently drop web_fetch
-  // and the other defaults out of the review gate.
-  const highRiskTools = [...DEFAULT_HIGH_RISK_TOOLS, ...(options.highRiskTools ?? [])];
+  // Contributed tools and the admin setting both ADD to the built-in list: a custom tool must never
+  // silently drop web_fetch and the other defaults out of the review gate.
+  const highRiskTools = [...DEFAULT_HIGH_RISK_TOOLS, ...contributedHighRiskTools, ...(options.highRiskTools ?? [])];
   scanTools(snapshot, text, folded, highRiskTools).forEach(f => findings.push(f));
 
   // Supporting files get the same text rules as the body. A script runs on the importer's machine

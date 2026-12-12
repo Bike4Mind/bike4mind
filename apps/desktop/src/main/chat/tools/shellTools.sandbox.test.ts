@@ -72,6 +72,19 @@ describe('shell approval with the sandbox on', () => {
     expect(on.sandboxed).toBe(true);
   });
 
+  it('contains a shell reading its script from standard input, and asks for it with the sandbox off', async () => {
+    const command = 'bash <<EOF\ngit push --force\nEOF';
+    const off = await shellApproval('bash_execute', { command }, sandboxOff);
+    const on = await shellApproval('bash_execute', { command }, sandboxOn);
+
+    expect(off.reasonCodes).toContain('unfollowable');
+    expect(off).toMatchObject({ askInAuto: true, askInFull: true });
+    expect(on.reasonCodes).toContain('unfollowable');
+    expect(on.sandboxed).toBe(true);
+    expect(on.askInAuto).toBeUndefined();
+    expect(on.askInFull).toBeUndefined();
+  });
+
   it('keeps asking for a command it cannot follow when the sandbox is unavailable', async () => {
     host.sandboxAvailable = false;
     const prompt = await shellApproval('bash_execute', { command: '$CMD' }, sandboxOn);

@@ -81,6 +81,20 @@ const specProjects: readonly SpecProject[] = [
     testMatch: /(?:^|\/)search\.spec\.ts$/,
     auth: './e2e/.auth/search-user.json',
   },
+  // Seeds its chats through the API; one test sends a single cheap prompt, so it keeps the warmup.
+  {
+    name: 'chat-history',
+    setupMatch: /(?:^|\/)chat-history\.setup\.ts$/,
+    testMatch: /(?:^|\/)chat-history\.spec\.ts$/,
+    auth: './e2e/.auth/chat-history-user.json',
+  },
+  // One cheap Haiku prompt per tool; the tools reach live providers (web, weather, Wolfram, FMP).
+  {
+    name: 'chat-tools',
+    setupMatch: /(?:^|\/)chat-tools\.setup\.ts$/,
+    testMatch: /(?:^|\/)chat-tools\.spec\.ts$/,
+    auth: './e2e/.auth/chat-tools-user.json',
+  },
   {
     name: 'data-lake',
     setupMatch: /(?:^|\/)data-lake\.setup\.ts$/,
@@ -92,6 +106,14 @@ const specProjects: readonly SpecProject[] = [
     setupMatch: /(?:^|\/)skills\.setup\.ts$/,
     testMatch: /(?:^|\/)skills\.spec\.ts$/,
     auth: './e2e/.auth/skills-user.json',
+  },
+  // Makes no chat-model call: the publish scan's classifier runs server-side.
+  {
+    name: 'skill-market',
+    setupMatch: /(?:^|\/)skill-market\.setup\.ts$/,
+    testMatch: /(?:^|\/)skill-market\.spec\.ts$/,
+    auth: './e2e/.auth/skill-market-user.json',
+    skipWarmup: true,
   },
   // Makes no model call; seeds its teams through the admin grant endpoint, so no Stripe either.
   // teams-checkout.spec.ts is the Stripe half and self-skips off staging.
@@ -319,6 +341,7 @@ const config = defineConfig({
         /(?:^|\/)admin-approvals\.spec\.ts$/,
         /(?:^|\/)admin-tutorials\.spec\.ts$/,
         /(?:^|\/)oauth-logout\.spec\.ts$/,
+        /(?:^|\/)oauth-authorize\.spec\.ts$/,
         /(?:^|\/)admin-oauth-client-roles\.spec\.ts$/,
       ],
     },

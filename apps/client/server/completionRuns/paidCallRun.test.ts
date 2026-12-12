@@ -1,11 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { CreditHolderType, ForbiddenError, NotFoundError } from '@bike4mind/common';
 
-const { findById, resolveApiKeyBillingOrg, findUserById, resolveActiveOrg } = vi.hoisted(() => ({
+const { findById, resolveApiKeyBillingOrg, findUserById, resolveActiveOrg, recordNonMember } = vi.hoisted(() => ({
   findById: vi.fn(),
   resolveApiKeyBillingOrg: vi.fn(),
   findUserById: vi.fn(),
   resolveActiveOrg: vi.fn(),
+  recordNonMember: vi.fn(),
 }));
 vi.mock('@bike4mind/database/models/billing/CompletionRunModel', () => ({ completionRunRepository: { findById } }));
 vi.mock('@bike4mind/database/models/auth/UserModel', () => ({ userRepository: { findById: findUserById } }));
@@ -14,6 +15,10 @@ vi.mock('@server/billing/apiKeyBillingOrg', async importOriginal => ({
   resolveApiKeyBillingOrg,
 }));
 vi.mock('@bike4mind/server-utils/utils/resolveActiveOrg', () => ({ resolveActiveOrg }));
+vi.mock('@bike4mind/server-utils/utils/orgBillingAudit', async importOriginal => ({
+  ...(await importOriginal<typeof import('@bike4mind/server-utils/utils/orgBillingAudit')>()),
+  recordAdminNonMemberBilling: recordNonMember,
+}));
 
 import { resolvePaidCallRun } from './paidCallRun';
 
@@ -28,6 +33,7 @@ describe('resolvePaidCallRun', () => {
     findById.mockReset();
     findUserById.mockReset();
     resolveActiveOrg.mockReset();
+    recordNonMember.mockReset().mockResolvedValue(undefined);
     resolveApiKeyBillingOrg.mockReset().mockResolvedValue({ kind: 'not_org_billed' });
   });
 
@@ -134,6 +140,21 @@ describe('resolvePaidCallRun', () => {
 
       expect(resolveActiveOrg).toHaveBeenCalledWith({ user: jwtUser }, 'org-2');
       expect(resolved?.billingOrganizationId).toBe('org-2');
+    });
+
+    it('audits an admin naming the organization from the request it arrived on', async () => {
+      const admin = { id: 'u1', isAdmin: true };
+      const req = { user: { id: 'u1' }, headers: { 'user-agent': 'test' }, url: '/api/v1/images' };
+      findById.mockResolvedValueOnce(org2Run).mockResolvedValueOnce(org2Run);
+      findUserById.mockResolvedValue(admin);
+      resolveActiveOrg.mockResolvedValue('org-2');
+
+      await resolvePaidCallRun(req, { runId: RUN_ID, role: 'root' }, 'org-2');
+
+      expect(recordNonMember).toHaveBeenCalledTimes(1);
+      const [audited, orgId] = recordNonMember.mock.calls[0];
+      expect(orgId).toBe('org-2');
+      expect(audited).toMatchObject({ user: admin, headers: req.headers, url: req.url });
     });
 
     it('refuses an organization the caller cannot use with a 403', async () => {

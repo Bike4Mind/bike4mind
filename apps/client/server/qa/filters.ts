@@ -7,6 +7,8 @@ export interface QaFilters {
   tenant?: string;
   env?: string;
   branch: string;
+  /** Exact run trigger, e.g. "Run via Schedule". */
+  trigger?: string;
   /** Runs started at or after `from` and before `to`. */
   from: Date;
   to: Date;
@@ -30,6 +32,7 @@ const QaFiltersQueryObject = z.object({
   tenant: optionalSelect,
   env: optionalSelect,
   branch: z.string().min(1).max(255).default('main'),
+  trigger: optionalSelect,
   // The page sends local-day bounds as instants, so "Today" means the viewer's day.
   from: z.string().datetime({ offset: true }).optional(),
   to: z.string().datetime({ offset: true }).optional(),
@@ -58,12 +61,15 @@ function rangeBounds(q: { from?: string; to?: string; range: '7d' | '30d' }, now
   };
 }
 
-/** The summary spans every product, so it takes no product or tenant. */
-export type QaSummaryFilters = Omit<QaFilters, 'product' | 'tenant'>;
+/**
+ * The summary spans every product, so it takes no product or tenant, and counts scheduled
+ * runs only (SCHEDULED_TRIGGER in ./summary.ts), so it takes no trigger.
+ */
+export type QaSummaryFilters = Omit<QaFilters, 'product' | 'tenant' | 'trigger'>;
 
-const QaSummaryQuerySchema = withRangeChecks(QaFiltersQueryObject.omit({ product: true, tenant: true }));
+const QaSummaryQuerySchema = withRangeChecks(QaFiltersQueryObject.omit({ product: true, tenant: true, trigger: true }));
 
-/** Admin query string to summary filters. Ignores product/tenant; throws ZodError (422) on bad input. */
+/** Admin query string to summary filters. Ignores product/tenant/trigger; throws ZodError (422) on bad input. */
 export function parseQaSummaryFilters(query: Record<string, unknown>, now: Date = new Date()): QaSummaryFilters {
   const q = QaSummaryQuerySchema.parse(query);
   const filters: QaSummaryFilters = { branch: q.branch, ...rangeBounds(q, now) };
@@ -77,5 +83,6 @@ export function parseQaFilters(query: Record<string, unknown>, now: Date = new D
   const filters: QaFilters = { product: q.product, branch: q.branch, ...rangeBounds(q, now) };
   if (q.tenant) filters.tenant = q.tenant;
   if (q.env) filters.env = q.env;
+  if (q.trigger) filters.trigger = q.trigger;
   return filters;
 }

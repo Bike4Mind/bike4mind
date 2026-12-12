@@ -26,7 +26,17 @@ export type GrantPackageRow = IGrantPackageDocument & { redeemedToday: number; u
 
 export type GrantPackageList = PaginatedResponse<GrantPackageRow> & { reasonPolicy: GrantPackageReasonPolicy };
 
-export const fetchGrantPackages = async ({ usage, ...params }: { page?: number; limit?: number; usage?: boolean }) => {
+export type GrantPackageStatusFilter = 'active' | 'inactive' | 'all';
+
+export const fetchGrantPackages = async ({
+  usage,
+  ...params
+}: {
+  page?: number;
+  limit?: number;
+  usage?: boolean;
+  status?: GrantPackageStatusFilter;
+}) => {
   const response = await api.get<GrantPackageList>(BASE, { params: usage ? { ...params, usage: '1' } : params });
   return response.data;
 };
@@ -39,6 +49,10 @@ export const createGrantPackage = async (data: CreateGrantPackageInput & { reaso
 export const updateGrantPackage = async (id: string, data: UpdateGrantPackageInput & { reason?: string }) => {
   const response = await api.patch<IGrantPackageDocument>(`${BASE}/${id}`, data);
   return response.data;
+};
+
+export const deleteGrantPackage = async (id: string, reason: string) => {
+  await api.delete(`${BASE}/${id}`, { data: { reason } });
 };
 
 export type GrantPackageLinkPage<T> = { data: T[]; truncated: boolean };

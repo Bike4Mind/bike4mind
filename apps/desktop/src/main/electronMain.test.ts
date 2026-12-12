@@ -135,6 +135,15 @@ describe('app menu', () => {
       expect(openDocs).toHaveBeenCalledTimes(1);
     });
 
+    it('puts Export approval log after the documentation item, behind a separator, and runs its action', () => {
+      const { template, runAction } = build();
+      const help = submenu(template, 'help');
+      const labels = help.map(entry => entry.label ?? entry.type);
+      expect(labels.slice(0, 3)).toEqual(['Bike4Mind Documentation', 'separator', 'Export approval log\u2026']);
+      click(item(help, 'Export approval log\u2026'));
+      expect(runAction).toHaveBeenCalledWith('export-approval-log');
+    });
+
     it('moves Settings and Quit to File and About to Help off macOS', () => {
       const { template, runAction } = build({ platform: 'win32' });
       expect(template.map(menu => menu.label ?? menu.role)).toEqual(['File', 'Edit', 'View', 'windowMenu', 'help']);

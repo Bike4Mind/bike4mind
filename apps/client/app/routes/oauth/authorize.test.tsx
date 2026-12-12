@@ -228,6 +228,64 @@ describe('OAuthAuthorizePage consent screen', () => {
   });
 });
 
+describe('OAuthAuthorizePage MCP connector parameters', () => {
+  let originalLocation: Location;
+  const ISS = 'https://app.example';
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    searchParams = {
+      client_id: 'https://claude.example/client.json',
+      redirect_uri: REDIRECT,
+      response_type: 'code',
+      state: 'xyz-state',
+      code_challenge: 'chal',
+      code_challenge_method: 'S256',
+      resource: `${ISS}/mcp`,
+    };
+    originalLocation = window.location;
+    Object.defineProperty(window, 'location', {
+      configurable: true,
+      value: { href: '', pathname: '/oauth/authorize', search: '' },
+    });
+  });
+
+  afterEach(() => {
+    Object.defineProperty(window, 'location', { configurable: true, value: originalLocation });
+  });
+
+  it('passes resource through, leaves scope to the server, and returns iss with the code (RFC 9207)', async () => {
+    global.fetch = vi
+      .fn()
+      .mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ code: 'c1', iss: ISS }) });
+
+    renderPage();
+    await waitFor(() => expect(window.location.href).not.toBe(''));
+
+    const body = JSON.parse((global.fetch as unknown as Mock).mock.calls[0][1].body);
+    expect(body.resource).toBe(`${ISS}/mcp`);
+    expect(body.scope).toBeUndefined();
+    const url = new URL(window.location.href);
+    expect(url.searchParams.get('code')).toBe('c1');
+    expect(url.searchParams.get('iss')).toBe(ISS);
+  });
+
+  it('returns iss on a denial too', async () => {
+    global.fetch = vi.fn().mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      json: async () => ({ consent_required: true, client_name: 'Claude', scopes: ['me:read'], iss: ISS }),
+    });
+
+    renderPage();
+    fireEvent.click(await screen.findByTestId('oauth-consent-deny-btn'));
+
+    const url = new URL(window.location.href);
+    expect(url.searchParams.get('error')).toBe('access_denied');
+    expect(url.searchParams.get('iss')).toBe(ISS);
+  });
+});
+
 describe('OAuthAuthorizePage scope label readability', () => {
   beforeEach(() => {
     vi.clearAllMocks();

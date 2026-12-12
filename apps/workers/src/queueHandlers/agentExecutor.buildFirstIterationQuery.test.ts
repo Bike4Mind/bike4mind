@@ -51,7 +51,7 @@ const SCOPE = { $or: [{ userId: 'u1' }, { isGlobalRead: true }] };
 // tools; a surface-scoped profile may carry neither (a surface profile contributed by a mounted package),
 // which is what makes the readability guard necessary.
 const TOOLS_WITH_READER = ['retrieve_knowledge_content', 'search_knowledge_base', 'web_search'];
-const TOOLS_WITHOUT_READER = ['optihashi_solve', 'web_search', 'current_datetime'];
+const TOOLS_WITHOUT_READER = ['fixture_solve', 'web_search', 'current_datetime'];
 
 describe('buildFirstIterationQuery', () => {
   it('returns the base query unchanged when no IDs are forwarded', async () => {

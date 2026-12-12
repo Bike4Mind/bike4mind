@@ -96,9 +96,9 @@ broad opt-in scopes only.
 
 Where a surface both reads state and commissions billable work, give it two scopes,
 not one. A key that only reads is then _structurally_ unable to spend - which is what
-lets an agent hold one. `optihashi:read` / `optihashi:compute` is the reference pair;
-`datalake:read` / `datalake:query` (semantic-search, rlm-answer) is the same split for
-data lakes, and `bob:read` / `bob:run` (site reads, comparisons and re-checks) for Bob.
+lets an agent hold one. `datalake:read` / `datalake:query` (semantic-search, rlm-answer)
+is one such pair for data lakes, and `bob:read` / `bob:run` (site reads, comparisons and
+re-checks) is the same split for Bob.
 
 Keep the suffix honest: the New-Key modal builds its "Read-only" and "Read & write"
 presets from the `:read` and `:write` suffixes, so a spend scope must carry neither,
@@ -188,7 +188,7 @@ Rules:
 rolling out:
 
 ```
-API_KEY_SCOPE_STAGING=optihashi:read,optihashi:compute
+API_KEY_SCOPE_STAGING=hearth:read,hearth:write
 ```
 
 It reaches the API Lambda through `infra/web.ts`, so setting it takes a deploy of the

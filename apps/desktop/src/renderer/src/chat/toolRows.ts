@@ -1,6 +1,7 @@
 import type { ChatToolCall, ChatToolStatus } from '@shared/chat';
+import { CHECKING_BACKGROUND_OUTPUT } from '@shared/agentActivity';
 import { own } from '@shared/ownKeys';
-import { parseDirectoryOutcome, REQUEST_DIRECTORY_TOOL_NAME } from '@shared/directoryRequest';
+import { grantedRowLabel, parseDirectoryOutcome, REQUEST_DIRECTORY_TOOL_NAME } from '@shared/directoryRequest';
 import { MODEL_REQUEST_REFUSED } from '@shared/orchestration';
 import { ASK_USER_TOOL_NAME, parseOutcome, parseQuestions } from '@shared/questions';
 import { WEB_FETCH_TOOL_NAME, hostOf } from '@shared/webSearch';
@@ -173,7 +174,7 @@ const PHRASES: Record<string, ToolPhrases> = {
     didAlone: 'Checked background output',
     toAlone: 'check background output',
     many: n => `Checked background output ${n} times`,
-    active: 'Checking background output...',
+    active: `${CHECKING_BACKGROUND_OUTPUT}...`,
   },
   bash_list: {
     didAlone: 'Listed background processes',
@@ -363,6 +364,30 @@ const PHRASES: Record<string, ToolPhrases> = {
     many: n => `Started ${n} videos`,
     active: 'Starting a video...',
   },
+  production_storyboard: {
+    didAlone: 'Wrote the storyboard',
+    toAlone: 'write the storyboard',
+    many: n => `Wrote the storyboard ${n} times`,
+    active: 'Writing the storyboard...',
+  },
+  production_generate_shot: {
+    didAlone: 'Made a shot',
+    toAlone: 'make a shot',
+    many: n => `Made ${n} shots`,
+    active: 'Making shots...',
+  },
+  production_add_audio: {
+    didAlone: 'Added audio',
+    toAlone: 'add audio',
+    many: n => `Added audio ${n} times`,
+    active: 'Adding audio...',
+  },
+  production_assemble: {
+    didAlone: 'Assembled the cut',
+    toAlone: 'assemble the cut',
+    many: n => `Assembled the cut ${n} times`,
+    active: 'Assembling the cut...',
+  },
 };
 
 /**
@@ -496,7 +521,9 @@ export function toolRowLabel(call: ChatToolCall): string {
 
   if (call.name === REQUEST_DIRECTORY_TOOL_NAME && call.status === 'done') {
     const outcome = parseDirectoryOutcome(call.input.outcome);
-    if (outcome?.status === 'granted') return argument ? `Added ${argument}` : 'Added a folder';
+    if (outcome?.status === 'granted') {
+      return argument ? grantedRowLabel(argument, outcome.linked) : 'Added a folder';
+    }
     if (outcome?.status === 'already') return argument ? `Already shared ${argument}` : 'Folder already shared';
   }
 
@@ -729,4 +756,11 @@ export function groupToolCalls(calls: readonly ChatToolCall[]): ToolCallGroup[] 
 /** Present tense for the status line, when one tool is the thing being waited on. */
 export function activePhrase(name: string): string {
   return phrasesFor(name).active;
+}
+
+/** Whether the row's label wraps instead of cutting at one line: a grant that names its linked locations. */
+export function rowLabelWraps(call: ChatToolCall): boolean {
+  if (call.name !== REQUEST_DIRECTORY_TOOL_NAME || call.status !== 'done') return false;
+  const outcome = parseDirectoryOutcome(call.input.outcome);
+  return outcome?.status === 'granted' && (outcome.linked?.length ?? 0) > 0;
 }

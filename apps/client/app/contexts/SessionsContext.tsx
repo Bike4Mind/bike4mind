@@ -605,6 +605,8 @@ export const SessionsProvider: FC<SessionsProviderProps> = ({ children }) => {
       } catch (err) {
         console.error('Failed to open session:', err);
         toast.error('Failed to open session');
+        // Nothing will load for this id, so a restored pane must not keep its loading state.
+        setSessionLayout({ layoutRestoredOnLoad: false });
         return;
       }
 
@@ -681,8 +683,12 @@ export const SessionsProvider: FC<SessionsProviderProps> = ({ children }) => {
           setWorkBenchHydrated(sessionId, true);
         })
         // A failed fetch leaves the bucket unhydrated on purpose: adds stay refused rather
-        // than persisting a partial list over the real one.
-        .catch(console.error);
+        // than persisting a partial list over the real one. The viewer's restoring state waits on
+        // that hydration, so end it here and let the pane fall back to its normal empty copy.
+        .catch(error => {
+          console.error(error);
+          if (seq === hydrationSeqRef.current) setSessionLayout({ layoutRestoredOnLoad: false });
+        });
     } else if (currentSessionId && knowledgeFieldTrustworthy) {
       // Zero the workbench only when the emptiness is trustworthy (see the flag above): a doc
       // with the field missing is a partial copy - e.g. the session.created fanout payload,

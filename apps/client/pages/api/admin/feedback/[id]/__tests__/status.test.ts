@@ -107,6 +107,20 @@ describe('PATCH /api/admin/feedback/[id]/status', () => {
     );
   });
 
+  it('restarts the escalation ladder when a report is reopened to New, and only then', async () => {
+    stored('Closed');
+    await call({ status: 'New' });
+    const update = mocks.updateOne.mock.calls[0][1];
+    expect(update.$set).toMatchObject({ status: 'New', escalationLevel: 0 });
+    expect(update.$set.assignedAt).toBeInstanceOf(Date);
+    expect(update.$unset).toMatchObject({ lastEscalatedAt: '' });
+
+    mocks.updateOne.mockClear();
+    stored('New');
+    await call({ status: 'Closed', resolution: 'wont_fix' });
+    expect(mocks.updateOne.mock.calls[0][1].$set).not.toHaveProperty('escalationLevel');
+  });
+
   it('restores the original resolution when undoing a reopen', async () => {
     stored('New');
     mocks.findAuditEntry.mockResolvedValue({

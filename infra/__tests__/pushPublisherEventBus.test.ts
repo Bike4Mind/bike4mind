@@ -36,7 +36,7 @@ const linksEventBus = (block: string) => /\blink: \[[^\]]*\beventBus\b[^\]]*\]/.
 // handler publishes a push is covered without editing this file.
 const QUEUE_SUBSCRIBERS = [
   ...readRepo('infra/queues.ts').matchAll(
-    /\.subscribe\(\s*\{\s*handler: '(apps\/workers\/src\/queueHandlers\/\w+)\.\w+'([\s\S]*?)\n\);/g
+    /(?:\.subscribe\(|subscribeUnlessPreview\(\s*isPreviewStage,\s*'\w+',\s*\w+,)\s*\{\s*handler: '(apps\/workers\/src\/queueHandlers\/\w+)\.\w+'([\s\S]*?)\n\);/g
   ),
 ].map(([, handlerModule, block]) => ({ handlerModule: `${handlerModule}.ts`, block }));
 

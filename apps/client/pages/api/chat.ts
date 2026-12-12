@@ -25,6 +25,7 @@ import { projectRepository } from '@bike4mind/database/models/content/ProjectMod
 import { questRepository } from '@bike4mind/database/models/content/QuestModel';
 import { Session, sessionRepository } from '@bike4mind/database/models/auth/SessionModel';
 import { spendFreezeRepository } from '@bike4mind/database/models/billing/SpendFreezeModel';
+import { keySpendMeterDb } from '@bike4mind/server-utils/billing/keySpendMeter';
 import { usageEventRepository } from '@bike4mind/database/models/billing/UsageEventModel';
 import { User } from '@bike4mind/database/models/auth/UserModel';
 import {
@@ -64,6 +65,7 @@ import { premiumLlmTools } from '@bike4mind/server-utils/premium-generated/premi
 import { premiumLlmToolNames } from '@bike4mind/server-utils/premiumLlmToolNames';
 import '@bike4mind/server-utils/navigation/registerContributedViews';
 import { recommendTools, mergeTools } from '@client/app/utils/toolRecommender';
+import { recordAdminNonMemberBilling } from '@bike4mind/server-utils/utils/orgBillingAudit';
 import { resolveActiveOrg } from '@bike4mind/server-utils/utils/resolveActiveOrg';
 import { apiKeyBillingOrgId, resolveRequestBillingOrgId } from '@server/billing/apiKeyBillingOrg';
 import { apiKeyToolsDeniedFor } from '@bike4mind/server-utils/dataLakes/dataLakeScopes';
@@ -74,6 +76,7 @@ import { checkFreeTierDailySpendCap } from '@bike4mind/server-utils/billing/free
 import { assertAiAccessAllowed } from '@bike4mind/server-utils/auth/assertAiAccessAllowed';
 import { spendFreezeSubjectForRequest } from '@bike4mind/server-utils/billing/spendFreezeSubject';
 import { assertSpendNotFrozen } from '@bike4mind/services/creditService';
+import { assertKeyMonthlySpendWithinCap } from '@bike4mind/services/billing/keyMonthlySpendCap';
 import { runWithDeadline, WAIT_TURN_BUDGET_MS, WAIT_TURN_WIND_DOWN_MS } from '@server/utils/waitTurnDeadline';
 import {
   TIMED_OUT_RUN,
@@ -151,9 +154,14 @@ async function handleChat(
   // An org-billed API key is the exception: its org pays whether or not the body names one, the
   // same rule as sseRoute and the v1 routes (resolveRequestBillingOrgId). An org-owned key's
   // service account is on no roster, so resolveActiveOrg's membership check would refuse it.
-  const organizationId = apiKeyBillingOrgId(req.apiKeyInfo)
-    ? ((await resolveRequestBillingOrgId(req, simplifiedRequest.organizationId)) ?? undefined)
-    : await resolveActiveOrg(req, simplifiedRequest.organizationId);
+  let organizationId: string | undefined;
+  if (apiKeyBillingOrgId(req.apiKeyInfo)) {
+    organizationId = (await resolveRequestBillingOrgId(req, simplifiedRequest.organizationId)) ?? undefined;
+  } else {
+    organizationId = await resolveActiveOrg(req, simplifiedRequest.organizationId);
+    // resolveActiveOrg does not audit; record an admin naming a non-member org, as resolveRequestBillingOrgId does.
+    if (organizationId) await recordAdminNonMemberBilling(req, organizationId);
+  }
 
   // An explicit request model wins. Otherwise fall back to the admin default, which on a
   // local-only self-host box may itself need a fallback (see resolveDefaultChatModel), so
@@ -223,6 +231,7 @@ async function handleChat(
   await assertSpendNotFrozen(spendFreezeSubjectForRequest(req, organizationId ?? null), {
     db: { spendFreezes: spendFreezeRepository },
   });
+  await assertKeyMonthlySpendWithinCap(req.apiKeyInfo?.keyId, keySpendMeterDb);
   const dailyAllowance = await checkFreeTierDailySpendCap({
     user: req.user,
     req,

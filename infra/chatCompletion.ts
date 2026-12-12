@@ -12,7 +12,7 @@ import { imageProcessor } from './imageProcessor';
 import { withDirectPathSourceIp } from './listenerRuleConditions';
 import {
   PREVIEW_SHARED_STAGE_TAG,
-  previewStageNumber,
+  sharedPrioritySlot,
   sharedRuleConditions,
   sharedRulePriorities,
 } from './previewSharedChatOrigin';
@@ -131,7 +131,6 @@ const ecsSecretNames = [
   'NPM_TOKEN',
   'SLACK_SIGNING_SECRET',
   'SLACK_CLIENT_SECRET',
-  'SECOPS_ZAP_DISPATCH_TOKEN',
   'SECOPS_ZAP_INGEST_TOKEN',
   'SECOPS_PROWLER_INGEST_TOKEN',
   'SECOPS_ATTACK_SIMULATION_INGEST_TOKEN',
@@ -204,11 +203,11 @@ function originDomainFor(appDomain: string) {
 const originDomain = !$dev && managedAppDomain ? originDomainFor(managedAppDomain) : undefined;
 
 // A load balancer every preview shares instead of creating its own; the stage adds only a target group and
-// host-based rules on its HTTPS listener. Needs the shared certificate's host name. See
-// infra/preview-shared-chat-origin-alb.md.
-const previewNumber = previewStageNumber($app.stage);
+// host-based rules on its HTTPS listener. Needs the shared certificate's host name. A tagged preview shares it
+// only when its tag has a band. See infra/preview-shared-chat-origin-alb.md.
+const prioritySlot = sharedPrioritySlot($app.stage, process.env.PREVIEW_CHAT_SHARED_TAG_BANDS);
 const sharedListenerArn =
-  sharedOriginCertificateArn && originDomain && previewNumber !== undefined
+  sharedOriginCertificateArn && originDomain && prioritySlot !== undefined
     ? process.env.PREVIEW_CHAT_SHARED_LISTENER_ARN || undefined
     : undefined;
 const originDns = sst.aws.dns({ override: true });
@@ -294,7 +293,7 @@ if (originVerifyEnabled) {
   });
 }
 
-function createSharedListenerTarget(listenerArn: string, host: string, prNumber: number) {
+function createSharedListenerTarget(listenerArn: string, host: string, slot: number) {
   const tags = { [PREVIEW_SHARED_STAGE_TAG]: $app.stage };
   const targetGroup = new aws.lb.TargetGroup('ChatCompletionSharedTarget', {
     // Target group names cap at 32 characters, too short for an autoname.
@@ -323,7 +322,7 @@ function createSharedListenerTarget(listenerArn: string, host: string, prNumber:
         natCidrs: cidrs,
       })
     );
-  const priorities = sharedRulePriorities(prNumber);
+  const priorities = sharedRulePriorities(slot);
   const forward = [{ type: 'forward', targetGroupArn: targetGroup.arn }];
   const rules = [
     new aws.lb.ListenerRule('ChatCompletionSharedRuleCloudfront', {
@@ -351,8 +350,8 @@ function createSharedListenerTarget(listenerArn: string, host: string, prNumber:
 }
 
 const sharedListenerTarget =
-  sharedListenerArn && originDomain && previewNumber !== undefined
-    ? createSharedListenerTarget(sharedListenerArn, originDomain, previewNumber)
+  sharedListenerArn && originDomain && prioritySlot !== undefined
+    ? createSharedListenerTarget(sharedListenerArn, originDomain, prioritySlot)
     : undefined;
 
 export const chatCompletion = new sst.aws.Service('ChatCompletion', {

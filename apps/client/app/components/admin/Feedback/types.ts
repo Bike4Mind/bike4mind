@@ -51,6 +51,8 @@ export interface FeedbackFilters {
   createdFrom?: string;
   createdTo?: string;
   comment?: FeedbackCommentFilter;
+  /** Only reports the viewer owns. */
+  mine: boolean;
   sortAscending: boolean;
 }
 
@@ -82,6 +84,8 @@ export interface FeedbackListFilterParams {
   createdFrom?: string;
   createdTo?: string;
   hasComment?: boolean;
+  /** Only reports the requesting admin owns; the server resolves who that is. */
+  mine?: boolean;
   search?: string;
   sort: 'asc' | 'desc';
 }
@@ -132,6 +136,7 @@ export interface UseFeedbackFiltersReturn {
   setCreatedRange: (range: { createdFrom: string | undefined; createdTo: string | undefined }) => void;
   /** Undefined clears the filter back to reports with or without a comment. */
   setComment: (comment: FeedbackCommentFilter | undefined) => void;
+  setMine: (mine: boolean) => void;
   /** Replaces every filter with the defaults plus `view`, and clears the search box. */
   showOnly: (view: Partial<Pick<FeedbackView, 'statusFilters' | 'types' | 'received' | 'userId'>>) => void;
   toggleSortDirection: () => void;

@@ -347,9 +347,10 @@ export function SignedInRailAccount({
           testId="auth-signout-btn"
         />
         <ListDivider />
-        <Box sx={{ px: 1.5, py: 0.75 }}>
-          <RuntimeInfo />
-        </Box>
+        <RuntimeInfo
+          attention={settingsAttention}
+          onOpen={() => void navigate({ to: '/settings', search: { section: 'about' } })}
+        />
       </RailAccountButton>
       {feedbackOpen && <SendFeedbackDialog onClose={() => setFeedbackOpen(false)} />}
     </>

@@ -4,10 +4,26 @@ import { render, screen, fireEvent } from '@testing-library/react';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
 import { getThemeConfig } from '@client/app/utils/themes';
 import ProductAccess from './ProductAccess';
-import { getWorkspaceSurface, OPTI_SURFACE, type IUserDocument } from '@bike4mind/common';
+import type { IUserDocument } from '@bike4mind/common';
+import { IMPLIED_ENTITLEMENTS } from '@bike4mind/server-utils/lib/entitlements/registry';
 
-const KEY = getWorkspaceSurface(OPTI_SURFACE)?.requiredEntitlement;
-if (!KEY) throw new Error('OPTI_SURFACE has no registered requiredEntitlement');
+// The registry key that implies questmaster:pro; the implied-row tests depend on that edge.
+const KEY = [...IMPLIED_ENTITLEMENTS].find(([, implied]) => implied.includes('questmaster:pro'))?.[0];
+if (!KEY) throw new Error('no registry key implies questmaster:pro');
+
+// The product's tag, implication and staff rows ship from its overlay, so supply them here.
+vi.mock('@bike4mind/server-utils/premium-generated/premiumEntitlementGrants.generated', () => {
+  const key = 'example:pro';
+  return {
+    premiumEntitlementGrants: {
+      tagGrants: [
+        { tag: 'opti', entitlements: [key] },
+        { tag: 'questmaster-pro', entitlements: ['questmaster:pro'] },
+      ],
+      impliedEntitlements: [{ ifHeld: key, alsoGrant: ['questmaster:pro'] }],
+    },
+  };
+});
 
 const mockProductAccess = vi.fn();
 

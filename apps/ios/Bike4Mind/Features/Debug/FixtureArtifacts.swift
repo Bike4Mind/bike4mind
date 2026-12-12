@@ -85,7 +85,7 @@
     func artifactsEnabled() async throws -> Bool { true }
 
     func listArtifacts(cursor: String?, limit: Int) async throws -> Page<ArtifactSummary> {
-      Page(items: Self.all.map(\.summary), nextCursor: nil)
+      try await FixtureServices.page(Self.all.map(\.summary), cursor: cursor)
     }
 
     func artifact(id: String) async throws -> Artifact {

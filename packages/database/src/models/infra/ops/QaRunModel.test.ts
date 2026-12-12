@@ -40,7 +40,7 @@ describe('QaRunModel', () => {
     const doc = await QaRun.create({
       ...baseRun,
       tenant: 'tenant-a',
-      suiteSummary: [{ name: 'Notebook', passed: 1, ran: 1, notRun: 0 }],
+      suiteSummary: [{ name: 'Notebook', passed: 1, ran: 1, notRun: 0, skipped: 2 }],
       metrics: [{ kind: 'latency', model: 'model-x', label: 'short-answers', value: 3.1, unit: 's', threshold: 5 }],
     });
     const found = await QaRun.findById(doc._id).lean();
@@ -52,7 +52,7 @@ describe('QaRunModel', () => {
       unit: 's',
       threshold: 5,
     });
-    expect(found?.suiteSummary[0]).toEqual({ name: 'Notebook', passed: 1, ran: 1, notRun: 0 });
+    expect(found?.suiteSummary[0]).toEqual({ name: 'Notebook', passed: 1, ran: 1, notRun: 0, skipped: 2 });
   });
 
   it('rejects a duplicate externalRunId', async () => {

@@ -47,7 +47,6 @@ import { useUser } from '@client/app/contexts/UserContext';
 import { useAiAdvisory, type AiAbuseAdvisoryRow } from '@client/app/hooks/data/aiAdvisory';
 import {
   ACCEPTED_AI_REASON,
-  EMPTY_ADMIN_REASON,
   AdminPermissionAction,
   AiSuggestion,
   ADMIN_REASON_PRESETS,
@@ -55,6 +54,7 @@ import {
   AdminPageHeader,
   BulkActionBar,
   DataTable,
+  EMPTY_ADMIN_REASON,
   EmptyState,
   FilterBar,
   Kbd,
@@ -91,6 +91,7 @@ import {
   type ShadowDetectionRow,
 } from '@client/app/hooks/data/shadowDetections';
 import { ShadowDetectionAssessmentPanel } from './ShadowDetectionAssessmentPanel';
+import { signupCorroborationText } from './signupCorroborationText';
 import { CaseBriefSummary, DetectionCaseBriefSection, caseBriefReason } from './DetectionCaseBrief';
 import { CaseBriefActionButton, CaseBriefActionDialog, caseBriefAccountAction } from './DetectionCaseBriefAction';
 import type { UsersBulkActionOutcome } from './Users/List/UsersBulkActionDialog';
@@ -302,7 +303,13 @@ export const groupByAccount = (
 };
 
 export const formatAccountFacts = (account: ShadowDetectionAccount): string =>
-  [account.signupMethod, account.currentCredits === null ? null : `${account.currentCredits.toLocaleString()} credits`]
+  [
+    account.signupMethod,
+    account.currentCredits === null ? null : `balance ${account.currentCredits.toLocaleString()} credits`,
+    account.activeApiKeys > 0
+      ? `${account.activeApiKeys.toLocaleString()} API ${account.activeApiKeys === 1 ? 'key' : 'keys'}`
+      : null,
+  ]
     .filter((part): part is string => !!part)
     .join(' / ');
 
@@ -390,7 +397,7 @@ const UserLink: React.FC<{ userId: string; testId: string }> = ({ userId, testId
   </Link>
 );
 
-/** An account link with its status, signup method and balance as they are now. */
+/** An account link with its status, signup method, balance and active API key count as they are now. */
 const AccountLine: React.FC<{
   userId: string;
   account: ShadowDetectionAccount | undefined;
@@ -517,6 +524,27 @@ const RULE_TEXT: Record<ShadowDetectionSignalRule, (threshold: string) => string
   atLeast: threshold => `${threshold} or more`,
   below: threshold => `under ${threshold}`,
   atMost: threshold => `${threshold} or less`,
+};
+
+const DetectionSummaryCell: React.FC<{ row: ShadowDetectionRow; brief: DetectionCaseBrief | undefined }> = ({
+  row,
+  brief,
+}) => {
+  const corroboration = signupCorroborationText(row);
+  return (
+    <Stack gap={0.5} sx={{ minWidth: 0 }}>
+      <CaseBriefSummary rowId={row.id} brief={brief} summary={row.summary} />
+      {corroboration && (
+        <Typography
+          level="body-xs"
+          sx={{ color: 'admin.ink', overflowWrap: 'anywhere' }}
+          data-testid={`shadow-detection-corroboration-${row.id}`}
+        >
+          {corroboration}
+        </Typography>
+      )}
+    </Stack>
+  );
 };
 
 /**
@@ -1041,12 +1069,8 @@ const advisorySuggestion = (
 const CAPPED_GROUP_HINT = 'This group was cut to its stored cap, so it cannot be saved as a watch.';
 
 // Choices are keyed by the row they were made for, so "Save and next" starts the next row blank while
-// a reason the admin typed (inside ActionDialog) carries over; see ReasonOrigin for a brief's own text.
+// a reason the admin typed (inside ActionDialog) carries over.
 type RowChoice<T> = { rowId: string; value: T } | null;
-
-// Where the reason draft came from, so only a brief's own text is ever replaced or cleared.
-type ReasonOrigin =
-  { origin: 'empty' } | { origin: 'admin' } | { origin: 'brief'; rowId: string; verdict: ShadowDetectionVerdict };
 
 const VerdictDialog: React.FC<VerdictDialogProps> = ({
   row,
@@ -1064,8 +1088,6 @@ const VerdictDialog: React.FC<VerdictDialogProps> = ({
   const single = useShadowDetectionVerdict();
   const bulk = useShadowDetectionBulkVerdict();
   const brief = context.briefs.get(row.id);
-  // An unreviewed row opens with the brief's recommended verdict and reason; the admin still confirms.
-  const briefPrefill = !row.verdict && !initialVerdict && !initialOverriding ? brief : undefined;
   const [verdictChoice, setVerdictChoice] = useState<RowChoice<ShadowDetectionVerdict | null>>(
     initialVerdict ? { rowId: row.id, value: initialVerdict } : null
   );
@@ -1074,10 +1096,6 @@ const VerdictDialog: React.FC<VerdictDialogProps> = ({
     [row.id, setVerdictChoice]
   );
   const [reasonSeed, setReasonSeed] = useState(initialReason);
-  const [briefVerdictChoice, setBriefVerdictChoice] = useState<RowChoice<ShadowDetectionVerdict>>(null);
-  const [reasonOrigin, setReasonOrigin] = useState<ReasonOrigin>(
-    initialReason ? { origin: 'admin' } : { origin: 'empty' }
-  );
   // Set when the grade comes from the assessment (accept, override or a row shortcut for either), so the
   // request names the assessment and the server records the decision.
   const [aiOriginChoice, setAiOriginChoice] = useState<RowChoice<{ overrideReason?: AiOverrideReason }>>(
@@ -1097,34 +1115,17 @@ const VerdictDialog: React.FC<VerdictDialogProps> = ({
   // The server's explanation of a stale verdict, or null when there is no conflict to show.
   const [conflictChoice, setConflictChoice] = useState<RowChoice<string>>(null);
   const [failureChoice, setFailureChoice] = useState<RowChoice<string>>(null);
+  // Set when the reason is this row's brief, re-seeded after its action; never carried to the next row.
+  const [briefReasonChoice, setBriefReasonChoice] = useState<RowChoice<true>>(null);
   // The verdict this row's single call already recorded, so a retried member batch does not record it twice.
   const [recordedChoice, setRecordedChoice] = useState<RowChoice<ShadowDetectionVerdict>>(null);
   const forRow = <T,>(choice: RowChoice<T>): T | null => (choice?.rowId === row.id ? choice.value : null);
   const verdictTouched = verdictChoice?.rowId === row.id;
-  const seedReason = (next: ReasonOrigin, draft: AdminReasonDraft) => {
-    setReasonOrigin(next);
+  const seedReason = (draft: AdminReasonDraft) => {
     setReasonSeed(draft);
     setFormKey(key => key + 1);
   };
-  // A brief seeds this row only while its recommendation agrees with any verdict the admin picked.
-  const seedableVerdict =
-    briefPrefill?.recommendedVerdict && (!verdictTouched || verdictChoice.value === briefPrefill.recommendedVerdict)
-      ? briefPrefill.recommendedVerdict
-      : null;
-  const seededForThisRow = reasonOrigin.origin === 'brief' && reasonOrigin.rowId === row.id;
-  const seedStale =
-    reasonOrigin.origin === 'brief' &&
-    (!seededForThisRow || (verdictTouched && verdictChoice.value !== reasonOrigin.verdict));
-  // Typed text is never touched. A brief's own text follows the row and the verdict: re-seeded for the
-  // next row's brief, cleared when there is none or the admin grades against it. Late briefs seed too.
-  if (briefPrefill && seedableVerdict && (reasonOrigin.origin === 'empty' || seedStale)) {
-    seedReason({ origin: 'brief', rowId: row.id, verdict: seedableVerdict }, caseBriefReason(briefPrefill));
-    if (!verdictTouched) setBriefVerdictChoice({ rowId: row.id, value: seedableVerdict });
-  } else if (seedStale) {
-    seedReason({ origin: 'empty' }, EMPTY_ADMIN_REASON);
-  }
-  // The brief's verdict stays picked once seeded, even after the admin rewrites the reason.
-  const verdict = verdictTouched ? verdictChoice.value : forRow(briefVerdictChoice);
+  const verdict = verdictTouched ? verdictChoice.value : null;
   const conflict = forRow(conflictChoice);
   const snapshotFor = (target: ShadowDetectionRow) => ({
     rowId: target.id,
@@ -1144,9 +1145,7 @@ const VerdictDialog: React.FC<VerdictDialogProps> = ({
   const briefActedOn = new Set(briefAction?.userIds ?? []);
   const briefCascade = cascade.filter(target => briefActedOn.has(soleAccount(target) ?? ''));
   const cascadeRows = forRow(briefFollowUpChoice) ? briefCascade : cascade;
-  // Unticked while the verdict is only the brief's seed: the brief does not vouch for every direct member.
-  const applyCascade =
-    verdict === 'confirmed_abuse' && cascadeRows.length > 0 && (forRow(applyCascadeChoice) ?? verdictTouched);
+  const applyCascade = verdict === 'confirmed_abuse' && cascadeRows.length > 0 && (forRow(applyCascadeChoice) ?? true);
   const alsoGraded = [...(applyRelated ? related : []), ...(applyCascade ? cascadeRows : [])];
   const title = row.verdict ? 'View review' : 'Review evidence';
   const pending = single.isPending || bulk.isPending;
@@ -1239,9 +1238,13 @@ const VerdictDialog: React.FC<VerdictDialogProps> = ({
         ? 'No account was changed, so no detection was graded.'
         : `The accounts were updated, but ${notGraded === 1 ? '1 detection was' : `${notGraded} detections were`} not graded confirmed abuse. Record the verdict here.`,
     });
-    // Picked so Record grades what the brief action meant to, against the refreshed revisions.
+    // Picked with the action's reason so Record grades what it meant to, against the refreshed revisions.
     setBriefFollowUpChoice({ rowId: row.id, value: true });
     pickVerdict('confirmed_abuse');
+    if (brief) {
+      seedReason(caseBriefReason(brief));
+      setBriefReasonChoice({ rowId: row.id, value: true });
+    }
   };
 
   return (
@@ -1265,7 +1268,6 @@ const VerdictDialog: React.FC<VerdictDialogProps> = ({
         reasonPresets={ADMIN_REASON_PRESETS.shadowDetectionVerdict}
         initialReason={reasonSeed}
         formKey={formKey}
-        onReasonEdit={() => setReasonOrigin({ origin: 'admin' })}
         reasonMaxRows={brief ? 6 : undefined}
         confirmLabel={verdict ? `Record ${VERDICT_DISPLAY[verdict].label.toLowerCase()}` : 'Record verdict'}
         blockedReason={verdict ? null : 'Pick a verdict (keys 1-4).'}
@@ -1278,7 +1280,9 @@ const VerdictDialog: React.FC<VerdictDialogProps> = ({
             label: 'Save and next',
             onConfirm: async reason => {
               const graded = await record(reason);
-              if (graded) onNext(graded);
+              if (!graded) return;
+              if (forRow(briefReasonChoice)) seedReason(EMPTY_ADMIN_REASON);
+              onNext(graded);
             },
           }
         }
@@ -1410,15 +1414,11 @@ const VerdictDialog: React.FC<VerdictDialogProps> = ({
             slotProps={{ input: { 'data-testid': 'shadow-detection-apply-campaign-checkbox' } }}
           />
         )}
-        {verdict === 'confirmed_abuse' &&
-          briefAction &&
-          briefCascade.length > 0 &&
-          !applyCascade &&
-          forRow(applyCascadeChoice) === null && (
-            <Typography level="body-xs" sx={muted} data-testid="shadow-detection-brief-cascade-note">
-              {`The case brief action still grades the ${countOf(briefCascade.length, 'detection')} of the members it acts on; tick and untick the box above to leave them out.`}
-            </Typography>
-          )}
+        {briefAction && briefCascade.length > 0 && !applyCascade && forRow(applyCascadeChoice) !== false && (
+          <Typography level="body-xs" sx={muted} data-testid="shadow-detection-brief-cascade-note">
+            {`The case brief action also grades the ${countOf(briefCascade.length, 'detection')} of the members it acts on. To leave them out, pick Confirmed abuse and untick the campaign box.`}
+          </Typography>
+        )}
         {!brief && <AbuseNextStep userIds={row.userIds} />}
         <SignalList row={row} />
         {!SELF_ASSESSED_SHADOW_DETECTORS.includes(row.detector) && (
@@ -1428,7 +1428,7 @@ const VerdictDialog: React.FC<VerdictDialogProps> = ({
             onAccept={proposed => {
               pickVerdict(proposed);
               setAiOriginChoice({ rowId: row.id, value: {} });
-              seedReason({ origin: 'admin' }, ACCEPTED_AI_REASON);
+              seedReason(ACCEPTED_AI_REASON);
             }}
             onOverride={overrideReason => {
               setVerdictChoice({ rowId: row.id, value: null });
@@ -1687,7 +1687,7 @@ export const ShadowDetectionsTab: React.FC = () => {
       id: 'summary',
       label: 'Summary',
       wrap: true,
-      render: row => <CaseBriefSummary rowId={row.id} brief={context.briefs.get(row.id)} summary={row.summary} />,
+      render: row => <DetectionSummaryCell row={row} brief={context.briefs.get(row.id)} />,
     },
     {
       id: 'wouldAction',

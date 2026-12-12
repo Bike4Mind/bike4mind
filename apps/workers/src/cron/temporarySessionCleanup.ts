@@ -1,4 +1,11 @@
-import { chargedBytes, FabFileSourceType, storageOwnerOf, TEMPORARY_SESSION_RETENTION_DAYS } from '@bike4mind/common';
+import {
+  chargedBytes,
+  FabFileSourceType,
+  storageOwnerOf,
+  TEMPORARY_SESSION_CLOSE_GRACE_HOURS,
+  TEMPORARY_SESSION_IDLE_HOURS,
+  TEMPORARY_SESSION_RETENTION_DAYS,
+} from '@bike4mind/common';
 import {
   Artifact,
   ArtifactContent,
@@ -26,15 +33,19 @@ import { getFilesStorage } from '@bike4mind/server-utils/utils/storage/index';
 import { runGeneratedMediaPurge } from '@bike4mind/server-utils/sessions/purgeDeletedNotebookMedia';
 import { retireInstallsOfDeletedArtifacts } from '@bike4mind/server-utils/installedApps/installedAppAdapters';
 
-const DAY_MS = 86_400_000;
+const HOUR_MS = 3_600_000;
+const DAY_MS = 24 * HOUR_MS;
 export const TEMPORARY_SESSION_CLEANUP_BATCH = 50;
 
 type CleanupOptions = { now?: Date; deadline?: number; logger?: Logger };
 
 /**
- * Hard-deletes temporary sessions (see b4m-core/common/src/sessionRetention.ts) created more than
- * TEMPORARY_SESSION_RETENTION_DAYS ago, with their messages, uploaded attachments and generated media.
- * Expiry runs from creation, not last activity, so a chat is never kept past 30 days by being reused.
+ * Hard-deletes temporary sessions (see b4m-core/common/src/sessionRetention.ts) with their messages,
+ * uploaded attachments and generated media: a user's TEMPORARY_SESSION_CLOSE_GRACE_HOURS after it is
+ * closed (the web client's DELETE has soft-deleted it) or TEMPORARY_SESSION_IDLE_HOURS after its last
+ * activity, and the admin assistant's and the no-close channels' TEMPORARY_SESSION_RETENTION_DAYS
+ * after creation, so reuse never keeps one past that. Pages through batches until the deadline,
+ * skipping a session it could not erase this run, so stuck sessions never starve newer ones.
  * Tool-generated files (linked by `sourceMetadata.sessionId`) and artifacts (linked by
  * `Artifact.sessionId`) go with it. A legal hold on the session, or on any of its messages or files,
  * keeps the whole session; the sweep skips it. AdminAuditLog rows are a separate collection and are
@@ -46,17 +57,30 @@ export async function cleanupExpiredTemporarySessions({
   deadline = Date.now() + 60_000,
   logger = Logger.globalInstance,
 }: CleanupOptions = {}): Promise<{ deleted: number; failed: number }> {
-  const cutoff = new Date(now.getTime() - TEMPORARY_SESSION_RETENTION_DAYS * DAY_MS);
-  const ids = await sessionRepository.findExpiredTemporarySessionIds(cutoff, TEMPORARY_SESSION_CLEANUP_BATCH);
+  const cutoffs = {
+    createdBefore: new Date(now.getTime() - TEMPORARY_SESSION_RETENTION_DAYS * DAY_MS),
+    idleBefore: new Date(now.getTime() - TEMPORARY_SESSION_IDLE_HOURS * HOUR_MS),
+    closedBefore: new Date(now.getTime() - TEMPORARY_SESSION_CLOSE_GRACE_HOURS * HOUR_MS),
+  };
+  const kept: string[] = [];
   let deleted = 0;
   let failed = 0;
-  for (const id of ids) {
-    if (Date.now() >= deadline) break;
-    try {
-      if (await deleteTemporarySession(id, { deadline, logger })) deleted++;
-    } catch (error) {
-      failed++;
-      logger.error('Temporary session cleanup failed', { sessionId: id, error });
+  while (Date.now() < deadline) {
+    const ids = await sessionRepository.findExpiredTemporarySessionIds(
+      { ...cutoffs, excludeIds: kept },
+      TEMPORARY_SESSION_CLEANUP_BATCH
+    );
+    if (ids.length === 0) break;
+    for (const id of ids) {
+      if (Date.now() >= deadline) break;
+      try {
+        if (await deleteTemporarySession(id, { deadline, logger })) deleted++;
+        else kept.push(id);
+      } catch (error) {
+        failed++;
+        kept.push(id);
+        logger.error('Temporary session cleanup failed', { sessionId: id, error });
+      }
     }
   }
   return { deleted, failed };
@@ -73,12 +97,16 @@ async function deleteTemporarySession(id: string, { deadline, logger }: { deadli
     return false;
   }
 
-  const attachments = await FabFile.find({ sessionId: id, userId: session.userId });
+  // Closing soft-deletes the owner's attachments (sessionService.deleteSession), so tombstones are
+  // read too: their stored objects and chunks are still there.
+  const attachments = await FabFile.find({ sessionId: id, userId: session.userId }).setOptions({
+    includeDeleted: true,
+  });
   const generated = await FabFile.find({
     sourceType: FabFileSourceType.TOOL_GENERATED,
     'sourceMetadata.sessionId': id,
     userId: session.userId,
-  });
+  }).setOptions({ includeDeleted: true });
   // Generated files go first: a live one keeps its media key retained, which would stall the purge below.
   for (const file of [...generated, ...attachments]) await deleteAttachment(file, logger);
 
@@ -141,6 +169,8 @@ async function deleteSessionArtifacts(sessionId: string) {
 }
 
 async function deleteAttachment(file: InstanceType<typeof FabFile>, logger: Logger) {
+  // A tombstone's bytes were debited when it was soft-deleted.
+  const alreadyDebited = Boolean(file.deletedAt);
   const result = await withTransaction(async transaction => {
     const deleted = await fabFilesService.deleteAuthorizedFabFile(file, {
       db: {
@@ -157,11 +187,13 @@ async function deleteAttachment(file: InstanceType<typeof FabFile>, logger: Logg
       logger,
     });
     if (deleted.action !== 'deleted') throw new Error('Temporary session attachment delete did not complete');
-    await fabFilesService.adjustOwnerStorage(
-      { users: userRepository, organizations: organizationRepository },
-      storageOwnerOf(file),
-      -chargedBytes(file)
-    );
+    if (!alreadyDebited) {
+      await fabFilesService.adjustOwnerStorage(
+        { users: userRepository, organizations: organizationRepository },
+        storageOwnerOf(file),
+        -chargedBytes(file)
+      );
+    }
     return deleted;
   });
   if (result.references) {

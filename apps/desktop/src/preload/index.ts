@@ -15,6 +15,7 @@ import type {
   ChatImageAction,
   ChatImageRef,
   OrchestratorLabel,
+  SandboxNetworkListScope,
   StartSpawnSuggestionRequest,
   StartSideChatRequest,
   UpdateProjectRequest,
@@ -146,9 +147,11 @@ const api: DesktopApi = {
     renders: ref => ipcRenderer.invoke(IPC_CHANNELS.productionsRenders, ref),
     render: request => ipcRenderer.invoke(IPC_CHANNELS.productionsRender, request),
     media: ref => ipcRenderer.invoke(IPC_CHANNELS.productionsMedia, ref),
+    reveal: ref => ipcRenderer.invoke(IPC_CHANNELS.productionsReveal, ref),
     updateBrief: request => ipcRenderer.invoke(IPC_CHANNELS.productionsUpdateBrief, request),
     updateBrandKit: request => ipcRenderer.invoke(IPC_CHANNELS.productionsUpdateBrandKit, request),
     libraryImages: request => ipcRenderer.invoke(IPC_CHANNELS.productionsLibraryImages, request),
+    uploadImage: () => ipcRenderer.invoke(IPC_CHANNELS.productionsUploadImage),
     image: ref => ipcRenderer.invoke(IPC_CHANNELS.productionsImage, ref),
     editor: ref => ipcRenderer.invoke(IPC_CHANNELS.productionsEditor, ref),
     saveTimeline: request => ipcRenderer.invoke(IPC_CHANNELS.productionsSaveTimeline, request),
@@ -353,6 +356,12 @@ const api: DesktopApi = {
     setTurnExtensions: (extensions: number) => ipcRenderer.invoke(IPC_CHANNELS.chatSetTurnExtensions, extensions),
     getShellSandbox: () => ipcRenderer.invoke(IPC_CHANNELS.chatGetShellSandbox),
     setShellSandbox: (enabled: boolean | null) => ipcRenderer.invoke(IPC_CHANNELS.chatSetShellSandbox, enabled),
+    getSandboxNetwork: () => ipcRenderer.invoke(IPC_CHANNELS.chatGetSandboxNetwork),
+    setSandboxNetwork: (enabled: boolean | null) => ipcRenderer.invoke(IPC_CHANNELS.chatSetSandboxNetwork, enabled),
+    addSandboxHost: (scope: SandboxNetworkListScope, host: string, project?: string) =>
+      ipcRenderer.invoke(IPC_CHANNELS.chatAddSandboxHost, scope, host, project),
+    removeSandboxHost: (scope: SandboxNetworkListScope, host: string, project?: string) =>
+      ipcRenderer.invoke(IPC_CHANNELS.chatRemoveSandboxHost, scope, host, project),
     getModelSettings: (modelId: string) => ipcRenderer.invoke(IPC_CHANNELS.chatGetModelSettings, modelId),
     getUnsupportedModelSettings: (modelId: string) =>
       ipcRenderer.invoke(IPC_CHANNELS.chatGetUnsupportedModelSettings, modelId),
@@ -612,6 +621,8 @@ const api: DesktopApi = {
     setRules: (scope, lists) => ipcRenderer.invoke(IPC_CHANNELS.permissionsSetRules, scope, lists),
     setSharing: (share: boolean) => ipcRenderer.invoke(IPC_CHANNELS.permissionsSetSharing, share),
     exportApprovalSummary: () => ipcRenderer.invoke(IPC_CHANNELS.permissionsExportApprovalSummary),
+    previewApprovalLogExport: options => ipcRenderer.invoke(IPC_CHANNELS.permissionsApprovalLogExportPreview, options),
+    saveApprovalLogExport: options => ipcRenderer.invoke(IPC_CHANNELS.permissionsApprovalLogExportSave, options),
   },
   capabilities: {
     getState: () => ipcRenderer.invoke(IPC_CHANNELS.capabilitiesGetState),

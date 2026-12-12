@@ -114,7 +114,7 @@ curl -X POST https://app.bike4mind.com/api/ai/v1/completions \
       },
       {
         "role": "user",
-        "content": "Explain quantum computing"
+        "content": "Explain photosynthesis"
       }
     ]
   }'

@@ -283,6 +283,15 @@ const nextConfig = {
         source: '/.well-known/jwks.json',
         destination: '/api/oauth/jwks',
       },
+      // MCP connector sign-in: RFC 8414 authorization-server and RFC 9728 protected-resource metadata
+      {
+        source: '/.well-known/oauth-authorization-server',
+        destination: '/api/oauth/authorization-server',
+      },
+      {
+        source: '/.well-known/oauth-protected-resource/mcp',
+        destination: '/api/oauth/protected-resource',
+      },
       // Digital Asset Links: verifies the Android app's https sign-in redirect as an App Link
       {
         source: '/.well-known/assetlinks.json',

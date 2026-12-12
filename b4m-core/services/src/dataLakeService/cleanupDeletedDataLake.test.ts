@@ -44,6 +44,9 @@ const makeDb = (fileIds: string[] = ['f1', 'f2']) => {
     lakeConfigUndoClaims: {
       deleteForLake: vi.fn(async () => 0),
     },
+    lakeDigestSubscriptions: {
+      deleteAllForLake: vi.fn(async () => 0),
+    },
     batches: {
       find: vi.fn(async () => [] as never),
       delete: vi.fn(async () => {}),
@@ -410,6 +413,23 @@ describe('cleanupDeletedDataLake', () => {
 
     expect(db.lakeConfigUndoClaims.deleteForLake).toHaveBeenCalledWith('lake-1');
     expect(order).toEqual(['undoClaims', 'lake']);
+  });
+
+  it("cascade-drops the lake's digest subscriptions, before the lake record itself", async () => {
+    const db = makeDb();
+    const order: string[] = [];
+    db.lakeDigestSubscriptions.deleteAllForLake = vi.fn(async () => {
+      order.push('digestSubscriptions');
+      return 0;
+    });
+    db.dataLakes.delete = vi.fn(async () => {
+      order.push('lake');
+    });
+
+    await cleanupDeletedDataLake(ADMIN, 'lake-1', { db });
+
+    expect(db.lakeDigestSubscriptions.deleteAllForLake).toHaveBeenCalledWith('lake-1');
+    expect(order).toEqual(['digestSubscriptions', 'lake']);
   });
 
   it("sweeps each destroyed document's findings GLOBALLY, so a co-tagged lake keeps no excerpt of it", async () => {

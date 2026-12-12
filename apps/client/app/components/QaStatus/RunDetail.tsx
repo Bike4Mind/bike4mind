@@ -7,6 +7,21 @@ import RunTests from './RunTests';
 
 const TRACE_HINT = 'npx playwright show-trace trace.zip';
 
+type SuiteSummary = QaRunDetail['run']['suiteSummary'][number];
+
+/** Skipped and not-run tests are not passes, so a spec with only those is never green. */
+export function suiteChip(s: SuiteSummary): { color: 'success' | 'danger' | 'warning' | 'neutral'; label: string } {
+  const skipped = s.skipped ?? 0;
+  const notes = [
+    ...(skipped > 0 ? [`${skipped} skipped`] : []),
+    ...(s.notRun > 0 ? [`${s.notRun} did not run`] : []),
+  ].join(', ');
+  const label =
+    s.ran === 0 && notes ? `${s.name}: ${notes}` : `${s.name} ${s.passed}/${s.ran}${notes ? `, ${notes}` : ''}`;
+  const color = s.passed < s.ran ? 'danger' : s.notRun > 0 ? 'warning' : s.ran === 0 ? 'neutral' : 'success';
+  return { color, label };
+}
+
 const Media: FC<{ media: QaMediaView; compact: boolean }> = ({ media, compact }) => {
   const testId = `qa-media-${media.kind}`;
   if (media.state !== 'ok' || !media.url) {
@@ -151,17 +166,14 @@ const RunDetail: FC<Props> = ({ detail, onOpenTest, onOpenRun, compact = false }
       )}
       {run.suiteSummary.length > 0 && (
         <Stack data-testid="qa-run-suites" direction="row" spacing={1} flexWrap="wrap" useFlexGap>
-          {run.suiteSummary.map(s => (
-            <Chip
-              key={s.name}
-              size="sm"
-              variant="soft"
-              color={s.passed === s.ran && s.notRun === 0 ? 'success' : 'danger'}
-            >
-              {s.name} {s.passed}/{s.ran}
-              {s.notRun > 0 ? ` (${s.notRun} did not run)` : ''}
-            </Chip>
-          ))}
+          {run.suiteSummary.map(s => {
+            const chip = suiteChip(s);
+            return (
+              <Chip key={s.name} data-testid="qa-run-suite-chip" size="sm" variant="soft" color={chip.color}>
+                {chip.label}
+              </Chip>
+            );
+          })}
         </Stack>
       )}
       {run.source === 'slack-backfill' && (

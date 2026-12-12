@@ -13,6 +13,7 @@ import mongoose from 'mongoose';
 import { reviseFeedbackText, saveFeedbackOrRollbackText, writeFeedbackText } from '@server/utils/feedbackText';
 import { resolveFeedbackOrganization } from '@server/utils/feedbackOrganization';
 import { isDuplicateKeyError } from '@bike4mind/server-utils/utils/isDuplicateKeyError';
+import { routeNewFeedback } from '@bike4mind/server-utils/utils/feedbackOwnerRouting';
 import { hydrateFeedbackText } from '@server/utils/redactedFeedback';
 
 /**
@@ -166,6 +167,8 @@ export async function routeHelpCommentToFeedback({
     await reviseRoutedComment({ feedbackId: winner._id, userId, content, contentTruncated, helpContext, logger });
     return;
   }
+
+  await routeNewFeedback(String(feedbackId));
 
   // A verdict that changed while this insert was in flight had no report to land on - the sync is
   // update-only, by design - so it matched nothing and was dropped. Re-applying it here is what

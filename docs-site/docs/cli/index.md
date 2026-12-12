@@ -142,7 +142,7 @@ On first run, you'll authenticate with your Bike4Mind account via OAuth, and you
 > How do I implement rate limiting in Express.js?
 
 # Research topics
-> Deep research on quantum computing applications
+> Deep research on artificial photosynthesis applications
 
 # Manage sessions
 /sessions        # List all saved sessions

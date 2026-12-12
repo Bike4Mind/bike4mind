@@ -1,5 +1,11 @@
 # @bike4mind/infra
 
+## 8.4.0
+
+### Minor Changes
+
+- [#9401](https://github.com/Bike4Mind/bike4mind/pull/9401) [`55c734d`](https://github.com/Bike4Mind/bike4mind/commit/55c734d5d44eb9d382a26be141ed0e1d0b9b7a07) Thanks [@onoya](https://github.com/onoya)! - installed-app records, bundles and org policy
+
 ## 8.3.0
 
 ### Minor Changes
@@ -348,6 +354,6 @@
 
 - pin fab-file chunk/vectorize SQS subscribers to batch size 1
 
-- namespace external instance-service env/secrets under OPTIHASHI_*
+- namespace external instance-service env/secrets under a dedicated prefix
 
 - pin single-record SQS subscribers to batch size 1

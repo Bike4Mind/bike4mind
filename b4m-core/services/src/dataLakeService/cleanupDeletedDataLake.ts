@@ -10,6 +10,7 @@ import type {
   ILakeMembershipDecisionRepository,
   ILakeConfigSnapshotRepository,
   ILakeConfigUndoClaimRepository,
+  ILakeDigestSubscriptionRepository,
   ILakeSkippedFileRepository,
   IDataLakeRepository,
   IDataLakeBatchRepository,
@@ -54,6 +55,8 @@ interface CleanupDeletedDataLakeAdapters {
     lakeConfigSnapshots?: Pick<ILakeConfigSnapshotRepository, 'deleteForLake'>;
     /** Optional like the rows above: the undo claims are lake-scoped ids with no user data. */
     lakeConfigUndoClaims?: Pick<ILakeConfigUndoClaimRepository, 'deleteForLake'>;
+    /** Optional like the rows above: digest subscriptions are keyed on the lake id and mean nothing once it is gone. */
+    lakeDigestSubscriptions?: Pick<ILakeDigestSubscriptionRepository, 'deleteAllForLake'>;
     /**
      * Optional for the same reason again: research configs and their run history (#1682) are
      * lake-scoped, and a host that never wired the producer has no rows to sweep.
@@ -459,6 +462,9 @@ export const cleanupDeletedDataLake = async (
 
   // 4j. And the undo claims, which have no use once the lake's History is gone. Idempotent.
   await db.lakeConfigUndoClaims?.deleteForLake(dataLakeId);
+
+  // 4k. And the digest subscriptions, so no email names a lake that no longer exists. Idempotent.
+  await db.lakeDigestSubscriptions?.deleteAllForLake(dataLakeId);
 
   // 5. Delete the lake record last, so a mid-sweep failure leaves it recoverable/re-runnable.
   await db.dataLakes.delete(dataLakeId);

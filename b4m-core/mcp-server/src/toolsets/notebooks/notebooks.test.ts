@@ -107,6 +107,16 @@ describe('notebooks toolset', () => {
     expect(resultText(broke)).toMatch(/Not enough credits/);
   });
 
+  it('search_notebooks shows the server reason when the key is at its monthly spend cap', async () => {
+    const error = 'API key "k" has reached its monthly spend cap of 5 credits.';
+    const transport = mockTransport(async () => json(422, { error, errorCode: 'spend_cap_exceeded' }));
+    const client = await connectClient(makeCtx({ transport }));
+    const res = await client.callTool({ name: 'search_notebooks', arguments: { query: 'x' } });
+    expect(res.isError).toBe(true);
+    expect(resultText(res)).toContain(error);
+    expect(resultText(res)).not.toMatch(/Try again shortly/);
+  });
+
   it('read_notebook sends order=desc, keeps upstream order and returns next_cursor unchanged', async () => {
     const transport = mockTransport(async () =>
       json(200, { data: [quest('q2', 'new'), quest('q1', 'old')], next_cursor: 'older' })

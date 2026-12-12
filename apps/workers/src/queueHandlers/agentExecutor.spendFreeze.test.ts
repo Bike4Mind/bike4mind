@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { spendFrozenError, type ISpendFreeze } from '@bike4mind/common';
+import { monthlySpendPeriod, spendFrozenError, type ISpendFreeze } from '@bike4mind/common';
 import { createSpendFreezeDenialReader } from './agentExecutor.spendFreeze';
 
 const frozen = (scopeType: ISpendFreeze['scopeType']) =>
@@ -54,5 +54,66 @@ describe('createSpendFreezeDenialReader', () => {
     });
 
     await expect(createSpendFreezeDenialReader({ userId: 'user-1' }, deps)()).rejects.toThrow('connection reset');
+  });
+});
+
+describe('createSpendFreezeDenialReader monthly key spend cap', () => {
+  const keySpendWith = (monthlySpendCap: number | undefined, spent: number) => ({
+    userApiKeys: {
+      findSpendState: vi.fn(async () => ({
+        name: 'agent key',
+        userId: 'user-1',
+        monthlySpendCap,
+        monthSpend: { period: monthlySpendPeriod(new Date()), credits: spent },
+      })),
+      incrementSpend: vi.fn(async () => undefined),
+    },
+    oauthGrants: { findSpendState: vi.fn(async () => null), incrementMonthlySpend: vi.fn(async () => undefined) },
+  });
+  const run = { userId: 'user-1', apiKeyId: 'key-1' };
+
+  it('returns the cap message when the run key is at its cap', async () => {
+    const deps = { ...makeDeps(), keySpend: keySpendWith(1_000, 1_000) };
+
+    const message = await createSpendFreezeDenialReader(run, deps)();
+
+    expect(message).toContain('monthly spend cap of 1,000 credits');
+    expect(deps.keySpend.userApiKeys.findSpendState).toHaveBeenCalledWith('key-1');
+  });
+
+  it('returns null for a key under its cap', async () => {
+    const deps = { ...makeDeps(), keySpend: keySpendWith(1_000, 999) };
+    await expect(createSpendFreezeDenialReader(run, deps)()).resolves.toBeNull();
+  });
+
+  it('returns null for a key with no cap, however much it has spent', async () => {
+    const deps = { ...makeDeps(), keySpend: keySpendWith(undefined, 9_999_999) };
+    await expect(createSpendFreezeDenialReader(run, deps)()).resolves.toBeNull();
+  });
+
+  it('returns null when no meter is wired', async () => {
+    await expect(createSpendFreezeDenialReader(run, makeDeps())()).resolves.toBeNull();
+  });
+
+  it('does not consult the meter for a run with no API key', async () => {
+    const deps = { ...makeDeps(), keySpend: keySpendWith(1, 1) };
+    await expect(createSpendFreezeDenialReader({ userId: 'user-1' }, deps)()).resolves.toBeNull();
+    expect(deps.keySpend.userApiKeys.findSpendState).not.toHaveBeenCalled();
+  });
+
+  it('lets a freeze win over the cap', async () => {
+    const deps = {
+      ...makeDeps({ findActiveForSubject: async () => frozen('User') }),
+      keySpend: keySpendWith(1_000, 1_000),
+    };
+
+    await expect(createSpendFreezeDenialReader(run, deps)()).resolves.toBe(spendFrozenError(frozen('User')).message);
+  });
+
+  it('propagates a failed meter read', async () => {
+    const deps = { ...makeDeps(), keySpend: keySpendWith(1_000, 0) };
+    deps.keySpend.userApiKeys.findSpendState.mockRejectedValueOnce(new Error('connection reset'));
+
+    await expect(createSpendFreezeDenialReader(run, deps)()).rejects.toThrow('connection reset');
   });
 });

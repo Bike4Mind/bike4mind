@@ -5,6 +5,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ChatToolCall } from '@shared/chat';
 import type { PendingDecision } from '@shared/pendingDecisions';
 import { agentFixture, createThemedMount, el, query } from '../testUtils';
+import { OFFICE_SCENE } from '../office/officeScene';
+import { TAVERN_SCENE } from '../tavern/tavernScene';
+import { resolveDialogue } from './dialogueTokens';
 import { SceneDialogue } from './SceneDialogue';
 import { inSceneDialogue } from './dialogue';
 
@@ -34,7 +37,7 @@ const approval = (sessionId: string, id: string, extra: Partial<ChatToolCall> = 
   collectsSecrets: false,
 });
 
-const render = (frontKey?: string, focusRequest?: number) =>
+const render = (frontKey?: string, focusRequest?: number, look = resolveDialogue(TAVERN_SCENE, 'dark')) =>
   themed.render(
     <SceneDialogue
       agents={[agentFixture('a', 'needs-you'), agentFixture('b', 'needs-you')]}
@@ -44,7 +47,7 @@ const render = (frontKey?: string, focusRequest?: number) =>
       onFrontChange={onFrontChange}
       onOpenDetails={onOpenDetails}
       focusRequest={focusRequest}
-      look="wood"
+      look={look}
     />
   );
 
@@ -75,6 +78,22 @@ describe('SceneDialogue', () => {
     decisions.byId = new Map();
     await render();
     expect(query('scene-dialogue')).toBeNull();
+  });
+
+  it("draws the name in the scene's own font and colour, not the Tavern's serif", async () => {
+    const office = resolveDialogue(OFFICE_SCENE, 'dark');
+    await render(undefined, undefined, office);
+    const name = getComputedStyle(el('scene-dialogue-name'));
+    expect(name.fontFamily).toContain('system-ui');
+    expect(name.fontFamily).not.toContain('Georgia');
+    expect(name.color).toBe('rgb(232, 239, 216)');
+    expect(getComputedStyle(el('scene-dialogue')).backgroundColor).toBe('rgb(34, 45, 42)');
+  });
+
+  it('keeps the Tavern serif and wood for the Tavern', async () => {
+    await render();
+    expect(getComputedStyle(el('scene-dialogue-name')).fontFamily).toContain('Georgia');
+    expect(getComputedStyle(el('scene-dialogue-name')).color).toBe('rgb(255, 217, 138)');
   });
 
   it('shows the front request with its full command and the queue position', async () => {
@@ -134,6 +153,15 @@ describe('SceneDialogue', () => {
     });
     expect(chat.respondToApproval).not.toHaveBeenCalled();
     field.remove();
+  });
+
+  it('says an always-ask card covers the exact command in this chat', async () => {
+    decisions.byId = new Map([
+      ['a', [approval('a', 'p1', { approvalWhy: { by: 'floor', reason: 'It force-pushes.' } })]],
+    ]);
+    await render();
+    expect(query('scene-dialogue-allow-chat')?.textContent).toContain('Allow this exact');
+    expect(query('scene-dialogue-scope')?.textContent).toContain('"Allow this exact');
   });
 
   it('hides Allow in this chat for a once-only approval', async () => {
