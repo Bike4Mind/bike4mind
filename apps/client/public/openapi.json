@@ -42716,6 +42716,86 @@
           "version"
         ]
       },
+      "publishSkillMarketListingResponse403": {
+        "type": "object",
+        "properties": {
+          "error": {
+            "type": "string"
+          },
+          "request_id": {
+            "type": "string"
+          },
+          "errorCode": {
+            "type": "string",
+            "enum": [
+              "account_suspended",
+              "exposure_ceiling_exceeded"
+            ]
+          },
+          "suspension": {
+            "type": "object",
+            "properties": {
+              "reason_category": {
+                "type": "string",
+                "enum": [
+                  "multiple_accounts",
+                  "automated_misuse",
+                  "payment_fraud",
+                  "prohibited_content",
+                  "terms_violation"
+                ],
+                "description": "Which Terms of Service rule the account was suspended under. New categories may be added."
+              },
+              "terms_url": {
+                "type": "string",
+                "description": "The policy page for this category. Absent on self-hosted deployments."
+              },
+              "appeal_url": {
+                "type": "string",
+                "description": "Where to appeal the suspension. Absent on self-hosted deployments."
+              }
+            },
+            "required": [
+              "reason_category"
+            ]
+          },
+          "required_scopes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "API key scopes this route accepts. Holding any one of them satisfies it."
+          },
+          "also_required_scopes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "API key scopes this route also requires. Every one must be held, on top of `required_scopes`."
+          },
+          "exposure_ceiling": {
+            "type": "string",
+            "enum": [
+              "private",
+              "organization",
+              "public"
+            ],
+            "description": "With `exposure_ceiling_exceeded`: the exposure ceiling of the API key that made the request."
+          },
+          "audience": {
+            "type": "string",
+            "enum": [
+              "private",
+              "organization",
+              "public"
+            ],
+            "description": "With `exposure_ceiling_exceeded`: the widest audience the refused write would reach."
+          }
+        },
+        "required": [
+          "error"
+        ]
+      },
       "publishSkillMarketListingRequest": {
         "type": "object",
         "properties": {
@@ -43150,6 +43230,86 @@
           "next_cursor"
         ]
       },
+      "withdrawSkillMarketListingResponse403": {
+        "type": "object",
+        "properties": {
+          "error": {
+            "type": "string"
+          },
+          "request_id": {
+            "type": "string"
+          },
+          "errorCode": {
+            "type": "string",
+            "enum": [
+              "account_suspended",
+              "exposure_ceiling_exceeded"
+            ]
+          },
+          "suspension": {
+            "type": "object",
+            "properties": {
+              "reason_category": {
+                "type": "string",
+                "enum": [
+                  "multiple_accounts",
+                  "automated_misuse",
+                  "payment_fraud",
+                  "prohibited_content",
+                  "terms_violation"
+                ],
+                "description": "Which Terms of Service rule the account was suspended under. New categories may be added."
+              },
+              "terms_url": {
+                "type": "string",
+                "description": "The policy page for this category. Absent on self-hosted deployments."
+              },
+              "appeal_url": {
+                "type": "string",
+                "description": "Where to appeal the suspension. Absent on self-hosted deployments."
+              }
+            },
+            "required": [
+              "reason_category"
+            ]
+          },
+          "required_scopes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "API key scopes this route accepts. Holding any one of them satisfies it."
+          },
+          "also_required_scopes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "API key scopes this route also requires. Every one must be held, on top of `required_scopes`."
+          },
+          "exposure_ceiling": {
+            "type": "string",
+            "enum": [
+              "private",
+              "organization",
+              "public"
+            ],
+            "description": "With `exposure_ceiling_exceeded`: the exposure ceiling of the API key that made the request."
+          },
+          "audience": {
+            "type": "string",
+            "enum": [
+              "private",
+              "organization",
+              "public"
+            ],
+            "description": "With `exposure_ceiling_exceeded`: the widest audience the refused write would reach."
+          }
+        },
+        "required": [
+          "error"
+        ]
+      },
       "submitSkillMarketListingVersionResponse201": {
         "type": "object",
         "properties": {
@@ -43520,6 +43680,86 @@
         "required": [
           "listing",
           "version"
+        ]
+      },
+      "submitSkillMarketListingVersionResponse403": {
+        "type": "object",
+        "properties": {
+          "error": {
+            "type": "string"
+          },
+          "request_id": {
+            "type": "string"
+          },
+          "errorCode": {
+            "type": "string",
+            "enum": [
+              "account_suspended",
+              "exposure_ceiling_exceeded"
+            ]
+          },
+          "suspension": {
+            "type": "object",
+            "properties": {
+              "reason_category": {
+                "type": "string",
+                "enum": [
+                  "multiple_accounts",
+                  "automated_misuse",
+                  "payment_fraud",
+                  "prohibited_content",
+                  "terms_violation"
+                ],
+                "description": "Which Terms of Service rule the account was suspended under. New categories may be added."
+              },
+              "terms_url": {
+                "type": "string",
+                "description": "The policy page for this category. Absent on self-hosted deployments."
+              },
+              "appeal_url": {
+                "type": "string",
+                "description": "Where to appeal the suspension. Absent on self-hosted deployments."
+              }
+            },
+            "required": [
+              "reason_category"
+            ]
+          },
+          "required_scopes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "API key scopes this route accepts. Holding any one of them satisfies it."
+          },
+          "also_required_scopes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "API key scopes this route also requires. Every one must be held, on top of `required_scopes`."
+          },
+          "exposure_ceiling": {
+            "type": "string",
+            "enum": [
+              "private",
+              "organization",
+              "public"
+            ],
+            "description": "With `exposure_ceiling_exceeded`: the exposure ceiling of the API key that made the request."
+          },
+          "audience": {
+            "type": "string",
+            "enum": [
+              "private",
+              "organization",
+              "public"
+            ],
+            "description": "With `exposure_ceiling_exceeded`: the widest audience the refused write would reach."
+          }
+        },
+        "required": [
+          "error"
         ]
       },
       "submitSkillMarketListingVersionResponse409": {
@@ -43893,6 +44133,86 @@
           "version"
         ]
       },
+      "rescanSkillMarketVersionResponse403": {
+        "type": "object",
+        "properties": {
+          "error": {
+            "type": "string"
+          },
+          "request_id": {
+            "type": "string"
+          },
+          "errorCode": {
+            "type": "string",
+            "enum": [
+              "account_suspended",
+              "exposure_ceiling_exceeded"
+            ]
+          },
+          "suspension": {
+            "type": "object",
+            "properties": {
+              "reason_category": {
+                "type": "string",
+                "enum": [
+                  "multiple_accounts",
+                  "automated_misuse",
+                  "payment_fraud",
+                  "prohibited_content",
+                  "terms_violation"
+                ],
+                "description": "Which Terms of Service rule the account was suspended under. New categories may be added."
+              },
+              "terms_url": {
+                "type": "string",
+                "description": "The policy page for this category. Absent on self-hosted deployments."
+              },
+              "appeal_url": {
+                "type": "string",
+                "description": "Where to appeal the suspension. Absent on self-hosted deployments."
+              }
+            },
+            "required": [
+              "reason_category"
+            ]
+          },
+          "required_scopes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "API key scopes this route accepts. Holding any one of them satisfies it."
+          },
+          "also_required_scopes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "API key scopes this route also requires. Every one must be held, on top of `required_scopes`."
+          },
+          "exposure_ceiling": {
+            "type": "string",
+            "enum": [
+              "private",
+              "organization",
+              "public"
+            ],
+            "description": "With `exposure_ceiling_exceeded`: the exposure ceiling of the API key that made the request."
+          },
+          "audience": {
+            "type": "string",
+            "enum": [
+              "private",
+              "organization",
+              "public"
+            ],
+            "description": "With `exposure_ceiling_exceeded`: the widest audience the refused write would reach."
+          }
+        },
+        "required": [
+          "error"
+        ]
+      },
       "createSkillResponse201": {
         "type": "object",
         "properties": {
@@ -44010,6 +44330,86 @@
           "allowed_tools",
           "files",
           "dropped_fields"
+        ]
+      },
+      "createSkillResponse403": {
+        "type": "object",
+        "properties": {
+          "error": {
+            "type": "string"
+          },
+          "request_id": {
+            "type": "string"
+          },
+          "errorCode": {
+            "type": "string",
+            "enum": [
+              "account_suspended",
+              "exposure_ceiling_exceeded"
+            ]
+          },
+          "suspension": {
+            "type": "object",
+            "properties": {
+              "reason_category": {
+                "type": "string",
+                "enum": [
+                  "multiple_accounts",
+                  "automated_misuse",
+                  "payment_fraud",
+                  "prohibited_content",
+                  "terms_violation"
+                ],
+                "description": "Which Terms of Service rule the account was suspended under. New categories may be added."
+              },
+              "terms_url": {
+                "type": "string",
+                "description": "The policy page for this category. Absent on self-hosted deployments."
+              },
+              "appeal_url": {
+                "type": "string",
+                "description": "Where to appeal the suspension. Absent on self-hosted deployments."
+              }
+            },
+            "required": [
+              "reason_category"
+            ]
+          },
+          "required_scopes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "API key scopes this route accepts. Holding any one of them satisfies it."
+          },
+          "also_required_scopes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "API key scopes this route also requires. Every one must be held, on top of `required_scopes`."
+          },
+          "exposure_ceiling": {
+            "type": "string",
+            "enum": [
+              "private",
+              "organization",
+              "public"
+            ],
+            "description": "With `exposure_ceiling_exceeded`: the exposure ceiling of the API key that made the request."
+          },
+          "audience": {
+            "type": "string",
+            "enum": [
+              "private",
+              "organization",
+              "public"
+            ],
+            "description": "With `exposure_ceiling_exceeded`: the widest audience the refused write would reach."
+          }
+        },
+        "required": [
+          "error"
         ]
       },
       "createSkillRequest": {
@@ -44172,6 +44572,86 @@
           "allowed_tools",
           "files",
           "dropped_fields"
+        ]
+      },
+      "updateSkillResponse403": {
+        "type": "object",
+        "properties": {
+          "error": {
+            "type": "string"
+          },
+          "request_id": {
+            "type": "string"
+          },
+          "errorCode": {
+            "type": "string",
+            "enum": [
+              "account_suspended",
+              "exposure_ceiling_exceeded"
+            ]
+          },
+          "suspension": {
+            "type": "object",
+            "properties": {
+              "reason_category": {
+                "type": "string",
+                "enum": [
+                  "multiple_accounts",
+                  "automated_misuse",
+                  "payment_fraud",
+                  "prohibited_content",
+                  "terms_violation"
+                ],
+                "description": "Which Terms of Service rule the account was suspended under. New categories may be added."
+              },
+              "terms_url": {
+                "type": "string",
+                "description": "The policy page for this category. Absent on self-hosted deployments."
+              },
+              "appeal_url": {
+                "type": "string",
+                "description": "Where to appeal the suspension. Absent on self-hosted deployments."
+              }
+            },
+            "required": [
+              "reason_category"
+            ]
+          },
+          "required_scopes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "API key scopes this route accepts. Holding any one of them satisfies it."
+          },
+          "also_required_scopes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "API key scopes this route also requires. Every one must be held, on top of `required_scopes`."
+          },
+          "exposure_ceiling": {
+            "type": "string",
+            "enum": [
+              "private",
+              "organization",
+              "public"
+            ],
+            "description": "With `exposure_ceiling_exceeded`: the exposure ceiling of the API key that made the request."
+          },
+          "audience": {
+            "type": "string",
+            "enum": [
+              "private",
+              "organization",
+              "public"
+            ],
+            "description": "With `exposure_ceiling_exceeded`: the widest audience the refused write would reach."
+          }
+        },
+        "required": [
+          "error"
         ]
       },
       "updateSkillRequest": {
@@ -138508,11 +138988,11 @@
             }
           },
           "403": {
-            "description": "The API key lacks `skills:write`, or the caller may not act on this listing. Also: you are not in the organization or Space (or Spaces are not enabled), your account is too new for a Public listing, or moderators removed this skill from the market.",
+            "description": "The API key lacks `skills:write`, or the caller may not act on this listing. Also: you are not in the organization or Space (or Spaces are not enabled), your account is too new for a Public listing, or moderators removed this skill from the market. A write that would let the skill reach people beyond the API key's exposure ceiling is refused (`errorCode: exposure_ceiling_exceeded`, with `exposure_ceiling` and `audience`). Public and unlisted listings and skills shared with everyone count as `public`; Organization and Space listings, organization skills and skills shared with named people count as `organization`. Nothing is changed: do it in the app, or with a key whose ceiling is wide enough.",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ScopeForbiddenResponse"
+                  "$ref": "#/components/schemas/publishSkillMarketListingResponse403"
                 }
               }
             },
@@ -139399,11 +139879,11 @@
             }
           },
           "403": {
-            "description": "The API key lacks `skills:write`, or the caller may not act on this listing. Only the author can withdraw.",
+            "description": "The API key lacks `skills:write`, or the caller may not act on this listing. Only the author can withdraw. An API key with an exposure ceiling never withdraws a listing (`errorCode: exposure_ceiling_exceeded`): withdraw it in the app.",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ScopeForbiddenResponse"
+                  "$ref": "#/components/schemas/withdrawSkillMarketListingResponse403"
                 }
               }
             },
@@ -140319,11 +140799,11 @@
             }
           },
           "403": {
-            "description": "The API key lacks `skills:write`, or the caller may not act on this listing. The author can submit, and so can an administrator of an Organization or Space listing's audience (with `from_skill_id`). Both must still belong to it.",
+            "description": "The API key lacks `skills:write`, or the caller may not act on this listing. The author can submit, and so can an administrator of an Organization or Space listing's audience (with `from_skill_id`). Both must still belong to it. A write that would let the skill reach people beyond the API key's exposure ceiling is refused (`errorCode: exposure_ceiling_exceeded`, with `exposure_ceiling` and `audience`). Public and unlisted listings and skills shared with everyone count as `public`; Organization and Space listings, organization skills and skills shared with named people count as `organization`. Nothing is changed: do it in the app, or with a key whose ceiling is wide enough.",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ScopeForbiddenResponse"
+                  "$ref": "#/components/schemas/submitSkillMarketListingVersionResponse403"
                 }
               }
             },
@@ -141379,11 +141859,11 @@
             }
           },
           "403": {
-            "description": "The API key lacks `skills:write`, or the caller may not act on this listing. Only the author can rescan.",
+            "description": "The API key lacks `skills:write`, or the caller may not act on this listing. Only the author can rescan. A write that would let the skill reach people beyond the API key's exposure ceiling is refused (`errorCode: exposure_ceiling_exceeded`, with `exposure_ceiling` and `audience`). Public and unlisted listings and skills shared with everyone count as `public`; Organization and Space listings, organization skills and skills shared with named people count as `organization`. Nothing is changed: do it in the app, or with a key whose ceiling is wide enough.",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ScopeForbiddenResponse"
+                  "$ref": "#/components/schemas/rescanSkillMarketVersionResponse403"
                 }
               }
             },
@@ -141903,11 +142383,11 @@
             }
           },
           "403": {
-            "description": "The API key lacks `skills:write`.",
+            "description": "The API key lacks `skills:write`. A write that would let the skill reach people beyond the API key's exposure ceiling is refused (`errorCode: exposure_ceiling_exceeded`, with `exposure_ceiling` and `audience`). Public and unlisted listings and skills shared with everyone count as `public`; Organization and Space listings, organization skills and skills shared with named people count as `organization`. Nothing is changed: do it in the app, or with a key whose ceiling is wide enough.",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ScopeForbiddenResponse"
+                  "$ref": "#/components/schemas/createSkillResponse403"
                 }
               }
             },
@@ -142438,11 +142918,11 @@
             }
           },
           "403": {
-            "description": "The API key lacks `skills:write`. Also: you can see the skill but may not edit it.",
+            "description": "The API key lacks `skills:write`. Also: you can see the skill but may not edit it. A write that would let the skill reach people beyond the API key's exposure ceiling is refused (`errorCode: exposure_ceiling_exceeded`, with `exposure_ceiling` and `audience`). Public and unlisted listings and skills shared with everyone count as `public`; Organization and Space listings, organization skills and skills shared with named people count as `organization`. Nothing is changed: do it in the app, or with a key whose ceiling is wide enough. An update counts the audience of the skill and of its live Skill Market listings.",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ScopeForbiddenResponse"
+                  "$ref": "#/components/schemas/updateSkillResponse403"
                 }
               }
             },

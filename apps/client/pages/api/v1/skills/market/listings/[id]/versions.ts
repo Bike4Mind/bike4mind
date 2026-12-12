@@ -4,6 +4,7 @@ import { nextRouteForContract } from '@server/middlewares/defineNextRoute';
 import { enforceSubmitRateLimits } from '@bike4mind/server-utils/skillMarket/market';
 import { submitNewVersion } from '@server/skillMarket/author';
 import { toPublicListing, toPublicVersion } from '@server/skillMarket/publicView';
+import { requestExposureCeiling } from '@server/skills/exposureCeiling';
 
 const handler = nextRouteForContract(submitSkillMarketListingVersionContract, {
   // Same buckets as the SPA route, so mixing the two cannot double the allowance.
@@ -15,7 +16,8 @@ const handler = nextRouteForContract(submitSkillMarketListingVersionContract, {
       req.user,
       req.validatedParams.id,
       { tags: req.validated.tags, fromSkillId: req.validated.from_skill_id, overwrite: req.validated.overwrite },
-      req.logger
+      req.logger,
+      { exposureCeiling: requestExposureCeiling(req) }
     );
   } catch (error) {
     // The shared logic's 409 classifier is `code` (the SPA's spelling); v1 publishes it as `errorCode`.

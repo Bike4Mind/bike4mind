@@ -23,6 +23,11 @@ vi.mock('@bike4mind/database', () => ({
   },
 }));
 
+vi.mock('@bike4mind/database/models/ai/SkillListingModel', () => ({
+  CLOSED_LISTING_STATUSES: ['delisted', 'withdrawn'],
+  SkillListing: { find: () => ({ lean: async () => [] }) },
+}));
+
 // skillAccess pulls organizationRepository for the org-admin override.
 vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', () => ({
   organizationRepository: { findById: vi.fn().mockResolvedValue(null) },
@@ -154,5 +159,51 @@ describe('/api/skills/[id]/share', () => {
       await handler(req, res);
       expect(mockUpdate.mock.calls[0][0]).toMatchObject({ isGlobalRead: false, isGlobalWrite: false });
     });
+  });
+});
+
+describe('/api/skills/[id]/share - API key exposure ceiling', () => {
+  const asKey = (ceiling: 'private' | 'organization' | 'public' | undefined, body: Record<string, unknown>) => {
+    const reqRes = makeReqRes(OWNER, body);
+    (reqRes.req as unknown as { apiKeyInfo: unknown }).apiKeyInfo = { keyId: 'key-1', exposureCeiling: ceiling };
+    return reqRes;
+  };
+  const addCarol = { users: [...skillDoc().users, { userId: 'carol', permissions: ['read'] }] };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockFindById.mockResolvedValue(skillDoc());
+    mockUpdate.mockImplementation(async (patch: Record<string, unknown>) => ({ ...skillDoc(), ...patch }));
+  });
+
+  it('refuses sharing with another person under a private ceiling', async () => {
+    const { req, res } = asKey('private', addCarol);
+    const error = await (handler(req, res) as Promise<unknown>).then(
+      () => null,
+      (e: unknown) => e
+    );
+    expect(error).toBeInstanceOf(ForbiddenError);
+    expect((error as ForbiddenError).additionalInfo).toEqual({
+      errorCode: 'exposure_ceiling_exceeded',
+      exposure_ceiling: 'private',
+      audience: 'organization',
+    });
+    expect(mockUpdate).not.toHaveBeenCalled();
+  });
+
+  it('shares under an organization or public ceiling, and without one', async () => {
+    for (const ceiling of ['organization', 'public', undefined] as const) {
+      const { req, res } = asKey(ceiling, addCarol);
+      await handler(req, res);
+      expect(res._getStatusCode()).toBe(200);
+    }
+    expect(mockUpdate).toHaveBeenCalledTimes(3);
+  });
+
+  it('lets a private-ceiling key remove people', async () => {
+    const { req, res } = asKey('private', { users: [] });
+    await handler(req, res);
+    expect(res._getStatusCode()).toBe(200);
+    expect(mockUpdate.mock.calls[0][0].users).toEqual([]);
   });
 });

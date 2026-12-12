@@ -14,6 +14,7 @@ import { audienceIdsFor, enforceSubmitRateLimits } from '@bike4mind/server-utils
 import { searchListings } from '@server/skillMarket/search';
 import { publishListing } from '@server/skillMarket/author';
 import { toPublicListing, toPublicVersion } from '@server/skillMarket/publicView';
+import { requestExposureCeiling } from '@server/skills/exposureCeiling';
 
 const CURSOR_SCOPE = 'v1.skills.market.listings';
 // Bounds the skip a hand-made cursor can ask for (the cursor is unsigned).
@@ -80,7 +81,8 @@ const publishRoute = nextRouteForContract(publishSkillMarketListingContract, {
       spaceId: body.space_id,
       tags: body.tags,
     },
-    req.logger
+    req.logger,
+    { exposureCeiling: requestExposureCeiling(req) }
   );
   return res.status(201).json({
     listing: toPublicListing(listing, { privileged: true }),

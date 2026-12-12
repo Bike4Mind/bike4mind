@@ -812,6 +812,7 @@ describe('UserApiKeysTab - MCP access level', () => {
     expect(sent.scopes).not.toContain(ApiKeyScope.FUNCTIONS_INVOKE);
     expect(sent.scopes).not.toContain(ApiKeyScope.AI_CHAT);
     expect(sent.scopes).not.toContain(ApiKeyScope.AI_GENERATE);
+    expect(sent.scopes).not.toContain(ApiKeyScope.SKILLS_WRITE);
     const days = ((sent.expiresAt as Date).getTime() - Date.now()) / 86_400_000;
     expect(days).toBeGreaterThan(179);
     expect(days).toBeLessThan(181);
@@ -936,6 +937,18 @@ describe('UserApiKeysTab - MCP access level', () => {
     expect(summary.textContent).toContain('Also use AI generation (images, video, music and audio; uses credits)');
     const sent = submit();
     expect(sent.scopes).toEqual(expect.arrayContaining([ApiKeyScope.AI_CHAT, ApiKeyScope.AI_GENERATE]));
+    expect(sent.explicitScopeOnly).toBe(true);
+  });
+
+  it('posts skills:write once its opt-in checkbox is ticked', () => {
+    openModal();
+    fireEvent.click(mcpChip());
+    const checkbox = screen.getByTestId('api-key-mcp-skills-write-checkbox');
+    expect(checkbox.textContent).toContain('submit new Skill Market versions');
+    fireEvent.click(checkbox.querySelector('input')!);
+    expect(screen.getByTestId('api-key-mcp-summary').textContent).toContain(ApiKeyScope.SKILLS_WRITE);
+    const sent = submit();
+    expect(sent.scopes).toContain(ApiKeyScope.SKILLS_WRITE);
     expect(sent.explicitScopeOnly).toBe(true);
   });
 

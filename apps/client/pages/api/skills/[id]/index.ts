@@ -16,6 +16,7 @@ import {
 } from '@server/utils/skillAccess';
 import { withdrawSkillListings } from '@bike4mind/server-utils/skillMarket/market';
 import { attachMarketStatus } from '@server/skillMarket/marketStatus';
+import { enforceSkillDeleteCeiling, requestExposureCeiling } from '@server/skills/exposureCeiling';
 
 const handler = baseApi({ requiredScopes: [ApiKeyScope.SKILLS_WRITE], grandfatherLegacyKeys: true })
   .get<Request<{}, {}, {}, { id: string }>>(async (req, res) => {
@@ -53,6 +54,7 @@ const handler = baseApi({ requiredScopes: [ApiKeyScope.SKILLS_WRITE], grandfathe
     if (!(await canDeleteSkill(skill, { id: req.user!.id, isAdmin: req.user!.isAdmin }))) {
       throw new ForbiddenError("You don't have permission to delete this skill");
     }
+    await enforceSkillDeleteCeiling(requestExposureCeiling(req), skill);
 
     await skillRepository.delete(id as string);
     try {
