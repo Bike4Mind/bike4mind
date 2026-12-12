@@ -71,6 +71,8 @@ Desktop version and whether it was an installed build or a development run.
 | `pnpm test`           | vitest                                             |
 | `pnpm package`        | Installers for the host platform, into `release/`  |
 
+The Desktop sandbox does not allow writing a `.claude/settings*` file or removing a `.claude` folder, so a suite or test that does either calls `requireOutsideSandbox` (`vitest.sandboxGuard.ts`) and fails once inside the sandbox with that message: run it outside the sandbox. Today these are `PermissionService.test.ts`, `rules.test.ts`, `ClaudeCodeSettings.test.ts`, `ChatService.approvalMode.test.ts`, `ChatService.permissions.test.ts`, `shellTools.gitResume.test.ts`, `shellTools.protected.test.ts`, `shellTools.regressions.test.ts`, `shellWrites.approval.test.ts` and `sandbox.test.ts`. A new suite with such fixtures should call it too.
+
 ## Private and gated Hugging Face models
 
 In Models > Explore, choose Add token and enter a Hugging Face read token from

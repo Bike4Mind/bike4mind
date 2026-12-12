@@ -4,6 +4,7 @@ import { mkdir, mkdtemp, realpath, rm, stat, symlink, utimes, writeFile } from '
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { requireOutsideSandbox } from '../../../../vitest.sandboxGuard';
 import { permissionProtectedLocations } from '../protectedLocations';
 import { compileRule, parseRule, PermissionRuleSet, type CompiledRule } from '../permissions/rules';
 import { resolveSubject } from '../permissions/resolveSubject';
@@ -34,6 +35,7 @@ const PROGRAMS = [
 ].flatMap(line => line.split(' '));
 
 describe('shell commands that reach a protected location', () => {
+  beforeAll(requireOutsideSandbox);
   let base: string;
   let home: string;
   let userData: string;

@@ -7,6 +7,7 @@ import type { AuthenticatedApiClient } from '@bike4mind/client-auth';
 import type { ChatApprovalMode, ChatSessionSummary, ChatStreamEvent, ChatToolCall } from '@shared/chat';
 import type { PermissionList } from '@shared/permissions';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { requireOutsideSandbox } from '../../../vitest.sandboxGuard';
 import { ChatService } from './ChatService';
 import { SessionStore } from './SessionStore';
 import type { ApprovalLogEntry } from './permissions/ApprovalLog';
@@ -525,6 +526,7 @@ describe('ChatService approval modes', () => {
     });
 
     it('runs assembled protected destinations and unknown curl in full access without asking', async () => {
+      requireOutsideSandbox();
       const settings = join(root, '.claude', 'settings.json');
       await mkdir(join(root, '.claude'), { recursive: true });
       await writeFile(settings, 'protected fixture');
@@ -682,6 +684,7 @@ describe('ChatService approval modes', () => {
     });
 
     it('keeps known protected destinations when an earlier Git command changes refs', async () => {
+      requireOutsideSandbox();
       git(root, 'checkout', '-qb', 'protected-change');
       await mkdir(join(root, '.claude'), { recursive: true });
       await writeFile(join(root, '.claude', 'settings.json'), '{}');
