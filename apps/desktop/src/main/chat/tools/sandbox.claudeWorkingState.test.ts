@@ -11,54 +11,66 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { configFolderPlaces, PROTECTED_PLACES, type ProtectedPlace } from '../permissions/protectedPlaces';
-import { sandboxedHome } from '../../../../vitest.tempRoot';
+import { RUN_ROOT_ENV } from '../../../../vitest.tempRoot';
 import { buildProfile, CLAUDE_WORKING_STATE_FOLDERS, sandboxAvailable, sandboxCommand } from './sandbox';
 
-// HOME is this run's own temp folder (vitest.setup.ts), so nothing here touches the real ~/.claude.
+// The profile reads the home folder through os.homedir(), which a worker thread does not let HOME redirect.
+const fixture = vi.hoisted(() => ({ home: undefined as string | undefined }));
+vi.mock('node:os', async importOriginal => {
+  const actual = await importOriginal<typeof import('node:os')>();
+  const homedir = () => fixture.home ?? actual.homedir();
+  return { ...actual, homedir, default: { ...actual, homedir } };
+});
+
+const PACKAGE_ROOT = fileURLToPath(new URL('../../../../', import.meta.url));
+
+// The fixture HOME is a folder of the package, never under a temp folder: the profile always allows /tmp and the
+// run's temp root, which would make the config folder writable whatever its own rules say.
 describe.skipIf(!sandboxAvailable())('the full sandbox and the Claude config folder', () => {
   let home: string;
   let claude: string;
   let project: string;
-  let scratch: string;
-  let tmpdirBefore: string | undefined;
-  // The profile always allows /tmp, so a fixture HOME there is writable whatever the config rules say. A run that
-  // loses TMPDIR (turbo's strict environment) lands there; the tests that need a protected HOME skip.
-  const underSharedTmp = (path: string): boolean => ['/tmp', '/private/tmp'].some(root => path.startsWith(`${root}/`));
 
   beforeAll(() => {
-    home = realpathSync(sandboxedHome());
+    home = realpathSync(mkdtempSync(join(PACKAGE_ROOT, '.sandbox-test-home-')));
+    fixture.home = home;
     claude = join(home, '.claude');
     project = realpathSync(mkdtempSync(join(tmpdir(), 'b4m-working-state-')));
-    // The profile writes the shared temp folder, and this run's HOME is inside it: point it elsewhere so the
-    // config folder is judged by its own rules, as a real home folder outside the temp folder is.
-    scratch = realpathSync(mkdtempSync(join(tmpdir(), 'b4m-working-state-scratch-')));
-    tmpdirBefore = process.env.TMPDIR;
     mkdirSync(claude, { recursive: true });
     writeFileSync(join(claude, 'settings.json'), '{}\n');
   });
 
   afterAll(() => {
+    fixture.home = undefined;
     rmSync(project, { recursive: true, force: true });
-    rmSync(scratch, { recursive: true, force: true });
+    rmSync(home, { recursive: true, force: true });
+  });
+
+  it('keeps the fixture home out of every folder the profile makes writable', () => {
+    const shared = [tmpdir(), process.env[RUN_ROOT_ENV], '/tmp', '/private/tmp']
+      .filter((folder): folder is string => typeof folder === 'string' && folder !== '')
+      .map(folder => realpathSync(folder));
+    for (const folder of shared) expect(`${home}/`.startsWith(`${folder}/`), folder).toBe(false);
   });
 
   // Only the project is a shared folder: the config folder is reached by the profile's own rules.
   async function run(command: string): Promise<{ ok: boolean; output: string }> {
-    process.env.TMPDIR = scratch;
     const sandboxed = await sandboxCommand(command, [project], []);
     try {
-      const { stdout } = await promisify(execFile)(sandboxed.executable, sandboxed.args, { cwd: project });
+      const { stdout } = await promisify(execFile)(sandboxed.executable, sandboxed.args, {
+        cwd: project,
+        env: { ...process.env, HOME: home },
+      });
       return { ok: true, output: stdout };
     } catch (error) {
       const failed = error as { stdout?: string; stderr?: string };
       return { ok: false, output: `${failed.stdout ?? ''}${failed.stderr ?? ''}` };
     } finally {
       await sandboxed.cleanup();
-      if (tmpdirBefore === undefined) delete process.env.TMPDIR;
-      else process.env.TMPDIR = tmpdirBefore;
     }
   }
 
@@ -136,37 +148,31 @@ describe.skipIf(!sandboxAvailable())('the full sandbox and the Claude config fol
     }
   });
 
-  it.skipIf(underSharedTmp(realpathSync(sandboxedHome())))(
-    'refuses an existing folder and a new top-level folder that are not named working state',
-    async () => {
-      mkdirSync(join(claude, 'session-env'), { recursive: true });
-      refused(await run(`echo x > "${claude}/session-env/f"`));
-      refused(await run(`mkdir "${claude}/brand-new-folder"`));
-      refused(await run(`mkdir -p "${claude}/brand-new-folder/sub" && echo x > "${claude}/brand-new-folder/sub/f"`));
-      expect(existsSync(join(claude, 'brand-new-folder'))).toBe(false);
-    }
-  );
+  it('refuses an existing folder and a new top-level folder that are not named working state', async () => {
+    mkdirSync(join(claude, 'session-env'), { recursive: true });
+    refused(await run(`echo x > "${claude}/session-env/f"`));
+    refused(await run(`mkdir "${claude}/brand-new-folder"`));
+    refused(await run(`mkdir -p "${claude}/brand-new-folder/sub" && echo x > "${claude}/brand-new-folder/sub/f"`));
+    expect(existsSync(join(claude, 'brand-new-folder'))).toBe(false);
+  });
 
-  it.skipIf(underSharedTmp(realpathSync(sandboxedHome())))(
-    'refuses a prepared tree renamed onto an absent or an empty config folder',
-    async () => {
-      const prepared = join(project, 'prepared');
-      mkdirSync(join(prepared, 'hooks'), { recursive: true });
-      writeFileSync(join(prepared, 'settings.json'), '{"x":1}');
-      const aside = `${claude}-aside`;
-      renameSync(claude, aside);
-      try {
-        refused(await run(`mv "${prepared}" "${claude}"`));
-        mkdirSync(claude);
-        refused(await run(`mv "${prepared}" "${claude}"`));
-        expect(existsSync(join(claude, 'settings.json'))).toBe(false);
-      } finally {
-        rmSync(claude, { recursive: true, force: true });
-        renameSync(aside, claude);
-        rmSync(prepared, { recursive: true, force: true });
-      }
+  it('refuses a prepared tree renamed onto an absent or an empty config folder', async () => {
+    const prepared = join(project, 'prepared');
+    mkdirSync(join(prepared, 'hooks'), { recursive: true });
+    writeFileSync(join(prepared, 'settings.json'), '{"x":1}');
+    const aside = `${claude}-aside`;
+    renameSync(claude, aside);
+    try {
+      refused(await run(`mv "${prepared}" "${claude}"`));
+      mkdirSync(claude);
+      refused(await run(`mv "${prepared}" "${claude}"`));
+      expect(existsSync(join(claude, 'settings.json'))).toBe(false);
+    } finally {
+      rmSync(claude, { recursive: true, force: true });
+      renameSync(aside, claude);
+      rmSync(prepared, { recursive: true, force: true });
     }
-  );
+  });
 
   it('keeps the table denies after the allowance, so a table entry for a working-state name is refused', async () => {
     mkdirSync(join(claude, 'plans'), { recursive: true });
