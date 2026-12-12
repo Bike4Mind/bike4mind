@@ -150,7 +150,7 @@ The client also gets the `b4m://notebook/{id}` resource, the most recent turns o
 
 These tools spend your credits, so a key lists them only when you opted in to `ai:generate` or `ai:chat` when you created it.
 
-`generate_image` generates one image from a prompt with an image model from `list_public_models` and saves it to your Files. It returns the file id and a download URL that expires after about 15 minutes. Credits are reserved when the image starts and released if it fails or if the image is withheld after rendering. A blocked image is charged only when the provider rendered it and billed for it.
+`generate_image` generates one image from a prompt with an image model from `list_public_models` and saves it to your Files. It returns the file id and a download URL that expires after about 15 minutes. Credits are reserved when the image starts and released if it fails or if the image is withheld after rendering. You are charged when the image succeeds. A blocked image is also charged when the provider rendered it and billed for it.
 
 `send_message` sends a message to a model and returns the reply. Without `notebook_id` it starts a new notebook; pass the returned `notebook_id` to continue it. You can continue only notebooks you own. `enable_tools` lets the model use its built-in tools; web, research, blog and agent-delegation tools stay off over MCP, media-generation tools (image, audio, music and video) stay off unless the key holds `ai:generate`, and your own connected MCP servers are not used.
 
