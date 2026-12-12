@@ -1,0 +1,908 @@
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+
+interface SessionCallbacks {
+  conversationToken: string;
+  connectionType: string;
+  onConnect: (props: { conversationId: string }) => void;
+  onDisconnect: (details: { reason: 'user' | 'agent' | 'error'; message?: string }) => void;
+  onModeChange: (props: { mode: 'speaking' | 'listening' }) => void;
+  onMessage: (props: { source: 'user' | 'ai'; message: string }) => void;
+  onAgentResponseCorrection: (props: { original_agent_response: string; corrected_agent_response: string }) => void;
+  onAgentSpeakerChange: (voiceId: string) => void;
+}
+
+const h = vi.hoisted(() => ({
+  post: vi.fn(),
+  startSession: vi.fn(),
+  primeCallCues: vi.fn(),
+  playReadyCue: vi.fn(),
+  playEndCue: vi.fn(),
+  releaseCallCues: vi.fn(),
+}));
+
+vi.mock('@client/app/contexts/ApiContext', () => ({ api: { post: h.post } }));
+vi.mock('@elevenlabs/client', () => ({ Conversation: { startSession: h.startSession } }));
+vi.mock('./callCues', () => ({
+  primeCallCues: h.primeCallCues,
+  playReadyCue: h.playReadyCue,
+  playEndCue: h.playEndCue,
+  releaseCallCues: h.releaseCallCues,
+}));
+
+const SESSIONS = '/api/voice/realtime/sessions';
+const endUrl = (id: string) => `/api/voice/v2/sessions/${id}/end`;
+const activityUrl = (id: string) => `/api/voice/v2/sessions/${id}/activity`;
+
+const makeHandle = () => ({
+  endSession: vi.fn().mockResolvedValue(undefined),
+  setMicMuted: vi.fn(),
+  setVolume: vi.fn(),
+  getInputVolume: () => 0.4,
+  getOutputVolume: () => 0.8,
+  sendUserMessage: vi.fn(),
+  sendContextualUpdate: vi.fn(),
+  sendUserActivity: vi.fn(),
+});
+
+const flush = async () => {
+  for (let i = 0; i < 5; i++) await Promise.resolve();
+};
+
+const postsTo = (url: string) => h.post.mock.calls.filter(call => call[0] === url);
+const callbacks = () => h.startSession.mock.calls.at(-1)![0] as SessionCallbacks;
+
+describe('useRealtimeVoiceStore', () => {
+  let store: typeof import('./useRealtimeVoice').useRealtimeVoiceStore;
+  let getVolume: typeof import('./useRealtimeVoice').getRealtimeCallVolume;
+  let handle: ReturnType<typeof makeHandle>;
+  let getUserMedia: ReturnType<typeof vi.fn>;
+
+  beforeEach(async () => {
+    vi.resetModules();
+    vi.clearAllMocks();
+    getUserMedia = vi.fn();
+    Object.defineProperty(navigator, 'mediaDevices', { value: { getUserMedia }, configurable: true });
+    handle = makeHandle();
+    h.startSession.mockResolvedValue(handle);
+    h.post.mockImplementation(async (url: string, body?: { sessionId?: string }) =>
+      url === SESSIONS
+        ? { data: { sessionId: body?.sessionId ?? 'made-1', isNewSession: !body?.sessionId, conversationToken: 'tok' } }
+        : { data: {} }
+    );
+    const mod = await import('./useRealtimeVoice');
+    store = mod.useRealtimeVoiceStore;
+    getVolume = mod.getRealtimeCallVolume;
+  });
+
+  afterEach(() => vi.useRealTimers());
+
+  it('opens the screen, reserves on the notebook and connects over WebRTC with the minted token', async () => {
+    const starting = store.getState().start('nb-1');
+    expect(store.getState()).toMatchObject({ open: true, phase: 'connecting' });
+    await starting;
+
+    expect(h.post).toHaveBeenCalledWith(SESSIONS, { sessionId: 'nb-1' });
+    expect(callbacks()).toMatchObject({ conversationToken: 'tok', connectionType: 'webrtc' });
+
+    callbacks().onConnect({ conversationId: 'conv-1' });
+    expect(store.getState().phase).toBe('connected');
+    expect(postsTo(activityUrl('nb-1'))).toHaveLength(1);
+
+    callbacks().onModeChange({ mode: 'speaking' });
+    expect(store.getState().mode).toBe('speaking');
+    expect(getVolume('output')).toBe(0.8);
+    expect(getVolume('input')).toBe(0.4);
+  });
+
+  it('reports how long the connect steps took with the first beat only', async () => {
+    vi.useFakeTimers();
+    await store.getState().start('nb-1');
+    callbacks().onConnect({ conversationId: 'conv-1' });
+    await vi.advanceTimersByTimeAsync(30_000);
+
+    const [first, second] = postsTo(activityUrl('nb-1')).map(call => call[1]);
+    expect(first).toEqual({
+      connectTimings: {
+        settled: expect.any(Number),
+        session: expect.any(Number),
+        connected: expect.any(Number),
+      },
+    });
+    expect(second).toEqual({});
+  });
+
+  it('asks the SDK for agent lines without expressive audio tags', async () => {
+    await store.getState().start('nb-1');
+
+    expect(callbacks()).toMatchObject({ stripAudioTags: true });
+  });
+
+  describe('web search tool', () => {
+    const SEARCH = '/api/tools/web-search';
+
+    it('answers the agent with results from our search route, run as the caller', async () => {
+      await store.getState().start('nb-1');
+      h.post.mockImplementation(async (url: string) =>
+        url === SEARCH ? { data: { result: 'Paris is the capital of France.' } } : { data: {} }
+      );
+
+      const answer = await callbacks().clientTools.web_search({ query: 'capital of France' });
+
+      expect(h.post).toHaveBeenCalledWith(SEARCH, { query: 'capital of France', num_results: 3 });
+      expect(answer).toBe('Paris is the capital of France.');
+    });
+
+    it('fails the tool call with a reason the agent can say when the search is refused', async () => {
+      await store.getState().start('nb-1');
+      h.post.mockImplementation(async (url: string) => {
+        if (url === SEARCH) throw new Error('Rate limit reached');
+        return { data: {} };
+      });
+
+      await expect(callbacks().clientTools.web_search({ query: 'news' })).rejects.toThrow('Rate limit reached');
+      expect(store.getState().phase).toBe('connecting');
+    });
+  });
+
+  describe('repeated presses', () => {
+    it('starts one call when start is pressed again before the request is answered', async () => {
+      let answer!: (value: unknown) => void;
+      h.post.mockImplementationOnce(() => new Promise(resolve => (answer = resolve)));
+
+      const first = store.getState().start();
+      await store.getState().start();
+      await flush();
+      expect(store.getState().requesting).toBe(true);
+      answer({ data: { sessionId: 'nb-new', isNewSession: true, conversationToken: 'tok' } });
+      await first;
+
+      expect(postsTo(SESSIONS)).toHaveLength(1);
+      expect(h.startSession).toHaveBeenCalledTimes(1);
+      expect(store.getState().requesting).toBe(false);
+    });
+
+    it('takes a new start once the previous request failed', async () => {
+      h.post.mockRejectedValueOnce(new Error('network'));
+      await store.getState().start('nb-1');
+      expect(store.getState()).toMatchObject({ phase: 'error', requesting: false });
+
+      await store.getState().start('nb-1');
+      expect(h.startSession).toHaveBeenCalledTimes(1);
+    });
+
+    it('takes a new start once a call cancelled mid-request was hung up', async () => {
+      let answer!: (value: unknown) => void;
+      h.post.mockImplementationOnce(() => new Promise(resolve => (answer = resolve)));
+      const first = store.getState().start('nb-1');
+      await flush();
+      store.getState().end();
+      expect(store.getState().requesting).toBe(false);
+      answer({ data: { sessionId: 'nb-1', isNewSession: false, conversationToken: 'tok' } });
+      await first;
+
+      await store.getState().start('nb-1');
+      expect(h.startSession).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  it('leaves opening the microphone to the SDK', async () => {
+    await store.getState().start('nb-1');
+    await flush();
+
+    expect(getUserMedia).not.toHaveBeenCalled();
+    expect(h.startSession).toHaveBeenCalledTimes(1);
+  });
+
+  it('hangs up, settles the hold and closes the screen on end', async () => {
+    await store.getState().start('nb-1');
+    callbacks().onConnect({ conversationId: 'conv-1' });
+
+    store.getState().end();
+    await flush();
+
+    expect(handle.endSession).toHaveBeenCalledTimes(1);
+    expect(postsTo(endUrl('nb-1'))).toHaveLength(1);
+    expect(store.getState()).toMatchObject({ open: false, phase: 'idle' });
+    expect(getVolume('input')).toBe(0);
+  });
+
+  it('settles the hold but opens no connection when ended while the start request is out', async () => {
+    let release!: (value: unknown) => void;
+    h.post.mockImplementationOnce(() => new Promise(resolve => (release = resolve)));
+
+    const starting = store.getState().start('nb-1');
+    await flush();
+    store.getState().end();
+    release({ data: { sessionId: 'nb-1', isNewSession: false, conversationToken: 'tok' } });
+    await starting;
+    await flush();
+
+    expect(h.startSession).not.toHaveBeenCalled();
+    expect(postsTo(endUrl('nb-1'))).toHaveLength(1);
+    expect(store.getState().open).toBe(false);
+  });
+
+  it('closes the connection that lands after an end issued while connecting', async () => {
+    let connect!: (value: unknown) => void;
+    h.startSession.mockImplementationOnce(() => new Promise(resolve => (connect = resolve)));
+
+    const starting = store.getState().start('nb-1');
+    await flush();
+    store.getState().end();
+    connect(handle);
+    await starting;
+    await flush();
+
+    expect(handle.endSession).toHaveBeenCalledTimes(1);
+    expect(postsTo(endUrl('nb-1'))).toHaveLength(1);
+    expect(store.getState()).toMatchObject({ open: false, phase: 'idle' });
+  });
+
+  it("keeps the screen up with the server's reason when the call cannot start", async () => {
+    h.post.mockRejectedValueOnce({ isAxiosError: true, response: { status: 422, data: { error: 'Out of Credits!' } } });
+
+    await store.getState().start('nb-1');
+
+    expect(store.getState()).toMatchObject({ open: true, phase: 'error', errorMessage: 'Out of Credits!' });
+    expect(h.startSession).not.toHaveBeenCalled();
+    expect(postsTo(endUrl('nb-1'))).toHaveLength(0);
+  });
+
+  it('settles the hold and names the microphone when the browser refuses it', async () => {
+    h.startSession.mockRejectedValueOnce(Object.assign(new Error('denied'), { name: 'NotAllowedError' }));
+
+    await store.getState().start('nb-1');
+    await flush();
+
+    expect(store.getState()).toMatchObject({ open: true, phase: 'error' });
+    expect(store.getState().errorMessage).toContain('Microphone access denied');
+    expect(postsTo(endUrl('nb-1'))).toHaveLength(1);
+  });
+
+  it('closes the screen when the agent ends the call and shows an error when the call drops', async () => {
+    vi.useFakeTimers();
+    await store.getState().start('nb-1');
+    callbacks().onConnect({ conversationId: 'conv-1' });
+    await vi.advanceTimersByTimeAsync(3000);
+    callbacks().onDisconnect({ reason: 'agent' });
+    await flush();
+    expect(store.getState()).toMatchObject({ open: false, phase: 'idle' });
+    expect(postsTo(endUrl('nb-1'))).toHaveLength(1);
+
+    await store.getState().start('nb-1');
+    callbacks().onConnect({ conversationId: 'conv-2' });
+    callbacks().onDisconnect({ reason: 'error', message: 'ice failed' });
+    await flush();
+    expect(store.getState()).toMatchObject({ open: true, phase: 'error', errorMessage: 'The call was disconnected.' });
+    expect(postsTo(endUrl('nb-1'))).toHaveLength(2);
+  });
+
+  it('shows an error when the call is dropped right after connecting', async () => {
+    vi.useFakeTimers();
+    await store.getState().start('nb-1');
+    callbacks().onConnect({ conversationId: 'conv-1' });
+    await vi.advanceTimersByTimeAsync(2999);
+    callbacks().onDisconnect({ reason: 'agent' });
+    await flush();
+
+    expect(store.getState()).toMatchObject({ open: true, phase: 'error', errorMessage: 'The call was disconnected.' });
+    expect(postsTo(endUrl('nb-1'))).toHaveLength(1);
+  });
+
+  it('ignores callbacks of a call that has been ended', async () => {
+    await store.getState().start('nb-1');
+    const stale = callbacks();
+    store.getState().end();
+
+    stale.onConnect({ conversationId: 'conv-1' });
+    stale.onModeChange({ mode: 'speaking' });
+    stale.onDisconnect({ reason: 'error', message: 'late' });
+
+    expect(store.getState()).toMatchObject({ open: false, phase: 'idle', mode: null });
+    expect(postsTo(activityUrl('nb-1'))).toHaveLength(0);
+  });
+
+  it('beats every 30 seconds and ends the call when the hold runs out', async () => {
+    vi.useFakeTimers();
+    await store.getState().start('nb-1');
+    callbacks().onConnect({ conversationId: 'conv-1' });
+
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(postsTo(activityUrl('nb-1'))).toHaveLength(3);
+
+    await vi.advanceTimersByTimeAsync(240_000);
+    expect(handle.endSession).toHaveBeenCalledTimes(1);
+    expect(store.getState()).toMatchObject({ open: false, phase: 'idle' });
+
+    const beats = postsTo(activityUrl('nb-1')).length;
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(postsTo(activityUrl('nb-1'))).toHaveLength(beats);
+  });
+
+  it('sends no notebook for a later call from outside one and reports which notebook the server resolved', async () => {
+    const first = vi.fn();
+    await store.getState().start(undefined, { onSessionResolved: first });
+    expect(h.post).toHaveBeenLastCalledWith(SESSIONS, { sessionId: undefined });
+    expect(first).toHaveBeenCalledWith('made-1', true);
+    store.getState().end();
+    await flush();
+
+    const second = vi.fn();
+    await store.getState().start(undefined, { onSessionResolved: second });
+    expect(h.post).toHaveBeenLastCalledWith(SESSIONS, { sessionId: undefined });
+    expect(second).toHaveBeenCalledWith('made-1', true);
+  });
+
+  it('reports an existing notebook as not new', async () => {
+    const resolved = vi.fn();
+    await store.getState().start('nb-1', { onSessionResolved: resolved });
+    expect(resolved).toHaveBeenCalledWith('nb-1', false);
+  });
+
+  it('waits for the previous hold to settle before reserving again', async () => {
+    await store.getState().start('nb-1');
+    let settleEnd!: (value: unknown) => void;
+    h.post.mockImplementationOnce(() => new Promise(resolve => (settleEnd = resolve)));
+
+    const restarting = store.getState().start('nb-1');
+    await flush();
+    expect(postsTo(SESSIONS)).toHaveLength(1);
+
+    settleEnd({ data: {} });
+    await restarting;
+    expect(postsTo(SESSIONS)).toHaveLength(2);
+  });
+
+  it('mutes and unmutes the microphone of the live call only', async () => {
+    store.getState().toggleMute();
+    expect(store.getState().muted).toBe(false);
+
+    await store.getState().start('nb-1');
+    store.getState().toggleMute();
+    expect(handle.setMicMuted).toHaveBeenLastCalledWith(true);
+    expect(store.getState().muted).toBe(true);
+
+    store.getState().toggleMute();
+    expect(handle.setMicMuted).toHaveBeenLastCalledWith(false);
+    expect(store.getState().muted).toBe(false);
+  });
+
+  it("silences and restores the agent's voice on the live call only", async () => {
+    store.getState().toggleAgentMute();
+    expect(store.getState().agentMuted).toBe(false);
+
+    await store.getState().start('nb-1');
+    store.getState().toggleAgentMute();
+    expect(handle.setVolume).toHaveBeenLastCalledWith({ volume: 0 });
+    expect(store.getState().agentMuted).toBe(true);
+
+    store.getState().toggleAgentMute();
+    expect(handle.setVolume).toHaveBeenLastCalledWith({ volume: 1 });
+    expect(store.getState().agentMuted).toBe(false);
+  });
+
+  it('starts every call with the agent audible', async () => {
+    await store.getState().start('nb-1');
+    store.getState().toggleAgentMute();
+    await store.getState().start('nb-1');
+    expect(store.getState().agentMuted).toBe(false);
+  });
+
+  describe("the agent's audio element", () => {
+    const attachAudio = (stream: unknown) => {
+      const el = document.createElement('audio');
+      Object.defineProperty(el, 'srcObject', { value: stream, configurable: true });
+      document.body.appendChild(el);
+      return el;
+    };
+    afterEach(() => document.querySelectorAll('audio').forEach(el => el.remove()));
+
+    // iOS takes no volume from a page, so muting the element is what silences the agent there.
+    it('is muted with the agent and unmuted with it', async () => {
+      const agent = attachAudio({});
+      const other = attachAudio(null);
+      await store.getState().start('nb-1');
+
+      store.getState().toggleAgentMute();
+      expect(agent.muted).toBe(true);
+      expect(other.muted).toBe(false);
+
+      store.getState().toggleAgentMute();
+      expect(agent.muted).toBe(false);
+    });
+
+    it('comes in muted when attached while the agent is muted', async () => {
+      await store.getState().start('nb-1');
+      store.getState().toggleAgentMute();
+
+      const late = attachAudio({});
+      await flush();
+      expect(late.muted).toBe(true);
+    });
+
+    it('is muted while a voice sample plays', async () => {
+      const agent = attachAudio({});
+      await store.getState().start('nb-1');
+
+      store.getState().setSamplePlaying(true);
+      expect(agent.muted).toBe(true);
+      store.getState().setSamplePlaying(false);
+      expect(agent.muted).toBe(false);
+    });
+  });
+
+  it('silences both directions while a voice sample plays and restores what the caller had set', async () => {
+    await store.getState().start('nb-1');
+    store.getState().toggleMute();
+
+    store.getState().setSamplePlaying(true);
+    expect(handle.setMicMuted).toHaveBeenLastCalledWith(true);
+    expect(handle.setVolume).toHaveBeenLastCalledWith({ volume: 0 });
+
+    store.getState().setSamplePlaying(false);
+    expect(handle.setMicMuted).toHaveBeenLastCalledWith(true);
+    expect(handle.setVolume).toHaveBeenLastCalledWith({ volume: 1 });
+  });
+
+  describe('the chosen voice', () => {
+    const SARAH = 'EXAVITQu4vr4xnSDxMaL';
+    const provision = (voiceOverride: boolean | undefined) =>
+      h.post.mockImplementation(async (url: string) =>
+        url === SESSIONS
+          ? { data: { sessionId: 'nb-1', isNewSession: false, conversationToken: 'tok', voiceOverride } }
+          : { data: {} }
+      );
+    const choose = async (voiceId: string | null) =>
+      (await import('./realtimeVoices')).useRealtimeVoicePreference.getState().setVoiceId(voiceId);
+
+    afterEach(() => localStorage.clear());
+
+    it('is sent as an override when the agent takes one', async () => {
+      provision(true);
+      await choose(SARAH);
+      await store.getState().start('nb-1');
+
+      expect(callbacks()).toMatchObject({ overrides: { tts: { voiceId: SARAH } } });
+      expect(store.getState()).toMatchObject({ canPickVoice: true, callVoiceId: SARAH });
+    });
+
+    it.each([false, undefined])('is not sent when the agent does not take one (%s)', async voiceOverride => {
+      provision(voiceOverride);
+      await choose(SARAH);
+      await store.getState().start('nb-1');
+
+      expect(callbacks()).not.toHaveProperty('overrides');
+      expect(store.getState()).toMatchObject({ canPickVoice: false, callVoiceId: null });
+    });
+
+    it("sends nothing for the agent's own voice or one no longer offered", async () => {
+      provision(true);
+      await store.getState().start('nb-1');
+      expect(callbacks()).not.toHaveProperty('overrides');
+
+      await choose('gone-voice');
+      await store.getState().start('nb-1');
+      expect(callbacks()).not.toHaveProperty('overrides');
+      expect(store.getState().callVoiceId).toBeNull();
+    });
+
+    describe('moved during a live call', () => {
+      const ROGER = 'CwhRBWXzGAHq8TQ4Fs17';
+      const goLive = async (liveVoiceLabels: string[] | undefined) => {
+        h.post.mockImplementation(async (url: string) =>
+          url === SESSIONS
+            ? {
+                data: {
+                  sessionId: 'nb-1',
+                  isNewSession: false,
+                  conversationToken: 'tok',
+                  voiceOverride: true,
+                  liveVoiceLabels,
+                },
+              }
+            : { data: {} }
+        );
+        await store.getState().start('nb-1');
+        callbacks().onConnect({ conversationId: 'conv-1' });
+      };
+
+      it('tells the agent to wrap its replies in the new voice from the next one', async () => {
+        await goLive(['Sarah', 'Roger']);
+
+        expect(store.getState().switchVoice(SARAH)).toBe(true);
+
+        expect(handle.sendContextualUpdate).toHaveBeenCalledTimes(1);
+        expect(handle.sendContextualUpdate.mock.calls[0][0]).toContain('<Sarah></Sarah>');
+        expect(store.getState()).toMatchObject({ callStartVoiceId: null, callVoiceId: SARAH });
+      });
+
+      it('tells the agent to drop the tags when moving back to the voice the call started with', async () => {
+        await goLive(['Sarah']);
+        store.getState().switchVoice(SARAH);
+
+        expect(store.getState().switchVoice(null)).toBe(true);
+
+        expect(handle.sendContextualUpdate).toHaveBeenCalledTimes(2);
+        expect(handle.sendContextualUpdate.mock.calls[1][0]).toContain('no voice tags');
+        expect(store.getState().callVoiceId).toBeNull();
+      });
+
+      it("tags the agent's own voice by its label when the call started in another", async () => {
+        await choose(SARAH);
+        await goLive(['Sarah', 'Roger']);
+
+        expect(store.getState().switchVoice(null)).toBe(true);
+
+        expect(handle.sendContextualUpdate.mock.calls[0][0]).toContain('<Roger></Roger>');
+      });
+
+      it('says nothing when the call already speaks with that voice', async () => {
+        await goLive(['Sarah']);
+
+        expect(store.getState().switchVoice(null)).toBe(true);
+        expect(handle.sendContextualUpdate).not.toHaveBeenCalled();
+      });
+
+      it.each([[[]], [undefined]])(
+        'leaves the voice to the next call when the agent cannot move to it (%j)',
+        async liveVoiceLabels => {
+          await goLive(liveVoiceLabels);
+
+          expect(store.getState().switchVoice(SARAH)).toBe(false);
+
+          expect(handle.sendContextualUpdate).not.toHaveBeenCalled();
+          expect(store.getState().callVoiceId).toBeNull();
+        }
+      );
+
+      it('does not move a call that is not live yet', async () => {
+        h.post.mockImplementation(async (url: string) =>
+          url === SESSIONS
+            ? {
+                data: {
+                  sessionId: 'nb-1',
+                  isNewSession: false,
+                  conversationToken: 'tok',
+                  voiceOverride: true,
+                  liveVoiceLabels: ['Sarah'],
+                },
+              }
+            : { data: {} }
+        );
+        await store.getState().start('nb-1');
+
+        expect(store.getState().switchVoice(SARAH)).toBe(false);
+        expect(handle.sendContextualUpdate).not.toHaveBeenCalled();
+      });
+
+      it('keeps the agent from starting a reply while a sample plays, until it stops or the call ends', async () => {
+        vi.useFakeTimers();
+        await goLive(['Sarah']);
+
+        store.getState().setSamplePlaying(true);
+        expect(handle.sendUserActivity).toHaveBeenCalledTimes(1);
+        vi.advanceTimersByTime(3_000);
+        expect(handle.sendUserActivity).toHaveBeenCalledTimes(3);
+
+        store.getState().setSamplePlaying(false);
+        vi.advanceTimersByTime(3_000);
+        expect(handle.sendUserActivity).toHaveBeenCalledTimes(3);
+
+        store.getState().setSamplePlaying(true);
+        store.getState().end();
+        vi.advanceTimersByTime(3_000);
+        expect(handle.sendUserActivity).toHaveBeenCalledTimes(4);
+      });
+
+      it("shows the voice the agent is heard in, the agent's own for one off the list", async () => {
+        await goLive(['Sarah']);
+
+        callbacks().onAgentSpeakerChange(SARAH);
+        expect(store.getState().callVoiceId).toBe(SARAH);
+
+        callbacks().onAgentSpeakerChange(ROGER);
+        expect(store.getState().callVoiceId).toBeNull();
+      });
+    });
+  });
+
+  describe('call cues', () => {
+    it('primes the cues when a call starts and plays the ready cue on connect', async () => {
+      const starting = store.getState().start('nb-1');
+      expect(h.primeCallCues).toHaveBeenCalledTimes(1);
+      await starting;
+      expect(h.playReadyCue).not.toHaveBeenCalled();
+
+      callbacks().onConnect({ conversationId: 'conv-1' });
+      expect(h.playReadyCue).toHaveBeenCalledTimes(1);
+    });
+
+    it('plays the end cue when a connected call is ended', async () => {
+      await store.getState().start('nb-1');
+      callbacks().onConnect({ conversationId: 'conv-1' });
+
+      store.getState().end();
+      expect(h.playEndCue).toHaveBeenCalledTimes(1);
+      expect(h.releaseCallCues).not.toHaveBeenCalled();
+    });
+
+    it('plays the end cue when the agent hangs up', async () => {
+      vi.useFakeTimers();
+      await store.getState().start('nb-1');
+      callbacks().onConnect({ conversationId: 'conv-1' });
+      await vi.advanceTimersByTimeAsync(5000);
+
+      callbacks().onDisconnect({ reason: 'agent' });
+      expect(h.playEndCue).toHaveBeenCalledTimes(1);
+      expect(h.releaseCallCues).not.toHaveBeenCalled();
+    });
+
+    it('releases the cues instead when a call that never connected ends', async () => {
+      await store.getState().start('nb-1');
+
+      store.getState().end();
+      expect(h.releaseCallCues).toHaveBeenCalledTimes(1);
+      expect(h.playEndCue).not.toHaveBeenCalled();
+    });
+
+    it('releases the cues when the call cannot start', async () => {
+      h.post.mockRejectedValueOnce(new Error('nope'));
+      await store.getState().start('nb-1');
+      expect(h.releaseCallCues).toHaveBeenCalledTimes(1);
+      expect(h.playEndCue).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('a dropped call', () => {
+    const connectAndWait = async (ms: number, sessionId: string | null = 'nb-1') => {
+      vi.useFakeTimers();
+      await store.getState().start(sessionId ?? undefined);
+      callbacks().onConnect({ conversationId: 'conv-1' });
+      await vi.advanceTimersByTimeAsync(ms);
+    };
+
+    it('is marked dropped, for its notebook, when an error cuts a call that had been live', async () => {
+      await connectAndWait(3001);
+      const connectedAt = store.getState().connectedAt;
+
+      callbacks().onDisconnect({ reason: 'error', message: 'ice failed' });
+
+      expect(store.getState()).toMatchObject({
+        phase: 'error',
+        dropped: true,
+        droppedSessionId: 'nb-1',
+        connectedAt,
+      });
+      expect(connectedAt).not.toBeNull();
+    });
+
+    it('is not dropped when an error comes within 3 seconds of connecting', async () => {
+      await connectAndWait(2999);
+
+      callbacks().onDisconnect({ reason: 'error' });
+
+      expect(store.getState()).toMatchObject({ phase: 'error', dropped: false, droppedSessionId: null });
+    });
+
+    it('is not dropped when the call fails before it connects', async () => {
+      await store.getState().start('nb-1');
+      callbacks().onDisconnect({ reason: 'error' });
+      expect(store.getState()).toMatchObject({ phase: 'error', dropped: false });
+    });
+
+    it("records the server's notebook for a drop of a call started outside one", async () => {
+      await connectAndWait(4000, null);
+      callbacks().onDisconnect({ reason: 'error' });
+      expect(store.getState()).toMatchObject({ dropped: true, droppedSessionId: 'made-1' });
+    });
+
+    it('is cleared by dismissDropped, which keeps the rest of the error state', async () => {
+      await connectAndWait(4000);
+      callbacks().onDisconnect({ reason: 'error' });
+
+      store.getState().dismissDropped();
+
+      expect(store.getState()).toMatchObject({ dropped: false, droppedSessionId: null, phase: 'error' });
+    });
+
+    it('is cleared when a new call starts', async () => {
+      await connectAndWait(4000);
+      callbacks().onDisconnect({ reason: 'error' });
+
+      await store.getState().start('nb-1');
+
+      expect(store.getState()).toMatchObject({ dropped: false, droppedSessionId: null, connectedAt: null });
+    });
+  });
+
+  describe('sendText', () => {
+    it('refuses while there is no call or it is still connecting', async () => {
+      expect(store.getState().sendText('hi')).toBe(false);
+
+      await store.getState().start('nb-1');
+      expect(store.getState().sendText('hi')).toBe(false);
+      expect(handle.sendUserMessage).not.toHaveBeenCalled();
+    });
+
+    it('sends trimmed text to the agent while connected', async () => {
+      await store.getState().start('nb-1');
+      callbacks().onConnect({ conversationId: 'conv-1' });
+
+      expect(store.getState().sendText('  hello there \n')).toBe(true);
+      expect(handle.sendUserMessage).toHaveBeenCalledWith('hello there');
+    });
+
+    it('refuses blank text', async () => {
+      await store.getState().start('nb-1');
+      callbacks().onConnect({ conversationId: 'conv-1' });
+
+      expect(store.getState().sendText('   ')).toBe(false);
+      expect(handle.sendUserMessage).not.toHaveBeenCalled();
+    });
+
+    it('refuses once the call has ended', async () => {
+      await store.getState().start('nb-1');
+      callbacks().onConnect({ conversationId: 'conv-1' });
+      store.getState().end();
+
+      expect(store.getState().sendText('late')).toBe(false);
+      expect(handle.sendUserMessage).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('saving the call to the notebook', () => {
+    const TURNS = '/api/voice/realtime/sessions/nb-1/turns';
+    const turnPosts = () => postsTo(TURNS).map(call => call[1] as { turnId: string; prompt: string; reply: string });
+
+    beforeEach(() => {
+      h.post.mockImplementation(async (url: string, body?: { sessionId?: string; turnId?: string }) => {
+        if (url === SESSIONS) {
+          return {
+            data: { sessionId: body?.sessionId ?? 'made-1', isNewSession: !body?.sessionId, conversationToken: 'tok' },
+          };
+        }
+        if (url === TURNS) return { data: { quest: { id: body?.turnId } } };
+        return { data: {} };
+      });
+    });
+
+    const connect = async () => {
+      await store.getState().start('nb-1');
+      callbacks().onConnect({ conversationId: 'conv-1' });
+    };
+
+    it('posts the caller line, then the answer with the same turn id and the accumulated state', async () => {
+      await connect();
+
+      callbacks().onMessage({ source: 'user', message: ' hello ' });
+      await flush();
+      callbacks().onMessage({ source: 'ai', message: 'Hi there' });
+      await flush();
+
+      const posts = turnPosts();
+      expect(posts).toHaveLength(2);
+      expect(posts[0]).toEqual({ turnId: expect.any(String), prompt: 'hello', reply: '' });
+      expect(posts[1]).toEqual({ turnId: posts[0].turnId, prompt: 'hello', reply: 'Hi there' });
+    });
+
+    it('starts a new turn for the next caller line after an answer', async () => {
+      await connect();
+      callbacks().onMessage({ source: 'user', message: 'one' });
+      await flush();
+      callbacks().onMessage({ source: 'ai', message: 'first' });
+      await flush();
+      callbacks().onMessage({ source: 'user', message: 'two' });
+      await flush();
+
+      const posts = turnPosts();
+      expect(posts.at(-1)).toMatchObject({ prompt: 'two', reply: '' });
+      expect(posts.at(-1)!.turnId).not.toBe(posts[0].turnId);
+    });
+
+    it('ignores blank messages', async () => {
+      await connect();
+      callbacks().onMessage({ source: 'user', message: '   ' });
+      await flush();
+      expect(turnPosts()).toHaveLength(0);
+    });
+
+    it('re-posts the answer cut back to what was heard on a correction', async () => {
+      await connect();
+      callbacks().onMessage({ source: 'user', message: 'tell me' });
+      await flush();
+      callbacks().onMessage({ source: 'ai', message: 'one two three four' });
+      await flush();
+
+      callbacks().onAgentResponseCorrection({
+        original_agent_response: 'one two three four',
+        corrected_agent_response: 'one two...',
+      });
+      await flush();
+
+      const posts = turnPosts();
+      expect(posts.at(-1)).toMatchObject({ prompt: 'tell me', reply: 'one two...' });
+      expect(posts.at(-1)!.turnId).toBe(posts[0].turnId);
+    });
+
+    it('saves the answer without the tags that pick its voice', async () => {
+      await connect();
+      callbacks().onMessage({ source: 'user', message: 'hi' });
+      await flush();
+      callbacks().onMessage({ source: 'ai', message: '<Sarah>Hello there.</Sarah>' });
+      await flush();
+      callbacks().onAgentResponseCorrection({
+        original_agent_response: '<Sarah>Hello there.</Sarah>',
+        corrected_agent_response: '<Sarah>Hello...</Sarah>',
+      });
+      await flush();
+
+      const posts = turnPosts();
+      expect(posts[1]).toMatchObject({ prompt: 'hi', reply: 'Hello there.' });
+      expect(posts.at(-1)).toMatchObject({ prompt: 'hi', reply: 'Hello...' });
+    });
+
+    it('keeps the pauses the provider reports as dots out of the chat', async () => {
+      await connect();
+      callbacks().onMessage({ source: 'user', message: 'hi' });
+      await flush();
+      callbacks().onMessage({ source: 'ai', message: 'Hello there.' });
+      await flush();
+      callbacks().onMessage({ source: 'user', message: '...' });
+      await flush();
+      callbacks().onMessage({ source: 'ai', message: 'Are you still there?' });
+      await flush();
+
+      const posts = turnPosts();
+      expect(posts.map(post => post.prompt)).not.toContain('...');
+      expect(posts).toContainEqual(expect.objectContaining({ prompt: 'hi', reply: 'Hello there.' }));
+      expect(posts.at(-1)).toMatchObject({ prompt: '', reply: 'Are you still there?' });
+    });
+
+    it('posts nothing for a correction that matches no answer', async () => {
+      await connect();
+      callbacks().onAgentResponseCorrection({ original_agent_response: 'nope', corrected_agent_response: 'n' });
+      await flush();
+      expect(turnPosts()).toHaveLength(0);
+    });
+
+    it('records typed text as a caller line', async () => {
+      await connect();
+
+      expect(store.getState().sendText('  typed question ')).toBe(true);
+      await flush();
+
+      expect(turnPosts()).toEqual([{ turnId: expect.any(String), prompt: 'typed question', reply: '' }]);
+    });
+
+    it('tells listeners the saved quest with its notebook', async () => {
+      const { onRealtimeTurnSaved } = await import('./callTranscript');
+      const heard = vi.fn();
+      const stop = onRealtimeTurnSaved(heard);
+      await connect();
+
+      callbacks().onMessage({ source: 'user', message: 'hi' });
+      await flush();
+
+      const turnId = turnPosts()[0].turnId;
+      expect(heard).toHaveBeenCalledWith('nb-1', { id: turnId });
+
+      stop();
+      callbacks().onMessage({ source: 'ai', message: 'yo' });
+      await flush();
+      expect(heard).toHaveBeenCalledTimes(1);
+    });
+
+    it('writes nothing for callbacks that arrive after the call ended', async () => {
+      await connect();
+      const stale = callbacks();
+      store.getState().end();
+
+      stale.onMessage({ source: 'user', message: 'late' });
+      stale.onMessage({ source: 'ai', message: 'late' });
+      stale.onAgentResponseCorrection({ original_agent_response: 'late', corrected_agent_response: 'l' });
+      await flush();
+
+      expect(turnPosts()).toHaveLength(0);
+    });
+  });
+});

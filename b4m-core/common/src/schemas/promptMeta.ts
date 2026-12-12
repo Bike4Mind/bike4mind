@@ -288,6 +288,8 @@ const PromptMetaSessionSchema = z.object({
   projectId: z.string().optional(),
   agentId: z.string().optional(),
   agentName: z.string().optional(),
+  /** How the user gave this prompt; 'voice' marks a turn spoken in a voice call. Absent means typed. */
+  inputMode: z.enum(['voice']).optional(),
 });
 
 const PromptMetaArtifactSchema = z.object({

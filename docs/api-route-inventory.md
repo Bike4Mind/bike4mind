@@ -2031,11 +2031,13 @@ are left out of this file so that branches adding different routes do not confli
 
 | Route | Methods | Auth | Scopes | Permissions | Contract | Alias of | Callers |
 | --- | --- | --- | --- | --- | --- | --- | --- |
+| `/api/voice/realtime/sessions` | POST | jwt | - | - | no | - | 1: `components/Session/RealtimeVoice/useRealtimeVoice.ts` |
+| `/api/voice/realtime/sessions/[id]/turns` | POST | jwt | - | - | no | - | 1: `components/Session/RealtimeVoice/callTranscript.ts` |
 | `/api/voice/v2/agents` | GET | jwt+key | `ai:generate` | - | no | - | 0 |
 | `/api/voice/v2/llm-proxy/chat/completions` | POST | handler | - | - | no | - | 0 |
 | `/api/voice/v2/sessions` | POST | jwt+key | `ai:generate` | - | yes | `/api/v1/voice/sessions` | 1: `components/Session/ConversationalVoice/useConversationalVoice.ts` |
-| `/api/voice/v2/sessions/[id]/activity` | POST | jwt+key | `ai:generate` | - | no | - | 1: `components/Session/ConversationalVoice/useConversationalVoice.ts` |
-| `/api/voice/v2/sessions/[id]/end` | POST | jwt+key | `ai:generate` | - | yes | `/api/v1/voice/sessions/[id]/end` | 2: `components/Session/ConversationalVoice/useConversationalVoice.ts`, `components/Session/VoiceSessionModal/useVoiceSessionEngine.ts` |
+| `/api/voice/v2/sessions/[id]/activity` | POST | jwt+key | `ai:generate` | - | no | - | 2: `components/Session/ConversationalVoice/useConversationalVoice.ts`, `components/Session/RealtimeVoice/callHold.ts` |
+| `/api/voice/v2/sessions/[id]/end` | POST | jwt+key | `ai:generate` | - | yes | `/api/v1/voice/sessions/[id]/end` | 3: `components/Session/ConversationalVoice/useConversationalVoice.ts`, `components/Session/RealtimeVoice/callHold.ts`, `components/Session/VoiceSessionModal/useVoiceSessionEngine.ts` |
 | `/api/voice/v2/voices` | GET | jwt+key | `ai:generate` | - | yes | `/api/v1/voice/voices` | 1: `hooks/data/elevenLabsVoices.ts` |
 
 ### webhooks

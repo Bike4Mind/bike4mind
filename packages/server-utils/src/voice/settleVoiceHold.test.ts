@@ -33,15 +33,27 @@ vi.mock('../billing/keySpendMeter', () => ({
     },
   },
 }));
-vi.mock('@bike4mind/database', () => ({
+vi.mock('@bike4mind/db-core', () => ({
   withTransaction: async <T>(fn: () => Promise<T>): Promise<T> => fn(),
+}));
+vi.mock('@bike4mind/database/models/billing/exchangeAttribution', () => ({
   warmExchangeAttribution: async () => undefined,
+}));
+vi.mock('@bike4mind/database/models/auth/SessionModel', () => ({
   sessionRepository: { claimVoiceHold, openVoiceHold },
-  // A user without createdAt predates the new-account spend cap, so reserveVoiceHold's cap check passes.
+}));
+// A user without createdAt predates the new-account spend cap, so reserveVoiceHold's cap check passes.
+vi.mock('@bike4mind/database/models/auth/UserModel', () => ({
   userRepository: { incrementCredits, findById: async (id: string) => ({ id }) },
+}));
+vi.mock('@bike4mind/database/models/billing/CreditTransactionModel', () => ({
   creditTransactionRepository: { createTransaction },
+}));
+vi.mock('@bike4mind/database/models/billing/UsageEventModel', () => ({
   usageEventRepository: { record: recordUsageEvent },
-  // No samples and no settings rows: the spend cap reads defaults and never refuses here.
+}));
+// No samples and no settings rows: the spend cap reads defaults and never refuses here.
+vi.mock('@bike4mind/database/models/billing/newAccountSpendCapAdapters', () => ({
   newAccountSpendCapAdapters: {
     adminSettings: { findAll: async () => [], findBySettingNames: async () => [] },
     personalSpendSince: async () => [],

@@ -103,6 +103,51 @@ describe('sendPromptViaComposer', () => {
   });
 });
 
+describe('sendPromptViaComposer - live voice call', () => {
+  const base = () => ({
+    prompt: 'hello',
+    shouldToastBlockedSend: vi.fn().mockReturnValue(true),
+    toastInfo: vi.fn(),
+    t,
+    handleSendClick: vi.fn().mockResolvedValue(undefined),
+    onBlocked: vi.fn(),
+  });
+
+  it('resolves true without the gate or handleSendClick when the call takes the send', async () => {
+    const params = base();
+    const sendIntoCall = vi.fn().mockReturnValue(true);
+
+    const sent = await sendPromptViaComposer({ ...params, sendBlockedReason: 'uploading', sendIntoCall });
+
+    expect(sent).toBe(true);
+    expect(sendIntoCall).toHaveBeenCalledTimes(1);
+    expect(params.handleSendClick).not.toHaveBeenCalled();
+    expect(params.onBlocked).not.toHaveBeenCalled();
+    expect(params.toastInfo).not.toHaveBeenCalled();
+  });
+
+  it('falls through to the gate when the call does not take the send', async () => {
+    const params = base();
+    const sendIntoCall = vi.fn().mockReturnValue(false);
+
+    const sent = await sendPromptViaComposer({ ...params, sendBlockedReason: 'uploading', sendIntoCall });
+
+    expect(sent).toBe(false);
+    expect(params.onBlocked).toHaveBeenCalledWith('uploading');
+    expect(params.handleSendClick).not.toHaveBeenCalled();
+  });
+
+  it('falls through to handleSendClick when the call does not take an ungated send', async () => {
+    const params = base();
+    const sendIntoCall = vi.fn().mockReturnValue(false);
+
+    const sent = await sendPromptViaComposer({ ...params, sendBlockedReason: null, sendIntoCall });
+
+    expect(sent).toBe(true);
+    expect(params.handleSendClick).toHaveBeenCalledWith('hello', { onRefused: expect.any(Function) });
+  });
+});
+
 // SessionBottom's wiring for a notebook opened by URL or reload: the host names nb-1 while the
 // sessions context is still null, then the context adopts it (see SessionBottom.blockedSendGate.test.ts).
 describe('sendPromptViaComposer - Enter while the notebook opens', () => {

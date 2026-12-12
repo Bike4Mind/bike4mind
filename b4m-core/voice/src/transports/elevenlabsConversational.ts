@@ -1,4 +1,4 @@
-import { usdToCredits } from '@bike4mind/utils';
+import { usdToCredits } from '@bike4mind/common';
 import type { CostEstimate, CreateSessionInput, CreateSessionResult, EndSessionResult, IVoiceTransport } from './types';
 
 export interface ElevenLabsTransportConfig {

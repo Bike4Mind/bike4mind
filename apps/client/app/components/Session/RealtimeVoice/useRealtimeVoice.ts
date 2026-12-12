@@ -1,0 +1,385 @@
+import { create } from 'zustand';
+import { Conversation } from '@elevenlabs/client';
+import type { DisconnectionDetails, Mode } from '@elevenlabs/client';
+import axios from 'axios';
+import { api } from '@client/app/contexts/ApiContext';
+import { MAX_SESSION_SECONDS } from '@bike4mind/server-utils/voice/voiceSessionLimits';
+import { muteAgentAudioElements, stopMutingLateAgentAudio } from './agentAudio';
+import { holdsSettled, settleHold, startActivityBeats } from './callHold';
+import { playEndCue, playReadyCue, primeCallCues, releaseCallCues } from './callCues';
+import { createCallTranscript, type CallTranscript } from './callTranscript';
+import { beginConnectProbe, endConnectProbe, markConnectStep, markSessionRequest } from './connectProbe';
+import {
+  REALTIME_VOICES,
+  canSwitchMidCall,
+  getPreferredVoiceId,
+  stripVoiceTags,
+  voiceSwitchNote,
+} from './realtimeVoices';
+import { executeVoiceTool } from '../VoiceSessionModal/voiceToolExecutor';
+
+interface SessionsResponse {
+  sessionId: string;
+  isNewSession: boolean;
+  conversationToken: string;
+  /** The agent accepts a voice chosen for the call. */
+  voiceOverride?: boolean;
+  /** Labels of the voices the agent can move to during a call. */
+  liveVoiceLabels?: string[];
+}
+
+export type RealtimeVoicePhase = 'idle' | 'connecting' | 'connected' | 'error';
+
+interface RealtimeCallState {
+  /** Whether the call screen is up. It stays up after a failed call so the error can be read. */
+  open: boolean;
+  phase: RealtimeVoicePhase;
+  /** Whether the agent is speaking or listening. */
+  mode: Mode | null;
+  muted: boolean;
+  /** The agent's voice is silenced; its answers still arrive as text. */
+  agentMuted: boolean;
+  /** Whether the agent takes a voice chosen by the caller. Known once a call has been provisioned. */
+  canPickVoice: boolean;
+  /** Labels of the voices a live call can move to; like `canPickVoice`, known once a call has been provisioned. */
+  liveVoiceLabels: readonly string[];
+  /** The voice this call was started with; null is the agent's own. */
+  callStartVoiceId: string | null;
+  /** The voice the call speaks with: set when the caller moves the call and when the agent is heard in another. */
+  callVoiceId: string | null;
+  /** When the call went live; kept after a drop so the time it lasted can still be shown. */
+  connectedAt: number | null;
+  /** A live call was cut off by an error, as opposed to one that never got going. */
+  dropped: boolean;
+  /** The notebook the dropped call was writing to; the drop belongs to it. */
+  droppedSessionId: string | null;
+  errorMessage: string | null;
+  /** The start request is out; another start is ignored until it is answered. */
+  requesting: boolean;
+}
+
+interface RealtimeVoiceState extends RealtimeCallState {
+  /**
+   * Opens the call screen and starts a call billed to `sessionId`, or to a new notebook of its own.
+   * The call's exchanges are saved to that notebook as chat messages.
+   */
+  start: (sessionId?: string, options?: StartOptions) => Promise<void>;
+  /** Hangs up, if a call is up, and closes the call screen. */
+  end: () => void;
+  toggleMute: () => void;
+  toggleAgentMute: () => void;
+  /**
+   * Silences the call both ways while a voice sample plays, and keeps the agent from starting a reply
+   * over it; then restores the caller's own mutes.
+   */
+  setSamplePlaying: (playing: boolean) => void;
+  /**
+   * Moves the live call to `voiceId` from the agent's next reply. False when no call is live or the
+   * agent cannot move to that voice; the voice is then the next call's.
+   */
+  switchVoice: (voiceId: string | null) => boolean;
+  /** Says `text` to the agent as the caller. False when no call is live or the text is blank. */
+  sendText: (text: string) => boolean;
+  dismissDropped: () => void;
+}
+
+export interface StartOptions {
+  /** Called once the server has picked the notebook; `isNew` when it made one for this call. */
+  onSessionResolved?: (sessionId: string, isNew: boolean) => void;
+}
+
+type ConversationHandle = Awaited<ReturnType<typeof Conversation.startSession>>;
+
+// Every start and every end clears these. `canPickVoice` and `liveVoiceLabels` are kept: they
+// describe the agent, not one call.
+const NO_CALL = {
+  mode: null,
+  muted: false,
+  agentMuted: false,
+  callStartVoiceId: null,
+  callVoiceId: null,
+  connectedAt: null,
+  dropped: false,
+  droppedSessionId: null,
+  errorMessage: null,
+} satisfies Partial<RealtimeCallState>;
+
+const START_GRACE_MS = 3_000;
+// Each activity ping keeps the agent from starting to speak for at least 2 s.
+const AGENT_HOLD_PING_MS = 1_500;
+
+/** Where the call screen goes when the provider disconnects the call on `sessionId`. */
+function afterDisconnect(
+  reason: DisconnectionDetails['reason'],
+  connectedAt: number | null,
+  sessionId: string
+): Partial<RealtimeCallState> {
+  // The provider drops a call it cannot start right after connecting, and reports that as the
+  // agent hanging up.
+  const neverStarted = connectedAt === null || Date.now() - connectedAt < START_GRACE_MS;
+  if (reason !== 'error' && !neverStarted) return { open: false, phase: 'idle', mode: null };
+  return {
+    phase: 'error',
+    mode: null,
+    dropped: !neverStarted,
+    droppedSessionId: neverStarted ? null : sessionId,
+    errorMessage: 'The call was disconnected.',
+  };
+}
+
+// Module-level so the call outlives the toolbar button that started it.
+let conversation: ConversationHandle | null = null;
+// Notebook whose credit hold the live call opened; /end settles it.
+let liveSessionId: string | null = null;
+// The live call's transcript; it turns the provider's lines into saved exchanges.
+let transcript: CallTranscript | null = null;
+// Bumped by every start and every hang-up. A start and the SDK callbacks it registered act only
+// while their generation is current, so a superseded call cannot touch the live one.
+let generation = 0;
+let stopBeats: (() => void) | null = null;
+let agentHoldTimer: ReturnType<typeof setInterval> | null = null;
+let capTimer: ReturnType<typeof setTimeout> | null = null;
+
+// Tools the agent declares as client tools run here, as the caller, so they are billed and rate-limited
+// like any other use. A thrown error reaches the agent as a failed call it can explain.
+const clientTools = {
+  web_search: async (params: Record<string, unknown>): Promise<string> => {
+    const outcome = await executeVoiceTool('web_search', params);
+    if (!outcome.success) throw new Error(outcome.error);
+    return outcome.result ?? '';
+  },
+};
+
+/** While held, the agent does not start speaking; a hang-up releases it. */
+function holdAgent(holding: boolean): void {
+  if (agentHoldTimer) clearInterval(agentHoldTimer);
+  agentHoldTimer = null;
+  if (!holding || !conversation) return;
+  const ping = () => conversation?.sendUserActivity();
+  ping();
+  agentHoldTimer = setInterval(ping, AGENT_HOLD_PING_MS);
+}
+
+function silenceAgent(silent: boolean): void {
+  conversation?.setVolume({ volume: silent ? 0 : 1 });
+  muteAgentAudioElements(silent);
+}
+
+/** Closes the transport, stops the timers and settles the hold of whatever call is up. */
+function hangUp(): void {
+  stopMutingLateAgentAudio();
+  generation++;
+  endConnectProbe();
+  transcript = null;
+  stopBeats?.();
+  if (capTimer) clearTimeout(capTimer);
+  if (agentHoldTimer) clearInterval(agentHoldTimer);
+  agentHoldTimer = null;
+  stopBeats = null;
+  capTimer = null;
+  const ended = conversation;
+  conversation = null;
+  void ended?.endSession().catch(() => {});
+  const sessionId = liveSessionId;
+  liveSessionId = null;
+  settleHold(sessionId);
+}
+
+function formatStartError(err: unknown): string {
+  if (axios.isAxiosError(err)) {
+    const data = err.response?.data as { error?: string } | undefined;
+    if (data?.error) return data.error;
+  }
+  return 'Could not start the call. Try again.';
+}
+
+function formatConnectError(err: unknown): string {
+  const name = (err as { name?: string })?.name;
+  if (name === 'NotAllowedError') {
+    return 'Microphone access denied. Allow this site to use the microphone, then try again.';
+  }
+  if (name === 'NotFoundError' || name === 'OverconstrainedError') return 'No microphone detected.';
+  if (name === 'NotReadableError') return 'The microphone is in use by another app.';
+  return 'Could not connect the call. Try again.';
+}
+
+export const useRealtimeVoiceStore = create<RealtimeVoiceState>((set, get) => ({
+  ...NO_CALL,
+  open: false,
+  phase: 'idle',
+  canPickVoice: false,
+  liveVoiceLabels: [],
+  requesting: false,
+
+  start: async (sessionId, options) => {
+    // A second press that lands before the button re-renders.
+    if (get().requesting) return;
+    // Before the first await, while the click that started the call still counts as a gesture.
+    primeCallCues();
+    hangUp();
+    beginConnectProbe();
+    const mine = generation;
+    const stale = () => mine !== generation;
+    set({ ...NO_CALL, open: true, phase: 'connecting', requesting: true });
+
+    let boot: SessionsResponse;
+    try {
+      await holdsSettled();
+      if (stale()) return;
+      markConnectStep('settled');
+      const res = await api.post<SessionsResponse>('/api/voice/realtime/sessions', {
+        sessionId,
+      });
+      boot = res.data;
+    } catch (err) {
+      if (stale()) return;
+      endConnectProbe();
+      set({ phase: 'error', errorMessage: formatStartError(err), requesting: false });
+      return;
+    }
+    // Hung up while the request was out: the hold it opened still has to be settled.
+    if (stale()) {
+      settleHold(boot.sessionId);
+      return;
+    }
+    markConnectStep('session');
+    set({ requesting: false });
+    liveSessionId = boot.sessionId;
+    transcript = createCallTranscript(boot.sessionId);
+    options?.onSessionResolved?.(boot.sessionId, boot.isNewSession);
+    // An agent that does not take the override refuses the whole call, so it is sent only when allowed.
+    const voiceId = boot.voiceOverride ? getPreferredVoiceId() : null;
+    set({
+      canPickVoice: boot.voiceOverride === true,
+      liveVoiceLabels: boot.liveVoiceLabels ?? [],
+      callStartVoiceId: voiceId,
+      callVoiceId: voiceId,
+    });
+
+    try {
+      const started = await Conversation.startSession({
+        conversationToken: boot.conversationToken,
+        connectionType: 'webrtc',
+        // The agent marks its tone with tags such as [friendly]; they are for the voice, not for reading.
+        stripAudioTags: true,
+        clientTools,
+        ...(voiceId ? { overrides: { tts: { voiceId } } } : {}),
+        onConnect: () => {
+          if (stale()) return;
+          set({ phase: 'connected', connectedAt: Date.now() });
+          markConnectStep('connected');
+          // Read only now: the browser files a request's timing a while after its response is handled.
+          markSessionRequest('/api/voice/realtime/sessions');
+          stopBeats = startActivityBeats(boot.sessionId, endConnectProbe());
+          // The hold covers a call this long and no longer.
+          capTimer = setTimeout(() => get().end(), MAX_SESSION_SECONDS * 1000);
+          // Last, so a sound that fails to play cannot cut the connect handling short.
+          playReadyCue();
+        },
+        onDisconnect: details => {
+          if (stale()) return;
+          hangUp();
+          set(afterDisconnect(details.reason, get().connectedAt, boot.sessionId));
+        },
+        onMessage: ({ source, message }) => {
+          if (stale()) return;
+          const text = source === 'user' ? message.trim() : stripVoiceTags(message);
+          if (!text) return;
+          // The provider reports a silence that prompts the agent to check in as a caller line of dots.
+          if (source === 'user' && /^[.\u2026]+$/.test(text)) transcript?.pause();
+          else if (source === 'user') transcript?.user(text);
+          else transcript?.agent(text);
+        },
+        onAgentResponseCorrection: ({ original_agent_response, corrected_agent_response }) => {
+          if (stale()) return;
+          transcript?.correct(stripVoiceTags(original_agent_response), stripVoiceTags(corrected_agent_response));
+        },
+        onAgentSpeakerChange: speakerVoiceId => {
+          if (stale()) return;
+          // A voice off the list is the one the agent is set up with.
+          const known = REALTIME_VOICES.some(voice => voice.id === speakerVoiceId);
+          set({ callVoiceId: known ? speakerVoiceId : null });
+        },
+        onModeChange: ({ mode }) => {
+          if (!stale()) set({ mode });
+        },
+      });
+      // Hung up while connecting: hangUp() had no handle to close then.
+      if (stale()) {
+        void started.endSession().catch(() => {});
+        return;
+      }
+      conversation = started;
+    } catch (err) {
+      if (stale()) return;
+      hangUp();
+      set({ phase: 'error', mode: null, errorMessage: formatConnectError(err) });
+    }
+  },
+
+  end: () => {
+    hangUp();
+    set({ ...NO_CALL, open: false, phase: 'idle', requesting: false });
+  },
+
+  toggleMute: () => {
+    if (!conversation) return;
+    const muted = !get().muted;
+    conversation.setMicMuted(muted);
+    set({ muted });
+  },
+
+  toggleAgentMute: () => {
+    if (!conversation) return;
+    const agentMuted = !get().agentMuted;
+    silenceAgent(agentMuted);
+    set({ agentMuted });
+  },
+
+  setSamplePlaying: playing => {
+    if (!conversation) return;
+    conversation.setMicMuted(playing || get().muted);
+    silenceAgent(playing || get().agentMuted);
+    holdAgent(playing);
+  },
+
+  switchVoice: voiceId => {
+    const { phase, callStartVoiceId, callVoiceId, liveVoiceLabels } = get();
+    const voice = REALTIME_VOICES.find(option => option.id === voiceId);
+    if (phase !== 'connected' || !conversation || !voice) return false;
+    if (!canSwitchMidCall(voice.id, callStartVoiceId, liveVoiceLabels)) return false;
+    if (voice.id !== callVoiceId) {
+      conversation.sendContextualUpdate(voiceSwitchNote(voice, callStartVoiceId));
+      set({ callVoiceId: voice.id });
+    }
+    return true;
+  },
+
+  sendText: text => {
+    const trimmed = text.trim();
+    if (get().phase !== 'connected' || !conversation || !trimmed) return false;
+    conversation.sendUserMessage(trimmed);
+    // The provider does not echo typed text back as a caller line.
+    transcript?.user(trimmed);
+    return true;
+  },
+
+  dismissDropped: () => set({ dropped: false, droppedSessionId: null }),
+}));
+
+export const isRealtimeCallActive = (phase: RealtimeVoicePhase): boolean =>
+  phase === 'connecting' || phase === 'connected';
+
+// Every way a call stops (hang-up, the agent ending it, an error) leaves the active phases here.
+useRealtimeVoiceStore.subscribe((state, previous) => {
+  if (!isRealtimeCallActive(previous.phase) || isRealtimeCallActive(state.phase)) return;
+  // A call that never went live had no ready cue to pair with.
+  if (previous.connectedAt !== null) playEndCue();
+  else releaseCallCues();
+});
+
+/** 0..1 loudness of the caller's microphone or of the agent's voice; 0 when no call is up. */
+export const getRealtimeCallVolume = (source: 'input' | 'output'): number => {
+  if (!conversation) return 0;
+  return source === 'input' ? conversation.getInputVolume() : conversation.getOutputVolume();
+};
