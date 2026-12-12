@@ -1,5 +1,27 @@
 # @bike4mind/common
 
+## 35.2.0
+
+### Minor Changes
+
+- [#10021](https://github.com/Bike4Mind/bike4mind/pull/10021) [`42d9b79`](https://github.com/Bike4Mind/bike4mind/commit/42d9b7986a24e2d4a67f4fe3cd6c0d0c7691b602) Thanks [@cleffrem-dev](https://github.com/cleffrem-dev)! - require a second-axis signal for signup bursts on shared-egress networks
+
+- [#10028](https://github.com/Bike4Mind/bike4mind/pull/10028) [`6da0884`](https://github.com/Bike4Mind/bike4mind/commit/6da0884d5a43ce191f9b59706c6078146f7fc986) Thanks [@michaeljymsgutierrez](https://github.com/michaeljymsgutierrez)! - audit admin credit spend on a non-member org
+
+- [#10117](https://github.com/Bike4Mind/bike4mind/pull/10117) [`d4c469b`](https://github.com/Bike4Mind/bike4mind/commit/d4c469b18ca57a0fa3dae4ecb9694cd850c77201) Thanks [@julsanchez](https://github.com/julsanchez)! - route each new report to one staff owner
+
+- [#10155](https://github.com/Bike4Mind/bike4mind/pull/10155) [`ee140a5`](https://github.com/Bike4Mind/bike4mind/commit/ee140a590ab72e907617656eb2119b2adfb37dcf) Thanks [@ken-b4m](https://github.com/ken-b4m)! - delete unused grant packages and tear down e2e packages
+
+- [#10204](https://github.com/Bike4Mind/bike4mind/pull/10204) [`86c0f56`](https://github.com/Bike4Mind/bike4mind/commit/86c0f56f1ef3e8c89fd4eab3ff2f071b49dedee2) Thanks [@cleffrem-dev](https://github.com/cleffrem-dev)! - let packages contribute prompt categories, websocket actions and high-risk tools
+
+### Patch Changes
+
+- [#10006](https://github.com/Bike4Mind/bike4mind/pull/10006) [`217e9d8`](https://github.com/Bike4Mind/bike4mind/commit/217e9d89ed8d1a32fedb8ef823b1076fba9d1906) Thanks [@cleffrem-dev](https://github.com/cleffrem-dev)! - open the detection verdict dialog with nothing preselected
+
+- [#10092](https://github.com/Bike4Mind/bike4mind/pull/10092) [`31302d2`](https://github.com/Bike4Mind/bike4mind/commit/31302d25d9274359962efa923db1cca15eb90cd5) Thanks [@gsreyson](https://github.com/gsreyson)! - count skipped tests as skipped on /admin/qa and show each run's trigger
+
+- [#10128](https://github.com/Bike4Mind/bike4mind/pull/10128) [`be7f081`](https://github.com/Bike4Mind/bike4mind/commit/be7f081860b039453cc8dbee28fc6fa8f0d6c535) Thanks [@onoya](https://github.com/onoya)! - decide tool approvals through one kernel
+
 ## 35.1.0
 
 ### Minor Changes
