@@ -124,6 +124,36 @@ describe('Messages - dialog semantics', () => {
   });
 });
 
+describe('Messages - header button names', () => {
+  it('names the search and new-message icon buttons', () => {
+    h.inbox = [];
+    render(<Messages />, { wrapper: TestWrapper });
+
+    expect(screen.getByRole('button', { name: 'Search messages' })).toBe(
+      screen.getByTestId('inbox-messages-search-btn')
+    );
+    expect(screen.getByRole('button', { name: 'New message' })).toBe(screen.getByTestId('inbox-messages-add-btn'));
+  });
+
+  it('reports whether the search field is shown on the search toggle', () => {
+    h.inbox = [];
+    render(<Messages />, { wrapper: TestWrapper });
+
+    const toggle = screen.getByTestId('inbox-messages-search-btn');
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByPlaceholderText('Search messages')).toBeNull();
+
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    fireEvent.change(screen.getByPlaceholderText('Search messages'), { target: { value: 'hello' } });
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByPlaceholderText('Search messages')).toBeNull();
+  });
+});
+
 describe('Messages - search with no matches', () => {
   const twoMessages = [
     { id: 'm1', userId: 'u2', sender: { id: 'u2', name: 'Pat' }, type: 'common', title: 'Hello there', message: 'Hi' },
