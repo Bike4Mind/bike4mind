@@ -9,7 +9,13 @@ import { holdsSettled, settleHold, startActivityBeats } from './callHold';
 import { playEndCue, playReadyCue, primeCallCues, releaseCallCues } from './callCues';
 import { createCallTranscript, type CallTranscript } from './callTranscript';
 import { beginConnectProbe, endConnectProbe, markConnectStep, markSessionRequest } from './connectProbe';
-import { getPreferredVoiceId } from './realtimeVoices';
+import {
+  REALTIME_VOICES,
+  canSwitchMidCall,
+  getPreferredVoiceId,
+  stripVoiceTags,
+  voiceSwitchNote,
+} from './realtimeVoices';
 import { executeVoiceTool } from '../VoiceSessionModal/voiceToolExecutor';
 
 interface SessionsResponse {
@@ -18,6 +24,8 @@ interface SessionsResponse {
   conversationToken: string;
   /** The agent accepts a voice chosen for the call. */
   voiceOverride?: boolean;
+  /** Labels of the voices the agent can move to during a call. */
+  liveVoiceLabels?: string[];
 }
 
 export type RealtimeVoicePhase = 'idle' | 'connecting' | 'connected' | 'error';
@@ -33,7 +41,11 @@ interface RealtimeCallState {
   agentMuted: boolean;
   /** Whether the agent takes a voice chosen by the caller. Known once a call has been provisioned. */
   canPickVoice: boolean;
+  /** Labels of the voices a live call can move to; like `canPickVoice`, known once a call has been provisioned. */
+  liveVoiceLabels: readonly string[];
   /** The voice this call was started with; null is the agent's own. */
+  callStartVoiceId: string | null;
+  /** The voice the call speaks with: set when the caller moves the call and when the agent is heard in another. */
   callVoiceId: string | null;
   /** When the call went live; kept after a drop so the time it lasted can still be shown. */
   connectedAt: number | null;
@@ -58,6 +70,11 @@ interface RealtimeVoiceState extends RealtimeCallState {
   toggleAgentMute: () => void;
   /** Silences the call both ways while a voice sample plays, then restores the caller's own mutes. */
   setSamplePlaying: (playing: boolean) => void;
+  /**
+   * Moves the live call to `voiceId` from the agent's next reply. False when no call is live or the
+   * agent cannot move to that voice; the voice is then the next call's.
+   */
+  switchVoice: (voiceId: string | null) => boolean;
   /** Says `text` to the agent as the caller. False when no call is live or the text is blank. */
   sendText: (text: string) => boolean;
   dismissDropped: () => void;
@@ -70,11 +87,13 @@ export interface StartOptions {
 
 type ConversationHandle = Awaited<ReturnType<typeof Conversation.startSession>>;
 
-// Every start and every end clears these. `canPickVoice` is kept: it describes the agent, not one call.
+// Every start and every end clears these. `canPickVoice` and `liveVoiceLabels` are kept: they
+// describe the agent, not one call.
 const NO_CALL = {
   mode: null,
   muted: false,
   agentMuted: false,
+  callStartVoiceId: null,
   callVoiceId: null,
   connectedAt: null,
   dropped: false,
@@ -171,6 +190,7 @@ export const useRealtimeVoiceStore = create<RealtimeVoiceState>((set, get) => ({
   open: false,
   phase: 'idle',
   canPickVoice: false,
+  liveVoiceLabels: [],
   requesting: false,
 
   start: async (sessionId, options) => {
@@ -211,7 +231,12 @@ export const useRealtimeVoiceStore = create<RealtimeVoiceState>((set, get) => ({
     options?.onSessionResolved?.(boot.sessionId, boot.isNewSession);
     // An agent that does not take the override refuses the whole call, so it is sent only when allowed.
     const voiceId = boot.voiceOverride ? getPreferredVoiceId() : null;
-    set({ canPickVoice: boot.voiceOverride === true, callVoiceId: voiceId });
+    set({
+      canPickVoice: boot.voiceOverride === true,
+      liveVoiceLabels: boot.liveVoiceLabels ?? [],
+      callStartVoiceId: voiceId,
+      callVoiceId: voiceId,
+    });
 
     try {
       const started = await Conversation.startSession({
@@ -239,12 +264,21 @@ export const useRealtimeVoiceStore = create<RealtimeVoiceState>((set, get) => ({
           set(afterDisconnect(details.reason, get().connectedAt, boot.sessionId));
         },
         onMessage: ({ source, message }) => {
-          if (stale() || !message.trim()) return;
-          if (source === 'user') transcript?.user(message);
-          else transcript?.agent(message);
+          if (stale()) return;
+          const text = source === 'user' ? message.trim() : stripVoiceTags(message);
+          if (!text) return;
+          if (source === 'user') transcript?.user(text);
+          else transcript?.agent(text);
         },
         onAgentResponseCorrection: ({ original_agent_response, corrected_agent_response }) => {
-          if (!stale()) transcript?.correct(original_agent_response, corrected_agent_response);
+          if (stale()) return;
+          transcript?.correct(stripVoiceTags(original_agent_response), stripVoiceTags(corrected_agent_response));
+        },
+        onAgentSpeakerChange: speakerVoiceId => {
+          if (stale()) return;
+          // A voice off the list is the one the agent is set up with.
+          const known = REALTIME_VOICES.some(voice => voice.id === speakerVoiceId);
+          set({ callVoiceId: known ? speakerVoiceId : null });
         },
         onModeChange: ({ mode }) => {
           if (!stale()) set({ mode });
@@ -286,6 +320,18 @@ export const useRealtimeVoiceStore = create<RealtimeVoiceState>((set, get) => ({
     if (!conversation) return;
     conversation.setMicMuted(playing || get().muted);
     silenceAgent(playing || get().agentMuted);
+  },
+
+  switchVoice: voiceId => {
+    const { phase, callStartVoiceId, callVoiceId, liveVoiceLabels } = get();
+    const voice = REALTIME_VOICES.find(option => option.id === voiceId);
+    if (phase !== 'connected' || !conversation || !voice) return false;
+    if (!canSwitchMidCall(voice.id, callStartVoiceId, liveVoiceLabels)) return false;
+    if (voice.id !== callVoiceId) {
+      conversation.sendContextualUpdate(voiceSwitchNote(voice, callStartVoiceId));
+      set({ callVoiceId: voice.id });
+    }
+    return true;
   },
 
   sendText: text => {

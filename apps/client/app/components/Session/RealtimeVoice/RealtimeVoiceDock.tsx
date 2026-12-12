@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import { useGetSettingsValue } from '@client/app/hooks/data/settings';
 import { useIsMobile } from '@client/app/hooks/useIsMobile';
 import { CALL_DOCK_ATTR, getCallBarKind, getDockState } from './callBarState';
-import { REALTIME_VOICES, getPreferredVoiceId, useRealtimeVoicePreference } from './realtimeVoices';
+import { REALTIME_VOICES, canSwitchMidCall, getPreferredVoiceId, useRealtimeVoicePreference } from './realtimeVoices';
 import { DOCK_EXIT_MS, RealtimeVoiceDockView, type RealtimeVoiceDockViewProps } from './RealtimeVoiceDockView';
 import { usePresence } from './usePresence';
 import { useRealtimeVoiceStore } from './useRealtimeVoice';
@@ -24,6 +24,9 @@ const Dock: React.FC = () => {
   const agentMuted = useRealtimeVoiceStore(s => s.agentMuted);
   const canPickVoice = useRealtimeVoiceStore(s => s.canPickVoice);
   const callVoiceId = useRealtimeVoiceStore(s => s.callVoiceId);
+  const callStartVoiceId = useRealtimeVoiceStore(s => s.callStartVoiceId);
+  const liveVoiceLabels = useRealtimeVoiceStore(s => s.liveVoiceLabels);
+  const switchVoice = useRealtimeVoiceStore(s => s.switchVoice);
   const connectedAt = useRealtimeVoiceStore(s => s.connectedAt);
   const toggleMute = useRealtimeVoiceStore(s => s.toggleMute);
   const toggleAgentMute = useRealtimeVoiceStore(s => s.toggleAgentMute);
@@ -72,7 +75,11 @@ const Dock: React.FC = () => {
                     options: REALTIME_VOICES,
                     selectedId: getPreferredVoiceId(),
                     callVoiceId: kind === 'live' ? callVoiceId : undefined,
-                    onSelect: setVoiceId,
+                    switchesMidCall: id => canSwitchMidCall(id, callStartVoiceId, liveVoiceLabels),
+                    onSelect: id => {
+                      setVoiceId(id);
+                      switchVoice(id);
+                    },
                     onSamplePlaying: setSamplePlaying,
                   }
                 : undefined

@@ -8,6 +8,7 @@ interface SessionCallbacks {
   onModeChange: (props: { mode: 'speaking' | 'listening' }) => void;
   onMessage: (props: { source: 'user' | 'ai'; message: string }) => void;
   onAgentResponseCorrection: (props: { original_agent_response: string; corrected_agent_response: string }) => void;
+  onAgentSpeakerChange: (voiceId: string) => void;
 }
 
 const h = vi.hoisted(() => ({
@@ -39,6 +40,7 @@ const makeHandle = () => ({
   getInputVolume: () => 0.4,
   getOutputVolume: () => 0.8,
   sendUserMessage: vi.fn(),
+  sendContextualUpdate: vi.fn(),
 });
 
 const flush = async () => {
@@ -482,6 +484,106 @@ describe('useRealtimeVoiceStore', () => {
       expect(callbacks()).not.toHaveProperty('overrides');
       expect(store.getState().callVoiceId).toBeNull();
     });
+
+    describe('moved during a live call', () => {
+      const ROGER = 'CwhRBWXzGAHq8TQ4Fs17';
+      const goLive = async (liveVoiceLabels: string[] | undefined) => {
+        h.post.mockImplementation(async (url: string) =>
+          url === SESSIONS
+            ? {
+                data: {
+                  sessionId: 'nb-1',
+                  isNewSession: false,
+                  conversationToken: 'tok',
+                  voiceOverride: true,
+                  liveVoiceLabels,
+                },
+              }
+            : { data: {} }
+        );
+        await store.getState().start('nb-1');
+        callbacks().onConnect({ conversationId: 'conv-1' });
+      };
+
+      it('tells the agent to wrap its replies in the new voice from the next one', async () => {
+        await goLive(['Sarah', 'Roger']);
+
+        expect(store.getState().switchVoice(SARAH)).toBe(true);
+
+        expect(handle.sendContextualUpdate).toHaveBeenCalledTimes(1);
+        expect(handle.sendContextualUpdate.mock.calls[0][0]).toContain('<Sarah></Sarah>');
+        expect(store.getState()).toMatchObject({ callStartVoiceId: null, callVoiceId: SARAH });
+      });
+
+      it('tells the agent to drop the tags when moving back to the voice the call started with', async () => {
+        await goLive(['Sarah']);
+        store.getState().switchVoice(SARAH);
+
+        expect(store.getState().switchVoice(null)).toBe(true);
+
+        expect(handle.sendContextualUpdate).toHaveBeenCalledTimes(2);
+        expect(handle.sendContextualUpdate.mock.calls[1][0]).toContain('no voice tags');
+        expect(store.getState().callVoiceId).toBeNull();
+      });
+
+      it("tags the agent's own voice by its label when the call started in another", async () => {
+        await choose(SARAH);
+        await goLive(['Sarah', 'Roger']);
+
+        expect(store.getState().switchVoice(null)).toBe(true);
+
+        expect(handle.sendContextualUpdate.mock.calls[0][0]).toContain('<Roger></Roger>');
+      });
+
+      it('says nothing when the call already speaks with that voice', async () => {
+        await goLive(['Sarah']);
+
+        expect(store.getState().switchVoice(null)).toBe(true);
+        expect(handle.sendContextualUpdate).not.toHaveBeenCalled();
+      });
+
+      it.each([[[]], [undefined]])(
+        'leaves the voice to the next call when the agent cannot move to it (%j)',
+        async liveVoiceLabels => {
+          await goLive(liveVoiceLabels);
+
+          expect(store.getState().switchVoice(SARAH)).toBe(false);
+
+          expect(handle.sendContextualUpdate).not.toHaveBeenCalled();
+          expect(store.getState().callVoiceId).toBeNull();
+        }
+      );
+
+      it('does not move a call that is not live yet', async () => {
+        h.post.mockImplementation(async (url: string) =>
+          url === SESSIONS
+            ? {
+                data: {
+                  sessionId: 'nb-1',
+                  isNewSession: false,
+                  conversationToken: 'tok',
+                  voiceOverride: true,
+                  liveVoiceLabels: ['Sarah'],
+                },
+              }
+            : { data: {} }
+        );
+        await store.getState().start('nb-1');
+
+        expect(store.getState().switchVoice(SARAH)).toBe(false);
+        expect(handle.sendContextualUpdate).not.toHaveBeenCalled();
+      });
+
+      it("shows the voice the agent is heard in, the agent's own for one off the list", async () => {
+        await goLive(['Sarah']);
+
+        callbacks().onAgentSpeakerChange(SARAH);
+        expect(store.getState().callVoiceId).toBe(SARAH);
+
+        callbacks().onAgentSpeakerChange(ROGER);
+        expect(store.getState().callVoiceId).toBeNull();
+      });
+    });
   });
 
   describe('call cues', () => {
@@ -700,6 +802,23 @@ describe('useRealtimeVoiceStore', () => {
       const posts = turnPosts();
       expect(posts.at(-1)).toMatchObject({ prompt: 'tell me', reply: 'one two...' });
       expect(posts.at(-1)!.turnId).toBe(posts[0].turnId);
+    });
+
+    it('saves the answer without the tags that pick its voice', async () => {
+      await connect();
+      callbacks().onMessage({ source: 'user', message: 'hi' });
+      await flush();
+      callbacks().onMessage({ source: 'ai', message: '<Sarah>Hello there.</Sarah>' });
+      await flush();
+      callbacks().onAgentResponseCorrection({
+        original_agent_response: '<Sarah>Hello there.</Sarah>',
+        corrected_agent_response: '<Sarah>Hello...</Sarah>',
+      });
+      await flush();
+
+      const posts = turnPosts();
+      expect(posts[1]).toMatchObject({ prompt: 'hi', reply: 'Hello there.' });
+      expect(posts.at(-1)).toMatchObject({ prompt: 'hi', reply: 'Hello...' });
     });
 
     it('posts nothing for a correction that matches no answer', async () => {

@@ -294,8 +294,10 @@ export interface RealtimeVoiceSheetProps {
   open: boolean;
   voices: readonly RealtimeVoiceOption[];
   selectedId: string | null;
-  /** The voice of the call in progress, or undefined when no call is; a call keeps the voice it started with. */
+  /** The voice the call in progress speaks with, or undefined when no call is. */
   callVoiceId?: string | null;
+  /** Whether the call in progress can move to a voice without hanging up; otherwise the next call takes it. */
+  switchesMidCall?: (id: string | null) => boolean;
   onSelect: (id: string | null) => void;
   onClose: () => void;
   onSamplePlaying?: (playing: boolean) => void;
@@ -307,6 +309,7 @@ export const RealtimeVoiceSheet: React.FC<RealtimeVoiceSheetProps> = ({
   voices,
   selectedId,
   callVoiceId,
+  switchesMidCall,
   onSelect,
   onClose,
   onSamplePlaying,
@@ -389,7 +392,7 @@ export const RealtimeVoiceSheet: React.FC<RealtimeVoiceSheetProps> = ({
 
   const current = voices[active];
   const playing = playingKey !== null;
-  const waitsForNextCall = callVoiceId !== undefined && current.id !== callVoiceId;
+  const notYetSpeaking = callVoiceId !== undefined && current.id !== callVoiceId;
   const hint = playing
     ? 'Playing sample\u2026'
     : current.sampleUrl
@@ -457,10 +460,12 @@ export const RealtimeVoiceSheet: React.FC<RealtimeVoiceSheetProps> = ({
         </Dots>
         <Hint data-testid="realtime-voice-sheet-hint">
           {hint}
-          {waitsForNextCall && (
+          {notYetSpeaking && (
             <>
               <br />
-              {`${current.name} speaks from your next call`}
+              {switchesMidCall?.(current.id)
+                ? `${current.name} speaks from the next reply`
+                : `${current.name} speaks from your next call`}
             </>
           )}
         </Hint>

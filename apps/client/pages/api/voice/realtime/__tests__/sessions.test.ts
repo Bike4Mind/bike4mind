@@ -99,7 +99,7 @@ describe('POST /api/voice/realtime/sessions', () => {
     h.findSession.mockResolvedValue({ id: SESSION_ID, voiceSessionStartedAt: null });
     h.activeCalls.mockResolvedValue(0);
     h.mintToken.mockResolvedValue('conv-token');
-    h.assertAgent.mockResolvedValue({ voiceOverride: false });
+    h.assertAgent.mockResolvedValue({ voiceOverride: false, liveVoiceLabels: [] });
     h.reserve.mockResolvedValue(true);
   });
 
@@ -112,6 +112,7 @@ describe('POST /api/voice/realtime/sessions', () => {
       isNewSession: false,
       conversationToken: 'conv-token',
       voiceOverride: false,
+      liveVoiceLabels: [],
     });
     expect(h.findSession).toHaveBeenCalledWith(SESSION_ID, 'user-1');
     expect(h.mintToken).toHaveBeenCalledWith('el-key', 'agent-1');
@@ -122,13 +123,13 @@ describe('POST /api/voice/realtime/sessions', () => {
     );
   });
 
-  it('tells the browser the agent accepts a caller-chosen voice', async () => {
-    h.assertAgent.mockResolvedValue({ voiceOverride: true });
+  it('tells the browser the agent accepts a caller-chosen voice and which voices it can move to', async () => {
+    h.assertAgent.mockResolvedValue({ voiceOverride: true, liveVoiceLabels: ['Sarah', 'Roger'] });
 
     const res = await post();
 
     expect(res._getStatusCode()).toBe(200);
-    expect(res._getJSONData()).toMatchObject({ voiceOverride: true });
+    expect(res._getJSONData()).toMatchObject({ voiceOverride: true, liveVoiceLabels: ['Sarah', 'Roger'] });
   });
 
   it('settles a call left open on the notebook before reserving over it', async () => {

@@ -30,6 +30,7 @@ vi.mock('./RealtimeVoiceGlow', () => ({ RealtimeVoiceGlow: () => <div data-testi
 import { CALL_DOCK_ATTR } from './callBarState';
 import { RealtimeVoiceDock } from './RealtimeVoiceDock';
 import { DOCK_EXIT_MS } from './RealtimeVoiceDockView';
+import { REALTIME_VOICES, useRealtimeVoicePreference } from './realtimeVoices';
 import { useRealtimeVoiceStore } from './useRealtimeVoice';
 
 const appTheme = extendTheme({ ...getThemeConfig() });
@@ -53,6 +54,8 @@ const IDLE = {
   connectedAt: null,
   errorMessage: null,
   canPickVoice: false,
+  liveVoiceLabels: [],
+  callStartVoiceId: null,
   callVoiceId: null,
 } as const;
 
@@ -153,6 +156,27 @@ describe('RealtimeVoiceDock', () => {
       renderDock();
       fireEvent.click(screen.getByTestId('realtime-voice-dock-dismiss-btn'));
       expect(useRealtimeVoiceStore.getState()).toMatchObject({ dropped: false, droppedSessionId: null });
+    });
+  });
+
+  it('saves a picked voice and moves the live call to it', () => {
+    vi.useFakeTimers();
+    const realSwitchVoice = useRealtimeVoiceStore.getState().switchVoice;
+    const switchVoice = vi.fn(() => true);
+    useRealtimeVoiceStore.setState({ phase: 'connected', connectedAt: Date.now(), canPickVoice: true, switchVoice });
+    renderDock();
+    fireEvent.click(screen.getByTestId('realtime-voice-dock-settings-btn'));
+    const sarah = REALTIME_VOICES[1];
+    fireEvent.click(screen.getByTestId(`realtime-voice-option-${sarah.id}`));
+    act(() => {
+      vi.advanceTimersByTime(1000);
+    });
+
+    expect(useRealtimeVoicePreference.getState().voiceId).toBe(sarah.id);
+    expect(switchVoice).toHaveBeenCalledWith(sarah.id);
+    act(() => {
+      useRealtimeVoiceStore.setState({ switchVoice: realSwitchVoice });
+      useRealtimeVoicePreference.getState().setVoiceId(null);
     });
   });
 

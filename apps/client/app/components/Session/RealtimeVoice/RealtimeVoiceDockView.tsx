@@ -272,8 +272,10 @@ const WideControl = styled('button')({
 export interface RealtimeVoiceDockVoiceProps {
   options: readonly RealtimeVoiceOption[];
   selectedId: string | null;
-  /** The voice of the call in progress; undefined when none is. */
+  /** The voice the call in progress speaks with; undefined when none is. */
   callVoiceId?: string | null;
+  /** Whether the call in progress can move to a voice without hanging up. */
+  switchesMidCall?: (id: string | null) => boolean;
   onSelect: (id: string | null) => void;
   onSamplePlaying?: (playing: boolean) => void;
 }
@@ -427,6 +429,7 @@ export function RealtimeVoiceDockView({
           voices={voice.options}
           selectedId={voice.selectedId}
           callVoiceId={voice.callVoiceId}
+          switchesMidCall={voice.switchesMidCall}
           onSelect={voice.onSelect}
           onClose={() => setSheetOpen(false)}
           onSamplePlaying={voice.onSamplePlaying}

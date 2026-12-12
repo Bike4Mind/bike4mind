@@ -15,6 +15,7 @@ interface AgentConfigResponse {
   conversation_config?: {
     realtime_model?: string | null;
     conversation?: { max_duration_seconds?: number };
+    tts?: { supported_voices?: Array<{ label?: unknown }> };
   };
   platform_settings?: {
     auth?: { enable_auth?: boolean };
@@ -25,6 +26,8 @@ interface AgentConfigResponse {
 export interface RealtimeAgentInfo {
   /** The agent lets a call pick its own voice. */
   voiceOverride: boolean;
+  /** Labels of the agent's supported voices, which a call can move to without reconnecting. */
+  liveVoiceLabels: string[];
 }
 
 // Agents that passed the check on this instance, by id, with when the pass expires.
@@ -73,6 +76,9 @@ export async function assertRealtimeAgentReady(
   }
   const info: RealtimeAgentInfo = {
     voiceOverride: agent.platform_settings?.overrides?.conversation_config_override?.tts?.voice_id === true,
+    liveVoiceLabels: (agent.conversation_config.tts?.supported_voices ?? [])
+      .map(voice => voice.label)
+      .filter((label): label is string => typeof label === 'string' && label.length > 0),
   };
   readyUntil.set(agentId, { until: now + AGENT_CHECK_TTL_MS, info });
   return info;

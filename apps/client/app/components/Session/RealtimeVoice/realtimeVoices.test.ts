@@ -1,5 +1,12 @@
 import { describe, it, expect, beforeEach } from 'vitest';
-import { REALTIME_VOICES, getPreferredVoiceId, useRealtimeVoicePreference } from './realtimeVoices';
+import {
+  REALTIME_VOICES,
+  canSwitchMidCall,
+  getPreferredVoiceId,
+  stripVoiceTags,
+  useRealtimeVoicePreference,
+  voiceSwitchNote,
+} from './realtimeVoices';
 
 describe('realtime voices', () => {
   beforeEach(() => useRealtimeVoicePreference.setState({ voiceId: null }));
@@ -30,5 +37,37 @@ describe('realtime voices', () => {
   it("falls back to the agent's own voice when the chosen one is no longer offered", () => {
     useRealtimeVoicePreference.getState().setVoiceId('removed-voice');
     expect(getPreferredVoiceId()).toBeNull();
+  });
+
+  it('gives every voice its own label', () => {
+    const labels = REALTIME_VOICES.map(voice => voice.label);
+    labels.forEach(label => expect(label).toMatch(/^[A-Za-z]+$/));
+    expect(new Set(labels).size).toBe(labels.length);
+  });
+
+  describe('moving a live call', () => {
+    const [own, sarah] = REALTIME_VOICES;
+
+    it('can always return to the voice the call started with', () => {
+      expect(canSwitchMidCall(sarah.id, sarah.id, [])).toBe(true);
+      expect(canSwitchMidCall(null, null, [])).toBe(true);
+    });
+
+    it('can move to another voice only when the agent lists its label', () => {
+      expect(canSwitchMidCall(sarah.id, null, [sarah.label])).toBe(true);
+      expect(canSwitchMidCall(sarah.id, null, ['Someone'])).toBe(false);
+      expect(canSwitchMidCall(null, sarah.id, [own.label])).toBe(true);
+      expect(canSwitchMidCall('gone-voice', null, [sarah.label])).toBe(false);
+    });
+
+    it('asks for the new voice by its tag, and for no tags when going back to the start voice', () => {
+      expect(voiceSwitchNote(sarah, null)).toContain(`<${sarah.label}></${sarah.label}>`);
+      expect(voiceSwitchNote(sarah, sarah.id)).toContain('no voice tags');
+    });
+
+    it('strips the voice tags from what the agent said, and nothing else', () => {
+      expect(stripVoiceTags(`<${sarah.label}>Hi, <b>you</b>.</${sarah.label}>`)).toBe('Hi, <b>you</b>.');
+      expect(stripVoiceTags(` plain `)).toBe('plain');
+    });
   });
 });

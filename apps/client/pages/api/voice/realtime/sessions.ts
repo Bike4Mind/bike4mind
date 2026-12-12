@@ -197,6 +197,7 @@ const handler = baseApi({ auth: 'jwtOnly' }).post<Request>(async (req, res) => {
     isNewSession: !sessionId,
     conversationToken,
     voiceOverride: agentInfo.voiceOverride,
+    liveVoiceLabels: agentInfo.liveVoiceLabels,
   });
 });
 
