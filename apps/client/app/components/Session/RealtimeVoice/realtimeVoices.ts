@@ -35,16 +35,8 @@ export const REALTIME_VOICES: readonly RealtimeVoiceOption[] = [
     name: 'River',
     label: 'River',
     description: 'Relaxed, neutral',
-    hue: 230,
-    sampleUrl: `${SAMPLES}/SAz9YHcvj6GT2YYXdXww/e6c95f0b-2227-491a-b3d7-2249240decb7.mp3`,
-  },
-  {
-    id: 'bIHbv24MWmeRgasZH58o',
-    name: 'Will',
-    label: 'Will',
-    description: 'Easygoing optimist',
     hue: 170,
-    sampleUrl: `${SAMPLES}/bIHbv24MWmeRgasZH58o/8caf8f3d-ad29-4980-af41-53f20c72d7a4.mp3`,
+    sampleUrl: `${SAMPLES}/SAz9YHcvj6GT2YYXdXww/e6c95f0b-2227-491a-b3d7-2249240decb7.mp3`,
   },
   {
     id: 'cgSgspJ2msm6clMCkdW9',
@@ -53,14 +45,6 @@ export const REALTIME_VOICES: readonly RealtimeVoiceOption[] = [
     description: 'Playful, bright',
     hue: 90,
     sampleUrl: `${SAMPLES}/cgSgspJ2msm6clMCkdW9/56a97bf8-b69b-448f-846c-c3a11683d45a.mp3`,
-  },
-  {
-    id: 'pqHfZKP75CvOlQylNhV4',
-    name: 'Bill',
-    label: 'Bill',
-    description: 'Wise, balanced',
-    hue: 290,
-    sampleUrl: `${SAMPLES}/pqHfZKP75CvOlQylNhV4/d782b3ff-84ba-4029-848c-acf01285524d.mp3`,
   },
 ];
 
