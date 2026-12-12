@@ -117,7 +117,10 @@ describe('the Claude Code folder', () => {
     expect(profile.indexOf(`^${ci(claude)}/${ci('.credentials.json')}(/|$)`)).toBeGreaterThan(allowHome);
     expect(profile.indexOf(`^${ci(home)}/${ci('.claude.json')}`)).toBeGreaterThan(allowHome);
     expect(profile.indexOf(`/${ci('.claude')}/${ci('settings')}[^/]*$`)).toBeGreaterThan(allowHome);
-    expect(profile).not.toContain(`(subpath "${claude}"))`);
+    // The config folder's working-state allowance sits before every protected-places deny.
+    expect(profile.indexOf(`(allow file-write* (subpath "${claude}"))`)).toBeLessThan(
+      profile.indexOf(`^${ci(claude)}/${ci('.credentials.json')}(/|$)`)
+    );
   });
 
   describe.skipIf(!sandboxAvailable())('under sandbox-exec', () => {

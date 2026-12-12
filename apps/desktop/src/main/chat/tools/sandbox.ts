@@ -185,6 +185,19 @@ function protectedPlaceRules(reads: boolean, engine = false): string[] {
   return lines;
 }
 
+/**
+ * The Claude config folders a command may write below. The protected-places denies come after this allowance
+ * (`protectedPlaceRules`), so only what the table does not list stays writable: working state such as
+ * `orchestrations`, `plans` and `todos`. A folder that is the home folder or holds it is left out, as allowing it
+ * would make everything in the home folder writable.
+ */
+function claudeWorkingStateRoots(): string[] {
+  const home = homedir();
+  return configFolders(home)
+    .filter(folder => !isInside(folder, home))
+    .flatMap(withRealPath);
+}
+
 /** The names under which any folder's `.claude` may not be linked or unlinked, and a project's settings written. */
 function claudeFolderRules(): string[] {
   const claude = caselessRegexLiteral(CLAUDE_FOLDER_NAME);
@@ -359,6 +372,7 @@ export function buildProfile(
     ...writable.map(root => `(allow file-write* (subpath "${escapeProfilePath(root)}"))`),
     '(allow file-write* (subpath "/tmp"))',
     '(allow file-write* (subpath "/private/tmp"))',
+    ...claudeWorkingStateRoots().map(root => `(allow file-write* (subpath "${escapeProfilePath(root)}"))`),
     ...WRITABLE_DEVICES.map(device => `(allow file-write* (literal "${device}"))`),
     '(allow file-write* (subpath "/dev/fd"))',
     '',
