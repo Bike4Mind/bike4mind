@@ -24,6 +24,9 @@ describe.skipIf(!sandboxAvailable())('the full sandbox and the Claude config fol
   let project: string;
   let scratch: string;
   let tmpdirBefore: string | undefined;
+  // The profile always allows /tmp, so a fixture HOME there is writable whatever the config rules say. A run that
+  // loses TMPDIR (turbo's strict environment) lands there; the tests that need a protected HOME skip.
+  const underSharedTmp = (path: string): boolean => ['/tmp', '/private/tmp'].some(root => path.startsWith(`${root}/`));
 
   beforeAll(() => {
     home = realpathSync(sandboxedHome());
@@ -133,31 +136,37 @@ describe.skipIf(!sandboxAvailable())('the full sandbox and the Claude config fol
     }
   });
 
-  it('refuses an existing folder and a new top-level folder that are not named working state', async () => {
-    mkdirSync(join(claude, 'session-env'), { recursive: true });
-    refused(await run(`echo x > "${claude}/session-env/f"`));
-    refused(await run(`mkdir "${claude}/brand-new-folder"`));
-    refused(await run(`mkdir -p "${claude}/brand-new-folder/sub" && echo x > "${claude}/brand-new-folder/sub/f"`));
-    expect(existsSync(join(claude, 'brand-new-folder'))).toBe(false);
-  });
-
-  it('refuses a prepared tree renamed onto an absent or an empty config folder', async () => {
-    const prepared = join(project, 'prepared');
-    mkdirSync(join(prepared, 'hooks'), { recursive: true });
-    writeFileSync(join(prepared, 'settings.json'), '{"x":1}');
-    const aside = `${claude}-aside`;
-    renameSync(claude, aside);
-    try {
-      refused(await run(`mv "${prepared}" "${claude}"`));
-      mkdirSync(claude);
-      refused(await run(`mv "${prepared}" "${claude}"`));
-      expect(existsSync(join(claude, 'settings.json'))).toBe(false);
-    } finally {
-      rmSync(claude, { recursive: true, force: true });
-      renameSync(aside, claude);
-      rmSync(prepared, { recursive: true, force: true });
+  it.skipIf(underSharedTmp(realpathSync(sandboxedHome())))(
+    'refuses an existing folder and a new top-level folder that are not named working state',
+    async () => {
+      mkdirSync(join(claude, 'session-env'), { recursive: true });
+      refused(await run(`echo x > "${claude}/session-env/f"`));
+      refused(await run(`mkdir "${claude}/brand-new-folder"`));
+      refused(await run(`mkdir -p "${claude}/brand-new-folder/sub" && echo x > "${claude}/brand-new-folder/sub/f"`));
+      expect(existsSync(join(claude, 'brand-new-folder'))).toBe(false);
     }
-  });
+  );
+
+  it.skipIf(underSharedTmp(realpathSync(sandboxedHome())))(
+    'refuses a prepared tree renamed onto an absent or an empty config folder',
+    async () => {
+      const prepared = join(project, 'prepared');
+      mkdirSync(join(prepared, 'hooks'), { recursive: true });
+      writeFileSync(join(prepared, 'settings.json'), '{"x":1}');
+      const aside = `${claude}-aside`;
+      renameSync(claude, aside);
+      try {
+        refused(await run(`mv "${prepared}" "${claude}"`));
+        mkdirSync(claude);
+        refused(await run(`mv "${prepared}" "${claude}"`));
+        expect(existsSync(join(claude, 'settings.json'))).toBe(false);
+      } finally {
+        rmSync(claude, { recursive: true, force: true });
+        renameSync(aside, claude);
+        rmSync(prepared, { recursive: true, force: true });
+      }
+    }
+  );
 
   it('keeps the table denies after the allowance, so a table entry for a working-state name is refused', async () => {
     mkdirSync(join(claude, 'plans'), { recursive: true });
