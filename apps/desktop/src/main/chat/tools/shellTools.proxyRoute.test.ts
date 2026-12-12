@@ -20,6 +20,9 @@ import { bashExecute, shellApproval } from './shellTools';
 import type { ToolContext } from './types';
 
 const PROXY_URL = 'http://call-test-credential:x@127.0.0.1:9';
+/** Shaped like a gh token; never a real one. */
+const FAKE_TOKEN = `gho_${'T'.repeat(36)}`;
+const GITHUB = { token: FAKE_TOKEN, gh: '/usr/local/bin/gh' };
 
 /**
  * What each launch runs instead of the approved command: `proxied` for the launch that carries the proxy
@@ -48,7 +51,8 @@ vi.mock('./commandLaunch', async importOriginal => {
         args: [
           '-c',
           `${options.network ? host.proxied : host.planned}; status=$?; ` +
-            'echo "net=${B4M_DESKTOP_SANDBOX_NETWORK:-none} cred=$(env | grep -c call-test-credential)"; exit $status',
+            'echo "net=${B4M_DESKTOP_SANDBOX_NETWORK:-none} cred=$(env | grep -c call-test-credential)' +
+            " token=$(env | grep -c gho_TTTT) helper=$(env | grep -c 'auth git-credential')\"; exit $status",
         ],
         ...(options.sandboxed ? { sandboxed: true as const, denialTag: 'b4m-sandbox-run-test' } : {}),
         ...(options.network ? { env: options.network.env, gitConfig: options.network.gitConfig } : {}),
@@ -73,6 +77,10 @@ vi.mock('./userPath', async importOriginal => ({
 
 type Network = SandboxNetworkAccess & {
   setEnabled: (value: boolean) => void;
+  /** Whether a GitHub login can be read; `afterApproval` takes effect only after the first read. */
+  setGithub: (value: boolean, afterApproval?: boolean) => void;
+  githubAsked: ReturnType<typeof vi.fn>;
+  forgotten: ReturnType<typeof vi.fn>;
   setAvailable: (value: boolean) => void;
   setConnections: (entries: Pick<SandboxNetworkLogEntry, 'host' | 'decision'>[]) => void;
   opened: ReturnType<typeof vi.fn>;
@@ -83,12 +91,20 @@ function fakeNetwork(): Network {
   let enabled = true;
   let available = true;
   let connections: Pick<SandboxNetworkLogEntry, 'host' | 'decision'>[] = [];
+  let github = false;
+  let githubLater: boolean | null = null;
   const released = vi.fn();
-  const opened = vi.fn(async (): Promise<ProxiedCall | null> => {
-    if (!available) return null;
+  const forgotten = vi.fn();
+  const githubAsked = vi.fn(async () => {
+    const now = github;
+    if (githubLater !== null) [github, githubLater] = [githubLater, null];
+    return now;
+  });
+  const opened = vi.fn(async (_identity: unknown, options: { github?: boolean } = {}): Promise<ProxiedCall | null> => {
+    if (!available || (options.github && !github)) return null;
     const entries = () => connections.map(entry => ({ ...entry }) as SandboxNetworkLogEntry);
     return {
-      launch: proxyLaunch(PROXY_URL),
+      launch: proxyLaunch(PROXY_URL, options.github ? GITHUB : undefined),
       finish: () => {
         released();
         return entries();
@@ -98,11 +114,19 @@ function fakeNetwork(): Network {
   });
   return {
     enabled: async () => enabled,
+    githubCredentials: githubAsked,
+    githubAsked,
+    forgetGithubLogin: forgotten,
+    forgotten,
     open: opened,
     opened,
     released,
     setEnabled: value => {
       enabled = value;
+    },
+    setGithub: (value, afterApproval = false) => {
+      if (afterApproval) githubLater = value;
+      else github = value;
     },
     setAvailable: value => {
       available = value;
@@ -332,6 +356,7 @@ describe.skipIf(process.platform === 'win32')('bash_execute on the sandbox proxy
   describe('calls deferred from the proxy route', () => {
     it.each([
       ['gh pr list', 'gh-credentials'],
+      ['git ls-remote git@github.com:o/r.git', 'gh-credentials'],
       ['pnpm install', 'store-outside-roots'],
     ] as const)('%s keeps the routing it has on main, logged as deferred (%s)', async (command, reason) => {
       const on = await shellApproval('bash_execute', { command }, contextFor());
@@ -373,6 +398,171 @@ describe.skipIf(process.platform === 'win32')('bash_execute on the sandbox proxy
       expect(network.opened).toHaveBeenCalledTimes(1);
       expect(launches()).toEqual([expect.objectContaining({ sandboxed: true, network: proxyLaunch(PROXY_URL) })]);
       expect(result).toContain('net=1');
+    });
+  });
+
+  describe('the GitHub login', () => {
+    beforeEach(() => {
+      network.setGithub(true);
+    });
+
+    it.each([
+      'gh pr list',
+      'gh api repos/o/r --jq .name',
+      'git ls-remote git@github.com:o/r.git',
+      'git ls-remote ssh://git@github.com/o/r.git',
+    ])('puts %s on the proxy route, decided exactly as on main', async command => {
+      const on = await shellApproval('bash_execute', { command }, contextFor());
+      const main = await shellApproval('bash_execute', { command }, contextFor({ sandboxNetwork: undefined }));
+
+      expect(on.sandboxRoute).toBe('proxy');
+      expect(on.proxyDeferred).toBeUndefined();
+      expect(main.sandboxRoute).toBe('network');
+      const strip = ({ sandboxRoute: _r, proxyDeferred: _d, networkProxyable: _p, ...rest }: typeof on) => rest;
+      expect(strip(on)).toEqual(strip(main));
+      expect(JSON.stringify(on)).not.toContain(FAKE_TOKEN);
+    });
+
+    it('hands GH_TOKEN and the credential helper to a proxied gh call, and keeps the token out of the result', async () => {
+      host.proxied = 'echo "seen=$GH_TOKEN"';
+      network.setConnections([{ host: 'api.github.com', decision: 'allowed' }]);
+
+      const result = await approveAndRun('gh pr list');
+
+      expect(network.opened).toHaveBeenCalledWith(expect.anything(), { github: true, writable: [root] });
+      expect(network.githubAsked).toHaveBeenCalledWith([root]);
+      expect(launches()).toEqual([
+        expect.objectContaining({ sandboxed: true, network: proxyLaunch(PROXY_URL, GITHUB) }),
+      ]);
+      expect(result).toContain('token=1 helper=1');
+      expect(result).toContain('seen=[GH_TOKEN redacted]');
+      expect(result).not.toContain(FAKE_TOKEN);
+      expect(JSON.stringify(reports)).not.toContain(FAKE_TOKEN);
+    });
+
+    it('gives the login to git naming a GitHub https remote, and not to one naming another host', async () => {
+      network.setConnections([{ host: 'github.com', decision: 'allowed' }]);
+      expect(await approveAndRun('git ls-remote https://github.com/o/r.git')).toMatch(
+        /net=1 cred=[1-9]\d* token=1 helper=1/
+      );
+
+      vi.mocked(launchCommand).mockClear();
+      network.setConnections([{ host: 'gitlab.com', decision: 'allowed' }]);
+      expect(await approveAndRun('git ls-remote https://gitlab.com/o/r.git')).toMatch(
+        /net=1 cred=[1-9]\d* token=0 helper=0/
+      );
+    });
+
+    it('still proxies git naming a GitHub https remote when there is no login, without one', async () => {
+      network.setGithub(false);
+      network.setConnections([{ host: 'github.com', decision: 'allowed' }]);
+
+      const prompt = await shellApproval(
+        'bash_execute',
+        { command: 'git ls-remote https://github.com/o/r.git' },
+        contextFor()
+      );
+      expect(prompt.sandboxRoute).toBe('proxy');
+      expect(await approveAndRun('git ls-remote https://github.com/o/r.git')).toMatch(/net=1 cred=[1-9]\d* token=0/);
+    });
+
+    it.each(['curl -sf https://api.github.com/x', 'wget https://github.com/o/r/archive/main.zip'])(
+      'never reads or hands the login to a proxied call that is not gh or git: %s',
+      async command => {
+        network.setConnections([{ host: 'github.com', decision: 'allowed' }]);
+
+        const result = await approveAndRun(command);
+
+        expect(network.githubAsked).not.toHaveBeenCalled();
+        expect(network.opened).toHaveBeenCalledWith(expect.anything(), {});
+        expect(result).toMatch(/net=1 cred=[1-9]\d* token=0 helper=0/);
+      }
+    );
+
+    it.each([
+      ['the preference is off', 'gh pr list', false],
+      ['gh signs in or out itself', 'gh auth status', true],
+      ['a part is unread', 'gh pr view 1; eval "$X"', true],
+      ['a part is code the scan cannot read', 'gh pr view 1 && python3 -c "$CODE"', true],
+      ['a part is not proxyable', 'gh pr view 1 && ssh host uptime', true],
+      ['the run log needs storage hosts', 'gh run view 1 --log', true],
+      ['an ssh remote is not GitHub', 'git ls-remote git@gitlab.com:o/r.git', true],
+    ])('never reads or hands the login to a call off the route: %s', async (_label, command, enabled) => {
+      network.setEnabled(enabled);
+
+      const result = await approveAndRun(command);
+
+      expect(network.githubAsked).not.toHaveBeenCalled();
+      expect(network.opened).not.toHaveBeenCalled();
+      expect(result).toContain('net=none cred=0 token=0 helper=0');
+    });
+
+    it('re-runs outside, with one result and no card, a proxied gh call whose login is refused', async () => {
+      host.proxied = "echo 'HTTP 401: Bad credentials (https://api.github.com/graphql)' >&2; exit 1";
+      network.setConnections([{ host: 'api.github.com', decision: 'allowed' }]);
+
+      const result = await approveAndRun('gh pr list');
+
+      expect(launches()).toEqual([
+        expect.objectContaining({ sandboxed: true, network: expect.any(Object) }),
+        { sandboxed: false, guarded: true },
+      ]);
+      expect(result).toContain('planned-run');
+      expect(result).toContain('token=0');
+      expect(result).not.toContain('Bad credentials');
+      expect(result).not.toContain('unsandboxed');
+      expect(reports).toEqual([
+        { networkHosts: [{ host: 'api.github.com', allowed: true }], fallback: 'network-error' },
+      ]);
+    });
+
+    it.each([
+      './gh pr list',
+      '/abs/project/gh pr list',
+      'PATH=$PWD:$PATH gh pr list',
+      'gh() { echo x; }; gh pr list',
+      "alias gh='./x'; gh pr list",
+    ])('keeps the route it has on main, with no login, for a gh not run by bare name: %s', async command => {
+      const on = await shellApproval('bash_execute', { command }, contextFor());
+
+      expect(on.sandboxRoute).not.toBe('proxy');
+      expect(network.githubAsked).not.toHaveBeenCalled();
+      const result = await approveAndRun(command);
+      expect(network.opened).not.toHaveBeenCalled();
+      expect(result).toContain('token=0');
+    });
+
+    it('gives the login to gh run by name beside cd', async () => {
+      const prompt = await shellApproval('bash_execute', { command: 'cd sub && gh pr list' }, contextFor());
+      expect(prompt.sandboxRoute).toBe('proxy');
+    });
+
+    it('drops the cached login when a gh auth call is approved and when it ends', async () => {
+      await approveAndRun('gh auth switch');
+      expect(network.forgotten).toHaveBeenCalledTimes(2);
+      network.forgotten.mockClear();
+      await approveAndRun('gh pr list');
+      expect(network.forgotten).not.toHaveBeenCalled();
+    });
+
+    it('redacts the base64 forms of the token as well', async () => {
+      host.proxied = 'printf "b=%s\\n" "$(printf %s "x-access-token:$GH_TOKEN" | base64)"';
+      network.setConnections([{ host: 'api.github.com', decision: 'allowed' }]);
+
+      const result = await approveAndRun('gh pr list');
+
+      expect(result).toContain('b=[GH_TOKEN redacted]');
+      expect(result).not.toContain(Buffer.from(`x-access-token:${FAKE_TOKEN}`).toString('base64'));
+    });
+
+    it('runs the call outside when the login read at approval is gone by the run', async () => {
+      network.setGithub(false, true);
+
+      const result = await approveAndRun('gh pr list');
+
+      expect(launches()).toEqual([{ sandboxed: false, guarded: true }]);
+      expect(result).toContain('planned-run');
+      expect(reports).toEqual([{ networkHosts: [], fallback: 'credentials-unavailable' }]);
     });
   });
 

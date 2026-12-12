@@ -55,6 +55,9 @@ import { impliedPushBranch } from './ownRepository';
 import {
   agentCliOnly,
   gitUnread,
+  githubLoginAllowed,
+  githubLoginUse,
+  namesGhAuth,
   networkNeed,
   networkReason,
   proxyDeferral,
@@ -68,6 +71,7 @@ import {
   sandboxOffered,
   takeProxyRoute,
   takeSandboxPlan,
+  type ProxyRoute,
   type SandboxPlan,
   UNSANDBOXED_PROPERTIES,
   UNSANDBOXED_REASON_INPUT,
@@ -77,6 +81,7 @@ import { denialWait, sandboxRunNote } from './sandboxRunNote';
 import {
   networkHosts as networkHostsOf,
   proxiedRunFallback,
+  redactLaunchSecrets,
   type SandboxNetworkAccess,
   type SandboxNetworkReport,
 } from './sandboxNetwork';
@@ -733,16 +738,26 @@ export async function shellApproval(
   if (writesProtected && !scan.readOnly) rememberSandboxPlan(planKey, sandboxPlanFor({ ...planned, leaves: true }));
   // Only a foreground run can fall back to its plan when the proxy route fails, so bash_background stays outside.
   // Calls that would only fail inside and run twice keep today's route until a later step can serve them.
-  const proxyDeferred = networkProxyable && tool === 'bash_execute' ? proxyDeferral(scan, context.roots) : null;
+  const proxyCandidate = networkProxyable && tool === 'bash_execute';
   // The run falls back to the plain guard plan; an agent CLI's guard-engine plan and a protected-location write stay out.
-  const proxied =
-    networkProxyable &&
-    tool === 'bash_execute' &&
-    proxyDeferred === null &&
+  const routable =
+    proxyCandidate &&
     sandboxPlanFor(planned) === 'guard' &&
     !(writesProtected && !scan.readOnly) &&
     (await context.sandboxNetwork?.enabled()) === true;
-  if (proxied) rememberProxyRoute(planKey);
+  // gh is run for the login only for a call that could take the route, names gh or a GitHub remote, and has no other
+  // reason to stay outside; without a login, a call that needs one keeps today's route, as with the preference off.
+  // `gh auth` signs in, out or switches account, so a login read before it may no longer be the user's.
+  if (namesGhAuth(scan)) context.sandboxNetwork?.forgetGithubLogin?.();
+  const githubLogin =
+    routable &&
+    githubLoginUse(scan) !== 'none' &&
+    githubLoginAllowed(scan, command) &&
+    proxyDeferral(scan, context.roots, { github: true }) === null &&
+    (await context.sandboxNetwork?.githubCredentials?.(context.roots).catch(() => false)) === true;
+  const proxyDeferred = proxyCandidate ? proxyDeferral(scan, context.roots, { github: githubLogin }) : null;
+  const proxied = routable && proxyDeferred === null;
+  if (proxied) rememberProxyRoute(planKey, { github: githubLogin });
   const secret = readsSecret(scan, protectedPaths, spellings);
   const writesWhileUnresolved = (context.unresolvedProtectedPaths?.length ?? 0) > 0 && !scan.readOnly;
   const unreachable = [...new Set([...ungranted, ...scan.ungranted])];
@@ -1377,15 +1392,23 @@ export const bashExecute: ToolDefinition = {
     const offered = sandboxOffered(context, cwd);
     const plan = takeSandboxPlan(planKey, offered, guardOffered(cwd));
     // An agent CLI's `guard-engine` plan keeps its own state writable, which the full profile would not.
-    const proxyRoute = takeProxyRoute(planKey) && plan === 'guard' && offered;
-    if (proxyRoute && context.sandboxNetwork) {
-      const proxied = await runProxied(command, cwd, timeoutMs, context, context.sandboxNetwork);
-      if (typeof proxied === 'string') return proxied;
-      context.reportSandboxNetwork?.(proxied);
+    const proxyRoute = takeProxyRoute(planKey);
+    try {
+      if (proxyRoute && plan === 'guard' && offered && context.sandboxNetwork) {
+        const proxied = await runProxied(command, cwd, timeoutMs, context, context.sandboxNetwork, proxyRoute);
+        if (typeof proxied === 'string') return proxied;
+        context.reportSandboxNetwork?.(proxied);
+      }
+      return await runPlanned(command, cwd, timeoutMs, context, plan);
+    } finally {
+      // Read again after a `gh auth` call ends, as at its approval; a loose match only costs one more read.
+      if (GH_AUTH_WORDS.test(command)) context.sandboxNetwork?.forgetGithubLogin?.();
     }
-    return runPlanned(command, cwd, timeoutMs, context, plan);
   },
 };
+
+/** `gh ... auth` anywhere in a command; see `namesGhAuth` for the scan's exact reading. */
+const GH_AUTH_WORDS = /(^|[\s;&|(`])gh\s(.*\s)?auth(\s|$)/;
 
 /** A run of `bash_execute` under the plan approval recorded: the route every call took before the proxy. */
 async function runPlanned(
@@ -1441,14 +1464,16 @@ async function runProxied(
   cwd: string,
   timeoutMs: number,
   context: ToolContext,
-  network: SandboxNetworkAccess
+  network: SandboxNetworkAccess,
+  route: ProxyRoute
 ): Promise<string | Required<SandboxNetworkReport>> {
-  const call = await network.open({
-    sessionId: context.sessionId,
-    callId: context.callId,
-    project: context.projectDirectory,
-  });
-  if (!call) return { networkHosts: [], fallback: 'proxy-unavailable' };
+  const identity = { sessionId: context.sessionId, callId: context.callId, project: context.projectDirectory };
+  const call = await network.open(identity, route.github ? { github: true, writable: context.roots } : {});
+  if (!call) {
+    // The login approval saw may have expired since; the call then runs as planned rather than inside without it.
+    const login = route.github && (await network.githubCredentials?.(context.roots).catch(() => false)) !== true;
+    return { networkHosts: [], fallback: login ? 'credentials-unavailable' : 'proxy-unavailable' };
+  }
   let launch: SandboxedCommand;
   try {
     const sandboxed = await launchCommand(command, context.roots, context.protectedPaths ?? [], cwd, {
@@ -1487,7 +1512,7 @@ async function runProxied(
     const fallback = context.signal.aborted ? null : proxiedRunFallback({ outcome, connections, denials });
     if (fallback) return { networkHosts: hosts, fallback };
     context.reportSandboxNetwork?.({ networkHosts: hosts });
-    return capOutputMiddle(formatOutcome(command, cwd, timeoutMs, outcome));
+    return capOutputMiddle(redactLaunchSecrets(formatOutcome(command, cwd, timeoutMs, outcome), call.launch));
   } finally {
     denialWatch?.release();
     await launch.cleanup();

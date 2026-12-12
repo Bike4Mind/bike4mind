@@ -249,17 +249,33 @@ const GH_RUN_LOG_FLAGS = new Set(['--log', '--log-failed']);
 /** How a call's network parts could run: `none` when it has no network part. */
 export type NetworkNeed = 'none' | 'proxyable' | 'not-proxyable';
 
-function isGitRemoteOverHttps(args: readonly string[]): boolean {
+/**
+ * The ssh spellings of GitHub remotes that a proxied call's per-call `insteadOf` rewrite turns into https (design
+ * 4.5, sandboxNetwork.ts). Exact prefixes, as git matches them: any other ssh spelling is not rewritten.
+ */
+export const GITHUB_SSH_PREFIXES = ['git@github.com:', 'ssh://git@github.com/'] as const;
+
+function isGitHubSshRemote(arg: string): boolean {
+  return GITHUB_SSH_PREFIXES.some(prefix => arg.startsWith(prefix) && arg.length > prefix.length);
+}
+
+function isGitHubHttpsRemote(arg: string): boolean {
+  return /^https:\/\/github\.com\//i.test(arg);
+}
+
+/** Every remote a git command names is https, or an ssh GitHub remote the rewrite turns into https. */
+function isGitRemoteProxyable(args: readonly string[]): boolean {
   const sshLike = (arg: string) =>
     /^ssh:\/\//i.test(arg) || /^[\w.-]+@[\w.-]+:/.test(arg) || /^[\w.-]+\.[\w.-]+:(?!\/\/)/.test(arg);
-  return args.some(arg => /^https?:\/\//i.test(arg)) && !args.some(sshLike);
+  const remotes = args.filter(arg => /^https?:\/\//i.test(arg) || sshLike(arg));
+  return remotes.length > 0 && remotes.every(arg => /^https?:\/\//i.test(arg) || isGitHubSshRemote(arg));
 }
 
 /** Whether one simple command's network use can go through the proxy; only called for a network part. */
 function commandProxyable(program: string, args: readonly string[]): boolean {
   if (NOT_PROXYABLE_PROGRAMS.has(program)) return false;
-  // Git over ssh stays outside in this step; a remote that is not spelled as an https URL may be ssh.
-  if (program === 'git') return isGitRemoteOverHttps(args);
+  // A remote not spelled as a URL (a remote name) may be ssh, and other ssh remotes have no https login to use.
+  if (program === 'git') return isGitRemoteProxyable(args);
   if (program === 'gh') {
     if (subcommandOf('gh', args) !== 'run') return true;
     const afterRun = args.slice(args.indexOf('run') + 1);
@@ -303,9 +319,64 @@ export function networkNeed(scan: ShellScan): NetworkNeed {
 }
 
 /**
+ * Whether a proxied call gets the GitHub login (design 4.7): `required` when it cannot work without one (gh, or an
+ * ssh GitHub remote, which the rewrite turns into https), `optional` when a git part names a GitHub https remote,
+ * which a public repository serves signed out, and `none` for anything else, which never gets the token.
+ *
+ * A `required` call gets the same login it has on its other route, outside the sandbox, and inside it reaches only
+ * the allowed hosts. An `optional` call runs inside without the login, so it gets one only when it is git alone.
+ * Either gets it only when `githubLoginAllowed` holds.
+ */
+export type GitHubLoginUse = 'none' | 'optional' | 'required';
+
+const OPTIONAL_LOGIN_COMPANIONS = new Set(['cd']);
+
+export function githubLoginUse(scan: ShellScan): GitHubLoginUse {
+  let use: GitHubLoginUse = 'none';
+  let gitAlone = true;
+  for (const entry of scan.commands) {
+    const parsed = programOf(entry.text);
+    if (!parsed) {
+      gitAlone = false;
+      continue;
+    }
+    if (parsed.program === 'gh') return 'required';
+    const companion = OPTIONAL_LOGIN_COMPANIONS.has(parsed.raw);
+    if (parsed.program !== 'git' && !companion) gitAlone = false;
+    if (parsed.program !== 'git' || commandNetworkReason(entry.text) === null) continue;
+    if (parsed.args.some(isGitHubSshRemote)) return 'required';
+    if (parsed.args.some(isGitHubHttpsRemote)) use = 'optional';
+  }
+  return use === 'optional' && !gitAlone ? 'none' : use;
+}
+
+/**
+ * Whether a call may get the GitHub login at all: every gh and git part runs the program by bare name, and the
+ * script does not change how a name is looked up (an assignment such as `PATH=`, a function or an alias). Otherwise
+ * the program that receives the token could be one a command wrote, and the call keeps the route it has without it.
+ */
+export function githubLoginAllowed(scan: ShellScan, script: string): boolean {
+  if (REDEFINES_PROGRAM_LOOKUP.test(script)) return false;
+  return scan.commands.every(entry => {
+    const parsed = programOf(entry.text);
+    return !parsed || (parsed.program !== 'gh' && parsed.program !== 'git') || parsed.raw === parsed.program;
+  });
+}
+
+/** Whether a part runs `gh auth`, which signs in, out or switches account: the app's cached login is then stale. */
+export function namesGhAuth(scan: ShellScan): boolean {
+  return scan.commands.some(entry => {
+    const parsed = programOf(entry.text);
+    return parsed?.program === 'gh' && subcommandOf('gh', parsed.args) === 'auth';
+  });
+}
+
+/**
  * Why a proxyable call keeps today's outside route for now: inside the sandbox it would only fail and fall back,
- * running twice. `gh-credentials`: gh is signed in through the keychain, which the full profile cannot read, until
- * step 5 hands it `GH_TOKEN`. `store-outside-roots`: a package install writes to a store the profile does not let it.
+ * running twice. `gh-credentials`: gh is signed in through the keychain, which the full profile cannot read, so a
+ * call that needs the GitHub login waits until the app can hand it `GH_TOKEN`; `gh auth` always does, since it
+ * manages the keychain login itself. `store-outside-roots`: a package install writes to a store the profile does
+ * not let it.
  */
 export type ProxyDeferral = 'gh-credentials' | 'store-outside-roots';
 
@@ -420,11 +491,13 @@ function storeManager(rawProgram: string, rawArgs: readonly string[]): string | 
 export function proxyDeferral(
   scan: ShellScan,
   roots: readonly string[],
+  login: { github: boolean } = { github: false },
   env: NodeJS.ProcessEnv = process.env,
   home = homedir()
 ): ProxyDeferral | null {
   const parts = scan.commands.map(entry => programOf(entry.text)).filter(part => part !== null);
-  if (parts.some(({ program }) => program === 'gh')) return 'gh-credentials';
+  if (namesGhAuth(scan)) return 'gh-credentials';
+  if (!login.github && githubLoginUse(scan) === 'required') return 'gh-credentials';
   for (const { program, args } of parts) {
     const manager = storeManager(program, args);
     if (!manager) continue;
@@ -471,7 +544,7 @@ export function nestingReason(scan: ShellScan): string | null {
 }
 
 /** The program a simple command runs and the words after it, past wrappers and `VAR=` assignments. */
-function programOf(text: string): { program: string; args: string[] } | null {
+function programOf(text: string): { program: string; raw: string; args: string[] } | null {
   const words = text.trim().split(/\s+/).filter(Boolean);
   let at = 0;
   let wrapped = false;
@@ -487,7 +560,7 @@ function programOf(text: string): { program: string; args: string[] } | null {
     at++;
   }
   const raw = words[at];
-  return raw ? { program: basename(raw), args: words.slice(at + 1) } : null;
+  return raw ? { program: basename(raw), raw, args: words.slice(at + 1) } : null;
 }
 
 /** The first word after `args`' leading options, skipping the value of each option `program` reads one for. */
@@ -639,7 +712,7 @@ type PlanKey = { sessionId?: string; callId?: string; tool: string; cwd: string;
 
 const MAX_PLANS = 256;
 const plans = new Map<string, SandboxPlan>();
-const proxyRoutes = new Set<string>();
+const proxyRoutes = new Map<string, ProxyRoute>();
 
 function planKey({ sessionId, callId, tool, cwd, command }: PlanKey): string {
   return [sessionId ?? '', callId ?? '', tool, cwd, command].join('\x00');
@@ -668,20 +741,26 @@ export function takeSandboxPlan(key: PlanKey, offered: boolean, guardable: boole
   return guardable ? 'guard' : 'none';
 }
 
+/** What approval decided for a proxied run: `github` when the run gets the GitHub login (`githubLoginUse`). */
+export type ProxyRoute = { github: boolean };
+
 /**
  * Marks an approved call whose network parts are all proxyable, approved while the `sandboxNetwork` preference was
  * on: its run first tries the full profile with the proxy, and falls back to the plan approval recorded.
  */
-export function rememberProxyRoute(key: PlanKey): void {
+export function rememberProxyRoute(key: PlanKey, route: ProxyRoute = { github: false }): void {
   const id = planKey(key);
   proxyRoutes.delete(id);
-  proxyRoutes.add(id);
-  if (proxyRoutes.size > MAX_PLANS) proxyRoutes.delete(proxyRoutes.values().next().value as string);
+  proxyRoutes.set(id, route);
+  if (proxyRoutes.size > MAX_PLANS) proxyRoutes.delete(proxyRoutes.keys().next().value as string);
 }
 
-/** Whether the run of this call may try the proxy route; read once, like `takeSandboxPlan`. */
-export function takeProxyRoute(key: PlanKey): boolean {
-  return proxyRoutes.delete(planKey(key));
+/** The proxy route the run of this call may try, or null; read once, like `takeSandboxPlan`. */
+export function takeProxyRoute(key: PlanKey): ProxyRoute | null {
+  const id = planKey(key);
+  const route = proxyRoutes.get(id) ?? null;
+  proxyRoutes.delete(id);
+  return route;
 }
 
 /** Output that may be the sandbox: the whole test when the run's denials are unknown, else a reason to wait for them. */

@@ -187,6 +187,9 @@ and Approve for me, and runs in Full access. No new prompt kind is added.
     and no key files in the sandbox, and nothing in the user's git config or remotes changes.
   - It applies only where an https credential is available (today: GitHub hosts through `gh`).
     For other ssh remotes, the call keeps routing outside.
+  - As built in step 5: github.com only, for a remote the command names as `git@github.com:` or
+    `ssh://git@github.com/`. Other spellings (another user, a port, `github.com:o/r`) and a remote
+    named only by its config name (`git fetch origin`) keep routing outside.
 - **Agent-socket route (later, separate step, only if the rewrite cannot cover a real case):**
   - `ssh` would run with a `ProxyCommand` that makes a `CONNECT host:22` to the proxy, with port 22
     allowed only for listed git hosts. macOS `/usr/bin/nc` cannot send `Proxy-Authorization`, so
@@ -245,6 +248,39 @@ network commands that run inside get only what they need:
 `gh` or a GitHub https remote, including a rewritten one. It is the same token a call routed outside
 can use. It is never set for a call that has an unread sub-command.
 
+**As built (step 5):**
+
+- The main process reads the token with `gh auth token --hostname github.com`, outside the sandbox,
+  with the user's own PATH and variables (`tools/githubToken.ts`). It keeps it in memory only, for
+  10 minutes, and remembers a failed read for 1 minute, so a machine without gh does not run it for
+  every call. The cache follows the account: it is keyed on the modification time and size of gh's
+  `hosts.yml` (never its content), it is not kept when that file cannot be read, and it is dropped
+  when any shell call naming `gh auth` finishes. It reads only for a call that could take the proxy route and names gh or a GitHub
+  remote. It never runs a gh found (directly or through a link) under the call's writable folders,
+  where a sandboxed command could have put one.
+- `githubLoginUse` (`sandboxRouting.ts`): `required` for any `gh` part or an ssh GitHub remote,
+  `optional` for a git part naming `https://github.com/`, `none` otherwise. A call that is not gh
+  or git never gets the token. A `required` call gets the same login it has on its other route,
+  and inside the sandbox it reaches only the allowed hosts. An `optional` call runs inside without
+  it, so it gets the token only when it is git alone (beside `cd`).
+- The login goes only to gh and git run by bare name, in a script that does not change program
+  lookup (no `PATH=`, function or alias that could redefine them): `./gh`, `/abs/gh` and
+  `PATH=$PWD:$PATH gh` keep today's route.
+- With no token, a `required` call keeps the `gh-credentials` deferral, so it routes as before. An
+  `optional` one still runs inside without the token, as in step 4. `gh auth` always keeps the
+  deferral: it manages the keychain login itself.
+- The proxied call gets `GH_TOKEN`, and in command scope: an empty `credential.https://github.com.helper`
+  (which drops the user's own helpers for github.com, such as the keychain one the sandbox cannot
+  reach), then `!<gh> auth git-credential`, and the two `insteadOf` entries of 4.5.
+- Every proxied call also gets an empty helper for the proxy's own address: git hands the per-call
+  proxy login to its helpers once the proxy accepts it, and a keychain helper waits on a keychain
+  the sandbox cannot reach.
+- The tool result of a proxied run has the token, its base64 form and the base64 of
+  `x-access-token:<token>` replaced by `[GH_TOKEN redacted]`; redaction covers only these forms. The approval
+  log, the proxy log and the warnings never see it.
+- If the token is gone between approval and the run, the call runs outside and the `proxy-run`
+  line says `credentials-unavailable`.
+
 ### 4.8 What is logged
 
 - **Per connection**, appended to `sandbox-network-log.jsonl` in the data folder (mode 0600, rotated
@@ -282,8 +318,10 @@ Calls that would only fail inside and run twice take no proxied attempt at all. 
 `network` route, and the approval line records why in `proxyDeferred`, so step 7 can count what later
 steps would move inside (`sandboxRouting.ts` `proxyDeferral`):
 
-- `gh-credentials`: any `gh` part. gh is signed in through the keychain, which the full profile
-  cannot read. Step 5 lifts this when it hands gh `GH_TOKEN` and the credential helper.
+- `gh-credentials`: a call that needs the GitHub login (any `gh` part, or an ssh GitHub remote) when
+  the app cannot read one, and any `gh auth` call. gh is signed in through the keychain, which the
+  full profile cannot read. Step 5 lifted the rest by handing gh `GH_TOKEN` and the credential
+  helper (4.7).
 - `store-outside-roots`: an install, add, sync or fetch by pnpm, npm, yarn, bun, pip (and
   `python -m pip`), pipx, uv, poetry, cargo or go, or a one-off run (`npx`, `dlx`, `uvx`), that writes a
   store or install target outside the writable roots. That covers `go get`, `go mod download`,
@@ -296,8 +334,8 @@ steps would move inside (`sandboxRouting.ts` `proxyDeferral`):
   Only the logged `sandboxRoute` reads `proxy` instead of `network`, and the line gains `callId`.
 - The approval line is written when the decision is made, as before. When the call ends, a second
   line `{ event: 'proxy-run', callId, networkHosts, proxyFallback? }` follows; readers of decisions
-  skip it. `proxyFallback` is one of `proxy-unavailable`, `launch-failed`, `refused`,
-  `sandbox-denied`, `no-proxy-traffic` or `network-error`.
+  skip it. `proxyFallback` is one of `proxy-unavailable`, `credentials-unavailable`, `launch-failed`,
+  `refused`, `sandbox-denied`, `no-proxy-traffic` or `network-error`.
 - Only `bash_execute` takes the route. `bash_background` keeps routing outside, and the proxied
   attempt offers no move to the background, since a run in the background has no point at which to
   fall back. The run outside keeps the move offer.
