@@ -45,6 +45,9 @@ const CLOUDWATCH_NAMESPACE = 'Lumina5/AgentExecutions';
  */
 const QUEST_SETTLEMENT_RETRY_LIMIT = 200;
 
+/** Max executions itemised in the alert's structured fields; `marked` still carries the full count. */
+const ALERT_EXECUTION_LIMIT = 20;
+
 /**
  * Age past which a still-failing retry is logged at error level (and counted
  * in a distinct metric) instead of blending into routine warn-level retries -
@@ -95,6 +98,13 @@ export async function runAbandonedExecutionSweep({ emitMetrics = true } = {}) {
     logger.error('[AgentExecutionAbandonedSweep] Marked abandoned', {
       candidates: staleIds.length,
       marked: marked.length,
+      // Never userId: the alert is forwarded to a shared channel.
+      executions: marked.slice(0, ALERT_EXECUTION_LIMIT).map(m => ({
+        executionId: m.id,
+        questId: m.linkedQuestId,
+        lastUpdatedAt: m.lastUpdatedAt.toISOString(),
+      })),
+      executionsOmitted: Math.max(0, marked.length - ALERT_EXECUTION_LIMIT),
     });
   }
   await metric('MarkedAbandoned', marked.length);

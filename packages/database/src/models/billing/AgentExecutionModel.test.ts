@@ -1196,6 +1196,19 @@ describe('AgentExecutionRepository', () => {
       }
     });
 
+    it('returns the linked quest id and the updatedAt from before the sweep wrote', async () => {
+      const userId = new mongoose.Types.ObjectId().toString();
+      const created = await agentExecutionRepository.create(
+        makeBaseExecution({ userId, status: 'running', linkedQuestId: 'real-quest-1' })
+      );
+      const before = (await AgentExecutionModel.findById(created.id))!.updatedAt;
+
+      const [swept] = await agentExecutionRepository.markAbandoned([created.id]);
+
+      expect(swept.linkedQuestId).toBe('real-quest-1');
+      expect(swept.lastUpdatedAt).toEqual(before);
+    });
+
     it('refuses to clobber an execution that has already reached a terminal state', async () => {
       const userId = new mongoose.Types.ObjectId().toString();
       const completed = await agentExecutionRepository.create(makeBaseExecution({ userId, status: 'completed' }));
