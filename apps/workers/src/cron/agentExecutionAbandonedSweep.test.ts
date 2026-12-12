@@ -21,7 +21,9 @@ vi.mock('@bike4mind/database', () => ({
   connectDB: vi.fn(),
   agentExecutionRepository: {
     findStaleActiveIds: vi.fn(async () => staleIds),
-    markAbandoned: vi.fn(async (ids: string[]) => ids.map(id => ({ id, userId: 'u1' }))),
+    markAbandoned: vi.fn(async (ids: string[]) =>
+      ids.map(id => ({ id, userId: 'u1', linkedQuestId: `q-${id}`, lastUpdatedAt: new Date('2026-12-12T04:15:00Z') }))
+    ),
     markQuestSettlementFailed: vi.fn(async (ids: string[]) => {
       for (const id of ids) settlementMarkers.set(id, new Date());
     }),
@@ -112,6 +114,32 @@ describe('agentExecutionAbandonedSweep - handler', () => {
       '[AgentExecutionAbandonedSweep] Marked abandoned',
       expect.objectContaining({ candidates: 1, marked: 1 })
     );
+  });
+
+  it('names the marked executions in the alert fields without a user id, keeping the message constant', async () => {
+    staleIds.push('exec1');
+    fakeQuests.push({ id: 'q1', agentExecutionId: 'exec1', status: 'pending' });
+
+    await handler();
+
+    const [message, fields] = mockLogger.error.mock.calls[0];
+    expect(message).toBe('[AgentExecutionAbandonedSweep] Marked abandoned');
+    expect(fields.executions).toEqual([
+      { executionId: 'exec1', questId: 'q-exec1', lastUpdatedAt: '2026-12-12T04:15:00.000Z' },
+    ]);
+    expect(fields.executionsOmitted).toBe(0);
+    expect(JSON.stringify(fields)).not.toContain('u1');
+  });
+
+  it('caps the itemised executions at 20 and reports how many were left out', async () => {
+    for (let i = 0; i < 25; i++) staleIds.push(`exec${i}`);
+
+    await handler();
+
+    const [, fields] = mockLogger.error.mock.calls[0];
+    expect(fields.marked).toBe(25);
+    expect(fields.executions).toHaveLength(20);
+    expect(fields.executionsOmitted).toBe(5);
   });
 
   it('does not log at error level when every candidate settled before marking', async () => {
