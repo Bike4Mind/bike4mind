@@ -68,7 +68,10 @@ interface RealtimeVoiceState extends RealtimeCallState {
   end: () => void;
   toggleMute: () => void;
   toggleAgentMute: () => void;
-  /** Silences the call both ways while a voice sample plays, then restores the caller's own mutes. */
+  /**
+   * Silences the call both ways while a voice sample plays, and keeps the agent from starting a reply
+   * over it; then restores the caller's own mutes.
+   */
   setSamplePlaying: (playing: boolean) => void;
   /**
    * Moves the live call to `voiceId` from the agent's next reply. False when no call is live or the
@@ -102,6 +105,8 @@ const NO_CALL = {
 } satisfies Partial<RealtimeCallState>;
 
 const START_GRACE_MS = 3_000;
+// Each activity ping keeps the agent from starting to speak for at least 2 s.
+const AGENT_HOLD_PING_MS = 1_500;
 
 /** Where the call screen goes when the provider disconnects the call on `sessionId`. */
 function afterDisconnect(
@@ -132,6 +137,7 @@ let transcript: CallTranscript | null = null;
 // while their generation is current, so a superseded call cannot touch the live one.
 let generation = 0;
 let stopBeats: (() => void) | null = null;
+let agentHoldTimer: ReturnType<typeof setInterval> | null = null;
 let capTimer: ReturnType<typeof setTimeout> | null = null;
 
 // Tools the agent declares as client tools run here, as the caller, so they are billed and rate-limited
@@ -143,6 +149,16 @@ const clientTools = {
     return outcome.result ?? '';
   },
 };
+
+/** While held, the agent does not start speaking; a hang-up releases it. */
+function holdAgent(holding: boolean): void {
+  if (agentHoldTimer) clearInterval(agentHoldTimer);
+  agentHoldTimer = null;
+  if (!holding || !conversation) return;
+  const ping = () => conversation?.sendUserActivity();
+  ping();
+  agentHoldTimer = setInterval(ping, AGENT_HOLD_PING_MS);
+}
 
 function silenceAgent(silent: boolean): void {
   conversation?.setVolume({ volume: silent ? 0 : 1 });
@@ -157,6 +173,8 @@ function hangUp(): void {
   transcript = null;
   stopBeats?.();
   if (capTimer) clearTimeout(capTimer);
+  if (agentHoldTimer) clearInterval(agentHoldTimer);
+  agentHoldTimer = null;
   stopBeats = null;
   capTimer = null;
   const ended = conversation;
@@ -320,6 +338,7 @@ export const useRealtimeVoiceStore = create<RealtimeVoiceState>((set, get) => ({
     if (!conversation) return;
     conversation.setMicMuted(playing || get().muted);
     silenceAgent(playing || get().agentMuted);
+    holdAgent(playing);
   },
 
   switchVoice: voiceId => {

@@ -41,6 +41,7 @@ const makeHandle = () => ({
   getOutputVolume: () => 0.8,
   sendUserMessage: vi.fn(),
   sendContextualUpdate: vi.fn(),
+  sendUserActivity: vi.fn(),
 });
 
 const flush = async () => {
@@ -572,6 +573,25 @@ describe('useRealtimeVoiceStore', () => {
 
         expect(store.getState().switchVoice(SARAH)).toBe(false);
         expect(handle.sendContextualUpdate).not.toHaveBeenCalled();
+      });
+
+      it('keeps the agent from starting a reply while a sample plays, until it stops or the call ends', async () => {
+        vi.useFakeTimers();
+        await goLive(['Sarah']);
+
+        store.getState().setSamplePlaying(true);
+        expect(handle.sendUserActivity).toHaveBeenCalledTimes(1);
+        vi.advanceTimersByTime(3_000);
+        expect(handle.sendUserActivity).toHaveBeenCalledTimes(3);
+
+        store.getState().setSamplePlaying(false);
+        vi.advanceTimersByTime(3_000);
+        expect(handle.sendUserActivity).toHaveBeenCalledTimes(3);
+
+        store.getState().setSamplePlaying(true);
+        store.getState().end();
+        vi.advanceTimersByTime(3_000);
+        expect(handle.sendUserActivity).toHaveBeenCalledTimes(4);
       });
 
       it("shows the voice the agent is heard in, the agent's own for one off the list", async () => {

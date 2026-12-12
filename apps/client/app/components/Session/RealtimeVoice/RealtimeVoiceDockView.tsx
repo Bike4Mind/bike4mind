@@ -272,11 +272,9 @@ const WideControl = styled('button')({
 export interface RealtimeVoiceDockVoiceProps {
   options: readonly RealtimeVoiceOption[];
   selectedId: string | null;
-  /** The voice the call in progress speaks with; undefined when none is. */
-  callVoiceId?: string | null;
-  /** Whether the call in progress can move to a voice without hanging up. */
-  switchesMidCall?: (id: string | null) => boolean;
   onSelect: (id: string | null) => void;
+  /** Called when the caller opens or closes the voice picker. */
+  onPickerOpenChange?: (open: boolean) => void;
   onSamplePlaying?: (playing: boolean) => void;
 }
 
@@ -314,6 +312,10 @@ export function RealtimeVoiceDockView({
   const mode = useTheme().palette.mode;
   const [sheetOpen, setSheetOpen] = useState(false);
   const [armed, setArmed] = useState(false);
+  const setPickerOpen = (open: boolean) => {
+    setSheetOpen(open);
+    voice?.onPickerOpenChange?.(open);
+  };
 
   useEffect(() => {
     if (!visible) {
@@ -359,7 +361,7 @@ export function RealtimeVoiceDockView({
                     aria-expanded={sheetOpen}
                     tabIndex={dropped ? -1 : 0}
                     data-testid="realtime-voice-dock-settings-btn"
-                    onClick={() => setSheetOpen(true)}
+                    onClick={() => setPickerOpen(true)}
                   >
                     <SettingsOutlined sx={{ fontSize: 24 }} />
                   </RoundControl>
@@ -428,10 +430,8 @@ export function RealtimeVoiceDockView({
           open={sheetOpen}
           voices={voice.options}
           selectedId={voice.selectedId}
-          callVoiceId={voice.callVoiceId}
-          switchesMidCall={voice.switchesMidCall}
           onSelect={voice.onSelect}
-          onClose={() => setSheetOpen(false)}
+          onClose={() => setPickerOpen(false)}
           onSamplePlaying={voice.onSamplePlaying}
         />
       )}

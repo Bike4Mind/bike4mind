@@ -14,10 +14,6 @@ const DISMISS_DRAG = 90;
 const SETTLE_MS = 160;
 const SPRING = 'cubic-bezier(.32, .72, 0, 1)';
 
-const pulse = keyframes`
-  0%, 100% { transform: scale(1); }
-  50% { transform: scale(1.035); }
-`;
 const bar = keyframes`
   0%, 100% { transform: scaleY(.35); }
   50% { transform: scaleY(1); }
@@ -159,8 +155,6 @@ const Card = styled('button')({
     boxShadow:
       'inset 0 -26px 36px -22px color-mix(in oklch, var(--vh) 85%, transparent), 0 18px 40px -20px color-mix(in oklch, var(--vh) 60%, transparent)',
   },
-  '&[data-playing="true"]': { animation: `${pulse} 1.1s ease-in-out infinite` },
-  '@media (prefers-reduced-motion: reduce)': { animation: 'none !important' },
 });
 
 const Meter = styled('div')({
@@ -294,10 +288,6 @@ export interface RealtimeVoiceSheetProps {
   open: boolean;
   voices: readonly RealtimeVoiceOption[];
   selectedId: string | null;
-  /** The voice the call in progress speaks with, or undefined when no call is. */
-  callVoiceId?: string | null;
-  /** Whether the call in progress can move to a voice without hanging up; otherwise the next call takes it. */
-  switchesMidCall?: (id: string | null) => boolean;
   onSelect: (id: string | null) => void;
   onClose: () => void;
   onSamplePlaying?: (playing: boolean) => void;
@@ -308,8 +298,6 @@ export const RealtimeVoiceSheet: React.FC<RealtimeVoiceSheetProps> = ({
   open,
   voices,
   selectedId,
-  callVoiceId,
-  switchesMidCall,
   onSelect,
   onClose,
   onSamplePlaying,
@@ -392,7 +380,6 @@ export const RealtimeVoiceSheet: React.FC<RealtimeVoiceSheetProps> = ({
 
   const current = voices[active];
   const playing = playingKey !== null;
-  const notYetSpeaking = callVoiceId !== undefined && current.id !== callVoiceId;
   const hint = playing
     ? 'Playing sample\u2026'
     : current.sampleUrl
@@ -458,17 +445,7 @@ export const RealtimeVoiceSheet: React.FC<RealtimeVoiceSheetProps> = ({
             <i key={optionKey(voice.id)} data-on={index === active} />
           ))}
         </Dots>
-        <Hint data-testid="realtime-voice-sheet-hint">
-          {hint}
-          {notYetSpeaking && (
-            <>
-              <br />
-              {switchesMidCall?.(current.id)
-                ? `${current.name} speaks from the next reply`
-                : `${current.name} speaks from your next call`}
-            </>
-          )}
-        </Hint>
+        <Hint data-testid="realtime-voice-sheet-hint">{hint}</Hint>
       </Sheet>
     </Layer>
   );

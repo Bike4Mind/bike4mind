@@ -123,26 +123,9 @@ describe('RealtimeVoiceSheet', () => {
     expect(handlers.onSamplePlaying).not.toHaveBeenCalledWith(true);
   });
 
-  it('says a voice speaks from the next call when it differs from the call voice', () => {
-    renderSheet({ selectedId: SARAH.id, callVoiceId: null });
-    expect(screen.getByTestId('realtime-voice-sheet-hint')).toHaveTextContent('Sarah speaks from your next call');
-  });
-
-  it('says a voice speaks from the next reply when the call can move to it', () => {
-    const switchesMidCall = vi.fn((id: string | null) => id === SARAH.id);
-    renderSheet({ selectedId: SARAH.id, callVoiceId: null, switchesMidCall });
-    const hint = screen.getByTestId('realtime-voice-sheet-hint');
-    expect(hint).toHaveTextContent('Sarah speaks from the next reply');
-    expect(hint).not.toHaveTextContent('next call');
-    expect(switchesMidCall).toHaveBeenCalledWith(SARAH.id);
-  });
-
-  it('omits the next-call hint without a call or when the voices match', () => {
-    const { rerender } = renderSheet({ selectedId: SARAH.id, callVoiceId: undefined });
-    expect(screen.getByTestId('realtime-voice-sheet-hint')).not.toHaveTextContent('speaks from your next call');
-
-    rerender(<RealtimeVoiceSheet {...baseProps} selectedId={SARAH.id} callVoiceId={SARAH.id} />);
-    expect(screen.getByTestId('realtime-voice-sheet-hint')).not.toHaveTextContent('speaks from your next call');
+  it('only invites a tap on the chosen voice, with no note on when it takes over', () => {
+    renderSheet({ selectedId: SARAH.id });
+    expect(screen.getByTestId('realtime-voice-sheet-hint')).toHaveTextContent(/^Tap to hear Sarah$/);
   });
 
   it('closes from the close button, the scrim and Escape', () => {

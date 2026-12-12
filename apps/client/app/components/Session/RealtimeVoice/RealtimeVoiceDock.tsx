@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import { useGetSettingsValue } from '@client/app/hooks/data/settings';
 import { useIsMobile } from '@client/app/hooks/useIsMobile';
 import { CALL_DOCK_ATTR, getCallBarKind, getDockState } from './callBarState';
-import { REALTIME_VOICES, canSwitchMidCall, getPreferredVoiceId, useRealtimeVoicePreference } from './realtimeVoices';
+import { REALTIME_VOICES, getPreferredVoiceId, useRealtimeVoicePreference } from './realtimeVoices';
 import { DOCK_EXIT_MS, RealtimeVoiceDockView, type RealtimeVoiceDockViewProps } from './RealtimeVoiceDockView';
 import { usePresence } from './usePresence';
 import { useRealtimeVoiceStore } from './useRealtimeVoice';
@@ -23,9 +23,6 @@ const Dock: React.FC = () => {
   const micMuted = useRealtimeVoiceStore(s => s.muted);
   const agentMuted = useRealtimeVoiceStore(s => s.agentMuted);
   const canPickVoice = useRealtimeVoiceStore(s => s.canPickVoice);
-  const callVoiceId = useRealtimeVoiceStore(s => s.callVoiceId);
-  const callStartVoiceId = useRealtimeVoiceStore(s => s.callStartVoiceId);
-  const liveVoiceLabels = useRealtimeVoiceStore(s => s.liveVoiceLabels);
   const switchVoice = useRealtimeVoiceStore(s => s.switchVoice);
   const connectedAt = useRealtimeVoiceStore(s => s.connectedAt);
   const toggleMute = useRealtimeVoiceStore(s => s.toggleMute);
@@ -74,11 +71,10 @@ const Dock: React.FC = () => {
                 ? {
                     options: REALTIME_VOICES,
                     selectedId: getPreferredVoiceId(),
-                    callVoiceId: kind === 'live' ? callVoiceId : undefined,
-                    switchesMidCall: id => canSwitchMidCall(id, callStartVoiceId, liveVoiceLabels),
-                    onSelect: id => {
-                      setVoiceId(id);
-                      switchVoice(id);
+                    onSelect: setVoiceId,
+                    // Moved once, to the voice the picker closes on, rather than at every card it passes.
+                    onPickerOpenChange: open => {
+                      if (!open) switchVoice(getPreferredVoiceId());
                     },
                     onSamplePlaying: setSamplePlaying,
                   }

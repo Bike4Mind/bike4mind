@@ -54,8 +54,6 @@ const IDLE = {
   connectedAt: null,
   errorMessage: null,
   canPickVoice: false,
-  liveVoiceLabels: [],
-  callStartVoiceId: null,
   callVoiceId: null,
 } as const;
 
@@ -159,23 +157,30 @@ describe('RealtimeVoiceDock', () => {
     });
   });
 
-  it('saves a picked voice and moves the live call to it', () => {
+  it('moves the live call once, to the voice the picker closes on', () => {
     vi.useFakeTimers();
-    const realSwitchVoice = useRealtimeVoiceStore.getState().switchVoice;
+    const real = useRealtimeVoiceStore.getState();
     const switchVoice = vi.fn(() => true);
     useRealtimeVoiceStore.setState({ phase: 'connected', connectedAt: Date.now(), canPickVoice: true, switchVoice });
     renderDock();
-    fireEvent.click(screen.getByTestId('realtime-voice-dock-settings-btn'));
-    const sarah = REALTIME_VOICES[1];
-    fireEvent.click(screen.getByTestId(`realtime-voice-option-${sarah.id}`));
-    act(() => {
-      vi.advanceTimersByTime(1000);
-    });
 
-    expect(useRealtimeVoicePreference.getState().voiceId).toBe(sarah.id);
-    expect(switchVoice).toHaveBeenCalledWith(sarah.id);
+    fireEvent.click(screen.getByTestId('realtime-voice-dock-settings-btn'));
+    const [, sarah, river] = REALTIME_VOICES;
+    for (const voice of [sarah, river]) {
+      fireEvent.click(screen.getByTestId(`realtime-voice-option-${voice.id}`));
+      act(() => {
+        vi.advanceTimersByTime(1000);
+      });
+    }
+    expect(useRealtimeVoicePreference.getState().voiceId).toBe(river.id);
+    expect(switchVoice).not.toHaveBeenCalled();
+
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(switchVoice).toHaveBeenCalledTimes(1);
+    expect(switchVoice).toHaveBeenCalledWith(river.id);
+
     act(() => {
-      useRealtimeVoiceStore.setState({ switchVoice: realSwitchVoice });
+      useRealtimeVoiceStore.setState({ switchVoice: real.switchVoice });
       useRealtimeVoicePreference.getState().setVoiceId(null);
     });
   });
