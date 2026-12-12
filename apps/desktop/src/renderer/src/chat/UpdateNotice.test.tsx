@@ -313,6 +313,15 @@ describe('UpdateSettings', () => {
   });
 
   function mount(controller: AppUpdateController) {
+    // The What's new section under the controls asks main for this launch's versions.
+    (window as unknown as { b4m: unknown }).b4m = {
+      shell: { openExternal: vi.fn() },
+      whatsNew: {
+        // Left pending: these tests are about the controls, and a late resolve would land outside act.
+        getLaunchInfo: () => new Promise(() => {}),
+        markSeen: async () => {},
+      },
+    };
     host = document.createElement('div');
     document.body.appendChild(host);
     root = createRoot(host);
@@ -328,6 +337,18 @@ describe('UpdateSettings', () => {
   const byTestId = (id: string) => document.querySelector<HTMLElement>(`[data-testid="${id}"]`);
 
   describe('UpdateSettings', () => {
+    it("puts What's new under the controls, with the release link renamed into its header", () => {
+      mount(controllerFor({ state: { ...ready, releaseUrl: RELEASE } }));
+
+      const settings = byTestId('update-settings');
+      const section = byTestId('whats-new-section');
+      expect(settings?.contains(section)).toBe(true);
+      expect(section?.contains(byTestId('update-release-notes-btn'))).toBe(true);
+      expect(byTestId('update-release-notes-btn')?.textContent).toBe('View on GitHub');
+      act(() => byTestId('update-release-notes-btn')?.click());
+      expect(window.b4m.shell.openExternal).toHaveBeenCalledWith(RELEASE);
+    });
+
     it('shows the running version and copies it', async () => {
       const writeText = vi.fn(async () => {});
       Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });

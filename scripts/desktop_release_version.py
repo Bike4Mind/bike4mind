@@ -8,6 +8,7 @@ import re
 import subprocess
 from contextlib import contextmanager
 from desktop_affected import affected, commit_affected
+from desktop_whats_new import history_json, notes_markdown, version_notes
 
 
 VERSION = re.compile(r'(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)')
@@ -124,29 +125,43 @@ def note_relevant(sha, shared):
     return False
 
 
-def release_notes(version, previous, repository, destination):
-    shared = shared_note_inputs('HEAD')
-    if previous:
-        shared |= shared_note_inputs(previous)
+def release_changes(previous, ref):
+    """Desktop-affecting first-parent commits in `previous..ref` as (sha, subject, bump level)."""
     changes = []
-    revisions = git('rev-list', '--first-parent', f'{previous}..HEAD') if previous else git('rev-list', '-n', '1', 'HEAD')
+    revisions = git('rev-list', '--first-parent', f'{previous}..{ref}') if previous else git('rev-list', '-n', '1', ref)
     for sha in revisions.splitlines():
         if commit_affected(sha):
             message = git('show', '-s', '--format=%B', sha)
             changes.append((sha, message.splitlines()[0], bump_level(message)))
+    return changes
+
+
+def visible_commits(changes, shared):
+    return [(sha, subject) for sha, subject, _ in changes
+            if not re.match(r'(?:docs|test|ci|style|chore\(release\))(?:\(|:|!)', subject)
+            and note_relevant(sha, shared)]
+
+
+def release_notes(version, previous, repository, destination):
+    shared = shared_note_inputs('HEAD')
+    if previous:
+        shared |= shared_note_inputs(previous)
+    changes = release_changes(previous, 'HEAD')
     reason = ['no semantic bump', 'patch', 'minor', 'major'][max((c[2] for c in changes), default=0)]
     if version.startswith('0.') and reason == 'major':
         reason = 'minor (breaking beta change)'
     if not previous:
         reason = 'initial package baseline'
-    lines = [f'# Desktop {version}', '', f'Version selection: {reason}.', '', '## Changes', '']
-    visible = [(sha, subject) for sha, subject, _ in changes
-               if not re.match(r'(?:docs|test|ci|style|chore\(release\))(?:\(|:|!)', subject)
-               and note_relevant(sha, shared)]
-    lines.extend(f'- {subject} ([`{sha[:7]}`](https://github.com/{repository}/commit/{sha}))'
-                 for sha, subject in visible)
-    if not visible:
-        lines.append('- Build-only changes; no desktop-facing changes.')
+    lines = [f'# Desktop {version}', '', f'Version selection: {reason}.', '']
+    visible = visible_commits(changes, shared)
+    # PR labels are not looked up yet; user_entry accepts them for a future `release-note: skip`.
+    entries = version_notes(version, '', [subject for _, subject in visible])['entries']
+    lines.extend(["## What's new", '', notes_markdown(entries) or 'No user-facing changes in this version.', ''])
+    if visible:
+        lines.extend(['<details><summary>Commits</summary>', ''])
+        lines.extend(f'- {subject} ([`{sha[:7]}`](https://github.com/{repository}/commit/{sha}))'
+                     for sha, subject in visible)
+        lines.extend(['', '</details>', ''])
     lines.extend(['', '## Installation', '',
                   'Run this in a terminal on macOS (Apple Silicon) or Linux (x64); rerun it to update:', '',
                   f'    curl -fsSL https://github.com/{destination}/releases/latest/download/install.sh | sh', '',
@@ -155,6 +170,31 @@ def release_notes(version, previous, repository, destination):
                   'SHA256SUMS.txt contains installer and update metadata checksums.',
                   'In-app updates require an installed build configured with this feed. Older unsigned macOS builds require a manual signed installation.', ''])
     return '\n'.join(lines)
+
+
+def release_history(version, date, subjects, releases, subjects_between, date_of, limit=4):
+    """Notes for this release plus up to `limit` earlier ones, newest first.
+
+    `subjects_between(previous_sha, sha)` and `date_of(sha)` are injected so the git lookups stay
+    out of the logic; an older version that fails to compute is skipped, never fatal.
+    """
+    published = {}
+    for release in releases:
+        match = re.fullmatch(r'desktop-v(' + VERSION.pattern + r')', release['tag_name'])
+        if (match and not release.get('draft') and not release.get('prerelease')
+                and release['tag_name'] not in WITHDRAWN_BASELINES
+                and match[1] != version and release.get('target_commitish')):
+            published[match[1]] = release['target_commitish']
+    ordered = sorted(published, key=lambda name: tuple(map(int, name.split('.'))), reverse=True)
+    versions = [version_notes(version, date, subjects)]
+    for index, name in enumerate(ordered[:limit]):
+        sha = published[name]
+        previous = published[ordered[index + 1]] if index + 1 < len(ordered) else None
+        try:
+            versions.append(version_notes(name, date_of(sha), subjects_between(previous, sha)))
+        except Exception as error:  # an older version's notes must never fail the release
+            print(f'Skipping notes for {name}: {error}')
+    return versions
 
 
 def split_orphans(releases, head):
@@ -248,6 +288,21 @@ def with_reservations(releases, source_tags):
     return releases
 
 
+def current_history(version, previous, releases):
+    def subjects_between(previous_sha, sha):
+        shared = shared_note_inputs(sha)
+        if previous_sha:
+            shared |= shared_note_inputs(previous_sha)
+        return [subject for _, subject in visible_commits(release_changes(previous_sha, sha), shared)]
+
+    shared = shared_note_inputs('HEAD')
+    if previous:
+        shared |= shared_note_inputs(previous)
+    current = [subject for _, subject in visible_commits(release_changes(previous, 'HEAD'), shared)]
+    return release_history(version, git('show', '-s', '--format=%cs', 'HEAD'), current, releases,
+                           subjects_between, lambda sha: git('show', '-s', '--format=%cs', sha))
+
+
 def main():
     base = os.environ.get('CHANGE_BASE', '')
     if base and not affected(base, 'HEAD'):
@@ -284,6 +339,7 @@ def main():
     result = f'version={version}\nrelease={str(publish).lower()}\nprevious={previous}\nreclaim={reclaim}\n'
     Path('desktop-release-notes.md').write_text(
         release_notes(version, previous, os.environ['GITHUB_REPOSITORY'], destination))
+    Path('whats-new.json').write_text(history_json(current_history(version, previous, releases)))
     with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
         output.write(result)
     with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as summary:
