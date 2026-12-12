@@ -98,7 +98,8 @@ export function voiceSwitchNote(voice: RealtimeVoiceOption, startVoiceId: string
   if (voice.id === startVoiceId) {
     return 'The caller switched your voice back to the one this call started with. From your next reply on, use no voice tags. This replaces any earlier voice switch.';
   }
-  return `The caller switched your voice to ${voice.label}. From your next reply on, wrap everything you say in <${voice.label}></${voice.label}> tags, until the caller switches again. This replaces any earlier voice switch.`;
+  // Without the middle sentence the agent leaves its primary voice's label untagged, taking it for its own.
+  return `The caller switched your voice to ${voice.label}. In this call your untagged speech plays in a different voice, even if ${voice.label} is your usual one. From your next reply on, wrap everything you say in <${voice.label}></${voice.label}> tags, until the caller switches again. This replaces any earlier voice switch.`;
 }
 
 const VOICE_TAG = new RegExp(`</?(?:${REALTIME_VOICES.map(voice => voice.label).join('|')})>`, 'g');

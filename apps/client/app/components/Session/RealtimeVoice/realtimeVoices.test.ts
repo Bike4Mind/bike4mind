@@ -62,6 +62,9 @@ describe('realtime voices', () => {
 
     it('asks for the new voice by its tag, and for no tags when going back to the start voice', () => {
       expect(voiceSwitchNote(sarah, null)).toContain(`<${sarah.label}></${sarah.label}>`);
+      const toDefault = voiceSwitchNote(REALTIME_VOICES[0], sarah.id);
+      expect(toDefault).toContain(`<${REALTIME_VOICES[0].label}></${REALTIME_VOICES[0].label}>`);
+      expect(toDefault).toContain('untagged speech plays in a different voice');
       expect(voiceSwitchNote(sarah, sarah.id)).toContain('no voice tags');
     });
 
