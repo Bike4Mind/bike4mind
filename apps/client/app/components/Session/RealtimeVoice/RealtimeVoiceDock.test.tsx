@@ -172,17 +172,17 @@ describe('RealtimeVoiceDock', () => {
       });
     };
 
-    pick(sarah.id, 300);
-    pick(river.id, 1000);
+    pick(sarah.id, 600);
+    pick(river.id, 1200);
     expect(switchVoice).toHaveBeenCalledTimes(1);
     expect(switchVoice).toHaveBeenLastCalledWith(river.id);
 
-    pick(sarah.id, 300);
+    pick(sarah.id, 600);
     fireEvent.keyDown(window, { key: 'Escape' });
     expect(switchVoice).toHaveBeenCalledTimes(2);
     expect(switchVoice).toHaveBeenLastCalledWith(sarah.id);
     act(() => {
-      vi.advanceTimersByTime(1000);
+      vi.advanceTimersByTime(1200);
     });
     expect(switchVoice).toHaveBeenCalledTimes(2);
 

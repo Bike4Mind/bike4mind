@@ -15,8 +15,9 @@ type CallLook = Pick<RealtimeVoiceDockViewProps, 'state' | 'micMuted' | 'agentMu
 const sameLook = (a: CallLook, b: CallLook) =>
   a.state === b.state && a.micMuted === b.micMuted && a.agentMuted === b.agentMuted && a.elapsed === b.elapsed;
 
-// A swipe can rest on a card for a moment on its way past; only a pick that stays this long moves the call.
-const VOICE_SWITCH_SETTLE_MS = 700;
+// A swipe can rest on a card for a moment on its way past; only a pick that stays this long moves the call,
+// since a run of switches in a row leaves the agent unsure which voice to use.
+const VOICE_SWITCH_SETTLE_MS = 1_000;
 
 const Dock: React.FC = () => {
   const phase = useRealtimeVoiceStore(s => s.phase);

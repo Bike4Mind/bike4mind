@@ -117,11 +117,11 @@ const CloseButton = styled('button')({
 const GLOW_ROOM = 32;
 
 const Track = styled('div')({
-  boxSizing: 'content-box',
+  boxSizing: 'border-box',
   display: 'flex',
   alignItems: 'center',
   gap: GAP,
-  height: 212,
+  height: 212 + GLOW_ROOM,
   padding: `0 calc(50% - ${CARD / 2}px) ${GLOW_ROOM}px`,
   marginBottom: -GLOW_ROOM,
   overflowX: 'auto',

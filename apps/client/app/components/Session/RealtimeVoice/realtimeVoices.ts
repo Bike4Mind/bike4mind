@@ -96,9 +96,9 @@ export function canSwitchMidCall(
 /** What the agent is told when the caller moves the live call to `voice`. */
 export function voiceSwitchNote(voice: RealtimeVoiceOption, startVoiceId: string | null): string {
   if (voice.id === startVoiceId) {
-    return 'The caller switched your voice back to the one this call started with. From your next reply on, use no voice tags.';
+    return 'The caller switched your voice back to the one this call started with. From your next reply on, use no voice tags. This replaces any earlier voice switch.';
   }
-  return `The caller switched your voice to ${voice.label}. From your next reply on, wrap everything you say in <${voice.label}></${voice.label}> tags, until the caller switches again.`;
+  return `The caller switched your voice to ${voice.label}. From your next reply on, wrap everything you say in <${voice.label}></${voice.label}> tags, until the caller switches again. This replaces any earlier voice switch.`;
 }
 
 const VOICE_TAG = new RegExp(`</?(?:${REALTIME_VOICES.map(voice => voice.label).join('|')})>`, 'g');
