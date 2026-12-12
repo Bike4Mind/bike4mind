@@ -90,4 +90,31 @@ describe('a command that names .claude and that Desktop cannot follow', () => {
     const routed = await floorStops(command, sandboxOn);
     expect(routed.codes).toContain('settings-write-unfollowable');
   });
+
+  // The two shapes that caused most of the asks in the approval log, written to a name's file and to settings.
+  const editInPlace = (target: string) =>
+    `python3 - <<'EOF'\nimport os\np = os.path.expanduser('${target}')\nlines = open(p).read().split('\\n')\nlines[0] = 'done'\nopen(p, 'w').write('\\n'.join(lines))\nEOF`;
+  const createOnce = (target: string) =>
+    `f=${target}; mkdir -p "$(dirname "$f")"; if [ -f "$f" ]; then cat "$f"; exit 0; fi; cat > "$f" <<'EOF'\nnotes\nEOF`;
+
+  it.each([
+    ['an in-place edit', editInPlace],
+    ['a create-once heredoc', createOnce],
+  ])('runs %s of working state in the sandbox without a stop', async (_label, shape) => {
+    const result = await floorStops(shape('~/.claude/orchestrations/run.md'), sandboxOn);
+    expect(result.stops).toEqual([]);
+    expect(result.codes).not.toContain('settings-write-unfollowable');
+    expect(result.codes).not.toContain('protected-location');
+  });
+
+  it.each([
+    ['an in-place edit', editInPlace],
+    ['a create-once heredoc', createOnce],
+  ])('still holds %s of settings.json', async (_label, shape) => {
+    const sandboxed = await floorStops(shape('~/.claude/settings.json'), sandboxOn);
+    const unsandboxed = await floorStops(shape('~/.claude/settings.json'), sandboxOff);
+    expect(unsandboxed.stops.length).toBeGreaterThan(0);
+    // Inside the sandbox the kernel refuses the write; the run is not an escape and not an ask.
+    expect(sandboxed.codes).not.toContain('sandbox-escape');
+  });
 });
