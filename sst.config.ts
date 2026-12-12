@@ -46,6 +46,8 @@ export default $config({
           region: 'us-east-2',
         },
         random: '4.18.3',
+        // Same version SST's own platform depends on; infra/nextServerImage.ts runs docker through it.
+        command: '1.0.1',
       },
     };
   },

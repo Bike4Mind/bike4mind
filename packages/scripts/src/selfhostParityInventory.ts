@@ -155,6 +155,9 @@ export const NOT_COVERED: readonly { shape: string; reason: string }[] = [
   { shape: 'aws.iam.RolePolicyAttachment', reason: 'Attaches an aws.iam.Policy to a role, no compute.' },
   { shape: 'aws.iam.Role', reason: 'Execution role for the not-covered aws.lambda.Function, no compute.' },
   { shape: 'aws.iam.RolePolicy', reason: 'Inline IAM grant on an aws.iam.Role, no compute.' },
+  { shape: 'aws.ecr.Repository', reason: 'Image storage for the hosted Next server function, no compute.' },
+  { shape: 'aws.ecr.LifecyclePolicy', reason: 'Image expiry rule for an aws.ecr.Repository, no compute.' },
+  { shape: 'aws.ecr.RepositoryPolicy', reason: 'IAM grant for an aws.ecr.Repository, no compute.' },
   { shape: 'aws.iam.Group', reason: 'Operator permission group for the status break-glass CLI, no compute.' },
   { shape: 'aws.iam.GroupPolicy', reason: 'Inline IAM grant on an aws.iam.Group, no compute.' },
   {
