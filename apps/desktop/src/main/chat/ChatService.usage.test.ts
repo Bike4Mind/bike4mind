@@ -750,6 +750,18 @@ describe('runBudget', () => {
       streams[index].write(frame('[DONE]'));
     };
     const lastReply = async (id: string) => (await store.get(id))?.messages.at(-1);
+    const lastAssistantReply = async (id: string) =>
+      (await store.get(id))?.messages.findLast(message => message.role === 'assistant');
+    // A user-typed turn in an agent child reports to its parent after the child is idle, so the
+    // parent's transcript is not settled until that report lands.
+    const parentHeardOfChildTurn = (parentId: string) =>
+      vi.waitUntil(
+        async () =>
+          (await store.get(parentId))?.messages.some(
+            message => message.role === 'user' && String(message.content).includes('took this turn')
+          ),
+        { timeout: 5000, interval: 5 }
+      );
     const policyOf = async (id: string) => (await store.get(id))?.orchestrationPolicy;
     const budgeted = async (credits = 500) => {
       const root = await created();
@@ -859,8 +871,9 @@ describe('runBudget', () => {
       await idle(root.id);
       await service.send(worker.id, 'Worker turn after relaunch');
       await idle(worker.id);
+      await parentHeardOfChildTurn(root.id);
       expect(completions).toHaveBeenCalledTimes(1);
-      expect((await lastReply(root.id))?.stopReason).toBe(RUN_BUDGET_STOP);
+      expect((await lastAssistantReply(root.id))?.stopReason).toBe(RUN_BUDGET_STOP);
       expect((await lastReply(worker.id))?.stopReason).toBe(RUN_BUDGET_STOP);
 
       await expect(service.raiseRunBudget(root.id, 1500)).resolves.toMatchObject({ ok: true });

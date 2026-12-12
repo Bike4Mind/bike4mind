@@ -3,9 +3,15 @@ import os, { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { CustomCommandStore, RemoteSkillSource } from '@bike4mind/cli/skills';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { fakeFsWatch } from '../../../../test-utils/fakeFsWatch';
 import { remoteSkillsKey } from './accountSkills';
 import { ProjectTrustStore } from './ProjectTrustStore';
 import { SkillCatalog, type RemoteSkills } from './SkillCatalog';
+
+vi.mock('node:fs', async importOriginal => {
+  const { fakeFsWatch: fake } = await import('../../../../test-utils/fakeFsWatch');
+  return { ...(await importOriginal<typeof import('node:fs')>()), watch: fake.watch };
+});
 
 /**
  * The gate, not the loader. Discovery is the CLI's and has its own tests; what is proven here is
@@ -209,7 +215,7 @@ describe('SkillCatalog cache', () => {
   let project: string;
   let store: SkillCatalog;
 
-  async function writeSkill(name: string, description: string): Promise<void> {
+  async function writeSkill(name: string, description: string): Promise<string[]> {
     const dir = join(project, '.claude', 'skills', name);
     await mkdir(dir, { recursive: true });
     await writeFile(
@@ -217,9 +223,11 @@ describe('SkillCatalog cache', () => {
       ['---', `description: ${description}`, '---', '', 'Body.'].join('\n'),
       'utf8'
     );
+    return [dir, join(dir, 'SKILL.md')];
   }
 
   beforeEach(async () => {
+    fakeFsWatch.reset();
     const base = await realpath(await mkdtemp(join(tmpdir(), 'b4m-skill-cache-')));
     project = join(base, 'repo');
     await writeSkill('deploy', 'Ship it');
@@ -228,17 +236,16 @@ describe('SkillCatalog cache', () => {
   });
 
   /**
-   * Repeats `change` until a rescan lists `name`. FSEvents starts a new watch asynchronously, so a
-   * change made in the first few milliseconds can be missed, where a user's edit comes long after
-   * the scan that set the watch up; repeating it stands in for that wait. inotify and Windows
-   * watches are live once watch() returns. The watch event stays real; only the rescan's debounce
-   * (WATCH_DEBOUNCE_MS in SkillCatalog) is stepped over.
+   * Runs `change`, delivers the watch events for the paths it returns, and waits until a rescan
+   * lists `name`. Real watch events are dropped under load (and FSEvents arms a watch late), so the
+   * test delivers them; only the rescan's debounce (WATCH_DEBOUNCE_MS in SkillCatalog) is stepped
+   * over with fake timers. The change is repeated, as a user would save again, until it lands.
    */
-  async function untilListed(directory: string, name: string, change: () => Promise<void>): Promise<void> {
+  async function untilListed(directory: string, name: string, change: () => Promise<string[]>): Promise<void> {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     await vi.waitUntil(
       async () => {
-        await change();
+        fakeFsWatch.emitChange(...(await change()));
         vi.advanceTimersByTime(200);
         return (await store.state(directory)).skills.some(skill => skill.name === name);
       },
@@ -285,6 +292,7 @@ describe('SkillCatalog cache', () => {
       const dir = join(created, 'skills', 'first');
       await mkdir(dir, { recursive: true });
       await writeFile(join(dir, 'SKILL.md'), ['---', 'description: The first', '---', '', 'Body.'].join('\n'), 'utf8');
+      return [created, join(dir, 'SKILL.md')];
     });
   });
 
