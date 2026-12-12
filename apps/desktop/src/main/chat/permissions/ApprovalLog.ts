@@ -45,7 +45,12 @@ export type ApprovalLogEntry = {
   sandboxRoute?: SandboxRoute;
   /** `network` route only: a proxyable call kept outside for now, and why (tools/sandboxRouting.ts). */
   proxyDeferred?: ProxyDeferral;
-  /** `proxy` route only: the tool call's id, which its `proxy-run` line carries too. */
+  /**
+   * A call that carried `unsandboxed: true` (bash_execute and bash_background): `honored` when it left the sandbox
+   * (asked or allowed there), `ignored` when it ran in the sandbox because no earlier run of it was refused.
+   */
+  unsandboxedFlag?: 'honored' | 'ignored';
+  /** `proxy` route and sandboxed calls: the tool call's id, which the call's `proxy-run` / `sandbox-run` line carries too. */
   callId?: string;
   approval: ChatToolApproval;
 };
@@ -65,6 +70,39 @@ export type ProxyRunLogEntry = {
   networkHosts: NetworkHost[];
   /** Why the call ran outside after all, as it would have without the proxy. */
   proxyFallback?: ProxyFallbackReason;
+};
+
+/**
+ * The second line of a call that ran in the full sandbox, written when it ends (tools/shellTools.ts). It is a line of
+ * its own for the same reason as `proxy-run`: the decision is logged when it is made. It has no `approval`, so readers
+ * of decisions skip it; join it to its decision by `sessionId` and `callId`.
+ */
+export type SandboxRunLogEntry = {
+  /** ISO. */
+  ts: string;
+  event: 'sandbox-run';
+  sessionId: string;
+  callId: string;
+  tool: string;
+  /** Absent when the process ended without one (killed, timed out). */
+  exitCode?: number;
+  /** How many operations the sandbox refused; absent when its reports were unavailable. */
+  denialCount?: number;
+  /** Of `denialCount`, those that are not writes to tool state or cache files. */
+  blockingDenialCount?: number;
+  /** Of `denialCount`, the writes to tool state or cache files, which do not stop a command. */
+  harmlessDenialCount?: number;
+  /** Milliseconds the command ran. */
+  durationMs: number;
+  /**
+   * The call carried `unsandboxed: true` and ran in the sandbox because no earlier run of it was refused. A request
+   * that was honored never ran here: its decision line carries `sandbox-escape` and `sandboxed: false` instead.
+   */
+  unsandboxedRequested: boolean;
+  /** Hash of the try-first key (folder and normalized command): equal hashes in one chat are the same command. */
+  keyHash: string;
+  /** The folders holding the refused paths: home as `~`, shared folders relative (`./sub`), others by two segments. */
+  denialFolders?: string[];
 };
 
 /** Long enough that nearly every logged command can be replayed whole when the log is analysed. */
@@ -96,7 +134,7 @@ export function describeToolInput(
  * this run?" has an answer even after the conversation is gone. Writing and rotation live in
  * JsonlLog.
  */
-export class ApprovalLog extends JsonlLog<ApprovalLogEntry | ProxyRunLogEntry> {
+export class ApprovalLog extends JsonlLog<ApprovalLogEntry | ProxyRunLogEntry | SandboxRunLogEntry> {
   constructor(
     filePath: string,
     warn: (message: string) => void,
@@ -113,6 +151,11 @@ export class ApprovalLog extends JsonlLog<ApprovalLogEntry | ProxyRunLogEntry> {
 
   /** The `proxy-run` line of a call routed through the sandbox proxy, on the same write chain as the decisions. */
   appendProxyRun(entry: ProxyRunLogEntry): Promise<void> {
+    return super.append(entry);
+  }
+
+  /** The `sandbox-run` line of a call that ran in the full sandbox, on the same write chain as the decisions. */
+  appendSandboxRun(entry: SandboxRunLogEntry): Promise<void> {
     return super.append(entry);
   }
 }

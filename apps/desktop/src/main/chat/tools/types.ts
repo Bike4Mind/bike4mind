@@ -9,6 +9,7 @@ import type {
 import type { SpawnOptions, TaskAction } from '@shared/orchestration';
 import type { SandboxRoute } from '../permissions/approvalReasons';
 import type { SandboxNetworkAccess, SandboxNetworkReport } from './sandboxNetwork';
+import type { SandboxRunReport } from './sandboxRunNote';
 import type { ProxyDeferral } from './sandboxRouting';
 import type { CustomCommand } from '@bike4mind/cli/skills';
 import type { VideoModel } from '@bike4mind/common';
@@ -30,6 +31,7 @@ import type {
   OrchestratorLabel,
   RelayRefusal,
   SpawnRefusal,
+  ChatApprovalMode,
 } from '@shared/chat';
 
 import { HEAD_SHARE } from './cappedOutput';
@@ -442,12 +444,16 @@ export interface ToolContext {
   protectedPaths?: readonly string[];
   /** The user turned on the shell sandbox (sandboxRouting.ts); commands are routed into it at approval. */
   shellSandbox?: boolean;
+  /** The chat's approval mode; Ask keeps asking to leave the sandbox on every request (shellTools.ts `leavesSandbox`). */
+  approvalMode?: ChatApprovalMode;
   /** Network inside the sandbox through the app's proxy (sandboxNetwork.ts). Absent: network calls run outside. */
   sandboxNetwork?: SandboxNetworkAccess;
   /** The project folder the session belongs to; keys the proxy's per-project allowlist. */
   projectDirectory?: string;
   /** Receives what a call routed through the proxy reached, once it ends, for the approval log. */
   reportSandboxNetwork?: (report: SandboxNetworkReport) => void;
+  /** Receives how a run in the full sandbox ended (exit status, denial count), for the approval log. */
+  reportSandboxRun?: (report: SandboxRunReport) => void;
   /** Folders inside protectedPaths that request_directory may still share, such as chat attachments. */
   shareableUnderProtected?: readonly string[];
   /** Protected folders not yet resolved: where a write lands relative to them is unknown, so every write is refused. */

@@ -7,6 +7,9 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest
 import { BackgroundProcessRegistry } from './BackgroundProcessRegistry';
 import { bashBackground } from './backgroundTools';
 import { launchCommand } from './commandLaunch';
+import { sandboxDenialRecord } from './sandboxDenialRecord';
+import type { ChatApprovalMode } from '@shared/chat';
+import { RAN_SANDBOXED_FIRST_NOTE, ranSandboxedFirstNote } from './sandboxRouting';
 import { bashExecute, shellApproval } from './shellTools';
 import type { ToolContext } from './types';
 
@@ -56,6 +59,10 @@ beforeAll(async () => {
 afterAll(async () => {
   await rm(root, { recursive: true, force: true });
 });
+
+/** The state an `unsandboxed: true` request needs: a sandboxed run of `command` in this chat that was refused. */
+const refusedBefore = (command: string, chatId = 's1') =>
+  sandboxDenialRecord.record(chatId, command, root, [{ operation: 'file-write-create', target: '/outside/file' }]);
 afterEach(() => {
   host.sandboxAvailable = true;
   host.scanFails = false;
@@ -149,6 +156,7 @@ describe('shell approval with the sandbox on', () => {
   });
 
   it('asks every time for a run outside the sandbox, and never remembers it', async () => {
+    refusedBefore('ls');
     const prompt = await shellApproval(
       'bash_execute',
       { command: 'ls', unsandboxed: true, unsandboxed_reason: 'needs the keychain' },
@@ -167,6 +175,7 @@ describe('shell approval with the sandbox on', () => {
 
   it('decides a run outside the sandbox whole, even when its only other stop belongs to one part', async () => {
     const command = 'git restore notes.txt && ls';
+    refusedBefore(command);
     expect((await shellApproval('bash_execute', { command }, sandboxOn)).byPartWithRules).toBe(true);
     const prompt = await shellApproval('bash_execute', { command, unsandboxed: true }, sandboxOn);
 
@@ -177,6 +186,7 @@ describe('shell approval with the sandbox on', () => {
 
   it('asks once for a run outside the sandbox when the scan fails, filed apart from the sandboxed run', async () => {
     host.scanFails = true;
+    refusedBefore('ls');
     const sandboxedKey = (await shellApproval('bash_execute', { command: 'ls' }, sandboxOn)).key;
     const prompt = await shellApproval('bash_execute', { command: 'ls', unsandboxed: true }, sandboxOn);
 
@@ -200,6 +210,147 @@ describe('shell approval with the sandbox on', () => {
       expect(prompt.sandboxRoute).toBe('nesting');
       expect(prompt.reasonCodes ?? []).not.toContain('sandbox-escape');
     }
+  });
+});
+
+describe('unsandboxed: true is honored only after a sandboxed run was refused', () => {
+  afterEach(() => {
+    vi.mocked(launchCommand).mockClear();
+  });
+
+  const ask = (input: Record<string, unknown>, chatId: string, approvalMode: ChatApprovalMode | null = 'auto') =>
+    shellApproval(
+      'bash_execute',
+      { unsandboxed: true, ...input },
+      { ...sandboxOn, sessionId: chatId, ...(approvalMode ? { approvalMode } : {}) }
+    );
+
+  it('runs a first-try request in the sandbox with no ask', async () => {
+    const prompt = await ask({ command: 'ls' }, 'try-first-1');
+    expect(prompt.sandboxed).toBe(true);
+    expect(prompt.reasonCodes ?? []).not.toContain('sandbox-escape');
+    expect(prompt.allowOnce).toBeUndefined();
+  });
+
+  it('asks as before after a sandboxed run of the same command failed with a denial', async () => {
+    refusedBefore('ls', 'try-first-2');
+    const prompt = await ask({ command: 'ls' }, 'try-first-2');
+    expect(prompt.sandboxed).toBe(false);
+    expect(prompt.reasonCodes).toContain('sandbox-escape');
+    expect(prompt.askInAuto).toBe(true);
+  });
+
+  it.each(['auto', 'full'] as const)('in %s: ignores a first-try request, honors one after a refusal', async mode => {
+    const chat = `try-first-mode-${mode}`;
+    const first = await ask({ command: 'ls' }, chat, mode);
+    expect(first.sandboxed).toBe(true);
+    expect(first.reasonCodes ?? []).not.toContain('sandbox-escape');
+    refusedBefore('ls', chat);
+    const second = await ask({ command: 'ls' }, chat, mode);
+    expect(second.sandboxed).toBe(false);
+    expect(second.reasonCodes).toContain('sandbox-escape');
+  });
+
+  it("keeps today's behavior when the mode is not known", async () => {
+    const prompt = await ask({ command: 'ls' }, 'try-first-nomode', null);
+    expect(prompt.sandboxed).toBe(false);
+    expect(prompt.reasonCodes).toContain('sandbox-escape');
+  });
+
+  it('ignores the flag when the scan fails, without dropping the unread script handling', async () => {
+    host.scanFails = true;
+    const prompt = await ask({ command: 'ls' }, 'try-first-scan');
+    expect(prompt.reasonCodes ?? []).not.toContain('sandbox-escape');
+    expect(prompt.sandboxed).toBe(true);
+  });
+
+  it('still shows the card for another reason when the flag is ignored', async () => {
+    const protectedDirectory = join(root, 'protected-flagged');
+    const prompt = await shellApproval(
+      'bash_execute',
+      { command: `touch ${protectedDirectory}/x`, unsandboxed: true },
+      { ...sandboxOn, sessionId: 'try-first-other-reason', approvalMode: 'auto', protectedPaths: [protectedDirectory] }
+    );
+    expect(prompt.reasonCodes).toContain('protected-location');
+    expect(prompt.reasonCodes).not.toContain('sandbox-escape');
+  });
+
+  it('runs in the sandbox after a run that exited 0 with no refusal, which records nothing', async () => {
+    const prompt = await ask({ command: 'ls -la' }, 'try-first-3');
+    expect(prompt.sandboxed).toBe(true);
+    expect(prompt.reasonCodes ?? []).not.toContain('sandbox-escape');
+  });
+
+  it('does not count a different command, folder or chat as the earlier attempt', async () => {
+    refusedBefore('ls', 'try-first-4');
+    for (const [input, chatId] of [
+      [{ command: 'ls -a' }, 'try-first-4'],
+      [{ command: 'ls', cwd: join(root, 'sub') }, 'try-first-4'],
+      [{ command: 'ls' }, 'try-first-other-chat'],
+    ] as const) {
+      expect((await ask(input, chatId)).reasonCodes ?? []).not.toContain('sandbox-escape');
+    }
+  });
+
+  it('treats trailing blanks and line endings as the same command', async () => {
+    refusedBefore('ls\n', 'try-first-5');
+    expect((await ask({ command: 'ls  \r\n' }, 'try-first-5')).reasonCodes).toContain('sandbox-escape');
+  });
+
+  it('keeps asking in Ask mode, where the call already has a card that says it leaves the sandbox', async () => {
+    const prompt = await shellApproval(
+      'bash_execute',
+      { command: 'ls', unsandboxed: true },
+      { ...sandboxOn, sessionId: 'try-first-ask', approvalMode: 'ask' }
+    );
+    expect(prompt.sandboxed).toBe(false);
+    expect(prompt.reasonCodes).toContain('sandbox-escape');
+  });
+
+  it('does not try a protected-location write in the sandbox first: it runs with no profile as approved', async () => {
+    const protectedDirectory = join(root, 'protected-place');
+    const context = {
+      ...sandboxOn,
+      sessionId: 'try-first-protected',
+      callId: 'try-first-protected-call',
+      protectedPaths: [protectedDirectory],
+    };
+    const input = { command: `touch ${protectedDirectory}/x` };
+    const prompt = await shellApproval('bash_execute', input, context);
+    expect(prompt.reasonCodes).toContain('protected-location');
+    await bashExecute.approval?.(input, context);
+    await bashExecute.run(input, context);
+    expect(vi.mocked(launchCommand).mock.calls.map(call => call[4])).toEqual([{ sandboxed: false, guarded: false }]);
+  });
+
+  it('leaves bash_background asking as before', async () => {
+    const prompt = await shellApproval('bash_background', { command: 'ls', unsandboxed: true }, sandboxOn);
+    expect(prompt.reasonCodes).toContain('sandbox-escape');
+  });
+
+  it('tells the model a run it asked to leave the sandbox ran inside it', async () => {
+    const context = { ...sandboxOn, sessionId: 'try-first-6', callId: 'try-first-run', approvalMode: 'auto' as const };
+    const input = { command: 'echo inside', unsandboxed: true };
+    await bashExecute.approval?.(input, context);
+    const result = await bashExecute.run(input, context);
+    expect(result).toContain('Ran in the sandbox');
+    // Exit 0 adds nothing more.
+    expect(result).not.toContain('you may now call again');
+    expect(result).not.toContain('will not fix it');
+  });
+
+  it('adds what to do next by how the sandboxed run ended', () => {
+    expect(ranSandboxedFirstNote({ exitCode: 1, denied: true })).toContain(
+      'you may now call again with `unsandboxed: true`'
+    );
+    expect(ranSandboxedFirstNote({ exitCode: 1, denied: false })).toContain('will not fix it');
+    expect(ranSandboxedFirstNote({ exitCode: 0, denied: false })).toBe(RAN_SANDBOXED_FIRST_NOTE);
+  });
+
+  it('adds no note to a plain sandboxed run', async () => {
+    const context = { ...sandboxOn, sessionId: 'try-first-7', callId: 'try-first-plain' };
+    await bashExecute.approval?.({ command: 'echo inside' }, context);
+    expect(await bashExecute.run({ command: 'echo inside' }, context)).not.toContain('Ran in the sandbox');
   });
 });
 
@@ -253,6 +404,7 @@ describe('the approved routing reaches the launch', () => {
     });
 
     it('launches an unsandboxed request with { sandboxed: false }', async () => {
+      refusedBefore('echo out');
       await runApproved({ command: 'echo out', unsandboxed: true }, { ...sandboxOn, callId: 'fg-escape' });
       expect(launchOptions()).toEqual([{ sandboxed: false, guarded: false }]);
     });
