@@ -113,12 +113,17 @@ const CloseButton = styled('button')({
   '&:active': { transform: 'scale(.9)' },
 });
 
+// Room under the cards for the active one's glow, which the scroller would otherwise cut off in a line.
+const GLOW_ROOM = 32;
+
 const Track = styled('div')({
+  boxSizing: 'content-box',
   display: 'flex',
   alignItems: 'center',
   gap: GAP,
   height: 212,
-  padding: `0 calc(50% - ${CARD / 2}px)`,
+  padding: `0 calc(50% - ${CARD / 2}px) ${GLOW_ROOM}px`,
+  marginBottom: -GLOW_ROOM,
   overflowX: 'auto',
   overflowY: 'hidden',
   scrollSnapType: 'x mandatory',

@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useGetSettingsValue } from '@client/app/hooks/data/settings';
 import { useIsMobile } from '@client/app/hooks/useIsMobile';
@@ -14,6 +14,9 @@ type CallLook = Pick<RealtimeVoiceDockViewProps, 'state' | 'micMuted' | 'agentMu
 
 const sameLook = (a: CallLook, b: CallLook) =>
   a.state === b.state && a.micMuted === b.micMuted && a.agentMuted === b.agentMuted && a.elapsed === b.elapsed;
+
+// A swipe can rest on a card for a moment on its way past; only a pick that stays this long moves the call.
+const VOICE_SWITCH_SETTLE_MS = 700;
 
 const Dock: React.FC = () => {
   const phase = useRealtimeVoiceStore(s => s.phase);
@@ -34,6 +37,18 @@ const Dock: React.FC = () => {
   useRealtimeVoicePreference(s => s.voiceId);
   const setVoiceId = useRealtimeVoicePreference(s => s.setVoiceId);
   const { startCall, creditsModal } = useStartRealtimeCall(droppedSessionId);
+  const switchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const switchVoiceNow = (id: string | null) => {
+    if (switchTimerRef.current) clearTimeout(switchTimerRef.current);
+    switchTimerRef.current = null;
+    switchVoice(id);
+  };
+  useEffect(
+    () => () => {
+      if (switchTimerRef.current) clearTimeout(switchTimerRef.current);
+    },
+    []
+  );
 
   // While connecting the composer stays and the start button spins; the dock comes once the call is live.
   const kind = getCallBarKind(phase, dropped);
@@ -71,10 +86,13 @@ const Dock: React.FC = () => {
                 ? {
                     options: REALTIME_VOICES,
                     selectedId: getPreferredVoiceId(),
-                    onSelect: setVoiceId,
-                    // Moved once, to the voice the picker closes on, rather than at every card it passes.
+                    onSelect: id => {
+                      setVoiceId(id);
+                      if (switchTimerRef.current) clearTimeout(switchTimerRef.current);
+                      switchTimerRef.current = setTimeout(() => switchVoiceNow(id), VOICE_SWITCH_SETTLE_MS);
+                    },
                     onPickerOpenChange: open => {
-                      if (!open) switchVoice(getPreferredVoiceId());
+                      if (!open) switchVoiceNow(getPreferredVoiceId());
                     },
                     onSamplePlaying: setSamplePlaying,
                   }
