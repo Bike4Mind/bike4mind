@@ -17,6 +17,7 @@ const rules = {
   size: 1,
   evaluate: () => ({ decision: null }),
   shellParts: () => [null, { text: 'Bash(printf:*)' } as CompiledRule],
+  wholeToolAllow: () => null,
   coversFolder: () => false,
 } as unknown as PermissionRuleSet;
 

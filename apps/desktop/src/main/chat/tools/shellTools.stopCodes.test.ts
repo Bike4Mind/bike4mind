@@ -8,6 +8,12 @@ import { shellApproval } from './shellTools';
 import type { ApprovalReasonCode } from '../permissions/approvalReasons';
 import type { ToolContext } from './types';
 
+// The approval depends on the sandbox profile, which a test host would otherwise pick: decide as on macOS,
+// where the guard profile wraps every unsandboxed call (shellTools.unreadWrite.test.ts covers no profile).
+vi.mock('./sandbox', async importOriginal => ({
+  ...(await importOriginal<typeof import('./sandbox')>()),
+  sandboxAvailable: () => true,
+}));
 vi.mock('./userPath', async importOriginal => ({
   ...(await importOriginal<typeof import('./userPath')>()),
   resolveLoginShellVariables: async () => ({}),

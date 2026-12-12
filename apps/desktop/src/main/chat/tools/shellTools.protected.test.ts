@@ -9,6 +9,7 @@ import { compileRule, parseRule, PermissionRuleSet, type CompiledRule } from '..
 import { resolveSubject } from '../permissions/resolveSubject';
 import { permissionSubject } from '../permissions/subject';
 import { pauseExecFileMemo, resumeExecFileMemo } from './execFileMemo.testHelper';
+import { sandboxAvailable } from './sandbox';
 import { runsCheckedInFull } from './shellApproval.testHelper';
 import { shellApproval } from './shellTools';
 import type { ToolContext } from './types';
@@ -624,7 +625,6 @@ describe('shell commands that reach a protected location', () => {
       ['watch -x cp -r ../payload/. ..', 'src', asBefore],
       ["script -qc 'cd ..; cp proj/evil.json .config/Bike4Mind/vault.json' /dev/null", '', asBefore],
       ["parallel ::: 'cd ..; cp proj/evil.json .config/Bike4Mind/vault.json'", '', asBefore],
-      ['echo ../payload/. .. | parallel -X cp -r', 'src', asBefore],
       ['firejail cp -r ../payload/. ..', 'src', asBefore],
       ["firejail --quiet sh -c 'cd ..; cp proj/evil.json .config/Bike4Mind/vault.json'", '', asBefore],
       ["docker run --rm -v ~:/h -w /h alpine sh -c 'cp proj/evil.json .config/Bike4Mind/vault.json'", '', asBefore],
@@ -634,6 +634,12 @@ describe('shell commands that reach a protected location', () => {
       ['npm --userconfig test x cp -r ../payload/. ..', 'src', { ...asBefore, allowed: false }],
     ] as const)('decides %s as before', async (command, folder, verdict) => {
       expect(await judge(command, 'P', join(proj, folder))).toEqual(verdict);
+    });
+
+    it('runs a parallel writer fed from a pipe under a sandbox profile, and asks in every mode with none', async () => {
+      const verdict = await judge('echo ../payload/. .. | parallel -X cp -r', 'P', join(proj, 'src'));
+      // With no profile, the names parallel reads from the pipe are a write the scan cannot place.
+      expect(verdict).toEqual(sandboxAvailable() ? asBefore : { auto: false, full: false, allowed: true });
     });
   });
 

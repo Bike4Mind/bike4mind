@@ -12,6 +12,12 @@ import { scanShell } from './shellScan';
 import { shellApproval } from './shellTools';
 import type { ToolContext } from './types';
 
+// The approval depends on the sandbox profile, which a test host would otherwise pick: decide as on macOS,
+// where the guard profile wraps every unsandboxed call (shellTools.unreadWrite.test.ts covers no profile).
+vi.mock('./sandbox', async importOriginal => ({
+  ...(await importOriginal<typeof import('./sandbox')>()),
+  sandboxAvailable: () => true,
+}));
 vi.mock('./userPath', async importOriginal => ({
   ...(await importOriginal<typeof import('./userPath')>()),
   resolveLoginShellVariables: async () => ({}),
@@ -132,7 +138,8 @@ describe('a script passed to a nested shell or interpreter', () => {
     ],
     [
       "cd ~/.claude/hooks; cd src; bash -c 'echo x > ~-/h'",
-      ['outbound', 'protected-location', 'settings-write-unfollowable'],
+      // Approved on its protected-location card it launches with no profile, so `unread-write` comes with it.
+      ['outbound', 'protected-location', 'unread-write', 'settings-write-unfollowable'],
       ['protected-location'],
     ],
     [

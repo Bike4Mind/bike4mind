@@ -8,6 +8,7 @@ import { CappedOutput } from './cappedOutput';
 import { guardForm, isWithin, realpathNearest, resolveWithinRoots, withinGuarded } from './paths';
 import {
   inUngrantedDistro,
+  scanWritesUnread,
   scanShell,
   scanUnchecked,
   SYSTEM_DISTRO,
@@ -54,6 +55,7 @@ import { commandShape, SHAPE_PLACEHOLDER } from './commandShape';
 import { impliedPushBranch } from './ownRepository';
 import {
   agentCliOnly,
+  containsUnreadWrites,
   gitUnread,
   networkNeed,
   networkReason,
@@ -633,16 +635,14 @@ export async function shellApproval(
     // Leaving a profile, the full sandbox or only the guard, is consented to each time.
     const escape = (offered || guardable) && requestsUnsandboxed(input);
     const sandboxed = offered && !escape;
-    rememberSandboxPlan(
-      planKey,
-      sandboxPlanFor({
-        offered,
-        guardable,
-        leaves: escape,
-        routedOut: false,
-        nesting: false,
-      })
-    );
+    const plan = sandboxPlanFor({
+      offered,
+      guardable,
+      leaves: escape,
+      routedOut: false,
+      nesting: false,
+    });
+    rememberSandboxPlan(planKey, plan);
     const unread = unreadApproval(tool, command, detail, escape ? escapeKey(key) : key, ungranted, [
       startDirectory,
       ...context.roots,
@@ -655,10 +655,13 @@ export async function shellApproval(
     // The hard floor does not depend on the scan: a command padded past the scan's limit, or one that does not
     // parse, still asks when a part of its text is a floor item (`git push --force origin main`, `npm publish`).
     const floorSentences = unreadShellFloor(command, { roots: context.roots, cwd: startDirectory });
+    // An unread command may write, so outside a profile that contains it every mode asks (see unreadWrite below).
+    const unreadWrite = !containsUnreadWrites(plan);
     const lead: { sentence: string; code: ApprovalReasonCode }[] = [
       ...(escapeSentence ? [{ sentence: escapeSentence, code: 'sandbox-escape' as const }] : []),
       ...(settingsSentence ? [{ sentence: settingsSentence, code: 'settings-write-unfollowable' as const }] : []),
       ...floorSentences.map(([code, sentence]) => ({ sentence, code })),
+      ...(unreadWrite ? [{ sentence: UNREAD_WRITE_SENTENCE, code: 'unread-write' as const }] : []),
     ];
     return {
       ...unread,
@@ -671,6 +674,7 @@ export async function shellApproval(
             effects: [
               ...(escapeSentence ? ['escape' as const] : []),
               ...(settingsSentence ? ['protected' as const] : []),
+              ...(unreadWrite ? ['unread-write' as const] : []),
               ...(unread.effects ?? []),
             ],
             ...(escapeSentence ? { allowOnce: true as const } : {}),
@@ -730,7 +734,12 @@ export async function shellApproval(
         spellings
       ));
   // A call the user approves on a protected-location card is what they asked for: it runs with no profile.
-  if (writesProtected && !scan.readOnly) rememberSandboxPlan(planKey, sandboxPlanFor({ ...planned, leaves: true }));
+  const leavesForProtected = writesProtected && !scan.readOnly;
+  const launchPlan = sandboxPlanFor(leavesForProtected ? { ...planned, leaves: true } : planned);
+  if (leavesForProtected) rememberSandboxPlan(planKey, launchPlan);
+  // Contained or asked: a call that may write through code or to a target the scan did not read runs under a profile
+  // that contains its writes, or every mode asks. Decided on the plan the launch uses, including the one above.
+  const unreadWrite = !scan.readOnly && scanWritesUnread(scan) && !containsUnreadWrites(launchPlan);
   // Only a foreground run can fall back to its plan when the proxy route fails, so bash_background stays outside.
   // Calls that would only fail inside and run twice keep today's route until a later step can serve them.
   const proxyDeferred = networkProxyable && tool === 'bash_execute' ? proxyDeferral(scan, context.roots) : null;
@@ -740,7 +749,7 @@ export async function shellApproval(
     tool === 'bash_execute' &&
     proxyDeferred === null &&
     sandboxPlanFor(planned) === 'guard' &&
-    !(writesProtected && !scan.readOnly) &&
+    !leavesForProtected &&
     (await context.sandboxNetwork?.enabled()) === true;
   if (proxied) rememberProxyRoute(planKey);
   const secret = readsSecret(scan, protectedPaths, spellings);
@@ -872,6 +881,7 @@ export async function shellApproval(
           ),
         ]
       : []),
+    ...(unreadWrite ? [shellReason('unread-write', UNREAD_WRITE_SENTENCE, { auto: true, full: true })] : []),
     ...(gitUnlisted.length > 0
       ? [
           shellReason('git-unlisted', `Runs git in a form Desktop does not list as safe (${gitUnlisted.join(', ')}).`, {
@@ -1158,6 +1168,9 @@ function shellEffects(
   return { commands: guardBesideEffects(own, vouched), call };
 }
 
+/** The card's reason for `unread-write`. */
+const UNREAD_WRITE_SENTENCE = 'Desktop cannot read everything this command runs, and it is not running in the sandbox.';
+
 /** A run outside the sandbox is filed apart, so an "always" given to the same command sandboxed never covers it. */
 function escapeKey(key: string): string {
   return `${key}\x00unsandboxed`;
@@ -1375,7 +1388,7 @@ export const bashExecute: ToolDefinition = {
       command,
     };
     const offered = sandboxOffered(context, cwd);
-    const plan = takeSandboxPlan(planKey, offered, guardOffered(cwd));
+    const plan = takeSandboxPlan(planKey);
     // An agent CLI's `guard-engine` plan keeps its own state writable, which the full profile would not.
     const proxyRoute = takeProxyRoute(planKey) && plan === 'guard' && offered;
     if (proxyRoute && context.sandboxNetwork) {

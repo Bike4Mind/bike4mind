@@ -595,6 +595,25 @@ export function agentCliOnly(scan: ShellScan, script: string): boolean {
   });
 }
 
+/**
+ * Whether a call run under `plan` is contained whatever it runs: a sandbox profile limits what it can write. `full`
+ * and `guard` count; `guard` denies every protected place in the shell check's table. A call that may write through
+ * what the scan did not read (shellScan.ts `scanWritesUnread`) asks in every mode when this is false (shellTools.ts
+ * `unread-write`).
+ */
+export function containsUnreadWrites(plan: SandboxPlan): boolean {
+  switch (plan) {
+    case 'full':
+    case 'guard':
+      return true;
+    // Left out on purpose: it leaves the agent CLIs' memory and config writable and is chosen only for a fully read
+    // call (`agentCliOnly`); were an unread call ever given it, this keeps that call asking.
+    case 'guard-engine':
+    case 'none':
+      return false;
+  }
+}
+
 /** True when this session's commands may run under the sandbox at all: the setting is on and this machine has it. */
 export function sandboxOffered(context: Pick<ToolContext, 'shellSandbox'>, cwd: string): boolean {
   return context.shellSandbox === true && sandboxAvailable() && wslLocation(cwd) === null;
@@ -656,16 +675,20 @@ export function rememberSandboxPlan(key: PlanKey, plan: SandboxPlan): void {
 }
 
 /**
- * The profile the approved call runs under. A call approval never routed (its record was dropped) runs in the
- * full sandbox whenever it is offered, since that is the reading every approval of it allowed for, else guarded.
+ * The profile the approved call runs under, as its approval recorded it (shellApproval records one for every call;
+ * the record is read once). A call with no record was never approved in this run of the app, or its record was
+ * already used or dropped, so it is not run.
  */
-export function takeSandboxPlan(key: PlanKey, offered: boolean, guardable: boolean): SandboxPlan {
+export function takeSandboxPlan(key: PlanKey): SandboxPlan {
   const id = planKey(key);
   const planned = plans.get(id);
   plans.delete(id);
-  if (planned !== undefined) return planned;
-  if (offered) return 'full';
-  return guardable ? 'guard' : 'none';
+  if (planned === undefined) {
+    throw new Error(
+      'This command has no approval on record for this run, so it was not run. Call the tool again to have it approved.'
+    );
+  }
+  return planned;
 }
 
 /**

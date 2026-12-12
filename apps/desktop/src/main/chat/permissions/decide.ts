@@ -14,7 +14,8 @@ import type { ChatApprovalMode } from '@shared/chat';
 /**
  * What a part of a call does, weakest first. `read` and `write` stay inside the granted folders;
  * the next six are specific reasons Approve for me stops; `unverifiable` is a command the app
- * cannot read; the rest are never a mode's to decide.
+ * cannot read; `unread-write` is one that may write, is not fully read, and runs under no profile that
+ * contains its writes, so every mode asks; the rest are never a mode's to decide.
  */
 export const EFFECTS = [
   'read',
@@ -26,6 +27,7 @@ export const EFFECTS = [
   'foreign-code',
   'guarded',
   'unverifiable',
+  'unread-write',
   'consent',
   'identity',
   'escape',
@@ -53,6 +55,7 @@ export const MODE_TABLE: Readonly<Record<Effect, Readonly<Record<ChatApprovalMod
   'foreign-code': GUARDED,
   guarded: GUARDED,
   unverifiable: GUARDED,
+  'unread-write': EVERY_MODE_ASKS,
   consent: GUARDED,
   identity: { ask: 'ask', auto: 'ask', full: 'allow' },
   escape: { ask: 'ask', auto: 'ask', full: 'allow' },
@@ -68,8 +71,13 @@ export const MODE_TABLE: Readonly<Record<Effect, Readonly<Record<ChatApprovalMod
  */
 export type AllowanceKind = 'exact' | 'pattern' | 'shape' | 'folder';
 
-/** Whether a saved allow rule may cover an effect, and which chat allowances may. */
-export const COVER: Readonly<Record<Effect, { rule: boolean; allowances: readonly AllowanceKind[] }>> = {
+/**
+ * Whether a saved allow rule may cover an effect, and which chat allowances may. `wholeTool`: an allow
+ * rule for the whole tool (`Bash(*)`) settles it too, though that rule names no part of the call.
+ */
+export const COVER: Readonly<
+  Record<Effect, { rule: boolean; wholeTool?: true; allowances: readonly AllowanceKind[] }>
+> = {
   read: { rule: true, allowances: ['exact', 'pattern', 'shape', 'folder'] },
   write: { rule: true, allowances: ['exact', 'pattern', 'shape'] },
   'write-outside': { rule: true, allowances: ['exact', 'folder'] },
@@ -81,6 +89,7 @@ export const COVER: Readonly<Record<Effect, { rule: boolean; allowances: readonl
   'foreign-code': { rule: true, allowances: ['exact'] },
   guarded: { rule: true, allowances: ['exact'] },
   unverifiable: { rule: true, allowances: ['exact', 'shape'] },
+  'unread-write': { rule: true, wholeTool: true, allowances: ['exact'] },
   consent: { rule: true, allowances: ['exact'] },
   identity: { rule: true, allowances: ['exact'] },
   escape: { rule: false, allowances: [] },
@@ -112,6 +121,8 @@ export interface DecisionPart {
   effects: readonly Effect[];
   /** The strongest rule that names this part: deny over ask over allow. */
   rule?: PartRule;
+  /** For the call part: an allow rule for the whole tool, which settles only `COVER.wholeTool` effects. */
+  toolRule?: PartRule;
   /** The widest "Allow in this chat" answer that covers this part. */
   allowance?: AllowanceKind;
   /** Consent to this part is never remembered, so no chat allowance covers it. */
@@ -177,6 +188,8 @@ function decideEffect(part: DecisionPart, effect: Effect, input: DecisionInput):
   if (part.rule?.list === 'allow' && cover.rule) {
     return { verdict: 'allow', step: 'allow-rule', effect, rule: part.rule.text };
   }
+  if (part.toolRule && cover.wholeTool)
+    return { verdict: 'allow', step: 'allow-rule', effect, rule: part.toolRule.text };
   if (allowance !== undefined && cover.allowances.includes(allowance)) {
     return { verdict: 'allow', step: 'chat-allowance', effect };
   }
