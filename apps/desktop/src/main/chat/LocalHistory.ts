@@ -2,7 +2,7 @@ import { DatabaseSync } from 'node:sqlite';
 import type { BrowserPageModel } from '@shared/browserPage';
 import type { ChatSession } from '@shared/chat';
 import type { LocalHistoryResult, LocalHistoryState } from '@shared/history';
-import { redact } from '../devlog/redact';
+import { redact } from '../../shared/redact';
 
 const SCHEMA_VERSION = 3;
 const MAX_ENTRIES = 10_000;

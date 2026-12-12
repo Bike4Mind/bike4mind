@@ -1073,3 +1073,85 @@ describe('OrchestratorStage', () => {
     expect(onFocusAgentConsumed).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('OrchestratorStage details More menu', () => {
+  const devTools = () => ({ copyText: vi.fn(async () => undefined), engineOf: vi.fn(), notifyFailure: vi.fn() });
+  const nested = [
+    agentFixture('parent', 'working'),
+    agentFixture('child', 'working', { parentId: 'parent', depth: 2 }),
+  ];
+  const pressCopy = (init: KeyboardEventInit = {}, target: EventTarget = document.body) =>
+    act(() => {
+      target.dispatchEvent(
+        new KeyboardEvent('keydown', {
+          key: 'c',
+          bubbles: true,
+          cancelable: true,
+          ...(isMac ? { metaKey: true } : { ctrlKey: true }),
+          ...init,
+        })
+      );
+    });
+
+  it('shows the More button only when the shell lends the dev tools', async () => {
+    await renderStage(nested, { selection: { id: 'child', onChange: vi.fn() } });
+    expect(query('orchestrator-peek-title')).not.toBeNull();
+    expect(query('orchestrator-peek-more-btn')).toBeNull();
+
+    await renderStage(nested, { selection: { id: 'child', onChange: vi.fn() }, devTools: devTools() });
+    expect(query('orchestrator-peek-more-btn')).not.toBeNull();
+  });
+
+  it('copies the selected agent id with Mod+C and its debug info with Mod+Shift+C', async () => {
+    const tools = devTools();
+    await renderStage(nested, { selection: { id: 'child', onChange: vi.fn() }, devTools: tools });
+    await pressCopy();
+    expect(tools.copyText).toHaveBeenCalledWith('child', 'Session ID copied');
+    await pressCopy({ shiftKey: true });
+    expect(tools.copyText).toHaveBeenLastCalledWith(expect.any(Function), 'Debug info copied');
+  });
+
+  it('leaves Mod+C alone while typing or with text selected', async () => {
+    const tools = devTools();
+    await renderStage(nested, { selection: { id: 'child', onChange: vi.fn() }, devTools: tools });
+    const field = document.createElement('textarea');
+    el('orchestrator-stage').appendChild(field);
+    await pressCopy({}, field);
+    field.remove();
+
+    const text = document.createElement('p');
+    text.textContent = 'some words';
+    el('orchestrator-stage').appendChild(text);
+    window.getSelection()?.selectAllChildren(text);
+    await pressCopy();
+    window.getSelection()?.removeAllRanges();
+    text.remove();
+
+    expect(tools.copyText).not.toHaveBeenCalled();
+  });
+
+  it('goes to a parent in the roster, or to the orchestrating conversation for a direct child', async () => {
+    const onChange = vi.fn();
+    const onParentFocus = vi.fn();
+    await renderStage(nested, {
+      rootId: 'root',
+      selection: { id: 'child', onChange },
+      devTools: devTools(),
+      onParentFocus,
+    });
+    await act(async () => el('orchestrator-peek-more-btn').click());
+    await act(async () => el('orchestrator-peek-parent-btn').click());
+    expect(onChange).toHaveBeenLastCalledWith('parent');
+
+    await renderStage(nested, {
+      rootId: 'root',
+      selection: { id: 'parent', onChange },
+      devTools: devTools(),
+      onParentFocus,
+    });
+    await act(async () => el('orchestrator-peek-more-btn').click());
+    await act(async () => el('orchestrator-peek-parent-btn').click());
+    expect(onChange).toHaveBeenLastCalledWith(null);
+    expect(onParentFocus).toHaveBeenCalledTimes(1);
+  });
+});

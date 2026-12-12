@@ -1,4 +1,27 @@
 import type { AppInfo } from '@shared/ipc';
+import { redact } from '@shared/redact';
+
+/** What the Agent View knows about a sub-session beyond its id and model (orchestrator/agentDebugInfo.ts). */
+export type SubSessionDebugFacts = {
+  /** Left out in Presenter mode. */
+  title?: string;
+  /** Root first, ending with the session itself. */
+  parentChain: readonly string[];
+  state: string;
+  status?: string;
+  effort?: string;
+  approvalMode?: string;
+  workingFolder?: string;
+  branch?: string;
+  /** A GitHub URL when the repo is known, else `#<n>`. */
+  pr?: string;
+  host?: string;
+  createdAt: string;
+  updatedAt: string;
+  messageCount?: number;
+  usdCost?: number;
+  lastOutcome?: string;
+};
 
 export type SessionDebugInfoInput = {
   sessionId: string;
@@ -6,7 +29,12 @@ export type SessionDebugInfoInput = {
   /** The model's provider from the catalog ("anthropic", "ollama", ...); undefined when the catalog does not list it. */
   engine: string | undefined;
   /** Null when main could not be asked; the lines it feeds then say so rather than going missing. */
-  appInfo: Pick<AppInfo, 'appVersion' | 'buildChannel' | 'platform' | 'arch' | 'osVersion' | 'homeDirectory'> | null;
+  appInfo: Pick<
+    AppInfo,
+    'appVersion' | 'buildChannel' | 'platform' | 'arch' | 'osVersion' | 'homeDirectory' | 'electronVersion'
+  > | null;
+  /** Set when copied from the Agent View, which adds the sub-session's place and state. */
+  subSession?: SubSessionDebugFacts;
 };
 
 const PLATFORM_NAMES: Readonly<Record<string, string>> = {
@@ -22,21 +50,60 @@ function describeOs(appInfo: NonNullable<SessionDebugInfoInput['appInfo']>): str
   return `${name} ${appInfo.osVersion} (${appInfo.arch})`;
 }
 
+/** `<root> (orchestrator) > ... > <id>`; a root on its own is just its id. */
+export function formatParentChainLine(chain: readonly string[]): string {
+  return chain.map((id, index) => (index === 0 && chain.length > 1 ? `${id} (orchestrator)` : id)).join(' > ');
+}
+
+function subSessionLines(facts: SubSessionDebugFacts): { place: string[]; run: string[] } {
+  const place = [
+    ...(facts.title === undefined ? [] : [`Title: ${facts.title}`]),
+    `Parent chain: ${formatParentChainLine(facts.parentChain)}`,
+    `State: ${facts.status ? `${facts.state} (${facts.status})` : facts.state}`,
+  ];
+  const run = [
+    `Effort: ${facts.effort || 'default'}`,
+    `Approval mode: ${facts.approvalMode || 'default'}`,
+    `Working folder: ${facts.workingFolder || 'none'}`,
+    `Branch: ${facts.branch || 'none'}`,
+    `PR: ${facts.pr || 'none'}`,
+    `Host: ${facts.host || 'local'}`,
+    `Created: ${facts.createdAt}`,
+    `Updated: ${facts.updatedAt}`,
+    `Messages: ${facts.messageCount ?? UNKNOWN}`,
+    `Cost: ${facts.usdCost === undefined ? UNKNOWN : `$${facts.usdCost.toFixed(2)}`}`,
+    `Last outcome: ${facts.lastOutcome || 'none'}`,
+  ];
+  return { place, run };
+}
+
 /**
- * The plain-text block "Copy debug info" puts on the clipboard, for pasting into a bug report.
- * Only identifiers that help triage: no tokens, emails or account ids. A value that somehow
- * carries the home folder (a local model's path, say) has it shortened to `~`.
+ * The plain-text block "Copy debug info" puts on the clipboard, for pasting into a bug report or
+ * another session. Only identifiers and state: no prompt or transcript text, no tokens, emails or
+ * account ids. The whole block is scrubbed (shared/redact.ts) in case a title or branch carries a
+ * credential, and the home folder is shortened to `~`.
  */
-export function formatSessionDebugInfo({ sessionId, model, engine, appInfo }: SessionDebugInfoInput): string {
+export function formatSessionDebugInfo({
+  sessionId,
+  model,
+  engine,
+  appInfo,
+  subSession,
+}: SessionDebugInfoInput): string {
+  const sub = subSession && subSessionLines(subSession);
   const lines = [
     'B4M Desktop debug info',
     `Session: ${sessionId}`,
-    `App: ${appInfo ? `${appInfo.appVersion} (${appInfo.buildChannel})` : UNKNOWN}`,
+    ...(sub?.place ?? []),
     `Engine: ${engine || UNKNOWN}`,
     `Model: ${model || UNKNOWN}`,
+    ...(sub?.run ?? []),
+    `App: ${appInfo ? `${appInfo.appVersion} (${appInfo.buildChannel})` : UNKNOWN}`,
+    `Electron: ${appInfo?.electronVersion || UNKNOWN}`,
     `OS: ${appInfo ? describeOs(appInfo) : UNKNOWN}`,
   ];
-  const text = lines.join('\n');
+  // Opaque runs stay: the block is ids, paths and branch names, which that rule would eat.
+  const text = redact(lines.join('\n'), { opaque: false });
   const home = appInfo?.homeDirectory;
   return home ? text.split(home).join('~') : text;
 }

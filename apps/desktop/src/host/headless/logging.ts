@@ -1,6 +1,6 @@
 import { appendFileSync, renameSync, rmSync, statSync } from 'node:fs';
 import type { AuthLogger } from '@bike4mind/client-auth';
-import { redact } from '../../main/devlog/redact';
+import { redact } from '../../shared/redact';
 
 export type HostLogger = AuthLogger;
 
