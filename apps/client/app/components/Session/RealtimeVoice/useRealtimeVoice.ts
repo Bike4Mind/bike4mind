@@ -12,9 +12,9 @@ import { beginConnectProbe, endConnectProbe, markConnectStep, markSessionRequest
 import {
   REALTIME_VOICES,
   canSwitchMidCall,
-  getPreferredVoiceId,
   missesVoice,
   stripVoiceTags,
+  useRealtimeVoicePreference,
   voiceSwitchNote,
 } from './realtimeVoices';
 import { executeVoiceTool } from '../VoiceSessionModal/voiceToolExecutor';
@@ -251,13 +251,13 @@ export const useRealtimeVoiceStore = create<RealtimeVoiceState>((set, get) => ({
     liveSessionId = boot.sessionId;
     transcript = createCallTranscript(boot.sessionId);
     options?.onSessionResolved?.(boot.sessionId, boot.isNewSession);
-    // An agent that does not take the override refuses the whole call, so it is sent only when allowed.
-    const voiceId = boot.voiceOverride ? getPreferredVoiceId() : null;
+    // Every call opens in the agent's own voice; the caller moves it from there.
+    useRealtimeVoicePreference.getState().setVoiceId(null);
     set({
       canPickVoice: boot.voiceOverride === true,
       liveVoiceLabels: boot.liveVoiceLabels ?? [],
-      callStartVoiceId: voiceId,
-      callVoiceId: voiceId,
+      callStartVoiceId: null,
+      callVoiceId: null,
     });
     voiceReminders = 0;
 
@@ -268,7 +268,6 @@ export const useRealtimeVoiceStore = create<RealtimeVoiceState>((set, get) => ({
         // The agent marks its tone with tags such as [friendly]; they are for the voice, not for reading.
         stripAudioTags: true,
         clientTools,
-        ...(voiceId ? { overrides: { tts: { voiceId } } } : {}),
         onConnect: () => {
           if (stale()) return;
           set({ phase: 'connected', connectedAt: Date.now() });

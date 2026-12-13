@@ -27,12 +27,12 @@ describe('realtime voices', () => {
     expect(getPreferredVoiceId()).toBeNull();
   });
 
-  it('returns the chosen voice and remembers it', () => {
+  it('returns the chosen voice, and keeps it out of storage since each call starts afresh', () => {
     const chosen = REALTIME_VOICES[1].id;
     useRealtimeVoicePreference.getState().setVoiceId(chosen);
 
     expect(getPreferredVoiceId()).toBe(chosen);
-    expect(localStorage.getItem('realtime-voice-preference')).toContain(String(chosen));
+    expect(localStorage.getItem('realtime-voice-preference')).toBeNull();
   });
 
   it("falls back to the agent's own voice when the chosen one is no longer offered", () => {

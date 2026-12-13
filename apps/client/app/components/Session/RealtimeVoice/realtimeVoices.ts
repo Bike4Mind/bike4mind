@@ -1,5 +1,4 @@
 import { create } from 'zustand';
-import { persist } from 'zustand/middleware';
 
 export interface RealtimeVoiceOption {
   /** The provider's voice id; null is the voice the agent is set up with. */
@@ -53,9 +52,10 @@ interface VoicePreference {
   setVoiceId: (voiceId: string | null) => void;
 }
 
-export const useRealtimeVoicePreference = create<VoicePreference>()(
-  persist(set => ({ voiceId: null, setVoiceId: voiceId => set({ voiceId }) }), { name: 'realtime-voice-preference' })
-);
+export const useRealtimeVoicePreference = create<VoicePreference>()(set => ({
+  voiceId: null,
+  setVoiceId: voiceId => set({ voiceId }),
+}));
 
 /** The chosen voice while it is still on the list; null means the agent's own. */
 export function getPreferredVoiceId(): string | null {

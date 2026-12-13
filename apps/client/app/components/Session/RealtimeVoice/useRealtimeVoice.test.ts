@@ -455,36 +455,27 @@ describe('useRealtimeVoiceStore', () => {
     const choose = async (voiceId: string | null) =>
       (await import('./realtimeVoices')).useRealtimeVoicePreference.getState().setVoiceId(voiceId);
 
-    afterEach(() => localStorage.clear());
-
-    it('is sent as an override when the agent takes one', async () => {
+    it("starts every call in the agent's own voice, whatever was picked last time", async () => {
       provision(true);
       await choose(SARAH);
       await store.getState().start('nb-1');
 
-      expect(callbacks()).toMatchObject({ overrides: { tts: { voiceId: SARAH } } });
-      expect(store.getState()).toMatchObject({ canPickVoice: true, callVoiceId: SARAH });
+      expect(callbacks()).not.toHaveProperty('overrides');
+      expect(store.getState()).toMatchObject({ canPickVoice: true, callStartVoiceId: null, callVoiceId: null });
+      const { useRealtimeVoicePreference } = await import('./realtimeVoices');
+      expect(useRealtimeVoicePreference.getState().voiceId).toBeNull();
     });
 
-    it.each([false, undefined])('is not sent when the agent does not take one (%s)', async voiceOverride => {
-      provision(voiceOverride);
-      await choose(SARAH);
-      await store.getState().start('nb-1');
+    it.each([false, undefined])(
+      'offers no picker when the agent does not take another voice (%s)',
+      async voiceOverride => {
+        provision(voiceOverride);
+        await store.getState().start('nb-1');
 
-      expect(callbacks()).not.toHaveProperty('overrides');
-      expect(store.getState()).toMatchObject({ canPickVoice: false, callVoiceId: null });
-    });
-
-    it("sends nothing for the agent's own voice or one no longer offered", async () => {
-      provision(true);
-      await store.getState().start('nb-1');
-      expect(callbacks()).not.toHaveProperty('overrides');
-
-      await choose('gone-voice');
-      await store.getState().start('nb-1');
-      expect(callbacks()).not.toHaveProperty('overrides');
-      expect(store.getState().callVoiceId).toBeNull();
-    });
+        expect(callbacks()).not.toHaveProperty('overrides');
+        expect(store.getState()).toMatchObject({ canPickVoice: false, callVoiceId: null });
+      }
+    );
 
     describe('moved during a live call', () => {
       const ROGER = 'CwhRBWXzGAHq8TQ4Fs17';
@@ -559,15 +550,6 @@ describe('useRealtimeVoiceStore', () => {
         expect(handle.sendContextualUpdate).toHaveBeenCalledTimes(2);
         expect(handle.sendContextualUpdate.mock.calls[1][0]).toContain('no voice tags');
         expect(store.getState().callVoiceId).toBeNull();
-      });
-
-      it("tags the agent's own voice by its label when the call started in another", async () => {
-        await choose(SARAH);
-        await goLive(['Sarah', 'Roger']);
-
-        expect(store.getState().switchVoice(null)).toBe(true);
-
-        expect(handle.sendContextualUpdate.mock.calls[0][0]).toContain('<Roger></Roger>');
       });
 
       it('says nothing when the call already speaks with that voice', async () => {
