@@ -13,6 +13,7 @@ import {
   REALTIME_VOICES,
   canSwitchMidCall,
   getPreferredVoiceId,
+  missesVoice,
   stripVoiceTags,
   voiceSwitchNote,
 } from './realtimeVoices';
@@ -107,6 +108,8 @@ const NO_CALL = {
 const START_GRACE_MS = 3_000;
 // Each activity ping keeps the agent from starting to speak for at least 2 s.
 const AGENT_HOLD_PING_MS = 1_500;
+// The agent now and then answers past a voice switch; it is told again, but not forever.
+const MAX_VOICE_REMINDERS = 3;
 
 /** Where the call screen goes when the provider disconnects the call on `sessionId`. */
 function afterDisconnect(
@@ -138,6 +141,7 @@ let transcript: CallTranscript | null = null;
 let generation = 0;
 let stopBeats: (() => void) | null = null;
 let agentHoldTimer: ReturnType<typeof setInterval> | null = null;
+let voiceReminders = 0;
 let capTimer: ReturnType<typeof setTimeout> | null = null;
 
 // Tools the agent declares as client tools run here, as the caller, so they are billed and rate-limited
@@ -255,6 +259,7 @@ export const useRealtimeVoiceStore = create<RealtimeVoiceState>((set, get) => ({
       callStartVoiceId: voiceId,
       callVoiceId: voiceId,
     });
+    voiceReminders = 0;
 
     try {
       const started = await Conversation.startSession({
@@ -288,7 +293,17 @@ export const useRealtimeVoiceStore = create<RealtimeVoiceState>((set, get) => ({
           // The provider reports a silence that prompts the agent to check in as a caller line of dots.
           if (source === 'user' && /^[.\u2026]+$/.test(text)) transcript?.pause();
           else if (source === 'user') transcript?.user(text);
-          else transcript?.agent(text);
+          else {
+            transcript?.agent(text);
+            const { callVoiceId, callStartVoiceId } = get();
+            const voice = REALTIME_VOICES.find(option => option.id === callVoiceId);
+            if (voice && voiceReminders < MAX_VOICE_REMINDERS && missesVoice(message, voice.id, callStartVoiceId)) {
+              voiceReminders += 1;
+              conversation?.sendContextualUpdate(
+                `Your last reply was not in the voice the caller chose. ${voiceSwitchNote(voice, callStartVoiceId)}`
+              );
+            }
+          }
         },
         onAgentResponseCorrection: ({ original_agent_response, corrected_agent_response }) => {
           if (stale()) return;
@@ -350,6 +365,7 @@ export const useRealtimeVoiceStore = create<RealtimeVoiceState>((set, get) => ({
     if (!canSwitchMidCall(voice.id, callStartVoiceId, liveVoiceLabels)) return false;
     if (voice.id !== callVoiceId) {
       conversation.sendContextualUpdate(voiceSwitchNote(voice, callStartVoiceId));
+      voiceReminders = 0;
       set({ callVoiceId: voice.id });
     }
     return true;

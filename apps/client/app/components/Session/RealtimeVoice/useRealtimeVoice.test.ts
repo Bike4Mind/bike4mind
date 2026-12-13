@@ -516,6 +516,40 @@ describe('useRealtimeVoiceStore', () => {
         expect(store.getState()).toMatchObject({ callStartVoiceId: null, callVoiceId: SARAH });
       });
 
+      it('reminds the agent when a reply ignores the voice the call moved to, a few times at most', async () => {
+        await goLive(['Sarah']);
+        store.getState().switchVoice(SARAH);
+
+        callbacks().onMessage({ source: 'ai', message: '<Sarah>Hi there.</Sarah>' });
+        expect(handle.sendContextualUpdate).toHaveBeenCalledTimes(1);
+
+        callbacks().onMessage({ source: 'ai', message: 'Still the old voice.' });
+        expect(handle.sendContextualUpdate).toHaveBeenCalledTimes(2);
+        expect(handle.sendContextualUpdate.mock.calls[1][0]).toContain('<Sarah></Sarah>');
+
+        for (let i = 0; i < 5; i++) callbacks().onMessage({ source: 'ai', message: 'Old voice again.' });
+        expect(handle.sendContextualUpdate).toHaveBeenCalledTimes(4);
+      });
+
+      it('reminds the agent to drop the tags when a reply keeps them after moving back', async () => {
+        await goLive(['Sarah']);
+        store.getState().switchVoice(SARAH);
+        store.getState().switchVoice(null);
+
+        callbacks().onMessage({ source: 'ai', message: '<Sarah>Still Sarah.</Sarah>' });
+
+        expect(handle.sendContextualUpdate).toHaveBeenCalledTimes(3);
+        expect(handle.sendContextualUpdate.mock.calls[2][0]).toContain('no voice tags');
+        callbacks().onMessage({ source: 'ai', message: 'Back to normal.' });
+        expect(handle.sendContextualUpdate).toHaveBeenCalledTimes(3);
+      });
+
+      it('leaves a call that never moved alone', async () => {
+        await goLive(['Sarah']);
+        callbacks().onMessage({ source: 'ai', message: 'Hello.' });
+        expect(handle.sendContextualUpdate).not.toHaveBeenCalled();
+      });
+
       it('tells the agent to drop the tags when moving back to the voice the call started with', async () => {
         await goLive(['Sarah']);
         store.getState().switchVoice(SARAH);

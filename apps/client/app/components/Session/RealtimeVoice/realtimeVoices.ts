@@ -92,3 +92,10 @@ const VOICE_TAG = new RegExp(`</?(?:${REALTIME_VOICES.map(voice => voice.label).
 export function stripVoiceTags(text: string): string {
   return text.replace(VOICE_TAG, '').trim();
 }
+
+/** Whether an agent reply, tags and all, came out in a voice other than `voiceId`, the one the call should speak with. */
+export function missesVoice(reply: string, voiceId: string | null, startVoiceId: string | null): boolean {
+  if (voiceId === startVoiceId) return new RegExp(VOICE_TAG.source).test(reply);
+  const voice = REALTIME_VOICES.find(option => option.id === voiceId);
+  return !!voice && !reply.includes(`<${voice.label}>`);
+}

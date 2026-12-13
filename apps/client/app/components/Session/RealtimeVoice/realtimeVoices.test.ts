@@ -3,6 +3,7 @@ import {
   REALTIME_VOICES,
   canSwitchMidCall,
   getPreferredVoiceId,
+  missesVoice,
   stripVoiceTags,
   useRealtimeVoicePreference,
   voiceSwitchNote,
@@ -71,6 +72,14 @@ describe('realtime voices', () => {
     it('strips the voice tags from what the agent said, and nothing else', () => {
       expect(stripVoiceTags(`<${sarah.label}>Hi, <b>you</b>.</${sarah.label}>`)).toBe('Hi, <b>you</b>.');
       expect(stripVoiceTags(` plain `)).toBe('plain');
+    });
+
+    it('tells a reply in the chosen voice from one that missed it', () => {
+      const tagged = `<${sarah.label}>Hi.</${sarah.label}>`;
+      expect(missesVoice(tagged, sarah.id, null)).toBe(false);
+      expect(missesVoice('Hi.', sarah.id, null)).toBe(true);
+      expect(missesVoice('Hi.', null, null)).toBe(false);
+      expect(missesVoice(tagged, null, null)).toBe(true);
     });
   });
 });
