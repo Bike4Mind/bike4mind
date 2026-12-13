@@ -107,10 +107,13 @@ export function parseTriageReply(
   return { kind: parsed.kind, summary, draftReply };
 }
 
+export class EmailTriageReplyError extends Error {}
+
 type LogLike = Pick<Logger, 'info' | 'warn'>;
 
 export type EmailTriageDeps = {
   enabled(): Promise<boolean>;
+  throwOnFailure?: boolean;
   items: Pick<typeof emailTriageItemRepository, 'existsForEmail' | 'storeForLiveEmail' | 'deleteByEmailIds'>;
   /** Whether the email is still stored (not deleted by its owner). */
   emailExists(emailId: string): Promise<boolean>;
@@ -139,7 +142,12 @@ export async function triageEmail(
     if (await deps.items.existsForEmail(email.id)) return 'exists';
 
     const { reply, model, tokensUsed } = await deps.complete(buildTriagePrompt(email, input.analysis));
-    const triage = parseTriageReply(reply, email);
+    let triage;
+    try {
+      triage = parseTriageReply(reply, email);
+    } catch (error) {
+      throw new EmailTriageReplyError('Email triage returned an invalid result', { cause: error });
+    }
     const stored = await deps.items.storeForLiveEmail({
       userId: email.userId,
       emailId: email.id,
@@ -185,6 +193,7 @@ export async function triageEmail(
       emailId: email.id,
       error: error instanceof Error ? error.message : String(error),
     });
+    if (deps.throwOnFailure) throw error;
     return 'failed';
   }
 }
