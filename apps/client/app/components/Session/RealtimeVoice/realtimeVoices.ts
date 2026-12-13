@@ -31,12 +31,12 @@ export const REALTIME_VOICES: readonly RealtimeVoiceOption[] = [
     sampleUrl: `${SAMPLES}/EXAVITQu4vr4xnSDxMaL/01a3e33c-6e99-4ee7-8543-ff2216a32186.mp3`,
   },
   {
-    id: 'SAz9YHcvj6GT2YYXdXww',
-    name: 'River',
-    label: 'River',
-    description: 'Relaxed, neutral',
+    id: 'bIHbv24MWmeRgasZH58o',
+    name: 'Will',
+    label: 'Will',
+    description: 'Easygoing optimist',
     hue: 170,
-    sampleUrl: `${SAMPLES}/SAz9YHcvj6GT2YYXdXww/e6c95f0b-2227-491a-b3d7-2249240decb7.mp3`,
+    sampleUrl: `${SAMPLES}/bIHbv24MWmeRgasZH58o/8caf8f3d-ad29-4980-af41-53f20c72d7a4.mp3`,
   },
   {
     id: 'cgSgspJ2msm6clMCkdW9',
