@@ -4,6 +4,7 @@ import {
   isTrustedNixUser,
   NIX_DAEMON_SOCKETS,
   parseTrustedUsers,
+  TRUSTED_USERS_QUERIES,
   type NixProbe,
 } from './nixTrust';
 
@@ -30,6 +31,18 @@ describe('parseTrustedUsers', () => {
   it('reads nothing from an empty answer, which is unknown rather than nobody', () => {
     expect(parseTrustedUsers('')).toBeNull();
     expect(parseTrustedUsers('\n  \n')).toBeNull();
+  });
+});
+
+describe('TRUSTED_USERS_QUERIES', () => {
+  it('turn nix-command on for themselves, because a default Nix install refuses both spellings without it', () => {
+    for (const query of TRUSTED_USERS_QUERIES) {
+      expect(query.slice(0, 2)).toEqual(['--extra-experimental-features', 'nix-command']);
+    }
+    expect(TRUSTED_USERS_QUERIES.map(query => query.slice(2).join(' '))).toEqual([
+      'config show trusted-users',
+      'show-config',
+    ]);
   });
 });
 
