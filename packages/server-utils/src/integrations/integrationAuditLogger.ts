@@ -8,6 +8,7 @@ import {
 import { Logger } from '@bike4mind/observability';
 import type { IncomingMessage } from 'http';
 import { getClientIp } from '../utils/ip';
+import './registerContributedIntegrationAuditNames';
 
 /**
  * Fields to redact from metadata for security (tokens, secrets, etc.)
