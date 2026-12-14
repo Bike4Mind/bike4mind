@@ -1,3 +1,4 @@
 out/
 release/
 .ladle/dist/
+.sandbox-test-home-*/
