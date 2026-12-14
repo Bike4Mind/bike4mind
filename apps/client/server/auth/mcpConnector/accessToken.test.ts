@@ -52,9 +52,20 @@ describe('resolveConnectorAccessToken', () => {
     const result = await resolveConnectorAccessToken(minted.token);
     expect(result).toEqual({
       ok: true,
-      grant: expect.objectContaining({ clientId: family().clientId, scopes: SCOPES, grantId: 'grant-1' }),
+      grant: expect.objectContaining({
+        clientId: family().clientId,
+        scopes: SCOPES,
+        grantId: 'grant-1',
+        exposureCeiling: 'private',
+      }),
     });
     expect(h.findGrant).toHaveBeenCalledWith('u1', family().clientId);
+  });
+
+  it("carries the grant's stored exposure ceiling", async () => {
+    (h.findGrant as Mock).mockResolvedValue({ id: 'grant-1', scopes: SCOPES, exposureCeiling: 'organization' });
+    const result = await resolveConnectorAccessToken(minted.token);
+    expect(result.ok && result.grant.exposureCeiling).toBe('organization');
   });
 
   it.each([
