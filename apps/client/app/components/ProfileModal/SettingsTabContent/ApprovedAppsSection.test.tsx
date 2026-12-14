@@ -201,7 +201,15 @@ describe('ApprovedAppsSection', () => {
     const list = screen.getByTestId('connected-apps-list');
     expect(list).toHaveTextContent('Claude');
     expect(screen.getByTestId(`connected-app-host-${CONNECTOR.clientId}`)).toHaveTextContent('claude.example');
-    expect(screen.getByTestId(`connected-app-last-used-${CONNECTOR.clientId}`)).toHaveTextContent('Last used');
+    // Formatted as the component formats it, so a raw ISO string or approvedAt in its place fails.
+    const lastUsed = new Date(CONNECTOR.lastUsedAt).toLocaleDateString(undefined, {
+      year: 'numeric',
+      month: 'short',
+      day: 'numeric',
+    });
+    expect(screen.getByTestId(`connected-app-last-used-${CONNECTOR.clientId}`)).toHaveTextContent(
+      `Last used ${lastUsed}`
+    );
     expect(screen.getByTestId(`connected-app-ceiling-${CONNECTOR.clientId}`)).toHaveTextContent(
       'Publish ceiling: Organization'
     );
@@ -211,6 +219,13 @@ describe('ApprovedAppsSection', () => {
     // The other app keeps its spend cap, outside the Connected apps list.
     expect(list).not.toHaveTextContent('TestApp');
     expect(screen.getByTestId('approved-app-spend-cap-btn-client-a')).toBeTruthy();
+  });
+
+  it("revokes a connector by its client id from the connector's row", () => {
+    mockUseOAuthGrants.mockReturnValue({ data: [CONNECTOR], isLoading: false, isError: false });
+    renderWithTheme(<ApprovedAppsSection />);
+    fireEvent.click(screen.getByTestId(`approved-app-revoke-btn-${CONNECTOR.clientId}`));
+    expect(mockMutate).toHaveBeenCalledWith({ clientId: CONNECTOR.clientId }, expect.any(Object));
   });
 
   it('says Never used for a connector with no recorded use', () => {

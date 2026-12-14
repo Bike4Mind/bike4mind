@@ -63,6 +63,12 @@ vi.mock('@server/auth/mcpConnector/accessToken', async orig => ({
   resolveConnectorAccessToken: (...a: unknown[]) => mockResolveConnector(...a),
 }));
 
+const mockAccessTier = vi.hoisted(() => vi.fn());
+vi.mock('@bike4mind/server-utils/utils/apiKeyAccessGate', async orig => ({
+  ...(await orig<Record<string, unknown>>()),
+  resolveApiKeyAccessTier: async (...a: unknown[]) => (await mockAccessTier(...a)) ?? 'full',
+}));
+
 const mockTouchLastUsed = vi.hoisted(() => vi.fn());
 vi.mock('@bike4mind/database/models/auth/OAuthGrantModel', async orig => ({
   ...(await orig<Record<string, unknown>>()),
@@ -150,9 +156,18 @@ vi.mock('@bike4mind/mcp-server', async orig => {
     name: 'scoped_about_fixture',
     scope: ApiKeyScope.ME_READ,
   } satisfies (typeof actual.ALL_TOOLS)[number];
+  // Gated on a scope no connector may request, so no consent could reveal it.
+  const adminAboutFixture = {
+    ...aboutTemplate,
+    name: 'admin_about_fixture',
+    scope: ApiKeyScope.ADMIN,
+  } satisfies (typeof actual.ALL_TOOLS)[number];
+  const allTools = [...actual.ALL_TOOLS, scopedAboutFixture, adminAboutFixture];
   return {
     ...actual,
-    ALL_TOOLS: [...actual.ALL_TOOLS, scopedAboutFixture],
+    ALL_TOOLS: allTools,
+    // The real one defaults to its own module's ALL_TOOLS, which never sees the fixtures above.
+    hiddenTools: (ctx: Parameters<typeof actual.hiddenTools>[0], tools = allTools) => actual.hiddenTools(ctx, tools),
     registerBike4MindTools: (...a: unknown[]) => mockRegister(...a),
   };
 });
@@ -792,6 +807,23 @@ describe('connector access token (OAuth sign-in)', () => {
     expect(res.json).toMatchObject({ jsonrpc: '2.0', id: 1, error: { code: -32000 } });
     expect(mockAcquire).not.toHaveBeenCalled();
     expect(mockRegister).not.toHaveBeenCalled();
+  }, 60_000);
+
+  it('sends no step-up for a tool gated on a scope no connector may request', async () => {
+    mockResolveConnector.mockResolvedValue(grant([ApiKeyScope.ME_READ]));
+    const res = await post(toolCall('admin_about_fixture'), { headers: { authorization: CONNECTOR } });
+    expect(res.status).toBe(200);
+    expect(res.headers['www-authenticate']).toBeUndefined();
+    expect(mockAcquire).toHaveBeenCalled();
+  }, 60_000);
+
+  it('sends no step-up for a paid scope the grant holds once the account is non-spending', async () => {
+    mockAccessTier.mockResolvedValueOnce('nonSpending');
+    mockResolveConnector.mockResolvedValue(grant([ApiKeyScope.ME_READ, ApiKeyScope.AI_GENERATE]));
+    const res = await post(toolCall('generate_image'), { headers: { authorization: CONNECTOR } });
+    expect(res.status).toBe(200);
+    expect(res.headers['www-authenticate']).toBeUndefined();
+    expect(mockAcquire).toHaveBeenCalled();
   }, 60_000);
 
   it('keeps the unknown-tool answer for a tool that does not exist', async () => {

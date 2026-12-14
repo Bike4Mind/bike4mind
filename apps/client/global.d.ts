@@ -50,6 +50,8 @@ declare global {
       exposureCeiling?: ApiKeyExposureCeiling;
       /** 'connector' for an MCP connector grant (connectorGrantAuth); absent for a UserApiKey. */
       credentialKind?: 'connector';
+      /** A connector grant whose account lacks paid standing, so its paid scopes were narrowed away. */
+      nonSpending?: true;
       /** The exchange key owner's paid standing at mint; absent when the mint could not read it. */
       payerStanding?: PayerStanding;
     }

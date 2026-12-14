@@ -38,12 +38,18 @@ vi.mock('@bike4mind/database', () => ({
   },
 }));
 
+const mockAccessTier = vi.hoisted(() => vi.fn());
+vi.mock('@bike4mind/server-utils/utils/apiKeyAccessGate', () => ({
+  resolveApiKeyAccessTier: (...a: unknown[]) => mockAccessTier(...a),
+}));
+
 import '../index';
 
 describe('GET /api/oauth/grants', () => {
   beforeEach(() => {
     mockRefs.grants = [];
     mockRefs.clientName = 'TestApp';
+    mockAccessTier.mockReset().mockResolvedValue('full');
     mockListActiveByUser.mockResolvedValue(mockRefs.grants);
     mockFindByClientIds.mockImplementation((clientIds: string[]) =>
       Promise.resolve(
@@ -156,5 +162,48 @@ describe('GET /api/oauth/grants', () => {
     });
     expect(unused).toMatchObject({ kind: 'connector', exposureCeiling: 'private', lastUsedAt: null });
     expect(app).toMatchObject({ kind: 'app', clientHost: null, exposureCeiling: null, lastUsedAt: null });
+  });
+
+  it('shows the private ceiling that is enforced once the account lacks paid standing', async () => {
+    mockAccessTier.mockResolvedValue('nonSpending');
+    mockListActiveByUser.mockResolvedValue([
+      {
+        clientId: 'https://claude.example/client.json',
+        source: 'mcp-connector',
+        exposureCeiling: 'public',
+        scopes: [],
+      },
+    ]);
+    const { req, res } = createMocks({ method: 'GET' });
+    req.user = { id: 'u1' };
+    await mockRefs.getHandler!(req, res);
+    expect(JSON.parse(res._getData()).grants[0].exposureCeiling).toBe('private');
+  });
+
+  it('skips the tier read when no connector grant is above private', async () => {
+    mockListActiveByUser.mockResolvedValue([
+      { clientId: 'https://claude.example/client.json', source: 'mcp-connector', scopes: [] },
+    ]);
+    const { req, res } = createMocks({ method: 'GET' });
+    req.user = { id: 'u1' };
+    await mockRefs.getHandler!(req, res);
+    expect(mockAccessTier).not.toHaveBeenCalled();
+  });
+
+  it('still lists the grants, with the stored ceiling, when the tier read fails', async () => {
+    mockAccessTier.mockRejectedValue(new Error('settings down'));
+    mockListActiveByUser.mockResolvedValue([
+      {
+        clientId: 'https://claude.example/client.json',
+        source: 'mcp-connector',
+        exposureCeiling: 'public',
+        scopes: [],
+      },
+    ]);
+    const { req, res } = createMocks({ method: 'GET' });
+    req.user = { id: 'u1' };
+    await mockRefs.getHandler!(req, res);
+    expect(res._getStatusCode()).toBe(200);
+    expect(JSON.parse(res._getData()).grants[0].exposureCeiling).toBe('public');
   });
 });
