@@ -1,5 +1,11 @@
 # @bike4mind/sdk
 
+## 7.7.0
+
+### Minor Changes
+
+- [#10327](https://github.com/Bike4Mind/bike4mind/pull/10327) [`89bfe2c`](https://github.com/Bike4Mind/bike4mind/commit/89bfe2c9a1187452fd9a5b5626dd6d62d97f31ae) Thanks [@jjmarfa](https://github.com/jjmarfa)! - run b4m mcp serve on the shared mcp-server package
+
 ## 7.6.1
 
 ### Patch Changes
