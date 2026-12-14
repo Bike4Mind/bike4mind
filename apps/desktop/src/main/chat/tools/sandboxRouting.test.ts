@@ -205,10 +205,15 @@ describe('nixDaemonCall', () => {
     "nix shell nixpkgs#hello -c sh -c 'echo sandbox=$B4M_DESKTOP_SANDBOX; hello'",
     'nix develop -c true',
     'nix run nixpkgs#hello',
-    'cd flake-project && nix develop -c make',
     'env FOO=1 nix shell nixpkgs#hello -c hello',
   ])('finds the daemon call in %s', command => {
-    expect(nixDaemonCall(scanOf(command.split(/ && /)))).toBe(true);
+    expect(nixDaemonCall(scanOf([command]))).toBe(true);
+  });
+
+  it('never marks a call with any other part beside the nix call', () => {
+    expect(nixDaemonCall(scanOf(['cd flake-project', 'nix develop -c make']))).toBe(false);
+    expect(nixDaemonCall(scanOf(['nix shell nixpkgs#hello -c hello', 'cat']))).toBe(false);
+    expect(nixDaemonCall(scanOf(['nix run nixpkgs#a', 'nix run nixpkgs#b']))).toBe(false);
   });
 
   it.each([
