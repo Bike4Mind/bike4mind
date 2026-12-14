@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { isAxiosError } from 'axios';
 import { Alert, Box, Button, Chip, CircularProgress, Stack, Tab, TabList, TabPanel, Tabs, Typography } from '@mui/joy';
 import ChatBubbleOutlineIcon from '@mui/icons-material/ChatBubbleOutline';
@@ -14,6 +14,7 @@ import DataLakeViewer from '../DataLakeViewer';
 import { DataLakeProposalsPanel } from '../DataLakeProposalsPanel';
 import LakeDigestMenu from './LakeDigestMenu';
 import LakeDigestConfirm, { LakeDigestLinkClear } from './LakeDigestConfirm';
+import { skipDiscoveryThisLoad } from '@client/lib/gears/discovery';
 import { toEditableLake } from './toEditableLake';
 import { STATUS_LABEL } from '../LakeConfigHistorySection';
 import { LAKE_PAGE_TAB_LABELS, type LakePageTab, type LakeSettingsSheetTab } from './lakePageSearch';
@@ -67,6 +68,10 @@ export default function LakePage({
     'EnableLakeFollow',
     'EnableLakeDigest',
   ]);
+
+  useEffect(() => {
+    if (digest === 'on') skipDiscoveryThisLoad();
+  }, [digest]);
 
   const lakeQuery = useGetDataLake(lakeId, lakesEnabled);
   const lake = lakeQuery.data;

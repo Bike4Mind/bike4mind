@@ -16,6 +16,7 @@ import {
   DISCOVERY_SETTLE_MS,
   discoveryCandidates,
   isDiscoveryHeldForCampaign,
+  isDiscoverySkippedThisLoad,
   isDiscoverySkippedPath,
   pickDiscoveryGears,
   readDiscoveryState,
@@ -58,6 +59,10 @@ export function useGearsDiscovery(): GearsDiscovery {
     if (decidedRef.current || !settled || !userId || isError) return;
     if (isDiscoverySkippedPath(pathname)) return;
     if (wasWhatsNewShown()) {
+      decidedRef.current = true;
+      return;
+    }
+    if (isDiscoverySkippedThisLoad()) {
       decidedRef.current = true;
       return;
     }

@@ -5,6 +5,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
 import { getThemeConfig } from '@client/app/utils/themes';
 import { useAccessToken } from '@client/app/hooks/useAccessToken';
+import { isDiscoverySkippedThisLoad, resetDiscoverySkipForTests } from '@client/lib/gears/discovery';
 import LakePage from './LakePage';
 import type { LakePageTab, LakeSettingsSheetTab } from './lakePageSearch';
 
@@ -576,6 +577,8 @@ describe('LakePage daily digest toggle', () => {
 });
 
 describe('LakePage digest deep link', () => {
+  afterEach(() => resetDiscoverySkipForTests());
+
   beforeEach(() => {
     vi.clearAllMocks();
     h.flags = { EnableDataLakes: true, EnableLakeDigest: true };
@@ -587,10 +590,19 @@ describe('LakePage digest deep link', () => {
     h.post.mockResolvedValue({ data: {} });
   });
 
+  it('skips the discovery promo only when entered with digest=on', async () => {
+    renderPage('knows', 'lake1');
+    await screen.findByTestId('lake-page-tablist');
+    expect(isDiscoverySkippedThisLoad()).toBe(false);
+    renderPage('knows', 'lake1', undefined, 'on');
+    await screen.findByTestId('lake-page-digest-confirm');
+    expect(isDiscoverySkippedThisLoad()).toBe(true);
+  });
+
   it('asks before subscribing, and Turn on subscribes once and clears the param', async () => {
     const { onDigestHandled } = renderPage('knows', 'lake1', undefined, 'on');
     const modal = await screen.findByTestId('lake-page-digest-confirm');
-    expect(modal).toHaveTextContent('Turn the daily digest back on for Harbour notes?');
+    expect(modal).toHaveTextContent('Turn on the daily digest for Harbour notes?');
     expect(h.post).not.toHaveBeenCalled();
     expect(onDigestHandled).not.toHaveBeenCalled();
 
