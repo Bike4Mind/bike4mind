@@ -1,9 +1,12 @@
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { createMocks } from 'node-mocks-http';
-import { registerToolbelts } from '@bike4mind/agents';
+import { registerToolbelts, type ToolbeltProfile } from '@bike4mind/agents';
+
+const { baseApiOptions } = vi.hoisted(() => ({ baseApiOptions: [] as unknown[] }));
 
 vi.mock('@server/middlewares/baseApi', () => ({
-  baseApi: () => {
+  baseApi: (options?: unknown) => {
+    baseApiOptions.push(options);
     const h: Record<string, (req: unknown, res: unknown) => unknown> = {};
     const chain = Object.assign(
       async (req: unknown, res: unknown) => h[(req as { method?: string }).method ?? 'GET']?.(req, res),
@@ -39,6 +42,24 @@ beforeAll(() => {
       codeExecute: false,
     },
     {
+      role: 'r'.repeat(121),
+      description: 'role longer than spin and missions accept',
+      enabledToolNames: [],
+      maxIterations: 1,
+      maxTotalTokens: 1_000,
+      temperature: 0,
+      codeExecute: false,
+    },
+    {
+      role: 'odd-description',
+      description: { text: 'not a string' },
+      enabledToolNames: [],
+      maxIterations: 1,
+      maxTotalTokens: 1_000,
+      temperature: 0,
+      codeExecute: false,
+    } as unknown as ToolbeltProfile,
+    {
       role: 'default',
       description: 'contributed redefinition',
       enabledToolNames: [],
@@ -51,14 +72,32 @@ beforeAll(() => {
 });
 
 describe('GET /api/deep-agent/roles', () => {
+  it('keeps the route off the API-key surface', () => {
+    expect(baseApiOptions).toEqual([{ auth: 'jwtOnly' }]);
+  });
+
   it('lists built-in roles first, then contributed ones, without duplicates', async () => {
     const res = await call({ id: 'admin-1', isAdmin: true });
 
     expect(res._getStatusCode()).toBe(200);
     const { roles } = res._getJSONData() as { roles: { role: string; description: string }[] };
-    expect(roles.map(r => r.role)).toEqual(['default', 'paper-repro', 'acme-role']);
+    expect(roles.map(r => r.role)).toEqual(['default', 'paper-repro', 'acme-role', 'odd-description']);
     expect(roles[2]).toEqual({ role: 'acme-role', description: 'Acme contributed role' });
     expect(roles[0].description).not.toBe('contributed redefinition');
+  });
+
+  it('omits a role longer than spin and missions accept', async () => {
+    const res = await call({ id: 'admin-1', isAdmin: true });
+
+    const { roles } = res._getJSONData() as { roles: { role: string }[] };
+    expect(roles.every(r => r.role.length <= 120)).toBe(true);
+  });
+
+  it('serves an empty description when a contributed one is not a string', async () => {
+    const res = await call({ id: 'admin-1', isAdmin: true });
+
+    const { roles } = res._getJSONData() as { roles: { role: string; description: unknown }[] };
+    expect(roles.find(r => r.role === 'odd-description')).toEqual({ role: 'odd-description', description: '' });
   });
 
   it('returns only role and description, never tool names or budgets', async () => {
