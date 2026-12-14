@@ -113,6 +113,7 @@ export type {
   ContributedSecretSpec,
   ContributedSecretRotationSpec,
   ContributedQueueSpec,
+  ContributedQueueEntity,
   CoreQueueNames,
   GeneratedInfraResources,
   InfraResourceContributions,

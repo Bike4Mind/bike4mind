@@ -209,6 +209,7 @@ export default $config({
       callableFunctionSubnetIds,
       callableFunctionDataEndpointId,
     } = await import('./infra');
+    const { registerDlqConsumer, grantContributedConsumerLogs } = await import('./infra/dlqConsumerLogs');
 
     // Contribute premium package infra (crons, alarms, Slack fan-out, EventBridge
     // subscriptions). Imported from generated glue files under infra/premium-generated/
@@ -313,6 +314,8 @@ export default $config({
       contributedSecrets,
       defaultLambdaEnvironment: DEFAULT_LAMBDA_ENVIRONMENT,
       websocketApi,
+      contributedQueues,
+      registerDlqConsumer,
       ...(instanceServiceWired
         ? {
             cluster,
@@ -337,6 +340,7 @@ export default $config({
       defaultLambdaEnvironment: DEFAULT_LAMBDA_ENVIRONMENT,
       eventBus,
       contributedQueues,
+      registerDlqConsumer,
       alarmTopic: dlqAlarmTopic,
       websocketApi,
       fabFileBucket,
@@ -350,6 +354,7 @@ export default $config({
       forwardErrorLogs,
     };
     contributeSentinelInfra(infrastructureContext);
+    grantContributedConsumerLogs();
 
     return {
       appName: $app.name,
