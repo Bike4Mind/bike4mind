@@ -316,5 +316,13 @@ describe('artifact list - source liveness', () => {
       'legacy-id': false,
       standalone: null,
     });
+    expect(Object.fromEntries(result.artifacts.map(row => [row.id, row.sourceName]))).toEqual({
+      'in-notebook': 'n',
+      'in-deleted-notebook': null,
+      'in-project': 'p',
+      'in-missing-project': null,
+      'legacy-id': null,
+      standalone: null,
+    });
   });
 });

@@ -1,11 +1,41 @@
 import React, { useState } from 'react';
-import { Link as RouterLink, useParams } from '@tanstack/react-router';
-import { Alert, Box, CircularProgress, Link, Stack, Typography } from '@mui/joy';
+import { Link as RouterLink, useNavigate, useParams } from '@tanstack/react-router';
+import {
+  Alert,
+  Box,
+  Button,
+  CircularProgress,
+  IconButton,
+  Link,
+  Modal,
+  ModalClose,
+  ModalDialog,
+  Stack,
+  Tooltip,
+  Typography,
+} from '@mui/joy';
 import ArrowBackIcon from '@mui/icons-material/ArrowBack';
-import { useArtifact, useArtifactVersionContent } from '@client/app/hooks/data/artifacts';
+import FullscreenIcon from '@mui/icons-material/Fullscreen';
+import PublishIcon from '@mui/icons-material/Publish';
+import ShieldOutlinedIcon from '@mui/icons-material/ShieldOutlined';
+import type { IArtifactDocument } from '@bike4mind/common';
+import { useArtifact, useArtifactVersionContent, type ArtifactDetailSource } from '@client/app/hooks/data/artifacts';
 import { ArtifactVersionDropdown } from '@client/app/components/artifacts/ArtifactVersionDropdown';
 import { ArtifactContentView } from '@client/app/components/artifacts/library/ArtifactContentView';
-import { getArtifactSource } from '@client/app/components/artifacts/library/artifactSource';
+import { ArtifactActionsMenu } from '@client/app/components/artifacts/library/ArtifactActionsMenu';
+import { ArtifactLiveBar } from '@client/app/components/artifacts/library/ArtifactLiveBar';
+import { ArtifactStatusBadge } from '@client/app/components/artifacts/library/ArtifactStatusBadge';
+import { ArtifactTypeChip } from '@client/app/components/artifacts/library/ArtifactLibraryTable';
+import { ArtifactSourceLine, getArtifactSourceLink } from '@client/app/components/artifacts/library/ArtifactSourceLine';
+import { useArtifactLivePages } from '@client/app/components/artifacts/library/ArtifactManageAccessModal';
+import {
+  absoluteLiveUrl,
+  displayTitle,
+  useArtifactActions,
+  type ArtifactActionTarget,
+} from '@client/app/components/artifacts/library/useArtifactActions';
+import { formatArtifactDate } from '@client/app/components/artifacts/library/artifactLibraryFormat';
+import { toArtifactSharePath, type ManagedArtifact } from '@client/app/utils/publishApi';
 
 const CenteredSpinner = () => (
   <Box sx={{ display: 'flex', justifyContent: 'center', py: 6 }}>
@@ -13,14 +43,72 @@ const CenteredSpinner = () => (
   </Box>
 );
 
-/** One artifact at `/artifacts/$id`: its viewer, version switcher, and a link back to where it was filed. */
+const SEPARATOR = ' · ';
+
+/** The meta line under the title: type, source, last update and, when live, the view count. */
+function ArtifactMeta({
+  artifact,
+  source,
+  livePage,
+}: {
+  artifact: IArtifactDocument;
+  source: ArtifactDetailSource | undefined;
+  livePage: ManagedArtifact | undefined;
+}) {
+  const views = livePage?.viewCount ?? 0;
+  return (
+    <Typography
+      level="body-sm"
+      textColor="text.tertiary"
+      component="div"
+      sx={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', columnGap: 0.75, rowGap: 0.5 }}
+      data-testid="artifact-page-meta"
+    >
+      <ArtifactTypeChip type={artifact.type} />
+      {source && (
+        <>
+          <span aria-hidden>{SEPARATOR.trim()}</span>
+          <span>
+            <ArtifactSourceLine
+              artifact={{
+                sessionId: artifact.sessionId,
+                projectId: artifact.projectId,
+                sourceExists: source.exists,
+                sourceName: source.name,
+              }}
+            />
+          </span>
+        </>
+      )}
+      <span aria-hidden>{SEPARATOR.trim()}</span>
+      <span>Updated {formatArtifactDate(artifact.updatedAt)}</span>
+      {livePage && (
+        <>
+          <span aria-hidden>{SEPARATOR.trim()}</span>
+          <span data-testid="artifact-page-views">
+            {views.toLocaleString()} {views === 1 ? 'view' : 'views'}
+          </span>
+        </>
+      )}
+    </Typography>
+  );
+}
+
+/** One artifact at `/artifacts/$id`: status, live link and publish controls, the version switcher and its viewer. */
 const ArtifactPage: React.FC = () => {
   const { id } = useParams({ strict: false }) as { id: string };
-  const { data, isPending, error } = useArtifact(id, { includeContent: true });
+  const navigate = useNavigate();
+  const { data, isPending, error } = useArtifact(id, { includeContent: true, includeSource: true });
   // null follows the artifact's current version; a number pins an older one.
   const [pinnedVersion, setPinnedVersion] = useState<number | null>(null);
+  const [fullScreen, setFullScreen] = useState(false);
 
   const artifact = data?.artifact;
+  const isOwner = data?.access === 'owner';
+  const { data: livePages } = useArtifactLivePages(isOwner && artifact ? artifact.id : null);
+  const livePage = livePages?.[0];
+  const actions = useArtifactActions({ onDeleted: () => void navigate({ to: '/artifacts' }) });
+
   const isViewingOlderVersion = pinnedVersion !== null && pinnedVersion !== artifact?.version;
   const {
     data: olderVersion,
@@ -28,9 +116,37 @@ const ArtifactPage: React.FC = () => {
     error: olderVersionError,
   } = useArtifactVersionContent(isViewingOlderVersion ? id : null, isViewingOlderVersion ? pinnedVersion : null);
 
-  // A public-only reader's view carries no session or project, so it has no source to link to.
-  const source = data && data.access !== 'public' ? getArtifactSource(data.artifact) : null;
   const content = isViewingOlderVersion ? olderVersion?.content : data?.content?.content;
+  const ownerArtifact = isOwner && data ? data.artifact : null;
+  const source = isOwner && data ? data.source : undefined;
+  const livePath = livePage ? toArtifactSharePath(livePage.tier, livePage.scopeId, livePage.slug) : null;
+
+  const target: ArtifactActionTarget | null = ownerArtifact
+    ? {
+        id: ownerArtifact.id,
+        title: ownerArtifact.title,
+        type: ownerArtifact.type,
+        versionCount: ownerArtifact.version ?? 1,
+        live: livePage && livePath ? { url: livePath, viewCount: livePage.viewCount ?? 0 } : null,
+        content: data?.content?.content,
+      }
+    : null;
+  const sourceLink =
+    ownerArtifact && source
+      ? getArtifactSourceLink({
+          sessionId: ownerArtifact.sessionId,
+          projectId: ownerArtifact.projectId,
+          sourceExists: source.exists,
+          sourceName: source.name,
+        })
+      : null;
+
+  const renderViewer = () => {
+    if (!artifact || content === undefined) return null;
+    return (
+      <ArtifactContentView key={`${artifact.id}:${pinnedVersion ?? 'current'}`} artifact={artifact} content={content} />
+    );
+  };
 
   const renderBody = () => {
     if (isPending) return <CenteredSpinner />;
@@ -57,12 +173,30 @@ const ArtifactPage: React.FC = () => {
       );
     }
     return (
-      <ArtifactContentView key={`${artifact.id}:${pinnedVersion ?? 'current'}`} artifact={artifact} content={content} />
+      <Box sx={{ position: 'relative', flex: 1, display: 'flex', minWidth: 0 }}>
+        {renderViewer()}
+        <Tooltip title="Full screen" size="sm">
+          <IconButton
+            size="sm"
+            variant="soft"
+            color="neutral"
+            aria-label="Full screen"
+            onClick={() => setFullScreen(true)}
+            data-testid="artifact-page-fullscreen-btn"
+            sx={{ position: 'absolute', top: 8, right: 8, zIndex: 1 }}
+          >
+            <FullscreenIcon />
+          </IconButton>
+        </Tooltip>
+      </Box>
     );
   };
 
   return (
-    <Box sx={{ display: 'flex', flexDirection: 'column', height: '100%', p: 3, gap: 2 }} data-testid="artifact-page">
+    <Box
+      sx={{ display: 'flex', flexDirection: 'column', height: '100%', p: { xs: 2, sm: 3 }, gap: 2, minWidth: 0 }}
+      data-testid="artifact-page"
+    >
       <Link
         component={RouterLink}
         to="/artifacts"
@@ -75,50 +209,94 @@ const ArtifactPage: React.FC = () => {
       </Link>
 
       {artifact && (
-        <Stack direction="row" spacing={2} alignItems="flex-start" justifyContent="space-between">
-          <Box sx={{ minWidth: 0 }}>
-            <Typography level="h3" noWrap data-testid="artifact-page-title">
-              {artifact.title || 'Untitled artifact'}
-            </Typography>
-            <Typography level="body-sm" textColor="text.tertiary">
-              {artifact.type} {'\u00b7'} Updated {new Date(artifact.updatedAt).toLocaleDateString()}
-              {source?.kind === 'notebook' && (
-                <>
-                  {' \u00b7 '}
-                  <Link
-                    component={RouterLink}
-                    to={`/notebooks/${source.sessionId}`}
-                    data-testid="artifact-page-notebook-link"
-                  >
-                    Open notebook
-                  </Link>
-                </>
+        <Stack
+          direction={{ xs: 'column', md: 'row' }}
+          spacing={{ xs: 1.5, md: 2 }}
+          alignItems={{ xs: 'stretch', md: 'flex-start' }}
+          justifyContent="space-between"
+        >
+          <Box sx={{ minWidth: 0, display: 'flex', flexDirection: 'column', gap: 0.75 }}>
+            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, minWidth: 0 }}>
+              <Typography level="h3" noWrap data-testid="artifact-page-title" sx={{ minWidth: 0 }}>
+                {displayTitle(artifact.title)}
+              </Typography>
+              {isOwner && livePages && (
+                <ArtifactStatusBadge
+                  live={livePage ? { visibility: livePage.visibility, gateKind: livePage.gateKind ?? null } : null}
+                  data-testid="artifact-page-status"
+                />
               )}
-              {source?.kind === 'project' && (
-                <>
-                  {' \u00b7 '}
-                  <Link
-                    component={RouterLink}
-                    to={`/projects/${source.projectId}`}
-                    data-testid="artifact-page-project-link"
-                  >
-                    Open project
-                  </Link>
-                </>
-              )}
-            </Typography>
+            </Box>
+            {ownerArtifact ? (
+              <ArtifactMeta artifact={ownerArtifact} source={source} livePage={livePage} />
+            ) : (
+              <Typography level="body-sm" textColor="text.tertiary">
+                Updated {formatArtifactDate(artifact.updatedAt)}
+              </Typography>
+            )}
           </Box>
           {data?.access !== 'public' && (
-            <ArtifactVersionDropdown
-              artifactId={artifact.id}
-              currentVersion={artifact.version}
-              onVersionChange={setPinnedVersion}
-            />
+            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap', flex: 'none' }}>
+              <ArtifactVersionDropdown
+                artifactId={artifact.id}
+                currentVersion={artifact.version}
+                onVersionChange={setPinnedVersion}
+              />
+              {target &&
+                livePages &&
+                (target.live ? (
+                  <Button
+                    variant="outlined"
+                    color="neutral"
+                    startDecorator={<ShieldOutlinedIcon />}
+                    onClick={() => actions.manageAccess(target)}
+                    data-testid="artifact-manage-access-btn"
+                  >
+                    Manage access
+                  </Button>
+                ) : (
+                  <Button
+                    startDecorator={<PublishIcon />}
+                    onClick={() => void actions.publish(target)}
+                    data-testid="artifact-publish-btn"
+                  >
+                    Publish
+                  </Button>
+                ))}
+              {target && (
+                <ArtifactActionsMenu
+                  target={target}
+                  actions={actions}
+                  sourceLink={sourceLink}
+                  placement="detail"
+                  data-testid="artifact-page-menu"
+                />
+              )}
+            </Box>
           )}
         </Stack>
       )}
 
+      {livePage && livePath && target?.live && (
+        <ArtifactLiveBar
+          url={absoluteLiveUrl(livePath)}
+          visibility={livePage.visibility}
+          gateKind={livePage.gateKind}
+          onCopy={() => void actions.copyLiveLink(target)}
+          onOpen={() => actions.openLivePage(target)}
+        />
+      )}
+
       <Box sx={{ flex: 1, minHeight: 480, display: 'flex' }}>{renderBody()}</Box>
+
+      <Modal open={fullScreen} onClose={() => setFullScreen(false)}>
+        <ModalDialog layout="fullscreen" data-testid="artifact-page-fullscreen" sx={{ p: 0, gap: 0 }}>
+          <ModalClose aria-label="Exit full screen" sx={{ zIndex: 2 }} />
+          <Box sx={{ flex: 1, display: 'flex', minHeight: 0 }}>{renderViewer()}</Box>
+        </ModalDialog>
+      </Modal>
+
+      {actions.dialogs}
     </Box>
   );
 };

@@ -121,31 +121,49 @@ export const artifactLiveStateReader: ArtifactLiveStateReader = {
   },
 };
 
-type IdRow = { _id: unknown };
+type NameRow = { _id: unknown; name?: string };
 
-async function existingIds(
+async function existingNames(
   ids: string[],
   label: string,
-  findByIds: (objectIds: string[]) => Promise<IdRow[]>
-): Promise<Set<string>> {
+  findByIds: (objectIds: string[]) => Promise<NameRow[]>
+): Promise<Map<string, string>> {
   const objectIds = usableObjectIds(ids, label);
-  if (objectIds.length === 0) return new Set();
+  if (objectIds.length === 0) return new Map();
   const rows = await findByIds(objectIds);
-  return new Set(rows.map(row => String(row._id)));
+  return new Map(rows.map(row => [String(row._id), row.name ?? '']));
+}
+
+/**
+ * One artifact's source for its detail page, by the list's rule (a notebook wins over a project):
+ * `exists` null for a standalone artifact, `name` null unless the source still exists.
+ */
+export async function resolveArtifactSource(artifact: {
+  sessionId?: string | null;
+  projectId?: string | null;
+}): Promise<{ exists: boolean | null; name: string | null }> {
+  const [id, find] = artifact.sessionId
+    ? [artifact.sessionId, artifactSourceReader.findSessionNames]
+    : artifact.projectId
+      ? [artifact.projectId, artifactSourceReader.findProjectNames]
+      : [null, null];
+  if (!id || !find) return { exists: null, name: null };
+  const names = await find([id]);
+  return { exists: names.has(id), name: names.get(id) ?? null };
 }
 
 // Both models carry softDeletePlugin, whose find hook already leaves deleted rows out.
 export const artifactSourceReader: ArtifactSourceReader = {
-  findExistingSessionIds: ids =>
-    existingIds(ids, 'artifact source sessionId', objectIds =>
+  findSessionNames: ids =>
+    existingNames(ids, 'artifact source sessionId', objectIds =>
       Session.find({ _id: { $in: objectIds } })
-        .select('_id')
-        .lean<IdRow[]>()
+        .select('_id name')
+        .lean<NameRow[]>()
     ),
-  findExistingProjectIds: ids =>
-    existingIds(ids, 'artifact source projectId', objectIds =>
+  findProjectNames: ids =>
+    existingNames(ids, 'artifact source projectId', objectIds =>
       Project.find({ _id: { $in: objectIds } })
-        .select('_id')
-        .lean<IdRow[]>()
+        .select('_id name')
+        .lean<NameRow[]>()
     ),
 };

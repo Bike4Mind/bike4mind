@@ -62,6 +62,8 @@ export type ArtifactListItem = IArtifactDocument & {
    * exists. Null for a standalone artifact, which has no source.
    */
   sourceExists: boolean | null;
+  /** The notebook or project name, when `sourceExists` is true; null otherwise. */
+  sourceName: string | null;
 };
 
 /**

@@ -12,7 +12,8 @@ const ArtifactsPage: React.FC = () => {
         display: 'flex',
         flexDirection: 'column',
         height: '100%',
-        p: 3,
+        p: { xs: 2, sm: 3 },
+        minWidth: 0,
         gap: 2,
         overflowY: 'auto',
         ...scrollbarStyles,
@@ -22,7 +23,7 @@ const ArtifactsPage: React.FC = () => {
       <Box>
         <Typography level="h2">Artifacts</Typography>
         <Typography level="body-sm" textColor="text.tertiary">
-          Everything you have saved as an artifact, from notebooks, projects and the API.
+          Everything you&apos;ve made, from notebooks, projects and the API. Publish any of them as a live link.
         </Typography>
       </Box>
       <ArtifactLibrary />

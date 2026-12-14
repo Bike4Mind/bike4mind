@@ -8,6 +8,7 @@ import { ApiKeyScope } from '@bike4mind/common';
 import { assertApiKeyScope } from '@bike4mind/server-utils/middlewares/apiKeyScopeGate';
 import { BadRequestError } from '@bike4mind/server-utils/utils/errors';
 import { hideArtifactDenial } from '@bike4mind/server-utils/artifacts/artifactAccess';
+import { publicationCredential } from '@server/publish/publicationCredential';
 import { z } from 'zod';
 
 const UpdateArtifactSchema = z.object({
@@ -33,6 +34,20 @@ const UpdateArtifactSchema = z.object({
 });
 
 const NOTEBOOKS_WRITE_REQUIRED = 'This API key is read-only for notebooks; notebooks:write is required';
+const PUBLISH_REQUIRED = 'Taking down live pages needs an API key with artifacts:publish';
+
+/** `unpublish` may come in the body or the query: some HTTP clients drop a DELETE body. */
+const DeleteArtifactOptionsSchema = z.object({
+  unpublish: z.union([z.boolean(), z.enum(['true', 'false']).transform(value => value === 'true')]).optional(),
+});
+
+function wantsUnpublish(req: { body?: unknown; query: Record<string, unknown> }): boolean {
+  const fromBody = DeleteArtifactOptionsSchema.safeParse(req.body ?? {});
+  const fromQuery = DeleteArtifactOptionsSchema.safeParse({ unpublish: req.query.unpublish });
+  if (fromBody.success && fromBody.data.unpublish !== undefined) return fromBody.data.unpublish;
+  if (!fromQuery.success) throw new BadRequestError('unpublish must be true or false');
+  return fromQuery.data.unpublish ?? false;
+}
 
 // Gated per verb below: the route-level scopes admit read keys for the GET.
 const handler = baseApi({ requiredScopes: [ApiKeyScope.READ_NOTEBOOKS, ApiKeyScope.WRITE_NOTEBOOKS] })
@@ -56,11 +71,13 @@ const handler = baseApi({ requiredScopes: [ApiKeyScope.READ_NOTEBOOKS, ApiKeySco
       const {
         includeContent: includeContentParam,
         includeVersions: includeVersionsParam,
+        includeSource: includeSourceParam,
         version: versionParam,
       } = req.query as {
         id: string;
         includeContent?: string;
         includeVersions?: string;
+        includeSource?: string;
         version?: string;
       };
 
@@ -88,6 +105,12 @@ const handler = baseApi({ requiredScopes: [ApiKeyScope.READ_NOTEBOOKS, ApiKeySco
           }
         )
       );
+
+      // The owner's detail page names the notebook or project, as the library list does.
+      if (includeSourceParam === 'true' && result.access === 'owner') {
+        const { resolveArtifactSource } = await import('@server/services/artifacts/artifactListReaders');
+        return res.json({ ...result, source: await resolveArtifactSource(result.artifact) });
+      }
 
       return res.json(result);
     })
@@ -127,12 +150,13 @@ const handler = baseApi({ requiredScopes: [ApiKeyScope.READ_NOTEBOOKS, ApiKeySco
    * Soft delete artifact
    */
   .delete(
-    asyncHandler<{}, unknown, unknown, { id: string }>(async (req, res) => {
+    asyncHandler<{}, unknown, unknown, { id: string; unpublish?: string }>(async (req, res) => {
       assertApiKeyScope(req, [ApiKeyScope.WRITE_NOTEBOOKS], NOTEBOOKS_WRITE_REQUIRED);
-      const userId = req.user?.id;
+      const user = req.user;
+      const userId = user?.id;
       const artifactId = req.query.id;
 
-      if (!userId) {
+      if (!user || !userId) {
         return res.status(401).json({ error: 'Unauthorized' });
       }
 
@@ -140,20 +164,41 @@ const handler = baseApi({ requiredScopes: [ApiKeyScope.READ_NOTEBOOKS, ApiKeySco
         throw new BadRequestError('Invalid artifact ID');
       }
 
+      const unpublish = wantsUnpublish(req);
+      if (unpublish) assertApiKeyScope(req, [ApiKeyScope.ARTIFACTS_PUBLISH, ApiKeyScope.ADMIN], PUBLISH_REQUIRED);
+
       // Loaded on delete only, so the route's other methods do not pull in bundle storage.
       const { revokeAppAdapters } = await import('@bike4mind/server-utils/installedApps/installedAppAdapters');
-      const result = await artifactService.delete(
-        userId,
-        { id: artifactId, hardDelete: false },
-        {
-          db: {
-            artifacts: artifactRepository,
-          },
-          installedApps: revokeAppAdapters(),
+      const managePages = unpublish ? await import('@server/services/publish/managePublishedPages') : null;
+      try {
+        const result = await artifactService.delete(
+          userId,
+          { id: artifactId, hardDelete: false },
+          {
+            db: {
+              artifacts: artifactRepository,
+            },
+            installedApps: revokeAppAdapters(),
+            ...(managePages && {
+              livePages: {
+                unpublish: (id: string) =>
+                  managePages.unpublishArtifactPages({
+                    user,
+                    logger: req.logger,
+                    artifactId: id,
+                    credential: publicationCredential(req),
+                  }),
+              },
+            }),
+          }
+        );
+        return res.json(result);
+      } catch (error) {
+        if (managePages?.isManagePublishedPageError(error)) {
+          return res.status(error.statusCode).json(managePages.toLegacyErrorBody(error));
         }
-      );
-
-      return res.json(result);
+        throw error;
+      }
     })
   );
 

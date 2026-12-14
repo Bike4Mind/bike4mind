@@ -23,7 +23,7 @@ import {
   type PublishUser,
 } from '@server/services/publish';
 import { assertPublicationPublicLink, type PublicationCredential } from './organizationPolicy';
-import { mayManagePublication, type ControlledPublication } from './publicationControl';
+import { mayManagePublication, ownerLivePublicationsFilter, type ControlledPublication } from './publicationControl';
 import { consumePublishAction } from './publishRateLimit';
 import { enforceExposureCeiling, opensComments, pageAudience } from './exposureCeiling';
 import type { PublishedPageRecord } from './listPublishedPages';
@@ -472,4 +472,31 @@ export async function deletePublishedPage(input: DeletePublishedPageInput): Prom
   if (wasPublic) void invalidatePublishCdn(toCacheTarget(artifact), logger);
   // softDelete dropped the owner-only thumbnail record; drop its objects too. Never throws.
   await deletePublishThumbnails([publicId], logger);
+}
+
+export interface UnpublishArtifactPagesInput {
+  user: PublishUser;
+  logger: ManageLogger;
+  /** The library artifact's `id` (uuid), as stored in a page's `source.artifactId`. */
+  artifactId: string;
+  credential?: PublicationCredential;
+}
+
+/**
+ * Take down every live page the caller owns that was published from one library artifact. Each page
+ * goes through deletePublishedPage, so the per-page permission, exposure ceiling, CDN purge and
+ * thumbnail cleanup all still apply. Returns how many pages were taken down.
+ */
+export async function unpublishArtifactPages(input: UnpublishArtifactPagesInput): Promise<number> {
+  const { user, logger, artifactId, credential } = input;
+  const pages = await PublishedArtifact.find({
+    ...(await ownerLivePublicationsFilter(String(user.id))),
+    'source.artifactId': artifactId,
+  })
+    .select('publicId')
+    .lean<Array<{ publicId: string }>>();
+  for (const { publicId } of pages) {
+    await deletePublishedPage({ user, logger, publicId, credential });
+  }
+  return pages.length;
 }

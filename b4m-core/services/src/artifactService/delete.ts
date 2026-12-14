@@ -19,12 +19,18 @@ interface DeleteArtifactAdapters {
   };
   /** Retires other users' installs of the artifact, which hold copies of its content. */
   installedApps: RetireArtifactInstallsAdapters;
+  /**
+   * Given only when the caller asked to take the artifact's live pages down too. Runs after the
+   * permission check and before the soft delete, so a failure leaves the artifact in place to retry.
+   */
+  livePages?: { unpublish: (artifactId: string) => Promise<unknown> };
 }
 
 /**
  * Soft deletes an artifact (marks as deleted but keeps in database), then retires every install of
  * it (retireArtifactInstalls). If retiring fails, the delete is still committed and the error is
- * thrown; repeating the delete retries it before answering 404.
+ * thrown; repeating the delete retries it before answering 404. With `livePages`, the caller's live
+ * pages of the artifact are taken down first.
  */
 export const deleteArtifact = async (
   userId: string,
@@ -49,6 +55,8 @@ export const deleteArtifact = async (
   if (!canUserDeleteArtifact(userId, artifact)) {
     throw new UnauthorizedError('Delete access denied');
   }
+
+  if (adapters.livePages) await adapters.livePages.unpublish(artifact.id);
 
   // Perform soft delete
   const updateData: Parameters<IArtifactRepository['update']>[0] = {

@@ -1,0 +1,149 @@
+import { describe, it, expect, beforeAll, afterAll, afterEach, vi } from 'vitest';
+import mongoose from 'mongoose';
+import type { Request } from 'express';
+import type { MongoMemoryServer } from 'mongodb-memory-server';
+// createMongoServer is not exported from the package barrel / dist; deep-import the source.
+import {
+  createMongoServer,
+  MONGO_TEST_TIMEOUT_MS,
+} from '../../../../../packages/database/src/__test__/createMongoServer';
+import { Artifact, artifactRepository, PublishedArtifact } from '@bike4mind/database';
+import { artifactService } from '@bike4mind/services';
+
+vi.mock('@bike4mind/server-utils/services/publish/invalidatePublishCdn', async importOriginal => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  invalidatePublishCdn: vi.fn(async () => undefined),
+  invalidatePublishCdnMany: vi.fn(async () => undefined),
+}));
+vi.mock('@bike4mind/server-utils/utils/publishThumbnails', () => ({
+  deletePublishThumbnails: vi.fn(async () => undefined),
+}));
+
+import { unpublishArtifactPages } from '../publish/managePublishedPages';
+import { findAdmittedViewerArtifact } from '../publish/findAdmittedViewerArtifact';
+
+vi.setConfig({ testTimeout: MONGO_TEST_TIMEOUT_MS, hookTimeout: MONGO_TEST_TIMEOUT_MS });
+
+/**
+ * DELETE /api/artifacts/[id] with and without `unpublish`, against a real database: the artifact
+ * delete takes down the caller's live pages of that artifact, and only those, and the viewer path
+ * stops resolving (which /p/... answers as a 404). Consumes the built dist, so
+ * `pnpm turbo:core:build` must be current.
+ */
+
+const OWNER = 'owner-1';
+const OTHER = 'someone-else';
+const ARTIFACT_ID = 'artifact-to-delete';
+const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() };
+
+let mongoServer: MongoMemoryServer;
+
+beforeAll(async () => {
+  mongoServer = await createMongoServer();
+  await mongoose.connect(mongoServer.getUri());
+});
+
+afterAll(async () => {
+  await mongoose.disconnect();
+  await mongoServer?.stop();
+});
+
+afterEach(async () => {
+  await Promise.all([Artifact.deleteMany({}), PublishedArtifact.deleteMany({})]);
+});
+
+let seq = 0;
+const publish = (artifactId: string, ownerId = OWNER) => {
+  seq += 1;
+  return PublishedArtifact.create({
+    publicId: `pub-${seq}`,
+    tier: 'user',
+    scopeId: ownerId,
+    slug: `page-${seq}`,
+    title: artifactId,
+    ownerId,
+    visibility: 'public',
+    source: { kind: 'bundle', artifactId },
+    publishedAt: new Date(),
+  });
+};
+
+const seedArtifact = () =>
+  Artifact.collection.insertOne({
+    _id: new mongoose.Types.ObjectId(),
+    id: ARTIFACT_ID,
+    userId: OWNER,
+    type: 'html',
+    title: 'Pricing page',
+    tags: [],
+    createdAt: new Date(),
+    updatedAt: new Date(),
+  });
+
+// Installs and their S3 bundles are out of scope here: this suite seeds none.
+const noInstalls = {
+  db: {
+    installedApps: {
+      transitionStatus: async () => undefined,
+      hasLivePin: async () => false,
+      pruneRevoked: async () => 0,
+    },
+    installedAppBundles: { listSourcesByArtifact: async () => ({ sources: [], nextAfterId: null }) },
+  },
+  storage: {},
+} as unknown as Parameters<typeof artifactService.delete>[2]['installedApps'];
+
+const deleteArtifact = (unpublish: boolean) =>
+  artifactService.delete(
+    OWNER,
+    { id: ARTIFACT_ID, hardDelete: false },
+    {
+      db: { artifacts: artifactRepository },
+      installedApps: noInstalls,
+      ...(unpublish && {
+        livePages: {
+          unpublish: (artifactId: string) =>
+            unpublishArtifactPages({ user: { id: OWNER } as never, logger, artifactId }),
+        },
+      }),
+    }
+  );
+
+const viewerPath = (page: { scopeId: string; slug: string }) => `/p/u/${page.scopeId}/${page.slug}`;
+const resolvesOnViewer = async (page: { scopeId: string; slug: string }) =>
+  (await findAdmittedViewerArtifact(
+    { headers: {}, cookies: {} } as unknown as Request,
+    viewerPath(page),
+    undefined
+  )) !== null;
+
+describe('deleting an artifact with its live pages', () => {
+  it('takes down every live page the owner published from it, and nothing else', async () => {
+    await seedArtifact();
+    const [first, second, othersCopy, unrelated] = [
+      await publish(ARTIFACT_ID),
+      await publish(ARTIFACT_ID),
+      await publish(ARTIFACT_ID, OTHER),
+      await publish('another-artifact'),
+    ];
+    expect(await resolvesOnViewer(first)).toBe(true);
+
+    await deleteArtifact(true);
+
+    expect(await resolvesOnViewer(first)).toBe(false);
+    expect(await resolvesOnViewer(second)).toBe(false);
+    expect(await resolvesOnViewer(othersCopy)).toBe(true);
+    expect(await resolvesOnViewer(unrelated)).toBe(true);
+    expect((await Artifact.collection.findOne({ id: ARTIFACT_ID }))?.deletedAt).toBeInstanceOf(Date);
+  });
+
+  it('leaves the live page up when unpublish is off', async () => {
+    await seedArtifact();
+    const page = await publish(ARTIFACT_ID);
+
+    await deleteArtifact(false);
+
+    expect(await resolvesOnViewer(page)).toBe(true);
+    expect((await Artifact.collection.findOne({ id: ARTIFACT_ID }))?.deletedAt).toBeInstanceOf(Date);
+  });
+});

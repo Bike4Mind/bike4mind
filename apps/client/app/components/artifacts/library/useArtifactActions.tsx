@@ -1,0 +1,232 @@
+import React, { useCallback, useRef, useState } from 'react';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { toast } from 'sonner';
+import type { ArtifactType } from '@bike4mind/common';
+import { api } from '@client/app/contexts/ApiContext';
+import { useUser } from '@client/app/contexts/UserContext';
+import { useSelectedAccount } from '@client/app/components/Credits/AccountSelector';
+import { usePublishShare } from '@client/app/hooks/usePublishShare';
+import { buildArtifactPublishWiring, deletePublishedArtifact } from '@client/app/utils/publishApi';
+import { ArtifactDeleteDialog } from './ArtifactDeleteDialog';
+import { ArtifactRenameDialog } from './ArtifactRenameDialog';
+import { ArtifactUnpublishDialog } from './ArtifactUnpublishDialog';
+import {
+  ArtifactManageAccessModal,
+  apiErrorMessage,
+  fetchArtifactLivePages,
+  useInvalidateArtifactLiveState,
+} from './ArtifactManageAccessModal';
+import { downloadArtifactFile } from './artifactLibraryFormat';
+import { openInNewTab } from '@client/app/utils/externalLinks';
+
+/** What the actions need to know about one artifact; the list row and the detail page both build it. */
+export type ArtifactActionTarget = {
+  id: string;
+  title: string;
+  type: ArtifactType;
+  versionCount: number;
+  /** The newest live page, or null when the artifact is not published. */
+  live: { url: string; viewCount: number } | null;
+  /** The current version's body when the caller already has it; fetched on demand otherwise. */
+  content?: string;
+};
+
+type PendingDialog =
+  | { kind: 'delete'; target: ArtifactActionTarget }
+  | { kind: 'unpublish'; target: ArtifactActionTarget }
+  | { kind: 'rename'; target: ArtifactActionTarget }
+  | null;
+
+export const displayTitle = (title: string | undefined) => title || 'Untitled artifact';
+export const absoluteLiveUrl = (relativeUrl: string) => `${window.location.origin}${relativeUrl}`;
+
+async function fetchArtifactContent(target: ArtifactActionTarget): Promise<string> {
+  if (target.content !== undefined) return target.content;
+  const { data } = await api.get<{ content?: { content?: string } }>(
+    `/api/artifacts/${encodeURIComponent(target.id)}?includeContent=true`
+  );
+  return data.content?.content ?? '';
+}
+
+/** Takes down every live page the caller published from this artifact, so the row stops reading as live. */
+async function unpublishAllPages(artifactId: string): Promise<void> {
+  const pages = await fetchArtifactLivePages(artifactId);
+  for (const page of pages) await deletePublishedArtifact(page.publicId);
+}
+
+export type UseArtifactActionsOptions = {
+  /** Runs after a delete lands, e.g. to leave the deleted artifact's page. */
+  onDeleted?: (target: ArtifactActionTarget) => void;
+};
+
+/**
+ * Every action on a library artifact, shared by the /artifacts list and the /artifacts/$id page:
+ * publish (the existing PublishShareModal), manage access, copy and open the live link, unpublish,
+ * rename, download and delete. Render `dialogs` once; the handlers open them.
+ */
+export function useArtifactActions({ onDeleted }: UseArtifactActionsOptions = {}) {
+  const queryClient = useQueryClient();
+  const invalidateLiveState = useInvalidateArtifactLiveState();
+  const currentUser = useUser(state => state.currentUser);
+  const selectedAccount = useSelectedAccount(state => state.selectedAccount);
+  const activeOrg = selectedAccount && !selectedAccount.personal ? selectedAccount : null;
+  // Same rule as ArtifactGallery: offer Team only for the org the server will accept.
+  const teamOrg = activeOrg && String(activeOrg.id) === String(currentUser?.organizationId) ? activeOrg : null;
+  const { publishAndShare, modal: publishShareModal } = usePublishShare();
+  const [dialog, setDialog] = useState<PendingDialog>(null);
+  const [manageAccessId, setManageAccessId] = useState<string | null>(null);
+  const publishingRef = useRef(false);
+
+  const refreshArtifact = useCallback(
+    (artifactId: string) =>
+      Promise.all([
+        invalidateLiveState(artifactId),
+        queryClient.invalidateQueries({ queryKey: ['artifact', artifactId] }),
+      ]),
+    [invalidateLiveState, queryClient]
+  );
+
+  const publish = useCallback(
+    async (target: ArtifactActionTarget) => {
+      if (!currentUser?.id) {
+        toast.error('You must be signed in to publish');
+        return;
+      }
+      if (publishingRef.current) return;
+      publishingRef.current = true;
+      try {
+        const content = await fetchArtifactContent(target);
+        if (!content) {
+          toast.error('This artifact has no content to publish');
+          return;
+        }
+        const wiring = buildArtifactPublishWiring({
+          artifactId: target.id,
+          type: target.type,
+          content,
+          title: target.title,
+          userId: String(currentUser.id),
+          orgId: teamOrg?.id,
+        });
+        publishAndShare({
+          title: target.title || 'Shared artifact',
+          ...(teamOrg ? { orgOption: { label: 'Team', hint: `Members of ${teamOrg.name}` } } : {}),
+          ...wiring,
+          publish: async (visibility, opts) => {
+            const result = await wiring.publish(visibility, opts);
+            void refreshArtifact(target.id);
+            return result;
+          },
+        });
+      } catch (err) {
+        toast.error(apiErrorMessage(err, 'Could not load this artifact to publish'));
+      } finally {
+        publishingRef.current = false;
+      }
+    },
+    [currentUser, teamOrg, publishAndShare, refreshArtifact]
+  );
+
+  const copyLiveLink = useCallback(async (target: ArtifactActionTarget) => {
+    if (!target.live) return;
+    try {
+      await navigator.clipboard.writeText(absoluteLiveUrl(target.live.url));
+      toast.success('Link copied');
+    } catch {
+      toast.error('Could not copy the link');
+    }
+  }, []);
+
+  const openLivePage = useCallback((target: ArtifactActionTarget) => {
+    if (target.live) openInNewTab(absoluteLiveUrl(target.live.url));
+  }, []);
+
+  const download = useCallback(async (target: ArtifactActionTarget) => {
+    try {
+      const content = await fetchArtifactContent(target);
+      downloadArtifactFile({ title: target.title, type: target.type, content });
+    } catch (err) {
+      toast.error(apiErrorMessage(err, 'Could not download this artifact'));
+    }
+  }, []);
+
+  const unpublishMutation = useMutation({
+    mutationFn: (target: ArtifactActionTarget) => unpublishAllPages(target.id),
+    onSuccess: (_data, target) => {
+      toast.success('Unpublished. The live link no longer works.');
+      setDialog(null);
+      void refreshArtifact(target.id);
+    },
+    onError: (err: unknown) => toast.error(apiErrorMessage(err, 'Could not unpublish')),
+  });
+
+  const deleteMutation = useMutation({
+    mutationFn: ({ target, unpublish }: { target: ArtifactActionTarget; unpublish: boolean }) =>
+      api.delete(`/api/artifacts/${encodeURIComponent(target.id)}`, { data: { unpublish } }),
+    onSuccess: (_data, { target }) => {
+      toast.success(`Deleted "${displayTitle(target.title)}"`);
+      setDialog(null);
+      void invalidateLiveState(target.id);
+      queryClient.removeQueries({ queryKey: ['artifact', target.id] });
+      onDeleted?.(target);
+    },
+    onError: (err: unknown) => toast.error(apiErrorMessage(err, 'Could not delete this artifact')),
+  });
+
+  const renameMutation = useMutation({
+    mutationFn: ({ target, title }: { target: ArtifactActionTarget; title: string }) =>
+      api.put(`/api/artifacts/${encodeURIComponent(target.id)}`, { title }),
+    onSuccess: (_data, { target }) => {
+      toast.success('Renamed');
+      setDialog(null);
+      void refreshArtifact(target.id);
+    },
+    onError: (err: unknown) => toast.error(apiErrorMessage(err, 'Could not rename this artifact')),
+  });
+
+  const closeDialog = () => setDialog(null);
+
+  const dialogs = (
+    <>
+      {publishShareModal}
+      <ArtifactManageAccessModal artifactId={manageAccessId} onClose={() => setManageAccessId(null)} />
+      <ArtifactDeleteDialog
+        open={dialog?.kind === 'delete'}
+        title={displayTitle(dialog?.target.title)}
+        versionCount={dialog?.target.versionCount ?? 1}
+        liveViewCount={dialog?.target.live ? dialog.target.live.viewCount : null}
+        pending={deleteMutation.isPending}
+        onCancel={closeDialog}
+        onConfirm={({ unpublish }) => dialog && deleteMutation.mutate({ target: dialog.target, unpublish })}
+      />
+      <ArtifactUnpublishDialog
+        open={dialog?.kind === 'unpublish'}
+        title={displayTitle(dialog?.target.title)}
+        pending={unpublishMutation.isPending}
+        onCancel={closeDialog}
+        onConfirm={() => dialog && unpublishMutation.mutate(dialog.target)}
+      />
+      <ArtifactRenameDialog
+        open={dialog?.kind === 'rename'}
+        currentTitle={dialog?.target.title ?? ''}
+        pending={renameMutation.isPending}
+        onCancel={closeDialog}
+        onSave={title => dialog && renameMutation.mutate({ target: dialog.target, title })}
+      />
+    </>
+  );
+
+  return {
+    publish,
+    copyLiveLink,
+    openLivePage,
+    download,
+    manageAccess: (target: ArtifactActionTarget) => setManageAccessId(target.id),
+    requestUnpublish: (target: ArtifactActionTarget) => setDialog({ kind: 'unpublish', target }),
+    requestDelete: (target: ArtifactActionTarget) => setDialog({ kind: 'delete', target }),
+    requestRename: (target: ArtifactActionTarget) => setDialog({ kind: 'rename', target }),
+    dialogs,
+  };
+}
+
+export type ArtifactActions = ReturnType<typeof useArtifactActions>;
