@@ -356,6 +356,83 @@ steps would move inside (`sandboxRouting.ts` `proxyDeferral`):
   attempt offers no move to the background, since a run in the background has no point at which to
   fall back. The run outside keeps the move offer.
 
+### 4.10 Package installs inside the sandbox (step 10)
+
+Issue #10330. Moves the npm-family part of the `store-outside-roots` deferral (4.9) onto the proxy
+route. Same `sandboxNetwork` preference, no new setting, no new prompt, no change to which calls
+ask: the decision is made exactly as for the network route today (5), only the run changes.
+
+**Scope (v1):** `pnpm install|i|add|ci|install-test|it|dlx`, `pnpx`, `npm install|i|add|ci|install-test|it|exec`
+and `npx`, run by `bash_execute`. These are most of the installs in the Canary approval log (pnpm
+and npx; yarn, bun, pip and uv together are under 5% of install calls). Everything else in
+`STORE_SUBCOMMANDS` keeps the `store-outside-roots` deferral: yarn and bun next if Canary shows the
+fallback rate is low, and pip, pipx, uv, poetry, cargo and go later, because their targets hold
+programs or environments (`~/.cargo/bin`, `GOBIN`, pipx and poetry environments) rather than a cache.
+`bash_background` keeps routing outside (4.9: no point at which to fall back).
+
+**What becomes writable.** For each npm-family part, `installWrites` in `sandboxRouting.ts` reads
+the places from the manager's own variables, else the macOS default, as `packageStorePaths` does
+today:
+
+| Manager | Writable folders |
+|---|---|
+| pnpm, pnpx, `pnpm dlx` | store: `npm_config_store_dir`, else `$PNPM_HOME/store`, else `~/Library/pnpm/store`; metadata and dlx cache: `npm_config_cache_dir`, else `~/Library/Caches/pnpm` |
+| npm, npx, `npm exec` | cache (holds `_cacache`, `_npx`, `_logs`): `npm_config_cache`, else `~/.npm` |
+
+- The full profile gains one `(allow file-write* (subpath ...))` per folder, beside the writable
+  roots and before the protected-place denials, so a protected place inside a store would still be
+  denied (Seatbelt: last match wins). Reads are unchanged: home is already readable.
+- **Settings stay read-only.** Only those folders are granted. `~/.npmrc`, `$npm_config_userconfig`,
+  `~/Library/Preferences/pnpm/rc`, `$PNPM_HOME` itself (global bin and pnpm's own copies) and the
+  corepack cache (it holds the pnpm binary that later runs outside) are not, and neither is a project
+  `.npmrc` used to pick a folder: a store moved only by an `.npmrc` is not seen, so the manager
+  writes elsewhere, is denied, and falls back (below).
+- **A folder is granted only when it is safe to grant.** Resolved with `realpath` (Seatbelt matches
+  real paths). It must already exist (the main process creates nothing), be at least three levels
+  deep, and must not be or contain home, `~/Library`, `~/Library/Caches`, `~/Library/Application Support`,
+  `~/Library/Preferences`, `~/.cache`, `~/.config`, `~/.local`, a settings file above, a protected
+  place, Desktop's data folder or a root's git hooks or config, nor lie inside a protected place.
+  Otherwise the call keeps the outside route with `proxyDeferred: 'store-unsafe'`.
+- **Global installs** (`-g`, `--global`, `--location=global`) keep the outside route with
+  `proxyDeferred: 'global-install'`: they write the global prefix and its bin folder.
+- **What this grants:** a lifecycle script or `npx` package running inside can write the roots (as
+  today), temp, and these store folders, and nothing else in home: not shell startup files,
+  `~/.ssh`, LaunchAgents or other projects' trees. The store is shared, so a script can change a
+  cached package another project later links; today the same script runs outside with no limit.
+
+**Hosts.** No change to the default list (4.3). npm-family installs use `registry.npmjs.org`
+and `registry.yarnpkg.com`; git and tarball dependencies use the GitHub hosts already listed.
+Private registries come from the user or project list (Settings > Approvals > "Sandbox network").
+Hosts that postinstall scripts download from (`nodejs.org` for node-gyp headers, browser and
+binary CDNs) are not added: they are refused and the call falls back, and the log names them, so
+Canary data decides whether any is worth a default.
+
+**Fallback.** `proxiedRunFallback` (4.9) applies unchanged, plus two install rules, because an
+install script often ignores a failed download or write and still exits 0:
+
+- an install part whose run exits 0 falls back when any connection was refused (`refused`), or
+  when the sandbox denied a write that stops a command (`sandbox-denied`; denials under the
+  harmless folders, such as `~/.local/state`, do not count);
+- the profile cannot be built with the store grants (a folder vanished between decision and
+  launch) falls back as `launch-failed`.
+
+The run outside is the one the call would have had without this step (outside, protected-locations
+profile), with no card and no failure note from the first attempt. Installs are close to idempotent,
+so the second run mostly reuses what the first fetched. **Containment caveat:** while fallback
+exists, a hostile script can provoke the run outside by failing on purpose. This step contains
+ordinary install code and gives Canary the fallback rate by reason; ending fallback for installs is
+a later decision on that data, as for the rest of 4.9.
+
+**Logged** (append-only fields, approval log only, no new file):
+
+- decision line: `sandboxRoute: 'proxy'` (as today) and `proxyWrites`, the granted folders in
+  `~/` form; or `proxyDeferred: 'store-unsafe' | 'global-install' | 'store-outside-roots'` when the
+  install keeps the outside route;
+- `proxy-run` line (4.9): `networkHosts` with refused hosts, and `proxyFallback` with its reason.
+  The connection log (4.8) is unchanged.
+- Canary measures per 100 shell calls: sandbox-escape asks, cards, failed shell calls, and
+  fallbacks by reason, with the preference on versus off.
+
 ## 5. Fit with the approval redesign
 
 - **Policy (#8929 decision record).** In Approve for me, these ask:
@@ -475,3 +552,6 @@ Each step is its own PR. Steps 1 to 3 change nothing a user sees.
 8. **Agent-socket route (only if needed):** shipped only if step 7 shows ssh remotes the rewrite
    cannot cover (4.5).
 9. **Linux launcher (separate issue):** bubblewrap and the socket bridge (section 8).
+10. **Package installs inside (#10330):** pnpm, npm and npx run under the full profile with the
+    proxy and their store folders writable (4.10). Darwin exec tests: a store write works, a
+    lifecycle-script write outside the roots and stores is refused, a refused host falls back.
