@@ -1249,6 +1249,8 @@ class QuestRepository extends BaseRepository<IChatHistoryItemDocument> implement
   /**
    * One row per exchange of a browser-to-provider realtime call, keyed like upsertVoiceTranscriptTurn.
    * A reply-less turn is written 'stopped', never 'running', which the quest timeout sweep would fail.
+   * The sessionId_realtimeVoiceTurn index keeps the key unique; of two first writes, the one that
+   * loses the insert updates the winner's row.
    */
   async upsertRealtimeVoiceTurn(
     sessionId: string,
@@ -1256,20 +1258,27 @@ class QuestRepository extends BaseRepository<IChatHistoryItemDocument> implement
     ownerUserId: string,
     turn: { prompt: string; reply: string }
   ) {
-    return this.model.findOneAndUpdate(
-      { sessionId, conversationItemId: turnId, 'promptMeta.session.userId': ownerUserId },
-      {
-        $set: {
-          type: 'message',
-          prompt: turn.prompt,
-          replies: turn.reply ? [turn.reply] : [],
-          status: turn.reply ? 'done' : 'stopped',
-          'promptMeta.session.inputMode': 'voice',
+    const upsert = () =>
+      this.model.findOneAndUpdate(
+        { sessionId, conversationItemId: turnId, 'promptMeta.session.userId': ownerUserId },
+        {
+          $set: {
+            type: 'message',
+            prompt: turn.prompt,
+            replies: turn.reply ? [turn.reply] : [],
+            status: turn.reply ? 'done' : 'stopped',
+            'promptMeta.session.inputMode': 'voice',
+          },
+          $setOnInsert: { timestamp: new Date(), 'promptMeta.session.id': sessionId },
         },
-        $setOnInsert: { timestamp: new Date(), 'promptMeta.session.id': sessionId },
-      },
-      { upsert: true, new: true, runValidators: true }
-    );
+        { upsert: true, new: true, runValidators: true }
+      );
+    try {
+      return await upsert();
+    } catch (err) {
+      if ((err as { code?: number }).code !== 11000) throw err;
+      return upsert();
+    }
   }
 
   // Flag a quest as stopped so an in-flight ChatCompletionProcess cancellation
@@ -2156,6 +2165,17 @@ function initializeQuestModel() {
     ChatHistoryItemSchema.index(
       { sessionId: 1, 'pendingAction.ts': -1 },
       { name: 'sessionId_pendingActionTs', partialFilterExpression: { 'pendingAction.ts': { $exists: true } } }
+    );
+
+    // One row per realtime voice call exchange (upsertRealtimeVoiceTurn). Partial, so it holds only
+    // those rows. Pre-built by 20261214093223_ensure-quest-realtime-voice-turn-index.
+    ChatHistoryItemSchema.index(
+      { sessionId: 1, conversationItemId: 1, 'promptMeta.session.userId': 1 },
+      {
+        name: 'sessionId_realtimeVoiceTurn',
+        unique: true,
+        partialFilterExpression: { 'promptMeta.session.inputMode': 'voice' },
+      }
     );
   } catch (error) {
     // Plugin already applied, ignore error

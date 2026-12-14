@@ -46,6 +46,28 @@ describe('questRepository.upsertRealtimeVoiceTurn', () => {
     expect(rows.map(r => r.prompt).sort()).toEqual(['mine', 'theirs']);
   });
 
+  it('refuses a second row for the same turn, and keeps one row when two first writes race', async () => {
+    await Quest.createIndexes();
+    const turn = {
+      sessionId: 's1',
+      conversationItemId: 'turn-1',
+      type: 'message',
+      prompt: 'Hi',
+      timestamp: new Date(),
+      promptMeta: { session: { id: 's1', userId: 'u1', inputMode: 'voice' } },
+    };
+    await Quest.create(turn);
+    await expect(Quest.create(turn)).rejects.toMatchObject({ code: 11000 });
+    await Quest.deleteMany({});
+
+    await Promise.all(
+      ['Hi', 'Hi there', 'Hi there!'].map(prompt =>
+        questRepository.upsertRealtimeVoiceTurn('s1', 'turn-2', 'u1', { prompt, reply: '' })
+      )
+    );
+    expect(await Quest.countDocuments({ sessionId: 's1', conversationItemId: 'turn-2' })).toBe(1);
+  });
+
   it('persists the voice input mode with the session binding', async () => {
     await questRepository.upsertRealtimeVoiceTurn('s1', 'turn-1', 'u1', { prompt: 'Hi', reply: 'Hello' });
 
