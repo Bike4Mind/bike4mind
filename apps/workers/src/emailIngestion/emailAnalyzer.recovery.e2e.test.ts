@@ -441,6 +441,29 @@ it('projects a saved analysis after new inference has been disabled', async () =
   expect(await countEvents()).toBe(1);
 });
 
+it.each(['EnableEmailAnalysis', 'EnableEmailTriage'] as const)(
+  'projects a saved triage result after %s is turned off',
+  async setting => {
+    const projectionError = new Error('Projection temporarily unavailable');
+    vi.spyOn(attempts, 'projectTriage').mockRejectedValueOnce(projectionError);
+    await expect(run()).rejects.toBe(projectionError);
+    expect(await attempts.get(emailId, 'triage')).toMatchObject({
+      state: 'outcome_known',
+      accounting: 'recorded',
+      projected: false,
+    });
+    expect(await EmailTriageItemModel.countDocuments({ emailId })).toBe(0);
+
+    settings[setting] = false;
+    await run();
+
+    expect(stages()).toEqual([2000, 1200]);
+    expect(await countEvents()).toBe(2);
+    expect(await EmailTriageItemModel.countDocuments({ emailId })).toBe(1);
+    expect((await attempts.get(emailId, 'triage'))?.state).toBe('completed');
+  }
+);
+
 it('does not introduce new triage spending for an already-analyzed legacy email', async () => {
   await IngestedEmailModel.updateOne({ _id: emailId }, { $set: { aiAnalysis: analysis } }, { runValidators: true });
   await run();

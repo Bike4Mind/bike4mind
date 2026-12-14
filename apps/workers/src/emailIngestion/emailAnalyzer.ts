@@ -376,7 +376,10 @@ export const dispatch: SQSHandler = dispatchWithLogger(async (event: SQSEvent, c
     if (!currentAnalysis.projected) await attempts.projectAnalysis(emailId, analysis);
     await attempts.retire(emailId, 'analysis');
   }
-  if (!enabled || !(await adminSettingsRepository.getSettingsValue('EnableEmailTriage'))) return;
+  if (!enabled || !(await adminSettingsRepository.getSettingsValue('EnableEmailTriage'))) {
+    // Finish projecting a durable outcome even when new triage inference is disabled.
+    if ((await receipt('triage'))?.state !== 'outcome_known') return;
+  }
   if (await emailTriageItemRepository.existsForEmail(emailId)) {
     const saved = await attempts.get(emailId, 'triage');
     if (saved?.state === 'outcome_known') {
