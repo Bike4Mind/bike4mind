@@ -46,8 +46,16 @@ characters or fewer, no `confirm` input (confirmation is a `needs_confirmation` 
 | `jobs` (always on) | `wait_for_job`, `stop_job` | none |
 | `lakes` | `list_lakes`, `search_lakes` | `datalake:read`, `datalake:query` |
 | `notebooks` | `search_notebooks`, `read_notebook`, `list_artifacts`, `get_artifact` | `notebooks:read` |
+| `skills` | `list_skills`, `get_skill`, `update_skill`, `submit_skill_version` | `skills:write` |
 
-All four are in the default set. `search_lakes` and `search_notebooks` with a query spend credits.
+All five are in the default set. `search_lakes` and `search_notebooks` with a query spend credits.
+
+`skills:write` is opt-in on an MCP key (`MCP_OPT_IN_API_KEY_SCOPES`): the skill routes accept no narrower scope, and
+`submit_skill_version` sends a version to the Skill Market's scan and review, after which everyone the listing reaches
+sees it. A first listing is published from the app; the toolset only submits new versions of an existing one. The
+key's exposure ceiling applies on the server (apps/client/server/skills/exposureCeiling.ts): a skill shared or listed
+beyond it answers 403 `exposure_ceiling_exceeded`, which `update_skill` and `submit_skill_version` report with the
+ceiling and the audience. Nothing is held for confirmation.
 
 A tool's `stdioAliases` are former names registered only when `kind` is `stdio`, with a "Deprecated: use <name>."
 description, so configs written for the old CLI server keep working: `search_notebooks` carries `list_notebooks` and

@@ -24,6 +24,11 @@ vi.mock('@bike4mind/database/models/ai/SkillModel', () => ({
   },
 }));
 
+vi.mock('@bike4mind/database/models/ai/SkillListingModel', () => ({
+  CLOSED_LISTING_STATUSES: ['delisted', 'withdrawn'],
+  SkillListing: { find: () => ({ lean: async () => [] }) },
+}));
+
 const mockFindIdsAdministeredBy = vi.fn();
 vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', () => ({
   organizationRepository: { findIdsAdministeredBy: (...a: unknown[]) => mockFindIdsAdministeredBy(...a) },
@@ -72,6 +77,36 @@ describe('/api/skills POST — scope creation', () => {
     const doc = mockCreate.mock.calls[0][0];
     expect(doc.organizationId).toBe(ORG);
     expect(doc.userId).toBeUndefined();
+  });
+
+  it('refuses an org-scoped skill from an API key whose exposure ceiling is private, and admits a wider one', async () => {
+    const asKey = (ceiling: 'private' | 'organization' | 'public' | undefined, scope?: Record<string, unknown>) => {
+      const reqRes = makeReqRes({ ...baseBody, ...(scope && { scope }) });
+      (reqRes.req as unknown as { apiKeyInfo: unknown }).apiKeyInfo = { keyId: 'key-1', exposureCeiling: ceiling };
+      return reqRes;
+    };
+    const refused = asKey('private', { organizationId: ORG });
+    const error = await (handler(refused.req, refused.res) as Promise<unknown>).then(
+      () => null,
+      (e: unknown) => e
+    );
+    expect(error).toBeInstanceOf(ForbiddenError);
+    expect((error as ForbiddenError).additionalInfo).toEqual({
+      errorCode: 'exposure_ceiling_exceeded',
+      exposure_ceiling: 'private',
+      audience: 'organization',
+    });
+    expect(mockCreate).not.toHaveBeenCalled();
+
+    for (const ceiling of ['organization', 'public', undefined] as const) {
+      const { req, res } = asKey(ceiling, { organizationId: ORG });
+      await handler(req, res);
+      expect(res._getStatusCode()).toBe(201);
+    }
+    // A skill of the caller's own is private, so any ceiling admits it.
+    const own = asKey('private');
+    await handler(own.req, own.res);
+    expect(own.res._getStatusCode()).toBe(201);
   });
 
   it('rejects org-scoped creation when verifyOrgPermission throws', async () => {

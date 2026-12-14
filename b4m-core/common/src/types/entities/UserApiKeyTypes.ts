@@ -313,10 +313,18 @@ export const MCP_API_KEY_SCOPES: readonly ApiKeyScope[] = [
   ApiKeyScope.FUNCTIONS_AUTHOR,
   ApiKeyScope.AI_CHAT,
   ApiKeyScope.AI_GENERATE,
+  ApiKeyScope.SKILLS_WRITE,
 ];
 
-/** MCP scopes that spend credits, so the mint form leaves them unchecked until the minter opts in. */
-export const MCP_OPT_IN_API_KEY_SCOPES: readonly ApiKeyScope[] = [ApiKeyScope.AI_CHAT, ApiKeyScope.AI_GENERATE];
+/**
+ * MCP scopes the mint form leaves unchecked, and a connector grant leaves out, until the minter opts in: `ai:*`
+ * spends credits and `skills:write` submits Skill Market versions that other people see.
+ */
+export const MCP_OPT_IN_API_KEY_SCOPES: readonly ApiKeyScope[] = [
+  ApiKeyScope.AI_CHAT,
+  ApiKeyScope.AI_GENERATE,
+  ApiKeyScope.SKILLS_WRITE,
+];
 
 /** Scopes an MCP key must never hold. Documents intent and is asserted disjoint from {@link MCP_API_KEY_SCOPES}. */
 export const MCP_FORBIDDEN_API_KEY_SCOPES: readonly ApiKeyScope[] = [
