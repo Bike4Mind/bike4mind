@@ -2332,9 +2332,10 @@ export class ChatService {
   }
 
   /**
-   * The installed skills' folders this session may read without asking. Keyed on the same root as
-   * the skills the model is offered, so it reads exactly those; a folder that is a link to
-   * somewhere broad or protected is left out (isNarrowReadOnlyRoot).
+   * The installed skills' folders this session may read without asking: those of the skills the
+   * model is offered, plus the user's Codex skill folders, which it is not offered
+   * (SkillCatalog.readableDirectories). A folder that is a link to somewhere broad or protected is
+   * left out (isNarrowReadOnlyRoot).
    */
   private async skillFolders(projectRoot: string | null): Promise<readonly string[]> {
     const folders = (await this.deps.skills?.readableDirectories(projectRoot)) ?? [];
