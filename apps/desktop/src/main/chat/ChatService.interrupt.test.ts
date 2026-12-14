@@ -84,6 +84,7 @@ describe('ChatService interrupting a running tool', () => {
     click: async () => 'Add',
     scroll: async () => 'Add',
     fill: async () => 'filled',
+    setFiles: async () => undefined,
     press: async () => undefined,
     screenshot: async () => Buffer.from([137, 80, 78, 71]),
     evaluate: async () => null,
