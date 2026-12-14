@@ -696,7 +696,8 @@ export const formatPrecision = (row: ShadowDetectionSummaryRow): { value: string
 
 /**
  * Graded and precision count only admin verdicts on records that would have acted, with every record
- * of a review-only detector counted as if it would have (see shadowDetectionRepository.summarize);
+ * of a review-only detector, or of one measured with no action (MEASURED_NO_ACTION_SHADOW_DETECTORS),
+ * counted as if it would have (see shadowDetectionRepository.summarize);
  * `noAction` rows are listed only, and automation verdicts are counted apart.
  */
 const SummaryStrip: React.FC<{ row: ShadowDetectionSummaryRow }> = ({ row }) => {

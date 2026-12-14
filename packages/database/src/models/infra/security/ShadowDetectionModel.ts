@@ -14,6 +14,7 @@ import {
   completionSynchronyEvidenceSchema,
   type CompletionSynchronyEvidence,
   REVIEW_ONLY_COMPLETION_DETECTORS,
+  MEASURED_NO_ACTION_SHADOW_DETECTORS,
   isReviewOnlyCompletionDetector,
   type CompletionSequenceEvidence,
   SHADOW_DETECTION_VERDICTS,
@@ -272,6 +273,11 @@ export type AccountStatusVerdictInput = {
 
 /** Signups read per burst IP when listing peers; enough for every row sharing it to fill its limit. */
 const BURST_PEER_SCAN = 200;
+/** Detectors whose `wouldAction: 'none'` records still count their verdicts in summarize(). */
+const VERDICT_COUNTED_NO_ACTION_DETECTORS: string[] = [
+  ...REVIEW_ONLY_COMPLETION_DETECTORS,
+  ...MEASURED_NO_ACTION_SHADOW_DETECTORS,
+];
 
 type AccountContextDoc = {
   _id: Types.ObjectId;
@@ -1107,7 +1113,11 @@ class ShadowDetectionRepository {
     return ids.map(userId => ({ userId, name: nameOf.get(userId) ?? null }));
   }
 
-  private async findBurstPeers(items: ShadowDetectionItem[]): Promise<ShadowDetectionBurstPeers[]> {
+  /**
+   * For each signupNetworkBurst detection with an IP, the other accounts that signed up from that IP in
+   * its window. The detection stores only the signup that tripped it, so its peers are read here.
+   */
+  async findBurstPeers(items: ShadowDetectionItem[]): Promise<ShadowDetectionBurstPeers[]> {
     const windowOf = (item: ShadowDetectionItem) => ({
       from: new Date(item.detectedAt.getTime() - (item.windowMinutes ?? 0) * 60_000),
       to: item.detectedAt,
@@ -1152,7 +1162,8 @@ class ShadowDetectionRepository {
    * only for records that would have acted. A `wouldAction: 'none'` record counts in `recorded` and
    * `noAction` only, so agreeing with it never moves precision. Review-only detectors are the
    * exception: every record they write is `wouldAction: 'none'`, so their verdicts count as graded and
-   * measure review yield. A record whose latest verdict is the automation grader's counts in
+   * measure review yield, and so are the detectors measured with no action
+   * (MEASURED_NO_ACTION_SHADOW_DETECTORS), whose grades count toward the bars. A record whose latest verdict is the automation grader's counts in
    * `automated` only, so the verdict counts stay human.
    */
   async summarize(): Promise<ShadowDetectionSummaryRow[]> {
@@ -1175,7 +1186,7 @@ class ShadowDetectionRepository {
             noAction: {
               $and: [
                 { $eq: ['$wouldAction', 'none'] },
-                { $not: [{ $in: ['$detector', [...REVIEW_ONLY_COMPLETION_DETECTORS]] }] },
+                { $not: [{ $in: ['$detector', VERDICT_COUNTED_NO_ACTION_DETECTORS] }] },
               ],
             },
             automated: { $and: [{ $ne: [{ $ifNull: ['$verdict', null] }, null] }, LATEST_VERDICT_IS_AUTOMATION] },
