@@ -199,7 +199,7 @@ describe('shell commands that reach a protected location', () => {
 
   afterAll(async () => {
     vi.unstubAllEnvs();
-    await rm(base, { recursive: true, force: true });
+    if (base) await rm(base, { recursive: true, force: true });
   });
 
   type Scenario = 'P' | 'H';

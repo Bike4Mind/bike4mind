@@ -1,6 +1,7 @@
 import { mkdir, mkdtemp, realpath, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { requireOutsideSandbox } from '../../../../vitest.sandboxGuard';
 import { sandboxedHome } from '../../../../vitest.tempRoot';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { PathAccessDenied } from '../tools/paths';
@@ -24,6 +25,7 @@ describe('input image secret protection', () => {
   it.each(['.claude/settings.json', '.claude/.credentials.json', '.claude.json.backup'])(
     'refuses an image alias of %s before upload',
     async relative => {
+      if (relative.startsWith('.claude/settings')) requireOutsideSandbox();
       const secret = join(sandboxedHome(), relative);
       await writeFile(secret, 'SECRET', 'utf8');
       const alias = join(root, 'frame.png');

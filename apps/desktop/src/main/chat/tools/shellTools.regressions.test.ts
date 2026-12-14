@@ -491,7 +491,7 @@ describe('shell approval in a project with a large node_modules', () => {
 
   afterAll(async () => {
     vi.unstubAllEnvs();
-    await rm(base, { recursive: true, force: true });
+    if (base) await rm(base, { recursive: true, force: true });
   });
 
   const approve = async (command: string, folder: string) => {

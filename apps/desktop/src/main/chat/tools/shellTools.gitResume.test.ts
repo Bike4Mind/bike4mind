@@ -100,7 +100,7 @@ describe('shell approval of a git step resuming or stopping one in progress', ()
 
   afterAll(() => {
     vi.unstubAllEnvs();
-    rmSync(base, { recursive: true, force: true });
+    if (base) rmSync(base, { recursive: true, force: true });
   });
 
   describe('a rebase stopped on a conflict', () => {

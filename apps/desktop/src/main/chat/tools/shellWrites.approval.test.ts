@@ -54,7 +54,7 @@ describe('shell write target approval', () => {
   });
 
   afterAll(async () => {
-    await rm(root, { recursive: true, force: true });
+    if (root) await rm(root, { recursive: true, force: true });
   });
 
   const judge = async (command: string) => {

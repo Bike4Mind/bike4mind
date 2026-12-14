@@ -27,13 +27,13 @@ vi.mock('./userPath', async importOriginal => ({
 
 // A script handed to a nested shell is scanned as one; code the scan cannot read is noted for the settings-place check.
 describe('a script passed to a nested shell or interpreter', () => {
+  beforeAll(requireOutsideSandbox);
   let base: string;
   let home: string;
   let proj: string;
   let context: ToolContext;
   let rules: PermissionRuleSet;
 
-  beforeAll(requireOutsideSandbox);
   beforeAll(async () => {
     base = await realpath(await mkdtemp(join(tmpdir(), 'b4m-nested-script-')));
     home = join(base, 'home');
@@ -70,7 +70,7 @@ describe('a script passed to a nested shell or interpreter', () => {
 
   afterAll(async () => {
     vi.unstubAllEnvs();
-    await rm(base, { recursive: true, force: true });
+    if (base) await rm(base, { recursive: true, force: true });
   });
 
   const approval = async (command: string) => {
