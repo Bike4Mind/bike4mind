@@ -63,6 +63,12 @@ vi.mock('@server/auth/mcpConnector/accessToken', async orig => ({
   resolveConnectorAccessToken: (...a: unknown[]) => mockResolveConnector(...a),
 }));
 
+const mockTouchLastUsed = vi.hoisted(() => vi.fn());
+vi.mock('@bike4mind/database/models/auth/OAuthGrantModel', async orig => ({
+  ...(await orig<Record<string, unknown>>()),
+  oauthGrantRepository: { touchLastUsed: (...a: unknown[]) => mockTouchLastUsed(...a) },
+}));
+
 vi.mock('@server/middlewares/apiKeyAnomalyDetection', () => ({
   apiKeyAnomalyDetection: () => (_req: unknown, _res: unknown, next: () => void) => next(),
 }));
@@ -746,7 +752,12 @@ describe('connector access token (OAuth sign-in)', () => {
       scopes,
       familyId: 'fam1',
       grantId: '65a0000000000000000000aa',
+      exposureCeiling: 'organization',
     },
+  });
+
+  beforeEach(() => {
+    mockTouchLastUsed.mockResolvedValue(undefined);
   });
 
   it('serves the tools the grant holds, without an API key lookup', async () => {
@@ -756,6 +767,46 @@ describe('connector access token (OAuth sign-in)', () => {
     expect(mockResolveConnector).toHaveBeenCalledWith('b4mc_fam1.secret');
     expect(mockValidate).not.toHaveBeenCalled();
     expect((res.json.result.tools as unknown[]).length).toBeGreaterThan(0);
+    expect(mockTouchLastUsed).toHaveBeenCalledWith('65a0000000000000000000aa');
+  }, 60_000);
+
+  it("passes the grant's exposure ceiling to the tools", async () => {
+    mockResolveConnector.mockResolvedValue(grant([ApiKeyScope.ME_READ]));
+    await post(toolCall('whoami'), { headers: { authorization: CONNECTOR } });
+    expect(mockRegister).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ exposureCeiling: 'organization' })
+    );
+  }, 60_000);
+
+  it('answers a tool its scopes hide with 403 insufficient_scope naming the scopes to ask for', async () => {
+    vi.stubEnv('APP_URL', 'https://app.example.test');
+    mockResolveConnector.mockResolvedValue(grant([ApiKeyScope.ME_READ]));
+    const res = await post(toolCall('list_artifacts'), { headers: { authorization: CONNECTOR } });
+
+    expect(res.status).toBe(403);
+    expect(res.headers['www-authenticate']).toBe(
+      'Bearer error="insufficient_scope", scope="me:read notebooks:read", ' +
+        'resource_metadata="https://app.example.test/.well-known/oauth-protected-resource/mcp"'
+    );
+    expect(res.json).toMatchObject({ jsonrpc: '2.0', id: 1, error: { code: -32000 } });
+    expect(mockAcquire).not.toHaveBeenCalled();
+    expect(mockRegister).not.toHaveBeenCalled();
+  }, 60_000);
+
+  it('keeps the unknown-tool answer for a tool that does not exist', async () => {
+    mockResolveConnector.mockResolvedValue(grant([ApiKeyScope.ME_READ]));
+    const res = await post(toolCall('no_such_tool'), { headers: { authorization: CONNECTOR } });
+    expect(res.status).toBe(200);
+    expect(res.headers['www-authenticate']).toBeUndefined();
+  }, 60_000);
+
+  it('keeps the unknown-tool answer for an API key whose scopes hide the tool', async () => {
+    withKey({ scopes: [ApiKeyScope.ME_READ] });
+    const res = await post(toolCall('list_artifacts'));
+    expect(res.status).toBe(200);
+    expect(res.headers['www-authenticate']).toBeUndefined();
+    expect(mockAcquire).toHaveBeenCalled();
   }, 60_000);
 
   it('answers a revoked grant with a 401 that sends the client back to sign-in', async () => {

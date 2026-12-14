@@ -1,9 +1,10 @@
 import { once } from 'node:events';
+import { createRequire } from 'node:module';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { bodyParserErrorHandler } from './preStreamErrors';
+import { bodyParserErrorHandler, toJsonError } from './preStreamErrors';
 
 const mockLoggerError = vi.hoisted(() => vi.fn());
 const mockLoggerWarn = vi.hoisted(() => vi.fn());
@@ -180,5 +181,20 @@ describe('bodyParserErrorHandler', () => {
       expect(mockLoggerError).not.toHaveBeenCalled();
       expect(mockLoggerWarn).not.toHaveBeenCalled();
     });
+  });
+});
+
+describe('toJsonError', () => {
+  it('answers a NotFoundError from the other build of @bike4mind/common with 404, not 500', async () => {
+    const esm = await import('@bike4mind/common');
+    // Both builds in one process, as the ChatCompletion service has when server-utils loads the ESM build.
+    const cjs = createRequire(import.meta.url)('@bike4mind/common') as typeof esm;
+    expect(cjs.HTTPError).not.toBe(esm.HTTPError);
+
+    for (const build of [cjs, esm]) {
+      const { status, body } = toJsonError(new build.NotFoundError('Session not found'), 'req-1');
+      expect(status).toBe(404);
+      expect(body).toMatchObject({ error: 'Session not found' });
+    }
   });
 });

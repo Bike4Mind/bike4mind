@@ -7,10 +7,16 @@
  * guidance as a tool error.
  */
 import type { Request, Response } from 'express';
-import { API_KEY_EXPIRED_ERROR_CODE, ApiKeyScope, TooManyRequestsError } from '@bike4mind/common';
+import {
+  API_KEY_EXPIRED_ERROR_CODE,
+  ApiKeyScope,
+  isMcpConnectorRequestableScope,
+  TooManyRequestsError,
+} from '@bike4mind/common';
 import { z } from 'zod';
 import {
   ALL_TOOLS,
+  hiddenTools,
   parseToolsets,
   registerBike4MindPrompts,
   registerBike4MindResources,
@@ -36,7 +42,7 @@ import {
 import { createInProcessTransport, dispatchUserAgent } from '@server/mcp/hosted/inProcessTransport';
 import { createHostedBlobs, configuredOrigin } from '@server/mcp/hosted/blobs';
 import { acquireToolCallSlot, chargeHandshake, MCP_MAX_IN_FLIGHT } from '@server/mcp/hosted/inFlight';
-import { mcpAuthChallenge } from '@server/auth/mcpConnector/resource';
+import { mcpAuthChallenge, mcpInsufficientScopeChallenge } from '@server/auth/mcpConnector/resource';
 
 const MAX_BODY_BYTES = 6 * 1024 * 1024;
 
@@ -123,6 +129,20 @@ function toWebRequest(req: Request): globalThis.Request {
 }
 
 const baseUrl = (req: Request) => resolveDocOrigin(req.headers.host, req.headers['x-forwarded-proto']);
+
+/**
+ * For a connector grant calling a tool its scopes hide, the scope set a step-up authorization should ask for: the
+ * grant's scopes plus the tool's. Null for an API key (which keeps the unknown-tool answer), and for a tool whose scope
+ * no connector may request, since no consent could grant it.
+ */
+function stepUpScopes(req: Request, toolsets: ToolContext['toolsets']): string[] | null {
+  const info = req.apiKeyInfo;
+  const name = message(req).params?.name;
+  if (info?.credentialKind !== 'connector' || !isToolCall(req) || typeof name !== 'string') return null;
+  const tool = hiddenTools({ toolsets, scopes: info.scopes }).find(t => t.name === name);
+  if (!tool?.scope || !isMcpConnectorRequestableScope(tool.scope)) return null;
+  return [...new Set([...info.scopes, tool.scope])];
+}
 
 /** Parses `?toolsets=`, answering 400 for an unknown one (then returns undefined). */
 function requestToolsets(req: Request, res: Response): ToolContext['toolsets'] | undefined {
@@ -252,6 +272,20 @@ const handler = baseApi({
 
     const toolsets = requestToolsets(req, res);
     if (!toolsets) return;
+
+    // Before any slot is taken: the call never runs, and the challenge sends the client to re-consent (MCP step-up).
+    const stepUp = stepUpScopes(req, toolsets);
+    if (stepUp) {
+      res.setHeader('WWW-Authenticate', mcpInsufficientScopeChallenge(stepUp));
+      return res.status(403).json({
+        jsonrpc: '2.0',
+        id: message(req).id ?? null,
+        error: {
+          code: -32000,
+          message: 'This connector needs more permissions for this tool. Reconnect to grant them.',
+        },
+      });
+    }
 
     let release: (() => Promise<void>) | undefined;
     if (isDispatching(req)) {

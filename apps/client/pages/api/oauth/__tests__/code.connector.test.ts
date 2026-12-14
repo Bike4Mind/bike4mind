@@ -105,8 +105,12 @@ describe('POST /api/oauth/code for an MCP connector', () => {
     const res = await call(request());
     expect(res.body).toEqual({
       consent_required: true,
-      client_name: 'Claude (claude.example)',
+      client_name: 'Claude',
+      client_host: 'claude.example',
       scopes: ['me:read', 'notebooks:read'],
+      granted_scopes: [],
+      exposure_ceiling: 'private',
+      ceiling_options: ['private', 'organization', 'public'],
       iss: APP_URL,
     });
     expect(h.generateAuthCode).not.toHaveBeenCalled();
@@ -121,18 +125,32 @@ describe('POST /api/oauth/code for an MCP connector', () => {
       clientId: CIMD,
       scopes: ['me:read', 'notebooks:read'],
       source: 'mcp-connector',
+      exposureCeiling: 'private',
+      clientName: 'Claude',
     });
     expect(h.generateAuthCode).toHaveBeenCalledWith(
       expect.objectContaining({ clientId: CIMD, redirectUri: REDIRECT, resource: MCP, codeChallenge: CHALLENGE })
     );
   });
 
-  it('skips the prompt for a remembered https consent, but never for a loopback redirect', async () => {
+  it('prompts again for a remembered consent, on an https and a loopback redirect alike', async () => {
     (h.findGrant as Mock).mockResolvedValue({ scopes: ['me:read', 'notebooks:read'] });
-    expect((await call(request())).body?.code).toBe('the-code');
+    expect((await call(request())).body?.consent_required).toBe(true);
 
     const loopback = await call(request({ redirect_uri: 'http://127.0.0.1:50123/callback' }));
     expect(loopback.body?.consent_required).toBe(true);
+    expect(h.generateAuthCode).not.toHaveBeenCalled();
+  });
+
+  it('passes the chosen exposure ceiling through to the grant', async () => {
+    await call(request({ consent: true, exposure_ceiling: 'public' }));
+    expect(h.upsertGrant).toHaveBeenCalledWith(expect.objectContaining({ exposureCeiling: 'public' }));
+  });
+
+  it('refuses an exposure ceiling outside the enum', async () => {
+    const res = await call(request({ consent: true, exposure_ceiling: 'everyone' }));
+    expect(res.statusCode).toBe(400);
+    expect(h.upsertGrant).not.toHaveBeenCalled();
   });
 
   it('defaults to the non-spending MCP scopes when none are requested', async () => {
@@ -196,6 +214,21 @@ describe('POST /api/oauth/code for an MCP connector', () => {
     });
     const res = await call(request({ client_id: 'client-1', scope: 'openid' }));
     expect(res.body?.error).toBe('invalid_target');
+    expect(h.generateAuthCode).not.toHaveBeenCalled();
+  });
+
+  it('refuses an exposure ceiling from a client that is not a connector', async () => {
+    (h.validateClient as Mock).mockResolvedValue({
+      clientId: 'client-1',
+      clientType: 'relying-party',
+      tokenEndpointAuthMethod: 'none',
+      allowedScopes: ['openid', 'email', 'profile'],
+    });
+    const res = await call(
+      request({ client_id: 'client-1', scope: 'openid', resource: undefined, exposure_ceiling: 'private' })
+    );
+    expect(res.statusCode).toBe(400);
+    expect(res.body?.error).toBe('invalid_request');
     expect(h.generateAuthCode).not.toHaveBeenCalled();
   });
 });

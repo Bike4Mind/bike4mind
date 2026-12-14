@@ -1029,6 +1029,28 @@ describe('BrowserManager screenshots', () => {
     expect(contents.debuggerAttached).toBe(false);
   });
 
+  it('selects files on the resolved input through DevTools and releases its attachment', async () => {
+    cdp.mockResolvedValueOnce({ result: { objectId: 'input-id' } });
+    await (await page()).setFiles('4', ['/project/report.txt'], contents.url, new AbortController().signal);
+    expect(cdp).toHaveBeenCalledWith('DOM.setFileInputFiles', {
+      objectId: 'input-id',
+      files: ['/project/report.txt'],
+    });
+    expect({ attaches: contents.attaches, detaches: contents.detaches }).toEqual({ attaches: 1, detaches: 1 });
+  });
+
+  it('sends no file paths if a navigation starts during input lookup', async () => {
+    cdp.mockImplementationOnce(async () => {
+      contents.emit('did-start-navigation');
+      return { result: { objectId: 'input-id' } };
+    });
+    await expect(
+      (await page()).setFiles('4', ['/project/report.txt'], contents.url, new AbortController().signal)
+    ).rejects.toThrow('page changed');
+    expect(cdp.mock.calls.map(([command]) => command)).not.toContain('DOM.setFileInputFiles');
+    expect(contents.detaches).toBe(1);
+  });
+
   it.each(['did-start-navigation', 'did-frame-navigate'] as const)(
     'discards a screenshot after a transient frame navigation recorded by %s',
     async event => {

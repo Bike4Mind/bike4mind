@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach, type Mock } from 'vitest';
 
 const h = vi.hoisted(() => ({
   tier: vi.fn(async (): Promise<'full' | 'nonSpending' | 'none'> => 'full'),
-  findGrant: vi.fn(async () => null),
+  findGrant: vi.fn(async (): Promise<Record<string, unknown> | null> => null),
   upsertGrant: vi.fn(),
   generateAuthCode: vi.fn(async () => 'the-code'),
 }));
@@ -27,7 +27,11 @@ const client = {
 };
 
 type Body = Record<string, unknown>;
-const call = async (scope: string, consent = true) => {
+const call = async (
+  scope: string,
+  consent = true,
+  extra: { exposureCeiling?: 'private' | 'organization' | 'public'; redirectUri?: string } = {}
+) => {
   const res = {
     statusCode: 200,
     body: undefined as Body | undefined,
@@ -46,12 +50,12 @@ const call = async (scope: string, consent = true) => {
       user: { id: 'u1' } as never,
       userId: 'u1',
       client,
-      redirectUri: 'https://claude.example/cb',
+      redirectUri: extra.redirectUri ?? 'https://claude.example/cb',
       scope,
       resource: `${APP_URL}/mcp`,
       codeChallenge: 'challenge',
       consent,
-      forceConsent: false,
+      exposureCeiling: extra.exposureCeiling,
     },
     vi.fn()
   );
@@ -111,5 +115,101 @@ describe('authorizeConnector paid-scope gate', () => {
   it('allows a spending scope for a paid account', async () => {
     const res = await call('me:read ai:chat');
     expect(res.body).toEqual({ code: 'the-code', iss: APP_URL });
+  });
+});
+
+describe('authorizeConnector consent', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    process.env.APP_URL = APP_URL;
+    (h.tier as Mock).mockResolvedValue('full');
+    (h.findGrant as Mock).mockResolvedValue(null);
+  });
+
+  it('prompts an https connector whose saved grant already covers the scopes', async () => {
+    (h.findGrant as Mock).mockResolvedValue({ scopes: ['me:read'], exposureCeiling: 'organization' });
+    const res = await call('me:read', false);
+
+    expect(res.body).toEqual({
+      consent_required: true,
+      client_name: 'Claude',
+      client_host: 'claude.example',
+      scopes: ['me:read'],
+      granted_scopes: ['me:read'],
+      exposure_ceiling: 'organization',
+      ceiling_options: ['private', 'organization', 'public'],
+      iss: APP_URL,
+    });
+    expect(h.upsertGrant).not.toHaveBeenCalled();
+    expect(h.generateAuthCode).not.toHaveBeenCalled();
+  });
+
+  it('returns the step-up delta: requested scopes next to the ones already granted', async () => {
+    (h.findGrant as Mock).mockResolvedValue({ scopes: ['me:read'] });
+    const res = await call('me:read notebooks:read', false);
+
+    expect(res.body).toMatchObject({
+      scopes: ['me:read', 'notebooks:read'],
+      granted_scopes: ['me:read'],
+      exposure_ceiling: 'private',
+    });
+    expect(h.generateAuthCode).not.toHaveBeenCalled();
+  });
+
+  it('offers only the private ceiling to an account without paid standing', async () => {
+    (h.tier as Mock).mockResolvedValue('nonSpending');
+    const res = await call('me:read', false);
+    expect(res.body).toMatchObject({ consent_required: true, granted_scopes: [], ceiling_options: ['private'] });
+  });
+
+  it('stores the chosen ceiling and the client name on consent', async () => {
+    const res = await call('me:read artifacts:publish', true, { exposureCeiling: 'organization' });
+
+    expect(res.body).toEqual({ code: 'the-code', iss: APP_URL });
+    expect(h.upsertGrant).toHaveBeenCalledWith({
+      userId: 'u1',
+      clientId: client.clientId,
+      scopes: ['me:read', 'artifacts:publish'],
+      source: 'mcp-connector',
+      exposureCeiling: 'organization',
+      clientName: 'Claude',
+    });
+  });
+
+  it('stores a private ceiling when the consent names none', async () => {
+    await call('me:read');
+    expect(h.upsertGrant).toHaveBeenCalledWith(expect.objectContaining({ exposureCeiling: 'private' }));
+  });
+
+  it('refuses a ceiling above private for an account without paid standing, storing nothing', async () => {
+    (h.tier as Mock).mockResolvedValue('nonSpending');
+    const res = await call('me:read', true, { exposureCeiling: 'organization' });
+
+    expect(res.statusCode).toBe(403);
+    expect(res.body).toMatchObject({
+      error: 'subscription_required',
+      error_description: 'An exposure ceiling above private requires an active paid subscription',
+      upgrade_url: `${APP_URL}/subscribe`,
+    });
+    expect(h.upsertGrant).not.toHaveBeenCalled();
+    expect(h.generateAuthCode).not.toHaveBeenCalled();
+  });
+
+  it('gives a registered client whose id is not a URL no host', async () => {
+    const res = { body: undefined as Body | undefined, status: () => res, json: (b: Body) => (res.body = b) };
+    await authorizeConnector(
+      res as never,
+      {
+        user: { id: 'u1' } as never,
+        userId: 'u1',
+        client: { clientId: 'b4m-connector-1', name: 'Registered', redirectUris: ['https://r.example/cb'] },
+        redirectUri: 'https://r.example/cb',
+        scope: 'me:read',
+        resource: `${APP_URL}/mcp`,
+        codeChallenge: 'challenge',
+      },
+      vi.fn()
+    );
+    expect(res.body).toMatchObject({ client_name: 'Registered', client_host: null });
   });
 });

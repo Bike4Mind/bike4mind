@@ -62,11 +62,20 @@ const pageToggleActionSchema = z.object({
   label: z.string(),
 });
 
+const pageUploadActionSchema = z.object({
+  ref: z.string().regex(/^[1-9]\d*$/),
+  kind: z.literal('upload'),
+  element: z.literal('input'),
+  label: z.string(),
+  multiple: z.boolean(),
+});
+
 export const pageActionSchema = z.discriminatedUnion('kind', [
   pageClickActionSchema,
   pageTypeActionSchema,
   pageSelectActionSchema,
   pageToggleActionSchema,
+  pageUploadActionSchema,
 ]);
 
 export const pageClaimSchema = z.object({
