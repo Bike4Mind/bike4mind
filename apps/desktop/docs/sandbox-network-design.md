@@ -51,9 +51,12 @@ All paths are under `apps/desktop/src/main/chat/`.
   - `(deny network*)`, then allow bind and inbound on `localhost`, and outbound to
     `localhost:*` except ports 22 and 5900;
   - allow Unix sockets under the shared roots and the profile's own folder;
-  - for a user who is not a Nix trusted user (`tools/nixTrust.ts`), also allow outbound to the Nix daemon
-    socket by its exact path and writes to Nix's cache folder, so `nix shell`, `nix develop` and `nix run`
-    stay in the sandbox; a trusted user, a missing `nix` or a failed check gets neither;
+  - for a call of `nix shell`, `nix develop` or `nix run` (`nixDaemonCall` in `tools/sandboxRouting.ts`, read from
+    the scan's parts) by a user who is not a Nix trusted user (`tools/nixTrust.ts`), also allow outbound to the Nix
+    daemon socket by its exact path and writes to Nix's cache folder (`NIX_CACHE_HOME`, else `XDG_CACHE_HOME`, else
+    `~/.cache`), so these commands stay in the sandbox. Every other call, a trusted user, a missing `nix` and a
+    failed check get neither. The daemon is an egress path: it fetches over the network for its clients, so a call
+    holding the socket is not network-contained, and a program it runs inherits the socket;
   - DNS goes through a socket outside those rules, so a name outside the computer does not resolve.
 - `tools/commandLaunch.ts`, `commandEnv`, drops `SSH_AUTH_SOCK` and `TMUX*` for a sandboxed run and
   sets `B4M_DESKTOP_SANDBOX=1`. `SandboxedCommand.env` exists but is unused today.
