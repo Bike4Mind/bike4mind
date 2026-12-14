@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
@@ -23,6 +23,7 @@ import {
 } from './orchestrationEvaluation/runner';
 import {
   ORCHESTRATION_SUITE_V1,
+  WORKER_TASK_TYPES,
   orchestrationResultSchema,
   type OrchestrationResult,
 } from './orchestrationEvaluation/suite';
@@ -38,7 +39,7 @@ const worker = {
   pricing: { 200_000: { input: 0.000001, output: 0.000004 } },
 };
 const premium = { ...worker, id: ChatModels.CLAUDE_5_5_OPUS, name: 'Premium fixture', backend: 'anthropic' };
-const runId = randomUUID();
+const DELEGATION_MARKER = 'do not create or edit the fixture files yourself';
 const frame = (value: unknown) => `data: ${typeof value === 'string' ? value : JSON.stringify(value)}\n\n`;
 
 type Wire = { model: string; sessionId: string; messages: unknown[]; evaluation: { requestId: string } };
@@ -86,15 +87,23 @@ const writeSolution = (task: SuiteTask, directory: string) => ({
   })),
 });
 
+interface ServerOptions {
+  spawn?: number;
+  /** The parent spawns (`spawn` workers, default 1) only when its message carries the delegation brief. */
+  obeyBrief?: boolean;
+  /** session_spawn arguments; the default is the task's prompt with its contract. */
+  spawnArgs?: (task: SuiteTask, index: number) => Record<string, unknown>;
+  script?: Script;
+  settled?: () => boolean;
+  delayMs?: (body: Wire) => number;
+}
+
 /**
  * A scripted server: arm A never writes, so every task fails;
  * arms B and C write the task's reference solution on a session's first request.
  * With `spawn`, the parent's first request starts that many workers instead.
  */
-function scriptedServer(
-  cells: readonly Cell[],
-  options: { spawn?: number; script?: Script; settled?: () => boolean; delayMs?: (body: Wire) => number } = {}
-) {
+function scriptedServer(cells: readonly Cell[], options: ServerOptions = {}) {
   const spawn = (options.spawn ?? 0) > 0;
   const parents = new Map<string, string>();
   // Each cold cell gets a fresh fixture directory, so the n-th new directory is the n-th cell.
@@ -103,6 +112,8 @@ function scriptedServer(
   const late = new Set<string>();
   const wrote = new Set<string>();
   const spawned = new Set<string>();
+  // One server run per scripted server, as a real server mints one per root identity.
+  const serverRunId = randomUUID();
   const limits = {
     version: 1,
     maxProviderUsd: EVALUATION_LIMITS.usd,
@@ -133,7 +144,7 @@ function scriptedServer(
     get: vi.fn(async () => ({ data: snapshot() })),
     post: vi.fn(async (url: string, body: Wire) => {
       if (url === '/api/v1/completion-runs')
-        return { data: { runId, createdAt: new Date().toISOString(), evaluation: snapshot() } };
+        return { data: { runId: serverRunId, createdAt: new Date().toISOString(), evaluation: snapshot() } };
       completions.push(body);
       receipts.push(receipt(body.evaluation.requestId, body.model));
       const text = JSON.stringify(body.messages);
@@ -150,20 +161,26 @@ function scriptedServer(
           directory && task
             ? options.script?.({ body, task, directory, child: parents.get(directory) !== body.sessionId })
             : undefined;
+        const child = directory ? parents.get(directory) !== body.sessionId : false;
+        const delegate = options.obeyBrief
+          ? !child && text.includes(DELEGATION_MARKER)
+          : spawn && body.model === premium.id;
         if (scripted !== undefined) stream.write(frame(scripted));
-        else if (spawn && task && body.model === premium.id && !spawned.has(directory!)) {
+        else if (delegate && task && !spawned.has(directory!)) {
           spawned.add(directory!);
           stream.write(
             frame({
               type: 'tool_use',
-              tools: Array.from({ length: options.spawn! }, (_, index) => ({
+              tools: Array.from({ length: options.spawn ?? 1 }, (_, index) => ({
                 id: `spawn-${index}`,
                 name: 'session_spawn',
-                arguments: JSON.stringify({
-                  prompt: task.prompt,
-                  title: `${task.id}-${index}`,
-                  contract: task.contract,
-                }),
+                arguments: JSON.stringify(
+                  options.spawnArgs?.(task, index) ?? {
+                    prompt: task.prompt,
+                    title: `${task.id}-${index}`,
+                    contract: task.contract,
+                  }
+                ),
               })),
             })
           );
@@ -171,7 +188,7 @@ function scriptedServer(
           directory &&
           task &&
           cell?.arm !== 'A' &&
-          (!spawn || body.model === worker.id) &&
+          (options.obeyBrief ? child || !spawned.has(directory) : !spawn || body.model === worker.id) &&
           !wrote.has(body.sessionId)
         ) {
           wrote.add(body.sessionId);
@@ -212,7 +229,7 @@ afterEach(async () => {
 /** Runs one arm over the whole suite against the scripted server and returns the saved run. */
 async function runArm(
   arm: 'A' | 'B' | 'C',
-  server: { spawn?: number; script?: Script; settled?: () => boolean; delayMs?: (body: Wire) => number } = {},
+  server: ServerOptions = {},
   settings: { maxWorkers?: number; maxEscalationsPerTask?: number } = {},
   before?: (root: string, config: ReturnType<typeof evaluationConfigSchema.parse>, cells: Cell[]) => Promise<Cell[]>
 ) {
@@ -256,7 +273,9 @@ describe('orchestration evaluation on scripted responses', () => {
         maxWorkers: 1,
       },
     });
-    const { auth, completions } = scriptedServer(evaluationCells(config.orchestration!, ORCHESTRATION_SUITE_V1.tasks));
+    const { auth, completions } = scriptedServer(evaluationCells(config.orchestration!, ORCHESTRATION_SUITE_V1.tasks), {
+      obeyBrief: true,
+    });
     await runOrchestrationEvaluation(auth, root, config, { quietMs: 50 });
     const saved = JSON.parse(await readFile(join(root, orchestrationRunFiles(config.orchestration!).results), 'utf8'));
     expect(saved.status, JSON.stringify(saved).slice(0, 2000)).toBe('complete');
@@ -285,7 +304,16 @@ describe('orchestration evaluation on scripted responses', () => {
     expect(a.costPerAcceptedUsd).toBeNull();
     expect(a.providerUsd).toBeGreaterThan(0);
     expect(b.accepted).toBe(taskCount);
-    expect(c.accepted).toBe(taskCount);
+    // Pinned on purpose: the evaluation's write tools stay file_write-only, and the openai fixture
+    // worker is offered apply_patch instead, so only arm C's direct-small task (kept on the parent) lands.
+    expect(c.accepted).toBe(1);
+    expect(b.workerCount).toBeGreaterThan(0);
+    expect(c.workerCount).toBeGreaterThan(0);
+    expect(b.workerDispatchFailures).toEqual([]);
+    expect(c.workerDispatchFailures).toEqual([]);
+    const armC = report.breakdown.filter(row => row.arm === 'C' && row.role === 'implementation');
+    expect(armC.length, JSON.stringify(report.breakdown)).toBeGreaterThan(0);
+    expect(armC.every(row => row.model === worker.id)).toBe(true);
     // Every request reached the report, the failing arm's repairs included.
     expect(report.cells.reduce((n, cell) => n + cell.attempts, 0)).toBe(completions.length);
     expect(a.attempts).toBeGreaterThan(taskCount);
@@ -333,6 +361,24 @@ describe('orchestration evaluation on scripted responses', () => {
     120_000
   );
 
+  it.each(['A', 'B', 'C'] as const)(
+    'arm %s asks the parent to delegate exactly the worker task types',
+    async arm => {
+      const briefed = new Map<string, boolean>();
+      await runArm(arm, {
+        script: ({ body, task, child }) => {
+          if (!child && !briefed.has(task.type))
+            briefed.set(task.type, JSON.stringify(body.messages).includes(DELEGATION_MARKER));
+          return undefined;
+        },
+      });
+      expect(briefed.size).toBe(ORCHESTRATION_SUITE_V1.tasks.length);
+      for (const [type, carried] of briefed)
+        expect(carried, type).toBe(arm !== 'A' && WORKER_TASK_TYPES.has(type as SuiteTask['type']));
+    },
+    120_000
+  );
+
   it.each([1, 2])(
     'refuses a worker spawn past maxWorkers=%i and counts only the started ones',
     async maxWorkers => {
@@ -345,6 +391,114 @@ describe('orchestration evaluation on scripted responses', () => {
     },
     120_000
   );
+
+  it('counts a free-text spawn as a worker and leaves its attempts unattributed', async () => {
+    const { result } = await runArm('C', {
+      spawn: 1,
+      spawnArgs: (task, index) => ({ prompt: task.prompt, title: `${task.id}-${index}` }),
+    });
+    expect(result.outcomes.map(outcome => outcome.workerCount)).toEqual(ORCHESTRATION_SUITE_V1.tasks.map(() => 1));
+    expect(result.attempts.some(attempt => attempt.role === 'unattributed')).toBe(true);
+    expect(result.attempts.every(attempt => attempt.role === 'parent' || attempt.role === 'unattributed')).toBe(true);
+    for (const outcome of result.outcomes)
+      expect(outcome.failures.includes('worker-dispatch:no-contract'), outcome.task).toBe(
+        WORKER_TASK_TYPES.has(outcome.type)
+      );
+  }, 120_000);
+
+  it.each(['B', 'C'] as const)(
+    'rejects an arm %s worker task the parent did itself and names the missing dispatch',
+    async arm => {
+      const { result } = await runArm(arm);
+      expect(result.outcomes).toHaveLength(ORCHESTRATION_SUITE_V1.tasks.length);
+      for (const outcome of result.outcomes) {
+        const delegated = WORKER_TASK_TYPES.has(outcome.type);
+        expect(outcome.accepted, outcome.task).toBe(!delegated);
+        expect(outcome.workerCount, outcome.task).toBe(0);
+        expect(outcome.failures.includes('worker-dispatch:no-worker'), outcome.task).toBe(delegated);
+      }
+    },
+    120_000
+  );
+
+  it('names a contract that never reached the arm C worker model', async () => {
+    const { result } = await runArm('C', {
+      obeyBrief: true,
+      spawnArgs: (task, index) => ({
+        prompt: task.prompt,
+        title: `${task.id}-${index}`,
+        contract: { ...task.contract, role: 'exploration' },
+      }),
+    });
+    const delegated = result.outcomes.filter(outcome => WORKER_TASK_TYPES.has(outcome.type));
+    expect(delegated.length).toBeGreaterThan(0);
+    for (const outcome of delegated) {
+      expect(outcome.accepted, outcome.task).toBe(false);
+      expect(outcome.workerCount, outcome.task).toBeGreaterThan(0);
+      expect(outcome.failures, outcome.task).toContain('worker-dispatch:worker-model-unused');
+    }
+  }, 120_000);
+
+  it('names a refused spawn when the parent asks for a model outside the policy', async () => {
+    const { result } = await runArm('C', {
+      obeyBrief: true,
+      spawnArgs: (task, index) => ({
+        prompt: task.prompt,
+        title: `${task.id}-${index}`,
+        contract: task.contract,
+        requested_model_id: 'model-outside-policy',
+      }),
+    });
+    const delegated = result.outcomes.filter(outcome => WORKER_TASK_TYPES.has(outcome.type));
+    expect(delegated.length).toBeGreaterThan(0);
+    for (const outcome of delegated) {
+      expect(outcome.workerCount, outcome.task).toBe(0);
+      expect(outcome.failures, outcome.task).toContain('worker-dispatch:spawn-refused');
+    }
+  }, 120_000);
+
+  it('gives a refused spawn its worker slot back, so a corrected spawn still starts under maxWorkers=1', async () => {
+    const refused = new Set<string>();
+    const { result } = await runArm('C', {
+      obeyBrief: true,
+      // The parent's first spawn names a model outside the policy; its next turn retries with a valid one.
+      script: ({ body, task, directory, child }) => {
+        if (child || refused.has(directory) || !JSON.stringify(body.messages).includes(DELEGATION_MARKER))
+          return undefined;
+        refused.add(directory);
+        return {
+          type: 'tool_use',
+          tools: [
+            {
+              id: 'spawn-refused',
+              name: 'session_spawn',
+              arguments: JSON.stringify({
+                prompt: task.prompt,
+                title: `${task.id}-refused`,
+                contract: task.contract,
+                requested_model_id: 'model-outside-policy',
+              }),
+            },
+          ],
+        };
+      },
+    });
+    const delegated = result.outcomes.filter(outcome => WORKER_TASK_TYPES.has(outcome.type));
+    expect(delegated.length).toBeGreaterThan(0);
+    for (const outcome of delegated) expect(outcome.workerCount, outcome.task).toBe(1);
+  }, 120_000);
+
+  it('attributes a role-only spawn to its role and routes it to the arm C worker model', async () => {
+    const { result } = await runArm('C', {
+      spawn: 1,
+      spawnArgs: (task, index) => ({ prompt: task.prompt, title: `${task.id}-${index}`, role: 'implementation' }),
+    });
+    expect(result.outcomes.map(outcome => outcome.workerCount)).toEqual(ORCHESTRATION_SUITE_V1.tasks.map(() => 1));
+    const implementation = result.attempts.filter(attempt => attempt.role === 'implementation');
+    expect(implementation.length).toBeGreaterThan(0);
+    expect(implementation.every(attempt => attempt.model === worker.id)).toBe(true);
+    expect(result.attempts.some(attempt => attempt.role === 'unattributed')).toBe(false);
+  }, 120_000);
 
   it('does not accept a task on the model claim alone: a completed report without the files is rejected', async () => {
     const reported = new Set<string>();
@@ -380,6 +534,41 @@ describe('orchestration evaluation on scripted responses', () => {
     expect(result.attempts.some(attempt => attempt.kind === 'repair')).toBe(true);
     expect(report.cells[0].accepted).toBe(0);
     expect(report.cells[0].costPerAcceptedUsd).toBeNull();
+  }, 120_000);
+
+  it('reruns with the checkpoint moved aside on a fresh run that counts none of the earlier run', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'b4m-orchestration-scenario-'));
+    roots.push(root);
+    const config = evaluationConfigSchema.parse({
+      version: 1,
+      suite: 'orchestration',
+      orchestration: {
+        premiumModelId: premium.id,
+        workerModelId: worker.id,
+        orchestrationArms: ['B'],
+        temperatures: ['cold'],
+        spendCapUsd: EVALUATION_LIMITS.usd,
+        maxWorkers: 1,
+      },
+    });
+    const cells = evaluationCells(config.orchestration!, ORCHESTRATION_SUITE_V1.tasks);
+    const results = join(root, 'results-orchestration.json');
+    const read = async () => {
+      const saved = JSON.parse(await readFile(results, 'utf8'));
+      expect(saved.status).toBe('complete');
+      return orchestrationResultSchema.parse(saved.results[0]);
+    };
+    await runOrchestrationEvaluation(scriptedServer(cells, { obeyBrief: true }).auth, root, config, { quietMs: 50 });
+    const first = await read();
+    expect(first.attempts.length).toBeGreaterThan(0);
+    await rename(join(root, 'checkpoint-orchestration.json'), join(root, 'checkpoint-orchestration.earlier.json'));
+    await rename(results, join(root, 'results-orchestration.earlier.json'));
+    const rerun = scriptedServer(cells, { obeyBrief: true });
+    await runOrchestrationEvaluation(rerun.auth, root, config, { quietMs: 50 });
+    const second = await read();
+    // One ledger row per completion this run sent, none carried over from the earlier run.
+    expect(second.attempts).toHaveLength(rerun.completions.length);
+    expect(second.outcomes.map(outcome => outcome.accepted)).toEqual(first.outcomes.map(outcome => outcome.accepted));
   }, 120_000);
 
   it('keeps the attempts a stopped cell paid for, through the stop and a crash resume', async () => {
@@ -425,6 +614,7 @@ describe('orchestration evaluation on scripted responses', () => {
     const paid = stoppedResult.attempts.filter(attempt => attempt.task === target.id);
     expect(paid.length).toBeGreaterThan(0);
     expect(paid.every(attempt => attempt.role === 'parent' && attempt.providerUsd !== null)).toBe(true);
+    // The stop is the cell's failure; it is not also counted as a missed dispatch.
     expect(stoppedResult.outcomes.at(-1)).toMatchObject({
       task: target.id,
       accepted: false,
@@ -453,7 +643,8 @@ describe('orchestration evaluation on scripted responses', () => {
     });
     for (const body of completions.slice(before)) expect(JSON.stringify(body.messages)).not.toContain(target.prompt);
     expect(result.outcomes).toHaveLength(ORCHESTRATION_SUITE_V1.tasks.length);
-    expect(result.outcomes.filter(outcome => outcome.task !== target.id).every(outcome => outcome.accepted)).toBe(true);
+    for (const outcome of result.outcomes.filter(outcome => outcome.task !== target.id))
+      expect(outcome.accepted, outcome.task).toBe(!WORKER_TASK_TYPES.has(outcome.type));
   }, 120_000);
 
   it('denies a worker upgrade when the committed spend leaves no room under the cap', async () => {
@@ -621,7 +812,8 @@ describe('orchestration evaluation on scripted responses', () => {
     });
     expect(result.attempts.some(attempt => attempt.task === stopped.id)).toBe(false);
     for (const body of completions) expect(JSON.stringify(body.messages)).not.toContain(stopped.prompt);
-    expect(result.outcomes.slice(1).every(outcome => outcome.accepted)).toBe(true);
+    for (const outcome of result.outcomes.slice(1))
+      expect(outcome.accepted, outcome.task).toBe(!WORKER_TASK_TYPES.has(outcome.type));
     expect(result.outcomes).toHaveLength(ORCHESTRATION_SUITE_V1.tasks.length);
   }, 120_000);
 

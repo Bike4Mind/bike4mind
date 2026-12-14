@@ -109,6 +109,29 @@ and arms alternate task by task; a request refused by the share or the spend cap
 is recorded as a budget stop.
 Writes are refused anywhere outside each task's fixture project.
 
+In arms B and C, every task except the direct-small one is a worker task: its
+first message asks the parent not to edit the fixture itself but to start an
+implementation agent with `session_spawn`, passing role `implementation` and the
+task's contract, then check the files. When `maxWorkers` is above 1, the
+parallel-files task's brief also offers one agent per output file, each given the
+contract with `ownedChanges` set to its own file. Every session the parent's spawns
+reach is counted in `workerCount`. A worker task is rejected when no routed worker
+was started (in arm C, when no implementation attempt ran on the worker model),
+with one fixed reason code in its `failures`. The check does not tell which session
+wrote the files: a parent that starts a worker and then writes or repairs the files
+itself is still accepted. A `session_spawn` call that starts no worker gives its
+worker slot back. The codes:
+
+- `worker-dispatch:no-worker`: the parent started no worker.
+- `worker-dispatch:spawn-refused`: no worker started and a `session_spawn` call failed.
+- `worker-dispatch:no-contract`: workers started, but none with a contract or role.
+- `worker-dispatch:worker-model-unused` (arm C): no implementation attempt ran on
+  the worker model.
+
+A cell the harness stopped (a budget refusal or a thrown error) records that stop
+instead of a code. Each report cell sums these as `workerDispatchFailures` (`{ reason, count }`
+entries); only the codes reach the report, never model or error text.
+
 Results are checkpointed per cell in `checkpoint-orchestration.json` and written to
 `results-orchestration.json` in the evaluation directory. A run over a subset of
 arms, temperatures or tasks uses its own names instead, for example
@@ -178,6 +201,17 @@ model or worker model differ, or that cover the same arm cell twice. A run that
 still runs out stops with `stopped-evaluation-budget-exhausted`; its cut-short
 cell is marked harness-limited and left out of every arm's gate inputs.
 
+A completed checkpoint from an earlier suite revision refuses a new run with
+"Evaluation checkpoint configuration changed." To rerun, move
+`checkpoint-orchestration.json` and `results-orchestration.json` out of the
+evaluation directory (keep them; never delete a paid run's results) and leave
+`budget-orchestration.sqlite` in place. Then start the live command again. A start
+without a checkpoint opens a new server run on the same ledger: the earlier run's
+rows stay in `budget-orchestration.sqlite`, but they count toward neither the new
+run's spend cap and request limit nor its results. Before opening the new run it
+asks the server to settle any charge the earlier run left open, and it is refused
+only while the server still has one unsettled; start it again later.
+
 ## Independent controls
 
 Supply a local JSON config using `--config=/absolute/path/config.json` after the
@@ -234,8 +268,11 @@ required instructions; existing tool path protections and session approvals rema
 
 ## Persistence, receipts, and recovery
 
-State lives in `controlled-evaluation/` under Electron userData. Do not remove or
-copy its database/checkpoint to reset spending. Normal completion-run ownership
+State lives in `controlled-evaluation/` under Electron userData. Never remove or
+copy either suite's database. For the controlled-cost suite, do not move its
+checkpoint to reset spending either. For the orchestration suite, moving the
+checkpoint aside starts a new server run with its own spend cap (see
+"Orchestration suite" above). Normal completion-run ownership
 checks bind the remote run to the signed-in account and billing owner.
 
 - `budget-v2.sqlite`: durable local holds, server identity, authoritative receipt

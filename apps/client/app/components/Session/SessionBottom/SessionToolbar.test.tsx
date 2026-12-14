@@ -16,6 +16,7 @@ const mocks = vi.hoisted(() => ({
   // onRecordingStart from each VoiceRecordButton render, oldest first.
   voiceRecordingStarts: [] as (() => void)[],
   rowCompact: false,
+  realtimeVoice: false,
 }));
 
 // Children and hooks reach `api` at module load.
@@ -61,8 +62,24 @@ vi.mock('@client/app/components/Session/VoiceSessionModal/VoiceInlineIndicator',
 vi.mock('@client/app/components/Session/ConversationalVoice/ConversationalVoiceButton', () => ({
   default: () => <div data-testid="conversational-voice-btn" />,
 }));
+vi.mock('@client/app/components/Session/RealtimeVoice/useRealtimeTurnsInChat', () => ({
+  useRealtimeTurnsInChat: () => {},
+}));
+vi.mock('@client/app/components/Session/RealtimeVoice/RealtimeVoiceButton', () => ({
+  default: () => <div data-testid="realtime-voice-btn" />,
+}));
+vi.mock('@client/app/components/Session/RealtimeVoice/RealtimeVoiceCallBar', () => ({
+  RealtimeVoiceCallBar: () => <div data-testid="realtime-voice-call-bar" />,
+}));
+vi.mock('@client/app/components/Session/RealtimeVoice/composerCall', () => ({
+  useRealtimeCallErrorToast: () => undefined,
+}));
+vi.mock('@client/app/hooks/data/settings', () => ({
+  useGetSettingsValue: (key: string) => key === 'voiceRealtimeEnabled' && mocks.realtimeVoice,
+}));
 
 import { SessionToolbar, appendTranscript } from './SessionToolbar';
+import { useRealtimeVoiceStore } from '@client/app/components/Session/RealtimeVoice/useRealtimeVoice';
 import { useConversationalVoiceStore } from '@client/app/components/Session/ConversationalVoice/useConversationalVoice';
 import { useChatInput } from '@client/app/hooks/useChatInput';
 import { useTemporaryChat } from '@client/app/stores/useTemporaryChat';
@@ -121,9 +138,17 @@ beforeEach(() => {
   mocks.voiceRecordingEnds.length = 0;
   mocks.voiceRecordingStarts.length = 0;
   mocks.rowCompact = false;
+  mocks.realtimeVoice = false;
   baseProps.onVoiceSendBlocked.mockClear();
   useConversationalVoiceStore.setState({ phase: 'idle' });
   useTemporaryChat.getState().reset();
+  useRealtimeVoiceStore.setState({
+    phase: 'idle',
+    dropped: false,
+    droppedSessionId: null,
+    connectedAt: null,
+    errorMessage: null,
+  });
 });
 
 describe('SessionToolbar - narrow pane layout', () => {
@@ -218,6 +243,13 @@ describe('SessionToolbar - voice call', () => {
     expect(screen.queryByTestId('conversational-voice-btn')).toBeNull();
     act(() => useConversationalVoiceStore.setState({ phase: 'connected' }));
     expect(screen.getByTestId('conversational-voice-btn')).toBeInTheDocument();
+  });
+
+  it('shows the realtime call button in place of Voice v2 when realtime voice is on', () => {
+    mocks.realtimeVoice = true;
+    render(<SessionToolbar {...baseProps} />, { wrapper: Wrapper });
+    expect(screen.getByTestId('realtime-voice-btn')).toBeInTheDocument();
+    expect(screen.queryByTestId('conversational-voice-btn')).toBeNull();
   });
 
   it('hides the admin voice session button while Temporary chat is on', () => {
@@ -339,5 +371,76 @@ describe('SessionToolbar - send button fill', () => {
   it('resolves the dark primary solid fill to the brand blue the native sendButton role uses', () => {
     expect(appTheme.colorSchemes.dark.palette.primary.solidBg).toBe('var(--joy-palette-primary-500, #0B6BCB)');
     expect(appTheme.colorSchemes.dark.palette.primary[500].toLowerCase()).toBe('#0b6bcb');
+  });
+});
+
+describe('SessionToolbar - realtime call bar', () => {
+  const actionsRowOf = () => screen.getByTestId('session-bottom-actions').closest('.session-bottom-actions-row');
+
+  it.each(['connecting', 'connected'] as const)('shows the bar and hides the actions row while %s', phase => {
+    mocks.realtimeVoice = true;
+    useRealtimeVoiceStore.setState({ phase });
+    render(<SessionToolbar {...baseProps} />, { wrapper: Wrapper });
+
+    expect(screen.getByTestId('realtime-voice-call-bar')).toBeInTheDocument();
+    expect(actionsRowOf()).not.toBeVisible();
+    expect(getComputedStyle(actionsRowOf() as Element).display).toBe('none');
+  });
+
+  it('shows no bar and the actions row when no call is up', () => {
+    mocks.realtimeVoice = true;
+    render(<SessionToolbar {...baseProps} />, { wrapper: Wrapper });
+
+    expect(screen.queryByTestId('realtime-voice-call-bar')).toBeNull();
+    expect(actionsRowOf()).toBeVisible();
+  });
+
+  it('shows a dropped call above a visible actions row', () => {
+    mocks.realtimeVoice = true;
+    useRealtimeVoiceStore.setState({ phase: 'error', dropped: true, droppedSessionId: null, connectedAt: 1 });
+    render(<SessionToolbar {...baseProps} />, { wrapper: Wrapper });
+
+    const dropped = screen.getByTestId('realtime-voice-dropped-row');
+    expect(dropped).toContainElement(screen.getByTestId('realtime-voice-call-bar'));
+    expect(actionsRowOf()).toBeVisible();
+    expect(dropped.compareDocumentPosition(actionsRowOf() as Element) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it.each([
+    ['connecting', false],
+    ['connected', false],
+    ['error', true],
+  ] as const)('leaves the call to the dock on phones (%s)', (phase, dropped) => {
+    mocks.realtimeVoice = true;
+    useRealtimeVoiceStore.setState({ phase, dropped, droppedSessionId: null, connectedAt: 1 });
+    render(<SessionToolbar {...baseProps} isMobile />, { wrapper: Wrapper });
+
+    expect(screen.queryByTestId('realtime-voice-call-bar')).toBeNull();
+    expect(actionsRowOf()).toBeVisible();
+  });
+
+  it('shows no bar when realtime voice is off', () => {
+    useRealtimeVoiceStore.setState({ phase: 'connected' });
+    render(<SessionToolbar {...baseProps} />, { wrapper: Wrapper });
+
+    expect(screen.queryByTestId('realtime-voice-call-bar')).toBeNull();
+  });
+
+  it('dismisses a drop that belongs to another notebook on mount', () => {
+    mocks.realtimeVoice = true;
+    useRealtimeVoiceStore.setState({ phase: 'error', dropped: true, droppedSessionId: 'nb-other', connectedAt: 1 });
+    render(<SessionToolbar {...baseProps} currentSessionId="nb-1" />, { wrapper: Wrapper });
+
+    expect(useRealtimeVoiceStore.getState().dropped).toBe(false);
+    expect(screen.queryByTestId('realtime-voice-call-bar')).toBeNull();
+  });
+
+  it('keeps a drop that belongs to this notebook', () => {
+    mocks.realtimeVoice = true;
+    useRealtimeVoiceStore.setState({ phase: 'error', dropped: true, droppedSessionId: 'nb-1', connectedAt: 1 });
+    render(<SessionToolbar {...baseProps} currentSessionId="nb-1" />, { wrapper: Wrapper });
+
+    expect(useRealtimeVoiceStore.getState().dropped).toBe(true);
+    expect(screen.getByTestId('realtime-voice-call-bar')).toBeInTheDocument();
   });
 });

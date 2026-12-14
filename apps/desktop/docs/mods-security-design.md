@@ -508,7 +508,7 @@ Enforcement:
 | Message flood | Mod to host: 16 KB per message, 20 messages per second (token bucket, burst 40). Malformed messages count double. | Drop excess; a sustained 5 s over the limit unloads, strike |
 | Action spam | 5 actions per second; consequential actions limited to one per input event (6.3). | Reject with `rate-limited` |
 | Hidden work | Host sends `paused`; under H2 the view gets `backgroundThrottling: true` and is detached when the stage is hidden, as the agent browser parks inactive tabs. | n/a |
-| Audio | Starts muted under H2 (`setAudioMuted`, as `BrowserManager` does); a per-mod "allow sound" toggle in the view menu. | n/a |
+| Audio | Starts muted under H2 (`setAudioMuted`; the agent browser does not mute its tabs); a per-mod "allow sound" toggle in the view menu. | n/a |
 
 A strike is recorded in `state.json`. Three strikes disable the mod until the user re-enables it,
 with the reason shown. Under H1, a mod that hangs the renderer cannot be stopped by any of this,

@@ -342,6 +342,28 @@ describe('OAuthAuthorizePage MCP connector parameters', () => {
     expect(screen.queryByTestId('oauth-consent-scopes')).not.toBeInTheDocument();
   });
 
+  it('lists a scope the grant already holds even when this request does not ask for it', async () => {
+    primeConnector({ scopes: ['me:read', 'notebooks:read'], granted_scopes: ['artifacts:publish'] });
+    renderPage();
+
+    const added = await screen.findByTestId('oauth-consent-new-scopes');
+    const existing = screen.getByTestId('oauth-consent-existing-scopes');
+    expect(added).toHaveTextContent('me:read');
+    expect(added).toHaveTextContent('notebooks:read');
+    expect(existing).toHaveTextContent('artifacts:publish');
+  });
+
+  it('shows only the already allowed list when every requested scope is granted', async () => {
+    primeConnector({ scopes: ['me:read'], granted_scopes: ['me:read', 'artifacts:publish'] });
+    renderPage();
+
+    const existing = await screen.findByTestId('oauth-consent-existing-scopes');
+    expect(existing).toHaveTextContent('me:read');
+    expect(existing).toHaveTextContent('artifacts:publish');
+    expect(screen.queryByTestId('oauth-consent-new-scopes')).not.toBeInTheDocument();
+    expect(screen.queryByText('New permissions')).not.toBeInTheDocument();
+  });
+
   it('defaults the ceiling to private and posts the chosen one with consent', async () => {
     primeConnector();
     renderPage();

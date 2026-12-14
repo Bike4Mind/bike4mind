@@ -40,8 +40,9 @@ export type ConnectorGrantAuthOptions = {
  *
  * The grant then acts as an MCP key does: `req.apiKeyInfo` is `explicitScopeOnly`, so a route admits it only by
  * naming a scope it holds; it is personal, capped at the exposure ceiling the user picked at consent (private for an
- * account without paid standing) and limited per grant at the MCP key default. `keyId` is the grant's id, which keys the rate-limit and in-flight counters; it names no UserApiKey, so
- * key-only flows (spend caps, callback signing, publish confirmation) do not apply to it.
+ * account without paid standing) and limited per grant at the MCP key default. `keyId` is the grant's id, which keys
+ * the rate-limit and in-flight counters; it names no UserApiKey, so key-only flows (spend caps, callback signing,
+ * publish confirmation) do not apply to it.
  */
 export const connectorGrantAuth =
   ({
@@ -134,6 +135,7 @@ export const connectorGrantAuth =
       explicitScopeOnly: true,
       exposureCeiling,
       credentialKind: 'connector',
+      ...(accessTier === 'nonSpending' ? { nonSpending: true as const } : {}),
     };
     req.ability = ability(user);
     // Once per MCP request, not per route it dispatches. Best effort: a failed write never fails the request.

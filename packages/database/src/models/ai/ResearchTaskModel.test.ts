@@ -47,6 +47,10 @@ describe('ResearchTaskRepository', () => {
       });
     });
 
+    it('returns null for a malformed id instead of throwing a CastError', async () => {
+      await expect(researchTaskRepository.findByIdAndUserId('not-an-id', userId)).resolves.toBeNull();
+    });
+
     it('should return null when task not found by id and userId', async () => {
       // Arrange
       const nonExistentId = new mongoose.Types.ObjectId().toString();

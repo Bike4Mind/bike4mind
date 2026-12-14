@@ -1,7 +1,7 @@
 import {
   integrationAuditLogRepository,
   INTEGRATION_AUDIT_ENTITY_TYPES,
-  INTEGRATION_AUDIT_INTEGRATION_NAMES,
+  isIntegrationAuditName,
 } from '@bike4mind/database';
 import type {
   IntegrationAuditEntityType,
@@ -12,14 +12,15 @@ import { ApiKeyScope } from '@bike4mind/common';
 import { adminApi } from '@server/middlewares/adminApi';
 import { BadRequestError } from '@bike4mind/server-utils/utils/errors';
 import { Logger } from '@bike4mind/observability';
+import '@bike4mind/server-utils/integrations/registerContributedIntegrationAuditNames';
 import { z } from 'zod';
 
 const QuerySchema = z.object({
   startDate: z.string().optional(),
   endDate: z.string().optional(),
   entityType: z.enum(INTEGRATION_AUDIT_ENTITY_TYPES).optional(),
-  // Shared const so this filter can never drift from the model's enum (e.g. omitting an overlay provider).
-  integrationName: z.enum(INTEGRATION_AUDIT_INTEGRATION_NAMES).optional(),
+  // Same check the model applies on write, so the filter accepts every runtime-registered name.
+  integrationName: z.string().min(1).refine(isIntegrationAuditName, { message: 'Unknown integrationName' }).optional(),
   outcome: z.enum(['success', 'failure', 'rate_limited']).optional(),
   userId: z.string().optional(),
   workspaceId: z.string().optional(),

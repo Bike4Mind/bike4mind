@@ -6,7 +6,7 @@ import { researchDataRepository, researchTaskRepository } from '@bike4mind/datab
 import { ResearchTaskType } from '@bike4mind/common';
 import { browserFileStorage } from '@bike4mind/server-utils/files/browserFileSigner';
 
-const taskIdParamSchema = z.object({ taskId: z.string() });
+const taskIdParamSchema = z.object({ id: z.string(), taskId: z.string() });
 
 const taskUpdateBodySchema = z.object({
   title: z.string(),
@@ -19,10 +19,10 @@ const taskUpdateBodySchema = z.object({
 const handler = baseApi({ auth: true })
   .get(
     asyncHandler(async (req, res) => {
-      const { taskId } = taskIdParamSchema.parse(req.query);
+      const { id, taskId } = taskIdParamSchema.parse(req.query);
       const result = await researchTaskService.get(
         req.user as any,
-        { id: taskId },
+        { id: taskId, researchAgentId: id },
         {
           db: {
             researchTasks: researchTaskRepository,
@@ -37,11 +37,11 @@ const handler = baseApi({ auth: true })
   )
   .put(
     asyncHandler(async (req, res) => {
-      const { taskId } = taskIdParamSchema.parse(req.query);
+      const { id, taskId } = taskIdParamSchema.parse(req.query);
       const body = taskUpdateBodySchema.parse(req.body);
       const result = await researchTaskService.update(
         req.user as any,
-        { ...body, id: taskId },
+        { ...body, id: taskId, researchAgentId: id },
         {
           db: {
             researchTasks: researchTaskRepository,
@@ -54,10 +54,10 @@ const handler = baseApi({ auth: true })
   )
   .delete(
     asyncHandler(async (req, res) => {
-      const { taskId } = taskIdParamSchema.parse(req.query);
+      const { id, taskId } = taskIdParamSchema.parse(req.query);
       const result = await researchTaskService.remove(
         req.user as any,
-        { id: taskId },
+        { id: taskId, researchAgentId: id },
         {
           db: {
             researchTasks: researchTaskRepository,

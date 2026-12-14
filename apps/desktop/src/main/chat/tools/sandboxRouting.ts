@@ -1,10 +1,17 @@
-import { homedir } from 'node:os';
-import { basename, join } from 'node:path';
+import { homedir, tmpdir } from 'node:os';
+import { basename, join, resolve } from 'node:path';
 import { wslLocation } from '../../wsl/wslPath';
 import { isWithin } from './paths';
 import { sandboxAvailable } from './sandbox';
 import type { SandboxDenial } from './sandboxDenials';
-import { scanNotFullyRead, type ShellScan } from './shellScan';
+import {
+  placeSpellings,
+  type InstallCallFacts,
+  type InstallDecision,
+  type InstallDeferral,
+  type NpmFamilyPart,
+} from './sandboxInstalls';
+import { scanNotFullyRead, wordValue, type ShellScan } from './shellScan';
 import type { ToolContext } from './types';
 
 /**
@@ -466,9 +473,10 @@ export function namesGhAuth(scan: ShellScan): boolean {
  * running twice. `gh-credentials`: gh is signed in through the keychain, which the full profile cannot read, so a
  * call that needs the GitHub login waits until the app can hand it `GH_TOKEN`; `gh auth` always does, since it
  * manages the keychain login itself. `store-outside-roots`: a package install writes to a store the profile does
- * not let it.
+ * not let it. `store-unsafe` and `global-install`: an npm-family install that cannot run inside (sandboxInstalls.ts
+ * `installDecision`). Append-only: the approval log records these.
  */
-export type ProxyDeferral = 'gh-credentials' | 'store-outside-roots';
+export type ProxyDeferral = 'gh-credentials' | 'store-outside-roots' | InstallDeferral;
 
 /**
  * Package managers' subcommands that fill a store or install target outside the project: `''` is the bare command
@@ -574,23 +582,95 @@ function storeManager(rawProgram: string, rawArgs: readonly string[]): string | 
   return subcommands.has(first) || (second !== undefined && subcommands.has(`${first} ${second}`)) ? program : null;
 }
 
+/** Managers whose installs and one-off runs may run inside (design 4.10). */
+const NPM_FAMILY = new Set(['npm', 'pnpm']);
+
+/**
+ * The npm-family install and one-off run parts of a call (`npx`, `pnpm dlx` and the rest), for `installDecision`. The
+ * manager is read from the part's normalised text; its `args` from its full words, since normalising drops the
+ * options before the subcommand (`npm --prefix /x install`).
+ */
+export function npmFamilyParts(scan: ShellScan): NpmFamilyPart[] {
+  return scan.commands.flatMap(entry => {
+    const part = programOf(entry.text);
+    const manager = part ? storeManager(part.program, part.args) : null;
+    if (!part || !manager || !NPM_FAMILY.has(manager)) return [];
+    // As bash hands them to the manager: `"--prefix=/x"`, `-"g"` and `--"prefix"=/x` are plain options.
+    const args = (programOf(entry.words)?.args ?? part.args).map(word => wordValue(word));
+    return [{ manager: manager as NpmFamilyPart['manager'], args }];
+  });
+}
+
+/** Settings files a manager reads its folders from; a call that writes one changes what its install does. */
+const MANAGER_SETTINGS_FILES = new Set(['.npmrc', 'pnpm-workspace.yaml']);
+const SETTINGS_SUBCOMMANDS = new Set(['set', 'delete', 'rm', 'edit']);
+
+/** The folder each `-C`/`--dir` option of a pnpm part names: `-C x`, `-Cx`, `--dir x` or `--dir=x`. */
+function pnpmDirectoryTargets(args: readonly string[]): string[] {
+  return args.flatMap((arg, at) => {
+    if (arg === '-C' || arg === '--dir') return [args[at + 1] ?? ''];
+    if (arg.startsWith('--dir=')) return [arg.slice('--dir='.length)];
+    if (/^-C./.test(arg)) return [arg.slice(2)];
+    return [];
+  });
+}
+
+/**
+ * What `installDecision` needs from the rest of the call (sandboxInstalls.ts `InstallCallFacts`). `outsideRoots`
+ * reads only pnpm's `-C`/`--dir`, resolved from `startDirectory`; a target it cannot read (a variable, a
+ * substitution) counts as outside. A `cd` is not read: the profile still bounds such an install, so a miss costs a
+ * wasted first run, never a grant.
+ */
+export function installCallFacts(
+  scan: ShellScan,
+  startDirectory: string,
+  roots: readonly string[],
+  temp: readonly string[] = [tmpdir(), '/tmp', '/private/tmp', '/var/tmp', '/private/var/tmp']
+): InstallCallFacts {
+  const parts = scan.commands.map(entry => programOf(entry.text));
+  const settingsCommand = parts.some(
+    part =>
+      part !== null &&
+      NPM_FAMILY.has(part.program) &&
+      (part.args[0] === 'set' || (part.args[0] === 'config' && SETTINGS_SUBCOMMANDS.has(part.args[1] ?? '')))
+  );
+  const written = [...scan.writes, ...(scan.writtenPlaces ?? [])];
+  const settingsWrite = settingsCommand || written.some(path => MANAGER_SETTINGS_FILES.has(basename(path)));
+  const allowed = [...roots, ...temp].flatMap(placeSpellings);
+  const outsideRoots = npmFamilyParts(scan)
+    .filter(part => part.manager === 'pnpm')
+    .flatMap(part => pnpmDirectoryTargets(part.args))
+    .some(target => {
+      if (!target || /[$`]/.test(target)) return true;
+      const resolved = resolve(startDirectory, target.replace(/^~(?=\/|$)/, homedir()));
+      return !placeSpellings(resolved).some(place => allowed.some(root => isWithin(root, place)));
+    });
+  return { settingsWrite, outsideRoots };
+}
+
 /**
  * The reason a call `networkNeed` finds proxyable stays outside for now, or null. Errs towards deferring: a store
  * path it cannot see inside the roots (a store set only in a shell profile, a project `.npmrc`) counts as outside.
+ * With `installs` (sandboxInstalls.ts `installDecision` for this call), npm-family parts follow that decision
+ * instead; without it they defer as every other manager does.
  */
 export function proxyDeferral(
   scan: ShellScan,
   roots: readonly string[],
-  login: { github: boolean } = { github: false },
+  options: { github: boolean; installs?: InstallDecision | null } = { github: false },
   env: NodeJS.ProcessEnv = process.env,
   home = homedir()
 ): ProxyDeferral | null {
   const parts = scan.commands.map(entry => programOf(entry.text)).filter(part => part !== null);
   if (namesGhAuth(scan)) return 'gh-credentials';
-  if (!login.github && githubLoginUse(scan) === 'required') return 'gh-credentials';
+  if (!options.github && githubLoginUse(scan) === 'required') return 'gh-credentials';
   for (const { program, args } of parts) {
     const manager = storeManager(program, args);
     if (!manager) continue;
+    if (NPM_FAMILY.has(manager) && options.installs) {
+      if (options.installs.kind === 'deferred') return options.installs.reason;
+      continue;
+    }
     const stores = packageStorePaths(manager, env, home);
     const inside = (store: string | undefined) => store !== undefined && roots.some(root => isWithin(root, store));
     if (!stores.every(inside)) return 'store-outside-roots';
@@ -670,11 +750,14 @@ function programOf(text: string): { program: string; raw: string; args: string[]
   return raw ? { program: basename(raw), raw, args: words.slice(at + 1) } : null;
 }
 
-/** The first word after `args`' leading options, skipping the value of each option `program` reads one for. */
+/**
+ * The first word after `args`' leading options, skipping the value of each option `program` reads one for. Words are
+ * read as bash hands them over, so `pnpm "--silent" install` is an install.
+ */
 function subcommandOf(program: string, args: readonly string[]): string | undefined {
   const valued = VALUE_OPTIONS.get(program);
   for (let at = 0; at < args.length; at++) {
-    const word = args[at] as string;
+    const word = wordValue(args[at] as string);
     if (!word.startsWith('-')) return word;
     if (valued?.has(word)) at++;
   }
@@ -901,8 +984,12 @@ export function takeSandboxPlan(key: PlanKey): SandboxPlan {
   return planned;
 }
 
-/** What approval decided for a proxied run: `github` when the run gets the GitHub login (`githubLoginUse`). */
-export type ProxyRoute = { github: boolean };
+/**
+ * What approval decided for a proxied run: `github` when the run gets the GitHub login (`githubLoginUse`); `install`
+ * for an npm-family install (design 4.10): the pnpm stores it may write, whether it has a pnpm part, and whether the
+ * call runs session code.
+ */
+export type ProxyRoute = { github: boolean; install?: { stores: string[]; pnpm: boolean; sessionCode: boolean } };
 
 /**
  * Marks an approved call whose network parts are all proxyable, approved while the `sandboxNetwork` preference was

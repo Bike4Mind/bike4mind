@@ -4,6 +4,7 @@ import {
   ORCHESTRATION_SUITE_V1,
   ORCHESTRATION_TASK_TYPES,
   orchestrationResultSchema,
+  WORKER_DISPATCH_PREFIX,
   type OrchestrationAttempt,
   type OrchestrationResult,
 } from './suite';
@@ -139,7 +140,17 @@ function summarize(results: readonly OrchestrationResult[]) {
     escalations: sum(outcomes.map(outcome => outcome.escalations)),
     workerCount: sum(outcomes.map(outcome => outcome.workerCount)),
     budgetStops: sum(outcomes.map(outcome => outcome.budgetStops)),
+    workerDispatchFailures: dispatchCounts(outcomes),
   };
+}
+
+/** How often each worker-dispatch reason code was recorded; codes are fixed strings, never model text. */
+function dispatchCounts(outcomes: readonly OrchestrationResult['outcomes'][number][]) {
+  const counts = new Map<string, number>();
+  for (const outcome of outcomes)
+    for (const failure of outcome.failures)
+      if (failure.startsWith(WORKER_DISPATCH_PREFIX)) counts.set(failure, (counts.get(failure) ?? 0) + 1);
+  return [...counts].map(([reason, count]) => ({ reason, count })).sort((a, b) => a.reason.localeCompare(b.reason));
 }
 
 function breakdown(results: readonly OrchestrationResult[]) {

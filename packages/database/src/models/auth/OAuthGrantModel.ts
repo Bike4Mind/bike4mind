@@ -127,7 +127,13 @@ class OAuthGrantRepository extends BaseRepository<IOAuthGrantDocument> implement
           .findOneAndUpdate(
             { ...filter, revokedAt: { $ne: null } },
             {
-              $set: { scopes: [...new Set(params.scopes)], source: params.source, revokedAt: null, ...consentDetails },
+              $set: {
+                scopes: [...new Set(params.scopes)],
+                source: params.source,
+                revokedAt: null,
+                lastUsedAt: null,
+                ...consentDetails,
+              },
             },
             { new: true, runValidators: true }
           )

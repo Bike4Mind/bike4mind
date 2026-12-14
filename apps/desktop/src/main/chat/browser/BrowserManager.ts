@@ -1,3 +1,6 @@
+import { createHash } from 'node:crypto';
+import { existsSync, readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import {
   BrowserWindow,
   nativeImage,
@@ -10,7 +13,12 @@ import {
 } from 'electron';
 import { randomUUID } from 'node:crypto';
 import { paneDocument } from '@shared/artifactPaneDocument';
-import type { CookieImportState } from '@shared/browserCookies';
+import {
+  DEFAULT_COOKIE_RETENTION,
+  isCookieRetention,
+  type BrowserCookieState,
+  type CookieRetention,
+} from '@shared/browserCookies';
 import { browserSnapshotSchema, type BrowserSnapshot } from '@shared/browserPage';
 import type { ChatArtifact, ChatMedia } from '@shared/chat';
 import { browserTabShortcut, MAX_BROWSER_TABS, type BrowserTabShortcut } from '@shared/browserTabs';
@@ -22,6 +30,7 @@ import type {
   BrowserTabAction,
   BrowserTabSummary,
 } from '@shared/ipc';
+import { privateFile } from '../../privateFile';
 import { markAgentBrowserWindow } from '../../windows';
 import { ArtifactViewRegistry, serveArtifactView } from '../artifacts/artifactViews';
 import { ARTIFACT_SCHEME } from '../artifacts/sandboxProtocol';
@@ -38,16 +47,22 @@ import {
   type ScrollTarget,
 } from './pageScripts';
 
-/**
- * One cookie jar for every conversation's browser, kept apart from anything the user browses:
- * signing in to a dev server once lasts across conversations and restarts, and none of the
- * user's real sessions are reachable from it.
- *
- * The one exception is an import the USER asks for, per site, from the pane's own menu - see
- * cookies/CookieImporter. Those go in as session cookies, so what this partition persists is
- * still only what the agent signed in to itself.
- */
-const PARTITION = 'persist:b4m-agent-browser';
+const SHARED_PARTITION = 'persist:b4m-agent-browser';
+const TEMPORARY_PARTITION = 'b4m-agent-browser-until-quit';
+const perSessionPartition = (sessionId: string): string =>
+  `persist:b4m-agent-browser-session-${createHash('sha256').update(sessionId).digest('hex')}`;
+
+function readCookieRetention(path: string): CookieRetention {
+  try {
+    const value: unknown = JSON.parse(readFileSync(path, 'utf8'));
+    if (isCookieRetention(value)) return value;
+  } catch (error) {
+    if (!(error instanceof SyntaxError) && (error as NodeJS.ErrnoException).code !== 'ENOENT') {
+      console.warn('BROWSER: could not load cookie retention', error);
+    }
+  }
+  return DEFAULT_COOKIE_RETENTION;
+}
 const VIEWPORT = { width: 1280, height: 800 };
 const NAVIGATION_TIMEOUT_MS = 30_000;
 /** How long a page script (snapshot, click, fill, evaluate) may take before the load holding it is stopped. */
@@ -206,7 +221,6 @@ class ElectronPage implements BrowserPage {
     const contents = this.view.webContents;
     this.webContents = contents;
     this.contentsId = contents.id;
-    contents.setAudioMuted(true);
     // A popup would be a window nobody can see, so it becomes a tab. Only http and https: main's
     // loadURL is not bound by the rules that stop a web page opening file: itself.
     contents.setWindowOpenHandler(({ url, disposition }) => {
@@ -761,7 +775,11 @@ interface SessionTabs {
 export class BrowserManager implements BrowserProvider {
   private readonly sessions = new Map<string, SessionTabs>();
   private readonly byContents = new Map<number, ElectronPage>();
-  private partition: Session | undefined;
+  private readonly partitions = new Map<string, Session>();
+  private readonly importers = new Map<string, CookieImporter>();
+  private retention: CookieRetention;
+  private retentionVersion = 0;
+  private retentionWrite = Promise.resolve();
   /** `held` while the renderer has the page off screen for a moment; see {@link holdPane}. */
   private pane: { window: BrowserWindow; sessionId: string; bounds: BrowserPaneBounds; held: boolean } | undefined;
   /** The one tab that is a child of the app window, so apply never has to walk every conversation. */
@@ -773,25 +791,93 @@ export class BrowserManager implements BrowserProvider {
   /** The artifact each tab was opened on, so asking for it again can switch back instead of duplicating it. */
   private readonly artifactTabs = new WeakMap<ElectronPage, { key: string; content: string; url: string }>();
 
-  /**
-   * The user's own Chrome sessions, for sites they named. Public because the renderer drives it
-   * and nothing else does: it is reached from IPC handlers answering a click, never from a tool.
-   */
-  readonly cookies: CookieImporter;
-
   constructor(
     private readonly onPageState: (sessionId: string, state: BrowserPaneState) => void = () => undefined,
-    onCookieState: (state: CookieImportState) => void = () => undefined,
+    private readonly onCookieState: () => void = () => undefined,
     private readonly onSnapshot: (sessionId: string, snapshot: BrowserSnapshot) => void | Promise<void> = () =>
-      undefined
+      undefined,
+    private readonly cookiePreferencesPath?: string
   ) {
-    this.cookies = new CookieImporter(() => this.session(), onCookieState);
+    this.retention = cookiePreferencesPath ? readCookieRetention(cookiePreferencesPath) : DEFAULT_COOKIE_RETENTION;
+  }
+
+  private partitionFor(sessionId: string): string {
+    if (this.retention === 'shared') return SHARED_PARTITION;
+    if (this.retention === 'until-quit') return TEMPORARY_PARTITION;
+    return perSessionPartition(sessionId);
+  }
+
+  /**
+   * Wipe a deleted conversation's Per session profile, whatever the mode is now. A profile that was
+   * never made is left alone: opening one just to clear it would create its folder.
+   */
+  async forgetSession(sessionId: string): Promise<void> {
+    const name = perSessionPartition(sessionId);
+    // The preferences file sits in userData, next to Electron's Partitions folder.
+    const folder =
+      this.cookiePreferencesPath &&
+      join(dirname(this.cookiePreferencesPath), 'Partitions', name.slice('persist:'.length));
+    if (!this.partitions.has(name) && !(folder && existsSync(folder))) return;
+    this.importers.delete(name);
+    const jar = electronSession.fromPartition(name);
+    await jar.clearStorageData();
+    await jar.clearAuthCache();
+    await jar.clearCache();
+  }
+
+  cookiesFor(sessionId: string, expectedRetention = this.retention): CookieImporter {
+    if (expectedRetention !== this.retention) throw new Error('The browser cookie profile changed.');
+    const partition = this.partitionFor(sessionId);
+    let importer = this.importers.get(partition);
+    if (!importer) {
+      importer = new CookieImporter(() => this.session(partition), this.onCookieState);
+      this.importers.set(partition, importer);
+    }
+    return importer;
+  }
+
+  async cookieState(sessionId: string): Promise<BrowserCookieState> {
+    const retention = this.retention;
+    return { ...(await this.cookiesFor(sessionId).state()), retention };
+  }
+
+  setCookieRetention(retention: CookieRetention): Promise<void> {
+    const change = this.retentionWrite.then(async () => {
+      if (retention === this.retention) return;
+      if (this.cookiePreferencesPath) await privateFile(this.cookiePreferencesPath).write(JSON.stringify(retention));
+      this.retention = retention;
+      this.retentionVersion += 1;
+
+      // A WebContents keeps the session it was created with, even after a reload.
+      const closing: Promise<void>[] = [];
+      for (const [sessionId, tabs] of this.sessions) {
+        if (tabs.list.length === 0) continue;
+        const pages = tabs.list.splice(0);
+        tabs.active = undefined;
+        if (this.shown && pages.includes(this.shown)) this.shown = undefined;
+        for (const page of pages) closing.push(page.close());
+        this.push(sessionId);
+      }
+      this.apply();
+      this.onCookieState();
+      await Promise.all(closing);
+    });
+    this.retentionWrite = change.catch(() => undefined);
+    return change;
+  }
+
+  async clearCookiesOnQuit(): Promise<void> {
+    await Promise.all([...this.importers.values()].map(importer => importer.clearOnQuit()));
   }
 
   context(
     sessionId: string,
     keepScreenshot: (bytes: Buffer, caption: string) => Promise<ChatMedia | undefined>
   ): BrowserContext {
+    const retentionVersion = this.retentionVersion;
+    const checkProfile = () => {
+      if (retentionVersion !== this.retentionVersion) throw new Error('The browser cookie profile changed.');
+    };
     // Every agent tool reaches a tab through here, so this is where a tab becomes one in use.
     const used = (tab: ElectronPage): ElectronPage => {
       tab.markAgentUse();
@@ -799,14 +885,22 @@ export class BrowserManager implements BrowserProvider {
       return tab;
     };
     const named = (id: number): ElectronPage => {
+      checkProfile();
       const tab = this.sessions.get(sessionId)?.list.find(candidate => candidate.id === id);
       if (!tab) throw new Error(`There is no tab ${id}. browser_tabs with action "list" shows the open ones.`);
       return tab;
     };
     return {
-      page: async () => used(this.activeTab(sessionId)),
-      tabs: () => this.tabInfo(sessionId),
+      page: async () => {
+        checkProfile();
+        return used(this.activeTab(sessionId));
+      },
+      tabs: () => {
+        checkProfile();
+        return this.tabInfo(sessionId);
+      },
       newTab: async () => {
+        checkProfile();
         const tab = this.openTab(sessionId, true);
         return tab ? used(tab) : null;
       },
@@ -822,7 +916,7 @@ export class BrowserManager implements BrowserProvider {
         return info;
       },
       keepScreenshot,
-      usesImportedCookies: url => this.cookies.usesImportedCookies(url),
+      usesImportedCookies: url => this.cookiesFor(sessionId).usesImportedCookies(url),
     };
   }
 
@@ -894,7 +988,6 @@ export class BrowserManager implements BrowserProvider {
    * has since navigated away, or was opened on different content, does not count.
    */
   async openArtifact(sessionId: string, title: string, content: string, key?: string): Promise<BrowserPaneState> {
-    this.session();
     const open = key ? this.artifactTab(sessionId, key, content) : undefined;
     if (open) {
       this.activate(sessionId, open);
@@ -1099,7 +1192,7 @@ export class BrowserManager implements BrowserProvider {
       this.sessions.set(sessionId, tabs);
     }
     if (tabs.list.length >= MAX_BROWSER_TABS) return undefined;
-    const tab: ElectronPage = new ElectronPage(this.session(), tabs.nextId++, {
+    const tab: ElectronPage = new ElectronPage(this.session(this.partitionFor(sessionId)), tabs.nextId++, {
       onClosed: () => this.forget(sessionId, tab),
       onChanged: () => {
         this.push(sessionId);
@@ -1111,7 +1204,10 @@ export class BrowserManager implements BrowserProvider {
       },
       onWindowOpen: (url, fromAgent, background) => this.openFromPage(sessionId, tab, url, fromAgent, background),
       // Out of the input event first: Cmd+W destroys the very contents that is dispatching it.
-      onShortcut: shortcut => setImmediate(() => void this.onShortcut(sessionId, shortcut)),
+      onShortcut: shortcut =>
+        setImmediate(() => {
+          if (this.byContents.has(tab.contentsId)) void this.onShortcut(sessionId, shortcut);
+        }),
     });
     tabs.list.push(tab);
     this.byContents.set(tab.contentsId, tab);
@@ -1136,7 +1232,7 @@ export class BrowserManager implements BrowserProvider {
    * page's events tells it where the new one went.
    */
   private openFromPage(sessionId: string, opener: ElectronPage, url: string, fromAgent: boolean, background: boolean) {
-    if (!this.sessions.has(sessionId)) return;
+    if (!this.sessions.get(sessionId)?.list.includes(opener)) return;
     const tab = this.openTab(sessionId, !fromAgent && !background);
     if (!tab) {
       opener.record(
@@ -1213,9 +1309,10 @@ export class BrowserManager implements BrowserProvider {
    * page its failed requests. Electron allows one listener per webRequest event per session, so
    * they live here and route by webContents id.
    */
-  private session(): Session {
-    if (this.partition) return this.partition;
-    const partition = electronSession.fromPartition(PARTITION);
+  private session(name: string): Session {
+    const existing = this.partitions.get(name);
+    if (existing) return existing;
+    const partition = electronSession.fromPartition(name);
     partition.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
     partition.setPermissionCheckHandler(() => false);
     partition.on('will-download', event => {
@@ -1248,7 +1345,7 @@ export class BrowserManager implements BrowserProvider {
       if (details.error !== 'net::ERR_ABORTED')
         page.record(`${details.method} ${details.url} failed: ${details.error}`);
     });
-    this.partition = partition;
+    this.partitions.set(name, partition);
     return partition;
   }
 }

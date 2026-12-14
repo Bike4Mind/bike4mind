@@ -61,14 +61,9 @@ const listOf = (entry: Registered): Promise<ListResourcesResult> => {
 };
 
 describe('registerResources', () => {
-  it('registers the quest manifest plus exactly the four resource templates', () => {
-    expect([...collectResources(mockClient({})).keys()]).toEqual([
-      'agent-quest',
-      'notebook',
-      'file',
-      'project',
-      'artifact',
-    ]);
+  // The notebook template comes from @bike4mind/mcp-server (registerBike4MindResources).
+  it('registers the quest manifest plus exactly the three resource templates', () => {
+    expect([...collectResources(mockClient({})).keys()]).toEqual(['agent-quest', 'file', 'project', 'artifact']);
   });
 
   describe('agent-quest', () => {
@@ -106,91 +101,23 @@ describe('registerResources', () => {
     });
   });
 
-  it('registers the notebook template as application/json', () => {
-    const entry = collectResources(mockClient({})).get('notebook')!;
-
-    expect(entry).toBeDefined();
-    expect(templateOf(entry).uriTemplate.toString()).toBe('b4m://notebook/{id}');
-    expect(entry.metadata).toMatchObject({ mimeType: 'application/json' });
-  });
-
-  it('lists notebooks as resources, falling back to the id when unnamed', async () => {
-    const client = mockClient({
-      listNotebooks: vi.fn().mockResolvedValue({ data: [{ id: 'n1', name: 'NB' }, { id: 'n2' }], hasMore: false }),
-    });
-
-    const result = await listOf(collectResources(client).get('notebook')!);
-
-    // `title` is asserted alongside `name`: the SDK spreads the template metadata
-    // under each entry, so an entry without its own title renders as 'Notebook'.
-    expect(result.resources).toEqual([
-      { uri: 'b4m://notebook/n1', name: 'NB', title: 'NB', mimeType: 'application/json' },
-      { uri: 'b4m://notebook/n2', name: 'n2', title: 'n2', mimeType: 'application/json' },
-    ]);
-  });
-
-  it('caps notebook listing at 100 and takes no caller paging', async () => {
-    const listNotebooks = vi.fn().mockResolvedValue({ data: [], hasMore: false });
-
-    await listOf(collectResources(mockClient({ listNotebooks })).get('notebook')!);
-
-    expect(listNotebooks).toHaveBeenCalledWith({ limit: 100 });
-  });
-
-  it('degrades a failing notebook list to an empty result and logs the mapped error', async () => {
-    const errorSpy = vi.spyOn(logger, 'error').mockImplementation(() => {});
-    const client = mockClient({ listNotebooks: vi.fn().mockRejectedValue(forbidden()) });
-
-    const result = await listOf(collectResources(client).get('notebook')!);
-
-    expect(result.resources).toEqual([]);
-    expect(errorSpy).toHaveBeenCalledWith(
-      expect.stringContaining(
-        "API key forbidden: check the key's scopes and account access (recommended scope: notebooks:read)"
-      )
-    );
-  });
-
-  it('reads one notebook as pretty-printed JSON contents', async () => {
-    const notebook = { id: 'n1', name: 'NB' };
-    const getNotebook = vi.fn().mockResolvedValue(notebook);
-    const entry = collectResources(mockClient({ getNotebook })).get('notebook')!;
-
-    const result = await entry.read(new URL('b4m://notebook/n1'), { id: 'n1' });
-
-    expect(getNotebook).toHaveBeenCalledWith('n1');
-    expect(result.contents).toEqual([
-      { uri: 'b4m://notebook/n1', mimeType: 'application/json', text: JSON.stringify(notebook, null, 2) },
-    ]);
-  });
-
   it('falls back to the raw id variable when it has a malformed percent-escape', async () => {
-    const getNotebook = vi.fn().mockResolvedValue({ id: '%zz', name: 'NB' });
-    const entry = collectResources(mockClient({ getNotebook })).get('notebook')!;
+    const getFile = vi.fn().mockResolvedValue({ id: '%zz', fileName: 'x' });
+    const entry = collectResources(mockClient({ getFile })).get('file')!;
 
     // decodeURIComponent('%zz') throws URIError; safeDecode must catch it and pass
     // the raw variable through instead of letting the error escape past mapApiError.
-    await entry.read(new URL('b4m://notebook/n1'), { id: '%zz' });
+    await entry.read(new URL('b4m://file/f1'), { id: '%zz' });
 
-    expect(getNotebook).toHaveBeenCalledWith('%zz');
+    expect(getFile).toHaveBeenCalledWith('%zz');
   });
 
-  it('throws a scoped, mapped error when a notebook read fails', async () => {
-    const entry = collectResources(mockClient({ getNotebook: vi.fn().mockRejectedValue(forbidden()) })).get(
-      'notebook'
-    )!;
-
-    await expect(entry.read(new URL('b4m://notebook/n1'), { id: 'n1' })).rejects.toThrow(
-      "API key forbidden: check the key's scopes and account access (recommended scope: notebooks:read)"
-    );
-  });
-
-  it('throws the no-credential message when a notebook read has no credential configured', async () => {
+  it('throws the no-credential message when a read has no credential configured', async () => {
     const entry = collectResources(
-      mockClient({ getNotebook: vi.fn().mockRejectedValue(new NotAuthenticatedError('Authentication failed')) })
-    ).get('notebook')!;
+      mockClient({ getFile: vi.fn().mockRejectedValue(new NotAuthenticatedError('Authentication failed')) })
+    ).get('file')!;
 
-    await expect(entry.read(new URL('b4m://notebook/n1'), { id: 'n1' })).rejects.toThrow(
+    await expect(entry.read(new URL('b4m://file/f1'), { id: 'f1' })).rejects.toThrow(
       'not authenticated: no credential configured (set B4M_API_KEY or run `b4m login`)'
     );
   });
@@ -364,7 +291,6 @@ describe('registerResources', () => {
     vi.spyOn(logger, 'error').mockImplementation(() => {});
     const registered = collectResources(
       mockClient({
-        listNotebooks: vi.fn().mockResolvedValue({ data: [{ id: 'n1', name: 'NB' }], hasMore: false }),
         listFiles: vi.fn().mockResolvedValue({ data: [{ id: 'f1', fileName: 'notes.md' }], hasMore: false }),
         listProjects: vi.fn().mockRejectedValue(forbidden()),
         listArtifacts: vi.fn().mockResolvedValue({ data: [{ id: 'artifact_a_1', title: 'Chart' }], hasMore: false }),
@@ -381,7 +307,7 @@ describe('registerResources', () => {
       all.push(...(await listOf(entry)).resources);
     }
 
-    expect(all.map(r => r.uri)).toEqual(['b4m://notebook/n1', 'b4m://file/f1', 'b4m://artifact/artifact_a_1']);
+    expect(all.map(r => r.uri)).toEqual(['b4m://file/f1', 'b4m://artifact/artifact_a_1']);
   });
 
   // A URL-safe id is a no-op through encodeURIComponent, so the space-bearing case

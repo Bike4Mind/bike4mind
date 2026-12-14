@@ -1,4 +1,13 @@
-export { registerBike4MindTools, selectTools, hiddenTools, ALL_PROMPTS, ALL_RESOURCES, ALL_TOOLS } from './register';
+export {
+  registerBike4MindTools,
+  readOnlyToolsets,
+  selectTools,
+  hiddenTools,
+  ALL_PROMPTS,
+  ALL_RESOURCES,
+  ALL_TOOLS,
+  type GateContext,
+} from './register';
 export { registerBike4MindPrompts, type UpstreamPrompts } from './prompts';
 export { registerBike4MindResources, PUBLISH_RULES_URI } from './resources';
 export { defineResource, type Resource, type ResourceEntry } from './resource';
@@ -12,10 +21,12 @@ export type { ApiTransport, TransportRequest, TransportResponse } from './transp
 export { OPERATIONS, type OperationDef, type OperationName } from './transport/operations';
 export { createStdioTransport, type StdioTransportOptions } from './transport/stdio';
 export { buildGuardedUrl } from './transport/guardedUrl';
+export { readCaller, type Caller } from './transport/caller';
 export {
   assertBlobHost,
   BlobHostError,
   createFetchBlobs,
+  type AllowedOrigins,
   type BlobClient,
   type BlobResponse,
   type FetchBlobsOptions,
@@ -26,6 +37,7 @@ export {
   TOOLSETS,
   TOOLSET_IDS,
   DEFAULT_TOOLSETS,
+  ALWAYS_ON_TOOLSETS,
   type ToolsetId,
 } from './toolsets';
 export {
@@ -33,6 +45,7 @@ export {
   isPublicId,
   isSlug,
   isUuid,
+  artifactIdSchema,
   liveArtifactRefSchema,
   objectIdSchema,
   parseLiveArtifactRef,
@@ -41,7 +54,7 @@ export {
   uuidSchema,
   type LiveArtifactRef,
 } from './ids';
-export { defineTool, type Tool, type ToolDefinition, type ToolHints } from './tool';
+export { aliasName, defineTool, type StdioAlias, type Tool, type ToolDefinition, type ToolHints } from './tool';
 export { envelope, fail, ok, paginationInput, pending, resourceLink, withStatus, UNTRUSTED_NOTE } from './results';
 export { checkToolDesign } from './designRules';
 export { JOB_KINDS, parseJob } from './jobs/registry';

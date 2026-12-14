@@ -6,6 +6,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { B4mApiClient } from './b4mApiClient';
 import { buildMcpServer, buildStdioMcpServer } from './server';
+import { stubCaller, surfaceFor } from '../test-utils/mcpSurface';
 
 const options = { baseURL: 'http://localhost:3000', apiKey: 'b4m_live_key', version: '0.0.0' };
 
@@ -30,6 +31,7 @@ const BOTH_SCOPES = ['notebooks:read', 'optihashi:read', 'optihashi:compute'];
 describe('stdio solver tools', () => {
   beforeEach(() => {
     vi.spyOn(B4mApiClient.prototype, 'getOwnKeyScopes').mockResolvedValue(BOTH_SCOPES);
+    stubCaller({ scopes: BOTH_SCOPES });
   });
 
   afterEach(() => {
@@ -171,6 +173,8 @@ describe('stdio solver tools', () => {
     ['a key that could not be identified', []],
   ])('offers no solver tools to a key holding %s, even though the route answers', async (_label, scopes) => {
     vi.spyOn(B4mApiClient.prototype, 'getOwnKeyScopes').mockResolvedValue(scopes);
+    // No header at all stands in for a key the listing could not identify: nothing is filtered.
+    stubCaller({ scopes: scopes.length ? scopes : undefined });
     vi.spyOn(B4mApiClient.prototype, 'getSolverCatalog').mockResolvedValue(catalog);
 
     const client = await connect(await buildStdioMcpServer(options));
@@ -223,7 +227,7 @@ describe('stdio solver tools', () => {
   it('never offers or fetches them on the plain (HTTP) builder', async () => {
     const fetchCatalog = vi.spyOn(B4mApiClient.prototype, 'getSolverCatalog').mockResolvedValue(catalog);
 
-    const client = await connect(buildMcpServer(options));
+    const client = await connect(buildMcpServer(options, surfaceFor()));
 
     expect((await toolNames(client)).filter(n => n.startsWith('optihashi_'))).toEqual([]);
     expect(fetchCatalog).not.toHaveBeenCalled();

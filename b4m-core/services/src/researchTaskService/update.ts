@@ -12,6 +12,7 @@ import { IUserDocument } from '@bike4mind/common';
 
 const updateResearchTaskSchema = z.object({
   id: z.string(),
+  researchAgentId: z.string().min(1).optional(),
   title: z.string(),
   description: z.string(),
   type: z.enum(ResearchTaskType),
@@ -35,11 +36,12 @@ export const update = async (
   parameters: UpdateResearchTaskParameters,
   adapters: UpdateResearchTaskAdapters
 ): Promise<IResearchTask> => {
-  const { id, title, description } = secureParameters(parameters, updateResearchTaskSchema);
+  const { id, researchAgentId, title, description } = secureParameters(parameters, updateResearchTaskSchema);
 
   const researchTask = await adapters.db.researchTasks.findByIdAndUserId(id, user.id);
 
-  if (!researchTask) {
+  // A task under another agent answers like a missing one, so the path cannot probe task ids.
+  if (!researchTask || (researchAgentId && researchTask.researchAgentId !== researchAgentId)) {
     throw new NotFoundError('Research task not found');
   }
 

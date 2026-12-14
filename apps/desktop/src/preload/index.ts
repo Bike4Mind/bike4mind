@@ -20,7 +20,6 @@ import type {
   StartSideChatRequest,
   UpdateProjectRequest,
 } from '@shared/chat';
-import type { CookieImportRequest, CookieImportState } from '@shared/browserCookies';
 import type { HostNotificationDelivery } from '@shared/hostBridge';
 import type { HostEntry, HostInstallProgressEvent, ManualHostAddState } from '@shared/hostConnection';
 import type { ClaudeImportState } from '@shared/claudeImport';
@@ -546,14 +545,16 @@ const api: DesktopApi = {
       return () => ipcRenderer.removeListener(IPC_CHANNELS.browserPageState, handler);
     },
     cookies: {
-      getState: () => ipcRenderer.invoke(IPC_CHANNELS.browserCookiesGetState),
-      listProfiles: () => ipcRenderer.invoke(IPC_CHANNELS.browserCookiesListProfiles),
-      listHosts: (profileDir: string) => ipcRenderer.invoke(IPC_CHANNELS.browserCookiesListHosts, profileDir),
-      import: (request: CookieImportRequest) => ipcRenderer.invoke(IPC_CHANNELS.browserCookiesImport, request),
-      forget: (host: string) => ipcRenderer.invoke(IPC_CHANNELS.browserCookiesForget, host),
-      clear: () => ipcRenderer.invoke(IPC_CHANNELS.browserCookiesClear),
+      getState: sessionId => ipcRenderer.invoke(IPC_CHANNELS.browserCookiesGetState, sessionId),
+      setRetention: retention => ipcRenderer.invoke(IPC_CHANNELS.browserCookiesSetRetention, retention),
+      listProfiles: sessionId => ipcRenderer.invoke(IPC_CHANNELS.browserCookiesListProfiles, sessionId),
+      listHosts: (sessionId, profileDir) =>
+        ipcRenderer.invoke(IPC_CHANNELS.browserCookiesListHosts, sessionId, profileDir),
+      import: (profile, request) => ipcRenderer.invoke(IPC_CHANNELS.browserCookiesImport, profile, request),
+      forget: (profile, host) => ipcRenderer.invoke(IPC_CHANNELS.browserCookiesForget, profile, host),
+      clear: profile => ipcRenderer.invoke(IPC_CHANNELS.browserCookiesClear, profile),
       onChanged: listener => {
-        const handler = (_event: unknown, state: CookieImportState) => listener(state);
+        const handler = () => listener();
         ipcRenderer.on(IPC_CHANNELS.browserCookiesChanged, handler);
         return () => ipcRenderer.removeListener(IPC_CHANNELS.browserCookiesChanged, handler);
       },

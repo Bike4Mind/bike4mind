@@ -1,5 +1,11 @@
 # @bike4mind/infra
 
+## 8.5.0
+
+### Minor Changes
+
+- [#10272](https://github.com/Bike4Mind/bike4mind/pull/10272) [`5be58c3`](https://github.com/Bike4Mind/bike4mind/commit/5be58c3a02e47dd4d8c6fb468c23a602fe173c99) Thanks [@cleffrem-dev](https://github.com/cleffrem-dev)! - let a contributed queue name its DLQ entity and receive the queue pairs
+
 ## 8.4.0
 
 ### Minor Changes

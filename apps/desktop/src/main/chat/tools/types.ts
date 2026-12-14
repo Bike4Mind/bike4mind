@@ -193,6 +193,8 @@ export interface BrowserProvider {
     keepScreenshot: (bytes: Buffer, caption: string) => Promise<ChatMedia | undefined>
   ): BrowserContext;
   closeSession(sessionId: string): Promise<void>;
+  /** Wipe what the conversation's own browser profile stored. Only for a deleted conversation. */
+  forgetSession?(sessionId: string): Promise<void>;
   /** Reload, in place, any of the conversation's tabs showing one of these artifacts at an older version. */
   refreshArtifacts?(sessionId: string, artifacts: readonly ChatArtifact[]): void;
 }

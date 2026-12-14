@@ -1,5 +1,23 @@
 # @bike4mind/common
 
+## 35.4.0
+
+### Minor Changes
+
+- [#10013](https://github.com/Bike4Mind/bike4mind/pull/10013) [`052bfef`](https://github.com/Bike4Mind/bike4mind/commit/052bfefa6c273300dbd1ee6d9582f66f1e5e46ea) Thanks [@biletskiy6](https://github.com/biletskiy6)! - add realtime voice calls
+
+- [#10307](https://github.com/Bike4Mind/bike4mind/pull/10307) [`6c3f040`](https://github.com/Bike4Mind/bike4mind/commit/6c3f040e89eba9c5ea3115c32458a95b5b2647ff) Thanks [@onoya](https://github.com/onoya)! - require a bug reason, attach client diagnostics and the turn
+
+- [#10311](https://github.com/Bike4Mind/bike4mind/pull/10311) [`9e65d9f`](https://github.com/Bike4Mind/bike4mind/commit/9e65d9fbbfd4eb1b3dee2ed197ab4ab297c4e41c) Thanks [@jjmarfa](https://github.com/jjmarfa)! - connector consent screen and Connected apps
+
+### Patch Changes
+
+- [#10300](https://github.com/Bike4Mind/bike4mind/pull/10300) [`c78f39d`](https://github.com/Bike4Mind/bike4mind/commit/c78f39d546e2bd22bd2f68b24c21be11646ab134) Thanks [@onoya](https://github.com/onoya)! - count suspension grades for no-action detectors and list burst peers on the user page
+
+- [#10312](https://github.com/Bike4Mind/bike4mind/pull/10312) [`dca5c31`](https://github.com/Bike4Mind/bike4mind/commit/dca5c31213f59427414ddc778d567cb24c18ed3b) Thanks [@juicewaa](https://github.com/juicewaa)! - match an HTTPError from either build so turns answers an unreachable session with 404
+
+- [#10323](https://github.com/Bike4Mind/bike4mind/pull/10323) [`07c0afe`](https://github.com/Bike4Mind/bike4mind/commit/07c0afeae14525753a7ebe8232f00b155871df53) Thanks [@vinchi777](https://github.com/vinchi777)! - request folder access in synced chats
+
 ## 35.3.0
 
 ### Minor Changes

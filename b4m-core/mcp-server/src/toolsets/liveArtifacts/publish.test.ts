@@ -335,6 +335,80 @@ describe('publish_live_artifact: staged upload and artifact', () => {
     expect(res.structuredContent).toMatchObject({ status: 'done', result: { public_id: PUBLIC_ID, verified: true } });
   });
 
+  it('the stdio alias publish_artifact takes the old artifactId and publishes private by default', async () => {
+    const dep = fakeDeployment(THREE, { visibility: 'private' });
+    dep.overrides.publishArtifact = () => ({ status: 201, headers: {}, json: { public_id: PUBLIC_ID } });
+    const res = await (
+      await connect(dep.ctx)
+    ).callTool({
+      name: 'publish_artifact',
+      arguments: { artifactId: 'artifact_html_report_1765000000000_0' },
+    });
+    expect(res.isError).toBeFalsy();
+    const [, request] = dep.call.mock.calls.find(([op]) => op === 'publishArtifact')!;
+    expect(request).toMatchObject({ params: { id: 'artifact_html_report_1765000000000_0' } });
+    expect(request!.body).toEqual({ visibility: 'private' });
+  });
+
+  describe('the publish_artifact alias on an artifact that already has a page', () => {
+    const OLD_ID = 'artifact_html_report_1765000000000_0';
+    const viaAlias = async (dep: ReturnType<typeof fakeDeployment>, args: Record<string, unknown>) =>
+      (await connect(dep.ctx)).callTool({ name: 'publish_artifact', arguments: { artifactId: OLD_ID, ...args } });
+    const publishedOnce = () => {
+      const dep = fakeDeployment(THREE, { visibility: 'public' });
+      let pages = 0;
+      dep.overrides.publishArtifact = () =>
+        pages++ === 0
+          ? { status: 201, headers: {}, json: { public_id: PUBLIC_ID } }
+          : { status: 409, headers: {}, json: { error: 'This artifact already has a page.' } };
+      dep.overrides.republishArtifact = () => ({ status: 200, headers: {}, json: { public_id: PUBLIC_ID } });
+      return dep;
+    };
+
+    it('republishes the newest page in place on a second publish, keeping its visibility', async () => {
+      const dep = publishedOnce();
+      expect((await viaAlias(dep, {})).isError).toBeFalsy();
+      const second = await viaAlias(dep, {});
+
+      expect(second.isError).toBeFalsy();
+      expect(second.structuredContent).toMatchObject({ status: 'done', result: { public_id: PUBLIC_ID } });
+      expect(dep.call.mock.calls.filter(([op]) => op === 'republishArtifact').map(([, req]) => req)).toEqual([
+        { params: { id: OLD_ID } },
+      ]);
+      expect(dep.writes).not.toContain('updatePublishedPage');
+    });
+
+    it('applies a passed visibility and title to the republished page', async () => {
+      const dep = publishedOnce();
+      await viaAlias(dep, {});
+      await viaAlias(dep, { visibility: 'private', title: 'Q3' });
+
+      expect(dep.call.mock.calls.find(([op]) => op === 'updatePublishedPage')![1]!.body).toEqual({
+        title: 'Q3',
+        visibility: 'private',
+      });
+    });
+
+    it('says the address is taken when the 409 was a slug clash, not an existing page', async () => {
+      const dep = fakeDeployment(THREE);
+      dep.overrides.publishArtifact = () => ({ status: 409, headers: {}, json: { error: 'slug taken' } });
+      dep.overrides.republishArtifact = () => ({
+        status: 404,
+        headers: {},
+        json: { error: 'Artifact is not published' },
+      });
+
+      expect(textOf(await viaAlias(dep, {}))).toMatch(/already uses this address/);
+    });
+
+    it('leaves the canonical tool refusing a second publish', async () => {
+      const dep = publishedOnce();
+      await publish(dep, { artifact_id: OLD_ID });
+      expect(textOf(await publish(dep, { artifact_id: OLD_ID }))).toMatch(/pass that page as page/);
+      expect(dep.writes).not.toContain('republishArtifact');
+    });
+  });
+
   it('republishes an artifact page, then applies settings in one PATCH', async () => {
     const artifact = '65b000000000000000000002';
     const dep = fakeDeployment(THREE, { source: { kind: 'bundle', artifact_id: artifact, artifact_type: 'html' } });
