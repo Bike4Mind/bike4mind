@@ -165,7 +165,7 @@ export class EvaluationBudget {
     }
     if (typeof runId !== 'string' || !z.uuid().safeParse(runId).success)
       throw new Error('Evaluation run mint is unresolved; recover its server identity before continuing.');
-    this.db.prepare('UPDATE attempts SET run_id=? WHERE run_id IS NULL').run(runId);
+    this.db.prepare("UPDATE attempts SET run_id=? WHERE run_id IS NULL OR run_id='mint-pending'").run(runId);
     this.remote = { axios, runId };
     await this.reconcile();
   }
@@ -173,16 +173,24 @@ export class EvaluationBudget {
   /**
    * Starts the next connect on a fresh server run, keeping the earlier run's rows in the ledger. Reuses the
    * current identity while its run has no attempts, so an unspent or mint-pending run is never orphaned.
+   * Settles the earlier run's open charges with the server first: its checkpoint may no longer be resumable.
    */
-  startNewRun(): void {
-    const row = this.db
-      .prepare(
-        `SELECT COUNT(*) AS n, SUM(CASE WHEN status != 'complete' THEN 1 ELSE 0 END) AS unresolved FROM attempts WHERE ${CURRENT_RUN}`
-      )
-      .get();
+  async startNewRun(axios: AxiosInstance): Promise<void> {
+    const open = () =>
+      this.db
+        .prepare(
+          `SELECT COUNT(*) AS n, SUM(CASE WHEN status != 'complete' THEN 1 ELSE 0 END) AS unresolved FROM attempts WHERE ${CURRENT_RUN}`
+        )
+        .get();
+    let row = open();
     if (!Number(row?.n ?? 0)) return;
+    const previous = this.db.prepare('SELECT run_id FROM identity WHERE id=1').get()?.run_id;
+    if (Number(row?.unresolved ?? 0) > 0 && typeof previous === 'string' && z.uuid().safeParse(previous).success) {
+      await this.reconcile({ axios, runId: previous }, false);
+      row = open();
+    }
     if (Number(row?.unresolved ?? 0) > 0)
-      throw new Error('The previous evaluation run holds an unresolved charge; resume it before starting another.');
+      throw new Error('The previous evaluation run still holds a charge the server has not settled; retry later.');
     this.db.prepare('UPDATE identity SET root_id=?, run_id=NULL WHERE id=1').run(randomUUID());
   }
 
@@ -254,18 +262,19 @@ export class EvaluationBudget {
     }
   }
 
-  async reconcile(): Promise<void> {
-    if (!this.remote) return;
-    const response = await this.remote.axios.get(
-      `/api/v1/completion-runs/${encodeURIComponent(this.remote.runId)}/evaluation`,
-      { timeout: 10_000 }
-    );
+  /** `authorize` false only settles an earlier run's receipts; that run's limits authorize nothing now. */
+  async reconcile(remote = this.remote, authorize = true): Promise<void> {
+    if (!remote) return;
+    const response = await remote.axios.get(`/api/v1/completion-runs/${encodeURIComponent(remote.runId)}/evaluation`, {
+      timeout: 10_000,
+    });
     const snapshot = CompletionEvaluationStateSchema.parse(response.data);
     if (
-      snapshot.limits.maxProviderUsd > this.cap.usd ||
-      snapshot.limits.maxTokens > EVALUATION_LIMITS.totalTokens ||
-      snapshot.limits.maxRequests > EVALUATION_LIMITS.requests ||
-      snapshot.limits.modelIds.some(id => !this.modelIds.includes(id))
+      authorize &&
+      (snapshot.limits.maxProviderUsd > this.cap.usd ||
+        snapshot.limits.maxTokens > EVALUATION_LIMITS.totalTokens ||
+        snapshot.limits.maxRequests > EVALUATION_LIMITS.requests ||
+        snapshot.limits.modelIds.some(id => !this.modelIds.includes(id)))
     )
       throw new Error('Evaluation server policy exceeds local authorization.');
     for (const receipt of snapshot.receipts) {
@@ -285,7 +294,9 @@ export class EvaluationBudget {
         throw new Error('Invalid evaluation rejection receipt.');
       if (
         attempt.model !== receipt.modelId ||
-        (!rejected && receipt.backend !== (this.modelBackends.get(receipt.modelId) ?? 'openai'))
+        (!rejected &&
+          (authorize || this.modelBackends.has(receipt.modelId)) &&
+          receipt.backend !== (this.modelBackends.get(receipt.modelId) ?? 'openai'))
       )
         throw new Error('Evaluation receipt model mismatch.');
       const previous = this.db.prepare('SELECT revision,value FROM receipts WHERE id=?').get(receipt.requestId);

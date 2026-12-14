@@ -446,6 +446,37 @@ describe('orchestration evaluation on scripted responses', () => {
     }
   }, 120_000);
 
+  it('gives a refused spawn its worker slot back, so a corrected spawn still starts under maxWorkers=1', async () => {
+    const refused = new Set<string>();
+    const { result } = await runArm('C', {
+      obeyBrief: true,
+      // The parent's first spawn names a model outside the policy; its next turn retries with a valid one.
+      script: ({ body, task, directory, child }) => {
+        if (child || refused.has(directory) || !JSON.stringify(body.messages).includes(DELEGATION_MARKER))
+          return undefined;
+        refused.add(directory);
+        return {
+          type: 'tool_use',
+          tools: [
+            {
+              id: 'spawn-refused',
+              name: 'session_spawn',
+              arguments: JSON.stringify({
+                prompt: task.prompt,
+                title: `${task.id}-refused`,
+                contract: task.contract,
+                requested_model_id: 'model-outside-policy',
+              }),
+            },
+          ],
+        };
+      },
+    });
+    const delegated = result.outcomes.filter(outcome => WORKER_TASK_TYPES.has(outcome.type));
+    expect(delegated.length).toBeGreaterThan(0);
+    for (const outcome of delegated) expect(outcome.workerCount, outcome.task).toBe(1);
+  }, 120_000);
+
   it('attributes a role-only spawn to its role and routes it to the arm C worker model', async () => {
     const { result } = await runArm('C', {
       spawn: 1,

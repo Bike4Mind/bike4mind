@@ -1,6 +1,6 @@
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { PassThrough } from 'node:stream';
 import { randomUUID } from 'node:crypto';
 import { AxiosError, AxiosHeaders, type AxiosInstance } from 'axios';
@@ -242,17 +242,18 @@ describe('durable evaluation admission', () => {
     const { budget } = await setup();
     const server = remote();
     // No attempts yet: the identity is reused, so no second run is minted.
-    budget.startNewRun();
+    await budget.startNewRun(server as unknown as AxiosInstance);
+    expect(server.get).not.toHaveBeenCalled();
     await budget.connect(server as unknown as AxiosInstance, [model.id]);
     const id = randomUUID();
     budget.reserve(id, request(), model)();
     budget.measure(id, { ...request(), sessionId: 'old-session' });
-    expect(() => budget.startNewRun()).toThrow('unresolved');
+    await expect(budget.startNewRun(server as unknown as AxiosInstance)).rejects.toThrow('not settled');
     budget.record(id, [{ type: 'settled', requestId: id, usdCost: 4, creditsCharged: 7 }], false);
     server.get.mockResolvedValue({ data: snapshot([receipt(id)]) });
     await budget.reconcile();
     expect(budget.committedUsd()).toBeGreaterThan(0);
-    budget.startNewRun();
+    await budget.startNewRun(server as unknown as AxiosInstance);
     const nextRunId = randomUUID();
     const next = {
       post: vi
@@ -268,6 +269,29 @@ describe('durable evaluation admission', () => {
     expect(budget.sessionAttempts()).toEqual([]);
     expect(budget.totals().attemptCount).toBe(0);
     expect(budget.report()).toEqual([]);
+  });
+
+  it('settles a finished run left with an open charge before starting the next, under a smaller cap', async () => {
+    const { budget, path } = await setup();
+    const server = remote();
+    await budget.connect(server as unknown as AxiosInstance, [model.id]);
+    const id = randomUUID();
+    budget.reserve(id, request(), model)();
+    budget.measure(id, { ...request(), sessionId: 'old-session' });
+    // A later process: the old checkpoint is moved aside, the new run asks for a smaller cap.
+    const later = new EvaluationBudget(path);
+    budgets.push(later);
+    later.limitRun(1, 1);
+    const settled = { get: vi.fn().mockResolvedValue({ data: snapshot([receipt(id)]) }) };
+    await later.startNewRun(settled as unknown as AxiosInstance);
+    expect(settled.get.mock.calls[0][0]).toContain(runId);
+    expect(later.committedUsd()).toBe(0);
+    const open = new EvaluationBudget(join(dirname(path), 'open.sqlite'));
+    budgets.push(open);
+    await open.connect(server as unknown as AxiosInstance, [model.id]);
+    open.reserve(randomUUID(), request(), model)();
+    server.get.mockResolvedValue({ data: snapshot() });
+    await expect(open.startNewRun(server as unknown as AxiosInstance)).rejects.toThrow('not settled');
   });
 
   it('tags a ledger written before runs were tagged with its own run', async () => {

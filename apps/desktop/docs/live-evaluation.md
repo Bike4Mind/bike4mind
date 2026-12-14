@@ -137,8 +137,9 @@ evaluation directory (keep them; never delete a paid run's results) and leave
 `budget-orchestration.sqlite` in place. Then start the live command again. A start
 without a checkpoint opens a new server run on the same ledger: the earlier run's
 rows stay in `budget-orchestration.sqlite`, but they count toward neither the new
-run's spend cap and request limit nor its results. The new run is refused while
-the earlier one still holds an unresolved charge; resume that run first.
+run's spend cap and request limit nor its results. Before opening the new run it
+asks the server to settle any charge the earlier run left open, and it is refused
+only while the server still has one unsettled; start it again later.
 
 ## Independent controls
 

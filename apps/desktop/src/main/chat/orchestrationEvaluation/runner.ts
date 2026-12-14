@@ -263,7 +263,7 @@ export async function runOrchestrationEvaluation(
     if (state.suiteRevision !== suiteRevision || JSON.stringify(state.config) !== JSON.stringify(config))
       throw new Error('Evaluation checkpoint configuration changed.');
     // A fresh checkpoint is a new run: its caps and results must not count an earlier run's ledger rows.
-    if (!stored) budget.startNewRun();
+    if (!stored) await budget.startNewRun(api.getAxiosInstance());
     const cells = evaluationCells(settings, tasks);
     const requestShare = Math.floor(EVALUATION_LIMITS.requests / cells.length);
     if (requestShare < 1) throw new Error('The run has more cells than the request cap allows; lower the repeats.');

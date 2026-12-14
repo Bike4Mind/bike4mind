@@ -8895,14 +8895,16 @@ export class ChatService {
   async startEvaluationWorker(parentId: string, prompt: string): Promise<string> {
     if (!evaluationContext.getStore()) throw new Error('Evaluation context is required.');
     assertEvaluationTool('session_spawn');
-    const parent = await this.deps.store.get(parentId);
-    if (!parent) throw new Error('Evaluation parent is unavailable.');
-    const result = await this.spawnSession(parent, prompt, 'Evaluation worker', { kind: 'local' });
-    if (!result.ok) {
+    try {
+      const parent = await this.deps.store.get(parentId);
+      if (!parent) throw new Error('Evaluation parent is unavailable.');
+      const result = await this.spawnSession(parent, prompt, 'Evaluation worker', { kind: 'local' });
+      if (!result.ok) throw new Error('Evaluation worker could not start.');
+      return result.session.id;
+    } catch (error) {
       releaseEvaluationWorker();
-      throw new Error('Evaluation worker could not start.');
+      throw error;
     }
-    return result.session.id;
   }
 
   private async spawnSession(
