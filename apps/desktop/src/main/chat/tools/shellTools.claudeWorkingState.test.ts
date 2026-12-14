@@ -52,7 +52,7 @@ describe('a command that names .claude and that Desktop cannot follow', () => {
   it.each([
     ['a scan-followed heredoc', heredoc('~/.claude/orchestrations/x.md')],
     ['a command the scan cannot read', '$RUNNER ~/.claude/orchestrations/x.md'],
-    ['a command padded past the scan', `${unreadByName('true')} ${'x'.repeat(300_000)} ~/.claude/plans/p`],
+    ['a command padded past the scan', `${unreadByName('true')} ${'x'.repeat(300_000)} ~/.claude/todos/t`],
   ])('does not stop on the name inside the sandbox: %s', async (_label, command) => {
     const on = await floorStops(command, sandboxOn);
     expect(on.codes).not.toContain('settings-write-unfollowable');

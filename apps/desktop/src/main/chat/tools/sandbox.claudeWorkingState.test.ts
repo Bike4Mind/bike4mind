@@ -91,9 +91,7 @@ describe.skipIf(!sandboxAvailable())('the full sandbox and the Claude config fol
       true
     );
     expect(readFileSync(join(claude, 'orchestrations', 'x.md'), 'utf8')).toBe('state');
-    expect((await run(`mkdir -p "${claude}/plans" "${claude}/todos" && echo x > "${claude}/plans/p.md"`)).ok).toBe(
-      true
-    );
+    expect((await run(`mkdir -p "${claude}/todos" && echo x > "${claude}/todos/t.json"`)).ok).toBe(true);
   });
 
   it('refuses every place the protected-places table lists', async () => {
@@ -175,17 +173,17 @@ describe.skipIf(!sandboxAvailable())('the full sandbox and the Claude config fol
   });
 
   it('keeps the table denies after the allowance, so a table entry for a working-state name is refused', async () => {
-    mkdirSync(join(claude, 'plans'), { recursive: true });
-    expect((await run(`echo x > "${claude}/plans/p.md"`)).ok).toBe(true);
+    mkdirSync(join(claude, 'todos'), { recursive: true });
+    expect((await run(`echo x > "${claude}/todos/t.json"`)).ok).toBe(true);
     // The table is read on every profile build, so an entry pushed here is what a new row would be.
     const table = PROTECTED_PLACES as ProtectedPlace[];
     const added: ProtectedPlace = {
       ...configFolderPlaces().find(place => 'exact' in place.name && place.name.exact === 'rules')!,
-      name: { exact: 'plans' },
+      name: { exact: 'todos' },
     };
     table.push(added);
     try {
-      refused(await run(`echo x > "${claude}/plans/p.md"`));
+      refused(await run(`echo x > "${claude}/todos/t.json"`));
     } finally {
       table.splice(table.indexOf(added), 1);
     }

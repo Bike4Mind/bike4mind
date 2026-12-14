@@ -191,7 +191,7 @@ function protectedPlaceRules(reads: boolean, engine = false): string[] {
  * folder, listed in the protected-places table or not, keeps the ordinary rules. The table's denies come after
  * these allowances, so a name that is later added to the table is refused.
  */
-export const CLAUDE_WORKING_STATE_FOLDERS: readonly string[] = ['orchestrations', 'plans', 'todos'];
+export const CLAUDE_WORKING_STATE_FOLDERS: readonly string[] = ['orchestrations', 'todos'];
 
 /**
  * Allowances for the working-state folders in each config folder, matched on the name with any letter case, as
