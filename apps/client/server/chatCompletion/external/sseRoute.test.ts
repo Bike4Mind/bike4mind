@@ -1,5 +1,6 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AddressInfo } from 'net';
+import { createRequire } from 'node:module';
 import { request as httpRequest, type Server } from 'http';
 import express from 'express';
 import { OutputBudgetExhaustedError } from '@bike4mind/llm-adapters';
@@ -388,6 +389,24 @@ describe('JWT rate limiting', () => {
     const body = await expectJsonError(res, 429);
     expect(res.headers.get('retry-after')).toBe('900');
     expect(String(body.error)).toMatch(/^Rate limit exceeded/);
+  });
+
+  // The hosted service can load both builds of @bike4mind/common, so the limiter's error may come
+  // from the CJS copy while this route imports the ESM one.
+  it.each([
+    ['this build', () => TooManyRequestsError],
+    [
+      'the CJS build',
+      () =>
+        (createRequire(import.meta.url)('@bike4mind/common') as { TooManyRequestsError: typeof TooManyRequestsError })
+          .TooManyRequestsError,
+    ],
+  ])('skips the failure analytics row for a rate-limit 429 from %s', async (_label, errorClass) => {
+    const RateLimitError = errorClass();
+    vi.mocked(checkRateLimit).mockRejectedValueOnce(new RateLimitError('Rate limit exceeded.', { retryAfter: 900 }));
+    vi.mocked(logCompletionAnalytics).mockClear();
+    await expectJsonError(await post(), 429);
+    expect(vi.mocked(logCompletionAnalytics)).not.toHaveBeenCalled();
   });
 
   it('answers a free-tier daily cap refusal with 429, Retry-After and its errorCode, not a 422', async () => {
