@@ -122,7 +122,12 @@ const handler = baseApi({ auth: 'jwtOnly' }).post(async (req, res) => {
       .json({ error: 'unauthorized_client', error_description: 'Unknown client or redirect_uri mismatch' });
   }
   if (client.clientType === 'mcp-connector') {
-    const connector = { clientId: client.clientId, name: client.name, redirectUris: client.redirectUris };
+    const connector = {
+      clientId: client.clientId,
+      name: client.name,
+      redirectUris: client.redirectUris,
+      verified: client.registrationVerified !== false,
+    };
     return authorizeConnector(res, { ...connectorParams, client: connector }, logError);
   }
   // Only a connector may ask for the MCP resource (or any resource); first-party and relying-party tokens never reach it.

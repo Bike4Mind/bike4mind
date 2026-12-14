@@ -12,6 +12,7 @@ import {
   type ApiKeyExposureCeiling,
   MCP_API_KEY_SCOPES,
   MCP_CONNECTOR_GRANT_SOURCE,
+  MCP_DCR_UNVERIFIED_CLIENT_MESSAGE,
   MCP_OPT_IN_API_KEY_SCOPES,
   isMcpConnectorRequestableScope,
 } from '@bike4mind/common';
@@ -34,8 +35,12 @@ import { connectorClientHost, mcpResourceUrl, oauthIssuer } from './resource';
 
 type LogError = (error: string, status: number) => void;
 
-/** A connector as the authorize step sees it, from a metadata document or a registration row. */
-export type ConnectorClient = { clientId: string; name: string; redirectUris: readonly string[] };
+/**
+ * A connector as the authorize step sees it, from a metadata document or a registration row. `verified` is false only
+ * for a dynamic registration with a redirect URI off the allowlist (register.ts); a metadata document's redirects are
+ * pinned to its own origin, so it counts as verified.
+ */
+export type ConnectorClient = { clientId: string; name: string; redirectUris: readonly string[]; verified: boolean };
 
 const OFFLINE_ACCESS_SCOPE = 'offline_access';
 
@@ -55,7 +60,7 @@ export async function resolveDocumentClient(
   try {
     const metadata = await resolveClientMetadataDocument(clientId);
     if (!redirectUriMatches(redirectUri, metadata.redirectUris)) return { error: 'redirect_uri is not registered' };
-    return { client: { clientId, name: metadata.clientName, redirectUris: metadata.redirectUris } };
+    return { client: { clientId, name: metadata.clientName, redirectUris: metadata.redirectUris, verified: true } };
   } catch (error) {
     if (error instanceof ClientMetadataError) return { error: error.message };
     throw error;
@@ -142,9 +147,24 @@ export async function authorizeConnector(
     }
   }
 
+  // An unverified client is held to what a non-spending account gets, whatever the account's standing;
+  // connectorGrantAuth applies the same narrowing per request from the grant's clientUnverified flag.
+  if (!client.verified) {
+    const { paidScopes } = narrowKeyToNonSpending(scopes);
+    if (paidScopes.length > 0) {
+      logError('access_denied', 403);
+      return res.status(403).json({
+        error: 'access_denied',
+        error_description: MCP_DCR_UNVERIFIED_CLIENT_MESSAGE,
+        paid_scopes: paidScopes,
+        iss,
+      });
+    }
+  }
+
   // A non-spending account may publish privately only, as assertApiKeyMintAllowed holds for an MCP key.
   const ceilingOptions: readonly ApiKeyExposureCeiling[] =
-    accessTier === 'nonSpending' ? ['private'] : API_KEY_EXPOSURE_CEILINGS;
+    accessTier === 'nonSpending' || !client.verified ? ['private'] : API_KEY_EXPOSURE_CEILINGS;
 
   // Connectors always prompt: the user sees which client asks and what it gets, even with a saved grant.
   if (consent !== true) {
@@ -158,12 +178,19 @@ export async function authorizeConnector(
       exposure_ceiling:
         grant?.exposureCeiling && ceilingOptions.includes(grant.exposureCeiling) ? grant.exposureCeiling : 'private',
       ceiling_options: ceilingOptions,
+      client_verified: client.verified,
       iss,
     });
   }
 
   const requestedCeiling = params.exposureCeiling ?? 'private';
   if (!ceilingOptions.includes(requestedCeiling)) {
+    if (!client.verified) {
+      logError('access_denied', 403);
+      return res
+        .status(403)
+        .json({ error: 'access_denied', error_description: MCP_DCR_UNVERIFIED_CLIENT_MESSAGE, iss });
+    }
     logError(SUBSCRIPTION_REQUIRED_ERROR, 403);
     return res.status(403).json({
       error: SUBSCRIPTION_REQUIRED_ERROR,
@@ -180,6 +207,7 @@ export async function authorizeConnector(
     source: MCP_CONNECTOR_GRANT_SOURCE,
     exposureCeiling: requestedCeiling,
     clientName: client.name,
+    clientUnverified: !client.verified,
   });
 
   const code = await generateAuthCode({

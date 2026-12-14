@@ -76,6 +76,11 @@ export const MCP_DCR_VERIFIED_REDIRECTS = {
   customSchemes: ['cursor:', 'vscode:', 'vscode-insiders:'],
 } as const;
 
+/** Why an unverified client is refused a spending scope, a billed route or a ceiling above private. */
+export const MCP_DCR_UNVERIFIED_CLIENT_MESSAGE =
+  'This app registered itself with a redirect address Bike4Mind has not verified, so it may not spend credits or ' +
+  'publish beyond private.';
+
 /** Lifetime of a registration no code exchange has used yet, in seconds; a used one does not expire. */
 export const MCP_DCR_UNUSED_TTL_SECONDS = 24 * 60 * 60;
 /** Registrations per client IP per hour. */

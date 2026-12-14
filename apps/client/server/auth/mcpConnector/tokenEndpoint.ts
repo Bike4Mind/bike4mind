@@ -9,6 +9,7 @@ import { randomBytes } from 'crypto';
 import { authSessionService } from '@bike4mind/services';
 import {
   oauthAuthorizationCodeRepository,
+  oauthClientRepository,
   oauthGrantRepository,
   oauthRefreshTokenRepository,
   userRepository,
@@ -117,6 +118,10 @@ export async function exchangeConnectorCode(
     logError('access_denied', 400);
     return res.status(400).json({ error: 'access_denied', error_description: 'User consent required' });
   }
+
+  // A dynamic registration is deleted once its TTL passes unused, which would orphan these tokens, so a failed write
+  // fails the exchange rather than being skipped. A no-op for a metadata-document client or an admin-made row.
+  await oauthClientRepository.markRegistrationUsed(client_id);
 
   const tokens = await mintConnectorTokens({
     userId: user.id,

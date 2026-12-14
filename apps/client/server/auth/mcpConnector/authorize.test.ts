@@ -24,13 +24,18 @@ const client = {
   clientId: 'https://claude.example/c.json',
   name: 'Claude',
   redirectUris: ['https://claude.example/cb'],
+  verified: true,
 };
 
 type Body = Record<string, unknown>;
 const call = async (
   scope: string,
   consent = true,
-  extra: { exposureCeiling?: 'private' | 'organization' | 'public'; redirectUri?: string } = {}
+  extra: {
+    exposureCeiling?: 'private' | 'organization' | 'public';
+    redirectUri?: string;
+    client?: typeof client;
+  } = {}
 ) => {
   const res = {
     statusCode: 200,
@@ -49,7 +54,7 @@ const call = async (
     {
       user: { id: 'u1' } as never,
       userId: 'u1',
-      client,
+      client: extra.client ?? client,
       redirectUri: extra.redirectUri ?? 'https://claude.example/cb',
       scope,
       resource: `${APP_URL}/mcp`,
@@ -138,6 +143,7 @@ describe('authorizeConnector consent', () => {
       granted_scopes: ['me:read'],
       exposure_ceiling: 'organization',
       ceiling_options: ['private', 'organization', 'public'],
+      client_verified: true,
       iss: APP_URL,
     });
     expect(h.upsertGrant).not.toHaveBeenCalled();
@@ -180,6 +186,7 @@ describe('authorizeConnector consent', () => {
       source: 'mcp-connector',
       exposureCeiling: 'organization',
       clientName: 'Claude',
+      clientUnverified: false,
     });
   });
 
@@ -209,7 +216,12 @@ describe('authorizeConnector consent', () => {
       {
         user: { id: 'u1' } as never,
         userId: 'u1',
-        client: { clientId: 'b4m-connector-1', name: 'Registered', redirectUris: ['https://r.example/cb'] },
+        client: {
+          clientId: 'b4m-connector-1',
+          name: 'Registered',
+          redirectUris: ['https://r.example/cb'],
+          verified: true,
+        },
         redirectUri: 'https://r.example/cb',
         scope: 'me:read',
         resource: `${APP_URL}/mcp`,
@@ -218,5 +230,56 @@ describe('authorizeConnector consent', () => {
       vi.fn()
     );
     expect(res.body).toMatchObject({ client_name: 'Registered', client_host: null });
+  });
+});
+
+describe('authorizeConnector unverified client', () => {
+  const unverified = {
+    clientId: 'mcp_unverified',
+    name: 'Some app',
+    redirectUris: ['https://elsewhere.example/cb'],
+    verified: false,
+  };
+  const opts = (extra: { exposureCeiling?: 'private' | 'organization' | 'public' } = {}) => ({
+    client: unverified,
+    redirectUri: 'https://elsewhere.example/cb',
+    ...extra,
+  });
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    process.env.APP_URL = APP_URL;
+    (h.tier as Mock).mockResolvedValue('full');
+    (h.findGrant as Mock).mockResolvedValue(null);
+  });
+
+  it('refuses a spending scope even for a paid account, storing nothing', async () => {
+    const res = await call('me:read ai:chat', true, opts());
+    expect(res.statusCode).toBe(403);
+    expect(res.body).toMatchObject({ error: 'access_denied', paid_scopes: ['ai:chat'] });
+    expect(String(res.body?.error_description)).toContain('not verified');
+    expect(h.upsertGrant).not.toHaveBeenCalled();
+    expect(h.generateAuthCode).not.toHaveBeenCalled();
+  });
+
+  it('offers only the private ceiling to a paid account and flags the client', async () => {
+    const res = await call('me:read', false, opts());
+    expect(res.body).toMatchObject({ consent_required: true, ceiling_options: ['private'], client_verified: false });
+  });
+
+  it('refuses a ceiling above private for a paid account, storing nothing', async () => {
+    const res = await call('me:read', true, opts({ exposureCeiling: 'public' }));
+    expect(res.statusCode).toBe(403);
+    expect(res.body).toMatchObject({ error: 'access_denied' });
+    expect(h.upsertGrant).not.toHaveBeenCalled();
+    expect(h.generateAuthCode).not.toHaveBeenCalled();
+  });
+
+  it('records the grant as from an unverified client', async () => {
+    const res = await call('me:read notebooks:read', true, opts());
+    expect(res.body).toEqual({ code: 'the-code', iss: APP_URL });
+    expect(h.upsertGrant).toHaveBeenCalledWith(
+      expect.objectContaining({ clientId: 'mcp_unverified', exposureCeiling: 'private', clientUnverified: true })
+    );
   });
 });

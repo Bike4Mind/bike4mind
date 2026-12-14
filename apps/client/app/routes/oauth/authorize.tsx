@@ -25,6 +25,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useNavigate, useSearch, Link } from '@tanstack/react-router';
 import { useAccessToken } from '@client/app/hooks/useAccessToken';
 import {
+  Alert,
   CircularProgress,
   Box,
   Typography,
@@ -53,6 +54,8 @@ interface ConsentInfo {
   grantedScopes?: string[];
   /** MCP connectors only: the ceilings this account may pick; absent for any other client. */
   ceilingOptions?: ApiKeyExposureCeiling[];
+  /** MCP connectors only: false for a self-registered app whose redirect address is not on the allowlist. */
+  clientVerified?: boolean;
 }
 
 /** One permission row. An unmapped scope shows its raw id as the heading: never fewer permissions than granted. */
@@ -159,6 +162,7 @@ const OAuthAuthorizePage = () => {
           granted_scopes,
           exposure_ceiling,
           ceiling_options,
+          client_verified,
           iss,
           error,
           error_description,
@@ -176,6 +180,7 @@ const OAuthAuthorizePage = () => {
             clientHost: client_host,
             grantedScopes: granted_scopes,
             ceilingOptions: ceiling_options,
+            clientVerified: client_verified,
           });
           // Never preselect a ceiling the account may not pick, whatever the grant stored.
           setCeiling(ceiling_options?.includes(exposure_ceiling) ? exposure_ceiling : 'private');
@@ -269,7 +274,7 @@ const OAuthAuthorizePage = () => {
   }
 
   if (status === 'consent' && consentInfo) {
-    const { clientName, clientHost, scopes, grantedScopes = [], ceilingOptions } = consentInfo;
+    const { clientName, clientHost, scopes, grantedScopes = [], ceilingOptions, clientVerified } = consentInfo;
     const newScopes = scopes.filter(s => !grantedScopes.includes(s));
     // The grant keeps every scope it already holds and the ceiling covers all of them, so show them all.
     const existingScopes = grantedScopes;
@@ -327,6 +332,12 @@ const OAuthAuthorizePage = () => {
             </Box>
           )}
 
+          {clientVerified === false && (
+            <Alert color="warning" variant="soft" data-testid="oauth-consent-unverified">
+              This app registered itself and is not verified. It cannot spend credits or publish beyond private.
+            </Alert>
+          )}
+
           {isStepUp ? (
             <>
               {newScopes.length > 0 && (
@@ -363,7 +374,8 @@ const OAuthAuthorizePage = () => {
                   />
                 ))}
               </RadioGroup>
-              {ceilingOptions.length === 1 && (
+              {/* An unverified app is capped by its own alert above, not by the account's plan. */}
+              {ceilingOptions.length === 1 && clientVerified !== false && (
                 <Typography
                   level="body-xs"
                   textColor="text.primary"

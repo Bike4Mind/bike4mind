@@ -18,6 +18,7 @@ const h = vi.hoisted(() => ({
   signAccessToken: vi.fn(() => 'oauth.jwt'),
   findGrant: vi.fn(),
   findByClientId: vi.fn(),
+  markRegistrationUsed: vi.fn(async () => undefined),
   findByFamilyId: vi.fn(),
   rotate: vi.fn(),
   revokeFamily: vi.fn(),
@@ -50,7 +51,11 @@ vi.mock('@bike4mind/database', () => ({
   userRepository: { findById: h.findById },
   oauthGrantRepository: { findGrant: h.findGrant },
   oauthClientSignInRepository: { recordSignIn: vi.fn() },
-  oauthClientRepository: { findByClientId: h.findByClientId, verifyClientSecret: vi.fn() },
+  oauthClientRepository: {
+    findByClientId: h.findByClientId,
+    verifyClientSecret: vi.fn(),
+    markRegistrationUsed: h.markRegistrationUsed,
+  },
   oauthRefreshTokenRepository: {
     findByFamilyId: h.findByFamilyId,
     rotate: h.rotate,
@@ -212,6 +217,19 @@ describe('POST /api/oauth/token for an MCP connector', () => {
 
     expect(res.body?.access_token).toMatch(/^b4mc_/);
     expect(h.issueSessionForRequest).not.toHaveBeenCalled();
+    expect(h.markRegistrationUsed).toHaveBeenCalledWith('b4m_conn_1');
+  });
+
+  it('marks the registration used before minting, and mints nothing when that write fails', async () => {
+    (h.markRegistrationUsed as Mock).mockRejectedValueOnce(new Error('write failed'));
+    await expect(call(codeBody)).rejects.toThrow('write failed');
+    expect(h.create).not.toHaveBeenCalled();
+  });
+
+  it('does not mark a registration used when the exchange is refused', async () => {
+    (h.findGrant as Mock).mockResolvedValue(null);
+    await call(codeBody);
+    expect(h.markRegistrationUsed).not.toHaveBeenCalled();
   });
 
   it('refuses a resource from a first-party or relying-party client (invalid_target)', async () => {

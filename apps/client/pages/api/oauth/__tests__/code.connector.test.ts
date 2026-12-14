@@ -111,6 +111,7 @@ describe('POST /api/oauth/code for an MCP connector', () => {
       granted_scopes: [],
       exposure_ceiling: 'private',
       ceiling_options: ['private', 'organization', 'public'],
+      client_verified: true,
       iss: APP_URL,
     });
     expect(h.generateAuthCode).not.toHaveBeenCalled();
@@ -127,6 +128,7 @@ describe('POST /api/oauth/code for an MCP connector', () => {
       source: 'mcp-connector',
       exposureCeiling: 'private',
       clientName: 'Claude',
+      clientUnverified: false,
     });
     expect(h.generateAuthCode).toHaveBeenCalledWith(
       expect.objectContaining({ clientId: CIMD, redirectUri: REDIRECT, resource: MCP, codeChallenge: CHALLENGE })
@@ -230,5 +232,42 @@ describe('POST /api/oauth/code for an MCP connector', () => {
     expect(res.statusCode).toBe(400);
     expect(res.body?.error).toBe('invalid_request');
     expect(h.generateAuthCode).not.toHaveBeenCalled();
+  });
+});
+
+describe('POST /api/oauth/code for a dynamically registered connector', () => {
+  const DCR = 'mcp_registered';
+  const DCR_REDIRECT = 'http://127.0.0.1:50123/callback';
+  const row = (registrationVerified?: boolean) => ({
+    clientId: DCR,
+    name: 'Some app',
+    clientType: 'mcp-connector',
+    redirectUris: ['http://127.0.0.1:33418/callback'],
+    ...(registrationVerified === undefined ? {} : { registrationVerified }),
+  });
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    process.env.APP_URL = APP_URL;
+    (h.findGrant as Mock).mockResolvedValue(null);
+  });
+
+  it('treats a row without the flag as verified', async () => {
+    (h.validateClient as Mock).mockResolvedValue(row());
+    const res = await call(request({ client_id: DCR, redirect_uri: DCR_REDIRECT }));
+    expect(res.body).toMatchObject({ consent_required: true, client_verified: true });
+  });
+
+  it('holds an unverified registration to private and non-spending scopes', async () => {
+    (h.validateClient as Mock).mockResolvedValue(row(false));
+    const prompt = await call(request({ client_id: DCR, redirect_uri: DCR_REDIRECT }));
+    expect(prompt.body).toMatchObject({ consent_required: true, client_verified: false, ceiling_options: ['private'] });
+
+    const paid = await call(request({ client_id: DCR, redirect_uri: DCR_REDIRECT, scope: 'me:read ai:chat' }));
+    expect(paid.statusCode).toBe(403);
+    expect(h.upsertGrant).not.toHaveBeenCalled();
+
+    await call(request({ client_id: DCR, redirect_uri: DCR_REDIRECT, consent: true }));
+    expect(h.upsertGrant).toHaveBeenCalledWith(expect.objectContaining({ clientId: DCR, clientUnverified: true }));
   });
 });

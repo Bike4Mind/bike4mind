@@ -41,6 +41,7 @@ const grant = () => ({
   grantId: '64b000000000000000000001',
   grantCreatedAt: new Date(0),
   exposureCeiling: 'private',
+  clientUnverified: false,
 });
 
 const request = (authorization?: string) =>
@@ -249,6 +250,49 @@ describe('connectorGrantAuth', () => {
       expect(result.error).toBeInstanceOf(ForbiddenError);
       expect((result.error as Error).message).toContain('require an active paid subscription');
       expect((result.error as Error).message).toContain(ApiKeyScope.AI_CHAT);
+    });
+  });
+
+  describe('a grant to an unverified client of a paid account', () => {
+    beforeEach(() => {
+      (h.resolve as Mock).mockResolvedValue({
+        ok: true,
+        grant: {
+          ...grant(),
+          scopes: [ApiKeyScope.ME_READ, ApiKeyScope.AI_CHAT],
+          exposureCeiling: 'public',
+          clientUnverified: true,
+        },
+      });
+    });
+
+    it('is narrowed to its non-spending scopes and a private ceiling', async () => {
+      const req = request(`Bearer ${TOKEN}`);
+      const result = await run(
+        connectorGrantAuth({ requiredScopes: [ApiKeyScope.ME_READ], acceptConnectorTokens: true }),
+        req
+      );
+      expect(result).toEqual({ nexted: true });
+      expect(req.apiKeyInfo?.scopes).toEqual([ApiKeyScope.ME_READ]);
+      expect(req.apiKeyInfo?.exposureCeiling).toBe('private');
+    });
+
+    it('is refused on a credit-spending route, naming the client rather than the plan', async () => {
+      const result = await run(
+        connectorGrantAuth({ requiredScopes: [ApiKeyScope.ME_READ], spendsCredits: true, acceptConnectorTokens: true }),
+        request(`Bearer ${TOKEN}`)
+      );
+      expect(result.error).toBeInstanceOf(ForbiddenError);
+      expect((result.error as Error).message).toContain('not verified');
+    });
+
+    it('is refused a route that needs a spending scope it holds', async () => {
+      const result = await run(
+        connectorGrantAuth({ requiredScopes: [ApiKeyScope.AI_CHAT], acceptConnectorTokens: true }),
+        request(`Bearer ${TOKEN}`)
+      );
+      expect(result.error).toBeInstanceOf(ForbiddenError);
+      expect((result.error as Error).message).toContain('not verified');
     });
   });
 
