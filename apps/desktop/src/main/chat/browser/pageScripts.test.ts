@@ -95,6 +95,23 @@ describe('page scripts', () => {
     expect(run(FILE_INPUT_REF, '2', 1, 'https://example.net/')).toBeNull();
   });
 
+  it('keeps a hidden file input when long text after the form fills the snapshot budget', () => {
+    inPage(`
+      document.body.innerHTML = '<form><button type="button">Choose file</button>' +
+        '<input type="file" aria-label="Resume" style="display:none"></form>' +
+        '<p>Terms and conditions apply to every upload.</p>'.repeat(400);
+    `);
+    const snapshot = run<SnapshotResult>(SNAPSHOT_PAGE, 2_000);
+    expect(snapshot.truncated).toBe(true);
+    expect(snapshot.model.actions).toContainEqual({
+      ref: '2',
+      kind: 'upload',
+      element: 'input',
+      label: 'Resume',
+      multiple: false,
+    });
+  });
+
   it('replaces page-authored malformed and duplicate refs without disturbing valid refs', () => {
     inPage(`
       document.querySelector('button').setAttribute('data-b4m-ref', '9');

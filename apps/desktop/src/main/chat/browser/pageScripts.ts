@@ -181,6 +181,7 @@ export const SNAPSHOT_PAGE = String.raw`function (maxChars, inView) {
     if (tag === 'A') action.href = el.getAttribute('href') || '';
     return action;
   }
+  var UPLOAD_INPUT = 'input[type=file]:not(:disabled):not([webkitdirectory])';
   var rendered = new Set();
   function showAction(el, depth) {
     var ref = el.getAttribute(ATTR);
@@ -208,6 +209,9 @@ export const SNAPSHOT_PAGE = String.raw`function (maxChars, inView) {
       return;
     }
     if (node.nodeType !== 1 || SKIP[node.tagName.toUpperCase()]) return;
+    // Styled upload buttons often delegate to a hidden file input. Listing it in place spends the
+    // budget where the form is, so long text after it can't push it out of the snapshot.
+    if (!inView && node.matches(UPLOAD_INPUT)) return showAction(node, depth);
     if (!visible(node)) return;
     var i;
     if (node.matches(INTERACTIVE)) {
@@ -247,8 +251,8 @@ export const SNAPSHOT_PAGE = String.raw`function (maxChars, inView) {
   }
 
   walk(document.body || document.documentElement, 0);
-  // Styled upload buttons often delegate to a hidden file input.
-  if (!inView) document.querySelectorAll('input[type=file]:not(:disabled):not([webkitdirectory])').forEach(function (el) {
+  // Backup for file inputs the walk never reaches, such as one inside a hidden parent.
+  if (!inView) document.querySelectorAll(UPLOAD_INPUT).forEach(function (el) {
     if (!truncated && !rendered.has(el)) showAction(el, 0);
   });
   model.truncated = model.truncated || truncated;
