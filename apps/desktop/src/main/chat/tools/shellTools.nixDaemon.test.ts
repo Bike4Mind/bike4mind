@@ -94,14 +94,15 @@ const socketRule = `(literal "${NIX_DAEMON_SOCKETS[0]}")`;
 
 describe('a call that is one nix shell|develop|run', () => {
   it.each(['nix shell nixpkgs#hello -c hello', 'nix develop -c true', 'nix run nixpkgs#hello'])(
-    '%s is marked, asks as an uncontained call, and launches with the daemon socket',
+    '%s is marked, carries the outbound reason, and launches with the daemon socket',
     async command => {
       const { approval, options, key } = await approveAndRun(command);
 
       expect(approval.sandboxed).toBe(true);
       expect(approval.reasons).toContain(NIX_SENTENCE);
       expect(approval.reasonCodes).toContain('outbound');
-      expect(approval.askInAuto).toBe(true);
+      // Decided like other outbound calls: no Approve for me stop of its own.
+      expect(approval.stopCodes?.auto ?? []).not.toContain('outbound');
       expect(options).toMatchObject({ sandboxed: true, nixDaemon: true });
       expect(profiles.written).toHaveLength(1);
       expect(profiles.written[0]).toContain(socketRule);

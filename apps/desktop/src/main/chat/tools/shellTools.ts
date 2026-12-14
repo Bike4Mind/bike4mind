@@ -866,13 +866,12 @@ export async function shellApproval(
     ...(scan.outbound.length > 0
       ? [shellReason('outbound', `Can send data off this computer (${scan.outbound.join(', ')}).`)]
       : []),
+    // Decided like any other call that can send data off this computer (the `outbound` reason above).
     ...(nixDaemon
       ? [
-          // Stops auto as a network call routed outside the sandbox would: the sandbox does not bound this one.
           shellReason(
             'outbound',
-            'This nix call can reach the Nix daemon, which can fetch from the network; programs it starts can too.',
-            { auto: true }
+            'This nix call can reach the Nix daemon, which can fetch from the network; programs it starts can too.'
           ),
         ]
       : []),

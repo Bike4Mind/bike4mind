@@ -60,7 +60,8 @@ All paths are under `apps/desktop/src/main/chat/`.
     `nix store info --json --store daemon` (`store ping` on older Nix). Anything but an explicit 0 or false, an
     unsafe or missing client, and every other call get neither. The daemon is an egress path: it fetches over the
     network for its clients and a program the call runs inherits the socket, so `shellApproval` does not count a
-    marked call as contained and gives it a reason that stops Approve for me;
+    marked call as contained and gives it an `outbound` reason, decided like any other call that can send data
+    off this computer (a card in Ask mode; Approve for me and Full access run it);
   - DNS goes through a socket outside those rules, so a name outside the computer does not resolve.
 - `tools/commandLaunch.ts`, `commandEnv`, drops `SSH_AUTH_SOCK` and `TMUX*` for a sandboxed run and
   sets `B4M_DESKTOP_SANDBOX=1`. `SandboxedCommand.env` carries the proxy
