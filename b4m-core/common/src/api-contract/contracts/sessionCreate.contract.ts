@@ -10,7 +10,7 @@ export const createSessionContract = defineEndpoint({
   summary: 'Create a session',
   description:
     'Creates a session (called a "notebook" in the product UI). Pass the returned `id` as ' +
-    '`sessionId` to `POST /api/chat`, then poll `GET /api/v1/quests/{id}` for the reply. An API ' +
+    '`session_id` to `POST /api/v1/turns` to stream a reply. An API ' +
     'key needs `notebooks:write` for this call, so a chat round trip needs that scope as well as ' +
     '`ai:chat`. A key holding `ai:generate` without `notebooks:write` may create a bare session only ' +
     '(`name`, `lastUsedModel`, `temperature`, `autoNamePlaceholder`, `retentionMode`); any other field is a 403. ' +

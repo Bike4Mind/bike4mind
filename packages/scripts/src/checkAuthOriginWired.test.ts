@@ -36,6 +36,10 @@ const STATES_AUTH = /\bauthOrigin\b|\b(?:request|execution)TurnAuth\(/;
  */
 const FORWARDERS = new Map<string, string>([
   [
+    'apps/client/pages/api/chat.ts',
+    'Spreads the turnAuth that the shared session turn core derived with requestTurnAuth(req).',
+  ],
+  [
     'apps/client/server/queueHandlers/questProcessor.ts',
     'Runs the queued quest-start body as-is; the invoke() that queued it set authOrigin.',
   ],
