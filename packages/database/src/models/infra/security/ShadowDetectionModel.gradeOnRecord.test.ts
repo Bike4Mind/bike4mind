@@ -144,3 +144,54 @@ describe('shadowDetectionRepository grading on record', () => {
     ]);
   });
 });
+
+describe('shadowDetectionRepository summary of a detector measured with no action', () => {
+  setupMongoTest();
+
+  const fastKey = (userIds: string[]): RecordShadowDetectionInput => ({
+    ...detection(userIds),
+    detector: 'fastKeyFarming',
+    wouldAction: 'none',
+    summary: 'Turned on 2FA and minted an API key soon after signup',
+    network: null,
+    signals: [],
+    windowMinutes: null,
+  });
+
+  it('counts grades written by both suspension paths as graded, conclusive verdicts', async () => {
+    const suspended = await createUser({ isBanned: true, suspensionReasonCategory: 'automated_misuse' });
+    const active = await createUser({});
+    await shadowDetectionRepository.record(fastKey([suspended]));
+    await shadowDetectionRepository.record(fastKey([active]));
+    await shadowDetectionRepository.record(fastKey([await createUser({})]));
+    await User.collection.updateOne({ _id: new Types.ObjectId(active) }, { $set: { isBanned: true } });
+    await shadowDetectionRepository.gradeForSuspension({
+      userId: active,
+      reason: 'Abuse / automated signups',
+      reviewerId: 'admin1',
+    });
+
+    await expect(shadowDetectionRepository.summarize()).resolves.toEqual([
+      {
+        detector: 'fastKeyFarming',
+        policyVersion: 1,
+        recorded: 3,
+        noAction: 0,
+        confirmedAbuse: 2,
+        legitimateHuman: 0,
+        legitimateAutomation: 0,
+        insufficientEvidence: 0,
+        automated: 0,
+      },
+    ]);
+  });
+
+  it('still lists a no-action record of another detector without counting its verdict', async () => {
+    const suspended = await createUser({ isBanned: true, suspensionReasonCategory: 'automated_misuse' });
+    await shadowDetectionRepository.record({ ...detection([suspended]), wouldAction: 'none' });
+
+    await expect(shadowDetectionRepository.summarize()).resolves.toEqual([
+      expect.objectContaining({ detector: 'signupNetworkBurst', recorded: 1, noAction: 1, confirmedAbuse: 0 }),
+    ]);
+  });
+});
