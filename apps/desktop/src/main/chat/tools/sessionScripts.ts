@@ -1,5 +1,5 @@
 import { readdir, readFile, stat } from 'node:fs/promises';
-import { basename, join, posix, relative, resolve } from 'node:path';
+import { basename, dirname, join, posix, relative, resolve } from 'node:path';
 import type { Node } from 'web-tree-sitter';
 import { parseWslPath, wslLocation } from '../../wsl/wslPath';
 import { directoryOptionValues } from './bashArity';
@@ -23,7 +23,16 @@ import {
 } from './shellScan';
 import { ghRunsLocalGit } from './gitSessionProgram';
 import { configRunsProgram } from './shellScan';
-import { gitConfigOrigins, gitDirectories, gitHooksFolder, repositoryRoot, type GitConfigOrigin } from './shellWrites';
+import {
+  findRepositoryRoot,
+  gitConfigOrigins,
+  gitDirectories,
+  gitHooksFolder,
+  gitRefusesImplicitBare,
+  isGitDirectory,
+  repositoryRoot,
+  type GitConfigOrigin,
+} from './shellWrites';
 import type { ToolContext } from './types';
 
 const MAX_FILES_PER_SESSION = 200;
@@ -393,18 +402,120 @@ export function gitRunsConfiguredProgram(commands: readonly { words: string }[])
   return null;
 }
 
-/** Variables naming a folder git reads config or hooks from, a program it runs, or where it finds programs by name. */
-const GIT_READS = [
-  'GIT_DIR',
-  'GIT_COMMON_DIR',
-  'XDG_CONFIG_HOME',
+/** Variables naming a program git runs: an editor, pager, diff, proxy, ssh or askpass. */
+const GIT_PROGRAMS = [
   'EDITOR',
   'VISUAL',
   'PAGER',
   'SSH_ASKPASS',
-  'PATH',
-  'HOME',
+  'GIT_EDITOR',
+  'GIT_SEQUENCE_EDITOR',
+  'GIT_PAGER',
+  'GIT_EXTERNAL_DIFF',
+  'GIT_PROXY_COMMAND',
+  'GIT_SSH',
+  'GIT_SSH_COMMAND',
+  'GIT_ASKPASS',
 ];
+
+/** Variables naming a folder git reads config or hooks from, a program it runs, or where it finds programs by name. */
+const GIT_READS = ['GIT_DIR', 'GIT_COMMON_DIR', 'XDG_CONFIG_HOME', 'PATH', 'HOME', ...GIT_PROGRAMS];
+
+/** A glob as a pattern over physical paths under `folder`: `*` and `?` stay within one path segment. */
+function globPattern(glob: string, folder: string): RegExp {
+  const source = resolve(folder, glob)
+    .split('')
+    .map(char => (char === '*' ? '[^/]*' : char === '?' ? '[^/]' : /[\\^$.|+(){}]/.test(char) ? `\\${char}` : char))
+    .join('');
+  return new RegExp(`^${source}$`);
+}
+
+/**
+ * The values each variable takes in the call, where every one is a literal: `S=./x.sh`, or `for S in a b *.sh`
+ * (a glob matched against `written`, the session's files). Null for a variable set any other way. A prefix assignment
+ * (`S=x cmd`) is not followed: bash expands the command's words before it applies.
+ */
+async function literalBindings(
+  root: Node,
+  written: Iterable<string>,
+  folder: string
+): Promise<Map<string, string[] | null>> {
+  const bindings = new Map<string, string[] | null>();
+  const merge = (name: string, values: string[] | null): void => {
+    const held = bindings.get(name);
+    bindings.set(name, held === null || values === null ? null : [...(held ?? []), ...values]);
+  };
+  const physicalFolder = await hostPhysicalTarget(folder).catch(() => folder);
+  const files = [...written];
+  const loops = new Set<number>();
+  for (const loop of root.descendantsOfType('for_statement')) {
+    if (!loop) continue;
+    loops.add(loop.startIndex);
+    const name = loop.childForFieldName('variable')?.text ?? '';
+    const words = loop.childrenForFieldName('value').filter((word): word is Node => word !== null);
+    let values: string[] | null = words.length > 0 ? [] : null;
+    for (const word of words) {
+      const value = unquote(word.text);
+      if (values === null || /[$`]/.test(value)) {
+        values = null;
+        break;
+      }
+      const glob = word.type === 'word' && /[*?[]/.test(value);
+      if (glob) {
+        const pattern = globPattern(value, physicalFolder);
+        values.push(...files.filter(file => pattern.test(file)));
+      } else values.push(value);
+    }
+    merge(name, values);
+  }
+  for (const { name, value, appends, prefixOf, startIndex } of scriptVariables(root).set) {
+    if (loops.has(startIndex) || prefixOf !== undefined) continue;
+    merge(name, typeof value === 'string' && !appends && !/[$`]/.test(value) ? [value] : null);
+  }
+  return bindings;
+}
+
+/**
+ * Where among an interpreter's leading options it is given inline code (`perl -pi -e`, `python3 -c`, `node -e`), else
+ * -1. Shells are read apart (their `-c` string is scanned as a script).
+ */
+function inlineCodeAt(name: string, args: readonly string[]): number {
+  const flag = /^python[\d.]*$/.test(name)
+    ? /^-[A-Za-z]*c$/
+    : /^(node|nodejs|bun)$/.test(name)
+      ? /^(-e|-p|-pe|--eval|--print)(=|$)/
+      : name === 'perl'
+        ? /^-[A-Za-z]*[eE]$/
+        : /^(ruby|lua|osascript)$/.test(name)
+          ? /^-[A-Za-z]*e$/
+          : name === 'php'
+            ? /^-r$/
+            : /^(pwsh|powershell)$/.test(name)
+              ? /^-(c|command)$/i
+              : null;
+  if (!flag) return -1;
+  for (let at = 0; at < args.length && args[at].startsWith('-'); at++) if (flag.test(args[at])) return at;
+  return -1;
+}
+
+/** At most this many spellings of one word, as variables with several values multiply. */
+const MAX_EXPANSIONS = 32;
+
+/** `text` with each `$NAME` or `${NAME}` replaced by the values `bindings` follows; none when any cannot be followed. */
+function expandBound(text: string, bindings: ReadonlyMap<string, string[] | null>): string[] {
+  if (text.includes('`') || text.includes('$(')) return [];
+  let spellings = [text];
+  for (;;) {
+    const reference = /\$\{([A-Za-z_]\w*)\}|\$([A-Za-z_]\w*)/.exec(spellings[0] ?? '');
+    if (!reference) break;
+    const values = bindings.get(reference[1] ?? reference[2] ?? '');
+    if (!values) return [];
+    spellings = spellings
+      .flatMap(spelling => values.map(value => spelling.replace(reference[0], value)))
+      .slice(0, MAX_EXPANSIONS);
+  }
+  return spellings.filter(spelling => !spelling.includes('$'));
+}
 
 /** `$PWD` or `${PWD}` leading a path: the folder the command runs in. */
 const PWD_PREFIX = /^(\$PWD|\$\{PWD\})(?=\/|$)/;
@@ -521,7 +632,33 @@ async function diskGitDirs(repository: string): Promise<string[]> {
   return [...new Set([gitDir, common ? resolve(gitDir, common) : gitDir])];
 }
 
+/**
+ * A bare git dir git finds searching up from `physical` before any folder holding `.git`; null when there is none, or
+ * when the shell's git refuses to find one by itself (commandLaunch.ts passes `safe.bareRepository=explicit`).
+ */
+async function bareGitDir(physical: string): Promise<string | null> {
+  const enclosing = await findRepositoryRoot(physical);
+  for (let current = physical; current !== enclosing; current = dirname(current)) {
+    if (await isGitDirectory(current)) return (await gitRefusesImplicitBare(current)) ? null : current;
+    if (dirname(current) === current) return null;
+  }
+  return null;
+}
+
 async function gitPlace(physical: string): Promise<GitPlace> {
+  const bare = await bareGitDir(physical);
+  if (bare !== null) {
+    const settings = await gitConfigOrigins(physical, bare);
+    // A `core.hooksPath` in a bare repository is not placed here; any write under its git dir counts instead.
+    const placed = settings !== null && !settings.some(setting => setting.key === 'core.hookspath');
+    return {
+      repository: bare,
+      settings,
+      hooksFolders: [join(bare, 'hooks')],
+      resolved: placed,
+      gitDirs: [bare],
+    };
+  }
   const repository = await repositoryRoot(physical);
   const settings = await gitConfigOrigins(physical);
   const resolvedFolder = await gitHooksFolder(physical, settings);
@@ -570,6 +707,7 @@ async function scanScripts(
   const { home } = await shellHome(startDirectory);
   let cwd = startDirectory;
   const gitAssigned = gitAssignments(tree.rootNode);
+  const bindings = await literalBindings(tree.rootNode, written.keys(), startDirectory);
 
   const newestWrite = (): number | '*' => {
     let newest: number | undefined;
@@ -590,7 +728,7 @@ async function scanScripts(
   // Also resolved from the starting folder, since a `cd` inside a subshell is not undone here.
   /**
    * `skip`: files a candidate may not be, here the files this same call writes. `program`: the word is the program a
-   * part runs or an interpreter's script, so one bash fills in may name any file this session wrote.
+   * part runs or an interpreter's script, so a variable in it is followed to the literal values the call gives it.
    */
   const consider = async (
     raw: string,
@@ -602,7 +740,7 @@ async function scanScripts(
     const text = expandHome(unquote(raw), home).replace(PWD_PREFIX, '.');
     if (!text) return;
     if (text.includes('$') || text.includes('`')) {
-      if (program && !found.has(text)) found.set(text, { name: text, generation: newestWrite() });
+      if (program) for (const value of expandBound(text, bindings)) await consider(value, directory, exact, skip);
       return;
     }
     for (const base of new Set(exact ? [directory] : [directory, startDirectory])) {
@@ -837,7 +975,7 @@ async function scanScripts(
       for (const config of assigned('XDG_CONFIG_HOME')) {
         await considerFolder(config === null ? '$XDG_CONFIG_HOME' : posix.join(config, 'git'), folder);
       }
-      for (const program of ['EDITOR', 'VISUAL', 'PAGER', 'SSH_ASKPASS'].flatMap(assigned)) {
+      for (const program of GIT_PROGRAMS.flatMap(assigned)) {
         for (const path of pathsIn(program ?? '')) await consider(path, folder);
       }
       for (const value of assigned('PATH')) {
@@ -864,8 +1002,9 @@ async function scanScripts(
     if (executable === undefined) return;
     const program = basename(executable);
     if (!wrapped && (program === 'cd' || program === 'pushd')) {
-      const target = expandHome(args.find(arg => !arg.startsWith('-')) ?? '', home);
-      if (target && !target.includes('$')) cwd = resolveOperand(cwd, target);
+      const spelled = expandHome(unquote(args.find(arg => !arg.startsWith('-')) ?? ''), home).replace(PWD_PREFIX, '.');
+      const [target, ...others] = spelled.includes('$') ? expandBound(spelled, bindings) : [spelled];
+      if (target && others.length === 0) cwd = resolveOperand(cwd, target);
       return;
     }
     const name = programName(executable);
@@ -895,12 +1034,15 @@ async function scanScripts(
     // A `-c` string is also scanned as a script below; the files this call writes, which it names as targets, are not runs.
     const inline = SHELLS.test(name) ? args.findIndex(arg => /^[-+][a-z]*c[a-z]*$/.test(arg)) : -1;
     const inlineScript = inline === -1 ? undefined : args[inline + 1];
+    // Given inline code, an interpreter reads its other operands as data; the code itself is checked as before.
+    const code = inline !== -1 ? inline : inlineCodeAt(name, args);
+    const body = code === -1 ? undefined : args[code].includes('=') ? args[code] : args[code + 1];
     if (runs) {
-      // An interpreter's script is its first operand; an inline `-c` string is not a path.
-      const script = INTERPRETER.test(name) && inline === -1 ? args.find(arg => !arg.startsWith('-')) : undefined;
+      // An interpreter's script is its first operand.
+      const script = INTERPRETER.test(name) && code === -1 ? args.find(arg => !arg.startsWith('-')) : undefined;
       if (script !== undefined) await consider(script, from, false, new Set(), true);
       // Behind a wrapper the program is not reliably the first word, so every word is a candidate.
-      for (const word of operands) {
+      for (const word of code === -1 ? operands : body === undefined ? [] : [body]) {
         // `eval` in the string can run a file it just wrote, which the scan of the string does not find.
         const skip = word === inlineScript && !/\beval\b/.test(word) ? ownWrites : undefined;
         for (const path of pathsIn(word)) await consider(path, from, false, skip);

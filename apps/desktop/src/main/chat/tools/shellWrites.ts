@@ -694,6 +694,14 @@ export async function findRepositoryRoot(directory: string): Promise<string | nu
   }
 }
 
+/** Whether git takes `folder` for a git dir when it searches from it: HEAD beside objects and refs folders. */
+export async function isGitDirectory(folder: string): Promise<boolean> {
+  const [head, objects, refs] = await Promise.all(
+    ['HEAD', 'objects', 'refs'].map(name => stat(join(folder, name)).catch(() => null))
+  );
+  return head?.isFile() === true && objects?.isDirectory() === true && refs?.isDirectory() === true;
+}
+
 /** The folder holding `.git` at or above `directory`, else `directory` itself. */
 export async function repositoryRoot(directory: string): Promise<string> {
   return (await findRepositoryRoot(directory)) ?? directory;
@@ -984,8 +992,10 @@ export interface GitConfigOrigin {
  * files they include), with the file each came from; the query's own command-line settings are left out. Null when
  * git could not say.
  */
-export async function gitConfigOrigins(directory: string): Promise<GitConfigOrigin[] | null> {
-  const result = await gitRun(directory, ['config', '--show-scope', '--show-origin', '-z', '--list']);
+export async function gitConfigOrigins(directory: string, gitDir?: string): Promise<GitConfigOrigin[] | null> {
+  // A bare git dir is named outright: gitRun's own git does not discover one (`safe.bareRepository`).
+  const named = gitDir === undefined ? [] : [`--git-dir=${gitArgumentPath(directory, gitDir)}`];
+  const result = await gitRun(directory, [...named, 'config', '--show-scope', '--show-origin', '-z', '--list']);
   if (result?.code !== 0) return null;
   const location = wslLocation(directory);
   const fields = result.stdout.split('\0');

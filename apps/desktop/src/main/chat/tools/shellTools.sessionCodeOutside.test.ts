@@ -19,6 +19,12 @@ vi.mock('./sandbox', async importOriginal => ({
   ...(await importOriginal<typeof import('./sandbox')>()),
   sandboxAvailable: () => host.sandboxAvailable,
 }));
+// Whether the shell's git refuses to find a bare repository by itself, which depends on its version.
+const bareGit = vi.hoisted(() => ({ refuses: true }));
+vi.mock('./shellWrites', async importOriginal => ({
+  ...(await importOriginal<typeof import('./shellWrites')>()),
+  gitRefusesImplicitBare: async () => bareGit.refuses,
+}));
 vi.mock('./userPath', async importOriginal => ({
   ...(await importOriginal<typeof import('./userPath')>()),
   resolveLoginShellVariables: async () => ({}),
@@ -29,7 +35,7 @@ vi.mock('./userPath', async importOriginal => ({
 type Profile = 'full' | 'guard' | 'none';
 
 /** Fixture folders, each with its own chat. */
-type Fixture = 'chains' | 'exact' | 'paths' | 'before' | 'clean' | 'plain' | 'laundered';
+type Fixture = 'chains' | 'exact' | 'paths' | 'before' | 'clean' | 'plain' | 'laundered' | 'inline' | 'bare';
 
 const STOP = 'session-code-outside';
 const SENTENCE = 'Runs code set up in this session outside the sandbox.';
@@ -94,6 +100,17 @@ beforeAll(async () => {
     await written(fixture, 'build.js', 'console.log(1)\n');
     await written(fixture, 'package.json', '{"scripts":{"postinstall":"node build.js"}}\n');
   }
+  await written('chains', join('sub', 'y.sh'), '#!/bin/sh\nexit 0\n', 0o755);
+
+  // A chat whose only writes are the ones its inline-code calls make.
+  await folder('inline');
+
+  // A bare repository the chat wrote inside a project, with a program setting in its config.
+  await folder('bare');
+  await written('bare', join('h', 'HEAD'), 'ref: refs/heads/main\n');
+  await written('bare', join('h', 'config'), '[core]\n\tbare = true\n\tsshCommand = ./ssh.sh\n');
+  await written('bare', join('h', 'objects', '.keep'), '');
+  await written('bare', join('h', 'refs', '.keep'), '');
 
   await folder('paths');
   await written('paths', join('pbin', 'ssh'), '#!/bin/sh\nexit 0\n', 0o755);
@@ -251,21 +268,90 @@ describe('a program or script path bash fills in', () => {
     command => expectAsksOutside(command, 'chains', 'full')
   );
 
-  it.each(['sh "$SCRIPT"; git fetch', '"$TOOLS/run.sh"; git fetch', 'python3 "$ENTRY" && git push'])(
-    'counts any other variable as code this session wrote, once it wrote anything: %s',
-    command => expectAsksOutside(command, 'chains', 'full')
-  );
+  it.each([
+    'S=./x.sh; sh "$S"; git fetch',
+    'S=x.sh && sh "./$S" && git push',
+    'for f in x.sh; do sh "$f"; done; git fetch',
+    'for f in ./*.sh; do sh "$f"; done; git fetch',
+  ])('follows a variable the call gives a literal value: %s', command => expectAsksOutside(command, 'chains', 'full'));
 
-  it.each(['sh "$SCRIPT"; git fetch', '"$TOOLS/run.sh"; git fetch'])(
-    'is quiet in a chat that wrote nothing: %s',
-    command => expectQuiet(command, 'clean', 'full')
-  );
+  it.each([
+    '"$EDITOR" notes.txt; git fetch',
+    '$(which node) -v; git fetch',
+    'sh "$SCRIPT_DIR/build.sh"; git fetch',
+    'python3 "$VIRTUAL_ENV/bin/tool" && git push',
+    '$SHELL -c true; git fetch',
+    'for f in a b; do "$f"; done; git fetch',
+    'for f in $(ls); do sh "$f"; done; git fetch',
+  ])('is quiet for a variable the call does not give a literal value: %s', async command => {
+    // A chat that wrote one unrelated file, and one that wrote scripts.
+    await expectQuiet(command, 'before', 'full');
+    await expectQuiet(command, 'chains', 'full');
+  });
+
+  // Not in the chat that wrote scripts: there `pnpm` reads the package.json it wrote, which counts on its own.
+  it('is quiet for a program path from a command substitution', () =>
+    expectQuiet('"$(pnpm bin)/vitest" run; git fetch', 'before', 'full'));
 
   it('is quiet for $PWD naming a file this session did not write', () =>
     expectQuiet('sh "$PWD/other.sh"; git fetch', 'chains', 'full'));
 
   it('leaves an inline -c string to the scan of unread code', () =>
     expectQuiet('git fetch; sh -c "echo $X"', 'chains', 'full'));
+});
+
+describe('an interpreter given inline code', () => {
+  it.each([
+    "perl -pi -e 's/a/b/' src/a.ts; git push origin x",
+    "perl -pe 's/a/b/' build.js; git push origin x",
+    "python3 -c 'print(1)' build.js; git push origin x",
+    'node -e 1 build.js; git push origin x',
+  ])('reads its operands as data: %s', async command => {
+    await expectQuiet(command, 'inline', 'full');
+    await expectQuiet(command, 'chains', 'full');
+  });
+});
+
+describe('a folder change through $PWD or a followed variable', () => {
+  it.each([
+    'cd "$PWD/sub" && ./y.sh; git fetch origin',
+    'cd $PWD/sub && ./y.sh; git fetch origin',
+    'cd ${PWD}/sub && ./y.sh; git fetch origin',
+    'D=sub; cd "$D" && ./y.sh; git fetch origin',
+    'cd sub && ./y.sh; git fetch origin',
+  ])('runs the script from the folder it names: %s', command => expectAsksOutside(command, 'chains', 'full'));
+});
+
+describe('a program variable git runs, naming a file this session wrote', () => {
+  it.each(['GIT_PAGER', 'GIT_EDITOR', 'GIT_SEQUENCE_EDITOR', 'GIT_EXTERNAL_DIFF', 'GIT_PROXY_COMMAND'])(
+    'asks for %s=./x.sh git fetch origin',
+    variable => expectAsksOutside(`${variable}=./x.sh git fetch origin`, 'chains', 'full')
+  );
+
+  it('is quiet for one that names no file this session wrote', () =>
+    expectQuiet('GIT_PAGER=cat git fetch origin', 'chains', 'full'));
+});
+
+describe('a bare repository this session wrote', () => {
+  const BARE_CALLS = ['git -C h fetch origin', 'cd h && git fetch origin'];
+
+  it.each(BARE_CALLS)("asks outside the full sandbox where the shell's git finds it: %s", async command => {
+    bareGit.refuses = false;
+    try {
+      await expectAsksOutside(command, 'bare', 'full');
+    } finally {
+      bareGit.refuses = true;
+    }
+  });
+
+  // Desktop launches git with safe.bareRepository=explicit (commandLaunch.ts), so 2.38 and later run nothing there.
+  it.each(BARE_CALLS)("is quiet where the shell's git refuses to find it by itself: %s", command =>
+    expectQuiet(command, 'bare', 'full')
+  );
+
+  it.each(['git --git-dir=h fetch origin', 'GIT_DIR=h git fetch origin'])('asks when the call names it: %s', command =>
+    expectAsksOutside(command, 'bare', 'full')
+  );
 });
 
 describe('a command git runs', () => {

@@ -57,7 +57,7 @@ export const MODE_TABLE: Readonly<Record<Effect, Readonly<Record<ChatApprovalMod
   guarded: GUARDED,
   unverifiable: GUARDED,
   'unread-write': EVERY_MODE_ASKS,
-  // git outside the full sandbox running a program this session set up: asked in Approve for me, run in Full access.
+  // A call outside the full sandbox running code this session set up: asked in Approve for me, run in Full access.
   'session-code-outside': { ask: 'ask', auto: 'ask', full: 'allow' },
   consent: GUARDED,
   identity: { ask: 'ask', auto: 'ask', full: 'allow' },
