@@ -4,7 +4,7 @@ export const SUITES = [
   ...CORE, ...EXCLUDED, 'radio-hit-target', 'artifact-preview-text', 'static-asset',
   'websocket-auth', 'admin',
   'notebook-files', 'projects', 'agents', 'image-gen', 'profile', 'tavern', 'search',
-  'chat-history', 'chat-tools', 'data-lake', 'skills', 'skill-market', 'teams', 'studio', 'credits',
+  'chat-history', 'share', 'chat-tools', 'data-lake', 'skills', 'skill-market', 'teams', 'studio', 'credits',
   'notebook-export-bytes',
   'ai-latency-short-answers', 'ai-latency-long-answers', 'ai-latency-tool-prompts',
   'ai-latency-intermediate-tools', 'ai-latency-discover', 'tutorial-basics',
