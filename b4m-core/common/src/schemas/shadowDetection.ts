@@ -44,6 +44,14 @@ export type ShadowDetector = (typeof SHADOW_DETECTORS)[number];
 export const SELF_ASSESSED_SHADOW_DETECTORS: readonly ShadowDetector[] = ['signupDomainHold'];
 
 /**
+ * Detectors whose policy proposes no action while it is measured, so every record they write is
+ * `wouldAction: 'none'`. Their verdicts are the measurement: the summary counts them as graded and
+ * toward the enforce and reversible bars (shadowDetectionRepository.summarize), where another
+ * detector's `none` record counts as listed only.
+ */
+export const MEASURED_NO_ACTION_SHADOW_DETECTORS: readonly ShadowDetector[] = ['fastKeyFarming'];
+
+/**
  * The action the detector's policy maps the detection to. contain/suspend/restrict match the admin
  * bulk user actions; blockIp is for actors with no signed-in account, where containing a user is not
  * possible. confirmHold/releaseHold/none are the signup domain hold assessment's outcomes (confirm the

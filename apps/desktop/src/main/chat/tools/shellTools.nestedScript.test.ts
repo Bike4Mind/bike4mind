@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { requireOutsideSandbox } from '../../../../vitest.sandboxGuard';
 import { hardFloor } from '../permissions/hardFloor';
 import { resolveSubject } from '../permissions/resolveSubject';
 import { compileRule, parseRule, PermissionRuleSet, type CompiledRule } from '../permissions/rules';
@@ -26,6 +27,7 @@ vi.mock('./userPath', async importOriginal => ({
 
 // A script handed to a nested shell is scanned as one; code the scan cannot read is noted for the settings-place check.
 describe('a script passed to a nested shell or interpreter', () => {
+  beforeAll(requireOutsideSandbox);
   let base: string;
   let home: string;
   let proj: string;
@@ -68,7 +70,7 @@ describe('a script passed to a nested shell or interpreter', () => {
 
   afterAll(async () => {
     vi.unstubAllEnvs();
-    await rm(base, { recursive: true, force: true });
+    if (base) await rm(base, { recursive: true, force: true });
   });
 
   const approval = async (command: string) => {

@@ -179,6 +179,7 @@ export {
   noopRunAct,
   resolveToolbeltProfile,
   registerToolbelts,
+  listToolbeltProfiles,
   TOOLBELT_PROFILES,
   DEFAULT_TOOLBELT_ROLE,
   // Framework prompt building blocks (render helpers + act-step prompts). The

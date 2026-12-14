@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { GitHubTokenCache, type GitHubCredentialSource, type GitHubCredentials } from './githubToken';
 import type { SandboxDenial } from './sandboxDenials';
 import {
   startSandboxProxy,
@@ -8,7 +9,7 @@ import {
   type SandboxProxy,
   type SandboxProxyOptions,
 } from './sandboxProxy';
-import { isHarmlessDenial, looksLikeSandboxFailure } from './sandboxRouting';
+import { GITHUB_SSH_PREFIXES, isHarmlessDenial, looksLikeSandboxFailure } from './sandboxRouting';
 
 /**
  * Launch wiring for network inside the shell sandbox (docs/sandbox-network-design.md 4.1, 4.2 and 4.8): one
@@ -30,7 +31,43 @@ export type SandboxNetworkLaunch = {
   gitConfig: readonly (readonly [key: string, value: string])[];
 };
 
-export function proxyLaunch(proxyUrl: string): SandboxNetworkLaunch {
+/** The one host whose login proxied calls get, through `gh`'s token (design 4.7). */
+const GITHUB_HTTPS = 'https://github.com/';
+const GITHUB_TOKEN_ENV = 'GH_TOKEN';
+
+/**
+ * The GitHub login of a proxied call that needs it: `GH_TOKEN` for gh, gh as git's credential helper for github.com
+ * (the empty entry first drops any helper from the user's own config, such as the keychain one the sandbox cannot
+ * reach), and the rewrite of ssh GitHub remotes to https. All command scope, so the user's git config is unchanged.
+ */
+function githubLaunch(credentials: GitHubCredentials): Pick<SandboxNetworkLaunch, 'env' | 'gitConfig'> {
+  const helper = `credential.${GITHUB_HTTPS.slice(0, -1)}.helper`;
+  return {
+    env: { [GITHUB_TOKEN_ENV]: credentials.token },
+    gitConfig: [
+      [helper, ''],
+      [helper, `!${credentials.gh} auth git-credential`],
+      ...GITHUB_SSH_PREFIXES.map(prefix => [`url.${GITHUB_HTTPS}.insteadOf`, prefix] as const),
+    ],
+  };
+}
+
+/**
+ * `text` with the GitHub token a launch carried replaced. It covers the literal token and the base64 of the token
+ * and of `x-access-token:<token>` (the Basic form git can print in a trace), and nothing else: a command that
+ * reshapes the value some other way is not caught here.
+ */
+export function redactLaunchSecrets(text: string, launch: Pick<SandboxNetworkLaunch, 'env'> | undefined): string {
+  const token = launch?.env[GITHUB_TOKEN_ENV];
+  if (!token) return text;
+  const forms = [token, ...[token, `x-access-token:${token}`].map(value => Buffer.from(value).toString('base64'))];
+  // Longest first, so a form that contains another is replaced whole.
+  return forms
+    .sort((a, b) => b.length - a.length)
+    .reduce((out, form) => out.replaceAll(form, `[${GITHUB_TOKEN_ENV} redacted]`), text);
+}
+
+export function proxyLaunch(proxyUrl: string, github?: GitHubCredentials): SandboxNetworkLaunch {
   const env: Record<string, string> = {};
   for (const name of PROXY_VARIABLES) {
     env[name] = proxyUrl;
@@ -42,8 +79,20 @@ export function proxyLaunch(proxyUrl: string): SandboxNetworkLaunch {
   env.npm_config_proxy = proxyUrl;
   env.npm_config_https_proxy = proxyUrl;
   env[SANDBOX_NETWORK_ENV] = '1';
-  // Command scope, so a `http.proxy` in the user's own git config cannot send git around the proxy.
-  return { env, gitConfig: [['http.proxy', proxyUrl]] };
+  // Command scope, so a `http.proxy` in the user's own git config cannot send git around the proxy. Git hands the
+  // per-call proxy login to its credential helpers once it is accepted; the empty entry drops the user's own for the
+  // proxy address, since a keychain helper would wait on a keychain the sandbox cannot reach.
+  const proxyHelper = `credential.${new URL(proxyUrl).origin}.helper`;
+  const launch: SandboxNetworkLaunch = {
+    env,
+    gitConfig: [
+      ['http.proxy', proxyUrl],
+      [proxyHelper, ''],
+    ],
+  };
+  if (!github) return launch;
+  const login = githubLaunch(github);
+  return { env: { ...launch.env, ...login.env }, gitConfig: [...launch.gitConfig, ...login.gitConfig] };
 }
 
 /** One host a proxied call reached or was refused; `allowed` when any of its connections to it was. */
@@ -51,7 +100,13 @@ export type NetworkHost = { host: string; allowed: boolean };
 
 /** Why a proxied run was not the result: no proxy or launch, or the run failed in a way routing outside may avoid. */
 export type ProxyFallbackReason =
-  'proxy-unavailable' | 'launch-failed' | 'refused' | 'sandbox-denied' | 'no-proxy-traffic' | 'network-error';
+  | 'proxy-unavailable'
+  | 'credentials-unavailable'
+  | 'launch-failed'
+  | 'refused'
+  | 'sandbox-denied'
+  | 'no-proxy-traffic'
+  | 'network-error';
 
 /** What the approval log records for a call routed through the proxy, once it ends. */
 export type SandboxNetworkReport = { networkHosts: NetworkHost[]; fallback?: ProxyFallbackReason };
@@ -110,9 +165,25 @@ export type ProxiedCall = {
 export type SandboxNetworkAccess = {
   /** The `sandboxNetwork` preference; false when it cannot be read. */
   enabled: () => Promise<boolean>;
-  /** A registered call, or null when the proxy or the allowlist is unavailable. Never throws. */
-  open: (identity: { sessionId?: string; callId?: string; project?: string }) => Promise<ProxiedCall | null>;
+  /**
+   * Whether a GitHub login can be handed to proxied calls (design 4.7); absent means it cannot. Never throws.
+   * Asked only for a call that names gh or a GitHub remote, so other calls never run gh to find out.
+   */
+  githubCredentials?: (writable: readonly string[]) => Promise<boolean>;
+  /** Drops the cached GitHub login, so the next call reads it again (after a `gh auth` call). */
+  forgetGithubLogin?: () => void;
+  /**
+   * A registered call, or null when the proxy or the allowlist is unavailable, or `github` asks for a login that
+   * cannot be read. Only a call opened with `github` carries the login. `writable`: the call's writable folders, where
+   * a gh is never run (see `GitHubCredentialSource`). Never throws.
+   */
+  open: (
+    identity: SandboxCallRequest,
+    options?: { github?: boolean; writable?: readonly string[] }
+  ) => Promise<ProxiedCall | null>;
 };
+
+export type SandboxCallRequest = { sessionId?: string; callId?: string; project?: string };
 
 type AllowlistSource = {
   enabled: () => Promise<boolean>;
@@ -132,14 +203,28 @@ export class SandboxNetworkGateway implements SandboxNetworkAccess {
     private readonly dataDirectory: string,
     private readonly warn: (message: string) => void,
     private readonly start: (options: SandboxProxyOptions) => Promise<SandboxProxy> = startSandboxProxy,
-    private readonly now: () => number = Date.now
+    private readonly now: () => number = Date.now,
+    private readonly github: GitHubCredentialSource = new GitHubTokenCache()
   ) {}
 
   enabled(): Promise<boolean> {
     return this.source.enabled().catch(() => false);
   }
 
-  async open(identity: { sessionId?: string; callId?: string; project?: string }): Promise<ProxiedCall | null> {
+  forgetGithubLogin(): void {
+    this.github.forget?.();
+  }
+
+  async githubCredentials(writable: readonly string[]): Promise<boolean> {
+    return (await this.github.get(writable).catch(() => null)) !== null;
+  }
+
+  async open(
+    identity: SandboxCallRequest,
+    options: { github?: boolean; writable?: readonly string[] } = {}
+  ): Promise<ProxiedCall | null> {
+    const github = options.github ? await this.github.get(options.writable ?? []).catch(() => null) : undefined;
+    if (github === null) return null;
     const proxy = await this.running();
     if (!proxy) return null;
     const allowlist = await this.source.effectiveAllowlist(identity.project).catch((error: unknown) => {
@@ -165,7 +250,7 @@ export class SandboxNetworkGateway implements SandboxNetworkAccess {
       if (this.calls.get(call.callId) === record) this.calls.delete(call.callId);
     };
     return {
-      launch: proxyLaunch(url),
+      launch: proxyLaunch(url, github),
       finish: () => {
         release();
         return [...record.entries];

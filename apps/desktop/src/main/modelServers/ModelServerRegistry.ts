@@ -40,6 +40,7 @@ import {
   type ParsedAddress,
   type ServerEndpoint,
   type SshEndpoint,
+  type SshSetup,
   type SshFoundServer,
 } from '@bike4mind/local-models/servers';
 import { localBackend, localModelId, type ChatModelOption } from '@shared/chat';
@@ -178,6 +179,8 @@ export interface ModelServerRegistryDeps {
   fetchFor?(endpoint: ServerEndpoint): FetchLike;
   /** For servers reached over SSH; defaults to the system ssh (createSshFetch). */
   sshFetchFor?(endpoint: SshEndpoint): FetchLike;
+  /** The default sshFetchFor's ssh program, environment and host-key options (modelServerSshSetup). */
+  sshSetup?(destination: string): Promise<SshSetup>;
   /** For "This computer"; defaults to the global fetch. */
   localFetch?: FetchLike;
   now?(): number;
@@ -1511,7 +1514,9 @@ export class ModelServerRegistry {
   }
 
   private sshFetchFor(endpoint: SshEndpoint): FetchLike {
-    return this.deps.sshFetchFor ? this.deps.sshFetchFor(endpoint) : createSshFetch(endpoint);
+    if (this.deps.sshFetchFor) return this.deps.sshFetchFor(endpoint);
+    const setup = this.deps.sshSetup;
+    return createSshFetch(endpoint, setup ? { setup } : {});
   }
 
   private readonly now = () => (this.deps.now ?? performance.now.bind(performance))();

@@ -4,6 +4,7 @@ import {
   FeedbackSubject,
   FeedbackType,
   type FeedbackAiLabels,
+  type FeedbackBugReason,
 } from '@bike4mind/common';
 import type { FeedbackCommentFilter, FeedbackView } from './feedbackTabSearch';
 import type { FeedbackReceivedWindow } from './feedbackTrends';
@@ -43,6 +44,7 @@ export interface FeedbackFilters {
   /** Undefined is every subject: the server reads an absent `subject` as no filter at all. */
   subject?: FeedbackSubject;
   resolution?: FeedbackResolution;
+  bugReason?: FeedbackBugReason;
   /** Empty is every type. */
   types: FeedbackType[];
   /** Undefined is any age. */
@@ -75,6 +77,7 @@ export interface FeedbackListFilterParams {
   organizationId?: string;
   subject?: FeedbackSubject;
   resolution?: FeedbackResolution;
+  bugReason?: FeedbackBugReason;
   status?: FeedbackStatus[];
   /** `Feedback` also matches reports with no type (help modal, older reports). */
   type?: FeedbackType[];
@@ -128,6 +131,7 @@ export interface UseFeedbackFiltersReturn {
   /** Undefined clears the filter back to every subject. */
   setSubject: (subject: FeedbackSubject | undefined) => void;
   setResolution: (resolution: FeedbackResolution | undefined) => void;
+  setBugReason: (reason: FeedbackBugReason | undefined) => void;
   /** Empty clears the filter back to every type. */
   setTypes: (types: FeedbackType[]) => void;
   /** Undefined clears the filter back to any age. */

@@ -24,6 +24,7 @@ const handler = adminApi({
 
   const links = await findDetectionLinkedAccounts(user.id, {
     listDetections: (id, query) => shadowDetectionRepository.listForUser(id, query),
+    findBurstPeers: detections => shadowDetectionRepository.findBurstPeers(detections),
     findLinkStates: ids => userRepository.findLinkStatesByIds(ids),
     aiSpendSince: (ids, ownerType, since) => creditTransactionRepository.aiSpendByOwnersSince(ids, ownerType, since),
     countActiveApiKeys: ids => userApiKeyRepository.countActiveByUserIds(ids),

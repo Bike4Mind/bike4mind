@@ -3,7 +3,9 @@ import mongoose, { Model, model, Schema } from 'mongoose';
 import {
   FeedbackStatus,
   FEEDBACK_RESOLUTIONS,
+  FEEDBACK_BUG_REASONS,
   FEEDBACK_CLIENT_PLATFORMS,
+  FEEDBACK_DIAGNOSTIC_KINDS,
   FEEDBACK_SUBJECTS,
   HELP_FEEDBACK_REPORT_TYPES,
   HELP_FEEDBACK_SURFACES,
@@ -68,6 +70,38 @@ const feedbackSchema = new Schema<IFeedbackDocument>(
           },
           model: { type: String, required: false },
           userAgent: { type: String, required: false },
+        },
+        { _id: false }
+      ),
+      required: false,
+    },
+    bugReason: { type: String, enum: FEEDBACK_BUG_REASONS, required: false },
+    // Capped by parseFeedbackDiagnostics before it gets here; diagnostic only, never read for authorization.
+    diagnostics: {
+      type: [
+        new Schema(
+          {
+            kind: { type: String, enum: FEEDBACK_DIAGNOSTIC_KINDS, required: true },
+            at: { type: Number, required: true },
+            method: { type: String, required: false },
+            route: { type: String, required: false },
+            status: { type: Number, required: false },
+            requestId: { type: String, required: false },
+            message: { type: String, required: false },
+          },
+          { _id: false }
+        ),
+      ],
+      default: undefined,
+    },
+    turnState: {
+      type: new Schema(
+        {
+          clientId: { type: String, required: true },
+          finishReason: { type: String, required: false },
+          errorText: { type: String, required: false },
+          timedOut: { type: Boolean, required: false },
+          retryCount: { type: Number, required: false },
         },
         { _id: false }
       ),
