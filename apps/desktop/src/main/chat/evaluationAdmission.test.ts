@@ -1,6 +1,12 @@
 import { AxiosError, AxiosHeaders } from 'axios';
 import { describe, expect, it } from 'vitest';
-import { evaluationAdmissionRefusal, evaluationAdmissionRefusalOf, liveEvaluationExit } from './evaluationAdmission';
+import {
+  EvaluationBudgetExhaustedError,
+  evaluationAdmissionRefusal,
+  evaluationAdmissionRefusalOf,
+  evaluationBudgetExhaustion,
+  liveEvaluationExit,
+} from './evaluationAdmission';
 
 describe('evaluationAdmissionRefusal', () => {
   it('names the user allowlist for a 403 evaluation_not_enabled', () => {
@@ -57,5 +63,15 @@ describe('liveEvaluationExit', () => {
       code: 1,
       message: expect.stringContaining('Evaluation config file does not exist.'),
     });
+  });
+});
+
+describe('evaluationBudgetExhaustion', () => {
+  it('recognizes only the 422 evaluation_budget_exhausted refusal', () => {
+    expect(evaluationBudgetExhaustion(422, { errorCode: 'evaluation_budget_exhausted' })).toBeInstanceOf(
+      EvaluationBudgetExhaustedError
+    );
+    expect(evaluationBudgetExhaustion(422, { errorCode: 'something_else' })).toBeNull();
+    expect(evaluationBudgetExhaustion(403, { errorCode: 'evaluation_budget_exhausted' })).toBeNull();
   });
 });

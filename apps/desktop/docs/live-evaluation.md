@@ -38,7 +38,12 @@ prints `EVALUATION: stopped (<status>).` followed by the reason, or by `Inspect 
 local evaluation report.` If the server refuses the account or the model, the status
 is `server-administrative-authorization-required`, the reason names the admin setting
 to change, and the controlled-cost checkpoint records the refused stage as
-`admission-refused`. A `restart-required` stop also exits `1`;
+`admission-refused`. When the server refuses a completion because the run's spend,
+token or request cap has no room left, the orchestration suite stops with
+`stopped-evaluation-budget-exhausted`: the cell in progress is marked harness-limited,
+the refused request is recorded as `refused`, and an attempt with no usage carries a
+null cost, so the run's cost totals read as unknown rather than complete.
+A `restart-required` stop also exits `1`;
 it is not a failure, so run the same command again to continue.
 
 The server creates one evaluation-enabled completion run. Every request, including

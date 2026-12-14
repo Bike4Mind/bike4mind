@@ -192,7 +192,7 @@ function scriptedServer(
     getSessionBoundApiClient: () => api,
     getState: () => ({ environment: { url: 'https://fixture.invalid' } }),
   } as unknown as AuthService;
-  return { auth, completions, axios };
+  return { auth, completions, axios, receipts };
 }
 
 const roots: string[] = [];
@@ -755,5 +755,55 @@ describe('orchestration evaluation admission refusals', () => {
       status: 'server-administrative-authorization-required',
       reason: expect.stringContaining('Controlled Evaluation: Allowed Model IDs'),
     });
+  }, 60_000);
+
+  it('stops on the server budget refusal and records the refused attempt with no cost', async () => {
+    const { root, config, auth, axios, completions, receipts } = await setupRun();
+    const original = axios.post.getMockImplementation()!;
+    const served = 3;
+    axios.post.mockImplementation(async (url: string, body: Wire) => {
+      if (url === '/api/v1/completion-runs' || completions.length < served) return original(url, body);
+      completions.push(body);
+      // What the server records for a completion its budget cap refused before any provider call.
+      receipts.push({
+        version: 1,
+        requestId: body.evaluation.requestId,
+        attemptId: body.evaluation.requestId,
+        status: 'rejected-before-dispatch',
+        revision: 1,
+        modelId: body.model,
+        backend: 'not-dispatched',
+        pricingRevision: 'not-dispatched',
+        maxProviderUsd: 0,
+        maxTokens: 0,
+        maxInputTokens: 0,
+        maxOutputTokens: 0,
+        rates: [],
+      } as unknown as ReturnType<typeof receipt>);
+      throw rejection(
+        422,
+        new PassThrough().end(
+          JSON.stringify({
+            error: 'Evaluation budget exhausted or model not admitted.',
+            errorCode: 'evaluation_budget_exhausted',
+          })
+        )
+      );
+    });
+    const outcome = await runOrchestrationEvaluation(auth, root, config, { quietMs: 50 });
+    expect(outcome).toEqual({
+      status: 'stopped-evaluation-budget-exhausted',
+      reason: expect.stringContaining('evaluation budget is exhausted'),
+    });
+    expect(completions).toHaveLength(served + 1);
+    const saved = JSON.parse(await readFile(join(root, 'results-orchestration.json'), 'utf8'));
+    const [result] = saved.results.map((r: unknown) => orchestrationResultSchema.parse(r)) as OrchestrationResult[];
+    expect(result.attempts.filter(attempt => attempt.usage.output !== null)).toHaveLength(served);
+    const refused = result.attempts.filter(attempt => attempt.status === 'refused');
+    expect(refused).toHaveLength(1);
+    expect(refused[0]).toMatchObject({ providerUsd: null, usage: { output: null } });
+    expect(result.outcomes.at(-1)).toMatchObject({ accepted: false, harnessLimited: true });
+    const report = buildOrchestrationReport([result]);
+    expect(report.cells[0].providerUsd).toBeNull();
   }, 60_000);
 });
