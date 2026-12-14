@@ -7,6 +7,7 @@ import type { JobStatus } from './types';
 
 const POLL_START_MS = 1000;
 const POLL_MAX_MS = 5000;
+const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
 const sleep = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
 
 /** The host supplies the budget, so a non-finite or non-positive value falls back to the transport's cap. */
@@ -39,7 +40,12 @@ const raceAbort = <T>(work: Promise<T>, signal: AbortSignal): Promise<T> =>
  * poll that throws is transient: the job stays pending with the error. Shared by wait_for_job and the tools that
  * wait inline for the job they just started.
  */
-export async function pollJobs(jobs: readonly ParsedJob[], budgetMs: number, ctx: ToolContext): Promise<JobStatus[]> {
+export async function pollJobs(
+  jobs: readonly ParsedJob[],
+  budgetMs: number,
+  ctx: ToolContext,
+  { once = false }: { once?: boolean } = {}
+): Promise<JobStatus[]> {
   const statuses: JobStatus[] = jobs.map(() => ({ state: 'pending' }));
   if (budgetMs <= 0) return statuses;
   const deadline = Date.now() + budgetMs;
@@ -56,12 +62,12 @@ export async function pollJobs(jobs: readonly ParsedJob[], budgetMs: number, ctx
           } catch (error) {
             // The budget ended mid-poll: keep what the earlier rounds recorded.
             if (controller.signal.aborted) return;
-            statuses[i] = { state: 'pending', error: error instanceof Error ? error.message : String(error) };
+            statuses[i] = { state: 'pending', error: errorText(error) };
           }
         })
       );
       const left = deadline - Date.now();
-      if (!statuses.some(s => s.state === 'pending') || left <= 0 || controller.signal.aborted) break;
+      if (once || !statuses.some(s => s.state === 'pending') || left <= 0 || controller.signal.aborted) break;
       await sleep(Math.min(delay, left));
       if (controller.signal.aborted || deadline - Date.now() <= 0) break;
       delay = Math.min(delay * 1.5, POLL_MAX_MS);
@@ -70,6 +76,25 @@ export async function pollJobs(jobs: readonly ParsedJob[], budgetMs: number, ctx
     clearTimeout(timer);
   }
   return statuses;
+}
+
+/** One poll of `job` inside the call's wait budget, never waiting for it to settle. A throw is transient: pending. */
+export async function pollOnce(job: ParsedJob, ctx: ToolContext): Promise<JobStatus> {
+  const [status] = await pollJobs([job], budgetSeconds(WAIT_BUDGET_SECONDS[ctx.kind], ctx) * 1000, ctx, {
+    once: true,
+  });
+  return status;
+}
+
+/** `kind.stop` inside the call's wait budget. Rejects with the stop's own error, or when the budget ends. */
+export async function stopWithBudget(job: ParsedJob, ctx: ToolContext): Promise<boolean> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), budgetSeconds(WAIT_BUDGET_SECONDS[ctx.kind], ctx) * 1000);
+  try {
+    return await raceAbort(job.kind.stop(job.id, ctx, controller.signal), controller.signal);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 const jobStatusSchema = z.object({
@@ -131,15 +156,11 @@ export const stopJob = defineTool({
   async handler({ job }, ctx) {
     const parsed = parseJob(job);
     if (typeof parsed === 'string') return fail(parsed);
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), budgetSeconds(WAIT_BUDGET_SECONDS[ctx.kind], ctx) * 1000);
     let stopped: boolean;
     try {
-      stopped = await raceAbort(parsed.kind.stop(parsed.id, ctx, controller.signal), controller.signal);
+      stopped = await stopWithBudget(parsed, ctx);
     } catch (error) {
-      return fail(`Could not stop the job: ${error instanceof Error ? error.message : String(error)}`);
-    } finally {
-      clearTimeout(timer);
+      return fail(`Could not stop the job: ${errorText(error)}`);
     }
     const note = stopped ? parsed.kind.stopNote : undefined;
     return ok({ job, state: stopped ? 'cancelled' : 'not_found', ...(note ? { note } : {}) });
