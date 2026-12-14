@@ -29,6 +29,7 @@ import { FirecrawlError } from '@mendable/firecrawl-js';
 import {
   firecrawlFetch,
   ScrapeProviderUnreachableError,
+  TargetPageUnavailableError,
   truncationMarker,
   UnreachableScrapeTargetError,
   UnsupportedContentTypeError,
@@ -491,6 +492,59 @@ describe('firecrawlFetch provider that gave no response', () => {
 
     expect(result).toContain('The page could not be reached');
     expect(context.logger.warn).toHaveBeenCalledTimes(1);
+    expect(context.logger.error).not.toHaveBeenCalled();
+  });
+});
+
+describe('firecrawlFetch target page that answers with a client error', () => {
+  const gone = () => new FirecrawlError('Unexpected error occurred while trying to scrape URL. Status code: 410', 410);
+
+  it.each([404, 410, 451])(
+    'rethrows a %i as a 422 TargetPageUnavailableError, expected and carrying the original',
+    async status => {
+      const failure = new FirecrawlError(`Unexpected error. Status code: ${status}`, status);
+      scrapeUrl.mockRejectedValueOnce(failure);
+
+      const error = await firecrawlFetch(adapters, 'https://example.com/page').catch((e: unknown) => e);
+
+      expect(error).toBeInstanceOf(TargetPageUnavailableError);
+      expect(error).toMatchObject({ statusCode: 422, expected: true, targetStatusCode: status, cause: failure });
+    }
+  );
+
+  it('decides from the status code, not the message text', async () => {
+    const failure = new FirecrawlError('something unrelated', 410);
+    scrapeUrl.mockRejectedValueOnce(failure);
+
+    const error = await firecrawlFetch(adapters, 'https://example.com/page').catch((e: unknown) => e);
+
+    expect(error).toBeInstanceOf(TargetPageUnavailableError);
+  });
+
+  it.each([401, 402, 429])('leaves a provider %i, which is ours, unchanged', async status => {
+    const failure = new FirecrawlError('provider says no', status);
+    scrapeUrl.mockRejectedValueOnce(failure);
+
+    const error = await firecrawlFetch(adapters, 'https://example.com/page').catch((e: unknown) => e);
+
+    expect(error).toBe(failure);
+  });
+
+  it('gives the web_fetch tool a readable message and logs once at warn, not error', async () => {
+    scrapeUrl.mockRejectedValueOnce(gone());
+    const context = makeContext(vi.fn(async () => {}));
+
+    const result = (await webFetchTool
+      .implementation(context, {})
+      .toolFn({ url: 'https://example.com/page' })) as string;
+
+    expect(result).toContain('HTTP 410');
+    expect(validateWebFetchResult(result)).toEqual({ confidence: 0.1, source: 'deterministic' });
+    expect(context.logger.warn).toHaveBeenCalledTimes(1);
+    expect(context.logger.warn).toHaveBeenCalledWith(
+      'WebFetch target page unavailable',
+      expect.objectContaining({ url: 'https://example.com/page', statusCode: 410 })
+    );
     expect(context.logger.error).not.toHaveBeenCalled();
   });
 });
