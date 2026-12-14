@@ -15,6 +15,7 @@ import { useFirstSignupSession } from '@client/app/hooks/useFirstSignupSession';
 import { useStreamingState } from '@client/app/hooks/useStreamingState';
 import { isAnyModalDialogOpen } from '@client/app/utils/anyDialogOpen';
 import { wasGearsDiscoveryShown } from './whatsNewSession';
+import { isDiscoverySkippedThisLoad } from '@client/lib/gears/discovery';
 import { useTutorialPicker } from '@client/app/components/tutorial/core/tutorialPickerStore';
 import { isCoreTutorialOfferWaiting, isCoreTutorialWalkActive } from '@client/app/components/tutorial/core/walkActive';
 
@@ -301,6 +302,7 @@ const ModalManager: React.FC = () => {
       !isComposing &&
       !modals.slidesPending &&
       !wasGearsDiscoveryShown() &&
+      !isDiscoverySkippedThisLoad() &&
       !tutorialHolds;
 
     // Update banners (only if changed)

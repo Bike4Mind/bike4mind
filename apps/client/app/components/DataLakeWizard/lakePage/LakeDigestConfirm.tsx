@@ -48,7 +48,7 @@ export default function LakeDigestConfirm({
   return (
     <Modal open onClose={finish} data-testid="lake-page-digest-confirm">
       <ModalDialog role="alertdialog" size="md">
-        <DialogTitle>Turn the daily digest back on for {lakeName}?</DialogTitle>
+        <DialogTitle>Turn on the daily digest for {lakeName}?</DialogTitle>
         <DialogContent>You will get one email a day when this lake has new files.</DialogContent>
         <DialogActions>
           <Button
