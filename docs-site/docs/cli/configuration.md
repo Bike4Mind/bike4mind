@@ -528,10 +528,6 @@ When multiple configuration sources exist, this is the precedence (highest to lo
 
 ---
 
-## Advanced Configuration
-
----
-
 ## Troubleshooting Configuration
 
 ### Config File Corruption

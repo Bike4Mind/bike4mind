@@ -1,6 +1,6 @@
 # GitHub Actions Workflows
 
-This directory contains automated workflows for the lumina5 repository. This document provides an overview of key workflows and their behavior in fork repositories.
+This directory contains automated workflows for this repository. This document provides an overview of key workflows and their behavior in fork repositories.
 
 ## What's New Modal Generation
 
@@ -15,7 +15,7 @@ generated per production release: `prod-release.yml` enqueues a job with
 
 ### Why Workflows Don't Run in Forks
 
-Many workflows in this repository include a repository check (`github.repository == 'MillionOnMars/lumina5'`) that prevents execution in fork repositories. This is intentional and serves several purposes:
+Many workflows in this repository include a repository check (`github.repository == '<owner>/<repo>'`) that prevents execution in fork repositories. This is intentional and serves several purposes:
 
 1. **Prevents Duplicate Modals**: Forks shouldn't send modal notifications to production SQS queues
 2. **Avoids AWS Costs**: Prevents unauthorized AWS API calls from fork repositories
@@ -32,7 +32,7 @@ The following workflows include repository checks and will not execute in forks:
 
 ### For Fork Owners
 
-If you maintain a fork of lumina5, these workflow files will be synced to your fork but **will not execute automatically**. This is by design.
+If you maintain a fork of this repository, these workflow files will be synced to your fork but **will not execute automatically**. This is by design.
 
 #### To Enable Workflows in Your Fork
 
@@ -40,11 +40,11 @@ If you want to enable these workflows in your fork, you'll need to:
 
 1. **Update Repository Check**: In each workflow file, find the line:
    ```yaml
-   if: github.repository == 'MillionOnMars/lumina5'
+   if: github.repository == '<owner>/<repo>'
    ```
    And change it to match your fork:
    ```yaml
-   if: github.repository == 'YourUsername/lumina5'
+   if: github.repository == '<your-username>/<repo>'
    ```
 
 2. **Configure AWS Resources**: Set up your own AWS infrastructure:

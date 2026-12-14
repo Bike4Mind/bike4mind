@@ -216,6 +216,7 @@ See the [Desktop guide](../desktop/index.md).
 ## Voice
 
 - **Voice Agents**: Real-time voice conversations with any B4M reasoning model. See [Voice v2](./voice-v2.md).
+
 ---
 
 ## Learn More
