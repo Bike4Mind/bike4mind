@@ -111,20 +111,44 @@ export async function discoverRemoteHosts(project: string, read: RemoteUrlReader
  */
 export type GitRemoteUrlReader = (folder: string, name: string | null) => Promise<string[] | null>;
 
-export const readGitRemoteUrls: GitRemoteUrlReader = async (folder, name) => {
+/** Runs git in `folder` with the host's git arguments; stdout lines on success, null on any failure or timeout. */
+async function gitLines(folder: string, gitArgs: string[]): Promise<string[] | null> {
   const env = await gitCommandEnv(folder);
-  const gitArgs = name === null ? ['ls-remote', '--get-url'] : ['remote', 'get-url', '--all', name];
   const command = await gitCommand(folder, hostGitArgs(['-C', gitArgumentPath(folder, folder), ...gitArgs], folder));
   if (!command) return null;
   return new Promise(resolve => {
-    execFile(command.file, command.args, { env, timeout: quickGitTimeout(env), windowsHide: true }, (error, stdout) => {
-      const urls = stdout
-        .split('\n')
-        .map(line => line.trim())
-        .filter(Boolean);
-      resolve(error || urls.length === 0 ? null : urls);
-    });
+    execFile(command.file, command.args, { env, timeout: quickGitTimeout(env), windowsHide: true }, (error, stdout) =>
+      resolve(
+        error
+          ? null
+          : stdout
+              .split('\n')
+              .map(line => line.trim())
+              .filter(Boolean)
+      )
+    );
   });
+}
+
+/** Whether `remotes.<name>` is set: `git fetch <name>` then fetches a group of remotes, not the one remote. */
+async function namesRemoteGroup(folder: string, name: string): Promise<boolean> {
+  return (await gitLines(folder, ['config', '--get', '--', `remotes.${name}`])) !== null;
+}
+
+export const readGitRemoteUrls: GitRemoteUrlReader = async (folder, name) => {
+  let remote = name;
+  if (remote === null) {
+    // The remote a bare fetch or pull uses: the branch's upstream remote, else origin.
+    const branch = (await gitLines(folder, ['symbolic-ref', '--short', '-q', 'HEAD']))?.[0];
+    const upstream = branch ? await gitLines(folder, ['config', '--get', '--', `branch.${branch}.remote`]) : null;
+    remote = upstream?.[0] ?? 'origin';
+  }
+  if (await namesRemoteGroup(folder, remote)) return null;
+  const urls = await gitLines(
+    folder,
+    name === null ? ['ls-remote', '--get-url'] : ['remote', 'get-url', '--all', name]
+  );
+  return urls && urls.length > 0 ? urls : null;
 };
 
 /** Whether the proxy would let a call reach the host of a remote URL. */

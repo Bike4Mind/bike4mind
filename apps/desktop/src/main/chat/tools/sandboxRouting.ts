@@ -323,14 +323,15 @@ export function namedGitRemote(args: readonly string[]): { name: string | null }
   const at = leadingSubcommandIndex(args, new Set(), GIT_LEADING_FLAGS);
   const sub = at === undefined ? undefined : args[at];
   if (at === undefined || sub === undefined || !GIT_REMOTE_NAME_COMMANDS.has(sub)) return null;
-  for (const word of args.slice(at + 1)) {
-    if (word.startsWith('-')) {
-      if (GIT_FLAG_ONLY_OPTIONS.has(word)) continue;
-      return null;
-    }
-    return GIT_REMOTE_NAME.test(word) ? { name: word } : null;
-  }
-  return { name: null };
+  const rest = args.slice(at + 1);
+  // Options before the remote must take no value. Words after it must be refspecs: an option there (`--multiple`)
+  // can make git contact more remotes than the one resolved.
+  const remoteAt = rest.findIndex(word => !word.startsWith('-'));
+  const optionsBefore = remoteAt === -1 ? rest : rest.slice(0, remoteAt);
+  if (!optionsBefore.every(word => GIT_FLAG_ONLY_OPTIONS.has(word))) return null;
+  if (remoteAt === -1) return { name: null };
+  if (rest.slice(remoteAt + 1).some(word => word.startsWith('-'))) return null;
+  return GIT_REMOTE_NAME.test(rest[remoteAt] as string) ? { name: rest[remoteAt] as string } : null;
 }
 
 /** The part's words with the remote it names (or implies) replaced by its resolved URLs; `args` when none. */

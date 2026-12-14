@@ -42,6 +42,9 @@ beforeAll(() => {
     corp: 'git@git.example.com:o/r.git',
     other: 'https://example.org/o/r.git',
   });
+  git(join(root, 'app'), 'config', 'alias.co', 'checkout');
+  const group = repository('group', { origin: 'https://github.com/o/r.git', up: 'https://github.com/o/u.git' });
+  git(group, 'config', 'remotes.origin', 'origin up');
   repository('app/nsub', { origin: 'https://example.org/x/y.git' });
   repository('app/gsub', { origin: 'https://github.com/x/y.git' });
   const rewritten = repository('rewritten', { origin: 'https://github.com/o/r.git' });
@@ -159,5 +162,51 @@ describe('git remote names resolved for the proxy route', () => {
       expect(result.need, command).toBe(result.onMain);
       expect(result.login, command).toBe(githubLoginUse((await scanShell(command, app(), [root])) as never));
     }
+  });
+
+  it('gives no folder to a git part once the call has a backgrounded part', async () => {
+    const sub = join(root, 'app/nsub');
+    expect((await classify('cd ../gsub && git fetch origin', sub)).need).toBe('proxyable');
+    for (const command of [
+      'cd ../gsub & git fetch origin',
+      'cd ../gsub >/dev/null & git fetch origin',
+      '{ cd ../gsub; } & git fetch origin',
+      'git fetch origin & git fetch origin',
+    ]) {
+      expect((await classify(command, sub)).need, command).toBe('not-proxyable');
+    }
+  });
+
+  it('resolves an implied remote only after git forms that cannot change the branch or a remote', async () => {
+    for (const command of [
+      'git co other && git fetch',
+      'git symbolic-ref HEAD refs/heads/other && git fetch',
+      'git unknownword && git fetch',
+    ]) {
+      expect((await classify(command, app())).need, command).toBe('not-proxyable');
+    }
+    for (const command of ['git log -1 && git fetch', 'git diff && git fetch', 'git fetch origin && git fetch']) {
+      expect((await classify(command, app())).need, command).toBe('proxyable');
+    }
+    expect((await classify('git co other && git fetch origin', app())).need).toBe('not-proxyable');
+  });
+
+  it("keeps a fetch or pull with an option after the remote on today's route", async () => {
+    for (const command of [
+      'git fetch origin --multiple fork',
+      'git fetch -v origin --multiple fork',
+      'git pull origin main --recurse-submodules',
+      'git fetch origin --all',
+    ]) {
+      expect((await classify(command, app())).need, command).toBe('not-proxyable');
+    }
+    expect((await classify('git fetch -v --prune origin main', app())).need).toBe('proxyable');
+  });
+
+  it("keeps a remote group on today's route, named or implied", async () => {
+    const folder = join(root, 'group');
+    expect((await classify('git fetch origin', folder)).need).toBe('not-proxyable');
+    expect((await classify('git fetch', folder)).need).toBe('not-proxyable');
+    expect((await classify('git fetch up', folder)).need).toBe('proxyable');
   });
 });

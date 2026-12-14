@@ -3,10 +3,22 @@ import type { AllowedHost } from './sandboxProxy';
 import { namedGitRemote, programOf, subcommandOf, type GitRemoteUrls } from './sandboxRouting';
 import type { ShellCommand, ShellScan } from './shellScan';
 
-/** git forms that change the checked-out branch or its upstream, so a later bare fetch or pull may use another remote. */
-const BRANCH_CHANGING = new Set(['checkout', 'switch', 'branch', 'reset', 'rebase', 'worktree', 'pull', 'merge']);
-/** git forms that change which URL a remote name means. */
-const REMOTE_CHANGING = new Set(['remote', 'config']);
+/**
+ * git subcommands that change neither the branch, its upstream nor a remote's URL. Any other git word earlier in the
+ * call (a form that changes them, or an unknown word that may be an alias) leaves a later remote unresolved.
+ */
+const INERT_GIT = new Set([
+  'status',
+  'log',
+  'diff',
+  'show',
+  'add',
+  'commit',
+  'stash',
+  'rev-parse',
+  'fetch',
+  'ls-remote',
+]);
 /** Parts that cannot change the branch, upstream or a remote. */
 const INERT_PROGRAMS = new Set(['cd', 'pushd', 'popd', 'echo', 'true', 'pwd', 'ls']);
 
@@ -37,8 +49,7 @@ export async function gitRemoteUrlsFor(
       if (urls && urls.every(url => urlOnAllowlist(allowlist, url))) resolved.set(entry, urls);
     }
     if (parsed.program === 'git') {
-      if (REMOTE_CHANGING.has(sub)) remoteMayChange = true;
-      if (BRANCH_CHANGING.has(sub)) branchMayChange = true;
+      if (!INERT_GIT.has(sub)) remoteMayChange = branchMayChange = true;
     } else if (!INERT_PROGRAMS.has(parsed.program)) {
       remoteMayChange = branchMayChange = true;
     }

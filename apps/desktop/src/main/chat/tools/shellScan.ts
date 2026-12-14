@@ -10091,7 +10091,8 @@ export async function scanShell(
           : {}),
         ...(trailing ? { unread: true as const } : {}),
         ...(() => {
-          if (name !== 'git' || wrapperWords.length > 0 || assignments.length > 0) return {};
+          // A backgrounded cd already moved `state.cwd`, but the shell runs this part in the folder it started in.
+          if (name !== 'git' || wrapperWords.length > 0 || assignments.length > 0 || backgrounded) return {};
           const calls = gitCalls(wrappedRest, scope());
           const folder = calls.length === 1 ? gitFolder(calls[0] as GitWord[]) : null;
           return folder === null ? {} : { gitFolder: folder };
