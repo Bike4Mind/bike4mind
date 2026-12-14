@@ -1,4 +1,5 @@
 import { ResourceTemplate, type McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { z } from 'zod';
 import type { ToolContext } from './context';
 import { jobTools } from './jobs/tools';
 import type { Prompt } from './prompt';
@@ -34,25 +35,36 @@ interface Gated {
   name: string;
   toolset: ToolsetId;
   scope: string | null;
+  hosted?: false;
 }
 
-/** What `ctx` may see: toolset first, then scope, sorted by name. Pure, so listing is deterministic. */
-export function selectGated<T extends Gated>(ctx: Pick<ToolContext, 'toolsets' | 'scopes'>, items: readonly T[]): T[] {
+/** The parts of a ToolContext gating reads. `kind` absent counts as hosted, so a stdio-only item never leaks. */
+export type GateContext = Pick<ToolContext, 'toolsets' | 'scopes'> & { kind?: ToolContext['kind'] };
+
+/** What `ctx` may see: transport, toolset, then scope, sorted by name. Pure, so listing is deterministic. */
+export function selectGated<T extends Gated>(ctx: GateContext, items: readonly T[]): T[] {
   const scopes = ctx.scopes;
   return items
+    .filter(t => t.hosted !== false || ctx.kind === 'stdio')
     .filter(t => ctx.toolsets.has(t.toolset))
     .filter(t => t.scope === null || scopes === 'all' || scopes.includes(t.scope))
     .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
 }
 
-export function selectTools(ctx: Pick<ToolContext, 'toolsets' | 'scopes'>, tools: readonly Tool[] = ALL_TOOLS): Tool[] {
+export function selectTools(ctx: GateContext, tools: readonly Tool[] = ALL_TOOLS): Tool[] {
   return selectGated(ctx, tools);
 }
 
 /** Tools in enabled toolsets that the credential's scopes keep it from seeing. */
-export function hiddenTools(ctx: Pick<ToolContext, 'toolsets' | 'scopes'>, tools: readonly Tool[] = ALL_TOOLS): Tool[] {
+export function hiddenTools(ctx: GateContext, tools: readonly Tool[] = ALL_TOOLS): Tool[] {
   const visible = new Set(selectTools(ctx, tools));
-  return selectTools({ toolsets: ctx.toolsets, scopes: 'all' }, tools).filter(tool => !visible.has(tool));
+  return selectTools({ ...ctx, scopes: 'all' }, tools).filter(tool => !visible.has(tool));
+}
+
+/** Toolsets whose every tool is read-only, derived from the annotations so a new write tool cannot slip in. */
+export function readOnlyToolsets(tools: readonly Tool[] = ALL_TOOLS): ToolsetId[] {
+  const writes = new Set(tools.filter(t => !t.annotations.readOnlyHint).map(t => t.toolset));
+  return [...new Set(tools.map(t => t.toolset))].filter(id => !writes.has(id)).sort();
 }
 
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
@@ -61,29 +73,46 @@ const errorText = (error: unknown) => (error instanceof Error ? error.message : 
  * Registers the tools `ctx` allows on `server` and returns their names. On stdio a tool's `stdioAliases` are
  * registered too, under the same handler, so configs written for the old CLI server keep working.
  */
-export function registerBike4MindTools(server: McpServer, ctx: ToolContext): string[] {
+export function registerBike4MindTools(
+  server: McpServer,
+  ctx: ToolContext,
+  tools: readonly Tool[] = ALL_TOOLS
+): string[] {
   const names: string[] = [];
-  for (const tool of selectTools(ctx)) {
-    const aliases = ctx.kind === 'stdio' ? (tool.stdioAliases ?? []) : [];
-    for (const name of [tool.name, ...aliases]) {
-      server.registerTool(
-        name,
-        {
-          title: tool.title,
-          description: name === tool.name ? tool.description : `Deprecated: use ${tool.name}. ${tool.description}`,
-          inputSchema: tool.inputSchema,
-          outputSchema: tool.outputSchema,
-          annotations: tool.annotations,
-        },
-        async args => {
-          try {
-            return await tool.handler(args as Record<string, unknown>, ctx);
-          } catch (error) {
-            return fail(`${name} failed: ${errorText(error)}`);
-          }
+  const register = (name: string, tool: Tool, inputSchema: z.ZodRawShape, toArgs: (args: unknown) => unknown) => {
+    server.registerTool(
+      name,
+      {
+        title: tool.title,
+        description: name === tool.name ? tool.description : `Deprecated: use ${tool.name}. ${tool.description}`,
+        inputSchema,
+        outputSchema: tool.outputSchema,
+        annotations: tool.annotations,
+      },
+      async args => {
+        try {
+          return await tool.handler(toArgs(args) as Record<string, unknown>, ctx);
+        } catch (error) {
+          return fail(`${name} failed: ${errorText(error)}`);
         }
-      );
-      names.push(name);
+      }
+    );
+    names.push(name);
+  };
+
+  for (const tool of selectTools(ctx, tools)) {
+    register(tool.name, tool, tool.inputSchema, args => args);
+    for (const alias of ctx.kind === 'stdio' ? (tool.stdioAliases ?? []) : []) {
+      if (typeof alias === 'string') {
+        register(alias, tool, tool.inputSchema, args => args);
+        continue;
+      }
+      const canonical = z.object(tool.inputSchema);
+      register(alias.name, tool, alias.inputSchema, args => {
+        const parsed = canonical.safeParse(alias.mapArgs(args as Record<string, unknown>));
+        if (!parsed.success) throw new Error(`use ${tool.name}: ${z.prettifyError(parsed.error)}`);
+        return parsed.data;
+      });
     }
   }
   return names;

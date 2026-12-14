@@ -23,9 +23,26 @@ export interface ToolDefinition<I extends z.ZodRawShape, O extends z.ZodRawShape
   inputSchema: I;
   outputSchema: O;
   /** Former names still registered on stdio only, with a deprecation note, so existing stdio configs keep working. */
-  stdioAliases?: readonly string[];
+  stdioAliases?: readonly StdioAlias[];
+  /** `false` keeps the tool off the hosted server (stdio only) until its hosted exposure is reviewed. */
+  hosted?: false;
   handler: (args: z.infer<z.ZodObject<I>>, ctx: ToolContext) => Promise<CallToolResult>;
 }
+
+/**
+ * A former tool name. The object form keeps a former argument shape working: the alias is listed with
+ * `inputSchema`, and `mapArgs` turns its parsed arguments into the tool's own, which are then parsed against the
+ * tool's schema. `mapArgs` may throw to refuse an argument it cannot carry over; the message is the tool error.
+ */
+export type StdioAlias =
+  | string
+  | {
+      name: string;
+      inputSchema: z.ZodRawShape;
+      mapArgs: (args: Record<string, unknown>) => Record<string, unknown>;
+    };
+
+export const aliasName = (alias: StdioAlias): string => (typeof alias === 'string' ? alias : alias.name);
 
 /** A registered tool with its schemas erased, so differently-typed tools fit in one list. */
 export interface Tool {
@@ -37,7 +54,8 @@ export interface Tool {
   annotations: ToolHints;
   inputSchema: z.ZodRawShape;
   outputSchema: z.ZodRawShape;
-  stdioAliases?: readonly string[];
+  stdioAliases?: readonly StdioAlias[];
+  hosted?: false;
   handler: (args: Record<string, unknown>, ctx: ToolContext) => Promise<CallToolResult>;
 }
 

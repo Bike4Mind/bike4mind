@@ -1,7 +1,7 @@
 import { PublishAccessGateRequestSchema, type PublishedPageDetail } from '@bike4mind/common';
 import { z } from 'zod';
 import { MCP_INLINE_CONTENT_MAX_BYTES, type ToolContext } from '../../context';
-import { objectIdSchema, uuidSchema } from '../../ids';
+import { artifactIdSchema, objectIdSchema, uuidSchema } from '../../ids';
 import { envelope, fail, ok } from '../../results';
 import { defineTool } from '../../tool';
 import {
@@ -416,7 +416,7 @@ export const publishLiveArtifact = defineTool({
     files: z.array(fileInput).min(1).max(50).optional(),
     edits: z.array(editInput).min(1).max(50).optional(),
     staged_upload_id: uuidSchema.optional().describe('From stage_live_artifact_upload, after every PUT.'),
-    artifact_id: objectIdSchema.optional().describe('A Bike4Mind artifact to publish or, with page, republish.'),
+    artifact_id: artifactIdSchema.optional().describe('A Bike4Mind artifact to publish or, with page, republish.'),
     ...settingsInput,
     access_gate: PublishAccessGateRequestSchema.optional().describe(
       'A passphrase or email-domain gate. Needs a public page or a live share link.'
@@ -434,6 +434,17 @@ export const publishLiveArtifact = defineTool({
       kept: z.array(z.string()),
     })
   ),
+  stdioAliases: [
+    {
+      name: 'publish_artifact',
+      inputSchema: {
+        artifactId: artifactIdSchema.describe('The artifact id'),
+        visibility: z.enum(['public', 'private']).optional().describe("Who can open the link; default 'private'"),
+        title: settingsInput.title.describe("Page title; defaults to the artifact's title"),
+      },
+      mapArgs: ({ artifactId, visibility, title }) => ({ artifact_id: artifactId, visibility, title }),
+    },
+  ],
   handler: (raw, ctx) =>
     runStep(async () => {
       const args = raw as Args;

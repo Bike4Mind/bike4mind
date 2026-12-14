@@ -1,3 +1,4 @@
+import { PublicLakeScopeSchema } from '@bike4mind/common';
 import { z } from 'zod';
 import { CURSOR_HINT, envelope, fail, ok, paginationInput, UNTRUSTED_NOTE } from '../../results';
 import { defineTool } from '../../tool';
@@ -15,6 +16,8 @@ const lakeSchema = z.object({
   built_in: z.boolean(),
   status: z.string().describe('Only active lakes can be searched.'),
   file_count: z.number(),
+  can_manage: z.boolean().describe('The caller can change the lake, e.g. its research config.'),
+  is_followed: z.boolean().optional().describe('For a public lake: whether the caller follows it.'),
 });
 
 interface UpstreamLake {
@@ -28,6 +31,8 @@ interface UpstreamLake {
   built_in?: unknown;
   status?: unknown;
   file_count?: unknown;
+  can_manage?: unknown;
+  is_followed?: unknown;
 }
 
 const strOrNull = (v: unknown) => (typeof v === 'string' ? v : null);
@@ -42,10 +47,15 @@ export const listLakes = defineTool({
   toolset: 'lakes',
   scope: 'datalake:read',
   annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
-  inputSchema: paginationInput,
+  inputSchema: {
+    ...paginationInput,
+    public_lakes: PublicLakeScopeSchema.optional().describe(
+      '`followed` drops public lakes the caller does not follow. Default `all`.'
+    ),
+  },
   outputSchema: envelope(z.object({ lakes: z.array(lakeSchema), next_cursor: z.string().nullable() })),
-  async handler({ limit, cursor }, ctx) {
-    const res = await ctx.transport.call('listDataLakes', { query: { limit, cursor } });
+  async handler({ limit, cursor, public_lakes }, ctx) {
+    const res = await ctx.transport.call('listDataLakes', { query: { limit, cursor, public_lakes } });
     if (res.status === 422) return fail(CURSOR_HINT);
     if (res.status === 403)
       return fail('Listing lakes was refused: the key needs datalake:read, or Data Lakes are off on this deployment.');
@@ -62,6 +72,8 @@ export const listLakes = defineTool({
       built_in: l.built_in === true,
       status: String(l.status ?? ''),
       file_count: typeof l.file_count === 'number' ? l.file_count : 0,
+      can_manage: l.can_manage === true,
+      ...(typeof l.is_followed === 'boolean' ? { is_followed: l.is_followed } : {}),
     }));
     return ok({ lakes, next_cursor: typeof body.next_cursor === 'string' ? body.next_cursor : null });
   },

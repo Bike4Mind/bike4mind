@@ -56,7 +56,31 @@ export const searchNotebooks = defineTool({
       partial: z.boolean().optional().describe('True when some messages were too new to be searched.'),
     })
   ),
-  stdioAliases: ['list_notebooks', 'search_knowledge_base'],
+  stdioAliases: [
+    {
+      name: 'list_notebooks',
+      inputSchema: {
+        search: z.string().optional().describe('No longer supported; use search_notebooks with query.'),
+        limit: z.number().int().min(1).max(100).default(25),
+        page: z.number().int().min(1).default(1).describe('Only 1; page on with search_notebooks and cursor.'),
+      },
+      // The old name filter was free, a query here spends credits, so `search` is refused rather than remapped.
+      mapArgs: ({ search, limit, page }) => {
+        if (search) throw new Error('search is no longer supported: use search_notebooks with query (spends credits).');
+        if (page !== 1) throw new Error('page is no longer supported: use search_notebooks with next_cursor.');
+        return { limit };
+      },
+    },
+    {
+      name: 'search_knowledge_base',
+      inputSchema: {
+        query: z.string().describe('The search query'),
+        limit: z.number().int().min(1).max(100).default(10),
+        minSimilarity: z.number().min(0).max(1).optional().describe('Ignored.'),
+      },
+      mapArgs: ({ query, limit }) => ({ query, limit }),
+    },
+  ],
   async handler({ query, limit, cursor }, ctx) {
     if (!query) {
       const res = await ctx.transport.call('listSessions', { query: { limit, cursor } });

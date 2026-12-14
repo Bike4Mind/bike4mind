@@ -335,6 +335,21 @@ describe('publish_live_artifact: staged upload and artifact', () => {
     expect(res.structuredContent).toMatchObject({ status: 'done', result: { public_id: PUBLIC_ID, verified: true } });
   });
 
+  it('the stdio alias publish_artifact takes the old artifactId and publishes private by default', async () => {
+    const dep = fakeDeployment(THREE, { visibility: 'private' });
+    dep.overrides.publishArtifact = () => ({ status: 201, headers: {}, json: { public_id: PUBLIC_ID } });
+    const res = await (
+      await connect(dep.ctx)
+    ).callTool({
+      name: 'publish_artifact',
+      arguments: { artifactId: 'artifact_html_report_1765000000000_0' },
+    });
+    expect(res.isError).toBeFalsy();
+    const [, request] = dep.call.mock.calls.find(([op]) => op === 'publishArtifact')!;
+    expect(request).toMatchObject({ params: { id: 'artifact_html_report_1765000000000_0' } });
+    expect(request!.body).toEqual({ visibility: 'private' });
+  });
+
   it('republishes an artifact page, then applies settings in one PATCH', async () => {
     const artifact = '65b000000000000000000002';
     const dep = fakeDeployment(THREE, { source: { kind: 'bundle', artifact_id: artifact, artifact_type: 'html' } });
