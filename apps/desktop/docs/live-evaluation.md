@@ -60,12 +60,13 @@ node apps/desktop/scripts/controlled-cost-evaluation.cjs --dry-run
 A second suite compares a premium model working alone (arm A), an orchestrating
 premium parent with premium workers (arm B), and the same parent with workers on
 a cheaper model (arm C). The gates, limitations and the pending decision are in
-[orchestration-release-decision.md](./orchestration-release-decision.md). Two
-paid runs of this suite have been made, both on 2026-12-14. The first (one
-repeat, about $0.76 provider-priced) did not exercise worker routing. The second
-ran each arm separately, cold only, over a five-task subset (about $1.95
-provider-priced); workers ran on one task and the gates passed narrowly. Results
-and limits for both are recorded on that page.
+[orchestration-release-decision.md](./orchestration-release-decision.md). Paid
+runs of this suite were made on 2026-12-14. The first (one repeat, about $0.76
+provider-priced) did not exercise worker routing. Then the comparison was
+repeated three times, each arm as its own run, cold only, over a five-task
+subset (about $5.98 provider-priced in total); workers ran on one task, the
+quality gates held in every repetition and the cost gate passed in 1 of 3.
+Results and limits are recorded on that page.
 
 The free dry run drives all three arms over every suite task with scripted
 responses and writes a sanitized `report.json` to `$B4M_ORCHESTRATION_DRY_RUN_OUT`

@@ -1,8 +1,8 @@
 # Orchestration release decision
 
-Status: **pending owner sign-off**. Two paid A/B/C runs have been made, both on
-2026-12-14; their results are below. The first was inconclusive and is kept as
-recorded. The gates, the evidence each one needs and the known limits were fixed
+Status: **pending owner sign-off**. Paid A/B/C runs were made on 2026-12-14:
+one combined run, which was inconclusive and is kept as recorded, then three
+repetitions of a per-arm comparison; their results are below. The gates, the evidence each one needs and the known limits were fixed
 before the first run, so the decision cannot be fitted to the data.
 Running the suite is described in
 [live-evaluation.md](./live-evaluation.md#orchestration-suite-arms-abc).
@@ -58,17 +58,20 @@ First run (see its results section for why it is not evidence):
 - [ ] Unattributed or incomplete-usage attempts listed and explained. Listed
       below, not yet explained: 65 of 110 attempts reported no usage.
 
-Second run (per-arm, cold only):
+Repeated per-arm runs (three repetitions, cold only):
 
 - [x] Paid runs authorized for an allowlisted account, spend cap recorded ($40
       per arm run).
-- [ ] Arms A, B and C, cold and warm. Only cold was run, one repeat.
-- [x] The three per-arm results files, their configs and command, and the report
-      combined from them, kept with the decision (summarized below).
+- [ ] Arms A, B and C, cold and warm. Only cold was run, three repetitions of
+      one repeat each.
+- [x] The nine per-arm results files, their configs and command, and the three
+      reports combined from them, kept with the decision (summarized below).
 - [x] Human sign-off on every `objective+human-pending` outcome. None arose: all
       five tasks have objective checks.
 - [x] Unattributed or incomplete-usage attempts listed and explained. There are
-      none: all 92 attempts reported usage and credits.
+      none: all 288 attempts reported usage and credits.
+- [x] Paid comparisons repeated to show variability: three repetitions, with the
+      spread reported per arm and per gate.
 
 ## Known limitations
 
@@ -173,11 +176,11 @@ requests were saved as completed attempts with no usage and a cost of 0. The
 delegation-shaped tasks came after the cap was reached, so they never reached a
 provider and no worker could start.
 
-## Results of the second 2026-12-14 run (per-arm)
+## Results of the repeated per-arm runs (three repetitions, 2026-12-14)
 
 ### Method
 
-The second run depends on evaluator changes made after the first (PR #10342):
+These runs depend on evaluator changes made after the first run (PR #10342):
 the run stops at the first server budget refusal with a named status and records
 the refused request as `refused`; an attempt without usage gets a null cost, not
 0; a run can cover one arm and a subset of tasks, with its own checkpoint,
@@ -186,15 +189,18 @@ results file and server run, so each arm gets the full per-run budget;
 one report; and a new `regional-sales` task (type `delegation-required`) asks the
 parent to hand three independent regions to workers.
 
-Each arm ran as its own live run against production with parent
-`claude-opus-5-5`, worker `claude-sonnet-5-5`, cold only, one repeat,
-`maxWorkers` 2, `maxEscalationsPerTask` 1 and a $40 spend cap per arm run, over a
-five-task subset: `csv-to-json` (parallel-separate-files), `rename-shared-field`
-(shared-interface), `sorted-names` (verification-repair), `word-counts`
-(budget-pause-resume) and `regional-sales` (delegation-required). All three runs
-share suite revision `2b98483e`. Pricing came from the model catalog at run time;
-the cache TTL was 5 minutes. The config for arm A (B and C differ only in
-`orchestrationArms`):
+The comparison was run three times (repetitions 1 to 3). Each repetition is
+three live runs against production, one per arm, in the order A, B, C, with
+parent `claude-opus-5-5`, worker `claude-sonnet-5-5`, cold only, one repeat per
+run, `maxWorkers` 2, `maxEscalationsPerTask` 1 and a $40 spend cap per arm run,
+over a five-task subset: `csv-to-json` (parallel-separate-files),
+`rename-shared-field` (shared-interface), `sorted-names` (verification-repair),
+`word-counts` (budget-pause-resume) and `regional-sales` (delegation-required).
+All nine runs share suite revision `2b98483e`. Pricing came from the model
+catalog at run time; the cache TTL was 5 minutes. Repetition 1 is the run first
+recorded on this page as the "second run"; its numbers are unchanged. The config
+for arm A (B and C differ only in `orchestrationArms`), the same in every
+repetition:
 
 ```sh
 node apps/desktop/scripts/controlled-cost-evaluation.cjs --live --accept-paid-requests --config=orch-A.json
@@ -204,94 +210,124 @@ node apps/desktop/scripts/controlled-cost-evaluation.cjs --live --accept-paid-re
 {"version":1,"suite":"orchestration","orchestration":{"premiumModelId":"claude-opus-5-5","workerModelId":"claude-sonnet-5-5","orchestrationArms":["A"],"temperatures":["cold"],"tasks":["csv-to-json","rename-shared-field","sorted-names","word-counts","regional-sales"],"spendCapUsd":40}}
 ```
 
+Each repetition's report was built with `combineOrchestrationRuns` and
+`buildOrchestrationReport` over its three per-arm results files; each run
+carries its own repeat number 1, so repetitions are combined per repetition and
+the spread is taken across the three reports.
+
 ### Data checks
 
-- Every run ended with status `complete`; no run stopped on the evaluation
+- All nine runs ended with status `complete`. No run stopped on the evaluation
   budget, and every outcome has `budgetStops` 0 and `harnessLimited` false, so no
-  cell is excluded from the gates.
-- All 92 attempts are `completed` with usage, a non-zero provider cost and
-  credits. None is refused, failed or missing usage.
-- Workers ran. On `regional-sales`, arms B and C each started 2 workers: B's 14
-  implementation attempts ran on `claude-opus-5-5`, C's 12 on
-  `claude-sonnet-5-5`. No worker started on the other four tasks in any arm; the
-  parent did that work itself. No escalation was requested or granted in any arm.
+  cell is excluded from any gate.
+- All 288 attempts are `completed` with usage, a non-zero provider cost and
+  credits. None is refused, failed, unattributed or missing usage.
+- Workers ran in every repetition. On `regional-sales`, arms B and C started 2
+  workers each in all three repetitions (B's implementation attempts on
+  `claude-opus-5-5`: 14, 14, 12; C's on `claude-sonnet-5-5`: 12, 12, 11). No
+  worker started on the other four tasks in any arm or repetition. No escalation
+  was requested or granted. C retried `regional-sales` once in repetitions 2 and
+  3 and still accepted it; there were no other retries.
 
 ### Results
 
-Totals: 92 attempts, $1.9546 provider-priced, 3,910 credits.
+Totals over the nine runs: 288 attempts, $5.9815 provider-priced, 11,966
+credits (repetition 1: 92 attempts, $1.9546; repetitions 2 and 3: 196 attempts,
+$4.0268).
 
-| Arm | Accepted | Attempts | Provider USD | Credits | USD per accepted | Workers | Escalations |
-|-----|----------|----------|--------------|---------|------------------|---------|-------------|
-| A | 5 of 5 | 21 | 0.4550 | 910 | 0.0910 | 0 | 0 |
-| B | 5 of 5 | 39 | 0.8878 | 1,775 | 0.1776 | 2 | 0 |
-| C | 5 of 5 | 32 | 0.6119 | 1,225 | 0.1224 | 2 | 0 |
+Per repetition:
 
-Every task was accepted by its objective check in every arm, with no retries.
-Median latency per task was 20.2 s (A), 26.7 s (B) and 32.2 s (C); the slowest
-task in each arm was `regional-sales` at 55.9 s, 164.3 s and 135.3 s.
+| Repetition | Arm | Accepted | Attempts | Provider USD | Credits | USD per accepted |
+|------------|-----|----------|----------|--------------|---------|------------------|
+| 1 | A | 5 of 5 | 21 | 0.4550 | 910 | 0.0910 |
+| 1 | B | 5 of 5 | 39 | 0.8878 | 1,775 | 0.1776 |
+| 1 | C | 5 of 5 | 32 | 0.6119 | 1,225 | 0.1224 |
+| 2 | A | 5 of 5 | 21 | 0.4467 | 891 | 0.0893 |
+| 2 | B | 5 of 5 | 39 | 0.9060 | 1,812 | 0.1812 |
+| 2 | C | 5 of 5 | 38 | 0.7090 | 1,418 | 0.1418 |
+| 3 | A | 5 of 5 | 22 | 0.4599 | 918 | 0.0920 |
+| 3 | B | 5 of 5 | 38 | 0.8187 | 1,641 | 0.1637 |
+| 3 | C | 5 of 5 | 38 | 0.6866 | 1,376 | 0.1373 |
 
-Cost per task (USD):
+Spread across the three repetitions:
+
+| Arm | Accepted | USD per accepted: mean (min to max) | Attempts (min to max) |
+|-----|----------|-------------------------------------|-----------------------|
+| A | 5 of 5 in each | 0.0908 (0.0893 to 0.0920) | 21 to 22 |
+| B | 5 of 5 in each | 0.1742 (0.1637 to 0.1812) | 38 to 39 |
+| C | 5 of 5 in each | 0.1338 (0.1224 to 0.1418) | 32 to 38 |
+
+Cost per task (USD), repetitions 1 / 2 / 3:
 
 | Task | A | B | C |
 |------|---|---|---|
-| csv-to-json | 0.1254 | 0.1561 | 0.0676 |
-| rename-shared-field | 0.0736 | 0.0848 | 0.0758 |
-| sorted-names | 0.0534 | 0.0616 | 0.0641 |
-| word-counts | 0.0649 | 0.0807 | 0.0805 |
-| regional-sales | 0.1378 | 0.5046 | 0.3239 |
+| csv-to-json | 0.1254 / 0.1246 / 0.1364 | 0.1561 / 0.1582 / 0.0686 | 0.0676 / 0.0678 / 0.0675 |
+| rename-shared-field | 0.0736 / 0.0734 / 0.0740 | 0.0848 / 0.0789 / 0.0788 | 0.0758 / 0.0838 / 0.0845 |
+| sorted-names | 0.0534 / 0.0528 / 0.0533 | 0.0616 / 0.0621 / 0.0711 | 0.0641 / 0.0616 / 0.0756 |
+| word-counts | 0.0649 / 0.0621 / 0.0628 | 0.0807 / 0.0790 / 0.0743 | 0.0805 / 0.0810 / 0.0792 |
+| regional-sales | 0.1378 / 0.1337 / 0.1334 | 0.5046 / 0.5278 / 0.5258 | 0.3239 / 0.4148 / 0.3798 |
 
-Paired task deltas (5 pairs per comparison, accepted delta 0 in each):
+Gates, per repetition:
 
-| Pair | Cost delta range (USD) | Median |
-|------|------------------------|--------|
-| B vs A | +0.0083 to +0.3668 | +0.0158 |
-| C vs A | -0.0577 to +0.1861 | +0.0107 |
-| C vs B | -0.1807 to +0.0025 | -0.0090 |
+| Gate | Rep. 1 | Rep. 2 | Rep. 3 | Passed |
+|------|--------|--------|--------|--------|
+| Acceptance holds (C vs B accepted) | 5 vs 5, pass | 5 vs 5, pass | 5 vs 5, pass | 3 of 3 |
+| No new critical failures vs B | none, pass | none, pass | none, pass | 3 of 3 |
+| Cost per accepted at least 30% lower vs B | 31.1%, pass | 21.7%, fail | 16.1%, fail | 1 of 3 |
+| Cost per accepted vs A (not a gate) | 34.5% higher | 58.7% higher | 49.3% higher | - |
 
-Gates:
+The mean C vs B reduction over the three repetitions is 23.0% (16.1% to 31.1%).
 
-| Gate | Result |
-|------|--------|
-| Acceptance holds (C 5 vs B 5) | pass |
-| No new critical failures vs B | pass |
-| Cost per accepted at least 30% lower vs B ($0.1224 vs $0.1776) | pass (31.1%) |
-| Cost per accepted vs A (not a gate) | 34.5% higher |
+Leaving out the four tasks where no arm started a worker, so B and C ran the
+same way (premium parent alone), leaves `regional-sales`, the only task where
+routing differed. There C cost 35.8%, 21.4% and 27.8% less than B (1 of 3 at or
+above 30%, mean 28.3%), and 2.35, 3.10 and 2.85 times A.
 
-The report was built with `combineOrchestrationRuns` and
-`buildOrchestrationReport`, which accepted the three runs (same suite revision
-and models, one result per arm cell). The totals, cost per accepted result, gate
-reductions and paired delta ranges were recomputed independently from the raw
-attempts and match the report.
+The totals, cost per accepted result and gate values above were recomputed
+independently from the raw attempts of all nine runs and match the three
+reports exactly.
 
 ### Reading the result
 
-- **The routing difference shows on the one delegated task.** On
-  `regional-sales`, the only task where workers ran, C cost 35.8% less than B
-  ($0.3239 vs $0.5046) with the same outcome.
-- **The gate passes by a thin margin that noise can move.** On the other four
-  tasks B and C ran the same way (premium parent, no workers), so their cost
-  differences are run-to-run variation. One of them is large: C's `csv-to-json`
-  cost $0.0676 against B's $0.1561. Without that task the C vs B reduction is
-  25.6%, below the gate. With one repeat there is no measure of that spread.
+- **The quality gates hold consistently.** Every arm accepted every task in
+  every repetition, with no new failures in C.
+- **The cost gate does not.** It passed only in repetition 1, the run first
+  recorded here, and only by 1.1 points. Repetitions 2 and 3 came in at 21.7% and
+  16.1%. The spread across repetitions (15 points) is larger than any margin
+  over the gate.
+- **Part of the measured saving is cache order, not routing.** The arms of a
+  repetition ran one after another within the 5-minute cache TTL, and B and C
+  share the same system and tool prefix (about 16,800 tokens). C always ran
+  right after B, so C's first task (`csv-to-json`) read that prefix from cache
+  in every repetition (about $0.068). B's first task wrote it fresh in
+  repetitions 1 and 2 (about $0.157) and read it from cache in repetition 3,
+  which started within the TTL of repetition 2's arm C ($0.0686). Without
+  `csv-to-json` the C vs B reduction is 25.6%, 14.3% and 17.5%.
+- **On the delegated task the saving is real but below target on average.**
+  Workers on `claude-sonnet-5-5` cost less than on `claude-opus-5-5` in every
+  repetition, but the parent's own coordination cost on that task varied
+  ($0.20 to $0.29 in C), and the task saving averaged 28.3%.
 - **Orchestration costs more than the premium model alone.** C's cost per
-  accepted result is 34.5% higher than A's, and on `regional-sales` C cost 2.35
-  times A ($0.3239 vs $0.1378) for the same accepted result. On this suite,
-  cheaper workers reduce the cost of orchestrating, but orchestrating still costs
-  more than not orchestrating.
-- **Escalation was not exercised.** No worker asked for the premium model, so the
-  run says nothing about the cost or quality of escalation.
+  accepted result is 34.5% to 58.7% higher than A's. Cheaper workers reduce the
+  cost of orchestrating, but on this suite orchestrating still costs more than
+  not orchestrating.
+- **Escalation was not exercised.** No worker asked for the premium model, so
+  these runs say nothing about the cost or quality of escalation.
 
-### Limitations of this run
+### Limitations of these runs
 
-- One repeat, cold only, five tasks per arm: no warm cell and no measure of
-  run-to-run spread.
+- Three repetitions of one repeat each, cold only, five tasks per arm: no warm
+  cell, and three points are enough to show the spread but not to estimate it
+  precisely.
 - Workers ran on one task out of five; the parallel-separate-files and
   shared-interface tasks did not lead the parent to delegate.
-- Each arm ran as its own server run at a different time, so cache state and
-  provider conditions are not identical across arms.
+- The "cold" cell is not equally cold across arms: arms ran in a fixed order
+  within the cache TTL, which favors C on the first task (see above).
+- Each arm ran as its own server run at a different time, so provider
+  conditions are not identical across arms.
 - One date, one environment (production) and one model pair; prices and model
   behavior can change. The suite revision differs from the first run's, so the
-  two runs cannot be pooled.
+  first run cannot be pooled with these.
 
 ## Presets stay opt-in
 
@@ -306,20 +342,23 @@ Pending owner sign-off.
 
 First run: the gates passed on paper but the run did not test what they are
 meant to test, so its result was treated as inconclusive. Its causes are
-described above and were addressed before the second run.
+described above and were addressed before the repeated runs.
 
-Recommendation after the second run: the quality gates are met (5 of 5 accepted
-in every arm, no new failures) and the cost gate is met narrowly (31.1% lower
-than B against a 30% target), with workers exercised on one task. That supports
-offering cheaper implementation workers as the preferred configuration when a
-user turns orchestration on, but not changing any default:
+Recommendation after three repetitions: the quality gates are met in every
+repetition (5 of 5 accepted in every arm, no new failures), but the cost gate is
+not met consistently (1 of 3 repetitions at or above 30% lower than B; mean
+23.0%, range 16.1% to 31.1%), and part of the measured saving comes from cache
+order rather than worker routing. Under the rule that all three gates must pass,
+the gates are not met, so:
 
-- Keep orchestration off by default, and keep the cheaper-worker preset (arm C's
-  role policy) opt-in and marked experimental.
-- Make no savings claim against single-model work: on this suite, orchestration
-  with cheaper workers cost 34.5% more per accepted result than the premium model
+- Keep orchestration off by default. No default changes.
+- Do not ship a cheaper-worker preset (arm C's role policy) as a recommended
+  configuration. If it is offered at all, it stays opt-in and marked
+  experimental, with no savings claim against premium workers.
+- Make no savings claim against single-model work: orchestration with cheaper
+  workers cost 34.5% to 58.7% more per accepted result than the premium model
   alone.
-- Before treating the cost gate as settled, repeat the comparison with at least
-  three repeats per cell, include the warm cell, and add tasks where delegation
-  and escalation actually happen, since the margin over the gate is smaller than
-  the observed run-to-run variation.
+- Refine before re-evaluating: reduce the parent's coordination cost on
+  delegated work, add tasks where delegation and escalation actually happen,
+  run the warm cell, and randomize or space the arm order beyond the cache TTL
+  so the first task starts from the same cache state in every arm.
