@@ -4,78 +4,54 @@
 
 **Your bicycle for the mind in the age of AI.**
 
-An open-core AI knowledge platform — a multi-model workspace where notebooks, autonomous agents, and a RAG knowledge engine work together to augment any cognitive task.
+An open-core AI knowledge platform - a multi-model workspace where notebooks, autonomous agents, and a RAG knowledge engine work together to augment any cognitive task.
 
 [![Chat on Bike4Mind](https://img.shields.io/badge/chat-Bike4Mind-6d28d9)](https://app.bike4mind.com) &nbsp;
 [![License: BUSL-1.1](https://img.shields.io/badge/license-BUSL--1.1-blue)](./LICENSE) &nbsp;
 [![Discussions](https://img.shields.io/badge/community-Discussions-24292f)](https://github.com/bike4mind/bike4mind/discussions) &nbsp;
 [![GitHub stars](https://img.shields.io/github/stars/bike4mind/bike4mind?style=flat&label=stars&color=6d28d9)](https://github.com/bike4mind/bike4mind)
 
+**[Documentation](https://docs.bike4mind.com)** | **[Web app](https://app.bike4mind.com)** | **[Discussions](https://github.com/bike4mind/bike4mind/discussions)**
+
 </div>
 
 ---
 
-## What is Bike4Mind?
+## What you can do
 
-Bike4Mind is an AI-powered knowledge platform that wires a superset of AI technologies together behind one workspace. Bring your own models, keep your data, and let agents do the heavy lifting.
+- **Use any model.** Swap between Anthropic, OpenAI, Google Gemini, xAI, and local models via Ollama, plus image models.
+- **Work in notebooks.** Chat, documents, and context in one workspace.
+- **Run agents.** Autonomous ReAct-style agents for complex workflows.
+- **Plan multi-step tasks.** Quest Master breaks work into steps, including human-in-the-loop steps.
+- **Reason over your documents.** The Knowledge Engine does RAG with smart chunking, vector search, collections, and tagging.
+- **Keep what agents make.** Artifacts are reusable snippets, documents, and visualizations.
 
-- **Notebooks** — the core workspace: chat, documents, and context in one place, across any model.
-- **Multi-LLM by design** — swap freely between **Anthropic, OpenAI, Google Gemini, xAI, Ollama** (local), and more, plus image models (GPT-Image-2, Nano Banana, FLUX).
-- **Quest Master** — autonomous, multi-step task planning: text and image generation, vision review, web search, math, code, and human-in-the-loop steps, run in parallel.
-- **AI Agents** — autonomous ReAct-style agents that carry out complex tasks against your tools and knowledge.
-- **Knowledge Engine** — RAG over your documents: smart chunking, vector search, collections, and tagging so agents can reason about what you know.
-- **Artifacts** — reusable snippets, documents, and visualizations produced by agents, with a built-in publish-and-share layer.
+## Ways to use it
 
-Try the hosted service at **[app.bike4mind.com](https://app.bike4mind.com)**, or self-host the open core on your own infrastructure (below).
+| | |
+| --- | --- |
+| **Web app** | Sign in at [app.bike4mind.com](https://app.bike4mind.com). Nothing to install. |
+| **Desktop** | Chat with AI, run coding agents, and generate images and video from your desktop. Use cloud models, models on your computer, or inference servers you manage. [Desktop guide](https://docs.bike4mind.com/desktop) |
+| **CLI** | An AI agent in your terminal: `npm install -g @bike4mind/cli`. [CLI docs](https://docs.bike4mind.com/cli) |
+| **API** | Call Bike4Mind from your own code with an API key. [API docs](https://docs.bike4mind.com/api), or see [building an app on Bike4Mind](https://docs.bike4mind.com/developers/building-on-b4m). |
+| **Self-host** | Run the open core with Docker Compose. [Self-host docs](https://docs.bike4mind.com/self-host) or [SELF_HOST.md](./SELF_HOST.md). |
+
+Everything else lives in the [documentation](https://docs.bike4mind.com).
 
 ## Open core
 
-Bike4Mind is **open core**. The engine is public and self-hostable; the multi-tenant hosted service is our business.
-
-- **Open** (this repo, BUSL-1.1): the agent engine, LLM adapters, CLI, data models, and the self-host path — published as `@bike4mind/*` packages.
-- **Commercial / closed**: operating the multi-tenant hosted service — billing, entitlements, hosted infrastructure — and premium overlays such as Overwatch.
-
-See [CONTRIBUTING.md](./CONTRIBUTING.md#the-openclosed-boundary) for the exact open/closed boundary.
-
-## Quickstart
-
-**Hosted (fastest):** sign in at **[app.bike4mind.com](https://app.bike4mind.com)** — nothing to install.
-
-**Desktop:** [Download Bike4Mind Desktop](https://github.com/Bike4Mind/desktop-releases/releases/latest) to chat or code with models on your computer using Ollama or an OpenAI-compatible inference server. Sign in to Bike4Mind's hosted service from Desktop to use all supported cloud AI providers with your account's shared credit balance.
-
-**Self-host:** run the open core on your own hardware with Docker and a cloud model provider or local Ollama. The [Self-Host Quickstart](./SELF_HOST.md) covers setup, sign-in, and your first chat.
-
-## Develop
-
-Bike4Mind is a pnpm + Turborepo monorepo (Node 24).
-
-```bash
-pnpm i -r              # install
-pnpm turbo:core:build  # build the @bike4mind/* core packages
-pnpm turbo:typecheck   # type check
-pnpm turbo:test        # run tests
-```
-
-Project layout: `apps/client` (Next.js SPA + pages API backend), `packages/cli` (interactive CLI + ReAct agent), `b4m-core/*` (the `@bike4mind/*` engine packages), `packages/database` (Mongoose models + migrations). Realtime WebSocket fanout ships as a separate `@bike4mind/subscriber-fanout` image. See [CONTRIBUTING.md](./CONTRIBUTING.md) for the full guide.
-
-Building an app that signs users in with Bike4Mind and bills AI usage to their accounts? See [Building an app on Bike4Mind](docs-site/docs/developers/building-on-b4m.md).
+The engine is public and self-hostable; the multi-tenant hosted service is our business. This repo (BUSL-1.1) holds the agent engine, LLM adapters, CLI, data models, and the self-host path, published as `@bike4mind/*` packages. Operating the hosted service stays commercial and closed. See [the open/closed boundary](./CONTRIBUTING.md#the-openclosed-boundary).
 
 ## Contributing
 
-Contributions are welcome — fork → topic branch → PR → squash-merge. All contributors sign a lightweight CLA on their first PR (you keep your copyright). Start with [CONTRIBUTING.md](./CONTRIBUTING.md) and our [Code of Conduct](./CODE_OF_CONDUCT.md). Questions and self-hosting help go in [Discussions](https://github.com/bike4mind/bike4mind/discussions).
+Fork, branch, PR. Setup commands, project layout, and the PR flow are in [CONTRIBUTING.md](./CONTRIBUTING.md). Everyone signs a lightweight CLA on their first PR (you keep your copyright). Please follow the [Code of Conduct](./CODE_OF_CONDUCT.md). Questions go in [Discussions](https://github.com/bike4mind/bike4mind/discussions).
 
 ## Security
 
-Please report vulnerabilities privately — see [SECURITY.md](./SECURITY.md). Do not open public issues for security problems.
+Report vulnerabilities privately; see [SECURITY.md](./SECURITY.md). Do not open public issues for security problems.
 
 ## License
 
-Bike4Mind is licensed under the **[Business Source License 1.1](./LICENSE)** with a broad Additional Use Grant:
+[Business Source License 1.1](./LICENSE) with a broad Additional Use Grant: you may read, modify, redistribute, and make production use of the code, including self-hosting for your own organization and building products on it. You may not offer it to third parties as a competing hosted or managed service. Each released version converts to Apache-2.0 two years after its public release. For alternative licensing, contact **licensing@bike4mind.com**.
 
-- ✅ You **may** read, modify, redistribute, and make production use of the code — including self-hosting it for your organization's own internal use, and building or commercializing your own products on top of it.
-- ❌ You **may not** offer the software to third parties as a competing hosted/managed service (a "Bike4Mind Service", as defined in the LICENSE).
-- 🕓 Each released version **converts to Apache-2.0** two years after its public release. This license will never be tightened.
-
-For alternative licensing, contact **licensing@bike4mind.com**.
-
-© 2026 Bike4Mind, Inc.
+(c) 2026 Bike4Mind, Inc.
