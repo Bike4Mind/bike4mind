@@ -19,7 +19,7 @@ The rail on the left switches between six places. Press Cmd (macOS) or Ctrl (Win
 | --- | --- | --- |
 | Chat | Cmd/Ctrl+1 | Your conversations. |
 | Code | Cmd/Ctrl+2 | Sessions grounded in a project folder. See [Chat and Code](./chat-and-code.md). |
-| Studio | Cmd/Ctrl+3 | Create and Productions, for generating media. Your conversation stays open underneath. |
+| Studio | Cmd/Ctrl+3 | Create, Productions and Library, for generating media. Your conversation stays open underneath. |
 | Artifacts | Cmd/Ctrl+4 | A searchable grid of your account's artifacts. |
 | Agents | Cmd/Ctrl+5 | A board of every session waiting on you, whatever place it lives in. |
 | Library | Cmd/Ctrl+6 | Your account's generated media. |
