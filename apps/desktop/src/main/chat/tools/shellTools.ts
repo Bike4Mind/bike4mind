@@ -75,7 +75,7 @@ import {
   UNSANDBOXED_REASON_INPUT,
 } from './sandboxRouting';
 import { watchDenials, type DenialWatch } from './sandboxDenials';
-import { denialWait, sandboxRunResult } from './sandboxRunNote';
+import { denialWait, sandboxRunResult, type RunIdentity } from './sandboxRunNote';
 import { wasDeniedRecently } from './sandboxDenialRecord';
 import type { SandboxRunReport } from './sandboxRunNote';
 import {
@@ -1302,14 +1302,19 @@ export const bashExecuteRunOptions: RunOptions = {};
  */
 function movableOptions(
   context: ToolContext,
-  started: { command: string; cwd: string; startedAt: string; launch: SandboxedCommand }
+  started: { command: string; cwd: string; startedAt: string; launch: SandboxedCommand },
+  onAdopted?: (child: ChildProcess) => void
 ): RunOptions {
   const { foreground, background, sessionId, callId } = context;
   if (!foreground || !background || !sessionId || !callId) return {};
 
   return {
     offerMove: move => foreground.register(sessionId, callId, move),
-    adopt: handover => background.adopt({ sessionId, ...started, ...handover, wakeOnExit: true }),
+    adopt: handover => {
+      const info = background.adopt({ sessionId, ...started, ...handover, wakeOnExit: true });
+      onAdopted?.(handover.child);
+      return info;
+    },
   };
 }
 
@@ -1455,6 +1460,21 @@ export const bashExecute: ToolDefinition = {
   },
 };
 
+/**
+ * Finishes the denial watch of a command moved to the background when it ends, so a refusal it hit still qualifies a
+ * later `unsandboxed: true` retry. The run's report line is not written: its call has already returned.
+ */
+function recordMovedRun(child: ChildProcess, watch: DenialWatch, identity: RunIdentity): void {
+  let done = false;
+  const finish = (exitCode: number | null): void => {
+    if (done) return;
+    done = true;
+    void sandboxRunResult({ exitCode, stdout: '', stderr: '' }, watch, identity).finally(() => watch.release());
+  };
+  child.once('exit', code => finish(code));
+  child.once('error', () => finish(null));
+}
+
 /** A run of `bash_execute` under the plan approval recorded: the route every call took before the proxy. */
 async function runPlanned(
   command: string,
@@ -1478,7 +1498,14 @@ async function runPlanned(
     const began = Date.now();
     const outcome = await runCommand(launch, cwd, env, timeoutMs, context.signal, {
       ...bashExecuteRunOptions,
-      ...movableOptions(context, { command, cwd, startedAt, launch }),
+      ...movableOptions(context, { command, cwd, startedAt, launch }, child => {
+        // The watch outlives this call: the registry owns the child now, so the run is recorded when it ends.
+        const watch = denialWatch;
+        if (launch.sandboxed && watch)
+          recordMovedRun(child, watch, { chatId: context.sessionId, command, cwd, roots: context.roots });
+        else watch?.release();
+        denialWatch = null;
+      }),
     });
     const durationMs = Date.now() - began;
 
