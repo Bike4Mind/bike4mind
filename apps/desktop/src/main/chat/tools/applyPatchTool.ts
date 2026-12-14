@@ -566,6 +566,8 @@ const DESCRIPTION = [
   'Important:',
   '- Every file section needs one of the three headers; new lines are prefixed with + even in a new file.',
   '- Paths are relative to the working folder, or absolute. Only folders the user has shared can be changed.',
+  '- Use this tool to update a local Claude skill. If its folder is only available for reading, call',
+  '  request_directory for that skill folder before editing.',
   '- Copy context and removed lines exactly as file_read shows them, WITHOUT the line-number prefix. Every',
   '  line is matched whole: never shorten a line, and never write "..." in place of text or lines you skip.',
   '  Take them from a file_read of the range, not from memory, a search result or a summary, which may',
