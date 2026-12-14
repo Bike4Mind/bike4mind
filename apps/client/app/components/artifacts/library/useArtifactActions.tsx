@@ -117,6 +117,8 @@ export function useArtifactActions({ onDeleted }: UseArtifactActionsOptions = {}
             void refreshArtifact(target.id);
             return result;
           },
+          // The dialog can set a gate or change visibility after publishing; refresh once more on close.
+          onClose: () => void refreshArtifact(target.id),
         });
       } catch (err) {
         toast.error(apiErrorMessage(err, 'Could not load this artifact to publish'));

@@ -43,6 +43,7 @@ export function ArtifactActionsMenu({
   'data-testid': testId,
 }: ArtifactActionsMenuProps) {
   const isLive = target.live !== null;
+  const isRow = placement === 'row';
   const title = displayTitle(target.title);
   const detailPath = `/artifacts/${target.id}`;
 
@@ -73,46 +74,48 @@ export function ArtifactActionsMenu({
         onClick={(event: React.MouseEvent) => event.stopPropagation()}
         data-testid={testId ? `${testId}-list` : undefined}
       >
-        {placement === 'row' && (
-          <>
-            <MenuItem component={RouterLink} to={detailPath}>
-              <ListItemDecorator>
-                <ArticleOutlinedIcon />
-              </ListItemDecorator>
-              Open
-            </MenuItem>
-            <MenuItem component="a" href={detailPath} target="_blank" rel="noopener noreferrer">
-              <ListItemDecorator>
-                <OpenInNewIcon />
-              </ListItemDecorator>
-              Open in new tab
-            </MenuItem>
-            {isLive && (
-              <MenuItem onClick={() => void actions.copyLiveLink(target)}>
-                <ListItemDecorator>
-                  <LinkIcon />
-                </ListItemDecorator>
-                Copy live link
-              </MenuItem>
-            )}
-            {isLive ? (
-              <MenuItem onClick={() => actions.manageAccess(target)}>
-                <ListItemDecorator>
-                  <ShieldOutlinedIcon />
-                </ListItemDecorator>
-                Manage access...
-              </MenuItem>
-            ) : (
-              <MenuItem onClick={() => void actions.publish(target)}>
-                <ListItemDecorator>
-                  <PublishIcon />
-                </ListItemDecorator>
-                Publish...
-              </MenuItem>
-            )}
-            <ListDivider />
-          </>
+        {/* Joy's Menu passes props to its direct children, so these are listed one by one, not in a Fragment. */}
+        {isRow && (
+          <MenuItem component={RouterLink} to={detailPath}>
+            <ListItemDecorator>
+              <ArticleOutlinedIcon />
+            </ListItemDecorator>
+            Open
+          </MenuItem>
         )}
+        {isRow && (
+          <MenuItem component="a" href={detailPath} target="_blank" rel="noopener noreferrer">
+            <ListItemDecorator>
+              <OpenInNewIcon />
+            </ListItemDecorator>
+            Open in new tab
+          </MenuItem>
+        )}
+        {isRow && isLive && (
+          <MenuItem onClick={() => void actions.copyLiveLink(target)}>
+            <ListItemDecorator>
+              <LinkIcon />
+            </ListItemDecorator>
+            Copy live link
+          </MenuItem>
+        )}
+        {isRow && isLive && (
+          <MenuItem onClick={() => actions.manageAccess(target)}>
+            <ListItemDecorator>
+              <ShieldOutlinedIcon />
+            </ListItemDecorator>
+            Manage access...
+          </MenuItem>
+        )}
+        {isRow && !isLive && (
+          <MenuItem onClick={() => void actions.publish(target)}>
+            <ListItemDecorator>
+              <PublishIcon />
+            </ListItemDecorator>
+            Publish...
+          </MenuItem>
+        )}
+        {isRow && <ListDivider />}
         <MenuItem onClick={() => actions.requestRename(target)}>
           <ListItemDecorator>
             <DriveFileRenameOutlineIcon />
