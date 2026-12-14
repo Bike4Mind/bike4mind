@@ -4,8 +4,8 @@ import { objectIdSchema } from '../../ids';
 import { CURSOR_HINT, envelope, fail, ok, paginationInput, UNTRUSTED_NOTE } from '../../results';
 import { defineTool } from '../../tool';
 import { httpFailure, nextCursor, str, strOrNull } from '../http';
+import { FILE_NOT_FOUND as NOT_FOUND, readFile } from './readFile';
 
-const NOT_FOUND = 'No file with that id is visible to this key. Call list_files for ids.';
 const MODERATION = ['pending', 'scanning', 'clean', 'blocked'] as const;
 
 const fileSchema = z.object({
@@ -123,4 +123,4 @@ export const uploadFile = defineTool({
   },
 });
 
-export const fileTools = [listFiles, getFile, uploadFile];
+export const fileTools = [listFiles, getFile, readFile, uploadFile];

@@ -6,6 +6,8 @@ import { defineTool } from '../../tool';
 import type { TransportResponse } from '../../transport/types';
 import { httpFailure, str } from '../http';
 import { NOTEBOOK_NOT_FOUND } from '../notebooks/turns';
+import { deleteNotebook } from './deleteNotebook';
+import { getNotebook } from './getNotebook';
 
 const SCOPE = ApiKeyScope.WRITE_NOTEBOOKS;
 const name = z.string().trim().min(1).max(200);
@@ -85,4 +87,4 @@ export const cloneNotebook = defineTool({
   },
 });
 
-export const notebookAdminTools = [createNotebook, renameNotebook, cloneNotebook];
+export const notebookAdminTools = [getNotebook, createNotebook, renameNotebook, cloneNotebook, deleteNotebook];

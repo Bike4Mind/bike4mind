@@ -86,6 +86,7 @@ export const OPERATION_HANDLERS = {
   createSession: () => import('@pages/api/v1/sessions/index'),
   updateSession: () => import('@pages/api/sessions/[id]/index'),
   cloneSession: () => import('@pages/api/v1/sessions/[id]/clone'),
+  deleteSession: () => import('@pages/api/sessions/[id]/index'),
   listFiles: () => import('@pages/api/v1/files/index'),
   getFile: () => import('@pages/api/v1/files/[id]/index'),
   createFileUpload: () => import('@pages/api/v1/files/index'),

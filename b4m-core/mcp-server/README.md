@@ -57,14 +57,16 @@ The opt-in toolsets (`OPT_IN_TOOLSETS`) are enabled only when named in `?toolset
 |---|---|---|
 | `create` | `edit_image`, `text_to_speech`, `generate_sound_effect` | `ai:generate` |
 | `artifacts_write` | `create_artifact`, `update_artifact` | `notebooks:write` |
-| `notebook_admin` | `create_notebook`, `rename_notebook`, `clone_notebook` | `notebooks:write` |
-| `files` | `list_files`, `get_file`, `upload_file` | `files:read`, `files:write` (upload) |
+| `notebook_admin` | `get_notebook`, `create_notebook`, `rename_notebook`, `clone_notebook`, `delete_notebook` (asks the owner first) | `notebooks:read` (`get_notebook`), `notebooks:write` |
+| `files` | `list_files`, `get_file`, `read_file`, `upload_file` | `files:read`, `files:write` (upload) |
 | `projects` | `list_projects`, `get_project`, `create_project` | `projects:read`, `projects:write` (create) |
 | `functions` | `list_functions`, `get_function`, `call_function` | `functions:invoke` |
-| `research` | `list_research_configs`, `create_research_config`, `update_research_config`, `move_research_site`, `delete_research_config`, `run_research`, `get_research_run`, `list_research_runs`, `list_research_proposals`, `decide_research_proposal`, `get_lake_config_history`, `undo_lake_change` | `datalake:read`, `datalake:write` (changes and runs) |
+| `research` | `list_research_configs`, `create_research_config`, `update_research_config`, `move_research_site`, `delete_research_config`, `run_research`, `get_research_run`, `list_research_runs`, `list_research_proposals`, `decide_research_proposal`, `get_lake_config_history`, `undo_lake_change` | reads: `datalake:read`, `datalake:write` or `datalake:query`; changes and runs: `datalake:write` |
 
-`upload_file` and `get_file` hand back presigned URLs for the client to PUT to or fetch itself: the server moves no
-file bytes. `text_to_speech` and `generate_sound_effect` answer synchronously and return the saved copy's URL; audio
+`upload_file` and `get_file` hand back presigned URLs for the client to PUT to or fetch itself. `read_file` is the one
+files tool that moves bytes: for a text-like type it fetches the first 256 KB through the BlobClient and returns them as
+text, marked `truncated` when the file is longer; on hosted, `createHostedBlobs` admits the files storage's signing
+origin for it. `text_to_speech` and `generate_sound_effect` answer synchronously and return the saved copy's URL; audio
 that was not saved comes back as an MCP audio block.
 
 `skills:write` is opt-in on an MCP key (`MCP_OPT_IN_API_KEY_SCOPES`): the skill routes accept no narrower scope, and

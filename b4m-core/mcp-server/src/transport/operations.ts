@@ -137,6 +137,7 @@ export const OPERATIONS = {
   createSession: { method: 'POST', path: '/api/v1/sessions', sdkOperationId: 'createSession' },
   updateSession: { method: 'PUT', path: '/api/sessions/{id}', sdkOperationId: 'updateSession' },
   cloneSession: { method: 'POST', path: '/api/v1/sessions/{id}/clone', sdkOperationId: 'cloneSession' },
+  deleteSession: { method: 'DELETE', path: '/api/sessions/{id}', sdkOperationId: 'deleteSession' },
   listFiles: { method: 'GET', path: '/api/v1/files', sdkOperationId: 'listFiles' },
   getFile: { method: 'GET', path: '/api/v1/files/{id}', sdkOperationId: 'getFile' },
   createFileUpload: { method: 'POST', path: '/api/v1/files', sdkOperationId: 'createFileUpload' },

@@ -18,14 +18,17 @@ export const TOOLSETS = {
     description: 'Edit images, synthesize speech and generate sound effects. Spends credits; needs ai:generate.',
   },
   artifacts_write: { description: 'Create and update artifacts. Needs notebooks:write.' },
-  notebook_admin: { description: 'Create, rename and clone notebooks. Needs notebooks:write.' },
+  notebook_admin: {
+    description:
+      "Read a notebook's details (notebooks:read); create, rename, clone and delete notebooks (notebooks:write; a delete waits for the owner's approval).",
+  },
   files: { description: 'List and read your files (files:read), and upload new ones (files:write).' },
   projects: { description: 'List and read projects (projects:read), and create them (projects:write).' },
   functions: { description: 'List and call your live functions. Needs functions:invoke.' },
   research: {
     description:
-      'Data lake research: read configs, runs, proposals and history (datalake:read); configure and run research, ' +
-      'decide proposals and undo changes (datalake:write). Runs spend credits.',
+      'Data lake research: read configs, runs, proposals and history (datalake:read, :write or :query); ' +
+      'configure and run research, decide proposals and undo changes (datalake:write). Runs spend credits.',
   },
 } as const;
 
