@@ -443,6 +443,9 @@ programs or environments (`~/.cargo/bin`, `GOBIN`, pipx and poetry environments)
 - pnpm's integrity check catches it at the next **import**: a fresh project, or `node_modules`
   rebuilt from scratch, got the correct file, and pnpm replaced the store entry. A project whose
   `node_modules` was already up to date kept the modified file through `pnpm install`.
+- That check only re-reads a store file whose modification time is newer than pnpm's last check
+  (`checkFile` in pnpm 10). An edit that keeps the file size and restores the old modification time
+  passes as clean: a fresh project then gets the modified file. So the store is not self-healing.
 - **The store is shared:** it is the one folder outside the roots that an install inside writes and
   other projects read, through their links, until they reinstall from scratch. Before this step the
   same install ran outside with every folder writable.
