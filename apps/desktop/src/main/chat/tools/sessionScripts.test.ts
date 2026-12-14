@@ -257,7 +257,7 @@ describe('sessionScriptRun', () => {
     expect(after?.generation).not.toBe(before?.generation);
   });
 
-  it('flags git in a repository whose hooks were written until an approved run', async () => {
+  it('flags git in a repository whose hooks were written, past an approved run', async () => {
     const id = 'session-scripts-hooks';
     const repo = join(root, 'repo');
     await recordSessionWrite({ sessionId: id } as ToolContext, join(repo, '.git/hooks/pre-commit'));
@@ -270,7 +270,8 @@ describe('sessionScriptRun', () => {
 
     expectShellRun('key', id, run!.hooks);
     shellCommandRan({ sessionId: id, approvedKey: 'key' } as ToolContext);
-    expect(await sessionScriptRun('git status', repo, id)).toBeNull();
+    // The run clears the wider floor; the hook itself is still this session's.
+    expect((await sessionScriptRun('git status', repo, id))?.hookWrites).toEqual([repo]);
   });
 
   it('flags git in the enclosing repository after a config write from a subfolder', async () => {
@@ -477,16 +478,16 @@ describe('sessionScriptRun', () => {
       expect(await sessionScriptRun('git push', repo, id)).toBeNull();
     });
 
-    it('stops flagging once an approved run saw the hook, and flags it again when rewritten', async () => {
+    it('keeps flagging the hook after a run, with a new generation once it is rewritten', async () => {
       const id = 'session-scripts-hooks-path-seen';
       await recordSessionWrite({ sessionId: id } as ToolContext, hookFile());
       const first = await sessionScriptRun('git push', repo, id);
       expectShellRun('hooks-path-key', id, first!.hooks);
       shellCommandRan({ sessionId: id, approvedKey: 'hooks-path-key' } as ToolContext);
-      expect(await sessionScriptRun('git push', repo, id)).toBeNull();
+      expect((await sessionScriptRun('git push', repo, id))?.hookWrites).toEqual([repo]);
       await recordSessionWrite({ sessionId: id } as ToolContext, hookFile());
       const again = await sessionScriptRun('git push', repo, id);
-      expect(again?.hooks).toHaveLength(1);
+      expect(again?.hookWrites).toEqual([repo]);
       expect(again?.generation).not.toBe(first?.generation);
     });
 

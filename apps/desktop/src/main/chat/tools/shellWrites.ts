@@ -1010,6 +1010,39 @@ export async function gitHooksFolder(directory: string): Promise<string | null> 
   return from ? join(host(from), configured) : null;
 }
 
+/** A setting git reads in a folder, and the config file it came from (a host path), null when not from a file. */
+export interface GitConfigOrigin {
+  key: string;
+  value: string | null;
+  file: string | null;
+}
+
+/**
+ * Every setting git reads in `directory`, from every config file it reads (system, global, local, worktree and the
+ * files they include), with the file each came from; the query's own command-line settings are left out. Null when
+ * git could not say.
+ */
+export async function gitConfigOrigins(directory: string): Promise<GitConfigOrigin[] | null> {
+  const result = await gitRun(directory, ['config', '--show-scope', '--show-origin', '-z', '--list']);
+  if (result?.code !== 0) return null;
+  const location = wslLocation(directory);
+  const fields = result.stdout.split('\0');
+  const settings: GitConfigOrigin[] = [];
+  // `-z` prints `scope\0origin\0key\nvalue\0` per entry, and the key alone for one set with no value.
+  for (let at = 0; at + 2 < fields.length; at += 3) {
+    const [scope, origin = '', entry = ''] = fields.slice(at, at + 3);
+    if (scope === 'command') continue;
+    const newline = entry.indexOf('\n');
+    const key = newline === -1 ? entry : entry.slice(0, newline);
+    const value = newline === -1 ? null : entry.slice(newline + 1);
+    const path = origin.startsWith('file:') ? origin.slice('file:'.length) : null;
+    const file =
+      path === null ? null : location && path.startsWith('/') ? wslUncPath(location, path) : resolve(directory, path);
+    settings.push({ key, value, file });
+  }
+  return settings;
+}
+
 /** Whether `program` is in one of `entries`, folders a script put on PATH, as host paths. */
 export async function pathHolds(entries: readonly string[], program: string): Promise<boolean> {
   return (

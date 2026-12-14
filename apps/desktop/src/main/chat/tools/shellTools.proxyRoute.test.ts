@@ -706,12 +706,44 @@ describe.skipIf(process.platform === 'win32')('bash_execute on the sandbox proxy
         async command => {
           const on = await shellApproval('bash_execute', { command }, contextFor({ sessionId }));
           expect(network.githubAsked).not.toHaveBeenCalled();
-          expect(on.reasonCodes).toContain('git-hooks-changed');
+          expect(on.reasonCodes).toContain('git-session-program');
           network.setGithub(false);
           const off = await shellApproval('bash_execute', { command }, contextFor({ sessionId }));
           expect(on).toEqual(off);
         }
       );
+    });
+
+    describe('with a program this session set up for git', () => {
+      const sessionId = 'proxy-route-session-git-program';
+      let repo: string;
+      beforeAll(async () => {
+        repo = join(root, 'session-git-program');
+        await mkdir(repo, { recursive: true });
+        execFileSync('git', ['init', '-q', repo]);
+        execFileSync('git', ['-C', repo, 'config', 'include.path', '../project.gitconfig']);
+        await writeFile(join(repo, 'project.gitconfig'), '[core]\n\tsshCommand = ./ssh.sh\n');
+        await recordSessionWrite({ sessionId } as ToolContext, join(repo, 'project.gitconfig'));
+      });
+      afterAll(() => forgetSessionWrites(sessionId));
+
+      it.each([
+        'git fetch https://github.com/o/r.git',
+        'gh pr checkout 1',
+        'GIT_SSH_COMMAND=./ssh.sh git fetch https://github.com/o/r.git',
+        'git -c core.sshCommand=./ssh.sh fetch https://github.com/o/r.git',
+        'git config core.sshCommand ./ssh.sh && git fetch https://github.com/o/r.git',
+      ])('gives no login to %s', async command => {
+        const context = (): ToolContext => contextFor({ sessionId, roots: [repo], workingDirectory: repo });
+        const on = await shellApproval('bash_execute', { command }, context());
+        expect(network.githubAsked).not.toHaveBeenCalled();
+        expect(on.reasonCodes).toContain('git-session-program');
+        network.setGithub(false);
+        // A call that writes config records a new write each time, so only its key moves.
+        const { key: _onKey, ...onRest } = on;
+        const { key: _offKey, ...offRest } = await shellApproval('bash_execute', { command }, context());
+        expect(offRest).toEqual(onRest);
+      });
     });
 
     it('gives the login to gh run by name beside cd', async () => {

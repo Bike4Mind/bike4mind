@@ -797,7 +797,7 @@ describe('ChatService approval record', () => {
         await run('auto', "python3 -c 'print(1)'");
         return 'c1';
       },
-      'git-hooks-changed': async () => {
+      'git-session-program': async () => {
         host.sandboxAvailable = false;
         execFileSync('git', ['init', '-q', root]);
         await run('auto', "mkdir -p .husky && printf 'exit 0' > .husky/pre-commit && git status");

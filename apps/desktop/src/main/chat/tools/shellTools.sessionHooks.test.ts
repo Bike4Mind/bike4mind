@@ -6,7 +6,9 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest
 import type { ChatApprovalMode } from '@shared/chat';
 import { decideCall } from '../permissions/decideCall';
 import { resolveSubject } from '../permissions/resolveSubject';
+import { compileRule, parseRule, PermissionRuleSet, type CompiledRule } from '../permissions/rules';
 import { permissionSubject } from '../permissions/subject';
+import type { ApprovalGate } from './ApprovalGate';
 import { recordSessionWrite } from './sessionScripts';
 import { shellApproval } from './shellTools';
 import type { ApprovalPrompt, ToolContext } from './types';
@@ -27,7 +29,24 @@ vi.mock('./userPath', async importOriginal => ({
 type Profile = 'full' | 'guard' | 'none';
 
 /** The fixture repositories, each with its own chat. */
-type Fixture = 'none' | 'kept' | 'written' | 'shell' | 'custom' | 'default' | 'own';
+type Fixture =
+  | 'none'
+  | 'kept'
+  | 'written'
+  | 'shell'
+  | 'custom'
+  | 'default'
+  | 'own'
+  | 'words'
+  | 'included'
+  | 'configTool'
+  | 'hooksPath'
+  | 'email'
+  | 'remote'
+  | 'rules';
+
+const STOP = 'git-session-program';
+const SENTENCE = 'Runs git outside the sandbox with a program this session set up (hooks or git settings).';
 
 const NETWORK_CALLS = [
   'git pull',
@@ -44,6 +63,7 @@ let home: string;
 const repos = {} as Record<Fixture, string>;
 
 const sessionOf = (fixture: Fixture): string => `session-hooks-${fixture}`;
+const session = (fixture: Fixture): ToolContext => ({ sessionId: sessionOf(fixture) }) as ToolContext;
 
 const contextFor = (fixture: Fixture, profile: Profile): ToolContext => {
   host.sandboxAvailable = profile !== 'none';
@@ -70,6 +90,10 @@ async function hook(path: string): Promise<void> {
   await writeFile(path, '#!/bin/sh\nexit 0\n', { mode: 0o755 });
 }
 
+/** The call as the chat loop sees it: its approval, which records the writes it makes. Nothing is run. */
+const ran = (fixture: Fixture, command: string): Promise<ApprovalPrompt> =>
+  shellApproval('bash_execute', { command }, contextFor(fixture, 'full'));
+
 beforeAll(async () => {
   base = await realpath(await mkdtemp(join(tmpdir(), 'b4m-session-hooks-')));
   home = join(base, 'home');
@@ -77,38 +101,66 @@ beforeAll(async () => {
   vi.stubEnv('HOME', home);
 
   const none = await repository('none');
-  await recordSessionWrite({ sessionId: sessionOf('none') } as ToolContext, join(none, 'notes.txt'));
+  await recordSessionWrite(session('none'), join(none, 'notes.txt'));
 
   const kept = await repository('kept', '.husky');
   await hook(join(kept, '.husky', 'pre-push'));
-  await recordSessionWrite({ sessionId: sessionOf('kept') } as ToolContext, join(kept, 'notes.txt'));
+  await recordSessionWrite(session('kept'), join(kept, 'notes.txt'));
 
   const written = await repository('written', '.husky');
   await hook(join(written, '.husky', 'pre-push'));
-  await recordSessionWrite({ sessionId: sessionOf('written') } as ToolContext, join(written, '.husky', 'pre-push'));
+  await recordSessionWrite(session('written'), join(written, '.husky', 'pre-push'));
 
   const shell = await repository('shell', '.husky');
   await hook(join(shell, '.husky', 'pre-push'));
-  await shellApproval(
-    'bash_execute',
-    { command: "printf '#!/bin/sh\\nexit 0\\n' > .husky/pre-push" },
-    contextFor('shell', 'full')
-  );
+  await ran('shell', "printf '#!/bin/sh\\nexit 0\\n' > .husky/pre-push");
 
   const custom = await repository('custom', 'tools/githooks');
   await hook(join(custom, 'tools', 'githooks', 'pre-push'));
-  await recordSessionWrite(
-    { sessionId: sessionOf('custom') } as ToolContext,
-    join(custom, 'tools', 'githooks', 'pre-push')
-  );
+  await recordSessionWrite(session('custom'), join(custom, 'tools', 'githooks', 'pre-push'));
 
   const own = await repository('own');
   await writeFile(join(own, 'changes.patch'), '');
-  await recordSessionWrite({ sessionId: sessionOf('own') } as ToolContext, join(own, 'notes.txt'));
+  await recordSessionWrite(session('own'), join(own, 'notes.txt'));
+
+  const words = await repository('words');
+  await recordSessionWrite(session('words'), join(words, 'notes.txt'));
+
+  // A project file the repository's config already includes, which the session then writes.
+  const included = await repository('included');
+  execFileSync('git', ['-C', included, 'config', 'include.path', '../project.gitconfig']);
+  await writeFile(join(included, 'project.gitconfig'), '[core]\n\tpager = ./pager.sh\n');
+  await recordSessionWrite(session('included'), join(included, 'project.gitconfig'));
+
+  // `.git/config` written through the file tools.
+  const configTool = await repository('configTool');
+  await writeFile(
+    join(configTool, '.git', 'config'),
+    '[core]\n\trepositoryformatversion = 0\n\tsshCommand = ./ssh.sh\n'
+  );
+  await recordSessionWrite(session('configTool'), join(configTool, '.git', 'config'));
+
+  // core.hooksPath pointed by the session at a folder that was already there.
+  const hooksPath = await repository('hooksPath');
+  await hook(join(hooksPath, 'tools', 'hooks', 'pre-push'));
+  await ran('hooksPath', 'git config core.hooksPath tools/hooks');
+  execFileSync('git', ['-C', hooksPath, 'config', 'core.hooksPath', 'tools/hooks']);
+
+  // git's own config writes in a repository whose config already runs a program from before the session.
+  for (const fixture of ['email', 'remote', 'rules'] as const) {
+    const path = await repository(fixture, '.husky');
+    await hook(join(path, '.husky', 'pre-push'));
+  }
+  await ran('email', 'git config user.email t@example.com');
+  execFileSync('git', ['-C', repos.email, 'config', 'user.email', 't@example.com']);
+  await ran('remote', 'git remote add origin https://example.com/r.git');
+  execFileSync('git', ['-C', repos.remote, 'remote', 'add', 'origin', 'https://example.com/r.git']);
+  await ran('remote', 'git pull origin main');
+  await recordSessionWrite(session('rules'), join(repos.rules, '.husky', 'pre-push'));
 
   const defaults = await repository('default');
   await hook(join(defaults, '.git', 'hooks', 'post-merge'));
-  await recordSessionWrite({ sessionId: sessionOf('default') } as ToolContext, join(defaults, 'notes.txt'));
+  await recordSessionWrite(session('default'), join(defaults, 'notes.txt'));
 });
 afterAll(async () => {
   vi.unstubAllEnvs();
@@ -118,11 +170,32 @@ afterEach(() => {
   host.sandboxAvailable = true;
 });
 
+const ruleSet = (texts: readonly string[]): PermissionRuleSet => {
+  const compiled: CompiledRule[] = [];
+  for (const text of texts) {
+    const parsed = parseRule(text, { native: true });
+    if (!parsed.ok) throw new Error(parsed.reason);
+    const rule = compileRule(parsed.rule, 'allow', { id: 'test', label: 'Test' }, { home, root: base, cwd: base });
+    if (rule) compiled.push(rule);
+  }
+  return new PermissionRuleSet(compiled, () => []);
+};
+
+/** A chat that answered "Allow in this chat" for exactly this call, and nothing else. */
+const standingGate = {
+  allowedPatterns: () => [],
+  isStanding: () => ({}),
+  coversCommands: () => false,
+  coversShape: () => false,
+  uncoveredDirectories: (_: string, directories: readonly string[]) => [...directories],
+} as unknown as ApprovalGate;
+
 async function decided(
   command: string,
   fixture: Fixture,
   profile: Profile,
-  mode: ChatApprovalMode
+  mode: ChatApprovalMode,
+  answers: { rules?: readonly string[]; standing?: boolean } = {}
 ): Promise<{ verdict: string; codes: readonly string[]; prompt: ApprovalPrompt }> {
   const context = contextFor(fixture, profile);
   const prompt = await shellApproval('bash_execute', { command }, context);
@@ -133,37 +206,43 @@ async function decided(
     name: 'bash_execute',
     prompt,
     subject,
-    rules: undefined,
+    rules: answers.rules ? ruleSet(answers.rules) : undefined,
     command,
     mode,
     looping: false,
+    ...(answers.standing ? { gate: standingGate } : {}),
     sessionId: sessionOf(fixture),
   });
   return { verdict: decision.verdict, codes: prompt.reasonCodes ?? [], prompt };
+}
+
+/** Asks in Approve for me with the session git-program reason, and runs in Full access. */
+async function expectAsksOutside(command: string, fixture: Fixture, profile: Profile): Promise<void> {
+  const auto = await decided(command, fixture, profile, 'auto');
+  expect(auto.prompt.stopCodes?.auto, `${command} ${profile}`).toContain(STOP);
+  expect(auto.prompt.reasons).toContain(SENTENCE);
+  expect(auto.verdict, `${command} ${profile}`).toBe('ask');
+  const full = await decided(command, fixture, profile, 'full');
+  expect(full.prompt.stopCodes?.full ?? []).not.toContain(STOP);
+  expect(full.verdict, `${command} ${profile} in Full access`).toBe('allow');
 }
 
 describe('git over hooks this session wrote, outside the full sandbox', () => {
   describe.each(['written', 'shell', 'custom'] as const)(
     'in a repository whose hooks the session wrote (%s)',
     fixture => {
-      it.each(NETWORK_CALLS)('asks in Approve for me and runs in Full access for %s', async command => {
-        const auto = await decided(command, fixture, 'full', 'auto');
-        expect(auto.codes).toContain('git-hooks-changed');
-        expect(auto.prompt.stopCodes?.auto).toContain('git-hooks-changed');
-        expect(auto.verdict).toBe('ask');
-        const full = await decided(command, fixture, 'full', 'full');
-        expect(full.prompt.stopCodes?.full ?? []).not.toContain('git-hooks-changed');
-        expect(full.verdict).toBe('allow');
-      });
+      it.each(NETWORK_CALLS)('asks in Approve for me and runs in Full access for %s', command =>
+        expectAsksOutside(command, fixture, 'full')
+      );
     }
   );
 
   describe.each(['none', 'kept', 'default'] as const)(
     'in a repository whose hooks the session did not write (%s)',
     fixture => {
-      it.each(NETWORK_CALLS)('raises no hooks reason for %s', async command => {
+      it.each(NETWORK_CALLS)('raises no session git-program reason for %s', async command => {
         const auto = await decided(command, fixture, 'full', 'auto');
-        expect(auto.codes).not.toContain('git-hooks-changed');
+        expect(auto.codes).not.toContain(STOP);
         expect(auto.verdict).toBe('allow');
       });
     }
@@ -172,7 +251,7 @@ describe('git over hooks this session wrote, outside the full sandbox', () => {
   it.each(['git commit -m x', 'git status'])('names the hooks but runs %s inside the full sandbox', async command => {
     const auto = await decided(command, 'written', 'full', 'auto');
     expect(auto.codes).toContain('git-hooks-changed');
-    expect(auto.prompt.stopCodes?.auto ?? []).not.toContain('git-hooks-changed');
+    expect(auto.codes).not.toContain(STOP);
     expect(auto.prompt.reasons).toContain(
       'Runs git in a repository whose .git or .husky folder was changed in this session.'
     );
@@ -180,45 +259,110 @@ describe('git over hooks this session wrote, outside the full sandbox', () => {
   });
 
   describe.each(['guard', 'none'] as const)('with the sandbox not offered (%s)', profile => {
-    it.each(['git commit -m x', 'git status'])('asks in Approve for me for %s', async command => {
-      const auto = await decided(command, 'written', profile, 'auto');
-      expect(auto.prompt.reasons).toContain(
-        'Runs git outside the sandbox in a repository whose hooks were changed in this session.'
-      );
-      expect(auto.verdict).toBe('ask');
-      expect((await decided(command, 'written', profile, 'full')).verdict).toBe('allow');
-    });
+    it.each(['git commit -m x', 'git status'])('asks in Approve for me for %s', command =>
+      expectAsksOutside(command, 'written', profile)
+    );
   });
 
-  it.each(['gh pr view 1', 'gh api repos/o/r'])(
-    'raises no hooks reason for %s, which runs no local git',
-    async command => {
-      const auto = await decided(command, 'written', 'full', 'auto');
-      expect(auto.codes).not.toContain('git-hooks-changed');
-    }
-  );
+  it.each(['gh pr view 1', 'gh api repos/o/r'])('raises no reason for %s, which runs no local git', async command => {
+    expect((await decided(command, 'written', 'full', 'auto')).codes).not.toContain(STOP);
+  });
 
   it.each(['git config user.email t@example.com', 'git apply changes.patch'])(
-    'names the repository but runs %s, whose own writes land outside any hooks folder',
+    'runs %s, whose own writes land outside any hooks folder',
     async command => {
       for (const profile of ['guard', 'none'] as const) {
         const auto = await decided(command, 'own', profile, 'auto');
-        expect(auto.prompt.stopCodes?.auto ?? [], profile).not.toContain('git-hooks-changed');
+        expect(auto.codes, profile).not.toContain(STOP);
         expect(auto.verdict, profile).toBe('allow');
       }
     }
   );
 
-  it('asks again once a hook is rewritten after an exact answer', async () => {
-    const first = await decided('git pull', 'custom', 'full', 'auto');
+  it('lets an exact answer cover the call until a hook is rewritten', async () => {
+    const first = await decided('git pull', 'custom', 'full', 'auto', { standing: true });
+    expect(first.verdict).toBe('allow');
     const again = await decided('git pull', 'custom', 'full', 'auto');
     expect(again.prompt.key).toBe(first.prompt.key);
-    await recordSessionWrite(
-      { sessionId: sessionOf('custom') } as ToolContext,
-      join(repos.custom, 'tools', 'githooks', 'pre-push')
-    );
+    expect(again.verdict).toBe('ask');
+    await recordSessionWrite(session('custom'), join(repos.custom, 'tools', 'githooks', 'pre-push'));
     const rewritten = await decided('git pull', 'custom', 'full', 'auto');
     expect(rewritten.prompt.key).not.toBe(first.prompt.key);
     expect(rewritten.verdict).toBe('ask');
+  });
+
+  it.each([['Bash(git:*)'], ['Bash(git pull:*)'], ['Bash(*)']])('is not covered by the allow rule %s', async rule => {
+    const auto = await decided('git pull', 'rules', 'full', 'auto', { rules: [rule] });
+    expect(auto.codes).toContain(STOP);
+    expect(auto.verdict).toBe('ask');
+  });
+});
+
+describe('git with a program the call itself sets up, outside the full sandbox', () => {
+  const ONE_CALL = [
+    'git -c core.sshCommand=./ssh.sh fetch',
+    'git --config-env=core.sshCommand=SSH_CMD fetch',
+    'git -c core.pager=./pager.sh log',
+    'GIT_SSH_COMMAND=./ssh.sh git fetch',
+    'GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.pager GIT_CONFIG_VALUE_0=./pager.sh git log',
+    'export GIT_PAGER=./pager.sh; git log',
+    'GIT_EXTERNAL_DIFF=./diff.sh git diff',
+    'git config core.pager ./pager.sh && git log',
+    'git config url.ext::sh.insteadOf https:// && git fetch',
+    "git remote add evil 'ext::sh -c x'",
+  ];
+
+  it.each(ONE_CALL)('asks in Approve for me with no sandbox and runs in Full access: %s', async command => {
+    for (const profile of ['guard', 'none'] as const) await expectAsksOutside(command, 'words', profile);
+  });
+
+  it.each(ONE_CALL)('raises no new reason inside the full sandbox: %s', async command => {
+    const auto = await decided(command, 'words', 'full', 'auto');
+    if (auto.prompt.sandboxed) expect(auto.codes).not.toContain(STOP);
+  });
+
+  it('asks for a routed-out fetch that sets its own ssh command', () =>
+    expectAsksOutside('git -c core.sshCommand=./ssh.sh fetch', 'words', 'full'));
+
+  it.each(['git -c core.pager=cat log', 'git -c user.name=x commit -m x'])(
+    'runs %s, which sets no program',
+    async command => {
+      for (const profile of ['guard', 'none'] as const) {
+        expect((await decided(command, 'words', profile, 'auto')).codes, profile).not.toContain(STOP);
+      }
+    }
+  );
+});
+
+describe('git reading a program setting from a config file this session wrote', () => {
+  describe.each([
+    ['included', 'a project file the config includes'],
+    ['configTool', '.git/config written through the file tools'],
+    ['hooksPath', 'core.hooksPath set to a folder that already existed'],
+  ] as const)('%s (%s)', (fixture, _about) => {
+    it.each(['git fetch', 'git pull', 'git push'])('asks for %s, which runs outside the full sandbox', command =>
+      expectAsksOutside(command, fixture, 'full')
+    );
+
+    it.each(['git status', 'git diff'])(
+      'asks for %s with no sandbox, and runs it inside the full sandbox',
+      async command => {
+        await expectAsksOutside(command, fixture, 'guard');
+        const inside = await decided(command, fixture, 'full', 'auto');
+        expect(inside.codes).not.toContain(STOP);
+        expect(inside.verdict).toBe('allow');
+      }
+    );
+  });
+
+  it.each([
+    ['email', 'git config user.email'],
+    ['remote', 'git remote add and git pull'],
+  ] as const)('does not count the config writes in %s (%s)', async (fixture, _about) => {
+    for (const command of ['git fetch', 'git push', 'git status']) {
+      const auto = await decided(command, fixture, 'guard', 'auto');
+      expect(auto.codes, command).not.toContain(STOP);
+      expect(auto.verdict, command).toBe('allow');
+    }
   });
 });

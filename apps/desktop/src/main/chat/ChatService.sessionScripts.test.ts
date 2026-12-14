@@ -356,7 +356,7 @@ describe('ChatService running a script written in the same session', () => {
       execFileSync('git', ['-C', root, 'config', 'user.name', 'Test']);
     });
 
-    it('names a hook written in this session on the next git command, then not again', async () => {
+    it('names a hook written in this session on each later git command', async () => {
       const id = await session('auto');
       const next = await reply(
         id,
@@ -364,7 +364,7 @@ describe('ChatService running a script written in the same session', () => {
         'ask'
       );
       const asked = await awaitCall('bash_execute', 'awaiting-approval');
-      expect(asked.approvalDetail).toContain('whose hooks were changed in this session');
+      expect(asked.approvalDetail).toContain('a program this session set up (hooks or git settings)');
       approvals.resolve(asked.approvalId!, { decision: 'once' });
       await settled('bash_execute', 2);
 
@@ -373,7 +373,8 @@ describe('ChatService running a script written in the same session', () => {
       streams[next].write(toolTurn('again', 'bash_execute', { command: 'git status', cwd: root }));
       streams[next].write(frame('[DONE]'));
       const again = await awaitCall('bash_execute', 'awaiting-approval');
-      expect(again.approvalDetail).not.toContain('hooks were changed');
+      // An answer for one run does not cover the next: only an exact "always" does, until the hook is written again.
+      expect(again.approvalDetail).toContain('a program this session set up');
     });
 
     it('runs a plain git commit unasked when nothing under .git was written', async () => {
@@ -410,13 +411,12 @@ describe('ChatService running a script written in the same session', () => {
     expect(run).toHaveBeenCalledExactlyOnceWith({ command, cwd: root }, expect.objectContaining({ sessionId: id }));
   });
 
-  it('runs git told to run a program through -c in auto, with nothing written, without a card', async () => {
+  it('asks before git told to run a program through -c in auto outside the full sandbox', async () => {
     const id = await session('auto');
-    await reply(id, [shell('git -c core.fsmonitor=./x status')]);
+    await reply(id, [shell('git -c core.fsmonitor=./x status')], 'ask');
 
-    await settled('bash_execute');
-    expect(calls('bash_execute', 'awaiting-approval')).toHaveLength(0);
-    expect(calls('bash_execute', 'done')).toHaveLength(1);
+    const asked = await awaitCall('bash_execute', 'awaiting-approval');
+    expect(asked.approvalDetail).toContain('a program this session set up (hooks or git settings)');
   });
 
   it('asks before git told to run a program through -c in ask mode, with nothing written', async () => {

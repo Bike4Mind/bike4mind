@@ -33,7 +33,7 @@ const EFFECT_SENTENCE: Readonly<Partial<Record<Effect, string>>> = {
   protected: 'Asked in every mode.',
   consent: 'Needs your own go-ahead each time it applies.',
   escape: 'Runs outside the sandbox.',
-  'session-hooks': 'Runs git outside the sandbox over hooks changed in this session.',
+  'session-git-program': 'Runs git outside the sandbox with a program this session set up (hooks or git settings).',
 };
 
 export const effectSentence = (effect: Effect | undefined): string | undefined =>

@@ -21,7 +21,9 @@ import {
   words,
   wrapperEffects,
 } from './shellScan';
-import { gitHooksFolder, repositoryRoot } from './shellWrites';
+import { ghRunsLocalGit } from './gitSessionProgram';
+import { configRunsProgram } from './shellScan';
+import { gitConfigOrigins, gitDirectories, gitHooksFolder, repositoryRoot } from './shellWrites';
 import type { ToolContext } from './types';
 
 const MAX_FILES_PER_SESSION = 200;
@@ -36,10 +38,10 @@ interface SessionWrites {
   /** Repositories whose `.git` or `.husky` folder was written, so git there can run new hooks. */
   hooks: Map<string, number>;
   /**
-   * Repositories -> the newest write in their hooks folder that an approved git run has already seen, so a write
-   * matched through `core.hooksPath` (see `gitHooks`) asks once, like an entry of `hooks`, until written again.
+   * Files whose latest write (same number as in `files`) was git's own, made by a call of git parts that set no
+   * program (shellTools.ts), so a program setting already in the file is not counted as this session's.
    */
-  hooksSeen: Map<string, number>;
+  plainConfig: Map<string, number>;
   /** Some writes were forgotten, so any script run asks. */
   overflowed: boolean;
 }
@@ -50,7 +52,7 @@ export interface StoredSessionWrites {
   trees: [string, number][];
   hooks: [string, number][];
   /** Absent in a record kept before it existed. */
-  hooksSeen?: [string, number][];
+  plainConfig?: [string, number][];
   overflowed: boolean;
 }
 
@@ -109,7 +111,7 @@ function fromStored(value: unknown): SessionWrites | null {
     files: new Map(files ?? []),
     trees: new Map(trees ?? []),
     hooks: new Map(hooks ?? []),
-    hooksSeen: new Map(entries(stored.hooksSeen ?? []) ?? []),
+    plainConfig: new Map(entries(stored.plainConfig ?? []) ?? []),
     overflowed: stored.overflowed === true || !files || !trees || !hooks,
   };
   for (const map of [record.files, record.trees, record.hooks])
@@ -140,7 +142,7 @@ async function sessionRecord(sessionId: string): Promise<SessionWrites | undefin
       try {
         return fromStored(await from.loadSessionWrites(sessionId));
       } catch {
-        return { files: new Map(), trees: new Map(), hooks: new Map(), hooksSeen: new Map(), overflowed: true };
+        return { files: new Map(), trees: new Map(), hooks: new Map(), plainConfig: new Map(), overflowed: true };
       }
     }).finally(() => loading.delete(sessionId));
     loading.set(sessionId, pending);
@@ -157,13 +159,18 @@ function save(sessionId: string, record: SessionWrites): Promise<void> {
       files: [...record.files],
       trees: [...record.trees],
       hooks: [...record.hooks],
-      hooksSeen: [...record.hooksSeen],
+      plainConfig: [...record.plainConfig],
       overflowed: record.overflowed,
     })
   ).catch(() => undefined);
 }
 
-async function recordWrite(context: ToolContext, target: string, kind: 'files' | 'trees'): Promise<void> {
+async function recordWrite(
+  context: ToolContext,
+  target: string,
+  kind: 'files' | 'trees',
+  plain = false
+): Promise<void> {
   const id = context.sessionId;
   if (!id) return;
   const physical = await hostPhysicalTarget(target).catch(() => resolve(target));
@@ -173,7 +180,7 @@ async function recordWrite(context: ToolContext, target: string, kind: 'files' |
       files: new Map(),
       trees: new Map(),
       hooks: new Map(),
-      hooksSeen: new Map(),
+      plainConfig: new Map(),
       overflowed: evicted.has(id),
     }
   );
@@ -181,6 +188,8 @@ async function recordWrite(context: ToolContext, target: string, kind: 'files' |
   const paths = record[kind];
   paths.delete(physical);
   paths.set(physical, generation);
+  record.plainConfig.delete(physical);
+  if (plain && kind === 'files') record.plainConfig.set(physical, generation);
   if (paths.size > MAX_FILES_PER_SESSION) {
     paths.delete(paths.keys().next().value as string);
     record.overflowed = true;
@@ -196,8 +205,13 @@ async function recordWrite(context: ToolContext, target: string, kind: 'files' |
   await save(id, record);
 }
 
-export function recordSessionWrite(context: ToolContext, target: string): Promise<void> {
-  return recordWrite(context, target, 'files');
+/** `plain`: git itself wrote it, in a call that sets no program (see `SessionWrites.plainConfig`). */
+export function recordSessionWrite(
+  context: ToolContext,
+  target: string,
+  options: { plain?: boolean } = {}
+): Promise<void> {
+  return recordWrite(context, target, 'files', options.plain === true);
 }
 
 /** A folder whose contents a command may have rewritten, so any file under it counts as written. */
@@ -221,8 +235,7 @@ export function shellCommandRan(context: ToolContext): void {
   const record = bySession.get(pending.sessionId);
   if (!record) return;
   for (const [repository, generation] of pending.hooks) {
-    if ((record.hooks.get(repository) ?? Infinity) <= generation) record.hooks.delete(repository);
-    record.hooksSeen.set(repository, Math.max(record.hooksSeen.get(repository) ?? 0, generation));
+    if (record.hooks.get(repository) === generation) record.hooks.delete(repository);
   }
   void save(pending.sessionId, record);
 }
@@ -265,24 +278,6 @@ const PROJECT_FILES = new Map<string, readonly string[]>([
   ['just', ['justfile', 'Justfile', '.justfile']],
   ['task', ['Taskfile.yml', 'Taskfile.yaml']],
 ]);
-
-/** gh commands that run git in the local repository (or clone into a folder under the working one), so its hooks run. */
-const GH_LOCAL_GIT: ReadonlyMap<string, ReadonlySet<string>> = new Map([
-  ['pr', new Set(['checkout', 'create', 'merge'])],
-  ['repo', new Set(['sync', 'clone'])],
-  ['gist', new Set(['clone'])],
-]);
-
-/**
- * Whether gh with `args` runs git locally; `repo fork` does only with `--clone`. An option value may sit before the
- * subcommand (`gh pr -R o/r checkout 1`), so any later word counts, which can only add a match.
- */
-function ghRunsLocalGit(args: readonly string[]): boolean {
-  const [group, ...rest] = args.filter(arg => !arg.startsWith('-'));
-  const commands = GH_LOCAL_GIT.get(group ?? '');
-  if (commands && rest.some(word => commands.has(word))) return true;
-  return group === 'repo' && rest.includes('fork') && args.some(arg => /^--clone(=(true|1))?$/.test(arg));
-}
 
 /** yarn's `--cwd`, which bashArity does not drop. */
 function cwdOptionValues(args: readonly string[]): string[] {
@@ -417,6 +412,8 @@ export interface SessionScriptRun {
   hooks: [string, number][];
   /** Those of `hooks` where the write landed in a hooks folder, so git there runs a hook this session wrote. */
   hookWrites: string[];
+  /** Repositories where git reads a program-running setting from a config file this session wrote. */
+  configWrites: string[];
   /** True when some of the session's writes were forgotten, so the files may not be its own. */
   untracked: boolean;
   /** Changes whenever one of those files is written again, so a remembered answer can lapse with it. */
@@ -437,16 +434,18 @@ export async function sessionScriptRun(
   const found: FoundRuns = new Map();
   const hooks = new Map<string, number>();
   const hookWrites = new Set<string>();
+  const configWrites = new Map<string, number>();
   const own = new Set(await Promise.all(ownWrites.map(path => physicalFrom(startDirectory, path))));
-  await scanScripts(command, startDirectory, sessionId, found, hooks, own, hookWrites);
-  if (found.size === 0 && hooks.size === 0) return null;
+  await scanScripts(command, startDirectory, sessionId, found, hooks, own, hookWrites, configWrites);
+  if (found.size === 0 && hooks.size === 0 && configWrites.size === 0) return null;
   const runs = [...found.values()];
   return {
     names: [...new Set(runs.map(run => run.name))],
     hooks: [...hooks],
     hookWrites: [...hookWrites],
+    configWrites: [...configWrites.keys()],
     untracked: runs.some(run => run.generation === '*'),
-    generation: [...runs.map(run => run.generation), ...hooks.values()].join(','),
+    generation: [...runs.map(run => run.generation), ...hooks.values(), ...configWrites.values()].join(','),
   };
 }
 
@@ -476,7 +475,8 @@ async function scanScripts(
   found: FoundRuns,
   hooks: Map<string, number>,
   ownWrites: ReadonlySet<string>,
-  hookWrites: Set<string>
+  hookWrites: Set<string>,
+  configWrites: Map<string, number>
 ): Promise<void> {
   const stored = sessionId ? await sessionRecord(sessionId) : undefined;
   const record = stored ?? (sessionId && evicted.has(sessionId) ? undefined : null);
@@ -617,11 +617,9 @@ async function scanScripts(
 
   /**
    * The newest session write at or under a hooks folder git may run from `physical`, by repository: the folder git
-   * resolves (`core.hooksPath` included) and, whether or not git can say, `.git/hooks` and `.husky`. Null when none is
-   * newer than what an approved run has already seen.
+   * resolves (`core.hooksPath` included) and, whether or not git can say, `.git/hooks` and `.husky`. Null for none.
    */
   const hooksFolderWrite = async (physical: string): Promise<[string, number] | null> => {
-    if (!record) return null;
     const repository = await repositoryRoot(physical);
     const resolved = await gitHooksFolder(physical);
     const folders = await Promise.all(
@@ -633,22 +631,54 @@ async function scanScripts(
     for (const [path, generation] of [...written, ...trees]) {
       if (folders.some(folder => isWithin(folder, path))) newest = Math.max(newest, generation);
     }
-    return newest > (record.hooksSeen.get(repository) ?? 0) ? [repository, newest] : null;
+    return newest > 0 ? [repository, newest] : null;
+  };
+
+  /** The session's write of config file `file` that counts as its own (not git's plain write), else 0. */
+  const configWrite = async (file: string): Promise<number> => {
+    const physical = await hostPhysicalTarget(file).catch(() => file);
+    const generation = written.get(physical);
+    let newest = generation !== undefined && record?.plainConfig.get(physical) !== generation ? generation : 0;
+    for (const [tree, treeGeneration] of trees) if (isWithin(tree, physical)) newest = Math.max(newest, treeGeneration);
+    return newest;
   };
 
   /**
-   * Repositories git run from `directories` would run hooks in that this session may have changed. A write in a hooks
-   * folder (`hooksFolderWrite`) also lands in `hookWrites`. The wider floor, any write the session recorded under a
-   * `.git` or `.husky` folder or over a repository (`recordWrite`), includes git's own writes to its config and the
-   * work tree, so it only names the repository.
+   * The newest session write of a config file a program-running setting git reads from `physical` comes from, by
+   * repository. When git cannot list its config, any counted write of the repository's own config files.
+   */
+  const configFileWrite = async (physical: string): Promise<[string, number] | null> => {
+    const repository = await repositoryRoot(physical);
+    const settings = await gitConfigOrigins(physical);
+    const files =
+      settings === null
+        ? ((await gitDirectories(physical)) ?? [join(repository, '.git')]).flatMap(dir => [
+            join(dir, 'config'),
+            join(dir, 'config.worktree'),
+          ])
+        : settings.flatMap(({ key, value, file }) =>
+            file !== null && configRunsProgram(key, value ?? undefined) ? [file] : []
+          );
+    let newest = 0;
+    for (const file of new Set(files)) newest = Math.max(newest, await configWrite(file));
+    return newest > 0 ? [repository, newest] : null;
+  };
+
+  /**
+   * Repositories git run from `directories` would run code in that this session may have supplied. A write in a hooks
+   * folder (`hooksFolderWrite`) also lands in `hookWrites`, and a written config file a program setting comes from
+   * (`configFileWrite`) in `configWrites`. The wider floor, any write the session recorded under a `.git` or `.husky`
+   * folder or over a repository (`recordWrite`), includes git's own writes to its config and the work tree, so it
+   * only names the repository.
    */
   const gitHooks = async (directories: string[]): Promise<void> => {
     const add = (repository: string, generation: number): void => {
       hooks.set(repository, Math.max(hooks.get(repository) ?? 0, generation));
     };
+    if (!record) return;
     for (const directory of directories) {
       const physical = await hostPhysicalTarget(directory).catch(() => directory);
-      for (const [repository, generation] of record?.hooks ?? []) {
+      for (const [repository, generation] of record.hooks) {
         if (isWithin(repository, physical)) add(repository, generation);
       }
       const folderWrite = await hooksFolderWrite(physical);
@@ -656,6 +686,8 @@ async function scanScripts(
         add(...folderWrite);
         hookWrites.add(folderWrite[0]);
       }
+      const fileWrite = await configFileWrite(physical);
+      if (fileWrite) configWrites.set(fileWrite[0], Math.max(configWrites.get(fileWrite[0]) ?? 0, fileWrite[1]));
     }
   };
 
@@ -696,7 +728,7 @@ async function scanScripts(
   const visitCommand = async (node: Node, piped: boolean): Promise<void> => {
     const tokens = words(node).map(unquote);
     const split = splitString(words(node));
-    if (split) await scanScripts(split.command, cwd, sessionId, found, hooks, ownWrites, hookWrites);
+    if (split) await scanScripts(split.command, cwd, sessionId, found, hooks, ownWrites, hookWrites, configWrites);
     const { start, wrapped, launched, launchers } = skipWrappers(tokens);
     // `env -C DIR` runs the command from DIR.
     const from = wrapperEffects(words(node)).folders.reduce(
@@ -755,7 +787,7 @@ async function scanScripts(
       }
     }
     if (inlineScript !== undefined)
-      await scanScripts(inlineScript, cwd, sessionId, found, hooks, ownWrites, hookWrites);
+      await scanScripts(inlineScript, cwd, sessionId, found, hooks, ownWrites, hookWrites, configWrites);
     const project = PROJECT_FILES.get(runner);
     if (project) {
       const named = [...directoryOptionValues(tokens.slice(start)), ...cwdOptionValues(args)];

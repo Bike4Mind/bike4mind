@@ -124,6 +124,7 @@ describe('shellApproval per part', () => {
         names: ['generated.js'],
         hooks: [],
         hookWrites: [],
+        configWrites: [],
         untracked: false,
         generation: '1',
       });

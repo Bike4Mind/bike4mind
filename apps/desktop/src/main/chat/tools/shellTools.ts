@@ -25,6 +25,7 @@ import {
   sessionScriptRun,
   shellCommandRan,
 } from './sessionScripts';
+import { gitOwnProgram, gitWritesArePlain } from './gitSessionProgram';
 import { commandEnv, launchCommand, spawnFailure, spawnsDetached } from './commandLaunch';
 import { commandExit, signalCommandTree } from './commandTree';
 import {
@@ -55,7 +56,7 @@ import { commandShape, SHAPE_PLACEHOLDER } from './commandShape';
 import { impliedPushBranch } from './ownRepository';
 import {
   agentCliOnly,
-  containsSessionHooks,
+  containsSessionGitProgram,
   containsUnreadWrites,
   gitUnread,
   githubLoginAllowed,
@@ -779,8 +780,11 @@ export async function shellApproval(
   // daemon fetches over the network for it, and what it runs inherits the socket.
   const contained = sandboxed && !gitUnread(scan) && !nixDaemon;
 
+  // The program-running settings the call's own words give git, and whether its config writes are git's own.
+  const ownGitProgram = gitOwnProgram(scan.commands, command, scan.gitProgram ?? null);
+  const plainWrites = gitWritesArePlain(scan.commands, command, scan.gitProgram ?? null);
   // Recorded before the check, so a script written and run by this same command counts.
-  for (const written of scan.writes) await recordSessionWrite(context, written);
+  for (const written of scan.writes) await recordSessionWrite(context, written, { plain: plainWrites });
   for (const tree of scan.writtenTrees) await recordSessionTreeWrite(context, tree);
   let scriptCheckFailed = false;
   const script = await sessionScriptRun(command, startDirectory, context.sessionId, scan.writes).catch(() => {
@@ -811,8 +815,11 @@ export async function shellApproval(
   // that contains its writes, or every mode asks. Decided on the plan the launch uses, including the one above.
   const unreadWrite = !scan.readOnly && scanWritesUnread(scan) && !containsUnreadWrites(launchPlan);
   const sessionHooks = !!script && script.hooks.length > 0;
-  // A hook this session wrote is code it wrote; outside the full profile git runs it with the network and logins.
-  const sessionHooksOutside = !!script && script.hookWrites.length > 0 && !containsSessionHooks(launchPlan);
+  // A hook or git setting this session supplied is code it chose; outside the full profile git runs it with the
+  // network and the user's logins.
+  const sessionGitProgram =
+    ownGitProgram !== null || (!!script && (script.hookWrites.length > 0 || script.configWrites.length > 0));
+  const sessionGitProgramOutside = sessionGitProgram && !containsSessionGitProgram(launchPlan);
   // Only a foreground run can fall back to its plan when the proxy route fails, so bash_background stays outside.
   // Calls that would only fail inside and run twice keep today's route until a later step can serve them.
   const proxyCandidate = networkProxyable && tool === 'bash_execute';
@@ -839,8 +846,9 @@ export async function shellApproval(
     routable &&
     githubLoginUse(scan) !== 'none' &&
     githubLoginAllowed(scan, command) &&
-    // The login would reach hooks this session wrote, which git runs; an unchecked call may have some.
+    // The login would reach a hook or program this session set up, which git runs; an unchecked call may have some.
     !sessionHooks &&
+    !sessionGitProgram &&
     !scriptCheckFailed &&
     proxyDeferral(scan, context.roots, { github: true, installs }) === null &&
     (await context.sandboxNetwork?.githubCredentials?.(context.roots).catch(() => false)) === true;
@@ -934,11 +942,11 @@ export async function shellApproval(
           ),
         ]
       : []),
-    ...(sessionHooksOutside
+    ...(sessionGitProgramOutside
       ? [
           shellReason(
-            'git-hooks-changed',
-            'Runs git outside the sandbox in a repository whose hooks were changed in this session.',
+            'git-session-program',
+            'Runs git outside the sandbox with a program this session set up (hooks or git settings).',
             { auto: true }
           ),
         ]
