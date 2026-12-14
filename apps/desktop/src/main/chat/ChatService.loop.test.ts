@@ -463,9 +463,13 @@ describe('loopTool', () => {
       await startTurn('ask');
       await service.loopCommand(id, '1h check');
       streams[0].write(toolTurn('c1', { action: 'list' }));
-      streams[0].write(toolTurn('c2', { action: 'stop' }));
       streams[0].write(frame('[DONE]'));
       expect((await settled('c1')).preview).toContain('Prompt: check');
+
+      // A turn's tool calls run in parallel, so stop gets its own turn to keep list from racing it.
+      await vi.waitUntil(() => streams.length === 2, { timeout: 5000, interval: 5 });
+      streams[1].write(toolTurn('c2', { action: 'stop' }));
+      streams[1].write(frame('[DONE]'));
       expect((await settled('c2')).preview).toContain('Loop stopped');
       expect(call('c1', 'awaiting-approval') ?? call('c2', 'awaiting-approval')).toBeUndefined();
       expect(service.getLoop(id)).toBeNull();
