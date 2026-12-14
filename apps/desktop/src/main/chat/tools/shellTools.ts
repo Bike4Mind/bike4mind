@@ -810,9 +810,9 @@ export async function shellApproval(
   // Contained or asked: a call that may write through code or to a target the scan did not read runs under a profile
   // that contains its writes, or every mode asks. Decided on the plan the launch uses, including the one above.
   const unreadWrite = !scan.readOnly && scanWritesUnread(scan) && !containsUnreadWrites(launchPlan);
-  // Hooks this session wrote are code it wrote; outside the full profile git runs them with the network and logins.
   const sessionHooks = !!script && script.hooks.length > 0;
-  const sessionHooksOutside = sessionHooks && !containsSessionHooks(launchPlan);
+  // A hook this session wrote is code it wrote; outside the full profile git runs it with the network and logins.
+  const sessionHooksOutside = !!script && script.hookWrites.length > 0 && !containsSessionHooks(launchPlan);
   // Only a foreground run can fall back to its plan when the proxy route fails, so bash_background stays outside.
   // Calls that would only fail inside and run twice keep today's route until a later step can serve them.
   const proxyCandidate = networkProxyable && tool === 'bash_execute';

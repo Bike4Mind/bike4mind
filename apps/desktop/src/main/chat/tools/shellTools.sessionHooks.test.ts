@@ -27,7 +27,7 @@ vi.mock('./userPath', async importOriginal => ({
 type Profile = 'full' | 'guard' | 'none';
 
 /** The fixture repositories, each with its own chat. */
-type Fixture = 'none' | 'kept' | 'written' | 'shell' | 'custom' | 'default';
+type Fixture = 'none' | 'kept' | 'written' | 'shell' | 'custom' | 'default' | 'own';
 
 const NETWORK_CALLS = [
   'git pull',
@@ -101,6 +101,10 @@ beforeAll(async () => {
     { sessionId: sessionOf('custom') } as ToolContext,
     join(custom, 'tools', 'githooks', 'pre-push')
   );
+
+  const own = await repository('own');
+  await writeFile(join(own, 'changes.patch'), '');
+  await recordSessionWrite({ sessionId: sessionOf('own') } as ToolContext, join(own, 'notes.txt'));
 
   const defaults = await repository('default');
   await hook(join(defaults, '.git', 'hooks', 'post-merge'));
@@ -191,6 +195,17 @@ describe('git over hooks this session wrote, outside the full sandbox', () => {
     async command => {
       const auto = await decided(command, 'written', 'full', 'auto');
       expect(auto.codes).not.toContain('git-hooks-changed');
+    }
+  );
+
+  it.each(['git config user.email t@example.com', 'git apply changes.patch'])(
+    'names the repository but runs %s, whose own writes land outside any hooks folder',
+    async command => {
+      for (const profile of ['guard', 'none'] as const) {
+        const auto = await decided(command, 'own', profile, 'auto');
+        expect(auto.prompt.stopCodes?.auto ?? [], profile).not.toContain('git-hooks-changed');
+        expect(auto.verdict, profile).toBe('allow');
+      }
     }
   );
 

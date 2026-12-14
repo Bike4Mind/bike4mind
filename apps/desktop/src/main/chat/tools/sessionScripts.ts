@@ -415,6 +415,8 @@ export interface SessionScriptRun {
   names: string[];
   /** Repositories whose hooks or config this session wrote and the command runs git in. */
   hooks: [string, number][];
+  /** Those of `hooks` where the write landed in a hooks folder, so git there runs a hook this session wrote. */
+  hookWrites: string[];
   /** True when some of the session's writes were forgotten, so the files may not be its own. */
   untracked: boolean;
   /** Changes whenever one of those files is written again, so a remembered answer can lapse with it. */
@@ -434,13 +436,15 @@ export async function sessionScriptRun(
 ): Promise<SessionScriptRun | null> {
   const found: FoundRuns = new Map();
   const hooks = new Map<string, number>();
+  const hookWrites = new Set<string>();
   const own = new Set(await Promise.all(ownWrites.map(path => physicalFrom(startDirectory, path))));
-  await scanScripts(command, startDirectory, sessionId, found, hooks, own);
+  await scanScripts(command, startDirectory, sessionId, found, hooks, own, hookWrites);
   if (found.size === 0 && hooks.size === 0) return null;
   const runs = [...found.values()];
   return {
     names: [...new Set(runs.map(run => run.name))],
     hooks: [...hooks],
+    hookWrites: [...hookWrites],
     untracked: runs.some(run => run.generation === '*'),
     generation: [...runs.map(run => run.generation), ...hooks.values()].join(','),
   };
@@ -464,14 +468,15 @@ function operandFrom(from: string, path: string): string {
   return base && target ? posix.relative(base.linuxPath, target.linuxPath) : relative(from, path);
 }
 
-/** Adds what `command` runs to `found` and `hooks`; a nested `sh -c` string adds to the same maps. */
+/** Adds what `command` runs to `found`, `hooks` and `hookWrites`; a nested `sh -c` string adds to the same maps. */
 async function scanScripts(
   command: string,
   startDirectory: string,
   sessionId: string | undefined,
   found: FoundRuns,
   hooks: Map<string, number>,
-  ownWrites: ReadonlySet<string>
+  ownWrites: ReadonlySet<string>,
+  hookWrites: Set<string>
 ): Promise<void> {
   const stored = sessionId ? await sessionRecord(sessionId) : undefined;
   const record = stored ?? (sessionId && evicted.has(sessionId) ? undefined : null);
@@ -610,25 +615,32 @@ async function scanScripts(
       .map(child => child?.childForFieldName('destination')?.text ?? '');
   };
 
-  /** The newest session write in the hooks folder git uses from `physical`, by repository; null when none counts. */
+  /**
+   * The newest session write at or under a hooks folder git may run from `physical`, by repository: the folder git
+   * resolves (`core.hooksPath` included) and, whether or not git can say, `.git/hooks` and `.husky`. Null when none is
+   * newer than what an approved run has already seen.
+   */
   const hooksFolderWrite = async (physical: string): Promise<[string, number] | null> => {
     if (!record) return null;
-    const folder = await gitHooksFolder(physical);
-    if (folder === null) return null;
-    const physicalFolder = await hostPhysicalTarget(folder).catch(() => folder);
-    let newest = 0;
-    for (const [file, generation] of written) if (isWithin(physicalFolder, file)) newest = Math.max(newest, generation);
-    for (const [tree, generation] of trees) {
-      if (isWithin(physicalFolder, tree) || isWithin(tree, physicalFolder)) newest = Math.max(newest, generation);
-    }
     const repository = await repositoryRoot(physical);
+    const resolved = await gitHooksFolder(physical);
+    const folders = await Promise.all(
+      [...(resolved === null ? [] : [resolved]), join(repository, '.git', 'hooks'), join(repository, '.husky')].map(
+        folder => hostPhysicalTarget(folder).catch(() => folder)
+      )
+    );
+    let newest = 0;
+    for (const [path, generation] of [...written, ...trees]) {
+      if (folders.some(folder => isWithin(folder, path))) newest = Math.max(newest, generation);
+    }
     return newest > (record.hooksSeen.get(repository) ?? 0) ? [repository, newest] : null;
   };
 
   /**
-   * Repositories git run from `directories` would run hooks in that this session wrote: any write in the hooks folder
-   * git resolves there (`core.hooksPath` included), and, as a floor that holds when git cannot say, any write the
-   * session recorded under a `.git` or `.husky` folder (`recordWrite`).
+   * Repositories git run from `directories` would run hooks in that this session may have changed. A write in a hooks
+   * folder (`hooksFolderWrite`) also lands in `hookWrites`. The wider floor, any write the session recorded under a
+   * `.git` or `.husky` folder or over a repository (`recordWrite`), includes git's own writes to its config and the
+   * work tree, so it only names the repository.
    */
   const gitHooks = async (directories: string[]): Promise<void> => {
     const add = (repository: string, generation: number): void => {
@@ -640,7 +652,10 @@ async function scanScripts(
         if (isWithin(repository, physical)) add(repository, generation);
       }
       const folderWrite = await hooksFolderWrite(physical);
-      if (folderWrite) add(...folderWrite);
+      if (folderWrite) {
+        add(...folderWrite);
+        hookWrites.add(folderWrite[0]);
+      }
     }
   };
 
@@ -681,7 +696,7 @@ async function scanScripts(
   const visitCommand = async (node: Node, piped: boolean): Promise<void> => {
     const tokens = words(node).map(unquote);
     const split = splitString(words(node));
-    if (split) await scanScripts(split.command, cwd, sessionId, found, hooks, ownWrites);
+    if (split) await scanScripts(split.command, cwd, sessionId, found, hooks, ownWrites, hookWrites);
     const { start, wrapped, launched, launchers } = skipWrappers(tokens);
     // `env -C DIR` runs the command from DIR.
     const from = wrapperEffects(words(node)).folders.reduce(
@@ -739,7 +754,8 @@ async function scanScripts(
         for (const path of pathsIn(child.childForFieldName('value')?.text ?? '')) await consider(path, from);
       }
     }
-    if (inlineScript !== undefined) await scanScripts(inlineScript, cwd, sessionId, found, hooks, ownWrites);
+    if (inlineScript !== undefined)
+      await scanScripts(inlineScript, cwd, sessionId, found, hooks, ownWrites, hookWrites);
     const project = PROJECT_FILES.get(runner);
     if (project) {
       const named = [...directoryOptionValues(tokens.slice(start)), ...cwdOptionValues(args)];

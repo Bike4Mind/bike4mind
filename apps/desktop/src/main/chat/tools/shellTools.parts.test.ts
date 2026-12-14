@@ -119,7 +119,14 @@ describe('shellApproval per part', () => {
     ['a failed check for session-written scripts', 'git status && printf ok', false],
   ])('decides %s as a whole, which auto mode still runs', async (_, command, written) => {
     const check = vi.spyOn(sessionScripts, 'sessionScriptRun');
-    if (written) check.mockResolvedValueOnce({ names: ['generated.js'], hooks: [], untracked: false, generation: '1' });
+    if (written)
+      check.mockResolvedValueOnce({
+        names: ['generated.js'],
+        hooks: [],
+        hookWrites: [],
+        untracked: false,
+        generation: '1',
+      });
     else check.mockRejectedValueOnce(new Error('cannot inspect scripts'));
     const prompt = await approve(command, { sessionId: 'written-script' });
     expect(prompt.byPart).toBeUndefined();
