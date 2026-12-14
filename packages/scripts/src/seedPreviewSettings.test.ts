@@ -31,6 +31,10 @@ describe('resolvePreviewStage', () => {
     expect(resolvePreviewStage({ stage: 'opti42' })).toBe('opti42');
   });
 
+  it.each(['pr1234567', 'opti1234567'])('accepts the 7-digit stage %s', stage => {
+    expect(resolvePreviewStage({ stage })).toBe(stage);
+  });
+
   it.each([
     'dev',
     'staging',
@@ -41,6 +45,7 @@ describe('resolvePreviewStage', () => {
     'OPTI12',
     'opti-12',
     'opti12.evil',
+    'opti12345678',
     'optiprod',
     'production',
     'prod',
@@ -52,6 +57,7 @@ describe('resolvePreviewStage', () => {
     'PR12',
     'pr-12',
     'pr12.evil',
+    'pr12345678',
   ])('refuses stage %s', stage => {
     expect(() => resolvePreviewStage({ stage })).toThrow(/Refusing stage/);
   });
