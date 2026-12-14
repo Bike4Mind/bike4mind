@@ -167,23 +167,47 @@ describe('create toolset', () => {
         cause: Object.assign(new Error('read ECONNRESET'), { code: 'ECONNRESET' }),
       });
     });
-    const text = resultText(await call(transport, 'text_to_speech', { text: 'hi' }));
-    expect(text).toBe(
+    const res = await call(transport, 'text_to_speech', { text: 'hi' });
+    expect(res.isError).toBe(true);
+    expect(resultText(res)).toBe(
       "The request ended before the speech came back (fetch failed). The speech may still finish; when it is saved, it appears in the user's Files (list_files). " +
         DO_NOT_RETRY
     );
   });
 
-  it('a connect-phase failure (ECONNREFUSED) never reached the route, so it is a plain failure', async () => {
+  // Hosted: the route's AbortSignal.timeout budget rethrows its reason, a DOMException named TimeoutError.
+  it('a hosted wait-budget timeout (TimeoutError) may still be billing, so it says not to retry', async () => {
     const transport = mockTransport(async () => {
-      throw new TypeError('fetch failed', {
-        cause: Object.assign(new Error('connect ECONNREFUSED'), { code: 'ECONNREFUSED' }),
-      });
+      throw new DOMException('The operation was aborted due to timeout', 'TimeoutError');
     });
     const res = await call(transport, 'text_to_speech', { text: 'hi' });
     expect(res.isError).toBe(true);
-    expect(resultText(res)).toBe('Generating the speech failed (fetch failed).');
+    expect(resultText(res)).toBe(
+      "The request ended before the speech came back (The operation was aborted due to timeout). The speech may still finish; when it is saved, it appears in the user's Files (list_files). " +
+        DO_NOT_RETRY
+    );
   });
+
+  it('a non-TypeError with a socket cause is a plain failure, not a fetch that may have sent', async () => {
+    const transport = mockTransport(async () => {
+      throw new Error('x', { cause: { code: 'ECONNRESET' } });
+    });
+    const res = await call(transport, 'text_to_speech', { text: 'hi' });
+    expect(res.isError).toBe(true);
+    expect(resultText(res)).toBe('Generating the speech failed (x).');
+  });
+
+  it.each(['ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN', 'UND_ERR_CONNECT_TIMEOUT'])(
+    'a connect-phase failure (%s) never reached the route, so it is a plain failure',
+    async code => {
+      const transport = mockTransport(async () => {
+        throw new TypeError('fetch failed', { cause: Object.assign(new Error(code), { code }) });
+      });
+      const res = await call(transport, 'text_to_speech', { text: 'hi' });
+      expect(res.isError).toBe(true);
+      expect(resultText(res)).toBe('Generating the speech failed (fetch failed).');
+    }
+  );
 
   it("a 504 passes on the route's still-generating message and says not to call again", async () => {
     const transport = routed({ generateSoundEffect: () => json(504, { error: STILL_GENERATING, jobId: JOB }) });
