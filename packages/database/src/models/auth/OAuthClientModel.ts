@@ -13,6 +13,7 @@ import {
   type OAuthClientRole,
 } from '@bike4mind/common';
 import bcrypt from 'bcryptjs';
+import { randomBytes } from 'crypto';
 import mongoose, { Schema, model, Model } from 'mongoose';
 import BaseRepository from '@bike4mind/db-core';
 
@@ -99,6 +100,10 @@ export interface IOAuthClientDocument extends IMongoDocument {
   /** The roles this app offers its users; who holds each is OAuthClientRoleAssignmentModel. */
   roles: OAuthClientRole[];
   roleMutationVersion?: number;
+  /** Dynamic registration (mcp-connector) only: false when a redirect URI is off the allowlist. Absent = verified. */
+  registrationVerified?: boolean;
+  /** Dynamic registration only: when an unused registration is deleted (TTL index). Unset on first code exchange. */
+  registrationExpiresAt?: Date;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -109,7 +114,18 @@ export interface IOAuthClientRepository extends IBaseRepository<IOAuthClientDocu
    *  so callers listing a user's grants show the real name even after a client is deactivated. */
   findByClientIds(clientIds: string[]): Promise<Map<string, IOAuthClientDocument>>;
   verifyClientSecret(clientId: string, secret: string): Promise<IOAuthClientDocument | null>;
+  /** Stores an RFC 7591 registration as a public `mcp-connector` client with a random client_id. */
+  createDynamicConnector(params: CreateDynamicConnectorParams): Promise<IOAuthClientDocument>;
+  /** Stops a dynamic registration from expiring once it has been used. Idempotent. */
+  markRegistrationUsed(clientId: string): Promise<void>;
 }
+
+export type CreateDynamicConnectorParams = {
+  name: string;
+  redirectUris: string[];
+  verified: boolean;
+  expiresAt: Date;
+};
 
 type IOAuthClientModel = Model<IOAuthClientDocument>;
 
@@ -143,6 +159,8 @@ const OAuthClientSchema = new Schema<IOAuthClientDocument>(
     tokenEndpointAuthMethod: { type: String, enum: ['none', 'client_secret_post'], default: 'none' },
     clientType: { type: String, enum: [...OAUTH_CLIENT_TYPES], default: 'first-party' },
     isActive: { type: Boolean, default: true },
+    registrationVerified: { type: Boolean },
+    registrationExpiresAt: { type: Date },
     // Pattern-A federated trust config. Absent (default) for ordinary "Sign in with B4M" clients;
     // its presence is the gate for the AI-token exchange endpoint. `_id: false` - it's an inline value.
     federatedIdp: {
@@ -226,6 +244,8 @@ const OAuthClientSchema = new Schema<IOAuthClientDocument>(
 );
 
 OAuthClientSchema.index({ clientId: 1, isActive: 1 });
+// Reaps unused dynamic registrations; rows without the field (every admin-created client) are never touched.
+OAuthClientSchema.index({ registrationExpiresAt: 1 }, { expireAfterSeconds: 0 });
 
 class OAuthClientRepository extends BaseRepository<IOAuthClientDocument> implements IOAuthClientRepository {
   constructor(m: IOAuthClientModel) {
@@ -246,6 +266,32 @@ class OAuthClientRepository extends BaseRepository<IOAuthClientDocument> impleme
     if (!client) return null;
     const match = await bcrypt.compare(secret, client.clientSecretHash);
     return match ? client : null;
+  }
+
+  async createDynamicConnector({ name, redirectUris, verified, expiresAt }: CreateDynamicConnectorParams) {
+    // clientSecretHash is required, but a 'none'-auth client never presents a secret: store the hash of one nobody keeps.
+    const clientSecretHash = await bcrypt.hash(randomBytes(32).toString('base64url'), 10);
+    return this.model.create({
+      clientId: `mcp_${randomBytes(16).toString('base64url')}`,
+      clientSecretHash,
+      name,
+      redirectUris,
+      allowedScopes: [],
+      tokenEndpointAuthMethod: 'none',
+      clientType: 'mcp-connector',
+      registrationVerified: verified,
+      registrationExpiresAt: expiresAt,
+    });
+  }
+
+  async markRegistrationUsed(clientId: string) {
+    await this.model
+      .updateOne(
+        { clientId, registrationExpiresAt: { $exists: true } },
+        { $unset: { registrationExpiresAt: 1 } },
+        { runValidators: true }
+      )
+      .exec();
   }
 }
 
