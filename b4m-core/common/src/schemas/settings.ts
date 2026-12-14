@@ -8547,7 +8547,7 @@ export const settingsMap = {
     name: 'Realtime Voice Agent ID',
     defaultValue: '',
     description:
-      'ID of the ElevenLabs agent realtime voice calls connect to. The agent must be in Realtime voice mode, require authentication, and cap a conversation at 300 seconds or less; a call is refused until all three hold. The ElevenLabs server API key must be able to read the agent.',
+      'ID of the ElevenLabs agent realtime voice calls connect to. The agent must be in Realtime voice mode, require authentication, and cap a conversation at 300 seconds or less; a call is refused until all three hold. The ElevenLabs server API key must be able to read the agent. A passed check is reused for 10 minutes, so a later change to the agent can take that long to reach new calls.',
     category: 'AI',
     group: API_SERVICE_GROUPS.VOICE_SESSION.id,
     order: 18,
