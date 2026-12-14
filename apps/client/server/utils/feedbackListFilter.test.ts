@@ -34,4 +34,10 @@ describe('buildFeedbackListFilter', () => {
     });
     expect(await buildFeedbackListFilter({ mine: true }, {}, true)).toEqual({ $and: [{}, { _id: { $in: [] } }] });
   });
+
+  it('narrows to one bug reason', async () => {
+    expect(await buildFeedbackListFilter({ bugReason: 'slow' }, {}, true)).toEqual({
+      $and: [{}, { bugReason: 'slow' }],
+    });
+  });
 });

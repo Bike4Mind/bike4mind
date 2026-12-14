@@ -80,6 +80,7 @@ export * from './ResearchDataTypes';
 export * from './TaskScheduleTypes';
 export * from './TagTypes';
 export * from './FeedbackTypes';
+export * from './FeedbackReportTypes';
 export * from './OrgFeedbackSummaryTypes';
 export * from './ModalTypes';
 export * from './RegistrationInviteType';

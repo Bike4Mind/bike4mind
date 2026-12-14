@@ -115,7 +115,7 @@ export const HelpModal: React.FC = () => {
         tags: ['feedback', 'cs'],
         content: feedbackContent,
         status: FeedbackStatus.New,
-        clientContext: buildFeedbackClientContext(queryClient),
+        clientContext: buildFeedbackClientContext(),
         ...sessionContext(),
       });
 
