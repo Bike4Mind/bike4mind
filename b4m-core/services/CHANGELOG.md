@@ -1,5 +1,23 @@
 # @bike4mind/services
 
+## 33.7.0
+
+### Minor Changes
+
+- [#10362](https://github.com/Bike4Mind/bike4mind/pull/10362) [`be6ce61`](https://github.com/Bike4Mind/bike4mind/commit/be6ce61e58f8decf4aca6f9df206aa5850482ed4) Thanks [@onoya](https://github.com/onoya)! - return live status, filters and database paging from the artifact list
+
+### Patch Changes
+
+- Updated dependencies [[`be6ce61`](https://github.com/Bike4Mind/bike4mind/commit/be6ce61e58f8decf4aca6f9df206aa5850482ed4)]:
+  - @bike4mind/common@35.6.0
+  - @bike4mind/agents@1.10.2
+  - @bike4mind/auth@1.5.21
+  - @bike4mind/db-core@1.1.9
+  - @bike4mind/fab-pipeline@4.0.11
+  - @bike4mind/llm-adapters@2.14.8
+  - @bike4mind/mcp@2.3.11
+  - @bike4mind/utils@13.4.4
+
 ## 33.6.0
 
 ### Minor Changes

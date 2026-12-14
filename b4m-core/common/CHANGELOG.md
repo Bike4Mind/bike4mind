@@ -1,5 +1,11 @@
 # @bike4mind/common
 
+## 35.6.0
+
+### Minor Changes
+
+- [#10362](https://github.com/Bike4Mind/bike4mind/pull/10362) [`be6ce61`](https://github.com/Bike4Mind/bike4mind/commit/be6ce61e58f8decf4aca6f9df206aa5850482ed4) Thanks [@onoya](https://github.com/onoya)! - return live status, filters and database paging from the artifact list
+
 ## 35.5.0
 
 ### Minor Changes
