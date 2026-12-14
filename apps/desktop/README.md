@@ -104,7 +104,8 @@ Implementation notes that the user pages leave out:
   image alone. The desktop renderer does not load remote images, which is why a remote image offers
   only Copy > Markdown. If the clipboard cannot decode an image format, Save image... still works. A
   failed attachment appears as a rejection above the composer.
-- **Costs.** Missing credit usage is left blank rather than shown as zero; the app never estimates
+- **Costs.** Organization credit pools are separate from the personal balance the rings show.
+  Missing credit usage is left blank rather than shown as zero; the app never estimates
   credits by converting dollars. The credits ring appears only when the balance is low
   (`src/renderer/src/chat/statusLine.ts`); otherwise the balance is in the context ring's tooltip.
   For an Ollama model, the loaded state is polled every 20 seconds while the conversation is idle
@@ -132,6 +133,11 @@ Implementation notes that the user pages leave out:
   measure that computer's memory, so context choices have no memory ratings. On an
   OpenAI-compatible server that reports its context, Context offers smaller client budgets that make
   chats summarise sooner; it does not reload the server. A failed settings read disables Save.
+- **Troubleshooting not yet on the docs site.** If a local model is missing, check that Ollama is
+  running at that address and the installed model supports chat, then refresh the model list. If a
+  model will not load, lower Context or Draft tokens, or close other applications. If an Import
+  from Claude shows nothing, check that the user is signed in, sync is enabled, the source is
+  readable, and the session ran in a Claude Code worktree.
 - **Import from Claude.** Sending a message in an imported claude.ai chat makes it the user's own
   copy, which later imports and removal of untouched imports leave alone. Reimporting an export
   updates changed conversations.
