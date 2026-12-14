@@ -57,7 +57,7 @@ Type `/` in the composer to see the commands.
 
 ### Context and credits
 
-The ring beside the composer shows how full the conversation's context is. Its tooltip shows your credit balance against your monthly plan allowance and, for models whose prompts Desktop caches, how long the cache stays warm. For an Ollama model, it says whether the model is loaded. A second ring for credits appears when your balance runs low.
+The ring beside the composer shows how full the conversation's context is. Its tooltip shows your personal credit balance against your monthly plan allowance (an account without a monthly allowance sees the balance with no percentage) and, for models whose prompts Desktop caches, how long the cache stays warm. For an Ollama model, it says whether the model is loaded. A second ring for credits appears when your balance runs low.
 
 ### Images
 
@@ -80,11 +80,12 @@ Open panes from the **Panes** menu in the conversation header, so you and the ag
 - **Terminal:** a shell in the session's folder. Toggle it with Ctrl+\` on every platform.
 - **Browser:** a browser the agent can use to preview and test what it builds.
 - **iOS Simulator:** macOS only.
-- **3D model** and **Studio**.
+- **3D model:** in Code sessions.
+- **Studio**.
 
 ## Local history
 
-Turn on **Local history** for a conversation from the browser pane's **...** menu (**Browser options**) to index its messages and the pages it visits on this computer. To clear the index for the current account, open **Settings > Data and privacy > Keep history on this device** and select **Clear local history**. This does not delete your conversations.
+Turn on **Local history** for a conversation from the browser pane's **...** menu (**Browser options**) to index its messages and the pages it visits on this computer. To clear the index for the current account, open **Settings > Data and privacy > Keep history on this device** and select **Clear local history**. This does not delete your conversations. Turning **Local history** off for a conversation removes it from the index.
 
 ## Agents and orchestration
 
@@ -101,4 +102,4 @@ Under **Settings > Connections**, enter a machine in **Add a machine** as a host
 - **Claude Code sessions:** turn on **Keep in sync** to mirror sessions from `~/.claude/projects` (choose another folder with **Change...**). Only sessions that Claude Code ran in its own worktrees (a project's `.claude/worktrees` folder) are imported. Choose **All projects** or **Only these projects**, and optionally **Include subagent sessions**. Continuing an imported session here stops syncing it.
 - **Claude chats:** export your data from Claude, then choose **Import export...** and select the `.zip` (or the `conversations.json` inside it). **Watch a folder...** imports new exports saved there.
 
-Imports are read-only: Claude Code's files and your claude.ai account are never changed.
+If an import fails, the page shows the error and a failed count. Imports are read-only: Claude Code's files and your claude.ai account are never changed.

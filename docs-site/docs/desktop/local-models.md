@@ -55,7 +55,7 @@ Ollama downloads the files with its own SSH key, not with your token. For a gate
 
 In **Models > Installed**, select **Settings** on a chat model to tune it where its server supports each option, then select **Save**. Your choices apply to every request for that model. **Clear all** restores the defaults.
 
-- **Context:** follow Settings, or set a size for this model. The **Runs at** note shows the resulting size.
+- **Context:** follow Settings, choose **Auto** where Desktop can measure the model, or set a size for this model. The **Runs at** note shows the resulting size.
 - **Draft tokens:** for models that support drafting. Leave it blank for the model's default, enter `0` to turn drafting off, or enter a whole number up to 16. A change reloads the model.
 - **Keep loaded:** how long Ollama keeps the model loaded after its last request: **5 minutes**, **30 minutes**, **1 hour**, **4 hours**, or **Until Ollama stops**.
 

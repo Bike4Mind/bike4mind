@@ -73,14 +73,20 @@ Use git 2.26 or newer for projects you open in Code.
 
 ## Updates
 
-**Settings > About and updates** shows your version, checks for updates, and lists what changed. Desktop checks 15 seconds after launch and every 6 hours after that; select **Check again** to check now. Nothing downloads or installs on its own:
+### macOS
 
-1. When a new version is available, select **Download and update**.
+macOS in-app updates are enabled from Desktop 0.360.0 on. Desktop offers each update; it never downloads or installs one without you:
+
+1. When a new version is available, a notice with an **Update** button appears. You can also open **Settings > About and updates**, which shows your version and what changed, and select **Download and update** there.
 2. When the download finishes, select **Restart and install**.
 
-If an agent is still working, Desktop asks first. Choose **Keep working** to finish, or **Restart anyway** to interrupt that work and install now.
+Desktop checks 15 seconds after launch and every 6 hours after that; select **Check again** in **About and updates** to check now. If an agent is still working when you restart, Desktop asks first. Choose **Keep working** to finish, or **Restart anyway** to interrupt that work and install now.
 
-macOS in-app updates are enabled from Desktop 0.360.0 on. If **About and updates** says "This build does not check for updates.", your copy was installed before in-app updates: run the install command once more. Your chats and settings are kept, and after that one reinstall the app updates itself.
+If **About and updates** says "This build does not check for updates.", your copy was installed before in-app updates: run the install command once more. Your chats and settings are kept, and after that one reinstall Desktop offers updates in the app.
+
+### Linux
+
+Rerun the install command to update.
 
 ## Quitting
 
