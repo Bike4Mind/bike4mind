@@ -1,6 +1,6 @@
 import { SaveBar, UnsavedChangesGuard } from '@client/app/components/admin/shared';
-import { type FC, useId, useLayoutEffect } from 'react';
-import { useHelpSuggestionSuppression } from '@client/app/hooks/useHelpSuggestionSuppression';
+import type { FC } from 'react';
+import { useSuppressHelpSuggestion } from '@client/app/hooks/useHelpSuggestionSuppression';
 
 /** Key-by-key, so the same params in a different order do not read as leaving. */
 const sameSearch = (a: object, b: object): boolean => {
@@ -23,14 +23,7 @@ const OrgFormSaveBar: FC<{
   onSave(): void;
   onDiscard(): void;
 }> = ({ count, pending, blockedReason, onSave, onDiscard }) => {
-  const token = useId();
-  const dirty = count > 0;
-  useLayoutEffect(() => {
-    if (!dirty) return;
-    const { acquire, release } = useHelpSuggestionSuppression.getState();
-    acquire(token);
-    return () => release(token);
-  }, [dirty, token]);
+  useSuppressHelpSuggestion(count > 0);
   return (
     <>
       <SaveBar count={count} pending={pending} blockedReason={blockedReason} onSave={onSave} onDiscard={onDiscard} />
