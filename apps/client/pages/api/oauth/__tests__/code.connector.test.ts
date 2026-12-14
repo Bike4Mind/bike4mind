@@ -164,7 +164,7 @@ describe('POST /api/oauth/code for an MCP connector', () => {
   });
 
   it('refuses a grant that holds no MCP scope, since it could never reach /mcp', async () => {
-    const res = await call(request({ scope: 'projects:read' }));
+    const res = await call(request({ scope: 'agents:read' }));
     expect(res.body?.error).toBe('invalid_scope');
   });
 
