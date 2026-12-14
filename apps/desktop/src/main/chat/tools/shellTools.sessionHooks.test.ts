@@ -129,6 +129,7 @@ async function decided(
     name: 'bash_execute',
     prompt,
     subject,
+    rules: undefined,
     command,
     mode,
     looping: false,
