@@ -5,13 +5,16 @@ import { createMongoServer } from '../../../../__test__/createMongoServer';
 import {
   IntegrationAuditLogModel,
   integrationAuditLogRepository,
-  INTEGRATION_AUDIT_INTEGRATION_NAMES,
+  CORE_INTEGRATION_AUDIT_INTEGRATION_NAMES,
+  isIntegrationAuditName,
+  registerIntegrationAuditNames,
+  resetContributedIntegrationAuditNames,
   type CreateIntegrationAuditLogInput,
 } from '../IntegrationAuditLogModel';
 
 const baseLog = (overrides: Partial<CreateIntegrationAuditLogInput> = {}): CreateIntegrationAuditLogInput => ({
   entityType: 'webhook',
-  integrationName: 'optihashi',
+  integrationName: 'github',
   action: 'webhook_run.completed',
   requestId: 'req-1',
   sourceIp: '127.0.0.1',
@@ -19,6 +22,33 @@ const baseLog = (overrides: Partial<CreateIntegrationAuditLogInput> = {}): Creat
   outcome: 'success',
   durationMs: 0,
   ...overrides,
+});
+
+describe('registerIntegrationAuditNames', () => {
+  afterEach(() => resetContributedIntegrationAuditNames());
+
+  it('adds a valid name once and reports re-registration as a no-op', () => {
+    expect(registerIntegrationAuditNames(['acme_webhook'])).toEqual({ invalid: 0, added: ['acme_webhook'] });
+    expect(registerIntegrationAuditNames(['acme_webhook', 'github'])).toEqual({ invalid: 0, added: [] });
+    expect(isIntegrationAuditName('acme_webhook')).toBe(true);
+  });
+
+  it('counts and skips every malformed entry', () => {
+    const edge = ['', ' ', 'A', 'a'.repeat(65), 'acme-hook', '1acme', 1, null, undefined, {}];
+    expect(registerIntegrationAuditNames(edge)).toEqual({ invalid: edge.length, added: [] });
+    for (const name of edge) expect(isIntegrationAuditName(name)).toBe(false);
+  });
+
+  it('accepts a 64-character name at the length bound', () => {
+    expect(registerIntegrationAuditNames(['a'.repeat(64)]).added).toHaveLength(1);
+  });
+
+  it('forgets contributed names on reset but keeps core', () => {
+    registerIntegrationAuditNames(['acme_webhook']);
+    resetContributedIntegrationAuditNames();
+    expect(isIntegrationAuditName('acme_webhook')).toBe(false);
+    expect(isIntegrationAuditName('github')).toBe(true);
+  });
 });
 
 describe('IntegrationAuditLogModel', () => {
@@ -35,18 +65,12 @@ describe('IntegrationAuditLogModel', () => {
   });
 
   afterEach(async () => {
+    resetContributedIntegrationAuditNames();
     await IntegrationAuditLogModel.deleteMany({});
   });
 
-  // Regression: the schema enum previously omitted 'optihashi' while the TS type
-  // included it, so every OptiHashi webhook's audit write failed enum validation.
-  it("accepts 'optihashi' as a valid integrationName", async () => {
-    const log = await integrationAuditLogRepository.createLog(baseLog({ integrationName: 'optihashi' }));
-    expect(log.integrationName).toBe('optihashi');
-  });
-
-  it('accepts every name in the shared const (schema enum stays in sync with the type)', async () => {
-    for (const name of INTEGRATION_AUDIT_INTEGRATION_NAMES) {
+  it('accepts every core name', async () => {
+    for (const name of CORE_INTEGRATION_AUDIT_INTEGRATION_NAMES) {
       const log = await integrationAuditLogRepository.createLog(baseLog({ integrationName: name }));
       expect(log.integrationName).toBe(name);
     }
@@ -64,10 +88,32 @@ describe('IntegrationAuditLogModel', () => {
     expect(log).toMatchObject({ integrationName: 'custom_mcp', entityType: 'mcp_connection' });
   });
 
-  it('still rejects an unknown integrationName (enum enforcement intact)', async () => {
-    await expect(
-      // @ts-expect-error - deliberately invalid value to prove enum still enforces
-      integrationAuditLogRepository.createLog(baseLog({ integrationName: 'bogus' }))
-    ).rejects.toThrow(/enum|validation/i);
+  it('rejects an unregistered integrationName', async () => {
+    await expect(integrationAuditLogRepository.createLog(baseLog({ integrationName: 'bogus' }))).rejects.toThrow(
+      /not a registered integration audit name/
+    );
+  });
+
+  it('accepts a name once it is registered', async () => {
+    await expect(integrationAuditLogRepository.createLog(baseLog({ integrationName: 'acme_webhook' }))).rejects.toThrow(
+      /not a registered integration audit name/
+    );
+    registerIntegrationAuditNames(['acme_webhook']);
+    const log = await integrationAuditLogRepository.createLog(baseLog({ integrationName: 'acme_webhook' }));
+    expect(log.integrationName).toBe('acme_webhook');
+  });
+
+  it('still reads a stored row whose name is no longer registered', async () => {
+    await IntegrationAuditLogModel.collection.insertOne({
+      ...baseLog({ integrationName: 'retired_provider' }),
+      metadata: {},
+      createdAt: new Date(),
+    });
+
+    const byIntegration = await integrationAuditLogRepository.findByIntegration('retired_provider');
+    expect(byIntegration.map(l => l.integrationName)).toEqual(['retired_provider']);
+
+    const byRange = await integrationAuditLogRepository.findByDateRange(new Date(0), new Date());
+    expect(byRange.map(l => l.integrationName)).toEqual(['retired_provider']);
   });
 });

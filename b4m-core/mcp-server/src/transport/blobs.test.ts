@@ -22,6 +22,17 @@ describe('assertBlobHost', () => {
   ])('refuses %s', (_name, url) => {
     expect(() => assertBlobHost(url, BASE, [STORAGE])).toThrow(BlobHostError);
   });
+
+  it("with 'any-https' allows any https origin but still refuses plain http, credentials and other schemes", () => {
+    expect(assertBlobHost('https://elsewhere.example.org/x', BASE, 'any-https').host).toBe('elsewhere.example.org');
+    for (const url of [
+      'http://bucket.storage.example.net/x',
+      'https://user:pass@bucket.storage.example.net/x',
+      'file:///etc/passwd',
+    ]) {
+      expect(() => assertBlobHost(url, BASE, 'any-https')).toThrow(BlobHostError);
+    }
+  });
 });
 
 describe('createFetchBlobs', () => {

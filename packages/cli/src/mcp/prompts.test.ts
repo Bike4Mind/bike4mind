@@ -5,15 +5,22 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { BRIEFCASE_CATALOG_QUERIES } from '@bike4mind/common';
 import type { B4mApiClient, RawBriefcasePrompt } from './b4mApiClient';
-import { registerPrompts } from './prompts';
+import { registerBike4MindPrompts } from '@bike4mind/mcp-server';
+import { briefcasePrompts } from './prompts';
+import { surfaceFor } from '../test-utils/mcpSurface';
 import { logger } from '../utils/Logger';
 
 const NOW = new Date('2026-10-08T12:34:56.000Z');
 const GENERAL_ID = 'a'.repeat(24);
 const PERSONAL_ID = 'b'.repeat(24);
 
+// Gets are routed to the catalog's own prompts, so the default catalog lists GENERAL_ID.
 const mockClient = (overrides: Partial<Record<keyof B4mApiClient, unknown>>): B4mApiClient =>
-  ({ baseURL: 'http://localhost:3000', ...overrides }) as unknown as B4mApiClient;
+  ({
+    baseURL: 'http://localhost:3000',
+    getBriefcaseCatalog: vi.fn().mockResolvedValue({ general: [{ id: GENERAL_ID, name: 'Summarize' }] }),
+    ...overrides,
+  }) as unknown as B4mApiClient;
 
 const featureDisabled = () =>
   new AxiosError('forbidden', undefined, {} as InternalAxiosRequestConfig, {}, {
@@ -27,7 +34,9 @@ const featureDisabled = () =>
 /** Drive the prompts surface over the real MCP protocol, as a client would. */
 const connect = async (client: B4mApiClient) => {
   const server = new McpServer({ name: 'test', version: '0.0.0' }, { capabilities: { prompts: {} } });
-  registerPrompts(server, client, () => NOW);
+  // No toolsets: only the Briefcase prompts, none of the package's own.
+  const ctx = surfaceFor('all', {}).ctx;
+  registerBike4MindPrompts(server, { ...ctx, toolsets: new Set() }, { upstream: briefcasePrompts(client, () => NOW) });
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
   const mcpClient = new Client({ name: 'test-client', version: '0.0.0' });
   await Promise.all([server.connect(serverTransport), mcpClient.connect(clientTransport)]);
@@ -37,7 +46,7 @@ const connect = async (client: B4mApiClient) => {
 const general: RawBriefcasePrompt = { id: GENERAL_ID, name: 'Summarize', description: 'Summarize a doc' };
 const personal: RawBriefcasePrompt = { id: PERSONAL_ID, name: 'My standup' };
 
-describe('registerPrompts', () => {
+describe('briefcasePrompts', () => {
   afterEach(() => {
     vi.restoreAllMocks();
   });
@@ -130,11 +139,11 @@ describe('registerPrompts', () => {
       expect(result.messages[0].content).toEqual({ type: 'text', text: '2026-10-08' });
     });
 
-    it('rejects a name that is not a prompt id without calling the API', async () => {
+    it('rejects a name the catalog does not list without fetching a prompt', async () => {
       const getBriefcasePrompt = vi.fn();
       const mcpClient = await connect(mockClient({ getBriefcasePrompt }));
 
-      await expect(mcpClient.getPrompt({ name: '../catalog' })).rejects.toThrow('Prompt ../catalog not found');
+      await expect(mcpClient.getPrompt({ name: '../catalog' })).rejects.toThrow('Unknown prompt: ../catalog');
       expect(getBriefcasePrompt).not.toHaveBeenCalled();
     });
 

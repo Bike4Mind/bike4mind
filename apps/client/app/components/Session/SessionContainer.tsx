@@ -521,7 +521,8 @@ const SessionContainerBody: FC<SessionContainerBodyProps> = ({
                 width: '100%',
                 height: '100%',
                 border: layout === 'hide' || layout === 'pip' ? 'none' : '1px solid',
-                borderRadius: '8px',
+                // On phones the composer meets the screen's bottom edge, which the browser bar takes its color from.
+                borderRadius: isMobile ? '8px 8px 0 0' : '8px',
                 borderColor: 'divider',
                 marginX: 'auto',
                 position: 'relative',

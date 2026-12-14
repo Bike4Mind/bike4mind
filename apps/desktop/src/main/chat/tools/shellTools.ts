@@ -59,9 +59,11 @@ import {
   gitUnread,
   githubLoginAllowed,
   githubLoginUse,
+  installCallFacts,
   namesGhAuth,
   networkNeed,
   networkReason,
+  npmFamilyParts,
   proxyDeferral,
   rememberNixDaemonCall,
   rememberProxyRoute,
@@ -82,7 +84,9 @@ import {
   type SandboxPlan,
   UNSANDBOXED_PROPERTIES,
   UNSANDBOXED_REASON_INPUT,
+  withTilde,
 } from './sandboxRouting';
+import { installDecision, installLaunch } from './sandboxInstalls';
 import { watchDenials, type DenialWatch } from './sandboxDenials';
 import { denialWait, sandboxRunResult, type RunIdentity } from './sandboxRunNote';
 import { wasDeniedRecently } from './sandboxDenialRecord';
@@ -91,6 +95,7 @@ import {
   networkHosts as networkHostsOf,
   proxiedRunFallback,
   redactLaunchSecrets,
+  type ProxyFallbackReason,
   type SandboxNetworkAccess,
   type SandboxNetworkReport,
 } from './sandboxNetwork';
@@ -816,15 +821,31 @@ export async function shellApproval(
   // reason to stay outside; without a login, a call that needs one keeps today's route, as with the preference off.
   // `gh auth` signs in, out or switches account, so a login read before it may no longer be the user's.
   if (namesGhAuth(scan)) context.sandboxNetwork?.forgetGithubLogin?.();
+  // npm-family installs run inside with their store and caches writable, or keep the outside route (design 4.10).
+  const installs = proxyCandidate
+    ? installDecision(
+        command,
+        npmFamilyParts(scan),
+        { roots: context.roots, protectedPaths: context.protectedPaths ?? [] },
+        installCallFacts(scan, startDirectory, context.roots)
+      )
+    : null;
   const githubLogin =
     routable &&
     githubLoginUse(scan) !== 'none' &&
     githubLoginAllowed(scan, command) &&
-    proxyDeferral(scan, context.roots, { github: true }) === null &&
+    proxyDeferral(scan, context.roots, { github: true, installs }) === null &&
     (await context.sandboxNetwork?.githubCredentials?.(context.roots).catch(() => false)) === true;
-  const proxyDeferred = proxyCandidate ? proxyDeferral(scan, context.roots, { github: githubLogin }) : null;
+  const proxyDeferred = proxyCandidate ? proxyDeferral(scan, context.roots, { github: githubLogin, installs }) : null;
   const proxied = routable && proxyDeferred === null;
-  if (proxied) rememberProxyRoute(planKey, { github: githubLogin });
+  if (proxied) {
+    rememberProxyRoute(planKey, {
+      github: githubLogin,
+      ...(installs?.kind === 'inside'
+        ? { install: { stores: installs.stores, pnpm: installs.pnpm, sessionCode: !!script || scriptCheckFailed } }
+        : {}),
+    });
+  }
   const secret = readsSecret(scan, protectedPaths, spellings);
   const writesWhileUnresolved = (context.unresolvedProtectedPaths?.length ?? 0) > 0 && !scan.readOnly;
   const unreachable = [...new Set([...ungranted, ...scan.ungranted])];
@@ -1482,10 +1503,12 @@ export const bashExecute: ToolDefinition = {
     const proxyRoute = takeProxyRoute(planKey);
     const nixDaemon = takeNixDaemonCall(planKey) && plan === 'full';
     try {
+      let ranTwice = false;
       if (proxyRoute && plan === 'guard' && offered && context.sandboxNetwork) {
         const proxied = await runProxied(command, cwd, timeoutMs, context, context.sandboxNetwork, proxyRoute);
         if (typeof proxied === 'string') return proxied;
         context.reportSandboxNetwork?.(proxied);
+        ranTwice = proxyRoute.install !== undefined && RAN_BEFORE_FALLBACK.has(proxied.fallback);
       }
       const asked = plan === 'full' && requestsUnsandboxed(input);
       let ended: SandboxRunReport | undefined;
@@ -1500,7 +1523,7 @@ export const bashExecute: ToolDefinition = {
         : context;
       const result = await runPlanned(command, cwd, timeoutMs, watched, plan, asked, nixDaemon);
       // Asked to leave the sandbox but not allowed to yet: the model learns why it ran inside, and what to do next.
-      if (!asked) return result;
+      if (!asked) return ranTwice ? `${result}\n\n${INSTALL_RAN_TWICE_NOTE}` : result;
       const denied = context.sessionId !== undefined && wasDeniedRecently(context.sessionId, command, cwd);
       const note = ended
         ? ranSandboxedFirstNote({ exitCode: ended.exitCode, denied, unknown: ended.denialCount === null })
@@ -1527,6 +1550,18 @@ function recordMovedRun(child: ChildProcess, watch: DenialWatch, identity: RunId
   child.once('exit', code => finish(code));
   child.once('error', () => finish(null));
 }
+
+/** Fallback reasons that come after the proxied attempt ran, rather than before it could start. */
+const RAN_BEFORE_FALLBACK: ReadonlySet<ProxyFallbackReason> = new Set([
+  'refused',
+  'sandbox-denied',
+  'no-proxy-traffic',
+  'network-error',
+]);
+
+/** Told to the model after an install ran inside and then again outside (design 4.10), so it knows scripts ran twice. */
+export const INSTALL_RAN_TWICE_NOTE =
+  'Note: this install ran first inside the sandbox and then again outside it, so its install scripts ran twice.';
 
 /** `gh ... auth` anywhere in a command; see `namesGhAuth` for the scan's exact reading. */
 const GH_AUTH_WORDS = /(^|[\s;&|(`])gh\s(.*\s)?auth(\s|$)/;
@@ -1603,7 +1638,7 @@ async function runProxied(
   context: ToolContext,
   network: SandboxNetworkAccess,
   route: ProxyRoute
-): Promise<string | Required<SandboxNetworkReport>> {
+): Promise<string | (SandboxNetworkReport & { fallback: ProxyFallbackReason })> {
   const identity = { sessionId: context.sessionId, callId: context.callId, project: context.projectDirectory };
   const call = await network.open(identity, route.github ? { github: true, writable: context.roots } : {});
   if (!call) {
@@ -1611,11 +1646,26 @@ async function runProxied(
     const login = route.github && (await network.githubCredentials?.(context.roots).catch(() => false)) !== true;
     return { networkHosts: [], fallback: login ? 'credentials-unavailable' : 'proxy-unavailable' };
   }
+  const installContext = { roots: context.roots, protectedPaths: context.protectedPaths ?? [] };
+  const install = route.install ? await installLaunch(route.install.stores, installContext, route.install.pnpm) : null;
+  const installReport: Pick<SandboxNetworkReport, 'install'> = route.install
+    ? {
+        install: {
+          proxyWrites: (install?.folders ?? route.install.stores).map(folder => withTilde(folder)),
+          sessionCode: route.install.sessionCode,
+        },
+      }
+    : {};
+  if (route.install && !install) {
+    call.release();
+    return { networkHosts: [], fallback: 'launch-failed', ...installReport };
+  }
   let launch: SandboxedCommand;
   try {
     const sandboxed = await launchCommand(command, context.roots, context.protectedPaths ?? [], cwd, {
       sandboxed: true,
       network: call.launch,
+      ...(install ? { install } : {}),
     });
     launch = {
       ...sandboxed,
@@ -1626,7 +1676,7 @@ async function runProxied(
     };
   } catch {
     call.release();
-    return { networkHosts: [], fallback: 'proxy-unavailable' };
+    return { networkHosts: [], fallback: 'proxy-unavailable', ...installReport };
   }
   let denialWatch: DenialWatch | null = null;
   try {
@@ -1639,16 +1689,21 @@ async function runProxied(
     } catch (error) {
       // Only a failure to start lands here, so running the call as planned cannot repeat anything.
       if (context.signal.aborted) throw error;
-      return { networkHosts: networkHostsOf(call.finish()), fallback: 'launch-failed' };
+      return { networkHosts: networkHostsOf(call.finish()), fallback: 'launch-failed', ...installReport };
     }
+    // An install that exits 0 is still checked for denials (sandboxNetwork.ts `proxiedRunFallback`).
     const denials =
-      outcome.exitCode === 0 || !denialWatch ? null : await denialWatch.finish(denialWait(outcome)).catch(() => null);
+      (outcome.exitCode === 0 && !install) || !denialWatch
+        ? null
+        : await denialWatch.finish(denialWait(outcome)).catch(() => null);
     const connections = call.finish();
     const hosts = networkHostsOf(connections);
     // A stopped call is not run a second time.
-    const fallback = context.signal.aborted ? null : proxiedRunFallback({ outcome, connections, denials });
-    if (fallback) return { networkHosts: hosts, fallback };
-    context.reportSandboxNetwork?.({ networkHosts: hosts });
+    const fallback = context.signal.aborted
+      ? null
+      : proxiedRunFallback({ outcome, connections, denials, install: install !== null });
+    if (fallback) return { networkHosts: hosts, fallback, ...installReport };
+    context.reportSandboxNetwork?.({ networkHosts: hosts, ...installReport });
     return capOutputMiddle(redactLaunchSecrets(formatOutcome(command, cwd, timeoutMs, outcome), call.launch));
   } finally {
     denialWatch?.release();

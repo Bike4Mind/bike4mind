@@ -6,7 +6,7 @@ import LinearProgress from '@mui/joy/LinearProgress';
 import Link from '@mui/joy/Link';
 import Stack from '@mui/joy/Stack';
 import Typography from '@mui/joy/Typography';
-import type { CookieImportState } from '@shared/browserCookies';
+import type { BrowserCookieState } from '@shared/browserCookies';
 import { resolveAddress } from '@shared/browserUrl';
 import type { BrowserGoAction, BrowserPaneState } from '@shared/ipc';
 import { BrowserMenu } from './BrowserMenu';
@@ -29,22 +29,22 @@ import { ArrowLeftIcon, ArrowRightIcon, ReloadIcon, WarningIcon } from './icons'
  * started. It sits above the page for the same reason everything else here does.
  */
 export function BrowserNavbar({
+  sessionId,
   state,
   cookies,
   addressRef,
   onNavigate,
   onGo,
-  onCookieState,
   historyEnabled,
   onHistory,
 }: {
+  sessionId: string | null;
   state: BrowserPaneState;
-  cookies: CookieImportState;
+  cookies: BrowserCookieState;
   /** The address field, for the pane to focus when the user opens a blank tab. */
   addressRef?: RefObject<HTMLInputElement | null>;
   onNavigate: (url: string) => void;
   onGo: (action: BrowserGoAction) => void;
-  onCookieState: (state: CookieImportState) => void;
   historyEnabled: boolean | null;
   onHistory: (enabled: boolean) => void;
 }) {
@@ -152,13 +152,14 @@ export function BrowserNavbar({
           slotProps={{ input: { ref: addressRef, 'aria-label': 'Address', 'data-testid': 'chat-browser-url' } }}
         />
         <BrowserMenu
+          key={`${sessionId}:${cookies.retention}`}
+          sessionId={sessionId}
           state={cookies}
-          onState={onCookieState}
           historyEnabled={historyEnabled}
           onHistory={onHistory}
         />
       </Stack>
-      {cookies.sites.length > 0 && (
+      {sessionId && cookies.sites.length > 0 && (
         <Stack
           direction="row"
           spacing={0.75}
@@ -183,7 +184,11 @@ export function BrowserNavbar({
             level="body-xs"
             component="button"
             color="warning"
-            onClick={() => void window.b4m.browser.cookies.clear().then(onCookieState)}
+            onClick={() =>
+              void window.b4m.browser.cookies.clear({ sessionId, retention: cookies.retention }).catch(() => {
+                setTypedError('Could not clear cookies in this profile.');
+              })
+            }
             data-testid="chat-browser-cookies-indicator-clear"
           >
             Clear

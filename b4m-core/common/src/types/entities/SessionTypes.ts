@@ -556,6 +556,7 @@ export interface IChatHistoryItem {
     navigationType: 'route' | 'tab' | 'action';
     target: string;
     reason: string;
+    surface?: string;
   }>;
 
   /**
@@ -1091,6 +1092,12 @@ export interface ISession {
    * ledger row billed against the hold, for per-key spend rollups; absent for a JWT caller.
    */
   voiceHoldApiKeyId?: string | null;
+
+  /**
+   * The least the open voice hold settles for once connected, set and cleared with voiceHoldUserId.
+   * Absent for a hold billed by connected time alone.
+   */
+  voiceMinimumCredits?: number;
 }
 
 ///////////

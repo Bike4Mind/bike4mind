@@ -155,7 +155,8 @@ export async function authorizeConnector(
       client_host: connectorClientHost(client.clientId),
       scopes,
       granted_scopes: grant?.scopes ?? [],
-      exposure_ceiling: grant?.exposureCeiling ?? 'private',
+      exposure_ceiling:
+        grant?.exposureCeiling && ceilingOptions.includes(grant.exposureCeiling) ? grant.exposureCeiling : 'private',
       ceiling_options: ceilingOptions,
       iss,
     });

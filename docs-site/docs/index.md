@@ -38,6 +38,11 @@ Notebooks, Quest Master, knowledge management, artifacts, integrations, and more
 
 **[→ Explore the Features](/features/overview)**
 
+### Desktop
+Bike4Mind Desktop: chat with AI, run coding agents, and generate images and video from your desktop. Use cloud models, models on your computer, or inference servers you manage. Available for macOS (Apple silicon), Windows (x64 or ARM64), and Linux (x64).
+
+**[Download Bike4Mind Desktop](https://github.com/Bike4Mind/desktop-releases/releases/latest)** | **[Desktop guide](./desktop/index.md)**
+
 ### 🤖 AI Agents
 Build and run autonomous agents against your tools and knowledge.
 

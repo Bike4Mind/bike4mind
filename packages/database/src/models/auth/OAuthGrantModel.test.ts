@@ -301,16 +301,29 @@ describe('OAuthGrantModel connector consent details', () => {
     expect(widened?.exposureCeiling).toBe('organization');
   });
 
+  it('clears lastUsedAt when a revoked grant is re-consented', async () => {
+    await oauthGrantRepository.upsertGrant({ ...base, userId: 'k6', scopes: ['a'] });
+    const grant = await oauthGrantRepository.findGrant('k6', base.clientId);
+    await oauthGrantRepository.touchLastUsed(String(grant?.id), new Date('2026-12-14T10:00:00Z'));
+    await oauthGrantRepository.revoke('k6', base.clientId);
+
+    const reactivated = await oauthGrantRepository.upsertGrant({ ...base, userId: 'k6', scopes: ['a'] });
+    expect(reactivated?.lastUsedAt).toBeNull();
+  });
+
   it('touchLastUsed records use at most once per resolution window and leaves updatedAt alone', async () => {
     const created = await oauthGrantRepository.upsertGrant({ ...base, userId: 'k4', scopes: ['a'] });
     const grantId = String(created?.id);
     const t0 = new Date('2026-12-14T10:00:00Z');
+    // Backdated through the raw collection, so a write landing in the same millisecond cannot hide a bumped updatedAt.
+    const epoch = new Date(0);
+    await OAuthGrantModel.collection.updateOne({ _id: created?._id }, { $set: { updatedAt: epoch } });
 
     await oauthGrantRepository.touchLastUsed(grantId, t0);
     await oauthGrantRepository.touchLastUsed(grantId, new Date(t0.getTime() + 60_000));
     let row = await OAuthGrantModel.findById(grantId).lean();
     expect(row?.lastUsedAt).toEqual(t0);
-    expect(row?.updatedAt).toEqual(created?.updatedAt);
+    expect(row?.updatedAt).toEqual(epoch);
 
     const later = new Date(t0.getTime() + LAST_USED_RESOLUTION_MS + 1);
     await oauthGrantRepository.touchLastUsed(grantId, later);

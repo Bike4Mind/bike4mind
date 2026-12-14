@@ -9,6 +9,7 @@ const h = vi.hoisted(() => ({
   findByIdAndUserId: vi.fn(),
   recordVoiceActivity: vi.fn(),
   verifyVoiceSessionToken: vi.fn(),
+  logInfo: vi.fn(),
 }));
 
 vi.mock('@server/middlewares/baseApi', () => {
@@ -42,7 +43,7 @@ const claims = (over: Record<string, unknown> = {}) => ({
 
 const post = async (id: string, body: Record<string, unknown> = {}) => {
   const { req, res } = createMocks({ method: 'POST', query: { id }, body });
-  Object.assign(req, { user: { id: 'user-1' } });
+  Object.assign(req, { user: { id: 'user-1' }, logger: { info: h.logInfo } });
   await h.postHandler!(req, res);
   return res;
 };
@@ -89,6 +90,50 @@ describe('POST /api/voice/v2/sessions/{id}/activity', () => {
 
     expect(res._getStatusCode()).toBe(204);
     expect(h.recordVoiceActivity).not.toHaveBeenCalled();
+  });
+
+  it('logs the connect step timings a first beat carries', async () => {
+    h.findByIdAndUserId.mockResolvedValue({ id: SESSION_ID });
+
+    const res = await post(SESSION_ID, {
+      connectTimings: { session: 640, mic1Done: 910, connected: 3120, stalls: 2, stallMs: 650, worstStallAt: 700 },
+    });
+
+    expect(res._getStatusCode()).toBe(204);
+    expect(h.recordVoiceActivity).toHaveBeenCalledTimes(1);
+    expect(h.logInfo).toHaveBeenCalledWith('[voice/activity] connect timings', {
+      sessionId: SESSION_ID,
+      session: 640,
+      mic1Done: 910,
+      connected: 3120,
+      stalls: 2,
+      stallMs: 650,
+      worstStallAt: 700,
+    });
+  });
+
+  it.each([
+    ['name an unknown step', { session: 640, extra: 1 }],
+    ['are not whole numbers of ms', { session: '640' }],
+    ['are negative', { session: -1 }],
+    ['are longer than any connect', { session: 10 * 60 * 1000 }],
+    ['are not an object', 'fast'],
+  ])('logs no timings that %s, and still records the beat', async (_label, connectTimings) => {
+    h.findByIdAndUserId.mockResolvedValue({ id: SESSION_ID });
+
+    const res = await post(SESSION_ID, { connectTimings });
+
+    expect(res._getStatusCode()).toBe(204);
+    expect(h.recordVoiceActivity).toHaveBeenCalledTimes(1);
+    expect(h.logInfo).not.toHaveBeenCalled();
+  });
+
+  it('logs nothing for a beat without timings', async () => {
+    h.findByIdAndUserId.mockResolvedValue({ id: SESSION_ID });
+
+    await post(SESSION_ID);
+
+    expect(h.logInfo).not.toHaveBeenCalled();
   });
 
   it("refuses a session the caller doesn't own, without recording anything", async () => {

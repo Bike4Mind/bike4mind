@@ -8,13 +8,16 @@ import type { ConfigStore } from '../storage/ConfigStore';
 import { ApiEndpointUnconfiguredError } from '../utils/apiUrl';
 import { B4mApiClient } from './b4mApiClient';
 import { MODEL_TOOL_NAMES } from './modelTools';
+import { stubCaller, surfaceFor } from '../test-utils/mcpSurface';
 import {
   buildServeStdioServer,
   createHttpHandler,
   handleMcpServeCommand,
   isAuthorized,
+  resolveHttpSurface,
   resolveHttpToken,
 } from './serve';
+import type { Surface } from './server';
 
 const TOKEN = 'correct-horse-battery-staple';
 
@@ -46,6 +49,7 @@ describe('buildServeStdioServer', () => {
     });
     vi.spyOn(B4mApiClient.prototype, 'getSolverCatalog').mockRejectedValue(new Error('offline'));
     vi.spyOn(B4mApiClient.prototype, 'getOwnKeyScopes').mockRejectedValue(new Error('offline'));
+    stubCaller({ isAdmin: false });
   });
 
   afterEach(() => {
@@ -101,6 +105,20 @@ describe('handleMcpServeCommand', () => {
     );
     expect(process.stdout.write).toBe(write);
   });
+
+  it('rejects --toolsets with --local before touching stdout', async () => {
+    const write = process.stdout.write;
+    await expect(handleMcpServeCommand({ local: true, toolsets: 'about', version: '0.0.0' })).rejects.toThrow(
+      /drop --toolsets/
+    );
+    expect(process.stdout.write).toBe(write);
+  });
+
+  it('rejects an unknown toolset before touching stdout', async () => {
+    const write = process.stdout.write;
+    await expect(handleMcpServeCommand({ toolsets: 'notebooks,nope', version: '0.0.0' })).rejects.toThrow('nope');
+    expect(process.stdout.write).toBe(write);
+  });
 });
 
 describe('isAuthorized', () => {
@@ -152,13 +170,18 @@ describe('HTTP handler', () => {
     server = undefined;
   });
 
-  async function start(): Promise<string> {
+  async function start(surface: Surface = surfaceFor()): Promise<string> {
     server = createServer();
     await new Promise<void>(resolve => server!.listen(0, '127.0.0.1', () => resolve()));
     const { port } = server.address() as AddressInfo;
     server.on(
       'request',
-      createHttpHandler({ baseURL: 'http://localhost:3000', apiKey: 'b4m_live_key', version: '0.0.0' }, port, TOKEN)
+      createHttpHandler(
+        { baseURL: 'http://localhost:3000', apiKey: 'b4m_live_key', version: '0.0.0' },
+        surface,
+        port,
+        TOKEN
+      )
     );
     return `http://127.0.0.1:${port}/mcp`;
   }
@@ -190,6 +213,22 @@ describe('HTTP handler', () => {
     expect(names.length).toBeGreaterThan(0);
     expect(names.filter(name => name.startsWith('models_'))).toEqual([]);
     for (const name of MODEL_TOOL_NAMES) expect(names).not.toContain(name);
+  });
+
+  it("serves an administrator's stored login read-only, from the startup surface", async () => {
+    stubCaller({ isAdmin: true });
+    const notice = vi.fn();
+    const surface = await resolveHttpSurface({ baseURL: 'http://localhost:3000', version: '0.0.0' }, notice);
+    vi.restoreAllMocks();
+
+    const res = await post(await start(surface), `Bearer ${TOKEN}`, { jsonrpc: '2.0', id: 2, method: 'tools/list' });
+    const body = (await res.json()) as {
+      result: { tools: { name: string; annotations?: { readOnlyHint?: boolean } }[] };
+    };
+
+    expect(notice).toHaveBeenCalledWith(expect.stringContaining('read-only tools only'));
+    expect(body.result.tools.map(t => t.name)).toContain('search_notebooks');
+    expect(body.result.tools.filter(t => !t.annotations?.readOnlyHint).map(t => t.name)).toEqual(['stop_job']);
   });
 
   it('responds 401 with a Bearer challenge when no header is sent', async () => {

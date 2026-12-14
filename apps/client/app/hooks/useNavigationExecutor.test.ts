@@ -92,6 +92,15 @@ describe('useNavigationExecutor', () => {
     expect(mockNavigate).toHaveBeenCalledWith({ to: '/new' });
   });
 
+  it('splits a static target query into search params', () => {
+    const { result } = renderHook(() => useNavigationExecutor());
+    result.current({ navigationType: 'route', target: '/profile?tab=api-keys' } as Parameters<
+      ReturnType<typeof useNavigationExecutor>
+    >[0]);
+
+    expect(mockNavigate).toHaveBeenCalledWith({ to: '/profile', search: { tab: 'api-keys' } });
+  });
+
   it('navigates a contributed admin route intent to its literal path', () => {
     const { result } = renderHook(() => useNavigationExecutor());
     result.current({ navigationType: 'route', target: '/admin/ext/example' } as Parameters<

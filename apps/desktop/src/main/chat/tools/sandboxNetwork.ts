@@ -108,8 +108,17 @@ export type ProxyFallbackReason =
   | 'no-proxy-traffic'
   | 'network-error';
 
-/** What the approval log records for a call routed through the proxy, once it ends. */
-export type SandboxNetworkReport = { networkHosts: NetworkHost[]; fallback?: ProxyFallbackReason };
+/**
+ * What the approval log records for a call routed through the proxy, once it ends. `install` only for an npm-family
+ * install (design 4.10): the folders it could write, in `~/` form, and whether the call ran session code.
+ */
+export type SandboxNetworkReport = {
+  networkHosts: NetworkHost[];
+  fallback?: ProxyFallbackReason;
+  install?: InstallRunReport;
+};
+
+export type InstallRunReport = { proxyWrites: string[]; sessionCode: boolean };
 
 export function networkHosts(entries: readonly Pick<SandboxNetworkLogEntry, 'host' | 'decision'>[]): NetworkHost[] {
   const hosts = new Map<string, boolean>();
@@ -129,6 +138,8 @@ export type ProxiedRunEvidence = {
   connections: readonly Pick<SandboxNetworkLogEntry, 'host' | 'decision'>[];
   /** What the sandbox denied during the run; null when unknown. */
   denials: readonly SandboxDenial[] | null;
+  /** An npm-family install (design 4.10): its scripts often ignore a failed download or write and still exit 0. */
+  install?: boolean;
 };
 
 /**
@@ -137,11 +148,22 @@ export type ProxiedRunEvidence = {
  * denied nothing that matters, and the output shows no network or credential trouble. A success is kept unless the
  * proxy refused everything it tried (`curl -s URL | jq` exits 0 on an empty body). A timeout is kept, since running
  * again would double the wait. The run again repeats any side effect the first attempt had, which is why a
- * success that reached anything is never repeated.
+ * success that reached anything is never repeated, except an install's: one that exits 0 still runs again when
+ * any host was refused or the sandbox denied a write that matters, since a silently broken install is worse than a
+ * second run.
  */
-export function proxiedRunFallback({ outcome, connections, denials }: ProxiedRunEvidence): ProxyFallbackReason | null {
+export function proxiedRunFallback({
+  outcome,
+  connections,
+  denials,
+  install = false,
+}: ProxiedRunEvidence): ProxyFallbackReason | null {
   if (outcome.watchStopped || outcome.timedOut) return null;
   const refused = connections.filter(entry => entry.decision !== 'allowed');
+  if (outcome.exitCode === 0 && install) {
+    if (refused.length > 0) return 'refused';
+    return denials?.some(denial => !isHarmlessDenial(denial) && !isStoreLinkDenial(denial)) ? 'sandbox-denied' : null;
+  }
   if (outcome.exitCode === 0) return refused.length > 0 && refused.length === connections.length ? 'refused' : null;
   if (refused.length > 0) return 'refused';
   const blocking =
@@ -150,6 +172,14 @@ export function proxiedRunFallback({ outcome, connections, denials }: ProxiedRun
   if (connections.length === 0) return 'no-proxy-traffic';
   if (NETWORK_FAILURE_SIGNS.test(outcome.stderr) || NETWORK_FAILURE_SIGNS.test(outcome.stdout)) return 'network-error';
   return null;
+}
+
+/**
+ * The sandbox refuses a hard link to a file outside the call's own writes (`forbidden-link-priv`), so pnpm, which
+ * links from its store, copies instead: the install is whole, so such a denial is no reason to run it again.
+ */
+function isStoreLinkDenial(denial: SandboxDenial): boolean {
+  return denial.operation.startsWith('forbidden-link-priv');
 }
 
 /** One call registered with the proxy. */

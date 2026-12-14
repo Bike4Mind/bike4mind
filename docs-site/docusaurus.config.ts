@@ -61,6 +61,9 @@ const config: Config = {
         redirects: [
           { from: '/admin/subscribers', to: '/admin/waitlist' },
           { from: '/admin/llm-dashboard', to: '/admin/models' },
+          { from: '/features/desktop-model-servers', to: '/desktop/model-servers' },
+          { from: '/features/desktop-loops', to: '/desktop/loops' },
+          { from: '/features/desktop-billing', to: '/desktop/billing' },
         ],
       },
     ],
@@ -100,6 +103,11 @@ const config: Config = {
           position: 'left',
         },
         {
+          to: '/desktop',
+          label: 'Desktop',
+          position: 'left',
+        },
+        {
           to: '/self-host',
           label: 'Self-Hosting',
           position: 'left',
@@ -130,6 +138,10 @@ const config: Config = {
             {
               label: 'Features',
               to: '/features/overview',
+            },
+            {
+              label: 'Desktop',
+              to: '/desktop',
             },
             {
               label: 'Self-Hosting',

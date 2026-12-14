@@ -10,6 +10,7 @@ import CollapseButton from '../../Session/CollapseButton';
 import { useMediaQuery } from '@mui/system';
 import { useTheme as useJoyTheme } from '@mui/joy';
 import KnowledgeModal from '../../Knowledge/KnowledgeModal';
+import { RealtimeVoiceDock } from '@client/app/components/Session/RealtimeVoice/RealtimeVoiceDock';
 import { HelpPanel, HelpSuggestionBanner } from '../../help';
 import DataLakeUploadIndicator from '../../DataLakeWizard/DataLakeUploadIndicator';
 import GearsDiscovery from '@client/app/components/gears/GearsDiscoveryModal';
@@ -201,6 +202,7 @@ const NotebookLayout: FC<PropsWithChildren<NotebookLayoutProps>> = ({ children }
         </Grid>
       </Grid>
       <KnowledgeModal />
+      <RealtimeVoiceDock />
       <HelpPanel />
       <HelpSuggestionBanner />
       <DataLakeUploadIndicator />

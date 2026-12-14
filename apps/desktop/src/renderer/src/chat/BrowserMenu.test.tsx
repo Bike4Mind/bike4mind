@@ -2,7 +2,7 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { CssVarsProvider } from '@mui/joy/styles';
-import type { CookieImportState } from '@shared/browserCookies';
+import type { BrowserCookieState } from '@shared/browserCookies';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { desktopTheme } from '../theme';
 import { BrowserMenu } from './BrowserMenu';
@@ -27,7 +27,7 @@ window.matchMedia ??= ((query: string) => ({
 // and jsdom resolves that against every emotion sheet with no layout to find; the inline style will do.
 window.getComputedStyle = ((element: Element) => (element as HTMLElement).style) as typeof getComputedStyle;
 
-const COOKIES: CookieImportState = { supported: true, unsupported: '', sites: [] };
+const COOKIES: BrowserCookieState = { supported: true, unsupported: '', sites: [], retention: 'shared' };
 
 let root: Root | null = null;
 let host: HTMLElement | null = null;
@@ -37,6 +37,7 @@ afterEach(() => {
   host?.remove();
   root = null;
   host = null;
+  vi.unstubAllGlobals();
 });
 
 const find = (testId: string) => document.querySelector<HTMLElement>(`[data-testid="${testId}"]`);
@@ -48,7 +49,7 @@ async function openMenu(historyEnabled: boolean | null, onHistory = vi.fn()) {
   const render = (enabled: boolean | null) =>
     root?.render(
       <CssVarsProvider theme={desktopTheme}>
-        <BrowserMenu state={COOKIES} onState={() => undefined} historyEnabled={enabled} onHistory={onHistory} />
+        <BrowserMenu sessionId="session-1" state={COOKIES} historyEnabled={enabled} onHistory={onHistory} />
       </CssVarsProvider>
     );
   await act(async () => render(historyEnabled));
@@ -112,6 +113,26 @@ describe('the local history row', () => {
   });
 });
 
+it('shows the selected cookie retention mode and lets the user switch to Per session', async () => {
+  const setRetention = vi.fn(async () => undefined);
+  vi.stubGlobal('b4m', { browser: { cookies: { setRetention } } });
+  await openMenu(true);
+  const row = find('chat-browser-cookie-retention');
+  expect(row?.textContent).toContain('Keep cookies');
+  expect(row?.textContent).toContain('Shared');
+
+  await act(async () => row?.click());
+  const choices = Array.from(document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button[aria-pressed]'));
+  expect(choices.map(choice => choice.firstElementChild?.firstElementChild?.textContent)).toEqual([
+    'Until quit',
+    'Shared',
+    'Per session',
+  ]);
+  expect(choices[1]?.getAttribute('aria-pressed')).toBe('true');
+  await act(async () => choices[2]?.click());
+  expect(setRetention).toHaveBeenCalledWith('per-session');
+});
+
 const PAGE: BrowserPaneState = {
   // Not one of the imported hosts below: the url bar renders its own address, and an overlap
   // would make the "no host names" assertions pass or fail on the wrong element.
@@ -123,16 +144,14 @@ const PAGE: BrowserPaneState = {
   tabs: [{ id: 1, title: 'Local', url: 'http://localhost:3000/', loading: false }],
   activeTabId: 1,
 };
-const NOTHING: CookieImportState = { supported: true, unsupported: '', sites: [] };
-
-const render = (cookies: CookieImportState) =>
+const render = (cookies: Omit<BrowserCookieState, 'retention'>) =>
   renderToStaticMarkup(
     <BrowserNavbar
+      sessionId="session-1"
       state={PAGE}
-      cookies={cookies}
+      cookies={{ ...cookies, retention: 'shared' }}
       onNavigate={() => undefined}
       onGo={() => undefined}
-      onCookieState={() => undefined}
       historyEnabled={null}
       onHistory={() => undefined}
     />
@@ -140,7 +159,7 @@ const render = (cookies: CookieImportState) =>
 
 describe('the standing cookie indicator', () => {
   it('is not drawn when the jar holds nothing of the user', () => {
-    expect(render(NOTHING)).not.toContain('chat-browser-cookies-indicator');
+    expect(render(COOKIES)).not.toContain('chat-browser-cookies-indicator');
   });
 
   /**

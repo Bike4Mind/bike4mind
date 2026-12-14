@@ -15,6 +15,8 @@ const {
   mockClassifyOperation,
   mockRecordCircuitBreakerRejection,
   mockFlushBreakerMetrics,
+  mockIsIntegrationAuditName,
+  mockAuditCreate,
 } = vi.hoisted(() => ({
   mockIsMcpServerAvailable: vi.fn(),
   mockLocalMcpHandler: vi.fn(),
@@ -22,6 +24,8 @@ const {
   mockClassifyOperation: vi.fn(),
   mockRecordCircuitBreakerRejection: vi.fn(),
   mockFlushBreakerMetrics: vi.fn(),
+  mockIsIntegrationAuditName: vi.fn(),
+  mockAuditCreate: vi.fn(),
 }));
 
 vi.mock('../services/integrationCircuitBreaker', () => ({
@@ -53,8 +57,8 @@ vi.mock('@bike4mind/database/models/infra/ops/RateLimitSnapshotModel', () => ({
 }));
 
 vi.mock('@bike4mind/database/models/infra/integrations/IntegrationAuditLogModel', () => ({
-  // invokeMcpHandler builds AUDITABLE_INTEGRATIONS from this at module load.
-  INTEGRATION_AUDIT_INTEGRATION_NAMES: ['github', 'atlassian', 'slack', 'linear', 'notion'],
+  isIntegrationAuditName: mockIsIntegrationAuditName,
+  registerIntegrationAuditNames: () => ({ invalid: 0, added: [] }),
 }));
 
 vi.mock('./cloudwatch', () => ({
@@ -64,10 +68,7 @@ vi.mock('./cloudwatch', () => ({
 
 vi.mock('../integrations/integrationAuditLogger', () => ({
   IntegrationAuditLogger: {
-    create: vi.fn().mockReturnValue({
-      success: vi.fn(),
-      failure: vi.fn(),
-    }),
+    create: mockAuditCreate,
   },
 }));
 
@@ -112,6 +113,34 @@ describe('invokeMcpHandler circuit breaker', () => {
     mockClassifyOperation.mockReturnValue('read');
     mockRecordCircuitBreakerRejection.mockResolvedValue(undefined);
     mockFlushBreakerMetrics.mockResolvedValue(undefined);
+    mockIsIntegrationAuditName.mockImplementation((value: unknown) =>
+      ['github', 'atlassian', 'slack', 'linear', 'notion'].includes(value as string)
+    );
+    mockAuditCreate.mockReturnValue({ success: vi.fn(), failure: vi.fn() });
+  });
+
+  describe('integration audit gate', () => {
+    const callTool = {
+      name: 'github',
+      envVariables: GITHUB_ENV,
+      action: 'callTool',
+      params: {},
+    } as unknown as Parameters<typeof invokeMcpHandler>[0];
+
+    it('audits a callTool whose server name the runtime registry accepts', async () => {
+      await invokeMcpHandler(callTool);
+
+      expect(mockIsIntegrationAuditName).toHaveBeenCalledWith('github');
+      expect(mockAuditCreate).toHaveBeenCalledWith(expect.objectContaining({ integrationName: 'github' }));
+    });
+
+    it('does not audit a callTool whose server name the registry rejects', async () => {
+      mockIsIntegrationAuditName.mockReturnValue(false);
+
+      await invokeMcpHandler(callTool);
+
+      expect(mockAuditCreate).not.toHaveBeenCalled();
+    });
   });
 
   describe('DB-backed circuit breaker (Layer 1)', () => {

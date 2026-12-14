@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { UNTRUSTED_NOTE } from './results';
-import type { Tool } from './tool';
+import { aliasName, type Tool } from './tool';
 
 export const MAX_DESCRIPTION_LENGTH = 600;
 export const DEFAULT_PAGE_SIZE = 20;
@@ -36,7 +36,7 @@ export function checkToolDesign(tool: Tool): string[] {
   const at = (msg: string) => v.push(`${tool.name}: ${msg}`);
 
   if (!NAME_RE.test(tool.name) && !NAME_EXCEPTIONS.has(tool.name)) at('name must be snake_case verb_noun');
-  for (const alias of tool.stdioAliases ?? []) {
+  for (const alias of (tool.stdioAliases ?? []).map(aliasName)) {
     if (!NAME_RE.test(alias)) at(`stdio alias ${alias} must be snake_case verb_noun`);
   }
   if (!tool.title?.trim()) at('title is required');

@@ -19,7 +19,7 @@ Use placeholders instead: `123456789012` for account ids, `example.com` for doma
 ## What is published
 
 - Everything under `docs/` is published unless it matches the `exclude` list in `docusaurus.config.ts`.
-- `features/` and `admin/` are shared with the in-app help corpus and are published too. A page meant only for the in-app help must be added to `exclude` in `docusaurus.config.ts`.
+- `features/`, `desktop/` and `admin/` are shared with the in-app help corpus and are published too. A page meant only for the in-app help must be added to `exclude` in `docusaurus.config.ts`.
 - A new top-level directory under `docs/` needs a deliberate decision: add it to `KNOWN_TOP_LEVEL` in `scripts/check-docs-content.mjs`, and to `exclude` if it is not for the public site. The guard fails otherwise.
 
 ## Page format
