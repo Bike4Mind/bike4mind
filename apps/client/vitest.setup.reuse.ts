@@ -96,6 +96,7 @@ function restoreGlobals() {
 restoreGlobals();
 
 let resetDocument: (() => void) | undefined;
+let clearStoreTimers: (() => void) | undefined;
 if (typeof window !== 'undefined') {
   const { cleanup, renderHook } = await import('@testing-library/react');
   // Registered here because vitest.setup.ts gets them from a side-effect import that node runs once
@@ -190,6 +191,22 @@ if (typeof window !== 'undefined') {
     }
   }
   scope[DRAINED_FRAMES] = latestFrame;
+
+  // Redux Toolkit's auto-batching (Recharts' store uses it) arms a 100ms fallback timer whose callback
+  // calls the bare global `cancelAnimationFrame`. Under reuse that timer can fire after the next file
+  // has moved the worker to the node environment, where the global is gone, and vitest fails the run
+  // on the uncaught ReferenceError. Cancelling it with its file is safe: the store is gone too.
+  const storeTimers = new Set<number>();
+  const nativeSetTimeout = globalThis.setTimeout;
+  globalThis.setTimeout = ((handler: TimerHandler, delay?: number, ...args: unknown[]) => {
+    const id = nativeSetTimeout(handler as () => void, delay, ...args);
+    if (delay === 100 && new Error().stack?.includes('/@reduxjs/toolkit/')) storeTimers.add(id);
+    return id;
+  }) as typeof setTimeout;
+  clearStoreTimers = () => {
+    for (const id of storeTimers) clearTimeout(id);
+    storeTimers.clear();
+  };
   afterEach(() => {
     cleanup();
   });
@@ -205,6 +222,8 @@ const { clearStringCache } = createRequire(import.meta.url)('recharts/lib/util/D
 // One hook, in this order: clearing cookies goes through URL, which a test may have stubbed.
 afterAll(() => {
   restoreGlobals();
+  // After the restore: a file that ends with fake timers installed would make clearTimeout a no-op on these real ids.
+  clearStoreTimers?.();
   resetDocument?.();
   clearStringCache();
 });
