@@ -4,6 +4,7 @@ import { parseRateLimitHeaders, resolveRetryAfterDelayMs } from '@bike4mind/comm
 import { Logger } from '@bike4mind/observability';
 import { Config } from '../../../utils/config';
 import { createOctokitLog } from '../octokitLog';
+import { createOctokitTimeoutFetch } from '../octokitTimeout';
 import type { GitHubTreeEntry } from './lakeFileFilter';
 
 /**
@@ -73,7 +74,7 @@ function appOctokit(config: GitHubLakeAppConfig): Octokit {
     },
     userAgent: USER_AGENT,
     log: octokitLog(),
-    request: { timeout: GITHUB_REQUEST_TIMEOUT_MS },
+    request: { fetch: createOctokitTimeoutFetch(GITHUB_REQUEST_TIMEOUT_MS) },
   });
 }
 
@@ -82,7 +83,7 @@ function tokenOctokit(token: string): Octokit {
     auth: token,
     userAgent: USER_AGENT,
     log: octokitLog(),
-    request: { timeout: GITHUB_REQUEST_TIMEOUT_MS },
+    request: { fetch: createOctokitTimeoutFetch(GITHUB_REQUEST_TIMEOUT_MS) },
   });
 }
 
