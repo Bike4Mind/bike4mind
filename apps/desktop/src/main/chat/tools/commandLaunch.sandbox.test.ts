@@ -47,7 +47,7 @@ describe('launchCommand with the sandbox routing', () => {
 
     expect(launch.sandboxed).toBe(true);
     expect(launch.executable).toBe('/usr/bin/sandbox-exec');
-    expect(sandboxCommand).toHaveBeenCalledWith('echo hi', ['/work'], ['/work/.env'], undefined);
+    expect(sandboxCommand).toHaveBeenCalledWith('echo hi', ['/work'], ['/work/.env'], undefined, undefined);
   });
 
   it('hands the proxy launch to the sandbox only for a call on the proxy route', async () => {
@@ -55,7 +55,14 @@ describe('launchCommand with the sandbox routing', () => {
     await launchCommand('gh pr view 1', ['/work'], [], '/work', { sandboxed: true, network });
     const { sandboxCommand } = await import('./sandbox');
 
-    expect(sandboxCommand).toHaveBeenLastCalledWith('gh pr view 1', ['/work'], [], network);
+    expect(sandboxCommand).toHaveBeenLastCalledWith('gh pr view 1', ['/work'], [], network, undefined);
+  });
+
+  it('tells the sandbox a call is a nix shell|develop|run call only when approval marked it', async () => {
+    await launchCommand('nix develop -c true', ['/work'], [], '/work', { sandboxed: true, nixDaemon: true });
+    const { sandboxCommand } = await import('./sandbox');
+
+    expect(sandboxCommand).toHaveBeenLastCalledWith('nix develop -c true', ['/work'], [], undefined, true);
   });
 
   it('launches plain bash for a command with no profile', async () => {

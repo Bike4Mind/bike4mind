@@ -63,16 +63,19 @@ import {
   networkNeed,
   networkReason,
   proxyDeferral,
+  rememberNixDaemonCall,
   rememberProxyRoute,
   rememberSandboxPlan,
   guardOffered,
   nestingReason,
+  nixDaemonCall,
   RAN_SANDBOXED_FIRST_NOTE,
   ranSandboxedFirstNote,
   requestsUnsandboxed,
   sandboxPlanFor,
   SANDBOX_DESCRIPTION,
   sandboxOffered,
+  takeNixDaemonCall,
   takeProxyRoute,
   takeSandboxPlan,
   type ProxyRoute,
@@ -760,9 +763,12 @@ export async function shellApproval(
     nesting: nesting !== null,
     engineOnly: agentCliOnly(scan, command),
   };
+  const nixDaemon = sandboxPlanFor(planned) === 'full' && nixDaemonCall(scan);
   rememberSandboxPlan(planKey, sandboxPlanFor(planned));
-  // Whether the sandbox settles what the scan could not follow.
-  const contained = sandboxed && !gitUnread(scan);
+  if (nixDaemon) rememberNixDaemonCall(planKey);
+  // Whether the sandbox settles what the scan could not follow. A call holding the Nix daemon socket is not: the
+  // daemon fetches over the network for it, and what it runs inherits the socket.
+  const contained = sandboxed && !gitUnread(scan) && !nixDaemon;
 
   // Recorded before the check, so a script written and run by this same command counts.
   for (const written of scan.writes) await recordSessionWrite(context, written);
@@ -874,6 +880,15 @@ export async function shellApproval(
       : []),
     ...(scan.outbound.length > 0
       ? [shellReason('outbound', `Can send data off this computer (${scan.outbound.join(', ')}).`)]
+      : []),
+    // Decided like any other call that can send data off this computer (the `outbound` reason above).
+    ...(nixDaemon
+      ? [
+          shellReason(
+            'outbound',
+            'This nix call can reach the Nix daemon, which can fetch from the network; programs it starts can too.'
+          ),
+        ]
       : []),
     ...(scan.commands.some(entry => entry.deletes)
       ? [shellReason('recursive-delete', 'Deletes files recursively or forcefully, which cannot be undone.')]
@@ -1461,6 +1476,7 @@ export const bashExecute: ToolDefinition = {
     const plan = takeSandboxPlan(planKey);
     // An agent CLI's `guard-engine` plan keeps its own state writable, which the full profile would not.
     const proxyRoute = takeProxyRoute(planKey);
+    const nixDaemon = takeNixDaemonCall(planKey) && plan === 'full';
     try {
       if (proxyRoute && plan === 'guard' && offered && context.sandboxNetwork) {
         const proxied = await runProxied(command, cwd, timeoutMs, context, context.sandboxNetwork, proxyRoute);
@@ -1478,7 +1494,7 @@ export const bashExecute: ToolDefinition = {
             },
           }
         : context;
-      const result = await runPlanned(command, cwd, timeoutMs, watched, plan, asked);
+      const result = await runPlanned(command, cwd, timeoutMs, watched, plan, asked, nixDaemon);
       // Asked to leave the sandbox but not allowed to yet: the model learns why it ran inside, and what to do next.
       if (!asked) return result;
       const denied = context.sessionId !== undefined && wasDeniedRecently(context.sessionId, command, cwd);
@@ -1518,10 +1534,12 @@ async function runPlanned(
   timeoutMs: number,
   context: ToolContext,
   plan: SandboxPlan,
-  unsandboxedRequested = false
+  unsandboxedRequested = false,
+  nixDaemon = false
 ): Promise<string> {
   const launch = await launchCommand(command, context.roots, context.protectedPaths ?? [], cwd, {
     sandboxed: plan === 'full',
+    ...(nixDaemon ? { nixDaemon: true } : {}),
     guarded: plan === 'guard' || plan === 'guard-engine',
     ...(plan === 'guard-engine' ? { engineState: true } : {}),
   });
