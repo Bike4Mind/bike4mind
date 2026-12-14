@@ -87,8 +87,7 @@ import {
   UNSANDBOXED_PROPERTIES,
   UNSANDBOXED_REASON_INPUT,
   withTilde,
-  gitRemoteNamesResolvable,
-  leadingCdPath,
+  type GitRemoteUrls,
 } from './sandboxRouting';
 import { installDecision, installLaunch } from './sandboxInstalls';
 import { watchDenials, type DenialWatch } from './sandboxDenials';
@@ -103,7 +102,7 @@ import {
   type SandboxNetworkAccess,
   type SandboxNetworkReport,
 } from './sandboxNetwork';
-import { readGitRemoteConfig, urlOnAllowlist, type GitRemoteConfig } from './sandboxHosts';
+import { gitRemoteUrlsFor } from './sandboxRemotes';
 import { shownPath, wslLocation } from '../../wsl/wslPath';
 import {
   MAX_TOOL_OUTPUT_CHARS,
@@ -768,8 +767,8 @@ export async function shellApproval(
   // Design 4.6 step 5. Changes no decision: approval below treats the call as routed outside, which is where it runs
   // whenever the proxy route is off, unavailable or fails.
   const remoteConfig =
-    needsNetwork && !signingRisk && nesting === null
-      ? await remoteConfigForCall(scan, command, startDirectory, context)
+    needsNetwork && !signingRisk && nesting === null && scan.commands.some(entry => entry.gitFolder !== undefined)
+      ? await remoteUrlsForCall(scan, context)
       : undefined;
   const networkProxyable =
     needsNetwork && !signingRisk && nesting === null && networkNeed(scan, remoteConfig) === 'proxyable';
@@ -1771,22 +1770,10 @@ export async function mainCheckoutOf(directory: string): Promise<string | null> 
 }
 
 /**
- * The project's git remotes for classifying a call that names a remote (design 4.5), read in the call's folder or in
- * the folder of one literal leading `cd`. Undefined when the call has no git part, a part could move the folder or
- * remote, the allowlist or the config cannot be read, or the app has no proxy: the call keeps its route.
+ * The URLs git will use for the remotes a call's git parts name (design 4.5); undefined when the allowlist cannot be
+ * read, so those parts keep their route.
  */
-async function remoteConfigForCall(
-  scan: ShellScan,
-  command: string,
-  startDirectory: string,
-  context: ToolContext
-): Promise<GitRemoteConfig | undefined> {
-  if (!scan.commands.some(entry => /^\s*(\S*\/)?git\s/.test(entry.text))) return undefined;
-  const cdPath = leadingCdPath(command);
-  if (!gitRemoteNamesResolvable(scan, cdPath !== null)) return undefined;
-  const folder = cdPath === null ? startDirectory : resolve(startDirectory, cdPath);
-  const allowed = await context.sandboxNetwork?.allowedHosts?.(context.projectDirectory ?? folder);
-  if (!allowed) return undefined;
-  const config = await readGitRemoteConfig(folder);
-  return config ? { ...config, allowsUrl: urlOnAllowlist(allowed) } : undefined;
+async function remoteUrlsForCall(scan: ShellScan, context: ToolContext): Promise<GitRemoteUrls | undefined> {
+  const allowed = await context.sandboxNetwork?.allowedHosts?.(context.projectDirectory ?? context.roots[0] ?? '');
+  return allowed ? gitRemoteUrlsFor(scan, allowed) : undefined;
 }

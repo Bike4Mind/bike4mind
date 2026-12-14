@@ -123,6 +123,11 @@ export interface ShellCommand {
    * sets turns it on. Auto and Full require fresh consent (shellTools.ts `signingRisk`).
    */
   gitSigningRisk?: true;
+  /**
+   * For a plain `git` part: the folder it runs in after the script's directory changes and any `-C`. Absent when the
+   * scan cannot place it (a lost directory change, `--git-dir`, a variable) or the part has a wrapper or assignment.
+   */
+  gitFolder?: string;
   /** This part deletes recursively or forcefully (`rm -r`/`-f`, `find -delete`, `find -exec rm {}`). */
   deletes?: true;
   /** For a deleting part: the paths it names and the folder it runs in, so a delete is placed on its own. */
@@ -10085,6 +10090,12 @@ export async function scanShell(
           ? { opaqueRead: true as const }
           : {}),
         ...(trailing ? { unread: true as const } : {}),
+        ...(() => {
+          if (name !== 'git' || wrapperWords.length > 0 || assignments.length > 0) return {};
+          const calls = gitCalls(wrappedRest, scope());
+          const folder = calls.length === 1 ? gitFolder(calls[0] as GitWord[]) : null;
+          return folder === null ? {} : { gitFolder: folder };
+        })(),
       };
       commands.push(entry);
       if (runsOpaqueScript(name, wrappedRest)) actingScripts.add(entry);
