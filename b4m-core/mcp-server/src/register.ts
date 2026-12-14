@@ -14,6 +14,7 @@ import { chatTools } from './toolsets/chat';
 import { generateTools } from './toolsets/generate';
 import { liveArtifactPrompts, liveArtifactResources, liveArtifactTools } from './toolsets/liveArtifacts';
 import { notebookPrompts, notebookResources, notebookTools } from './toolsets/notebooks';
+import { searchFetchTools } from './toolsets/searchFetch';
 import { skillTools } from './toolsets/skills';
 import { artifactWriteTools } from './toolsets/artifactsWrite';
 import { createTools } from './toolsets/create';
@@ -33,6 +34,7 @@ export const ALL_TOOLS: readonly Tool[] = [
   ...lakeTools,
   ...liveArtifactTools,
   ...notebookTools,
+  ...searchFetchTools,
   ...skillTools,
   ...artifactWriteTools,
   ...createTools,

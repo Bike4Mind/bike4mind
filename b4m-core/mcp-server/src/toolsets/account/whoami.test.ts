@@ -52,6 +52,7 @@ const call = async (ctx: ToolContext) => {
 };
 
 const HIDDEN_TOOLS = [
+  { name: 'fetch', toolset: 'search_fetch', scope: 'notebooks:read' },
   { name: 'generate_image', toolset: 'generate', scope: 'ai:generate' },
   { name: 'get_artifact', toolset: 'notebooks', scope: 'notebooks:read' },
   { name: 'get_live_artifact', toolset: 'live_artifacts', scope: 'artifacts:publish' },
@@ -65,6 +66,7 @@ const HIDDEN_TOOLS = [
   { name: 'publish_live_artifact', toolset: 'live_artifacts', scope: 'artifacts:publish' },
   { name: 'read_notebook', toolset: 'notebooks', scope: 'notebooks:read' },
   { name: 'reply_to_live_artifact_comment', toolset: 'live_artifacts', scope: 'artifacts:publish' },
+  { name: 'search', toolset: 'search_fetch', scope: 'notebooks:read' },
   { name: 'search_lakes', toolset: 'lakes', scope: 'datalake:query' },
   { name: 'search_notebooks', toolset: 'notebooks', scope: 'notebooks:read' },
   { name: 'send_message', toolset: 'chat', scope: 'ai:chat' },
