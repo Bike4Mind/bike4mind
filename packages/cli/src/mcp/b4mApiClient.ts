@@ -1,14 +1,12 @@
 import { isAxiosError } from 'axios';
 import { z } from 'zod';
 import { B4mApiError, createClient, parseRetryAfterSeconds, type B4mClient, type JsonBody } from '@bike4mind/sdk';
+import { buildGuardedUrl } from '@bike4mind/mcp-server';
 import { ApiClient, NotAuthenticatedError } from '../auth/ApiClient.js';
 import { isProviderKeyFailure } from '../auth/providerKeyFailure.js';
 import type { ConfigStore } from '../storage/ConfigStore.js';
 import {
   type ArtifactResource,
-  CreateImageJobResponseSchema,
-  ImageJobSchema,
-  type PublicImageJob,
   generatedAudioResponseSchema,
   type GeneratedAudioResponse,
   type BatchPresignedUrlRequestInputType,
@@ -19,22 +17,14 @@ import {
   supportedVoiceGenerationVendor,
   SLUG_OWNED_BY_OTHER,
   type ChatHistoryItemType,
-  type CommentPolicy,
   type GeneratedFile,
   type PromptBatchQueryType,
-  type PublishResult,
-  type PublishScopeTier,
-  type PublishVisibility,
   type QuestOutcomeErrorCode,
   type SessionDeleteResponse,
   type TTSRequest,
-  type UploadUrlRequest,
-  type UploadUrlResponse,
 } from '@bike4mind/common';
 
 export const NOTEBOOK_ID_PATTERN = /^[a-f0-9]{24}$/i;
-
-const STOP_REPLY_TIMEOUT_MS = 10 * 1000;
 
 /** Only the route is known here: the solver roster and limits are fetched at runtime. */
 const SOLVER_ROUTE = '/api/premium-optihashi/quantum/solve';
@@ -156,18 +146,6 @@ interface ListEnvelope<T> {
   total?: number;
 }
 
-/** The `wait: false` chat ACK: the turn is queued, its outcome arrives on the quest poll. */
-export interface ChatAckResponse {
-  id: string;
-  status: string;
-  // The requested model; the quest poll carries no model field.
-  model?: string;
-  // The notebook the turn was recorded in. An API-key caller that sent no `sessionId` (and any
-  // caller sending `newConversation: true`) gets a freshly created notebook's id here.
-  sessionId?: string;
-  [key: string]: unknown;
-}
-
 export interface QuestResponse {
   id: string;
   status: string;
@@ -192,22 +170,6 @@ export interface QuestResponse {
 
 export type RawCitable = z.infer<typeof CitableSourceSchema> & { [key: string]: unknown };
 
-/** One matching session from POST /api/sessions/semantic-search (`scores` entries). */
-export interface SessionScore {
-  sessionId: string;
-  sessionName?: string;
-  maxSimilarity: number;
-  matchingMessages: number;
-  [key: string]: unknown;
-}
-
-interface SemanticSearchResponse {
-  sessionIds: string[];
-  count: number;
-  scores?: SessionScore[];
-  [key: string]: unknown;
-}
-
 export interface RawFile {
   id: string;
   fileName?: string;
@@ -221,29 +183,6 @@ export interface SoundEffectArgs {
   durationSeconds?: number;
   promptInfluence?: number;
   format?: string;
-}
-
-/** A data lake as returned by GET /api/v1/data-lakes (`DataLakeResource`, snake_case). */
-export interface RawDataLake {
-  id: string;
-  name: string;
-  slug: string;
-  datalake_tag?: string;
-  description?: string | null;
-  built_in?: boolean;
-  status?: string;
-  file_count?: number;
-  can_manage?: boolean;
-  access_reason?: string;
-  is_followed?: boolean;
-  [key: string]: unknown;
-}
-
-/** Arguments for POST /api/v1/image-jobs (always `mode: 'generate'`, one image); a subset of `CreateImageJobBody`. */
-export interface GenerateImageArgs {
-  prompt: string;
-  model: string;
-  size?: string;
 }
 
 export interface RawProject {
@@ -296,17 +235,6 @@ export interface CreatedArtifact {
   createdAt: string;
 }
 
-/** Where an artifact is already published, from GET /api/publish/artifacts?sourceArtifactId. */
-export interface ExistingPublication {
-  publicId: string;
-  tier: PublishScopeTier;
-  scopeId: string;
-  slug: string;
-  visibility: PublishVisibility;
-  description?: string;
-  commentPolicy?: CommentPolicy;
-}
-
 /**
  * A Briefcase prompt. Catalog entries are metadata only; `promptText` ships only
  * on the by-id fetch. Name/description are picked from the stored
@@ -350,25 +278,21 @@ export class B4mApiClient {
     this.sdk = createClient({ baseUrl: baseURL, fetch: this.client.fetch });
   }
 
+  /** An absolute URL for one id-bearing route; refuses an empty, dot or slash-bearing id instead of encoding it. */
+  private path(template: string, id: string): string {
+    return buildGuardedUrl(this.baseURL, template, { id });
+  }
+
+  /** A fetch that carries this client's credentials (API key, or the stored login with refresh). */
+  get authorizedFetch(): typeof fetch {
+    return this.client.fetch as typeof fetch;
+  }
+
   private toList<T>(result: T[] | ListEnvelope<T>): { data: T[]; hasMore: boolean } {
     if (Array.isArray(result)) {
       return { data: result, hasMore: false };
     }
     return { data: result.data ?? [], hasMore: result.hasMore ?? false };
-  }
-
-  async listNotebooks(args: {
-    search?: string;
-    limit: number;
-    page?: number;
-  }): Promise<{ data: RawNotebook[]; hasMore: boolean }> {
-    const result = await this.client.get<RawNotebook[] | ListEnvelope<RawNotebook>>('/api/sessions', {
-      params: {
-        ...(args.search ? { search: args.search } : {}),
-        pagination: { page: args.page ?? 1, limit: args.limit },
-      },
-    });
-    return this.toList(result);
   }
 
   async getNotebook(notebookId: string): Promise<RawNotebook> {
@@ -396,22 +320,6 @@ export class B4mApiClient {
 
   async deleteNotebook(notebookId: string): Promise<SessionDeleteResponse> {
     return this.sdk.call('deleteSession', { params: { id: writableNotebookId(notebookId) }, redirect: 'manual' });
-  }
-
-  /** GET /api/v1/data-lakes is cursor-paginated (`{ data, next_cursor }` body), so `toList` does not apply. */
-  async listDataLakes(args: {
-    limit: number;
-    cursor?: string;
-    public_lakes?: 'all' | 'followed';
-  }): Promise<{ data: RawDataLake[]; nextCursor: string | null }> {
-    const result = await this.sdk.call('listDataLakes', {
-      query: {
-        limit: args.limit,
-        ...(args.cursor ? { cursor: args.cursor } : {}),
-        ...(args.public_lakes ? { public_lakes: args.public_lakes } : {}),
-      },
-    });
-    return { data: result.data ?? [], nextCursor: result.next_cursor ?? null };
   }
 
   /** GET /api/v1/public-data-lakes: the public catalog, cursor-paginated. */
@@ -518,51 +426,6 @@ export class B4mApiClient {
     return this.sdk.call('invokeFunction', { params: { id }, body: { input }, redirect: 'manual' });
   }
 
-  async sendChat(args: {
-    notebookId?: string;
-    message: string;
-    model?: string;
-    systemPrompt?: string;
-  }): Promise<ChatAckResponse> {
-    const body: JsonBody<'sendChatMessage'> = {
-      // No notebookId means "start a fresh conversation": without newConversation a JWT caller
-      // would post into the user's last-opened notebook (the very context bleed this endpoint was
-      // fixed to remove for API keys). The new notebook's id comes back in the response.
-      ...(args.notebookId ? { sessionId: args.notebookId } : { newConversation: true }),
-      message: args.message,
-      ...(args.model ? { model: args.model } : {}),
-      ...(args.systemPrompt ? { systemPrompt: args.systemPrompt } : {}),
-      // Queue the turn and poll its quest rather than hold one request open for the whole
-      // completion, so the tool can report progress and honour cancellation while it waits.
-      wait: false,
-    };
-    return this.sdk.call('sendChatMessage', { body });
-  }
-
-  async getQuest(questId: string): Promise<QuestResponse> {
-    // The spec types `promptMeta` as an open record; QuestResponse narrows the citables the tools read.
-    return (await this.sdk.call('getQuest', { params: { id: questId } })) as QuestResponse;
-  }
-
-  /** Stop one generating turn. A server that predates `questId` stops the notebook's latest turn. */
-  async stopReply(notebookId: string, questId: string): Promise<unknown> {
-    // Sent while the MCP client's cancel is in flight, so it gets a short bound, not the 10-minute default.
-    return this.client.post(
-      `/api/sessions/${writableNotebookId(notebookId)}/chat/stop-reply`,
-      { questId },
-      { timeout: STOP_REPLY_TIMEOUT_MS }
-    );
-  }
-
-  async searchKnowledgeBase(args: { query: string; limit: number; minSimilarity?: number }): Promise<SessionScore[]> {
-    const result = await this.client.post<SemanticSearchResponse>('/api/sessions/semantic-search', {
-      query: args.query,
-      topK: args.limit,
-      ...(args.minSimilarity !== undefined ? { minSimilarity: args.minSimilarity } : {}),
-    });
-    return result.scores ?? [];
-  }
-
   async listFiles(args: {
     search?: string;
     limit: number;
@@ -578,7 +441,7 @@ export class B4mApiClient {
   }
 
   async getFile(fileId: string): Promise<RawFile> {
-    return this.client.get<RawFile>(`/api/files/${encodeURIComponent(fileId)}`);
+    return this.client.get<RawFile>(this.path('/api/files/{id}', fileId));
   }
 
   async requestFileUpload(file: BatchPresignedUrlRequestInputType['files'][number]): Promise<{
@@ -605,11 +468,11 @@ export class B4mApiClient {
   }
 
   async deleteFile(fileId: string): Promise<void> {
-    await this.client.delete(`/api/files/${encodeURIComponent(fileId)}`);
+    await this.client.delete(this.path('/api/files/{id}', fileId));
   }
 
   async attachFileToProject(fileId: string, projectId: string): Promise<void> {
-    await this.client.post(`/api/projects/${encodeURIComponent(projectId)}/files`, { fileIds: [fileId] });
+    await this.client.post(this.path('/api/projects/{id}/files', projectId), { fileIds: [fileId] });
   }
 
   /** Generate a sound effect. The SDK requests base64 and rebuilds an old server's raw-bytes answer. */
@@ -640,30 +503,6 @@ export class B4mApiClient {
     };
   }
 
-  /** Start one image job. `idempotencyKey` makes a retried submit return the same job, not a second bill. */
-  async createImageJob(args: GenerateImageArgs, idempotencyKey: string): Promise<PublicImageJob> {
-    const body = {
-      model: args.model,
-      mode: 'generate',
-      prompt: args.prompt,
-      count: 1,
-      ...(args.size ? { size: args.size } : {}),
-    } as JsonBody<'createImageJob'>;
-    const response = await this.sdk.call('createImageJob', { body, headers: { 'Idempotency-Key': idempotencyKey } });
-    const [job] = CreateImageJobResponseSchema.parse(response).data;
-    if (!job) throw new Error('the server accepted the image request but returned no job');
-    return job;
-  }
-
-  async getImageJob(jobId: string): Promise<PublicImageJob> {
-    return ImageJobSchema.parse(await this.sdk.call('getImageJob', { params: { id: jobId } }));
-  }
-
-  /** Ask the server to cancel a job. A running job refuses (409) and finishes, so callers treat this as best effort. */
-  async cancelImageJob(jobId: string): Promise<PublicImageJob> {
-    return ImageJobSchema.parse(await this.sdk.call('cancelImageJob', { params: { id: jobId } }));
-  }
-
   async listProjects(args: {
     search?: string;
     limit: number;
@@ -679,7 +518,7 @@ export class B4mApiClient {
   }
 
   async getProject(projectId: string): Promise<RawProject> {
-    return this.client.get<RawProject>(`/api/projects/${encodeURIComponent(projectId)}`);
+    return this.client.get<RawProject>(this.path('/api/projects/{id}', projectId));
   }
 
   async createProject(args: {
@@ -730,7 +569,7 @@ export class B4mApiClient {
   async getArtifact(artifactId: string): Promise<ArtifactWithContent> {
     // The route tests `req.query.includeContent === 'true'` as a string, and omits
     // content entirely otherwise, so send the literal string.
-    return this.client.get<ArtifactWithContent>(`/api/artifacts/${encodeURIComponent(artifactId)}`, {
+    return this.client.get<ArtifactWithContent>(this.path('/api/artifacts/{id}', artifactId), {
       params: { includeContent: 'true' },
     });
   }
@@ -760,46 +599,6 @@ export class B4mApiClient {
   }
 
   /**
-   * The caller's own most recent publication of an artifact, or null. The route is
-   * owner-scoped for `sourceArtifactId`, so another user's page never matches.
-   */
-  async findPublishedArtifact(artifactId: string): Promise<ExistingPublication | null> {
-    const result = await this.client.get<{ artifacts?: ExistingPublication[] }>('/api/publish/artifacts', {
-      params: { sourceArtifactId: artifactId, limit: 1 },
-    });
-    return result.artifacts?.[0] ?? null;
-  }
-
-  /** POST /api/publish/artifact/upload-url: opens a publish draft and mints one upload URL per file. */
-  async requestPublishUpload(request: UploadUrlRequest): Promise<UploadUrlResponse> {
-    return this.client.post<UploadUrlResponse>('/api/publish/artifact/upload-url', request);
-  }
-
-  /**
-   * PUT one draft file to the URL upload-url minted. Plain fetch, never the app
-   * client: that client injects auth headers, which break an S3 presigned
-   * signature. Self-host mints a relative proxy URL, so resolve against baseURL,
-   * and sends its upload token in the `headers` the entry came with.
-   */
-  async uploadPublishDraftFile(
-    upload: Pick<UploadUrlResponse['uploadUrls'][number], 'url' | 'headers'>,
-    body: string,
-    mimeType: string
-  ): Promise<void> {
-    const res = await fetch(new URL(upload.url, this.baseURL), {
-      method: 'PUT',
-      headers: { ...upload.headers, 'Content-Type': mimeType },
-      body,
-    });
-    if (!res.ok) throw new Error(`publish upload failed (${res.status})`);
-  }
-
-  /** POST /api/publish/artifact/finalize: validates the uploaded draft and makes it live. */
-  async finalizePublish(draftId: string): Promise<PublishResult> {
-    return this.client.post<PublishResult>('/api/publish/artifact/finalize', { draftId });
-  }
-
-  /**
    * POST /api/briefcase/catalog: a key -> prompts map, one entry per query key.
    *
    * The route runs csrfProtection, which exempts API-key requests but rejects a
@@ -820,7 +619,7 @@ export class B4mApiClient {
 
   async getBriefcasePrompt(promptId: string): Promise<RawBriefcasePrompt> {
     const result = await this.client.get<{ prompt: RawBriefcasePrompt }>(
-      `/api/briefcase/prompts/${encodeURIComponent(promptId)}`
+      this.path('/api/briefcase/prompts/{id}', promptId)
     );
     return result.prompt;
   }

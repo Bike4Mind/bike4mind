@@ -2187,6 +2187,9 @@ importers:
       '@bike4mind/mcp':
         specifier: workspace:*
         version: link:../../b4m-core/mcp
+      '@bike4mind/mcp-server':
+        specifier: workspace:*
+        version: link:../../b4m-core/mcp-server
       '@bike4mind/model-host':
         specifier: workspace:*
         version: link:../model-host

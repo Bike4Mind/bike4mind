@@ -43,10 +43,18 @@ export const searchNotebooks = defineTool({
     `${UNTRUSTED_NOTE}`,
   toolset: 'notebooks',
   scope: 'notebooks:read',
+  // listSessions and searchSessions accept notebooks:write too.
+  stdioAlternateScopes: ['notebooks:write'],
   // Not idempotent: each search with a query bills credits.
   annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: false, openWorldHint: false },
   inputSchema: {
     query: z.string().trim().max(500).optional().describe('What to look for. Omit to list recent notebooks.'),
+    min_similarity: z
+      .number()
+      .min(0)
+      .max(1)
+      .optional()
+      .describe('With query: the lowest similarity a message needs to match. Default 0.3.'),
     ...paginationInput,
   },
   outputSchema: envelope(
@@ -56,8 +64,33 @@ export const searchNotebooks = defineTool({
       partial: z.boolean().optional().describe('True when some messages were too new to be searched.'),
     })
   ),
-  stdioAliases: ['list_notebooks', 'search_knowledge_base'],
-  async handler({ query, limit, cursor }, ctx) {
+  stdioAliases: [
+    {
+      name: 'list_notebooks',
+      inputSchema: {
+        search: z.string().optional().describe('No longer supported; use search_notebooks with query.'),
+        limit: z.number().int().min(1).max(100).default(25),
+        page: z.number().int().min(1).default(1).describe('Only 1; page on with search_notebooks and cursor.'),
+      },
+      // The old name filter was free, a query here spends credits, so `search` is refused rather than remapped.
+      mapArgs: ({ search, limit, page }) => {
+        if (search) throw new Error('search is no longer supported: use search_notebooks with query (spends credits).');
+        if (page !== 1) throw new Error('page is no longer supported: use search_notebooks with next_cursor.');
+        return { limit };
+      },
+    },
+    {
+      name: 'search_knowledge_base',
+      inputSchema: {
+        query: z.string().describe('The search query'),
+        limit: z.number().int().min(1).max(100).default(10),
+        minSimilarity: z.number().min(0).max(1).optional().describe('Minimum cosine similarity threshold'),
+      },
+      mapArgs: ({ query, limit, minSimilarity }) => ({ query, limit, min_similarity: minSimilarity }),
+    },
+  ],
+  async handler({ query, min_similarity, limit, cursor }, ctx) {
+    if (!query && min_similarity !== undefined) return fail('min_similarity applies to a search: pass query too.');
     if (!query) {
       const res = await ctx.transport.call('listSessions', { query: { limit, cursor } });
       if (res.status === 422) return fail(CURSOR_HINT);
@@ -79,7 +112,9 @@ export const searchNotebooks = defineTool({
       return fail(
         'A search with a query returns one page and takes no cursor. Omit cursor, or omit query to page the list.'
       );
-    const res = await ctx.transport.call('searchSessions', { body: { query, topK: limit } });
+    const res = await ctx.transport.call('searchSessions', {
+      body: { query, topK: limit, ...(min_similarity !== undefined ? { minSimilarity: min_similarity } : {}) },
+    });
     if (res.status !== 200)
       return fail(searchFailure(res.status, (res.json ?? {}) as { errorCode?: unknown; error?: unknown }));
     const body = (res.json ?? {}) as { sessionIds?: unknown[]; scores?: UpstreamScore[]; partial?: unknown };

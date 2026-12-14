@@ -267,12 +267,18 @@ const argv = await yargs(hideBin(process.argv))
               type: 'string',
               description: 'Bike4Mind API URL (overrides B4M_API_URL and the configured backend)',
             })
+            .option('toolsets', {
+              type: 'string',
+              description:
+                "Comma-separated toolsets to serve (e.g. notebooks,lakes), or all; default is the default set. The CLI's own tools come only with a set that covers the default. Unknown ids fail",
+            })
             .option('token', {
               type: 'string',
               description:
                 'Bearer token required by --http mode (overrides B4M_MCP_TOKEN; generated and printed when unset). Visible in process listings; prefer B4M_MCP_TOKEN',
             })
             .example('b4m mcp serve', 'Serve over stdio for Claude Desktop and other local clients')
+            .example('b4m mcp serve --toolsets all', 'Serve every toolset, including ones off by default')
             .example('b4m mcp serve --local', 'Serve only the local model tools, without a backend')
             .example('b4m mcp serve --http --port 7000', 'Serve over streamable HTTP on port 7000');
         },

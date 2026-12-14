@@ -20,6 +20,7 @@ vi.mock('../auth/ApiClient', () => ({
 
 import { B4mApiClient, type BobAgentRun } from './b4mApiClient';
 import { buildMcpServer } from './server';
+import { surfaceFor } from '../test-utils/mcpSurface';
 import { TOOL_META, TOOL_NAMES, registerTools, bobReadSite, bobCompareSites } from './tools';
 
 const BASE = 'http://localhost:3000';
@@ -141,7 +142,7 @@ describe('Bob tool catalog', () => {
   it('declares the seven Bob tools with their scopes', () => {
     const bob = TOOL_META.filter(t => t.name in BOB_TOOLS);
     expect(Object.fromEntries(bob.map(t => [t.name, t.scope]))).toEqual(BOB_TOOLS);
-    expect(TOOL_NAMES).toHaveLength(44);
+    expect(TOOL_NAMES).toHaveLength(38);
   });
 
   it.each(['bob_read_site', 'bob_compare_sites'])("%s says it spends the owner's credits and publishes", name => {
@@ -158,15 +159,15 @@ describe('Bob tool catalog', () => {
     expect(recheck).toContain('adds the reading to the existing report');
   });
 
-  it('lists all twenty-seven tools over MCP', async () => {
-    const server = buildMcpServer({ baseURL: BASE, apiKey: 'b4m_live_key', version: '0.0.0' });
+  it('lists every CLI tool over MCP', async () => {
+    const server = buildMcpServer({ baseURL: BASE, apiKey: 'b4m_live_key', version: '0.0.0' }, surfaceFor());
     const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
     const mcp = new Client({ name: 'test-client', version: '0.0.0' });
     await Promise.all([server.connect(serverTransport), mcp.connect(clientTransport)]);
 
     const { tools: listed } = await mcp.listTools();
 
-    expect(listed.map(t => t.name)).toEqual(TOOL_NAMES);
+    expect(listed.map(t => t.name).filter(n => TOOL_NAMES.includes(n))).toEqual(TOOL_NAMES);
     expect(listed.filter(t => t.name in BOB_TOOLS)).toHaveLength(7);
   });
 

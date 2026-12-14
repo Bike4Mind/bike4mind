@@ -86,31 +86,3 @@ describe('lake follow tools', () => {
     expect(text(result)).toContain(`recommended scope: ${scope}`);
   });
 });
-
-describe('list_lakes access labels', () => {
-  it('carries accessReason, and isFollowed only when the API sends it', async () => {
-    const listDataLakes = vi.fn().mockResolvedValue({
-      data: [
-        { id: 'a', name: 'A', slug: 'a', access_reason: 'followed', is_followed: true },
-        { id: 'b', name: 'B', slug: 'b', access_reason: 'owner' },
-      ],
-      nextCursor: null,
-    });
-    const lakes = out(await collect(mockClient({ listDataLakes })).call('list_lakes', { limit: 25 })).lakes as Record<
-      string,
-      unknown
-    >[];
-    expect(lakes[0]).toMatchObject({ accessReason: 'followed', isFollowed: true });
-    expect(lakes[1]).toMatchObject({ accessReason: 'owner' });
-    expect(lakes[1]).not.toHaveProperty('isFollowed');
-  });
-
-  it('passes public_lakes through to the API client, and leaves it unset by default', async () => {
-    const listDataLakes = vi.fn().mockResolvedValue({ data: [], nextCursor: null });
-    const tools = collect(mockClient({ listDataLakes }));
-    await tools.call('list_lakes', { limit: 25, public_lakes: 'followed' });
-    expect(listDataLakes).toHaveBeenLastCalledWith(expect.objectContaining({ public_lakes: 'followed' }));
-    await tools.call('list_lakes', { limit: 25 });
-    expect(listDataLakes.mock.calls[listDataLakes.mock.calls.length - 1]?.[0]).not.toHaveProperty('public_lakes');
-  });
-});
