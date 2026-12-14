@@ -18,13 +18,6 @@ last_reviewed: 2026-01-19
 
 This guide is for developers and fork customers who build and run the Bike4Mind open core themselves. To use the hosted app instead, start with the [Quickstart](../../getting-started/index.md).
 
-## What You'll Learn
-
-- How to set up your Bike4Mind development environment
-- Basic concepts and terminology
-- Your first AI agent interaction
-- Key features overview
-
 ## Prerequisites
 
 Before you begin, make sure you have:
@@ -120,30 +113,6 @@ Once all services are running, open [http://localhost:3000](http://localhost:300
 ## Verify Your Setup
 
 Double-check your local tooling before starting: `node -v` (24.x), `pnpm -v` (10.x+), `aws --version` (2.x), and `aws sts get-caller-identity` to confirm your AWS profile works.
-
-## Core Concepts
-
-### AI Agents
-Autonomous AI entities that can perform complex tasks by breaking them down into manageable steps.
-
-### Quest System
-Advanced task planning system that helps agents understand and execute multi-step workflows.
-
-### Knowledge Engine
-RAG-powered system that allows AI agents to access and reason about your documents and data.
-
-### Artifacts
-Reusable components, code snippets, documents, and visualizations created by AI agents.
-
-## Your First Agent
-
-Once you have Bike4Mind running:
-
-1. **Navigate to the Agents section**
-2. **Click "Create New Agent"**
-3. **Choose a template** (e.g., "Research Assistant")
-4. **Configure the agent's capabilities**
-5. **Start your first conversation**
 
 ## Next Steps
 

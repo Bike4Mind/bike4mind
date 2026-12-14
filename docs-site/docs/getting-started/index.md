@@ -17,7 +17,7 @@ This page takes you from nothing to your first chat in the Bike4Mind web app. Yo
 1. Open [app.bike4mind.com](https://app.bike4mind.com).
 2. Enter your email address and select **Continue**. Sign-in is passwordless: Bike4Mind emails you a one-time code. You can also continue with **Google**, **GitHub**, or **Okta**.
 3. On the **Check your email** screen, enter the code and select **Verify Code**.
-4. If this email has no account yet, you see **Finish creating your account**. Choose a username, check both boxes (the Terms of Service and Acceptable Use Policy, and that you are 18 or older), and select **Create account**.
+4. If this email has no account yet, you see **Finish creating your account**. Choose a username, check both boxes (the Terms of Service and Acceptable Use Policy, and that you are 18 or older), and select **Create account**. If sign-ups are closed, you see "Sign-ups are invite-only right now. Join the waitlist to request an invite." with a **Join the waitlist** action instead.
 
 If no code arrives, check your spam folder or select **Resend code**.
 
@@ -29,7 +29,7 @@ Type in the message box (**Type your message here...**), then select the send bu
 
 ## 3. Pick a model
 
-Select the **AI Settings** button. It shows the name of the model the chat uses. In the window that opens, search or browse the models and select one.
+Select the **AI Settings** button. It shows the name of the model the chat uses; in a compact layout, hover over it to see the name in its tooltip. In the window that opens, search or browse the models and select one.
 
 ## 4. Attach a file
 
