@@ -643,6 +643,18 @@ export class PermissionRuleSet {
     return shell.commands.map(command => allows.find(rule => this.coversCommand(rule, command)) ?? null);
   }
 
+  /**
+   * An allow rule for the whole tool (`Bash(*)`) when no deny or ask rule names the call. Unlike `evaluate`,
+   * which keeps it off an opaque command, this is not a verdict: the kernel lets it settle only the effects
+   * `COVER` marks `wholeTool` (decide.ts).
+   */
+  wholeToolAllow(subject: PermissionSubject): CompiledRule | null {
+    if (subject.mcp || this.unresolvedProtected().length > 0) return null;
+    const rules = this.byTool.get(subject.tool) ?? [];
+    if (rules.some(rule => rule.list !== 'allow' && this.touches(rule, subject))) return null;
+    return rules.find(rule => rule.list === 'allow' && rule.matcher.kind === 'any') ?? null;
+  }
+
   /** allow: EVERY part of the call is covered, and no floor applies. The first covering rule, for the report. */
   private allowing(rules: readonly CompiledRule[], subject: PermissionSubject): CompiledRule | null {
     if (rules.length === 0) return null;

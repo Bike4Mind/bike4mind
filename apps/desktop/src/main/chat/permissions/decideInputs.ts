@@ -15,6 +15,7 @@ const FULL_STOP_EFFECTS: Partial<Record<ApprovalReasonCode, Effect>> = {
   'sandbox-escape': 'escape',
   unreadable: 'unverifiable',
   unfollowable: 'unverifiable',
+  'unread-write': 'unread-write',
   'git-unlisted': 'unverifiable',
 };
 
@@ -61,6 +62,8 @@ export interface GateFacts {
   folderAllowed: (directory: string) => boolean;
   /** `hardFloor` refuses the command outright. */
   refused: boolean;
+  /** `PermissionRuleSet.wholeToolAllow`: an allow rule for the whole tool, with no deny or ask rule naming the call. */
+  toolRule?: PartRule | null;
 }
 
 const WHOLE_CALL = 'the whole call';
@@ -164,6 +167,7 @@ function buildParts(prompt: ApprovalPrompt, facts: GateFacts, tool: string, repo
       effects: unique(whole),
       ...((blocking ?? allowed) ? { rule: blocking ?? allowed } : {}),
       ...(allowance ? { allowance } : {}),
+      ...(facts.toolRule ? { toolRule: facts.toolRule } : {}),
       ...once,
     });
   }
@@ -172,7 +176,14 @@ function buildParts(prompt: ApprovalPrompt, facts: GateFacts, tool: string, repo
 
 /** The effects a sub-command's own words can carry that stop Approve for me alone. */
 const OWN_EFFECTS: ReadonlySet<Effect> = new Set(['remote-write', 'discard', 'foreign-code']);
-const STOPS_FULL: ReadonlySet<Effect> = new Set(['unverifiable', 'consent', 'escape', 'protected', 'irreversible']);
+const STOPS_FULL: ReadonlySet<Effect> = new Set([
+  'unverifiable',
+  'unread-write',
+  'consent',
+  'escape',
+  'protected',
+  'irreversible',
+]);
 const STOPS_AUTO: ReadonlySet<Effect> = new Set([
   ...STOPS_FULL,
   'identity',

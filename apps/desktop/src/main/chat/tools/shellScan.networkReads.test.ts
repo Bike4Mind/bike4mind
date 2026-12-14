@@ -113,6 +113,49 @@ describe('shell scan following read-only GitHub calls in loops and captures', ()
     });
   });
 
+  describe('read-only gh calls inside command substitutions and pipes', () => {
+    const reads = [
+      'gh pr view 1 --repo o/r --json title --jq .title',
+      'gh pr checks 1 --repo o/r',
+      'gh run view 1 --repo o/r --json jobs',
+    ];
+
+    it.each(reads)('resolves the substitution as it does the bare call: %s', async read => {
+      const bare = await decide(read);
+      expect(bare).toEqual({ auto: true, full: true });
+      expect(await decide(`echo "$(${read})"`)).toEqual(bare);
+      expect(await decide(`out=$(${read}); echo "$out"`)).toEqual(bare);
+    });
+
+    it.each(reads.flatMap(read => [`jq -r .`, `awk '{print $1}'`].map(filter => [read, filter] as const)))(
+      'resolves the call piped to jq or awk, bare or in a substitution: %s | %s',
+      async (read, filter) => {
+        expect(await decide(`${read} | ${filter}`)).toEqual({ auto: true, full: true });
+        expect(await decide(`echo "$(${read} | ${filter})"`)).toEqual({ auto: true, full: true });
+        expect(await decide(`out=$(${read} 2>&1 | ${filter}); echo "$out"`)).toEqual({ auto: true, full: true });
+      }
+    );
+
+    it.each([
+      `echo "$(gh api -X DELETE repos/o/r/rulesets/1)"`,
+      `echo "$(gh api -X PUT repos/o/r/subscription)"`,
+      `echo "$(gh api -X DELETE repos/o/r/rulesets/1 | jq .)"`,
+      `out=$(gh api -X PUT repos/o/r/subscription | awk '{print $1}'); echo "$out"`,
+    ])('still asks for a gh api write in a substitution: %s', async command => {
+      expect((await decide(command)).auto).toBe(false);
+    });
+
+    it.each([
+      'gh pr comment 1 --repo o/r --body hi',
+      'gh issue create --repo o/r --title t --body b',
+      'gh api repos/o/r/issues -f title=t',
+      'gh repo clone o/r',
+    ])('decides a body-carrying call or a clone the same in a substitution as bare: %s', async command => {
+      expect(await decide(`echo "$(${command})"`)).toEqual(await decide(command));
+      expect(await decide(`echo "$(${command} | jq .)"`)).toEqual(await decide(`${command} | jq .`));
+    });
+  });
+
   describe('loops over what a GitHub read prints', () => {
     it('follows a nested loop over literal words', async () => {
       const command = `for r in o/a o/b; do for n in 1 2; do gh api repos/$r/issues/$n --jq .state; done; done`;
