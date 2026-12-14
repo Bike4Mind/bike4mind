@@ -14,6 +14,7 @@ import {
 import type { ChatModelOption } from '@shared/chat';
 import type { CompletionRequest } from './completions';
 import { foldUsage, type CompletionStreamEvent } from './streamEvents';
+import { evaluationAdmissionRefusalOf, type EvaluationAdmissionError } from './evaluationAdmission';
 
 export const EVALUATION_LIMITS = Object.freeze({
   usd: 150,
@@ -60,6 +61,8 @@ export class EvaluationBudget {
   private dispatchModelIds?: string[];
   private requestTail: Promise<void> = Promise.resolve();
   private transportPaused = false;
+  /** Set once the server refuses admission; the runners stop on it instead of dispatching more cells. */
+  admissionRefusal: EvaluationAdmissionError | null = null;
   allowWorker = false;
   allowWrites = false;
   /** The only folder an evaluation may write to; null refuses every write. */
@@ -137,7 +140,9 @@ export class EvaluationBudget {
         .catch((error: unknown) => {
           if (isAxiosError(error) && [400, 401, 403, 404, 422].includes(error.response?.status ?? 0))
             this.db.prepare('UPDATE identity SET run_id=NULL WHERE id=1').run();
-          throw error;
+          const refusal = evaluationAdmissionRefusalOf(error);
+          if (refusal) this.refuseAdmission(refusal);
+          throw refusal ?? error;
         });
       const created = CompletionRunSchema.parse(response.data);
       if (!created.evaluation) throw new Error('Server did not authorize an evaluation budget.');
@@ -194,7 +199,13 @@ export class EvaluationBudget {
     this.transportPaused = true;
   }
 
+  refuseAdmission(refusal: EvaluationAdmissionError): void {
+    this.admissionRefusal ??= refusal;
+    this.transportPaused = true;
+  }
+
   assertTransportOpen(): void {
+    if (this.admissionRefusal) throw this.admissionRefusal;
     if (this.closing || this.transportPaused) throw new Error('Evaluation transport is stopped.');
   }
 

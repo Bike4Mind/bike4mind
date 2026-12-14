@@ -12,6 +12,7 @@ import { MessageQueue } from './MessageQueue';
 import { SessionStore } from './SessionStore';
 import { AccessStore } from './tools/AccessStore';
 import { bindEvaluationModel } from './completions';
+import { EvaluationAdmissionError, type LiveEvaluationOutcome } from './evaluationAdmission';
 import { DEFAULT_START_SET_MAX_TOKENS } from './DeferredToolsSetting';
 import { supportsDeferredTools } from './deferredTools';
 import { EvaluationBudget, EVALUATION_LIMITS, ORCHESTRATION_MAX_WORKERS, evaluationContext } from './evaluationBudget';
@@ -197,8 +198,8 @@ export async function runLiveEvaluation(
   optedIn: boolean,
   configPath?: string,
   options: { finalPhase?: boolean; recoverRunId?: string; workerQuietMs?: number } = {}
-): Promise<void> {
-  if (!optedIn) return;
+): Promise<LiveEvaluationOutcome | undefined> {
+  if (!optedIn) return undefined;
   const suppliedConfig = configPath ? await load(configPath) : { version: 1 };
   if (!suppliedConfig) throw new Error('Evaluation config file does not exist.');
   const config = evaluationConfigSchema.parse(suppliedConfig);
@@ -213,6 +214,7 @@ export async function runLiveEvaluation(
   const checkpointPath = join(directory, options.finalPhase ? 'checkpoint-final.json' : 'checkpoint.json');
   let state: Checkpoint | undefined;
   let status = 'failed-before-dispatch';
+  let reason: string | undefined;
   let pinned: ChatModelOption | undefined;
   try {
     const api = auth.getSessionBoundApiClient();
@@ -467,6 +469,7 @@ export async function runLiveEvaluation(
             // Save the next stage before admitting another paid turn.
             checkpoint.stageIndex++;
             await save(checkpointPath, checkpoint);
+            if (budget.admissionRefusal) throw budget.admissionRefusal;
             checkpoint.stageIndex--;
           }
         } finally {
@@ -484,8 +487,9 @@ export async function runLiveEvaluation(
       status = 'complete';
     });
   } catch (error) {
+    if (error instanceof EvaluationAdmissionError) reason = error.message;
     status =
-      isAxiosError(error) && error.response?.status === 403
+      error instanceof EvaluationAdmissionError || (isAxiosError(error) && error.response?.status === 403)
         ? 'server-administrative-authorization-required'
         : 'stopped-recovery-or-authorization-required';
   } finally {
@@ -509,6 +513,7 @@ export async function runLiveEvaluation(
     await save(join(directory, options.finalPhase ? 'report-final.json' : 'report.json'), {
       kind: 'desktop-live-evaluation-v2',
       status,
+      ...(reason ? { reason } : {}),
       model: pinned?.id ?? null,
       pricing: pinned?.pricing ?? null,
       config,
@@ -533,4 +538,5 @@ export async function runLiveEvaluation(
       await releaseLock();
     });
   }
+  return { status, ...(reason ? { reason } : {}) };
 }
