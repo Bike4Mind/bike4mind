@@ -3686,13 +3686,15 @@ export class AnthropicBackend implements ICompletionBackend {
               return cur;
             }
 
-            cur[cur.length - 1].content = [
-              { type: 'text', text: previousMessage.content },
-              {
-                type: 'text',
-                text: value.content,
-              },
-            ];
+            // Replace, never mutate: string messages arrive here by reference, and a tool round runs
+            // this again over the same array, so an in-place merge would be merged a second time.
+            cur[cur.length - 1] = {
+              ...previousMessage,
+              content: [
+                { type: 'text', text: previousMessage.content },
+                { type: 'text', text: value.content },
+              ],
+            };
 
             // if not
             // then add the current message to the previous message content
@@ -3707,11 +3709,10 @@ export class AnthropicBackend implements ICompletionBackend {
               return cur;
             }
 
-            const content = cur[cur.length - 1].content as MessageContentText[];
-            if (content.some(c => c.type === 'text')) {
-              return cur;
-            }
-            cur[cur.length - 1].content = [...content, { type: 'text', text: value.content }];
+            // Append, never discard: chat sends one user message per attached file, so a run of three or
+            // more is routine. Mirrors formatMessages in bedrockBackend/anthropic.ts.
+            const content = previousMessage.content as MessageContentText[];
+            cur[cur.length - 1] = { ...previousMessage, content: [...content, { type: 'text', text: value.content }] };
           }
 
           return cur;
