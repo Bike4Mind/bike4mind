@@ -182,6 +182,25 @@ describe.skipIf(process.platform === 'win32')('bash_execute on the sandbox proxy
       expect(prompt.sandboxRoute).toBe('network');
     });
 
+    it.each([
+      'gh pr view 1 --repo o/r --json title',
+      'gh pr checks 1 --repo o/r',
+      'gh run view 1 --repo o/r --json jobs',
+      "gh pr checks 1 --repo o/r | awk '{print $1}'",
+    ])('routes a gh read in a substitution as it does the bare call: %s', async read => {
+      const route = (prompt: Awaited<ReturnType<typeof shellApproval>>) => ({
+        sandboxRoute: prompt.sandboxRoute,
+        sandboxed: prompt.sandboxed,
+        askInAuto: prompt.askInAuto,
+        askInFull: prompt.askInFull,
+        unchecked: prompt.unchecked,
+      });
+      const bare = route(await shellApproval('bash_execute', { command: read }, contextFor()));
+      const substituted = route(await shellApproval('bash_execute', { command: `echo "$(${read})"` }, contextFor()));
+      expect(substituted).toEqual(bare);
+      expect(bare.unchecked).toBeUndefined();
+    });
+
     it('never puts bash_background on the proxy route', async () => {
       const prompt = await shellApproval(
         'bash_background',
