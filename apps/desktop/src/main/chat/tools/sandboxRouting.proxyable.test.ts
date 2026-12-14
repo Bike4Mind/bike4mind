@@ -354,6 +354,15 @@ describe('githubLoginAllowed', () => {
     ['gh() { echo x; }; gh pr list', false],
     ['function gh { echo x; }; gh pr list', false],
     ["alias gh='./x'; gh pr list", false],
+    ['gh api user && printenv GH_TOKEN', false],
+    ['gh api user && echo done', false],
+    ['gh pr list --json number && jq .', false],
+    ['gh api -f t=$GH_TOKEN user', false],
+    ['gh api -f t=${GITHUB_TOKEN} user', false],
+    ['gh api --hostname ghe.example.com user', false],
+    ['gh api --hostname=ghe.example.com user', false],
+    ['gh api --hostname github.com user', true],
+    ['GH_HOST=ghe.example.com gh pr list', false],
   ])('%s -> %s', (text, expected) => {
     expect(githubLoginAllowed(scanOf(text.split(' && ')), text)).toBe(expected);
   });

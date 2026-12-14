@@ -325,7 +325,7 @@ export function networkNeed(scan: ShellScan): NetworkNeed {
  *
  * A `required` call gets the same login it has on its other route, outside the sandbox, and inside it reaches only
  * the allowed hosts. An `optional` call runs inside without the login, so it gets one only when it is git alone.
- * Either gets it only when `githubLoginAllowed` holds.
+ * Either gets it only when `githubLoginAllowed` holds: the call is made only of gh, git and cd.
  */
 export type GitHubLoginUse = 'none' | 'optional' | 'required';
 
@@ -351,15 +351,30 @@ export function githubLoginUse(scan: ShellScan): GitHubLoginUse {
 }
 
 /**
- * Whether a call may get the GitHub login at all: every gh and git part runs the program by bare name, and the
- * script does not change how a name is looked up (an assignment such as `PATH=`, a function or an alias). Otherwise
- * the program that receives the token could be one a command wrote, and the call keeps the route it has without it.
+ * Whether a call may get the GitHub login at all: the call is made only of gh, git and cd, each fully read and run
+ * by bare name; the script does not change how a name is looked up (an assignment such as `PATH=` or `GH_HOST=`, a
+ * function or an alias) and does not name a token variable; and gh is not pointed at another host. Any other call
+ * keeps the route it has without the login.
  */
 export function githubLoginAllowed(scan: ShellScan, script: string): boolean {
-  if (REDEFINES_PROGRAM_LOOKUP.test(script)) return false;
+  if (REDEFINES_PROGRAM_LOOKUP.test(script) || NAMES_TOKEN_VARIABLE.test(script)) return false;
+  if (scanNotFullyRead(scan) || scan.commands.length === 0) return false;
   return scan.commands.every(entry => {
     const parsed = programOf(entry.text);
-    return !parsed || (parsed.program !== 'gh' && parsed.program !== 'git') || parsed.raw === parsed.program;
+    if (!parsed || !LOGIN_PROGRAMS.has(parsed.program) || parsed.raw !== parsed.program) return false;
+    return parsed.program !== 'gh' || !namesOtherGhHost(parsed.args);
+  });
+}
+
+const LOGIN_PROGRAMS = new Set(['gh', 'git', 'cd']);
+
+/** A token variable by name (`$GH_TOKEN`, `${GITHUB_TOKEN}`, `printenv GH_TOKEN`) or jq's `$ENV`. */
+const NAMES_TOKEN_VARIABLE = /\b(GH|GITHUB|GH_ENTERPRISE|GITHUB_ENTERPRISE)_TOKEN\b|\$ENV\b/;
+
+function namesOtherGhHost(args: readonly string[]): boolean {
+  return args.some((arg, index) => {
+    const host = arg === '--hostname' ? args[index + 1] : arg.startsWith('--hostname=') ? arg.slice(11) : undefined;
+    return host !== undefined && host.toLowerCase() !== 'github.com';
   });
 }
 

@@ -110,6 +110,8 @@ describe.skipIf(!sandboxAvailable())('GitHub login for calls through the sandbox
           'if [ -z "$B4M_DESKTOP_SANDBOX_NETWORK" ]; then echo ran-outside; exit 0; fi',
           // `--revoked` sends a token the API refuses, as a revoked login would.
           'token="$GH_TOKEN"; [ "$3" = "--revoked" ] && token=revoked',
+          // `--show-token` prints the token and its base64 form, as a debug trace might, to check the redaction.
+          'if [ "$3" = "--show-token" ]; then echo "token=$GH_TOKEN"; echo "basic=$(printf %s "x-access-token:$GH_TOKEN" | base64)"; fi',
           'curl -sf -H "Authorization: token ${token:-none}" http://api.github.test/rate_limit || ' +
             '{ echo "HTTP 401: Bad credentials" >&2; exit 1; }',
           '',
@@ -147,7 +149,7 @@ describe.skipIf(!sandboxAvailable())('GitHub login for calls through the sandbox
       const reports: SandboxNetworkReport[] = [];
       const { result, sandboxRoute, proxyDeferred } = await approveAndRun(
         gateway,
-        'gh api /rate_limit; echo "token=$GH_TOKEN"; echo "basic=$(printf %s "x-access-token:$GH_TOKEN" | base64)"',
+        'gh api /rate_limit --show-token',
         reports
       );
 

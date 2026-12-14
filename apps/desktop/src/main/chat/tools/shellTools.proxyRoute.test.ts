@@ -532,6 +532,22 @@ describe.skipIf(process.platform === 'win32')('bash_execute on the sandbox proxy
       expect(result).toContain('token=0');
     });
 
+    it.each([
+      'gh api user > /dev/null; printenv GH_TOKEN | rev',
+      'gh api user && echo "$GH_TOKEN" > notes.txt',
+      "gh pr list --json number | jq '$ENV.GH_TOKEN'",
+      'gh api user; curl -s -H "Authorization: token $GH_TOKEN" https://api.github.com/user',
+      'gh api user && echo done',
+    ])(
+      'keeps the route it has on main, with no login, for a call not made only of gh, git and cd: %s',
+      async command => {
+        const on = await shellApproval('bash_execute', { command }, contextFor());
+
+        expect(on.sandboxRoute).not.toBe('proxy');
+        expect(network.githubAsked).not.toHaveBeenCalled();
+      }
+    );
+
     it('gives the login to gh run by name beside cd', async () => {
       const prompt = await shellApproval('bash_execute', { command: 'cd sub && gh pr list' }, contextFor());
       expect(prompt.sandboxRoute).toBe('proxy');
