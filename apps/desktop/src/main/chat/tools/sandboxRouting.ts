@@ -470,6 +470,25 @@ export function nestingReason(scan: ShellScan): string | null {
   return found;
 }
 
+/** The `nix` subcommands that run a program with the Nix daemon's help, and so are the calls that get its socket. */
+const NIX_DAEMON_SUBCOMMANDS: ReadonlySet<string> = new Set(['shell', 'develop', 'run']);
+
+/**
+ * Whether a part of the call is `nix shell`, `nix develop` or `nix run`, read from the scan's parts (never the raw
+ * text, which a comment or a quoted word could imitate). Only such a call is given the daemon socket and Nix cache
+ * folder (sandbox.ts `buildProfile`), because a daemon client can make the daemon fetch over the network for it. A
+ * call the scan could not read in full never qualifies.
+ */
+export function nixDaemonCall(scan: ShellScan): boolean {
+  if (scanNotFullyRead(scan)) return false;
+  return scan.commands.some(entry => {
+    const parsed = programOf(entry.text);
+    if (parsed?.program !== 'nix') return false;
+    const sub = subcommandOf('nix', parsed.args);
+    return sub !== undefined && NIX_DAEMON_SUBCOMMANDS.has(sub);
+  });
+}
+
 /** The program a simple command runs and the words after it, past wrappers and `VAR=` assignments. */
 function programOf(text: string): { program: string; args: string[] } | null {
   const words = text.trim().split(/\s+/).filter(Boolean);
@@ -687,6 +706,7 @@ type PlanKey = { sessionId?: string; callId?: string; tool: string; cwd: string;
 const MAX_PLANS = 256;
 const plans = new Map<string, SandboxPlan>();
 const proxyRoutes = new Set<string>();
+const nixDaemonCalls = new Set<string>();
 
 function planKey({ sessionId, callId, tool, cwd, command }: PlanKey): string {
   return [sessionId ?? '', callId ?? '', tool, cwd, command].join('\x00');
@@ -697,6 +717,7 @@ export function rememberSandboxPlan(key: PlanKey, plan: SandboxPlan): void {
   const id = planKey(key);
   // A new plan replaces any proxy route an earlier approval of the same call left; rememberProxyRoute follows it.
   proxyRoutes.delete(id);
+  nixDaemonCalls.delete(id);
   plans.delete(id);
   plans.set(id, plan);
   if (plans.size > MAX_PLANS) plans.delete(plans.keys().next().value as string);
@@ -728,6 +749,22 @@ export function rememberProxyRoute(key: PlanKey): void {
   proxyRoutes.delete(id);
   proxyRoutes.add(id);
   if (proxyRoutes.size > MAX_PLANS) proxyRoutes.delete(proxyRoutes.values().next().value as string);
+}
+
+/**
+ * Marks an approved call that `nixDaemonCall` found, so its full-profile run is given the Nix daemon socket. Set
+ * after `rememberSandboxPlan` (which clears it), only when the plan is `full`.
+ */
+export function rememberNixDaemonCall(key: PlanKey): void {
+  const id = planKey(key);
+  nixDaemonCalls.delete(id);
+  nixDaemonCalls.add(id);
+  if (nixDaemonCalls.size > MAX_PLANS) nixDaemonCalls.delete(nixDaemonCalls.values().next().value as string);
+}
+
+/** Whether the run of this call gets the Nix daemon socket; read once, like `takeSandboxPlan`. */
+export function takeNixDaemonCall(key: PlanKey): boolean {
+  return nixDaemonCalls.delete(planKey(key));
 }
 
 /** Whether the run of this call may try the proxy route; read once, like `takeSandboxPlan`. */

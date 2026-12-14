@@ -39,6 +39,17 @@ export function isTrustedNixUser(entries: readonly string[], user: string, group
   );
 }
 
+/**
+ * Where Nix keeps its caches for `env`: `NIX_CACHE_HOME` itself, else `nix` under an absolute `XDG_CACHE_HOME`,
+ * else `~/.cache/nix` (a relative value is ignored, as Nix ignores it).
+ */
+export function nixCacheDirectory(env: Readonly<Record<string, string | undefined>>, home: string): string {
+  const nixHome = env.NIX_CACHE_HOME;
+  if (nixHome && isAbsolute(nixHome)) return nixHome;
+  const xdg = env.XDG_CACHE_HOME;
+  return join(xdg && isAbsolute(xdg) ? xdg : join(home, '.cache'), 'nix');
+}
+
 export interface NixProbe {
   user: string;
   /** The `trusted-users` entries, or null when Nix is absent or the query failed. */
@@ -70,7 +81,10 @@ async function nixOutput(args: string[]): Promise<string | null> {
   // `trusted-users` is the daemon's setting: read only the system config, so a per-user file or NIX_CONFIG
   // cannot make the answer differ from what the daemon enforces.
   const env: NodeJS.ProcessEnv = { ...process.env, NIX_USER_CONF_FILES: '' };
+  // The daemon reads /etc/nix/nix.conf whatever this process exports, so a relocated config here could call a
+  // trusted user untrusted and hand them the socket.
   delete env.NIX_CONFIG;
+  delete env.NIX_CONF_DIR;
   try {
     const { stdout } = await run('nix', args, {
       cwd: homedir(),
@@ -111,9 +125,9 @@ const hostProbe: NixProbe = {
     }
   },
   async cacheDirectory() {
+    const login = await resolveLoginShellVariables();
     // The command's environment lets the process one win over the login shell's, so does this.
-    const configured = process.env.XDG_CACHE_HOME ?? (await resolveLoginShellVariables()).XDG_CACHE_HOME;
-    return join(configured && isAbsolute(configured) ? configured : join(homedir(), '.cache'), 'nix');
+    return nixCacheDirectory({ ...login, ...process.env }, homedir());
   },
 };
 
