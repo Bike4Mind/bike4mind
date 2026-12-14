@@ -7,7 +7,8 @@
  * `B4M_API_URL` > `--api-url` > the CLI's configured backend. `--local` (stdio
  * only) serves just the local model tools and needs no endpoint at all.
  * `--toolsets` picks the package toolsets (default: the default set); an unknown
- * id fails before any frame is written.
+ * id fails before any frame is written. The CLI's own tools come only with a
+ * selection that covers the default set.
  *
  * Transport contract for stdio: stdout carries the JSON-RPC frame stream and
  * NOTHING else, so all diagnostics are forced to stderr before ANY other work
@@ -231,13 +232,21 @@ export function createHttpHandler(
   };
 }
 
-async function serveHttp(buildOptions: BuildServerOptions, port: number, resolved: ResolvedToken): Promise<void> {
-  // Resolved once: the caller's scopes and role do not change per request.
+/** The `--http` surface, resolved once at startup: the caller's scopes and role do not change per request. */
+export async function resolveHttpSurface(
+  buildOptions: BuildServerOptions,
+  notice: (line: string) => void = line => process.stderr.write(line)
+): Promise<Surface> {
   const surface = await resolveSurface(
     buildOptions,
     new B4mApiClient(buildOptions.baseURL, buildOptions.configStore, buildOptions.apiKey)
   );
-  if (surface.readOnly) process.stderr.write(readOnlyNotice(surface));
+  if (surface.readOnly) notice(readOnlyNotice(surface));
+  return surface;
+}
+
+async function serveHttp(buildOptions: BuildServerOptions, port: number, resolved: ResolvedToken): Promise<void> {
+  const surface = await resolveHttpSurface(buildOptions);
   const httpServer = createServer(createHttpHandler(buildOptions, surface, port, resolved.token));
 
   // Bind loopback only; there is no flag to change the bind address.
@@ -264,6 +273,9 @@ async function serveHttp(buildOptions: BuildServerOptions, port: number, resolve
 export async function handleMcpServeCommand(options: ServeOptions): Promise<void> {
   if (options.local && options.http) {
     throw new Error('--local serves over stdio only; drop --http.');
+  }
+  if (options.local && options.toolsets !== undefined) {
+    throw new Error('--local serves the local model tools only; drop --toolsets.');
   }
   // Fails on an unknown id before stdout is seized, so the error never lands in the frame stream.
   parseToolsets(options.toolsets);

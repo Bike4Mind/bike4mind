@@ -6,7 +6,14 @@ import { B4mApiClient } from './b4mApiClient';
 import { MODEL_TOOL_NAMES, type ModelToolsDeps } from './modelTools';
 import { UnknownToolsetError, parseToolsets } from '@bike4mind/mcp-server';
 import { stubCaller, surfaceFor } from '../test-utils/mcpSurface';
-import { buildLocalMcpServer, buildMcpServer, buildStdioMcpServer, resolveSurface } from './server';
+import {
+  buildLocalMcpServer,
+  buildMcpServer,
+  buildStdioMcpServer,
+  readCallerWithin,
+  readOnlyNotice,
+  resolveSurface,
+} from './server';
 import { TOOL_NAMES } from './tools';
 
 describe('buildLocalMcpServer', () => {
@@ -79,23 +86,56 @@ describe('buildMcpServer', () => {
     expect(prompts[0].title).toBe('Summarize');
   });
 
-  it('lists every tool name once, with the package tools and the old names as aliases', async () => {
+  it('lists exactly the default stdio surface: package tools, aliases and the CLI tools', async () => {
     const names = (await (await connect(buildMcpServer(KEYED, surfaceFor()))).listTools()).tools.map(t => t.name);
 
-    expect(new Set(names).size).toBe(names.length);
-    expect(names).toEqual(
-      expect.arrayContaining([
-        'search_notebooks',
-        'list_notebooks',
-        'search_knowledge_base',
-        'send_message',
-        'generate_image',
-        'list_lakes',
-        'publish_live_artifact',
-        'publish_artifact',
-        ...TOOL_NAMES,
-      ])
-    );
+    expect(names.filter(n => !TOOL_NAMES.includes(n)).sort()).toMatchInlineSnapshot(`
+      [
+        "about_bike4mind",
+        "generate_image",
+        "get_artifact",
+        "get_live_artifact",
+        "get_skill",
+        "list_artifacts",
+        "list_lakes",
+        "list_live_artifact_comments",
+        "list_live_artifacts",
+        "list_notebooks",
+        "list_public_models",
+        "list_skills",
+        "manage_live_artifact_share_link",
+        "publish_artifact",
+        "publish_live_artifact",
+        "read_notebook",
+        "reply_to_live_artifact_comment",
+        "search_knowledge_base",
+        "search_lakes",
+        "search_notebooks",
+        "send_message",
+        "stage_live_artifact_upload",
+        "stop_job",
+        "submit_skill_version",
+        "unpublish_live_artifact",
+        "update_live_artifact",
+        "update_skill",
+        "wait_for_job",
+        "whats_new",
+        "whoami",
+      ]
+    `);
+    expect(names.filter(n => TOOL_NAMES.includes(n))).toEqual(TOOL_NAMES);
+  });
+
+  it('serves none of the CLI tools when --toolsets names fewer than the default set', async () => {
+    stubCaller({ scopes: ['notebooks:read'] });
+    const surface = await resolveSurface({ ...KEYED, toolsets: 'about' }, new B4mApiClient(BASE, undefined, 'x'));
+    vi.restoreAllMocks();
+
+    const names = (await (await connect(buildMcpServer(KEYED, surface))).listTools()).tools.map(t => t.name);
+
+    expect(surface.cliTools).toBe(false);
+    expect(names.filter(n => TOOL_NAMES.includes(n))).toEqual([]);
+    expect(names.sort()).toEqual(['about_bike4mind', 'list_public_models', 'stop_job', 'wait_for_job', 'whats_new']);
   });
 
   it('serves the notebook resource template once, from the package', async () => {
@@ -156,6 +196,16 @@ describe('resolveSurface', () => {
   });
 });
 
+describe('readCallerWithin', () => {
+  it('gives up within the budget when the read never settles and ignores the abort', async () => {
+    const hanging = { call: vi.fn(() => new Promise<never>(() => {})) };
+    const started = Date.now();
+
+    await expect(readCallerWithin(hanging, 50)).resolves.toBeUndefined();
+    expect(Date.now() - started).toBeLessThan(1000);
+  });
+});
+
 describe('buildStdioMcpServer read-only session', () => {
   afterEach(() => {
     vi.restoreAllMocks();
@@ -165,6 +215,23 @@ describe('buildStdioMcpServer read-only session', () => {
     stubCaller({ isAdmin: true });
     const notice = vi.fn();
     const modelTools = { hub: vi.fn() } as unknown as ModelToolsDeps;
+    const writeEntry = {
+      name: 'example_create',
+      title: 'Create an example',
+      description: 'Create one example record.',
+      method: 'POST',
+      path: '/api/premium-example/items',
+      requiredScopes: ['example:write'],
+      params: [{ name: 'label', type: 'string', description: 'Label', required: true, in: 'body' }],
+    };
+    const manifest = vi.spyOn(B4mApiClient.prototype, 'getToolManifest').mockResolvedValue({ tools: [writeEntry] });
+    const catalog = vi.spyOn(B4mApiClient.prototype, 'getSolverCatalog').mockResolvedValue({
+      family: { familyIds: ['maxcut'], solverIds: ['greedy'] },
+      scheduling: { solverIds: ['greedy'] },
+      defaultSolverIds: ['greedy'],
+      limits: { maxSolversPerRequest: 4, defaultTimeoutMs: 5000, maxTimeoutMs: 15000, maxTotalBudgetMs: 20000 },
+    });
+    vi.spyOn(B4mApiClient.prototype, 'getOwnKeyScopes').mockResolvedValue(undefined);
 
     const server = await buildStdioMcpServer(STORED_LOGIN, modelTools, notice);
     const { tools } = await (await connect(server)).listTools();
@@ -175,7 +242,57 @@ describe('buildStdioMcpServer read-only session', () => {
     // stop_job (the always-on jobs toolset) and the local model tools are the only writes left.
     const writes = tools.filter(t => !t.annotations?.readOnlyHint).map(t => t.name);
     expect(writes.sort()).toEqual(['models_pull', 'models_remove', 'stop_job']);
+    expect(names).not.toContain('example_create');
+    expect(manifest).not.toHaveBeenCalled();
+    expect(catalog).not.toHaveBeenCalled();
     expect(notice).toHaveBeenCalledWith(expect.stringContaining('--api-key or set B4M_API_KEY'));
+  });
+
+  it('names stop_job as the one write the notice leaves', () => {
+    expect(readOnlyNotice(surfaceFor('all', { readOnly: true }))).toMatch(/read-only tools only, plus stop_job/);
+  });
+});
+
+describe('package tools for a key holding a scope their routes also accept', () => {
+  it.each([
+    ['ai:generate', ['generate_image', 'send_message']],
+    ['notebooks:write', ['list_notebooks', 'search_knowledge_base', 'search_notebooks']],
+    ['datalake:query', ['list_lakes', 'search_lakes']],
+  ])('lists the package tools for a key that holds only %s', async (scope, tools) => {
+    const client = await connect(buildMcpServer(KEYED, surfaceFor([scope])));
+    const names = (await client.listTools()).tools.map(t => t.name).filter(n => !TOOL_NAMES.includes(n));
+    // Every scope-free package tool is listed too; these are the scoped ones.
+    const free = ['about_bike4mind', 'list_public_models', 'stop_job', 'wait_for_job', 'whats_new', 'whoami'];
+    expect(names.filter(n => !free.includes(n)).sort()).toEqual(tools);
+  });
+});
+
+describe('buildStdioMcpServer with --toolsets narrower than the default set', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('adds no solver, manifest or local model tools', async () => {
+    stubCaller({ scopes: ['notebooks:read'] });
+    const manifest = vi.spyOn(B4mApiClient.prototype, 'getToolManifest');
+    const catalog = vi.spyOn(B4mApiClient.prototype, 'getSolverCatalog');
+    const modelTools = { hub: vi.fn() } as unknown as ModelToolsDeps;
+
+    const server = await buildStdioMcpServer({ ...KEYED, toolsets: 'notebooks' }, modelTools);
+    const names = (await (await connect(server)).listTools()).tools.map(t => t.name).sort();
+
+    expect(names).toEqual([
+      'get_artifact',
+      'list_artifacts',
+      'list_notebooks',
+      'read_notebook',
+      'search_knowledge_base',
+      'search_notebooks',
+      'stop_job',
+      'wait_for_job',
+    ]);
+    expect(manifest).not.toHaveBeenCalled();
+    expect(catalog).not.toHaveBeenCalled();
   });
 });
 

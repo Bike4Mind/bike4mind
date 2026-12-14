@@ -1,6 +1,7 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import {
   ALWAYS_ON_TOOLSETS,
+  DEFAULT_TOOLSETS,
   WAIT_BUDGET_SECONDS,
   createFetchBlobs,
   createStdioTransport,
@@ -40,19 +41,33 @@ export interface BuildServerOptions {
 export interface Surface {
   ctx: ToolContext;
   readOnly: boolean;
+  /**
+   * The CLI's own tools (backend, solver, manifest and local model tools), which belong to no package toolset yet.
+   * Served only when `--toolsets` covers the default set, so naming specific toolsets narrows the whole list.
+   */
+  cliTools: boolean;
   /** Toolsets asked for but withheld by the read-only guard. */
   withheld: ToolsetId[];
 }
 
 const CALLER_TIMEOUT_MS = 5 * 1000;
 
-async function readCallerWithin(ctxTransport: ToolContext['transport']): Promise<Caller | undefined> {
+/** The caller, or undefined after `timeoutMs` (ms) or on any failure. */
+export async function readCallerWithin(
+  ctxTransport: ToolContext['transport'],
+  timeoutMs = CALLER_TIMEOUT_MS
+): Promise<Caller | undefined> {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), CALLER_TIMEOUT_MS);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  // The abort alone is not a hard limit: the axios 401-refresh interceptor and its lock wait ignore the signal.
+  const stalled = new Promise<undefined>(resolve => {
+    timer = setTimeout(() => {
+      controller.abort();
+      resolve(undefined);
+    }, timeoutMs);
+  });
   try {
-    return await readCaller(ctxTransport, controller.signal);
-  } catch {
-    return undefined;
+    return await Promise.race([readCaller(ctxTransport, controller.signal).catch(() => undefined), stalled]);
   } finally {
     clearTimeout(timer);
   }
@@ -72,6 +87,7 @@ export async function resolveSurface(options: BuildServerOptions, client: B4mApi
   const toolsets = readOnly ? new Set([...requested].filter(id => allowed.has(id))) : requested;
   return {
     readOnly,
+    cliTools: DEFAULT_TOOLSETS.every(id => requested.has(id)),
     withheld: [...requested].filter(id => !toolsets.has(id)),
     ctx: {
       transport,
@@ -90,7 +106,8 @@ export async function resolveSurface(options: BuildServerOptions, client: B4mApi
 export function readOnlyNotice(surface: Surface): string {
   const withheld = surface.withheld.length ? ` (withheld: ${surface.withheld.join(', ')})` : '';
   return (
-    `Signed in as an administrator (or the role could not be read): serving read-only tools only${withheld}. ` +
+    `Signed in as an administrator (or the role could not be read): serving read-only tools only, plus stop_job ` +
+    `for your own jobs${withheld}. ` +
     'Pass --api-key or set B4M_API_KEY to use a scoped key instead.\n'
   );
 }
@@ -111,7 +128,7 @@ export function buildMcpServer(
   );
 
   registerBike4MindTools(server, surface.ctx);
-  if (!surface.readOnly) registerTools(server, client);
+  if (!surface.readOnly && surface.cliTools) registerTools(server, client);
   registerBike4MindResources(server, surface.ctx);
   registerResources(server, client);
   registerBike4MindPrompts(server, surface.ctx, { upstream: briefcasePrompts(client) });
@@ -134,6 +151,7 @@ export async function buildStdioMcpServer(
   const surface = await resolveSurface(options, client);
   if (surface.readOnly) notice(readOnlyNotice(surface));
   const server = buildMcpServer(options, surface, client);
+  if (!surface.cliTools) return server;
   if (surface.readOnly) {
     registerModelTools(server, modelTools);
     return server;

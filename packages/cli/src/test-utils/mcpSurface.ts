@@ -10,6 +10,7 @@ export const surfaceFor = (
   baseUrl = 'http://localhost:3000'
 ): Surface => ({
   readOnly: false,
+  cliTools: true,
   withheld: [],
   ctx: {
     transport: { call: vi.fn() },

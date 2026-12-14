@@ -133,7 +133,9 @@ The server is built on `@bike4mind/mcp-server`, the package behind the hosted `/
 same core tools. They come in toolsets. `--toolsets` picks them as a comma-separated list of ids, `all` or `default`;
 leave it out for the default set. An unknown id is an error, printed to stderr before the server starts. `jobs`
 (`wait_for_job`, `stop_job`) is always on. See the [package README](./b4m-core/mcp-server/README.md#toolsets) for every
-toolset and its tools.
+toolset and its tools. The CLI's own tools below (and the solver, manifest and local model tools) belong to no toolset
+yet: they are served only when the selection covers the default set (no `--toolsets`, `default` or `all`), so naming
+specific toolsets narrows the whole list. `--local` takes no `--toolsets`.
 
 These tools moved from the CLI to the package. The old names still work over stdio as deprecated aliases, and are
 removed in the next minor release:
@@ -141,14 +143,14 @@ removed in the next minor release:
 | Old CLI tool            | Now                                          | Change                                                                                                                                 |
 | ----------------------- | -------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
 | `list_notebooks`        | `search_notebooks` (alias kept)              | `limit` still works. `search` and `page` > 1 are refused: use `search_notebooks` with `query` (spends credits) or `next_cursor`        |
-| `search_knowledge_base` | `search_notebooks` (alias kept)              | `query` and `limit` still work; `minSimilarity` is ignored                                                                             |
-| `publish_artifact`      | `publish_live_artifact` (alias kept)         | `artifactId`, `visibility` and `title` still work. A first publish is now **private**; republishing an existing page asks for its `page` |
-| `send_message`          | same name, package version                   | `notebook_id` (was `notebookId`), no `systemPrompt`; returns a job after `wait_seconds` (default 20) that `wait_for_job` waits on      |
+| `search_knowledge_base` | `search_notebooks` (alias kept)              | `query`, `limit` and `minSimilarity` still work (`min_similarity` on `search_notebooks`)                                               |
+| `publish_artifact`      | `publish_live_artifact` (alias kept)         | `artifactId`, `visibility` and `title` still work. A first publish is now **private**; a second republishes your newest page for it in place |
+| `send_message`          | same name, package version                   | `notebook_id` (`notebookId` still works over stdio); `systemPrompt` is refused; returns a job after `wait_seconds` (default 20)       |
 | `generate_image`        | same name, package version                   | `model` is required                                                                                                                    |
 | `list_lakes`            | same name, package version                   | snake_case output (`can_manage`, `access_reason`, `is_followed`), `cursor` paging; `public_lakes` still works                          |
 
 A stored login (`b4m login`, no API key) that belongs to an administrator gets the read-only toolsets only (`about`,
-`account`, `lakes`, `notebooks`, plus `jobs`) and none of the CLI tools below, and the server says so on stderr. The same
+`account`, `lakes`, `notebooks`, plus `jobs`, whose `stop_job` stops your own jobs) and none of the CLI tools below, and the server says so on stderr. The same
 holds when the server cannot tell whether the login is an administrator. Pass `--api-key` or set `B4M_API_KEY` to use a
 scoped key instead.
 

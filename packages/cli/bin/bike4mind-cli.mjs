@@ -270,7 +270,7 @@ const argv = await yargs(hideBin(process.argv))
             .option('toolsets', {
               type: 'string',
               description:
-                'Comma-separated toolsets to serve (e.g. notebooks,lakes), or all; default is the default set. Unknown ids fail',
+                "Comma-separated toolsets to serve (e.g. notebooks,lakes), or all; default is the default set. The CLI's own tools come only with a set that covers the default. Unknown ids fail",
             })
             .option('token', {
               type: 'string',
