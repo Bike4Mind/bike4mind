@@ -1,5 +1,15 @@
 # @bike4mind/sdk
 
+## 7.6.0
+
+### Minor Changes
+
+- [#10238](https://github.com/Bike4Mind/bike4mind/pull/10238) [`866beb7`](https://github.com/Bike4Mind/bike4mind/commit/866beb7b215776d16f85aeff8b773c0f45c9ebf9) Thanks [@cgtorniado](https://github.com/cgtorniado)! - add skill tools for updating a skill and submitting a market version
+
+### Patch Changes
+
+- [#10220](https://github.com/Bike4Mind/bike4mind/pull/10220) [`55d3dbe`](https://github.com/Bike4Mind/bike4mind/commit/55d3dbe1f9822590549842e095cbe4db99fff8d0) Thanks [@jebie](https://github.com/jebie)! - make /api/chat an adapter over the turns core and deprecate it
+
 ## 7.5.0
 
 ### Minor Changes
