@@ -12,7 +12,7 @@ To serve your own live functions as MCP tools instead, see [Functions over MCP](
 
 ## Before you connect
 
-You need an **MCP key**. It is a Bike4Mind API key made for MCP clients, and it is the only credential the endpoint accepts: sessions, OAuth tokens and other API keys are refused.
+You need an **MCP key**, or a client that signs you in (see [Sign in from ChatGPT, Cursor or VS Code](#sign-in-from-chatgpt-cursor-or-vs-code)). An MCP key is a Bike4Mind API key made for MCP clients. Sessions and other API keys are refused.
 
 1. Sign in to Bike4Mind and open **Profile**, then **API Keys**.
 2. Create a key and choose the **MCP** access level.
@@ -72,6 +72,18 @@ Send the key only in the `Authorization` header. A key in the URL or in an `x-ap
 
 The `b4m mcp serve` command of the Bike4Mind command line tool serves the same core tools from your machine over stdio, plus tools of its own that this page does not cover. Its `--toolsets` option takes the toolset ids on this page.
 
+### Sign in from ChatGPT, Cursor or VS Code
+
+Clients that support MCP sign-in need no key. Add `https://app.bike4mind.com/mcp` as a server, and the client opens a Bike4Mind page where you sign in and approve it:
+
+- **ChatGPT**: add the URL as a connector (developer mode) and choose OAuth.
+- **Cursor**: add the URL as a remote MCP server.
+- **VS Code**: add the URL as an HTTP MCP server.
+
+The approval page names the client, lists what it is asking for, and lets you pick its [exposure ceiling](#exposure-ceiling-and-confirmation). Scopes that spend credits and ceilings above private need a paid plan. To disconnect a client, open **Profile**, then **Connected apps**.
+
+These clients register themselves with Bike4Mind the first time they connect. A client is verified when every address it asks Bike4Mind to send you back to is one of ChatGPT's, Cursor's, VS Code's or your own computer's. Any other client can still connect, but the approval page marks it as not verified, and it cannot use scopes that spend credits or publish beyond private, whatever your plan. A registration that never completes a sign-in is removed after 24 hours.
+
 ### Self-hosted deployments
 
 A self-hosted deployment serves the endpoint at its own origin: `https://<your-host>/mcp`. Use that URL in place of the hosted one in every example on this page.
@@ -97,6 +109,7 @@ Tools are listed in alphabetical order. A key sees only the tools its scopes all
 | --- | --- | --- | --- |
 | `about_bike4mind`                 | `about`          | none                | Explains what Bike4Mind is, how to get an MCP key and how to connect.                           |
 | `generate_image`                  | `generate`       | `ai:generate`       | Generates one image from a prompt and saves it to your Files. Spends credits.                   |
+| `fetch`                           | `search_fetch`   | `notebooks:read`    | Reads one `search` result by its id: a notebook's latest turns or an artifact's content.        |
 | `get_artifact`                    | `notebooks`      | `notebooks:read`    | Reads one artifact and its content, the current version or one you name.                        |
 | `get_live_artifact` | `live_artifacts` | `artifacts:publish` | Reads one of your pages: settings, open comment count, versions, files and share-link view counts. |
 | `get_skill`                       | `skills`         | `skills:write`      | Returns one of your skills as the text of its SKILL.md, ready to edit.                                   |
@@ -111,6 +124,7 @@ Tools are listed in alphabetical order. A key sees only the tools its scopes all
 | `read_notebook`                   | `notebooks`      | `notebooks:read`    | Reads the turns of a notebook, newest first.                                                    |
 | `reply_to_live_artifact_comment` | `live_artifacts` | `artifacts:publish` | Replies to a comment on your page, resolves it or reopens it. |
 | `search_lakes`                    | `lakes`          | `datalake:query`    | Searches up to two data lakes for matching passages. Spends credits.                            |
+| `search`                          | `search_fetch`   | `notebooks:read`    | Searches your notebooks and artifacts for `fetch`. The notebook part spends credits.            |
 | `search_notebooks`                | `notebooks`      | `notebooks:read`    | Lists your notebooks, or ranks them against a query. A query spends credits.                    |
 | `send_message`                    | `chat`           | `ai:chat`           | Sends a message to an AI model and returns its reply. Spends credits.                           |
 | `stage_live_artifact_upload`      | `live_artifacts` | `artifacts:publish` | Starts a publish for a bundle too large to send inline and returns an upload URL for each file. |
@@ -154,6 +168,8 @@ The client also gets the `triage-comments` prompt, which walks through the comme
 `search_notebooks` with no query lists your notebooks, newest first. With a query, it ranks them by meaning and spends credits. `read_notebook` returns a notebook's turns, newest first; long prompts and replies are cut at `max_reply_chars`, and `next_cursor` reads older turns. `list_artifacts` and `get_artifact` list and read the artifacts you own.
 
 The client also gets the `b4m://notebook/{id}` resource, the most recent turns of a notebook as Markdown, and the `continue-notebook` prompt, which picks a notebook up where it left off. Both need `notebooks:read`.
+
+`search` and `fetch` are the pair ChatGPT calls for connectors and deep research. `search` returns `{ "results": [{ "id", "title", "url" }] }` across your notebooks and artifacts, and `fetch` takes one of those ids and returns `{ "id", "title", "text", "url", "metadata" }`. The notebook part of `search` spends credits; without a paid plan, `search` returns artifacts only. Data lakes are not included.
 
 `list_lakes` lists the data lakes your key can reach. `search_lakes` searches one or two of them by id or slug and returns the best passages from each. Each lake searched spends credits and counts toward a limit of 10 lake searches a minute, shared with the app. An id and a slug of the same lake are searched, and billed, twice, so name each lake once.
 
@@ -199,9 +215,10 @@ https://app.bike4mind.com/mcp?toolsets=about,account,live_artifacts
 | `lakes`          | `list_lakes`, `search_lakes`                                          |
 | `live_artifacts` | The nine Live Artifact tools                                          |
 | `notebooks`      | `search_notebooks`, `read_notebook`, `list_artifacts`, `get_artifact` |
+| `search_fetch`   | `search`, `fetch`                                                     |
 | `skills`         | `list_skills`, `get_skill`, `update_skill`, `submit_skill_version`    |
 
-Separate ids with commas or spaces. `default` enables the default set and `all` enables every toolset. The default set is the nine toolsets above; the seven opt-in toolsets below are never in it. `generate`, `chat` and `skills` are in it, but a key lists their tools only when it holds `ai:generate`, `ai:chat` or `skills:write`. A request without a key lists every tool. An unknown id answers `400` and names the valid ids.
+Separate ids with commas or spaces. `default` enables the default set and `all` enables every toolset. The default set is the ten toolsets above; the seven opt-in toolsets below are never in it. `generate`, `chat` and `skills` are in it, but a key lists their tools only when it holds `ai:generate`, `ai:chat` or `skills:write`. A request without a key lists every tool. An unknown id answers `400` and names the valid ids.
 
 ### Opt-in toolsets
 
@@ -224,7 +241,7 @@ These toolsets are never in the default set. Name them, or use `all`, to enable 
 A tool is listed only when your key holds the scope it needs. The `about`, `account` and `jobs` tools need no scope, so every key lists them. The other tools need:
 
 - `artifacts:publish` for the nine Live Artifact tools.
-- `notebooks:read` for the `notebooks` tools, the notebook resource and the `continue-notebook` prompt.
+- `notebooks:read` for the `notebooks` and `search_fetch` tools, the notebook resource and the `continue-notebook` prompt.
 - `datalake:read` for `list_lakes`, and `datalake:query` for `search_lakes`.
 - `ai:generate` for `generate_image`, and `ai:chat` for `send_message`.
 - `skills:write` for the four skill tools.
