@@ -202,6 +202,113 @@ describe('ChatService linked web turns', () => {
     }
   );
 
+  it.each(['once', 'deny', 'stop'] as const)('handles a synced folder request with %s', async decision => {
+    const approvals = new ApprovalGate();
+    deps.approvals = approvals;
+    service = new ChatService(deps);
+    await store.setApprovalMode(SESSION_ID, 'auto');
+    const folder = await realpath(await mkdtemp(join(tmpdir(), 'b4m-linked-directory-')));
+    await sendLinked('What files are in this folder?');
+    expect(post.mock.calls[0][1]).toMatchObject({ desktop_shell: true, desktop_directory: true });
+
+    const callId = randomUUID();
+    const input = { path: folder, reason: 'List the files you asked about' };
+    const request = {
+      type: 'desktop_directory',
+      quest_id: 'q1',
+      call_id: callId,
+      input,
+      expires_at: Date.now() + 20_000,
+    };
+    streamFor(0).write(frame(request));
+    streamFor(0).write(frame(request));
+    await waitForEvent('tool-start');
+    const card = events.find(event => event.type === 'tool-start')?.call;
+    expect(card).toMatchObject({ name: 'request_directory', input, status: 'awaiting-approval' });
+    expect((await store.get(SESSION_ID))?.grantedDirectories ?? []).toEqual([]);
+    expect(turnPosts()).toHaveLength(1);
+
+    if (decision === 'stop') {
+      service.stop(SESSION_ID);
+      await waitForEvent('done');
+      expect(turnPosts()).toHaveLength(1);
+      expect((await store.get(SESSION_ID))?.grantedDirectories ?? []).toEqual([]);
+      return;
+    }
+
+    approvals.resolve(card!.approvalId!, { decision });
+    await waitForPost(2);
+    expect(post.mock.calls[1][0]).toBe('/api/v1/turns/desktop-shell-result');
+    expect(post.mock.calls[1][1]).toMatchObject({
+      call_id: callId,
+      output: expect.stringContaining(decision === 'once' ? folder : 'declined'),
+    });
+    expect((await store.get(SESSION_ID))?.grantedDirectories ?? []).toEqual(decision === 'once' ? [folder] : []);
+
+    const nextId = randomUUID();
+    streamFor(0).write(
+      frame(
+        decision === 'once'
+          ? {
+              ...request,
+              type: 'desktop_shell',
+              call_id: nextId,
+              input: { command: 'pwd -P', description: 'Show the shared folder', cwd: folder },
+            }
+          : { ...request, call_id: nextId }
+      )
+    );
+    await waitForPost(3);
+    expect(post.mock.calls[2][1]).toMatchObject({
+      call_id: nextId,
+      output: expect.stringContaining(decision === 'once' ? folder : 'already declined'),
+    });
+    expect(
+      events.filter(event => event.type === 'tool-start' && event.call.status === 'awaiting-approval')
+    ).toHaveLength(1);
+    streamFor(0).write(frame({ type: 'settled', quest_id: 'q1', status: 'done', failed: false }));
+    streamFor(0).write(frame('[DONE]'));
+    await waitForEvent('done');
+    const stored = await store.get(SESSION_ID);
+    expect(stored?.importOrigin?.forkedAt).toBeUndefined();
+    expect(stored?.messages.at(-1)?.toolCalls?.[0]).toMatchObject({
+      name: 'request_directory',
+      input: { outcome: { status: decision === 'once' ? 'granted' : 'declined' } },
+    });
+  });
+
+  it('shares nothing when the synced chat changes while its folder card is open', async () => {
+    const approvals = new ApprovalGate();
+    deps.approvals = approvals;
+    service = new ChatService(deps);
+    const folder = await realpath(await mkdtemp(join(tmpdir(), 'b4m-linked-directory-')));
+    await sendLinked('What files are in this folder?');
+
+    const callId = randomUUID();
+    streamFor(0).write(
+      frame({
+        type: 'desktop_directory',
+        quest_id: 'q1',
+        call_id: callId,
+        input: { path: folder, reason: 'List the files you asked about' },
+        expires_at: Date.now() + 20_000,
+      })
+    );
+    await waitForEvent('tool-start');
+    const card = events.find(event => event.type === 'tool-start')?.call;
+
+    const session = (await store.get(SESSION_ID))!;
+    await store.putImported({ ...session, importOrigin: { ...session.importOrigin!, sourceId: 'nb2' } });
+    approvals.resolve(card!.approvalId!, { decision: 'once' });
+
+    await waitForPost(2);
+    expect(post.mock.calls[1][1]).toMatchObject({
+      call_id: callId,
+      output: expect.stringContaining('changed or disappeared'),
+    });
+    expect((await store.get(SESSION_ID))?.grantedDirectories ?? []).toEqual([]);
+  });
+
   describe('when the server refuses the model', () => {
     const refuse = (status: number) =>
       post.mockRejectedValueOnce(

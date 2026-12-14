@@ -27,12 +27,13 @@ apps/android
 apps/client/android
 apps/client/e2e
 docs-site
-# ...except the two help categories. apps/client's `prebuild` regenerates the help index
+# ...except the three help categories. apps/client's `prebuild` regenerates the help index
 # and the bundled markdown from them, and refuses to write an empty index, so an image
 # built without these fails loudly instead of shipping a help panel with no content.
 # Must stay in sync with INCLUDED_CATEGORIES in packages/scripts/help/loadHelpArticles.ts.
 !docs-site/docs/features
 !docs-site/docs/admin
+!docs-site/docs/desktop
 .playwright-mcp
 
 # Premium glue is generated inside the image: apps/client's postinstall writes it, and the

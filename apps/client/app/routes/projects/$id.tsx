@@ -260,7 +260,7 @@ const ProjectHeader: FC<{ project: IProjectDocument }> = ({ project }) => {
   );
 };
 
-const ProjectNotebookSection: FC<{ projectId: string }> = ({ projectId }) => {
+export const ProjectNotebookSection: FC<{ projectId: string }> = ({ projectId }) => {
   const [search, setSearch] = useState('');
   const { data: sessions, isLoading, isFetching, refetch } = useGetProjectSessions(projectId);
   const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>('asc');
@@ -394,47 +394,56 @@ const ProjectNotebookSection: FC<{ projectId: string }> = ({ projectId }) => {
             })}
           </Select>
         </Tooltip>
-        <Tooltip title={`Sort by Name ${sortOrder === 'desc' ? 'Z → A' : 'A → Z'}`}>
-          <IconButton
-            variant="outlined"
-            onClick={toggleSortOrder}
-            sx={
-              sortOrder === 'desc' || sortOrder === 'asc'
-                ? {
-                    borderColor: '#0B6BCB',
-                    borderWidth: 1,
-                    background: 'rgba(11, 107, 203, 0.08)',
-                    '&:hover': {
+        <Box
+          data-testid="project-notebooks-toolbar-actions"
+          sx={{ display: 'flex', flexDirection: 'row', alignSelf: 'flex-start' }}
+        >
+          <Tooltip title={`Sort by Name ${sortOrder === 'desc' ? 'Z \u2192 A' : 'A \u2192 Z'}`}>
+            <IconButton
+              variant="outlined"
+              onClick={toggleSortOrder}
+              sx={
+                sortOrder === 'desc' || sortOrder === 'asc'
+                  ? {
                       borderColor: '#0B6BCB',
-                      background: 'rgba(11, 107, 203, 0.12)',
-                    },
-                  }
-                : {
-                    '&:hover': {
-                      background: 'rgba(51, 95, 112, 0.08)',
-                    },
-                  }
-            }
-          >
-            <SortByAlphaIcon sx={{ fontSize: 20, transform: sortOrder === 'desc' ? 'scaleY(-1)' : 'none' }} />
-          </IconButton>
-        </Tooltip>
-        <Divider orientation="vertical" sx={{ height: '40px', mx: '8px' }} />
-        <Tooltip title="Refresh">
-          <IconButton
-            variant="outlined"
-            onClick={handleRefresh}
-            disabled={isRefreshing}
-            data-testid="refresh-notebooks-btn"
-            sx={{
-              '&:hover': {
-                background: 'rgba(51, 95, 112, 0.08)',
-              },
-            }}
-          >
-            {isRefreshing ? <CircularProgress size="sm" /> : <RefreshIcon sx={{ fontSize: 20 }} />}
-          </IconButton>
-        </Tooltip>
+                      borderWidth: 1,
+                      background: 'rgba(11, 107, 203, 0.08)',
+                      '&:hover': {
+                        borderColor: '#0B6BCB',
+                        background: 'rgba(11, 107, 203, 0.12)',
+                      },
+                    }
+                  : {
+                      '&:hover': {
+                        background: 'rgba(51, 95, 112, 0.08)',
+                      },
+                    }
+              }
+            >
+              <SortByAlphaIcon sx={{ fontSize: 20, transform: sortOrder === 'desc' ? 'scaleY(-1)' : 'none' }} />
+            </IconButton>
+          </Tooltip>
+          <Divider
+            orientation="vertical"
+            data-testid="project-notebooks-toolbar-divider"
+            sx={{ height: '40px', mx: '8px', display: { xs: 'none', sm: 'block' } }}
+          />
+          <Tooltip title="Refresh">
+            <IconButton
+              variant="outlined"
+              onClick={handleRefresh}
+              disabled={isRefreshing}
+              data-testid="refresh-notebooks-btn"
+              sx={{
+                '&:hover': {
+                  background: 'rgba(51, 95, 112, 0.08)',
+                },
+              }}
+            >
+              {isRefreshing ? <CircularProgress size="sm" /> : <RefreshIcon sx={{ fontSize: 20 }} />}
+            </IconButton>
+          </Tooltip>
+        </Box>
         <ProjectAddSessionsModal projectId={projectId} />
       </Box>
 

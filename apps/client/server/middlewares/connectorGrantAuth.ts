@@ -12,6 +12,7 @@ import {
 import { withholdAdminRole } from '@bike4mind/server-utils/auth/apiKeyAdminScope';
 import { resolveUntrustedKeyLimits } from '@bike4mind/server-utils/utils/apiKeyTrust';
 import ability from '@bike4mind/server-utils/auth/ability';
+import { oauthGrantRepository } from '@bike4mind/database/models/auth/OAuthGrantModel';
 import { isConnectorAccessToken, resolveConnectorAccessToken } from '@server/auth/mcpConnector/accessToken';
 import { isInProcessDispatch } from '@server/mcp/hosted/dispatchMarker';
 import { CONNECTOR_TOKEN_FAILURE_PREFIX } from '@server/mcp/hosted/credential';
@@ -38,8 +39,8 @@ export type ConnectorGrantAuthOptions = {
  * makes (marked by object identity, not a header), and is refused with a 401 anywhere else.
  *
  * The grant then acts as an MCP key does: `req.apiKeyInfo` is `explicitScopeOnly`, so a route admits it only by
- * naming a scope it holds; it is personal, capped at a private exposure ceiling and limited per grant at the MCP key
- * default. `keyId` is the grant's id, which keys the rate-limit and in-flight counters; it names no UserApiKey, so
+ * naming a scope it holds; it is personal, capped at the exposure ceiling the user picked at consent (private for an
+ * account without paid standing) and limited per grant at the MCP key default. `keyId` is the grant's id, which keys the rate-limit and in-flight counters; it names no UserApiKey, so
  * key-only flows (spend caps, callback signing, publish confirmation) do not apply to it.
  */
 export const connectorGrantAuth =
@@ -79,10 +80,12 @@ export const connectorGrantAuth =
     // spending on its next request.
     let scopes = grant.scopes as ApiKeyScopeValue[];
     let paidScopes: ApiKeyScopeValue[] = [];
+    let exposureCeiling = grant.exposureCeiling;
     if (accessTier === 'nonSpending') {
       const narrowed = narrowKeyToNonSpending(scopes);
       scopes = narrowed.scopes;
       paidScopes = narrowed.paidScopes;
+      exposureCeiling = narrowed.exposureCeiling;
     }
 
     const gate = decideScopeGate(requiredScopes, scopes, new Set(), alsoRequiredScopes, { explicitScopeOnly: true });
@@ -129,8 +132,15 @@ export const connectorGrantAuth =
       billingOwnerType: CreditHolderType.User,
       createdAt: grant.grantCreatedAt,
       explicitScopeOnly: true,
-      exposureCeiling: 'private',
+      exposureCeiling,
+      credentialKind: 'connector',
     };
     req.ability = ability(user);
+    // Once per MCP request, not per route it dispatches. Best effort: a failed write never fails the request.
+    if (acceptConnectorTokens) {
+      oauthGrantRepository
+        .touchLastUsed(grant.grantId)
+        .catch(error => req.logger?.warn('Failed to record connector grant use', { error, clientId: grant.clientId }));
+    }
     next();
   };

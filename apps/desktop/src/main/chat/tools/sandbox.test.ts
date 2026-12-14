@@ -16,6 +16,7 @@ import { promisify } from 'node:util';
 import { launchCommand } from './commandLaunch';
 import { RUN_ROOT_ENV, RUN_ROOT_PREFIX, redirectTmpdir, sandboxedHome } from '../../../../vitest.tempRoot';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { requireOutsideSandbox } from '../../../../vitest.sandboxGuard';
 import {
   buildProfile,
   buildProtectedOnlyProfile,
@@ -82,6 +83,7 @@ describe('buildProfile', () => {
 });
 
 describe('the Claude Code folder', () => {
+  beforeAll(requireOutsideSandbox);
   // HOME is a temp folder of this run's own (vitest.setup.ts), never the real one.
   let home: string;
   let claude: string;
@@ -117,7 +119,11 @@ describe('the Claude Code folder', () => {
     expect(profile.indexOf(`^${ci(claude)}/${ci('.credentials.json')}(/|$)`)).toBeGreaterThan(allowHome);
     expect(profile.indexOf(`^${ci(home)}/${ci('.claude.json')}`)).toBeGreaterThan(allowHome);
     expect(profile.indexOf(`/${ci('.claude')}/${ci('settings')}[^/]*$`)).toBeGreaterThan(allowHome);
-    expect(profile).not.toContain(`(subpath "${claude}"))`);
+    // The working-state allowances sit before every protected-places deny, and never cover the folder itself.
+    const allowOrchestrations = profile.indexOf(`${ci(claude)}/${ci('orchestrations')}(/|$)`);
+    expect(allowOrchestrations).toBeGreaterThan(-1);
+    expect(allowOrchestrations).toBeLessThan(profile.indexOf(`^${ci(claude)}/${ci('.credentials.json')}(/|$)`));
+    expect(profile).not.toContain(`(allow file-write* (subpath "${claude}"))`);
   });
 
   describe.skipIf(!sandboxAvailable())('under sandbox-exec', () => {
@@ -729,7 +735,8 @@ describe('a relocated Claude config folder', () => {
       expect(profile).toContain(denied(join(folder, name)));
     }
     expect(profile).toContain(denied(join(folder, 'daemon')));
-    expect(profile).not.toContain(denied(join(folder, 'orchestrations')));
+    const denies = profile.split('\n').filter(line => line.startsWith('(deny'));
+    expect(denies.join('\n')).not.toContain(denied(join(folder, 'orchestrations')));
   });
 
   it.each([

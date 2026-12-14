@@ -168,7 +168,6 @@
   "packages/database/src/models/auth/ErasureRecordModel.ts": { "b4m/require-update-validators": { "count": 1 } },
   "packages/database/src/models/auth/IdentityProviderModel.ts": { "b4m/require-update-validators": { "count": 1 } },
   "packages/database/src/models/auth/OAuthAuthorizationCodeModel.ts": { "b4m/require-update-validators": { "count": 1 } },
-  "packages/database/src/models/auth/OAuthGrantModel.ts": { "b4m/require-update-validators": { "count": 3 } },
   "packages/database/src/models/auth/OAuthRefreshTokenModel.ts": { "b4m/require-update-validators": { "count": 4 } },
   "packages/database/src/models/auth/PasskeyChallengeModel.ts": { "b4m/require-update-validators": { "count": 1 } },
   "packages/database/src/models/auth/PasskeyCredentialModel.ts": { "b4m/require-update-validators": { "count": 2 } },

@@ -2,6 +2,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import {
   CLICK_REF,
+  FILE_INPUT_REF,
   FILL_REF,
   pageCall,
   SCROLL_PAGE,
@@ -77,6 +78,40 @@ describe('page scripts', () => {
     );
   });
 
+  it('exposes hidden file inputs and resolves only an eligible field on the expected page', () => {
+    inPage(`
+      document.body.innerHTML = '<label for="report">Add reports</label>' +
+        '<div hidden><input id="report" type="file" multiple></div>' +
+        '<input type="file" aria-label="Cover">' +
+        '<div hidden><input type="file" aria-label="Disabled" disabled></div>';
+    `);
+    const snapshot = run<SnapshotResult>(SNAPSHOT_PAGE, 10_000);
+    expect(snapshot.model.actions).toEqual([
+      { ref: '1', kind: 'upload', element: 'input', label: 'Cover', multiple: false },
+      { ref: '2', kind: 'upload', element: 'input', label: 'Add reports', multiple: true },
+    ]);
+    expect(run<{ id: string }>(FILE_INPUT_REF, '2', 2, snapshot.url).id).toBe('report');
+    expect(run(FILE_INPUT_REF, '1', 2, snapshot.url)).toBeNull();
+    expect(run(FILE_INPUT_REF, '2', 1, 'https://example.net/')).toBeNull();
+  });
+
+  it('keeps a hidden file input when long text after the form fills the snapshot budget', () => {
+    inPage(`
+      document.body.innerHTML = '<form><button type="button">Choose file</button>' +
+        '<input type="file" aria-label="Resume" style="display:none"></form>' +
+        '<p>Terms and conditions apply to every upload.</p>'.repeat(400);
+    `);
+    const snapshot = run<SnapshotResult>(SNAPSHOT_PAGE, 2_000);
+    expect(snapshot.truncated).toBe(true);
+    expect(snapshot.model.actions).toContainEqual({
+      ref: '2',
+      kind: 'upload',
+      element: 'input',
+      label: 'Resume',
+      multiple: false,
+    });
+  });
+
   it('replaces page-authored malformed and duplicate refs without disturbing valid refs', () => {
     inPage(`
       document.querySelector('button').setAttribute('data-b4m-ref', '9');
@@ -106,9 +141,16 @@ describe('page scripts', () => {
   });
 
   it.each([
-    ['text', 'type'], ['email', 'type'], ['password', 'type'],
-    ['checkbox', 'toggle'], ['radio', 'toggle'],
-    ['button', 'click'], ['submit', 'click'], ['reset', 'click'], ['image', 'click'], ['file', 'click'],
+    ['text', 'type'],
+    ['email', 'type'],
+    ['password', 'type'],
+    ['checkbox', 'toggle'],
+    ['radio', 'toggle'],
+    ['button', 'click'],
+    ['submit', 'click'],
+    ['reset', 'click'],
+    ['image', 'click'],
+    ['file', 'upload'],
   ])('models input[%s] as a %s action', (inputType, kind) => {
     inPage(`document.body.innerHTML = '<input type="${inputType}" aria-label="Control">';`);
     const snap = run<SnapshotResult>(SNAPSHOT_PAGE, 10_000);

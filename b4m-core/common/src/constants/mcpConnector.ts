@@ -20,6 +20,9 @@ export const OAUTH_AUTHORIZATION_SERVER_METADATA_PATH = '/.well-known/oauth-auth
  */
 export const MCP_CONNECTOR_TOKEN_PREFIX = 'b4mc_';
 
+/** The OAuthGrant `source` a connector consent is recorded under; Settings lists those grants as Connected apps. */
+export const MCP_CONNECTOR_GRANT_SOURCE = 'mcp-connector';
+
 /** Lifetime of a connector access token, in seconds. */
 export const MCP_CONNECTOR_ACCESS_TOKEN_TTL_SECONDS = 3600;
 

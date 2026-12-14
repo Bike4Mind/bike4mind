@@ -14,6 +14,7 @@ import {
   type PlaceKind,
   type ProtectedPlace,
 } from '../permissions/protectedPlaces';
+import { nixDaemonAccess, type NixDaemonAccess } from './nixTrust';
 import { newDenialTag, tagDenyRules } from './sandboxDenials';
 import type { SandboxNetworkLaunch } from './sandboxNetwork';
 import { guardForm, guardFormWithin, withDriveSpellings, withRealPath } from './paths';
@@ -185,6 +186,34 @@ function protectedPlaceRules(reads: boolean, engine = false): string[] {
   return lines;
 }
 
+/**
+ * The folders of a Claude config folder that hold only an agent's working state, which a command may write. A
+ * name is added only when nothing loads it as code, settings or instructions; every other folder of the config
+ * folder, listed in the protected-places table or not, keeps the ordinary rules. The table's denies come after
+ * these allowances, so a name that is later added to the table is refused.
+ *
+ * - `orchestrations`: not read by the agent CLI at all; only the user's own tooling reads it, as notes.
+ * - `todos`: state the agent CLI writes and clears itself, and does not load back as instructions.
+ */
+export const CLAUDE_WORKING_STATE_FOLDERS: readonly string[] = ['orchestrations', 'todos'];
+
+/**
+ * Allowances for the working-state folders in each config folder, matched on the name with any letter case, as
+ * the file system compares it. A config folder that is the home folder or holds it is left out. The config folder
+ * itself is not matched: it may not be renamed onto or replaced.
+ */
+function claudeWorkingStateRules(): string[] {
+  const home = homedir();
+  return configFolders(home)
+    .filter(folder => !isInside(folder, home))
+    .flatMap(withRealPath)
+    .flatMap(folder =>
+      CLAUDE_WORKING_STATE_FOLDERS.map(
+        name => `(allow file-write* (regex #"^${caselessRegexLiteral(folder)}/${caselessRegexLiteral(name)}(/|$)"))`
+      )
+    );
+}
+
 /** The names under which any folder's `.claude` may not be linked or unlinked, and a project's settings written. */
 function claudeFolderRules(): string[] {
   const claude = caselessRegexLiteral(CLAUDE_FOLDER_NAME);
@@ -341,12 +370,18 @@ function expandHome(value: string): string {
  *
  * Starting a program outside the sandbox is denied too: LaunchServices (`open`), Apple events
  * (`osascript`) and launchd jobs would each run it unconfined.
+ *
+ * `nix` is set only for a call that is a lone `nix shell|develop|run` (sandboxRouting.ts `nixDaemonCall`), when the
+ * daemon says this user is not trusted (nixTrust.ts): the daemon's socket, by exact path, and Desktop's own Nix cache
+ * folder. The daemon fetches over the network for its clients and anything the call runs inherits the socket, so
+ * shellApproval does not count such a call as contained.
  */
 export function buildProfile(
   writableRoots: readonly string[],
   alwaysDenied: readonly string[],
   git: GitDirectories = { writable: [], protected: [] },
-  socketDirectory?: string
+  socketDirectory?: string,
+  nix: NixDaemonAccess | null = null
 ): string {
   const shared = [...writableRoots, ...git.writable].flatMap(withRealPath);
   const writable = [...shared, ...withRealPath(tmpdir())];
@@ -359,8 +394,12 @@ export function buildProfile(
     ...writable.map(root => `(allow file-write* (subpath "${escapeProfilePath(root)}"))`),
     '(allow file-write* (subpath "/tmp"))',
     '(allow file-write* (subpath "/private/tmp"))',
+    ...claudeWorkingStateRules(),
     ...WRITABLE_DEVICES.map(device => `(allow file-write* (literal "${device}"))`),
     '(allow file-write* (subpath "/dev/fd"))',
+    ...(nix
+      ? withRealPath(nix.cacheDirectory).map(dir => `(allow file-write* (subpath "${escapeProfilePath(dir)}"))`)
+      : []),
     '',
     '(deny network*)',
     // Bind and accept only: a socket's local address counts as localhost before it is bound, so a
@@ -372,6 +411,9 @@ export function buildProfile(
       `(allow network* (local unix-socket (subpath "${escapeProfilePath(root)}")))`,
       `(allow network-outbound (remote unix-socket (subpath "${escapeProfilePath(root)}")))`,
     ]),
+    ...(nix?.sockets ?? [])
+      .flatMap(withRealPath)
+      .map(socket => `(allow network-outbound (remote unix-socket (literal "${escapeProfilePath(socket)}")))`),
     // Test tools' sockets in the shared temp folders, matched by the exact name each makes: tsx's IPC pipe, which
     // its own child connects to, and mongod's default socket (mongodb-memory-server), bind and accept only.
     ...withRealPath(tmpdir()).flatMap(temp => {
@@ -491,16 +533,23 @@ export async function sandboxCommand(
   writableRoots: readonly string[],
   alwaysDenied: readonly string[],
   /** Set only for a call routed through the sandbox proxy (sandboxNetwork.ts); the profile is the same either way. */
-  network?: SandboxNetworkLaunch
+  network?: SandboxNetworkLaunch,
+  /** Only for a lone `nix shell|develop|run` call (sandboxRouting.ts `nixDaemonCall`); the daemon is asked each time. */
+  nixDaemon = false
 ): Promise<SandboxedCommand> {
   const directory = await mkdtemp(join(tmpdir(), 'b4m-desktop-sandbox-'));
   const profilePath = join(directory, 'profile.sb');
   const git = await gitDirectories(writableRoots);
   const denialTag = newDenialTag();
-  await writeFile(profilePath, tagDenyRules(buildProfile(writableRoots, alwaysDenied, git, directory), denialTag), {
-    encoding: 'utf8',
-    mode: 0o600,
-  });
+  const nix = nixDaemon ? await nixDaemonAccess() : null;
+  await writeFile(
+    profilePath,
+    tagDenyRules(buildProfile(writableRoots, alwaysDenied, git, directory, nix), denialTag),
+    {
+      encoding: 'utf8',
+      mode: 0o600,
+    }
+  );
 
   return {
     executable: SANDBOX_EXEC,
@@ -509,7 +558,8 @@ export async function sandboxCommand(
     args: ['-f', profilePath, '/bin/bash', '-c', command],
     sandboxed: true,
     denialTag,
-    ...(network ? { env: network.env, gitConfig: network.gitConfig } : {}),
+    ...(network || nix ? { env: { ...network?.env, ...(nix ? { NIX_CACHE_HOME: nix.cacheDirectory } : {}) } } : {}),
+    ...(network ? { gitConfig: network.gitConfig } : {}),
     cleanup: () => rm(directory, { recursive: true, force: true }).catch(() => undefined),
   };
 }

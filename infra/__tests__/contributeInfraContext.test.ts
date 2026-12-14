@@ -83,9 +83,39 @@ describe('contributeInfra context', () => {
     expect(fn).toMatch(/^\s*if \(\$dev\) return \$util\.output\(undefined\);/m);
   });
 
+  it('hands the declared queue pairs to the instance-service contributeInfra call through a variable', () => {
+    const declaration = soleMatch(config, /const optiInfraContext = /g, 'instance-service infra context');
+    expect(balanced(config, declaration.index, '{', '}')).toMatch(/\bcontributedQueues,/);
+    soleMatch(config, /\bcontributeOptiInfra\(optiInfraContext\);/g, 'instance-service infra contribution');
+  });
+
   it('hands the bus to the heartbeat contributeInfra call through a variable', () => {
     const declaration = soleMatch(config, /const tavernInfraContext = /g, 'heartbeat infra context');
     expect(balanced(config, declaration.index, '{', '}')).toMatch(/\beventBus\b/);
     soleMatch(config, /\bcontributeTavernInfra\(tavernInfraContext\);/g, 'heartbeat infra contribution');
+  });
+});
+
+describe('contributed consumer log grant', () => {
+  const config = read('sst.config.ts');
+  const grants = read('infra/dlqConsumerLogs.ts');
+
+  it('hands the reporter to the contributeInfra calls that receive queue pairs', () => {
+    for (const variable of ['optiInfraContext', 'infrastructureContext']) {
+      const declaration = soleMatch(config, new RegExp(`const ${variable} = `, 'g'), variable);
+      expect(balanced(config, declaration.index, '{', '}')).toMatch(/\bregisterDlqConsumer,/);
+    }
+  });
+
+  it('grants after every package has contributed, and creates nothing when none reported a consumer', () => {
+    const grant = soleMatch(config, /\bgrantContributedConsumerLogs\(\);/g, 'grant call');
+    const last = soleMatch(config, /\bcontributeSentinelInfra\(infrastructureContext\);/g, 'last contribution');
+    expect(grant.index).toBeGreaterThan(last.index);
+    expect(grants).toMatch(/if \(!contributedConsumerArns\.length\) return;/);
+  });
+
+  it('reads the exact function ARNs, as the core grant does', () => {
+    expect(grants).toMatch(/resources: contributedConsumerArns/);
+    expect(grants).toContain("actions: ['lambda:GetFunctionConfiguration']");
   });
 });

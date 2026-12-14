@@ -1,6 +1,10 @@
+import { stat } from 'node:fs/promises';
+import { basename } from 'node:path';
 import { MAX_BROWSER_TABS } from '@shared/browserTabs';
 import { isLocalUrl, normalizeUrl } from '@shared/browserUrl';
 import type { ScrollTarget } from '../browser/pageScripts';
+import { hostRealpath, PathAccessDenied, resolveWithinRoots, withinGuarded } from './paths';
+import { protectionFor } from './sandbox';
 import { userNamesSite } from './siteNames';
 import type { ApprovalPrompt, BrowserContext, BrowserPage, BrowserTabInfo, ToolContext, ToolDefinition } from './types';
 import { capOutput, requireString } from './types';
@@ -472,6 +476,103 @@ export const browserType: ToolDefinition = {
   },
 };
 
+const pendingUploads = new WeakMap<ToolContext, { page: BrowserPage; url: string; key: string }>();
+
+async function uploadFiles(input: Record<string, unknown>, context: ToolContext): Promise<string[]> {
+  const requested = input.paths;
+  if (!Array.isArray(requested) || requested.length === 0) throw new Error('Pass one or more file paths in "paths".');
+  const files: string[] = [];
+  for (const path of requested) {
+    if (typeof path !== 'string' || !path.trim()) throw new Error('Each entry in "paths" must be a file path.');
+    const target = await resolveWithinRoots(path, context.roots, context.workingDirectory ?? context.roots[0]);
+    const real = await hostRealpath(target);
+    await resolveWithinRoots(real, context.roots);
+    const candidates = [target, real];
+    if (
+      context.unresolvedProtectedPaths?.length ||
+      withinGuarded(context.protectedPaths ?? [], candidates) ||
+      protectionFor(candidates, 'read')
+    ) {
+      throw new PathAccessDenied(path, `Cannot upload ${path} from a protected location.`);
+    }
+    if (!(await stat(real)).isFile()) throw new Error(`${path} is not a regular file.`);
+    files.push(real);
+  }
+  return files;
+}
+
+function uploadRef(input: Record<string, unknown>): string {
+  const ref = requireString(input, 'ref')
+    .trim()
+    .replace(/^\[|\]$/g, '');
+  if (!/^[1-9]\d*$/.test(ref)) throw new Error('Pass a file input ref from the latest browser snapshot.');
+  return ref;
+}
+
+function uploadKey(url: string, ref: string, files: readonly string[]): string {
+  return `browser-upload:${JSON.stringify([url, ref, files])}`;
+}
+
+export const browserUpload: ToolDefinition = {
+  schema: {
+    name: 'browser_upload',
+    description:
+      'Select local files for a file input in the active tab without opening the system file picker. ' +
+      'Use an input[file] ref from the latest snapshot, including hidden inputs. Some sites start uploading ' +
+      'as soon as files are selected. Check the returned snapshot and submit the form if the site still requires it.',
+    parameters: {
+      type: 'object',
+      properties: {
+        ref: { type: 'string', description: 'The file input ref from the latest browser snapshot.' },
+        paths: {
+          type: 'array',
+          items: { type: 'string' },
+          minItems: 1,
+          description: 'File paths inside shared folders. Use multiple paths only if the input accepts multiple files.',
+        },
+      },
+      required: ['ref', 'paths'],
+    },
+  },
+  async approval(input, context) {
+    const page = await requireBrowser(context).page();
+    const url = page.currentUrl();
+    if (!/^https?:\/\//i.test(url)) throw new Error('Open the upload site before selecting files.');
+    const ref = uploadRef(input);
+    const files = await uploadFiles(input, context);
+    const key = uploadKey(url, ref, files);
+    pendingUploads.set(context, { page, url, key });
+    return {
+      detail: `Share ${files.map(file => JSON.stringify(file)).join(', ')} with ${originOf(url)}`,
+      key,
+      effects: mayRead(context, url) ? ['remote-write'] : ['remote-write', 'identity'],
+      allowOnce: true,
+    };
+  },
+  async run(input, context) {
+    const pending = pendingUploads.get(context);
+    pendingUploads.delete(context);
+    if (!pending || context.approvedKey !== pending.key)
+      throw new Error('File selection requires the upload approval flow.');
+    const ref = uploadRef(input);
+    const files = await uploadFiles(input, context);
+    return onPage(context, async page => {
+      if (
+        page !== pending.page ||
+        page.currentUrl() !== pending.url ||
+        uploadKey(pending.url, ref, files) !== pending.key
+      ) {
+        throw new Error('The upload destination or file paths changed. Check them before retrying.');
+      }
+      await page.setFiles(ref, files, pending.url, context.signal);
+      const label = `Selected ${files.map(file => JSON.stringify(basename(file))).join(', ')}`;
+      context.report?.label(label);
+      const scoped = { ...context, approvedKey: `browser-open-as-you:${originOf(pending.url)}` };
+      return describePage(scoped, page, ACTION_SNAPSHOT_CHARS, `${label} for [${ref}].`);
+    });
+  },
+};
+
 export const browserPress: ToolDefinition = {
   schema: {
     name: 'browser_press',
@@ -672,6 +773,7 @@ export const BROWSER_TOOLS: readonly ToolDefinition[] = [
   browserSnapshot,
   browserClick,
   browserType,
+  browserUpload,
   browserPress,
   browserScroll,
   browserBack,

@@ -7,6 +7,7 @@ import { useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { useSessions } from '@client/app/contexts/SessionsContext';
 import { useAccessToken } from '@client/app/hooks/useAccessToken';
 import { isUserTemporaryChat } from '@client/app/components/Session/TemporaryChatPill';
+import { isOptimisticId } from '@client/app/utils/llm';
 
 const NOTEBOOK_PATH = /^\/notebooks\/([^/?#]+)/;
 
@@ -68,9 +69,13 @@ export function useCloseTemporaryChat(): void {
   }, [routeSessionId, queryClient]);
 
   // Recorded only once the loaded session is the one on the route, so a stale session left over
-  // from the previous route is never mistaken for the open one.
+  // from the previous route is never mistaken for the open one. The client-only optimistic id is
+  // skipped: the server never has it, and the first send swaps it for the real id.
   const openId =
-    currentSession && currentSession.id === routeSessionId && isUserTemporaryChat(currentSession)
+    currentSession &&
+    currentSession.id === routeSessionId &&
+    !isOptimisticId(currentSession.id) &&
+    isUserTemporaryChat(currentSession)
       ? currentSession.id
       : null;
   useEffect(() => {

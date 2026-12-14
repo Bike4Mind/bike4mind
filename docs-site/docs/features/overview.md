@@ -203,6 +203,17 @@ Bike4Mind is an AI-powered knowledge management platform that combines cutting-e
 - **Global CDN**: Fast access worldwide
 - **Queue Management**: Efficient handling of large workloads
 
+## Bike4Mind Desktop
+
+Chat with AI, run coding agents, and generate images and video from your desktop. Use cloud models, models on your computer, or inference servers you manage.
+
+- **Download**: [Bike4Mind Desktop](https://github.com/Bike4Mind/desktop-releases/releases/latest) for macOS (Apple silicon), Windows (x64 or ARM64), and Linux (x64)
+- **Chat and Code**: general chat, or coding agents grounded in a project folder, optionally in their own Git worktree
+- **Local models**: chat with Ollama models on your computer, with or without signing in, or connect inference servers you manage
+- **Approvals**: choose how much an agent can do on its own, with standing permission rules
+
+See the [Desktop guide](../desktop/index.md).
+
 ## 🔜 Coming Soon
 
 - **Voice Agents**: Real-time voice conversations
@@ -226,4 +237,5 @@ Explore detailed documentation for each feature:
 - [Projects](./projects.md) - Organize your work
 - [Agents](./agents.md) - Custom AI assistants
 - [Profile & Settings](./profile-settings.md) - Account management
+- [Bike4Mind Desktop](../desktop/index.md) - The desktop app for macOS, Windows, and Linux
 - [Organizations & Teams](./organizations-teams.md) - Team collaboration

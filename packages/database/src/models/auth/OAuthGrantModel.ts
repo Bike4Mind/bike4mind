@@ -1,5 +1,7 @@
 import '../../registerMongoosePlugins';
 import {
+  API_KEY_EXPOSURE_CEILINGS,
+  type ApiKeyExposureCeiling,
   IMongoDocument,
   IBaseRepository,
   type IOAuthGrantSpendRepository,
@@ -31,6 +33,12 @@ export interface IOAuthGrantDocument extends IMongoDocument {
   monthlySpendCap?: number;
   /** This UTC month's credits settled through the client's exchange keys. */
   monthSpend?: MonthlySpendMeter;
+  /** Highest publish visibility the user allowed at consent (MCP connectors). Absent = private. */
+  exposureCeiling?: ApiKeyExposureCeiling;
+  /** The client name the user approved, kept for clients with no registration row (metadata documents). */
+  clientName?: string;
+  /** Last request made through this grant, at LAST_USED_RESOLUTION_MS precision. Absent = never used. */
+  lastUsedAt?: Date | null;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -40,19 +48,30 @@ export interface IOAuthGrantRepository extends IBaseRepository<IOAuthGrantDocume
   findGrant(userId: string, clientId: string): Promise<IOAuthGrantDocument | null>;
   /** All active (non-revoked) grants for this user, most-recently approved first. */
   listActiveByUser(userId: string): Promise<IOAuthGrantDocument[]>;
-  /** Create or widen an active grant; replace revoked scopes with the newly approved scopes. */
-  upsertGrant(params: {
-    userId: string;
-    clientId: string;
-    scopes: string[];
-    source: string;
-  }): Promise<IOAuthGrantDocument | null>;
+  /**
+   * Create or widen an active grant; replace revoked scopes with the newly approved scopes. A given
+   * exposureCeiling or clientName replaces the stored one: a re-consent can narrow the ceiling.
+   */
+  upsertGrant(params: UpsertGrantParams): Promise<IOAuthGrantDocument | null>;
+  /** Record a request through the grant; a no-op when it was already recorded within LAST_USED_RESOLUTION_MS. */
+  touchLastUsed(grantId: string, now?: Date): Promise<void>;
   /** Mark the grant revoked; the next authorization re-prompts. */
   revoke(userId: string, clientId: string): Promise<IOAuthGrantDocument | null>;
 }
 
+type UpsertGrantParams = {
+  userId: string;
+  clientId: string;
+  scopes: string[];
+  source: string;
+  exposureCeiling?: ApiKeyExposureCeiling;
+  clientName?: string;
+};
+
 type IOAuthGrantModel = Model<IOAuthGrantDocument>;
 const MAX_GRANT_UPSERT_ATTEMPTS = 3;
+/** lastUsedAt is written at most this often per grant (ms), so a busy client costs no write per request. */
+export const LAST_USED_RESOLUTION_MS = 5 * 60 * 1000;
 
 const OAuthGrantSchema = new Schema<IOAuthGrantDocument>(
   {
@@ -66,6 +85,9 @@ const OAuthGrantSchema = new Schema<IOAuthGrantDocument>(
       period: { type: String },
       credits: { type: Number },
     },
+    exposureCeiling: { type: String, enum: API_KEY_EXPOSURE_CEILINGS },
+    clientName: { type: String },
+    lastUsedAt: { type: Date, default: null },
   },
   { timestamps: true }
 );
@@ -89,8 +111,12 @@ class OAuthGrantRepository extends BaseRepository<IOAuthGrantDocument> implement
     return this.model.find({ userId, revokedAt: null }).sort({ updatedAt: -1 }).exec();
   }
 
-  async upsertGrant(params: { userId: string; clientId: string; scopes: string[]; source: string }) {
+  async upsertGrant(params: UpsertGrantParams) {
     const filter = { clientId: params.clientId, userId: params.userId };
+    const consentDetails = {
+      ...(params.exposureCeiling ? { exposureCeiling: params.exposureCeiling } : {}),
+      ...(params.clientName ? { clientName: params.clientName } : {}),
+    };
     let attempt = 0;
     while (true) {
       attempt += 1;
@@ -100,8 +126,10 @@ class OAuthGrantRepository extends BaseRepository<IOAuthGrantDocument> implement
         const reactivated = await this.model
           .findOneAndUpdate(
             { ...filter, revokedAt: { $ne: null } },
-            { $set: { scopes: [...new Set(params.scopes)], source: params.source, revokedAt: null } },
-            { new: true }
+            {
+              $set: { scopes: [...new Set(params.scopes)], source: params.source, revokedAt: null, ...consentDetails },
+            },
+            { new: true, runValidators: true }
           )
           .exec();
         if (reactivated) return reactivated;
@@ -111,9 +139,9 @@ class OAuthGrantRepository extends BaseRepository<IOAuthGrantDocument> implement
             { ...filter, revokedAt: null },
             {
               $addToSet: { scopes: { $each: params.scopes } },
-              $set: { source: params.source, revokedAt: null },
+              $set: { source: params.source, revokedAt: null, ...consentDetails },
             },
-            { upsert: true, new: true, setDefaultsOnInsert: true }
+            { upsert: true, new: true, setDefaultsOnInsert: true, runValidators: true }
           )
           .exec();
       } catch (error: unknown) {
@@ -170,9 +198,23 @@ class OAuthGrantRepository extends BaseRepository<IOAuthGrantDocument> implement
     return result.matchedCount > 0;
   }
 
+  async touchLastUsed(grantId: string, now: Date = new Date()) {
+    const stale = new Date(now.getTime() - LAST_USED_RESOLUTION_MS);
+    // timestamps: false because updatedAt is the grant's approval time, not a write clock.
+    await this.model.updateOne(
+      { _id: grantId, revokedAt: null, $or: [{ lastUsedAt: null }, { lastUsedAt: { $lt: stale } }] },
+      { $set: { lastUsedAt: now } },
+      { timestamps: false, runValidators: true }
+    );
+  }
+
   revoke(userId: string, clientId: string) {
     return this.model
-      .findOneAndUpdate({ userId, clientId, revokedAt: null }, { $set: { revokedAt: new Date() } }, { new: true })
+      .findOneAndUpdate(
+        { userId, clientId, revokedAt: null },
+        { $set: { revokedAt: new Date() } },
+        { new: true, runValidators: true }
+      )
       .exec();
   }
 }

@@ -140,6 +140,7 @@ export const SNAPSHOT_PAGE = String.raw`function (maxChars, inView) {
       var type = el.type || 'text';
       var toggle = type === 'checkbox' || type === 'radio';
       parts.push(toggle ? type : 'input[' + type + ']', JSON.stringify(labelOf(el)));
+      if (type === 'file' && el.multiple) parts.push('multiple');
       if (toggle) parts.push(el.checked ? 'checked' : 'unchecked');
       else if (type !== 'password' && el.value) parts.push('value=' + JSON.stringify(el.value.slice(0, 80)));
     } else if (tag === 'TEXTAREA') {
@@ -165,7 +166,8 @@ export const SNAPSHOT_PAGE = String.raw`function (maxChars, inView) {
     if (tag === 'INPUT') {
       var type = el.type || 'text';
       if (type === 'checkbox' || type === 'radio') return { ref: ref, kind: 'toggle', element: type, label: label };
-      if (type === 'button' || type === 'submit' || type === 'reset' || type === 'image' || type === 'file') {
+      if (type === 'file') return { ref: ref, kind: 'upload', element: 'input', label: label, multiple: el.multiple };
+      if (type === 'button' || type === 'submit' || type === 'reset' || type === 'image') {
         return { ref: ref, kind: 'click', element: 'input', label: label };
       }
       return { ref: ref, kind: 'type', element: 'input', label: label, inputType: type };
@@ -179,6 +181,23 @@ export const SNAPSHOT_PAGE = String.raw`function (maxChars, inView) {
     if (tag === 'A') action.href = el.getAttribute('href') || '';
     return action;
   }
+  var UPLOAD_INPUT = 'input[type=file]:not(:disabled):not([webkitdirectory])';
+  var rendered = new Set();
+  function showAction(el, depth) {
+    var ref = el.getAttribute(ATTR);
+    if (!ref) {
+      while (!Number.isSafeInteger(next) || seenRefs[String(next)]) {
+        next = Number.isSafeInteger(next) ? next + 1 : 1;
+      }
+      ref = String(next++);
+      seenRefs[ref] = true;
+      el.setAttribute(ATTR, ref);
+    }
+    if (push(depth, '[' + ref + '] ' + describe(el))) {
+      rendered.add(el);
+      addModel('action', actionOf(el, ref));
+    }
+  }
   function walk(node, depth) {
     if (truncated) return;
     if (node.nodeType === 3) {
@@ -190,20 +209,14 @@ export const SNAPSHOT_PAGE = String.raw`function (maxChars, inView) {
       return;
     }
     if (node.nodeType !== 1 || SKIP[node.tagName.toUpperCase()]) return;
+    // Styled upload buttons often delegate to a hidden file input. Listing it in place spends the
+    // budget where the form is, so long text after it can't push it out of the snapshot.
+    if (!inView && node.matches(UPLOAD_INPUT)) return showAction(node, depth);
     if (!visible(node)) return;
     var i;
     if (node.matches(INTERACTIVE)) {
       if (!shown(node)) return;
-      var ref = node.getAttribute(ATTR);
-      if (!ref) {
-        while (!Number.isSafeInteger(next) || seenRefs[String(next)]) {
-          next = Number.isSafeInteger(next) ? next + 1 : 1;
-        }
-        ref = String(next++);
-        seenRefs[ref] = true;
-        node.setAttribute(ATTR, ref);
-      }
-      if (push(depth, '[' + ref + '] ' + describe(node))) addModel('action', actionOf(node, ref));
+      showAction(node, depth);
       // A button's, link's or select's own text is already in its description.
       if (node.tagName !== 'SELECT' && node.tagName !== 'BUTTON' && node.tagName !== 'A') {
         for (i = 0; i < node.childNodes.length; i++) {
@@ -238,8 +251,21 @@ export const SNAPSHOT_PAGE = String.raw`function (maxChars, inView) {
   }
 
   walk(document.body || document.documentElement, 0);
+  // Backup for file inputs the walk never reaches, such as one inside a hidden parent.
+  if (!inView) document.querySelectorAll(UPLOAD_INPUT).forEach(function (el) {
+    if (!truncated && !rendered.has(el)) showAction(el, 0);
+  });
   model.truncated = model.truncated || truncated;
   return { url: location.href, title: document.title, text: lines.join('\n'), truncated: truncated, model: model };
+}`;
+
+export const FILE_INPUT_REF = String.raw`function (ref, count, url) {
+  if (location.href !== url) return null;
+  var matches = document.querySelectorAll('[data-b4m-ref="' + ref + '"]');
+  var el = matches[0];
+  if (matches.length !== 1 || !(el instanceof HTMLInputElement) || el.type !== 'file' ||
+      el.matches(':disabled,[aria-disabled=true],[webkitdirectory]') || (count > 1 && !el.multiple)) return null;
+  return el;
 }`;
 
 /** (ref) => ElementOutcome. Scroll the element into view and click it the way a user's click lands. */

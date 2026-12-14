@@ -1,3 +1,6 @@
+import { mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { MAX_BROWSER_TABS } from '@shared/browserTabs';
 import type { ChatMedia } from '@shared/chat';
@@ -12,6 +15,7 @@ import {
   browserSnapshot,
   browserTabs,
   browserType,
+  browserUpload,
   isLocalUrl,
 } from './browserTools';
 import type { BrowserPage, BrowserTabInfo, ToolContext } from './types';
@@ -45,6 +49,7 @@ function fakePage(start = ''): BrowserPage & { url: string; events: string[] } {
     click: vi.fn(async () => 'Add'),
     scroll: vi.fn(async () => 'Pricing plans'),
     fill: vi.fn(async () => 'filled "x"'),
+    setFiles: vi.fn(async () => undefined),
     press: vi.fn(async () => undefined),
     screenshot: vi.fn(async () => Buffer.from('png')),
     evaluate: vi.fn(async () => ({ level: 2 })),
@@ -144,6 +149,73 @@ describe('isLocalUrl', () => {
     expect(isLocalUrl('https://example.com')).toBe(false);
     expect(isLocalUrl('https://localhost.example.com')).toBe(false);
     expect(isLocalUrl('not a url')).toBe(false);
+  });
+});
+
+describe('browser_upload', () => {
+  async function fixture(test: (root: string, file: string) => Promise<void>) {
+    const root = await realpath(await mkdtemp(join(tmpdir(), 'browser-upload-')));
+    const file = join(root, 'report.txt');
+    try {
+      await writeFile(file, 'report');
+      await test(root, file);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  }
+
+  it('selects a shared file for the approved site and returns its snapshot', async () => {
+    await fixture(async (root, file) => {
+      const page = fakePage('https://example.com/submit');
+      const { context } = contextFor(page, ['example.com']);
+      context.roots = [root];
+      const input = { ref: '[3]', paths: ['report.txt'] };
+
+      const approval = await browserUpload.approval!(input, context);
+      expect(approval).toMatchObject({ effects: ['remote-write', 'identity'], allowOnce: true });
+      expect(approval.detail).toContain(file);
+      expect(approval.detail).toContain('https://example.com');
+      context.approvedKey = approval.key;
+
+      await expect(browserUpload.run(input, context)).resolves.toContain('Selected "report.txt" for [3]');
+      expect(page.setFiles).toHaveBeenCalledWith('3', [file], 'https://example.com/submit', context.signal);
+    });
+  });
+
+  it('refuses to share files outside the granted folders or in protected locations', async () => {
+    await fixture(async (root, file) => {
+      const page = fakePage('https://example.com/submit');
+      const { context } = contextFor(page);
+      context.roots = [root];
+      const outside = await mkdtemp(join(tmpdir(), 'browser-upload-outside-'));
+      try {
+        const secret = join(outside, 'secret.txt');
+        await writeFile(secret, 'secret');
+        await symlink(secret, join(root, 'link.txt'), 'file');
+        const input = { ref: '3', paths: ['link.txt'] };
+        await expect(browserUpload.approval!(input, context)).rejects.toHaveProperty('name', 'PathAccessDenied');
+        context.protectedPaths = [file];
+        await expect(browserUpload.approval!({ ref: '3', paths: [file] }, context)).rejects.toThrow(
+          'protected location'
+        );
+        expect(page.setFiles).not.toHaveBeenCalled();
+      } finally {
+        await rm(outside, { recursive: true, force: true });
+      }
+    });
+  });
+
+  it('refuses to select the file after the destination changes during approval', async () => {
+    await fixture(async (root, file) => {
+      const page = fakePage('https://example.com/submit');
+      const { context } = contextFor(page);
+      context.roots = [root];
+      const input = { ref: '3', paths: [file] };
+      context.approvedKey = (await browserUpload.approval!(input, context)).key;
+      page.url = 'https://other.example/submit';
+      await expect(browserUpload.run(input, context)).rejects.toThrow('destination or file paths changed');
+      expect(page.setFiles).not.toHaveBeenCalled();
+    });
   });
 });
 

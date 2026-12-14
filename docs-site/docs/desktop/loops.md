@@ -1,7 +1,7 @@
 ---
 title: Desktop Loops
 description: Repeat a prompt or skill in a desktop conversation while the app is open
-sidebar_position: 32
+sidebar_position: 8
 tags: [desktop, productivity]
 ---
 

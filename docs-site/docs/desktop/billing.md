@@ -1,17 +1,17 @@
 ---
 title: Desktop Billing
 description: View your personal credit balance, subscribe, and buy credit packs from Desktop
-sidebar_position: 33
+sidebar_position: 9
 tags: [desktop]
 ---
 
 # Desktop Billing
 
-Sign in, open your account menu, and select Billing. The screen shows your personal credit balance, current subscription, available Professional plans, and one-time credit packs for the server you signed in to.
+Sign in, open your account menu, and select **Billing**. The screen shows your personal credit balance, current subscription, available Professional plans, and one-time credit packs for the server you signed in to.
 
 ## Subscribe
 
-1. Choose an available Professional plan and select Subscribe.
+1. Choose an available Professional plan and select **Subscribe to** that plan.
 2. Complete checkout in your system browser.
 3. Return to Desktop and select Refresh to read your confirmed plan and balance from the server.
 
@@ -19,9 +19,10 @@ Opening checkout does not confirm a payment. If you close checkout without payin
 
 ## Buy credits
 
-1. Select a one-time pack under Top up credits.
-2. Select Buy to open the secure payment window inside Desktop.
-3. Complete payment, then close the window to refresh your balance.
+1. Under **Top up credits**, choose a one-time pack with **Select pack**.
+2. If the server asks, tick **I agree to the Terms of Service**.
+3. Select **Buy credits** (the button shows the pack's credits and price) to open the secure payment window inside Desktop.
+4. Complete payment, then close the window to refresh your balance.
 
 Credit packs do not require a subscription. Payment methods that require visiting another payment-provider site are not offered inside the desktop payment window. Completed payments can take a moment to appear in your balance; refresh before trying again if the outcome is unclear.
 

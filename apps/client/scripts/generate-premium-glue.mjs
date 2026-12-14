@@ -989,8 +989,7 @@ function generateToolStringMap(packages, { key, file, typeName, exportName }) {
 const SYSTEM_PROMPT_CATEGORY_VALUE_RE = /^[a-z][a-z0-9_]{0,63}$/;
 const SYSTEM_PROMPT_CATEGORY_LABEL_MAX = 60;
 // GRANT_LABEL_RE plus no format characters (bidi overrides included) other than the zero-width joiners.
-const SYSTEM_PROMPT_CATEGORY_LABEL_RE =
-  /^[^\s\p{Cc}\p{Zl}\p{Zp}](?:[^\p{Cc}\p{Zl}\p{Zp}]*[^\s\p{Cc}\p{Zl}\p{Zp}])?$/u;
+const SYSTEM_PROMPT_CATEGORY_LABEL_RE = /^[^\s\p{Cc}\p{Zl}\p{Zp}](?:[^\p{Cc}\p{Zl}\p{Zp}]*[^\s\p{Cc}\p{Zl}\p{Zp}])?$/u;
 const SYSTEM_PROMPT_CATEGORY_LABEL_FORMAT_CHAR_RE = /(?![\u200C\u200D])\p{Cf}/u;
 
 function generateSystemPromptCategories(packages) {
@@ -2656,9 +2655,12 @@ const INFRA_RESOURCE_TARGETS = [
   join(INFRA_GENERATED_DIR, 'infraResources.generated.ts'),
   join(REPO_ROOT, 'packages/server-utils/src/premium-generated/infraResources.generated.ts'),
 ];
-// Mirror QUEUE_HELP_MAX and QUEUE_REPLAY_VALUES in b4m-core/infra/src/contributions.ts; keep in sync.
+// Mirror QUEUE_HELP_MAX, QUEUE_ENTITY_* and QUEUE_REPLAY_VALUES in b4m-core/infra/src/contributions.ts; keep in sync.
 const QUEUE_HELP_MAX = { description: 200, replayNote: 400, owner: 64 };
 const QUEUE_REPLAY_VALUES = ['safe', 'side-effects', 'unsafe'];
+const QUEUE_ENTITY_TYPE_MAX = 64;
+const QUEUE_ENTITY_MAX_PATHS = 4;
+const QUEUE_ENTITY_PATH_RE = /^[A-Za-z0-9_]{1,64}(\.[A-Za-z0-9_]{1,64}){0,7}$/;
 
 // Version of the infra contract a package was written against. Absent means 1; core refuses a package
 // that contributes secrets below its REQUIRED_CONTRACT_LEVEL (b4m-core/infra/src/contributions.ts) at config evaluation.
@@ -2718,6 +2720,24 @@ function readInfraResources(pkg) {
       v => isString(v) && v.length <= QUEUE_HELP_MAX[field] && GRANT_LABEL_RE.test(v) && !/\p{Cc}/u.test(v),
       `one trimmed line of 1-${QUEUE_HELP_MAX[field]} characters with no control characters`
     );
+  const entity = q => {
+    const value = optional(
+      q,
+      'entity',
+      v =>
+        isPlainObject(v) &&
+        isString(v.type) &&
+        v.type.length <= QUEUE_ENTITY_TYPE_MAX &&
+        GRANT_LABEL_RE.test(v.type) &&
+        !/\p{Cc}/u.test(v.type) &&
+        Array.isArray(v.paths) &&
+        v.paths.length >= 1 &&
+        v.paths.length <= QUEUE_ENTITY_MAX_PATHS &&
+        v.paths.every(path => isString(path) && QUEUE_ENTITY_PATH_RE.test(path)),
+      `{ type, paths } with a one-line type of 1-${QUEUE_ENTITY_TYPE_MAX} characters and 1-${QUEUE_ENTITY_MAX_PATHS} dotted paths`
+    );
+    return value === undefined ? undefined : { type: value.type, paths: [...value.paths] };
+  };
   const queues = list('queues').map(q => {
     for (const field of ['name', 'visibilityTimeout', 'label', 'displayName', 'application']) {
       if (typeof q[field] !== 'string') fail(`queue ${field} must be a string`);
@@ -2745,6 +2765,7 @@ function readInfraResources(pkg) {
       replay: optional(q, 'replay', v => QUEUE_REPLAY_VALUES.includes(v), "'safe', 'side-effects' or 'unsafe'"),
       replayNote: help(q, 'replayNote'),
       owner: help(q, 'owner'),
+      entity: entity(q),
     };
   });
   return { secrets, rotations, queues };

@@ -13,6 +13,7 @@ export const KNOWN_TOP_LEVEL = [
   'architecture',
   'cli',
   'databases',
+  'desktop',
   'deployment',
   'developers',
   'features',
