@@ -17,13 +17,18 @@ const searchBody = (results: unknown[], partial = false) => ({
 });
 
 describe('lakes toolset', () => {
-  it('lists list_lakes only with datalake:read and search_lakes only with datalake:query', async () => {
+  it('on hosted, lists list_lakes only with datalake:read and search_lakes only with datalake:query', async () => {
     const names = async (scopes: string[]) =>
-      (await (await connectClient(makeCtx({ scopes }))).listTools()).tools.map(t => t.name);
+      (await (await connectClient(makeCtx({ scopes, kind: 'http' }))).listTools()).tools.map(t => t.name);
     expect(await names(['datalake:read'])).toContain('list_lakes');
     expect(await names(['datalake:read'])).not.toContain('search_lakes');
     expect(await names(['datalake:query'])).toContain('search_lakes');
     expect(await names(['datalake:query'])).not.toContain('list_lakes');
+  });
+
+  it('on stdio, also lists list_lakes with datalake:query, which its route accepts', async () => {
+    const names = (await (await connectClient(makeCtx({ scopes: ['datalake:query'] }))).listTools()).tools;
+    expect(names.map(t => t.name)).toEqual(expect.arrayContaining(['list_lakes', 'search_lakes']));
   });
 
   it('list_lakes maps lake text into untrusted_* fields and passes the cursor and public_lakes', async () => {

@@ -19,6 +19,11 @@ export interface ToolDefinition<I extends z.ZodRawShape, O extends z.ZodRawShape
   toolset: ToolsetId;
   /** API-key scope needed to list the tool; `null` for a tool that works (or fails gracefully) without one. */
   scope: string | null;
+  /**
+   * Other scopes every route the tool calls also accepts, so a key holding any one of them sees it. Stdio only:
+   * hosted consent keeps one scope per tool. Must match the route contracts.
+   */
+  stdioAlternateScopes?: readonly string[];
   annotations: ToolHints;
   inputSchema: I;
   outputSchema: O;
@@ -26,6 +31,11 @@ export interface ToolDefinition<I extends z.ZodRawShape, O extends z.ZodRawShape
   stdioAliases?: readonly StdioAlias[];
   /** `false` keeps the tool off the hosted server (stdio only) until its hosted exposure is reviewed. */
   hosted?: false;
+  /**
+   * Argument names the old CLI tool of the same name took. On stdio they are listed beside the tool's own and
+   * `mapArgs` maps (or, by throwing, refuses) them, so an old caller is never silently dropped.
+   */
+  stdioLegacyArgs?: LegacyArgs;
   handler: (args: z.infer<z.ZodObject<I>>, ctx: ToolContext) => Promise<CallToolResult>;
 }
 
@@ -40,7 +50,14 @@ export type StdioAlias =
       name: string;
       inputSchema: z.ZodRawShape;
       mapArgs: (args: Record<string, unknown>) => Record<string, unknown>;
+      /** Runs in place of the tool's handler, on the mapped arguments, where the old tool behaved differently. */
+      handler?: (args: Record<string, unknown>, ctx: ToolContext) => Promise<CallToolResult>;
     };
+
+export interface LegacyArgs {
+  inputSchema: z.ZodRawShape;
+  mapArgs: (args: Record<string, unknown>) => Record<string, unknown>;
+}
 
 export const aliasName = (alias: StdioAlias): string => (typeof alias === 'string' ? alias : alias.name);
 
@@ -51,11 +68,13 @@ export interface Tool {
   description: string;
   toolset: ToolsetId;
   scope: string | null;
+  stdioAlternateScopes?: readonly string[];
   annotations: ToolHints;
   inputSchema: z.ZodRawShape;
   outputSchema: z.ZodRawShape;
   stdioAliases?: readonly StdioAlias[];
   hosted?: false;
+  stdioLegacyArgs?: LegacyArgs;
   handler: (args: Record<string, unknown>, ctx: ToolContext) => Promise<CallToolResult>;
 }
 

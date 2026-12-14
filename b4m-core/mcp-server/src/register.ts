@@ -35,6 +35,7 @@ interface Gated {
   name: string;
   toolset: ToolsetId;
   scope: string | null;
+  stdioAlternateScopes?: readonly string[];
   hosted?: false;
 }
 
@@ -44,10 +45,11 @@ export type GateContext = Pick<ToolContext, 'toolsets' | 'scopes'> & { kind?: To
 /** What `ctx` may see: transport, toolset, then scope, sorted by name. Pure, so listing is deterministic. */
 export function selectGated<T extends Gated>(ctx: GateContext, items: readonly T[]): T[] {
   const scopes = ctx.scopes;
+  const accepted = (t: T) => [t.scope, ...(ctx.kind === 'stdio' ? (t.stdioAlternateScopes ?? []) : [])];
   return items
     .filter(t => t.hosted !== false || ctx.kind === 'stdio')
     .filter(t => ctx.toolsets.has(t.toolset))
-    .filter(t => t.scope === null || scopes === 'all' || scopes.includes(t.scope))
+    .filter(t => t.scope === null || scopes === 'all' || accepted(t).some(s => s !== null && scopes.includes(s)))
     .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
 }
 
@@ -79,7 +81,13 @@ export function registerBike4MindTools(
   tools: readonly Tool[] = ALL_TOOLS
 ): string[] {
   const names: string[] = [];
-  const register = (name: string, tool: Tool, inputSchema: z.ZodRawShape, toArgs: (args: unknown) => unknown) => {
+  const register = (
+    name: string,
+    tool: Tool,
+    inputSchema: z.ZodRawShape,
+    toArgs: (args: unknown) => unknown,
+    handler: Tool['handler'] = tool.handler
+  ) => {
     server.registerTool(
       name,
       {
@@ -91,7 +99,7 @@ export function registerBike4MindTools(
       },
       async args => {
         try {
-          return await tool.handler(toArgs(args) as Record<string, unknown>, ctx);
+          return await handler(toArgs(args) as Record<string, unknown>, ctx);
         } catch (error) {
           return fail(`${name} failed: ${errorText(error)}`);
         }
@@ -101,18 +109,25 @@ export function registerBike4MindTools(
   };
 
   for (const tool of selectTools(ctx, tools)) {
-    register(tool.name, tool, tool.inputSchema, args => args);
+    const canonical = z.object(tool.inputSchema);
+    /** Maps old arguments, then parses them as the tool's own, so the handler only ever sees its own shape. */
+    const mapped = (mapArgs: (args: Record<string, unknown>) => Record<string, unknown>) => (args: unknown) => {
+      const parsed = canonical.safeParse(mapArgs(args as Record<string, unknown>));
+      if (!parsed.success) throw new Error(`use ${tool.name}: ${z.prettifyError(parsed.error)}`);
+      return parsed.data;
+    };
+    const legacy = ctx.kind === 'stdio' ? tool.stdioLegacyArgs : undefined;
+    if (legacy) {
+      register(tool.name, tool, { ...tool.inputSchema, ...legacy.inputSchema }, mapped(legacy.mapArgs));
+    } else {
+      register(tool.name, tool, tool.inputSchema, args => args);
+    }
     for (const alias of ctx.kind === 'stdio' ? (tool.stdioAliases ?? []) : []) {
       if (typeof alias === 'string') {
         register(alias, tool, tool.inputSchema, args => args);
         continue;
       }
-      const canonical = z.object(tool.inputSchema);
-      register(alias.name, tool, alias.inputSchema, args => {
-        const parsed = canonical.safeParse(alias.mapArgs(args as Record<string, unknown>));
-        if (!parsed.success) throw new Error(`use ${tool.name}: ${z.prettifyError(parsed.error)}`);
-        return parsed.data;
-      });
+      register(alias.name, tool, alias.inputSchema, mapped(alias.mapArgs), alias.handler);
     }
   }
   return names;

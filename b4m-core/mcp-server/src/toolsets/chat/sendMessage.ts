@@ -28,6 +28,8 @@ export const sendMessage = defineTool({
     'wait_seconds; a reply not ready by then comes back as a job for wait_for_job, and stop_job stops it.',
   toolset: 'chat',
   scope: ApiKeyScope.AI_CHAT,
+  // The chat route and the quest poll and stop routes all accept ai:generate too.
+  stdioAlternateScopes: [ApiKeyScope.AI_GENERATE],
   annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
   inputSchema: {
     message: z.string().trim().min(1).max(100_000),
@@ -42,6 +44,19 @@ export const sendMessage = defineTool({
     wait_seconds: z.number().int().min(0).max(WAIT_BUDGET_SECONDS.stdio).default(20),
   },
   outputSchema: envelope(replySchema),
+  stdioLegacyArgs: {
+    inputSchema: {
+      notebookId: objectIdSchema.optional().describe('Deprecated: use notebook_id.'),
+      systemPrompt: z.string().optional().describe('No longer supported; leave it out.'),
+    },
+    mapArgs: ({ notebookId, systemPrompt, ...args }) => {
+      if (systemPrompt !== undefined) throw new Error('systemPrompt is no longer supported: leave it out.');
+      if (notebookId !== undefined && args.notebook_id !== undefined && notebookId !== args.notebook_id) {
+        throw new Error('notebookId and notebook_id differ: pass notebook_id only.');
+      }
+      return { ...args, notebook_id: args.notebook_id ?? notebookId };
+    },
+  },
   async handler({ message, notebook_id, model, enable_tools, wait_seconds }, ctx) {
     const startedAt = Date.now();
     const res = await ctx.transport.call('sendChatMessage', {

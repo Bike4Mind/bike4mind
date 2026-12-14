@@ -43,10 +43,18 @@ export const searchNotebooks = defineTool({
     `${UNTRUSTED_NOTE}`,
   toolset: 'notebooks',
   scope: 'notebooks:read',
+  // listSessions and searchSessions accept notebooks:write too.
+  stdioAlternateScopes: ['notebooks:write'],
   // Not idempotent: each search with a query bills credits.
   annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: false, openWorldHint: false },
   inputSchema: {
     query: z.string().trim().max(500).optional().describe('What to look for. Omit to list recent notebooks.'),
+    min_similarity: z
+      .number()
+      .min(0)
+      .max(1)
+      .optional()
+      .describe('With query: the lowest similarity a message needs to match. Default 0.3.'),
     ...paginationInput,
   },
   outputSchema: envelope(
@@ -76,12 +84,13 @@ export const searchNotebooks = defineTool({
       inputSchema: {
         query: z.string().describe('The search query'),
         limit: z.number().int().min(1).max(100).default(10),
-        minSimilarity: z.number().min(0).max(1).optional().describe('Ignored.'),
+        minSimilarity: z.number().min(0).max(1).optional().describe('Minimum cosine similarity threshold'),
       },
-      mapArgs: ({ query, limit }) => ({ query, limit }),
+      mapArgs: ({ query, limit, minSimilarity }) => ({ query, limit, min_similarity: minSimilarity }),
     },
   ],
-  async handler({ query, limit, cursor }, ctx) {
+  async handler({ query, min_similarity, limit, cursor }, ctx) {
+    if (!query && min_similarity !== undefined) return fail('min_similarity applies to a search: pass query too.');
     if (!query) {
       const res = await ctx.transport.call('listSessions', { query: { limit, cursor } });
       if (res.status === 422) return fail(CURSOR_HINT);
@@ -103,7 +112,9 @@ export const searchNotebooks = defineTool({
       return fail(
         'A search with a query returns one page and takes no cursor. Omit cursor, or omit query to page the list.'
       );
-    const res = await ctx.transport.call('searchSessions', { body: { query, topK: limit } });
+    const res = await ctx.transport.call('searchSessions', {
+      body: { query, topK: limit, ...(min_similarity !== undefined ? { minSimilarity: min_similarity } : {}) },
+    });
     if (res.status !== 200)
       return fail(searchFailure(res.status, (res.json ?? {}) as { errorCode?: unknown; error?: unknown }));
     const body = (res.json ?? {}) as { sessionIds?: unknown[]; scores?: UpstreamScore[]; partial?: unknown };

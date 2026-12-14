@@ -63,7 +63,17 @@ describe('notebooks toolset', () => {
       arguments: { query: 'roadmap', minSimilarity: 0.5 },
     });
     expect(res.isError).toBeFalsy();
-    expect(transport.call).toHaveBeenCalledWith('searchSessions', { body: { query: 'roadmap', topK: 10 } });
+    expect(transport.call).toHaveBeenCalledWith('searchSessions', {
+      body: { query: 'roadmap', topK: 10, minSimilarity: 0.5 },
+    });
+  });
+
+  it('search_notebooks refuses min_similarity without a query, before any call', async () => {
+    const transport = mockTransport();
+    const client = await connectClient(makeCtx({ transport }));
+    const res = await client.callTool({ name: 'search_notebooks', arguments: { min_similarity: 0.5 } });
+    expect(resultText(res)).toMatch(/pass query too/);
+    expect(transport.call).not.toHaveBeenCalled();
   });
 
   it('search_notebooks with no query lists recent notebooks by cursor', async () => {

@@ -45,7 +45,9 @@ export const listLakes = defineTool({
     'slug with search_lakes. ' +
     `Paginated. ${UNTRUSTED_NOTE}`,
   toolset: 'lakes',
+  // The rest of DATA_LAKE_READ_API_KEY_SCOPES, which listDataLakes accepts.
   scope: 'datalake:read',
+  stdioAlternateScopes: ['datalake:write', 'datalake:query'],
   annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   inputSchema: {
     ...paginationInput,

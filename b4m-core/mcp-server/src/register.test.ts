@@ -8,6 +8,7 @@ import { hiddenTools, readOnlyToolsets, registerBike4MindTools, selectTools } fr
 import { envelope, ok } from './results';
 import { defineTool } from './tool';
 import { makeCtx, resultText } from './testUtils';
+import { parseToolsets } from './toolsets';
 
 const handler = vi.fn(async (args: Record<string, unknown>) => ok({ args }));
 
@@ -115,5 +116,29 @@ describe('readOnlyToolsets', () => {
 
   it('derives the shipped read-only toolsets from the annotations', () => {
     expect(readOnlyToolsets()).toEqual(['about', 'account', 'lakes', 'notebooks']);
+  });
+});
+
+describe('stdio alternate scopes', () => {
+  /** Scoped tools a key holding only `scope` sees; the scope-free tools are listed for every key. */
+  const scoped = (scope: string, kind: 'stdio' | 'http') =>
+    selectTools({ kind, scopes: [scope], toolsets: parseToolsets('all') })
+      .filter(t => t.scope !== null)
+      .map(t => t.name);
+
+  it.each([
+    ['ai:generate', ['generate_image', 'send_message']],
+    ['notebooks:write', ['search_notebooks']],
+    ['datalake:query', ['list_lakes', 'search_lakes']],
+  ])('lists the tools whose routes accept %s on stdio', (scope, names) => {
+    expect(scoped(scope, 'stdio')).toEqual(names);
+  });
+
+  it.each([
+    ['ai:generate', ['generate_image']],
+    ['notebooks:write', []],
+    ['datalake:query', ['search_lakes']],
+  ])('keeps hosted to the one scope per tool for %s', (scope, names) => {
+    expect(scoped(scope, 'http')).toEqual(names);
   });
 });
