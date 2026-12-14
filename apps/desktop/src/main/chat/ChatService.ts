@@ -32,7 +32,12 @@ import {
 } from '@shared/orchestration';
 import { isAutomaticOrchestrator, settledOrchestratorLabel } from '@shared/orchestratorLabels';
 import { randomUUID } from 'node:crypto';
-import { assertEvaluationTool, evaluationContext, filterEvaluationTools } from './evaluationBudget';
+import {
+  assertEvaluationTool,
+  evaluationContext,
+  filterEvaluationTools,
+  releaseEvaluationWorker,
+} from './evaluationBudget';
 import { isUpdateOnlyTask, MISSING_TASK_RESULT_EVIDENCE, MISSING_TASK_RESULT_REASON } from '@shared/agentState';
 import { LOOP_HELP, parseLoop, type LoopResult, type LoopStart, type LoopState } from '@shared/loop';
 import { LoopScheduler, type LoopOutcome } from './LoopScheduler';
@@ -7763,8 +7768,13 @@ export class ChatService {
         const outcome = await untilStopped(
           (async () => {
             assertEvaluationTool(request.name);
-            if (scope.linkedShellApproval) await scope.linkedShellApproval();
-            return tool.run(call.input, context);
+            try {
+              if (scope.linkedShellApproval) await scope.linkedShellApproval();
+              return await tool.run(call.input, context);
+            } catch (error) {
+              if (request.name === 'session_spawn') releaseEvaluationWorker();
+              throw error;
+            }
           })(),
           signal,
           () => writing
@@ -8888,11 +8898,16 @@ export class ChatService {
   async startEvaluationWorker(parentId: string, prompt: string): Promise<string> {
     if (!evaluationContext.getStore()) throw new Error('Evaluation context is required.');
     assertEvaluationTool('session_spawn');
-    const parent = await this.deps.store.get(parentId);
-    if (!parent) throw new Error('Evaluation parent is unavailable.');
-    const result = await this.spawnSession(parent, prompt, 'Evaluation worker', { kind: 'local' });
-    if (!result.ok) throw new Error('Evaluation worker could not start.');
-    return result.session.id;
+    try {
+      const parent = await this.deps.store.get(parentId);
+      if (!parent) throw new Error('Evaluation parent is unavailable.');
+      const result = await this.spawnSession(parent, prompt, 'Evaluation worker', { kind: 'local' });
+      if (!result.ok) throw new Error('Evaluation worker could not start.');
+      return result.session.id;
+    } catch (error) {
+      releaseEvaluationWorker();
+      throw error;
+    }
   }
 
   private async spawnSession(
