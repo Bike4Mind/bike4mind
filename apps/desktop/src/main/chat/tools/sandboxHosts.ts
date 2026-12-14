@@ -2,7 +2,7 @@ import { domainToASCII, domainToUnicode } from 'node:url';
 import { execFile } from 'node:child_process';
 import { gitArgumentPath, gitCommand, gitCommandEnv, hostGitArgs, quickGitTimeout } from '../../git/hostGitArgs';
 import { parseRemoteLocation } from '../../fleet/repository';
-import type { AllowedHost } from './sandboxProxy';
+import { findAllowedHost, type AllowedHost } from './sandboxProxy';
 
 /**
  * The hosts a sandboxed command may reach before the user adds any (docs/sandbox-network-design.md 4.3).
@@ -75,28 +75,107 @@ export function remoteHostsFromUrls(urls: readonly string[]): string[] {
 
 type RemoteUrlReader = (project: string) => Promise<string[]>;
 
-const readRemoteUrls: RemoteUrlReader = async project => {
+/** Runs git in `project` with the host's git arguments; the trimmed stdout, or null when git cannot run or fails. */
+async function readGitOutput(project: string, gitArgs: string[]): Promise<string | null> {
   const env = await gitCommandEnv(project);
   const command = await gitCommand(
     project,
-    hostGitArgs(
-      ['-C', gitArgumentPath(project, project), 'config', '--get-regexp', '^remote\\..*\\.(pushurl|url)$'],
-      project
-    )
+    hostGitArgs(['-C', gitArgumentPath(project, project), ...gitArgs], project)
   );
-  if (!command) return [];
+  if (!command) return null;
   return new Promise(resolve => {
-    execFile(command.file, command.args, { env, timeout: quickGitTimeout(env), windowsHide: true }, (error, stdout) => {
-      if (error) return resolve([]);
-      resolve(
-        stdout
-          .split('\n')
-          .map(line => line.slice(line.indexOf(' ') + 1).trim())
-          .filter(Boolean)
-      );
-    });
+    execFile(command.file, command.args, { env, timeout: quickGitTimeout(env), windowsHide: true }, (error, stdout) =>
+      resolve(error ? null : stdout)
+    );
   });
+}
+
+const REMOTE_URL_KEYS = '^remote\\..*\\.(pushurl|url)$';
+
+/** `key value` lines of `git config --get-regexp`, as [key, value] pairs. */
+function configPairs(output: string | null): [string, string][] {
+  return (output ?? '')
+    .split('\n')
+    .map(line => line.trim())
+    .filter(Boolean)
+    .map(line => {
+      const space = line.indexOf(' ');
+      return space < 0
+        ? ([line, ''] as [string, string])
+        : ([line.slice(0, space), line.slice(space + 1).trim()] as [string, string]);
+    });
+}
+
+const readRemoteUrls: RemoteUrlReader = async project =>
+  configPairs(await readGitOutput(project, ['config', '--get-regexp', REMOTE_URL_KEYS]))
+    .map(([, value]) => value)
+    .filter(Boolean);
+
+/** One configured remote: every `url`, and every `pushurl` (which push uses instead of `url` when set). */
+export type GitRemoteUrls = { url: string[]; pushurl: string[] };
+
+/**
+ * The project's remotes by name, and the remote a bare `git fetch` / `git push` uses (the branch's upstream remote,
+ * else `origin`). Read by the main process from git config; used only to classify a call's route.
+ */
+export type GitRemoteConfig = {
+  remotes: ReadonlyMap<string, GitRemoteUrls>;
+  fetchRemote: string;
+  pushRemote: string;
+  /** Whether the proxy would let a call reach this URL's host; a remote URL that fails it is not resolved. */
+  allowsUrl?: (url: string) => boolean;
 };
+
+/** A `GitRemoteConfig.allowsUrl` for the hosts the proxy allows. */
+export function urlOnAllowlist(allowlist: readonly AllowedHost[]): (url: string) => boolean {
+  return url => {
+    const host = parseRemoteLocation(url)?.host;
+    const checked = host ? validateHostInput(host) : null;
+    return checked?.ok === true && findAllowedHost(allowlist, checked.host) !== undefined;
+  };
+}
+
+const GIT_REMOTE_KEY = /^remote\.(.+)\.(url|pushurl)$/;
+
+/** Builds a `GitRemoteConfig` from `git config --get-regexp` pairs (keys as git prints them) and the current branch. */
+export function parseGitRemoteConfig(pairs: readonly [string, string][], branch: string | null): GitRemoteConfig {
+  const remotes = new Map<string, GitRemoteUrls>();
+  let pushDefault: string | undefined;
+  let branchRemote: string | undefined;
+  let branchPushRemote: string | undefined;
+  for (const [key, value] of pairs) {
+    if (!value) continue;
+    const remote = GIT_REMOTE_KEY.exec(key);
+    if (remote) {
+      const entry = remotes.get(remote[1] as string) ?? { url: [], pushurl: [] };
+      entry[remote[2] === 'url' ? 'url' : 'pushurl'].push(value);
+      remotes.set(remote[1] as string, entry);
+    } else if (key === 'remote.pushdefault') {
+      pushDefault = value;
+    } else if (branch !== null && key === `branch.${branch}.remote`) {
+      branchRemote = value;
+    } else if (branch !== null && key === `branch.${branch}.pushremote`) {
+      branchPushRemote = value;
+    }
+  }
+  return {
+    remotes,
+    fetchRemote: branchRemote ?? 'origin',
+    pushRemote: branchPushRemote ?? pushDefault ?? branchRemote ?? 'origin',
+  };
+}
+
+/** The remote config of the git project at `project`; null when git cannot read it. */
+export async function readGitRemoteConfig(project: string): Promise<GitRemoteConfig | null> {
+  const output = await readGitOutput(project, [
+    'config',
+    '--get-regexp',
+    `${REMOTE_URL_KEYS}|^remote\\.pushdefault$|^branch\\..*\\.(remote|pushremote)$`,
+  ]);
+  if (output === null) return null;
+  const branch = (await readGitOutput(project, ['symbolic-ref', '--short', '-q', 'HEAD']))?.trim() || null;
+  return parseGitRemoteConfig(configPairs(output), branch);
+}
 
 /** The hosts of the project's git remotes, read by the main process from its git config. Empty when none. */
 export async function discoverRemoteHosts(project: string, read: RemoteUrlReader = readRemoteUrls): Promise<string[]> {

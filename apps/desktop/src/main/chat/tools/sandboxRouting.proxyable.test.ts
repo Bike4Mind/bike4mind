@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import {
   commandNetworkReason,
   githubLoginAllowed,
+  gitRemoteNamesResolvable,
+  leadingCdPath,
   githubLoginUse,
   namesGhAuth,
   networkNeed,
@@ -16,6 +18,7 @@ import {
   takeProxyRoute,
   type NetworkNeed,
 } from './sandboxRouting';
+import { parseGitRemoteConfig, urlOnAllowlist } from './sandboxHosts';
 import { scanNotFullyRead, scanShell, type ShellScan } from './shellScan';
 
 const scanOf = (texts: string[], extra: Partial<ShellScan> = {}): ShellScan =>
@@ -417,5 +420,144 @@ describe('namesGhAuth', () => {
     ['echo gh auth', false],
   ])('%s -> %s', (text, expected) => {
     expect(namesGhAuth(scanOf(text.split(' && ')))).toBe(expected);
+  });
+});
+
+describe('git remote names resolved to URLs', () => {
+  const config = (pairs: [string, string][], branch: string | null = 'main') => parseGitRemoteConfig(pairs, branch);
+  const base: [string, string][] = [
+    ['remote.origin.url', 'https://github.com/o/r.git'],
+    ['remote.fork.url', 'git@github.com:me/r.git'],
+    ['remote.mirror.url', 'https://gitlab.com/o/r.git'],
+    ['remote.corp.url', 'git@git.example.com:o/r.git'],
+    ['remote.split.url', 'https://github.com/o/r.git'],
+    ['remote.split.pushurl', 'git@github.com:o/r.git'],
+    ['remote.splitcorp.url', 'https://github.com/o/r.git'],
+    ['remote.splitcorp.pushurl', 'git@git.example.com:o/r.git'],
+    ['remote.local.url', '/srv/git/r.git'],
+    ['remote.plain.url', 'http://github.com/o/r.git'],
+  ];
+  const need = (command: string, pairs = base, branch: string | null = 'main') =>
+    networkNeed(scanOf([command]), config(pairs, branch));
+
+  it('proxies origin, and the login stays optional for https', () => {
+    expect(need('git fetch origin')).toBe('proxyable');
+    expect(need('git push origin main')).toBe('proxyable');
+    expect(githubLoginUse(scanOf(['git fetch origin']), config(base))).toBe('optional');
+  });
+
+  it('proxies a second remote', () => {
+    expect(need('git fetch mirror')).toBe('proxyable');
+    expect(need('git pull --ff-only fork main')).toBe('proxyable');
+    expect(githubLoginUse(scanOf(['git fetch fork']), config(base))).toBe('required');
+  });
+
+  it('uses pushurl for push and url for fetch, pull and ls-remote', () => {
+    expect(need('git push split')).toBe('proxyable');
+    expect(githubLoginUse(scanOf(['git push split']), config(base))).toBe('required');
+    expect(githubLoginUse(scanOf(['git fetch split']), config(base))).toBe('optional');
+    expect(need('git push splitcorp')).toBe('not-proxyable');
+    expect(need('git fetch splitcorp')).toBe('proxyable');
+    expect(need('git ls-remote splitcorp')).toBe('proxyable');
+    expect(need('git pull splitcorp')).toBe('proxyable');
+  });
+
+  it('resolves an implied remote from the branch upstream, else origin', () => {
+    const pairs: [string, string][] = [...base, ['branch.work.remote', 'mirror'], ['branch.work.pushremote', 'corp']];
+    expect(need('git fetch', pairs, 'work')).toBe('proxyable');
+    expect(need('git pull', pairs, 'work')).toBe('proxyable');
+    expect(need('git push', pairs, 'work')).toBe('not-proxyable');
+    expect(need('git push', pairs, 'main')).toBe('proxyable');
+    expect(need('git fetch --prune')).toBe('proxyable');
+    expect(need('git push -u')).toBe('proxyable');
+    expect(need('git fetch', [['remote.corp.url', 'git@git.example.com:o/r.git']])).toBe('not-proxyable');
+  });
+
+  it("keeps an unknown name, a non-GitHub ssh remote and a non-https URL on today's route", () => {
+    expect(need('git fetch nowhere')).toBe('not-proxyable');
+    expect(need('git fetch corp')).toBe('not-proxyable');
+    expect(need('git fetch local')).toBe('not-proxyable');
+    expect(need('git fetch plain')).toBe('not-proxyable');
+    expect(need('git fetch', [])).toBe('not-proxyable');
+    expect(githubLoginUse(scanOf(['git fetch corp']), config(base))).toBe('none');
+  });
+
+  it('does not guess when the part could mean another repository or an unknown option value', () => {
+    expect(need('git -C ../other fetch origin')).toBe('not-proxyable');
+    expect(need('git fetch --upload-pack=x origin')).toBe('not-proxyable');
+    expect(need('git push --push-option ci origin')).toBe('not-proxyable');
+    expect(need('git fetch --all')).toBe('not-proxyable');
+    expect(need('git fetch ../origin')).toBe('not-proxyable');
+  });
+
+  it('resolves only when nothing could move the folder or the remote', () => {
+    const resolvable = (texts: string[], leadingCd = false) => gitRemoteNamesResolvable(scanOf(texts), leadingCd);
+    expect(resolvable(['git fetch origin', 'git rebase origin/main'])).toBe(true);
+    expect(resolvable(['cd ../other', 'git fetch origin'])).toBe(false);
+    expect(resolvable(['cd ../other', 'git fetch origin'], true)).toBe(true);
+    expect(resolvable(['cd a', 'git fetch origin', 'cd b', 'git push origin'], true)).toBe(false);
+    expect(resolvable(['git fetch origin', 'cd b'], true)).toBe(false);
+    expect(resolvable(['GIT_DIR=../x/.git git fetch origin'])).toBe(false);
+    expect(resolvable(['git remote set-url origin https://github.com/a/b', 'git fetch origin'])).toBe(false);
+    expect(resolvable(['git config remote.origin.url https://github.com/a/b', 'git fetch origin'])).toBe(false);
+  });
+
+  it('reads the folder of one literal leading cd', () => {
+    expect(leadingCdPath('cd repo && git fetch origin')).toBe('repo');
+    expect(leadingCdPath('cd ../a/b-c && git fetch origin && git pull')).toBe('../a/b-c');
+    for (const command of [
+      'cd - && git fetch origin',
+      'cd $REPO && git fetch origin',
+      'cd ~/x && git fetch origin',
+      'cd ~bob/x && git fetch origin',
+      'cd "a b" && git fetch origin',
+      'cd -P x && git fetch origin',
+      'cd x; git fetch origin',
+      'cd x || git fetch origin',
+      'cd x',
+      'git fetch origin',
+    ]) {
+      expect(leadingCdPath(command), command).toBeNull();
+    }
+  });
+
+  it("keeps a remote whose host is not allowed on today's route", () => {
+    const allowed = urlOnAllowlist([{ host: 'github.com' }]);
+    const pairs: [string, string][] = [
+      ['remote.origin.url', 'https://github.com/o/r.git'],
+      ['remote.gl.url', 'https://gitlab.com/o/r.git'],
+      ['remote.ssh.url', 'git@github.com:o/r.git'],
+    ];
+    const withList = { ...parseGitRemoteConfig(pairs, 'main'), allowsUrl: allowed };
+    expect(networkNeed(scanOf(['git fetch origin']), withList)).toBe('proxyable');
+    expect(networkNeed(scanOf(['git fetch ssh']), withList)).toBe('proxyable');
+    expect(networkNeed(scanOf(['git fetch gl']), withList)).toBe('not-proxyable');
+  });
+
+  it('classifies a call that names no remote name exactly as without a remote config', () => {
+    const commands = [
+      'curl https://example.com',
+      'gh pr view 12',
+      'git fetch https://github.com/o/r.git',
+      'git fetch git@github.com:o/r.git',
+      'git fetch git@gitlab.com:o/r.git',
+      'git clone https://github.com/o/r.git',
+      'git status',
+      'git log --oneline',
+      'npm install',
+      'git submodule update --init',
+    ];
+    for (const command of commands) {
+      expect(networkNeed(scanOf([command]), config(base)), command).toBe(networkNeed(scanOf([command])));
+      expect(githubLoginUse(scanOf([command]), config(base)), command).toBe(githubLoginUse(scanOf([command])));
+    }
+  });
+
+  it('does not defer a resolved GitHub https call, and defers a resolved ssh GitHub call without a login', () => {
+    expect(proxyDeferral(scanOf(['git fetch origin']), ['/p'], { github: false }, {}, '/h', config(base))).toBeNull();
+    expect(proxyDeferral(scanOf(['git fetch fork']), ['/p'], { github: false }, {}, '/h', config(base))).toBe(
+      'gh-credentials'
+    );
+    expect(proxyDeferral(scanOf(['git fetch fork']), ['/p'], { github: true }, {}, '/h', config(base))).toBeNull();
   });
 });
