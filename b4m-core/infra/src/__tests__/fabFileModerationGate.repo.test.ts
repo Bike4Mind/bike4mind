@@ -139,6 +139,8 @@ const ALLOWLIST: Record<string, string> = {
     'copies a generated-bucket image into a NEW FabFile: the download reads the generated-images bucket, and the presign is the save service wiring for that first write; nothing is returned to a client here - the copy-generated-image route gates the URL it serves on isImageServeable, and the chat image route scans the copy before use',
   'packages/server-utils/src/tutorials/sheet.ts':
     'writes a server-authored text/csv tutorial sheet, never an image or user upload',
+  'apps/client/server/mcp/hosted/blobs.ts':
+    'signs a dummy __origin__ path only to learn the files-storage origin for the fetch allowlist; that URL is never served or fetched - read_file only fetches download_url from GET /api/v1/files/{id}, which toPublicFile gates on isImageServeable',
   // --- The moderation scanner itself: downloads bytes to RUN Rekognition and PRODUCE
   // moderationStatus in the first place. It cannot gate on isImageServeable (that
   // would be circular - the field it's about to set is exactly what the predicate
