@@ -95,3 +95,27 @@ describe('contributeInfra context', () => {
     soleMatch(config, /\bcontributeTavernInfra\(tavernInfraContext\);/g, 'heartbeat infra contribution');
   });
 });
+
+describe('contributed consumer log grant', () => {
+  const config = read('sst.config.ts');
+  const grants = read('infra/dlqConsumerLogs.ts');
+
+  it('hands the reporter to the contributeInfra calls that receive queue pairs', () => {
+    for (const variable of ['optiInfraContext', 'infrastructureContext']) {
+      const declaration = soleMatch(config, new RegExp(`const ${variable} = `, 'g'), variable);
+      expect(balanced(config, declaration.index, '{', '}')).toMatch(/\bregisterDlqConsumer,/);
+    }
+  });
+
+  it('grants after every package has contributed, and creates nothing when none reported a consumer', () => {
+    const grant = soleMatch(config, /\bgrantContributedConsumerLogs\(\);/g, 'grant call');
+    const last = soleMatch(config, /\bcontributeSentinelInfra\(infrastructureContext\);/g, 'last contribution');
+    expect(grant.index).toBeGreaterThan(last.index);
+    expect(grants).toMatch(/if \(!contributedConsumerArns\.length\) return;/);
+  });
+
+  it('reads the exact function ARNs, as the core grant does', () => {
+    expect(grants).toMatch(/resources: contributedConsumerArns/);
+    expect(grants).toContain("actions: ['lambda:GetFunctionConfiguration']");
+  });
+});
