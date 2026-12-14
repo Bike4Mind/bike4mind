@@ -1,5 +1,13 @@
 # @bike4mind/common
 
+## 35.5.0
+
+### Minor Changes
+
+- [#10203](https://github.com/Bike4Mind/bike4mind/pull/10203) [`94849d0`](https://github.com/Bike4Mind/bike4mind/commit/94849d0469b217e2357a68fb27d2ef6c09c58927) Thanks [@cleffrem-dev](https://github.com/cleffrem-dev)! - accept contributed views for registered workspaces
+
+- [#10327](https://github.com/Bike4Mind/bike4mind/pull/10327) [`89bfe2c`](https://github.com/Bike4Mind/bike4mind/commit/89bfe2c9a1187452fd9a5b5626dd6d62d97f31ae) Thanks [@jjmarfa](https://github.com/jjmarfa)! - run b4m mcp serve on the shared mcp-server package
+
 ## 35.4.0
 
 ### Minor Changes

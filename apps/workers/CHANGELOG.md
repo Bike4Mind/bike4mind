@@ -1,5 +1,22 @@
 # @bike4mind/workers
 
+## 0.0.46
+
+### Patch Changes
+
+- Updated dependencies [[`94849d0`](https://github.com/Bike4Mind/bike4mind/commit/94849d0469b217e2357a68fb27d2ef6c09c58927), [`89bfe2c`](https://github.com/Bike4Mind/bike4mind/commit/89bfe2c9a1187452fd9a5b5626dd6d62d97f31ae)]:
+  - @bike4mind/common@35.5.0
+  - @bike4mind/agents@1.10.1
+  - @bike4mind/auth@1.5.20
+  - @bike4mind/db-core@1.1.8
+  - @bike4mind/fab-pipeline@4.0.10
+  - @bike4mind/llm-adapters@2.14.7
+  - @bike4mind/slack@8.2.10
+  - @bike4mind/utils@13.4.3
+  - @bike4mind/database@0.4.50
+  - @bike4mind/scripts@0.1.126
+  - @bike4mind/server-utils@0.0.40
+
 ## 0.0.45
 
 ### Patch Changes
