@@ -12,14 +12,15 @@ import { isMaskedSensitiveSettingValue, maskSensitiveSettingValue } from '@bike4
  * request body of that PUT: nothing here prints, logs or persists them.
  */
 
-export const HELP_TEXT = `Seed a PR preview's admin settings (provider API keys and QA toggles) from env vars.
+export const HELP_TEXT = `Seed a preview's admin settings (provider API keys and QA toggles) from env vars.
 
 Usage:
-  pnpm --filter @bike4mind/scripts preview:seed-settings --pr <N> [options]
+  pnpm --filter @bike4mind/scripts preview:seed-settings (--pr <N> | --stage <stage>) [options]
 
 Options:
   --pr <N>            Target the pr<N> preview (https://app.pr<N>.preview.bike4mind.com).
-  --stage <pr<N>>     Same, by stage name. Only pr<N> stages are accepted; staging and production are refused.
+  --stage <stage>     Same, by stage name. Only pr<N> and opti<N> stages are accepted; staging and production are
+                      refused. An opti<N> stage lives at https://app.opti<N>.preview.bike4mind.com.
   --only <keys>       Comma-separated setting keys to seed (default: every mapped setting).
   --dry-run           List what would be sent, from the environment alone. No network calls.
   --force             Re-send secrets whose stored last 4 characters already match.
@@ -72,18 +73,18 @@ export const PREVIEW_SETTINGS: readonly PreviewSetting[] = [
   { kind: 'toggle', settingKey: 'EnableWeatherService', value: true },
 ];
 
-// Allowlist, not a denylist: anything that is not exactly pr<N> is refused, so staging (`dev`),
-// production and any typo can never be written to.
-const PREVIEW_STAGE_PATTERN = /^pr[1-9][0-9]{0,6}$/;
+// Allowlist, not a denylist: anything that is not exactly pr<N> or opti<N> is refused, so staging
+// (`dev`), production and any typo can never be written to.
+const PREVIEW_STAGE_PATTERN = /^(pr|opti)[1-9][0-9]{0,6}$/;
 
 export function resolvePreviewStage(input: { pr?: string; stage?: string }): string {
   if (input.pr !== undefined && input.stage !== undefined) {
     throw new Error('Pass --pr or --stage, not both.');
   }
   const stage = input.pr !== undefined ? `pr${input.pr.trim()}` : input.stage?.trim();
-  if (!stage) throw new Error('A target is required: --pr <N> or --stage pr<N>.');
+  if (!stage) throw new Error('A target is required: --pr <N> or --stage <pr<N>|opti<N>>.');
   if (!PREVIEW_STAGE_PATTERN.test(stage)) {
-    throw new Error(`Refusing stage "${stage}": only PR preview stages (pr<N>) can be seeded.`);
+    throw new Error(`Refusing stage "${stage}": only preview stages (pr<N> or opti<N>) can be seeded.`);
   }
   return stage;
 }
