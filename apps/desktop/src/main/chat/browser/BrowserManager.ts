@@ -805,7 +805,8 @@ export class BrowserManager implements BrowserProvider {
     return `persist:b4m-agent-browser-session-${createHash('sha256').update(sessionId).digest('hex')}`;
   }
 
-  cookiesFor(sessionId: string): CookieImporter {
+  cookiesFor(sessionId: string, expectedRetention = this.retention): CookieImporter {
+    if (expectedRetention !== this.retention) throw new Error('The browser cookie profile changed.');
     const partition = this.partitionFor(sessionId);
     let importer = this.importers.get(partition);
     if (!importer) {

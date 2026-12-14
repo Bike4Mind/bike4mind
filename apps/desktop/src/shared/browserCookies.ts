@@ -36,6 +36,11 @@ export interface BrowserCookieState extends CookieImportState {
   retention: CookieRetention;
 }
 
+export interface BrowserCookieProfile {
+  sessionId: string;
+  retention: CookieRetention;
+}
+
 /** A Chrome profile an import can read from. */
 export interface ChromeProfile {
   /** The directory under Chrome's user data dir, e.g. 'Default' or 'Profile 1'. */

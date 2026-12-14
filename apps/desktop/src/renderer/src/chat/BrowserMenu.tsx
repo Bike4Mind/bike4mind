@@ -23,6 +23,7 @@ import Typography from '@mui/joy/Typography';
 import {
   COOKIE_RETENTION_MODES,
   MAX_IMPORT_SITES,
+  type BrowserCookieProfile,
   type BrowserCookieState,
   type ChromeCookieHost,
   type ChromeProfile,
@@ -132,10 +133,18 @@ export function BrowserMenu({
   const runImport = useCallback(async () => {
     if (!sessionId) return;
     setStep('importing');
-    const outcome = await window.b4m.browser.cookies.import(sessionId, { profileDir, hosts: picked });
-    setResult(outcome);
-    setStep('done');
-  }, [profileDir, picked, sessionId]);
+    try {
+      const outcome = await window.b4m.browser.cookies.import(
+        { sessionId, retention: state.retention },
+        { profileDir, hosts: picked }
+      );
+      setResult(outcome);
+      setStep('done');
+    } catch {
+      setError('Could not import cookies into this profile.');
+      setStep('choose');
+    }
+  }, [profileDir, picked, sessionId, state.retention]);
 
   const shown = useMemo(() => {
     const needle = filter.trim().toLowerCase();
@@ -357,7 +366,12 @@ export function BrowserMenu({
         <CookieRetentionDialog retention={state.retention} onClose={() => setChoosingRetention(false)} />
       )}
       {sessionId && (
-        <ManageSitesDialog sessionId={sessionId} open={managing} state={state} onClose={() => setManaging(false)} />
+        <ManageSitesDialog
+          profile={{ sessionId, retention: state.retention }}
+          open={managing}
+          state={state}
+          onClose={() => setManaging(false)}
+        />
       )}
     </>
   );
@@ -500,22 +514,26 @@ function ImportOutcome({ result }: { result: CookieImportResult }) {
 
 /** What has been imported, with a way to take one site back out, or to empty the jar. */
 function ManageSitesDialog({
-  sessionId,
+  profile,
   open,
   state,
   onClose,
 }: {
-  sessionId: string;
+  profile: BrowserCookieProfile;
   open: boolean;
   state: CookieImportState;
   onClose: () => void;
 }) {
   const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
 
   const run = async (work: Promise<CookieImportState>) => {
     setBusy(true);
+    setError('');
     try {
       await work;
+    } catch {
+      setError('Could not update cookies in this profile.');
     } finally {
       setBusy(false);
     }
@@ -529,6 +547,11 @@ function ManageSitesDialog({
         <DialogTitle>Imported sites</DialogTitle>
         <DialogContent sx={{ gap: 1.5 }}>
           <Stack spacing={1}>
+            {error && (
+              <Alert color="danger" size="sm">
+                {error}
+              </Alert>
+            )}
             <Typography level="body-xs" textColor="text.tertiary">
               The agent is signed in as you on {state.sites.length} site{state.sites.length === 1 ? '' : 's'} in the
               current cookie profile until you quit the app.
@@ -553,7 +576,7 @@ function ManageSitesDialog({
                     color="danger"
                     disabled={busy}
                     aria-label={`Remove ${site.host}`}
-                    onClick={() => void run(window.b4m.browser.cookies.forget(sessionId, site.host))}
+                    onClick={() => void run(window.b4m.browser.cookies.forget(profile, site.host))}
                     data-testid={`chat-browser-forget-${site.host}`}
                   >
                     <TrashIcon />
@@ -576,7 +599,7 @@ function ManageSitesDialog({
             size="sm"
             color="danger"
             loading={busy}
-            onClick={() => void run(window.b4m.browser.cookies.clear(sessionId))}
+            onClick={() => void run(window.b4m.browser.cookies.clear(profile))}
             data-testid="chat-browser-clear-cookies"
           >
             Clear browser data

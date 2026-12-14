@@ -17,6 +17,7 @@ import type { FeedbackSubmitResult } from './feedback';
 import type { AccountPage, AuthState, EnvironmentSelection, SetEnvironmentResult } from './auth';
 import type {
   ChromeHostsResult,
+  BrowserCookieProfile,
   BrowserCookieState,
   ChromeProfilesResult,
   CookieImportRequest,
@@ -1412,10 +1413,10 @@ export interface DesktopApi {
       /** The sites one profile has cookies for. Decrypts nothing; the Keychain is untouched. */
       listHosts(sessionId: string, profileDir: string): Promise<ChromeHostsResult>;
       /** Prompts the Keychain. Only `hosts` are read, and only they go into the jar. */
-      import(sessionId: string, request: CookieImportRequest): Promise<CookieImportResult>;
-      forget(sessionId: string, host: string): Promise<CookieImportState>;
+      import(profile: BrowserCookieProfile, request: CookieImportRequest): Promise<CookieImportResult>;
+      forget(profile: BrowserCookieProfile, host: string): Promise<CookieImportState>;
       /** Signs the browser out of everything, imported or not. */
-      clear(sessionId: string): Promise<CookieImportState>;
+      clear(profile: BrowserCookieProfile): Promise<CookieImportState>;
       onChanged(listener: () => void): () => void;
     };
   };

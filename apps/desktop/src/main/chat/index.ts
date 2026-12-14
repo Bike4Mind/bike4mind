@@ -37,7 +37,7 @@ import type {
   StartSideChatRequest,
   UpdateProjectRequest,
 } from '@shared/chat';
-import { isCookieRetention, type CookieImportRequest } from '@shared/browserCookies';
+import { isCookieRetention, type BrowserCookieProfile, type CookieImportRequest } from '@shared/browserCookies';
 import type { CapabilitySubject } from '@shared/capabilities';
 import type {
   SkillMarketFilters,
@@ -1251,6 +1251,10 @@ export function registerChat(
     if (typeof sessionId !== 'string' || !sessionId) throw new Error('A conversation is required.');
     return sessionId;
   };
+  const cookieProfile = (profile: BrowserCookieProfile) => {
+    if (!isCookieRetention(profile?.retention)) throw new Error('A cookie retention mode is required.');
+    return browser.cookiesFor(cookieSessionId(profile.sessionId), profile.retention);
+  };
   ipcMain.handle(IPC_CHANNELS.browserCookiesGetState, (_event, sessionId: unknown) =>
     browser.cookieState(cookieSessionId(sessionId))
   );
@@ -1264,17 +1268,21 @@ export function registerChat(
   ipcMain.handle(IPC_CHANNELS.browserCookiesListHosts, (_event, sessionId: unknown, profileDir: unknown) =>
     browser.cookiesFor(cookieSessionId(sessionId)).hosts(typeof profileDir === 'string' ? profileDir : '')
   );
-  ipcMain.handle(IPC_CHANNELS.browserCookiesImport, (_event, sessionId: unknown, request: CookieImportRequest) => {
-    const hosts = Array.isArray(request?.hosts) ? request.hosts.filter(host => typeof host === 'string') : [];
-    return browser
-      .cookiesFor(cookieSessionId(sessionId))
-      .importSites(typeof request?.profileDir === 'string' ? request.profileDir : '', hosts);
-  });
-  ipcMain.handle(IPC_CHANNELS.browserCookiesForget, (_event, sessionId: unknown, host: unknown) =>
-    browser.cookiesFor(cookieSessionId(sessionId)).forget(typeof host === 'string' ? host : '')
+  ipcMain.handle(
+    IPC_CHANNELS.browserCookiesImport,
+    (_event, profile: BrowserCookieProfile, request: CookieImportRequest) => {
+      const hosts = Array.isArray(request?.hosts) ? request.hosts.filter(host => typeof host === 'string') : [];
+      return cookieProfile(profile).importSites(
+        typeof request?.profileDir === 'string' ? request.profileDir : '',
+        hosts
+      );
+    }
   );
-  ipcMain.handle(IPC_CHANNELS.browserCookiesClear, (_event, sessionId: unknown) =>
-    browser.cookiesFor(cookieSessionId(sessionId)).clear()
+  ipcMain.handle(IPC_CHANNELS.browserCookiesForget, (_event, profile: BrowserCookieProfile, host: unknown) =>
+    cookieProfile(profile).forget(typeof host === 'string' ? host : '')
+  );
+  ipcMain.handle(IPC_CHANNELS.browserCookiesClear, (_event, profile: BrowserCookieProfile) =>
+    cookieProfile(profile).clear()
   );
 
   ipcMain.handle(IPC_CHANNELS.toolsGetAccess, async () => ({ roots: await access.list() }));

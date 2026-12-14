@@ -220,6 +220,7 @@ describe('browser cookie profiles', () => {
       expect(fromPartition.mock.calls).toEqual([['persist:b4m-agent-browser']]);
 
       await manager.setCookieRetention('per-session');
+      expect(() => manager.cookiesFor('first', 'shared')).toThrow('cookie profile changed');
       expect((await manager.tab('first', 'select', original!)).tabs).toEqual([]);
       await expect(context.page()).rejects.toThrow('cookie profile changed');
       expect(manager.cookiesFor('first')).not.toBe(manager.cookiesFor('second'));

@@ -184,7 +184,11 @@ export function BrowserNavbar({
             level="body-xs"
             component="button"
             color="warning"
-            onClick={() => void window.b4m.browser.cookies.clear(sessionId)}
+            onClick={() =>
+              void window.b4m.browser.cookies.clear({ sessionId, retention: cookies.retention }).catch(() => {
+                setTypedError('Could not clear cookies in this profile.');
+              })
+            }
             data-testid="chat-browser-cookies-indicator-clear"
           >
             Clear

@@ -550,9 +550,9 @@ const api: DesktopApi = {
       listProfiles: sessionId => ipcRenderer.invoke(IPC_CHANNELS.browserCookiesListProfiles, sessionId),
       listHosts: (sessionId, profileDir) =>
         ipcRenderer.invoke(IPC_CHANNELS.browserCookiesListHosts, sessionId, profileDir),
-      import: (sessionId, request) => ipcRenderer.invoke(IPC_CHANNELS.browserCookiesImport, sessionId, request),
-      forget: (sessionId, host) => ipcRenderer.invoke(IPC_CHANNELS.browserCookiesForget, sessionId, host),
-      clear: sessionId => ipcRenderer.invoke(IPC_CHANNELS.browserCookiesClear, sessionId),
+      import: (profile, request) => ipcRenderer.invoke(IPC_CHANNELS.browserCookiesImport, profile, request),
+      forget: (profile, host) => ipcRenderer.invoke(IPC_CHANNELS.browserCookiesForget, profile, host),
+      clear: profile => ipcRenderer.invoke(IPC_CHANNELS.browserCookiesClear, profile),
       onChanged: listener => {
         const handler = () => listener();
         ipcRenderer.on(IPC_CHANNELS.browserCookiesChanged, handler);
