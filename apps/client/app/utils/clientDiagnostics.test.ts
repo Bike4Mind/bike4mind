@@ -15,8 +15,10 @@ describe('toRouteTemplate', () => {
   });
 
   it('replaces object ids, uuids and numbers with a placeholder', () => {
-    expect(toRouteTemplate('/api/sessions/65f1a2b3c4d5e6f708192a3b/quests/12')).toBe('/api/sessions/:id/quests/:id');
-    expect(toRouteTemplate('/api/files/123e4567-e89b-12d3-a456-426614174000')).toBe('/api/files/:id');
+    expect(toRouteTemplate('/api/sessions/65f1a2b3c4d5e6f708192a3b/quests/12')).toBe(
+      '/api/sessions/:redacted/quests/:redacted'
+    );
+    expect(toRouteTemplate('/api/files/123e4567-e89b-12d3-a456-426614174000')).toBe('/api/files/:redacted');
   });
 });
 
@@ -39,7 +41,7 @@ describe('client diagnostics buffer', () => {
     expect(entry).toMatchObject({
       kind: 'failed_request',
       method: 'POST',
-      route: '/api/sessions/:id',
+      route: '/api/sessions/:redacted',
       status: 502,
       requestId: 'req-1',
     });
@@ -76,5 +78,18 @@ describe('client diagnostics buffer', () => {
     expect(entries[1]?.message).not.toContain('secret');
     expect(sink).toHaveBeenCalledTimes(2);
     console.error = original;
+  });
+
+  it('reduces URLs and paths in message text to route templates but leaves prose alone', () => {
+    installClientDiagnostics();
+    const reject = (reason: unknown) =>
+      window.dispatchEvent(Object.assign(new Event('unhandledrejection'), { reason }));
+
+    reject('Failed (/api/sessions/65f1a2b3c4d5e6f708192a3b/quests?draft=secret) why? and/or 1/2');
+    reject(new Error('GET https://app.example.com/api/files/12?token=abc failed'));
+
+    const [first, second] = getClientDiagnostics() ?? [];
+    expect(first?.message).toBe('Failed (/api/sessions/:redacted/quests) why? and/or 1/2');
+    expect(second?.message).toBe('Error: GET /api/files/:redacted failed');
   });
 });

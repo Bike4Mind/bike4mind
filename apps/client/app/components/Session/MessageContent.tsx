@@ -237,6 +237,11 @@ const MessageContent: React.FC<ContentProps> = memo(
     // to a quest, so it is submitted and labelled as a notebook-level report instead of silently
     // sending a questId that resolveFeedbackContext drops (feedbackContext.ts).
     const isPersistedMessage = !isOptimisticId(messageData.id);
+    const unsavedTurnState = useMemo(
+      () => (isPersistedMessage ? undefined : buildUnsavedTurnState(messageData)),
+      // eslint-disable-next-line react-hooks/exhaustive-deps -- only these fields feed the turn state
+      [isPersistedMessage, messageData.id, messageData.type, messageData.reply, messageData.promptMeta?.finishReason]
+    );
     // Backs the persistent Report button's "already reported" state and the in-thread
     // "Reported" annotation - see hooks/data/feedback.ts for why this is safe to call once per
     // rendered message.
@@ -1290,7 +1295,7 @@ const MessageContent: React.FC<ContentProps> = memo(
                     promptMeta={messageData.promptMeta || null}
                     sessionId={sessionId}
                     questId={isPersistedMessage ? messageData.id : undefined}
-                    turnState={isPersistedMessage ? undefined : buildUnsavedTurnState(messageData)}
+                    turnState={unsavedTurnState}
                     onSubmitted={handleReportSubmitted}
                   />
                   <ContentPreviewModal
@@ -1403,7 +1408,7 @@ const MessageContent: React.FC<ContentProps> = memo(
                     promptMeta={messageData.promptMeta || null}
                     sessionId={sessionId}
                     questId={isPersistedMessage ? messageData.id : undefined}
-                    turnState={isPersistedMessage ? undefined : buildUnsavedTurnState(messageData)}
+                    turnState={unsavedTurnState}
                     onSubmitted={handleReportSubmitted}
                   />
                   <ContentPreviewModal
