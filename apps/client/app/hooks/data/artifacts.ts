@@ -288,7 +288,7 @@ export type ArtifactLibraryQuery = {
   type?: string;
   projectId?: string;
   sessionId?: string;
-  /** Ask for filter-chip counts. They come back on every page; read them from the first. */
+  /** Ask for filter-chip counts. Only the first page (offset 0) requests them, so later pages have no `facets`. */
   facets?: boolean;
 };
 
