@@ -57,7 +57,7 @@ export function formatParentChainLine(chain: readonly string[]): string {
 
 function subSessionLines(facts: SubSessionDebugFacts): { place: string[]; run: string[] } {
   const place = [
-    ...(facts.title === undefined ? [] : [`Title: ${facts.title}`]),
+    ...(facts.title === undefined ? [] : [`Title: ${redact(facts.title)}`]),
     `Parent chain: ${formatParentChainLine(facts.parentChain)}`,
     `State: ${facts.status ? `${facts.state} (${facts.status})` : facts.state}`,
   ];
@@ -72,7 +72,7 @@ function subSessionLines(facts: SubSessionDebugFacts): { place: string[]; run: s
     `Updated: ${facts.updatedAt}`,
     `Messages: ${facts.messageCount ?? UNKNOWN}`,
     `Cost: ${facts.usdCost === undefined ? UNKNOWN : `$${facts.usdCost.toFixed(2)}`}`,
-    `Last outcome: ${facts.lastOutcome || 'none'}`,
+    `Last outcome: ${facts.lastOutcome ? redact(facts.lastOutcome) : 'none'}`,
   ];
   return { place, run };
 }
@@ -80,8 +80,8 @@ function subSessionLines(facts: SubSessionDebugFacts): { place: string[]; run: s
 /**
  * The plain-text block "Copy debug info" puts on the clipboard, for pasting into a bug report or
  * another session. Only identifiers and state: no prompt or transcript text, no tokens, emails or
- * account ids. The whole block is scrubbed (shared/redact.ts) in case a title or branch carries a
- * credential, and the home folder is shortened to `~`.
+ * account ids. Free-form text (title, last outcome) gets the full scrubber (shared/redact.ts); the
+ * whole block then gets every rule but the opaque one, and the home folder is shortened to `~`.
  */
 export function formatSessionDebugInfo({
   sessionId,
@@ -102,7 +102,7 @@ export function formatSessionDebugInfo({
     `Electron: ${appInfo?.electronVersion || UNKNOWN}`,
     `OS: ${appInfo ? describeOs(appInfo) : UNKNOWN}`,
   ];
-  // Opaque runs stay: the block is ids, paths and branch names, which that rule would eat.
+  // Opaque runs stay here: ids, paths and branch names would be eaten by that rule.
   const text = redact(lines.join('\n'), { opaque: false });
   const home = appInfo?.homeDirectory;
   return home ? text.split(home).join('~') : text;

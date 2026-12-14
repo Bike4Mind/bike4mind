@@ -82,8 +82,6 @@ export interface AgentDebugFacts {
   approvalMode: string;
   /** Where its tools run: the worktree once it has one. */
   workingFolder?: string;
-  /** The repository folder, which the working folder is reveal-checked against. */
-  projectDirectory?: string;
   hostId?: string;
   messageCount: number;
 }
@@ -191,7 +189,6 @@ export function buildRoster(input: {
         effort: session.reasoningEffort,
         approvalMode: session.approvalMode,
         workingFolder: session.project?.workingDirectory,
-        projectDirectory: session.project?.directory,
         hostId: session.hostId,
         messageCount: session.messageCount,
       },

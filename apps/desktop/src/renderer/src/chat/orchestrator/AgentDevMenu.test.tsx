@@ -27,7 +27,6 @@ const fullDebug: AgentDebugFacts = {
   effort: 'high',
   approvalMode: 'ask',
   workingFolder: '/Users/someone/dev/repo',
-  projectDirectory: '/Users/someone/dev/repo',
   messageCount: 3,
 };
 const full = agentFixture('6751c0ffee1234567890abcd', 'working', {

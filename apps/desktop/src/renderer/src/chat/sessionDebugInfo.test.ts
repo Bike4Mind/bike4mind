@@ -89,6 +89,29 @@ describe('formatSessionDebugInfo', () => {
     expect(text).not.toContain('ghp_notarealtoken123');
     expect(text).not.toContain('abcdefgh12345678');
   });
+
+  it('scrubs opaque tokens in free-form text but keeps long identifiers intact', () => {
+    const opaqueToken = 'Zq8xW3vN7pL2kR9tY4mB6cD1fG5hJ0sA8eU3iO7a';
+    const longBranch = 'feat/desktop-agent-view-more-menu-copy-debug-info-from-panel';
+    const longSessionId = 'sess-0123456789abcdef0123456789abcdef0123';
+    const text = formatSessionDebugInfo(
+      input({
+        sessionId: longSessionId,
+        subSession: {
+          ...subSession,
+          title: `Rotate ${opaqueToken} today`,
+          lastOutcome: `failed with ${opaqueToken}`,
+          branch: longBranch,
+          parentChain: [longSessionId],
+        },
+      })
+    );
+    expect(text).not.toContain(opaqueToken);
+    expect(text).toContain('Title: Rotate [redacted] today');
+    expect(text).toContain('Last outcome: failed with [redacted]');
+    expect(text).toContain(`Session: ${longSessionId}`);
+    expect(text).toContain(`Branch: ${longBranch}`);
+  });
 });
 
 const subSession: SubSessionDebugFacts = {

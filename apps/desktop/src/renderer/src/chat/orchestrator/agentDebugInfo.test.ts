@@ -45,7 +45,6 @@ describe('agentDebugFacts', () => {
       effort: 'high',
       approvalMode: 'ask',
       workingFolder: '/work/lake',
-      projectDirectory: '/work',
       messageCount: 4,
     },
   });
