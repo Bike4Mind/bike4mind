@@ -21,7 +21,7 @@ sidebar_position: 13
 | `b4m models servers login <name>`         | Give the CLI its own credential for a server                             |
 | `b4m models servers logout <name>`        | Remove the CLI's credential for a server                                 |
 
-`ls`, `search`, `show` and `servers` print JSON with `--output-format json`. `ls`, `use`, `pull` and `rm` take `--server <name>` to act on a [Desktop model server](../features/desktop-model-servers.md) instead of the local Ollama.
+`ls`, `search`, `show` and `servers` print JSON with `--output-format json`. `ls`, `use`, `pull` and `rm` take `--server <name>` to act on a [Desktop model server](../desktop/model-servers.md) instead of the local Ollama.
 
 ## Pick and download a model
 
@@ -149,7 +149,7 @@ If the far machine has more memory than yours, add `--force` to pull a build rat
 
 ## Use the model servers saved in Desktop
 
-The CLI reads the server list you keep in Desktop (Settings > Model servers). It never changes that list. `b4m models servers` shows each server with its kind, address, access, whether the CLI has a credential for it, and whether it answers:
+The CLI reads the server list you keep in Desktop (Settings > Models > Model servers). It never changes that list. `b4m models servers` shows each server with its kind, address, access, whether the CLI has a credential for it, and whether it answers:
 
 ```bash
 b4m models servers

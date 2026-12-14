@@ -1,0 +1,78 @@
+---
+title: Local Models
+description: Find, download, run, and tune local models in Bike4Mind Desktop with Ollama, Hugging Face, and llama-server
+sidebar_position: 6
+tags: [desktop, models, ollama, llama-server, hugging-face]
+---
+
+# Local Models
+
+Desktop chats with models that run on your computer through [Ollama](https://ollama.com/download), and with models on other machines you add as [model servers](./model-servers.md). Local models answer from your computer, so you can use them without a Bike4Mind account: choose **Use local models** on the sign-in screen.
+
+## Run Ollama on your computer
+
+Desktop talks to Ollama at `127.0.0.1:11434`. Install Ollama, download a chat model, then pick it in the model picker. Models that an Ollama daemon proxies to the cloud are left out of the local list.
+
+If Ollama is not running, Desktop says "Ollama is not running on this computer" and offers **Start Ollama**. The **Models** screen also offers **Install Ollama**.
+
+## Find and download models
+
+Open **Models** from the account menu. It has three tabs:
+
+- **Curated:** models picked for your hardware. A badge shows whether each one **Fits**, is **Tight**, or **Will not fit**, and its details estimate how fast it replies on your computer.
+- **Installed:** the models you have, with a **Settings** button on each chat model (see [Per-model settings](#per-model-settings)).
+- **Explore:** search Hugging Face for GGUF builds. Only GGUF repos are listed, and the search runs from your computer. Pick a build and select **Download**: Ollama downloads it.
+
+**Show abliterated models** on the Explore tab is off by default. Desktop remembers your choice on this computer.
+
+### Private and gated Hugging Face models
+
+Gated and private repos need a Hugging Face token:
+
+1. In **Models > Explore**, select **Add token**.
+2. Paste a read token from [huggingface.co/settings/tokens](https://huggingface.co/settings/tokens) and select **Check and save**. Desktop checks the token with Hugging Face before saving it. The token is sent only to huggingface.co.
+3. Use **Replace** to change the token or **Remove** to delete it.
+
+Desktop stores the token with your operating system's keychain, and the row reads "Hugging Face token: saved." On a computer with no keychain Desktop can use, the token is kept only until you quit, and the row reads "saved until you quit (no keychain)".
+
+Ollama downloads the files with its own SSH key, not with your token. For a gated or private repo, request access with your Hugging Face account, then add Ollama's public key (usually `~/.ollama/id_ed25519.pub`) at [huggingface.co/settings/keys](https://huggingface.co/settings/keys).
+
+### Troubleshooting Hugging Face access
+
+| Message | What to do |
+| --- | --- |
+| Hugging Face did not accept this token. | Check that you copied all of it and that it has not been revoked. |
+| Needs access: your Hugging Face token cannot read this file yet. | Request access on the repo page, then open the repo again once access is granted. |
+| Hugging Face refused Ollama's download. | Add Ollama's public key to the Hugging Face account that has access to the repo. |
+| Could not read the saved Hugging Face token. | Select **Retry**. |
+| Could not remove the token. | Try again. |
+
+## Memory for local models
+
+**Settings > Models > Memory for local models** sets how much context local models get. **Auto (fits this computer)** picks a size from your computer's memory: up to the model's trained length, at most 32K tokens without a GPU, and 16K tokens when Desktop cannot measure the model. You can also choose a fixed size.
+
+## Per-model settings
+
+In **Models > Installed**, select **Settings** on a chat model to tune it where its server supports each option, then select **Save**. Your choices apply to every request for that model. **Clear all** restores the defaults.
+
+- **Context:** follow Settings, or set a size for this model. The **Runs at** note shows the resulting size.
+- **Draft tokens:** for models that support drafting. Leave it blank for the model's default, enter `0` to turn drafting off, or enter a whole number up to 16. A change reloads the model.
+- **Keep loaded:** how long Ollama keeps the model loaded after its last request: **5 minutes**, **30 minutes**, **1 hour**, **4 hours**, or **Until Ollama stops**.
+
+## Start local model servers from Desktop
+
+**Settings > Models > Model servers** lists **This computer** first. For This computer and other servers on your computer, Desktop can **Start**, **Stop**, and **Restart** the server, and you can change its **Launch settings**:
+
+- For Ollama, Desktop runs `ollama serve`.
+- For an OpenAI-compatible address, Desktop runs a llama-server router. Enter the **Models folder** that holds your GGUF models and, if llama-server is not on your PATH, the full path in **llama-server program**. The router needs a llama-server build that accepts `--models-dir`.
+
+Launch settings apply the next time Desktop starts the server. After you save a change, select **Restart to apply**. A server that was not started by Desktop keeps its own settings: stop it, then start it from Desktop to use them. A server on another machine runs there, so Desktop cannot start it.
+
+### Troubleshooting local servers
+
+- **Port in use:** stop the program that holds the address, then select **Check now**.
+- **Desktop could not find Ollama on this computer:** install it from ollama.com, then check again. For llama-server, enter its full path if it is not on your PATH.
+- **Desktop closed unexpectedly while a server was running:** on Windows, end `ollama.exe` or `llama-server.exe` in Task Manager, then start it in Desktop again.
+- **A saved SSH server shows Refused:** its saved destination or port is not usable, and Desktop does not connect to it. Remove the server and add it again with a destination such as `user@gpu.example.com` and a port from 1 to 65535. A server with no saved port uses Ollama's 11434.
+
+To add a server on another machine, see [Model servers](./model-servers.md).

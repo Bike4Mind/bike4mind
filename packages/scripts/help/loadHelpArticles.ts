@@ -30,11 +30,12 @@ export const DOCS_ROOT = path.resolve(__dirname, '../../../docs-site/docs');
  * Categories to include as user-facing help content.
  * Technical docs, API docs, deployment, etc. are excluded.
  */
-export const INCLUDED_CATEGORIES = ['features', 'admin'];
+export const INCLUDED_CATEGORIES = ['features', 'desktop', 'admin'];
 
 /** Maps each included category to its access level for runtime filtering. */
 export const CATEGORY_ACCESS_LEVELS: Record<string, HelpAccessLevel> = {
   features: 'public',
+  desktop: 'public',
   admin: 'admin',
 };
 
