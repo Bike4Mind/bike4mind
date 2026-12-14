@@ -14,6 +14,7 @@ export { noopRunAct } from './runAct';
 export {
   resolveToolbeltProfile,
   registerToolbelts,
+  listToolbeltProfiles,
   TOOLBELT_PROFILES,
   DEFAULT_TOOLBELT_ROLE,
   type ToolbeltProfile,
