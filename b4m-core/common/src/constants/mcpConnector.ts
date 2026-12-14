@@ -57,3 +57,64 @@ export const isMcpConnectorRequestableScope = (scope: string): boolean =>
 
 /** Per-grant limit: the same as an MCP key's default. */
 export const MCP_CONNECTOR_RATE_LIMIT = MCP_API_KEY_RATE_LIMIT_DEFAULTS;
+
+/**
+ * Redirect targets a dynamically registered connector (RFC 7591, POST /api/oauth/register) is trusted with. A
+ * registration whose every redirect URI matches is stored verified; any other https redirect is accepted but stored
+ * unverified, and such a client is held to non-spending scopes and private publishing
+ * (apps/client/server/auth/mcpConnector/authorize.ts and middlewares/connectorGrantAuth.ts).
+ * https entries match the URI's canonical href: exactly, or a prefix followed by one id segment.
+ */
+export const MCP_DCR_VERIFIED_REDIRECTS = {
+  httpsExact: [
+    // ChatGPT's fixed callback, used when the server returns RFC 9207 `iss` (we do).
+    'https://chatgpt.com/connector_platform_oauth_redirect',
+    'https://vscode.dev/redirect',
+    'https://insiders.vscode.dev/redirect',
+  ],
+  httpsIdPrefixes: ['https://chatgpt.com/connector/oauth/'],
+  customSchemes: ['cursor:', 'vscode:', 'vscode-insiders:'],
+} as const;
+
+/** Lifetime of a registration no code exchange has used yet, in seconds; a used one does not expire. */
+export const MCP_DCR_UNUSED_TTL_SECONDS = 24 * 60 * 60;
+/** Registrations per client IP per hour. */
+export const MCP_DCR_PER_IP_PER_HOUR = 10;
+/** Registrations per hour across all IPs. */
+export const MCP_DCR_GLOBAL_PER_HOUR = 300;
+
+const DCR_LOOPBACK_HOSTNAMES = new Set(['localhost', '127.0.0.1', '[::1]']);
+const DCR_ID_SEGMENT = /^[A-Za-z0-9_-]{1,128}$/;
+const DCR_MAX_REDIRECT_URI_LENGTH = 2048;
+
+export type DcrRedirectClass = 'verified' | 'unverified' | 'invalid';
+
+/**
+ * Classifies a redirect URI offered at dynamic registration. `invalid` (refused): unparseable, too long, whitespace,
+ * a fragment, credentials, a non-canonical scheme, http off loopback, or any scheme other than https, loopback http
+ * and the allowlisted custom schemes. `verified`: on {@link MCP_DCR_VERIFIED_REDIRECTS} or loopback http.
+ * `unverified`: any other https URI.
+ */
+export function classifyDcrRedirectUri(value: string): DcrRedirectClass {
+  if (value.length > DCR_MAX_REDIRECT_URI_LENGTH || /\s/.test(value) || value.includes('#')) return 'invalid';
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    return 'invalid';
+  }
+  // The stored string is matched exactly later, so the scheme must already be in its lower-case canonical form.
+  if (!value.startsWith(url.protocol) || url.username || url.password) return 'invalid';
+
+  if ((MCP_DCR_VERIFIED_REDIRECTS.customSchemes as readonly string[]).includes(url.protocol)) return 'verified';
+  if (url.protocol === 'http:') return DCR_LOOPBACK_HOSTNAMES.has(url.hostname) ? 'verified' : 'invalid';
+  if (url.protocol !== 'https:' || !url.hostname) return 'invalid';
+
+  // href is the canonical form, so dot segments, a default port or an encoded host cannot pass as an allowed entry.
+  if (url.href !== value) return 'unverified';
+  if ((MCP_DCR_VERIFIED_REDIRECTS.httpsExact as readonly string[]).includes(value)) return 'verified';
+  const isIdUnderPrefix = MCP_DCR_VERIFIED_REDIRECTS.httpsIdPrefixes.some(
+    prefix => value.startsWith(prefix) && DCR_ID_SEGMENT.test(value.slice(prefix.length))
+  );
+  return isIdUnderPrefix ? 'verified' : 'unverified';
+}
