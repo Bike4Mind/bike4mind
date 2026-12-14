@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import {
   BrowserWindow,
   nativeImage,
@@ -48,6 +49,8 @@ import {
 
 const SHARED_PARTITION = 'persist:b4m-agent-browser';
 const TEMPORARY_PARTITION = 'b4m-agent-browser-until-quit';
+const perSessionPartition = (sessionId: string): string =>
+  `persist:b4m-agent-browser-session-${createHash('sha256').update(sessionId).digest('hex')}`;
 
 function readCookieRetention(path: string): CookieRetention {
   try {
@@ -802,7 +805,25 @@ export class BrowserManager implements BrowserProvider {
   private partitionFor(sessionId: string): string {
     if (this.retention === 'shared') return SHARED_PARTITION;
     if (this.retention === 'until-quit') return TEMPORARY_PARTITION;
-    return `persist:b4m-agent-browser-session-${createHash('sha256').update(sessionId).digest('hex')}`;
+    return perSessionPartition(sessionId);
+  }
+
+  /**
+   * Wipe a deleted conversation's Per session profile, whatever the mode is now. A profile that was
+   * never made is left alone: opening one just to clear it would create its folder.
+   */
+  async forgetSession(sessionId: string): Promise<void> {
+    const name = perSessionPartition(sessionId);
+    // The preferences file sits in userData, next to Electron's Partitions folder.
+    const folder =
+      this.cookiePreferencesPath &&
+      join(dirname(this.cookiePreferencesPath), 'Partitions', name.slice('persist:'.length));
+    if (!this.partitions.has(name) && !(folder && existsSync(folder))) return;
+    this.importers.delete(name);
+    const jar = electronSession.fromPartition(name);
+    await jar.clearStorageData();
+    await jar.clearAuthCache();
+    await jar.clearCache();
   }
 
   cookiesFor(sessionId: string, expectedRetention = this.retention): CookieImporter {

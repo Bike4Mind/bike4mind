@@ -1,5 +1,5 @@
 import { runInNewContext } from 'node:vm';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -175,6 +175,9 @@ vi.mock('electron', () => {
       fromPartition: vi.fn(() => ({
         setPermissionRequestHandler: () => undefined,
         setPermissionCheckHandler: () => undefined,
+        clearStorageData: vi.fn(async () => undefined),
+        clearAuthCache: vi.fn(async () => undefined),
+        clearCache: vi.fn(async () => undefined),
         on: () => undefined,
         protocol: {
           handle: (scheme: string, handler: (request: { url: string }) => Response) => {
@@ -242,6 +245,48 @@ describe('browser cookie profiles', () => {
       await manager.tab('first', 'new');
       await manager.tab('second', 'new');
       expect(fromPartition.mock.calls.slice(4)).toEqual([['b4m-agent-browser-until-quit']]);
+    } finally {
+      manager.closeAll();
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('wipes a deleted session profile, from this run or on disk, and never creates one', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'browser-cookie-forget-'));
+    const manager = new BrowserManager(undefined, undefined, undefined, join(dir, 'retention.json'));
+    const fromPartition = vi.mocked(electronSession.fromPartition);
+    const wiped = () =>
+      fromPartition.mock.results.filter(result => vi.mocked(result.value.clearStorageData).mock.calls.length > 0)
+        .length;
+
+    try {
+      fromPartition.mockClear();
+      await manager.forgetSession('never-opened');
+      expect(fromPartition).not.toHaveBeenCalled();
+
+      await manager.setCookieRetention('per-session');
+      await manager.tab('opened', 'new');
+      const opened = fromPartition.mock.calls[0]?.[0];
+      await manager.closeSession('opened');
+      await manager.forgetSession('opened');
+      expect(fromPartition).toHaveBeenLastCalledWith(opened);
+      const jar = fromPartition.mock.results.at(-1)?.value;
+      expect(jar.clearStorageData).toHaveBeenCalledOnce();
+      expect(jar.clearAuthCache).toHaveBeenCalledOnce();
+      expect(jar.clearCache).toHaveBeenCalledOnce();
+
+      // A profile from an earlier run, after the user switched back to Shared.
+      await manager.setCookieRetention('shared');
+      const earlier = new BrowserManager(undefined, undefined, undefined, join(dir, 'other.json'));
+      await earlier.setCookieRetention('per-session');
+      await earlier.tab('earlier', 'new');
+      const earlierName = String(fromPartition.mock.calls.at(-1)?.[0]);
+      earlier.closeAll();
+      await mkdir(join(dir, 'Partitions', earlierName.slice('persist:'.length)), { recursive: true });
+      const before = wiped();
+      await manager.forgetSession('earlier');
+      expect(fromPartition).toHaveBeenLastCalledWith(earlierName);
+      expect(wiped()).toBe(before + 1);
     } finally {
       manager.closeAll();
       await rm(dir, { recursive: true, force: true });
