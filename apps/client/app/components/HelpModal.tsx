@@ -5,6 +5,7 @@ import { toast } from 'sonner';
 
 import {
   DialogContent,
+  DialogTitle,
   Button,
   Modal,
   ModalDialog,
@@ -220,13 +221,13 @@ export const HelpModal: React.FC = () => {
           <Stack direction="row" alignItems="flex-start" spacing={2} sx={{ mb: 2 }}>
             <img src={logoUrl} alt={`${theme.branding.name} logo`} height={40} style={{ flexShrink: 0 }} />
 
-            <Typography
+            <DialogTitle
               level="h4"
               data-testid="help-modal-title"
-              sx={{ flex: 1, minWidth: 0, overflowWrap: 'anywhere', alignSelf: 'center' }}
+              sx={{ flex: 1, minWidth: 0, overflowWrap: 'anywhere', alignSelf: 'center', color: 'text.primary' }}
             >
               Help &amp; Feedback
-            </Typography>
+            </DialogTitle>
             <Stack direction="row" spacing={1} sx={{ flexShrink: 0 }}>
               <Tooltip title="Settings">
                 <IconButton
