@@ -7,7 +7,7 @@ import { generateSignedUrl, type GetFabFileAdapter } from '../fabFileService/get
 
 const getResearchTaskSchema = z.object({
   id: z.string().min(1),
-  researchAgentId: z.string().optional(),
+  researchAgentId: z.string().min(1).optional(),
 });
 
 type GetResearchTaskParameters = z.infer<typeof getResearchTaskSchema>;

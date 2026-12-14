@@ -12,7 +12,7 @@ import { IUserDocument } from '@bike4mind/common';
 
 const updateResearchTaskSchema = z.object({
   id: z.string(),
-  researchAgentId: z.string().optional(),
+  researchAgentId: z.string().min(1).optional(),
   title: z.string(),
   description: z.string(),
   type: z.enum(ResearchTaskType),

@@ -5,7 +5,7 @@ import { z } from 'zod';
 
 export const researchTaskRemoveSchema = z.object({
   id: z.string().min(1),
-  researchAgentId: z.string().optional(),
+  researchAgentId: z.string().min(1).optional(),
 });
 
 type ResearchTaskRemoveParameters = z.infer<typeof researchTaskRemoveSchema>;

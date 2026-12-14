@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { createMocks } from 'node-mocks-http';
 
 /**
- * Route-layer coverage for PUT /api/research/agents/[id]/tasks/[taskId].
+ * Route-layer coverage for GET/PUT/DELETE /api/research/agents/[id]/tasks/[taskId].
  *
  * The real protection against body-override attacks is that taskUpdateBodySchema
  * is a plain z.object() with no .passthrough(): Zod strips any id field from
