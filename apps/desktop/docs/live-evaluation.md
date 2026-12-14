@@ -38,7 +38,12 @@ prints `EVALUATION: stopped (<status>).` followed by the reason, or by `Inspect 
 local evaluation report.` If the server refuses the account or the model, the status
 is `server-administrative-authorization-required`, the reason names the admin setting
 to change, and the controlled-cost checkpoint records the refused stage as
-`admission-refused`. A `restart-required` stop also exits `1`;
+`admission-refused`. When the server refuses a completion because the run's spend,
+token or request cap has no room left, the orchestration suite stops with
+`stopped-evaluation-budget-exhausted`: the cell in progress is marked harness-limited,
+the refused request is recorded as `refused`, and an attempt with no usage carries a
+null cost, so the run's cost totals read as unknown rather than complete.
+A `restart-required` stop also exits `1`;
 it is not a failure, so run the same command again to continue.
 
 The server creates one evaluation-enabled completion run. Every request, including
@@ -98,12 +103,14 @@ node apps/desktop/scripts/controlled-cost-evaluation.cjs --live --accept-paid-re
 
 `spendCapUsd` is required and may not exceed the shared $150 limit. Optional
 fields and defaults: `orchestrationArms` (`A`, `B`, `C`), `temperatures` (`cold`,
-`warm`), `repeats` (1, up to 5), `maxWorkers` (2), `maxEscalationsPerTask` (1, up to
+`warm`), `tasks` (every suite task; a list of task IDs runs only those),
+`repeats` (1, up to 5), `maxWorkers` (2), `maxEscalationsPerTask` (1, up to
 2). Both models are resolved by exact catalog ID; the run refuses before dispatch
 when either is missing, disabled, unpriced or without tool support, or when the
 two IDs are the same, or when the run has more cells than the 200-request cap.
-Each cell gets an equal share of that cap, and arms alternate task by task; a
-request refused by the share or the spend cap is recorded as a budget stop.
+Each cell gets an equal share of that cap, computed from the cells in the run,
+and arms alternate task by task; a request refused by the share or the spend cap
+is recorded as a budget stop.
 Writes are refused anywhere outside each task's fixture project.
 
 In arms B and C, every task except the direct-small one is a worker task: its
@@ -130,10 +137,73 @@ instead of a code. Each report cell sums these as `workerDispatchFailures` (`{ r
 entries); only the codes reach the report, never model or error text.
 
 Results are checkpointed per cell in `checkpoint-orchestration.json` and written to
-`results-orchestration.json` in the evaluation directory. A cell that was in flight
+`results-orchestration.json` in the evaluation directory. A run over a subset of
+arms, temperatures or tasks uses its own names instead, for example
+`results-orchestration-A-cold-tasks-<hash>.json`, with a matching checkpoint and
+budget ledger (`orchestrationRunFiles` in `runner.ts`). Runs with different subsets
+never resume or overwrite each other, and each one mints its own server run, so
+each gets the full per-run budget. A cell that was in flight
 when a run stopped is recorded as `interrupted-not-replayed` on resume, never
 re-sent; the attempts it already paid for stay in its results. Build the report from the results with `buildOrchestrationReport`
 (`src/main/chat/orchestrationEvaluation/report.ts`); no command does that step yet.
+The report refuses results that ran different task suites (suite revisions) or
+different parent or implementation models, and two results for the same arm,
+temperature and repeat.
+
+The `regional-sales` task (type `delegation-required`) splits into three
+independent regions plus a roll-up and asks the parent to hand each region to its
+own worker when it can. Arm A has no workers and does the same work itself. A
+run's suite revision covers only the tasks it runs, so a run over the original
+seven tasks keeps the revision those tasks had before this one was added.
+
+### Per-arm runs and the per-run budget
+
+The server gives one run 2,000,000 tokens (input including cached input, plus
+output) and 200 requests, and admits a request only when the remaining tokens
+also cover a reservation of the model's whole context window. The first paid run
+(all 42 cells: 7 tasks, 3 arms, cold and warm, repeats 1) stopped after 45
+usage-bearing requests: 1,008,104 tokens, about 22,400 per request (about 19,500
+on arm A and 24,000 on arms B and C, which carry the orchestration tools). The
+next admission was refused with about 990,000 tokens left, which matches a
+reservation of a 1M-token context window. So a run can spend about 1,000,000
+tokens, about 44 premium requests at that size; the 200-request cap does not bind.
+Every cell that finished used 3 or 4 requests.
+
+One arm with repeats 1 over all 8 tasks, cold and warm, is 16 cells and about
+16 x 4 x 22,000 = 1.4M tokens before repairs and workers, so it does not fit.
+Cold only over all 8 tasks is about 0.75M on arm B or C before repairs, plus
+about 0.2M for the workers of `regional-sales`, so it does not fit reliably
+either. Cold only over five tasks does: `csv-to-json`, `rename-shared-field`,
+`sorted-names`, `word-counts` and `regional-sales`, about 0.8M on arm B or C and
+0.55M on arm A. It leaves out `fix-greeting` and `inventory-summary`, which every
+arm accepted in the first run, and `port-in-json-config`, which needs human review
+and gave no objective signal. Warm cells need their cold sibling in the same run
+inside the cache TTL, so they cannot be split into a separate run.
+
+Run each arm as its own live run with the same subset, then combine:
+
+```json
+{
+  "version": 1,
+  "suite": "orchestration",
+  "orchestration": {
+    "premiumModelId": "<premium catalog id>",
+    "workerModelId": "<worker catalog id>",
+    "orchestrationArms": ["A"],
+    "temperatures": ["cold"],
+    "tasks": ["csv-to-json", "rename-shared-field", "sorted-names", "word-counts", "regional-sales"],
+    "spendCapUsd": 40
+  }
+}
+```
+
+Repeat with `["B"]` and `["C"]`, keeping every other field the same. Pass the
+three results files to `combineOrchestrationRuns` (`report.ts`) and its `results`
+to `buildOrchestrationReport`; the paired deltas and gates are computed exactly as
+for one run over all three arms. It refuses files whose suite revision, premium
+model or worker model differ, or that cover the same arm cell twice. A run that
+still runs out stops with `stopped-evaluation-budget-exhausted`; its cut-short
+cell is marked harness-limited and left out of every arm's gate inputs.
 
 A completed checkpoint from an earlier suite revision refuses a new run with
 "Evaluation checkpoint configuration changed." To rerun, move
