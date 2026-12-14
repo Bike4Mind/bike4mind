@@ -1604,9 +1604,6 @@ importers:
       '@bike4mind/sdk':
         specifier: workspace:*
         version: link:../../packages/sdk
-      '@modelcontextprotocol/ext-tasks':
-        specifier: 0.2.3
-        version: 0.2.3(@modelcontextprotocol/client@2.5.0)
       '@modelcontextprotocol/server':
         specifier: 2.5.0
         version: 2.5.0
@@ -1617,6 +1614,9 @@ importers:
       '@modelcontextprotocol/client':
         specifier: 2.5.0
         version: 2.5.0
+      '@modelcontextprotocol/ext-tasks':
+        specifier: 0.2.3
+        version: 0.2.3(@modelcontextprotocol/client@2.5.0)
       tsdown:
         specifier: ^0.22.3
         version: 0.22.14(tsx@4.23.0)(typescript@5.9.3)(unrun@0.2.37)
