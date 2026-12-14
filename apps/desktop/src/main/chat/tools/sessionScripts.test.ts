@@ -210,7 +210,6 @@ describe('sessionScriptRun', () => {
     'python3 -c "print(1)"',
     'bash data.txt',
     'grep x setup.sh | wc -l',
-    'bash $SCRIPT',
     'cd src && npx vitest run a.test.ts',
     'cd tests && python -m pytest test_a.py',
     'npx prettier --write tools/x.ts',
@@ -223,6 +222,10 @@ describe('sessionScriptRun', () => {
     'command -v ./run.sh',
   ])('ignores %s', async command => {
     expect(await runs(command)).toBeNull();
+  });
+
+  it('counts a script path bash fills in as one this session may have written', async () => {
+    expect(await runs('bash $SCRIPT')).toEqual(['$SCRIPT']);
   });
 
   it('does not take a file the same call writes for one its -c string runs', async () => {

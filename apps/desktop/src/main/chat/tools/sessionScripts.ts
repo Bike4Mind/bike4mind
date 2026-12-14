@@ -406,6 +406,9 @@ const GIT_READS = [
   'HOME',
 ];
 
+/** `$PWD` or `${PWD}` leading a path: the folder the command runs in. */
+const PWD_PREFIX = /^(\$PWD|\$\{PWD\})(?=\/|$)/;
+
 /** Variables through which any program finds its programs or reads its config, by folder. */
 const REDIRECTING = ['PATH', 'HOME', 'XDG_CONFIG_HOME', 'GIT_DIR'];
 
@@ -585,15 +588,23 @@ async function scanScripts(
   };
 
   // Also resolved from the starting folder, since a `cd` inside a subshell is not undone here.
-  /** `skip`: files a candidate may not be, here the files this same call writes. */
+  /**
+   * `skip`: files a candidate may not be, here the files this same call writes. `program`: the word is the program a
+   * part runs or an interpreter's script, so one bash fills in may name any file this session wrote.
+   */
   const consider = async (
     raw: string,
     directory: string,
     exact = false,
-    skip: ReadonlySet<string> = new Set()
+    skip: ReadonlySet<string> = new Set(),
+    program = false
   ): Promise<void> => {
-    const text = expandHome(unquote(raw), home);
-    if (!text || text.includes('$') || text.includes('`')) return;
+    const text = expandHome(unquote(raw), home).replace(PWD_PREFIX, '.');
+    if (!text) return;
+    if (text.includes('$') || text.includes('`')) {
+      if (program && !found.has(text)) found.set(text, { name: text, generation: newestWrite() });
+      return;
+    }
     for (const base of new Set(exact ? [directory] : [directory, startDirectory])) {
       for (const target of operandTargets(base, text)) {
         const physical = await physicalFrom(base, target);
@@ -805,11 +816,12 @@ async function scanScripts(
     for (const value of leadingOptionValues(args, ['-c'])) {
       for (const path of pathsIn(value)) await consider(path, directory);
     }
-    // `rebase -x CMD` runs CMD after each commit it replays.
-    if (args.includes('rebase')) {
-      for (const value of optionValues(args, ['-x', '--exec'])) {
-        for (const path of pathsIn(value)) await consider(path, directory);
-      }
+    // `rebase -x CMD` runs CMD after each commit it replays, and `bisect run CMD...` at each step.
+    const runCommands = args.includes('rebase') ? optionValues(args, ['-x', '--exec']) : [];
+    const bisect = args.indexOf('bisect');
+    if (bisect !== -1 && args[bisect + 1] === 'run') runCommands.push(args.slice(bisect + 2).join(' '));
+    for (const runCommand of runCommands) {
+      await scanScripts(runCommand, directory, sessionId, found, hooks, ownWrites, hookWrites, configWrites);
     }
     const assigned = (variable: string): (string | null)[] => gitAssigned.get(variable) ?? [];
     // git reads config and hooks from its git dir, runs an editor, pager or askpass the environment names, and
@@ -866,7 +878,8 @@ async function scanScripts(
         if (programName(command[at] ?? '') === 'git') await visitGit(command.slice(at), from);
       }
     }
-    if (executable.includes('/') || launched) await consider(executable, from);
+    if (executable.includes('/') || launched || /^["']?\$/.test(executable))
+      await consider(executable, from, false, new Set(), true);
     const module = /^python[\d.]*$/.test(name) ? leadingOptionValues(args, ['-m'])[0] : undefined;
     const runner = module ?? name;
     if (CONFIGURED_RUNNERS.has(runner) || args.some(arg => CONFIGURED_RUNNERS.has(arg))) {
@@ -883,6 +896,9 @@ async function scanScripts(
     const inline = SHELLS.test(name) ? args.findIndex(arg => /^[-+][a-z]*c[a-z]*$/.test(arg)) : -1;
     const inlineScript = inline === -1 ? undefined : args[inline + 1];
     if (runs) {
+      // An interpreter's script is its first operand; an inline `-c` string is not a path.
+      const script = INTERPRETER.test(name) && inline === -1 ? args.find(arg => !arg.startsWith('-')) : undefined;
+      if (script !== undefined) await consider(script, from, false, new Set(), true);
       // Behind a wrapper the program is not reliably the first word, so every word is a candidate.
       for (const word of operands) {
         // `eval` in the string can run a file it just wrote, which the scan of the string does not find.

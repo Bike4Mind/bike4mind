@@ -245,9 +245,45 @@ describe('code this session set up, run outside the full sandbox', () => {
   });
 });
 
+describe('a program or script path bash fills in', () => {
+  it.each(['sh "$PWD/x.sh"; git fetch', 'sh "${PWD}/x.sh" && git push', '"$PWD/x.sh"; git fetch'])(
+    'resolves $PWD to the folder the call runs in: %s',
+    command => expectAsksOutside(command, 'chains', 'full')
+  );
+
+  it.each(['sh "$SCRIPT"; git fetch', '"$TOOLS/run.sh"; git fetch', 'python3 "$ENTRY" && git push'])(
+    'counts any other variable as code this session wrote, once it wrote anything: %s',
+    command => expectAsksOutside(command, 'chains', 'full')
+  );
+
+  it.each(['sh "$SCRIPT"; git fetch', '"$TOOLS/run.sh"; git fetch'])(
+    'is quiet in a chat that wrote nothing: %s',
+    command => expectQuiet(command, 'clean', 'full')
+  );
+
+  it('is quiet for $PWD naming a file this session did not write', () =>
+    expectQuiet('sh "$PWD/other.sh"; git fetch', 'chains', 'full'));
+
+  it('leaves an inline -c string to the scan of unread code', () =>
+    expectQuiet('git fetch; sh -c "echo $X"', 'chains', 'full'));
+});
+
+describe('a command git runs', () => {
+  it.each([
+    'git rebase -x "sh x.sh" main; git push',
+    'git rebase --exec ./x.sh main; git push',
+    'git bisect run ./x.sh; git push',
+    'git bisect run sh x.sh; git push',
+  ])('checks it as a part of the call: %s', command => expectAsksOutside(command, 'chains', 'full'));
+
+  it('is quiet for a command that runs no file this session wrote', () =>
+    expectQuiet('git bisect run make test; git push', 'chains', 'full'));
+});
+
 describe('a variable pointed into a folder this session wrote', () => {
   it.each([
     'PATH="$PWD/pbin:$PATH" git fetch',
+    'PATH=$PWD/pbin:$PATH git fetch origin',
     'export PATH="$PWD/pbin:$PATH"; git fetch',
     'HOME="$PWD/h" git fetch',
     'HOME="$PWD/h" curl https://example.com',
