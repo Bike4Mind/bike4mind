@@ -57,7 +57,7 @@ export function releaseEvaluationWorker(): void {
 
 const receiptSchema = CompletionEvaluationReceiptSchema;
 // Rows of an earlier run stay in the ledger but never count toward the current run's caps or results.
-const CURRENT_RUN = 'run_id = (SELECT run_id FROM identity WHERE id=1)';
+const CURRENT_RUN = 'run_id IS (SELECT run_id FROM identity WHERE id=1)';
 
 export class EvaluationBudget {
   private readonly db: DatabaseSync;
@@ -165,6 +165,7 @@ export class EvaluationBudget {
     }
     if (typeof runId !== 'string' || !z.uuid().safeParse(runId).success)
       throw new Error('Evaluation run mint is unresolved; recover its server identity before continuing.');
+    this.db.prepare('UPDATE attempts SET run_id=? WHERE run_id IS NULL').run(runId);
     this.remote = { axios, runId };
     await this.reconcile();
   }

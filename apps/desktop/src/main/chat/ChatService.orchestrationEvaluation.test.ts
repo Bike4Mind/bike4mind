@@ -524,7 +524,8 @@ describe('orchestration evaluation on scripted responses', () => {
     const rerun = scriptedServer(cells, { obeyBrief: true });
     await runOrchestrationEvaluation(rerun.auth, root, config, { quietMs: 50 });
     const second = await read();
-    expect(second.attempts).toHaveLength(first.attempts.length);
+    // One ledger row per completion this run sent, none carried over from the earlier run.
+    expect(second.attempts).toHaveLength(rerun.completions.length);
     expect(second.outcomes.map(outcome => outcome.accepted)).toEqual(first.outcomes.map(outcome => outcome.accepted));
   }, 120_000);
 
