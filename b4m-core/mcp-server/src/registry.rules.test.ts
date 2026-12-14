@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { checkToolDesign } from './designRules';
 import { ALL_TOOLS, registerBike4MindTools, selectTools } from './register';
 import { makeCtx } from './testUtils';
+import { aliasName } from './tool';
 
 describe('every registered tool obeys the design rules', () => {
   const ctx = makeCtx();
@@ -16,7 +17,7 @@ describe('every registered tool obeys the design rules', () => {
   });
 
   it('never reuses a name between tools and stdio aliases', () => {
-    const names = ALL_TOOLS.flatMap(t => [t.name, ...(t.stdioAliases ?? [])]);
+    const names = ALL_TOOLS.flatMap(t => [t.name, ...(t.stdioAliases ?? []).map(aliasName)]);
     expect(new Set(names).size).toBe(names.length);
   });
 

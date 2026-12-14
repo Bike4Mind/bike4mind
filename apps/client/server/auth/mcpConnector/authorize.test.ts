@@ -162,6 +162,13 @@ describe('authorizeConnector consent', () => {
     expect(res.body).toMatchObject({ consent_required: true, granted_scopes: [], ceiling_options: ['private'] });
   });
 
+  it('preselects private when the stored ceiling is above what the account may now choose', async () => {
+    (h.tier as Mock).mockResolvedValue('nonSpending');
+    (h.findGrant as Mock).mockResolvedValue({ scopes: ['me:read'], exposureCeiling: 'public' });
+    const res = await call('me:read', false);
+    expect(res.body).toMatchObject({ exposure_ceiling: 'private', ceiling_options: ['private'] });
+  });
+
   it('stores the chosen ceiling and the client name on consent', async () => {
     const res = await call('me:read artifacts:publish', true, { exposureCeiling: 'organization' });
 

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type Keyboar
 import Box from '@mui/joy/Box';
 import Stack from '@mui/joy/Stack';
 import Typography from '@mui/joy/Typography';
-import type { CookieImportState } from '@shared/browserCookies';
+import { DEFAULT_COOKIE_RETENTION, type BrowserCookieState } from '@shared/browserCookies';
 import { browserTabShortcut } from '@shared/browserTabs';
 import type { BrowserGoAction, BrowserPaneBounds, BrowserPaneState, BrowserTabAction } from '@shared/ipc';
 import { BrowserNavbar } from './BrowserNavbar';
@@ -63,7 +63,12 @@ const NO_PAGE: BrowserPaneState = {
 };
 
 /** Before main has answered. Nothing imported, and the menu item disabled until it says otherwise. */
-const NO_COOKIES: CookieImportState = { supported: false, unsupported: '', sites: [] };
+const NO_COOKIES: BrowserCookieState = {
+  supported: false,
+  unsupported: '',
+  sites: [],
+  retention: DEFAULT_COOKIE_RETENTION,
+};
 
 /**
  * The agent's browser, as a pane on the right of the window.
@@ -115,17 +120,30 @@ export function BrowserPane({
   suspendedRef.current = suspended;
   const settleRef = useRef<(() => void) | null>(null);
   const [state, setState] = useState<BrowserPaneState>(NO_PAGE);
-  // Not per conversation: the jar is one for the whole window, so what is imported is imported
-  // everywhere. The pane says as much; see CookieImporter for what scoping it would take.
-  const [cookies, setCookies] = useState<CookieImportState>(NO_COOKIES);
+  const [cookieState, setCookieState] = useState<{ sessionId: string; state: BrowserCookieState }>();
+  const cookies =
+    cookieState && cookieState.sessionId === sessionId
+      ? cookieState.state
+      : { ...NO_COOKIES, retention: cookieState?.state.retention ?? DEFAULT_COOKIE_RETENTION };
   const address = useRef<HTMLInputElement | null>(null);
   // The page as it last looked, drawn in the hole while the page is held off screen.
   const [still, setStill] = useState<string | null>(null);
 
   useEffect(() => {
-    void window.b4m.browser.cookies.getState().then(setCookies);
-    return window.b4m.browser.cookies.onChanged(setCookies);
-  }, []);
+    if (!sessionId) return;
+    let revision = 0;
+    const refresh = async () => {
+      const request = ++revision;
+      const state = await window.b4m.browser.cookies.getState(sessionId).catch(() => undefined);
+      if (state && request === revision) setCookieState({ sessionId, state });
+    };
+    const unsubscribe = window.b4m.browser.cookies.onChanged(() => void refresh());
+    void refresh();
+    return () => {
+      revision += 1;
+      unsubscribe();
+    };
+  }, [sessionId]);
 
   const report = useCallback(
     (bounds: BrowserPaneBounds | null) => window.b4m.browser.setPane({ sessionId, bounds }).then(setState),
@@ -445,12 +463,12 @@ export function BrowserPane({
         onCloseTabs={closeTabs}
       />
       <BrowserNavbar
+        sessionId={sessionId}
         state={state}
         cookies={cookies}
         addressRef={address}
         onNavigate={navigate}
         onGo={go}
-        onCookieState={setCookies}
         historyEnabled={historyEnabled}
         onHistory={onHistory}
       />

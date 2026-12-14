@@ -7,6 +7,7 @@ import type { PremiumMcpTool } from '@bike4mind/common';
 import { registerManifestTools } from './manifestTools';
 import { B4mApiClient } from './b4mApiClient';
 import { buildStdioMcpServer } from './server';
+import { stubCaller } from '../test-utils/mcpSurface';
 
 const lookup = {
   name: 'example_lookup',
@@ -314,6 +315,7 @@ describe('stdio server', () => {
 
   it('keeps manifest tools when the key scopes hide the built-in ones', async () => {
     vi.spyOn(B4mApiClient.prototype, 'getOwnKeyScopes').mockResolvedValue(['example:read']);
+    stubCaller({ scopes: ['example:read'] });
     vi.spyOn(B4mApiClient.prototype, 'getSolverCatalog').mockRejectedValue(new Error('absent'));
     vi.spyOn(B4mApiClient.prototype, 'getToolManifest').mockResolvedValue({ tools: [lookup] });
 
@@ -329,6 +331,7 @@ describe('stdio server', () => {
 
   it('skips manifest entries named like any registered tool instead of failing startup', async () => {
     vi.spyOn(B4mApiClient.prototype, 'getOwnKeyScopes').mockResolvedValue(undefined);
+    stubCaller();
     vi.spyOn(B4mApiClient.prototype, 'getSolverCatalog').mockResolvedValue({
       family: { familyIds: ['f'], solverIds: ['s'] },
       scheduling: { solverIds: [] },

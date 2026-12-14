@@ -26,7 +26,7 @@ export const EVALUATION_LIMITS = Object.freeze({
   workers: 1,
 });
 
-/** The orchestration suite's per-cell ceiling on worker spawns (counted at spawn, never released); the run config picks a value at or below it. */
+/** The orchestration suite's per-cell ceiling on worker spawns (counted at spawn, released only by a spawn that fails); the run config picks a value at or below it. */
 export const ORCHESTRATION_MAX_WORKERS = 4;
 // Under an evaluation, resolveWritablePath (tools/writeTools.ts) admits writes only inside `writeRoot`.
 const WRITE_TOOLS = ['file_write', 'file_edit', 'task_assess'];
@@ -49,7 +49,15 @@ export function assertEvaluationTool(name: string): void {
     throw new Error('Evaluation tool is not permitted.');
 }
 
+/** Gives back the slot assertEvaluationTool took for a session_spawn that started no worker. */
+export function releaseEvaluationWorker(): void {
+  const budget = evaluationContext.getStore();
+  if (budget && budget.workersStarted > 0) budget.workersStarted--;
+}
+
 const receiptSchema = CompletionEvaluationReceiptSchema;
+// Rows of an earlier run stay in the ledger but never count toward the current run's caps or results.
+const CURRENT_RUN = 'run_id IS (SELECT run_id FROM identity WHERE id=1)';
 
 export class EvaluationBudget {
   private readonly db: DatabaseSync;
@@ -91,6 +99,12 @@ export class EvaluationBudget {
       CREATE TABLE IF NOT EXISTS measurements (id TEXT PRIMARY KEY, value TEXT NOT NULL);
     `);
     this.db.prepare('INSERT OR IGNORE INTO identity(id,root_id) VALUES (1,?)').run(randomUUID());
+    const columns = this.db.prepare("SELECT name FROM pragma_table_info('attempts')").all();
+    if (!columns.some(column => column.name === 'run_id')) {
+      this.db.exec('ALTER TABLE attempts ADD COLUMN run_id TEXT');
+      // A ledger written before runs were tagged only ever held the identity's run.
+      this.db.exec('UPDATE attempts SET run_id=(SELECT run_id FROM identity WHERE id=1) WHERE run_id IS NULL');
+    }
     this.db.prepare('INSERT OR IGNORE INTO policy VALUES (1, ?)').run(JSON.stringify(EVALUATION_LIMITS));
     const policy = this.db.prepare('SELECT value FROM policy WHERE id=1').get();
     if (policy?.value !== JSON.stringify(EVALUATION_LIMITS)) {
@@ -151,8 +165,33 @@ export class EvaluationBudget {
     }
     if (typeof runId !== 'string' || !z.uuid().safeParse(runId).success)
       throw new Error('Evaluation run mint is unresolved; recover its server identity before continuing.');
+    this.db.prepare("UPDATE attempts SET run_id=? WHERE run_id IS NULL OR run_id='mint-pending'").run(runId);
     this.remote = { axios, runId };
     await this.reconcile();
+  }
+
+  /**
+   * Starts the next connect on a fresh server run, keeping the earlier run's rows in the ledger. Reuses the
+   * current identity while its run has no attempts, so an unspent or mint-pending run is never orphaned.
+   * Settles the earlier run's open charges with the server first: its checkpoint may no longer be resumable.
+   */
+  async startNewRun(axios: AxiosInstance): Promise<void> {
+    const open = () =>
+      this.db
+        .prepare(
+          `SELECT COUNT(*) AS n, SUM(CASE WHEN status != 'complete' THEN 1 ELSE 0 END) AS unresolved FROM attempts WHERE ${CURRENT_RUN}`
+        )
+        .get();
+    let row = open();
+    if (!Number(row?.n ?? 0)) return;
+    const previous = this.db.prepare('SELECT run_id FROM identity WHERE id=1').get()?.run_id;
+    if (Number(row?.unresolved ?? 0) > 0 && typeof previous === 'string' && z.uuid().safeParse(previous).success) {
+      await this.reconcile({ axios, runId: previous }, false);
+      row = open();
+    }
+    if (Number(row?.unresolved ?? 0) > 0)
+      throw new Error('The previous evaluation run still holds a charge the server has not settled; retry later.');
+    this.db.prepare('UPDATE identity SET root_id=?, run_id=NULL WHERE id=1').run(randomUUID());
   }
 
   get capUsd(): number {
@@ -177,7 +216,7 @@ export class EvaluationBudget {
   startCell(requestLimit: number): void {
     if (!Number.isInteger(requestLimit) || requestLimit < 1)
       throw new Error('Evaluation cell request limit is invalid.');
-    const row = this.db.prepare('SELECT COUNT(*) AS n FROM attempts').get();
+    const row = this.db.prepare(`SELECT COUNT(*) AS n FROM attempts WHERE ${CURRENT_RUN}`).get();
     this.cellRequests = { limit: requestLimit, start: Number(row?.n ?? 0) };
   }
 
@@ -223,18 +262,19 @@ export class EvaluationBudget {
     }
   }
 
-  async reconcile(): Promise<void> {
-    if (!this.remote) return;
-    const response = await this.remote.axios.get(
-      `/api/v1/completion-runs/${encodeURIComponent(this.remote.runId)}/evaluation`,
-      { timeout: 10_000 }
-    );
+  /** `authorize` false only settles an earlier run's receipts; that run's limits authorize nothing now. */
+  async reconcile(remote = this.remote, authorize = true): Promise<void> {
+    if (!remote) return;
+    const response = await remote.axios.get(`/api/v1/completion-runs/${encodeURIComponent(remote.runId)}/evaluation`, {
+      timeout: 10_000,
+    });
     const snapshot = CompletionEvaluationStateSchema.parse(response.data);
     if (
-      snapshot.limits.maxProviderUsd > this.cap.usd ||
-      snapshot.limits.maxTokens > EVALUATION_LIMITS.totalTokens ||
-      snapshot.limits.maxRequests > EVALUATION_LIMITS.requests ||
-      snapshot.limits.modelIds.some(id => !this.modelIds.includes(id))
+      authorize &&
+      (snapshot.limits.maxProviderUsd > this.cap.usd ||
+        snapshot.limits.maxTokens > EVALUATION_LIMITS.totalTokens ||
+        snapshot.limits.maxRequests > EVALUATION_LIMITS.requests ||
+        snapshot.limits.modelIds.some(id => !this.modelIds.includes(id)))
     )
       throw new Error('Evaluation server policy exceeds local authorization.');
     for (const receipt of snapshot.receipts) {
@@ -254,7 +294,9 @@ export class EvaluationBudget {
         throw new Error('Invalid evaluation rejection receipt.');
       if (
         attempt.model !== receipt.modelId ||
-        (!rejected && receipt.backend !== (this.modelBackends.get(receipt.modelId) ?? 'openai'))
+        (!rejected &&
+          (authorize || this.modelBackends.has(receipt.modelId)) &&
+          receipt.backend !== (this.modelBackends.get(receipt.modelId) ?? 'openai'))
       )
         throw new Error('Evaluation receipt model mismatch.');
       const previous = this.db.prepare('SELECT revision,value FROM receipts WHERE id=?').get(receipt.requestId);
@@ -386,7 +428,7 @@ export class EvaluationBudget {
     try {
       const totals = this.db
         .prepare(
-          "SELECT COUNT(*) AS n, COALESCE(SUM(CASE WHEN status = 'complete' THEN provider_usd ELSE reservation END),0) AS usd, SUM(CASE WHEN status != 'complete' THEN 1 ELSE 0 END) AS unresolved FROM attempts"
+          `SELECT COUNT(*) AS n, COALESCE(SUM(CASE WHEN status = 'complete' THEN provider_usd ELSE reservation END),0) AS usd, SUM(CASE WHEN status != 'complete' THEN 1 ELSE 0 END) AS unresolved FROM attempts WHERE ${CURRENT_RUN}`
         )
         .get();
       if (!totals || Number(totals.unresolved) > 0)
@@ -400,7 +442,9 @@ export class EvaluationBudget {
         throw new Error('Evaluation cell request allowance exhausted.');
       }
       this.db
-        .prepare("INSERT INTO attempts(id,model,reservation,status) VALUES (?,?,?,'unknown')")
+        .prepare(
+          "INSERT INTO attempts(id,model,reservation,status,run_id) VALUES (?,?,?,'unknown',(SELECT run_id FROM identity WHERE id=1))"
+        )
         .run(id, model.id, reserved);
       this.db.exec('COMMIT');
     } catch (error) {
@@ -458,7 +502,7 @@ export class EvaluationBudget {
   report(): unknown[] {
     return this.db
       .prepare(
-        'SELECT a.model, a.reservation AS reservedUsd, a.status, a.usage, a.provider_usd AS providerPricedUsd, a.platform_usd AS platformUsd, a.platform_credits AS platformCredits, r.value AS receipt, m.value AS measurement FROM attempts a LEFT JOIN receipts r ON r.id=a.id LEFT JOIN measurements m ON m.id=a.id ORDER BY a.rowid'
+        `SELECT a.model, a.reservation AS reservedUsd, a.status, a.usage, a.provider_usd AS providerPricedUsd, a.platform_usd AS platformUsd, a.platform_credits AS platformCredits, r.value AS receipt, m.value AS measurement FROM attempts a LEFT JOIN receipts r ON r.id=a.id LEFT JOIN measurements m ON m.id=a.id WHERE a.${CURRENT_RUN} ORDER BY a.rowid`
       )
       .all()
       .map(({ receipt, measurement, ...attempt }) => {
@@ -479,7 +523,7 @@ export class EvaluationBudget {
       .prepare(
         `SELECT COUNT(*) AS attempts,
       SUM(CASE WHEN status!='complete' THEN 1 ELSE 0 END) AS unknowns,
-      SUM(provider_usd) AS providerUsd, SUM(platform_usd) AS platformUsd FROM attempts`
+      SUM(provider_usd) AS providerUsd, SUM(platform_usd) AS platformUsd FROM attempts WHERE ${CURRENT_RUN}`
       )
       .get()!;
     return {
@@ -494,7 +538,7 @@ export class EvaluationBudget {
     const attempts = this.db
       .prepare(
         `SELECT a.provider_usd,a.status FROM attempts a
-      JOIN measurements m ON m.id=a.id WHERE json_extract(m.value,'$.stage') LIKE ?`
+      JOIN measurements m ON m.id=a.id WHERE a.${CURRENT_RUN} AND json_extract(m.value,'$.stage') LIKE ?`
       )
       .all(`${arm}/%`);
     return {
@@ -510,7 +554,7 @@ export class EvaluationBudget {
   committedUsd(): number {
     const row = this.db
       .prepare(
-        "SELECT COALESCE(SUM(CASE WHEN status = 'complete' THEN provider_usd ELSE reservation END),0) AS usd FROM attempts"
+        `SELECT COALESCE(SUM(CASE WHEN status = 'complete' THEN provider_usd ELSE reservation END),0) AS usd FROM attempts WHERE ${CURRENT_RUN}`
       )
       .get();
     return Number(row?.usd ?? 0);
@@ -520,7 +564,7 @@ export class EvaluationBudget {
   sessionAttempts() {
     return this.db
       .prepare(
-        'SELECT a.model, a.status, a.usage, a.provider_usd AS providerUsd, a.platform_credits AS credits, m.value AS measurement FROM attempts a LEFT JOIN measurements m ON m.id=a.id ORDER BY a.rowid'
+        `SELECT a.model, a.status, a.usage, a.provider_usd AS providerUsd, a.platform_credits AS credits, m.value AS measurement FROM attempts a LEFT JOIN measurements m ON m.id=a.id WHERE a.${CURRENT_RUN} ORDER BY a.rowid`
       )
       .all()
       .map(({ measurement, usage, ...row }) => {

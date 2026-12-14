@@ -376,7 +376,7 @@ void app.whenReady().then(async () => {
       background.shutdown(),
       mcp.shutdown(),
       terminals.shutdown(),
-      browser.cookies.clearOnQuit(),
+      browser.clearCookiesOnQuit(),
       spareWorktrees.dispose(),
       stopLocalServers(),
     ]);

@@ -298,7 +298,7 @@ The research tools are:
 
 | Tool | What it does |
 | --- | --- |
-| `list_lakes` | Lists the lakes you can reach. The research tools need `canManage: true` on the lake. |
+| `list_lakes` | Lists the lakes you can reach. The research tools need `can_manage: true` on the lake. |
 | `list_research_configs` | Lists a lake's saved configurations. |
 | `create_research_config` | Saves a configuration. |
 | `update_research_config` | Changes one. Send only `schedule_paused` to pause or resume. |

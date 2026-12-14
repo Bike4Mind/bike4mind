@@ -19,15 +19,46 @@ export interface ToolDefinition<I extends z.ZodRawShape, O extends z.ZodRawShape
   toolset: ToolsetId;
   /** API-key scope needed to list the tool; `null` for a tool that works (or fails gracefully) without one. */
   scope: string | null;
-  /** Other scopes that also list the tool, for a route that accepts any of several. `scope` is the one whoami names. */
+  /** Other scopes every route the tool calls accepts on either transport. `scope` is the one whoami names. */
   alsoScopes?: readonly string[];
+  /** Other accepted scopes surfaced only to stdio clients. Must match the route contracts. */
+  stdioAlternateScopes?: readonly string[];
   annotations: ToolHints;
   inputSchema: I;
   outputSchema: O;
   /** Former names still registered on stdio only, with a deprecation note, so existing stdio configs keep working. */
-  stdioAliases?: readonly string[];
+  stdioAliases?: readonly StdioAlias[];
+  /** `false` keeps the tool off the hosted server (stdio only) until its hosted exposure is reviewed. */
+  hosted?: false;
+  /**
+   * Argument names the old CLI tool of the same name took. On stdio they are listed beside the tool's own and
+   * `mapArgs` maps (or, by throwing, refuses) them, so an old caller is never silently dropped.
+   */
+  stdioLegacyArgs?: LegacyArgs;
   handler: (args: z.infer<z.ZodObject<I>>, ctx: ToolContext) => Promise<CallToolResult>;
 }
+
+/**
+ * A former tool name. The object form keeps a former argument shape working: the alias is listed with
+ * `inputSchema`, and `mapArgs` turns its parsed arguments into the tool's own, which are then parsed against the
+ * tool's schema. `mapArgs` may throw to refuse an argument it cannot carry over; the message is the tool error.
+ */
+export type StdioAlias =
+  | string
+  | {
+      name: string;
+      inputSchema: z.ZodRawShape;
+      mapArgs: (args: Record<string, unknown>) => Record<string, unknown>;
+      /** Runs in place of the tool's handler, on the mapped arguments, where the old tool behaved differently. */
+      handler?: (args: Record<string, unknown>, ctx: ToolContext) => Promise<CallToolResult>;
+    };
+
+export interface LegacyArgs {
+  inputSchema: z.ZodRawShape;
+  mapArgs: (args: Record<string, unknown>) => Record<string, unknown>;
+}
+
+export const aliasName = (alias: StdioAlias): string => (typeof alias === 'string' ? alias : alias.name);
 
 /** A registered tool with its schemas erased, so differently-typed tools fit in one list. */
 export interface Tool {
@@ -37,10 +68,13 @@ export interface Tool {
   toolset: ToolsetId;
   scope: string | null;
   alsoScopes?: readonly string[];
+  stdioAlternateScopes?: readonly string[];
   annotations: ToolHints;
   inputSchema: z.ZodRawShape;
   outputSchema: z.ZodRawShape;
-  stdioAliases?: readonly string[];
+  stdioAliases?: readonly StdioAlias[];
+  hosted?: false;
+  stdioLegacyArgs?: LegacyArgs;
   handler: (args: Record<string, unknown>, ctx: ToolContext) => Promise<CallToolResult>;
 }
 

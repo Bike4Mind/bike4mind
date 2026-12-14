@@ -1,6 +1,6 @@
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { PassThrough } from 'node:stream';
 import { randomUUID } from 'node:crypto';
 import { AxiosError, AxiosHeaders, type AxiosInstance } from 'axios';
@@ -8,7 +8,14 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AuthService } from '../auth/AuthService';
 import type { ChatModelOption } from '@shared/chat';
 import { ChatModels } from '@bike4mind/common';
-import { EVALUATION_LIMITS, EvaluationBudget, assertEvaluationTool, evaluationContext } from './evaluationBudget';
+import { DatabaseSync } from 'node:sqlite';
+import {
+  EVALUATION_LIMITS,
+  EvaluationBudget,
+  assertEvaluationTool,
+  evaluationContext,
+  releaseEvaluationWorker,
+} from './evaluationBudget';
 import { runLiveEvaluation } from './liveEvaluation';
 import { bindEvaluationModel, streamCompletion } from './completions';
 
@@ -220,11 +227,91 @@ describe('durable evaluation admission', () => {
       assertEvaluationTool('session_spawn');
       assertEvaluationTool('session_spawn');
       expect(() => assertEvaluationTool('session_spawn')).toThrow('worker limit');
+      // A spawn that started no worker gives its slot back for a corrected retry.
+      releaseEvaluationWorker();
+      assertEvaluationTool('session_spawn');
+      expect(() => assertEvaluationTool('session_spawn')).toThrow('worker limit');
     });
     budget.limitRun(EVALUATION_LIMITS.usd * 2, 99);
     expect(budget.capUsd).toBe(EVALUATION_LIMITS.usd);
     expect(budget.maxWorkers).toBe(4);
     expect(() => budget.limitRun(0, 1)).toThrow('invalid');
+  });
+
+  it('scopes caps and attempts to the current run and starts a fresh server run after a settled one', async () => {
+    const { budget } = await setup();
+    const server = remote();
+    // No attempts yet: the identity is reused, so no second run is minted.
+    await budget.startNewRun(server as unknown as AxiosInstance);
+    expect(server.get).not.toHaveBeenCalled();
+    await budget.connect(server as unknown as AxiosInstance, [model.id]);
+    const id = randomUUID();
+    budget.reserve(id, request(), model)();
+    budget.measure(id, { ...request(), sessionId: 'old-session' });
+    await expect(budget.startNewRun(server as unknown as AxiosInstance)).rejects.toThrow('not settled');
+    budget.record(id, [{ type: 'settled', requestId: id, usdCost: 4, creditsCharged: 7 }], false);
+    server.get.mockResolvedValue({ data: snapshot([receipt(id)]) });
+    await budget.reconcile();
+    expect(budget.committedUsd()).toBeGreaterThan(0);
+    await budget.startNewRun(server as unknown as AxiosInstance);
+    const nextRunId = randomUUID();
+    const next = {
+      post: vi
+        .fn()
+        .mockResolvedValue({ data: { runId: nextRunId, evaluation: snapshot(), createdAt: new Date().toISOString() } }),
+      get: vi.fn().mockResolvedValue({ data: snapshot() }),
+    };
+    await budget.connect(next as unknown as AxiosInstance, [model.id]);
+    const rootOf = (mock: typeof next.post) => (mock.mock.calls[0][1] as { rootSessionId: string }).rootSessionId;
+    expect(server.post).toHaveBeenCalledTimes(1);
+    expect(rootOf(next.post)).not.toBe(rootOf(server.post));
+    expect(budget.committedUsd()).toBe(0);
+    expect(budget.sessionAttempts()).toEqual([]);
+    expect(budget.totals().attemptCount).toBe(0);
+    expect(budget.report()).toEqual([]);
+  });
+
+  it('settles a finished run left with an open charge before starting the next, under a smaller cap', async () => {
+    const { budget, path } = await setup();
+    const server = remote();
+    await budget.connect(server as unknown as AxiosInstance, [model.id]);
+    const id = randomUUID();
+    budget.reserve(id, request(), model)();
+    budget.measure(id, { ...request(), sessionId: 'old-session' });
+    // A later process: the old checkpoint is moved aside, the new run asks for a smaller cap.
+    const later = new EvaluationBudget(path);
+    budgets.push(later);
+    later.limitRun(1, 1);
+    const settled = { get: vi.fn().mockResolvedValue({ data: snapshot([receipt(id)]) }) };
+    await later.startNewRun(settled as unknown as AxiosInstance);
+    expect(settled.get.mock.calls[0][0]).toContain(runId);
+    expect(later.committedUsd()).toBe(0);
+    const open = new EvaluationBudget(join(dirname(path), 'open.sqlite'));
+    budgets.push(open);
+    await open.connect(server as unknown as AxiosInstance, [model.id]);
+    open.reserve(randomUUID(), request(), model)();
+    server.get.mockResolvedValue({ data: snapshot() });
+    await expect(open.startNewRun(server as unknown as AxiosInstance)).rejects.toThrow('not settled');
+  });
+
+  it('tags a ledger written before runs were tagged with its own run', async () => {
+    const { root } = await setup();
+    const path = join(root, 'legacy.sqlite');
+    const legacy = new DatabaseSync(path);
+    legacy.exec(`
+      CREATE TABLE attempts (id TEXT PRIMARY KEY, model TEXT NOT NULL, reservation REAL NOT NULL CHECK(reservation>0),
+        status TEXT NOT NULL, usage TEXT, provider_usd REAL, platform_usd REAL, platform_credits REAL);
+      CREATE TABLE identity (id INTEGER PRIMARY KEY CHECK(id=1), root_id TEXT NOT NULL, run_id TEXT);
+    `);
+    legacy.prepare('INSERT INTO identity VALUES (1, ?, ?)').run(randomUUID(), runId);
+    legacy
+      .prepare("INSERT INTO attempts(id,model,reservation,status,provider_usd) VALUES (?,?,1,'complete',2)")
+      .run(randomUUID(), model.id);
+    legacy.close();
+    const reopened = new EvaluationBudget(path);
+    budgets.push(reopened);
+    expect(reopened.committedUsd()).toBe(2);
+    expect(reopened.sessionAttempts()).toHaveLength(1);
   });
 
   it('refuses a reservation past the run spend cap', async () => {

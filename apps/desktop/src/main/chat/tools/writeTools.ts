@@ -1016,6 +1016,8 @@ export const fileEdit: ToolDefinition = {
       '',
       'The user approves a diff of the change before it is written. Only paths inside the',
       'folders the user has shared can be edited.',
+      'Use this tool to update a local Claude skill. If its folder is only available for reading,',
+      'call request_directory for that skill folder before editing.',
     ].join('\n'),
     parameters: {
       type: 'object',

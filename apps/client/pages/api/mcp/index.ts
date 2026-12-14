@@ -30,6 +30,7 @@ import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/
 import { resolveDocOrigin } from '@bike4mind/server-utils/services/publish/viewerSecurity';
 import { resolveRequestMcpClient } from '@bike4mind/server-utils/utils/resolveRequestUsageSource';
 import { rateLimit } from '@bike4mind/server-utils/middlewares/rateLimit';
+import { narrowKeyToNonSpending } from '@bike4mind/server-utils/utils/apiKeyNonSpendingScopes';
 import { baseApi } from '@server/middlewares/baseApi';
 import { checkBlockedIP } from '@server/middlewares/checkBlockedIP';
 import {
@@ -137,8 +138,8 @@ const baseUrl = (req: Request) => resolveDocOrigin(req.headers.host, req.headers
 
 /**
  * For a connector grant calling a tool its scopes hide, the scope set a step-up authorization should ask for: the
- * grant's scopes plus the tool's. Null for an API key (which keeps the unknown-tool answer), and for a tool whose scope
- * no connector may request, since no consent could grant it.
+ * grant's scopes plus the tool's. Null for an API key (which keeps the unknown-tool answer), for a tool whose scope
+ * no connector may request, and for a paid scope on an account without paid standing: consent would refuse both.
  */
 function stepUpScopes(req: Request, toolsets: ToolContext['toolsets']): string[] | null {
   const info = req.apiKeyInfo;
@@ -146,6 +147,7 @@ function stepUpScopes(req: Request, toolsets: ToolContext['toolsets']): string[]
   if (info?.credentialKind !== 'connector' || !isToolCall(req) || typeof name !== 'string') return null;
   const tool = hiddenTools({ toolsets, scopes: info.scopes }).find(t => t.name === name);
   if (!tool?.scope || !isMcpConnectorRequestableScope(tool.scope)) return null;
+  if (info.nonSpending && narrowKeyToNonSpending([tool.scope]).paidScopes.length > 0) return null;
   return [...new Set([...info.scopes, tool.scope])];
 }
 
