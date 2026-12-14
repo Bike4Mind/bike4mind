@@ -46,6 +46,43 @@ describe('createOctokitTimeoutFetch', () => {
     expect(elapsed).toBeLessThan(2000);
   });
 
+  it('returns the whole body when the headers arrive in time and the body takes longer than the timeout', async () => {
+    // Headers at once, the body after the timeout: an abort here would be swallowed by Octokit's
+    // body read and resolve as a 200 with empty data.
+    const tree = { sha: 'abc', truncated: false, tree: [{ path: 'README.md', type: 'blob' }] };
+    server = http.createServer((_req, res) => {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.flushHeaders();
+      setTimeout(() => res.end(JSON.stringify(tree)), 400);
+    });
+    await new Promise<void>(resolve => server!.listen(0, '127.0.0.1', resolve));
+    const { port } = server.address() as AddressInfo;
+    const octokit = new Octokit({
+      baseUrl: `http://127.0.0.1:${port}`,
+      log: quietLog,
+      request: { fetch: createOctokitTimeoutFetch(100) },
+    });
+
+    const response = await octokit.request('GET /repos/{owner}/{repo}/git/trees/{tree_sha}', {
+      owner: 'acme',
+      repo: 'widgets',
+      tree_sha: 'abc',
+    });
+
+    expect(response.status).toBe(200);
+    expect(response.data).toEqual(tree);
+  });
+
+  it('does not abort the request once the response has arrived', async () => {
+    const baseFetch = vi.fn<typeof fetch>(async () => okResponse());
+    const timeoutFetch = createOctokitTimeoutFetch(50, baseFetch);
+
+    await timeoutFetch('https://api.github.com/rate_limit', { method: 'GET' });
+    await new Promise(resolve => setTimeout(resolve, 100));
+
+    expect(baseFetch.mock.calls[0]![1]!.signal!.aborted).toBe(false);
+  });
+
   it('rejects a stalled request with a timeout error', async () => {
     const octokit = new Octokit({ log: quietLog, request: { fetch: createOctokitTimeoutFetch(50, stalledFetch) } });
 
