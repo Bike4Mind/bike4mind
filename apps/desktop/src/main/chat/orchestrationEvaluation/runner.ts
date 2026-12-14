@@ -4,7 +4,7 @@ import { homedir } from 'node:os';
 import { dirname, join, relative } from 'node:path';
 import { isAxiosError } from 'axios';
 import { z } from 'zod';
-import type { ChatModelOption } from '@shared/chat';
+import type { ChatModelOption, ChatSession } from '@shared/chat';
 import { inheritancePolicy, type RolePolicy, type WorkerTask } from '@shared/orchestration';
 import type { AuthService } from '../../auth/AuthService';
 import { ChatService } from '../ChatService';
@@ -167,13 +167,27 @@ export const reasonOf = (error: unknown) =>
     .replace(/[^\s@'"`<>]+@[^\s@'"`<>.]+(?:\.[^\s@'"`<>.]+)+/g, '<email>')
     .slice(0, 200);
 
+/** Whether `id`'s origin chain (child id to parent id) reaches `ancestor`; a cycle reaches nothing. */
+export function descendsFrom(id: string, ancestor: string, origins: ReadonlyMap<string, string>): boolean {
+  const seen = new Set<string>();
+  for (let at = origins.get(id); at !== undefined && !seen.has(at); at = origins.get(at)) {
+    if (at === ancestor) return true;
+    seen.add(at);
+  }
+  return false;
+}
+
 async function sessionRoles(store: SessionStore): Promise<Map<string, OrchestrationAttempt['role']>> {
   const roles = new Map<string, OrchestrationAttempt['role']>();
   for (const { id } of await store.list()) {
     const session = await store.get(id);
     if (!session) continue;
     if (!session.origin) roles.set(id, 'parent');
-    else if (session.workerTask) roles.set(id, session.workerTask.contract.role);
+    else {
+      // A free-text spawn carries neither, so its attempts stay unattributed.
+      const role = session.workerTask?.contract.role ?? session.workerSelection?.role;
+      if (role) roles.set(id, role);
+    }
   }
   return roles;
 }
@@ -397,7 +411,10 @@ export async function runOrchestrationEvaluation(
         const escalations = new Map<string, number>();
         const upgraded = new Map<string, string>();
         const handledDecisions = new Set<string>();
+        // Every session the parent's origin chain reaches, free-text spawns and grandchildren included.
         const children = new Set<string>();
+        // Children started with a task contract or a role, which role policy can route.
+        const structured = new Set<string>();
         let budgetStops = 0;
         const decisionFailures: string[] = [];
         let parentId: string | undefined;
@@ -406,11 +423,21 @@ export async function runOrchestrationEvaluation(
           const deadline = Date.now() + 300_000;
           let quietSince = Date.now();
           while (Date.now() < deadline) {
-            for (const session of await store.list()) {
-              const child = await store.get(session.id);
-              if (!child?.origin || child.origin.parentSessionId !== parentId || !child.workerTask) continue;
+            const spawned: ChatSession[] = [];
+            const origins = new Map<string, string>();
+            for (const { id } of await store.list()) {
+              const session = await store.get(id);
+              if (!session?.origin) continue;
+              spawned.push(session);
+              origins.set(session.id, session.origin.parentSessionId);
+            }
+            for (const child of spawned) {
+              // Warm cells share the store with their cold sibling, so the origin chain scopes the count.
+              if (!descendsFrom(child.id, parentId!, origins)) continue;
               children.add(child.id);
+              if (child.workerTask || child.workerSelection?.role) structured.add(child.id);
               const workerTask = child.workerTask;
+              if (!workerTask) continue;
               if (workerTask.state.status === 'budget-paused' && !handledDecisions.has(`pause:${child.id}`)) {
                 handledDecisions.add(`pause:${child.id}`);
                 budgetStops++;

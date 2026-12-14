@@ -83,6 +83,8 @@ interface ServerOptions {
   spawn?: number;
   /** The parent spawns (`spawn` workers, default 1) only when its message carries the delegation brief. */
   obeyBrief?: boolean;
+  /** session_spawn arguments; the default is the task's prompt with its contract. */
+  spawnArgs?: (task: SuiteTask, index: number) => Record<string, unknown>;
   script?: Script;
   settled?: () => boolean;
   delayMs?: (body: Wire) => number;
@@ -162,11 +164,13 @@ function scriptedServer(cells: readonly Cell[], options: ServerOptions = {}) {
               tools: Array.from({ length: options.spawn ?? 1 }, (_, index) => ({
                 id: `spawn-${index}`,
                 name: 'session_spawn',
-                arguments: JSON.stringify({
-                  prompt: task.prompt,
-                  title: `${task.id}-${index}`,
-                  contract: task.contract,
-                }),
+                arguments: JSON.stringify(
+                  options.spawnArgs?.(task, index) ?? {
+                    prompt: task.prompt,
+                    title: `${task.id}-${index}`,
+                    contract: task.contract,
+                  }
+                ),
               })),
             })
           );
@@ -373,6 +377,28 @@ describe('orchestration evaluation on scripted responses', () => {
     },
     120_000
   );
+
+  it('counts a free-text spawn as a worker and leaves its attempts unattributed', async () => {
+    const { result } = await runArm('C', {
+      spawn: 1,
+      spawnArgs: (task, index) => ({ prompt: task.prompt, title: `${task.id}-${index}` }),
+    });
+    expect(result.outcomes.map(outcome => outcome.workerCount)).toEqual(ORCHESTRATION_SUITE_V1.tasks.map(() => 1));
+    expect(result.attempts.some(attempt => attempt.role === 'unattributed')).toBe(true);
+    expect(result.attempts.every(attempt => attempt.role === 'parent' || attempt.role === 'unattributed')).toBe(true);
+  }, 120_000);
+
+  it('attributes a role-only spawn to its role and routes it to the arm C worker model', async () => {
+    const { result } = await runArm('C', {
+      spawn: 1,
+      spawnArgs: (task, index) => ({ prompt: task.prompt, title: `${task.id}-${index}`, role: 'implementation' }),
+    });
+    expect(result.outcomes.map(outcome => outcome.workerCount)).toEqual(ORCHESTRATION_SUITE_V1.tasks.map(() => 1));
+    const implementation = result.attempts.filter(attempt => attempt.role === 'implementation');
+    expect(implementation.length).toBeGreaterThan(0);
+    expect(implementation.every(attempt => attempt.model === worker.id)).toBe(true);
+    expect(result.attempts.some(attempt => attempt.role === 'unattributed')).toBe(false);
+  }, 120_000);
 
   it('does not accept a task on the model claim alone: a completed report without the files is rejected', async () => {
     const reported = new Set<string>();

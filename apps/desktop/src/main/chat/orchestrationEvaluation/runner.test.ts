@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { ChatModelOption } from '@shared/chat';
 import { workerTaskSchema, type WorkerTask } from '@shared/orchestration';
 import { homedir } from 'node:os';
-import { armPolicy, decideEscalation, evaluationCells, reasonOf, resolveArmModels } from './runner';
+import { armPolicy, decideEscalation, descendsFrom, evaluationCells, reasonOf, resolveArmModels } from './runner';
 import { ORCHESTRATION_SUITE_V1 } from './suite';
 
 const priced = { 200_000: { input: 0.000001, output: 0.000004 } };
@@ -140,5 +140,26 @@ describe('reasonOf', () => {
 
   it('stays bounded on a long unterminated quote', () => {
     expect(reasonOf(`'${'/a'.repeat(50_000)}`).length).toBeLessThanOrEqual(200);
+  });
+});
+
+describe('descendsFrom', () => {
+  const origins = new Map([
+    ['child', 'parent'],
+    ['grandchild', 'child'],
+    ['other', 'sibling-parent'],
+    ['loop-a', 'loop-b'],
+    ['loop-b', 'loop-a'],
+  ]);
+
+  it('reaches the parent from a child and a grandchild', () => {
+    expect(descendsFrom('child', 'parent', origins)).toBe(true);
+    expect(descendsFrom('grandchild', 'parent', origins)).toBe(true);
+  });
+
+  it('rejects another parent tree, the parent itself and a cycle', () => {
+    expect(descendsFrom('other', 'parent', origins)).toBe(false);
+    expect(descendsFrom('parent', 'parent', origins)).toBe(false);
+    expect(descendsFrom('loop-a', 'parent', origins)).toBe(false);
   });
 });
