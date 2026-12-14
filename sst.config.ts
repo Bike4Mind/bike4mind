@@ -313,6 +313,7 @@ export default $config({
       contributedSecrets,
       defaultLambdaEnvironment: DEFAULT_LAMBDA_ENVIRONMENT,
       websocketApi,
+      contributedQueues,
       ...(instanceServiceWired
         ? {
             cluster,

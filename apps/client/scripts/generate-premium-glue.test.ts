@@ -231,6 +231,64 @@ describe('generate-premium-glue.mjs', () => {
     });
   });
 
+  describe('queue entity', () => {
+    const INFRA_RESOURCES = 'infra/premium-generated/infraResources.generated.ts';
+    const withEntity = (entity: unknown) =>
+      makeTree({
+        premiumDir: true,
+        packages: [
+          {
+            name: '@fixture/fx',
+            dir: 'fx',
+            contributions: {
+              infraResources: {
+                queues: [
+                  {
+                    name: 'exampleJobQueue',
+                    visibilityTimeout: '6 minutes',
+                    label: 'example-job',
+                    displayName: 'Example Job',
+                    application: 'Example',
+                    ...(entity === undefined ? {} : { entity }),
+                  },
+                ],
+              },
+            },
+          },
+        ],
+      });
+
+    it('copies a declared entity into the generated resources', () => {
+      const root = withEntity({ type: 'Job', paths: ['jobId', 'detail.jobId'] });
+
+      expect(run(root).status).toBe(0);
+      expect(read(root, INFRA_RESOURCES)).toMatch(
+        /"entity": \{\s*"type": "Job",\s*"paths": \[\s*"jobId",\s*"detail.jobId"/
+      );
+    });
+
+    it('writes no entity key for a queue that declares none', () => {
+      const root = withEntity(undefined);
+
+      expect(run(root).status).toBe(0);
+      expect(read(root, INFRA_RESOURCES)).not.toContain('"entity"');
+    });
+
+    it.each([
+      ['a missing type', { paths: ['jobId'] }],
+      ['a type spanning two lines', { type: 'Job\nrun', paths: ['jobId'] }],
+      ['no paths', { type: 'Job', paths: [] }],
+      ['a path with a space', { type: 'Job', paths: ['job id'] }],
+      ['five paths', { type: 'Job', paths: ['a', 'b', 'c', 'd', 'e'] }],
+      ['a non-object', 'Job'],
+    ])('rejects %s', (_label, entity) => {
+      const result = run(withEntity(entity));
+
+      expect(result.status).not.toBe(0);
+      expect(result.stderr).toContain('exampleJobQueue.entity');
+    });
+  });
+
   describe('contract level', () => {
     const INFRA_RESOURCES = 'infra/premium-generated/infraResources.generated.ts';
     const withLevel = (contractLevel?: unknown, extra: Record<string, unknown> = {}) =>

@@ -103,6 +103,20 @@ describe('contributed DLQ registry', () => {
     });
   });
 
+  it('gives a pair that declares its entity a describer, as a core entry carries one', async () => {
+    const registry = await load([{ ...QUEUE, entity: { type: 'Job', paths: ['jobId', 'detail.jobId'] } }]);
+    const entry = registry.getDlqByLabel('example-job')!;
+    expect(registry.describeDlqMessage(entry, JSON.stringify({ detail: { jobId: 'j-1' } }))).toEqual({
+      type: 'Job',
+      id: 'j-1',
+    });
+    expect(entry.describe?.({ other: 1 })).toBeNull();
+  });
+
+  it('gives a pair without an entity no describer', async () => {
+    expect((await load([QUEUE])).getDlqByLabel('example-job')).not.toHaveProperty('describe');
+  });
+
   it('copies only the help fields a pair declares', async () => {
     const entry = (await load([{ ...QUEUE, replay: 'safe' }])).getDlqByLabel('example-job');
     expect(entry?.replay).toBe('safe');

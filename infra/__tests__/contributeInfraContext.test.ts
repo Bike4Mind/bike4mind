@@ -83,6 +83,12 @@ describe('contributeInfra context', () => {
     expect(fn).toMatch(/^\s*if \(\$dev\) return \$util\.output\(undefined\);/m);
   });
 
+  it('hands the declared queue pairs to the instance-service contributeInfra call through a variable', () => {
+    const declaration = soleMatch(config, /const optiInfraContext = /g, 'instance-service infra context');
+    expect(balanced(config, declaration.index, '{', '}')).toMatch(/\bcontributedQueues,/);
+    soleMatch(config, /\bcontributeOptiInfra\(optiInfraContext\);/g, 'instance-service infra contribution');
+  });
+
   it('hands the bus to the heartbeat contributeInfra call through a variable', () => {
     const declaration = soleMatch(config, /const tavernInfraContext = /g, 'heartbeat infra context');
     expect(balanced(config, declaration.index, '{', '}')).toMatch(/\beventBus\b/);
