@@ -56,7 +56,7 @@ import { commandShape, SHAPE_PLACEHOLDER } from './commandShape';
 import { impliedPushBranch } from './ownRepository';
 import {
   agentCliOnly,
-  containsSessionGitProgram,
+  containsSessionCode,
   containsUnreadWrites,
   gitUnread,
   githubLoginAllowed,
@@ -815,10 +815,14 @@ export async function shellApproval(
   // that contains its writes, or every mode asks. Decided on the plan the launch uses, including the one above.
   const unreadWrite = !scan.readOnly && scanWritesUnread(scan) && !containsUnreadWrites(launchPlan);
   const sessionHooks = !!script && script.hooks.length > 0;
-  // git running a hook or git setting this session set up: asked in Approve for me outside the full sandbox.
+  // git running a hook or git setting this session set up.
   const sessionGitProgram =
     ownGitProgram !== null || (!!script && (script.hookWrites.length > 0 || script.configWrites.length > 0));
-  const sessionGitProgramOutside = sessionGitProgram && !containsSessionGitProgram(launchPlan);
+  // Code this session set up, of any program: a file it wrote that the call runs (including a folder PATH, HOME,
+  // XDG_CONFIG_HOME or GIT_DIR is pointed at), a git program it set up, or a check that failed. Asked in Approve for
+  // me outside the full sandbox, where it would run with the network and the user's logins.
+  const sessionCode = (!!script && script.names.length > 0) || sessionGitProgram || scriptCheckFailed;
+  const sessionCodeOutside = sessionCode && !containsSessionCode(launchPlan);
   // Only a foreground run can fall back to its plan when the proxy route fails, so bash_background stays outside.
   // Calls that would only fail inside and run twice keep today's route until a later step can serve them.
   const proxyCandidate = networkProxyable && tool === 'bash_execute';
@@ -845,10 +849,9 @@ export async function shellApproval(
     routable &&
     githubLoginUse(scan) !== 'none' &&
     githubLoginAllowed(scan, command) &&
-    // No login for a call that runs a hook or git setting this session set up, nor for one that could not be checked.
+    // No login for a call that runs code this session set up, nor for one that could not be checked.
     !sessionHooks &&
-    !sessionGitProgram &&
-    !scriptCheckFailed &&
+    !sessionCode &&
     proxyDeferral(scan, context.roots, { github: true, installs }) === null &&
     (await context.sandboxNetwork?.githubCredentials?.(context.roots).catch(() => false)) === true;
   const proxyDeferred = proxyCandidate ? proxyDeferral(scan, context.roots, { github: githubLogin, installs }) : null;
@@ -941,22 +944,17 @@ export async function shellApproval(
           ),
         ]
       : []),
-    ...(sessionGitProgramOutside
+    ...(sessionCodeOutside
+      ? [shellReason('session-code-outside', 'Runs code set up in this session outside the sandbox.', { auto: true })]
+      : []),
+    ...(!sessionCodeOutside && sessionHooks
       ? [
           shellReason(
-            'git-session-program',
-            'Runs git outside the sandbox with a program this session set up (hooks or git settings).',
-            { auto: true }
+            'git-hooks-changed',
+            'Runs git in a repository whose .git or .husky folder was changed in this session.'
           ),
         ]
-      : sessionHooks
-        ? [
-            shellReason(
-              'git-hooks-changed',
-              'Runs git in a repository whose .git or .husky folder was changed in this session.'
-            ),
-          ]
-        : []),
+      : []),
     ...(signingRisk
       ? [
           shellReason(

@@ -59,8 +59,8 @@ type Fixture =
   | 'worktreeBroken'
   | 'sequence';
 
-const STOP = 'git-session-program';
-const SENTENCE = 'Runs git outside the sandbox with a program this session set up (hooks or git settings).';
+const STOP = 'session-code-outside';
+const SENTENCE = 'Runs code set up in this session outside the sandbox.';
 
 const NETWORK_CALLS = [
   'git pull',

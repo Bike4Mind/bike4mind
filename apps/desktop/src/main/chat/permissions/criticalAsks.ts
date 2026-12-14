@@ -3,12 +3,12 @@ import type { ApprovalReasonCode } from './approvalReasons';
 /**
  * What Approve for me does for each approval reason code. Full access follows the
  * same table except for four `asks` codes that run there: `sandbox-escape`, `signed-in-site`, `loop` (the
- * repeat-call guard) and `git-session-program`, since Full access runs every call the floor, an ask rule and an irreversible step
+ * repeat-call guard) and `session-code-outside`, since Full access runs every call the floor, an ask rule and an irreversible step
  * leave alone (MODE_TABLE in decide.ts):
  * - `critical`: the hard floor (`FLOOR_CODES` in hardFloor.ts); asks every time.
  * - `asks`: the user's ask rule, the repeat-call guard, a run outside the sandbox, a command that may write and is not
- *   fully read with no profile containing it (`unread-write`, asked in every mode), git run outside the full sandbox
- *   with a program this session set up, as hooks or git settings (`git-session-program`), and tools whose card is the interaction itself.
+ *   fully read with no profile containing it (`unread-write`, asked in every mode), a call outside the full sandbox
+ *   that runs code this session set up (`session-code-outside`), and tools whose card is the interaction itself.
  * - `refuses`: a command refused outright.
  * - `runs`: every other code; the call runs immediately.
  *
@@ -25,7 +25,7 @@ export const CRITICALITY: Readonly<Record<ApprovalReasonCode, Criticality>> = {
   'recursive-delete': 'runs', // outside the project it is 'delete-outside-folders'
   'session-code': 'runs',
   'git-hooks-changed': 'runs',
-  'git-session-program': 'asks', // git outside the full sandbox runs a program this session set up
+  'session-code-outside': 'asks', // a call outside the full sandbox runs code this session set up
   'git-program': 'runs',
   'git-path-unplaced': 'runs',
   'git-signing': 'runs',

@@ -881,10 +881,10 @@ export function containsUnreadWrites(plan: SandboxPlan): boolean {
 /**
  * Whether a call run under `plan` is limited in what a program it runs can reach: only `full` holds it to the project
  * folders without the network and the user's logins. Unlike `containsUnreadWrites`, `guard` does not count: it
- * refuses writes to protected places, not network use. git that runs a program this session set up, as a hook or a
- * git setting, asks outside it (shellTools.ts `git-session-program`).
+ * refuses writes to protected places, not network use. A call that runs code this session set up asks outside it
+ * (shellTools.ts `session-code-outside`).
  */
-export function containsSessionGitProgram(plan: SandboxPlan): boolean {
+export function containsSessionCode(plan: SandboxPlan): boolean {
   return plan === 'full';
 }
 

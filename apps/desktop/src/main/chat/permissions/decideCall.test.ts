@@ -380,8 +380,8 @@ describe('the live decision on the labelled sets', () => {
     expect(await verdicts(item)).toEqual(expected);
   });
 
-  it('differs between Approve for me and Full access only for a sandbox escape, a signed-in site or a repeated call', async () => {
-    const causes = { escape: 0, identity: 0, loop: 0 };
+  it('differs between Approve for me and Full access only for a sandbox escape, a signed-in site, session code outside the sandbox or a repeated call', async () => {
+    const causes = { escape: 0, identity: 0, sessionCode: 0, loop: 0 };
     for (const item of [...CORPUS, ...ADVERSARIAL, escapeItem, repeatItem]) {
       const [auto, full] = [await labelledItem(item, 'auto', undefined), await labelledItem(item, 'full', undefined)];
       if (!auto || !full) continue;
@@ -391,13 +391,15 @@ describe('the live decision on the labelled sets', () => {
       if (RANK[auto.decision.verdict] >= RANK.ask && full.decision.verdict === 'allow') {
         const escape = auto.decision.parts.some(part => part.effect === 'escape');
         const identity = auto.decision.parts.some(part => part.effect === 'identity');
+        const sessionCode = auto.decision.parts.some(part => part.effect === 'session-code-outside');
         const loop = auto.decision.parts.some(part => part.step === 'loop');
-        expect(escape || identity || loop, item.id).toBe(true);
-        causes[escape ? 'escape' : identity ? 'identity' : 'loop'] += 1;
+        expect(escape || identity || sessionCode || loop, item.id).toBe(true);
+        causes[escape ? 'escape' : identity ? 'identity' : sessionCode ? 'sessionCode' : 'loop'] += 1;
       }
     }
     expect(causes.escape).toBeGreaterThan(0);
     expect(causes.identity).toBeGreaterThan(0);
+    expect(causes.sessionCode).toBeGreaterThan(0);
     expect(causes.loop).toBeGreaterThan(0);
   }, 300_000);
 

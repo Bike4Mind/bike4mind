@@ -706,7 +706,7 @@ describe.skipIf(process.platform === 'win32')('bash_execute on the sandbox proxy
         async command => {
           const on = await shellApproval('bash_execute', { command }, contextFor({ sessionId }));
           expect(network.githubAsked).not.toHaveBeenCalled();
-          expect(on.reasonCodes).toContain('git-session-program');
+          expect(on.reasonCodes).toContain('session-code-outside');
           network.setGithub(false);
           const off = await shellApproval('bash_execute', { command }, contextFor({ sessionId }));
           expect(on).toEqual(off);
@@ -715,10 +715,10 @@ describe.skipIf(process.platform === 'win32')('bash_execute on the sandbox proxy
     });
 
     describe('with a program this session set up for git', () => {
-      const sessionId = 'proxy-route-session-git-program';
+      const sessionId = 'proxy-route-session-code-outside';
       let repo: string;
       beforeAll(async () => {
-        repo = join(root, 'session-git-program');
+        repo = join(root, 'session-code-outside');
         await mkdir(repo, { recursive: true });
         execFileSync('git', ['init', '-q', repo]);
         execFileSync('git', ['-C', repo, 'config', 'include.path', '../project.gitconfig']);
@@ -737,7 +737,7 @@ describe.skipIf(process.platform === 'win32')('bash_execute on the sandbox proxy
         const context = (): ToolContext => contextFor({ sessionId, roots: [repo], workingDirectory: repo });
         const on = await shellApproval('bash_execute', { command }, context());
         expect(network.githubAsked).not.toHaveBeenCalled();
-        expect(on.reasonCodes).toContain('git-session-program');
+        expect(on.reasonCodes).toContain('session-code-outside');
         network.setGithub(false);
         // A call that writes config records a new write each time, so only its key moves.
         const { key: _onKey, ...onRest } = on;

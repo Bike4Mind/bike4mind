@@ -38,10 +38,10 @@ interface SessionWrites {
   /** Repositories whose `.git` or `.husky` folder was written, so git there can run new hooks. */
   hooks: Map<string, number>;
   /**
-   * Files whose latest write (same number as in `files`) was git's own, made by a call of git parts that set no
-   * program (shellTools.ts), so a program setting already in the file is not counted as this session's.
+   * Each file's newest write that counts as this session's own: every write except git's own, made by a call of git
+   * parts that set no program (shellTools.ts). A later plain write neither clears nor outranks it.
    */
-  plainConfig: Map<string, number>;
+  counted: Map<string, number>;
   /** Some writes were forgotten, so any script run asks. */
   overflowed: boolean;
 }
@@ -52,6 +52,8 @@ export interface StoredSessionWrites {
   trees: [string, number][];
   hooks: [string, number][];
   /** Absent in a record kept before it existed. */
+  counted?: [string, number][];
+  /** A record kept before `counted`: files whose latest write was git's own. */
   plainConfig?: [string, number][];
   overflowed: boolean;
 }
@@ -111,9 +113,14 @@ function fromStored(value: unknown): SessionWrites | null {
     files: new Map(files ?? []),
     trees: new Map(trees ?? []),
     hooks: new Map(hooks ?? []),
-    plainConfig: new Map(entries(stored.plainConfig ?? []) ?? []),
+    counted: new Map(entries(stored.counted ?? []) ?? []),
     overflowed: stored.overflowed === true || !files || !trees || !hooks,
   };
+  if (stored.counted === undefined) {
+    const plain = new Map(entries(stored.plainConfig ?? []) ?? []);
+    for (const [file, generation] of record.files)
+      if (plain.get(file) !== generation) record.counted.set(file, generation);
+  }
   for (const map of [record.files, record.trees, record.hooks])
     for (const value of map.values()) writes = Math.max(writes, value);
   return record;
@@ -142,7 +149,7 @@ async function sessionRecord(sessionId: string): Promise<SessionWrites | undefin
       try {
         return fromStored(await from.loadSessionWrites(sessionId));
       } catch {
-        return { files: new Map(), trees: new Map(), hooks: new Map(), plainConfig: new Map(), overflowed: true };
+        return { files: new Map(), trees: new Map(), hooks: new Map(), counted: new Map(), overflowed: true };
       }
     }).finally(() => loading.delete(sessionId));
     loading.set(sessionId, pending);
@@ -159,7 +166,7 @@ function save(sessionId: string, record: SessionWrites): Promise<void> {
       files: [...record.files],
       trees: [...record.trees],
       hooks: [...record.hooks],
-      plainConfig: [...record.plainConfig],
+      counted: [...record.counted],
       overflowed: record.overflowed,
     })
   ).catch(() => undefined);
@@ -180,7 +187,7 @@ async function recordWrite(
       files: new Map(),
       trees: new Map(),
       hooks: new Map(),
-      plainConfig: new Map(),
+      counted: new Map(),
       overflowed: evicted.has(id),
     }
   );
@@ -188,10 +195,14 @@ async function recordWrite(
   const paths = record[kind];
   paths.delete(physical);
   paths.set(physical, generation);
-  record.plainConfig.delete(physical);
-  if (plain && kind === 'files') record.plainConfig.set(physical, generation);
+  if (kind === 'files' && !plain) {
+    record.counted.delete(physical);
+    record.counted.set(physical, generation);
+  }
   if (paths.size > MAX_FILES_PER_SESSION) {
-    paths.delete(paths.keys().next().value as string);
+    const oldest = paths.keys().next().value as string;
+    paths.delete(oldest);
+    if (kind === 'files') record.counted.delete(oldest);
     record.overflowed = true;
   }
   const repository = /^(.*?)[\\/]\.(git|husky)([\\/]|$)/.exec(physical)?.[1];
@@ -205,7 +216,7 @@ async function recordWrite(
   await save(id, record);
 }
 
-/** `plain`: git itself wrote it, in a call that sets no program (see `SessionWrites.plainConfig`). */
+/** `plain`: git itself wrote it, in a call that sets no program (see `SessionWrites.counted`). */
 export function recordSessionWrite(
   context: ToolContext,
   target: string,
@@ -383,7 +394,20 @@ export function gitRunsConfiguredProgram(commands: readonly { words: string }[])
 }
 
 /** Variables naming a folder git reads config or hooks from, a program it runs, or where it finds programs by name. */
-const GIT_READS = ['GIT_DIR', 'GIT_COMMON_DIR', 'XDG_CONFIG_HOME', 'EDITOR', 'VISUAL', 'PAGER', 'SSH_ASKPASS', 'PATH'];
+const GIT_READS = [
+  'GIT_DIR',
+  'GIT_COMMON_DIR',
+  'XDG_CONFIG_HOME',
+  'EDITOR',
+  'VISUAL',
+  'PAGER',
+  'SSH_ASKPASS',
+  'PATH',
+  'HOME',
+];
+
+/** Variables through which any program finds its programs or reads its config, by folder. */
+const REDIRECTING = ['PATH', 'HOME', 'XDG_CONFIG_HOME', 'GIT_DIR'];
 
 /**
  * Each value the script gives a GIT_READS variable anywhere, as an export reaches every git after it; null for one
@@ -711,8 +735,7 @@ async function scanScripts(
   /** The session's write of config file `file` that counts as its own (not git's plain write), else 0. */
   const configWrite = async (file: string): Promise<number> => {
     const physical = await hostPhysicalTarget(file).catch(() => file);
-    const generation = written.get(physical);
-    let newest = generation !== undefined && record?.plainConfig.get(physical) !== generation ? generation : 0;
+    let newest = record?.counted.get(physical) ?? 0;
     for (const [tree, treeGeneration] of trees) if (isWithin(tree, physical)) newest = Math.max(newest, treeGeneration);
     return newest;
   };
@@ -781,6 +804,12 @@ async function scanScripts(
     await gitHooks(folders);
     for (const value of leadingOptionValues(args, ['-c'])) {
       for (const path of pathsIn(value)) await consider(path, directory);
+    }
+    // `rebase -x CMD` runs CMD after each commit it replays.
+    if (args.includes('rebase')) {
+      for (const value of optionValues(args, ['-x', '--exec'])) {
+        for (const path of pathsIn(value)) await consider(path, directory);
+      }
     }
     const assigned = (variable: string): (string | null)[] => gitAssigned.get(variable) ?? [];
     // git reads config and hooks from its git dir, runs an editor, pager or askpass the environment names, and
@@ -910,6 +939,16 @@ async function scanScripts(
   };
 
   try {
+    // A variable pointed into a folder or file this session wrote hands what it holds to every program after it.
+    for (const variable of REDIRECTING) {
+      for (const value of gitAssigned.get(variable) ?? []) {
+        const entries =
+          variable !== 'PATH' || value === null
+            ? [value ?? `$${variable}`]
+            : value.split(':').filter(entry => !/^\$(PATH|\{PATH\})$/.test(entry));
+        for (const entry of entries) await considerFolder(entry || '.', startDirectory, variable === 'PATH');
+      }
+    }
     await visit(tree.rootNode, false);
   } finally {
     tree.delete();

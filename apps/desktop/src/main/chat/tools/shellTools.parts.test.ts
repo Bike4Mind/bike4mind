@@ -117,7 +117,7 @@ describe('shellApproval per part', () => {
   it.each([
     ['a script written during this session', 'git status && node generated.js', true],
     ['a failed check for session-written scripts', 'git status && printf ok', false],
-  ])('decides %s as a whole, which auto mode still runs', async (_, command, written) => {
+  ])('decides %s as a whole, which auto mode asks for under the guard profile', async (_, command, written) => {
     const check = vi.spyOn(sessionScripts, 'sessionScriptRun');
     if (written)
       check.mockResolvedValueOnce({
@@ -131,7 +131,8 @@ describe('shellApproval per part', () => {
     else check.mockRejectedValueOnce(new Error('cannot inspect scripts'));
     const prompt = await approve(command, { sessionId: 'written-script' });
     expect(prompt.byPart).toBeUndefined();
-    expect(runsCheckedInAuto(prompt)).toBe(true);
+    expect(prompt.reasonCodes).toContain('session-code-outside');
+    expect(runsCheckedInAuto(prompt)).toBe(false);
   });
 
   describe('floors that hold for the whole script', () => {

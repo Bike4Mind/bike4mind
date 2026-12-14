@@ -330,6 +330,8 @@ describe('a write the scan did not read, outside a profile that contains it', ()
   ])(
     'settles %j with a saved rule for that exact command, and not with a prefix rule for its program',
     async (command, prefix) => {
+      // A chat that wrote nothing, so no file the command reads is this session's code.
+      chat = `fresh-${command}`;
       for (const mode of ['auto', 'full'] as const) {
         expect((await decided(command, 'none', mode, { rules: [`Bash(${command})`] })).verdict, mode).toBe('allow');
         expect((await decided(command, 'none', mode, { rules: [prefix] })).verdict, mode).toBe('ask');
@@ -373,6 +375,8 @@ describe('a write the scan did not read, outside a profile that contains it', ()
     "sed 's/a/b/w out.txt' f",
     'echo x > "$F"',
   ])('runs %j under either sandbox profile without a card', async command => {
+    // A chat that wrote nothing, so no file the command reads is this session's code.
+    chat = `fresh-${command}`;
     for (const profile of CONTAINED) {
       for (const mode of ['auto', 'full'] as const) {
         const { verdict, codes } = await decided(command, profile, mode);

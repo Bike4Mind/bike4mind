@@ -5,7 +5,7 @@ import { configRunsProgram } from './shellScan';
 /**
  * What a call's own words make git run: program-running config given on git's command line, in its environment or by a
  * `git config` part beside another git part. shellApproval asks for it outside the full sandbox
- * (`git-session-program`); the config files a session wrote are checked when git runs in sessionScripts.ts
+ * (`session-code-outside`); the config files a session wrote are checked when git runs in sessionScripts.ts
  * (`sessionScriptRun`'s `configWrites`).
  */
 
