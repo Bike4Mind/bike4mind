@@ -60,16 +60,19 @@ import {
   networkNeed,
   networkReason,
   proxyDeferral,
+  rememberNixDaemonCall,
   rememberProxyRoute,
   rememberSandboxPlan,
   guardOffered,
   nestingReason,
+  nixDaemonCall,
   RAN_SANDBOXED_FIRST_NOTE,
   ranSandboxedFirstNote,
   requestsUnsandboxed,
   sandboxPlanFor,
   SANDBOX_DESCRIPTION,
   sandboxOffered,
+  takeNixDaemonCall,
   takeProxyRoute,
   takeSandboxPlan,
   type SandboxPlan,
@@ -756,6 +759,7 @@ export async function shellApproval(
     engineOnly: agentCliOnly(scan, command),
   };
   rememberSandboxPlan(planKey, sandboxPlanFor(planned));
+  if (sandboxPlanFor(planned) === 'full' && nixDaemonCall(scan)) rememberNixDaemonCall(planKey);
   // Whether the sandbox settles what the scan could not follow.
   const contained = sandboxed && !gitUnread(scan);
 
@@ -1446,6 +1450,7 @@ export const bashExecute: ToolDefinition = {
     const plan = takeSandboxPlan(planKey);
     // An agent CLI's `guard-engine` plan keeps its own state writable, which the full profile would not.
     const proxyRoute = takeProxyRoute(planKey) && plan === 'guard' && offered;
+    const nixDaemon = takeNixDaemonCall(planKey) && plan === 'full';
     if (proxyRoute && context.sandboxNetwork) {
       const proxied = await runProxied(command, cwd, timeoutMs, context, context.sandboxNetwork);
       if (typeof proxied === 'string') return proxied;
@@ -1462,7 +1467,7 @@ export const bashExecute: ToolDefinition = {
           },
         }
       : context;
-    const result = await runPlanned(command, cwd, timeoutMs, watched, plan, asked);
+    const result = await runPlanned(command, cwd, timeoutMs, watched, plan, asked, nixDaemon);
     // Asked to leave the sandbox but not allowed to yet: the model learns why it ran inside, and what to do next.
     if (!asked) return result;
     const denied = context.sessionId !== undefined && wasDeniedRecently(context.sessionId, command, cwd);
@@ -1495,10 +1500,12 @@ async function runPlanned(
   timeoutMs: number,
   context: ToolContext,
   plan: SandboxPlan,
-  unsandboxedRequested = false
+  unsandboxedRequested = false,
+  nixDaemon = false
 ): Promise<string> {
   const launch = await launchCommand(command, context.roots, context.protectedPaths ?? [], cwd, {
     sandboxed: plan === 'full',
+    ...(nixDaemon ? { nixDaemon: true } : {}),
     guarded: plan === 'guard' || plan === 'guard-engine',
     ...(plan === 'guard-engine' ? { engineState: true } : {}),
   });
