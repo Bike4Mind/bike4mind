@@ -4,6 +4,7 @@ import { PromptMeta } from './PromptMetaTypes';
 import { IOrganizationDocument } from './OrganizationTypes';
 import { AdminActionReasonSchema } from './adminActionReason';
 import { AdminNoteBodySchema } from '../../adminUserNotes';
+import type { FeedbackBugReason, FeedbackDiagnosticEntry, FeedbackTurnState } from './FeedbackReportTypes';
 import { FEEDBACK_AI_AREAS, FEEDBACK_AI_SEVERITIES } from '../../schemas/feedbackAi';
 
 export enum FeedbackStatus {
@@ -273,6 +274,12 @@ export interface IFeedback {
   helpContext?: IHelpFeedbackContext;
   /** Where the report was written. Absent on reports from before it was captured. */
   clientContext?: IFeedbackClientContext;
+  /** The reporter's one-tap reason, set on Bug reports. Client-declared triage label only. */
+  bugReason?: FeedbackBugReason;
+  /** The newest client console errors, rejections and failed requests when the report was written. */
+  diagnostics?: FeedbackDiagnosticEntry[];
+  /** What the client knew about an unsaved or failed reply the report is about. */
+  turnState?: FeedbackTurnState;
   /** True iff the sibling `IFeedbackText` document was successfully written - lets a reader tell
    * "text expired under the 90-day TTL" apart from "this report never had text". */
   contentStored: boolean;

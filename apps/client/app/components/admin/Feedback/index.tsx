@@ -10,6 +10,8 @@ import {
   FEEDBACK_SUBJECTS,
   FEEDBACK_AI_AREAS,
   FEEDBACK_AI_SEVERITIES,
+  FEEDBACK_BUG_REASONS,
+  FEEDBACK_BUG_REASON_LABELS,
   FEEDBACK_RESOLUTIONS,
   FEEDBACK_RESOLUTION_LABELS,
   FeedbackStatus,
@@ -277,6 +279,7 @@ const FeedbackTab: React.FC = () => {
     setUserId,
     setSubject,
     setResolution,
+    setBugReason,
     setTypes,
     setReceived,
     setCreatedRange,
@@ -484,6 +487,7 @@ const FeedbackTab: React.FC = () => {
     statusNarrowed ||
     filters.subject !== undefined ||
     filters.resolution !== undefined ||
+    filters.bugReason !== undefined ||
     filters.types.length > 0 ||
     filters.received !== undefined ||
     customRangeSet ||
@@ -666,6 +670,13 @@ const FeedbackTab: React.FC = () => {
           value={filters.resolution}
           options={FEEDBACK_RESOLUTIONS.map(value => ({ value, label: FEEDBACK_RESOLUTION_LABELS[value] }))}
           onChange={value => setResolution(FEEDBACK_RESOLUTIONS.find(resolution => resolution === value))}
+        />
+        <FilterChip
+          id="feedback-bug-reason"
+          label="Bug reason"
+          value={filters.bugReason}
+          options={FEEDBACK_BUG_REASONS.map(value => ({ value, label: FEEDBACK_BUG_REASON_LABELS[value] }))}
+          onChange={value => setBugReason(FEEDBACK_BUG_REASONS.find(reason => reason === value))}
         />
         <FilterChip
           id="feedback-received"
