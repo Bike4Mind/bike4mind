@@ -551,6 +551,46 @@ describe.skipIf(process.platform === 'win32')('bash_execute on the sandbox proxy
       }
     );
 
+    it.each([
+      'gh myext list',
+      'gh co 12',
+      'gh extension exec myext',
+      'gh config set editor vim',
+      "gh alias set --shell hi 'printenv X'",
+      'gh auth status',
+      "gh api user --jq 'env'",
+      'gh repo clone o/r -- --template=/tmp/t',
+      'git rebase -x make main',
+      "git submodule foreach 'git fetch'",
+      "git -c alias.x='!sh' x",
+      'git -c core.sshCommand=./x fetch git@github.com:o/r.git',
+      'git fetch --upload-pack=/tmp/x https://github.com/o/r.git',
+      'git clone -u /tmp/x https://github.com/o/r.git',
+      'git clone --template=/tmp/t https://github.com/o/r.git',
+    ])('gives no login, and decides as without one, for a command outside the login list: %s', async command => {
+      const on = await shellApproval('bash_execute', { command }, contextFor());
+      expect(network.githubAsked).not.toHaveBeenCalled();
+      network.setGithub(false);
+      const off = await shellApproval('bash_execute', { command }, contextFor());
+
+      expect(on).toEqual(off);
+    });
+
+    it.each([
+      'gh pr view 12',
+      "gh pr list --json number --jq '.[].number'",
+      'gh api repos/o/r',
+      'cd sub && gh pr checks 12',
+      'git fetch https://github.com/o/r.git',
+      'git pull https://github.com/o/r.git main',
+      'git submodule update --init https://github.com/o/r.git',
+    ])('gives the login to a listed command: %s', async command => {
+      const prompt = await shellApproval('bash_execute', { command }, contextFor());
+
+      expect(prompt.sandboxRoute).toBe('proxy');
+      expect(network.githubAsked).toHaveBeenCalled();
+    });
+
     it('gives the login to gh run by name beside cd', async () => {
       const prompt = await shellApproval('bash_execute', { command: 'cd sub && gh pr list' }, contextFor());
       expect(prompt.sandboxRoute).toBe('proxy');

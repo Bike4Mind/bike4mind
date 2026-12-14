@@ -263,10 +263,13 @@ can use. It is never set for a call that has an unread sub-command.
   or git never gets the token. A `required` call gets the same login it has on its other route,
   and inside the sandbox it reaches only the allowed hosts. An `optional` call runs inside without
   it, so it gets the token only when it is git alone (beside `cd`).
-- The login goes only to a call made of gh, git and cd, each fully read and run by bare name, in a
-  script that does not change program lookup (no `PATH=` or `GH_HOST=`, function or alias), names
-  no token variable (`GH_TOKEN`, `GITHUB_TOKEN`, jq's `$ENV` or `env`, as in gh `--jq`) and does not point gh at another
-  host with `--hostname`. Any other call keeps today's route.
+- The login goes only to a call made of cd and of listed gh and git commands, each fully read and
+  run by bare name. gh: `api`, `pr`, `issue`, `repo`, `run`, `release`, `search`, `workflow`,
+  `label`, `status`, `gist`, on github.com, with no `--` pass-through. git: `fetch`, `pull`,
+  `push`, `clone`, `ls-remote`, `remote` and `submodule update|init|sync`, with no option that sets
+  config or names a program to run. The script also must not change program lookup (`PATH=`,
+  `GH_HOST=`, a function or an alias) or name a token variable (`GH_TOKEN`, `GITHUB_TOKEN`, jq's
+  `$ENV` or `env`). Any other call keeps today's route.
 - With no token, a `required` call keeps the `gh-credentials` deferral, so it routes as before. An
   `optional` one still runs inside without the token, as in step 4. `gh auth` always keeps the
   deferral: it manages the keychain login itself.

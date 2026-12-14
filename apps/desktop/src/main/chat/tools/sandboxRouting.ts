@@ -325,7 +325,7 @@ export function networkNeed(scan: ShellScan): NetworkNeed {
  *
  * A `required` call gets the same login it has on its other route, outside the sandbox, and inside it reaches only
  * the allowed hosts. An `optional` call runs inside without the login, so it gets one only when it is git alone.
- * Either gets it only when `githubLoginAllowed` holds: the call is made only of gh, git and cd.
+ * Either gets it only when `githubLoginAllowed` holds: the call is made only of cd and listed gh and git commands.
  */
 export type GitHubLoginUse = 'none' | 'optional' | 'required';
 
@@ -351,22 +351,67 @@ export function githubLoginUse(scan: ShellScan): GitHubLoginUse {
 }
 
 /**
- * Whether a call may get the GitHub login at all: the call is made only of gh, git and cd, each fully read and run
- * by bare name; the script does not change how a name is looked up (an assignment such as `PATH=` or `GH_HOST=`, a
- * function or an alias) and does not name a token variable; and gh is not pointed at another host. Any other call
- * keeps the route it has without the login.
+ * Whether a call may get the GitHub login at all: the call is made only of cd and of gh and git parts that each run
+ * a listed subcommand (`ghLoginPart`, `gitLoginPart`), each fully read and run by bare name; the script does not
+ * change how a name is looked up (an assignment such as `PATH=` or `GH_HOST=`, a function or an alias) and does not
+ * name a token variable. Any other call keeps the route it has without the login.
  */
 export function githubLoginAllowed(scan: ShellScan, script: string): boolean {
   if (REDEFINES_PROGRAM_LOOKUP.test(script) || NAMES_TOKEN_VARIABLE.test(script)) return false;
   if (scanNotFullyRead(scan) || scan.commands.length === 0) return false;
   return scan.commands.every(entry => {
     const parsed = programOf(entry.text);
-    if (!parsed || !LOGIN_PROGRAMS.has(parsed.program) || parsed.raw !== parsed.program) return false;
-    return parsed.program !== 'gh' || !namesOtherGhHost(parsed.args);
+    if (!parsed || parsed.raw !== parsed.program) return false;
+    if (parsed.program === 'cd') return true;
+    if (parsed.program === 'gh') return ghLoginPart(parsed.args);
+    if (parsed.program === 'git') return gitLoginPart(parsed.args);
+    return false;
   });
 }
 
-const LOGIN_PROGRAMS = new Set(['gh', 'git', 'cd']);
+/**
+ * Built-in gh commands that talk to GitHub and run no other program. Any other word is refused, which covers
+ * `auth`, `alias`, `extension`, `config`, and an alias or extension name.
+ */
+const GH_LOGIN_COMMANDS = new Set([
+  'api',
+  'pr',
+  'issue',
+  'repo',
+  'run',
+  'release',
+  'search',
+  'workflow',
+  'label',
+  'status',
+  'gist',
+]);
+
+/** A gh part gets the login for a listed command, on github.com, with no `--` (which `gh repo clone` hands to git). */
+function ghLoginPart(args: readonly string[]): boolean {
+  const sub = subcommandOf('gh', args);
+  return sub !== undefined && GH_LOGIN_COMMANDS.has(sub) && !args.includes('--') && !namesOtherGhHost(args);
+}
+
+/** git network commands; `submodule` only with the second word in `GIT_SUBMODULE_LOGIN_COMMANDS`. */
+const GIT_LOGIN_COMMANDS = new Set(['fetch', 'pull', 'push', 'clone', 'ls-remote', 'remote', 'submodule']);
+const GIT_SUBMODULE_LOGIN_COMMANDS = new Set(['update', 'init', 'sync']);
+
+/** git options that set config, point git elsewhere or name a program to run; any of them keeps the part off. */
+const GIT_REFUSED_OPTION =
+  /^(-c|--config|--config-env|--exec-path|--git-dir|--work-tree|--template|--exec|-x|--upload-pack|--receive-pack|--extcmd)(=|$)|^-c./;
+
+function gitLoginPart(args: readonly string[]): boolean {
+  if (args.some(arg => GIT_REFUSED_OPTION.test(arg))) return false;
+  const sub = subcommandOf('git', args);
+  if (sub === undefined || !GIT_LOGIN_COMMANDS.has(sub)) return false;
+  // `clone -u` is `--upload-pack`.
+  const rest = args.slice(args.indexOf(sub) + 1);
+  if (sub === 'clone' && rest.includes('-u')) return false;
+  if (sub !== 'submodule') return true;
+  const action = rest.find(word => !word.startsWith('-'));
+  return action !== undefined && GIT_SUBMODULE_LOGIN_COMMANDS.has(action);
+}
 
 /** A token variable by name (`$GH_TOKEN`, `${GITHUB_TOKEN}`, `printenv GH_TOKEN`), or jq's `$ENV` or `env` (gh --jq). */
 const NAMES_TOKEN_VARIABLE = /\b(GH|GITHUB|GH_ENTERPRISE|GITHUB_ENTERPRISE)_TOKEN\b|\$ENV\b|\benv\b/;
