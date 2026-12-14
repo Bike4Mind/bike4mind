@@ -206,6 +206,19 @@ describe('OAuthAuthorizePage consent screen', () => {
     expect(url.searchParams.get('state')).toBe('xyz-state');
   });
 
+  it('shows no host, delta or ceiling picker to a relying party', async () => {
+    global.fetch = vi.fn();
+    primeConsentThenCode();
+    renderPage();
+
+    await screen.findByTestId('oauth-consent-scopes');
+    expect(screen.queryByTestId('oauth-consent-client-host')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('oauth-consent-ceiling-select')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('oauth-consent-allow-btn'));
+    await waitFor(() => expect(window.location.href).not.toBe(''));
+    expect(JSON.parse((global.fetch as unknown as Mock).mock.calls[1][1].body)).not.toHaveProperty('exposure_ceiling');
+  });
+
   it('on Deny, redirects to the client with error=access_denied and preserved state, minting nothing', async () => {
     global.fetch = vi.fn().mockResolvedValueOnce({
       ok: true,
@@ -283,6 +296,81 @@ describe('OAuthAuthorizePage MCP connector parameters', () => {
     const url = new URL(window.location.href);
     expect(url.searchParams.get('error')).toBe('access_denied');
     expect(url.searchParams.get('iss')).toBe(ISS);
+  });
+
+  const connectorConsent = (overrides: Record<string, unknown> = {}) => ({
+    consent_required: true,
+    client_name: 'Claude',
+    client_host: 'claude.example',
+    scopes: ['me:read', 'artifacts:publish'],
+    granted_scopes: [],
+    exposure_ceiling: 'private',
+    ceiling_options: ['private', 'organization', 'public'],
+    iss: ISS,
+    ...overrides,
+  });
+  const primeConnector = (overrides: Record<string, unknown> = {}) => {
+    global.fetch = vi
+      .fn()
+      .mockResolvedValueOnce({ ok: true, status: 200, json: async () => connectorConsent(overrides) })
+      .mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ code: 'c1', iss: ISS }) });
+  };
+
+  it('shows the client host before the name the client gives itself', async () => {
+    primeConnector();
+    renderPage();
+
+    const host = await screen.findByTestId('oauth-consent-client-host');
+    const name = screen.getByTestId('oauth-consent-client-name');
+    expect(host).toHaveTextContent('claude.example');
+    expect(name).toHaveTextContent('Claude');
+    expect(host.compareDocumentPosition(name) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.getByTestId('oauth-consent-scopes')).toHaveTextContent(
+      'Publish, republish and unpublish your artifacts as web pages'
+    );
+  });
+
+  it('splits a step-up into new and already allowed permissions', async () => {
+    primeConnector({ scopes: ['me:read', 'notebooks:read'], granted_scopes: ['me:read'] });
+    renderPage();
+
+    const added = await screen.findByTestId('oauth-consent-new-scopes');
+    const existing = screen.getByTestId('oauth-consent-existing-scopes');
+    expect(added).toHaveTextContent('notebooks:read');
+    expect(added).not.toHaveTextContent('me:read');
+    expect(existing).toHaveTextContent('me:read');
+    expect(screen.queryByTestId('oauth-consent-scopes')).not.toBeInTheDocument();
+  });
+
+  it('defaults the ceiling to private and posts the chosen one with consent', async () => {
+    primeConnector();
+    renderPage();
+
+    const priv = (await screen.findByTestId('oauth-consent-ceiling-private')) as HTMLInputElement;
+    expect(priv.checked).toBe(true);
+    fireEvent.click(screen.getByTestId('oauth-consent-ceiling-organization'));
+    fireEvent.click(screen.getByTestId('oauth-consent-allow-btn'));
+    await waitFor(() => expect(window.location.href).not.toBe(''));
+
+    const body = JSON.parse((global.fetch as unknown as Mock).mock.calls[1][1].body);
+    expect(body).toMatchObject({ consent: true, exposure_ceiling: 'organization' });
+  });
+
+  it('preselects the ceiling the grant already holds', async () => {
+    primeConnector({ exposure_ceiling: 'public' });
+    renderPage();
+    expect(((await screen.findByTestId('oauth-consent-ceiling-public')) as HTMLInputElement).checked).toBe(true);
+  });
+
+  it('disables the ceilings above private for an account without paid standing', async () => {
+    primeConnector({ ceiling_options: ['private'], exposure_ceiling: 'organization' });
+    renderPage();
+
+    const priv = (await screen.findByTestId('oauth-consent-ceiling-private')) as HTMLInputElement;
+    expect(priv.checked).toBe(true);
+    expect(screen.getByTestId('oauth-consent-ceiling-organization')).toBeDisabled();
+    expect(screen.getByTestId('oauth-consent-ceiling-public')).toBeDisabled();
+    expect(screen.getByTestId('oauth-consent-ceiling-upgrade-note')).toBeInTheDocument();
   });
 });
 
