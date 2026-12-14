@@ -25,6 +25,7 @@ import { useQuery, type UseQueryResult } from '@tanstack/react-query';
 import {
   adminUserProfilePath,
   FeedbackStatus,
+  FEEDBACK_BUG_REASON_LABELS,
   FEEDBACK_RESOLUTION_LABELS,
   type FeedbackReporterSummary,
 } from '@bike4mind/common';
@@ -43,6 +44,7 @@ import { feedbackRecordQueryKey, feedbackReporterQueryKey } from './queryKeys';
 import { copyFeedbackRecordLink, feedbackConversationPath, feedbackReporterMailto } from './feedbackLinks';
 import HelpContextChip from './HelpContextChip';
 import ClientContextChips from './ClientContextChips';
+import ClientDiagnosticsCard from './ClientDiagnosticsCard';
 import { FEEDBACK_STATUS_LABELS, FEEDBACK_STATUS_ORDER, FEEDBACK_SUBJECT_LABELS } from './constants';
 import { summarizePromptMeta } from './promptMetaSummary';
 import FeedbackAiPanel from './FeedbackAiPanel';
@@ -362,6 +364,11 @@ const FeedbackDetailBody = ({
         <Chip size="sm" variant="soft" data-testid="feedback-detail-subject">
           {FEEDBACK_SUBJECT_LABELS[record.subject] ?? record.subject}
         </Chip>
+        {record.bugReason && (
+          <Chip size="sm" variant="soft" data-testid="feedback-detail-bug-reason">
+            {FEEDBACK_BUG_REASON_LABELS[record.bugReason]}
+          </Chip>
+        )}
         <Typography level="body-xs" sx={{ color: 'admin.inkMuted' }}>
           {relativeTimeFormat(new Date(record.createdAt))}
         </Typography>
@@ -470,6 +477,18 @@ const FeedbackDetailBody = ({
         <Fact label="User id">{showUserId && reporterId ? <UserIdChip userId={reporterId} /> : undefined}</Fact>
         {reporterId && <ReporterFacts summaryQuery={summaryQuery} onShowReporterReports={onShowReporterReports} />}
       </SectionCard>
+
+      {record.turnState && (
+        <SectionCard title="Unsaved reply" data-testid="feedback-detail-turn-state">
+          <Fact label="Client id">{record.turnState.clientId}</Fact>
+          <Fact label="Finish reason">{record.turnState.finishReason}</Fact>
+          <Fact label="Error">{record.turnState.errorText}</Fact>
+          <Fact label="Timed out">{record.turnState.timedOut ? 'Yes' : undefined}</Fact>
+          <Fact label="Retries">{record.turnState.retryCount?.toString()}</Fact>
+        </SectionCard>
+      )}
+
+      <ClientDiagnosticsCard diagnostics={record.diagnostics} />
 
       {(turn || promptMetaLoading) && (
         <SectionCard title="This turn" data-testid="feedback-detail-turn">

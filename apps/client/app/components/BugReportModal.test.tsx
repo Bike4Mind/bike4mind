@@ -11,6 +11,17 @@ import { FeedbackType, hasFeedbackComment, isFeedbackTriageNoise } from '@bike4m
 
 const h = vi.hoisted(() => ({
   createFeedbackOnServer: vi.fn(),
+  getClientDiagnostics: vi.fn(),
+  findLatestQuestId: vi.fn(),
+}));
+
+vi.mock('@client/app/utils/clientDiagnostics', async importOriginal => ({
+  ...(await importOriginal<typeof import('@client/app/utils/clientDiagnostics')>()),
+  getClientDiagnostics: h.getClientDiagnostics,
+}));
+
+vi.mock('@client/app/components/commands/FeedbackCommand', () => ({
+  findLatestQuestId: h.findLatestQuestId,
 }));
 
 vi.mock('@client/app/utils/feedbackAPICalls', () => ({
@@ -36,8 +47,15 @@ const renderModal = (props: Partial<ComponentProps<typeof BugReportModal>> = {})
     </QueryClientProvider>
   );
 
+const submitBug = () => {
+  fireEvent.click(screen.getByTestId('bug-report-modal-reason-other'));
+  fireEvent.click(screen.getByTestId('bug-report-modal-submit-btn'));
+};
+
 beforeEach(() => {
   h.createFeedbackOnServer.mockReset();
+  h.getClientDiagnostics.mockReset();
+  h.findLatestQuestId.mockReset();
   vi.mocked(toast.success).mockClear();
   vi.mocked(toast.warning).mockClear();
   vi.mocked(toast.error).mockClear();
@@ -70,7 +88,7 @@ describe('BugReportModal', () => {
     );
     renderModal();
 
-    fireEvent.click(screen.getByTestId('bug-report-modal-submit-btn'));
+    submitBug();
 
     expect(toast.success).not.toHaveBeenCalled();
 
@@ -86,7 +104,7 @@ describe('BugReportModal', () => {
     });
     renderModal();
 
-    fireEvent.click(screen.getByTestId('bug-report-modal-submit-btn'));
+    submitBug();
 
     await waitFor(() => expect(toast.warning).toHaveBeenCalled());
     expect(toast.success).not.toHaveBeenCalled();
@@ -96,7 +114,7 @@ describe('BugReportModal', () => {
     h.createFeedbackOnServer.mockResolvedValue({});
     renderModal();
 
-    fireEvent.click(screen.getByTestId('bug-report-modal-submit-btn'));
+    submitBug();
 
     await waitFor(() => expect(toast.success).toHaveBeenCalled());
     expect(toast.warning).not.toHaveBeenCalled();
@@ -106,7 +124,7 @@ describe('BugReportModal', () => {
     h.createFeedbackOnServer.mockRejectedValue(new Error('network down'));
     renderModal();
 
-    fireEvent.click(screen.getByTestId('bug-report-modal-submit-btn'));
+    submitBug();
 
     await waitFor(() => expect(toast.error).toHaveBeenCalled());
     expect(toast.success).not.toHaveBeenCalled();
@@ -122,19 +140,20 @@ describe('BugReportModal', () => {
     renderModal();
 
     const button = screen.getByTestId('bug-report-modal-submit-btn');
+    fireEvent.click(screen.getByTestId('bug-report-modal-reason-other'));
     fireEvent.click(button);
 
     expect(button).toBeDisabled();
 
     resolveSubmit({ delivery: { delivered: true, channels: {} } });
-    await waitFor(() => expect(button).not.toBeDisabled());
+    await waitFor(() => expect(toast.success).toHaveBeenCalled());
   });
 
   it('submits the sessionId/questId it was given as top-level pointers, not just via promptMeta', async () => {
     h.createFeedbackOnServer.mockResolvedValue({ delivery: { delivered: true, channels: {} } });
     renderModal({ sessionId: 'session-1', questId: 'quest-1' });
 
-    fireEvent.click(screen.getByTestId('bug-report-modal-submit-btn'));
+    submitBug();
 
     await waitFor(() => expect(h.createFeedbackOnServer).toHaveBeenCalledTimes(1));
     expect(h.createFeedbackOnServer).toHaveBeenCalledWith(
@@ -146,7 +165,7 @@ describe('BugReportModal', () => {
     h.createFeedbackOnServer.mockResolvedValue({});
     renderModal();
 
-    fireEvent.click(screen.getByTestId('bug-report-modal-submit-btn'));
+    submitBug();
 
     await waitFor(() => expect(h.createFeedbackOnServer).toHaveBeenCalled());
     expect(h.createFeedbackOnServer.mock.calls[0][0].clientContext).toEqual(
@@ -165,7 +184,7 @@ describe('BugReportModal', () => {
     });
     renderModal({ onSubmitted });
 
-    fireEvent.click(screen.getByTestId('bug-report-modal-submit-btn'));
+    submitBug();
 
     await waitFor(() => expect(onSubmitted).toHaveBeenCalledTimes(1));
   });
@@ -175,9 +194,152 @@ describe('BugReportModal', () => {
     h.createFeedbackOnServer.mockRejectedValue(new Error('network down'));
     renderModal({ onSubmitted });
 
-    fireEvent.click(screen.getByTestId('bug-report-modal-submit-btn'));
+    submitBug();
 
     await waitFor(() => expect(toast.error).toHaveBeenCalled());
     expect(onSubmitted).not.toHaveBeenCalled();
+  });
+
+  describe('Bug reports need a reason or a comment', () => {
+    it('blocks a Bug report with neither a reason nor a comment', () => {
+      renderModal();
+
+      expect(screen.getByTestId('bug-report-modal-submit-btn')).toBeDisabled();
+      fireEvent.click(screen.getByTestId('bug-report-modal-submit-btn'));
+      expect(h.createFeedbackOnServer).not.toHaveBeenCalled();
+      expect(screen.getByTestId('bug-report-modal-detail-hint')).toBeInTheDocument();
+    });
+
+    it('treats a whitespace-only comment as no comment', () => {
+      renderModal();
+      fireEvent.change(screen.getByTestId('bug-report-modal-content-textarea'), { target: { value: '   ' } });
+
+      expect(screen.getByTestId('bug-report-modal-submit-btn')).toBeDisabled();
+    });
+
+    it('allows a Bug report with only a reason and sends it', async () => {
+      h.createFeedbackOnServer.mockResolvedValue({});
+      renderModal();
+      fireEvent.click(screen.getByTestId('bug-report-modal-reason-slow'));
+      fireEvent.click(screen.getByTestId('bug-report-modal-submit-btn'));
+
+      await waitFor(() => expect(h.createFeedbackOnServer).toHaveBeenCalledOnce());
+      expect(h.createFeedbackOnServer).toHaveBeenCalledWith(
+        expect.objectContaining({ type: FeedbackType.BUG, bugReason: 'slow', content: '' })
+      );
+    });
+
+    it('allows a Bug report with only a comment and sends no reason', async () => {
+      h.createFeedbackOnServer.mockResolvedValue({});
+      renderModal();
+      fireEvent.change(screen.getByTestId('bug-report-modal-content-textarea'), { target: { value: 'It froze' } });
+      fireEvent.click(screen.getByTestId('bug-report-modal-submit-btn'));
+
+      await waitFor(() => expect(h.createFeedbackOnServer).toHaveBeenCalledOnce());
+      expect(h.createFeedbackOnServer.mock.calls[0][0].bugReason).toBeUndefined();
+    });
+
+    it('lets a reason be unselected again', () => {
+      renderModal();
+      fireEvent.click(screen.getByTestId('bug-report-modal-reason-slow'));
+      fireEvent.click(screen.getByTestId('bug-report-modal-reason-slow'));
+
+      expect(screen.getByTestId('bug-report-modal-submit-btn')).toBeDisabled();
+    });
+
+    it.each([FeedbackType.FEEDBACK, FeedbackType.THUMBS_DOWN])('keeps %s free of a required reason', async type => {
+      h.createFeedbackOnServer.mockResolvedValue({});
+      renderModal();
+      fireEvent.click(
+        screen.getByTestId(
+          type === FeedbackType.FEEDBACK ? 'bug-report-modal-feedback' : 'bug-report-modal-thumbs-down'
+        )
+      );
+
+      expect(screen.queryByTestId('bug-report-modal-reasons')).not.toBeInTheDocument();
+      fireEvent.click(screen.getByTestId('bug-report-modal-submit-btn'));
+      await waitFor(() => expect(h.createFeedbackOnServer).toHaveBeenCalledOnce());
+      expect(h.createFeedbackOnServer.mock.calls[0][0].bugReason).toBeUndefined();
+    });
+
+    it('does not send a reason picked before switching away from Bug', async () => {
+      h.createFeedbackOnServer.mockResolvedValue({});
+      renderModal();
+      fireEvent.click(screen.getByTestId('bug-report-modal-reason-slow'));
+      fireEvent.click(screen.getByTestId('bug-report-modal-thumbs-up'));
+      fireEvent.click(screen.getByTestId('bug-report-modal-submit-btn'));
+
+      await waitFor(() => expect(h.createFeedbackOnServer).toHaveBeenCalledOnce());
+      expect(h.createFeedbackOnServer.mock.calls[0][0].bugReason).toBeUndefined();
+    });
+  });
+
+  it('sends tags that follow the chosen type', async () => {
+    h.createFeedbackOnServer.mockResolvedValue({});
+    renderModal();
+    fireEvent.click(screen.getByTestId('bug-report-modal-feedback'));
+    fireEvent.click(screen.getByTestId('bug-report-modal-submit-btn'));
+
+    await waitFor(() => expect(h.createFeedbackOnServer).toHaveBeenCalledOnce());
+    expect(h.createFeedbackOnServer.mock.calls[0][0].tags).toEqual(['feedback']);
+  });
+
+  it('replaces the raw promptMeta dump with a one-line note', () => {
+    renderModal({ promptMeta: { questId: 'secret-quest-id' } as never });
+
+    expect(screen.getByTestId('bug-report-modal-diagnostics-note')).toHaveTextContent(
+      'Diagnostic details are attached'
+    );
+    expect(screen.queryByText(/secret-quest-id/)).not.toBeInTheDocument();
+  });
+
+  it('attaches the client diagnostics buffer', async () => {
+    h.createFeedbackOnServer.mockResolvedValue({});
+    h.getClientDiagnostics.mockReturnValue([
+      { kind: 'failed_request', at: 1, method: 'GET', route: '/api/x', status: 500 },
+    ]);
+    renderModal();
+    submitBug();
+
+    await waitFor(() => expect(h.createFeedbackOnServer).toHaveBeenCalledOnce());
+    expect(h.createFeedbackOnServer.mock.calls[0][0].diagnostics).toEqual([
+      { kind: 'failed_request', at: 1, method: 'GET', route: '/api/x', status: 500 },
+    ]);
+  });
+
+  describe('always attaches a turn', () => {
+    it('sends the newest reply as context for a notebook-level report', async () => {
+      h.createFeedbackOnServer.mockResolvedValue({});
+      h.findLatestQuestId.mockReturnValue('latest-quest');
+      renderModal({ sessionId: 'session-1' });
+      submitBug();
+
+      await waitFor(() => expect(h.createFeedbackOnServer).toHaveBeenCalledOnce());
+      expect(h.findLatestQuestId).toHaveBeenCalledWith(expect.anything(), 'session-1');
+      expect(h.createFeedbackOnServer).toHaveBeenCalledWith(
+        expect.objectContaining({ contextQuestId: 'latest-quest', questId: undefined })
+      );
+    });
+
+    it('does not guess a turn when the report names its own', async () => {
+      h.createFeedbackOnServer.mockResolvedValue({});
+      renderModal({ sessionId: 'session-1', questId: 'quest-1' });
+      submitBug();
+
+      await waitFor(() => expect(h.createFeedbackOnServer).toHaveBeenCalledOnce());
+      expect(h.findLatestQuestId).not.toHaveBeenCalled();
+      expect(h.createFeedbackOnServer.mock.calls[0][0].contextQuestId).toBeUndefined();
+    });
+
+    it('sends the client id and error state of an unsaved reply instead of a quest id', async () => {
+      h.createFeedbackOnServer.mockResolvedValue({});
+      const turnState = { clientId: 'optimistic-quest-1', errorText: 'Request timed out', timedOut: true };
+      renderModal({ sessionId: 'session-1', turnState });
+      submitBug();
+
+      await waitFor(() => expect(h.createFeedbackOnServer).toHaveBeenCalledOnce());
+      expect(h.findLatestQuestId).not.toHaveBeenCalled();
+      expect(h.createFeedbackOnServer).toHaveBeenCalledWith(expect.objectContaining({ turnState }));
+    });
   });
 });

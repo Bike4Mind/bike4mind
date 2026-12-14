@@ -49,6 +49,7 @@ import StartIcon from '@mui/icons-material/Start';
 import BugReportOutlinedIcon from '@mui/icons-material/BugReportOutlined';
 import { useNavigate } from '@tanstack/react-router';
 import BugReportModal from '@client/app/components/BugReportModal';
+import { buildUnsavedTurnState } from '@client/app/utils/feedbackReportTurn';
 import EditNoteIcon from '@mui/icons-material/EditNote';
 import { CorrectionComposer } from './CorrectionComposer';
 import { useSessionExportActionsDisabled } from './SessionExportActionsContext';
@@ -1289,6 +1290,7 @@ const MessageContent: React.FC<ContentProps> = memo(
                     promptMeta={messageData.promptMeta || null}
                     sessionId={sessionId}
                     questId={isPersistedMessage ? messageData.id : undefined}
+                    turnState={isPersistedMessage ? undefined : buildUnsavedTurnState(messageData)}
                     onSubmitted={handleReportSubmitted}
                   />
                   <ContentPreviewModal
@@ -1401,6 +1403,7 @@ const MessageContent: React.FC<ContentProps> = memo(
                     promptMeta={messageData.promptMeta || null}
                     sessionId={sessionId}
                     questId={isPersistedMessage ? messageData.id : undefined}
+                    turnState={isPersistedMessage ? undefined : buildUnsavedTurnState(messageData)}
                     onSubmitted={handleReportSubmitted}
                   />
                   <ContentPreviewModal
