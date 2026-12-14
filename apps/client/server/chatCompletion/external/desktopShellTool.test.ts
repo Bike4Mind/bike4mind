@@ -1,10 +1,15 @@
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import type { AddressInfo } from 'node:net';
-import { DESKTOP_SHELL_RESULT_PATH, type SessionTurnDesktopShellEvent } from '@bike4mind/common';
+import { DESKTOP_SHELL_RESULT_PATH, type SessionTurnDesktopToolEvent } from '@bike4mind/common';
 import express from 'express';
 import { afterEach, expect, it, vi } from 'vitest';
-import { desktopShellTool, receiveDesktopShellResult, registerDesktopShellResultRoute } from './desktopShellTool';
+import {
+  desktopDirectoryTool,
+  desktopShellTool,
+  receiveDesktopShellResult,
+  registerDesktopShellResultRoute,
+} from './desktopShellTool';
 
 const db = vi.hoisted(() => ({ create: vi.fn(), findOne: vi.fn(), deleteOne: vi.fn(), updateOne: vi.fn() }));
 vi.mock('@bike4mind/database', () => ({ Cache: db, mongoose: { connection: { readyState: 1 } } }));
@@ -16,7 +21,20 @@ afterEach(() => {
   vi.resetAllMocks();
 });
 
-it('returns the signed-in desktop result to the waiting tool call', async () => {
+it.each([
+  {
+    type: 'desktop_shell',
+    factory: desktopShellTool,
+    input: { command: 'git --version', description: 'Show the Git version' },
+    answer: 'git version 2',
+  },
+  {
+    type: 'desktop_directory',
+    factory: desktopDirectoryTool,
+    input: { path: '~/Downloads', reason: 'Find the largest file there' },
+    answer: 'The folder is shared',
+  },
+])('returns the signed-in desktop result to the waiting $type call', async ({ type, factory, input, answer }) => {
   let output: string | undefined;
   db.findOne.mockReturnValue({ select: () => ({ lean: async () => ({ result: { output } }) }) });
   db.deleteOne.mockResolvedValue(undefined);
@@ -25,20 +43,19 @@ it('returns the signed-in desktop result to the waiting tool call', async () => 
     return { modifiedCount: 1 };
   });
   const disconnected = new AbortController();
-  const send = vi.fn<(event: SessionTurnDesktopShellEvent) => void>();
-  const tool = desktopShellTool('quest', 'user', disconnected.signal, send)(() => undefined);
-  const input = { command: 'git --version', description: 'Show the Git version' };
+  const send = vi.fn<(event: SessionTurnDesktopToolEvent) => void>();
+  const tool = factory('quest', 'user', disconnected.signal, send)(() => undefined);
   const pending = tool.toolFn(input);
   await vi.waitUntil(() => send.mock.calls.length > 0, { interval: 5 });
   const [request] = send.mock.calls[0];
-  expect(request).toMatchObject({ type: 'desktop_shell', quest_id: 'quest', input });
-  await expect(receiveDesktopShellResult(request.call_id, 'user', 'git version 2')).resolves.toBe(true);
+  expect(request).toMatchObject({ type, quest_id: 'quest', input });
+  await expect(receiveDesktopShellResult(request.call_id, 'user', answer)).resolves.toBe(true);
   expect(db.updateOne).toHaveBeenCalledWith(
     expect.objectContaining({ 'result.userId': 'user', 'result.output': { $exists: false } }),
-    { $set: { 'result.output': 'git version 2' } },
+    { $set: { 'result.output': answer } },
     { runValidators: true }
   );
-  await expect(pending).resolves.toBe('git version 2');
+  await expect(pending).resolves.toBe(answer);
   expect(db.deleteOne).toHaveBeenCalledOnce();
 });
 
