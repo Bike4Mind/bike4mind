@@ -33,7 +33,7 @@ Select the **AI Settings** button. It shows the name of the model the chat uses.
 
 ## 4. Attach a file
 
-Select the **+** button (**Add files and more**), then **Upload from Computer**. You can also drag files onto the chat and drop them when you see **Drop files here to upload**. You can also paste an image into the message box.
+Select the **+** button (**Add files and more**), then **Upload from Computer**. You can also drag files onto the chat and drop them when you see **Drop files here to upload**, or paste an image into the message box.
 
 ## Next steps
 
