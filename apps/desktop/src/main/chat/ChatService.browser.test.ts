@@ -177,6 +177,7 @@ describe('ChatService agent browser', () => {
       expect.arrayContaining(['browser_navigate', 'browser_click', 'browser_screenshot', 'browser_upload'])
     );
     expect(request.messages[0].content).toContain('You also have a browser');
+    expect(request.messages[0].content).toContain('Run navigation, file selection and form submission in separate tool rounds');
   });
 
   it('selects the file through the browser after the upload is approved', async () => {
