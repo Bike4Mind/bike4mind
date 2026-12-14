@@ -312,13 +312,13 @@ export const getImageJobsResolver = (apiKeyId: string | undefined) =>
 export type ProcessQuestOptions = {
   /** Sink for the turn's websocket frames; see IChatCompletionServiceOptions.clientMessageSender. */
   clientMessageSender?: ClientFrameSender;
-  desktopShellTool?: (getTurnSignal: () => AbortSignal | undefined) => ICompletionOptionTools;
+  desktopTools?: readonly ((getTurnSignal: () => AbortSignal | undefined) => ICompletionOptionTools)[];
 };
 
 export async function processQuest(
   params: z.infer<typeof QuestStartBodySchema>,
   logger: Logger,
-  { clientMessageSender, desktopShellTool }: ProcessQuestOptions = {}
+  { clientMessageSender, desktopTools }: ProcessQuestOptions = {}
 ): Promise<void> {
   const handlerStartTime = Date.now();
   logger.debug('Quest processor start');
@@ -493,7 +493,7 @@ export async function processQuest(
       body: requestBody,
       logger,
       externalTools,
-      desktopShellTool,
+      desktopTools,
       contributedToolNames: premiumLlmToolNames,
       videoToolConfigResolver: getVideoToolConfigResolver(params.apiKeyId, user.id),
       musicToolConfigResolver: getMusicToolConfigResolver(params.apiKeyId, user.id),

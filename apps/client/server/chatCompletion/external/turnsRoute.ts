@@ -41,7 +41,7 @@ import express, { type Express, type NextFunction, type Request, type Response }
 import { handleQuestProcessingFailure } from '../internal/route';
 import { createSessionTurn, runSessionTurnGates, type SessionTurnCaller } from '../turns/sessionTurnCore';
 import { logApiKeyUsageOnResponse } from './apiKeyUsageLog';
-import { desktopShellTool, registerDesktopShellResultRoute } from './desktopShellTool';
+import { desktopDirectoryTool, desktopShellTool, registerDesktopShellResultRoute } from './desktopShellTool';
 import { bodyParserErrorHandler, requestIdFrom, toJsonError } from './preStreamErrors';
 import { TurnReplyDiffer, createTurnFrameTee, type QuestSnapshot } from './turnFrameStream';
 
@@ -285,7 +285,10 @@ export function registerTurnsRoutes(app: Express, track: (p: Promise<void>) => v
           clientMessageSender: tee,
           ...(body.desktop_shell &&
             !apiKeyInfo && {
-              desktopShellTool: desktopShellTool(questId, user.id, disconnected.signal, write),
+              desktopTools: [
+                desktopShellTool(questId, user.id, disconnected.signal, write),
+                ...(body.desktop_directory ? [desktopDirectoryTool(questId, user.id, disconnected.signal, write)] : []),
+              ],
             }),
         })
           .catch(error => handleQuestProcessingFailure(error, { questId, logger, track, surface: 'session-turns' }))

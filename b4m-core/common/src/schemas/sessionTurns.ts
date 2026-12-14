@@ -37,6 +37,11 @@ export const DesktopShellInputSchema = z.object({
   cwd: z.string().max(1_024).optional(),
 });
 
+export const DesktopDirectoryInputSchema = z.object({
+  path: z.string().trim().min(1).max(1_024),
+  reason: z.string().trim().min(1).max(500),
+});
+
 export const DesktopShellResultSchema = z.object({
   call_id: z.string().uuid(),
   output: z.string().max(DESKTOP_SHELL_RESULT_LIMIT),
@@ -93,6 +98,7 @@ export const SessionTurnRequestSchema = z.object({
     .describe('Epoch ms when the client submitted the message, for the turn timing log.'),
   public_lakes: PublicLakeScopeSchema.optional().describe(PUBLIC_LAKES_RETRIEVAL_DESCRIPTION),
   desktop_shell: z.literal(true).optional().describe('The sending desktop can handle approved local shell calls.'),
+  desktop_directory: z.literal(true).optional().describe('The sending desktop can show folder access requests.'),
 });
 export type SessionTurnRequest = z.infer<typeof SessionTurnRequestSchema>;
 
@@ -156,6 +162,13 @@ export const SessionTurnDesktopShellEventSchema = z.object({
 });
 export type SessionTurnDesktopShellEvent = z.infer<typeof SessionTurnDesktopShellEventSchema>;
 
+export const SessionTurnDesktopDirectoryEventSchema = SessionTurnDesktopShellEventSchema.extend({
+  type: z.literal('desktop_directory'),
+  input: DesktopDirectoryInputSchema,
+});
+export type SessionTurnDesktopDirectoryEvent = z.infer<typeof SessionTurnDesktopDirectoryEventSchema>;
+export type SessionTurnDesktopToolEvent = SessionTurnDesktopShellEvent | SessionTurnDesktopDirectoryEvent;
+
 export const SessionTurnStreamEventSchema = z.union([
   SessionTurnMetaEventSchema,
   SessionTurnStartedEventSchema,
@@ -163,6 +176,7 @@ export const SessionTurnStreamEventSchema = z.union([
   SessionTurnReplaceEventSchema,
   SessionTurnSettledEventSchema,
   SessionTurnDesktopShellEventSchema,
+  SessionTurnDesktopDirectoryEventSchema,
   CompletionSseErrorEventSchema,
 ]);
 export type SessionTurnStreamEvent = z.infer<typeof SessionTurnStreamEventSchema>;

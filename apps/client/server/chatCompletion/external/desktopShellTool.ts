@@ -10,7 +10,9 @@ import {
   UnprocessableEntityError,
   createSessionTurnContract,
   formatZodError,
+  DesktopDirectoryInputSchema,
   DesktopShellInputSchema,
+  type SessionTurnDesktopDirectoryEvent,
   type SessionTurnDesktopShellEvent,
 } from '@bike4mind/common';
 import { Cache, connectDB, mongoose } from '@bike4mind/database';
@@ -24,13 +26,14 @@ import { bodyParserErrorHandler, requestIdFrom, toJsonError } from './preStreamE
 
 const toolName = 'desktop_shell';
 const resultKey = (callId: string) => `session-turn:${toolName}:${callId}`;
+type DesktopToolFactory = (getTurnSignal: () => AbortSignal | undefined) => ICompletionOptionTools;
 
 export function desktopShellTool(
   questId: string,
   userId: string,
   disconnected: AbortSignal,
   send: (event: SessionTurnDesktopShellEvent) => void
-): (getTurnSignal: () => AbortSignal | undefined) => ICompletionOptionTools {
+): DesktopToolFactory {
   return getTurnSignal => ({
     toolSchema: {
       name: toolName,
@@ -50,35 +53,90 @@ export function desktopShellTool(
     toolFn: async parameters => {
       const parsed = DesktopShellInputSchema.safeParse(parameters);
       if (!parsed.success) return 'The local command or its description is invalid.';
-      const callId = randomUUID();
-      const key = resultKey(callId);
-      const expiresAt = Date.now() + DESKTOP_SHELL_TIMEOUT_MS;
-      const turnSignal = getTurnSignal();
-      const signal = AbortSignal.any([
-        disconnected,
-        AbortSignal.timeout(DESKTOP_SHELL_TIMEOUT_MS),
-        ...(turnSignal ? [turnSignal] : []),
-      ]);
-      if (signal.aborted) return 'The desktop is unavailable.';
-      // The result POST can land on another instance of the service.
-      await Cache.create({ key, expiresAt: new Date(expiresAt), result: { userId } });
-      try {
-        if (signal.aborted) return 'The desktop is unavailable.';
-        send({ type: 'desktop_shell', quest_id: questId, call_id: callId, input: parsed.data, expires_at: expiresAt });
-        while (!signal.aborted) {
-          const row = await Cache.findOne({ key }).select('result').lean();
-          const result = row?.result as { output?: unknown } | undefined;
-          if (typeof result?.output === 'string') return result.output;
-          await delay(750, undefined, { signal });
-        }
-      } catch (error) {
-        if (!signal.aborted) throw error;
-      } finally {
-        await Cache.deleteOne({ key }).catch(() => undefined);
-      }
-      return 'Desktop did not return a result before the shell request ended.';
+      return waitForDesktopResult(userId, disconnected, getTurnSignal(), (callId, expiresAt) =>
+        send({ type: 'desktop_shell', quest_id: questId, call_id: callId, input: parsed.data, expires_at: expiresAt })
+      );
     },
   });
+}
+
+export function desktopDirectoryTool(
+  questId: string,
+  userId: string,
+  disconnected: AbortSignal,
+  send: (event: SessionTurnDesktopDirectoryEvent) => void
+): DesktopToolFactory {
+  return getTurnSignal => ({
+    toolSchema: {
+      name: 'request_directory',
+      description:
+        'When local work needs a folder that is not shared, use this tool to ask for access on Desktop before running desktop_shell. ' +
+        'Request the narrowest folder needed. The user sees the folder and reason on a permission card. If they approve, ' +
+        'continue with desktop_shell in the returned folder in this turn. If they decline, do not ask again in this turn.',
+      parameters: {
+        type: 'object',
+        properties: {
+          path: {
+            type: 'string',
+            description: 'Absolute path to the folder, or a home-relative path starting with ~/.',
+          },
+          reason: {
+            type: 'string',
+            description: 'One sentence explaining why you need the folder, shown on the card.',
+          },
+        },
+        required: ['path', 'reason'],
+        additionalProperties: false,
+      },
+    },
+    toolFn: async parameters => {
+      const parsed = DesktopDirectoryInputSchema.safeParse(parameters);
+      if (!parsed.success) return 'The requested folder path or reason is invalid.';
+      return waitForDesktopResult(userId, disconnected, getTurnSignal(), (callId, expiresAt) =>
+        send({
+          type: 'desktop_directory',
+          quest_id: questId,
+          call_id: callId,
+          input: parsed.data,
+          expires_at: expiresAt,
+        })
+      );
+    },
+  });
+}
+
+async function waitForDesktopResult(
+  userId: string,
+  disconnected: AbortSignal,
+  turnSignal: AbortSignal | undefined,
+  send: (callId: string, expiresAt: number) => void
+): Promise<string> {
+  const callId = randomUUID();
+  const key = resultKey(callId);
+  const expiresAt = Date.now() + DESKTOP_SHELL_TIMEOUT_MS;
+  const signal = AbortSignal.any([
+    disconnected,
+    AbortSignal.timeout(DESKTOP_SHELL_TIMEOUT_MS),
+    ...(turnSignal ? [turnSignal] : []),
+  ]);
+  if (signal.aborted) return 'The desktop is unavailable.';
+  // The result POST can land on another instance of the service.
+  await Cache.create({ key, expiresAt: new Date(expiresAt), result: { userId } });
+  try {
+    if (signal.aborted) return 'The desktop is unavailable.';
+    send(callId, expiresAt);
+    while (!signal.aborted) {
+      const row = await Cache.findOne({ key }).select('result').lean();
+      const result = row?.result as { output?: unknown } | undefined;
+      if (typeof result?.output === 'string') return result.output;
+      await delay(750, undefined, { signal });
+    }
+  } catch (error) {
+    if (!signal.aborted) throw error;
+  } finally {
+    await Cache.deleteOne({ key }).catch(() => undefined);
+  }
+  return 'Desktop did not return a result before the request ended.';
 }
 
 export async function receiveDesktopShellResult(callId: string, userId: string, output: string): Promise<boolean> {

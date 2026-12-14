@@ -5721,6 +5721,18 @@ export interface components {
         }
       | {
           /** @enum {string} */
+          type: 'desktop_directory';
+          quest_id: string;
+          /** Format: uuid */
+          call_id: string;
+          input: {
+            path: string;
+            reason: string;
+          };
+          expires_at: number;
+        }
+      | {
+          /** @enum {string} */
           type: 'error';
           message: string;
           requestId?: string;
@@ -5849,6 +5861,11 @@ export interface components {
        * @enum {boolean}
        */
       desktop_shell?: true;
+      /**
+       * @description The sending desktop can show folder access requests.
+       * @enum {boolean}
+       */
+      desktop_directory?: true;
     };
     /**
      * @example {
