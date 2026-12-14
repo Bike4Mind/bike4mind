@@ -32,6 +32,15 @@ and its pricing map are pinned on the first run. An absent/disabled model, chang
 pricing on resume, missing evaluation contract, or administrative refusal stops
 the run before further dispatch. There is no model fallback or automatic spend.
 
+When the run settles, the app exits by itself and the command returns the same exit
+code: `0` for a complete run, `1` for anything else. A run that did not complete
+prints `EVALUATION: stopped (<status>).` followed by the reason, or by `Inspect the
+local evaluation report.` If the server refuses the account or the model, the status
+is `server-administrative-authorization-required`, the reason names the admin setting
+to change, and the controlled-cost checkpoint records the refused stage as
+`admission-refused`. A `restart-required` stop also exits `1`;
+it is not a failure, so run the same command again to continue.
+
 The server creates one evaluation-enabled completion run. Every request, including
 compaction and auxiliary requests, carries that run and a unique evaluation
 request identity. The same run is recovered after restart. The fixed shared limits
