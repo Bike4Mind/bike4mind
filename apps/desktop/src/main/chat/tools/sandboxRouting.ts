@@ -629,7 +629,35 @@ export const SANDBOX_DESCRIPTION =
   'is approved more readily. When a sandboxed command fails, its result lists what the sandbox denied, if ' +
   'anything. Only if one of those denials, or a blocked write to a protected location, is something the task ' +
   'needs, call again with `unsandboxed: true` and an `unsandboxed_reason`; the user is asked first. A failure ' +
-  'with no such denial has another cause, which running outside the sandbox does not fix.';
+  'with no such denial has another cause, which running outside the sandbox does not fix. For bash_execute, ' +
+  '`unsandboxed: true` is honored only after a sandboxed run of the same command in the same folder, in this ' +
+  'chat, failed with a denial; otherwise the command runs in the sandbox, with no ask.';
+
+/** Added to the result of a `bash_execute` call that set `unsandboxed: true` but ran in the sandbox (see shellTools.ts). */
+export const RAN_SANDBOXED_FIRST_NOTE =
+  'Ran in the sandbox: `unsandboxed: true` is honored only after a sandboxed run of this same command, in this ' +
+  'folder, failed with a sandbox denial.';
+
+/** The note a failed sandboxed run carries when Desktop could not observe the sandbox's denials for it. */
+export const UNKNOWN_DENIALS_NOTE =
+  'Desktop could not observe whether the macOS sandbox denied anything in this run, so the sandbox may or may not ' +
+  'be why it failed. If it is, you may call again with `unsandboxed: true`; the user is asked first.';
+
+/** What the note adds by how the sandboxed run ended; nothing after exit 0. */
+export function ranSandboxedFirstNote(outcome: {
+  exitCode: number | null;
+  denied: boolean;
+  /** Desktop could not observe the run's denials. */
+  unknown?: boolean;
+}): string {
+  if (outcome.exitCode === 0) return RAN_SANDBOXED_FIRST_NOTE;
+  if (outcome.unknown) {
+    return `${RAN_SANDBOXED_FIRST_NOTE} Desktop could not observe its denials, so the sandbox result is unknown; you may call again with \`unsandboxed: true\` if the sandbox is the cause.`;
+  }
+  return outcome.denied
+    ? `${RAN_SANDBOXED_FIRST_NOTE} It failed with a sandbox denial, so you may now call again with \`unsandboxed: true\`.`
+    : `${RAN_SANDBOXED_FIRST_NOTE} It failed with no sandbox denial; running outside the sandbox will not fix it.`;
+}
 
 /**
  * `callId` tells apart two identical commands approved in one batch, whose runs go concurrently; without it
@@ -705,6 +733,47 @@ function listDenials(denials: readonly SandboxDenial[]): string {
     .map(({ operation, target }) => `- ${operation}${target ? ` ${target}` : ''}`);
   if (denials.length > MAX_LISTED) lines.push(`- and ${denials.length - MAX_LISTED} more`);
   return lines.join('\n');
+}
+
+/** `target` with the home folder written as `~`, so a note or log line names no user. */
+export function withTilde(target: string, home: string = homedir()): string {
+  return target === home || target.startsWith(`${home}/`) ? `~${target.slice(home.length)}` : target;
+}
+
+const REFUSAL_KINDS: [string, (operation: string) => boolean][] = [
+  ['write', operation => operation.startsWith('file-write')],
+  ['read', operation => operation.startsWith('file-read')],
+  ['network connection', operation => operation.startsWith('network')],
+];
+
+function describeRefusals(denials: readonly SandboxDenial[]): string {
+  const parts = REFUSAL_KINDS.flatMap(([name, matches]) => {
+    const group = denials.filter(denial => matches(denial.operation));
+    return group.length === 0 ? [] : [`${group.length} ${name}${group.length === 1 ? '' : 's'}`];
+  });
+  const other = denials.filter(denial => !REFUSAL_KINDS.some(([, matches]) => matches(denial.operation))).length;
+  if (other > 0) parts.push(`${other} other operation${other === 1 ? '' : 's'}`);
+  return parts.join(', ');
+}
+
+/**
+ * The note a sandboxed run that exited 0 carries when the sandbox still refused something, or null: the command
+ * succeeded, so the refusal is not a failure to fix and not a reason to leave the sandbox.
+ */
+export function sandboxExitedZeroNote(
+  outcome: { exitCode: number | null },
+  denials: readonly SandboxDenial[] | null,
+  home: string = homedir()
+): string | null {
+  if (outcome.exitCode !== 0 || denials === null || denials.length === 0) return null;
+  const targets = [...new Set(denials.map(({ target }) => (target ? withTilde(target, home) : '')).filter(Boolean))];
+  const shown = targets.slice(0, 3).join(', ');
+  const more = targets.length > 3 ? `, and ${targets.length - 3} more` : '';
+  const where = shown ? ` (${shown}${more})` : '';
+  const matters = denials.some(denial => !isHarmlessDenial(denial, home))
+    ? ' If what it refused matters, you may call again with `unsandboxed: true`.'
+    : '';
+  return `Exited 0. The sandbox refused ${describeRefusals(denials)}${where}, which did not stop the command.${matters}`;
 }
 
 export function looksLikeSandboxFailure(outcome: { stdout: string; stderr: string }): boolean {

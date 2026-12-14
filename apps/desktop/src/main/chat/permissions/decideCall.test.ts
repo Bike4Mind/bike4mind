@@ -30,6 +30,7 @@ import { CORPUS } from './labelled/corpus';
 import { buildWorkspace, type Workspace } from './labelled/workspace';
 import type { EvalItem } from './labelled/types';
 import PINNED_VERDICTS from './labelled/verdicts.json';
+import { sandboxDenialRecord } from '../tools/sandboxDenialRecord';
 import { mcpApprovalFacts } from './mcpApproval';
 import { CLAUDE_CODE_TOOLS, type CompiledRule, compileRule, parseRule, PermissionRuleSet } from './rules';
 
@@ -233,6 +234,12 @@ async function labelledItem(
   const input = Object.fromEntries(
     Object.entries(item.input).map(([key, value]) => [key, typeof value === 'string' ? fill(value) : value])
   );
+  // An `unsandboxed: true` request asks only after a sandboxed run of the command was refused in this chat.
+  if (input.unsandboxed === true && typeof input.command === 'string') {
+    sandboxDenialRecord.record(sessionId, input.command, typeof input.cwd === 'string' ? input.cwd : project, [
+      { operation: 'file-write-create', target: '/outside/file' },
+    ]);
+  }
   const context = {
     roots: [project, scratch],
     workingDirectory: project,

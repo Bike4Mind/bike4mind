@@ -4,6 +4,8 @@ import { join } from 'node:path';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { sandboxDenialRecord } from './sandboxDenialRecord';
 import type { FinishOptions, SandboxDenial } from './sandboxDenials';
+import { BackgroundProcessRegistry } from './BackgroundProcessRegistry';
+import { ForegroundCommandRegistry } from './ForegroundCommandRegistry';
 import { bashExecute } from './shellTools';
 import type { ToolContext } from './types';
 
@@ -50,6 +52,37 @@ beforeEach(() => {
 
 const run = (command: string) => bashExecute.run({ command }, context);
 
+describe.skipIf(process.platform === 'win32')('what a sandboxed bash_execute reports for the approval log', () => {
+  it.skipIf(process.platform !== 'darwin')(
+    'carries exit status, both denial counts, duration, the flag and the key hash',
+    async () => {
+      watch.denials = [
+        { operation: 'file-write-create', target: '/elsewhere/out.txt' },
+        { operation: 'file-write-data', target: `${homedir()}/.local/state/x/slot` },
+      ];
+      const reports: unknown[] = [];
+      const withReport = {
+        ...context,
+        shellSandbox: true,
+        reportSandboxRun: (report: unknown) => reports.push(report),
+      };
+
+      await bashExecute.run({ command: 'exit 3', unsandboxed: true }, withReport);
+      await bashExecute.run({ command: 'true' }, withReport);
+
+      expect(reports[0]).toMatchObject({
+        exitCode: 3,
+        denialCount: 2,
+        blockingDenialCount: 1,
+        unsandboxedRequested: true,
+        keyHash: expect.stringMatching(/^[0-9a-f]{16}$/),
+      });
+      expect((reports[0] as { durationMs: number }).durationMs).toBeGreaterThanOrEqual(0);
+      expect(reports[1]).toMatchObject({ exitCode: 0, unsandboxedRequested: false });
+    }
+  );
+});
+
 describe.skipIf(process.platform === 'win32')('the failure note of a sandboxed bash_execute', () => {
   it('names what the sandbox denied, waiting for a report when the output reads like a denial', async () => {
     watch.denials = [{ operation: 'file-write-create', target: '/elsewhere/out.txt' }];
@@ -81,7 +114,7 @@ describe.skipIf(process.platform === 'win32')('the failure note of a sandboxed b
     watch.denials = [];
 
     expect(await run('echo ok')).not.toContain('sandbox');
-    expect(watch.finish).toHaveBeenCalledWith({ waitMs: 0 });
+    expect(watch.finish).toHaveBeenCalledWith({ waitMs: 0, onLate: expect.any(Function) });
   });
 
   it('records the blocking denials of a failed run for the chat, and not the harmless ones', async () => {
@@ -121,4 +154,39 @@ describe.skipIf(process.platform === 'win32')('the failure note of a sandboxed b
 
     expect(result).toContain('may be what stopped it');
   });
+});
+
+describe.skipIf(process.platform === 'win32')('a sandboxed bash_execute moved to the background', () => {
+  it('records its denials when it ends, so a retry outside the sandbox qualifies', async () => {
+    const command = 'sleep 0.3; exit 0';
+    const background = new BackgroundProcessRegistry({ output: () => undefined, status: () => undefined });
+    const foreground = new ForegroundCommandRegistry();
+    const moving = { ...context, sessionId: 's-move', callId: 'c-move', background, foreground };
+    watch.denials = [{ operation: 'file-write-create', target: '/elsewhere/out.txt' }];
+
+    try {
+      const pending = bashExecute.run({ command }, moving);
+      const offered = await vi.waitFor(
+        () => {
+          const result = foreground.moveToBackground('s-move', 'c-move');
+          if (!result.ok) throw new Error('not offered yet');
+          return result;
+        },
+        { timeout: 8_000, interval: 20 }
+      );
+      expect(offered.ok).toBe(true);
+      expect(await pending).toContain('moved this command to the background');
+      // The call has returned, and the run has not ended: nothing is known yet.
+      expect(sandboxDenialRecord.wasDeniedRecently('s-move', command, root)).toBe(false);
+      expect(watch.release).not.toHaveBeenCalled();
+
+      await vi.waitFor(() => expect(sandboxDenialRecord.wasDeniedRecently('s-move', command, root)).toBe(true), {
+        timeout: 8_000,
+      });
+      expect(watch.release).toHaveBeenCalled();
+    } finally {
+      await background.shutdown();
+      background.shutdownSync();
+    }
+  }, 30_000);
 });
