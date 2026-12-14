@@ -60,10 +60,6 @@ export function registerIntegrationAuditNames(names: readonly unknown[]): { inva
   return { invalid, added };
 }
 
-export function listIntegrationAuditNames(): string[] {
-  return [...CORE_INTEGRATION_AUDIT_INTEGRATION_NAMES, ...contributedIntegrationAuditNames];
-}
-
 /** @internal Test-only: clears every registered non-core name. */
 export function resetContributedIntegrationAuditNames(): void {
   contributedIntegrationAuditNames.clear();

@@ -11,17 +11,14 @@ import {
   flushBreakerMetrics,
 } from '../services/mcpCircuitBreakers';
 import { IntegrationAuditLogger } from '../integrations/integrationAuditLogger';
-import type { IntegrationAuditIntegrationName } from '@bike4mind/database';
-import { CORE_INTEGRATION_AUDIT_INTEGRATION_NAMES } from '@bike4mind/database/models/infra/integrations/IntegrationAuditLogModel';
+import '../integrations/registerContributedIntegrationAuditNames';
+import { isIntegrationAuditName } from '@bike4mind/database/models/infra/integrations/IntegrationAuditLogModel';
 import { recordCircuitBreakerRejection } from './cloudwatch';
 import { persistRateLimitEvents, throttleIfNearRateLimit } from './mcpRateLimitSnapshots';
 import { resolveMcpTenantKey, UNATTRIBUTED_MCP_TENANT } from './mcpTenantKey';
 import { randomUUID } from 'crypto';
 import { Resource } from 'sst';
 import { Logger } from '@bike4mind/observability';
-
-// Core names only: an MCP server named after an overlay integration is not audited here.
-const AUDITABLE_INTEGRATIONS = new Set<string>(CORE_INTEGRATION_AUDIT_INTEGRATION_NAMES);
 
 /**
  * The local MCP handler spawns the MCP server as a child of whatever runtime calls it, so
@@ -112,10 +109,11 @@ export async function invokeMcpHandler<T = unknown>(payload: InvokeMcpHandlerPay
 
   let auditLogger: IntegrationAuditLogger | null = null;
   try {
-    if (action === 'callTool' && AUDITABLE_INTEGRATIONS.has(name)) {
+    // Same check the schema applies on write, so overlay-registered names are audited too.
+    if (action === 'callTool' && isIntegrationAuditName(name)) {
       auditLogger = IntegrationAuditLogger.create({
         entityType: 'mcp_tool',
-        integrationName: name as IntegrationAuditIntegrationName,
+        integrationName: name,
         action: `mcp_callTool_${toolName || 'unknown'}`,
         requestId: randomUUID().split('-')[0],
         userId: userId ?? undefined,

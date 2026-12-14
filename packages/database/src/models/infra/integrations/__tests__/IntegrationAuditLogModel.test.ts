@@ -7,7 +7,6 @@ import {
   integrationAuditLogRepository,
   CORE_INTEGRATION_AUDIT_INTEGRATION_NAMES,
   isIntegrationAuditName,
-  listIntegrationAuditNames,
   registerIntegrationAuditNames,
   resetContributedIntegrationAuditNames,
   type CreateIntegrationAuditLogInput,
@@ -32,13 +31,12 @@ describe('registerIntegrationAuditNames', () => {
     expect(registerIntegrationAuditNames(['acme_webhook'])).toEqual({ invalid: 0, added: ['acme_webhook'] });
     expect(registerIntegrationAuditNames(['acme_webhook', 'github'])).toEqual({ invalid: 0, added: [] });
     expect(isIntegrationAuditName('acme_webhook')).toBe(true);
-    expect(listIntegrationAuditNames()).toEqual([...CORE_INTEGRATION_AUDIT_INTEGRATION_NAMES, 'acme_webhook']);
   });
 
   it('counts and skips every malformed entry', () => {
     const edge = ['', ' ', 'A', 'a'.repeat(65), 'acme-hook', '1acme', 1, null, undefined, {}];
     expect(registerIntegrationAuditNames(edge)).toEqual({ invalid: edge.length, added: [] });
-    expect(listIntegrationAuditNames()).toEqual([...CORE_INTEGRATION_AUDIT_INTEGRATION_NAMES]);
+    for (const name of edge) expect(isIntegrationAuditName(name)).toBe(false);
   });
 
   it('accepts a 64-character name at the length bound', () => {

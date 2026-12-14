@@ -65,7 +65,7 @@ describe('generateIntegrationAuditNames', () => {
     expect(emitted(generate())).toEqual([]);
   });
 
-  it('emits each contributed tool name once across packages', () => {
+  it('emits each contributed integration audit name once across packages', () => {
     writeOverlay('acme', { integrationAuditNames: ['acme_webhook', 'acme_oauth'] });
     writeOverlay('beta', { integrationAuditNames: ['acme_webhook'] });
     const generated = generate();
