@@ -32,6 +32,9 @@ function parseLine(line: string): DesktopKnownHost | null {
   }
 }
 
+/** Desktop's own known_hosts, in userData beside `hosts.json`: the host keys the user trusted in Desktop. */
+export const KNOWN_HOSTS_FILE_NAME = 'known_hosts';
+
 /**
  * The host keys the user trusted in Desktop, in a known_hosts file of Desktop's own (userData),
  * which ssh reads beside the user's files (hostKeyOptions) and never writes: ssh runs with
