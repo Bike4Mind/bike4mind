@@ -218,8 +218,12 @@ describe('artifact list - live state', () => {
     const findSpy = vi.spyOn(PublishedArtifact, 'find');
 
     await list();
-
     expect(findSpy).toHaveBeenCalledTimes(1);
+
+    // A live filter plus facets adds exactly one library-wide read of the live pages.
+    findSpy.mockClear();
+    await list({ liveStatus: 'live', facets: true });
+    expect(findSpy).toHaveBeenCalledTimes(2);
     findSpy.mockRestore();
   });
 });

@@ -8,7 +8,7 @@ import { buildListVisibilityFilter } from './buildListFilter';
 import { buildListQuery, type ListQueryParams } from './buildListQuery';
 import { excludeNonLiveOwners } from './loadLiveOwner';
 import type { PublishUser } from './checkScopePermission';
-import { heldPublicationsFilter } from './publicationControl';
+import { ownerLivePublicationsFilter } from './publicationControl';
 import { displayReplyTitle } from './plainTitle';
 import { signOwnerThumbnailUrl } from './thumbnailUrl';
 
@@ -76,15 +76,14 @@ export async function listPublishedPages(input: ListPublishedPagesInput): Promis
 
   const scope: Record<string, unknown> = { deletedAt: null };
   if (sourceArtifactId || sourceMessageId || mine) {
-    scope.ownerId = userId;
+    // Every owner-scoped lookup lists only pages the caller still holds.
+    Object.assign(scope, await ownerLivePublicationsFilter(userId));
     if (sourceArtifactId) {
       scope['source.artifactId'] = sourceArtifactId;
     } else if (sourceMessageId) {
       scope['source.kind'] = 'reply';
       scope['source.messageId'] = sourceMessageId;
     }
-    // Every owner-scoped lookup lists only pages the caller still holds.
-    Object.assign(scope, await heldPublicationsFilter(userId));
   } else {
     // Only the default visibility listing consults project visibility; membership rows store
     // userId (path is users.userId, not users.id).

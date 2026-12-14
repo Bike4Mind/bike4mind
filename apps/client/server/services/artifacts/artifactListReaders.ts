@@ -12,7 +12,7 @@ import { Project } from '@bike4mind/database/models/content/ProjectModel';
 import { PublishedArtifact } from '@bike4mind/database/models/content/PublishedArtifactModel';
 import type { artifactService } from '@bike4mind/services';
 // Sibling files, not the publish barrel, which loads the @bike4mind/database root.
-import { heldPublicationsFilter } from '../publish/publicationControl';
+import { ownerLivePublicationsFilter } from '../publish/publicationControl';
 import { signOwnerThumbnailUrl } from '../publish/thumbnailUrl';
 
 /**
@@ -43,10 +43,8 @@ type LiveStateRow = LivePublicationRow & {
 
 async function liveFilter(ownerId: string, artifactIds?: string[]): Promise<Record<string, unknown>> {
   return {
-    ownerId,
-    deletedAt: null,
+    ...(await ownerLivePublicationsFilter(ownerId)),
     'source.artifactId': artifactIds ? { $in: artifactIds } : { $type: 'string' },
-    ...(await heldPublicationsFilter(ownerId)),
   };
 }
 
