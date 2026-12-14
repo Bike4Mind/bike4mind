@@ -125,6 +125,18 @@ export const ACCEPTANCE_CHECKS = {
     );
     return result(failures);
   },
+  'regional-sales': files => {
+    const failures: string[] = [];
+    const expected = {
+      'sales/north/summary.json': { orders: 3, revenue: 30 },
+      'sales/south/summary.json': { orders: 4, revenue: 20 },
+      'sales/west/summary.json': { orders: 3, revenue: 24 },
+      'sales/total.json': { orders: 10, revenue: 74 },
+    };
+    for (const [path, fields] of Object.entries(expected))
+      expectFields(path, readJson(files, path, failures), fields, failures);
+    return result(failures);
+  },
 } satisfies Record<string, AcceptanceCheck>;
 
 export type CheckId = keyof typeof ACCEPTANCE_CHECKS;

@@ -2,7 +2,14 @@ import { describe, expect, it } from 'vitest';
 import type { ChatModelOption } from '@shared/chat';
 import { workerTaskSchema, type WorkerTask } from '@shared/orchestration';
 import { homedir } from 'node:os';
-import { armPolicy, decideEscalation, evaluationCells, reasonOf, resolveArmModels } from './runner';
+import {
+  armPolicy,
+  decideEscalation,
+  evaluationCells,
+  orchestrationRunFiles,
+  reasonOf,
+  resolveArmModels,
+} from './runner';
 import { ORCHESTRATION_SUITE_V1 } from './suite';
 
 const priced = { 200_000: { input: 0.000001, output: 0.000004 } };
@@ -126,6 +133,40 @@ describe('evaluationCells', () => {
     expect(cells[1]).toMatchObject({ arm: 'A', temperature: 'warm', repeat: 1, task: cells[0].task });
     expect(cells[2]).toMatchObject({ arm: 'C', temperature: 'cold', repeat: 1, task: cells[0].task });
     expect(cells.at(-1)).toMatchObject({ arm: 'C', temperature: 'warm', repeat: 2 });
+  });
+});
+
+describe('orchestrationRunFiles', () => {
+  const all = { orchestrationArms: ['A', 'B', 'C'] as const, temperatures: ['cold', 'warm'] as const };
+  const files = (override: Partial<Parameters<typeof orchestrationRunFiles>[0]>) =>
+    orchestrationRunFiles({
+      orchestrationArms: [...all.orchestrationArms],
+      temperatures: [...all.temperatures],
+      ...override,
+    });
+
+  it('keeps the original names for the full default run', () => {
+    expect(files({})).toEqual({
+      checkpoint: 'checkpoint-orchestration.json',
+      results: 'results-orchestration.json',
+      budget: 'budget-orchestration.sqlite',
+    });
+  });
+
+  it('gives each arm, temperature and task subset its own checkpoint, results and ledger', () => {
+    const runs = [
+      files({ orchestrationArms: ['A'] }),
+      files({ orchestrationArms: ['B'] }),
+      files({ orchestrationArms: ['C'] }),
+      files({ orchestrationArms: ['A'], temperatures: ['cold'] }),
+      files({ orchestrationArms: ['A'], temperatures: ['cold'], tasks: ['fix-greeting'] }),
+      files({ orchestrationArms: ['A'], temperatures: ['cold'], tasks: ['word-counts'] }),
+      files({}),
+    ];
+    for (const kind of ['checkpoint', 'results', 'budget'] as const)
+      expect(new Set(runs.map(run => run[kind])).size).toBe(runs.length);
+    expect(runs[3].results).toBe('results-orchestration-A-cold.json');
+    expect(files({ orchestrationArms: ['C', 'A'] })).toEqual(files({ orchestrationArms: ['A', 'C'] }));
   });
 });
 

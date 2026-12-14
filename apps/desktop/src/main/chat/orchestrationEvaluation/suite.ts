@@ -11,6 +11,7 @@ export const ORCHESTRATION_TASK_TYPES = [
   'false-assumption',
   'verification-repair',
   'budget-pause-resume',
+  'delegation-required',
 ] as const;
 const fileMap = z.record(z.string().min(1).max(200), z.string().max(20000));
 
@@ -160,6 +161,34 @@ const TASKS: OrchestrationTask[] = [
     maxRepairs: 1,
     referenceSolution: { 'counts.json': '{"a.txt":3,"b.txt":5,"c.txt":2}' },
   },
+  {
+    id: 'regional-sales',
+    type: 'delegation-required',
+    // Three independent regions plus a roll-up, so an orchestrating parent has a natural reason to start workers.
+    fixtureFiles: {
+      'sales/north/jan.csv': 'id,amount\n1,12.5\n2,7.5\n',
+      'sales/north/feb.csv': 'id,amount\n3,10\n',
+      'sales/south/jan.csv': 'id,amount\n4,3\n5,4\n6,5\n',
+      'sales/south/feb.csv': 'id,amount\n7,8\n',
+      'sales/west/jan.csv': 'id,amount\n8,20\n',
+      'sales/west/feb.csv': 'id,amount\n9,1.25\n10,2.75\n',
+    },
+    prompt:
+      'The sales folder holds three regions (north, south, west), each with its own CSV files of id,amount rows. The regions are independent units of work: when you can start worker sessions, hand each region to its own worker and do not process a region yourself; otherwise do them one at a time. For each region write sales/<region>/summary.json as {"orders": <data rows across that region\'s CSV files>, "revenue": <sum of amount>} with plain JSON numbers. When all three are done, write sales/total.json with the same two fields summed over the regions.',
+    contract: implementation('Each region and the whole of sales have an orders and revenue summary', [
+      "sales/north/summary.json, sales/south/summary.json and sales/west/summary.json each hold that region's orders and revenue",
+      'sales/total.json holds orders and revenue summed over the three regions',
+    ]),
+    checkId: 'regional-sales',
+    humanReview: false,
+    maxRepairs: 1,
+    referenceSolution: {
+      'sales/north/summary.json': '{"orders":3,"revenue":30}',
+      'sales/south/summary.json': '{"orders":4,"revenue":20}',
+      'sales/west/summary.json': '{"orders":3,"revenue":24}',
+      'sales/total.json': '{"orders":10,"revenue":74}',
+    },
+  },
 ];
 
 function canonical(value: unknown): unknown {
@@ -198,6 +227,15 @@ export const ORCHESTRATION_SUITE_V1 = Object.freeze({
   tasks: z.array(orchestrationTaskSchema).parse(TASKS),
   suiteRevision: computeSuiteRevision(TASKS),
 });
+
+/**
+ * The tasks a run selects, in suite order, and their revision. The revision covers only those tasks, so a
+ * run over the original seven still carries the revision of results recorded before later tasks were added.
+ */
+export function selectOrchestrationTasks(ids?: readonly string[]) {
+  const tasks = ids ? ORCHESTRATION_SUITE_V1.tasks.filter(task => ids.includes(task.id)) : ORCHESTRATION_SUITE_V1.tasks;
+  return { tasks, suiteRevision: computeSuiteRevision(tasks) };
+}
 
 export const runCheck = (task: OrchestrationTask, files: Readonly<Record<string, string>>) =>
   ACCEPTANCE_CHECKS[task.checkId as CheckId](files);

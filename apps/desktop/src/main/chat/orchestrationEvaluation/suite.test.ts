@@ -9,6 +9,7 @@ import {
   orchestrationResultSchema,
   policyVersion,
   runCheck,
+  selectOrchestrationTasks,
 } from './suite';
 
 const { tasks } = ORCHESTRATION_SUITE_V1;
@@ -60,6 +61,34 @@ describe('orchestration suite v1', () => {
     expect(computeSuiteRevision(tasks, changed)).not.toBe(ORCHESTRATION_SUITE_V1.suiteRevision);
     const edited = tasks.map(task => (task.id === 'fix-greeting' ? { ...task, prompt: `${task.prompt} ` } : task));
     expect(computeSuiteRevision(edited)).not.toBe(ORCHESTRATION_SUITE_V1.suiteRevision);
+  });
+
+  it('keeps a run over the original seven tasks on their own revision, not the full suite one', () => {
+    const original = tasks.filter(task => task.id !== 'regional-sales');
+    expect(original).toHaveLength(7);
+    const selected = selectOrchestrationTasks(original.map(task => task.id));
+    expect(selected.suiteRevision).toBe(computeSuiteRevision(original));
+    expect(selected.suiteRevision).not.toBe(ORCHESTRATION_SUITE_V1.suiteRevision);
+    expect(selectOrchestrationTasks().suiteRevision).toBe(ORCHESTRATION_SUITE_V1.suiteRevision);
+  });
+
+  it('selects tasks in suite order whatever order they are listed in', () => {
+    const selected = selectOrchestrationTasks(['regional-sales', 'fix-greeting']);
+    expect(selected.tasks.map(task => task.id)).toEqual(['fix-greeting', 'regional-sales']);
+    expect(selected.suiteRevision).toBe(selectOrchestrationTasks(['fix-greeting', 'regional-sales']).suiteRevision);
+  });
+
+  it('asks the parent to delegate the delegation task and checks every region and the total', () => {
+    const task = tasks.find(candidate => candidate.type === 'delegation-required')!;
+    expect(task.prompt).toMatch(/hand each region to its own worker/);
+    const solved = { ...task.fixtureFiles, ...task.referenceSolution };
+    for (const path of Object.keys(task.referenceSolution)) {
+      const { [path]: _dropped, ...partial } = solved;
+      expect(runCheck(task, partial).failures).toEqual([`${path} is missing or empty`]);
+    }
+    expect(runCheck(task, { ...solved, 'sales/total.json': '{"orders":10,"revenue":74.5}' }).failures).toEqual([
+      'sales/total.json: revenue must be 74',
+    ]);
   });
 });
 

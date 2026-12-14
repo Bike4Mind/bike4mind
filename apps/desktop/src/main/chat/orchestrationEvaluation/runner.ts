@@ -21,11 +21,12 @@ import {
 import { EvaluationBudget, EVALUATION_LIMITS, evaluationContext } from '../evaluationBudget';
 import { acquireLock, load, save, type EvaluationConfig, type OrchestrationConfig } from '../liveEvaluation';
 import {
-  ORCHESTRATION_SUITE_V1,
   normalizeUsage,
   orchestrationResultSchema,
   policyVersion,
   runCheck,
+  selectOrchestrationTasks,
+  sha256Canonical,
   type OrchestrationAttempt,
   type OrchestrationResult,
   type OrchestrationTask,
@@ -120,6 +121,27 @@ export function evaluationCells(config: OrchestrationConfig, tasks: readonly Orc
   return cells;
 }
 
+/**
+ * Per-run file names. A run over a subset of arms, temperatures or tasks gets its own checkpoint, results and
+ * budget ledger, so separate per-arm runs never resume or overwrite each other and each mints its own server
+ * run (the ledger holds the server run identity). The full default run keeps the original names.
+ */
+export function orchestrationRunFiles(
+  settings: Pick<OrchestrationConfig, 'orchestrationArms' | 'temperatures' | 'tasks'>
+) {
+  const parts: string[] = [];
+  const arms = [...settings.orchestrationArms].sort();
+  if (arms.join('') !== 'ABC') parts.push(arms.join(''));
+  if (settings.temperatures.length !== 2) parts.push(...settings.temperatures);
+  if (settings.tasks) parts.push(`tasks-${sha256Canonical([...settings.tasks].sort()).slice(0, 8)}`);
+  const tag = parts.length ? `-${parts.join('-')}` : '';
+  return {
+    checkpoint: `checkpoint-orchestration${tag}.json`,
+    results: `results-orchestration${tag}.json`,
+    budget: `budget-orchestration${tag}.sqlite`,
+  };
+}
+
 const cellKey = (cell: Pick<Cell, 'arm' | 'temperature' | 'repeat'>) =>
   `${cell.arm}/${cell.temperature}/${cell.repeat}`;
 
@@ -208,11 +230,12 @@ export async function runOrchestrationEvaluation(
 ): Promise<LiveEvaluationOutcome> {
   const settings = config.orchestration;
   if (!settings) throw new Error('The orchestration suite needs its config block.');
-  const { tasks, suiteRevision } = ORCHESTRATION_SUITE_V1;
+  const { tasks, suiteRevision } = selectOrchestrationTasks(settings.tasks);
+  const files = orchestrationRunFiles(settings);
   await mkdir(directory, { recursive: true, mode: 0o700 });
   const releaseLock = await acquireLock(join(directory, 'active.lock'));
-  const budget = new EvaluationBudget(join(directory, 'budget-orchestration.sqlite'));
-  const checkpointPath = join(directory, 'checkpoint-orchestration.json');
+  const budget = new EvaluationBudget(join(directory, files.budget));
+  const checkpointPath = join(directory, files.checkpoint);
   let state: Checkpoint | undefined;
   let status = 'failed-before-dispatch';
   let reason: string | undefined;
@@ -567,7 +590,7 @@ export async function runOrchestrationEvaluation(
     // A receipt that turns final after its cell was collected would otherwise leave that cost null.
     if (state && settleCosts) await budget.reconcile().then(settleCosts, () => undefined);
     if (state) await save(checkpointPath, state);
-    await save(join(directory, 'results-orchestration.json'), {
+    await save(join(directory, files.results), {
       kind: 'desktop-orchestration-evaluation-v1',
       status,
       ...(reason ? { reason } : {}),

@@ -1,7 +1,9 @@
 import type { Arm, Temperature } from './runner';
+import { z } from 'zod';
 import {
   ORCHESTRATION_SUITE_V1,
   ORCHESTRATION_TASK_TYPES,
+  orchestrationResultSchema,
   type OrchestrationAttempt,
   type OrchestrationResult,
 } from './suite';
@@ -273,8 +275,50 @@ function gates(results: readonly OrchestrationResult[]) {
   };
 }
 
+/**
+ * Results pair only when they ran the same task suite on the same models, and each arm/temperature/repeat
+ * cell comes from one run; anything else would pair attempts that are not comparable.
+ */
+function assertComparable(results: readonly OrchestrationResult[]): void {
+  const distinct = (values: Array<string | undefined>) => new Set(values.filter(value => value !== undefined));
+  if (distinct(results.map(result => result.run.suiteRevision)).size > 1)
+    throw new Error('The results ran different task suites and cannot be paired.');
+  for (const role of ['parent', 'implementation'] as const)
+    if (distinct(results.map(result => result.models.find(model => model.role === role)?.id)).size > 1)
+      throw new Error(`The results used different ${role} models and cannot be paired.`);
+  const keys = results.map(result => `${result.run.arm}/${result.run.temperature}/${result.run.repeat}`);
+  if (new Set(keys).size !== keys.length) throw new Error('Two results cover the same arm, temperature and repeat.');
+}
+
+const savedRunSchema = z.object({
+  kind: z.literal('desktop-orchestration-evaluation-v1'),
+  status: z.string(),
+  suiteRevision: z.string(),
+  config: z.object({
+    orchestration: z.object({ premiumModelId: z.string(), workerModelId: z.string() }).passthrough(),
+  }),
+  results: z.array(orchestrationResultSchema),
+});
+
+/**
+ * Merges saved results files (one per arm run) into one result list for buildOrchestrationReport.
+ * The configured worker model is compared too, since arm B's results never name it.
+ */
+export function combineOrchestrationRuns(runs: readonly unknown[]) {
+  const parsed = runs.map(run => savedRunSchema.parse(run));
+  if (new Set(parsed.map(run => run.suiteRevision)).size > 1)
+    throw new Error('The runs used different task suites and cannot be paired.');
+  for (const field of ['premiumModelId', 'workerModelId'] as const)
+    if (new Set(parsed.map(run => run.config.orchestration[field])).size > 1)
+      throw new Error(`The runs used different ${field} values and cannot be paired.`);
+  const results = parsed.flatMap(run => run.results);
+  assertComparable(results);
+  return { results, statuses: parsed.map(run => run.status) };
+}
+
 /** Pure: everything is recomputed from `results`, which the report embeds as `raw`. */
 export function buildOrchestrationReport(results: readonly OrchestrationResult[], meta: ReportMeta | null = null) {
+  assertComparable(results);
   const cells = ARMS.flatMap(arm =>
     (['cold', 'warm'] as const).flatMap(temperature => {
       const matching = results.filter(r => r.run.arm === arm && r.run.temperature === temperature);

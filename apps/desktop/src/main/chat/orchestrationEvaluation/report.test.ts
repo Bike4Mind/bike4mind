@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildOrchestrationReport, serializeOrchestrationReport } from './report';
+import { buildOrchestrationReport, combineOrchestrationRuns, serializeOrchestrationReport } from './report';
 import { ORCHESTRATION_SUITE_V1, orchestrationResultSchema, type OrchestrationResult } from './suite';
 
 const HASH = 'a'.repeat(64);
@@ -20,12 +20,12 @@ function run(
   arm: Arm,
   attempts: AttemptSpec[],
   accepted: Record<string, boolean>,
-  opts: { temperature?: 'cold' | 'warm'; repeat?: number; limited?: string[] } = {}
+  opts: { temperature?: 'cold' | 'warm'; repeat?: number; limited?: string[]; suite?: string; parent?: string } = {}
 ): OrchestrationResult {
   return orchestrationResultSchema.parse({
     version: 1,
     run: {
-      suiteRevision: HASH,
+      suiteRevision: opts.suite ?? HASH,
       policyVersion: HASH,
       startedAt: '2026-12-01T00:00:00.000Z',
       arm,
@@ -35,7 +35,7 @@ function run(
     models: [
       {
         role: 'parent',
-        id: 'premium',
+        id: opts.parent ?? 'premium',
         backend: 'b',
         effort: null,
         pricing: { input: 1 },
@@ -208,5 +208,52 @@ describe('buildOrchestrationReport', () => {
     const again = buildOrchestrationReport(parsed.raw, parsed.meta);
     expect(JSON.parse(serializeOrchestrationReport(again))).toEqual(parsed);
     expect(parsed.cells[0].providerUsd).toBe(0.333333);
+  });
+});
+
+describe('combining per-arm runs', () => {
+  const saved = (
+    results: OrchestrationResult[],
+    orchestration = { premiumModelId: 'premium', workerModelId: 'w' }
+  ) => ({
+    kind: 'desktop-orchestration-evaluation-v1',
+    status: 'complete',
+    suiteRevision: HASH,
+    config: { version: 1, suite: 'orchestration', orchestration },
+    results,
+  });
+  const armA = [
+    run('A', [{ usd: 2 }], { [first.id]: true }),
+    run('A', [{ task: second.id, usd: 3 }], { [second.id]: false }, { temperature: 'warm' }),
+  ];
+  const armB = [run('B', [{ usd: 1 }], { [first.id]: true })];
+  const armC = [run('C', [{ usd: 0.5 }], { [first.id]: false })];
+
+  it('reports separate arm runs exactly as one joint run', () => {
+    const { results, statuses } = combineOrchestrationRuns([saved(armA), saved(armB), saved(armC)]);
+    expect(statuses).toEqual(['complete', 'complete', 'complete']);
+    const combined = buildOrchestrationReport(results);
+    const joint = buildOrchestrationReport([...armA, ...armB, ...armC]);
+    expect(serializeOrchestrationReport(combined)).toBe(serializeOrchestrationReport(joint));
+    expect(combined.deltas['B-A']).toMatchObject({ sampleSize: 1, pairs: [{ costDeltaUsd: -1, acceptedDelta: 0 }] });
+  });
+
+  it('refuses runs with different models or task suites', () => {
+    expect(() =>
+      combineOrchestrationRuns([saved(armA), saved(armB, { premiumModelId: 'premium', workerModelId: 'other' })])
+    ).toThrow(/workerModelId/);
+    expect(() => combineOrchestrationRuns([saved(armA), { ...saved(armB), suiteRevision: 'b'.repeat(64) }])).toThrow(
+      /task suites/
+    );
+    expect(() =>
+      buildOrchestrationReport([...armA, run('B', [{}], { [first.id]: true }, { suite: 'b'.repeat(64) })])
+    ).toThrow(/task suites/);
+    expect(() =>
+      buildOrchestrationReport([...armA, run('B', [{}], { [first.id]: true }, { parent: 'other' })])
+    ).toThrow(/parent models/);
+  });
+
+  it('refuses two runs that both cover the same arm cell', () => {
+    expect(() => combineOrchestrationRuns([saved(armA), saved(armA)])).toThrow(/same arm/);
   });
 });

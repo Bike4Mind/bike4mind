@@ -10,8 +10,17 @@ import type { AuthService } from '../auth/AuthService';
 import { ChatService } from './ChatService';
 import { EvaluationBudget, EVALUATION_LIMITS } from './evaluationBudget';
 import { evaluationConfigSchema } from './liveEvaluation';
-import { buildOrchestrationReport, serializeOrchestrationReport } from './orchestrationEvaluation/report';
-import { evaluationCells, runOrchestrationEvaluation, type Cell } from './orchestrationEvaluation/runner';
+import {
+  buildOrchestrationReport,
+  combineOrchestrationRuns,
+  serializeOrchestrationReport,
+} from './orchestrationEvaluation/report';
+import {
+  evaluationCells,
+  orchestrationRunFiles,
+  runOrchestrationEvaluation,
+  type Cell,
+} from './orchestrationEvaluation/runner';
 import {
   ORCHESTRATION_SUITE_V1,
   orchestrationResultSchema,
@@ -226,7 +235,7 @@ async function runArm(
   if (before) cells = await before(root, config, cells);
   const { auth, completions } = scriptedServer(cells, server);
   await runOrchestrationEvaluation(auth, root, config, { quietMs: 50 });
-  const saved = JSON.parse(await readFile(join(root, 'results-orchestration.json'), 'utf8'));
+  const saved = JSON.parse(await readFile(join(root, orchestrationRunFiles(config.orchestration!).results), 'utf8'));
   expect(saved.status, JSON.stringify(saved).slice(0, 2000)).toBe('complete');
   const [result] = saved.results.map((r: unknown) => orchestrationResultSchema.parse(r)) as OrchestrationResult[];
   return { result, completions, report: buildOrchestrationReport([result]) };
@@ -249,7 +258,7 @@ describe('orchestration evaluation on scripted responses', () => {
     });
     const { auth, completions } = scriptedServer(evaluationCells(config.orchestration!, ORCHESTRATION_SUITE_V1.tasks));
     await runOrchestrationEvaluation(auth, root, config, { quietMs: 50 });
-    const saved = JSON.parse(await readFile(join(root, 'results-orchestration.json'), 'utf8'));
+    const saved = JSON.parse(await readFile(join(root, orchestrationRunFiles(config.orchestration!).results), 'utf8'));
     expect(saved.status, JSON.stringify(saved).slice(0, 2000)).toBe('complete');
     const results: OrchestrationResult[] = saved.results.map((result: unknown) =>
       orchestrationResultSchema.parse(result)
@@ -308,7 +317,9 @@ describe('orchestration evaluation on scripted responses', () => {
       const cells = evaluationCells(config.orchestration!, ORCHESTRATION_SUITE_V1.tasks);
       const { auth, completions } = scriptedServer(cells, { spawn: 1 });
       await runOrchestrationEvaluation(auth, root, config, { quietMs: 50 });
-      const saved = JSON.parse(await readFile(join(root, 'results-orchestration.json'), 'utf8'));
+      const saved = JSON.parse(
+        await readFile(join(root, orchestrationRunFiles(config.orchestration!).results), 'utf8')
+      );
       expect(saved.status).toBe('complete');
       const report = buildOrchestrationReport(saved.results.map((r: unknown) => orchestrationResultSchema.parse(r)));
       const expectedWorker = arm === 'C' ? worker.id : premium.id;
@@ -405,7 +416,8 @@ describe('orchestration evaluation on scripted responses', () => {
     } finally {
       spy.mockRestore();
     }
-    const saved = async () => JSON.parse(await readFile(join(root, 'results-orchestration.json'), 'utf8'));
+    const saved = async () =>
+      JSON.parse(await readFile(join(root, orchestrationRunFiles(config.orchestration!).results), 'utf8'));
     const stopped = await saved();
     expect(stopped.status).toBe('stopped-recovery-or-authorization-required');
     expect(stopped.reason).toBe('Fixture send failed.');
@@ -420,7 +432,7 @@ describe('orchestration evaluation on scripted responses', () => {
     });
 
     // A crash after the paid turn: the checkpoint still marks the cell in flight and holds none of its rows.
-    const checkpointPath = join(root, 'checkpoint-orchestration.json');
+    const checkpointPath = join(root, orchestrationRunFiles(config.orchestration!).checkpoint);
     const checkpoint = JSON.parse(await readFile(checkpointPath, 'utf8'));
     checkpoint.inFlight = true;
     checkpoint.cellIndex = 1;
@@ -568,7 +580,9 @@ describe('orchestration evaluation on scripted responses', () => {
       settled: () => settled,
     });
     const costs = async () => {
-      const saved = JSON.parse(await readFile(join(root, 'results-orchestration.json'), 'utf8'));
+      const saved = JSON.parse(
+        await readFile(join(root, orchestrationRunFiles(config.orchestration!).results), 'utf8')
+      );
       return (saved.results[0] as OrchestrationResult).attempts.map(attempt => attempt.providerUsd);
     };
     await runOrchestrationEvaluation(auth, root, config, { quietMs: 50 });
@@ -585,7 +599,7 @@ describe('orchestration evaluation on scripted responses', () => {
     const { result, completions } = await runArm('B', {}, {}, async (root, config, cells) => {
       interrupted = cells[0];
       await writeFile(
-        join(root, 'checkpoint-orchestration.json'),
+        join(root, orchestrationRunFiles(config.orchestration!).checkpoint),
         JSON.stringify({
           version: 1,
           suiteRevision: ORCHESTRATION_SUITE_V1.suiteRevision,
@@ -687,6 +701,47 @@ describe('orchestration evaluation on scripted responses', () => {
     );
     expect(result.outcomes.find(entry => entry.task === target)!.escalations).toBe(1);
   }, 120_000);
+
+  it('runs arms as separate runs in one directory and combines them into one report', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'b4m-orchestration-per-arm-'));
+    roots.push(root);
+    const tasks = ['fix-greeting', 'regional-sales'];
+    const startCell = vi.spyOn(EvaluationBudget.prototype, 'startCell');
+    const saved: unknown[] = [];
+    for (const arm of ['A', 'B'] as const) {
+      const config = evaluationConfigSchema.parse({
+        version: 1,
+        suite: 'orchestration',
+        orchestration: {
+          premiumModelId: premium.id,
+          workerModelId: worker.id,
+          orchestrationArms: [arm],
+          temperatures: ['cold'],
+          tasks,
+          spendCapUsd: EVALUATION_LIMITS.usd,
+          maxWorkers: 1,
+        },
+      });
+      const cells = evaluationCells(
+        config.orchestration!,
+        ORCHESTRATION_SUITE_V1.tasks.filter(task => tasks.includes(task.id))
+      );
+      const { auth } = scriptedServer(cells);
+      expect(await runOrchestrationEvaluation(auth, root, config, { quietMs: 50 })).toEqual({ status: 'complete' });
+      saved.push(JSON.parse(await readFile(join(root, orchestrationRunFiles(config.orchestration!).results), 'utf8')));
+    }
+    // Each run's request share comes from its own two cells, not from the whole suite across three arms.
+    expect(new Set(startCell.mock.calls.map(([share]) => share))).toEqual(
+      new Set([Math.floor(EVALUATION_LIMITS.requests / tasks.length)])
+    );
+    startCell.mockRestore();
+    const [armA, armB] = saved as Array<{ results: OrchestrationResult[] }>;
+    expect(armA.results.map(result => result.run.arm)).toEqual(['A']);
+    expect(armB.results.map(result => result.run.arm)).toEqual(['B']);
+    const report = buildOrchestrationReport(combineOrchestrationRuns(saved).results);
+    expect(report.cells.map(cell => cell.arm)).toEqual(['A', 'B']);
+    expect(report.deltas['B-A']).toMatchObject({ sampleSize: tasks.length, acceptedDeltaSum: tasks.length });
+  }, 120_000);
 });
 
 describe('orchestration evaluation admission refusals', () => {
@@ -732,7 +787,7 @@ describe('orchestration evaluation admission refusals', () => {
       reason: expect.stringContaining('Controlled Evaluation: Allowed User IDs'),
     });
     expect(axios.post).toHaveBeenCalledTimes(1);
-    const saved = JSON.parse(await readFile(join(root, 'results-orchestration.json'), 'utf8'));
+    const saved = JSON.parse(await readFile(join(root, orchestrationRunFiles(config.orchestration!).results), 'utf8'));
     expect(saved.reason).toBe(outcome.reason);
   });
 
@@ -796,7 +851,7 @@ describe('orchestration evaluation admission refusals', () => {
       reason: expect.stringContaining('evaluation budget is exhausted'),
     });
     expect(completions).toHaveLength(served + 1);
-    const saved = JSON.parse(await readFile(join(root, 'results-orchestration.json'), 'utf8'));
+    const saved = JSON.parse(await readFile(join(root, orchestrationRunFiles(config.orchestration!).results), 'utf8'));
     const [result] = saved.results.map((r: unknown) => orchestrationResultSchema.parse(r)) as OrchestrationResult[];
     expect(result.attempts.filter(attempt => attempt.usage.output !== null)).toHaveLength(served);
     const refused = result.attempts.filter(attempt => attempt.status === 'refused');
