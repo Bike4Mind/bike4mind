@@ -74,7 +74,12 @@ describe('useRealtimeVoiceStore', () => {
     getVolume = mod.getRealtimeCallVolume;
   });
 
-  afterEach(() => vi.useRealTimers());
+  // Each test loads its own copy of the module, so a call left up would keep its frame loop and timers
+  // running in a worker that later test files share.
+  afterEach(() => {
+    store.getState().end();
+    vi.useRealTimers();
+  });
 
   it('opens the screen, reserves on the notebook and connects over WebRTC with the minted token', async () => {
     const starting = store.getState().start('nb-1');

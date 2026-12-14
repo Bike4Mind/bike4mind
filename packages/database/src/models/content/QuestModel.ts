@@ -1258,26 +1258,25 @@ class QuestRepository extends BaseRepository<IChatHistoryItemDocument> implement
     ownerUserId: string,
     turn: { prompt: string; reply: string }
   ) {
-    const upsert = () =>
-      this.model.findOneAndUpdate(
-        { sessionId, conversationItemId: turnId, 'promptMeta.session.userId': ownerUserId },
-        {
-          $set: {
-            type: 'message',
-            prompt: turn.prompt,
-            replies: turn.reply ? [turn.reply] : [],
-            status: turn.reply ? 'done' : 'stopped',
-            'promptMeta.session.inputMode': 'voice',
+    for (let attempt = 1; ; attempt++) {
+      try {
+        return await this.model.findOneAndUpdate(
+          { sessionId, conversationItemId: turnId, 'promptMeta.session.userId': ownerUserId },
+          {
+            $set: {
+              type: 'message',
+              prompt: turn.prompt,
+              replies: turn.reply ? [turn.reply] : [],
+              status: turn.reply ? 'done' : 'stopped',
+              'promptMeta.session.inputMode': 'voice',
+            },
+            $setOnInsert: { timestamp: new Date(), 'promptMeta.session.id': sessionId },
           },
-          $setOnInsert: { timestamp: new Date(), 'promptMeta.session.id': sessionId },
-        },
-        { upsert: true, new: true, runValidators: true }
-      );
-    try {
-      return await upsert();
-    } catch (err) {
-      if ((err as { code?: number }).code !== 11000) throw err;
-      return upsert();
+          { upsert: true, new: true, runValidators: true }
+        );
+      } catch (err) {
+        if (attempt > 1 || (err as { code?: number }).code !== 11000) throw err;
+      }
     }
   }
 
