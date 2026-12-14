@@ -1,4 +1,4 @@
-import { ResourceTemplate, type McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { ResourceTemplate, type McpServer } from '@modelcontextprotocol/server';
 import { z } from 'zod';
 import type { ToolContext } from './context';
 import { jobTools } from './jobs/tools';
@@ -112,11 +112,11 @@ export function registerBike4MindTools(
       {
         title: tool.title,
         description: name === tool.name ? tool.description : `Deprecated: use ${tool.name}. ${tool.description}`,
-        inputSchema,
-        outputSchema: tool.outputSchema,
+        inputSchema: z.object(inputSchema),
+        outputSchema: z.object(tool.outputSchema),
         annotations: tool.annotations,
       },
-      async args => {
+      async (args: Record<string, unknown>) => {
         try {
           return await handler(toArgs(args) as Record<string, unknown>, ctx);
         } catch (error) {
