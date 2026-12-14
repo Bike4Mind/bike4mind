@@ -13,6 +13,7 @@ import { createMocks } from 'node-mocks-http';
 const mockRefs = vi.hoisted(() => ({
   putHandler: null as null | ((req: any, res: any) => unknown),
   getHandler: null as null | ((req: unknown, res: unknown) => unknown),
+  deleteHandler: null as null | ((req: unknown, res: unknown) => unknown),
 }));
 
 vi.mock('@server/middlewares/baseApi', () => {
@@ -26,7 +27,10 @@ vi.mock('@server/middlewares/baseApi', () => {
       mockRefs.putHandler = fn;
       return chain;
     },
-    delete: () => chain,
+    delete: (fn: (req: unknown, res: unknown) => unknown) => {
+      mockRefs.deleteHandler = fn;
+      return chain;
+    },
   };
   return { baseApi: () => chain };
 });
@@ -44,12 +48,13 @@ vi.mock('@bike4mind/server-utils/utils/storage/index', () => ({
 vi.mock('@bike4mind/utils', () => ({ mintFileContentSig: vi.fn(() => 'sig') }));
 vi.mock('@bike4mind/server-utils/utils/config', () => ({ Config: { JWT_SECRET: 'test-jwt-secret' } }));
 
+const mockRemove = vi.hoisted(() => vi.fn().mockResolvedValue({ id: 'task1' }));
 const mockUpdate = vi.hoisted(() => vi.fn().mockResolvedValue({ id: 'task1', title: 'updated' }));
 vi.mock('@bike4mind/services', () => ({
   researchTaskService: {
     update: (...a: unknown[]) => mockUpdate(...a),
     get: (...a: unknown[]) => mockGet(...a),
-    remove: vi.fn(),
+    remove: (...a: unknown[]) => mockRemove(...a),
   },
 }));
 
@@ -92,6 +97,7 @@ describe('PUT /api/research/agents/[id]/tasks/[taskId] - URL id wins', () => {
     await mockRefs.putHandler!(req, res);
     const [, params] = mockUpdate.mock.calls[0];
     expect(params.id).toBe('task-42');
+    expect(params.researchAgentId).toBe('agent-1');
     expect(params.title).toBe('research task');
   });
 });
@@ -102,7 +108,7 @@ describe('GET /api/research/agents/[id]/tasks/[taskId] - signs file URLs on read
     await mockRefs.getHandler!(Object.assign(req, { user: { id: 'u1' } }), res);
 
     const [, params, adapters] = mockGet.mock.calls[0];
-    expect(params).toEqual({ id: 'task-1' });
+    expect(params).toEqual({ id: 'task-1', researchAgentId: 'agent-1' });
 
     const signingDate = new Date('2026-01-01T00:00:00Z');
     await expect(adapters.storage.generateSignedUrl('files/a.pdf', 3600, { signingDate })).resolves.toBe(
@@ -114,5 +120,15 @@ describe('GET /api/research/agents/[id]/tasks/[taskId] - signs file URLs on read
       signingDate,
     });
     expect(adapters.storage.contentUrl).toEqual(expect.any(Function));
+  });
+});
+
+describe('DELETE /api/research/agents/[id]/tasks/[taskId]', () => {
+  it('passes the path agent id so the service can check the task belongs to it', async () => {
+    const { req, res } = createMocks({ method: 'DELETE', query: { id: 'agent-1', taskId: 'task-1' } });
+    await mockRefs.deleteHandler!(Object.assign(req, { user: { id: 'u1' } }), res);
+
+    const [, params] = mockRemove.mock.calls[0];
+    expect(params).toEqual({ id: 'task-1', researchAgentId: 'agent-1' });
   });
 });

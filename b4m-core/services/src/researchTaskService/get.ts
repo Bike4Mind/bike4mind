@@ -7,6 +7,7 @@ import { generateSignedUrl, type GetFabFileAdapter } from '../fabFileService/get
 
 const getResearchTaskSchema = z.object({
   id: z.string().min(1),
+  researchAgentId: z.string().optional(),
 });
 
 type GetResearchTaskParameters = z.infer<typeof getResearchTaskSchema>;
@@ -24,11 +25,12 @@ export const get = async (
   parameters: GetResearchTaskParameters,
   adapters: GetResearchTaskAdapters
 ): Promise<IResearchTaskWithData> => {
-  const { id } = secureParameters(parameters, getResearchTaskSchema);
+  const { id, researchAgentId } = secureParameters(parameters, getResearchTaskSchema);
 
   const researchTask = await adapters.db.researchTasks.findByIdAndUserId(id, user.id);
 
-  if (!researchTask) {
+  // A task under another agent answers like a missing one, so the path cannot probe task ids.
+  if (!researchTask || (researchAgentId && researchTask.researchAgentId !== researchAgentId)) {
     throw new NotFoundError('Research task not found');
   }
 
