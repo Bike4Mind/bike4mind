@@ -133,7 +133,6 @@ const feedbackSchema = new Schema<IFeedbackDocument>(
 
 // Personal rollup: newest-first per user.
 feedbackSchema.index({ userId: 1, createdAt: -1 }, { name: 'feedback_userId_createdAt' });
-feedbackSchema.index({ bugReason: 1, createdAt: -1 }, { name: 'feedback_bugReason_createdAt', sparse: true });
 feedbackSchema.index({ questId: 1, createdAt: -1 }, { name: 'feedback_questId_createdAt' });
 feedbackSchema.index({ sessionId: 1, createdAt: -1 }, { name: 'feedback_sessionId_createdAt' });
 // `subject` has no standalone index - 4 values means a scan would touch ~1/4 of the collection
