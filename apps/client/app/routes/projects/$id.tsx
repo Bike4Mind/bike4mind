@@ -396,7 +396,7 @@ export const ProjectNotebookSection: FC<{ projectId: string }> = ({ projectId })
         </Tooltip>
         <Box
           data-testid="project-notebooks-toolbar-actions"
-          sx={{ display: 'flex', flexDirection: 'row', alignItems: 'center', alignSelf: 'flex-start' }}
+          sx={{ display: 'flex', flexDirection: 'row', alignSelf: 'flex-start' }}
         >
           <Tooltip title={`Sort by Name ${sortOrder === 'desc' ? 'Z \u2192 A' : 'A \u2192 Z'}`}>
             <IconButton
