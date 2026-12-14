@@ -107,6 +107,8 @@ interface AgentPeekDrawerProps {
   visible?: boolean;
   /** Opens the in-app PR details, as the views' badges do. */
   onOpenPr?(id: string): void;
+  /** Drawn at the end of the title row: the stage's More menu (AgentDevMenu). */
+  headerAction?: ReactNode;
 }
 
 function errorText(error: unknown): string {
@@ -458,7 +460,15 @@ export function ReplyBox({
   );
 }
 
-export function AgentPeekDrawer({ agent, onClose, actions, skin, visible = true, onOpenPr }: AgentPeekDrawerProps) {
+export function AgentPeekDrawer({
+  agent,
+  onClose,
+  actions,
+  skin,
+  visible = true,
+  onOpenPr,
+  headerAction,
+}: AgentPeekDrawerProps) {
   const mode = useTheme().palette.mode;
   const modelLabel = agentModelLabel(agent, useModelNameResolver());
   const palette = skin?.[mode];
@@ -548,9 +558,18 @@ export function AgentPeekDrawer({ agent, onClose, actions, skin, visible = true,
         data-testid="orchestrator-peek-header"
         sx={{ display: 'flex', flexDirection: 'column', gap: 0.5, minWidth: 0 }}
       >
-        <Typography level="title-sm" noWrap title={agent.title} data-testid="orchestrator-peek-title">
-          {agent.title}
-        </Typography>
+        <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5, minWidth: 0 }}>
+          <Typography
+            level="title-sm"
+            noWrap
+            title={agent.title}
+            data-testid="orchestrator-peek-title"
+            sx={{ flex: 1, minWidth: 0 }}
+          >
+            {agent.title}
+          </Typography>
+          {headerAction}
+        </Box>
         <Box
           data-testid="orchestrator-peek-status-row"
           sx={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 0.75, minWidth: 0 }}

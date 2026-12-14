@@ -6,7 +6,7 @@
  * structured fields - so a new source is a call to the sink and nothing else: no change here,
  * no change to the window, no change to the filter.
  *
- * Nothing that reaches a record may contain a credential. See main/devlog/redact.ts: the sink
+ * Nothing that reaches a record may contain a credential. See shared/redact.ts: the sink
  * scrubs on the way IN, because a buffer holding a token is already a leak whether or not
  * anything renders it.
  */

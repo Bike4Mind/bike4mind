@@ -1031,6 +1031,18 @@ export function registerChat(
     await knownRepository(directory);
     return service.revealWorktree(directory, path, listed => shell.showItemInFolder(listed));
   });
+  // Looked up by session id, so the renderer can only reveal a folder a stored session already works in.
+  ipcMain.handle(IPC_CHANNELS.chatRevealSessionFolder, async (_event, sessionId: unknown) => {
+    if (typeof sessionId !== 'string') throw new Error('Invalid session');
+    const folder = (await store.get(sessionId))?.project?.workingDirectory;
+    if (!folder) return false;
+    const isFolder = await stat(folder).then(
+      info => info.isDirectory(),
+      () => false
+    );
+    if (isFolder) shell.showItemInFolder(folder);
+    return isFolder;
+  });
   const isKnownSession = (sessionId: string) =>
     store.get(sessionId).then(
       session => session !== null,
