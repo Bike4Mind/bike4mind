@@ -1,4 +1,4 @@
-import { SANDBOX_ENV } from './vitest.tempRoot';
+import { SANDBOX_ENV } from './src/main/chat/tools/commandLaunch';
 
 export const SETTINGS_FIXTURES_IN_SANDBOX =
   'This suite writes Claude settings fixtures, which the Desktop sandbox does not allow. Run it outside the sandbox.';

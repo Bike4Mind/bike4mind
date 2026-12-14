@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { requireOutsideSandbox } from '../../../../vitest.sandboxGuard';
 import { hardFloor } from '../permissions/hardFloor';
 import { resolveSubject } from '../permissions/resolveSubject';
 import { compileRule, parseRule, PermissionRuleSet, type CompiledRule } from '../permissions/rules';
@@ -33,6 +34,7 @@ describe('a redirect on a command list', () => {
   let context: ToolContext;
   let rules: PermissionRuleSet;
 
+  beforeAll(requireOutsideSandbox);
   beforeAll(async () => {
     base = await realpath(await mkdtemp(join(tmpdir(), 'b4m-list-redirect-')));
     home = join(base, 'home');

@@ -5,7 +5,6 @@ import { join } from 'node:path';
 import { realpathSync } from 'node:fs';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { requireOutsideSandbox } from '../../../../vitest.sandboxGuard';
-
 import { permissionProtectedLocations } from '../protectedLocations';
 import { scanShell } from '../tools/shellScan';
 import { permissionSubject } from './subject';
@@ -297,7 +296,7 @@ describe('PermissionRuleSet', () => {
     expect(decide(rules, { tool: 'file_write', paths: [`${HOME}/notes.md`] })).toBe('allow');
   });
 
-  describe('with settings fixtures on disk', () => {
+  describe('with settings fixtures on disk (shared-root symlinks)', () => {
     beforeAll(requireOutsideSandbox);
     it.each(['settings.json', 'settings.local.json', 'permission-rules.json'])(
       'does not allow a shell write through a symlink to %s inside a shared root',
@@ -921,7 +920,7 @@ describe('PermissionRuleSet', () => {
     expect(decide(set({ deny: ['session_delete'] }), { tool: 'session_delete', irreversible: true })).toBe('deny');
   });
 
-  describe('with settings fixtures on disk', () => {
+  describe('with settings fixtures on disk (shell write operands)', () => {
     beforeAll(requireOutsideSandbox);
     it.each([
       "sed -i.bak 's/old/new/' alias/settings.local.json",
