@@ -530,28 +530,6 @@ When multiple configuration sources exist, this is the precedence (highest to lo
 
 ## Advanced Configuration
 
-### Custom Session Directory
-
-Not currently supported, but planned:
-
-```json
-{
-  "sessionDir": "/custom/path/to/sessions"
-}
-```
-
-### Model Selection
-
-Not currently supported via config, but planned:
-
-```json
-{
-  "model": "claude-3-opus-20240229",
-  "temperature": 0.7,
-  "maxTokens": 4096
-}
-```
-
 ---
 
 ## Troubleshooting Configuration

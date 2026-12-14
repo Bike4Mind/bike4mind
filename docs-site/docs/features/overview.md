@@ -95,7 +95,6 @@ Bike4Mind is an AI-powered knowledge management platform that combines cutting-e
 - **Notebook Summarization**: Automatic summaries at key milestones
 - **Export Options**: Export as Markdown, PDF, or plain text
 - **Sharing**: Share notebooks with read-only links
-- **Collaboration**: Real-time collaborative editing (coming soon)
 
 ## 👥 Organizations & Teams
 
@@ -214,15 +213,9 @@ Chat with AI, run coding agents, and generate images and video from your desktop
 
 See the [Desktop guide](../desktop/index.md).
 
-## 🔜 Coming Soon
+## Voice
 
-- **Voice Agents**: Real-time voice conversations
-- **Mobile Apps**: Native iOS and Android applications
-- **Plugin System**: Third-party integrations
-- **Advanced Collaboration**: Real-time multi-user editing
-- **Workflow Automation**: Chain multiple AI operations
-- **Custom Model Training**: Fine-tune models on your data
-
+- **Voice Agents**: Real-time voice conversations with any B4M reasoning model. See [Voice v2](./voice-v2.md).
 ---
 
 ## Learn More

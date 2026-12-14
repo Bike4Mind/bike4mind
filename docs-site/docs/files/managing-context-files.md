@@ -176,10 +176,3 @@ When working in a project, additional context includes:
 - Enterprise accounts have additional controls
 - Files are encrypted in storage
 
-## Coming Soon
-
-- 🔍 **File Search**: Search within attached files
-- 📁 **Folders**: Organize files in collections
-- 🔄 **Auto-sync**: Keep files updated automatically
-- 🤖 **Smart Suggestions**: AI-recommended files
-- 📊 **Usage Analytics**: See which files are most helpful 

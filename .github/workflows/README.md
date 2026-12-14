@@ -2,51 +2,6 @@
 
 This directory contains automated workflows for the lumina5 repository. This document provides an overview of key workflows and their behavior in fork repositories.
 
-## SST Secrets Management
-
-The `set-sst-secrets.yml` workflow allows authorized team members to securely set SST secrets in AWS Parameter Store without requiring direct AWS credentials.
-
-### Quick Start
-
-```bash
-# 1. Create a local secrets file (KEY=VALUE format)
-cat > secrets.env <<'EOF'
-GITHUB_MCP_CLIENT_ID=your-client-id
-GITHUB_MCP_CLIENT_SECRET=your-secret
-OPENAI_API_KEY=sk-your-key
-ANTHROPIC_API_KEY=sk-ant-your-key
-EOF
-
-# 2. Run the workflow
-gh workflow run set-sst-secrets.yml \
-  --ref main \
-  -f secrets_content="$(cat secrets.env)" \
-  -f stage=dev \
-  -f aws_account=dev
-
-# 3. Monitor progress
-gh run watch
-
-# 4. Clean up
-rm secrets.env
-```
-
-### Features
-
-- ✅ **Team-based authorization** - Only DevOps team members can trigger
-- ✅ **AWS OIDC authentication** - No long-term credentials needed
-- ✅ **Secure secret handling** - Values never exposed in logs
-- ✅ **Multi-secret support** - Upload entire secrets file at once
-- ✅ **Format validation** - Keys must be UPPERCASE_WITH_UNDERSCORES
-- ✅ **Repository safeguard** - Only runs in MillionOnMars/lumina5
-
-### Full Documentation
-
-For detailed setup instructions, security considerations, and troubleshooting, see:
-- [`.github/SET_SST_SECRETS_INSTRUCTIONS.md`](../SET_SST_SECRETS_INSTRUCTIONS.md) - Complete guide
-- [`.github/QUICK_START_SECRETS.md`](../QUICK_START_SECRETS.md) - Quick reference
-- [`.github/secrets.template.env`](../secrets.template.env) - Format template
-
 ## What's New Modal Generation
 
 This used to run as scheduled GitHub Actions workflows (`generate-whats-new-modal-staging.yml`,
@@ -126,10 +81,7 @@ Even though workflows don't execute in forks, they remain visible in the Actions
 
 ## Additional Resources
 
-- [What's New Automation Operations Guide](/docs/operations/whats-new-automation.md)
-- [What's New Security Documentation](/docs/operations/whats-new-security.md)
 - [GitHub Actions Documentation](https://docs.github.com/en/actions)
-- [Fork Sync Setup Guide](/docs/temp/FORK_SYNC_SETUP.md)
 
 ## Support
 

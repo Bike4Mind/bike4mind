@@ -159,5 +159,4 @@ Now that you've made your first request, explore more:
 If you encounter issues or have questions:
 
 - **[Error Handling Guide](./errors.md)** - Troubleshoot common problems
-- **API Status** - Check service status (coming soon)
-- **Support** - Contact support for assistance (coming soon)
+- **[Status Page Data](../status-page-data.md)** - Check service status

@@ -940,13 +940,8 @@ Current implementation includes:
 ✅ MCP tools support
 ✅ Debug logging with --verbose flag
 ✅ Context file loading (CLAUDE.md, AGENTS.md, AI.md)
-
-Coming soon:
-
-⏳ Advanced UI features (streaming visualization, syntax highlighting)
-⏳ Export functionality (sessions to markdown/JSON)
-⏳ Session search and management
-⏳ Tool execution monitoring
+✅ Syntax highlighting for code in responses
+✅ Session listing and resume (`/resume`, alias `/sessions`)
 
 ## Running as a `claude` engine inside a host app
 

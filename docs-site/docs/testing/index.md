@@ -19,8 +19,6 @@ Welcome to our testing documentation! This section covers our testing practices,
 ## Available Guides
 
 - [Unit Testing with Vitest](./unit-testing.md) - Learn about our unit testing practices using Vitest
-- Integration Testing - Coming soon
-- End-to-End Testing - Coming soon
 
 ## Testing Philosophy
 

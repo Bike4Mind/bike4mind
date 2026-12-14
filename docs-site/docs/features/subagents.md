@@ -354,16 +354,6 @@ If subagent is too slow:
 - Check iteration limits in configuration
 - Verify network connectivity (model API calls)
 
-## Future Enhancements
-
-Planned features for subagents:
-
-- Custom subagent types via configuration
-- Subagent chaining (one subagent calling another)
-- Parallel subagent execution
-- Subagent result caching
-- More fine-grained tool control
-
 ## Related Features
 
 - [Agents](./agents.md) - Custom AI assistants

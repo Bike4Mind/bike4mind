@@ -201,7 +201,6 @@ Mementos enable:
 
 ### With Projects
 - Project-specific memory contexts
-- Shared team memories (coming soon)
 - Project documentation building
 
 ### With Knowledge Base
