@@ -827,7 +827,7 @@ export async function shellApproval(
         command,
         npmFamilyParts(scan),
         { roots: context.roots, protectedPaths: context.protectedPaths ?? [] },
-        installCallFacts(scan)
+        installCallFacts(scan, startDirectory, context.roots)
       )
     : null;
   const githubLogin =

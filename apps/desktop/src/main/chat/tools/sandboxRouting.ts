@@ -1,11 +1,17 @@
-import { homedir } from 'node:os';
-import { basename, join } from 'node:path';
+import { homedir, tmpdir } from 'node:os';
+import { basename, join, resolve } from 'node:path';
 import { wslLocation } from '../../wsl/wslPath';
 import { isWithin } from './paths';
 import { sandboxAvailable } from './sandbox';
 import type { SandboxDenial } from './sandboxDenials';
-import type { InstallCallFacts, InstallDecision, InstallDeferral, NpmFamilyPart } from './sandboxInstalls';
-import { scanNotFullyRead, type ShellScan } from './shellScan';
+import {
+  placeSpellings,
+  type InstallCallFacts,
+  type InstallDecision,
+  type InstallDeferral,
+  type NpmFamilyPart,
+} from './sandboxInstalls';
+import { scanNotFullyRead, wordValue, type ShellScan } from './shellScan';
 import type { ToolContext } from './types';
 
 /**
@@ -589,7 +595,9 @@ export function npmFamilyParts(scan: ShellScan): NpmFamilyPart[] {
     const part = programOf(entry.text);
     const manager = part ? storeManager(part.program, part.args) : null;
     if (!part || !manager || !NPM_FAMILY.has(manager)) return [];
-    return [{ manager: manager as NpmFamilyPart['manager'], args: programOf(entry.words)?.args ?? part.args }];
+    // As bash hands them to the manager: `"--prefix=/x"`, `-"g"` and `--"prefix"=/x` are plain options.
+    const args = (programOf(entry.words)?.args ?? part.args).map(word => wordValue(word));
+    return [{ manager: manager as NpmFamilyPart['manager'], args }];
   });
 }
 
@@ -597,26 +605,47 @@ export function npmFamilyParts(scan: ShellScan): NpmFamilyPart[] {
 const MANAGER_SETTINGS_FILES = new Set(['.npmrc', 'pnpm-workspace.yaml']);
 const SETTINGS_SUBCOMMANDS = new Set(['set', 'delete', 'rm', 'edit']);
 
-/** What `installDecision` needs from the rest of the call (sandboxInstalls.ts `InstallCallFacts`). */
-export function installCallFacts(scan: ShellScan): InstallCallFacts {
-  const parts = scan.commands.map(entry => ({ entry, part: programOf(entry.text) }));
+/** The folder each `-C`/`--dir` option of a pnpm part names: `-C x`, `-Cx`, `--dir x` or `--dir=x`. */
+function pnpmDirectoryTargets(args: readonly string[]): string[] {
+  return args.flatMap((arg, at) => {
+    if (arg === '-C' || arg === '--dir') return [args[at + 1] ?? ''];
+    if (arg.startsWith('--dir=')) return [arg.slice('--dir='.length)];
+    if (/^-C./.test(arg)) return [arg.slice(2)];
+    return [];
+  });
+}
+
+/**
+ * What `installDecision` needs from the rest of the call (sandboxInstalls.ts `InstallCallFacts`). `outsideRoots`
+ * reads only pnpm's `-C`/`--dir`, resolved from `startDirectory`; a target it cannot read (a variable, a
+ * substitution) counts as outside. A `cd` is not read: the profile still bounds such an install, so a miss costs a
+ * wasted first run, never a grant.
+ */
+export function installCallFacts(
+  scan: ShellScan,
+  startDirectory: string,
+  roots: readonly string[],
+  temp: readonly string[] = [tmpdir(), '/tmp', '/private/tmp', '/var/tmp', '/private/var/tmp']
+): InstallCallFacts {
+  const parts = scan.commands.map(entry => programOf(entry.text));
   const settingsCommand = parts.some(
-    ({ part }) =>
+    part =>
       part !== null &&
       NPM_FAMILY.has(part.program) &&
       (part.args[0] === 'set' || (part.args[0] === 'config' && SETTINGS_SUBCOMMANDS.has(part.args[1] ?? '')))
   );
   const written = [...scan.writes, ...(scan.writtenPlaces ?? [])];
   const settingsWrite = settingsCommand || written.some(path => MANAGER_SETTINGS_FILES.has(basename(path)));
-  // A folder change or a manager's own folder option, while the scan saw the call reach outside the roots.
-  const movesFolder = parts.some(
-    ({ entry, part }) =>
-      part !== null &&
-      (['cd', 'pushd'].includes(part.program) ||
-        (NPM_FAMILY.has(part.program) &&
-          (programOf(entry.words)?.args ?? []).some(arg => /^(-C|--dir)(=|$)/.test(arg) || /^-C./.test(arg))))
-  );
-  return { settingsWrite, outsideRoots: movesFolder && scan.directories.length > 0 };
+  const allowed = [...roots, ...temp].flatMap(placeSpellings);
+  const outsideRoots = npmFamilyParts(scan)
+    .filter(part => part.manager === 'pnpm')
+    .flatMap(part => pnpmDirectoryTargets(part.args))
+    .some(target => {
+      if (!target || /[$`]/.test(target)) return true;
+      const resolved = resolve(startDirectory, target.replace(/^~(?=\/|$)/, homedir()));
+      return !placeSpellings(resolved).some(place => allowed.some(root => isWithin(root, place)));
+    });
+  return { settingsWrite, outsideRoots };
 }
 
 /**

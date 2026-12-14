@@ -399,15 +399,20 @@ programs or environments (`~/.cargo/bin`, `GOBIN`, pipx and poetry environments)
   subcommand), keeps the outside route with `proxyDeferred: 'store-unsafe'`. So does a call that
   changes manager settings itself: an npm-family `config set|delete|rm|edit` or `set`, or a write
   the scan sees to a file named `.npmrc` or `pnpm-workspace.yaml`. Variables are read from the script
-  text, so a quoted mention counts too; options from each part's full words, since the scan's
-  normalised part text drops options before the subcommand.
+  text, so a quoted mention counts too; options from each part's full words with bash's quoting
+  applied (`"-g"`, `--"prefix"=/x`), since the scan's normalised part text drops options before the
+  subcommand.
 - **Settings stay read-only.** `~/.npmrc`, `$npm_config_userconfig`, `~/Library/Preferences/pnpm/rc`,
   `$PNPM_HOME` (global bin and pnpm's own copies) and the corepack cache are never granted. A store
   moved only by an `.npmrc` is not seen: the manager writes elsewhere, is denied, and falls back.
 - **The store is granted only from an allowlist**, checked at approval and again at launch
-  (`safeStore`), on its `realpath`. It must be an existing directory (the main process creates none of
-  the user's folders) that is pnpm's default `~/Library/pnpm/store`, or lies strictly inside the app's
-  own `PNPM_HOME`, or holds a versioned store folder pnpm made (`v10/files`). And: no `.git` at or above
+  (`safeStore`). Every path in the check (the store, home, `PNPM_HOME`, the roots, the protected
+  places) is compared as the native `realpath` spells it, which is the on-disk case, so a spelling in
+  another case on a case-insensitive disk is the same place. The store must be an existing directory
+  (the main process creates none of the user's folders) that is pnpm's default `~/Library/pnpm/store`,
+  or lies strictly inside the app's own `PNPM_HOME`, or is a folder pnpm made: every entry a real (not
+  linked) `v<digits>` folder or a dotfile, one of them with a real `files` folder. `PNPM_HOME` counts
+  only when it is named `pnpm`, at least three levels deep, and neither home nor above it. And: no `.git` at or above
   it up to home; not inside a home dot-folder or `~/Library`, except `~/Library/pnpm` and the app's
   `PNPM_HOME` (which a Nix or XDG setup puts under `~/.local/share`); not holding home, `PNPM_HOME`, a
   settings file or a folder on `PATH`; at least three levels deep; and not overlapping a shared root or
@@ -419,9 +424,11 @@ programs or environments (`~/.cargo/bin`, `GOBIN`, pipx and poetry environments)
 - **Global installs** (`-g`, also in a cluster such as `-gS`, `--global` with or without a value,
   `--location global` in either form) keep the outside route with `proxyDeferred: 'global-install'`:
   they write the global prefix and its bin folder.
-- **Installs aimed outside the roots** (a `cd`, `pushd`, `-C` or `--dir` while the scan sees the call
-  reach a folder outside the roots and temp) keep the outside route with
-  `proxyDeferred: 'install-outside-roots'`, since inside they could only be denied and run again.
+- **pnpm aimed outside the roots:** a pnpm part whose `-C` or `--dir` (before or after the subcommand,
+  as two words, `=` or attached) names a folder outside the roots and temp, or one the scan cannot read,
+  keeps the outside route with `proxyDeferred: 'install-outside-roots'`, since inside it could only be
+  denied and run again. A `cd` or `pushd` to such a folder is not read: that install takes the inside
+  route, is denied there and runs again outside. The profile bounds it either way.
 - **No GitHub login.** An install part is never gh or git, so `githubLoginAllowed` (4.7) never hands
   the login to a call with one, including installs of git dependencies; a test pins it.
 - **What this grants:** a lifecycle script or `npx` package running inside can write the roots (as

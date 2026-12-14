@@ -1,3 +1,4 @@
+import { realpathSync } from 'node:fs';
 import { mkdir, mkdtemp, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -122,6 +123,13 @@ describe('chosenByCall: the call never picks what becomes writable', () => {
     expect(chosenByCall(command, partsOf(command))).toBe(true);
   });
 
+  it.each(['npm i "--prefix=/x"', 'npm i --"prefix"=/x', "npm i '--cache' /x foo"])(
+    'reads a quoted folder flag as bash hands it over: %s',
+    command => {
+      expect(chosenByCall(command, partsOf(command))).toBe(true);
+    }
+  );
+
   it.each(['pnpm --config.store-dir=/x install', 'npm --prefix /x install', 'pnpm --store-dir /x install'])(
     'sees a folder flag before the subcommand, which the scan drops from the part text: %s',
     words => {
@@ -178,6 +186,10 @@ describe('installDecision', () => {
     'npm i --location global tsx',
     'npm i -gS tsx',
     'pnpm add -g tsx',
+    "npm i '--global' foo",
+    'npm i "-g" foo',
+    'npm i "--location=global" foo',
+    'npm i -"g" foo',
   ])('keeps a global install outside: %s', command => {
     expect(installDecision(command, partsOf(command), context)).toEqual({
       kind: 'deferred',
@@ -215,7 +227,8 @@ describe('installsGlobally', () => {
 });
 
 describe('installCallFacts', () => {
-  const facts = (texts: string[], extra: Partial<ShellScan> = {}) => installCallFacts({ ...scanOf(texts), ...extra });
+  const facts = (texts: string[], extra: Partial<ShellScan> = {}) =>
+    installCallFacts({ ...scanOf(texts), ...extra }, '/w/app', ['/w/app'], ['/tmp']);
 
   it.each([
     [['npm config set cache /x', 'npm ci']],
@@ -233,13 +246,24 @@ describe('installCallFacts', () => {
     expect(facts(['npm config get cache', 'npm ci']).settingsWrite).toBe(false);
   });
 
-  it('counts a folder change or a manager folder option only when the call reaches outside the roots', () => {
-    expect(facts(['cd /other', 'pnpm install'], { directories: ['/other'] }).outsideRoots).toBe(true);
-    expect(facts(['pnpm -C ../other install'], { directories: ['/w/other'] }).outsideRoots).toBe(true);
-    expect(facts(['pnpm --dir=../other install'], { directories: ['/w/other'] }).outsideRoots).toBe(true);
-    expect(facts(['cd sub', 'pnpm install']).outsideRoots).toBe(false);
-    expect(facts(['pnpm install'], { directories: ['/etc'] }).outsideRoots).toBe(false);
+  it.each([
+    'pnpm -C ../other install',
+    'pnpm -C/opt/other install',
+    'pnpm --dir ../other install',
+    'pnpm --dir=/opt/other install',
+    'pnpm install -C ../other',
+    'pnpm install --dir /opt/other',
+    'pnpm -C "$DIR" install',
+  ])('counts a pnpm folder option outside the roots, before or after the subcommand: %s', text => {
+    expect(facts([text]).outsideRoots).toBe(true);
   });
+
+  it.each(['pnpm -C sub install', 'pnpm --dir=./sub install', 'pnpm install', 'pnpm -C /tmp/x install'])(
+    'does not count one inside the roots or temp: %s',
+    text => {
+      expect(facts([text]).outsideRoots).toBe(false);
+    }
+  );
 });
 
 describe('safeStore', () => {
@@ -267,6 +291,37 @@ describe('safeStore', () => {
     const plain = join(base, 'volumes', 'plain');
     await mkdir(plain, { recursive: true });
     expect(safeStore(plain, context)).toBeNull();
+  });
+
+  it('refuses a marker folder whose versioned folder is a link', async () => {
+    const real = await pnpmStoreAt(join(base, 'volumes', 'real'));
+    const linked = join(base, 'volumes', 'linked');
+    await mkdir(linked, { recursive: true });
+    await symlink(join(real, 'v10'), join(linked, 'v10'));
+    expect(safeStore(linked, context)).toBeNull();
+  });
+
+  it('refuses a marker folder that holds anything but versioned folders and dotfiles', async () => {
+    const store = await pnpmStoreAt(join(base, 'volumes', 'mixed'));
+    await mkdir(join(store, 'repo-a', '.git'), { recursive: true });
+    await mkdir(join(store, 'repo-b', '.git'), { recursive: true });
+    expect(safeStore(store, context)).toBeNull();
+    const dotted = await pnpmStoreAt(join(base, 'volumes', 'dotted'));
+    await writeFile(join(dotted, '.DS_Store'), '');
+    expect(safeStore(dotted, context)).toBe(dotted);
+  });
+
+  it.each([
+    ['home', () => home],
+    ['the root of the disk', () => '/'],
+    ['a temp folder', () => base],
+    ['~/.ssh', () => join(home, '.ssh')],
+    ['~/Library/LaunchAgents', () => join(home, 'Library', 'LaunchAgents')],
+    ['a folder not named pnpm', () => join(base, 'tools', 'npm')],
+  ])('ignores a PNPM_HOME that is %s, so a plain folder beneath it is refused', async (_label, pnpmHome) => {
+    const beneath = join(pnpmHome() === '/' ? base : pnpmHome(), 'beneath');
+    await mkdir(beneath, { recursive: true });
+    expect(safeStore(beneath, { ...context, env: { PNPM_HOME: pnpmHome() } })).toBeNull();
   });
 
   it('refuses a file', async () => {
@@ -333,6 +388,50 @@ describe('safeStore', () => {
 
   it('refuses a store too close to the root of the disk', () => {
     expect(safeStore('/private', context)).toBeNull();
+  });
+});
+
+/** The test folders sit on the host disk; macOS formats it case-insensitive by default. */
+const caseInsensitive = (() => {
+  try {
+    return realpathSync.native(tmpdir().toUpperCase()) !== '';
+  } catch {
+    return false;
+  }
+})();
+
+describe.skipIf(!caseInsensitive)('safeStore on a case-insensitive disk', () => {
+  const upper = (path: string, from: string) => from + path.slice(from.length).toUpperCase();
+
+  it.each([
+    ['~/LIBRARY/Caches/x', () => join(home, 'LIBRARY', 'Caches', 'x'), () => join(home, 'Library', 'Caches', 'x')],
+    [
+      '~/library/launchagents/y',
+      () => join(home, 'library', 'launchagents', 'y'),
+      () => join(home, 'Library', 'LaunchAgents', 'y'),
+    ],
+  ])('refuses %s, spelled in another case', async (_label, spelled, onDisk) => {
+    await pnpmStoreAt(onDisk());
+    expect(safeStore(spelled(), context)).toBeNull();
+  });
+
+  it('refuses a store in ~/Library when home is given in another case', async () => {
+    const store = await pnpmStoreAt(join(home, 'Library', 'Caches', 'z'));
+    expect(safeStore(store, { ...context, home: home.toUpperCase() })).toBeNull();
+  });
+
+  it('refuses a store inside a root spelled in another case', async () => {
+    const store = await pnpmStoreAt(join(project, 'vendor', 'store'));
+    expect(safeStore(upper(store, base), context)).toBeNull();
+    expect(safeStore(store, { ...context, roots: [upper(project, base)] })).toBeNull();
+  });
+
+  it('refuses the protected data folder named in upper case', async () => {
+    const data = join(home, 'Library', 'Application Support', 'b4m');
+    const store = await pnpmStoreAt(join(base, 'data', 'store'));
+    await mkdir(data, { recursive: true });
+    const guardedHere = { ...context, protectedPaths: [upper(join(base, 'data'), base)] };
+    expect(safeStore(store, guardedHere)).toBeNull();
   });
 });
 

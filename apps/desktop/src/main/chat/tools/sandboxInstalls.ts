@@ -1,6 +1,6 @@
-import { existsSync, readdirSync, realpathSync, statSync } from 'node:fs';
+import { existsSync, lstatSync, readdirSync, realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { dirname, join, relative, sep } from 'node:path';
+import { basename, dirname, join, relative, sep } from 'node:path';
 import { preparePrivateDirectory } from './nixTrust';
 import { isWithin } from './paths';
 import { protectedPlacePaths } from './sandbox';
@@ -40,7 +40,7 @@ export type InstallContext = {
 export type InstallCallFacts = {
   /** It changes manager settings: `npm config set` and kin, or a write to an `.npmrc` or `pnpm-workspace.yaml`. */
   settingsWrite: boolean;
-  /** It moves into, or points a manager at, a folder outside the roots (`cd`, `-C`, `--dir`). */
+  /** It points pnpm at a folder outside the roots and temp (`-C`, `--dir`); a `cd` is not read. */
   outsideRoots: boolean;
 };
 
@@ -99,10 +99,14 @@ export function chosenByCall(command: string, parts: readonly NpmFamilyPart[]): 
   return parts.some(part => part.args.some(arg => FOLDER_FLAG.test(arg)));
 }
 
+/**
+ * The real path as the disk spells it. The native call returns the on-disk case, so on a case-insensitive disk
+ * `~/LIBRARY/caches` and `~/Library/Caches` compare equal; the JavaScript one keeps the case it was given.
+ */
 function realOrNull(path: string | undefined): string | null {
   if (!path) return null;
   try {
-    return realpathSync(path);
+    return realpathSync.native(path);
   } catch {
     return null;
   }
@@ -116,15 +120,38 @@ function spellings(path: string): string[] {
 
 const overlaps = (a: string, b: string): boolean => isWithin(a, b) || isWithin(b, a);
 
-/** A folder pnpm itself made: it holds a versioned store folder (`v3`, `v10`) with its `files`. */
+/**
+ * A folder pnpm itself made: every entry is a real (not linked) versioned store folder (`v3`, `v10`) or a dotfile,
+ * and at least one holds a real `files` folder. So a folder holding anything else, repositories included, is not.
+ */
 function looksLikePnpmStore(directory: string): boolean {
   try {
-    return readdirSync(directory).some(
-      name => /^v\d+$/.test(name) && statSync(join(directory, name, 'files')).isDirectory()
-    );
+    const entries = readdirSync(directory);
+    const realFolder = (path: string) => lstatSync(path).isDirectory();
+    const versions = entries.filter(name => /^v\d+$/.test(name));
+    if (!entries.every(name => name.startsWith('.') || (/^v\d+$/.test(name) && realFolder(join(directory, name))))) {
+      return false;
+    }
+    return versions.some(name => {
+      try {
+        return realFolder(join(directory, name, 'files'));
+      } catch {
+        return false;
+      }
+    });
   } catch {
     return false;
   }
+}
+
+/**
+ * The app's `PNPM_HOME` as the disk spells it, when it looks like one: a real folder named `pnpm`, at least three
+ * levels deep, and neither home nor above it. Anything else is ignored, so a store beneath it gains nothing.
+ */
+function trustedPnpmHome(pnpmHome: string | undefined, home: string): string | null {
+  const real = realOrNull(pnpmHome);
+  if (!real || basename(real) !== 'pnpm' || real.split(sep).filter(Boolean).length < 3) return null;
+  return isWithin(real, home) ? null : real;
 }
 
 /** A `.git` at `directory` or any folder above it, up to home (or the root of the disk outside home). */
@@ -142,13 +169,16 @@ function gitAtOrAbove(directory: string, home: string): boolean {
  * holding home, `PNPM_HOME`, a settings file or a folder on `PATH`; and not overlapping a shared root or a protected
  * place.
  */
+/** Exported for sandboxRouting.ts `installCallFacts`: both spellings of a place. */
+export { spellings as placeSpellings };
+
 export function safeStore(store: string, context: InstallContext): string | null {
   const env = context.env ?? process.env;
   const home = realOrNull(context.home ?? homedir()) ?? context.home ?? homedir();
   const real = realOrNull(store);
-  if (!real || !statSync(real).isDirectory()) return null;
+  if (!real || !lstatSync(real).isDirectory()) return null;
   if (real.split(sep).filter(Boolean).length < 3) return null;
-  const pnpmHome = realOrNull(env.PNPM_HOME);
+  const pnpmHome = trustedPnpmHome(env.PNPM_HOME, home);
   const libraryPnpm = join(home, 'Library', 'pnpm');
   const inPnpmHome = pnpmHome !== null && real !== pnpmHome && isWithin(pnpmHome, real);
   const recognised = real === realOrNull(join(libraryPnpm, 'store')) || inPnpmHome || looksLikePnpmStore(real);
@@ -192,7 +222,10 @@ export function installDecision(
   if (!parts.some(part => part.manager === 'pnpm')) return { kind: 'inside', stores: [], pnpm: false };
   const path = pnpmStorePath(context.env, context.home);
   // Already writable, as before this step: nothing to grant.
-  if (context.roots.some(root => isWithin(root, path))) return { kind: 'inside', stores: [], pnpm: true };
+  const realPath = realOrNull(path) ?? path;
+  if (context.roots.flatMap(spellings).some(root => isWithin(root, realPath))) {
+    return { kind: 'inside', stores: [], pnpm: true };
+  }
   const store = safeStore(path, context);
   return store ? { kind: 'inside', stores: [store], pnpm: true } : { kind: 'deferred', reason: 'store-unsafe' };
 }
