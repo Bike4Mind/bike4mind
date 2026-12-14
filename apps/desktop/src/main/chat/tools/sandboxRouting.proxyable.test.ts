@@ -1,13 +1,19 @@
 import { describe, expect, it } from 'vitest';
 import {
   commandNetworkReason,
+  githubLoginAllowed,
+  githubLoginUse,
+  namesGhAuth,
   networkNeed,
   networkReason,
   nestingReason,
   packageStorePaths,
   proxyDeferral,
   proxyRouting,
+  rememberProxyRoute,
+  rememberSandboxPlan,
   sandboxPlanFor,
+  takeProxyRoute,
   type NetworkNeed,
 } from './sandboxRouting';
 import { scanNotFullyRead, scanShell, type ShellScan } from './shellScan';
@@ -44,8 +50,15 @@ const CORPUS: [string, boolean, NetworkNeed][] = [
   ['gh run view -R o/r 1 --log-failed', true, 'not-proxyable'],
   ['gh -R o/r pr view 1', true, 'proxyable'],
   ['git clone https://github.com/o/r.git', true, 'proxyable'],
-  ['git clone git@github.com:o/r.git', true, 'not-proxyable'],
-  ['git clone ssh://git@github.com/o/r.git', true, 'not-proxyable'],
+  // Rewritten to https for the call (design 4.5); without a GitHub login proxyDeferral keeps them outside.
+  ['git clone git@github.com:o/r.git', true, 'proxyable'],
+  ['git clone ssh://git@github.com/o/r.git', true, 'proxyable'],
+  ['git ls-remote git@github.com:o/r.git HEAD', true, 'proxyable'],
+  ['git clone git@gitlab.com:o/r.git', true, 'not-proxyable'],
+  ['git clone ssh://git@github.com:22/o/r.git', true, 'not-proxyable'],
+  ['git clone github.com:o/r.git', true, 'not-proxyable'],
+  ['git clone user@github.com:o/r.git', true, 'not-proxyable'],
+  ['git fetch https://github.com/o/r.git git@gitlab.com:o/r.git', true, 'not-proxyable'],
   ['git fetch origin', true, 'not-proxyable'],
   ['git push', true, 'not-proxyable'],
   ['git -C ../other pull', true, 'not-proxyable'],
@@ -190,8 +203,23 @@ describe('proxyRouting', () => {
 describe('proxyDeferral', () => {
   const home = '/Users/dev';
   const roots = ['/Users/dev/work/app'];
-  const deferral = (text: string, env: NodeJS.ProcessEnv = {}) =>
-    proxyDeferral(scanOf(text.split(' && ')), roots, env, home);
+  const deferral = (text: string, env: NodeJS.ProcessEnv = {}, github = false) =>
+    proxyDeferral(scanOf(text.split(' && ')), roots, { github }, env, home);
+
+  it.each([
+    ['gh pr list', 'gh-credentials', null],
+    ['gh api repos/o/r', 'gh-credentials', null],
+    ['curl https://x && gh pr view 1', 'gh-credentials', null],
+    ['git ls-remote git@github.com:o/r.git', 'gh-credentials', null],
+    ['git ls-remote https://github.com/o/r.git', null, null],
+    ['gh auth status', 'gh-credentials', 'gh-credentials'],
+    ['gh auth login', 'gh-credentials', 'gh-credentials'],
+    ['gh -R o/r auth token', 'gh-credentials', 'gh-credentials'],
+    ['gh pr view 1 && pnpm install', 'gh-credentials', 'store-outside-roots'],
+  ] as const)('%s -> %s without a GitHub login, %s with one', (text, without, withLogin) => {
+    expect(deferral(text)).toBe(without);
+    expect(deferral(text, {}, true)).toBe(withLogin);
+  });
 
   it.each([
     ['gh pr list', 'gh-credentials'],
@@ -240,7 +268,7 @@ describe('proxyDeferral', () => {
   it('lets an install through when its store resolves inside the roots', () => {
     expect(deferral('pnpm install', { npm_config_store_dir: '/Users/dev/work/app/.pnpm-store' })).toBeNull();
     expect(deferral('npm ci', { npm_config_cache: '/Users/dev/work/app/.npm' })).toBeNull();
-    expect(proxyDeferral(scanOf(['pnpm install']), ['/Users/dev'], {}, home)).toBeNull();
+    expect(proxyDeferral(scanOf(['pnpm install']), ['/Users/dev'], { github: false }, {}, home)).toBeNull();
     expect(deferral('pnpm install', { npm_config_store_dir: '/elsewhere/store' })).toBe('store-outside-roots');
     // pip needs its cache and its install target inside: a virtualenv in the project, never an unknown Python.
     const pipInside = { PIP_CACHE_DIR: '/Users/dev/work/app/.pip', VIRTUAL_ENV: '/Users/dev/work/app/.venv' };
@@ -265,5 +293,129 @@ describe('proxyDeferral', () => {
     expect(packageStorePaths('cargo', { CARGO_HOME: '/c' }, home)).toEqual(['/c']);
     expect(packageStorePaths('go', {}, home)).toEqual(['/Users/dev/go/pkg/mod', '/Users/dev/go/bin']);
     expect(packageStorePaths('go', { GOMODCACHE: '/m', GOBIN: '/b' }, home)).toEqual(['/m', '/b']);
+  });
+});
+
+describe('githubLoginUse', () => {
+  it.each([
+    ['gh pr list', 'required'],
+    ['curl https://x && gh api repos/o/r', 'required'],
+    ['git ls-remote git@github.com:o/r.git', 'required'],
+    ['git fetch ssh://git@github.com/o/r.git main', 'required'],
+    ['git ls-remote https://github.com/o/r.git', 'optional'],
+    ['git ls-remote https://GitHub.com/o/r.git', 'optional'],
+    ['cd sub && git fetch https://github.com/o/r.git main', 'optional'],
+    // An optional login goes only to git alone (by path is githubLoginAllowed's call).
+    ['git ls-remote https://github.com/o/r.git && ./build.sh', 'none'],
+    ['git fetch https://github.com/o/r.git && npm test', 'none'],
+    // A required call gets the login it has on its other route.
+    ['gh pr view 1 && npm test', 'required'],
+    ['git ls-remote https://gitlab.com/o/r.git', 'none'],
+    ['git ls-remote https://github.com.evil.test/o/r.git', 'none'],
+    ['git log https://github.com/o/r', 'none'],
+    ['curl https://api.github.com/x', 'none'],
+    ['wget https://github.com/o/r/archive/main.zip', 'none'],
+    ['npm i left-pad', 'none'],
+    ['git status', 'none'],
+  ] as const)('%s -> %s', (text, expected) => {
+    expect(githubLoginUse(scanOf(text.split(' && ')))).toBe(expected);
+  });
+});
+
+describe('the proxy route approval records for the run', () => {
+  const key = { sessionId: 's', callId: 'c', tool: 'bash_execute', cwd: '', command: 'gh pr list' };
+
+  it('carries whether the run gets the GitHub login, and is read once', () => {
+    rememberSandboxPlan(key, 'guard');
+    rememberProxyRoute(key, { github: true });
+    expect(takeProxyRoute(key)).toEqual({ github: true });
+    expect(takeProxyRoute(key)).toBeNull();
+  });
+
+  it('defaults to no login, and is dropped by a new plan for the same call', () => {
+    rememberProxyRoute(key);
+    rememberSandboxPlan(key, 'guard');
+    expect(takeProxyRoute(key)).toBeNull();
+    rememberProxyRoute(key);
+    expect(takeProxyRoute(key)).toEqual({ github: false });
+  });
+});
+
+describe('githubLoginAllowed', () => {
+  it.each([
+    ['gh pr list', true],
+    ['cd x && gh pr list', true],
+    ['git ls-remote git@github.com:o/r.git', true],
+    ['./gh pr list', false],
+    ['/abs/project/gh pr list', false],
+    ['node_modules/.bin/gh pr list', false],
+    ['./git ls-remote https://github.com/o/r.git', false],
+    ['PATH=$PWD:$PATH gh pr list', false],
+    ['gh() { echo x; }; gh pr list', false],
+    ['function gh { echo x; }; gh pr list', false],
+    ["alias gh='./x'; gh pr list", false],
+    ['gh api user && printenv GH_TOKEN', false],
+    ['gh api user && echo done', false],
+    ['gh pr list --json number && jq .', false],
+    ['gh api -f t=$GH_TOKEN user', false],
+    ['gh api -f t=${GITHUB_TOKEN} user', false],
+    ['gh api --hostname ghe.example.com user', false],
+    ['gh api --hostname=ghe.example.com user', false],
+    ['gh api --hostname github.com user', true],
+    ['GH_HOST=ghe.example.com gh pr list', false],
+    ["gh api user --jq 'env.GH_TOKEN'", false],
+    ["gh api user -q '$ENV'", false],
+    ["gh api user --jq '.login'", true],
+    ['gh myext list', false],
+    ['gh co 12', false],
+    ['gh extension exec myext', false],
+    ['gh config set editor vim', false],
+    ['gh alias set --shell hi x', false],
+    ['gh codespace ssh', false],
+    ['gh secret list', false],
+    ['gh repo clone o/r -- --template=/tmp/t', false],
+    ['gh -R o/r pr view 1', true],
+    ['gh release list', true],
+    ['git fetch origin', true],
+    ['git -C sub pull', true],
+    ['git push -u origin main', true],
+    ['git submodule update --init', true],
+    ['git submodule foreach x', false],
+    ['git rebase -x make main', false],
+    ['git bisect run make', false],
+    ['git difftool -x meld', false],
+    ['git filter-branch --tree-filter x', false],
+    ['git -c alias.x=y x', false],
+    ['git -calias.x=y fetch', false],
+    ['git --config-env=core.sshCommand=X fetch', false],
+    ['git --exec-path=/tmp fetch', false],
+    ['git fetch --upload-pack=/tmp/x', false],
+    ['git push --receive-pack=/tmp/x', false],
+    ['git push --exec=/tmp/x', false],
+    ['git clone -u /tmp/x https://github.com/o/r.git', false],
+    ['git clone -c core.sshCommand=x https://github.com/o/r.git', false],
+    ['git clone --template=/tmp/t https://github.com/o/r.git', false],
+    ['git status', false],
+    ['git --attr-source fetch bisect run x', false],
+    ['git --super-prefix fetch rebase main', false],
+    ['git --unknown fetch', false],
+    ['gh --unknown pr view', false],
+    ['git -C sub fetch', true],
+    ['git --no-pager fetch', true],
+    ['git -C', false],
+  ])('%s -> %s', (text, expected) => {
+    expect(githubLoginAllowed(scanOf(text.split(' && ')), text)).toBe(expected);
+  });
+});
+
+describe('namesGhAuth', () => {
+  it.each([
+    ['gh auth switch', true],
+    ['gh -R o/r auth login', true],
+    ['gh pr list && gh auth logout', true],
+    ['gh pr list', false],
+    ['echo gh auth', false],
+  ])('%s -> %s', (text, expected) => {
+    expect(namesGhAuth(scanOf(text.split(' && ')))).toBe(expected);
   });
 });

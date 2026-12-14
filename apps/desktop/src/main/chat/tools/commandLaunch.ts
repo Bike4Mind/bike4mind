@@ -8,6 +8,8 @@ import { protectedOnlyCommand, sandboxAvailable, sandboxCommand, type SandboxedC
 import type { SandboxNetworkLaunch } from './sandboxNetwork';
 
 export const COMMAND_ENV = 'B4M_DESKTOP_COMMAND';
+// Set on every command run inside the macOS sandbox; the Desktop test guard reads it.
+export const SANDBOX_ENV = 'B4M_DESKTOP_SANDBOX';
 
 /**
  * Git Bash's MSYS runtime re-parses the Windows command line, so the command travels in the environment and
@@ -168,7 +170,7 @@ export async function commandEnv(launch: SandboxedCommand, extra: NodeJS.Process
     // Their sockets are outside what the profile lets a command connect to; a tool that would try one is
     // told up front that there is none, rather than failing on the connect.
     env = Object.fromEntries(Object.entries(env).filter(([name]) => !SANDBOX_DROPPED_ENV.test(name)));
-    env.B4M_DESKTOP_SANDBOX = '1';
+    env[SANDBOX_ENV] = '1';
     // A shared turbo cache lies outside the writable folders: read hits from it, write nothing back.
     env.TURBO_CACHE ??= 'local:r';
   }

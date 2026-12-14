@@ -102,6 +102,16 @@ describe('HelpModal', () => {
     expect(screen.queryByText(/Welcome/)).toBeNull();
   });
 
+  it('names the dialog with its visible title', () => {
+    renderModal();
+
+    const dialog = screen.getByRole('dialog', { name: 'Help & Feedback' });
+    const labelledBy = dialog.getAttribute('aria-labelledby');
+
+    expect(labelledBy).toBeTruthy();
+    expect(document.getElementById(labelledBy as string)).toBe(screen.getByTestId('help-modal-title'));
+  });
+
   it('opens the Files Manager and closes the dialog from the files link', () => {
     renderModal();
 

@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { requireOutsideSandbox } from '../../../../vitest.sandboxGuard';
 import { hardFloor } from '../permissions/hardFloor';
 import { resolveSubject } from '../permissions/resolveSubject';
 import { compileRule, parseRule, PermissionRuleSet, type CompiledRule } from '../permissions/rules';
@@ -27,6 +28,7 @@ vi.mock('./userPath', async importOriginal => ({
 
 // A redirect tree-sitter hangs on a whole list, pipeline, group, subshell or loop is a write of the statement it feeds.
 describe('a redirect on a command list', () => {
+  beforeAll(requireOutsideSandbox);
   let base: string;
   let home: string;
   let proj: string;
@@ -69,7 +71,7 @@ describe('a redirect on a command list', () => {
 
   afterAll(async () => {
     vi.unstubAllEnvs();
-    await rm(base, { recursive: true, force: true });
+    if (base) await rm(base, { recursive: true, force: true });
   });
 
   const approval = async (command: string) => {

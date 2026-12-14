@@ -2,8 +2,9 @@ import { realpathSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { requireOutsideSandbox } from '../../../../vitest.sandboxGuard';
 import { sandboxedHome } from '../../../../vitest.tempRoot';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PathAccessDenied, physicalTarget, resolveWithinRoots, withRealPath } from './paths';
 import type { ToolContext } from './types';
 import { shellHome } from './shellScan';
@@ -909,6 +910,7 @@ describe('write tools', () => {
 
   // HOME is a temp folder of this run's own (vitest.setup.ts), never the real one.
   describe('the Claude Code folder', () => {
+    beforeAll(requireOutsideSandbox);
     let claude: string;
     let project: string;
 

@@ -484,7 +484,9 @@ const AgentForm: React.FC<AgentFormProps> = ({
         borderColor: theme => (theme.palette.mode === 'dark' ? 'transparent' : theme.palette.border.muted),
         backgroundColor: theme => theme.palette.background.surface2,
         borderRadius: '8px',
-        pb: { xs: 2, sm: 3 },
+        // A sticky child stops inside its scroll container's padding, so bottom padding here
+        // would leave a gap under the sticky footer.
+        pb: hasStickyFooter ? 0 : { xs: 2, sm: 3 },
         height: '100%',
         ...scrollbarStyles,
         '&::-webkit-scrollbar-track': {

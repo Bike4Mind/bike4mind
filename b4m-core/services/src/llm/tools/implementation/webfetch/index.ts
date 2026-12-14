@@ -274,6 +274,38 @@ export class ScrapeProviderUnreachableError extends BadGatewayError {
   }
 }
 
+// 4xx the provider passes through are a verdict on the target page (404, 410, 451, ...). The ones that
+// are ours stay server errors: 401/402/429 are our key, credits or rate limit, 400 and 403/408 have
+// their own handling. Keyed on the SDK's statusCode, never the message text.
+const NON_TARGET_CLIENT_STATUSES = new Set([400, 401, 402, 403, 408, 429]);
+
+function isTargetClientError(error: unknown): error is FirecrawlError {
+  return (
+    error instanceof FirecrawlError &&
+    error.statusCode >= 400 &&
+    error.statusCode < 500 &&
+    !NON_TARGET_CLIENT_STATUSES.has(error.statusCode)
+  );
+}
+
+/**
+ * The target page itself answered with a client error such as 404 or 410. A property of the URL, not a
+ * fault of ours: a 422 that /api/tools/web-fetch logs at warn instead of paging, and the web_fetch
+ * tool turns it into a hint. Never billed: it throws before any content is returned.
+ */
+export class TargetPageUnavailableError extends UnprocessableEntityError {
+  readonly targetStatusCode: number;
+
+  // `cause` is the FirecrawlError, typed as Error for the same reason as UnsupportedScrapeTargetError.
+  constructor(targetStatusCode: number, cause: Error) {
+    super(`The page can't be fetched: the site answered with HTTP ${targetStatusCode}. It may no longer exist.`);
+    this.name = 'TargetPageUnavailableError';
+    this.targetStatusCode = targetStatusCode;
+    this.expected = true;
+    this.cause = cause;
+  }
+}
+
 /** Scrape after a 1s wait for client-side rendering, retrying without the action where Firecrawl rejects actions. */
 async function scrapeAfterRenderWait(app: FirecrawlClient, url: string, params: FirecrawlScrapeParams) {
   try {
@@ -360,6 +392,7 @@ export async function firecrawlFetch(
     if (isUnsupportedFileTypeError(scrapeError)) throw new UnsupportedContentTypeError(scrapeError);
     if (isAllEnginesFailedError(scrapeError)) throw new UnreachableScrapeTargetError(scrapeError);
     if (isNoResponseError(scrapeError)) throw new ScrapeProviderUnreachableError(scrapeError);
+    if (isTargetClientError(scrapeError)) throw new TargetPageUnavailableError(scrapeError.statusCode, scrapeError);
     throw scrapeError;
   }
   const durationMs = Date.now() - startedAt;
@@ -474,6 +507,12 @@ const WEB_FETCH_UNREACHABLE_MSG =
   'The page could not be reached \u2014 the server may be down, unreachable, or blocking automated access. ' +
   'Try using web_search to find the information instead.';
 
+const WEB_FETCH_TARGET_UNAVAILABLE_PREFIX = 'The page could not be fetched: the site answered with HTTP ';
+
+const webFetchTargetUnavailableMessage = (statusCode: number) =>
+  `${WEB_FETCH_TARGET_UNAVAILABLE_PREFIX}${statusCode}. The page may have moved or no longer exist. ` +
+  'Try using web_search to find the information instead.';
+
 const WEB_FETCH_NO_CONTENT_MSG =
   'No readable content could be extracted from this page \u2014 it may be empty, need a login, or render ' +
   'its text in a way the scraper cannot read. Try web_search, or ask the user for another URL.';
@@ -492,7 +531,9 @@ const WEB_FETCH_FAILURE_MESSAGES = new Set([
 
 /** Scores the failures web_fetch reports as text; a fetched page is left to the default score. */
 export const validateWebFetchResult: ToolResultValidator = result =>
-  WEB_FETCH_FAILURE_MESSAGES.has(result) ? FAILED_RESULT_SCORE : undefined;
+  WEB_FETCH_FAILURE_MESSAGES.has(result) || result.startsWith(WEB_FETCH_TARGET_UNAVAILABLE_PREFIX)
+    ? FAILED_RESULT_SCORE
+    : undefined;
 
 export const webFetchTool: ToolDefinition = {
   name: 'web_fetch',
@@ -585,6 +626,15 @@ export const webFetchTool: ToolDefinition = {
           });
           await context.statusUpdate({}, 'WebFetch: unsupported file type');
           return WEB_FETCH_UNSUPPORTED_FILE_TYPE_MSG;
+        }
+
+        if (error instanceof TargetPageUnavailableError) {
+          context.logger.warn('WebFetch target page unavailable', {
+            url: params.url,
+            statusCode: error.targetStatusCode,
+          });
+          await context.statusUpdate({}, `WebFetch: page unavailable (HTTP ${error.targetStatusCode})`);
+          return webFetchTargetUnavailableMessage(error.targetStatusCode);
         }
 
         if (error instanceof ScrapeProviderUnreachableError) {
