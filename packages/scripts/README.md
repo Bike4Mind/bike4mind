@@ -257,8 +257,8 @@ pnpm --filter @bike4mind/scripts preview:seed-settings --pr 1234 --dry-run
 pnpm --filter @bike4mind/scripts preview:seed-settings --pr 1234
 ```
 
-- **Target:** `--pr <N>` or `--stage pr<N>`. Anything that is not exactly `pr<N>` (staging, production,
-  a typo) is refused before any network call.
+- **Target:** `--pr <N>`, `--stage pr<N>` or `--stage opti<N>`. Anything that is not exactly `pr<N>` or
+  `opti<N>` (staging, production, a typo) is refused before any network call.
 - **Write path:** the admin `PUT /api/settings/update` route, so each value is schema-validated,
   encrypted at rest, audited and cache-invalidated exactly as an admin save from the UI. It needs no
   `sst shell`, AWS session or database access.
