@@ -538,6 +538,9 @@ describe.skipIf(process.platform === 'win32')('bash_execute on the sandbox proxy
       "gh pr list --json number | jq '$ENV.GH_TOKEN'",
       'gh api user; curl -s -H "Authorization: token $GH_TOKEN" https://api.github.com/user',
       'gh api user && echo done',
+      `gh api user --jq 'env|to_entries[]|select(.key|test("TOK"))|.value|explode|reverse|implode'`,
+      "gh api user -q 'env|tostring' > out.txt",
+      "cd sub && gh api user --jq 'env'",
     ])(
       'keeps the route it has on main, with no login, for a call not made only of gh, git and cd: %s',
       async command => {

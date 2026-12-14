@@ -368,8 +368,8 @@ export function githubLoginAllowed(scan: ShellScan, script: string): boolean {
 
 const LOGIN_PROGRAMS = new Set(['gh', 'git', 'cd']);
 
-/** A token variable by name (`$GH_TOKEN`, `${GITHUB_TOKEN}`, `printenv GH_TOKEN`) or jq's `$ENV`. */
-const NAMES_TOKEN_VARIABLE = /\b(GH|GITHUB|GH_ENTERPRISE|GITHUB_ENTERPRISE)_TOKEN\b|\$ENV\b/;
+/** A token variable by name (`$GH_TOKEN`, `${GITHUB_TOKEN}`, `printenv GH_TOKEN`), or jq's `$ENV` or `env` (gh --jq). */
+const NAMES_TOKEN_VARIABLE = /\b(GH|GITHUB|GH_ENTERPRISE|GITHUB_ENTERPRISE)_TOKEN\b|\$ENV\b|\benv\b/;
 
 function namesOtherGhHost(args: readonly string[]): boolean {
   return args.some((arg, index) => {

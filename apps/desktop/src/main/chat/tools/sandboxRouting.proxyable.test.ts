@@ -363,6 +363,9 @@ describe('githubLoginAllowed', () => {
     ['gh api --hostname=ghe.example.com user', false],
     ['gh api --hostname github.com user', true],
     ['GH_HOST=ghe.example.com gh pr list', false],
+    ["gh api user --jq 'env.GH_TOKEN'", false],
+    ["gh api user -q '$ENV'", false],
+    ["gh api user --jq '.login'", true],
   ])('%s -> %s', (text, expected) => {
     expect(githubLoginAllowed(scanOf(text.split(' && ')), text)).toBe(expected);
   });

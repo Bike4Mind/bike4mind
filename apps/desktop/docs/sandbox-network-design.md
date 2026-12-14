@@ -265,7 +265,7 @@ can use. It is never set for a call that has an unread sub-command.
   it, so it gets the token only when it is git alone (beside `cd`).
 - The login goes only to a call made of gh, git and cd, each fully read and run by bare name, in a
   script that does not change program lookup (no `PATH=` or `GH_HOST=`, function or alias), names
-  no token variable (`GH_TOKEN`, `GITHUB_TOKEN`, jq's `$ENV`) and does not point gh at another
+  no token variable (`GH_TOKEN`, `GITHUB_TOKEN`, jq's `$ENV` or `env`, as in gh `--jq`) and does not point gh at another
   host with `--hostname`. Any other call keeps today's route.
 - With no token, a `required` call keeps the `gh-credentials` deferral, so it routes as before. An
   `optional` one still runs inside without the token, as in step 4. `gh auth` always keeps the
