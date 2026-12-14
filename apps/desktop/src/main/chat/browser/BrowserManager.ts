@@ -221,7 +221,6 @@ class ElectronPage implements BrowserPage {
     const contents = this.view.webContents;
     this.webContents = contents;
     this.contentsId = contents.id;
-    contents.setAudioMuted(true);
     // A popup would be a window nobody can see, so it becomes a tab. Only http and https: main's
     // loadURL is not bound by the rules that stop a web page opening file: itself.
     contents.setWindowOpenHandler(({ url, disposition }) => {
