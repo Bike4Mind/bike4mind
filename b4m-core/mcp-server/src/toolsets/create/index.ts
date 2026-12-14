@@ -1,0 +1,164 @@
+import {
+  ApiKeyScope,
+  IMAGE_JOB_PROMPT_MAX_CHARS,
+  SOUND_EFFECTS_MAX_INPUT_CHARS,
+  TTS_ABSOLUTE_MAX_INPUT_CHARS,
+} from '@bike4mind/common';
+import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
+import { z } from 'zod';
+import { WAIT_BUDGET_SECONDS, type ToolContext } from '../../context';
+import { isObjectId, objectIdSchema } from '../../ids';
+import { imageJob } from '../../jobs/imageJob';
+import { budgetSeconds, pollJobs } from '../../jobs/tools';
+import { inlineBudgetMs, settleInline, startRefusal } from '../../refusal';
+import { envelope, fail, ok, resourceLink } from '../../results';
+import { defineTool } from '../../tool';
+import type { OperationName } from '../../transport/operations';
+import { str, strOrNull } from '../http';
+
+const SCOPE = ApiKeyScope.AI_GENERATE;
+
+export const editImage = defineTool({
+  name: 'edit_image',
+  title: 'Edit an image',
+  description:
+    "Edits an image from the user's Files (file_id from list_files, scanned clean) as the prompt says, and saves the " +
+    "result to Files. Spends credits at the model's price; not charged if it fails. Pick a model that takes edits " +
+    'from list_public_models. Waits up to wait_seconds, then returns a job for wait_for_job.',
+  toolset: 'create',
+  scope: SCOPE,
+  annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+  inputSchema: {
+    file_id: objectIdSchema.describe('The image to edit.'),
+    prompt: z.string().trim().min(1).max(IMAGE_JOB_PROMPT_MAX_CHARS).describe('The change to make; sent as written.'),
+    model: z.string().min(1).max(200).describe('An image model id that supports edit mode.'),
+    mask_file_id: objectIdSchema.optional().describe('A mask image marking where to edit, on models that take one.'),
+    size: z.string().min(1).max(32).optional(),
+    wait_seconds: z.number().int().min(0).max(WAIT_BUDGET_SECONDS.stdio).default(20),
+  },
+  outputSchema: envelope(
+    z.object({
+      image_job_id: z.string(),
+      file_id: z.string().nullable().optional(),
+      url: z.string().optional().describe('Signed download URL, valid until expires_at.'),
+      expires_at: z.string().nullable().optional(),
+      content_type: z.string().nullable().optional(),
+    })
+  ),
+  async handler({ file_id, prompt, model, mask_file_id, size, wait_seconds }, ctx) {
+    const startedAt = Date.now();
+    const inputs = [
+      { role: 'edit_source', file_id },
+      ...(mask_file_id ? [{ role: 'mask', file_id: mask_file_id }] : []),
+    ];
+    const res = await ctx.transport.call('createImageJob', {
+      body: { model, mode: 'edit', prompt, inputs, ...(size ? { size } : {}) },
+    });
+    if (res.status !== 202 && res.status !== 200) return startRefusal(res, ctx, 'edit the image');
+    const id = (res.json as { data?: { id?: unknown }[] } | undefined)?.data?.[0]?.id;
+    if (!isObjectId(id)) return fail('The image job started but its id was not returned. Try again shortly.');
+    const [status] = await pollJobs(
+      [{ kind: imageJob, id }],
+      inlineBudgetMs(budgetSeconds(wait_seconds, ctx), startedAt),
+      ctx
+    );
+    const result = status.result as { url?: string; content_type?: string | null } | undefined;
+    const links = result?.url ? [resourceLink(result.url, 'edited image', result.content_type ?? undefined)] : [];
+    return settleInline(`image_job:${id}`, status, { image_job_id: id }, links);
+  },
+});
+
+const audioSchema = z.object({
+  saved: z.boolean().describe("Whether a copy was kept in the user's Files."),
+  file_id: z.string().nullable(),
+  url: z.string().nullable().describe('Where to fetch the audio: the saved copy, or a short-lived link.'),
+  content_type: z.string(),
+  provider: z.string().nullable(),
+  save_skipped_reason: z.string().nullable(),
+});
+
+/**
+ * Generated audio (generatedAudioDelivery.ts in apps/client, base64 JSON): the saved copy's URL, the oversized-audio
+ * link, or, with neither, the bytes as an MCP audio block so the paid-for result is never dropped.
+ */
+async function generateAudio(
+  ctx: ToolContext,
+  operation: Extract<OperationName, 'synthesizeSpeech' | 'generateSoundEffect'>,
+  body: Record<string, unknown>,
+  what: string
+): Promise<CallToolResult> {
+  const res = await ctx.transport.call(operation, { body: { ...body, encoding: 'base64' }, signal: ctx.signal });
+  if (res.status === 504) return fail(`Generating the ${what} took too long. Try a shorter text.`);
+  if (res.status !== 200) return startRefusal(res, ctx, `generate the ${what}`);
+  const out = (res.json ?? {}) as Record<string, unknown>;
+  const contentType = str(out.contentType) || 'audio/mpeg';
+  const url = strOrNull(out.fileUrl) ?? (out.delivery === 'url' ? strOrNull(out.url) : null);
+  const result = ok(
+    {
+      saved: out.saved === true,
+      file_id: strOrNull(out.fabFileId),
+      url,
+      content_type: contentType,
+      provider: strOrNull(out.provider),
+      save_skipped_reason: strOrNull(out.saveSkippedReason),
+    },
+    url ? [resourceLink(url, what, contentType)] : []
+  );
+  if (!url && typeof out.audio === 'string')
+    result.content.push({ type: 'audio', data: out.audio, mimeType: contentType });
+  return result;
+}
+
+export const textToSpeech = defineTool({
+  name: 'text_to_speech',
+  title: 'Text to speech',
+  description:
+    "Reads text aloud and saves the audio to the user's Files. Spends credits by length. provider, model and voice " +
+    'default per deployment; a provider without a usable key is swapped for another and provider says which ran.',
+  toolset: 'create',
+  scope: SCOPE,
+  annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+  inputSchema: {
+    text: z.string().min(1).max(TTS_ABSOLUTE_MAX_INPUT_CHARS),
+    provider: z.string().min(1).max(50).optional().describe('e.g. openai or elevenlabs.'),
+    model: z.string().min(1).max(200).optional(),
+    voice: z.string().min(1).max(200).optional(),
+    language_code: z
+      .string()
+      .regex(/^[a-z]{2}$/)
+      .optional()
+      .describe('ISO 639-1, e.g. en; pins the language on models that take it.'),
+  },
+  outputSchema: envelope(audioSchema),
+  handler: ({ text, provider, model, voice, language_code }, ctx) =>
+    generateAudio(
+      ctx,
+      'synthesizeSpeech',
+      { text, provider, model, voice, ...(language_code ? { languageCode: language_code } : {}) },
+      'speech'
+    ),
+});
+
+export const generateSoundEffect = defineTool({
+  name: 'generate_sound_effect',
+  title: 'Generate a sound effect',
+  description: "Generates a sound effect from a description and saves it to the user's Files. Spends credits.",
+  toolset: 'create',
+  scope: SCOPE,
+  annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+  inputSchema: {
+    text: z.string().min(1).max(SOUND_EFFECTS_MAX_INPUT_CHARS).describe('What it should sound like.'),
+    duration_seconds: z.number().min(0.5).max(30).optional(),
+    prompt_influence: z.number().min(0).max(1).optional().describe('How literally to follow the text.'),
+  },
+  outputSchema: envelope(audioSchema),
+  handler: ({ text, duration_seconds, prompt_influence }, ctx) =>
+    generateAudio(
+      ctx,
+      'generateSoundEffect',
+      { text, durationSeconds: duration_seconds, promptInfluence: prompt_influence },
+      'sound effect'
+    ),
+});
+
+export const createTools = [editImage, textToSpeech, generateSoundEffect];

@@ -1,10 +1,12 @@
 import { chatReplyJob } from './chatReply';
 import { confirmationJob } from './confirmation';
+import { functionCallJob } from './functionCall';
 import { imageJob } from './imageJob';
+import { researchRunJob } from './researchRun';
 import type { JobKind } from './types';
 
 export const JOB_KINDS: Readonly<Record<string, JobKind>> = Object.fromEntries(
-  [confirmationJob, imageJob, chatReplyJob].map(kind => [kind.kind, kind])
+  [confirmationJob, imageJob, chatReplyJob, functionCallJob, researchRunJob].map(kind => [kind.kind, kind])
 );
 
 export interface ParsedJob {

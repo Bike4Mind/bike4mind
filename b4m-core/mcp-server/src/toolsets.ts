@@ -14,13 +14,30 @@ export const TOOLSETS = {
     description:
       'Read and update your skills, and submit them as new Skill Market versions. Needs the skills:write scope.',
   },
+  create: {
+    description: 'Edit images, synthesize speech and generate sound effects. Spends credits; needs ai:generate.',
+  },
+  artifacts_write: { description: 'Create and update artifacts. Needs notebooks:write.' },
+  notebook_admin: { description: 'Create, rename and clone notebooks. Needs notebooks:write.' },
+  files: { description: 'List and read your files (files:read), and upload new ones (files:write).' },
+  projects: { description: 'List and read projects (projects:read), and create them (projects:write).' },
+  functions: { description: 'List and call your live functions. Needs functions:invoke.' },
+  research: {
+    description:
+      'Data lake research: read configs, runs, proposals and history (datalake:read); configure and run research, ' +
+      'decide proposals and undo changes (datalake:write). Runs spend credits.',
+  },
 } as const;
 
 export type ToolsetId = keyof typeof TOOLSETS;
 
 export const TOOLSET_IDS = Object.keys(TOOLSETS) as ToolsetId[];
 
-// `generate`, `chat` and `skills` are listed only to keys holding their scope, which a minter opts into.
+/**
+ * The toolsets a caller gets without `?toolsets=`. `generate`, `chat` and `skills` are listed only to keys holding
+ * their scope, which a minter opts into. The rest of TOOLSETS ({@link OPT_IN_TOOLSETS}) is enabled only when named
+ * or with `all`, so a default listing stays small.
+ */
 export const DEFAULT_TOOLSETS: readonly ToolsetId[] = [
   'about',
   'account',
@@ -32,6 +49,8 @@ export const DEFAULT_TOOLSETS: readonly ToolsetId[] = [
   'chat',
   'skills',
 ];
+
+export const OPT_IN_TOOLSETS: readonly ToolsetId[] = TOOLSET_IDS.filter(id => !DEFAULT_TOOLSETS.includes(id));
 
 /** Enabled regardless of what the caller asks for: a client that started a job must always be able to wait on it. */
 export const ALWAYS_ON_TOOLSETS: readonly ToolsetId[] = ['jobs'];

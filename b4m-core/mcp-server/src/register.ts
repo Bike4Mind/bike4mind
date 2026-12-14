@@ -14,6 +14,13 @@ import { generateTools } from './toolsets/generate';
 import { liveArtifactPrompts, liveArtifactResources, liveArtifactTools } from './toolsets/liveArtifacts';
 import { notebookPrompts, notebookResources, notebookTools } from './toolsets/notebooks';
 import { skillTools } from './toolsets/skills';
+import { artifactWriteTools } from './toolsets/artifactsWrite';
+import { createTools } from './toolsets/create';
+import { fileTools } from './toolsets/files';
+import { functionTools } from './toolsets/functions';
+import { notebookAdminTools } from './toolsets/notebookAdmin';
+import { projectTools } from './toolsets/projects';
+import { researchTools } from './toolsets/research';
 
 /** Every tool the package ships. Add a toolset's tools here. */
 export const ALL_TOOLS: readonly Tool[] = [
@@ -26,6 +33,13 @@ export const ALL_TOOLS: readonly Tool[] = [
   ...liveArtifactTools,
   ...notebookTools,
   ...skillTools,
+  ...artifactWriteTools,
+  ...createTools,
+  ...fileTools,
+  ...functionTools,
+  ...notebookAdminTools,
+  ...projectTools,
+  ...researchTools,
 ];
 export const ALL_RESOURCES: readonly Resource[] = [...liveArtifactResources, ...notebookResources];
 export const ALL_PROMPTS: readonly Prompt[] = [...liveArtifactPrompts, ...notebookPrompts];
