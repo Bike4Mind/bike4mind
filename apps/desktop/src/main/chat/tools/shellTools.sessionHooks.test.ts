@@ -300,21 +300,32 @@ const ruleSet = (texts: readonly string[]): PermissionRuleSet => {
   return new PermissionRuleSet(compiled, () => []);
 };
 
-/** A chat that answered "Allow in this chat" for exactly this call, and nothing else. */
-const standingGate = {
-  allowedPatterns: () => [],
-  isStanding: () => ({}),
-  coversCommands: () => false,
+/** A chat that answered "Allow in this chat" for exactly the call keyed `answered`, and nothing else. */
+/** A chat that answered "Allow commands like this" for every command of the call, and gave no exact answer. */
+const patternGate = {
+  // Allowed over every reason the card gave for the command.
+  allowedPatterns: () => [{ pattern: 'git pull', askedOver: { has: () => true } }],
+  isStanding: () => null,
+  coversCommands: () => true,
   coversShape: () => false,
   uncoveredDirectories: (_: string, directories: readonly string[]) => [...directories],
 } as unknown as ApprovalGate;
+
+const standingGate = (answered: string): ApprovalGate =>
+  ({
+    allowedPatterns: () => [],
+    isStanding: (_session: string, key: string) => (key === answered ? {} : null),
+    coversCommands: () => false,
+    coversShape: () => false,
+    uncoveredDirectories: (_: string, directories: readonly string[]) => [...directories],
+  }) as unknown as ApprovalGate;
 
 async function decided(
   command: string,
   fixture: Fixture,
   profile: Profile,
   mode: ChatApprovalMode,
-  answers: { rules?: readonly string[]; standing?: boolean } = {}
+  answers: { rules?: readonly string[]; standing?: string; pattern?: true } = {}
 ): Promise<{ verdict: string; codes: readonly string[]; prompt: ApprovalPrompt }> {
   const context = contextFor(fixture, profile);
   const prompt = await shellApproval('bash_execute', { command }, context);
@@ -329,7 +340,7 @@ async function decided(
     command,
     mode,
     looping: false,
-    ...(answers.standing ? { gate: standingGate } : {}),
+    ...(answers.standing ? { gate: standingGate(answers.standing) } : answers.pattern ? { gate: patternGate } : {}),
     sessionId: sessionOf(fixture),
   });
   return { verdict: decision.verdict, codes: prompt.reasonCodes ?? [], prompt };
@@ -427,21 +438,35 @@ describe('git over hooks this session wrote, outside the full sandbox', () => {
   });
 
   it('lets an exact answer cover the call until a hook is rewritten', async () => {
-    const first = await decided('git pull', 'custom', 'full', 'auto', { standing: true });
-    expect(first.verdict).toBe('allow');
-    const again = await decided('git pull', 'custom', 'full', 'auto');
-    expect(again.prompt.key).toBe(first.prompt.key);
-    expect(again.verdict).toBe('ask');
+    const unanswered = await decided('git pull', 'custom', 'full', 'auto');
+    expect(unanswered.verdict).toBe('ask');
+    const answer = unanswered.prompt.chatKey ?? unanswered.prompt.key;
+    const answered = await decided('git pull', 'custom', 'full', 'auto', { standing: answer });
+    expect(answered.verdict).toBe('allow');
     await recordSessionWrite(session('custom'), join(repos.custom, 'tools', 'githooks', 'pre-push'));
-    const rewritten = await decided('git pull', 'custom', 'full', 'auto');
-    expect(rewritten.prompt.key).not.toBe(first.prompt.key);
+    const rewritten = await decided('git pull', 'custom', 'full', 'auto', { standing: answer });
+    expect(rewritten.codes).toContain(STOP);
     expect(rewritten.verdict).toBe('ask');
   });
 
+  it('is not covered by a pattern answer for its commands', async () => {
+    for (const mode of ['ask', 'auto'] as const) {
+      const decision = await decided('git pull', 'rules', 'full', mode, { pattern: true });
+      expect(decision.codes, mode).toContain(STOP);
+      expect(decision.verdict, mode).toBe('ask');
+    }
+    // The same answer covers the call where the session set nothing up.
+    expect((await decided('git pull', 'none', 'full', 'ask', { pattern: true })).verdict).toBe('allow');
+  });
+
   it.each([['Bash(git:*)'], ['Bash(git pull:*)'], ['Bash(*)']])('is not covered by the allow rule %s', async rule => {
-    const auto = await decided('git pull', 'rules', 'full', 'auto', { rules: [rule] });
-    expect(auto.codes).toContain(STOP);
-    expect(auto.verdict).toBe('ask');
+    for (const mode of ['ask', 'auto'] as const) {
+      const decision = await decided('git pull', 'rules', 'full', mode, { rules: [rule] });
+      expect(decision.codes, mode).toContain(STOP);
+      expect(decision.verdict, mode).toBe('ask');
+    }
+    // The same rule covers the call where the session set nothing up.
+    expect((await decided('git pull', 'none', 'full', 'ask', { rules: [rule] })).verdict).toBe('allow');
   });
 });
 
