@@ -4792,7 +4792,7 @@ describe('ChatCompletionProcess', () => {
 
         await service.process({ body: base, logger: mockLogger });
         expect(mockedFetchAndProcessPreviousMessages.mock.calls.at(-1)?.[2]).toEqual(
-          expect.objectContaining({ currentQuestId: startQuestParams.questId })
+          expect.objectContaining({ currentQuest: { id: startQuestParams.questId, timestamp: mockQuest.timestamp } })
         );
       });
 
