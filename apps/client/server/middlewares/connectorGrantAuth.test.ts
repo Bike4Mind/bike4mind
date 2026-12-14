@@ -3,6 +3,7 @@ import type { Request } from 'express';
 
 const h = vi.hoisted(() => ({
   resolve: vi.fn(),
+  touchLastUsed: vi.fn(async () => undefined),
   resolveApiKeyAccessTier: vi.fn(async (): Promise<'full' | 'nonSpending' | 'none'> => 'full'),
   resolveUntrustedKeyLimits: vi.fn(async (_u: unknown, key: { rateLimit: unknown }) => ({
     rateLimit: key.rateLimit,
@@ -22,6 +23,9 @@ vi.mock('@bike4mind/server-utils/utils/apiKeyTrust', () => ({
   resolveUntrustedKeyLimits: h.resolveUntrustedKeyLimits,
 }));
 vi.mock('@bike4mind/server-utils/auth/assertAccountStateUsable', () => ({ assertAccountStateUsable: vi.fn() }));
+vi.mock('@bike4mind/database/models/auth/OAuthGrantModel', () => ({
+  oauthGrantRepository: { touchLastUsed: h.touchLastUsed },
+}));
 vi.mock('@bike4mind/server-utils/auth/ability', () => ({ default: () => ({ can: () => true }) }));
 
 import { ApiKeyScope, ForbiddenError, MCP_CONNECTOR_RATE_LIMIT, UnauthorizedError } from '@bike4mind/common';
@@ -36,6 +40,7 @@ const grant = () => ({
   familyId: 'fam1',
   grantId: '64b000000000000000000001',
   grantCreatedAt: new Date(0),
+  exposureCeiling: 'private',
 });
 
 const request = (authorization?: string) =>
@@ -97,6 +102,7 @@ describe('connectorGrantAuth', () => {
         scopes: grant().scopes,
         explicitScopeOnly: true,
         exposureCeiling: 'private',
+        credentialKind: 'connector',
         billingOwnerType: 'User',
         rateLimit: { requestsPerMinute: 240, requestsPerDay: 5000 },
       })
@@ -105,6 +111,48 @@ describe('connectorGrantAuth', () => {
     expect(req.apiKeyInfo).not.toHaveProperty('organizationId');
     // A connector never holds the admin scope, so an admin's grant acts as an ordinary user.
     expect((req.user as { isAdmin?: boolean }).isAdmin).toBe(false);
+  });
+
+  it("applies the grant's exposure ceiling", async () => {
+    (h.resolve as Mock).mockResolvedValue({ ok: true, grant: { ...grant(), exposureCeiling: 'public' } });
+    const req = request(`Bearer ${TOKEN}`);
+    await run(connectorGrantAuth({ requiredScopes: [ApiKeyScope.ME_READ], acceptConnectorTokens: true }), req);
+    expect(req.apiKeyInfo?.exposureCeiling).toBe('public');
+  });
+
+  it('caps the ceiling at private for an account without paid standing', async () => {
+    (h.resolveApiKeyAccessTier as Mock).mockResolvedValue('nonSpending');
+    (h.resolve as Mock).mockResolvedValue({ ok: true, grant: { ...grant(), exposureCeiling: 'public' } });
+    const req = request(`Bearer ${TOKEN}`);
+    await run(connectorGrantAuth({ requiredScopes: [ApiKeyScope.ME_READ], acceptConnectorTokens: true }), req);
+    expect(req.apiKeyInfo?.exposureCeiling).toBe('private');
+  });
+
+  it('records grant use on the MCP request but not on the routes it dispatches', async () => {
+    await run(
+      connectorGrantAuth({ requiredScopes: [ApiKeyScope.ME_READ], acceptConnectorTokens: true }),
+      request(`Bearer ${TOKEN}`)
+    );
+    expect(h.touchLastUsed).toHaveBeenCalledWith(grant().grantId);
+
+    h.touchLastUsed.mockClear();
+    const dispatched = request(`Bearer ${TOKEN}`);
+    markInProcessDispatch(dispatched);
+    await run(connectorGrantAuth({ requiredScopes: [ApiKeyScope.READ_NOTEBOOKS] }), dispatched);
+    expect(h.touchLastUsed).not.toHaveBeenCalled();
+  });
+
+  it('still admits the request when recording use fails', async () => {
+    h.touchLastUsed.mockRejectedValueOnce(new Error('write failed'));
+    const req = request(`Bearer ${TOKEN}`);
+    const result = await run(
+      connectorGrantAuth({ requiredScopes: [ApiKeyScope.ME_READ], acceptConnectorTokens: true }),
+      req
+    );
+    expect(result).toEqual({ nexted: true });
+    await vi.waitFor(() =>
+      expect(req.logger.warn).toHaveBeenCalledWith('Failed to record connector grant use', expect.anything())
+    );
   });
 
   it('admits a grant only on a route naming a scope it holds', async () => {

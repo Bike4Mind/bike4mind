@@ -1,13 +1,17 @@
 /**
  * The MCP connector branch of POST /api/oauth/code (pages/api/oauth/code.ts), called by the /oauth/authorize page for
- * a signed-in user. A connector always needs a consent covering its scopes before a code is minted, must use PKCE,
- * and must name the MCP endpoint as its RFC 8707 resource; the code is bound to that resource.
+ * a signed-in user. A connector is shown the consent screen on every authorization, even when a saved grant covers its
+ * scopes, must use PKCE, and must name the MCP endpoint as its RFC 8707 resource; the code is bound to that resource.
+ * The consent stores the exposure ceiling the user picked, which connectorGrantAuth enforces on every request.
  */
 import type { Response } from 'express';
 import {
+  API_KEY_EXPOSURE_CEILINGS,
   ApiKeyScope,
   CreditHolderType,
+  type ApiKeyExposureCeiling,
   MCP_API_KEY_SCOPES,
+  MCP_CONNECTOR_GRANT_SOURCE,
   MCP_OPT_IN_API_KEY_SCOPES,
   isMcpConnectorRequestableScope,
 } from '@bike4mind/common';
@@ -19,29 +23,21 @@ import {
   type ApiKeyAccessUser,
 } from '@bike4mind/server-utils/utils/apiKeyAccessGate';
 import {
+  PAID_EXPOSURE_CEILING_MESSAGE,
   apiKeyUpgradeUrl,
   narrowKeyToNonSpending,
   paidScopesRefusal,
 } from '@bike4mind/server-utils/utils/apiKeyNonSpendingScopes';
-import { decideConsent } from '@server/auth/oauthConsent';
 import { generateAuthCode } from '@server/auth/oauthServer';
-import {
-  ClientMetadataError,
-  isLoopbackRedirect,
-  redirectUriMatches,
-  resolveClientMetadataDocument,
-} from './clientMetadataDocument';
-import { mcpResourceUrl, oauthIssuer } from './resource';
+import { ClientMetadataError, redirectUriMatches, resolveClientMetadataDocument } from './clientMetadataDocument';
+import { connectorClientHost, mcpResourceUrl, oauthIssuer } from './resource';
 
 type LogError = (error: string, status: number) => void;
 
 /** A connector as the authorize step sees it, from a metadata document or a registration row. */
 export type ConnectorClient = { clientId: string; name: string; redirectUris: readonly string[] };
 
-/** The grant `source` a connector consent is recorded under. */
 const OFFLINE_ACCESS_SCOPE = 'offline_access';
-
-export const MCP_CONNECTOR_GRANT_SOURCE = 'mcp-connector';
 
 /** Scopes granted when a connector asks for none: the MCP key preset without its opt-in scopes. */
 export const MCP_CONNECTOR_DEFAULT_SCOPES: readonly ApiKeyScope[] = MCP_API_KEY_SCOPES.filter(
@@ -66,15 +62,6 @@ export async function resolveDocumentClient(
   }
 }
 
-/** The consent screen shows the host the client_id lives on, since a metadata document names itself. */
-const consentName = (client: ConnectorClient): string => {
-  try {
-    return `${client.name} (${new URL(client.clientId).host})`;
-  } catch {
-    return client.name;
-  }
-};
-
 export async function authorizeConnector(
   res: Response,
   params: {
@@ -87,11 +74,11 @@ export async function authorizeConnector(
     resource?: string;
     codeChallenge?: string;
     consent?: boolean;
-    forceConsent: boolean;
+    exposureCeiling?: ApiKeyExposureCeiling;
   },
   logError: LogError
 ) {
-  const { userId, client, redirectUri, resource, codeChallenge, consent, forceConsent } = params;
+  const { userId, client, redirectUri, resource, codeChallenge, consent } = params;
   const iss = oauthIssuer();
 
   if (resource !== mcpResourceUrl()) {
@@ -155,26 +142,44 @@ export async function authorizeConnector(
     }
   }
 
-  const grant = await oauthGrantRepository.findGrant(userId, client.clientId);
-  const decision = decideConsent({
-    isRelyingParty: true,
-    requestedScopes: scopes,
-    grantedScopes: grant?.scopes ?? null,
-    consentGiven: consent === true,
-    // Any local app can listen on a loopback redirect, so a remembered consent never makes one silent (RFC 8252 8.6).
-    forceConsent: forceConsent || isLoopbackRedirect(redirectUri),
-  });
-  if (decision === 'consent_required') {
-    return res.json({ consent_required: true, client_name: consentName(client), scopes, iss });
-  }
-  if (consent === true) {
-    await oauthGrantRepository.upsertGrant({
-      userId,
-      clientId: client.clientId,
+  // A non-spending account may publish privately only, as assertApiKeyMintAllowed holds for an MCP key.
+  const ceilingOptions: readonly ApiKeyExposureCeiling[] =
+    accessTier === 'nonSpending' ? ['private'] : API_KEY_EXPOSURE_CEILINGS;
+
+  // Connectors always prompt: the user sees which client asks and what it gets, even with a saved grant.
+  if (consent !== true) {
+    const grant = await oauthGrantRepository.findGrant(userId, client.clientId);
+    return res.json({
+      consent_required: true,
+      client_name: client.name,
+      client_host: connectorClientHost(client.clientId),
       scopes,
-      source: MCP_CONNECTOR_GRANT_SOURCE,
+      granted_scopes: grant?.scopes ?? [],
+      exposure_ceiling: grant?.exposureCeiling ?? 'private',
+      ceiling_options: ceilingOptions,
+      iss,
     });
   }
+
+  const requestedCeiling = params.exposureCeiling ?? 'private';
+  if (!ceilingOptions.includes(requestedCeiling)) {
+    logError(SUBSCRIPTION_REQUIRED_ERROR, 403);
+    return res.status(403).json({
+      error: SUBSCRIPTION_REQUIRED_ERROR,
+      error_description: PAID_EXPOSURE_CEILING_MESSAGE,
+      upgrade_url: apiKeyUpgradeUrl(),
+      iss,
+    });
+  }
+  // The grant keeps scopes from earlier consents, so the ceiling acts whenever the widened grant can publish.
+  await oauthGrantRepository.upsertGrant({
+    userId,
+    clientId: client.clientId,
+    scopes,
+    source: MCP_CONNECTOR_GRANT_SOURCE,
+    exposureCeiling: requestedCeiling,
+    clientName: client.name,
+  });
 
   const code = await generateAuthCode({
     clientId: client.clientId,

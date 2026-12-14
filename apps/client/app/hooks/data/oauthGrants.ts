@@ -1,9 +1,18 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import type { ApiKeyExposureCeiling } from '@bike4mind/common';
 import { api } from '@client/app/contexts/ApiContext';
 
 export interface OAuthGrant {
   clientId: string;
   clientName: string;
+  /** 'connector' for an MCP connector (listed under Connected apps); 'app' for any other OAuth client. */
+  kind: 'connector' | 'app';
+  /** A connector's client_id host, or null. */
+  clientHost: string | null;
+  /** A connector's publish and share ceiling; null for other apps. */
+  exposureCeiling: ApiKeyExposureCeiling | null;
+  /** Last request through the grant (to five minutes); null when never used or not tracked. */
+  lastUsedAt: string | null;
   scopes: string[];
   approvedAt: string;
   /** Monthly credit cap on what this app may spend; null = no cap. */

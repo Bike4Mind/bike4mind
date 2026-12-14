@@ -61,11 +61,6 @@ export function isClientMetadataDocumentUrl(clientId: string): boolean {
 
 const isLoopbackHttp = (url: URL) => url.protocol === 'http:' && LOOPBACK_HOSTNAMES.has(url.hostname);
 
-export const isLoopbackRedirect = (redirectUri: string): boolean => {
-  const url = parseUrl(redirectUri);
-  return !!url && isLoopbackHttp(url);
-};
-
 /** A registered redirect URI must be https on the client_id's own origin, or http on a loopback host. */
 function isAllowedRegisteredRedirect(redirectUri: string, clientIdUrl: URL): boolean {
   if (/\s/.test(redirectUri) || redirectUri.includes('#')) return false;
