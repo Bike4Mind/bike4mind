@@ -224,6 +224,10 @@ const api: DesktopApi = {
       return () => ipcRenderer.removeListener(IPC_CHANNELS.updateStateChanged, handler);
     },
   },
+  whatsNew: {
+    getLaunchInfo: () => ipcRenderer.invoke(IPC_CHANNELS.whatsNewGetLaunchInfo),
+    markSeen: (version: string) => ipcRenderer.invoke(IPC_CHANNELS.whatsNewMarkSeen, version),
+  },
   models: {
     getStatus: (serverId?: string) => ipcRenderer.invoke(IPC_CHANNELS.modelsGetStatus, serverId),
     listInstalled: (serverId?: string) => ipcRenderer.invoke(IPC_CHANNELS.modelsListInstalled, serverId),

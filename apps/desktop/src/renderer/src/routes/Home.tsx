@@ -11,7 +11,7 @@ import { SignInCard } from '../auth/SignInCard';
 import { LocalRailAccount, SignedInRailAccount } from '../auth/RailAccount';
 import { useAuthState } from '../auth/useAuthState';
 import { ChatShell } from '../chat/ChatShell';
-import { AppUpdateNotice } from '../chat/UpdateNotice';
+import { AppNotices } from '../chat/AppNotices';
 import { useAppUpdate } from '../chat/useAppUpdate';
 import { isLocalChatActive, setLocalChatActive, showsShell } from './localChatMode';
 import type { LaunchRequest } from '../chat/rail/launchPlace';
@@ -66,7 +66,7 @@ export function Home({ launch = {} }: { launch?: LaunchRequest } = {}) {
           key={chatScope.current}
           auth={state}
           launch={launchScope.current === null || launchScope.current === chatScope.current ? launchRequest : undefined}
-          updateNotice={<AppUpdateNotice controller={update} contained />}
+          updateNotice={<AppNotices controller={update} contained />}
           onOpenModelServers={() =>
             void navigate({ to: '/settings', search: { section: 'models', setting: 'model-servers' } })
           }
@@ -120,7 +120,7 @@ export function Home({ launch = {} }: { launch?: LaunchRequest } = {}) {
           </Button>
         )}
       </Card>
-      <AppUpdateNotice controller={update} />
+      <AppNotices controller={update} />
     </Box>
   );
 }

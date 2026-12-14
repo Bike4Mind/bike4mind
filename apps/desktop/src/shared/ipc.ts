@@ -130,6 +130,7 @@ import type {
   TerminalsChangedEvent,
 } from './terminal';
 import type { UpdateInstallResult, UpdateState } from './update';
+import type { WhatsNewLaunchInfo } from './whatsNewNotes';
 import type {
   CuratedCheckResult,
   CuratedList,
@@ -441,6 +442,10 @@ export const IPC_CHANNELS = {
   updateInstall: 'update:install',
   /** main -> renderer push; a check, a download or an install offer changed state. */
   updateStateChanged: 'update:state-changed',
+  /** This launch's current, previous and seen versions, for the What's new card and section. */
+  whatsNewGetLaunchInfo: 'whatsnew:get-launch-info',
+  /** Record that the after-update card for this version was dismissed or opened. */
+  whatsNewMarkSeen: 'whatsnew:mark-seen',
   modelsGetStatus: 'models:get-status',
   modelsListInstalled: 'models:list-installed',
   modelsSearch: 'models:search',
@@ -924,6 +929,10 @@ export interface DesktopApi {
      */
     install(force: boolean): Promise<UpdateInstallResult>;
     onStateChanged(listener: (state: UpdateState) => void): () => void;
+  };
+  whatsNew: {
+    getLaunchInfo(): Promise<WhatsNewLaunchInfo>;
+    markSeen(version: string): Promise<void>;
   };
   /** The Models screen. `serverId` picks a saved model server; omitted means this computer. */
   models: {
