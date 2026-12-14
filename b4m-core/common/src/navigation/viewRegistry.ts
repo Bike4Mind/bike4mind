@@ -1453,11 +1453,6 @@ function isExecutableWorkspaceAction(workspaceId: string, target: string): boole
   );
 }
 
-/** Whether `view` passes registerContributedViews' field rules against `surfaces` (caps aside). */
-export function isAcceptableContributedView(view: unknown, surfaces: WorkspaceSurfaceTable): boolean {
-  return contributedViewKind(view, surfaces) !== null;
-}
-
 /**
  * Adds contributed views. Never replaces an existing view. `surfaces` is the registered workspace
  * table; a workspace view whose surface is not in it is rejected, so core's default table (main list
