@@ -165,8 +165,10 @@ function valueOf(object: string | null | undefined, key: string): string | null 
 }
 
 const hasNat = (component: SstComponent) => component.kind === 'Vpc' && valueOf(component.options, 'nat') !== null;
+// `public` is SST's deprecated alias for `loadBalancer` (service.ts normalizeLoadBalancer).
 const hasLoadBalancer = (component: SstComponent) =>
-  component.kind === 'Service' && valueOf(component.options, 'loadBalancer') !== null;
+  component.kind === 'Service' &&
+  (valueOf(component.options, 'loadBalancer') ?? valueOf(component.options, 'public')) !== null;
 const transformOf = (component: SstComponent, key: string) =>
   valueOf(valueOf(component.options, 'transform'), key) ?? '';
 
@@ -264,6 +266,7 @@ describe('scanSource', () => {
     ["new sst.aws.Task('T', { cluster, public: true })"],
     ["cluster.addTask('T', { public: true })"],
     ["cluster.addService('S', { loadBalancer: { public: true } })"],
+    ["new sst.aws.Service('S', { cluster, public: { ports: [{ listen: '80/http' }] } })"],
     ["new sst.aws.Alb('A', { vpc })"],
     ["new sst.aws.Vpc.v1('V', { az: 1 })"],
     ["new sst.aws.Cluster.v1('C', { vpc })"],
