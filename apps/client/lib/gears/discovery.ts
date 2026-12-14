@@ -59,7 +59,7 @@ export const DISCOVERY_SKIPPED_PATHS: readonly string[] = ['/admin', '/gears', '
 
 let skippedThisLoad = false;
 
-/** A deep link that opens its own prompt gets no promo stacked after it. Covers this page load only. */
+/** A deep link that opens its own prompt gets no gears promo or What's New stacked after it. This page load only. */
 export function skipDiscoveryThisLoad(): void {
   skippedThisLoad = true;
 }

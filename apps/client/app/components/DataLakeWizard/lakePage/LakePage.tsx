@@ -70,6 +70,7 @@ export default function LakePage({
   ]);
 
   useEffect(() => {
+    // The digest prompt gets neither the gears promo nor What's New stacked after it this load.
     if (digest === 'on') skipDiscoveryThisLoad();
   }, [digest]);
 

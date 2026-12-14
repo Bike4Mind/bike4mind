@@ -4,6 +4,7 @@ import { act, cleanup, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import ModalManager from './ModalManager';
 import { releaseNoteToModal } from './releaseNoteSlides';
+import { resetDiscoverySkipForTests, skipDiscoveryThisLoad } from '@client/lib/gears/discovery';
 import { markGearsDiscoveryShown, resetWhatsNewShownForTests } from './whatsNewSession';
 import {
   markFirstSignupSession,
@@ -97,6 +98,16 @@ describe('ModalManager whats-new auto-trigger', () => {
     markGearsDiscoveryShown();
     render(<ModalManager />);
     expect(mocks.triggerModalByTag).not.toHaveBeenCalled();
+  });
+
+  describe('on a load that skips discovery', () => {
+    afterEach(() => resetDiscoverySkipForTests());
+
+    it('does not auto-trigger after skipDiscoveryThisLoad', () => {
+      skipDiscoveryThisLoad();
+      render(<ModalManager />);
+      expect(mocks.triggerModalByTag).not.toHaveBeenCalled();
+    });
   });
 
   it('does not auto-trigger during a first signup session', () => {
