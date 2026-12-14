@@ -20,14 +20,21 @@ export async function launchCommand(
   roots: readonly string[],
   protectedPaths: readonly string[],
   cwd: string,
-  options: { sandboxed?: boolean; guarded?: boolean; engineState?: boolean; network?: SandboxNetworkLaunch } = {}
+  options: {
+    sandboxed?: boolean;
+    guarded?: boolean;
+    engineState?: boolean;
+    network?: SandboxNetworkLaunch;
+    /** A call of `nix shell|develop|run` (sandboxRouting.ts `nixDaemonCall`): the full profile may reach the Nix daemon. */
+    nixDaemon?: boolean;
+  } = {}
 ): Promise<SandboxedCommand> {
   // Decided before approval by sandboxRouting.ts, which never picks the sandbox for a WSL folder or off macOS.
   if (options.sandboxed) {
     if (!sandboxAvailable()) {
       throw new Error('This command was approved to run in the macOS sandbox, which is unavailable on this machine.');
     }
-    return sandboxCommand(command, roots, protectedPaths, options.network);
+    return sandboxCommand(command, roots, protectedPaths, options.network, options.nixDaemon);
   }
   const wsl = wslLocation(cwd);
   // A guarded command runs under a profile that denies writes to protected locations whatever path the command
