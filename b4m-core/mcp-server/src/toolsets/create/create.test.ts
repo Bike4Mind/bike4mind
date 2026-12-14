@@ -152,7 +152,7 @@ describe('create toolset', () => {
     expect(text).not.toMatch(/try again|retry|Try a shorter text/i);
   });
 
-  it('a throw that is not an abort or timeout is a plain failure, not a clip that may still land', async () => {
+  it('a TypeError with no cause (Invalid URL) never left the process, so it is a plain failure', async () => {
     const transport = mockTransport(async () => {
       throw new TypeError('Invalid URL');
     });
@@ -173,6 +173,27 @@ describe('create toolset', () => {
       "The request ended before the speech came back (fetch failed). The speech may still finish; when it is saved, it appears in the user's Files (list_files). " +
         DO_NOT_RETRY
     );
+  });
+
+  it('a fetch failure whose cause carries no code is treated as cut off, so it says not to retry', async () => {
+    const transport = mockTransport(async () => {
+      throw new TypeError('fetch failed', { cause: new Error('other side closed') });
+    });
+    const res = await call(transport, 'text_to_speech', { text: 'hi' });
+    expect(res.isError).toBe(true);
+    expect(resultText(res)).toBe(
+      "The request ended before the speech came back (fetch failed). The speech may still finish; when it is saved, it appears in the user's Files (list_files). " +
+        DO_NOT_RETRY
+    );
+  });
+
+  it('a TypeError whose cause is not an object is a plain failure', async () => {
+    const transport = mockTransport(async () => {
+      throw new TypeError('fetch failed', { cause: 'x' });
+    });
+    const res = await call(transport, 'text_to_speech', { text: 'hi' });
+    expect(res.isError).toBe(true);
+    expect(resultText(res)).toBe('Generating the speech failed (fetch failed).');
   });
 
   // Hosted: the route's AbortSignal.timeout budget rethrows its reason, a DOMException named TimeoutError.
