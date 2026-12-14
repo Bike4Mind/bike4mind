@@ -54,7 +54,8 @@ vi.mock('@bike4mind/database/models/infra/ops/RateLimitSnapshotModel', () => ({
 
 vi.mock('@bike4mind/database/models/infra/integrations/IntegrationAuditLogModel', () => ({
   // invokeMcpHandler builds AUDITABLE_INTEGRATIONS from this at module load.
-  INTEGRATION_AUDIT_INTEGRATION_NAMES: ['github', 'atlassian', 'slack', 'linear', 'notion'],
+  CORE_INTEGRATION_AUDIT_INTEGRATION_NAMES: ['github', 'atlassian', 'slack', 'linear', 'notion'],
+  registerIntegrationAuditNames: () => ({ invalid: 0, added: [] }),
 }));
 
 vi.mock('./cloudwatch', () => ({

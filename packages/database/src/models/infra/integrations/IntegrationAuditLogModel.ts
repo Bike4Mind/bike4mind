@@ -14,23 +14,60 @@ export const INTEGRATION_AUDIT_ENTITY_TYPES = [
 
 export type IntegrationAuditEntityType = (typeof INTEGRATION_AUDIT_ENTITY_TYPES)[number];
 
-/**
- * Supported integration names. Single source of truth for BOTH the TS type and
- * the Mongoose schema enum below - keep them derived from this one const so they
- * can never drift (a type that listed 'optihashi' while the schema enum did not
- * caused every OptiHashi webhook's audit-log write to fail runtime validation).
- */
-export const INTEGRATION_AUDIT_INTEGRATION_NAMES = [
+/** Integration names core writes audit rows for. An overlay adds its own via registerIntegrationAuditNames. */
+export const CORE_INTEGRATION_AUDIT_INTEGRATION_NAMES = [
   'github',
   'atlassian',
   'slack',
   'linear',
   'notion',
-  'optihashi',
   'custom_mcp',
 ] as const;
 
-export type IntegrationAuditIntegrationName = (typeof INTEGRATION_AUDIT_INTEGRATION_NAMES)[number];
+export type CoreIntegrationAuditIntegrationName = (typeof CORE_INTEGRATION_AUDIT_INTEGRATION_NAMES)[number];
+
+// `string & {}` keeps completion for the core names while admitting runtime-registered ones.
+export type IntegrationAuditIntegrationName = CoreIntegrationAuditIntegrationName | (string & {});
+
+const INTEGRATION_AUDIT_NAME_RE = /^[a-z][a-z0-9_]{0,63}$/;
+
+const contributedIntegrationAuditNames = new Set<string>();
+
+export function isIntegrationAuditName(value: unknown): value is IntegrationAuditIntegrationName {
+  return (
+    typeof value === 'string' &&
+    ((CORE_INTEGRATION_AUDIT_INTEGRATION_NAMES as readonly string[]).includes(value) ||
+      contributedIntegrationAuditNames.has(value))
+  );
+}
+
+/**
+ * Adds names the schema accepts on write. Each must match INTEGRATION_AUDIT_NAME_RE; anything else
+ * is counted in `invalid` and skipped. `added` lists only names not already accepted.
+ */
+export function registerIntegrationAuditNames(names: readonly unknown[]): { invalid: number; added: string[] } {
+  let invalid = 0;
+  const added: string[] = [];
+  for (const name of names) {
+    if (typeof name !== 'string' || !INTEGRATION_AUDIT_NAME_RE.test(name)) {
+      invalid++;
+      continue;
+    }
+    if (isIntegrationAuditName(name)) continue;
+    contributedIntegrationAuditNames.add(name);
+    added.push(name);
+  }
+  return { invalid, added };
+}
+
+export function listIntegrationAuditNames(): string[] {
+  return [...CORE_INTEGRATION_AUDIT_INTEGRATION_NAMES, ...contributedIntegrationAuditNames];
+}
+
+/** @internal Test-only: clears every registered non-core name. */
+export function resetContributedIntegrationAuditNames(): void {
+  contributedIntegrationAuditNames.clear();
+}
 
 /**
  * Metadata for `integrationName: 'custom_mcp'` entries. Identifiers, sizes and hashes only: argument
@@ -126,8 +163,11 @@ const IntegrationAuditLogSchema = new Schema<IIntegrationAuditLogDocument>(
     integrationName: {
       type: String,
       required: true,
-      // Derived from the shared const so this can never drift from the TS type.
-      enum: [...INTEGRATION_AUDIT_INTEGRATION_NAMES],
+      // Write-time only: reads never validate, so rows under a since-unregistered name still list.
+      validate: {
+        validator: isIntegrationAuditName,
+        message: 'integrationName `{VALUE}` is not a registered integration audit name',
+      },
     },
     action: { type: String, required: true },
     userId: { type: String, index: true },

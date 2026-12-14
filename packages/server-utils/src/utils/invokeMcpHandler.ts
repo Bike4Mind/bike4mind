@@ -12,7 +12,7 @@ import {
 } from '../services/mcpCircuitBreakers';
 import { IntegrationAuditLogger } from '../integrations/integrationAuditLogger';
 import type { IntegrationAuditIntegrationName } from '@bike4mind/database';
-import { INTEGRATION_AUDIT_INTEGRATION_NAMES } from '@bike4mind/database/models/infra/integrations/IntegrationAuditLogModel';
+import { CORE_INTEGRATION_AUDIT_INTEGRATION_NAMES } from '@bike4mind/database/models/infra/integrations/IntegrationAuditLogModel';
 import { recordCircuitBreakerRejection } from './cloudwatch';
 import { persistRateLimitEvents, throttleIfNearRateLimit } from './mcpRateLimitSnapshots';
 import { resolveMcpTenantKey, UNATTRIBUTED_MCP_TENANT } from './mcpTenantKey';
@@ -20,8 +20,8 @@ import { randomUUID } from 'crypto';
 import { Resource } from 'sst';
 import { Logger } from '@bike4mind/observability';
 
-// Shared const so the auditable set can never drift from the model's enum.
-const AUDITABLE_INTEGRATIONS = new Set<string>(INTEGRATION_AUDIT_INTEGRATION_NAMES);
+// Core names only: an MCP server named after an overlay integration is not audited here.
+const AUDITABLE_INTEGRATIONS = new Set<string>(CORE_INTEGRATION_AUDIT_INTEGRATION_NAMES);
 
 /**
  * The local MCP handler spawns the MCP server as a child of whatever runtime calls it, so

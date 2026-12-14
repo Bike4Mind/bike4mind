@@ -62,7 +62,8 @@ vi.mock('@bike4mind/database/models/infra/ops/RateLimitSnapshotModel', () => ({
 }));
 
 vi.mock('@bike4mind/database/models/infra/integrations/IntegrationAuditLogModel', () => ({
-  INTEGRATION_AUDIT_INTEGRATION_NAMES: ['github', 'atlassian', 'notion'],
+  CORE_INTEGRATION_AUDIT_INTEGRATION_NAMES: ['github', 'atlassian', 'notion'],
+  registerIntegrationAuditNames: () => ({ invalid: 0, added: [] }),
 }));
 
 vi.mock('./cloudwatch', () => ({
