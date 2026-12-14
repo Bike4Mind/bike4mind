@@ -30,7 +30,7 @@ A new MCP key holds `me:read`, `notebooks:read`, `files:read`, `datalake:read` a
 - **Also create, rename, clone, share and delete your notebooks (one at a time, each delete waiting for your approval; a connector cannot delete notebooks), and create, edit and delete your artifacts** (`notebooks:write`).
 - **Also upload, change and delete files in your library** (`files:write`).
 - **Also read your projects, with their members and invites** (`projects:read`), and **Also create, change, share and delete your projects** (`projects:write`).
-- **Also create, change and delete data lakes you can edit and their files, and manage their research** (`datalake:write`).
+- **Also create, change and delete data lakes you can edit and their files, connect and sync GitHub repos and Google Drive folders into them, and manage their research** (`datalake:write`).
 
 Sharing with these scopes, such as an invite or an artifact's visibility, is limited by the exposure ceiling.
 
@@ -201,7 +201,7 @@ https://app.bike4mind.com/mcp?toolsets=about,account,live_artifacts
 | `notebooks`      | `search_notebooks`, `read_notebook`, `list_artifacts`, `get_artifact` |
 | `skills`         | `list_skills`, `get_skill`, `update_skill`, `submit_skill_version`    |
 
-Separate ids with commas or spaces. `default` enables the default set and `all` enables every toolset. The default set is all nine toolsets. `generate`, `chat` and `skills` are in it, but a key lists their tools only when it holds `ai:generate`, `ai:chat` or `skills:write`. A request without a key lists every tool. An unknown id answers `400` and names the valid ids.
+Separate ids with commas or spaces. `default` enables the default set and `all` enables every toolset. The default set is the nine toolsets above; the seven opt-in toolsets below are never in it. `generate`, `chat` and `skills` are in it, but a key lists their tools only when it holds `ai:generate`, `ai:chat` or `skills:write`. A request without a key lists every tool. An unknown id answers `400` and names the valid ids.
 
 ### Opt-in toolsets
 
@@ -249,7 +249,9 @@ A tool never decides exposure itself. When a client asks for a page to be visibl
 3. You approve or decline. An approved action runs as your key.
 4. The client calls `wait_for_job` with the job id to read the outcome. It calls `stop_job` to withdraw a confirmation you no longer want.
 
-`unpublish_live_artifact` always asks for confirmation, whatever the ceiling.
+`unpublish_live_artifact` always asks for confirmation, whatever the ceiling, and so does `delete_notebook` from an MCP key: the page then shows which notebook would be deleted. A key with a ceiling deletes notebooks only one at a time this way; it cannot delete several at once or all of them. A connector cannot delete notebooks at all.
+
+Inviting people to a notebook or project, and sharing an artifact, are refused rather than held when they reach past the ceiling: the call answers `403` with `errorCode: exposure_ceiling_exceeded`, and nothing changes.
 
 ### Skills and the Skill Market
 
@@ -267,7 +269,7 @@ A key with a ceiling never withdraws a listing, or deletes a skill that has one:
 ## Jobs and limits
 
 - `wait_for_job` waits up to `max_wait_seconds` and returns each job as `pending`, `done`, `failed` or `cancelled`. A job still running comes back as `pending`: call again with the same ids to keep waiting. The server caps one wait at 25 seconds.
-- A job id names its kind: `confirmation:<id>` for a held action, `image_job:<id>` from `generate_image`, and `chat_reply:<id>` from `send_message`.
+- A job id names its kind: `confirmation:<id>` for a held action, `image_job:<id>` from `generate_image` or `edit_image`, `chat_reply:<id>` from `send_message`, `function_call:<id>` from `call_function`, and `research_run:<id>` from `run_research`.
 - A request body can be at most 6 MiB.
 - A key can have at most four tool calls in flight at once.
 - Requests without a key are limited to 120 per minute for each client IP address.

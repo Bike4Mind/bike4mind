@@ -72,7 +72,8 @@ export function createHostedBlobs(
     baseUrl,
     allowedOrigins: async () => {
       const [pages, files] = await Promise.all([
-        loadStorage().then(publishStorageOrigins),
+        // Each storage fails on its own, so one that cannot load leaves the other's transfers working.
+        loadStorage().then(publishStorageOrigins, () => []),
         loadFilesStorage().then(filesStorageOrigins, () => []),
       ]);
       return [...new Set([...pages, ...files])];

@@ -103,6 +103,23 @@ describe('createHostedBlobs', () => {
       fetch.mockRestore();
     }
   });
+
+  it('keeps the files storage when the published-pages storage fails to load', async () => {
+    const fetch = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response('ok'));
+    try {
+      const blobs = createHostedBlobs(
+        BASE,
+        async () => {
+          throw new Error('no pages bucket');
+        },
+        async () => filesStorage()
+      );
+      await expect(blobs.get(`${FILES}/f?sig=1`)).resolves.toMatchObject({ status: 200 });
+      await expect(blobs.get(`${BUCKET}/k?sig=1`)).rejects.toThrow(/Refused/);
+    } finally {
+      fetch.mockRestore();
+    }
+  });
 });
 
 describe('configuredOrigin', () => {

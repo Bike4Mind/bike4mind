@@ -57,6 +57,7 @@ vi.mock('@server/auth/assertOutboundActionAllowed', () => ({ assertOutboundActio
 vi.mock('@server/billing/apiKeyBillingOrg', () => ({ apiKeyBillingOrgId: () => 'org-of-key' }));
 vi.mock('@server/artifacts/publishStoredArtifactHelpers', () => ({ loadArtifactForPublish: m.loadArtifactForPublish }));
 vi.mock('@server/publish/v1PublishedPageRoute', () => ({ toBundlePublisher: (u: unknown) => u }));
+vi.mock('@bike4mind/server-utils/auth/ability', () => ({ default: (user: unknown) => ({ abilityFor: user }) }));
 vi.mock('@server/sessions/deleteOwnSession', () => ({ deleteOwnSession: m.deleteOwnSession }));
 vi.mock('./annotations', () => ({ createAnnotation: m.createAnnotation, updateAnnotation: m.updateAnnotation }));
 vi.mock('./managePublishedPages', () => ({
@@ -496,7 +497,10 @@ describe('approveMcpConfirmation for a notebook delete', () => {
     await approveMcpConfirmation(ID, OWNER, logger);
 
     expect(m.deleteOwnSession).toHaveBeenCalledTimes(1);
-    expect(m.deleteOwnSession).toHaveBeenCalledWith(OWNER, 'sess-1', { logger });
+    expect(m.deleteOwnSession).toHaveBeenCalledWith(OWNER, 'sess-1', {
+      logger,
+      ability: { abilityFor: expect.objectContaining({ id: OWNER }) },
+    });
     expect(m.assertOutbound).not.toHaveBeenCalled();
     expect(m.repo.settle).toHaveBeenCalledWith(ID, {
       status: 'approved',

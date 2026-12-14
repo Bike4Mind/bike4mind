@@ -8,6 +8,7 @@ import { User, mcpConfirmationRepository, type McpConfirmation } from '@bike4min
 import { userApiKeyRepository } from '@bike4mind/database/auth';
 import type { Logger } from '@bike4mind/observability';
 import { userApiKeyService } from '@bike4mind/services';
+import ability from '@bike4mind/server-utils/auth/ability';
 import { apiKeyGrantsAdmin, withholdAdminRole } from '@bike4mind/server-utils/auth/apiKeyAdminScope';
 import { assertAccountStateUsable } from '@bike4mind/server-utils/auth/assertAccountStateUsable';
 import { resolveRoleAdminPermissions } from '@bike4mind/server-utils/auth/adminRoles';
@@ -206,7 +207,11 @@ async function replay(doc: McpConfirmation, logger: Logger): Promise<Record<stri
   if (doc.operation === 'deleteSession') {
     const { deleteOwnSession } = await import('@server/sessions/deleteOwnSession');
     const sessionId = String((doc.frozen.params as Params | undefined)?.sessionId);
-    const { newLastNotebookId } = await deleteOwnSession(String(user.id), sessionId, { logger });
+    // The ability the key's own request would carry, so the delete event is attributed as the route's is.
+    const { newLastNotebookId } = await deleteOwnSession(String(user.id), sessionId, {
+      logger,
+      ability: ability(user),
+    });
     return { session_id: sessionId, new_last_notebook_id: newLastNotebookId };
   }
   await assertOutboundActionAllowed(user);

@@ -60,10 +60,11 @@ const handler = baseApi({ requiredScopes: PROJECTS_READ_OR_WRITE_SCOPES })
     outboundActionGate(),
     asyncHandler<{}, unknown, z.infer<typeof createInviteBodySchema>>(async (req, res) => {
       assertProjectsWriteScope(req);
+      const { expiresAt, ...restBody } = createInviteBodySchema.parse(req.body);
       await enforceExposureCeiling(
         requestExposureCeiling(req),
         'Inviting people to this project',
-        inviteAudience(req.body.recipients)
+        inviteAudience(restBody.recipients)
       );
       const { id } = req.query as { id: string };
       if (!id || typeof id !== 'string') {
@@ -72,8 +73,6 @@ const handler = baseApi({ requiredScopes: PROJECTS_READ_OR_WRITE_SCOPES })
       // An id that is not an ObjectId names no project, so this route answers the 404 itself
       // rather than letting the lookup cast and raise a CastError.
       if (!isValidObjectId(id)) throw new NotFoundError('Project not found');
-
-      const { expiresAt, ...restBody } = createInviteBodySchema.parse(req.body);
 
       const { view, link } = await createProjectInvite(
         { user: req.user, ability: req.ability, logger: req.logger },

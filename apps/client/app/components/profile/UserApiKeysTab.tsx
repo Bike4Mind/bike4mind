@@ -254,7 +254,7 @@ const MCP_OPT_IN_LABELS: Record<string, string> = {
   [ApiKeyScope.WRITE_PROJECTS]:
     'Also create, change, share and delete your projects. The exposure ceiling below limits sharing.',
   [ApiKeyScope.DATALAKE_WRITE]:
-    'Also create, change and delete data lakes you can edit and their files, and manage their research: configure it, start runs (uses credits) and decide proposals',
+    'Also create, change and delete data lakes you can edit and their files, connect and sync GitHub repos and Google Drive folders into them, and manage their research: configure it, start runs (uses credits) and decide proposals',
 };
 const MCP_EXPOSURE_OPTIONS: { value: ApiKeyExposureCeiling; label: string }[] = [
   { value: 'private', label: 'Private (only you)' },

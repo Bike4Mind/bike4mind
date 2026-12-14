@@ -95,7 +95,7 @@ by the transport's wait budget) and returns the job only if it has not settled.
 
 | Kind | Started by | Polls | Stops |
 | --- | --- | --- | --- |
-| `confirmation:<uuid>` | a publish above the key's exposure ceiling | `GET /api/v1/mcp-confirmations/{id}` | withdraws it |
+| `confirmation:<uuid>` | a publish above the key's exposure ceiling, an unpublish, or an MCP key's `delete_notebook` | `GET /api/v1/mcp-confirmations/{id}` | withdraws it |
 | `image_job:<id>` | `generate_image` | `GET /api/v1/image-jobs/{id}` | `POST .../cancel` requests a cancel (a render already finishing may still complete and be charged); a sync model's is refused once rendering |
 | `chat_reply:<questId>` | `send_message` | `GET /api/v1/quests/{id}` | `POST /api/v1/quests/{id}/stop` |
 | `function_call:<callId>` | `call_function` (always invoked async) | `GET /api/v1/functions/calls/{id}` | `POST .../cancel` |

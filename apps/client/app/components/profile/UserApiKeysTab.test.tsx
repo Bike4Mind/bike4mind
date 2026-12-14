@@ -959,6 +959,7 @@ describe('UserApiKeysTab - MCP access level', () => {
     expect(label(ApiKeyScope.WRITE_FILES)).toContain('upload, change and delete files');
     expect(label(ApiKeyScope.READ_PROJECTS)).toContain('with their members and invites');
     expect(label(ApiKeyScope.DATALAKE_WRITE)).toContain('create, change and delete data lakes');
+    expect(label(ApiKeyScope.DATALAKE_WRITE)).toContain('connect and sync GitHub repos and Google Drive folders');
     for (const scope of [ApiKeyScope.WRITE_PROJECTS, ApiKeyScope.WRITE_FILES, ApiKeyScope.AI_CHAT]) {
       fireEvent.click(screen.getByTestId(`api-key-mcp-${scope.replace(':', '-')}-checkbox`).querySelector('input')!);
     }
