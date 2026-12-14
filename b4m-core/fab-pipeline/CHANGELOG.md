@@ -1,5 +1,13 @@
 # @bike4mind/fab-pipeline
 
+## 4.0.8
+
+### Patch Changes
+
+- Updated dependencies [[`55d3dbe`](https://github.com/Bike4Mind/bike4mind/commit/55d3dbe1f9822590549842e095cbe4db99fff8d0), [`866beb7`](https://github.com/Bike4Mind/bike4mind/commit/866beb7b215776d16f85aeff8b773c0f45c9ebf9)]:
+  - @bike4mind/common@35.3.0
+  - @bike4mind/db-core@1.1.6
+
 ## 4.0.7
 
 ### Patch Changes
