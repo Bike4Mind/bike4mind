@@ -277,6 +277,38 @@ describe('ChatService linked web turns', () => {
     });
   });
 
+  it('shares nothing when the synced chat changes while its folder card is open', async () => {
+    const approvals = new ApprovalGate();
+    deps.approvals = approvals;
+    service = new ChatService(deps);
+    const folder = await realpath(await mkdtemp(join(tmpdir(), 'b4m-linked-directory-')));
+    await sendLinked('What files are in this folder?');
+
+    const callId = randomUUID();
+    streamFor(0).write(
+      frame({
+        type: 'desktop_directory',
+        quest_id: 'q1',
+        call_id: callId,
+        input: { path: folder, reason: 'List the files you asked about' },
+        expires_at: Date.now() + 20_000,
+      })
+    );
+    await waitForEvent('tool-start');
+    const card = events.find(event => event.type === 'tool-start')?.call;
+
+    const session = (await store.get(SESSION_ID))!;
+    await store.putImported({ ...session, importOrigin: { ...session.importOrigin!, sourceId: 'nb2' } });
+    approvals.resolve(card!.approvalId!, { decision: 'once' });
+
+    await waitForPost(2);
+    expect(post.mock.calls[1][1]).toMatchObject({
+      call_id: callId,
+      output: expect.stringContaining('changed or disappeared'),
+    });
+    expect((await store.get(SESSION_ID))?.grantedDirectories ?? []).toEqual([]);
+  });
+
   describe('when the server refuses the model', () => {
     const refuse = (status: number) =>
       post.mockRejectedValueOnce(
