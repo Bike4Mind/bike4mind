@@ -121,7 +121,7 @@ function spellings(path: string): string[] {
 const overlaps = (a: string, b: string): boolean => isWithin(a, b) || isWithin(b, a);
 
 /**
- * A folder pnpm itself made: every entry is a real (not linked) versioned store folder (`v3`, `v10`) or a dotfile,
+ * A folder pnpm itself made: every entry is a real (not linked) versioned store folder (`v3`, `v10`) or a regular dotfile,
  * and at least one holds a real `files` folder. So a folder holding anything else, repositories included, is not.
  */
 function looksLikePnpmStore(directory: string): boolean {
@@ -129,9 +129,12 @@ function looksLikePnpmStore(directory: string): boolean {
     const entries = readdirSync(directory);
     const realFolder = (path: string) => lstatSync(path).isDirectory();
     const versions = entries.filter(name => /^v\d+$/.test(name));
-    if (!entries.every(name => name.startsWith('.') || (/^v\d+$/.test(name) && realFolder(join(directory, name))))) {
-      return false;
-    }
+    const regularFile = (path: string) => lstatSync(path).isFile();
+    const allowed = (name: string) =>
+      name.startsWith('.')
+        ? regularFile(join(directory, name))
+        : /^v\d+$/.test(name) && realFolder(join(directory, name));
+    if (!entries.every(allowed)) return false;
     return versions.some(name => {
       try {
         return realFolder(join(directory, name, 'files'));

@@ -750,11 +750,14 @@ function programOf(text: string): { program: string; raw: string; args: string[]
   return raw ? { program: basename(raw), raw, args: words.slice(at + 1) } : null;
 }
 
-/** The first word after `args`' leading options, skipping the value of each option `program` reads one for. */
+/**
+ * The first word after `args`' leading options, skipping the value of each option `program` reads one for. Words are
+ * read as bash hands them over, so `pnpm "--silent" install` is an install.
+ */
 function subcommandOf(program: string, args: readonly string[]): string | undefined {
   const valued = VALUE_OPTIONS.get(program);
   for (let at = 0; at < args.length; at++) {
-    const word = args[at] as string;
+    const word = wordValue(args[at] as string);
     if (!word.startsWith('-')) return word;
     if (valued?.has(word)) at++;
   }

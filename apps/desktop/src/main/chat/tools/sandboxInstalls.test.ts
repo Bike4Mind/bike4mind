@@ -130,6 +130,13 @@ describe('chosenByCall: the call never picks what becomes writable', () => {
     }
   );
 
+  it('reads a quoted option before the subcommand as bash hands it over', () => {
+    expect(partsOf('pnpm "--silent" install')).toEqual([{ manager: 'pnpm', args: ['--silent', 'install'] }]);
+    const command = 'pnpm "--config.store-dir=/x" install';
+    expect(partsOf(command)).toHaveLength(1);
+    expect(installDecision(command, partsOf(command), context)).toEqual({ kind: 'deferred', reason: 'store-unsafe' });
+  });
+
   it.each(['pnpm --config.store-dir=/x install', 'npm --prefix /x install', 'pnpm --store-dir /x install'])(
     'sees a folder flag before the subcommand, which the scan drops from the part text: %s',
     words => {
@@ -309,6 +316,12 @@ describe('safeStore', () => {
     const dotted = await pnpmStoreAt(join(base, 'volumes', 'dotted'));
     await writeFile(join(dotted, '.DS_Store'), '');
     expect(safeStore(dotted, context)).toBe(dotted);
+    const dotFolder = await pnpmStoreAt(join(base, 'volumes', 'dot-folder'));
+    await mkdir(join(dotFolder, '.bin'));
+    expect(safeStore(dotFolder, context)).toBeNull();
+    const dotLink = await pnpmStoreAt(join(base, 'volumes', 'dot-link'));
+    await symlink(join(base, 'volumes', 'dotted', '.DS_Store'), join(dotLink, '.DS_Store'));
+    expect(safeStore(dotLink, context)).toBeNull();
   });
 
   it.each([

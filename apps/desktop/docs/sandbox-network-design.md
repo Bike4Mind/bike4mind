@@ -411,7 +411,7 @@ programs or environments (`~/.cargo/bin`, `GOBIN`, pipx and poetry environments)
   another case on a case-insensitive disk is the same place. The store must be an existing directory
   (the main process creates none of the user's folders) that is pnpm's default `~/Library/pnpm/store`,
   or lies strictly inside the app's own `PNPM_HOME`, or is a folder pnpm made: every entry a real (not
-  linked) `v<digits>` folder or a dotfile, one of them with a real `files` folder. `PNPM_HOME` counts
+  linked) `v<digits>` folder or a regular dotfile, one of them with a real `files` folder. `PNPM_HOME` counts
   only when it is named `pnpm`, at least three levels deep, and neither home nor above it. And: no `.git` at or above
   it up to home; not inside a home dot-folder or `~/Library`, except `~/Library/pnpm` and the app's
   `PNPM_HOME` (which a Nix or XDG setup puts under `~/.local/share`); not holding home, `PNPM_HOME`, a
