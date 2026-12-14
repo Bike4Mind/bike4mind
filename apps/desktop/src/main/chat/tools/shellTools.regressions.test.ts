@@ -5,6 +5,7 @@ import { chmod, link, mkdir, mkdtemp, readFile, realpath, rm, stat, symlink, wri
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { requireOutsideSandbox } from '../../../../vitest.sandboxGuard';
 import { permissionProtectedLocations } from '../protectedLocations';
 import { compileRule, parseRule, PermissionRuleSet, type CompiledRule } from '../permissions/rules';
 import { resolveSubject } from '../permissions/resolveSubject';
@@ -71,6 +72,7 @@ const REPLACEMENT = String.fromCharCode(0xfffd);
 
 /** Commands in a repository with a large node_modules: those that run as the mode allows, and those that ask. */
 describe('shell approval in a project with a large node_modules', () => {
+  beforeAll(requireOutsideSandbox);
   let base: string;
   let proj: string;
   let userData: string;
@@ -489,7 +491,7 @@ describe('shell approval in a project with a large node_modules', () => {
 
   afterAll(async () => {
     vi.unstubAllEnvs();
-    await rm(base, { recursive: true, force: true });
+    if (base) await rm(base, { recursive: true, force: true });
   });
 
   const approve = async (command: string, folder: string) => {

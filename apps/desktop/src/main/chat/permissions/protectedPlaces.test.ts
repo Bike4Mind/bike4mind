@@ -35,18 +35,22 @@ const FOLDERS = [
 ];
 const RELEASED = ['orchestrations', 'plans', 'todos', 'debug', 'statsig', 'a-skill-state'];
 
+// Not `.claude`: the table functions take the folder as a parameter, and the Desktop sandbox does not allow
+// removing a folder of that name, which the per-test cleanup does.
+const CONFIG_FOLDER = '.config-fixture';
+
 let base: string;
 let folder: string;
 
 beforeEach(() => {
   base = mkdtempSync(join(tmpdir(), 'protected-places-'));
-  folder = placeForm(join(base, '.claude'));
-  mkdirSync(join(base, '.claude'), { recursive: true });
-  for (const name of RELEASED) mkdirSync(join(base, '.claude', name));
+  folder = placeForm(join(base, CONFIG_FOLDER));
+  mkdirSync(join(base, CONFIG_FOLDER), { recursive: true });
+  for (const name of RELEASED) mkdirSync(join(base, CONFIG_FOLDER, name));
 });
 afterEach(() => rmSync(base, { recursive: true, force: true }));
 
-const at = (...parts: string[]) => protectedPlaceAt(folder, placeForm(join(base, '.claude', ...parts)));
+const at = (...parts: string[]) => protectedPlaceAt(folder, placeForm(join(base, CONFIG_FOLDER, ...parts)));
 
 describe('the protected-places table', () => {
   it.each(FOLDERS)('protects %s and everything below it', name => {
@@ -73,12 +77,12 @@ describe('the protected-places table', () => {
 
   it('protects a name directly in the folder that does not exist yet, and a link', () => {
     expect(at('brand-new')).toBeDefined();
-    symlinkSync(join(base, '.claude', 'skills'), join(base, '.claude', 'alias'));
+    symlinkSync(join(base, CONFIG_FOLDER, 'skills'), join(base, CONFIG_FOLDER, 'alias'));
     expect(at('alias')).toBeDefined();
   });
 
   it('protects a file even when a folder of that name is expected elsewhere', () => {
-    writeFileSync(join(base, '.claude', 'notes'), 'x');
+    writeFileSync(join(base, CONFIG_FOLDER, 'notes'), 'x');
     expect(at('notes')).toBeDefined();
   });
 
@@ -90,9 +94,9 @@ describe('the protected-places table', () => {
   it('reaches a protected entry from the folder, its parent, or inside an entry, not from working state', () => {
     expect(treeReachesProtected(folder, folder)).toBe(true);
     expect(treeReachesProtected(folder, placeForm(base))).toBe(true);
-    expect(treeReachesProtected(folder, placeForm(join(base, '.claude', 'skills', 'x')))).toBe(true);
-    expect(treeReachesProtected(folder, placeForm(join(base, '.claude', 'plans')))).toBe(false);
-    expect(treeReachesProtected(folder, placeForm(join(base, '.claude', 'plans', 'x')))).toBe(false);
+    expect(treeReachesProtected(folder, placeForm(join(base, CONFIG_FOLDER, 'skills', 'x')))).toBe(true);
+    expect(treeReachesProtected(folder, placeForm(join(base, CONFIG_FOLDER, 'plans')))).toBe(false);
+    expect(treeReachesProtected(folder, placeForm(join(base, CONFIG_FOLDER, 'plans', 'x')))).toBe(false);
     // `ls *` from the parent never names the dot folder.
     expect(treeReachesProtected(folder, placeForm(base), true)).toBe(false);
   });
