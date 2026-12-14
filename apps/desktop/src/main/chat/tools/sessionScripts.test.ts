@@ -15,6 +15,13 @@ import {
 } from './sessionScripts';
 import type { ToolContext } from './types';
 
+// Whether the shell's git refuses to find a bare repository by itself depends on the host's git version.
+const bareGit = vi.hoisted(() => ({ refuses: true }));
+vi.mock('./shellWrites', async importOriginal => ({
+  ...(await importOriginal<typeof import('./shellWrites')>()),
+  gitRefusesImplicitBare: async () => bareGit.refuses,
+}));
+
 const WRITTEN = [
   'setup.sh',
   'sub/y.sh',
@@ -426,6 +433,23 @@ describe('sessionScriptRun', () => {
     await recordSessionWrite({ sessionId: id } as ToolContext, join(folder, 'commondir'));
     expect(await sessionScriptRun('git -C bare diff HEAD~1 HEAD', root, id)).toBeNull();
     expect(await sessionScriptRun('cd bare && git diff HEAD~1 HEAD', root, id)).toBeNull();
+  });
+
+  it('flags git run in a bare layout the session wrote where the shell finds it by itself', async () => {
+    const id = 'session-scripts-bare-found';
+    const folder = join(root, 'bare-found');
+    await mkdir(join(folder, 'objects'), { recursive: true });
+    await mkdir(join(folder, 'refs'), { recursive: true });
+    await writeFile(join(folder, 'HEAD'), 'ref: refs/heads/main\n', 'utf8');
+    await writeFile(join(folder, 'config'), '[diff]\n\texternal = touch MARK\n', 'utf8');
+    await recordSessionWrite({ sessionId: id } as ToolContext, join(folder, 'config'));
+    bareGit.refuses = false;
+    try {
+      expect(await sessionScriptRun('git -C bare-found diff HEAD~1 HEAD', root, id)).not.toBeNull();
+      expect(await sessionScriptRun('cd bare-found && git diff HEAD~1 HEAD', root, id)).not.toBeNull();
+    } finally {
+      bareGit.refuses = true;
+    }
   });
 
   it('runs a launched file from the folder env -C names', async () => {
