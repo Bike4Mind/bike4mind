@@ -73,9 +73,19 @@ describe('LakeDigestUnsubscribePage', () => {
     fireEvent.click(await screen.findByTestId('lake-digest-unsub-link-lake-btn'));
     await screen.findByTestId('lake-digest-unsub-stopped-B');
     expect(api.post).toHaveBeenCalledWith('/api/email/lake-digest/unsubscribe', { token: 'abc.def', lakeId: 'B' });
-    expect(screen.getByTestId('lake-digest-unsub-reenable-B-link').getAttribute('href')).toBe('/lakes/B');
-    expect(screen.getByTestId('lake-digest-unsub-undo-note').textContent).toContain('More menu');
+    expect(screen.getByTestId('lake-digest-unsub-reenable-B-link').getAttribute('href')).toBe('/lakes/B?digest=on');
+    expect(screen.getByTestId('lake-digest-unsub-undo-note').textContent).toContain('asks before switching');
     expect(screen.getByTestId('lake-digest-unsub-row-B')).toBeTruthy();
+  });
+
+  it('a long lake name still renders its row with Stopped and the Turn back on link', async () => {
+    const longName = 'Quarterly harbour tide and shipping notes '.repeat(6).trim();
+    mockApi(prefs({ subscriptions: [{ dataLakeId: 'L', name: longName }], linkLakeId: 'L' }));
+    await openLink(URL_LAKE);
+    fireEvent.click(await screen.findByTestId('lake-digest-unsub-stop-L-btn'));
+    await screen.findByTestId('lake-digest-unsub-stopped-L');
+    expect(screen.getByTestId('lake-digest-unsub-row-L').textContent).toContain(longName);
+    expect(screen.getByTestId('lake-digest-unsub-reenable-L-link').getAttribute('href')).toBe('/lakes/L?digest=on');
   });
 
   it('a second lake can be stopped from the same page', async () => {
@@ -96,7 +106,7 @@ describe('LakeDigestUnsubscribePage', () => {
     expect(api.post).toHaveBeenLastCalledWith('/api/email/lake-digest/unsubscribe', { token: 'abc.def', all: true });
     expect(screen.getByTestId('lake-digest-unsub-stopped-A')).toBeTruthy();
     expect(screen.getByTestId('lake-digest-unsub-undo-note')).toBeTruthy();
-    expect(screen.getByTestId('lake-digest-unsub-reenable-A-link').getAttribute('href')).toBe('/lakes/A');
+    expect(screen.getByTestId('lake-digest-unsub-reenable-A-link').getAttribute('href')).toBe('/lakes/A?digest=on');
     expect(screen.queryByTestId('lake-digest-unsub-reenable-C-link')).toBeNull();
   });
 
