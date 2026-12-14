@@ -23,6 +23,7 @@ const contents = vi.hoisted(() => {
     made: [] as Array<{
       id: number;
       isDestroyed: () => boolean;
+      audioMuted: boolean;
       throttled: boolean;
       openHandler?: (details: { url: string; disposition: string }) => { action: string };
       fire: (event: string, ...args: unknown[]) => void;
@@ -66,6 +67,7 @@ vi.mock('electron', () => {
     const id = ++contents.nextId;
     const made = {
       id,
+      audioMuted: false,
       throttled: false,
       openHandler: undefined as ((details: { url: string; disposition: string }) => { action: string }) | undefined,
       on: (event: string, handler: Handler) => {
@@ -108,7 +110,9 @@ vi.mock('electron', () => {
         contents.emit('did-stop-loading');
       },
       navigationHistory: { canGoBack: () => false, canGoForward: () => false },
-      setAudioMuted: () => undefined,
+      setAudioMuted: (muted: boolean) => {
+        made.audioMuted = muted;
+      },
       setBackgroundThrottling: (allowed: boolean) => {
         made.throttled = allowed;
       },
@@ -498,6 +502,13 @@ describe('BrowserManager tabs', () => {
     baseline = contents.made.length;
     states = [];
     manager = new BrowserManager((_sessionId, state) => states.push(state));
+  });
+
+  it('keeps browser tabs unmuted', async () => {
+    await context().page();
+    await context().newTab();
+
+    expect([nth(1).audioMuted, nth(2).audioMuted]).toEqual([false, false]);
   });
 
   it('opens tabs in order, switches between them and throttles all but the active one', async () => {
