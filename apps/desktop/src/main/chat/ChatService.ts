@@ -4043,6 +4043,9 @@ export class ChatService {
     );
     this.deps.sessionClosed?.(sessionId);
     await this.deps.browser?.closeSession(sessionId);
+    await this.deps.browser
+      ?.forgetSession?.(sessionId)
+      .catch(error => this.deps.logger.warn(`BROWSER: could not clear the browser profile: ${String(error)}`));
     await this.deps.attachments?.deleteSession(sessionId);
     for (const key of [...this.webFileIds.keys()]) {
       if (key.startsWith(`${sessionId}:`)) this.webFileIds.delete(key);
