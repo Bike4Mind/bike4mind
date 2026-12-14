@@ -196,6 +196,8 @@ if (typeof window !== 'undefined') {
   // calls the bare global `cancelAnimationFrame`. Under reuse that timer can fire after the next file
   // has moved the worker to the node environment, where the global is gone, and vitest fails the run
   // on the uncaught ReferenceError. Cancelling it with its file is safe: the store is gone too.
+  // The 100 below must stay in sync with the fallback delay in RTK's createRafWithFallbackTimer: if a
+  // bump changes it, the match goes quiet and the intermittent shard failure comes back.
   const storeTimers = new Set<number>();
   const nativeSetTimeout = globalThis.setTimeout;
   globalThis.setTimeout = ((handler: TimerHandler, delay?: number, ...args: unknown[]) => {
