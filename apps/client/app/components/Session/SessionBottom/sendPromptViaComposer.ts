@@ -13,6 +13,8 @@ interface SendPromptViaComposerParams {
     options?: { onRefused?: () => void }
   ) => Promise<IChatHistoryItemDocument | undefined>;
   onBlocked?: (reason: SendBlockedReason) => void;
+  /** Offered the send first, ahead of the gate; true means a live voice call took it. */
+  sendIntoCall?: () => boolean;
 }
 
 /**
@@ -36,7 +38,9 @@ export async function sendPromptViaComposer({
   t,
   handleSendClick,
   onBlocked,
+  sendIntoCall,
 }: SendPromptViaComposerParams): Promise<boolean> {
+  if (sendIntoCall?.()) return true;
   if (sendBlockedReason) {
     // Reported on every refusal, independent of the toast gate; the caller rate-limits its own logging.
     onBlocked?.(sendBlockedReason);

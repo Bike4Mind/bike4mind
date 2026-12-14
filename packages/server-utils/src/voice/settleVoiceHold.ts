@@ -4,17 +4,15 @@ import {
   ELEVENLABS_AGENT_USD_PER_MINUTE,
   type ISpendFreezeRepository,
 } from '@bike4mind/common';
-import {
-  creditTransactionRepository,
-  newAccountSpendCapAdapters,
-  sessionRepository,
-  usageEventRepository,
-  userRepository,
-  warmExchangeAttribution,
-  withTransaction,
-} from '@bike4mind/database';
+import { creditTransactionRepository } from '@bike4mind/database/models/billing/CreditTransactionModel';
+import { newAccountSpendCapAdapters } from '@bike4mind/database/models/billing/newAccountSpendCapAdapters';
+import { sessionRepository } from '@bike4mind/database/models/auth/SessionModel';
+import { usageEventRepository } from '@bike4mind/database/models/billing/UsageEventModel';
+import { userRepository } from '@bike4mind/database/models/auth/UserModel';
+import { warmExchangeAttribution } from '@bike4mind/database/models/billing/exchangeAttribution';
+import { withTransaction } from '@bike4mind/db-core';
 import { Logger } from '@bike4mind/observability';
-import { creditService } from '@bike4mind/services';
+import * as creditService from '@bike4mind/services/creditService';
 import { recordKeySpendSafely } from '@bike4mind/services/billing/keyMonthlySpendCap';
 import { keySpendMeterDb } from '../billing/keySpendMeter';
 import { spendFreezeSubjectForRequest } from '../billing/spendFreezeSubject';
@@ -143,7 +141,7 @@ const secondsBetween = (from: Date, to: Date) => Math.max(0, Math.floor((to.getT
  * (server/websocket/voiceSessionEnded.ts) applies the same realtime rule inline.
  *
  * An ElevenLabs hold is billed connected time, from voiceConnectedAt to `endedAt`, capped at the
- * hold; a call that never connected costs nothing. A realtime hold (billed per response) keeps at
+ * hold and no less than the minimum it opened with; a call that never connected costs nothing. A realtime hold (billed per response) keeps at
  * least what its responses drew from it and never less than the hold's own rate over the time it
  * was open by the server's clock, up to `now` (capped at the hold's window): a realtime client
  * drives its own activity markers, so a silent one must not settle at its last frame for free.
@@ -189,7 +187,8 @@ export async function settleVoiceHold(
       } else {
         connected = hold.voiceConnectedAt != null;
         const connectedSeconds = hold.voiceConnectedAt ? secondsBetween(new Date(hold.voiceConnectedAt), endedAt) : 0;
-        chargedCredits = connected ? creditsForElapsed(reserved, connectedSeconds) : 0;
+        const minimum = Math.min(reserved, claimed.minimumCredits ?? 0);
+        chargedCredits = connected ? Math.max(minimum, creditsForElapsed(reserved, connectedSeconds)) : 0;
         agentCall = connected ? { payerId, connectedSeconds, apiKeyId: claimed.apiKeyId ?? undefined } : null;
       }
 
@@ -259,6 +258,10 @@ export async function reserveVoiceHold(args: {
   reservedCredits: number | null;
   startedAt: Date;
   realtime: boolean;
+  /** Counts the call as connected from `startedAt`, for a call whose audio never reaches our servers. */
+  connectedFromStart?: boolean;
+  /** The least the hold settles for once connected. */
+  minimumCredits?: number | null;
   /** The UserApiKey that authenticated the bootstrap; every ledger row billed against the hold names it. */
   apiKeyId?: string;
   unaffordable: () => Error;
@@ -295,6 +298,8 @@ export async function reserveVoiceHold(args: {
       voiceSessionStartedAt: args.startedAt,
       realtime: args.realtime,
       payerId: args.userId,
+      ...(args.connectedFromStart ? { connectedAt: args.startedAt } : {}),
+      minimumCredits: args.minimumCredits,
       ...(args.apiKeyId ? { apiKeyId: args.apiKeyId } : {}),
     });
     if (!opened) return false;
