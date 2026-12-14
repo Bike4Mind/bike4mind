@@ -16,7 +16,7 @@ import {
   type SandboxNetworkReport,
 } from './sandboxNetwork';
 import type { SandboxNetworkLogEntry } from './sandboxProxy';
-import { bashExecute, shellApproval } from './shellTools';
+import { bashExecute, INSTALL_RAN_TWICE_NOTE, shellApproval } from './shellTools';
 import type { ToolContext } from './types';
 
 const PROXY_URL = 'http://call-test-credential:x@127.0.0.1:9';
@@ -271,6 +271,7 @@ describe.skipIf(process.platform === 'win32')('bash_execute on the sandbox proxy
         { sandboxed: false, guarded: true },
       ]);
       expect(result).toContain('planned-run');
+      expect(result).not.toContain(INSTALL_RAN_TWICE_NOTE);
       expect(result).not.toContain('403');
       expect(result).not.toContain('unsandboxed');
       expect(reports).toEqual([{ networkHosts: [{ host: 'evil.example', allowed: false }], fallback: 'refused' }]);
@@ -438,6 +439,7 @@ describe.skipIf(process.platform === 'win32')('bash_execute on the sandbox proxy
         { sandboxed: false, guarded: true },
       ]);
       expect(result).toContain('planned-run');
+      expect(result).toContain(INSTALL_RAN_TWICE_NOTE);
       expect(result).not.toContain('unsandboxed');
       expect(reports).toEqual([
         expect.objectContaining({
@@ -467,6 +469,7 @@ describe.skipIf(process.platform === 'win32')('bash_execute on the sandbox proxy
 
       expect(launches()).toEqual([{ sandboxed: false, guarded: true }]);
       expect(result).toContain('planned-run');
+      expect(result).not.toContain(INSTALL_RAN_TWICE_NOTE);
       expect(reports).toEqual([expect.objectContaining({ networkHosts: [], fallback: 'launch-failed' })]);
       expect(network.released).toHaveBeenCalled();
     });

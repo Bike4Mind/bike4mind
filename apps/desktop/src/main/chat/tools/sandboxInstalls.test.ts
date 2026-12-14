@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   chosenByCall,
+  installsGlobally,
   desktopInstallCaches,
   installDecision,
   installLaunch,
@@ -13,7 +14,7 @@ import {
   type NpmFamilyPart,
 } from './sandboxInstalls';
 import { buildProfile } from './sandbox';
-import { githubLoginAllowed, githubLoginUse, npmFamilyParts, proxyDeferral } from './sandboxRouting';
+import { githubLoginAllowed, githubLoginUse, installCallFacts, npmFamilyParts, proxyDeferral } from './sandboxRouting';
 import type { ShellScan } from './shellScan';
 
 const scanOf = (texts: string[]): ShellScan =>
@@ -26,9 +27,24 @@ const scanOf = (texts: string[]): ShellScan =>
     potentialOutbound: false,
     sends: [],
     readOnly: false,
+    writes: [],
+    writtenTrees: [],
   }) as unknown as ShellScan;
 
 const partsOf = (command: string): NpmFamilyPart[] => npmFamilyParts(scanOf(command.split(' && ')));
+
+/** As the scanner normalises a part: options before the subcommand leave `text` but stay in `words`. */
+const normalisedPart = (words: string): NpmFamilyPart[] =>
+  npmFamilyParts({
+    ...scanOf([]),
+    commands: [{ text: words.replace(/ --?\S+( \/x)?(?= )/, ''), always: '', coverable: false, words }],
+  } as ShellScan);
+
+/** A pnpm store as pnpm makes it: a versioned folder with its `files`. */
+async function pnpmStoreAt(path: string): Promise<string> {
+  await mkdir(join(path, 'v10', 'files'), { recursive: true });
+  return path;
+}
 
 let base: string;
 let home: string;
@@ -96,6 +112,25 @@ describe('chosenByCall: the call never picks what becomes writable', () => {
     expect(installDecision(command, partsOf(command), context)).toEqual({ kind: 'deferred', reason: 'store-unsafe' });
   });
 
+  it.each([
+    'unset HOME && pnpm install',
+    'unset -v npm_config_cache && npm ci',
+    'env -u npm_config_cache npm ci',
+    'env --unset=PNPM_HOME pnpm install',
+    'env -i PATH=/usr/bin npm ci',
+  ])('%s', command => {
+    expect(chosenByCall(command, partsOf(command))).toBe(true);
+  });
+
+  it.each(['pnpm --config.store-dir=/x install', 'npm --prefix /x install', 'pnpm --store-dir /x install'])(
+    'sees a folder flag before the subcommand, which the scan drops from the part text: %s',
+    words => {
+      const parts = normalisedPart(words);
+      expect(parts).toHaveLength(1);
+      expect(chosenByCall(words, parts)).toBe(true);
+    }
+  );
+
   it.each(['pnpm install', 'npm ci --ignore-scripts', 'npx tsx x.ts', 'GOHOME=1 pnpm install'])('%s', command => {
     expect(chosenByCall(command, partsOf(command))).toBe(false);
   });
@@ -117,8 +152,7 @@ describe('installDecision', () => {
       stores: [store],
       pnpm: true,
     });
-    const moved = join(base, 'stores', 'pnpm');
-    await mkdir(moved, { recursive: true });
+    const moved = await pnpmStoreAt(join(base, 'stores', 'pnpm'));
     const env = { npm_config_store_dir: moved };
     expect(installDecision('pnpm i', partsOf('pnpm i'), { ...context, env })).toEqual({
       kind: 'inside',
@@ -136,18 +170,75 @@ describe('installDecision', () => {
     });
   });
 
-  it.each(['npm i -g tsx', 'npm install --global tsx', 'npm i --location=global tsx', 'pnpm add -g tsx'])(
-    'keeps a global install outside: %s',
-    command => {
-      expect(installDecision(command, partsOf(command), context)).toEqual({
-        kind: 'deferred',
-        reason: 'global-install',
-      });
-    }
-  );
+  it.each([
+    'npm i -g tsx',
+    'npm install --global tsx',
+    'npm i --global=true tsx',
+    'npm i --location=global tsx',
+    'npm i --location global tsx',
+    'npm i -gS tsx',
+    'pnpm add -g tsx',
+  ])('keeps a global install outside: %s', command => {
+    expect(installDecision(command, partsOf(command), context)).toEqual({
+      kind: 'deferred',
+      reason: 'global-install',
+    });
+  });
+
+  it('keeps a call that changes manager settings, or aims outside the roots, outside', () => {
+    const facts = { settingsWrite: true, outsideRoots: false };
+    expect(installDecision('pnpm i', partsOf('pnpm i'), context, facts)).toEqual({
+      kind: 'deferred',
+      reason: 'store-unsafe',
+    });
+    expect(installDecision('pnpm i', partsOf('pnpm i'), context, { settingsWrite: false, outsideRoots: true })).toEqual(
+      { kind: 'deferred', reason: 'install-outside-roots' }
+    );
+  });
 
   it('has nothing to say about a call with no npm-family part', () => {
     expect(installDecision('yarn add zod', partsOf('yarn add zod'), context)).toBeNull();
+  });
+});
+
+describe('installsGlobally', () => {
+  it.each([
+    [['i', '-D', 'x'], false],
+    [['i', '--save-dev', 'x'], false],
+    [['i', '--location', 'project'], false],
+    [['i', '-gS'], true],
+    [['i', '-Sg'], true],
+    [['i', '--global=false'], true],
+  ])('%j -> %s', (args, expected) => {
+    expect(installsGlobally(args)).toBe(expected);
+  });
+});
+
+describe('installCallFacts', () => {
+  const facts = (texts: string[], extra: Partial<ShellScan> = {}) => installCallFacts({ ...scanOf(texts), ...extra });
+
+  it.each([
+    [['npm config set cache /x', 'npm ci']],
+    [['npm set store-dir /x', 'pnpm i']],
+    [['pnpm config delete store-dir', 'pnpm i']],
+    [['npm config edit', 'npm ci']],
+  ])('counts a settings command: %j', texts => {
+    expect(facts(texts).settingsWrite).toBe(true);
+  });
+
+  it('counts a write to a settings file from the scan', () => {
+    expect(facts(['pnpm i'], { writes: ['/w/app/.npmrc'] }).settingsWrite).toBe(true);
+    expect(facts(['pnpm i'], { writtenPlaces: ['/w/app/pnpm-workspace.yaml'] }).settingsWrite).toBe(true);
+    expect(facts(['pnpm i'], { writes: ['/w/app/notes.txt'] }).settingsWrite).toBe(false);
+    expect(facts(['npm config get cache', 'npm ci']).settingsWrite).toBe(false);
+  });
+
+  it('counts a folder change or a manager folder option only when the call reaches outside the roots', () => {
+    expect(facts(['cd /other', 'pnpm install'], { directories: ['/other'] }).outsideRoots).toBe(true);
+    expect(facts(['pnpm -C ../other install'], { directories: ['/w/other'] }).outsideRoots).toBe(true);
+    expect(facts(['pnpm --dir=../other install'], { directories: ['/w/other'] }).outsideRoots).toBe(true);
+    expect(facts(['cd sub', 'pnpm install']).outsideRoots).toBe(false);
+    expect(facts(['pnpm install'], { directories: ['/etc'] }).outsideRoots).toBe(false);
   });
 });
 
@@ -160,6 +251,55 @@ describe('safeStore', () => {
 
   it('refuses a store that does not exist yet: the main process creates nothing of the user', () => {
     expect(safeStore(join(home, 'nope', 'store'), context)).toBeNull();
+  });
+
+  it("accepts a pnpm store under the app's own PNPM_HOME, even in a home dot-folder", async () => {
+    const pnpmHome = join(home, '.local', 'share', 'pnpm');
+    await mkdir(join(pnpmHome, 'store'), { recursive: true });
+    expect(safeStore(join(pnpmHome, 'store'), { ...context, env: { PNPM_HOME: pnpmHome } })).toBe(
+      join(pnpmHome, 'store')
+    );
+  });
+
+  it('accepts a folder elsewhere only when pnpm made it', async () => {
+    const elsewhere = await pnpmStoreAt(join(base, 'volumes', 'pnpm-store'));
+    expect(safeStore(elsewhere, context)).toBe(elsewhere);
+    const plain = join(base, 'volumes', 'plain');
+    await mkdir(plain, { recursive: true });
+    expect(safeStore(plain, context)).toBeNull();
+  });
+
+  it('refuses a file', async () => {
+    const file = join(base, 'volumes', 'file');
+    await mkdir(join(base, 'volumes'), { recursive: true });
+    await writeFile(file, '');
+    expect(safeStore(file, context)).toBeNull();
+  });
+
+  it.each([
+    ['inside ~/.local', () => join(home, '.local', 'store')],
+    ['inside ~/Library/Caches', () => join(home, 'Library', 'Caches', 'store')],
+    ['~/Library/LaunchAgents', () => join(home, 'Library', 'LaunchAgents')],
+    ['inside a home dot-folder', () => join(home, '.config', 'pnpm', 'store')],
+  ])('refuses a pnpm-made folder %s', async (_label, path) => {
+    expect(safeStore(await pnpmStoreAt(path()), context)).toBeNull();
+  });
+
+  it("refuses a pnpm-made folder inside another repository's working tree", async () => {
+    await mkdir(join(base, 'repo', '.git'), { recursive: true });
+    expect(safeStore(await pnpmStoreAt(join(base, 'repo', 'vendor', 'store')), context)).toBeNull();
+  });
+
+  it('refuses a folder that holds repositories', async () => {
+    await mkdir(join(base, 'src', 'a', '.git'), { recursive: true });
+    await mkdir(join(base, 'src', 'b', '.git'), { recursive: true });
+    expect(safeStore(join(base, 'src'), context)).toBeNull();
+  });
+
+  it('refuses a pnpm-made folder that holds a folder on PATH', async () => {
+    const store = await pnpmStoreAt(join(base, 'volumes', 'tools'));
+    await mkdir(join(store, 'bin'), { recursive: true });
+    expect(safeStore(store, { ...context, env: { PATH: `/usr/bin:${join(store, 'bin')}` } })).toBeNull();
   });
 
   it.each([

@@ -1,6 +1,6 @@
-import { existsSync, realpathSync } from 'node:fs';
+import { existsSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join, sep } from 'node:path';
+import { dirname, join, relative, sep } from 'node:path';
 import { preparePrivateDirectory } from './nixTrust';
 import { isWithin } from './paths';
 import { protectedPlacePaths } from './sandbox';
@@ -16,7 +16,7 @@ import { protectedPlacePaths } from './sandbox';
  */
 
 /** Why an npm-family install keeps the outside route. Must stay in step with sandboxRouting.ts `ProxyDeferral`. */
-export type InstallDeferral = 'store-unsafe' | 'global-install';
+export type InstallDeferral = 'store-unsafe' | 'global-install' | 'install-outside-roots';
 
 /**
  * `stores`: the real paths of the user's pnpm stores the run may write, besides Desktop's caches (none when the store
@@ -25,7 +25,7 @@ export type InstallDeferral = 'store-unsafe' | 'global-install';
 export type InstallDecision =
   { kind: 'deferred'; reason: InstallDeferral } | { kind: 'inside'; stores: string[]; pnpm: boolean };
 
-/** One npm-family part of a call, as sandboxRouting.ts `npmFamilyParts` reads it. */
+/** One npm-family part of a call, as sandboxRouting.ts `npmFamilyParts` reads it: `args` keeps every option. */
 export type NpmFamilyPart = { manager: 'npm' | 'pnpm'; args: readonly string[] };
 
 export type InstallContext = {
@@ -36,17 +36,28 @@ export type InstallContext = {
   home?: string;
 };
 
+/** What the call itself does around its install parts, read from its scan (sandboxRouting.ts). */
+export type InstallCallFacts = {
+  /** It changes manager settings: `npm config set` and kin, or a write to an `.npmrc` or `pnpm-workspace.yaml`. */
+  settingsWrite: boolean;
+  /** It moves into, or points a manager at, a folder outside the roots (`cd`, `-C`, `--dir`). */
+  outsideRoots: boolean;
+};
+
 /** What the profile and environment of an install run get. */
 export type InstallLaunch = { folders: string[]; env: Record<string, string> };
 
-const GLOBAL_FLAG = /^(-g|--global|--location=global)$/;
-/** Flags that move where a manager writes or which settings it reads. */
+/** Flags that move where a manager writes or which settings it reads, as `--flag=value` or `--flag value`. */
 const FOLDER_FLAG =
   /^--(config\.)?(store-dir|cache|cache-dir|prefix|userconfig|globalconfig|global-dir|global-bin-dir)(=|$)/;
-/** An assignment or export, anywhere in the script, of a variable a manager reads its folders from. */
+/** An assignment, export or unset, anywhere in the script, of a variable a manager reads its folders from. */
 const FOLDER_VARIABLE = /(^|[^A-Za-z0-9_])(npm_config_[A-Za-z0-9_]*|PNPM_[A-Za-z0-9_]*|XDG_[A-Za-z0-9_]*|HOME)\+?=/i;
 const FOLDER_VARIABLE_EXPORT =
-  /(^|[\s;&|(`])(export|declare|typeset|readonly|local)(\s+-\S+)*\s+(npm_config_\w*|PNPM_\w*|XDG_\w*|HOME)\b/i;
+  /(^|[\s;&|(`])(export|declare|typeset|readonly|local|unset)(\s+-\S+)*\s+['"]?(npm_config_\w*|PNPM_\w*|XDG_\w*|HOME)\b/i;
+const FOLDER_VARIABLE_UNSET =
+  /(^|[\s;&|(`])env\s(.*\s)?(-u\s*|--unset[=\s])['"]?(npm_config_\w*|PNPM_\w*|XDG_\w*|HOME)\b/i;
+/** `env -i` drops every variable, `HOME` included, so a manager would pick its folders afresh. */
+const ENV_CLEARED = /(^|[\s;&|(`])env\s(.*\s)?(-i|--ignore-environment|-)(\s|$)/;
 
 /** Connections each manager may open at once: half of the proxy's tunnels per call (sandboxProxy.ts). */
 const INSTALL_CONNECTIONS = '16';
@@ -63,37 +74,33 @@ export function pnpmStorePath(env: NodeJS.ProcessEnv = process.env, home: string
 }
 
 /**
- * Whether a call chooses a manager's folders or settings itself: a variable assignment or export, or a folder
- * flag on an npm-family part. Read from the script text, so a quoted or commented mention also counts.
+ * Whether a part installs globally: `-g` (also inside a short-option cluster such as `-gS`), `--global` with or
+ * without a value, or `--location global` in either form.
  */
-export function chosenByCall(command: string, parts: readonly NpmFamilyPart[]): boolean {
-  if (FOLDER_VARIABLE.test(command) || FOLDER_VARIABLE_EXPORT.test(command)) return true;
-  return parts.some(part => part.args.some(arg => FOLDER_FLAG.test(arg)));
+export function installsGlobally(args: readonly string[]): boolean {
+  return args.some(
+    (arg, at) =>
+      /^--global(=|$)/.test(arg) ||
+      arg === '--location=global' ||
+      (arg === '--location' && args[at + 1] === 'global') ||
+      /^-[A-Za-z]*g[A-Za-z]*$/.test(arg)
+  );
 }
 
 /**
- * Folders a granted store may neither be nor hold: home and the shared parents of other tools' data and settings,
- * and each manager settings file. Corepack's cache (it holds the pnpm a later run executes) is under `~/.cache`.
+ * Whether a call chooses a manager's folders or settings itself: a variable assignment, export or unset, a cleared
+ * environment, or a folder flag anywhere in an npm-family part. Read from the script text, so a quoted or commented
+ * mention also counts.
  */
-function sharedParents(env: NodeJS.ProcessEnv, home: string): string[] {
-  return [
-    home,
-    join(home, 'Library'),
-    join(home, 'Library', 'Caches'),
-    join(home, 'Library', 'Application Support'),
-    join(home, 'Library', 'Preferences'),
-    join(home, '.cache'),
-    join(home, '.config'),
-    join(home, '.local'),
-    join(home, '.npmrc'),
-    join(home, 'Library', 'Preferences', 'pnpm'),
-    env.PNPM_HOME ?? join(home, 'Library', 'pnpm'),
-    ...(env.npm_config_userconfig ? [env.npm_config_userconfig] : []),
-    ...(env.npm_config_globalconfig ? [env.npm_config_globalconfig] : []),
-  ];
+export function chosenByCall(command: string, parts: readonly NpmFamilyPart[]): boolean {
+  if ([FOLDER_VARIABLE, FOLDER_VARIABLE_EXPORT, FOLDER_VARIABLE_UNSET, ENV_CLEARED].some(re => re.test(command))) {
+    return true;
+  }
+  return parts.some(part => part.args.some(arg => FOLDER_FLAG.test(arg)));
 }
 
-function realOrNull(path: string): string | null {
+function realOrNull(path: string | undefined): string | null {
+  if (!path) return null;
   try {
     return realpathSync(path);
   } catch {
@@ -109,40 +116,79 @@ function spellings(path: string): string[] {
 
 const overlaps = (a: string, b: string): boolean => isWithin(a, b) || isWithin(b, a);
 
+/** A folder pnpm itself made: it holds a versioned store folder (`v3`, `v10`) with its `files`. */
+function looksLikePnpmStore(directory: string): boolean {
+  try {
+    return readdirSync(directory).some(
+      name => /^v\d+$/.test(name) && statSync(join(directory, name, 'files')).isDirectory()
+    );
+  } catch {
+    return false;
+  }
+}
+
+/** A `.git` at `directory` or any folder above it, up to home (or the root of the disk outside home). */
+function gitAtOrAbove(directory: string, home: string): boolean {
+  for (let at = directory; ; at = dirname(at)) {
+    if (existsSync(join(at, '.git'))) return true;
+    if (at === home || dirname(at) === at) return false;
+  }
+}
+
 /**
- * The real path of `store` when it is safe to make writable, else null. It must exist, be at least three levels
- * deep, not be or hold a shared parent or settings file, not be, hold or lie inside a shared root or a protected
- * place, and not be or lie inside a `.git` folder or hold a repository.
+ * The real path of `store` when it may be made writable, else null. An allowlist: it must be a directory that is
+ * pnpm's default store, or lies strictly inside the app's own `PNPM_HOME`, or holds a versioned store folder; with no
+ * `.git` at or above it; not in a home dot-folder or `~/Library` other than `~/Library/pnpm` and `PNPM_HOME`; not
+ * holding home, `PNPM_HOME`, a settings file or a folder on `PATH`; and not overlapping a shared root or a protected
+ * place.
  */
 export function safeStore(store: string, context: InstallContext): string | null {
   const env = context.env ?? process.env;
-  const home = context.home ?? homedir();
+  const home = realOrNull(context.home ?? homedir()) ?? context.home ?? homedir();
   const real = realOrNull(store);
-  if (!real) return null;
+  if (!real || !statSync(real).isDirectory()) return null;
   if (real.split(sep).filter(Boolean).length < 3) return null;
-  if (real.split(sep).includes('.git') || existsSync(join(real, '.git'))) return null;
-  for (const parent of sharedParents(env, home).flatMap(spellings)) {
-    if (isWithin(real, parent)) return null;
+  const pnpmHome = realOrNull(env.PNPM_HOME);
+  const libraryPnpm = join(home, 'Library', 'pnpm');
+  const inPnpmHome = pnpmHome !== null && real !== pnpmHome && isWithin(pnpmHome, real);
+  const recognised = real === realOrNull(join(libraryPnpm, 'store')) || inPnpmHome || looksLikePnpmStore(real);
+  if (!recognised) return null;
+  if (gitAtOrAbove(real, home)) return null;
+  if (isWithin(home, real) && real !== home) {
+    const top = relative(home, real).split(sep)[0] ?? '';
+    const tucked = top.startsWith('.') || top === 'Library';
+    if (tucked && !inPnpmHome && !(real !== libraryPnpm && isWithin(libraryPnpm, real))) return null;
   }
+  // Home, PNPM_HOME (the global bin), a settings file, or a folder on PATH inside the store would become writable.
+  const held = [
+    home,
+    env.PNPM_HOME,
+    join(home, '.npmrc'),
+    env.npm_config_userconfig,
+    env.npm_config_globalconfig,
+    ...(env.PATH ?? '').split(':'),
+  ].filter((path): path is string => !!path);
+  if (held.flatMap(spellings).some(path => isWithin(real, path))) return null;
   const guarded = [...context.roots, ...context.protectedPaths, ...protectedPlacePaths()].flatMap(spellings);
   if (guarded.some(place => overlaps(place, real))) return null;
   return real;
 }
 
 /**
- * How npm-family parts of an approved call run, or null when it has none. Global installs and calls that choose
- * a folder keep the outside route; a pnpm store that is not safe to grant keeps it too.
+ * How npm-family parts of an approved call run, or null when it has none. Global installs, calls that choose a
+ * folder or change manager settings, and calls aimed at a folder outside the roots keep the outside route; a pnpm
+ * store that is not safe to grant keeps it too.
  */
 export function installDecision(
   command: string,
   parts: readonly NpmFamilyPart[],
-  context: InstallContext
+  context: InstallContext,
+  facts: InstallCallFacts = { settingsWrite: false, outsideRoots: false }
 ): InstallDecision | null {
   if (parts.length === 0) return null;
-  if (parts.some(part => part.args.some(arg => GLOBAL_FLAG.test(arg)))) {
-    return { kind: 'deferred', reason: 'global-install' };
-  }
-  if (chosenByCall(command, parts)) return { kind: 'deferred', reason: 'store-unsafe' };
+  if (parts.some(part => installsGlobally(part.args))) return { kind: 'deferred', reason: 'global-install' };
+  if (facts.settingsWrite || chosenByCall(command, parts)) return { kind: 'deferred', reason: 'store-unsafe' };
+  if (facts.outsideRoots) return { kind: 'deferred', reason: 'install-outside-roots' };
   if (!parts.some(part => part.manager === 'pnpm')) return { kind: 'inside', stores: [], pnpm: false };
   const path = pnpmStorePath(context.env, context.home);
   // Already writable, as before this step: nothing to grant.

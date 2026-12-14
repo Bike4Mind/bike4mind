@@ -59,6 +59,7 @@ import {
   gitUnread,
   githubLoginAllowed,
   githubLoginUse,
+  installCallFacts,
   namesGhAuth,
   networkNeed,
   networkReason,
@@ -822,10 +823,12 @@ export async function shellApproval(
   if (namesGhAuth(scan)) context.sandboxNetwork?.forgetGithubLogin?.();
   // npm-family installs run inside with their store and caches writable, or keep the outside route (design 4.10).
   const installs = proxyCandidate
-    ? installDecision(command, npmFamilyParts(scan), {
-        roots: context.roots,
-        protectedPaths: context.protectedPaths ?? [],
-      })
+    ? installDecision(
+        command,
+        npmFamilyParts(scan),
+        { roots: context.roots, protectedPaths: context.protectedPaths ?? [] },
+        installCallFacts(scan)
+      )
     : null;
   const githubLogin =
     routable &&
@@ -1500,10 +1503,12 @@ export const bashExecute: ToolDefinition = {
     const proxyRoute = takeProxyRoute(planKey);
     const nixDaemon = takeNixDaemonCall(planKey) && plan === 'full';
     try {
+      let ranTwice = false;
       if (proxyRoute && plan === 'guard' && offered && context.sandboxNetwork) {
         const proxied = await runProxied(command, cwd, timeoutMs, context, context.sandboxNetwork, proxyRoute);
         if (typeof proxied === 'string') return proxied;
         context.reportSandboxNetwork?.(proxied);
+        ranTwice = proxyRoute.install !== undefined && RAN_BEFORE_FALLBACK.has(proxied.fallback);
       }
       const asked = plan === 'full' && requestsUnsandboxed(input);
       let ended: SandboxRunReport | undefined;
@@ -1518,7 +1523,7 @@ export const bashExecute: ToolDefinition = {
         : context;
       const result = await runPlanned(command, cwd, timeoutMs, watched, plan, asked, nixDaemon);
       // Asked to leave the sandbox but not allowed to yet: the model learns why it ran inside, and what to do next.
-      if (!asked) return result;
+      if (!asked) return ranTwice ? `${result}\n\n${INSTALL_RAN_TWICE_NOTE}` : result;
       const denied = context.sessionId !== undefined && wasDeniedRecently(context.sessionId, command, cwd);
       const note = ended
         ? ranSandboxedFirstNote({ exitCode: ended.exitCode, denied, unknown: ended.denialCount === null })
@@ -1545,6 +1550,18 @@ function recordMovedRun(child: ChildProcess, watch: DenialWatch, identity: RunId
   child.once('exit', code => finish(code));
   child.once('error', () => finish(null));
 }
+
+/** Fallback reasons that come after the proxied attempt ran, rather than before it could start. */
+const RAN_BEFORE_FALLBACK: ReadonlySet<ProxyFallbackReason> = new Set([
+  'refused',
+  'sandbox-denied',
+  'no-proxy-traffic',
+  'network-error',
+]);
+
+/** Told to the model after an install ran inside and then again outside (design 4.10), so it knows scripts ran twice. */
+export const INSTALL_RAN_TWICE_NOTE =
+  'Note: this install ran first inside the sandbox and then again outside it, so its install scripts ran twice.';
 
 /** `gh ... auth` anywhere in a command; see `namesGhAuth` for the scan's exact reading. */
 const GH_AUTH_WORDS = /(^|[\s;&|(`])gh\s(.*\s)?auth(\s|$)/;

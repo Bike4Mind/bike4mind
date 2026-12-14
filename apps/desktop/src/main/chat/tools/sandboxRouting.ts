@@ -4,7 +4,7 @@ import { wslLocation } from '../../wsl/wslPath';
 import { isWithin } from './paths';
 import { sandboxAvailable } from './sandbox';
 import type { SandboxDenial } from './sandboxDenials';
-import type { InstallDecision, InstallDeferral, NpmFamilyPart } from './sandboxInstalls';
+import type { InstallCallFacts, InstallDecision, InstallDeferral, NpmFamilyPart } from './sandboxInstalls';
 import { scanNotFullyRead, type ShellScan } from './shellScan';
 import type { ToolContext } from './types';
 
@@ -579,15 +579,44 @@ function storeManager(rawProgram: string, rawArgs: readonly string[]): string | 
 /** Managers whose installs and one-off runs may run inside (design 4.10). */
 const NPM_FAMILY = new Set(['npm', 'pnpm']);
 
-/** The npm-family install and one-off run parts of a call (`npx`, `pnpm dlx` and the rest), for `installDecision`. */
+/**
+ * The npm-family install and one-off run parts of a call (`npx`, `pnpm dlx` and the rest), for `installDecision`. The
+ * manager is read from the part's normalised text; its `args` from its full words, since normalising drops the
+ * options before the subcommand (`npm --prefix /x install`).
+ */
 export function npmFamilyParts(scan: ShellScan): NpmFamilyPart[] {
   return scan.commands.flatMap(entry => {
     const part = programOf(entry.text);
     const manager = part ? storeManager(part.program, part.args) : null;
-    return part && manager && NPM_FAMILY.has(manager)
-      ? [{ manager: manager as NpmFamilyPart['manager'], args: part.args }]
-      : [];
+    if (!part || !manager || !NPM_FAMILY.has(manager)) return [];
+    return [{ manager: manager as NpmFamilyPart['manager'], args: programOf(entry.words)?.args ?? part.args }];
   });
+}
+
+/** Settings files a manager reads its folders from; a call that writes one changes what its install does. */
+const MANAGER_SETTINGS_FILES = new Set(['.npmrc', 'pnpm-workspace.yaml']);
+const SETTINGS_SUBCOMMANDS = new Set(['set', 'delete', 'rm', 'edit']);
+
+/** What `installDecision` needs from the rest of the call (sandboxInstalls.ts `InstallCallFacts`). */
+export function installCallFacts(scan: ShellScan): InstallCallFacts {
+  const parts = scan.commands.map(entry => ({ entry, part: programOf(entry.text) }));
+  const settingsCommand = parts.some(
+    ({ part }) =>
+      part !== null &&
+      NPM_FAMILY.has(part.program) &&
+      (part.args[0] === 'set' || (part.args[0] === 'config' && SETTINGS_SUBCOMMANDS.has(part.args[1] ?? '')))
+  );
+  const written = [...scan.writes, ...(scan.writtenPlaces ?? [])];
+  const settingsWrite = settingsCommand || written.some(path => MANAGER_SETTINGS_FILES.has(basename(path)));
+  // A folder change or a manager's own folder option, while the scan saw the call reach outside the roots.
+  const movesFolder = parts.some(
+    ({ entry, part }) =>
+      part !== null &&
+      (['cd', 'pushd'].includes(part.program) ||
+        (NPM_FAMILY.has(part.program) &&
+          (programOf(entry.words)?.args ?? []).some(arg => /^(-C|--dir)(=|$)/.test(arg) || /^-C./.test(arg))))
+  );
+  return { settingsWrite, outsideRoots: movesFolder && scan.directories.length > 0 };
 }
 
 /**
