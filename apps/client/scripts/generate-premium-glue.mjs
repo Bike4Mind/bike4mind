@@ -37,6 +37,7 @@
  *   premiumWorkspaceSessionSettings.generated.ts - session fields owned per workspace
  *   premiumWorkspaceDeniedTools.generated.ts - tools denied per workspace
  *   premiumHighRiskTools.generated.ts - tools the Skill Market scan holds for review
+ *   premiumIntegrationAuditNames.generated.ts - integration names the audit log accepts on write
  *   premiumWorkspaceSurfaces.generated.ts - the registered workspace table
  *   premiumEntitlementGrants.generated.ts - entitlement registry rows
  *   premiumApiKeyScopes.generated.ts - contributed API-key scopes
@@ -1065,6 +1066,34 @@ function generateHighRiskTools(packages) {
   );
 }
 
+// Integration names the audit log accepts on write (b4mContributions.integrationAuditNames),
+// registered by packages/server-utils/src/integrations/registerContributedIntegrationAuditNames.ts.
+// The pattern must stay in sync with INTEGRATION_AUDIT_NAME_RE in IntegrationAuditLogModel.ts.
+const INTEGRATION_AUDIT_NAME_RE = /^[a-z][a-z0-9_]{0,63}$/;
+
+function generateIntegrationAuditNames(packages) {
+  const outPath = join(SERVER_UTILS_GENERATED_DIR, 'premiumIntegrationAuditNames.generated.ts');
+  const fail = (pkg, detail) => {
+    throw new Error(`[codegen] invalid integrationAuditNames from package "${pkg.name}": ${detail}`);
+  };
+  const names = new Set();
+  for (const pkg of packages) {
+    const declared = pkg.contributions.integrationAuditNames;
+    if (declared === undefined) continue;
+    if (!Array.isArray(declared)) fail(pkg, `expected an array of names, got ${JSON.stringify(declared)}`);
+    for (const name of declared) {
+      if (typeof name !== 'string' || !INTEGRATION_AUDIT_NAME_RE.test(name)) {
+        fail(pkg, `name ${JSON.stringify(name)} must match ${INTEGRATION_AUDIT_NAME_RE}`);
+      }
+      names.add(name);
+    }
+  }
+  writeFile(
+    outPath,
+    `${GENERATED_BANNER}\nexport const premiumIntegrationAuditNames: readonly string[] = ${JSON.stringify([...names], null, 2)};\n`
+  );
+}
+
 // --- Generate entitlement grants ---
 
 // Entitlement registry rows (b4mContributions.entitlementGrants), added to the built-in rows in
@@ -1901,10 +1930,11 @@ function generateSystemPrompts(packages) {
   );
 }
 
-// Premium packages can contribute admin pages to the navigate_view registry
+// Premium packages can contribute admin pages and workspace views to the navigate_view registry
 // (b4mContributions.navigableViewsExport -> a module exporting `navigableViews: NavigableView[]`).
 // server-utils' navigation/registerContributedViews.ts imports this file for its side effect, so it
-// must exist in BOTH forms; the registry validates every entry when it registers.
+// must exist in BOTH forms; the registry validates every entry when it registers. The SPA must not
+// import it (navigationIntentSurface.repo.test.ts guards that).
 function generateNavigableViews(packages) {
   const outPath = join(SERVER_UTILS_GENERATED_DIR, 'premiumNavigableViews.generated.ts');
   const typeImport = `import type { NavigableView } from '@bike4mind/common';`;
@@ -3008,6 +3038,7 @@ generateToolDisplayLabels(packages);
 generateToolRunningCopy(packages);
 generateSystemPromptCategories(packages);
 generateHighRiskTools(packages);
+generateIntegrationAuditNames(packages);
 generateEntitlementGrants(packages);
 generateApiKeyScopes(packages);
 generateMcpTools(packages);

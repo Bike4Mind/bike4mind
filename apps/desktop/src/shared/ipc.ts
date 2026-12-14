@@ -17,10 +17,13 @@ import type { FeedbackSubmitResult } from './feedback';
 import type { AccountPage, AuthState, EnvironmentSelection, SetEnvironmentResult } from './auth';
 import type {
   ChromeHostsResult,
+  BrowserCookieProfile,
+  BrowserCookieState,
   ChromeProfilesResult,
   CookieImportRequest,
   CookieImportResult,
   CookieImportState,
+  CookieRetention,
 } from './browserCookies';
 import type {
   ClaudeImportKind,
@@ -564,6 +567,7 @@ export const IPC_CHANNELS = {
    * because the user clicked it in the pane's menu and named the sites. See @shared/browserCookies.
    */
   browserCookiesGetState: 'browser:cookies-get-state',
+  browserCookiesSetRetention: 'browser:cookies-set-retention',
   browserCookiesListProfiles: 'browser:cookies-list-profiles',
   /** The chooser's site list. Reads host names only - no Keychain prompt, nothing decrypted. */
   browserCookiesListHosts: 'browser:cookies-list-hosts',
@@ -1403,16 +1407,17 @@ export interface DesktopApi {
      * that crosses it carries a cookie value or a cookie name - see @shared/browserCookies.
      */
     cookies: {
-      getState(): Promise<CookieImportState>;
-      listProfiles(): Promise<ChromeProfilesResult>;
+      getState(sessionId: string): Promise<BrowserCookieState>;
+      setRetention(retention: CookieRetention): Promise<void>;
+      listProfiles(sessionId: string): Promise<ChromeProfilesResult>;
       /** The sites one profile has cookies for. Decrypts nothing; the Keychain is untouched. */
-      listHosts(profileDir: string): Promise<ChromeHostsResult>;
+      listHosts(sessionId: string, profileDir: string): Promise<ChromeHostsResult>;
       /** Prompts the Keychain. Only `hosts` are read, and only they go into the jar. */
-      import(request: CookieImportRequest): Promise<CookieImportResult>;
-      forget(host: string): Promise<CookieImportState>;
+      import(profile: BrowserCookieProfile, request: CookieImportRequest): Promise<CookieImportResult>;
+      forget(profile: BrowserCookieProfile, host: string): Promise<CookieImportState>;
       /** Signs the browser out of everything, imported or not. */
-      clear(): Promise<CookieImportState>;
-      onChanged(listener: (state: CookieImportState) => void): () => void;
+      clear(profile: BrowserCookieProfile): Promise<CookieImportState>;
+      onChanged(listener: () => void): () => void;
     };
   };
   files: {

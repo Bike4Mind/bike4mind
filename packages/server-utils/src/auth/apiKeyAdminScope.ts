@@ -18,6 +18,16 @@ export function apiKeyGrantsAdmin(scopes: readonly string[] | undefined): boolea
   return !!scopes?.includes(ApiKeyScope.ADMIN);
 }
 
+/** Any admin access as this request sees it: the admin flag, direct permissions, or an admin role. */
+export function holdsAdminAccess(user: AdminFlagged): boolean {
+  return (
+    !!user.isAdmin ||
+    !!user.adminPermissions?.length ||
+    !!user.adminRoleIds?.length ||
+    !!user.roleAdminPermissions?.length
+  );
+}
+
 /**
  * Makes `user.isAdmin` read false and `user.adminPermissions`, `user.adminRoleIds` and
  * `user.roleAdminPermissions` read `[]` for the rest of the request, whether or not the admin roles
@@ -26,12 +36,7 @@ export function apiKeyGrantsAdmin(scopes: readonly string[] | undefined): boolea
  * permissions; an in-place push is lost.
  */
 export function withholdAdminRole<T extends AdminFlagged>(user: T): T {
-  const holdsAdminAccess =
-    !!user.isAdmin ||
-    !!user.adminPermissions?.length ||
-    !!user.adminRoleIds?.length ||
-    !!user.roleAdminPermissions?.length;
-  if (!holdsAdminAccess) return user;
+  if (!holdsAdminAccess(user)) return user;
   Object.defineProperty(user, PERSISTED_ADMIN_ROLE, { value: !!user.isAdmin, configurable: true });
   for (const path of ['adminPermissions', 'adminRoleIds'] as const) {
     Object.defineProperty(user, path, {

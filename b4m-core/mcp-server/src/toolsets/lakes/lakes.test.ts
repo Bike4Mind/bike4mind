@@ -17,16 +17,21 @@ const searchBody = (results: unknown[], partial = false) => ({
 });
 
 describe('lakes toolset', () => {
-  it('lists list_lakes only with datalake:read and search_lakes only with datalake:query', async () => {
+  it('on hosted, lists list_lakes only with datalake:read and search_lakes only with datalake:query', async () => {
     const names = async (scopes: string[]) =>
-      (await (await connectClient(makeCtx({ scopes }))).listTools()).tools.map(t => t.name);
+      (await (await connectClient(makeCtx({ scopes, kind: 'http' }))).listTools()).tools.map(t => t.name);
     expect(await names(['datalake:read'])).toContain('list_lakes');
     expect(await names(['datalake:read'])).not.toContain('search_lakes');
     expect(await names(['datalake:query'])).toContain('search_lakes');
     expect(await names(['datalake:query'])).not.toContain('list_lakes');
   });
 
-  it('list_lakes maps lake text into untrusted_* fields and passes the cursor', async () => {
+  it('on stdio, also lists list_lakes with datalake:query, which its route accepts', async () => {
+    const names = (await (await connectClient(makeCtx({ scopes: ['datalake:query'] }))).listTools()).tools;
+    expect(names.map(t => t.name)).toEqual(expect.arrayContaining(['list_lakes', 'search_lakes']));
+  });
+
+  it('list_lakes maps lake text into untrusted_* fields and passes the cursor and public_lakes', async () => {
     const transport = mockTransport(async () =>
       json(200, {
         data: [
@@ -41,6 +46,8 @@ describe('lakes toolset', () => {
             built_in: false,
             status: 'active',
             file_count: 3,
+            can_manage: true,
+            is_followed: false,
             datalake_tag: 'datalake:docs',
           },
         ],
@@ -48,8 +55,10 @@ describe('lakes toolset', () => {
       })
     );
     const client = await connectClient(makeCtx({ transport }));
-    const res = await client.callTool({ name: 'list_lakes', arguments: { cursor: 'c1' } });
-    expect(transport.call).toHaveBeenCalledWith('listDataLakes', { query: { limit: 20, cursor: 'c1' } });
+    const res = await client.callTool({ name: 'list_lakes', arguments: { cursor: 'c1', public_lakes: 'followed' } });
+    expect(transport.call).toHaveBeenCalledWith('listDataLakes', {
+      query: { limit: 20, cursor: 'c1', public_lakes: 'followed' },
+    });
     expect(res.structuredContent).toEqual({
       status: 'done',
       result: {
@@ -65,6 +74,8 @@ describe('lakes toolset', () => {
             built_in: false,
             status: 'active',
             file_count: 3,
+            can_manage: true,
+            is_followed: false,
           },
         ],
         next_cursor: 'n2',

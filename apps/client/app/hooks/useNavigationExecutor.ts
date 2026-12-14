@@ -25,9 +25,17 @@ export function useNavigationExecutor() {
   const execute = useCallback(
     (intent: NavigationIntent) => {
       switch (intent.navigationType) {
-        case 'route':
-          navigate({ to: intent.target });
+        case 'route': {
+          // Static targets may carry a query (`/profile?tab=api-keys`); the router needs it as `search`.
+          const queryAt = intent.target.indexOf('?');
+          if (queryAt === -1) {
+            navigate({ to: intent.target });
+          } else {
+            const search = Object.fromEntries(new URLSearchParams(intent.target.slice(queryAt + 1)));
+            navigate({ to: intent.target.slice(0, queryAt), search });
+          }
           break;
+        }
 
         case 'tab': {
           // Navigate first so the settings leave-page guard can preserve unsaved drafts.

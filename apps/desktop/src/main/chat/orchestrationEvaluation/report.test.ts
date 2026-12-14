@@ -199,6 +199,19 @@ describe('buildOrchestrationReport', () => {
     expect(report.cells.find(cell => cell.arm === 'C')!.providerUsd).toBe(8);
   });
 
+  it('counts worker-dispatch codes per cell and carries no other failure text into the count', () => {
+    const second = ORCHESTRATION_SUITE_V1.tasks[1].id;
+    const result = run('C', [{ usd: 1 }], { [first.id]: false, [second]: false });
+    result.outcomes[0].failures = ['A file is missing: /Users/someone/project/a.ts', 'worker-dispatch:no-worker'];
+    result.outcomes[1].failures = ['worker-dispatch:no-worker', 'worker-dispatch:worker-model-unused'];
+    const report = buildOrchestrationReport([result, run('B', [{ usd: 1 }], { [first.id]: true })]);
+    expect(report.cells.find(cell => cell.arm === 'C')!.workerDispatchFailures).toEqual([
+      { reason: 'worker-dispatch:no-worker', count: 2 },
+      { reason: 'worker-dispatch:worker-model-unused', count: 1 },
+    ]);
+    expect(report.cells.find(cell => cell.arm === 'B')!.workerDispatchFailures).toEqual([]);
+  });
+
   it('recomputes the same figures from the embedded raw measurements', () => {
     const report = buildOrchestrationReport(
       [run('B', [{ usd: 1 / 3 }], { [first.id]: true }), run('C', [{ usd: 0.1 }], { [first.id]: true })],

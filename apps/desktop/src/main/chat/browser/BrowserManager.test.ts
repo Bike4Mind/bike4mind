@@ -1,4 +1,7 @@
 import { runInNewContext } from 'node:vm';
+import { mkdir, mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { paneDocument } from '@shared/artifactPaneDocument';
 import type { BrowserPaneState } from '@shared/ipc';
@@ -23,6 +26,7 @@ const contents = vi.hoisted(() => {
     made: [] as Array<{
       id: number;
       isDestroyed: () => boolean;
+      audioMuted: boolean;
       throttled: boolean;
       openHandler?: (details: { url: string; disposition: string }) => { action: string };
       fire: (event: string, ...args: unknown[]) => void;
@@ -66,6 +70,7 @@ vi.mock('electron', () => {
     const id = ++contents.nextId;
     const made = {
       id,
+      audioMuted: false,
       throttled: false,
       openHandler: undefined as ((details: { url: string; disposition: string }) => { action: string }) | undefined,
       on: (event: string, handler: Handler) => {
@@ -108,7 +113,9 @@ vi.mock('electron', () => {
         contents.emit('did-stop-loading');
       },
       navigationHistory: { canGoBack: () => false, canGoForward: () => false },
-      setAudioMuted: () => undefined,
+      setAudioMuted: (muted: boolean) => {
+        made.audioMuted = muted;
+      },
       setBackgroundThrottling: (allowed: boolean) => {
         made.throttled = allowed;
       },
@@ -169,9 +176,12 @@ vi.mock('electron', () => {
       }),
     },
     session: {
-      fromPartition: () => ({
+      fromPartition: vi.fn(() => ({
         setPermissionRequestHandler: () => undefined,
         setPermissionCheckHandler: () => undefined,
+        clearStorageData: vi.fn(async () => undefined),
+        clearAuthCache: vi.fn(async () => undefined),
+        clearCache: vi.fn(async () => undefined),
         on: () => undefined,
         protocol: {
           handle: (scheme: string, handler: (request: { url: string }) => Response) => {
@@ -183,7 +193,7 @@ vi.mock('electron', () => {
           onCompleted: () => undefined,
           onErrorOccurred: () => undefined,
         },
-      }),
+      })),
     },
   };
 });
@@ -194,12 +204,99 @@ vi.mock('./cookies/CookieImporter', () => ({
   },
 }));
 
-const { BrowserWindow } = await import('electron');
+const { BrowserWindow, session: electronSession } = await import('electron');
 const { BrowserManager, NO_PAGE } = await import('./BrowserManager');
 const { MAX_BROWSER_TABS } = await import('@shared/browserTabs');
 const { resolveAddress } = await import('@shared/browserUrl');
 
 const never = <T>() => new Promise<T>(() => undefined);
+
+describe('browser cookie profiles', () => {
+  it('defaults to the existing shared partition, isolates sessions, and reloads the saved mode', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'browser-cookie-retention-'));
+    const path = join(dir, 'retention.json');
+    const manager = new BrowserManager(undefined, undefined, undefined, path);
+    const fromPartition = vi.mocked(electronSession.fromPartition);
+    fromPartition.mockClear();
+    const context = manager.context('first', async () => undefined);
+
+    try {
+      expect(manager.cookiesFor('first')).toBe(manager.cookiesFor('second'));
+      const original = (await manager.tab('first', 'new')).activeTabId;
+      await manager.tab('second', 'new');
+      expect(fromPartition.mock.calls).toEqual([['persist:b4m-agent-browser']]);
+
+      await manager.setCookieRetention('per-session');
+      expect(() => manager.cookiesFor('first', 'shared')).toThrow('cookie profile changed');
+      expect((await manager.tab('first', 'select', original!)).tabs).toEqual([]);
+      await expect(context.page()).rejects.toThrow('cookie profile changed');
+      expect(manager.cookiesFor('first')).not.toBe(manager.cookiesFor('second'));
+      expect((await manager.tab('first', 'new')).activeTabId).not.toBe(original);
+      await manager.tab('second', 'new');
+      const first = fromPartition.mock.calls[1]?.[0];
+      const second = fromPartition.mock.calls[2]?.[0];
+      expect(first).toMatch(/^persist:b4m-agent-browser-session-/);
+      expect(second).toMatch(/^persist:b4m-agent-browser-session-/);
+      expect(first).not.toBe(second);
+
+      const restarted = new BrowserManager(undefined, undefined, undefined, path);
+      await restarted.tab('first', 'new');
+      expect(fromPartition).toHaveBeenLastCalledWith(first);
+      restarted.closeAll();
+
+      await manager.setCookieRetention('until-quit');
+      expect(manager.cookiesFor('first')).toBe(manager.cookiesFor('second'));
+      await manager.tab('first', 'new');
+      await manager.tab('second', 'new');
+      expect(fromPartition.mock.calls.slice(4)).toEqual([['b4m-agent-browser-until-quit']]);
+    } finally {
+      manager.closeAll();
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('wipes a deleted session profile, from this run or on disk, and never creates one', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'browser-cookie-forget-'));
+    const manager = new BrowserManager(undefined, undefined, undefined, join(dir, 'retention.json'));
+    const fromPartition = vi.mocked(electronSession.fromPartition);
+    const wiped = () =>
+      fromPartition.mock.results.filter(result => vi.mocked(result.value.clearStorageData).mock.calls.length > 0)
+        .length;
+
+    try {
+      fromPartition.mockClear();
+      await manager.forgetSession('never-opened');
+      expect(fromPartition).not.toHaveBeenCalled();
+
+      await manager.setCookieRetention('per-session');
+      await manager.tab('opened', 'new');
+      const opened = fromPartition.mock.calls[0]?.[0];
+      await manager.closeSession('opened');
+      await manager.forgetSession('opened');
+      expect(fromPartition).toHaveBeenLastCalledWith(opened);
+      const jar = fromPartition.mock.results.at(-1)?.value;
+      expect(jar.clearStorageData).toHaveBeenCalledOnce();
+      expect(jar.clearAuthCache).toHaveBeenCalledOnce();
+      expect(jar.clearCache).toHaveBeenCalledOnce();
+
+      // A profile from an earlier run, after the user switched back to Shared.
+      await manager.setCookieRetention('shared');
+      const earlier = new BrowserManager(undefined, undefined, undefined, join(dir, 'other.json'));
+      await earlier.setCookieRetention('per-session');
+      await earlier.tab('earlier', 'new');
+      const earlierName = String(fromPartition.mock.calls.at(-1)?.[0]);
+      earlier.closeAll();
+      await mkdir(join(dir, 'Partitions', earlierName.slice('persist:'.length)), { recursive: true });
+      const before = wiped();
+      await manager.forgetSession('earlier');
+      expect(fromPartition).toHaveBeenLastCalledWith(earlierName);
+      expect(wiped()).toBe(before + 1);
+    } finally {
+      manager.closeAll();
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+});
 
 async function openPage() {
   const manager = new BrowserManager();
@@ -498,6 +595,13 @@ describe('BrowserManager tabs', () => {
     baseline = contents.made.length;
     states = [];
     manager = new BrowserManager((_sessionId, state) => states.push(state));
+  });
+
+  it('keeps browser tabs unmuted', async () => {
+    await context().page();
+    await context().newTab();
+
+    expect([nth(1).audioMuted, nth(2).audioMuted]).toEqual([false, false]);
   });
 
   it('opens tabs in order, switches between them and throttles all but the active one', async () => {

@@ -70,6 +70,10 @@ export type ProxyRunLogEntry = {
   networkHosts: NetworkHost[];
   /** Why the call ran outside after all, as it would have without the proxy. */
   proxyFallback?: ProxyFallbackReason;
+  /** An npm-family install (sandbox-network-design.md 4.10): the folders it could write besides the roots, `~/` form. */
+  proxyWrites?: string[];
+  /** An npm-family install: whether the call ran code this session wrote (the `session-code` fact). */
+  sessionCode?: boolean;
 };
 
 /**

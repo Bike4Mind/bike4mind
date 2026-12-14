@@ -138,7 +138,9 @@ describe('connectorGrantAuth', () => {
     h.touchLastUsed.mockClear();
     const dispatched = request(`Bearer ${TOKEN}`);
     markInProcessDispatch(dispatched);
-    await run(connectorGrantAuth({ requiredScopes: [ApiKeyScope.READ_NOTEBOOKS] }), dispatched);
+    expect(await run(connectorGrantAuth({ requiredScopes: [ApiKeyScope.READ_NOTEBOOKS] }), dispatched)).toEqual({
+      nexted: true,
+    });
     expect(h.touchLastUsed).not.toHaveBeenCalled();
   });
 
@@ -227,6 +229,7 @@ describe('connectorGrantAuth', () => {
       expect(result).toEqual({ nexted: true });
       expect(req.apiKeyInfo?.scopes).toEqual([ApiKeyScope.ME_READ]);
       expect(req.apiKeyInfo?.exposureCeiling).toBe('private');
+      expect(req.apiKeyInfo?.nonSpending).toBe(true);
     });
 
     it('refuses a credit-spending route even when the grant holds a non-spending scope it accepts', async () => {
@@ -266,5 +269,6 @@ describe('connectorGrantAuth', () => {
     const req = request(`Bearer ${TOKEN}`);
     await run(connectorGrantAuth({ requiredScopes: [ApiKeyScope.AI_CHAT], acceptConnectorTokens: true }), req);
     expect(req.apiKeyInfo?.scopes).toEqual([ApiKeyScope.ME_READ, ApiKeyScope.AI_CHAT]);
+    expect(req.apiKeyInfo).not.toHaveProperty('nonSpending');
   });
 });

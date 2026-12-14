@@ -4,7 +4,7 @@ import { homedir } from 'node:os';
 import { dirname, join, relative } from 'node:path';
 import { isAxiosError } from 'axios';
 import { z } from 'zod';
-import type { ChatModelOption } from '@shared/chat';
+import type { ChatModelOption, ChatSession } from '@shared/chat';
 import { inheritancePolicy, type RolePolicy, type WorkerTask } from '@shared/orchestration';
 import type { AuthService } from '../../auth/AuthService';
 import { ChatService } from '../ChatService';
@@ -18,6 +18,9 @@ import { EvaluationBudget, EVALUATION_LIMITS, evaluationContext } from '../evalu
 import { acquireLock, load, save, type EvaluationConfig, type OrchestrationConfig } from '../liveEvaluation';
 import {
   ORCHESTRATION_SUITE_V1,
+  WORKER_DISPATCH_PREFIX,
+  WORKER_TASK_TYPES,
+  delegationBrief,
   normalizeUsage,
   orchestrationResultSchema,
   policyVersion,
@@ -165,13 +168,48 @@ export const reasonOf = (error: unknown) =>
     .replace(/[^\s@'"`<>]+@[^\s@'"`<>.]+(?:\.[^\s@'"`<>.]+)+/g, '<email>')
     .slice(0, 200);
 
+/** Whether `id`'s origin chain (child id to parent id) reaches `ancestor`; a cycle reaches nothing. */
+export function descendsFrom(id: string, ancestor: string, origins: ReadonlyMap<string, string>): boolean {
+  const seen = new Set<string>();
+  for (let at = origins.get(id); at !== undefined && !seen.has(at); at = origins.get(at)) {
+    if (at === ancestor) return true;
+    seen.add(at);
+  }
+  return false;
+}
+
+/**
+ * Fixed reason codes for a delegated (arm B/C worker-type) task the parent did not hand to a routed
+ * worker; empty when it did. Codes only, so no model or error text reaches the report.
+ */
+export function dispatchFailures(input: {
+  delegated: boolean;
+  workers: number;
+  /** Workers started with a task contract or a role. */
+  structuredWorkers: number;
+  /** The parent's transcript holds a session_spawn call that failed. */
+  spawnRefused: boolean;
+  /** Arm C: an implementation attempt ran on the worker model. Null in arm B. */
+  workerModelUsed: boolean | null;
+}): string[] {
+  if (!input.delegated) return [];
+  if (input.workers === 0) return [`${WORKER_DISPATCH_PREFIX}${input.spawnRefused ? 'spawn-refused' : 'no-worker'}`];
+  if (input.structuredWorkers === 0) return [`${WORKER_DISPATCH_PREFIX}no-contract`];
+  if (input.workerModelUsed === false) return [`${WORKER_DISPATCH_PREFIX}worker-model-unused`];
+  return [];
+}
+
 async function sessionRoles(store: SessionStore): Promise<Map<string, OrchestrationAttempt['role']>> {
   const roles = new Map<string, OrchestrationAttempt['role']>();
   for (const { id } of await store.list()) {
     const session = await store.get(id);
     if (!session) continue;
     if (!session.origin) roles.set(id, 'parent');
-    else if (session.workerTask) roles.set(id, session.workerTask.contract.role);
+    else {
+      // A free-text spawn carries neither, so its attempts stay unattributed.
+      const role = session.workerTask?.contract.role ?? session.workerSelection?.role;
+      if (role) roles.set(id, role);
+    }
   }
   return roles;
 }
@@ -224,6 +262,8 @@ export async function runOrchestrationEvaluation(
         };
     if (state.suiteRevision !== suiteRevision || JSON.stringify(state.config) !== JSON.stringify(config))
       throw new Error('Evaluation checkpoint configuration changed.');
+    // A fresh checkpoint is a new run: its caps and results must not count an earlier run's ledger rows.
+    if (!stored) await budget.startNewRun(api.getAxiosInstance());
     const cells = evaluationCells(settings, tasks);
     const requestShare = Math.floor(EVALUATION_LIMITS.requests / cells.length);
     if (requestShare < 1) throw new Error('The run has more cells than the request cap allows; lower the repeats.');
@@ -395,20 +435,40 @@ export async function runOrchestrationEvaluation(
         const escalations = new Map<string, number>();
         const upgraded = new Map<string, string>();
         const handledDecisions = new Set<string>();
+        // Every session the parent's origin chain reaches, free-text spawns and grandchildren included.
         const children = new Set<string>();
+        // Children started with a task contract or a role, which role policy can route.
+        const structured = new Set<string>();
         let budgetStops = 0;
         const decisionFailures: string[] = [];
         let parentId: string | undefined;
+        /** Records and returns this cell's spawned sessions. */
+        const scanChildren = async (): Promise<ChatSession[]> => {
+          if (!parentId) return [];
+          const spawned: ChatSession[] = [];
+          const origins = new Map<string, string>();
+          for (const { id } of await store.list()) {
+            const session = await store.get(id);
+            if (!session?.origin) continue;
+            spawned.push(session);
+            origins.set(session.id, session.origin.parentSessionId);
+          }
+          // Warm cells share the store with their cold sibling, so the origin chain scopes the count.
+          const found = spawned.filter(child => descendsFrom(child.id, parentId!, origins));
+          for (const child of found) {
+            children.add(child.id);
+            if (child.workerTask || child.workerSelection?.role) structured.add(child.id);
+          }
+          return found;
+        };
         /** False when the sessions were still busy at the deadline. */
         const settle = async (): Promise<boolean> => {
           const deadline = Date.now() + 300_000;
           let quietSince = Date.now();
           while (Date.now() < deadline) {
-            for (const session of await store.list()) {
-              const child = await store.get(session.id);
-              if (!child?.origin || child.origin.parentSessionId !== parentId || !child.workerTask) continue;
-              children.add(child.id);
+            for (const child of await scanChildren()) {
               const workerTask = child.workerTask;
+              if (!workerTask) continue;
               if (workerTask.state.status === 'budget-paused' && !handledDecisions.has(`pause:${child.id}`)) {
                 handledDecisions.add(`pause:${child.id}`);
                 budgetStops++;
@@ -469,7 +529,11 @@ export async function runOrchestrationEvaluation(
             await store.setRolePolicy(policy);
             await service.setSessionOrchestrate(parentId, true);
           }
-          const brief = `${task.prompt}\n\nAcceptance criteria:\n${task.contract.acceptanceCriteria.map(item => `- ${item}`).join('\n')}`;
+          const delegation =
+            policy !== null && WORKER_TASK_TYPES.has(task.type)
+              ? `\n\n${delegationBrief(task, settings.maxWorkers)}`
+              : '';
+          const brief = `${task.prompt}\n\nAcceptance criteria:\n${task.contract.acceptanceCriteria.map(item => `- ${item}`).join('\n')}${delegation}`;
           for (let turn = 0; ; turn++) {
             const sent = await service.send(
               parentId,
@@ -504,7 +568,27 @@ export async function runOrchestrationEvaluation(
           await budget.serialize(async () => {});
         }
         collectAttempts(cell, result, await sessionRoles(store), upgraded);
+        // A cell that stopped mid-send never reached settle, so its spawns are counted here.
+        await scanChildren();
+        const parentMessages = parentId ? ((await store.get(parentId))?.messages ?? []) : [];
         const harnessLimited = budget.budgetRefusals > refusalsBefore;
+        // A cell the harness stopped records that stop, not a delegation failure.
+        const dispatch = dispatchFailures({
+          delegated: policy !== null && WORKER_TASK_TYPES.has(task.type) && !thrown && !harnessLimited,
+          workers: children.size,
+          structuredWorkers: structured.size,
+          spawnRefused: parentMessages.some(message =>
+            message.toolCalls?.some(call => call.name === 'session_spawn' && call.status === 'error')
+          ),
+          workerModelUsed:
+            cell.arm === 'C'
+              ? result.attempts.some(
+                  attempt =>
+                    attempt.task === task.id && attempt.role === 'implementation' && attempt.model === worker.id
+                )
+              : null,
+        });
+        if (dispatch.length) accepted = false;
         if (harnessLimited) {
           budgetStops += budget.budgetRefusals - refusalsBefore;
           failures = [...failures, 'The evaluation budget refused a request for this cell.'];
@@ -515,7 +599,7 @@ export async function runOrchestrationEvaluation(
           type: task.type,
           accepted,
           oracle: task.humanReview ? 'objective+human-pending' : 'objective',
-          failures: failures.slice(0, 32),
+          failures: [...failures.slice(0, 32 - dispatch.length), ...dispatch],
           retries: repairs,
           escalations: escalations.get(task.id) ?? 0,
           workerCount: children.size,

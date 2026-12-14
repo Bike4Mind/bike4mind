@@ -139,4 +139,21 @@ describe('researchTaskService - get', () => {
     // Act & Assert
     await expect(get(mockUser, invalidParams, adapters)).rejects.toThrow();
   });
+
+  it('answers a task under another agent like a missing one', async () => {
+    mockResearchTaskRepo.findByIdAndUserId.mockResolvedValueOnce(mockResearchTask({ id: 't1' }));
+
+    await expect(get(mockUser, { id: 't1', researchAgentId: 'other-agent' }, adapters)).rejects.toThrow(NotFoundError);
+    expect(mockResearchDataRepo.findAllByResearchTaskIdWithFiles).not.toHaveBeenCalled();
+  });
+
+  it('returns the task when the agent id matches', async () => {
+    const task = mockResearchTask({ id: 't1' });
+    mockResearchTaskRepo.findByIdAndUserId.mockResolvedValueOnce(task);
+    mockResearchDataRepo.findAllByResearchTaskIdWithFiles.mockResolvedValueOnce([]);
+
+    const result = await get(mockUser, { id: 't1', researchAgentId: task.researchAgentId }, adapters);
+
+    expect(result.id).toBe('t1');
+  });
 });
