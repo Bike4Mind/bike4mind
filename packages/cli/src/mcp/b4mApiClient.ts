@@ -395,7 +395,15 @@ export class B4mApiClient {
   }
 
   async deleteNotebook(notebookId: string): Promise<SessionDeleteResponse> {
-    return this.sdk.call('deleteSession', { params: { id: writableNotebookId(notebookId) }, redirect: 'manual' });
+    const res = await this.sdk.call('deleteSession', {
+      params: { id: writableNotebookId(notebookId) },
+      redirect: 'manual',
+    });
+    // A key with an exposure ceiling gets 202: the delete waits for the owner's approval at confirm_url.
+    if ('confirm_url' in res) {
+      throw new Error(`Deleting this notebook needs the owner's approval first: ${res.confirm_url}`);
+    }
+    return res;
   }
 
   /** GET /api/v1/data-lakes is cursor-paginated (`{ data, next_cursor }` body), so `toList` does not apply. */

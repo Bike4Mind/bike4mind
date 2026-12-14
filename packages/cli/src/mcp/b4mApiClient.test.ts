@@ -343,6 +343,23 @@ describe('B4mApiClient', () => {
     });
   });
 
+  it('reports a notebook delete held for the owner approval instead of returning it as done', async () => {
+    mockFetch.mockResolvedValue(
+      jsonResponse(
+        {
+          status: 'needs_confirmation',
+          confirmation_id: 'c1',
+          confirm_url: 'https://app.example.com/confirm-agent-action/c1',
+          expires_at: '2026-12-15T00:00:00.000Z',
+        },
+        { status: 202 }
+      )
+    );
+    await expect(client.deleteNotebook(NB_ID)).rejects.toThrow(
+      "Deleting this notebook needs the owner's approval first: https://app.example.com/confirm-agent-action/c1"
+    );
+  });
+
   // '' or '.' would reach DELETE /api/sessions (delete-all) after the trailing-slash redirect.
   it.each(['', '.', '..', 'n 1', `${NB_ID}/..`])(
     'refuses notebook id %j on every write without a request',
