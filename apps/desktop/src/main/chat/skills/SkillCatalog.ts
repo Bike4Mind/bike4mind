@@ -164,8 +164,9 @@ export class SkillCatalog {
    * The installed skills' own folders, which a session's read tools may open without asking and
    * nothing may write to (ChatService.resolveToolScope passes them as ToolContext.readOnlyRoots).
    * Every loaded skill counts, the user-only ones too, since the user can start those with a slash.
-   * A project's skills only once it is trusted, like everything else from the project. The Codex
-   * engine's installed skills count too: its model is told to read them (see codexSkillDirectories).
+   * A project's skills only once it is trusted, like everything else from the project. The user's
+   * Codex skill folders count too, for every session, though no model is told about them (see
+   * codexSkillDirectories).
    */
   async readableDirectories(projectRoot: string | null): Promise<readonly string[]> {
     const root = projectRoot ? resolve(projectRoot) : null;

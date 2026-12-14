@@ -15,9 +15,10 @@ export function codexHomeDirectory(env: NodeJS.ProcessEnv = process.env, home: s
 const MAX_DEPTH = 2;
 
 /**
- * Each folder holding a SKILL.md under `<codexHome>/skills`. The Codex CLI lists these skills to its
- * model itself, so Desktop only has to let them be read (SkillCatalog.readableDirectories); they are
- * not added to the catalog, which would offer them twice. A missing folder yields none.
+ * Each folder holding a SKILL.md under `<codexHome>/skills`, where a user's Codex skills live. Every
+ * session may read them (SkillCatalog.readableDirectories), but they are not added to the catalog, so
+ * no model is told about them: one is read only when a prompt or skill names its path. A missing folder
+ * yields none.
  */
 export async function codexSkillDirectories(codexHome: string): Promise<string[]> {
   const found: string[] = [];
