@@ -83,12 +83,24 @@ async function nixOutput(args: string[]): Promise<string | null> {
   }
 }
 
+/**
+ * The two spellings of the query, newest first (`nix show-config` before Nix 2.20). Both are `nix-command`
+ * subcommands, which a default install leaves disabled and the probe's emptied user config cannot enable, so each
+ * turns it on for itself.
+ */
+export const TRUSTED_USERS_QUERIES: readonly (readonly string[])[] = [
+  ['--extra-experimental-features', 'nix-command', 'config', 'show', 'trusted-users'],
+  ['--extra-experimental-features', 'nix-command', 'show-config'],
+];
+
 const hostProbe: NixProbe = {
   user: userInfo().username,
   async trustedUsers() {
-    // `nix show-config` is the spelling before Nix 2.20.
-    const output = (await nixOutput(['config', 'show', 'trusted-users'])) ?? (await nixOutput(['show-config']));
-    return output === null ? null : parseTrustedUsers(output);
+    for (const query of TRUSTED_USERS_QUERIES) {
+      const output = await nixOutput([...query]);
+      if (output !== null) return parseTrustedUsers(output);
+    }
+    return null;
   },
   async groups() {
     try {
