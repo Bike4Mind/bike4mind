@@ -1,5 +1,6 @@
 package com.bike4mind.app.ui
 
+import android.content.res.Configuration
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -33,6 +34,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.tooling.preview.Preview
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
@@ -51,9 +53,14 @@ class LakeListViewModel(graph: AppGraph) : ViewModel() {
  * The data lakes the user can read, each opening its files. Read-only. [openLakeId] is AppRoot's, so a lake link
  * lands straight on the lake and Back still steps out to this list.
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun LakeListScreen(graph: AppGraph, openLakeId: String?, onOpenLake: (String?) -> Unit, onBack: () -> Unit) {
+fun LakeListRoute(
+    graph: AppGraph,
+    openLakeId: String?,
+    onOpenLake: (String?) -> Unit,
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
     // Scoped by AppRoot's ScreenScope: a sign-out clears it with everything else the account saw.
     val model = viewModel { LakeListViewModel(graph) }
     val controller = model.controller
@@ -69,7 +76,29 @@ fun LakeListScreen(graph: AppGraph, openLakeId: String?, onOpenLake: (String?) -
     // Loaded only once the list itself shows, so a lake link does not also fetch every lake behind it.
     LaunchedEffect(controller) { controller.load() }
 
+    LakeListScreen(
+        state = state,
+        onOpenLake = { onOpenLake(it) },
+        onRefresh = controller::refresh,
+        onBack = onBack,
+        modifier = modifier,
+        listState = listState,
+    )
+}
+
+/** The lake list with its top bar, drawn from [state] alone. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun LakeListScreen(
+    state: LakeListState,
+    onOpenLake: (String) -> Unit,
+    onRefresh: () -> Unit,
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier,
+    listState: LazyListState = rememberLazyListState(),
+) {
     Scaffold(
+        modifier = modifier,
         topBar = {
             TopAppBar(
                 title = { TopBarTitle(stringResource(R.string.lakes_title)) },
@@ -79,8 +108,8 @@ fun LakeListScreen(graph: AppGraph, openLakeId: String?, onOpenLake: (String?) -
     ) { padding ->
         LakeListContent(
             state = state,
-            onRefresh = controller::refresh,
-            onOpen = { onOpenLake(it) },
+            onRefresh = onRefresh,
+            onOpen = onOpenLake,
             listState = listState,
             modifier = Modifier.padding(padding),
         )
@@ -176,4 +205,51 @@ internal fun lakeErrorMessage(error: LakeError): String = when (error) {
     LakeError.RateLimited -> stringResource(R.string.lakes_error_rate_limited)
     LakeError.Unreadable -> stringResource(R.string.lakes_error_unreadable)
     is LakeError.Server -> stringResource(R.string.lakes_error_server, error.status)
+}
+
+private val PREVIEW_LAKES = listOf(
+    Lake(id = "l1", name = "Product docs", builtIn = true, fileCount = 42, totalSizeBytes = 8_400_000, isPublic = false, canManage = false),
+    Lake(id = "l2", name = "Research notes", builtIn = false, fileCount = 7, totalSizeBytes = 1_200_000, isPublic = false, canManage = true),
+    Lake(id = "l3", name = "Support tickets", builtIn = false, fileCount = 1, totalSizeBytes = 64_000, isPublic = true, canManage = true),
+)
+
+@Composable
+private fun LakeListPreview(state: LakeListState) {
+    B4MTheme {
+        LakeListScreen(state = state, onOpenLake = {}, onRefresh = {}, onBack = {})
+    }
+}
+
+@Preview(name = "Loaded", showBackground = true)
+@Preview(name = "Loaded, dark", showBackground = true, uiMode = Configuration.UI_MODE_NIGHT_YES)
+@Composable
+private fun LakeListLoadedPreview() {
+    LakeListPreview(LakeListState(lakes = PREVIEW_LAKES, loaded = true))
+}
+
+@Preview(name = "Refresh failed", showBackground = true)
+@Composable
+private fun LakeListRefreshFailedPreview() {
+    LakeListPreview(LakeListState(lakes = PREVIEW_LAKES, loaded = true, error = LakeError.Offline))
+}
+
+@Preview(name = "Loading", showBackground = true)
+@Preview(name = "Loading, dark", showBackground = true, uiMode = Configuration.UI_MODE_NIGHT_YES)
+@Composable
+private fun LakeListLoadingPreview() {
+    LakeListPreview(LakeListState(loading = true))
+}
+
+@Preview(name = "Empty", showBackground = true)
+@Preview(name = "Empty, dark", showBackground = true, uiMode = Configuration.UI_MODE_NIGHT_YES)
+@Composable
+private fun LakeListEmptyPreview() {
+    LakeListPreview(LakeListState(loaded = true))
+}
+
+@Preview(name = "Load failed", showBackground = true)
+@Preview(name = "Load failed, dark", showBackground = true, uiMode = Configuration.UI_MODE_NIGHT_YES)
+@Composable
+private fun LakeListFailedPreview() {
+    LakeListPreview(LakeListState(loaded = true, error = LakeError.Offline))
 }
