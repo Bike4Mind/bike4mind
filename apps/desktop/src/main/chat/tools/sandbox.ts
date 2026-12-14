@@ -14,6 +14,7 @@ import {
   type PlaceKind,
   type ProtectedPlace,
 } from '../permissions/protectedPlaces';
+import { nixDaemonAccess, type NixDaemonAccess } from './nixTrust';
 import { newDenialTag, tagDenyRules } from './sandboxDenials';
 import type { SandboxNetworkLaunch } from './sandboxNetwork';
 import { guardForm, guardFormWithin, withDriveSpellings, withRealPath } from './paths';
@@ -341,12 +342,16 @@ function expandHome(value: string): string {
  *
  * Starting a program outside the sandbox is denied too: LaunchServices (`open`), Apple events
  * (`osascript`) and launchd jobs would each run it unconfined.
+ *
+ * `nix` is set only for a user who is not a Nix trusted user (nixTrust.ts): the daemon's socket, by exact
+ * path, and Nix's cache folder. A trusted user's daemon access is effectively root, so it is never granted.
  */
 export function buildProfile(
   writableRoots: readonly string[],
   alwaysDenied: readonly string[],
   git: GitDirectories = { writable: [], protected: [] },
-  socketDirectory?: string
+  socketDirectory?: string,
+  nix: NixDaemonAccess | null = null
 ): string {
   const shared = [...writableRoots, ...git.writable].flatMap(withRealPath);
   const writable = [...shared, ...withRealPath(tmpdir())];
@@ -361,6 +366,9 @@ export function buildProfile(
     '(allow file-write* (subpath "/private/tmp"))',
     ...WRITABLE_DEVICES.map(device => `(allow file-write* (literal "${device}"))`),
     '(allow file-write* (subpath "/dev/fd"))',
+    ...(nix
+      ? withRealPath(nix.cacheDirectory).map(dir => `(allow file-write* (subpath "${escapeProfilePath(dir)}"))`)
+      : []),
     '',
     '(deny network*)',
     // Bind and accept only: a socket's local address counts as localhost before it is bound, so a
@@ -372,6 +380,9 @@ export function buildProfile(
       `(allow network* (local unix-socket (subpath "${escapeProfilePath(root)}")))`,
       `(allow network-outbound (remote unix-socket (subpath "${escapeProfilePath(root)}")))`,
     ]),
+    ...(nix?.sockets ?? [])
+      .flatMap(withRealPath)
+      .map(socket => `(allow network-outbound (remote unix-socket (literal "${escapeProfilePath(socket)}")))`),
     // Test tools' sockets in the shared temp folders, matched by the exact name each makes: tsx's IPC pipe, which
     // its own child connects to, and mongod's default socket (mongodb-memory-server), bind and accept only.
     ...withRealPath(tmpdir()).flatMap(temp => {
@@ -497,10 +508,15 @@ export async function sandboxCommand(
   const profilePath = join(directory, 'profile.sb');
   const git = await gitDirectories(writableRoots);
   const denialTag = newDenialTag();
-  await writeFile(profilePath, tagDenyRules(buildProfile(writableRoots, alwaysDenied, git, directory), denialTag), {
-    encoding: 'utf8',
-    mode: 0o600,
-  });
+  const nix = await nixDaemonAccess();
+  await writeFile(
+    profilePath,
+    tagDenyRules(buildProfile(writableRoots, alwaysDenied, git, directory, nix), denialTag),
+    {
+      encoding: 'utf8',
+      mode: 0o600,
+    }
+  );
 
   return {
     executable: SANDBOX_EXEC,
