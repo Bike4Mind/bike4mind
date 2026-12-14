@@ -16,6 +16,7 @@ import { promisify } from 'node:util';
 import { launchCommand } from './commandLaunch';
 import { RUN_ROOT_ENV, RUN_ROOT_PREFIX, redirectTmpdir, sandboxedHome } from '../../../../vitest.tempRoot';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { requireOutsideSandbox } from '../../../../vitest.sandboxGuard';
 import {
   buildProfile,
   buildProtectedOnlyProfile,
@@ -82,6 +83,7 @@ describe('buildProfile', () => {
 });
 
 describe('the Claude Code folder', () => {
+  beforeAll(requireOutsideSandbox);
   // HOME is a temp folder of this run's own (vitest.setup.ts), never the real one.
   let home: string;
   let claude: string;

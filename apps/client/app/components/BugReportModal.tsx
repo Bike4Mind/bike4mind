@@ -1,6 +1,13 @@
 import React, { useState } from 'react';
 import { Modal, ModalDialog, Typography, Tooltip, Textarea, Chip, Stack, Button, Box } from '@mui/joy';
-import { PromptMeta } from '@bike4mind/common';
+import {
+  FEEDBACK_BUG_REASONS,
+  FEEDBACK_BUG_REASON_LABELS,
+  hasBugReportDetail,
+  type FeedbackBugReason,
+  type FeedbackTurnState,
+  type PromptMeta,
+} from '@bike4mind/common';
 
 import BugReportIcon from '@mui/icons-material/BugReport';
 import ThumbUpIcon from '@mui/icons-material/ThumbUp';
@@ -11,6 +18,9 @@ import { FeedbackType } from '@bike4mind/common';
 import { useQueryClient } from '@tanstack/react-query';
 import { createFeedbackOnServer } from '@client/app/utils/feedbackAPICalls';
 import { buildFeedbackClientContext } from '@client/app/utils/feedbackClientContext';
+import { getClientDiagnostics } from '@client/app/utils/clientDiagnostics';
+import { tagsForFeedbackType } from '@client/app/utils/feedbackReportTurn';
+import { findLatestQuestId } from '@client/app/components/commands/FeedbackCommand';
 import { useUser } from '@client/app/contexts/UserContext';
 import { useTheme } from '@mui/joy';
 import { toast } from 'sonner';
@@ -26,6 +36,8 @@ interface BugReportModalProps {
    *  whichever is present before either survives onto the saved record (see feedbackContext.ts). */
   sessionId?: string;
   questId?: string;
+  /** Set when the reply being reported has no server record (optimistic or failed). Sent in place of `questId`. */
+  turnState?: FeedbackTurnState;
   /** Called after a successful submit (regardless of delivery outcome) so the caller can
    *  invalidate its own session-scoped feedback cache and show the "Reported" annotation
    *  immediately, without this modal knowing anything about react-query. */
@@ -38,9 +50,11 @@ const BugReportModal: React.FC<BugReportModalProps> = ({
   promptMeta,
   sessionId,
   questId,
+  turnState,
   onSubmitted,
 }) => {
   const [bugReport, setBugReport] = useState('');
+  const [bugReason, setBugReason] = useState<FeedbackBugReason | undefined>(undefined);
   const [feedbackType, setFeedbackType] = useState<FeedbackType>(FeedbackType.BUG);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const userContext = useUser();
@@ -82,21 +96,32 @@ const BugReportModal: React.FC<BugReportModalProps> = ({
     },
   });
 
+  const isBug = feedbackType === FeedbackType.BUG;
+  const needsDetail = isBug && !hasBugReportDetail({ reason: bugReason, content: bugReport });
+
   const handleSubmit = async () => {
-    if (isSubmitting) return;
+    if (isSubmitting || needsDetail) return;
     setIsSubmitting(true);
     try {
+      // A report with no message of its own still points at a turn: the newest reply in the
+      // notebook, sent as context only so it never claims to be the subject.
+      const contextQuestId =
+        !questId && !turnState && sessionId ? findLatestQuestId(queryClient, sessionId) : undefined;
       const result = await createFeedbackOnServer({
         userId: userContext?.currentUser?.id ?? 'Unknown',
         username: userContext?.currentUser?.username ?? 'Unknown',
         userEmail: userContext?.currentUser?.email ?? 'Unknown',
-        tags: ['bug', 'feedback', 'bugReport'],
+        tags: tagsForFeedbackType(feedbackType),
         type: feedbackType,
         content: bugReport,
         promptMeta: promptMeta ?? {},
         sessionId,
         questId,
-        clientContext: buildFeedbackClientContext(queryClient),
+        contextQuestId,
+        turnState,
+        ...(isBug ? { bugReason } : {}),
+        diagnostics: getClientDiagnostics(),
+        clientContext: buildFeedbackClientContext(),
       });
       onClose();
       onSubmitted?.();
@@ -109,6 +134,7 @@ const BugReportModal: React.FC<BugReportModalProps> = ({
         toast.warning('Saved your report, but we could not notify the team - please ping support if it is urgent.');
       }
       setBugReport('');
+      setBugReason(undefined);
     } catch (error) {
       console.error('Failed to submit bug report:', error);
       toast.error('Could not submit your report. Please try again.');
@@ -134,23 +160,52 @@ const BugReportModal: React.FC<BugReportModalProps> = ({
           </Tooltip>
           <Tooltip title="Bad AI output">
             <ThumbDownIcon
+              data-testid="bug-report-modal-thumbs-down"
               sx={getIconStyle(FeedbackType.THUMBS_DOWN)}
               onClick={() => handleFeedbackTypeChange(FeedbackType.THUMBS_DOWN)}
             />
           </Tooltip>
           <Tooltip title="Bug">
             <BugReportIcon
+              data-testid="bug-report-modal-bug"
               sx={getIconStyle(FeedbackType.BUG)}
               onClick={() => handleFeedbackTypeChange(FeedbackType.BUG)}
             />
           </Tooltip>
           <Tooltip title="Feedback">
             <FeedbackIcon
+              data-testid="bug-report-modal-feedback"
               sx={getIconStyle(FeedbackType.FEEDBACK)}
               onClick={() => handleFeedbackTypeChange(FeedbackType.FEEDBACK)}
             />
           </Tooltip>
         </Stack>
+        {isBug && (
+          <Stack
+            role="radiogroup"
+            aria-label="What went wrong?"
+            direction="row"
+            flexWrap="wrap"
+            useFlexGap
+            gap={1}
+            sx={{ mt: 2 }}
+            data-testid="bug-report-modal-reasons"
+          >
+            {FEEDBACK_BUG_REASONS.map(reason => (
+              <Chip
+                key={reason}
+                role="radio"
+                aria-checked={bugReason === reason}
+                variant={bugReason === reason ? 'solid' : 'outlined'}
+                color={bugReason === reason ? 'primary' : 'neutral'}
+                onClick={() => setBugReason(bugReason === reason ? undefined : reason)}
+                slotProps={{ action: { 'data-testid': `bug-report-modal-reason-${reason}` } }}
+              >
+                {FEEDBACK_BUG_REASON_LABELS[reason]}
+              </Chip>
+            ))}
+          </Stack>
+        )}
         <Box sx={{ mt: 2 }}>
           <Typography level="h3">Please give us as much information as possible to improve your experience.</Typography>
           <Textarea
@@ -166,10 +221,14 @@ const BugReportModal: React.FC<BugReportModalProps> = ({
             Notebook, ai model, prompt, message and all other relevant information attached:
           </Typography>
         </Chip>
-        <Box overflow="auto" maxHeight="10vh">
-          <Typography level="body-sm">Prompt Meta:</Typography>
-          <Typography level="body-xs">{JSON.stringify(promptMeta, null, 2)}</Typography>
-        </Box>
+        <Typography level="body-sm" data-testid="bug-report-modal-diagnostics-note">
+          Diagnostic details are attached.
+        </Typography>
+        {needsDetail && (
+          <Typography level="body-sm" color="danger" data-testid="bug-report-modal-detail-hint">
+            Pick a reason or describe what happened.
+          </Typography>
+        )}
         <Box sx={{ display: 'flex', gap: 1, justifyContent: 'flex-end', mt: 2 }}>
           <Button
             data-testid="bug-report-modal-cancel-btn"
@@ -183,7 +242,7 @@ const BugReportModal: React.FC<BugReportModalProps> = ({
             data-testid="bug-report-modal-submit-btn"
             onClick={handleSubmit}
             variant="solid"
-            disabled={isSubmitting}
+            disabled={isSubmitting || needsDetail}
           >
             Submit
           </Button>

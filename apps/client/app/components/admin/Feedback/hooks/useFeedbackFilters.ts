@@ -1,5 +1,5 @@
 import { useCallback, useMemo } from 'react';
-import { FeedbackStatus, FeedbackSubject, FeedbackType } from '@bike4mind/common';
+import { FeedbackBugReason, FeedbackStatus, FeedbackSubject, FeedbackType } from '@bike4mind/common';
 import { useDebounceValue } from '@client/app/hooks/useDebouncedValue';
 import { FeedbackFilters, FeedbackListFilterParams, UseFeedbackFiltersReturn } from '../types';
 import { calendarDayBoundary, DEFAULT_FEEDBACK_VIEW, type FeedbackCommentFilter } from '../feedbackTabSearch';
@@ -61,6 +61,12 @@ export const useFeedbackFilters = (): UseFeedbackFiltersReturn => {
     sortAscending,
     page,
   } = view;
+
+  const bugReason = view.bugReason;
+  const setBugReason = useCallback(
+    (next: FeedbackBugReason | undefined) => updateView({ bugReason: next, page: 1 }),
+    [updateView]
+  );
 
   const setSearchTerm = useCallback(
     (term: string) => {
@@ -133,6 +139,7 @@ export const useFeedbackFilters = (): UseFeedbackFiltersReturn => {
         area: undefined,
         severity: undefined,
         resolution: undefined,
+        bugReason: undefined,
         ...next,
         page: 1,
       });
@@ -154,6 +161,7 @@ export const useFeedbackFilters = (): UseFeedbackFiltersReturn => {
     userId,
     subject,
     resolution,
+    bugReason,
     types,
     received,
     createdFrom,
@@ -176,6 +184,7 @@ export const useFeedbackFilters = (): UseFeedbackFiltersReturn => {
       // Single-valued, unlike status/organization: the endpoint takes one subject or none.
       ...(subject ? { subject } : {}),
       ...(resolution ? { resolution } : {}),
+      ...(bugReason ? { bugReason } : {}),
       ...(types.length > 0 ? { type: types } : {}),
       ...(received ? { received } : {}),
       ...(createdFrom ? { createdFrom: calendarDayBoundary(createdFrom, 'start') } : {}),
@@ -189,6 +198,7 @@ export const useFeedbackFilters = (): UseFeedbackFiltersReturn => {
     area,
     severity,
     resolution,
+    bugReason,
     statusFilters,
     selectedOrganizations,
     userId,
@@ -213,6 +223,7 @@ export const useFeedbackFilters = (): UseFeedbackFiltersReturn => {
     setUserId,
     setSubject,
     setResolution,
+    setBugReason,
     setTypes,
     setReceived,
     setCreatedRange,

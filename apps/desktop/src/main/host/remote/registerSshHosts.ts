@@ -23,7 +23,7 @@ import { hostArtifactProvider, type HostArtifactSource } from './install/hostArt
 import { HostInstaller } from './install/HostInstaller';
 import { HostProvisioner, queryRunningWork } from './install/HostProvisioner';
 import { createAliasDescriber } from './aliasDescriber';
-import { DesktopKnownHosts, type DesktopKnownHost } from './hostKeys/desktopKnownHosts';
+import { DesktopKnownHosts, KNOWN_HOSTS_FILE_NAME, type DesktopKnownHost } from './hostKeys/desktopKnownHosts';
 import { capturedLine, type CapturedHostKey } from './hostKeys/hostKeyCapture';
 import { HostKeyInspector } from './hostKeys/hostKeyInspector';
 import { HostKeyReviewer } from './hostKeys/hostKeyReviewer';
@@ -34,9 +34,6 @@ import { listSshHosts } from './sshConfig';
 import { describeSshHost, requireSshAlias, resolveSshEnvironment, sshScriptSpec, sshSpec } from './sshCommand';
 import { SshHostDirectory } from './SshHostDirectory';
 import { SSH_HOSTS_FILE_NAME, sshHostsFile } from './sshHostsFile';
-
-/** Desktop's own known_hosts, in userData beside `hosts.json`: the host keys the user trusted in Desktop. */
-export const KNOWN_HOSTS_FILE_NAME = 'known_hosts';
 
 export type SshHostsOptions = {
   /** userData; `hosts.json` and `known_hosts` live here. */

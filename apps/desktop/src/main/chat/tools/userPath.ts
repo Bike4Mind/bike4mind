@@ -64,12 +64,17 @@ export function parseShellEnvironment(stdout: string): Map<string, string> | nul
 
 type LoginShell = { path: string; variables: Readonly<Record<string, string>> };
 
+/** Waits before the first and second re-probe of a failed probe; once both are spent the fallback stays for good. */
+const RETRY_COOLDOWNS_MS = [5_000, 30_000];
+const MAX_PROBE_ATTEMPTS = RETRY_COOLDOWNS_MS.length + 1;
+
 /**
- * Asks the user's login shell once for its PATH and environment (PROBE_COMMAND). A shell that fails,
- * hangs past the timeout or overflows the buffer leaves only the fallback PATH and no extra variables.
+ * Asks the user's login shell for its PATH and environment (PROBE_COMMAND). A shell that fails, hangs
+ * past the timeout or overflows the buffer yields only the fallback PATH and no extra variables, with
+ * `complete` false so the caller can try again later.
  */
-function probeLoginShell(): Promise<LoginShell> {
-  cachedShell ??= new Promise<LoginShell>(resolve => {
+function runLoginShellProbe(): Promise<{ shell: LoginShell; complete: boolean }> {
+  return new Promise(resolve => {
     const fallback = [...(process.env.PATH ?? '').split(delimiter), ...commonBinDirs()]
       .filter(Boolean)
       .filter((entry, index, all) => all.indexOf(entry) === index)
@@ -93,19 +98,56 @@ function probeLoginShell(): Promise<LoginShell> {
           console.warn(`[userPath] login shell probe gave no environment (${reason})`);
         }
         const variables = Object.fromEntries([...(found ?? [])].filter(([name]) => isUserVariable(name)));
-        resolve({ path: shellPath ? `${shellPath}${delimiter}${fallback}` : fallback, variables });
+        resolve({
+          shell: { path: shellPath ? `${shellPath}${delimiter}${fallback}` : fallback, variables },
+          // A shell that printed its PATH but no listing (an `env` without -0) will do the same next time.
+          complete: Boolean(shellPath) || Boolean(found),
+        });
       }
     );
   });
-  return cachedShell;
 }
-let cachedShell: Promise<LoginShell> | undefined;
+
+let loginShell: LoginShell | undefined;
+let loginShellComplete = false;
+let probeInFlight: Promise<LoginShell> | undefined;
+let probeAttempts = 0;
+let nextProbeAt = 0;
+
+function startProbe(): Promise<LoginShell> {
+  probeAttempts += 1;
+  const attempt = probeAttempts;
+  probeInFlight = runLoginShellProbe().then(({ shell, complete }) => {
+    // A failed re-probe keeps what an earlier one produced; only the first probe has nothing to keep.
+    const kept = complete || !loginShell ? shell : loginShell;
+    loginShell = kept;
+    loginShellComplete = complete;
+    nextProbeAt = Date.now() + (RETRY_COOLDOWNS_MS[attempt - 1] ?? 0);
+    probeInFlight = undefined;
+    return kept;
+  });
+  return probeInFlight;
+}
+
+/**
+ * The first caller waits for the probe and concurrent callers share it. After a failed probe, callers
+ * get the fallback at once and the first one past the cooldown starts a background re-probe, up to
+ * MAX_PROBE_ATTEMPTS in all; a successful re-probe replaces the fallback for later callers.
+ */
+async function probeLoginShell(): Promise<LoginShell> {
+  if (!loginShell) return probeInFlight ?? startProbe();
+  if (!loginShellComplete && !probeInFlight && probeAttempts < MAX_PROBE_ATTEMPTS && Date.now() >= nextProbeAt) {
+    void startProbe();
+  }
+  return loginShell;
+}
 
 /**
  * The PATH a terminal would have. Electron launched from Finder inherits a minimal one, so a
- * bare `pnpm` would not resolve. Asked of the user's own login shell once: it is the only place
- * version-manager shims (nvm, fnm, volta) are put on PATH. The result, fallback included, is cached
- * for the app's lifetime, so main/index.ts starts it at launch.
+ * bare `pnpm` would not resolve. Asked of the user's own login shell: it is the only place
+ * version-manager shims (nvm, fnm, volta) are put on PATH. A successful result is cached for the
+ * app's lifetime, so main/index.ts starts it at launch; a failed probe is retried a few times (see
+ * probeLoginShell) and answers with the fallback until one succeeds.
  */
 export async function resolveUserPath(): Promise<string> {
   // A Windows app gets the user's PATH from the registry however it is launched.
@@ -115,7 +157,8 @@ export async function resolveUserPath(): Promise<string> {
 
 /**
  * The variables the user's login shell exports (`~/.zshenv`, `~/.zprofile`, ...) other than PATH, which
- * a Finder launch never sees. Empty on Windows and when the probe fails. Same cached probe as resolveUserPath.
+ * a Finder launch never sees. Empty on Windows, until a probe lists the environment, and for good when `env`
+ * cannot list with -0. Same probe as resolveUserPath.
  */
 export async function resolveLoginShellVariables(): Promise<Readonly<Record<string, string>>> {
   if (process.platform === 'win32') return {};

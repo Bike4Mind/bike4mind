@@ -49,6 +49,7 @@ import StartIcon from '@mui/icons-material/Start';
 import BugReportOutlinedIcon from '@mui/icons-material/BugReportOutlined';
 import { useNavigate } from '@tanstack/react-router';
 import BugReportModal from '@client/app/components/BugReportModal';
+import { buildUnsavedTurnState } from '@client/app/utils/feedbackReportTurn';
 import EditNoteIcon from '@mui/icons-material/EditNote';
 import { CorrectionComposer } from './CorrectionComposer';
 import { useSessionExportActionsDisabled } from './SessionExportActionsContext';
@@ -236,6 +237,11 @@ const MessageContent: React.FC<ContentProps> = memo(
     // to a quest, so it is submitted and labelled as a notebook-level report instead of silently
     // sending a questId that resolveFeedbackContext drops (feedbackContext.ts).
     const isPersistedMessage = !isOptimisticId(messageData.id);
+    const unsavedTurnState = useMemo(
+      () => (isPersistedMessage ? undefined : buildUnsavedTurnState(messageData)),
+      // eslint-disable-next-line react-hooks/exhaustive-deps -- only these fields feed the turn state
+      [isPersistedMessage, messageData.id, messageData.type, messageData.reply, messageData.promptMeta?.finishReason]
+    );
     // Backs the persistent Report button's "already reported" state and the in-thread
     // "Reported" annotation - see hooks/data/feedback.ts for why this is safe to call once per
     // rendered message.
@@ -1289,6 +1295,7 @@ const MessageContent: React.FC<ContentProps> = memo(
                     promptMeta={messageData.promptMeta || null}
                     sessionId={sessionId}
                     questId={isPersistedMessage ? messageData.id : undefined}
+                    turnState={unsavedTurnState}
                     onSubmitted={handleReportSubmitted}
                   />
                   <ContentPreviewModal
@@ -1401,6 +1408,7 @@ const MessageContent: React.FC<ContentProps> = memo(
                     promptMeta={messageData.promptMeta || null}
                     sessionId={sessionId}
                     questId={isPersistedMessage ? messageData.id : undefined}
+                    turnState={unsavedTurnState}
                     onSubmitted={handleReportSubmitted}
                   />
                   <ContentPreviewModal

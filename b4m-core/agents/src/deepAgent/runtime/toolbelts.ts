@@ -137,3 +137,11 @@ export function resolveToolbeltProfile(role: string): ToolbeltProfile {
     TOOLBELT_PROFILES[DEFAULT_TOOLBELT_ROLE]
   );
 }
+
+/** Every selectable role: built-ins first, then contributed roles in registration order. */
+export function listToolbeltProfiles(): ToolbeltProfile[] {
+  return [...Object.values(TOOLBELT_PROFILES), ...contributedToolbelts.values()].map(profile => ({
+    ...profile,
+    enabledToolNames: [...profile.enabledToolNames],
+  }));
+}

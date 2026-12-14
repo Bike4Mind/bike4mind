@@ -160,3 +160,20 @@ export function useMissionCounts() {
     staleTime: 60_000,
   });
 }
+
+export type DeepAgentRoleOption = { role: string; description: string };
+
+/** Selectable toolbelt roles for the Enroll and New mission pickers; only fetched while `enabled`. */
+export function useDeepAgentRoles(enabled: boolean) {
+  return useQuery({
+    queryKey: ['deep-agent-roles'],
+    enabled,
+    queryFn: async () => {
+      const { data } = await api.get<{ roles: DeepAgentRoleOption[] }>('/api/deep-agent/roles');
+      return data.roles;
+    },
+    // Roles change only on deploy, and a 403 or failure falls back to the built-ins.
+    staleTime: 5 * 60_000,
+    retry: false,
+  });
+}
