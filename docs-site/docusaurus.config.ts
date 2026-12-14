@@ -64,6 +64,8 @@ const config: Config = {
           { from: '/features/desktop-model-servers', to: '/desktop/model-servers' },
           { from: '/features/desktop-loops', to: '/desktop/loops' },
           { from: '/features/desktop-billing', to: '/desktop/billing' },
+          { from: '/getting-started/development', to: '/developers/contributing/development' },
+          { from: '/getting-started/fork-setup-guide', to: '/developers/contributing/fork-setup-guide' },
         ],
       },
     ],
