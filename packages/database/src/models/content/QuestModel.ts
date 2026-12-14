@@ -858,6 +858,7 @@ export const ChatHistoryItemSchema: Schema<IChatHistoryItemDocument> = new Schem
           navigationType: { type: String, enum: ['route', 'tab', 'action'], required: true },
           target: { type: String, required: true },
           reason: { type: String, required: true },
+          surface: { type: String, required: false },
         },
       ],
       required: false,

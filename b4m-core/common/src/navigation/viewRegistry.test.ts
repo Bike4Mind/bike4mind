@@ -648,6 +648,14 @@ describe('contributed workspace views', () => {
       ]);
     });
 
+    it('carries the workspace surface on the intent of a contributed action', () => {
+      const action = { id: 'opti.bench', section: 'opti', surface: 'opti', navigationType: 'action', target: 'bench' };
+      expect(registerContributedViews([workspaceView(action)], surfaces).registered).toEqual(['opti.bench']);
+      expect(resolveNavigationIntents([{ viewId: 'opti.bench', reason: 'Open it' }], false)).toEqual([
+        expect.objectContaining({ viewId: 'opti.bench', navigationType: 'action', target: 'bench', surface: 'opti' }),
+      ]);
+    });
+
     it('reaches the summary and feature paths for every moved static workspace row', () => {
       const moved = VIEW_REGISTRY.filter(v => v.surface).map(v => ({
         ...v,
@@ -660,6 +668,11 @@ describe('contributed workspace views', () => {
         if (view.navigationType === 'route') expect(isNavigableFeaturePath(view.target)).toBe(true);
       }
     });
+  });
+
+  it('leaves the surface off the intent of a view without one', () => {
+    const [resolved] = resolveNavigationIntents([{ viewId: 'global.profile', reason: 'Edit it' }]);
+    expect(resolved).not.toHaveProperty('surface');
   });
 
   it('points the profile API keys and security views at their tab URLs', () => {

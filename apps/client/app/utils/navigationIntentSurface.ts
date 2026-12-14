@@ -34,9 +34,12 @@ const ACTION_TARGET_SURFACES = buildActionTargetSurfaces(VIEW_REGISTRY, premiumW
 
 const isUnderPrefix = (path: string, prefix: string) => path === prefix || path.startsWith(`${prefix}/`);
 
-/** The registered workspace a suggested navigation leads into, or null for the main app. */
+/**
+ * The registered workspace a suggested navigation leads into, or null for the main app. An action
+ * trusts the surface the server resolved onto it, since a contributed view is not in the static map.
+ */
 export function intentSurface(intent: NavigationIntent): string | null {
-  if (intent.navigationType === 'action') return ACTION_TARGET_SURFACES.get(intent.target) ?? null;
+  if (intent.navigationType === 'action') return intent.surface ?? ACTION_TARGET_SURFACES.get(intent.target) ?? null;
   if (intent.navigationType !== 'route') return null;
   const path = intent.target.split(/[?#]/)[0];
   const surface = premiumWorkspaceSurfaces.find(entry => entry.id !== null && isUnderPrefix(path, entry.routePrefix));

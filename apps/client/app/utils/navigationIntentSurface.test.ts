@@ -30,7 +30,8 @@ const view = (target: string, surface?: string) =>
     keywords: [],
   }) as NavigableView;
 
-const intent = (navigationType: string, target: string) => ({ navigationType, target }) as NavigationIntent;
+const intent = (navigationType: string, target: string, surface?: string) =>
+  ({ navigationType, target, ...(surface ? { surface } : {}) }) as NavigationIntent;
 const outside = { hiddenSurfaces: ['opti'], pathname: '/notebooks/abc', hostHandlesFamilyInPlace: false };
 
 describe('intentSurface', () => {
@@ -71,6 +72,16 @@ describe('leadsIntoHiddenSurface', () => {
   it('flags a suggestion into a hidden workspace from outside it', () => {
     expect(leadsIntoHiddenSurface(intent('route', '/opti'), outside)).toBe(true);
     expect(leadsIntoHiddenSurface(intent('action', 'scheduling'), outside)).toBe(true);
+  });
+
+  it('flags a contributed action by the surface it carries', () => {
+    expect(leadsIntoHiddenSurface(intent('action', 'bench', 'opti'), outside)).toBe(true);
+    expect(leadsIntoHiddenSurface(intent('action', 'bench', 'opti'), { ...outside, hiddenSurfaces: [] })).toBe(false);
+    expect(leadsIntoHiddenSurface(intent('action', 'bench'), outside)).toBe(false);
+  });
+
+  it('flags a contributed workspace route by its prefix', () => {
+    expect(leadsIntoHiddenSurface(intent('route', '/lab/bench'), { ...outside, hiddenSurfaces: ['lab'] })).toBe(true);
   });
 
   it('never flags an unknown action', () => {

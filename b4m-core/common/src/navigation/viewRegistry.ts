@@ -42,6 +42,11 @@ export interface NavigationIntent {
   navigationType: NavigationType;
   target: string;
   reason: string;
+  /**
+   * The view's workspace surface, carried so the client can hide a contributed action whose target
+   * it cannot map. Absent on views with no surface and on messages stored before it was added.
+   */
+  surface?: string;
 }
 
 // View Registry Data
@@ -1651,6 +1656,7 @@ export function resolveNavigationIntents(
         navigationType: view.navigationType,
         target: view.target,
         reason: s.reason,
+        ...(view.surface ? { surface: view.surface } : {}),
       };
     })
     .filter((intent): intent is NavigationIntent => intent !== null);

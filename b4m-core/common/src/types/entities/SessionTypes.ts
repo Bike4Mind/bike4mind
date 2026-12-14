@@ -556,6 +556,7 @@ export interface IChatHistoryItem {
     navigationType: 'route' | 'tab' | 'action';
     target: string;
     reason: string;
+    surface?: string;
   }>;
 
   /**
