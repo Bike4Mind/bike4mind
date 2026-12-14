@@ -1488,7 +1488,7 @@ are left out of this file so that branches adding different routes do not confli
 | `/api/research/agents` | GET, POST | jwt+key | `admin:*`, `agents:read`, `agents:write` | - | no | - | 1: `hooks/data/researchAgent.ts` |
 | `/api/research/agents/[id]` | GET, POST, PUT, DELETE | jwt+key | - | - | no | - | 1: `hooks/data/researchAgent.ts` |
 | `/api/research/agents/[id]/files` | GET | jwt+key | - | - | no | - | 0 |
-| `/api/research/agents/[id]/tasks` | GET, POST, DELETE | jwt+key | `admin:*`, `agents:read`, `agents:write` | - | no | - | 2: `hooks/data/researchAgent.ts`, `hooks/data/researchTasks.ts` |
+| `/api/research/agents/[id]/tasks` | GET, POST | jwt+key | `admin:*`, `agents:read`, `agents:write` | - | no | - | 2: `hooks/data/researchAgent.ts`, `hooks/data/researchTasks.ts` |
 | `/api/research/agents/[id]/tasks/[taskId]` | GET, PUT, DELETE | jwt+key | - | - | no | - | 1: `hooks/data/researchTasks.ts` |
 | `/api/research/agents/[id]/tasks/[taskId]/data/[dataId]` | DELETE | jwt+key | - | - | no | - | 1: `hooks/data/researchData.ts` |
 | `/api/research/agents/[id]/tasks/[taskId]/retry` | POST | jwt+key | - | - | no | - | 1: `hooks/data/researchTasks.ts` |
