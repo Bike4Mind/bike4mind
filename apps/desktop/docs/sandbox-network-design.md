@@ -424,9 +424,9 @@ programs or environments (`~/.cargo/bin`, `GOBIN`, pipx and poetry environments)
 - pnpm's integrity check catches it at the next **import**: a fresh project, or `node_modules`
   rebuilt from scratch, got the correct file, and pnpm replaced the store entry. A project whose
   `node_modules` was already up to date kept the modified file through `pnpm install`.
-- **Known limit:** the store is a shared write surface. A sandboxed install can change a file that
-  other projects installed outside the sandbox have linked, until those projects reinstall from
-  scratch. Today the same script runs outside with no limit at all.
+- **The store is shared:** it is the one folder outside the roots that an install inside writes and
+  other projects read, through their links, until they reinstall from scratch. Before this step the
+  same install ran outside with every folder writable.
 - Inside the sandbox pnpm cannot hard-link from the store (`forbidden-link-priv`), so it copies:
   projects installed inside are not linked to the store. The install is whole, so those denials
   do not count towards fallback.
@@ -452,10 +452,9 @@ not count). A timeout is still kept. The run outside is the one the call would h
 step (outside, protected-locations profile), with no card and no failure note from the first
 attempt. Installs are close to idempotent, so the second run mostly reuses what the first fetched.
 
-**Containment caveat:** while fallback exists, a hostile script can provoke the run outside by
-failing on purpose. This step contains ordinary install code and gives Canary the fallback rate by
-reason and by session code; ending fallback for installs, or asking instead, is a later decision on
-that data, as for the rest of 4.9.
+**While fallback exists**, any install run inside that fails runs again outside, whatever made it
+fail. Canary gets the fallback rate by reason and by session code; whether installs keep falling
+back, or ask instead, is a later decision on that data, as for the rest of 4.9.
 
 **Logged** (append-only fields, approval log only, no new file):
 
