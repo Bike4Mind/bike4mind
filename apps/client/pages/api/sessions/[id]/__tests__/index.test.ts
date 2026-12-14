@@ -51,6 +51,18 @@ const {
   mockPurgeMedia: vi.fn(),
 }));
 
+const { mockCreateConfirmation, mockFindOwnSession } = vi.hoisted(() => ({
+  mockCreateConfirmation: vi.fn(),
+  mockFindOwnSession: vi.fn(),
+}));
+vi.mock('@bike4mind/database/models/content/McpConfirmationModel', () => ({
+  mcpConfirmationRepository: { create: (...a: unknown[]) => mockCreateConfirmation(...a) },
+}));
+vi.mock('@bike4mind/database/models/auth/SessionModel', async orig => ({
+  ...(await orig<Record<string, unknown>>()),
+  sessionRepository: { findByIdAndUserId: (...a: unknown[]) => mockFindOwnSession(...a) },
+}));
+
 vi.mock('@bike4mind/server-utils/sessions/purgeDeletedNotebookMedia', () => ({
   purgeDeletedNotebookMedia: (...a: unknown[]) => mockPurgeMedia(...a),
 }));
@@ -595,6 +607,54 @@ describe('/api/sessions/[id] (integration - dispatcher + contract wiring)', () =
         expect.objectContaining({ type: SessionEvents.DELETE_SESSION }),
         expect.anything()
       );
+    });
+
+    describe('from a key with an exposure ceiling (an MCP key)', () => {
+      beforeEach(() => {
+        mockValidate.mockResolvedValue({
+          isValid: true,
+          keyId: 'mcp-key',
+          userId: 'user-1',
+          scopes: [ApiKeyScope.WRITE_NOTEBOOKS],
+          explicitScopeOnly: true,
+          exposureCeiling: 'private',
+          rateLimit: { requestsPerMinute: 60, requestsPerDay: 1000 },
+        });
+      });
+
+      it('deletes nothing and answers 202 needs_confirmation for the owner to approve', async () => {
+        vi.stubEnv('APP_URL', 'https://app.example.com');
+        mockFindOwnSession.mockResolvedValue({ id: 'sess-1', name: 'Plans' });
+        mockCreateConfirmation.mockResolvedValue({ _id: 'conf-1', expiresAt: new Date('2026-12-14T08:00:00Z') });
+        const { req, res } = fire({ method: 'DELETE' });
+        await handler(req, res);
+        expect(res._getStatusCode()).toBe(202);
+        expect(res._getJSONData()).toMatchObject({
+          status: 'needs_confirmation',
+          confirmation_id: 'conf-1',
+          confirm_url: expect.stringContaining('/confirm/agent-action/conf-1'),
+        });
+        expect(mockFindOwnSession).toHaveBeenCalledWith('sess-1', 'user-1');
+        expect(mockCreateConfirmation).toHaveBeenCalledWith({
+          userId: 'user-1',
+          credentialKeyId: 'mcp-key',
+          operation: 'deleteSession',
+          publicId: null,
+          frozen: { params: { sessionId: 'sess-1' } },
+          summary: { title: 'Plans', to: 'private' },
+        });
+        expect(mockDeleteSession).not.toHaveBeenCalled();
+        vi.unstubAllEnvs();
+      });
+
+      it('404s a notebook the user does not own without freezing anything', async () => {
+        mockFindOwnSession.mockResolvedValue(null);
+        const { req, res } = fire({ method: 'DELETE' });
+        await handler(req, res);
+        expect(res._getStatusCode()).toBe(404);
+        expect(mockCreateConfirmation).not.toHaveBeenCalled();
+        expect(mockDeleteSession).not.toHaveBeenCalled();
+      });
     });
 
     it('403s a notebooks:read-only key before the handler runs', async () => {

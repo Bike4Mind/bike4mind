@@ -385,8 +385,9 @@ describe('buildOpenApiDocument', () => {
       '/api/v1/data-lakes/{id}/research/runs': '/api/v1/data-lakes/{id}/research/runs/{run_id}',
       '/api/v1/functions/{id}/invoke': '/api/v1/functions/calls/{call_id}',
     };
-    // A publish an API key's exposure ceiling holds for confirmation is polled at its confirmation.
+    // A publish (or notebook delete) an API key's exposure ceiling holds for confirmation is polled at its confirmation.
     const heldForConfirmation = new Set([
+      '/api/sessions/{id}',
       '/api/v1/artifacts/{id}/publish',
       '/api/v1/artifacts/{id}/republish',
       '/api/v1/published-pages/uploads/{draft_id}/finalize',

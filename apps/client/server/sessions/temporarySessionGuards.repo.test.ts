@@ -47,6 +47,9 @@ const SITES: Record<string, Classification> = {
   'apps/client/pages/api/publish/reply.ts': { guard: 'anyTemporarySession' },
   'apps/client/pages/api/publish/policy.ts': READ_ONLY_POLICY,
   'apps/client/server/services/publish/organizationPolicy.ts': READ_ONLY_POLICY,
+  'apps/client/server/services/publish/executeMcpConfirmation.ts': {
+    reason: 'replays a confirmed notebook delete by id; reads no session content',
+  },
   'apps/client/server/services/publish/settlePublication.ts': {
     reason: 'records a publication the guarded publish route already admitted',
   },

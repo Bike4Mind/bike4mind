@@ -34,6 +34,7 @@ const m = vi.hoisted(() => ({
   updateAnnotation: vi.fn(),
   headObject: vi.fn(),
   deleteObject: vi.fn(),
+  deleteOwnSession: vi.fn(),
 }));
 
 vi.mock('@bike4mind/database', () => ({
@@ -56,6 +57,7 @@ vi.mock('@server/auth/assertOutboundActionAllowed', () => ({ assertOutboundActio
 vi.mock('@server/billing/apiKeyBillingOrg', () => ({ apiKeyBillingOrgId: () => 'org-of-key' }));
 vi.mock('@server/artifacts/publishStoredArtifactHelpers', () => ({ loadArtifactForPublish: m.loadArtifactForPublish }));
 vi.mock('@server/publish/v1PublishedPageRoute', () => ({ toBundlePublisher: (u: unknown) => u }));
+vi.mock('@server/sessions/deleteOwnSession', () => ({ deleteOwnSession: m.deleteOwnSession }));
 vi.mock('./annotations', () => ({ createAnnotation: m.createAnnotation, updateAnnotation: m.updateAnnotation }));
 vi.mock('./managePublishedPages', () => ({
   updatePublishedPage: m.updatePublishedPage,
@@ -422,7 +424,8 @@ describe('approveMcpConfirmation', () => {
   );
 
   it('has a replay case for every operation', () => {
-    expect(OPS.map(([op]) => op).sort()).toEqual([...MCP_CONFIRMATION_OPERATIONS].sort());
+    // deleteSession is not a publish action; its replay is covered in its own describe below.
+    expect([...OPS.map(([op]) => op), 'deleteSession'].sort()).toEqual([...MCP_CONFIRMATION_OPERATIONS].sort());
   });
 
   it.each([
@@ -475,6 +478,56 @@ describe('approveMcpConfirmation', () => {
 
     expect(m.refund).toHaveBeenCalledTimes(1);
     expect(m.refund).toHaveBeenCalledWith(OWNER, 'action-1');
+  });
+});
+
+describe('approveMcpConfirmation for a notebook delete', () => {
+  const frozen = { params: { sessionId: 'sess-1' } };
+  const deleteRow = (over: Row = {}) =>
+    row({ operation: 'deleteSession', publicId: null, frozen, allowanceActionId: null, ...over });
+  const notebookKey = { ...freshKey, scopes: ['notebooks:write'] };
+
+  it('deletes the notebook as its owner, past no publish gate, and records it', async () => {
+    m.validateById.mockResolvedValue(notebookKey);
+    m.deleteOwnSession.mockResolvedValue({ newLastNotebookId: 'sess-2' });
+    rows(deleteRow());
+    m.repo.claim.mockResolvedValue(deleteRow({ status: 'executing' }));
+
+    await approveMcpConfirmation(ID, OWNER, logger);
+
+    expect(m.deleteOwnSession).toHaveBeenCalledTimes(1);
+    expect(m.deleteOwnSession).toHaveBeenCalledWith(OWNER, 'sess-1', { logger });
+    expect(m.assertOutbound).not.toHaveBeenCalled();
+    expect(m.repo.settle).toHaveBeenCalledWith(ID, {
+      status: 'approved',
+      result: { session_id: 'sess-1', new_last_notebook_id: 'sess-2' },
+    });
+  });
+
+  it('fails with credential_revoked when the key lost notebooks:write, deleting nothing', async () => {
+    m.validateById.mockResolvedValue({ ...freshKey, scopes: ['artifacts:publish', 'notebooks:read'] });
+    rows(deleteRow());
+    m.repo.claim.mockResolvedValue(deleteRow({ status: 'executing' }));
+
+    await approveMcpConfirmation(ID, OWNER, logger);
+
+    expect(m.deleteOwnSession).not.toHaveBeenCalled();
+    expect(m.repo.settle).toHaveBeenCalledWith(
+      ID,
+      expect.objectContaining({ status: 'failed', errorCode: 'credential_revoked' })
+    );
+  });
+
+  it('records the 404 of a notebook deleted since it was asked for', async () => {
+    m.validateById.mockResolvedValue(notebookKey);
+    m.deleteOwnSession.mockRejectedValue(new HTTPError(404, 'Session not found'));
+    rows(deleteRow());
+    m.repo.claim.mockResolvedValue(deleteRow({ status: 'executing' }));
+
+    await approveMcpConfirmation(ID, OWNER, logger);
+
+    expect(m.repo.settle).toHaveBeenCalledWith(ID, { status: 'failed', errorCode: null, error: 'Session not found' });
+    expect(m.refund).not.toHaveBeenCalled();
   });
 });
 

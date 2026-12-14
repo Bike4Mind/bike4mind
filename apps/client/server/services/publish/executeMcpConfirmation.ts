@@ -155,6 +155,10 @@ export async function denyMcpConfirmation(id: string, approverId: string): Promi
   return declined;
 }
 
+/** The scope the key must still hold for its action to replay: the one its original route required. */
+const requiredScope = (doc: McpConfirmation) =>
+  doc.operation === 'deleteSession' ? ApiKeyScope.WRITE_NOTEBOOKS : ApiKeyScope.ARTIFACTS_PUBLISH;
+
 /**
  * The owner as the key would act: the account gates apiKeyAuth applies, and no admin role unless the key
  * holds the admin scope. Throws when the key or its owner can no longer act.
@@ -165,7 +169,7 @@ async function loadKeyActor(doc: McpConfirmation) {
     { db: { userApiKeys: userApiKeyRepository } },
     { recordUse: false }
   );
-  if (!key.isValid || key.userId !== doc.userId || !key.scopes?.includes(ApiKeyScope.ARTIFACTS_PUBLISH)) {
+  if (!key.isValid || key.userId !== doc.userId || !key.scopes?.includes(requiredScope(doc))) {
     throw new ConflictError('The API key that asked for this action is no longer valid', {
       errorCode: CREDENTIAL_REVOKED_ERROR_CODE,
     });
@@ -199,6 +203,12 @@ async function loadKeyActor(doc: McpConfirmation) {
 /** Replays the frozen operation through its service and returns what the key's poll reports. */
 async function replay(doc: McpConfirmation, logger: Logger): Promise<Record<string, unknown>> {
   const { user, credential, apiKeyInfo } = await loadKeyActor(doc);
+  if (doc.operation === 'deleteSession') {
+    const { deleteOwnSession } = await import('@server/sessions/deleteOwnSession');
+    const sessionId = String((doc.frozen.params as Params | undefined)?.sessionId);
+    const { newLastNotebookId } = await deleteOwnSession(String(user.id), sessionId, { logger });
+    return { session_id: sessionId, new_last_notebook_id: newLastNotebookId };
+  }
   await assertOutboundActionAllowed(user);
   const params = (doc.frozen.params ?? {}) as Params;
   const publicId = doc.publicId ?? '';
