@@ -1,4 +1,7 @@
 import { runInNewContext } from 'node:vm';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { paneDocument } from '@shared/artifactPaneDocument';
 import type { BrowserPaneState } from '@shared/ipc';
@@ -169,7 +172,7 @@ vi.mock('electron', () => {
       }),
     },
     session: {
-      fromPartition: () => ({
+      fromPartition: vi.fn(() => ({
         setPermissionRequestHandler: () => undefined,
         setPermissionCheckHandler: () => undefined,
         on: () => undefined,
@@ -183,7 +186,7 @@ vi.mock('electron', () => {
           onCompleted: () => undefined,
           onErrorOccurred: () => undefined,
         },
-      }),
+      })),
     },
   };
 });
@@ -194,12 +197,56 @@ vi.mock('./cookies/CookieImporter', () => ({
   },
 }));
 
-const { BrowserWindow } = await import('electron');
+const { BrowserWindow, session: electronSession } = await import('electron');
 const { BrowserManager, NO_PAGE } = await import('./BrowserManager');
 const { MAX_BROWSER_TABS } = await import('@shared/browserTabs');
 const { resolveAddress } = await import('@shared/browserUrl');
 
 const never = <T>() => new Promise<T>(() => undefined);
+
+describe('browser cookie profiles', () => {
+  it('defaults to the existing shared partition, isolates sessions, and reloads the saved mode', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'browser-cookie-retention-'));
+    const path = join(dir, 'retention.json');
+    const manager = new BrowserManager(undefined, undefined, undefined, path);
+    const fromPartition = vi.mocked(electronSession.fromPartition);
+    fromPartition.mockClear();
+    const context = manager.context('first', async () => undefined);
+
+    try {
+      expect(manager.cookiesFor('first')).toBe(manager.cookiesFor('second'));
+      const original = (await manager.tab('first', 'new')).activeTabId;
+      await manager.tab('second', 'new');
+      expect(fromPartition.mock.calls).toEqual([['persist:b4m-agent-browser']]);
+
+      await manager.setCookieRetention('per-session');
+      expect((await manager.tab('first', 'select', original!)).tabs).toEqual([]);
+      await expect(context.page()).rejects.toThrow('cookie profile changed');
+      expect(manager.cookiesFor('first')).not.toBe(manager.cookiesFor('second'));
+      expect((await manager.tab('first', 'new')).activeTabId).not.toBe(original);
+      await manager.tab('second', 'new');
+      const first = fromPartition.mock.calls[1]?.[0];
+      const second = fromPartition.mock.calls[2]?.[0];
+      expect(first).toMatch(/^persist:b4m-agent-browser-session-/);
+      expect(second).toMatch(/^persist:b4m-agent-browser-session-/);
+      expect(first).not.toBe(second);
+
+      const restarted = new BrowserManager(undefined, undefined, undefined, path);
+      await restarted.tab('first', 'new');
+      expect(fromPartition).toHaveBeenLastCalledWith(first);
+      restarted.closeAll();
+
+      await manager.setCookieRetention('until-quit');
+      expect(manager.cookiesFor('first')).toBe(manager.cookiesFor('second'));
+      await manager.tab('first', 'new');
+      await manager.tab('second', 'new');
+      expect(fromPartition.mock.calls.slice(4)).toEqual([['b4m-agent-browser-until-quit']]);
+    } finally {
+      manager.closeAll();
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+});
 
 async function openPage() {
   const manager = new BrowserManager();

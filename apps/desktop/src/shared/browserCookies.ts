@@ -24,6 +24,18 @@
  */
 export const MAX_IMPORT_SITES = 5_000;
 
+export const COOKIE_RETENTION_MODES = ['until-quit', 'shared', 'per-session'] as const;
+export type CookieRetention = (typeof COOKIE_RETENTION_MODES)[number];
+export const DEFAULT_COOKIE_RETENTION: CookieRetention = 'shared';
+
+export function isCookieRetention(value: unknown): value is CookieRetention {
+  return COOKIE_RETENTION_MODES.some(mode => mode === value);
+}
+
+export interface BrowserCookieState extends CookieImportState {
+  retention: CookieRetention;
+}
+
 /** A Chrome profile an import can read from. */
 export interface ChromeProfile {
   /** The directory under Chrome's user data dir, e.g. 'Default' or 'Profile 1'. */

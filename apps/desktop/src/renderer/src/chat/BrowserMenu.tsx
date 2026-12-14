@@ -21,19 +21,28 @@ import Stack from '@mui/joy/Stack';
 import Switch from '@mui/joy/Switch';
 import Typography from '@mui/joy/Typography';
 import {
+  COOKIE_RETENTION_MODES,
   MAX_IMPORT_SITES,
+  type BrowserCookieState,
   type ChromeCookieHost,
   type ChromeProfile,
   type CookieImportResult,
   type CookieImportState,
+  type CookieRetention,
 } from '@shared/browserCookies';
-import { MoreIcon, TrashIcon, WarningIcon } from './icons';
+import { CheckIcon, ChevronRightIcon, MoreIcon, TrashIcon, WarningIcon } from './icons';
 import { keepMenuOpen } from './keepMenuOpen';
 
 /** Enough of the chooser to scroll, without a dialog that outgrows a short window. */
 const LIST_HEIGHT = 260;
 
 type Step = 'closed' | 'choose' | 'importing' | 'done';
+
+const COOKIE_RETENTION_OPTIONS: Record<CookieRetention, { label: string; description: string }> = {
+  'until-quit': { label: 'Until quit', description: 'Cookies are cleared when the app quits.' },
+  shared: { label: 'Shared', description: 'All sessions share one cookie profile.' },
+  'per-session': { label: 'Per session', description: 'Each session keeps its own cookie profile.' },
+};
 
 function skipLabel(reason: string): string {
   if (reason === 'expired') return 'already expired';
@@ -55,19 +64,20 @@ function skipLabel(reason: string): string {
  * the key, by which time the user has already seen exactly which sites it will be used on.
  */
 export function BrowserMenu({
+  sessionId,
   state,
-  onState,
   historyEnabled,
   onHistory,
 }: {
-  state: CookieImportState;
-  onState: (state: CookieImportState) => void;
+  sessionId: string | null;
+  state: BrowserCookieState;
   /** The open conversation's local-history flag; null while none is open, which hides the row. */
   historyEnabled: boolean | null;
   onHistory: (enabled: boolean) => void;
 }) {
   const [step, setStep] = useState<Step>('closed');
   const [managing, setManaging] = useState(false);
+  const [choosingRetention, setChoosingRetention] = useState(false);
   const [profiles, setProfiles] = useState<ChromeProfile[]>([]);
   const [profileDir, setProfileDir] = useState('');
   const [hosts, setHosts] = useState<ChromeCookieHost[]>([]);
@@ -80,29 +90,34 @@ export function BrowserMenu({
   const [error, setError] = useState('');
   const [result, setResult] = useState<CookieImportResult | null>(null);
 
-  const loadHosts = useCallback(async (dir: string) => {
-    setHosts([]);
-    setPicked([]);
-    const found = await window.b4m.browser.cookies.listHosts(dir);
-    if (!found.ok) {
-      setError(found.message);
-      return;
-    }
-    setError('');
-    setHosts(found.hosts);
-    // Everything ticked, because taking the whole profile is what this is normally for. The
-    // ticks are still what the import reads, so narrowing it is unticking rather than a
-    // different code path.
-    setPicked(found.hosts.map(host => host.host));
-  }, []);
+  const loadHosts = useCallback(
+    async (dir: string) => {
+      if (!sessionId) return;
+      setHosts([]);
+      setPicked([]);
+      const found = await window.b4m.browser.cookies.listHosts(sessionId, dir);
+      if (!found.ok) {
+        setError(found.message);
+        return;
+      }
+      setError('');
+      setHosts(found.hosts);
+      // Everything ticked, because taking the whole profile is what this is normally for. The
+      // ticks are still what the import reads, so narrowing it is unticking rather than a
+      // different code path.
+      setPicked(found.hosts.map(host => host.host));
+    },
+    [sessionId]
+  );
 
   const openChooser = useCallback(async () => {
+    if (!sessionId) return;
     setStep('choose');
     setResult(null);
     setFilter('');
     setError('');
     setListOpen(false);
-    const found = await window.b4m.browser.cookies.listProfiles();
+    const found = await window.b4m.browser.cookies.listProfiles(sessionId);
     if (!found.ok) {
       setProfiles([]);
       setError(found.message);
@@ -112,15 +127,15 @@ export function BrowserMenu({
     const first = found.profiles.find(profile => profile.primary) ?? found.profiles[0];
     setProfileDir(first?.dir ?? '');
     if (first) await loadHosts(first.dir);
-  }, [loadHosts]);
+  }, [loadHosts, sessionId]);
 
   const runImport = useCallback(async () => {
+    if (!sessionId) return;
     setStep('importing');
-    const outcome = await window.b4m.browser.cookies.import({ profileDir, hosts: picked });
+    const outcome = await window.b4m.browser.cookies.import(sessionId, { profileDir, hosts: picked });
     setResult(outcome);
     setStep('done');
-    if (outcome.ok) onState(outcome.state);
-  }, [profileDir, picked, onState]);
+  }, [profileDir, picked, sessionId]);
 
   const shown = useMemo(() => {
     const needle = filter.trim().toLowerCase();
@@ -144,7 +159,7 @@ export function BrowserMenu({
         </MenuButton>
         <Menu size="sm" placement="bottom-end" sx={{ maxWidth: 300 }}>
           <MenuItem
-            disabled={!state.supported}
+            disabled={!sessionId || !state.supported}
             onClick={() => void openChooser()}
             data-testid="chat-browser-import-cookies"
             // Import reads Chrome's Keychain secret and copies the user's sign-ins, so app_* tools
@@ -159,6 +174,20 @@ export function BrowserMenu({
             data-testid="chat-browser-manage-cookies"
           >
             Manage imported sites...
+          </MenuItem>
+          <MenuItem
+            onClick={() => setChoosingRetention(true)}
+            aria-haspopup="dialog"
+            data-agent-no-drive="the cookie retention setting"
+            data-testid="chat-browser-cookie-retention"
+          >
+            <Typography level="body-sm" sx={{ flex: 1 }}>
+              Keep cookies
+            </Typography>
+            <Typography level="body-xs" textColor="text.secondary">
+              {COOKIE_RETENTION_OPTIONS[state.retention].label}
+            </Typography>
+            <ChevronRightIcon />
           </MenuItem>
           {!state.supported && (
             <Typography level="body-xs" textColor="text.tertiary" sx={{ px: 1.5, py: 0.75, maxWidth: 280 }}>
@@ -296,8 +325,8 @@ export function BrowserMenu({
                     </Typography>
                     <Typography level="body-xs">
                       macOS will ask for your login password to unlock the Chrome key. The agent will then be signed in
-                      as you on those sites, in every conversation in this window, until you quit the app or clear the
-                      browser.
+                      as you on those sites in the current cookie profile. Imported sign-ins last until you quit the app
+                      or clear the browser.
                     </Typography>
                   </Stack>
                 </Alert>
@@ -324,8 +353,81 @@ export function BrowserMenu({
         </ModalDialog>
       </Modal>
 
-      <ManageSitesDialog open={managing} state={state} onClose={() => setManaging(false)} onState={onState} />
+      {choosingRetention && (
+        <CookieRetentionDialog retention={state.retention} onClose={() => setChoosingRetention(false)} />
+      )}
+      {sessionId && (
+        <ManageSitesDialog sessionId={sessionId} open={managing} state={state} onClose={() => setManaging(false)} />
+      )}
     </>
+  );
+}
+
+function CookieRetentionDialog({ retention, onClose }: { retention: CookieRetention; onClose: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+
+  const select = async (mode: CookieRetention) => {
+    if (mode === retention) {
+      onClose();
+      return;
+    }
+    setBusy(true);
+    setError('');
+    try {
+      await window.b4m.browser.cookies.setRetention(mode);
+      onClose();
+    } catch {
+      setError('Could not change the cookie setting. Try again.');
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Modal open onClose={() => !busy && onClose()}>
+      <ModalDialog sx={{ width: 360, maxWidth: '90vw' }} data-agent-no-drive="the cookie retention setting">
+        <DialogTitle>Keep cookies</DialogTitle>
+        <DialogContent sx={{ gap: 1 }}>
+          <Typography level="body-sm">Changing this setting closes open browser tabs.</Typography>
+          {error && (
+            <Alert color="danger" size="sm" role="alert">
+              {error}
+            </Alert>
+          )}
+          <Stack spacing={0.5}>
+            {COOKIE_RETENTION_MODES.map(mode => (
+              <Button
+                key={mode}
+                variant={mode === retention ? 'soft' : 'plain'}
+                color="neutral"
+                aria-pressed={mode === retention}
+                disabled={busy}
+                onClick={() => void select(mode)}
+                sx={{ justifyContent: 'space-between', textAlign: 'left', gap: 1 }}
+              >
+                <Stack>
+                  <Typography level="body-sm">{COOKIE_RETENTION_OPTIONS[mode].label}</Typography>
+                  <Typography level="body-xs" textColor="text.secondary">
+                    {COOKIE_RETENTION_OPTIONS[mode].description}
+                  </Typography>
+                </Stack>
+                {mode === retention && <CheckIcon />}
+              </Button>
+            ))}
+          </Stack>
+        </DialogContent>
+        <Button
+          size="sm"
+          variant="outlined"
+          color="neutral"
+          disabled={busy}
+          onClick={onClose}
+          sx={{ alignSelf: 'end' }}
+        >
+          Cancel
+        </Button>
+      </ModalDialog>
+    </Modal>
   );
 }
 
@@ -398,22 +500,22 @@ function ImportOutcome({ result }: { result: CookieImportResult }) {
 
 /** What has been imported, with a way to take one site back out, or to empty the jar. */
 function ManageSitesDialog({
+  sessionId,
   open,
   state,
   onClose,
-  onState,
 }: {
+  sessionId: string;
   open: boolean;
   state: CookieImportState;
   onClose: () => void;
-  onState: (state: CookieImportState) => void;
 }) {
   const [busy, setBusy] = useState(false);
 
   const run = async (work: Promise<CookieImportState>) => {
     setBusy(true);
     try {
-      onState(await work);
+      await work;
     } finally {
       setBusy(false);
     }
@@ -428,8 +530,8 @@ function ManageSitesDialog({
         <DialogContent sx={{ gap: 1.5 }}>
           <Stack spacing={1}>
             <Typography level="body-xs" textColor="text.tertiary">
-              The agent is signed in as you on {state.sites.length} site{state.sites.length === 1 ? '' : 's'}, in every
-              conversation in this window. They go when you quit the app.
+              The agent is signed in as you on {state.sites.length} site{state.sites.length === 1 ? '' : 's'} in the
+              current cookie profile until you quit the app.
             </Typography>
             {/* The names ARE shown here, unlike anywhere else: this is the screen the user opened
                 to act on them one by one, so withholding them would leave nothing to act on. It
@@ -451,7 +553,7 @@ function ManageSitesDialog({
                     color="danger"
                     disabled={busy}
                     aria-label={`Remove ${site.host}`}
-                    onClick={() => void run(window.b4m.browser.cookies.forget(site.host))}
+                    onClick={() => void run(window.b4m.browser.cookies.forget(sessionId, site.host))}
                     data-testid={`chat-browser-forget-${site.host}`}
                   >
                     <TrashIcon />
@@ -474,7 +576,7 @@ function ManageSitesDialog({
             size="sm"
             color="danger"
             loading={busy}
-            onClick={() => void run(window.b4m.browser.cookies.clear())}
+            onClick={() => void run(window.b4m.browser.cookies.clear(sessionId))}
             data-testid="chat-browser-clear-cookies"
           >
             Clear browser data

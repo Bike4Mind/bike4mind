@@ -37,7 +37,7 @@ import type {
   StartSideChatRequest,
   UpdateProjectRequest,
 } from '@shared/chat';
-import type { CookieImportRequest } from '@shared/browserCookies';
+import { isCookieRetention, type CookieImportRequest } from '@shared/browserCookies';
 import type { CapabilitySubject } from '@shared/capabilities';
 import type {
   SkillMarketFilters,
@@ -529,13 +529,14 @@ export function registerChat(
 
   const browser = new BrowserManager(
     (sessionId, state) => send(IPC_CHANNELS.browserPageState, { sessionId, ...state }),
-    state => send(IPC_CHANNELS.browserCookiesChanged, state),
+    () => send(IPC_CHANNELS.browserCookiesChanged, undefined),
     (sessionId, snapshot) =>
       captureHistoryPage(sessionId, snapshot.model, {
         history,
         store,
         scopeKey: historyScopeKey,
-      })
+      }),
+    join(userData, 'browser-cookie-retention.json')
   );
 
   const modelViews = new ModelLiveViews(
@@ -1246,19 +1247,35 @@ export function registerChat(
    * tool, and the sites an import reads come from the request the chooser built out of the
    * user's own Chrome profile - never from the open page, a reply, or anything the model said.
    */
-  ipcMain.handle(IPC_CHANNELS.browserCookiesGetState, () => browser.cookies.state());
-  ipcMain.handle(IPC_CHANNELS.browserCookiesListProfiles, () => browser.cookies.profiles());
-  ipcMain.handle(IPC_CHANNELS.browserCookiesListHosts, (_event, profileDir: unknown) =>
-    browser.cookies.hosts(typeof profileDir === 'string' ? profileDir : '')
+  const cookieSessionId = (sessionId: unknown): string => {
+    if (typeof sessionId !== 'string' || !sessionId) throw new Error('A conversation is required.');
+    return sessionId;
+  };
+  ipcMain.handle(IPC_CHANNELS.browserCookiesGetState, (_event, sessionId: unknown) =>
+    browser.cookieState(cookieSessionId(sessionId))
   );
-  ipcMain.handle(IPC_CHANNELS.browserCookiesImport, (_event, request: CookieImportRequest) => {
-    const hosts = Array.isArray(request?.hosts) ? request.hosts.filter(host => typeof host === 'string') : [];
-    return browser.cookies.importSites(typeof request?.profileDir === 'string' ? request.profileDir : '', hosts);
+  ipcMain.handle(IPC_CHANNELS.browserCookiesSetRetention, (_event, retention: unknown) => {
+    if (!isCookieRetention(retention)) throw new Error('Choose a valid cookie retention mode.');
+    return browser.setCookieRetention(retention);
   });
-  ipcMain.handle(IPC_CHANNELS.browserCookiesForget, (_event, host: unknown) =>
-    browser.cookies.forget(typeof host === 'string' ? host : '')
+  ipcMain.handle(IPC_CHANNELS.browserCookiesListProfiles, (_event, sessionId: unknown) =>
+    browser.cookiesFor(cookieSessionId(sessionId)).profiles()
   );
-  ipcMain.handle(IPC_CHANNELS.browserCookiesClear, () => browser.cookies.clear());
+  ipcMain.handle(IPC_CHANNELS.browserCookiesListHosts, (_event, sessionId: unknown, profileDir: unknown) =>
+    browser.cookiesFor(cookieSessionId(sessionId)).hosts(typeof profileDir === 'string' ? profileDir : '')
+  );
+  ipcMain.handle(IPC_CHANNELS.browserCookiesImport, (_event, sessionId: unknown, request: CookieImportRequest) => {
+    const hosts = Array.isArray(request?.hosts) ? request.hosts.filter(host => typeof host === 'string') : [];
+    return browser
+      .cookiesFor(cookieSessionId(sessionId))
+      .importSites(typeof request?.profileDir === 'string' ? request.profileDir : '', hosts);
+  });
+  ipcMain.handle(IPC_CHANNELS.browserCookiesForget, (_event, sessionId: unknown, host: unknown) =>
+    browser.cookiesFor(cookieSessionId(sessionId)).forget(typeof host === 'string' ? host : '')
+  );
+  ipcMain.handle(IPC_CHANNELS.browserCookiesClear, (_event, sessionId: unknown) =>
+    browser.cookiesFor(cookieSessionId(sessionId)).clear()
+  );
 
   ipcMain.handle(IPC_CHANNELS.toolsGetAccess, async () => ({ roots: await access.list() }));
   // The picker is the ONLY way a root is added. Keeping the grant behind an OS dialog the user
