@@ -72,12 +72,7 @@ private struct LakeFileContent: View {
         Text(shareError ?? "")
       }
       // File content is untrusted: only web links open, never tel:, sms: or other app schemes.
-      .environment(
-        \.openURL,
-        OpenURLAction { url in
-          TranscriptLinkPolicy.webPage(for: url).map { OpenURLAction.Result.systemAction($0) } ?? .discarded
-        }
-      )
+      .environment(\.openURL, TranscriptLinkPolicy.openURLAction())
       .onAppear {
         onScreen = true
         downloader.removeFiles(except: model.file.id)

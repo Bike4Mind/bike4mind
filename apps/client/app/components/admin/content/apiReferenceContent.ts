@@ -140,7 +140,7 @@ These endpoints are defined by a contract, and their full request/response refer
 the [generated API docs](/api/v1/docs) (raw spec: \`/api/v1/openapi.json\`, which a generator can
 use to build a typed client). They are deliberately not repeated here, so the two cannot disagree.
 
-- Chat and quests: \`/api/chat\`, \`/api/v1/quests/{id}\`, \`/api/v1/quests/{id}/files\`,
+- Chat and quests: \`/api/v1/turns\` (the chat entry point: add a turn to a session, streamed), \`/api/chat\` (deprecated, sunset 2027-06-30), \`/api/v1/quests/{id}\`, \`/api/v1/quests/{id}/files\`,
   \`/api/v1/agent-executions[/{id}[/cancel]]\`, \`/api/v1/delegations[/{id}]\`,
   \`/api/v1/obligations\` (hand off, list), \`/api/v1/obligations/{id}\` (get, correct + confirm)
 - Sessions: \`/api/v1/sessions\`, \`/api/v1/sessions/{id}\`, \`/api/sessions/{id}\`, \`/api/v1/sessions/{id}/clone\`,
@@ -226,11 +226,11 @@ Real-time updates are delivered via WebSocket. Connect to the WebSocket endpoint
 
 ## Tips for Development
 
-1. **Poll quests, don&apos;t block on chat.** By default \`POST /api/chat\` returns immediately with a queued ACK whose \`id\` is the quest id. Poll \`GET /api/v1/quests/{id}\` until it is terminal to get the response, or pass \`wait: true\` to block and receive the completed turn inline. A \`wait: true\` turn is bounded at about 45 seconds; a longer one is ended and answered with a 504 carrying its \`quest_id\`, so send long or tool-heavy turns async.
+1. **Start chats on \`POST /api/v1/turns\`.** Create a session with \`POST /api/v1/sessions\`, pick a \`model\` from \`GET /api/v1/models\`, then send \`{ session_id, message, model }\` to \`POST /api/v1/turns\` and read the SSE stream (\`meta\`, \`turn\`, \`delta\`, \`replace\`, \`settled\`, \`error\`, then \`[DONE]\`). \`POST /api/chat\` is deprecated and sunsets on 2027-06-30; its responses carry \`Deprecation\`, \`Sunset\` and \`Link\` headers. If you still call it: by default it returns immediately with a queued ACK whose \`id\` is the quest id. Poll \`GET /api/v1/quests/{id}\` until it is terminal to get the response, or pass \`wait: true\` to block and receive the completed turn inline. A \`wait: true\` turn is bounded at about 45 seconds; a longer one is ended and answered with a 504 carrying its \`quest_id\`, so send long or tool-heavy turns async.
 
-2. **Use streaming for better UX.** Pass \`stream: true\` in chat requests and listen for \`streamed_chat_completion\` WebSocket actions to display the reply as it arrives.
+2. **Use streaming for better UX.** \`POST /api/v1/turns\` streams the reply over SSE. On the deprecated \`/api/chat\`, pass \`stream: true\` and listen for \`streamed_chat_completion\` WebSocket actions to display the reply as it arrives.
 
-3. **Leverage RAG with file context.** Attach \`fileIds\` to chat requests to ground AI responses in your uploaded documents. Files uploaded via \`POST /api/v1/files\` are chunked and embedded automatically once the upload lands.
+3. **Leverage RAG with file context.** Attach \`message_file_ids\` to a turn (\`fileIds\` on the deprecated \`/api/chat\`) to ground AI responses in your uploaded documents. Files uploaded via \`POST /api/v1/files\` are chunked and embedded automatically once the upload lands.
 
 4. **Handle 429s gracefully.** On a 429, wait the number of seconds in the \`Retry-After\` header before retrying. Each window's \`Reset\` header, listed under Rate Limits, gives its reset time in Unix epoch seconds.
 
@@ -242,11 +242,11 @@ Real-time updates are delivered via WebSocket. Connect to the WebSocket endpoint
 
     \`\`\`bash
     # Send a correlation ID and read it back from the response headers
-    curl -i -X POST ${baseUrl}/api/chat \\
+    curl -i -N -X POST ${baseUrl}/api/v1/turns \\
       -H "Authorization: Bearer $TOKEN" \\
       -H "Content-Type: application/json" \\
       -H "X-Request-ID: my-trace-001" \\
-      -d '{"message":"hello"}'
+      -d '{"session_id":"<session-id>","message":"hello","model":"<model-id>"}'
     # Response header → X-Request-ID: my-trace-001
     # Error responses also include it in the body → { "request_id": "my-trace-001", ... }
     \`\`\`

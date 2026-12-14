@@ -1,0 +1,26 @@
+name: SST Remove Idempotent Guard
+
+# Runs the fixture self-test for the preview-removal heal parser
+# (.github/actions/sst-remove-idempotent/gone-resources.sh). If the parser breaks it
+# prints nothing, and the heal loop just stops, so this catches it before a preview
+# removal gets stuck.
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/actions/sst-remove-idempotent/**'
+      - '.github/workflows/sst-remove-idempotent-guard.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    if: github.repository == (vars.CANONICAL_REPO || 'MillionOnMars/lumina5')
+    runs-on: ${{ vars.RUNNER_LABEL || 'ubuntu-latest-m' }}
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: gone-resources.sh fixture tests
+        run: bash .github/actions/sst-remove-idempotent/gone-resources.test.sh

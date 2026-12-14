@@ -74,4 +74,9 @@ export const OPERATION_HANDLERS = {
   sendChatMessage: () => import('@pages/api/chat'),
   getQuest: () => import('@pages/api/v1/quests/[id]/index'),
   stopQuest: () => import('@pages/api/v1/quests/[id]/stop'),
+  listMySkills: () => import('@pages/api/v1/skills/mine'),
+  getSkill: () => import('@pages/api/v1/skills/[id]'),
+  updateSkill: () => import('@pages/api/v1/skills/[id]'),
+  listMySkillMarketListings: () => import('@pages/api/v1/skills/market/listings/mine'),
+  submitSkillMarketListingVersion: () => import('@pages/api/v1/skills/market/listings/[id]/versions'),
 } as const satisfies Record<OperationName, RouteLoader | null>;

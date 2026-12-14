@@ -43,7 +43,7 @@ const OFFLINE_ACCESS_SCOPE = 'offline_access';
 
 export const MCP_CONNECTOR_GRANT_SOURCE = 'mcp-connector';
 
-/** Scopes granted when a connector asks for none: the MCP key preset without the opt-in spending scopes. */
+/** Scopes granted when a connector asks for none: the MCP key preset without its opt-in scopes. */
 export const MCP_CONNECTOR_DEFAULT_SCOPES: readonly ApiKeyScope[] = MCP_API_KEY_SCOPES.filter(
   scope => !MCP_OPT_IN_API_KEY_SCOPES.includes(scope)
 );

@@ -127,6 +127,17 @@ class ChatController(
         socket = null
     }
 
+    /**
+     * Reloads the transcript after turns were sent elsewhere (the voice screen). [startedSessionId] is the session
+     * such a turn created when this chat had none yet; a chat that already has one keeps it.
+     */
+    fun reload(startedSessionId: String? = null) {
+        if (mutableState.value.sessionId == null && startedSessionId != null) {
+            mutableState.update { it.copy(sessionId = startedSessionId) }
+        }
+        mutableState.value.sessionId?.let { scope.launch { loadTranscript(it) } }
+    }
+
     /** An agent run needs an existing session (`session_id` is required), as on iOS. */
     fun canStartAgentRun(state: ChatState): Boolean = agentRuns != null && state.sessionId != null
 
@@ -292,7 +303,10 @@ class ChatController(
             val loaded = backend.transcript(sessionId)
             mutableState.update { state ->
                 val known = loaded.map { it.id }.toSet()
-                state.copy(loading = false, turns = loaded + state.turns.filter { it.id !in known })
+                val settled = state.turns.filter { it.status.isTerminal }.associateBy { it.id }
+                // The snapshot can predate a turn's final frame; a settled turn never goes back to running (see apply).
+                val merged = loaded.map { turn -> settled[turn.id]?.takeIf { !turn.status.isTerminal } ?: turn }
+                state.copy(loading = false, turns = merged + state.turns.filter { it.id !in known })
             }
         } catch (cancelled: CancellationException) {
             throw cancelled

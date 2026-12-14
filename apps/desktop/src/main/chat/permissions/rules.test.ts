@@ -1,3 +1,4 @@
+import type { ProtectedRoot } from './protectedPlaces';
 import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -28,7 +29,7 @@ function parsed(text: string, native = false) {
   return result.rule;
 }
 
-function set(lists: { allow?: string[]; ask?: string[]; deny?: string[] }, protectedRoots: string[] = []) {
+function set(lists: { allow?: string[]; ask?: string[]; deny?: string[] }, protectedRoots: ProtectedRoot[] = []) {
   const rules: CompiledRule[] = [];
   for (const list of ['allow', 'ask', 'deny'] as const) {
     for (const text of lists[list] ?? []) {
@@ -363,7 +364,7 @@ describe('PermissionRuleSet', () => {
       const roots = [
         ...permissionProtectedLocations(join(base, 'cfg-link', 'App'), join(base, 'home'), join(base, 'managed'), {
           warn: () => {},
-        }).paths(),
+        }).roots(),
       ];
       expect(decide(set({ allow: ['Bash(cp:*)'] }, roots), subject)).toBeNull();
       expect(decide(set({ allow: ['Bash(cp:*)'] }, [join(base, 'cfg-link', 'App')]), subject)).toBe('allow');
@@ -547,7 +548,7 @@ describe('PermissionRuleSet', () => {
           {
             warn: () => {},
           }
-        ).paths();
+        ).roots();
         return decide(set({ allow: [...allow, 'Bash(grep:*)'] }, [...roots]), {
           tool: 'bash_execute',
           shell: { script, ...scan },
@@ -645,7 +646,7 @@ describe('PermissionRuleSet', () => {
     ): Promise<string | null> => {
       const scan = await scanShell(script, cwd, shared);
       if (!scan) throw new Error(`Expected ${script} to parse`);
-      const roots = permissionProtectedLocations(userData, home, join(base, 'managed'), { warn: () => {} }).paths();
+      const roots = permissionProtectedLocations(userData, home, join(base, 'managed'), { warn: () => {} }).roots();
       return decide(set({ allow }, [...roots]), { tool: 'bash_execute', shell: { script, ...scan } });
     };
     const fromShared = (script: string) => decideIn(script, directory, join(directory, 'app-data'));

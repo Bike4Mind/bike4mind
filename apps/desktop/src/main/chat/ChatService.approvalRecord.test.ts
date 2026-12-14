@@ -13,13 +13,14 @@ import { ChatService } from './ChatService';
 import { SessionStore } from './SessionStore';
 import { CapabilityLedger } from './capabilities/CapabilityLedger';
 import { revokeSessionCapability } from './capabilities/approvalCapabilities';
-import type { ApprovalLogEntry } from './permissions/ApprovalLog';
+import type { ApprovalLogEntry, ProxyRunLogEntry, SandboxRunLogEntry } from './permissions/ApprovalLog';
 import { summarizeApprovals } from './permissions/approvalSummary';
 import { APPROVAL_REASON_CODES } from './permissions/approvalReasons';
 import { CRITICALITY } from './permissions/criticalAsks';
 import { PermissionRuleSet, compileRule, parseRule, type CompiledRule, type RuleSource } from './permissions/rules';
 import type { AccessStore } from './tools/AccessStore';
 import { ApprovalGate } from './tools/ApprovalGate';
+import { sandboxDenialRecord } from './tools/sandboxDenialRecord';
 import { bashExecute } from './tools/shellTools';
 import * as shellScanner from './tools/shellScan';
 import type { BrowserPage, BrowserProvider } from './tools/types';
@@ -40,7 +41,7 @@ const signedInPage = {
   stop: () => undefined,
 } as unknown as BrowserPage;
 
-const host = vi.hoisted(() => ({ shellSandbox: false }));
+const host = vi.hoisted(() => ({ shellSandbox: false, sandboxNetwork: false }));
 vi.mock('./tools/sandbox', async importOriginal => ({
   ...(await importOriginal<typeof import('./tools/sandbox')>()),
   sandboxAvailable: () => true,
@@ -87,6 +88,8 @@ describe('ChatService approval record', () => {
   let root: string;
   let rules: PermissionRuleSet;
   let logged: ApprovalLogEntry[];
+  let proxyRuns: ProxyRunLogEntry[];
+  let sandboxRuns: SandboxRunLogEntry[];
   let rememberAllows: Mock<(rules: readonly string[]) => Promise<void>>;
 
   const calls = (id: string, status: ChatToolCall['status']): ChatToolCall[] =>
@@ -104,6 +107,10 @@ describe('ChatService approval record', () => {
     capabilities = new CapabilityLedger(join(root, 'capabilities.json'));
     rules = ruleSet({});
     logged = [];
+    proxyRuns = [];
+    sandboxRuns = [];
+    const testProxyRuns = proxyRuns;
+    const testSandboxRuns = sandboxRuns;
     rememberAllows = vi.fn<(rules: readonly string[]) => Promise<void>>().mockResolvedValue(undefined);
     const testRememberAllows = rememberAllows;
     vi.spyOn(bashExecute, 'run').mockResolvedValue('ok');
@@ -132,7 +139,14 @@ describe('ChatService approval record', () => {
         append: async entry => {
           testLogged.push(entry);
         },
+        appendProxyRun: async entry => {
+          testProxyRuns.push(entry);
+        },
+        appendSandboxRun: async entry => {
+          testSandboxRuns.push(entry);
+        },
       },
+      sandboxNetwork: { enabled: async () => host.sandboxNetwork, open: async () => null },
       logger: { debug: vi.fn(), warn: vi.fn() },
       getApiClient: () =>
         ({
@@ -157,6 +171,7 @@ describe('ChatService approval record', () => {
 
   afterEach(() => {
     host.shellSandbox = false;
+    host.sandboxNetwork = false;
     service.dispose();
     for (const stream of streams) stream.end();
     vi.restoreAllMocks();
@@ -180,6 +195,127 @@ describe('ChatService approval record', () => {
     useTool(streams[0], 'c1', command);
     return created.id;
   }
+
+  describe('a call on the sandbox proxy route', () => {
+    beforeEach(() => {
+      host.shellSandbox = true;
+      host.sandboxNetwork = true;
+    });
+
+    it('logs the decision when it is made, then what the call reached in a proxy-run line', async () => {
+      let finishRun: (value: string) => void = () => undefined;
+      vi.spyOn(bashExecute, 'run').mockImplementation(
+        (_input, context) =>
+          new Promise<string>(resolve => {
+            finishRun = value => {
+              context.reportSandboxNetwork?.({ networkHosts: [{ host: 'api.github.com', allowed: true }] });
+              resolve(value);
+            };
+          })
+      );
+      const sessionId = await run('auto', 'curl -sf https://api.example.com/x');
+      await awaitCall('c1', 'running');
+
+      // Written while the call still runs, so a quit now cannot lose the decision.
+      await vi.waitUntil(() => logged.length === 1, { timeout: 5000, interval: 5 });
+      expect(logged[0]).toMatchObject({ sessionId, sandboxRoute: 'proxy', callId: 'c1' });
+      expect(proxyRuns).toEqual([]);
+
+      finishRun('ok');
+      await awaitCall('c1', 'done');
+      await vi.waitUntil(() => proxyRuns.length === 1, { timeout: 5000, interval: 5 });
+      expect(proxyRuns[0]).toMatchObject({
+        event: 'proxy-run',
+        sessionId,
+        callId: 'c1',
+        tool: 'bash_execute',
+        networkHosts: [{ host: 'api.github.com', allowed: true }],
+      });
+      expect(proxyRuns[0]?.proxyFallback).toBeUndefined();
+      expect(logged).toHaveLength(1);
+    });
+
+    it('writes no proxy-run line for a call that reported nothing, and none off the route', async () => {
+      host.sandboxNetwork = false;
+      await run('auto', 'curl -sf https://api.example.com/x');
+      await awaitCall('c1', 'done');
+      await vi.waitUntil(() => logged.length === 1, { timeout: 5000, interval: 5 });
+      expect(logged[0]?.sandboxRoute).toBe('network');
+      expect(logged[0]?.callId).toBeUndefined();
+      expect(proxyRuns).toEqual([]);
+    });
+  });
+
+  describe('a call that ran in the full sandbox', () => {
+    beforeEach(() => {
+      host.shellSandbox = true;
+    });
+
+    it('logs the decision with its call id, then how the run ended in a sandbox-run line', async () => {
+      vi.spyOn(bashExecute, 'run').mockImplementation(async (_input, context) => {
+        context.reportSandboxRun?.({
+          exitCode: 0,
+          denialCount: 2,
+          blockingDenialCount: 1,
+          harmlessDenialCount: 1,
+          denialFolders: ['~/.cache/turbo'],
+          durationMs: 1200,
+          unsandboxedRequested: true,
+          keyHash: 'abc123',
+        });
+        return 'ok';
+      });
+      const sessionId = await run('auto', 'touch made.txt');
+      await awaitCall('c1', 'done');
+      await vi.waitUntil(() => sandboxRuns.length === 1 && logged.length === 1, { timeout: 5000, interval: 5 });
+      expect(logged[0]).toMatchObject({ sessionId, sandboxed: true, callId: 'c1' });
+      expect(sandboxRuns[0]).toMatchObject({
+        event: 'sandbox-run',
+        sessionId,
+        callId: 'c1',
+        tool: 'bash_execute',
+        exitCode: 0,
+        denialCount: 2,
+        blockingDenialCount: 1,
+        harmlessDenialCount: 1,
+        denialFolders: ['~/.cache/turbo'],
+        durationMs: 1200,
+        unsandboxedRequested: true,
+        keyHash: 'abc123',
+      });
+      expect(logged).toHaveLength(1);
+    });
+
+    it('leaves out an exit status and a count the run did not have', async () => {
+      vi.spyOn(bashExecute, 'run').mockImplementation(async (_input, context) => {
+        context.reportSandboxRun?.({
+          exitCode: null,
+          denialCount: null,
+          blockingDenialCount: null,
+          harmlessDenialCount: null,
+          denialFolders: [],
+          durationMs: 5,
+          unsandboxedRequested: false,
+          keyHash: 'abc123',
+        });
+        return 'ok';
+      });
+      await run('auto', 'touch made.txt');
+      await vi.waitUntil(() => sandboxRuns.length === 1, { timeout: 5000, interval: 5 });
+      expect(sandboxRuns[0]?.exitCode).toBeUndefined();
+      expect(sandboxRuns[0]?.denialCount).toBeUndefined();
+      expect(sandboxRuns[0]?.denialFolders).toBeUndefined();
+      expect(sandboxRuns[0]?.blockingDenialCount).toBeUndefined();
+      expect(sandboxRuns[0]).toMatchObject({ durationMs: 5, unsandboxedRequested: false });
+    });
+
+    it('writes no sandbox-run line for a call that reported nothing', async () => {
+      await run('auto', 'touch made.txt');
+      await awaitCall('c1', 'done');
+      await vi.waitUntil(() => logged.length === 1, { timeout: 5000, interval: 5 });
+      expect(sandboxRuns).toEqual([]);
+    });
+  });
 
   it('records a call the mode let through unasked', async () => {
     await run('full', 'touch made.txt');
@@ -320,6 +456,28 @@ describe('ChatService approval record', () => {
     expect(done.preview).toContain('hello');
     expect(use).not.toHaveBeenCalled();
     expect(grant).not.toHaveBeenCalled();
+  });
+
+  it('logs a read refused inside the tool, before any approval step, as refused', async () => {
+    const outside = await realpath(await mkdtemp(join(tmpdir(), 'b4m-record-outside-')));
+    await writeFile(join(outside, 'secret.txt'), 'x\n', 'utf8');
+    const created = await service.createSession();
+    await service.send(created.id, 'read it');
+    await vi.waitUntil(() => streams.length === 1, { timeout: 5000, interval: 5 });
+    streams[0].write(
+      frame({
+        type: 'tool_use',
+        tools: [{ id: 'read', name: 'file_read', arguments: JSON.stringify({ path: join(outside, 'secret.txt') }) }],
+      })
+    );
+    streams[0].write(frame('[DONE]'));
+    await awaitCall('read', 'denied');
+    await vi.waitUntil(() => logged.some(entry => entry.tool === 'file_read'), { timeout: 5000, interval: 5 });
+    const entry = logged.find(each => each.tool === 'file_read');
+    expect(entry).toMatchObject({
+      reasonCodes: ['outside-folders'],
+      approval: { outcome: 'refused', asked: false },
+    });
   });
 
   it('revokes the exact shell allowance recorded by the live approval path', async () => {
@@ -634,6 +792,8 @@ describe('ChatService approval record', () => {
       },
       'sandbox-escape': async () => {
         host.shellSandbox = true;
+        // Leaving the sandbox asks only after a sandboxed run of the command was refused.
+        vi.spyOn(sandboxDenialRecord, 'wasDeniedRecently').mockReturnValue(true);
         const created = await service.createSession();
         await service.setApprovalMode(created.id, 'auto');
         await service.send(created.id, 'go');
@@ -963,6 +1123,75 @@ describe('ChatService approval record', () => {
       expect(entry.input).toBe('touch made.txt');
       expect(entry.inputChars).toBe('touch made.txt'.length);
       expect(entry.inputTruncated).toBeUndefined();
+    });
+  });
+  describe('names the deciding step for each part', () => {
+    it('logs one part per sub-command, folder and call, with no ids, text or paths', async () => {
+      await run('ask', 'touch a.txt && touch b.txt');
+      const { entry } = await askedAndLogged('c1');
+      const commands = entry.parts?.filter(part => part.kind === 'command') ?? [];
+      expect(commands).toHaveLength(entry.patterns?.length ?? -1);
+      const others = entry.parts?.filter(part => part.kind !== 'command') ?? [];
+      expect(entry.parts).toHaveLength((entry.patterns?.length ?? 0) + others.length);
+      expect(commands.every(part => part.step === 'mode' && part.verdict === 'ask')).toBe(true);
+      for (const part of entry.parts ?? []) {
+        expect(Object.keys(part).every(key => ['kind', 'step', 'effect', 'verdict'].includes(key))).toBe(true);
+      }
+    });
+
+    it('logs the parts of a call the mode let through unasked', async () => {
+      await run('full', 'touch made.txt');
+      await vi.waitUntil(() => logged.length === 1, { timeout: 5000, interval: 5 });
+      expect(logged[0].approval.asked).toBe(false);
+      expect(logged[0].parts?.every(part => part.verdict === 'allow')).toBe(true);
+    });
+
+    it('logs the ask rule as the deciding step of the part it held', async () => {
+      rules = ruleSet({ ask: ['Bash(touch:*)'] });
+      await run('auto', 'touch made.txt');
+      const { entry } = await askedAndLogged('c1');
+      expect(entry.parts?.some(part => part.step === 'ask-rule' && part.verdict === 'ask')).toBe(true);
+    });
+
+    it('puts the Your rule chip on a card an ask rule held', async () => {
+      rules = ruleSet({ ask: ['Bash(touch:*)'] });
+      await run('auto', 'touch made.txt');
+      const { card } = await askedAndLogged('c1');
+      expect(card.approvalWhy?.by).toBe('ask-rule');
+    });
+
+    it('puts the Always asks chip on a card held by the always-ask list, and offers no saved option', async () => {
+      await run('auto', 'cp notes.txt .claude/settings.json');
+      const { card } = await askedAndLogged('c1');
+      expect(card.approvalWhy?.by).toBe('floor');
+      expect(card.approvalRules).toBeUndefined();
+      expect(card.approvalProjectRules).toBeUndefined();
+    });
+
+    it('puts no chip on a card Ask mode alone raised', async () => {
+      await run('ask', 'touch made.txt');
+      const { card } = await askedAndLogged('c1');
+      expect(card.approvalWhy).toBeUndefined();
+    });
+
+    it('puts the Repeated call chip on the third identical call in Approve for me', async () => {
+      const created = await service.createSession();
+      await service.setApprovalMode(created.id, 'auto');
+      await service.send(created.id, 'go');
+      await vi.waitUntil(() => streams.length === 1, { timeout: 5000, interval: 5 });
+      streams[0].write(
+        frame({
+          type: 'tool_use',
+          tools: ['c1', 'c2', 'c3'].map(id => ({
+            id,
+            name: 'bash_execute',
+            arguments: JSON.stringify({ command: 'touch again.txt', cwd: root }),
+          })),
+        })
+      );
+      streams[0].write(frame('[DONE]'));
+      const { card } = await askedAndLogged('c3');
+      expect(card.approvalWhy?.by).toBe('loop');
     });
   });
 });

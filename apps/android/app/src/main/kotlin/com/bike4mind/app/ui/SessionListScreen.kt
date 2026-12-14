@@ -1,5 +1,6 @@
 package com.bike4mind.app.ui
 
+import android.content.res.Configuration
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.selection.selectable
@@ -39,6 +40,7 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.tooling.preview.Preview
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
@@ -166,9 +168,12 @@ class SessionListViewModel internal constructor(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+/**
+ * The session list wired to the app: the view model, the refresh signal and the pending shares row. The screen
+ * itself is [SessionListScreen].
+ */
 @Composable
-fun SessionListScreen(
+fun SessionListRoute(
     graph: AppGraph,
     onOpen: (String) -> Unit,
     onNewChat: () -> Unit,
@@ -191,7 +196,42 @@ fun SessionListScreen(
             model.refresh()
         }
     }
+    SessionListScreen(
+        state = state,
+        onOpen = onOpen,
+        onNewChat = onNewChat,
+        onOpenBrief = onOpenBrief,
+        onOpenStudio = onOpenStudio,
+        onOpenArtifacts = onOpenArtifacts,
+        onOpenLakes = onOpenLakes,
+        onOpenSettings = onOpenSettings,
+        onLoadMore = model::loadMore,
+        onRefresh = model::refresh,
+        selectedId = selectedId,
+        pendingShares = { PendingShares(graph) },
+    )
+}
+
+/** The notebooks list with its top bar and New chat button. [pendingShares] is drawn as the list's first row. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun SessionListScreen(
+    state: SessionListState,
+    onOpen: (String) -> Unit,
+    onNewChat: () -> Unit,
+    onOpenBrief: () -> Unit,
+    onOpenStudio: () -> Unit,
+    onOpenArtifacts: () -> Unit,
+    onOpenLakes: () -> Unit,
+    onOpenSettings: () -> Unit,
+    onLoadMore: () -> Unit,
+    onRefresh: () -> Unit,
+    modifier: Modifier = Modifier,
+    selectedId: String? = null,
+    pendingShares: @Composable () -> Unit = {},
+) {
     Scaffold(
+        modifier = modifier,
         topBar = {
             TopAppBar(
                 title = { TopBarTitle(stringResource(R.string.sessions_title)) },
@@ -215,11 +255,11 @@ fun SessionListScreen(
         SessionListBody(
             state = state,
             onOpen = onOpen,
-            onLoadMore = model::loadMore,
-            onRefresh = model::refresh,
+            onLoadMore = onLoadMore,
+            onRefresh = onRefresh,
             modifier = Modifier.padding(padding),
             selectedId = selectedId,
-            leadingItems = { item(key = "pending-shares") { PendingShares(graph) } },
+            leadingItems = { item(key = "pending-shares") { pendingShares() } },
         )
     }
 }
@@ -381,4 +421,65 @@ private fun InlineLoadError(failed: Boolean, retryable: Boolean, onRetry: () -> 
         )
         if (failed && retryable) TextButton(onClick = onRetry, modifier = Modifier.testTag("sessions-retry-btn")) { Text(stringResource(R.string.action_try_again)) }
     }
+}
+
+private val PREVIEW_SESSIONS = listOf(
+    SessionSummary(id = "s1", title = "Trip plan for the coast", lastUsedModel = "Claude Sonnet", lastUpdated = "2026-12-10T09:00:00Z"),
+    SessionSummary(id = "s2", title = "Quarterly numbers summary", lastUsedModel = "GPT-5", lastUpdated = "2026-12-09T15:30:00Z"),
+    SessionSummary(id = "s3", title = "Recipe ideas", lastUsedModel = null, lastUpdated = "2026-12-08T18:10:00Z"),
+)
+
+@Composable
+private fun SessionListPreview(state: SessionListState, selectedId: String? = null) {
+    B4MTheme {
+        SessionListScreen(
+            state = state,
+            onOpen = {},
+            onNewChat = {},
+            onOpenBrief = {},
+            onOpenStudio = {},
+            onOpenArtifacts = {},
+            onOpenLakes = {},
+            onOpenSettings = {},
+            onLoadMore = {},
+            onRefresh = {},
+            selectedId = selectedId,
+        )
+    }
+}
+
+@Preview(name = "Loaded", showBackground = true)
+@Preview(name = "Loaded, dark", showBackground = true, uiMode = Configuration.UI_MODE_NIGHT_YES)
+@Composable
+private fun SessionListLoadedPreview() {
+    SessionListPreview(
+        SessionListState(sessions = PREVIEW_SESSIONS, loaded = true, defaultModel = "Claude Sonnet", artifactsEnabled = true, lakesEnabled = true),
+    )
+}
+
+@Preview(name = "Selected beside a chat", showBackground = true)
+@Composable
+private fun SessionListSelectedPreview() {
+    SessionListPreview(SessionListState(sessions = PREVIEW_SESSIONS, loaded = true), selectedId = "s2")
+}
+
+@Preview(name = "Loading", showBackground = true)
+@Preview(name = "Loading, dark", showBackground = true, uiMode = Configuration.UI_MODE_NIGHT_YES)
+@Composable
+private fun SessionListLoadingPreview() {
+    SessionListPreview(SessionListState(loading = true, refreshing = true))
+}
+
+@Preview(name = "Empty", showBackground = true)
+@Preview(name = "Empty, dark", showBackground = true, uiMode = Configuration.UI_MODE_NIGHT_YES)
+@Composable
+private fun SessionListEmptyPreview() {
+    SessionListPreview(SessionListState(loaded = true))
+}
+
+@Preview(name = "Load failed", showBackground = true)
+@Preview(name = "Load failed, dark", showBackground = true, uiMode = Configuration.UI_MODE_NIGHT_YES)
+@Composable
+private fun SessionListFailedPreview() {
+    SessionListPreview(SessionListState(loadFailed = true, failedOnFirstPage = true, loadError = ArtifactError.Offline))
 }

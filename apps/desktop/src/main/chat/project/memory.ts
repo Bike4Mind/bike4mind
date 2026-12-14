@@ -4,6 +4,9 @@ import { isWithin, physicalTarget } from '../tools/paths';
 import { protectionFor } from '../tools/sandbox';
 import { containerDirectory } from './git';
 
+/** The folder of the user's Claude config folder that holds every project's memory; the protected-places table must list it. */
+export const MEMORY_PROJECTS_FOLDER = 'projects';
+
 /** The index, loaded into every session; one line per memory and never a memory's contents. */
 export const MEMORY_INDEX_FILE = 'MEMORY.md';
 
@@ -123,7 +126,7 @@ async function migrateLegacyStore(projects: string, container: string): Promise<
 export async function resolveMemoryStore(projectDirectory: string, userInstructionsRoot: string): Promise<MemoryStore> {
   const container = await containerDirectory(projectDirectory).catch(() => projectDirectory);
   return {
-    directory: await migrateLegacyStore(join(userInstructionsRoot, 'projects'), container),
+    directory: await migrateLegacyStore(join(userInstructionsRoot, MEMORY_PROJECTS_FOLDER), container),
     userInstructionsRoot,
   };
 }

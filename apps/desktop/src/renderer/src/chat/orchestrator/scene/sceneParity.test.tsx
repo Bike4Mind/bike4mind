@@ -411,7 +411,7 @@ describe.each(CASES)('the $view scene with $skin', ({ view, summary }) => {
       const desk = { reply: { id: 'r1', snippet: 'All done.' }, onReadReply, conversationHidden: true };
       await render(props([agentFixture('w', 'working')], { desk }));
       expect(el(`${id}-reply-bubble`).textContent).toContain('All done.');
-      await act(async () => el(`${id}-reply-read-btn`).click());
+      await act(async () => el(`${id}-reply-text`).click());
       expect(onReadReply).toHaveBeenCalledWith('r1');
       expect(query(`${id}-reply-bubble`)).toBeNull();
 
@@ -419,6 +419,7 @@ describe.each(CASES)('the $view scene with $skin', ({ view, summary }) => {
       await render(props([agentFixture('w', 'working')], { desk: { ...desk, reply: { id: 'r2', snippet: 'More.' } } }));
       await act(async () => el(`${id}-reply-dismiss-btn`).click());
       expect(query(`${id}-reply-bubble`)).toBeNull();
+      expect(onReadReply).toHaveBeenCalledOnce();
     });
 
     it('says the parent needs you over its head, and counts it in the room summary', async () => {

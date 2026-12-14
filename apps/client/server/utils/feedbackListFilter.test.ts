@@ -27,4 +27,11 @@ describe('buildFeedbackListFilter', () => {
       $and: [{}, { userId: 'u1' }, { userIdVerified: { $ne: false } }],
     });
   });
+
+  it('narrows mine to the viewer, and to nothing when there is no viewer', async () => {
+    expect(await buildFeedbackListFilter({ mine: true }, {}, true, 'admin1')).toEqual({
+      $and: [{}, { assigneeId: 'admin1' }],
+    });
+    expect(await buildFeedbackListFilter({ mine: true }, {}, true)).toEqual({ $and: [{}, { _id: { $in: [] } }] });
+  });
 });

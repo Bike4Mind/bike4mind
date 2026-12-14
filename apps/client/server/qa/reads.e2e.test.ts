@@ -64,18 +64,24 @@ const storage: QaMediaStorage = {
   signedGetUrl: async key => `https://s3.example/${key}`,
 };
 
+const CREDITS = { kind: 'credits' as const, model: 'model-a', value: 12, unit: 'credits' };
+const LATENCY = { kind: 'latency' as const, model: 'model-a', value: 20, unit: 's', threshold: 60 };
+
 describe('getQaFacets', () => {
-  it('lists products, and tenants/envs/branches/triggers for the chosen product', async () => {
+  it('lists products, and tenants/envs/branches/triggers/metric kinds for the chosen product', async () => {
     await seed({ hours: 1, tenant: 'tenant-a', trigger: 'Run via Schedule' });
     await seed({ hours: 1, env: 'production', branch: 'feat-x' });
-    await seed({ hours: 1, product: 'product-b', env: 'dev', trigger: 'Run via Dispatch' });
+    await seed({ hours: 1, product: 'product-b', env: 'dev', trigger: 'Run via Dispatch', metrics: [CREDITS] });
+    await seed({ hours: 2, metrics: [LATENCY] });
     expect(await getQaFacets('product-a')).toEqual({
       products: ['product-a', 'product-b'],
       tenants: ['tenant-a'],
       envs: ['production', 'staging'],
       branches: ['feat-x', 'main'],
       triggers: ['Run via Deployer', 'Run via Schedule'],
+      metricKinds: ['latency'],
     });
+    expect((await getQaFacets('product-b')).metricKinds).toEqual(['credits']);
   });
 });
 

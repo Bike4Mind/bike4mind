@@ -55,7 +55,8 @@ const WATCH_DEBOUNCE_MS = 200;
 /** Trusted project roots watched at once. Past this the least recent falls back to the TTL. */
 const MAX_WATCHED_PROJECTS = 4;
 
-const COMMAND_DIRS = [
+/** Folders read for commands; the ones under `.claude` must be in the protected-places table (protectedPlaces.test.ts). */
+export const COMMAND_DIRS = [
   ['.bike4mind', 'commands'],
   ['.claude', 'commands'],
   ['.claude', 'skills'],

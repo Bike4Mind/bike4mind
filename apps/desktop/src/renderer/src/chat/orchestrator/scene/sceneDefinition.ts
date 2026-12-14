@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { sceneDialogueSchema } from '@shared/mods';
 import { FINALE_LOOKS } from '../FinaleBanner';
 
 /**
@@ -147,6 +148,8 @@ export const sceneDefinitionSchema = z
       plate: z.object({ background: z.string().min(1), edge: z.string().min(1), ink: z.string().min(1) }),
       /** How the stage dresses the finale banner over this scene (FinaleBanner.tsx). */
       finale: z.enum(FINALE_LOOKS),
+      /** The dialogue box, reply bubble, quest notes and speech bubbles; the Tavern's (dialogueTokens.ts) when unset. */
+      dialogue: sceneDialogueSchema.optional(),
     }),
     copy: z.object({
       /** The scene's accessible name, e.g. "Tavern". */

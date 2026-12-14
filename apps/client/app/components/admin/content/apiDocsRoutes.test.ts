@@ -21,6 +21,9 @@ const KNOWN_BROKEN = new Set([
   'DELETE /api/api-keys/$KEY_ID',
 ]);
 
+// Public routes served by the ChatCompletion service (infra/chatCompletion.ts), not by pages/api.
+const SERVED_BY_CHAT_COMPLETION = new Set(['POST /api/v1/turns']);
+
 const documentedCalls = (content: string): string[] =>
   [...content.matchAll(/curl\b([^\n]*?)"\$B4M_BASE_URL(\/api\/[^"?]+)/g)].map(([, flags, path]) => {
     const method = /-X ([A-Z]+)/.exec(flags)?.[1] ?? 'GET';
@@ -76,9 +79,12 @@ describe('API Quickstart and Cookbook curls', () => {
     expect(ALL_CALLS).toContain('POST /api/v1/files');
   });
 
-  it.each(ALL_CALLS.filter(call => !KNOWN_BROKEN.has(call)))('%s is served by a pages/api route', call => {
-    expect(isServed(call)).toBe(true);
-  });
+  it.each(ALL_CALLS.filter(call => !KNOWN_BROKEN.has(call) && !SERVED_BY_CHAT_COMPLETION.has(call)))(
+    '%s is served by a pages/api route',
+    call => {
+      expect(isServed(call)).toBe(true);
+    }
+  );
 
   it('keeps the known-broken list current', () => {
     for (const call of KNOWN_BROKEN) {

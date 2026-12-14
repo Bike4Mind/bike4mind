@@ -53,6 +53,7 @@ import { youngAccountSpendAlertDeadLetter } from './youngAccountSpendAlertDeadLe
 import { apiProbeDetectorDeadLetter } from './apiProbeDetectorDeadLetter';
 import { detectionClearCaseDigestDeadLetter } from './detectionClearCaseDigestDeadLetter';
 import { imageModerationReviewSweepDeadLetter } from './imageModerationReviewSweepDeadLetter';
+import { feedbackEscalationSweepDeadLetter } from './feedbackEscalationSweepDeadLetter';
 import { spendMonitorDeadLetter } from './spendMonitorDeadLetter';
 import { signupGrantHeldReleaseDeadLetter } from './signupGrantHeldReleaseDeadLetter';
 import { revenueSnapshotDeadLetter } from './revenueSnapshotDeadLetter';
@@ -307,6 +308,9 @@ const dlqUrls = new sst.Linkable('dlqUrls', {
       }),
       ...(imageModerationReviewSweepDeadLetter && {
         'image-moderation-review-sweep': imageModerationReviewSweepDeadLetter.queue.url,
+      }),
+      ...(feedbackEscalationSweepDeadLetter && {
+        'feedback-escalation-sweep': feedbackEscalationSweepDeadLetter.queue.url,
       }),
       ...(spendMonitorDeadLetter && { 'spend-monitor': spendMonitorDeadLetter.queue.url }),
       ...(signupGrantHeldReleaseDeadLetter && {

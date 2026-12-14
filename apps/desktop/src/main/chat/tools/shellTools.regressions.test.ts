@@ -1,4 +1,5 @@
 import { execFile, execFileSync } from 'node:child_process';
+import type { ProtectedRoot } from '../permissions/protectedPlaces';
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { chmod, link, mkdir, mkdtemp, readFile, realpath, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -70,7 +71,7 @@ describe('shell approval in a project with a large node_modules', () => {
   let userData: string;
   let rules: PermissionRuleSet;
   let allowRules: CompiledRule[];
-  let permissionRoots: readonly string[];
+  let permissionRoots: readonly ProtectedRoot[];
   const exists = (path: string): Promise<boolean> =>
     stat(path).then(
       () => true,
@@ -466,7 +467,7 @@ describe('shell approval in a project with a large node_modules', () => {
     vi.stubEnv('TMPDIR', join(base, 'tmp'));
     vi.stubEnv('HOME', home);
     vi.stubEnv('XDG_CONFIG_HOME', join(home, '.config'));
-    permissionRoots = permissionProtectedLocations(userData, home, join(base, 'managed'), { warn: () => {} }).paths();
+    permissionRoots = permissionProtectedLocations(userData, home, join(base, 'managed'), { warn: () => {} }).roots();
     const compiled: CompiledRule[] = [];
     for (const program of PROGRAMS) {
       const parsed = parseRule(`Bash(${program}:*)`, { native: true });

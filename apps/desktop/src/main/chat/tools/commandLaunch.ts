@@ -5,6 +5,7 @@ import { resolveGitBash } from './gitBash';
 import { wslCommand, wslCommandEnv, wslEnvNames, wslLocation } from '../../wsl/wslPath';
 import { resolveLoginShellVariables, resolveUserPath } from './userPath';
 import { protectedOnlyCommand, sandboxAvailable, sandboxCommand, type SandboxedCommand } from './sandbox';
+import type { SandboxNetworkLaunch } from './sandboxNetwork';
 
 export const COMMAND_ENV = 'B4M_DESKTOP_COMMAND';
 
@@ -19,19 +20,20 @@ export async function launchCommand(
   roots: readonly string[],
   protectedPaths: readonly string[],
   cwd: string,
-  options: { sandboxed?: boolean; guarded?: boolean } = {}
+  options: { sandboxed?: boolean; guarded?: boolean; engineState?: boolean; network?: SandboxNetworkLaunch } = {}
 ): Promise<SandboxedCommand> {
   // Decided before approval by sandboxRouting.ts, which never picks the sandbox for a WSL folder or off macOS.
   if (options.sandboxed) {
     if (!sandboxAvailable()) {
       throw new Error('This command was approved to run in the macOS sandbox, which is unavailable on this machine.');
     }
-    return sandboxCommand(command, roots, protectedPaths);
+    return sandboxCommand(command, roots, protectedPaths, options.network);
   }
   const wsl = wslLocation(cwd);
   // A guarded command runs under a profile that denies writes to protected locations whatever path the command
   // builds. Without sandbox-exec it runs unprofiled.
-  if (options.guarded && !wsl && sandboxAvailable()) return protectedOnlyCommand(command, protectedPaths);
+  if (options.guarded && !wsl && sandboxAvailable())
+    return protectedOnlyCommand(command, protectedPaths, options.engineState ? 'engine' : 'default');
   if (wsl) {
     // The distro's own bash, so the command gets Linux git, hooks, node_modules and toolchain.
     const enter = wslCommand(wsl, 'bash', []);
@@ -93,17 +95,26 @@ function isDirectory(path: string): boolean {
  * that is set (git reads it last), and the names it set. Command-line scope no repository's config can override.
  */
 export function withExplicitBareRepositories(env: NodeJS.ProcessEnv): { env: NodeJS.ProcessEnv; names: string[] } {
+  return withGitConfig(env, 'safe.bareRepository', 'explicit');
+}
+
+/** `env` with `key=value` appended the same way as `withExplicitBareRepositories`, and the names it set. */
+export function withGitConfig(
+  env: NodeJS.ProcessEnv,
+  key: string,
+  value: string
+): { env: NodeJS.ProcessEnv; names: string[] } {
   const count = Number.parseInt(env.GIT_CONFIG_COUNT ?? '', 10);
   const next = Number.isInteger(count) && count > 0 ? count : 0;
   const names = ['GIT_CONFIG_COUNT', `GIT_CONFIG_KEY_${next}`, `GIT_CONFIG_VALUE_${next}`];
   const out: NodeJS.ProcessEnv = {
     ...env,
     [names[0] as string]: String(next + 1),
-    [names[1] as string]: 'safe.bareRepository',
-    [names[2] as string]: 'explicit',
+    [names[1] as string]: key,
+    [names[2] as string]: value,
   };
   if (env.GIT_CONFIG_PARAMETERS !== undefined) {
-    out.GIT_CONFIG_PARAMETERS = [env.GIT_CONFIG_PARAMETERS, "'safe.bareRepository=explicit'"].filter(Boolean).join(' ');
+    out.GIT_CONFIG_PARAMETERS = [env.GIT_CONFIG_PARAMETERS, `'${key}=${value}'`].filter(Boolean).join(' ');
     names.push('GIT_CONFIG_PARAMETERS');
   }
   return { env: out, names };
@@ -136,7 +147,8 @@ export async function commandEnv(launch: SandboxedCommand, extra: NodeJS.Process
     return wslCommandEnv(bare.env, launch.wslDistro, [...Object.keys(extra), COMMAND_TAG_ENV, ...bare.names]);
   }
   const [login, path] = await Promise.all([resolveLoginShellVariables(), resolveUserPath()]);
-  const base: NodeJS.ProcessEnv = { ...login, ...process.env, PATH: path, ...extra, ...launch.env };
+  let base: NodeJS.ProcessEnv = { ...login, ...process.env, PATH: path, ...extra, ...launch.env };
+  for (const [key, value] of launch.gitConfig ?? []) base = withGitConfig(base, key, value).env;
   let env = withExplicitBareRepositories(base).env;
   if (launch.sandboxed) {
     // Their sockets are outside what the profile lets a command connect to; a tool that would try one is

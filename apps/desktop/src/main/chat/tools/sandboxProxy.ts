@@ -11,8 +11,7 @@ import { JsonlLog } from '../JsonlLog';
  *
  * Plain HTTP requests are forwarded and `CONNECT` becomes a byte tunnel, with no TLS
  * interception. Every connection is matched against an injected allowlist and recorded in
- * `sandbox-network-log.jsonl`. Not imported by the app yet: routing, launch wiring and the
- * allowlist store arrive in later steps.
+ * `sandbox-network-log.jsonl`. Started and fed by sandboxNetwork.ts.
  */
 
 export const SANDBOX_NETWORK_LOG_FILE = 'sandbox-network-log.jsonl';
@@ -60,8 +59,8 @@ export type SandboxNetworkLogEntry = {
 };
 
 export type SandboxProxyOptions = {
-  /** Read on every request, so a later store can change the list while the proxy runs. */
-  getAllowlist: () => readonly AllowedHost[];
+  /** Read on every request, for the call that made it, so the list can differ per project and change mid-run. */
+  getAllowlist: (call: SandboxCallIdentity) => readonly AllowedHost[];
   /** The app's data folder; the log is written inside it. */
   dataDirectory: string;
   now?: () => number;
@@ -73,12 +72,15 @@ export type SandboxProxyOptions = {
   resolveHost?: (host: string) => Promise<string[]>;
   /** Where to actually connect once a target is approved. Tests point 80/443 at local servers. */
   redirectDial?: (address: string, port: number) => { address: string; port: number };
+  /** Called with every log entry as it is written, so a caller can tell what one call reached. */
+  onConnection?: (entry: SandboxNetworkLogEntry) => void;
 };
 
 export type SandboxProxy = {
   readonly port: number;
   /** Register a call and get the proxy URL to hand to the command. */
   registerCall: (identity: SandboxCallIdentity) => string;
+  /** Ends the credential and cuts the call's live connections; each is recorded (and reported) before it returns. */
   revokeCall: (callId: string) => void;
   close: () => Promise<void>;
 };
@@ -293,8 +295,8 @@ export async function startSandboxProxy(options: SandboxProxyOptions): Promise<S
   };
 
   /** Host and port against the list, then the resolved address against the private ranges. */
-  const checkTarget = async ({ host, port }: Target, plainHttp: boolean): Promise<Check> => {
-    const entry = findAllowedHost(options.getAllowlist(), host);
+  const checkTarget = async (call: RegisteredCall, { host, port }: Target, plainHttp: boolean): Promise<Check> => {
+    const entry = findAllowedHost(options.getAllowlist(call), host);
     if (!entry) return { ok: false, decision: 'refused-host' };
     const literal = isIpLiteral(host);
     // An IP literal is only reachable when the list names that exact address.
@@ -319,7 +321,7 @@ export async function startSandboxProxy(options: SandboxProxyOptions): Promise<S
     counters: Counters,
     method?: string
   ): void => {
-    void log.append({
+    const entry: SandboxNetworkLogEntry = {
       ts: new Date(startedAt).toISOString(),
       sessionId: call.sessionId,
       callId: call.callId,
@@ -332,7 +334,9 @@ export async function startSandboxProxy(options: SandboxProxyOptions): Promise<S
       bytesToServer: counters.toServer,
       bytesFromServer: counters.fromServer,
       durationMs: Math.max(0, now() - startedAt),
-    });
+    };
+    options.onConnection?.(entry);
+    void log.append(entry);
   };
 
   const revokeById = (callId: string): void => {
@@ -412,7 +416,7 @@ export async function startSandboxProxy(options: SandboxProxyOptions): Promise<S
       if (!response.writableFinished) upstream?.destroy();
       finish('failed');
     });
-    const check = await checkTarget(target, true);
+    const check = await checkTarget(call, target, true);
     if (recorded || call.revoked) {
       finish('failed');
       return;
@@ -543,7 +547,10 @@ export async function startSandboxProxy(options: SandboxProxyOptions): Promise<S
       if (!established) teardown();
     });
 
-    const check = await checkTarget(target, false).catch((): Check => ({ ok: false, decision: 'refused-address' }));
+    const check = await checkTarget(call, target, false).catch((): Check => ({
+      ok: false,
+      decision: 'refused-address',
+    }));
     if (settled || call.revoked) {
       settle('failed');
       return;
@@ -589,6 +596,8 @@ export async function startSandboxProxy(options: SandboxProxyOptions): Promise<S
   };
 
   const port = await listenOnPermittedPort(server);
+  // The commands it serves keep the process alive; the proxy alone must not hold a headless host open.
+  server.unref();
 
   return {
     port,

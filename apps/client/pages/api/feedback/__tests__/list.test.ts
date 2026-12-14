@@ -230,6 +230,19 @@ describe('GET /api/feedback', () => {
     expect(selected.split(' ')).toContain('clientContext');
   });
 
+  it('shows the owner fields to staff only', async () => {
+    const reporter = buildRequest({}, ownAbility('user-1'));
+    await runHandler(reporter.req, reporter.res);
+    expect((mockSelect.mock.calls[0][0] as string).split(' ')).not.toContain('assigneeId');
+
+    const staff = buildRequest({}, adminAbility());
+    (staff.req as unknown as { user: unknown }).user = { id: 'admin-1', isAdmin: true };
+    await runHandler(staff.req, staff.res);
+    expect((mockSelect.mock.calls[1][0] as string).split(' ')).toEqual(
+      expect.arrayContaining(['assigneeId', 'assignedAt', 'escalationLevel'])
+    );
+  });
+
   it('returns exactly items/total/page/limit, sourced from countDocuments', async () => {
     mockListDocs.mockReturnValue([]);
     mockCountDocuments.mockResolvedValue(7);

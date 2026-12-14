@@ -350,7 +350,7 @@ describe('callable function runtime callers', () => {
     {
       caller: 'the queued-call consumer',
       file: 'infra/queues.ts',
-      anchor: 'const callableFunctionCallQueueSubscription = callableFunctionCallQueue.subscribe(',
+      anchor: 'const callableFunctionCallQueueSubscription = subscribeUnlessPreview(',
     },
     {
       caller: 'the chat completion service',

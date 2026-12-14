@@ -40,6 +40,7 @@ import { useFeedbackFilters } from './hooks/useFeedbackFilters';
 import { useFeedbackPagination } from './hooks/useFeedbackPagination';
 import { getFeedbackDisplayContent, type IExtendedFeedbackDocument } from './types';
 import FeedbackDetailDrawer from './FeedbackDetailDrawer';
+import FeedbackRoutingDialog, { useOwnerLabels } from './FeedbackRouting';
 import { useFeedbackDetailNavigation } from './hooks/useFeedbackDetailNavigation';
 import { useFeedbackKeyboard } from './hooks/useFeedbackKeyboard';
 import { copyFeedbackRecordLink, feedbackConversationPath, feedbackReporterMailto } from './feedbackLinks';
@@ -280,10 +281,13 @@ const FeedbackTab: React.FC = () => {
     setReceived,
     setCreatedRange,
     setComment,
+    setMine,
     showOnly,
     toggleSortDirection,
     filterParams,
   } = useFeedbackFilters();
+  const ownerLabels = useOwnerLabels();
+  const [routingOpen, setRoutingOpen] = useState(false);
 
   const {
     feedback: currentFeedback,
@@ -484,6 +488,7 @@ const FeedbackTab: React.FC = () => {
     filters.received !== undefined ||
     customRangeSet ||
     filters.comment !== undefined ||
+    filters.mine ||
     filters.selectedOrganizations.length > 0 ||
     filters.userId !== undefined;
   const clearFilters = () => showOnly({ statusFilters: toStatusFilters(FEEDBACK_STATUS_ORDER) });
@@ -536,6 +541,20 @@ const FeedbackTab: React.FC = () => {
         </Stack>
       ),
     },
+    {
+      id: 'owner',
+      label: 'Owner',
+      width: '8rem',
+      render: row => (
+        <Typography
+          level="body-sm"
+          data-testid={`feedback-row-owner-${row._id}`}
+          sx={{ overflowWrap: 'anywhere', ...(row.assigneeId ? {} : { color: 'admin.inkMuted' }) }}
+        >
+          {row.assigneeId ? (ownerLabels.get(row.assigneeId) ?? row.assigneeId) : 'Nobody'}
+        </Typography>
+      ),
+    },
   ];
 
   return (
@@ -559,6 +578,15 @@ const FeedbackTab: React.FC = () => {
               Refresh
             </Button>
             <Button
+              variant="plain"
+              size="sm"
+              onClick={() => setRoutingOpen(true)}
+              data-testid="feedback-routing-btn"
+              sx={adminFocus}
+            >
+              Routing
+            </Button>
+            <Button
               variant="outlined"
               size="sm"
               startDecorator={<DownloadIcon sx={{ fontSize: 16 }} />}
@@ -572,6 +600,8 @@ const FeedbackTab: React.FC = () => {
           </>
         }
       />
+
+      {routingOpen && <FeedbackRoutingDialog open onClose={() => setRoutingOpen(false)} />}
 
       <FeedbackTrendStrip showOnly={showOnly} />
 
@@ -669,6 +699,15 @@ const FeedbackTab: React.FC = () => {
             onChange={setSelectedOrganizations}
           />
         )}
+        <Chip
+          variant={filters.mine ? 'solid' : 'outlined'}
+          color={filters.mine ? 'primary' : 'neutral'}
+          onClick={() => setMine(!filters.mine)}
+          // Joy renders the clickable part as the action slot, so state and test id live there.
+          slotProps={{ action: { 'aria-pressed': filters.mine, 'data-testid': 'feedback-filter-mine' } }}
+        >
+          Mine
+        </Chip>
         {filters.userId && (
           <Chip
             variant="soft"

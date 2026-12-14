@@ -1,4 +1,5 @@
 import { execFileSync } from 'node:child_process';
+import type { ProtectedRoot } from '../permissions/protectedPlaces';
 import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -17,13 +18,14 @@ vi.mock('./userPath', async importOriginal => ({
   resolveUserPath: vi.fn(async () => process.env.PATH ?? ''),
 }));
 
-// A backtick substitution in an unquoted here-doc body runs, so such a command is unreadable; a quoted one stays literal.
+// A backtick substitution, an arithmetic expansion or a line continuation in an unquoted here-doc body is misread by
+// the parse, so such a command is unreadable; a quoted one stays literal.
 describe('reading shell text as bash does', () => {
   let base: string;
   let home: string;
   let proj: string;
   let context: ToolContext;
-  let permissionRoots: readonly string[];
+  let permissionRoots: readonly ProtectedRoot[];
 
   beforeAll(async () => {
     base = await realpath(await mkdtemp(join(tmpdir(), 'b4m-bash-reading-')));
@@ -40,7 +42,7 @@ describe('reading shell text as bash does', () => {
     vi.stubEnv('HOME', home);
     permissionRoots = permissionProtectedLocations(userData, home, join(base, 'managed'), {
       warn: () => {},
-    }).paths();
+    }).roots();
     context = {
       roots: [proj],
       workingDirectory: proj,
@@ -113,5 +115,66 @@ describe('reading shell text as bash does', () => {
       expect(prompt.reasonCodes).not.toContain('unreadable');
       expect(prompt.reasonCodes).toContain('force-push');
     });
+  });
+
+  describe('an arithmetic expansion in a here-doc body', () => {
+    it.each([
+      ['Bash(cat:*)', 'cat <<EOF\n$(( $(git push --force) + 1 ))\nEOF'],
+      ['Bash(cat:*)', 'cat <<EOF\n$(( `git push --force` + 1 ))\nEOF'],
+      ['Bash(cat:*)', 'cat <<EOF\ntotal: $(( 1 + 2 ))\nEOF'],
+    ])('is read as unreadable when the delimiter is unquoted, and %s does not cover %j', async (rule, command) => {
+      await unreadable(command);
+      expect(await decision(ruleSet([[rule, 'allow']]), command)).not.toBe('allow');
+    });
+
+    it('offers no rule from an arithmetic expression', async () => {
+      const prompt = await shellApproval('bash_execute', { command: 'cat <<EOF\n$(( 1 + 2 ))\nEOF' }, context);
+      expect(prompt.always?.commands.map(part => part.text) ?? []).not.toContain('1');
+      expect(prompt.reasonCodes).toContain('unreadable');
+    });
+
+    it.each(["cat <<'EOF'\n$(( $(git push --force) + 1 ))\nEOF", 'cat <<EOF\ncosts \\$((not arithmetic))\nEOF'])(
+      'keeps reading a body bash does not expand: %j',
+      async command => {
+        expect(await scan(command)).not.toBeNull();
+      }
+    );
+
+    it('reads an arithmetic expansion outside a here-doc as before, a substitution in it included', async () => {
+      expect(await scan('echo $(( 1 + 2 ))')).not.toBeNull();
+      const prompt = await shellApproval('bash_execute', { command: 'echo $(( $(git push --force) + 1 ))' }, context);
+      expect(prompt.reasonCodes).not.toContain('unreadable');
+      expect(prompt.reasonCodes).toContain('force-push');
+    });
+  });
+
+  describe('a line continuation in a here-doc body', () => {
+    it.each([
+      ['Bash(cat:*)', 'cat <<EOF\n$\\\n(git push --force)\nEOF'],
+      ['Bash(cat:*)', 'cat <<EOF\n$(\\\n( 1 + 2 ))\nEOF'],
+      ['Bash(cat:*)', 'cat <<EOF\n$\\\n{HOME}\nEOF'],
+      ['Bash(cat:*)', 'cat <<EOF\nsee \\\n`git push --force`\nEOF'],
+      ['Bash(cat:*)', 'cat <<EOF\n$(git pu\\\nsh --force)\nEOF'],
+      ['Bash(cat:*)', 'cat <<EOF\n$(r\\\nm -rf /tmp/x)\nEOF'],
+      ['Bash(cat:*)', 'cat <<EOF\nEO\\\nF\ngit push --force\nEOF'],
+      ['Bash(cat:*)', 'cat <<EOF\na long line \\\ncontinued here\nEOF'],
+      ['Bash(git commit:*)', 'git commit -F - <<EOF\nfix: a long \\\nsubject\nEOF'],
+    ])('is read as unreadable, and %s does not cover %j', async (rule, command) => {
+      await unreadable(command);
+      expect(await decision(ruleSet([[rule, 'allow']]), command)).not.toBe('allow');
+    });
+
+    it('flags a CRLF split too, though bash keeps a backslash before CR LF as text', async () => {
+      const command = 'cat <<EOF\n$\\\r\n(git push --force)\nEOF';
+      await unreadable(command);
+      expect(await decision(ruleSet([['Bash(cat:*)', 'allow']]), command)).not.toBe('allow');
+    });
+
+    it.each(["cat <<'EOF'\n$\\\n(git push --force)\nEOF", 'cat <<EOF\nC:\\\\dir\\\\\nEOF'])(
+      'keeps reading a quoted body, and a backslash that is itself escaped: %j',
+      async command => {
+        expect(await scan(command)).not.toBeNull();
+      }
+    );
   });
 });

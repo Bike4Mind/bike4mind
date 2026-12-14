@@ -1,9 +1,10 @@
 import { homedir } from 'node:os';
-import { basename } from 'node:path';
+import { basename, join } from 'node:path';
 import { wslLocation } from '../../wsl/wslPath';
+import { isWithin } from './paths';
 import { sandboxAvailable } from './sandbox';
 import type { SandboxDenial } from './sandboxDenials';
-import type { ShellScan } from './shellScan';
+import { scanNotFullyRead, type ShellScan } from './shellScan';
 import type { ToolContext } from './types';
 
 /**
@@ -149,6 +150,7 @@ const WRAPPER_VALUE_FLAGS = new Set(['-u', '--unset', '-C', '--chdir', '-P', '-n
  * reads `push` and `pnpm --filter web add zod` reads `add`. The `--flag=value` form is one word already.
  */
 const VALUE_OPTIONS = new Map<string, ReadonlySet<string>>([
+  ['gh', new Set(['-R', '--repo'])],
   ['git', new Set(['-C', '-c', '--git-dir', '--work-tree', '--namespace', '--exec-path'])],
   ['npm', new Set(['--prefix', '-w', '--workspace'])],
   ['pnpm', new Set(['-C', '--dir', '-F', '--filter', '--workspace-dir'])],
@@ -188,6 +190,265 @@ export function networkReason(scan: ShellScan): string | null {
     if (reason) return reason;
   }
   return null;
+}
+
+/**
+ * Network programs that cannot run through the sandbox proxy (design 4.6): raw or non-HTTP clients, daemons
+ * reached over a socket the profile does not allow, tools whose credentials live in guarded folders, and JVM
+ * tools that ignore the proxy variables. Database CLIs are listed so a call that mixes one with a proxyable
+ * program is not mistaken for proxyable; on their own they are not network programs today and stay inside.
+ */
+const NOT_PROXYABLE_PROGRAMS = new Set([
+  'aws',
+  'az',
+  'cqlsh',
+  'dig',
+  'docker',
+  'ftp',
+  'gcloud',
+  'gradle',
+  'gradlew',
+  'gsutil',
+  'helm',
+  'host',
+  'kubectl',
+  'mariadb',
+  'mongodump',
+  'mongorestore',
+  'mongosh',
+  'mvn',
+  'mysql',
+  'mysqldump',
+  'nc',
+  'ncat',
+  'netcat',
+  'nslookup',
+  'ping',
+  'ping6',
+  'podman',
+  'psql',
+  'pg_dump',
+  'pg_restore',
+  'pulumi',
+  'redis-cli',
+  'rsync',
+  'scp',
+  'sftp',
+  'socat',
+  'ssh',
+  'telnet',
+  'terraform',
+  'tofu',
+  'traceroute',
+  'whois',
+]);
+
+/** `gh run` forms whose bodies come from per-run storage hosts that no exact allowlist entry covers. */
+const GH_RUN_LOG_FLAGS = new Set(['--log', '--log-failed']);
+
+/** How a call's network parts could run: `none` when it has no network part. */
+export type NetworkNeed = 'none' | 'proxyable' | 'not-proxyable';
+
+function isGitRemoteOverHttps(args: readonly string[]): boolean {
+  const sshLike = (arg: string) =>
+    /^ssh:\/\//i.test(arg) || /^[\w.-]+@[\w.-]+:/.test(arg) || /^[\w.-]+\.[\w.-]+:(?!\/\/)/.test(arg);
+  return args.some(arg => /^https?:\/\//i.test(arg)) && !args.some(sshLike);
+}
+
+/** Whether one simple command's network use can go through the proxy; only called for a network part. */
+function commandProxyable(program: string, args: readonly string[]): boolean {
+  if (NOT_PROXYABLE_PROGRAMS.has(program)) return false;
+  // Git over ssh stays outside in this step; a remote that is not spelled as an https URL may be ssh.
+  if (program === 'git') return isGitRemoteOverHttps(args);
+  if (program === 'gh') {
+    if (subcommandOf('gh', args) !== 'run') return true;
+    const afterRun = args.slice(args.indexOf('run') + 1);
+    const action = subcommandOf('gh', afterRun);
+    if (action === 'download') return false;
+    return !(action === 'view' && afterRun.some(arg => GH_RUN_LOG_FLAGS.has(arg)));
+  }
+  return true;
+}
+
+/**
+ * Whether the network parts of `scan` all go through the sandbox proxy. Classification only: a call is never
+ * routed differently because of it unless `proxyRouting` says the preference and the proxy allow it.
+ */
+export function networkNeed(scan: ShellScan): NetworkNeed {
+  let any = false;
+  let unreadCode = false;
+  for (const reason of scan.outbound) {
+    if (!sendsOverNetwork(reason)) {
+      // `eval`, `bash -c`, a script piped to a shell: code the scan cannot read.
+      unreadCode = true;
+      continue;
+    }
+    any = true;
+    const program = basename(reason.split(/\s+/)[0] ?? '');
+    if (NOT_PROXYABLE_PROGRAMS.has(program) || program === 'git') return 'not-proxyable';
+  }
+  if (scan.remoteTree) return 'not-proxyable';
+  for (const entry of scan.commands) {
+    const parsed = programOf(entry.text);
+    if (!parsed) continue;
+    const networked = commandNetworkReason(entry.text) !== null || NOT_PROXYABLE_PROGRAMS.has(parsed.program);
+    if (!networked) continue;
+    any = true;
+    if (!commandProxyable(parsed.program, parsed.args)) return 'not-proxyable';
+  }
+  if (!any) return 'none';
+  // The always-ask checks cover only the parts the scan reads, so an unread part could do what they would stop.
+  const unread = unreadCode || scanNotFullyRead(scan) || gitUnread(scan);
+  return unread ? 'not-proxyable' : 'proxyable';
+}
+
+/**
+ * Why a proxyable call keeps today's outside route for now: inside the sandbox it would only fail and fall back,
+ * running twice. `gh-credentials`: gh is signed in through the keychain, which the full profile cannot read, until
+ * step 5 hands it `GH_TOKEN`. `store-outside-roots`: a package install writes to a store the profile does not let it.
+ */
+export type ProxyDeferral = 'gh-credentials' | 'store-outside-roots';
+
+/**
+ * Package managers' subcommands that fill a store or install target outside the project: `''` is the bare command
+ * (`yarn` installs), and a two-word entry is a nested one (`uv pip install`, `go mod download`). `cargo build` and
+ * its kin fetch whatever the registry cache lacks, which cannot be told in advance, so they count.
+ */
+const STORE_SUBCOMMANDS: ReadonlyMap<string, ReadonlySet<string>> = new Map([
+  ['pnpm', new Set(['install', 'i', 'add', 'ci', 'install-test', 'it', 'dlx'])],
+  ['npm', new Set(['install', 'i', 'add', 'ci', 'install-test', 'it', 'exec'])],
+  ['yarn', new Set(['', 'install', 'add', 'dlx'])],
+  ['bun', new Set(['install', 'i', 'add', 'x'])],
+  ['pip', new Set(['install', 'download', 'wheel'])],
+  ['pipx', new Set(['install', 'run', 'inject', 'upgrade', 'upgrade-all', 'reinstall', 'reinstall-all'])],
+  [
+    'uv',
+    new Set(['add', 'sync', 'lock', 'run', 'pip install', 'pip sync', 'tool install', 'tool run', 'tool upgrade']),
+  ],
+  ['poetry', new Set(['install', 'add', 'update', 'lock', 'sync'])],
+  [
+    'cargo',
+    new Set([
+      'fetch',
+      'install',
+      'build',
+      'run',
+      'test',
+      'check',
+      'clippy',
+      'doc',
+      'add',
+      'update',
+      'vendor',
+      'generate-lockfile',
+    ]),
+  ],
+  ['go', new Set(['get', 'install', 'build', 'run', 'test', 'mod download', 'mod tidy', 'mod vendor'])],
+]);
+/** Programs that are a store-filling subcommand of another on their own. */
+const STORE_PROGRAMS: ReadonlyMap<string, string> = new Map([
+  ['npx', 'npm'],
+  ['pnpx', 'pnpm'],
+  ['bunx', 'bun'],
+  ['pip3', 'pip'],
+  ['uvx', 'uv'],
+]);
+const STORE_ALIASES_ARE_WHOLE = new Set(['npx', 'pnpx', 'bunx', 'uvx']);
+
+/**
+ * Every place `manager` writes outside the project, from its own variables, else its macOS default. `undefined`
+ * marks a place that cannot be known here (pip outside a virtualenv installs wherever its Python lives).
+ */
+export function packageStorePaths(
+  manager: string,
+  env: NodeJS.ProcessEnv = process.env,
+  home = homedir()
+): (string | undefined)[] {
+  const caches = join(home, 'Library', 'Caches');
+  switch (manager) {
+    case 'pnpm':
+      return [env.npm_config_store_dir ?? join(env.PNPM_HOME ?? join(home, 'Library', 'pnpm'), 'store')];
+    case 'yarn':
+      return [env.YARN_CACHE_FOLDER ?? join(caches, 'Yarn')];
+    case 'bun':
+      return [env.BUN_INSTALL_CACHE_DIR ?? join(env.BUN_INSTALL ?? join(home, '.bun'), 'install', 'cache')];
+    case 'pip':
+      return [env.PIP_CACHE_DIR ?? join(caches, 'pip'), env.VIRTUAL_ENV];
+    case 'pipx': {
+      const local = join(home, '.local');
+      return [env.PIPX_HOME ?? join(local, 'pipx'), env.PIPX_BIN_DIR ?? join(local, 'bin')];
+    }
+    case 'uv':
+      return [env.UV_CACHE_DIR ?? join(home, '.cache', 'uv')];
+    case 'poetry':
+      return [env.POETRY_CACHE_DIR ?? join(caches, 'pypoetry')];
+    case 'cargo':
+      return [env.CARGO_HOME ?? join(home, '.cargo')];
+    case 'go': {
+      const gopath = env.GOPATH ?? join(home, 'go');
+      return [env.GOMODCACHE ?? join(gopath, 'pkg', 'mod'), env.GOBIN ?? join(gopath, 'bin')];
+    }
+    default:
+      return [env.npm_config_cache ?? join(home, '.npm')];
+  }
+}
+
+/** `python -m pip ...` is pip. */
+function unwrapPythonModule(program: string, args: readonly string[]): { program: string; args: readonly string[] } {
+  if (/^python(\d+(\.\d+)?)?$/.test(program) && args[0] === '-m' && args[1]) {
+    return { program: args[1], args: args.slice(2) };
+  }
+  return { program, args };
+}
+
+function storeManager(rawProgram: string, rawArgs: readonly string[]): string | null {
+  const { program: unwrapped, args } = unwrapPythonModule(rawProgram, rawArgs);
+  const alias = STORE_PROGRAMS.get(unwrapped);
+  if (alias && STORE_ALIASES_ARE_WHOLE.has(unwrapped)) return alias;
+  const program = alias ?? unwrapped;
+  const subcommands = STORE_SUBCOMMANDS.get(program);
+  if (!subcommands) return null;
+  const first = subcommandOf(program, args) ?? '';
+  const second = first ? subcommandOf(program, args.slice(args.indexOf(first) + 1)) : undefined;
+  return subcommands.has(first) || (second !== undefined && subcommands.has(`${first} ${second}`)) ? program : null;
+}
+
+/**
+ * The reason a call `networkNeed` finds proxyable stays outside for now, or null. Errs towards deferring: a store
+ * path it cannot see inside the roots (a store set only in a shell profile, a project `.npmrc`) counts as outside.
+ */
+export function proxyDeferral(
+  scan: ShellScan,
+  roots: readonly string[],
+  env: NodeJS.ProcessEnv = process.env,
+  home = homedir()
+): ProxyDeferral | null {
+  const parts = scan.commands.map(entry => programOf(entry.text)).filter(part => part !== null);
+  if (parts.some(({ program }) => program === 'gh')) return 'gh-credentials';
+  for (const { program, args } of parts) {
+    const manager = storeManager(program, args);
+    if (!manager) continue;
+    const stores = packageStorePaths(manager, env, home);
+    const inside = (store: string | undefined) => store !== undefined && roots.some(root => isWithin(root, store));
+    if (!stores.every(inside)) return 'store-outside-roots';
+  }
+  return null;
+}
+
+/** What the routing order of design 4.6 decides for a call that is not nesting and does not sign. */
+export type NetworkRouting = 'outside' | 'proxy' | 'sandbox';
+
+/**
+ * Steps 3 to 6 of the routing order. A proxyable call gets the full profile with the proxy only when the
+ * `sandboxNetwork` preference is on AND the proxy is available; otherwise it routes outside as it always has.
+ */
+export function proxyRouting(
+  need: NetworkNeed,
+  gate: { preference: boolean; proxyAvailable: boolean }
+): NetworkRouting {
+  if (need === 'none') return 'sandbox';
+  if (need === 'proxyable' && gate.preference && gate.proxyAvailable) return 'proxy';
+  return 'outside';
 }
 
 /**
@@ -274,7 +535,7 @@ export function guardOffered(cwd: string): boolean {
  * Which OS profile a call runs under: `full` (the sandbox), `guard` (only the protected-locations deny, sandbox.ts
  * `protectedOnlyCommand`) or `none`. Decided at approval and read at the run, so the two cannot disagree.
  */
-export type SandboxPlan = 'full' | 'guard' | 'none';
+export type SandboxPlan = 'full' | 'guard' | 'guard-engine' | 'none';
 
 export function sandboxPlanFor(options: {
   /** The full sandbox is on for this call. */
@@ -285,10 +546,53 @@ export function sandboxPlanFor(options: {
   /** Routed outside the full sandbox because it needs the network (or signs). */
   routedOut: boolean;
   nesting: boolean;
+  /** Every part is an agent CLI and the scan read all of it (`agentCliOnly`): its guard keeps the CLI's own state writable. */
+  engineOnly?: boolean;
 }): SandboxPlan {
   if (options.leaves || options.nesting) return 'none';
   if (options.offered && !options.routedOut) return 'full';
-  return options.guardable ? 'guard' : 'none';
+  if (!options.guardable) return 'none';
+  return options.engineOnly ? 'guard-engine' : 'guard';
+}
+
+/** Agent CLIs that keep session files in the Claude config folder; matched as `programOf` resolves a program. */
+const AGENT_CLI_PROGRAMS: ReadonlySet<string> = new Set(['claude', 'codex']);
+
+/** Words that may precede the program without changing which program runs. */
+const ENGINE_PREFIX_WORDS: ReadonlySet<string> = new Set(['command', 'exec', 'time', 'nohup']);
+
+/**
+ * A script that could change what a bare `claude` or `codex` runs or how it behaves: any variable assignment
+ * (it can load code into the process, as `NODE_OPTIONS` or `DYLD_INSERT_LIBRARIES` do, or move its config or
+ * home folder or its search path), a function or an alias.
+ */
+const REDEFINES_PROGRAM_LOOKUP =
+  /(^|[\s;&|(`{])([A-Za-z_][A-Za-z0-9_]*\+?=|alias\s|function\s|unalias\s)|\b[A-Za-z_][\w-]*\s*\(\)/;
+
+/** The program word of one part exactly as written, past `command`, `exec`, `time` and `nohup` written bare; an assignment before it gives none. */
+function writtenProgram(text: string): string | undefined {
+  const words = text.trim().split(/\s+/).filter(Boolean);
+  for (const word of words) {
+    if (ENGINE_PREFIX_WORDS.has(word)) continue;
+    return /^[A-Za-z_][A-Za-z0-9_]*\+?=/.test(word) ? undefined : word;
+  }
+  return undefined;
+}
+
+/**
+ * Whether every part of `scan` runs a bare `claude` or `codex` and the scan read all of it. The word must be
+ * written exactly so (no path, quoting or expansion) and the script must hold no assignment, function or alias,
+ * so the name can only reach the installed CLI run as it is; anything else, or anything unread, is false.
+ */
+export function agentCliOnly(scan: ShellScan, script: string): boolean {
+  if (scan.unread === true || scan.unreadScript === true || scan.unreadCode === true) return false;
+  if (scan.commands.length === 0) return false;
+  if (REDEFINES_PROGRAM_LOOKUP.test(script)) return false;
+  return scan.commands.every(entry => {
+    if (entry.unread || entry.opaque) return false;
+    const word = writtenProgram(entry.text);
+    return word !== undefined && AGENT_CLI_PROGRAMS.has(word);
+  });
 }
 
 /** True when this session's commands may run under the sandbox at all: the setting is on and this machine has it. */
@@ -325,7 +629,35 @@ export const SANDBOX_DESCRIPTION =
   'is approved more readily. When a sandboxed command fails, its result lists what the sandbox denied, if ' +
   'anything. Only if one of those denials, or a blocked write to a protected location, is something the task ' +
   'needs, call again with `unsandboxed: true` and an `unsandboxed_reason`; the user is asked first. A failure ' +
-  'with no such denial has another cause, which running outside the sandbox does not fix.';
+  'with no such denial has another cause, which running outside the sandbox does not fix. For bash_execute, ' +
+  '`unsandboxed: true` is honored only after a sandboxed run of the same command in the same folder, in this ' +
+  'chat, failed with a denial; otherwise the command runs in the sandbox, with no ask.';
+
+/** Added to the result of a `bash_execute` call that set `unsandboxed: true` but ran in the sandbox (see shellTools.ts). */
+export const RAN_SANDBOXED_FIRST_NOTE =
+  'Ran in the sandbox: `unsandboxed: true` is honored only after a sandboxed run of this same command, in this ' +
+  'folder, failed with a sandbox denial.';
+
+/** The note a failed sandboxed run carries when Desktop could not observe the sandbox's denials for it. */
+export const UNKNOWN_DENIALS_NOTE =
+  'Desktop could not observe whether the macOS sandbox denied anything in this run, so the sandbox may or may not ' +
+  'be why it failed. If it is, you may call again with `unsandboxed: true`; the user is asked first.';
+
+/** What the note adds by how the sandboxed run ended; nothing after exit 0. */
+export function ranSandboxedFirstNote(outcome: {
+  exitCode: number | null;
+  denied: boolean;
+  /** Desktop could not observe the run's denials. */
+  unknown?: boolean;
+}): string {
+  if (outcome.exitCode === 0) return RAN_SANDBOXED_FIRST_NOTE;
+  if (outcome.unknown) {
+    return `${RAN_SANDBOXED_FIRST_NOTE} Desktop could not observe its denials, so the sandbox result is unknown; you may call again with \`unsandboxed: true\` if the sandbox is the cause.`;
+  }
+  return outcome.denied
+    ? `${RAN_SANDBOXED_FIRST_NOTE} It failed with a sandbox denial, so you may now call again with \`unsandboxed: true\`.`
+    : `${RAN_SANDBOXED_FIRST_NOTE} It failed with no sandbox denial; running outside the sandbox will not fix it.`;
+}
 
 /**
  * `callId` tells apart two identical commands approved in one batch, whose runs go concurrently; without it
@@ -335,6 +667,7 @@ type PlanKey = { sessionId?: string; callId?: string; tool: string; cwd: string;
 
 const MAX_PLANS = 256;
 const plans = new Map<string, SandboxPlan>();
+const proxyRoutes = new Set<string>();
 
 function planKey({ sessionId, callId, tool, cwd, command }: PlanKey): string {
   return [sessionId ?? '', callId ?? '', tool, cwd, command].join('\x00');
@@ -343,6 +676,8 @@ function planKey({ sessionId, callId, tool, cwd, command }: PlanKey): string {
 /** Records approval's routing for the run that follows; the run reads it with `takeSandboxPlan`. */
 export function rememberSandboxPlan(key: PlanKey, plan: SandboxPlan): void {
   const id = planKey(key);
+  // A new plan replaces any proxy route an earlier approval of the same call left; rememberProxyRoute follows it.
+  proxyRoutes.delete(id);
   plans.delete(id);
   plans.set(id, plan);
   if (plans.size > MAX_PLANS) plans.delete(plans.keys().next().value as string);
@@ -359,6 +694,22 @@ export function takeSandboxPlan(key: PlanKey, offered: boolean, guardable: boole
   if (planned !== undefined) return planned;
   if (offered) return 'full';
   return guardable ? 'guard' : 'none';
+}
+
+/**
+ * Marks an approved call whose network parts are all proxyable, approved while the `sandboxNetwork` preference was
+ * on: its run first tries the full profile with the proxy, and falls back to the plan approval recorded.
+ */
+export function rememberProxyRoute(key: PlanKey): void {
+  const id = planKey(key);
+  proxyRoutes.delete(id);
+  proxyRoutes.add(id);
+  if (proxyRoutes.size > MAX_PLANS) proxyRoutes.delete(proxyRoutes.values().next().value as string);
+}
+
+/** Whether the run of this call may try the proxy route; read once, like `takeSandboxPlan`. */
+export function takeProxyRoute(key: PlanKey): boolean {
+  return proxyRoutes.delete(planKey(key));
 }
 
 /** Output that may be the sandbox: the whole test when the run's denials are unknown, else a reason to wait for them. */
@@ -382,6 +733,47 @@ function listDenials(denials: readonly SandboxDenial[]): string {
     .map(({ operation, target }) => `- ${operation}${target ? ` ${target}` : ''}`);
   if (denials.length > MAX_LISTED) lines.push(`- and ${denials.length - MAX_LISTED} more`);
   return lines.join('\n');
+}
+
+/** `target` with the home folder written as `~`, so a note or log line names no user. */
+export function withTilde(target: string, home: string = homedir()): string {
+  return target === home || target.startsWith(`${home}/`) ? `~${target.slice(home.length)}` : target;
+}
+
+const REFUSAL_KINDS: [string, (operation: string) => boolean][] = [
+  ['write', operation => operation.startsWith('file-write')],
+  ['read', operation => operation.startsWith('file-read')],
+  ['network connection', operation => operation.startsWith('network')],
+];
+
+function describeRefusals(denials: readonly SandboxDenial[]): string {
+  const parts = REFUSAL_KINDS.flatMap(([name, matches]) => {
+    const group = denials.filter(denial => matches(denial.operation));
+    return group.length === 0 ? [] : [`${group.length} ${name}${group.length === 1 ? '' : 's'}`];
+  });
+  const other = denials.filter(denial => !REFUSAL_KINDS.some(([, matches]) => matches(denial.operation))).length;
+  if (other > 0) parts.push(`${other} other operation${other === 1 ? '' : 's'}`);
+  return parts.join(', ');
+}
+
+/**
+ * The note a sandboxed run that exited 0 carries when the sandbox still refused something, or null: the command
+ * succeeded, so the refusal is not a failure to fix and not a reason to leave the sandbox.
+ */
+export function sandboxExitedZeroNote(
+  outcome: { exitCode: number | null },
+  denials: readonly SandboxDenial[] | null,
+  home: string = homedir()
+): string | null {
+  if (outcome.exitCode !== 0 || denials === null || denials.length === 0) return null;
+  const targets = [...new Set(denials.map(({ target }) => (target ? withTilde(target, home) : '')).filter(Boolean))];
+  const shown = targets.slice(0, 3).join(', ');
+  const more = targets.length > 3 ? `, and ${targets.length - 3} more` : '';
+  const where = shown ? ` (${shown}${more})` : '';
+  const matters = denials.some(denial => !isHarmlessDenial(denial, home))
+    ? ' If what it refused matters, you may call again with `unsandboxed: true`.'
+    : '';
+  return `Exited 0. The sandbox refused ${describeRefusals(denials)}${where}, which did not stop the command.${matters}`;
 }
 
 export function looksLikeSandboxFailure(outcome: { stdout: string; stderr: string }): boolean {

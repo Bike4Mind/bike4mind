@@ -6,7 +6,7 @@ import path from 'node:path';
 
 /**
  * Guard: label changes reach the preview gate only through the relay, and the relay only
- * reacts to the two labels the gate reads.
+ * reacts to the three labels the gate reads.
  *
  * The gate used to listen on `labeled` / `unlabeled` directly. Every label change on a PR
  * then started a required-check run, and review-state swaps alone were two thirds of its
@@ -52,13 +52,14 @@ describe('preview gate label relay', () => {
     );
   });
 
-  it('reacts only to the two labels the gate reads', () => {
+  it('reacts only to the three labels the gate reads', () => {
     const condition = relay.match(/^ {4}if: >\n((?: {6}.*\n)+)/m)?.[1] ?? '';
     expect(condition).toContain("github.event.label.name == 'preview-deployed'");
+    expect(condition).toContain("github.event.label.name == 'preview-stale'");
     expect(condition).toContain("github.event.label.name == 'skip-preview'");
     // Any other label name in the condition means the relay fires on something the gate ignores.
     const names = condition.match(/github\.event\.label\.name == '([^']+)'/g) ?? [];
-    expect(names).toHaveLength(2);
+    expect(names).toHaveLength(3);
   });
 
   it('re-runs the gate rather than starting a new run, with no checkout and only the actions scope', () => {

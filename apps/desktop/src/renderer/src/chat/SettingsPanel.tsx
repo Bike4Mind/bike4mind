@@ -1239,6 +1239,8 @@ export function SettingsScreen({
   const navItem = (id: SettingsSection) => (
     <ListItem key={id}>
       <ListItemButton
+        variant={id === 'about' ? 'outlined' : undefined}
+        sx={id === 'about' ? { bgcolor: 'background.level1' } : undefined}
         selected={!searching && id === section}
         onClick={() => openSection(id)}
         data-testid={`settings-nav-${id}-btn`}

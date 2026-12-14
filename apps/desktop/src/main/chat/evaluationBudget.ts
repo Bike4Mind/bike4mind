@@ -25,18 +25,26 @@ export const EVALUATION_LIMITS = Object.freeze({
   workers: 1,
 });
 
+/** The orchestration suite's per-cell ceiling on worker spawns (counted at spawn, never released); the run config picks a value at or below it. */
+export const ORCHESTRATION_MAX_WORKERS = 4;
+// Under an evaluation, resolveWritablePath (tools/writeTools.ts) admits writes only inside `writeRoot`.
+const WRITE_TOOLS = ['file_write', 'file_edit', 'task_assess'];
+
 export const evaluationContext = new AsyncLocalStorage<EvaluationBudget>();
 
 export function assertEvaluationTool(name: string): void {
   const budget = evaluationContext.getStore();
   if (!budget) return;
   if (name === 'session_spawn') {
-    if (!budget.allowWorker || budget.workersStarted >= EVALUATION_LIMITS.workers)
+    if (!budget.allowWorker || budget.workersStarted >= budget.maxWorkers)
       throw new Error('Evaluation worker limit reached.');
     budget.workersStarted++;
     return;
   }
-  if (!['file_read', 'glob_files', 'grep_search', 'task_report'].includes(name))
+  if (
+    !['file_read', 'glob_files', 'grep_search', 'task_report'].includes(name) &&
+    !(budget.allowWrites && WRITE_TOOLS.includes(name))
+  )
     throw new Error('Evaluation tool is not permitted.');
 }
 
@@ -53,8 +61,15 @@ export class EvaluationBudget {
   private requestTail: Promise<void> = Promise.resolve();
   private transportPaused = false;
   allowWorker = false;
+  allowWrites = false;
+  /** The only folder an evaluation may write to; null refuses every write. */
+  writeRoot: string | null = null;
   workersStarted = 0;
+  private cap: { usd: number; workers: number } = { usd: EVALUATION_LIMITS.usd, workers: EVALUATION_LIMITS.workers };
   stage = 'initializing';
+  /** Reservations refused by the request or spend limits, which a runner records as budget stops. */
+  budgetRefusals = 0;
+  private cellRequests?: { limit: number; start: number };
   withdrawnTools = new Set<string>();
 
   constructor(path: string) {
@@ -92,7 +107,7 @@ export class EvaluationBudget {
       const response = await axios.get(`/api/v1/completion-runs/${recoverRunId}/evaluation`, { timeout: 10_000 });
       const recovered = CompletionEvaluationStateSchema.parse(response.data);
       if (
-        recovered.limits.maxProviderUsd > EVALUATION_LIMITS.usd ||
+        recovered.limits.maxProviderUsd > this.cap.usd ||
         recovered.limits.maxTokens > EVALUATION_LIMITS.totalTokens ||
         recovered.limits.maxRequests > EVALUATION_LIMITS.requests ||
         recovered.limits.modelIds.some(id => !modelIds.includes(id))
@@ -111,7 +126,7 @@ export class EvaluationBudget {
             rootSessionId: identity.root_id,
             evaluation: {
               version: 1,
-              maxProviderUsd: EVALUATION_LIMITS.usd,
+              maxProviderUsd: this.cap.usd,
               maxTokens: EVALUATION_LIMITS.totalTokens,
               maxRequests: EVALUATION_LIMITS.requests,
               modelIds,
@@ -133,6 +148,32 @@ export class EvaluationBudget {
       throw new Error('Evaluation run mint is unresolved; recover its server identity before continuing.');
     this.remote = { axios, runId };
     await this.reconcile();
+  }
+
+  get capUsd(): number {
+    return this.cap.usd;
+  }
+
+  get maxWorkers(): number {
+    return this.cap.workers;
+  }
+
+  /** Narrows the run's spend cap and worker count; neither can rise above the fixed ceilings. */
+  limitRun(capUsd: number, maxWorkers: number): void {
+    if (!(capUsd > 0) || !Number.isInteger(maxWorkers) || maxWorkers < 1)
+      throw new Error('Evaluation run limits are invalid.');
+    this.cap = {
+      usd: Math.min(capUsd, EVALUATION_LIMITS.usd),
+      workers: Math.min(maxWorkers, ORCHESTRATION_MAX_WORKERS),
+    };
+  }
+
+  /** Gives each cell the same request allowance, so the run-wide request cap cannot starve whichever cells run last. */
+  startCell(requestLimit: number): void {
+    if (!Number.isInteger(requestLimit) || requestLimit < 1)
+      throw new Error('Evaluation cell request limit is invalid.');
+    const row = this.db.prepare('SELECT COUNT(*) AS n FROM attempts').get();
+    this.cellRequests = { limit: requestLimit, start: Number(row?.n ?? 0) };
   }
 
   wire(requestId: string) {
@@ -179,7 +220,7 @@ export class EvaluationBudget {
     );
     const snapshot = CompletionEvaluationStateSchema.parse(response.data);
     if (
-      snapshot.limits.maxProviderUsd > EVALUATION_LIMITS.usd ||
+      snapshot.limits.maxProviderUsd > this.cap.usd ||
       snapshot.limits.maxTokens > EVALUATION_LIMITS.totalTokens ||
       snapshot.limits.maxRequests > EVALUATION_LIMITS.requests ||
       snapshot.limits.modelIds.some(id => !this.modelIds.includes(id))
@@ -263,9 +304,16 @@ export class EvaluationBudget {
       const text = JSON.stringify(value);
       return { source, bytes: Buffer.byteLength(text) };
     });
-    this.db
-      .prepare('INSERT INTO measurements VALUES (?,?)')
-      .run(id, JSON.stringify({ stage: this.stage, ttl: request.cacheTtl ?? '5m', blocks }));
+    this.db.prepare('INSERT INTO measurements VALUES (?,?)').run(
+      id,
+      JSON.stringify({
+        stage: this.stage,
+        ttl: request.cacheTtl ?? '5m',
+        blocks,
+        ...(request.sessionId ? { sessionId: request.sessionId } : {}),
+        ...(request.reasoningEffort ? { reasoningEffort: request.reasoningEffort } : {}),
+      })
+    );
   }
 
   reserve(id: string, request: CompletionRequest, model: ChatModelOption): () => void {
@@ -330,13 +378,15 @@ export class EvaluationBudget {
           "SELECT COUNT(*) AS n, COALESCE(SUM(CASE WHEN status = 'complete' THEN provider_usd ELSE reservation END),0) AS usd, SUM(CASE WHEN status != 'complete' THEN 1 ELSE 0 END) AS unresolved FROM attempts"
         )
         .get();
-      if (
-        !totals ||
-        Number(totals.n) >= EVALUATION_LIMITS.requests ||
-        Number(totals.usd) + reserved > EVALUATION_LIMITS.usd ||
-        Number(totals.unresolved) > 0
-      ) {
+      if (!totals || Number(totals.unresolved) > 0)
         throw new Error('Evaluation budget exhausted or a previous charge is unresolved.');
+      if (Number(totals.n) >= EVALUATION_LIMITS.requests || Number(totals.usd) + reserved > this.cap.usd) {
+        this.budgetRefusals++;
+        throw new Error('Evaluation budget exhausted or a previous charge is unresolved.');
+      }
+      if (this.cellRequests && Number(totals.n) - this.cellRequests.start >= this.cellRequests.limit) {
+        this.budgetRefusals++;
+        throw new Error('Evaluation cell request allowance exhausted.');
       }
       this.db
         .prepare("INSERT INTO attempts(id,model,reservation,status) VALUES (?,?,?,'unknown')")
@@ -403,10 +453,12 @@ export class EvaluationBudget {
       .map(({ receipt, measurement, ...attempt }) => {
         const parsed = typeof receipt === 'string' ? receiptSchema.parse(JSON.parse(receipt)) : undefined;
         const { requestId: _requestId, attemptId: _attemptId, ...safeReceipt } = parsed ?? {};
+        const { sessionId: _sessionId, ...safeMeasurement } =
+          typeof measurement === 'string' ? (JSON.parse(measurement) as Record<string, unknown>) : {};
         return {
           ...attempt,
           receipt: parsed ? safeReceipt : null,
-          measurement: typeof measurement === 'string' ? (JSON.parse(measurement) as unknown) : null,
+          measurement: typeof measurement === 'string' ? safeMeasurement : null,
         };
       });
   }
@@ -441,6 +493,38 @@ export class EvaluationBudget {
           ? attempts.reduce((sum, attempt) => sum + Number(attempt.provider_usd), 0)
           : null,
     };
+  }
+
+  /** Spend the cap counts: settled provider cost, or the reservation while a charge is unresolved. */
+  committedUsd(): number {
+    const row = this.db
+      .prepare(
+        "SELECT COALESCE(SUM(CASE WHEN status = 'complete' THEN provider_usd ELSE reservation END),0) AS usd FROM attempts"
+      )
+      .get();
+    return Number(row?.usd ?? 0);
+  }
+
+  /** Per-attempt rows with the session id kept, for a runner that maps sessions to roles and ordinals. */
+  sessionAttempts() {
+    return this.db
+      .prepare(
+        'SELECT a.model, a.status, a.usage, a.provider_usd AS providerUsd, a.platform_credits AS credits, m.value AS measurement FROM attempts a LEFT JOIN measurements m ON m.id=a.id ORDER BY a.rowid'
+      )
+      .all()
+      .map(({ measurement, usage, ...row }) => {
+        const measured = typeof measurement === 'string' ? (JSON.parse(measurement) as Record<string, unknown>) : {};
+        return {
+          model: String(row.model),
+          status: String(row.status),
+          usage: typeof usage === 'string' ? (JSON.parse(usage) as Record<string, number | undefined>) : null,
+          providerUsd: row.providerUsd === null ? null : Number(row.providerUsd),
+          credits: row.credits === null ? null : Number(row.credits),
+          stage: typeof measured.stage === 'string' ? measured.stage : null,
+          sessionId: typeof measured.sessionId === 'string' ? measured.sessionId : null,
+          reasoningEffort: typeof measured.reasoningEffort === 'string' ? measured.reasoningEffort : null,
+        };
+      });
   }
 
   close(): void {

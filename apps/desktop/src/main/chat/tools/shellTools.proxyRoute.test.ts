@@ -1,0 +1,413 @@
+import { execFileSync } from 'node:child_process';
+import { mkdtemp, realpath, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { BackgroundProcessRegistry } from './BackgroundProcessRegistry';
+import { bashBackground } from './backgroundTools';
+import { ForegroundCommandRegistry } from './ForegroundCommandRegistry';
+import { launchCommand } from './commandLaunch';
+import type { SandboxDenial } from './sandboxDenials';
+import {
+  proxyLaunch,
+  type ProxiedCall,
+  type SandboxNetworkAccess,
+  type SandboxNetworkLaunch,
+  type SandboxNetworkReport,
+} from './sandboxNetwork';
+import type { SandboxNetworkLogEntry } from './sandboxProxy';
+import { bashExecute, shellApproval } from './shellTools';
+import type { ToolContext } from './types';
+
+const PROXY_URL = 'http://call-test-credential:x@127.0.0.1:9';
+
+/**
+ * What each launch runs instead of the approved command: `proxied` for the launch that carries the proxy
+ * environment, `planned` for every other. Both are plain bash, so no test needs sandbox-exec or the network.
+ */
+const host = vi.hoisted(() => ({
+  proxied: 'echo proxied-run',
+  planned: 'echo planned-run',
+  denials: null as SandboxDenial[] | null,
+}));
+
+vi.mock('./commandLaunch', async importOriginal => {
+  const actual = await importOriginal<typeof import('./commandLaunch')>();
+  return {
+    ...actual,
+    launchCommand: vi.fn(
+      async (
+        _command: string,
+        _roots: readonly string[],
+        _protectedPaths: readonly string[],
+        _cwd: string,
+        options: { sandboxed?: boolean; guarded?: boolean; network?: SandboxNetworkLaunch } = {}
+      ) => ({
+        executable: '/bin/bash',
+        // Prints what the run can see of the proxy, so a test can tell which launch produced the result.
+        args: [
+          '-c',
+          `${options.network ? host.proxied : host.planned}; status=$?; ` +
+            'echo "net=${B4M_DESKTOP_SANDBOX_NETWORK:-none} cred=$(env | grep -c call-test-credential)"; exit $status',
+        ],
+        ...(options.sandboxed ? { sandboxed: true as const, denialTag: 'b4m-sandbox-run-test' } : {}),
+        ...(options.network ? { env: options.network.env, gitConfig: options.network.gitConfig } : {}),
+        cleanup: async () => undefined,
+      })
+    ),
+  };
+});
+vi.mock('./sandbox', async importOriginal => ({
+  ...(await importOriginal<typeof import('./sandbox')>()),
+  sandboxAvailable: () => true,
+}));
+vi.mock('./sandboxDenials', async importOriginal => ({
+  ...(await importOriginal<typeof import('./sandboxDenials')>()),
+  watchDenials: vi.fn(async () => ({ finish: async () => host.denials, release: () => undefined })),
+}));
+vi.mock('./userPath', async importOriginal => ({
+  ...(await importOriginal<typeof import('./userPath')>()),
+  resolveLoginShellVariables: async () => ({}),
+  resolveUserPath: async () => process.env.PATH ?? '',
+}));
+
+type Network = SandboxNetworkAccess & {
+  setEnabled: (value: boolean) => void;
+  setAvailable: (value: boolean) => void;
+  setConnections: (entries: Pick<SandboxNetworkLogEntry, 'host' | 'decision'>[]) => void;
+  opened: ReturnType<typeof vi.fn>;
+  released: ReturnType<typeof vi.fn>;
+};
+
+function fakeNetwork(): Network {
+  let enabled = true;
+  let available = true;
+  let connections: Pick<SandboxNetworkLogEntry, 'host' | 'decision'>[] = [];
+  const released = vi.fn();
+  const opened = vi.fn(async (): Promise<ProxiedCall | null> => {
+    if (!available) return null;
+    const entries = () => connections.map(entry => ({ ...entry }) as SandboxNetworkLogEntry);
+    return {
+      launch: proxyLaunch(PROXY_URL),
+      finish: () => {
+        released();
+        return entries();
+      },
+      release: released,
+    };
+  });
+  return {
+    enabled: async () => enabled,
+    open: opened,
+    opened,
+    released,
+    setEnabled: value => {
+      enabled = value;
+    },
+    setAvailable: value => {
+      available = value;
+    },
+    setConnections: entries => {
+      connections = entries;
+    },
+  };
+}
+
+let root: string;
+let network: Network;
+let reports: SandboxNetworkReport[];
+let callCount = 0;
+
+function contextFor(overrides: Partial<ToolContext> = {}): ToolContext {
+  callCount += 1;
+  return {
+    roots: [root],
+    workingDirectory: root,
+    signal: new AbortController().signal,
+    sessionId: 's1',
+    callId: `call-${callCount}`,
+    shellSandbox: true,
+    sandboxNetwork: network,
+    reportSandboxNetwork: report => reports.push(report),
+    ...overrides,
+  };
+}
+
+/** Approval then run, as the chat loop does: approval records the route the run reads. */
+async function approveAndRun(command: string, context: ToolContext = contextFor()): Promise<string> {
+  await shellApproval('bash_execute', { command }, context);
+  return bashExecute.run({ command }, context);
+}
+
+const launches = () => vi.mocked(launchCommand).mock.calls.map(call => call[4] ?? {});
+
+beforeAll(async () => {
+  root = await realpath(await mkdtemp(join(tmpdir(), 'b4m-proxy-route-')));
+  execFileSync('git', ['init', '-q', root]);
+});
+afterAll(async () => {
+  await rm(root, { recursive: true, force: true });
+});
+beforeEach(() => {
+  vi.mocked(launchCommand).mockClear();
+  network = fakeNetwork();
+  reports = [];
+  host.proxied = 'echo proxied-run';
+  host.planned = 'echo planned-run';
+  host.denials = null;
+});
+
+describe.skipIf(process.platform === 'win32')('bash_execute on the sandbox proxy route', () => {
+  describe('approval', () => {
+    it('decides a proxyable call exactly as before, and only logs the route differently', async () => {
+      const command = 'curl -sf https://api.example.com/x --compressed';
+      const on = await shellApproval('bash_execute', { command }, contextFor());
+      const off = await shellApproval('bash_execute', { command }, contextFor({ sandboxNetwork: undefined }));
+
+      expect(on.sandboxRoute).toBe('proxy');
+      expect(off.sandboxRoute).toBe('network');
+      const { sandboxRoute: _on, ...onRest } = on;
+      const { sandboxRoute: _off, ...offRest } = off;
+      expect(onRest).toEqual(offRest);
+      expect(on.sandboxed).toBe(false);
+    });
+
+    it('keeps the network route with the preference off', async () => {
+      network.setEnabled(false);
+      const prompt = await shellApproval(
+        'bash_execute',
+        { command: 'curl -sf https://api.example.com/x' },
+        contextFor()
+      );
+      expect(prompt.sandboxRoute).toBe('network');
+    });
+
+    it('never puts bash_background on the proxy route', async () => {
+      const prompt = await shellApproval(
+        'bash_background',
+        { command: 'curl -sf https://api.example.com/x' },
+        contextFor()
+      );
+      expect(prompt.sandboxRoute).toBe('network');
+    });
+  });
+
+  describe('a proxied run', () => {
+    it('runs inside with the proxy environment and keeps a successful result', async () => {
+      network.setConnections([{ host: 'api.example.com', decision: 'allowed' }]);
+
+      const result = await approveAndRun('curl -sf https://api.example.com/x');
+
+      expect(launches()).toHaveLength(1);
+      expect(launches()[0]).toMatchObject({ sandboxed: true, network: proxyLaunch(PROXY_URL) });
+      expect(result).toContain('proxied-run');
+      expect(result).toContain('net=1 cred=');
+      expect(reports).toEqual([{ networkHosts: [{ host: 'api.example.com', allowed: true }] }]);
+      expect(network.released).toHaveBeenCalled();
+    });
+
+    it('re-runs a call refused by the proxy outside, and returns only that result', async () => {
+      host.proxied = "echo 'HTTP 403 from the proxy' >&2; exit 1";
+      network.setConnections([{ host: 'evil.example', decision: 'refused-host' }]);
+
+      const result = await approveAndRun('curl -sf https://evil.example/x');
+
+      expect(launches()).toEqual([
+        expect.objectContaining({ sandboxed: true, network: expect.any(Object) }),
+        { sandboxed: false, guarded: true },
+      ]);
+      expect(result).toContain('planned-run');
+      expect(result).not.toContain('403');
+      expect(result).not.toContain('unsandboxed');
+      expect(reports).toEqual([{ networkHosts: [{ host: 'evil.example', allowed: false }], fallback: 'refused' }]);
+    });
+
+    it.each([
+      {
+        reason: 'sandbox-denied',
+        script: "echo 'EPERM: Operation not permitted' >&2; exit 1",
+        connections: [{ host: 'registry.npmjs.org', decision: 'allowed' as const }],
+        denials: [{ operation: 'file-write-create', target: '/Users/someone/Library/pnpm/store/x' }],
+      },
+      { reason: 'no-proxy-traffic', script: 'exit 7', connections: [], denials: [] },
+      {
+        reason: 'network-error',
+        script: "echo 'curl: (35) SSL connect error' >&2; exit 35",
+        connections: [{ host: 'example.com', decision: 'allowed' as const }],
+        denials: [],
+      },
+      {
+        reason: 'network-error',
+        script: "echo 'Received HTTP code 407 from proxy after CONNECT' >&2; exit 56",
+        connections: [{ host: 'example.com', decision: 'allowed' as const }],
+        denials: [],
+      },
+    ])('falls back outside for $reason', async ({ reason, script, connections, denials }) => {
+      host.proxied = script;
+      host.denials = denials;
+      network.setConnections(connections);
+
+      const result = await approveAndRun('wget https://example.com/x');
+
+      expect(launches()).toHaveLength(2);
+      expect(launches()[1]).toEqual({ sandboxed: false, guarded: true });
+      expect(result).toContain('planned-run');
+      expect(result).not.toContain('unsandboxed');
+      expect(reports[0]?.fallback).toBe(reason);
+    });
+
+    it('keeps a failure that had nothing to do with the route, and adds no sandbox note', async () => {
+      host.proxied = "echo 'GraphQL: Could not find pull request 12' >&2; exit 1";
+      host.denials = [];
+      network.setConnections([{ host: 'api.example.com', decision: 'allowed' }]);
+
+      const result = await approveAndRun('curl -sf https://api.example.com/x');
+
+      expect(launches()).toHaveLength(1);
+      expect(result).toContain('Could not find pull request 12');
+      expect(result).not.toContain('sandbox');
+      expect(reports).toEqual([{ networkHosts: [{ host: 'api.example.com', allowed: true }] }]);
+    });
+
+    it('does not run a call stopped mid-run a second time', async () => {
+      const stop = new AbortController();
+      host.proxied = 'sleep 5';
+      const context = contextFor({ signal: stop.signal });
+      await shellApproval('bash_execute', { command: 'curl -sf https://api.example.com/x' }, context);
+      setTimeout(() => stop.abort(), 300);
+
+      await bashExecute.run({ command: 'curl -sf https://api.example.com/x' }, context).catch(() => undefined);
+
+      expect(launches()).toHaveLength(1);
+      expect(launches()[0]?.network).toBeDefined();
+    });
+
+    it('re-runs outside a success whose every connection the proxy refused', async () => {
+      host.proxied = 'echo ""';
+      network.setConnections([{ host: 'data.example', decision: 'refused-host' }]);
+
+      const result = await approveAndRun('curl -s https://data.example/x.json | jq .name');
+
+      expect(launches()).toHaveLength(2);
+      expect(result).toContain('planned-run');
+      expect(reports[0]?.fallback).toBe('refused');
+    });
+
+    it('keeps a success that reached an allowed host, even beside a refusal', async () => {
+      network.setConnections([
+        { host: 'api.example.com', decision: 'allowed' },
+        { host: 'telemetry.example', decision: 'refused-host' },
+      ]);
+
+      const result = await approveAndRun('curl -sf https://api.example.com/x');
+
+      expect(launches()).toHaveLength(1);
+      expect(result).toContain('proxied-run');
+    });
+
+    it('offers no move to the background on the proxied attempt, and does on the planned run', async () => {
+      const foreground = new ForegroundCommandRegistry();
+      const register = vi.spyOn(foreground, 'register');
+      const background = new BackgroundProcessRegistry({ output: () => undefined, status: () => undefined });
+      host.proxied = "echo 'Could not resolve host: x' >&2; exit 6";
+      network.setConnections([]);
+
+      await approveAndRun('curl -sf https://api.example.com/x', contextFor({ foreground, background }));
+
+      expect(launches()).toHaveLength(2);
+      expect(register).toHaveBeenCalledTimes(1);
+    });
+
+    it('routes outside as before when the proxy is unavailable, and reports why', async () => {
+      network.setAvailable(false);
+
+      const result = await approveAndRun('curl -sf https://api.example.com/x');
+
+      expect(launches()).toEqual([{ sandboxed: false, guarded: true }]);
+      expect(result).toContain('planned-run');
+      expect(reports).toEqual([{ networkHosts: [], fallback: 'proxy-unavailable' }]);
+    });
+  });
+
+  describe('calls deferred from the proxy route', () => {
+    it.each([
+      ['gh pr list', 'gh-credentials'],
+      ['pnpm install', 'store-outside-roots'],
+    ] as const)('%s keeps the routing it has on main, logged as deferred (%s)', async (command, reason) => {
+      const on = await shellApproval('bash_execute', { command }, contextFor());
+      const main = await shellApproval('bash_execute', { command }, contextFor({ sandboxNetwork: undefined }));
+
+      expect(on.sandboxRoute).toBe('network');
+      expect(on.proxyDeferred).toBe(reason);
+      const { proxyDeferred: _deferred, ...onRest } = on;
+      const { proxyDeferred: _mainDeferred, ...mainRest } = main;
+      expect(onRest).toEqual(mainRest);
+
+      const result = await approveAndRun(command);
+      expect(network.opened).not.toHaveBeenCalled();
+      expect(launches()).toEqual([{ sandboxed: false, guarded: true }]);
+      expect(result).toContain('net=none cred=0');
+      expect(reports).toEqual([]);
+    });
+
+    it('proxies an install whose store resolves inside the roots', async () => {
+      const saved = process.env.npm_config_store_dir;
+      process.env.npm_config_store_dir = join(root, '.pnpm-store');
+      try {
+        const prompt = await shellApproval('bash_execute', { command: 'pnpm install' }, contextFor());
+        expect(prompt.sandboxRoute).toBe('proxy');
+        expect(prompt.proxyDeferred).toBeUndefined();
+      } finally {
+        if (saved === undefined) delete process.env.npm_config_store_dir;
+        else process.env.npm_config_store_dir = saved;
+      }
+    });
+
+    it('still proxies git fetch over https', async () => {
+      network.setConnections([{ host: 'github.com', decision: 'allowed' }]);
+      const command = 'git fetch https://github.com/o/r.git';
+      const prompt = await shellApproval('bash_execute', { command }, contextFor());
+      expect(prompt.sandboxRoute).toBe('proxy');
+
+      const result = await approveAndRun(command);
+      expect(network.opened).toHaveBeenCalledTimes(1);
+      expect(launches()).toEqual([expect.objectContaining({ sandboxed: true, network: proxyLaunch(PROXY_URL) })]);
+      expect(result).toContain('net=1');
+    });
+  });
+
+  describe('calls off the proxy route', () => {
+    it.each([
+      ['the preference is off', 'curl -sf https://api.example.com/x', false],
+      ['a part is not proxyable', 'curl https://example.com/x && ssh host uptime', true],
+      ['git may go over ssh', 'git fetch origin', true],
+      ['a part is unread', 'curl -sf https://api.example.com/x; eval "$X"', true],
+      ['a part is code the scan cannot read', 'curl -sf https://api.example.com/x && python3 -c "$CODE"', true],
+    ])('gets no proxy environment or credential when %s', async (_label, command, enabled) => {
+      network.setEnabled(enabled);
+
+      const result = await approveAndRun(command);
+
+      expect(network.opened).not.toHaveBeenCalled();
+      expect(launches().every(options => options.network === undefined)).toBe(true);
+      expect(result).toContain('net=none cred=0');
+      expect(reports).toEqual([]);
+    });
+
+    it('gets no proxy environment for a sandboxed call with no network part', async () => {
+      const result = await approveAndRun('ls');
+
+      expect(network.opened).not.toHaveBeenCalled();
+      expect(launches()).toEqual([{ sandboxed: true, guarded: false }]);
+      expect(result).toContain('net=none cred=0');
+    });
+
+    it('never runs bash_background through the proxy', async () => {
+      const context = contextFor();
+      await shellApproval('bash_background', { command: 'curl -sf https://api.example.com/x' }, context);
+      // The run needs a registry; reaching approval's plan is enough to show no proxy route was recorded.
+      await bashBackground.run({ command: 'curl -sf https://api.example.com/x' }, context).catch(() => undefined);
+      expect(network.opened).not.toHaveBeenCalled();
+    });
+  });
+});

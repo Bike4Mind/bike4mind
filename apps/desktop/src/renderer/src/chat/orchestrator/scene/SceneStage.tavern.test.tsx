@@ -586,7 +586,7 @@ describe('TavernView', () => {
       await renderTavern([agentFixture('a')], false, null, { desk: front });
       expect(el('orchestrator-tavern-reply-text').textContent).toBe(reply.snippet);
 
-      act(() => el('orchestrator-tavern-reply-read-btn').click());
+      act(() => el('orchestrator-tavern-reply-text').click());
       expect(front.onReadReply).toHaveBeenCalledWith('m1');
       expect(query('orchestrator-tavern-reply-bubble')).toBeNull();
 

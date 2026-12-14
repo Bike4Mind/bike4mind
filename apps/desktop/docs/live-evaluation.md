@@ -46,6 +46,58 @@ The separate dry-run command remains free and uses scripted responses:
 node apps/desktop/scripts/controlled-cost-evaluation.cjs --dry-run
 ```
 
+## Orchestration suite (arms A/B/C)
+
+A second suite compares a premium model working alone (arm A), an orchestrating
+premium parent with premium workers (arm B), and the same parent with workers on
+a cheaper model (arm C). The gates, limitations and the pending decision are in
+[orchestration-release-decision.md](./orchestration-release-decision.md). No paid
+run of this suite has been made.
+
+The free dry run drives all three arms over every suite task with scripted
+responses and writes a sanitized `report.json` to `$B4M_ORCHESTRATION_DRY_RUN_OUT`
+(default `<os tmpdir>/b4m-orchestration-dry-run/`):
+
+```sh
+pnpm --filter @bike4mind/desktop build
+node apps/desktop/scripts/controlled-cost-evaluation.cjs --dry-run --suite=orchestration
+```
+
+A live run uses the same authorization as above, both model IDs must be allowed,
+and it needs a config file:
+
+```sh
+node apps/desktop/scripts/controlled-cost-evaluation.cjs --live --accept-paid-requests --config=orchestration.json
+```
+
+```json
+{
+  "version": 1,
+  "suite": "orchestration",
+  "orchestration": {
+    "premiumModelId": "<premium catalog id>",
+    "workerModelId": "<worker catalog id>",
+    "spendCapUsd": 40
+  }
+}
+```
+
+`spendCapUsd` is required and may not exceed the shared $150 limit. Optional
+fields and defaults: `orchestrationArms` (`A`, `B`, `C`), `temperatures` (`cold`,
+`warm`), `repeats` (1, up to 5), `maxWorkers` (2), `maxEscalationsPerTask` (1, up to
+2). Both models are resolved by exact catalog ID; the run refuses before dispatch
+when either is missing, disabled, unpriced or without tool support, or when the
+two IDs are the same, or when the run has more cells than the 200-request cap.
+Each cell gets an equal share of that cap, and arms alternate task by task; a
+request refused by the share or the spend cap is recorded as a budget stop.
+Writes are refused anywhere outside each task's fixture project.
+
+Results are checkpointed per cell in `checkpoint-orchestration.json` and written to
+`results-orchestration.json` in the evaluation directory. A cell that was in flight
+when a run stopped is recorded as `interrupted-not-replayed` on resume, never
+re-sent; the attempts it already paid for stay in its results. Build the report from the results with `buildOrchestrationReport`
+(`src/main/chat/orchestrationEvaluation/report.ts`); no command does that step yet.
+
 ## Independent controls
 
 Supply a local JSON config using `--config=/absolute/path/config.json` after the
@@ -176,6 +228,7 @@ acceptance criteria or changing rollout defaults.
 
 ```sh
 VITEST_MAX_WORKERS=25% pnpm --filter @bike4mind/desktop exec vitest run src/main/chat/liveEvaluation.test.ts src/main/chat/evaluationBudget.test.ts src/main/chat/completions.test.ts src/main/chat/ChatService.usage.test.ts
+VITEST_MAX_WORKERS=25% pnpm --filter @bike4mind/desktop exec vitest run src/main/chat/orchestrationEvaluation src/main/chat/ChatService.orchestrationEvaluation.test.ts
 node --test apps/desktop/scripts/test_controlled_cost_evaluation.cjs
 pnpm --filter @bike4mind/desktop typecheck
 ```

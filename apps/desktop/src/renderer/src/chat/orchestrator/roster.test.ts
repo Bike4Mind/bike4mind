@@ -868,6 +868,13 @@ describe('activity', () => {
   });
 
   describe('activityLabel', () => {
+    it('describes checking background output in both phases', () => {
+      expect(activityLabel({ kind: 'phase', phase: 'writing-tool', tool: 'bash_output' })).toBe(
+        'Checking background output'
+      );
+      expect(activityLabel({ kind: 'tool', tool: 'bash_output', detail: '' })).toBe('Checking background output');
+    });
+
     it('names a tool and its detail, trimming when there is none', () => {
       expect(activityLabel({ kind: 'tool', tool: 'file_edit', detail: 'X.ts' })).toBe('file_edit X.ts');
       expect(activityLabel({ kind: 'tool', tool: 'file_edit', detail: '' })).toBe('file_edit');

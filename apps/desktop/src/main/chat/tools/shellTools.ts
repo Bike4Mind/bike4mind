@@ -9,6 +9,7 @@ import { guardForm, isWithin, realpathNearest, resolveWithinRoots, withinGuarded
 import {
   inUngrantedDistro,
   scanShell,
+  scanUnchecked,
   SYSTEM_DISTRO,
   UNNAMED_DISTRO,
   WSL_MANAGEMENT,
@@ -33,6 +34,16 @@ import {
   type SandboxedCommand,
 } from './sandbox';
 import { folderReaches, namesSettingsPlace, shellReachesProtected } from '../permissions/rules';
+import {
+  isClaudeFolderPath,
+  isConfigFolder,
+  isProjectSettingsPath,
+  placeForm,
+  protectedPlaceAt,
+  splitRoots,
+  treeReachesProtected,
+  type ProtectedRoot,
+} from '../permissions/protectedPlaces';
 import type { ApprovalReasonCode, SandboxRoute } from '../permissions/approvalReasons';
 import type { Effect } from '../permissions/decide';
 import { effectOfCode, guardBesideEffects } from '../permissions/decideInputs';
@@ -42,22 +53,37 @@ import { shellEffectReasons } from '../permissions/shellEffects';
 import { commandShape, SHAPE_PLACEHOLDER } from './commandShape';
 import { impliedPushBranch } from './ownRepository';
 import {
+  agentCliOnly,
   gitUnread,
+  networkNeed,
   networkReason,
+  proxyDeferral,
+  rememberProxyRoute,
   rememberSandboxPlan,
   guardOffered,
   nestingReason,
+  RAN_SANDBOXED_FIRST_NOTE,
+  ranSandboxedFirstNote,
   requestsUnsandboxed,
   sandboxPlanFor,
   SANDBOX_DESCRIPTION,
-  sandboxFailureNote,
-  looksLikeSandboxFailure,
   sandboxOffered,
+  takeProxyRoute,
   takeSandboxPlan,
+  type SandboxPlan,
   UNSANDBOXED_PROPERTIES,
   UNSANDBOXED_REASON_INPUT,
 } from './sandboxRouting';
 import { watchDenials, type DenialWatch } from './sandboxDenials';
+import { denialWait, sandboxRunResult, type RunIdentity } from './sandboxRunNote';
+import { wasDeniedRecently } from './sandboxDenialRecord';
+import type { SandboxRunReport } from './sandboxRunNote';
+import {
+  networkHosts as networkHostsOf,
+  proxiedRunFallback,
+  type SandboxNetworkAccess,
+  type SandboxNetworkReport,
+} from './sandboxNetwork';
 import { shownPath, wslLocation } from '../../wsl/wslPath';
 import {
   MAX_TOOL_OUTPUT_CHARS,
@@ -411,14 +437,13 @@ export async function resolveCwd(
   return roots[0];
 }
 
-const CLAUDE_FOLDER = /[\\/]\.claude[\\/]*$/i;
-const CLAUDE_SETTINGS_NAME = /[\\/]\.claude[\\/]settings[^\\/]*$/i;
-
 /** Whether a folder the scan reaches whole holds or lies in one of `guarded`. */
-function foldersReach(scan: ShellScan, guarded: readonly string[]): boolean {
+function foldersReach(scan: ShellScan, guarded: readonly string[], configRoots: readonly string[] = []): boolean {
   const roots = guarded.map(path => guardForm(path));
+  const configs = configRoots.map(path => placeForm(path));
   const reached = (folder: string, dotless: boolean): boolean =>
-    roots.some(root => folderReaches(guardForm(folder), root, dotless));
+    roots.some(root => folderReaches(guardForm(folder), root, dotless)) ||
+    configs.some(config => treeReachesProtected(config, placeForm(folder), dotless));
   return (
     [...(scan.globFolders ?? []), ...scan.writtenTrees].some(folder => reached(folder, false)) ||
     (scan.dotlessGlobFolders ?? []).some(folder => reached(folder, true))
@@ -426,29 +451,48 @@ function foldersReach(scan: ShellScan, guarded: readonly string[]): boolean {
 }
 
 /**
- * Whether a scanned command reaches a protected location: the app's own folders, a path the file tools
- * refuse to write (sandbox.ts `protectionFor`), a write that replaces a whole `.claude` folder, or anything
- * the permission rules' protected floor refuses (rules.ts `shellReachesProtected`). As with the file tools,
- * a script that only reads may read project settings unasked.
+ * Whether a scanned command reaches a protected location: the app's own folders, a place of the protected-places
+ * table in a Claude config folder, a path the file tools refuse to write (sandbox.ts `protectionFor`), a write
+ * that replaces a whole `.claude` folder, or anything the permission rules' protected floor refuses (rules.ts
+ * `shellReachesProtected`). As with the file tools, a script that only reads may read project settings unasked.
  */
 function reachesProtected(
   command: string,
   scan: ShellScan,
   protectedPaths: readonly string[],
-  permissionPaths: readonly string[],
+  permissionRoots: readonly ProtectedRoot[],
   spellings: GuardSpellings
 ): boolean {
-  const named = [...(scan.paths ?? []), ...scan.writes].filter(
-    path => !scan.readOnly || !CLAUDE_SETTINGS_NAME.test(path)
-  );
-  const guarded = [...protectedPaths, ...permissionPaths];
+  const named = [...(scan.paths ?? []), ...scan.writes].filter(path => !scan.readOnly || !isProjectSettingsPath(path));
+  const { trees, configFolders } = splitRoots(permissionRoots);
+  const guarded = [...protectedPaths, ...trees];
+  const configs = configFolders.map(placeForm);
+  const inConfigFolder = (path: string): boolean =>
+    configs.some(config => protectedPlaceAt(config, placeForm(path)) !== undefined);
   // The scan names a `.claude` folder itself when a write reaches it whole (`cp x .claude`, `find . -delete`).
   const replaced = [...scan.writes, ...scan.writtenTrees, ...(scan.readOnly ? [] : (scan.paths ?? []))];
   return (
-    named.some(path => withinGuarded(guarded, [path]) || protectionFor([path], 'write', spellings) !== undefined) ||
-    replaced.some(path => CLAUDE_FOLDER.test(path)) ||
-    foldersReach(scan, guarded) ||
-    shellReachesProtected({ script: command, ...scan, paths: named }, guarded)
+    named.some(
+      path =>
+        withinGuarded(guarded, [path]) ||
+        inConfigFolder(path) ||
+        protectionFor([path], 'write', spellings) !== undefined
+    ) ||
+    replaced.some(
+      path => isClaudeFolderPath(path) || configs.some(config => isConfigFolder(config, placeForm(path)))
+    ) ||
+    foldersReach(scan, guarded, configFolders) ||
+    shellReachesProtected({ script: command, ...scan, paths: named, followed: !scanUnfollowed(scan) }, permissionRoots)
+  );
+}
+
+/** Whether the scan could not read some part of the command, so what it names is not all it can reach. */
+function scanUnfollowed(scan: ShellScan): boolean {
+  return (
+    scan.unread === true ||
+    scan.unreadScript === true ||
+    scan.unreadCode === true ||
+    scan.commands.some(entry => entry.unread || entry.gitUnlisted)
   );
 }
 
@@ -460,6 +504,26 @@ function readsSecret(scan: ShellScan, protectedPaths: readonly string[], spellin
       path => withinGuarded(protectedPaths, [path]) || protectionFor([path], 'read', spellings) !== undefined
     ) || foldersReach(scan, [...protectedPaths, ...secretPaths()])
   );
+}
+
+/** `scan` again with the linked read-only places as roots, when `scan` only reads and reached outside. */
+async function withLinkedRoots(
+  scan: ShellScan | null,
+  command: string,
+  startDirectory: string,
+  context: ToolContext
+): Promise<ShellScan | null> {
+  const linked = context.linkedRoots ?? [];
+  if (
+    !scan ||
+    !scan.readOnly ||
+    linked.length === 0 ||
+    (scan.directories.length === 0 && scan.ungranted.length === 0)
+  ) {
+    return scan;
+  }
+  const widened = await scanShell(command, startDirectory, context.roots, undefined, linked).catch(() => null);
+  return widened?.readOnly ? widened : scan;
 }
 
 async function readsCatalogedSkills(
@@ -520,6 +584,30 @@ async function impliedPushDestination(scan: ShellScan): Promise<{ entry: ShellCo
 }
 
 /**
+ * Whether a call's `unsandboxed: true` is honored. With the full sandbox on, a `bash_execute` leaves it only after a
+ * sandboxed run of the same command (same folder, normalized text, this chat) failed with a sandbox denial
+ * (sandboxDenialRecord.ts); a first try, or a run that succeeded, stays in the sandbox with no ask. Leaving the guard
+ * profile alone, and `bash_background`, are asked as before.
+ */
+function leavesSandbox(
+  input: Record<string, unknown>,
+  call: {
+    tool: string;
+    offered: boolean;
+    mode: string | undefined;
+    chatId: string | undefined;
+    command: string;
+    cwd: string | null;
+  }
+): boolean {
+  if (!requestsUnsandboxed(input)) return false;
+  // Only Approve for me and Full access try first. Ask already shows a card that says the call leaves the sandbox,
+  // and a mode that is not known keeps today's behavior.
+  if (!call.offered || call.tool !== 'bash_execute' || (call.mode !== 'auto' && call.mode !== 'full')) return true;
+  return call.chatId !== undefined && call.cwd !== null && wasDeniedRecently(call.chatId, call.command, call.cwd);
+}
+
+/**
  * The prompt for a shell command, shared by bash_execute and bash_background.
  *
  * The script is parsed here rather than at decision time so the card can say what "always" will
@@ -553,23 +641,37 @@ export async function shellApproval(
   const summary = described ? { summary: described } : {};
 
   let startDirectory: string;
+  // The folder a run records its denials under (the run resolves it the same way), for the try-first check.
+  let runDirectory: string | null = null;
   const directories: string[] = [];
   const ungranted: string[] = [];
   try {
-    startDirectory = await realpathNearest(await resolveCwd(input, context.roots, context.workingDirectory));
+    runDirectory = await resolveCwd(input, context.roots, context.workingDirectory);
+    startDirectory = await realpathNearest(runDirectory);
   } catch {
     startDirectory = context.workingDirectory ?? context.roots[0] ?? process.cwd();
     const target = resolve(startDirectory, cwd);
     (inUngrantedDistro(target, context.roots) ? ungranted : directories).push(target);
   }
 
-  const scan = await scanShell(command, startDirectory, context.roots).catch(() => null);
+  const scanned = await scanShell(command, startDirectory, context.roots).catch(() => null);
+  // A read-only command whose only outside paths are places linked from the shared folders is inside them.
+  const scan = await withLinkedRoots(scanned, command, startDirectory, context);
   const offered = sandboxOffered(context, startDirectory);
   const guardable = guardOffered(startDirectory);
   const planKey = { sessionId: context.sessionId, callId: context.callId, tool, cwd, command };
   if (!scan) {
     // Leaving a profile, the full sandbox or only the guard, is consented to each time.
-    const escape = (offered || guardable) && requestsUnsandboxed(input);
+    const escape =
+      (offered || guardable) &&
+      leavesSandbox(input, {
+        tool,
+        offered,
+        mode: context.approvalMode,
+        chatId: context.sessionId,
+        command,
+        cwd: runDirectory,
+      });
     const sandboxed = offered && !escape;
     rememberSandboxPlan(
       planKey,
@@ -623,17 +725,31 @@ export async function shellApproval(
   const nesting = nestingReason(scan);
   const needsNetwork = offered && (networkReason(scan) !== null || signingRisk);
   const routedOut = needsNetwork || nesting !== null;
-  const escape = (offered || guardable) && !routedOut && requestsUnsandboxed(input);
+  const escape =
+    (offered || guardable) &&
+    !routedOut &&
+    leavesSandbox(input, {
+      tool,
+      offered,
+      mode: context.approvalMode,
+      chatId: context.sessionId,
+      command,
+      cwd: runDirectory,
+    });
   const sandboxed = offered && !routedOut && !escape;
   // Recorded whether or not the sandbox setting is on, so nesting routing can be counted.
   const sandboxRoute: SandboxRoute | undefined =
     nesting !== null ? 'nesting' : needsNetwork ? (signingRisk ? 'signing' : 'network') : undefined;
+  // Design 4.6 step 5. Changes no decision: approval below treats the call as routed outside, which is where it runs
+  // whenever the proxy route is off, unavailable or fails.
+  const networkProxyable = needsNetwork && !signingRisk && nesting === null && networkNeed(scan) === 'proxyable';
   const planned = {
     offered,
     guardable,
     leaves: escape,
     routedOut: needsNetwork,
     nesting: nesting !== null,
+    engineOnly: agentCliOnly(scan, command),
   };
   rememberSandboxPlan(planKey, sandboxPlanFor(planned));
   // Whether the sandbox settles what the scan could not follow.
@@ -643,7 +759,7 @@ export async function shellApproval(
   for (const written of scan.writes) await recordSessionWrite(context, written);
   for (const tree of scan.writtenTrees) await recordSessionTreeWrite(context, tree);
   let scriptCheckFailed = false;
-  const script = await sessionScriptRun(command, startDirectory, context.sessionId).catch(() => {
+  const script = await sessionScriptRun(command, startDirectory, context.sessionId, scan.writes).catch(() => {
     scriptCheckFailed = true;
     return null;
   });
@@ -665,6 +781,18 @@ export async function shellApproval(
       ));
   // A call the user approves on a protected-location card is what they asked for: it runs with no profile.
   if (writesProtected && !scan.readOnly) rememberSandboxPlan(planKey, sandboxPlanFor({ ...planned, leaves: true }));
+  // Only a foreground run can fall back to its plan when the proxy route fails, so bash_background stays outside.
+  // Calls that would only fail inside and run twice keep today's route until a later step can serve them.
+  const proxyDeferred = networkProxyable && tool === 'bash_execute' ? proxyDeferral(scan, context.roots) : null;
+  // The run falls back to the plain guard plan; an agent CLI's guard-engine plan and a protected-location write stay out.
+  const proxied =
+    networkProxyable &&
+    tool === 'bash_execute' &&
+    proxyDeferred === null &&
+    sandboxPlanFor(planned) === 'guard' &&
+    !(writesProtected && !scan.readOnly) &&
+    (await context.sandboxNetwork?.enabled()) === true;
+  if (proxied) rememberProxyRoute(planKey);
   const secret = readsSecret(scan, protectedPaths, spellings);
   const writesWhileUnresolved = (context.unresolvedProtectedPaths?.length ?? 0) > 0 && !scan.readOnly;
   const unreachable = [...new Set([...ungranted, ...scan.ungranted])];
@@ -682,12 +810,10 @@ export async function shellApproval(
     (scan.unread === true && !scan.commands.some(entry => entry.refsMovedOnly)) ||
     scan.commands.some(entry => entry.unread && !entry.refsMovedOnly);
   const opaque = gitUnlisted.length > 0 || unfollowable;
-  const unchecked =
-    scan.unread === true ||
-    scan.unreadScript === true ||
-    scan.commands.some(entry => entry.unread || entry.gitUnlisted);
+  const unchecked = scanUnchecked(scan);
   // The scan cannot rule out a protected write in what it cannot follow, but the command's own words can name one.
-  const uncheckedSettingsWrite = unchecked && !scan.readOnly && namesSettingsPlace(command);
+  const unfollowed = unchecked || unfollowable || scanUnfollowed(scan);
+  const uncheckedSettingsWrite = unfollowed && !scan.readOnly && namesSettingsPlace(command);
   const runsSessionCode = !!script || scriptCheckFailed;
   const partsAsk = parts.some(ask => ask !== undefined && ask.mode !== 'ask');
   const skillRead =
@@ -986,7 +1112,9 @@ export async function shellApproval(
     // Leaving the sandbox is consented to each time, never remembered.
     ...(scriptCheckFailed || signingRisk || escape ? { allowOnce: true as const } : {}),
     ...(offered ? { sandboxed } : {}),
-    ...(sandboxRoute ? { sandboxRoute } : {}),
+    ...(proxied ? { sandboxRoute: 'proxy' as const } : sandboxRoute ? { sandboxRoute } : {}),
+    ...(networkProxyable ? { networkProxyable: true as const } : {}),
+    ...(proxyDeferred ? { proxyDeferred } : {}),
     ...(byPart ? { byPart: true as const } : {}),
     ...(byPartWithRules ? { byPartWithRules: true as const } : {}),
     always: {
@@ -1018,6 +1146,7 @@ export async function shellApproval(
       ...(scan.dotlessGlobFolders ? { dotlessGlobFolders: scan.dotlessGlobFolders } : {}),
       writes: scan.writes,
       writtenTrees: scan.writtenTrees,
+      ...(unfollowed ? {} : { followed: true as const }),
       ungranted: unreachable,
     },
   };
@@ -1173,14 +1302,19 @@ export const bashExecuteRunOptions: RunOptions = {};
  */
 function movableOptions(
   context: ToolContext,
-  started: { command: string; cwd: string; startedAt: string; launch: SandboxedCommand }
+  started: { command: string; cwd: string; startedAt: string; launch: SandboxedCommand },
+  onAdopted?: (child: ChildProcess) => void
 ): RunOptions {
   const { foreground, background, sessionId, callId } = context;
   if (!foreground || !background || !sessionId || !callId) return {};
 
   return {
     offerMove: move => foreground.register(sessionId, callId, move),
-    adopt: handover => background.adopt({ sessionId, ...started, ...handover, wakeOnExit: true }),
+    adopt: handover => {
+      const info = background.adopt({ sessionId, ...started, ...handover, wakeOnExit: true });
+      onAdopted?.(handover.child);
+      return info;
+    },
   };
 }
 
@@ -1288,66 +1422,178 @@ export const bashExecute: ToolDefinition = {
     const requestedTimeout = optionalNumber(input, 'timeout');
     const timeoutMs = Math.min(Math.max(requestedTimeout ?? DEFAULT_TIMEOUT_MS, 1_000), MAX_TIMEOUT_MS);
 
-    const plan = takeSandboxPlan(
-      {
-        sessionId: context.sessionId,
-        callId: context.callId,
-        tool: 'bash_execute',
-        cwd: typeof input.cwd === 'string' ? input.cwd : '',
-        command,
-      },
-      sandboxOffered(context, cwd),
-      guardOffered(cwd)
-    );
-    const launch = await launchCommand(command, context.roots, context.protectedPaths ?? [], cwd, {
-      sandboxed: plan === 'full',
-      guarded: plan === 'guard',
-    });
-    const startedAt = new Date().toISOString();
-    let moved = false;
-    let denialWatch: DenialWatch | null = null;
-    try {
-      const env = await commandEnv(launch);
-      denialWatch = launch.denialTag ? await watchDenials(launch.denialTag) : null;
-      const outcome = await runCommand(launch, cwd, env, timeoutMs, context.signal, {
-        ...bashExecuteRunOptions,
-        ...movableOptions(context, { command, cwd, startedAt, launch }),
-      });
-
-      if (outcome.movedToBackground) {
-        moved = true;
-        context.report?.moved();
-        return formatMoved(command, cwd, outcome.movedToBackground);
-      }
-      const formatted = formatOutcome(command, cwd, timeoutMs, outcome);
-      const note = launch.sandboxed ? await failureNote(outcome, denialWatch) : null;
-      return capOutputMiddle(note ? `${formatted}\n\n${note}` : formatted);
-    } finally {
-      denialWatch?.release();
-      // The background registry owns the launch once it has the child, and runs this cleanup
-      // itself when the command finally ends.
-      if (!moved) await launch.cleanup();
+    const planKey = {
+      sessionId: context.sessionId,
+      callId: context.callId,
+      tool: 'bash_execute',
+      cwd: typeof input.cwd === 'string' ? input.cwd : '',
+      command,
+    };
+    const offered = sandboxOffered(context, cwd);
+    const plan = takeSandboxPlan(planKey, offered, guardOffered(cwd));
+    // An agent CLI's `guard-engine` plan keeps its own state writable, which the full profile would not.
+    const proxyRoute = takeProxyRoute(planKey) && plan === 'guard' && offered;
+    if (proxyRoute && context.sandboxNetwork) {
+      const proxied = await runProxied(command, cwd, timeoutMs, context, context.sandboxNetwork);
+      if (typeof proxied === 'string') return proxied;
+      context.reportSandboxNetwork?.(proxied);
     }
+    const asked = plan === 'full' && requestsUnsandboxed(input);
+    let ended: SandboxRunReport | undefined;
+    const watched = asked
+      ? {
+          ...context,
+          reportSandboxRun: (report: SandboxRunReport) => {
+            ended = report;
+            context.reportSandboxRun?.(report);
+          },
+        }
+      : context;
+    const result = await runPlanned(command, cwd, timeoutMs, watched, plan, asked);
+    // Asked to leave the sandbox but not allowed to yet: the model learns why it ran inside, and what to do next.
+    if (!asked) return result;
+    const denied = context.sessionId !== undefined && wasDeniedRecently(context.sessionId, command, cwd);
+    const note = ended
+      ? ranSandboxedFirstNote({ exitCode: ended.exitCode, denied, unknown: ended.denialCount === null })
+      : RAN_SANDBOXED_FIRST_NOTE;
+    return `${result}\n\n${note}`;
   },
 };
 
-/** Denial reports normally arrive before the exit does; output that reads like a denial waits longer for one. */
-const DENIAL_SETTLE_MS = 25;
-const DENIAL_EXPECTED_MS = 250;
-
-function denialWait(outcome: { exitCode: number | null; stdout: string; stderr: string }) {
-  if (outcome.exitCode === 0) return { waitMs: 0 };
-  return looksLikeSandboxFailure(outcome)
-    ? { waitMs: DENIAL_EXPECTED_MS, untilDenial: true }
-    : { waitMs: DENIAL_SETTLE_MS };
+/**
+ * Finishes the denial watch of a command moved to the background when it ends, so a refusal it hit still qualifies a
+ * later `unsandboxed: true` retry. The run's report line is not written: its call has already returned.
+ */
+function recordMovedRun(child: ChildProcess, watch: DenialWatch, identity: RunIdentity): void {
+  let done = false;
+  const finish = (exitCode: number | null): void => {
+    if (done) return;
+    done = true;
+    void sandboxRunResult({ exitCode, stdout: '', stderr: '' }, watch, identity).finally(() => watch.release());
+  };
+  child.once('exit', code => finish(code));
+  child.once('error', () => finish(null));
 }
 
-async function failureNote(
-  outcome: { exitCode: number | null; stdout: string; stderr: string },
-  watch: DenialWatch | null
-): Promise<string | null> {
-  const denials = watch ? await watch.finish(denialWait(outcome)) : null;
-  return sandboxFailureNote(outcome, denials);
+/** A run of `bash_execute` under the plan approval recorded: the route every call took before the proxy. */
+async function runPlanned(
+  command: string,
+  cwd: string,
+  timeoutMs: number,
+  context: ToolContext,
+  plan: SandboxPlan,
+  unsandboxedRequested = false
+): Promise<string> {
+  const launch = await launchCommand(command, context.roots, context.protectedPaths ?? [], cwd, {
+    sandboxed: plan === 'full',
+    guarded: plan === 'guard' || plan === 'guard-engine',
+    ...(plan === 'guard-engine' ? { engineState: true } : {}),
+  });
+  const startedAt = new Date().toISOString();
+  let moved = false;
+  let denialWatch: DenialWatch | null = null;
+  try {
+    const env = await commandEnv(launch);
+    denialWatch = launch.denialTag ? await watchDenials(launch.denialTag) : null;
+    const began = Date.now();
+    const outcome = await runCommand(launch, cwd, env, timeoutMs, context.signal, {
+      ...bashExecuteRunOptions,
+      ...movableOptions(context, { command, cwd, startedAt, launch }, child => {
+        // The watch outlives this call: the registry owns the child now, so the run is recorded when it ends.
+        const watch = denialWatch;
+        if (launch.sandboxed && watch)
+          recordMovedRun(child, watch, { chatId: context.sessionId, command, cwd, roots: context.roots });
+        else watch?.release();
+        denialWatch = null;
+      }),
+    });
+    const durationMs = Date.now() - began;
+
+    if (outcome.movedToBackground) {
+      moved = true;
+      context.report?.moved();
+      return formatMoved(command, cwd, outcome.movedToBackground);
+    }
+    const formatted = formatOutcome(command, cwd, timeoutMs, outcome);
+    const sandboxRun = launch.sandboxed
+      ? await sandboxRunResult(outcome, denialWatch, { chatId: context.sessionId, command, cwd, roots: context.roots })
+      : null;
+    if (sandboxRun) {
+      const { note: _note, ...facts } = sandboxRun;
+      context.reportSandboxRun?.({ ...facts, durationMs, unsandboxedRequested });
+    }
+    return capOutputMiddle(sandboxRun?.note ? `${formatted}\n\n${sandboxRun.note}` : formatted);
+  } finally {
+    denialWatch?.release();
+    // The background registry owns the launch once it has the child, and runs this cleanup
+    // itself when the command finally ends.
+    if (!moved) await launch.cleanup();
+  }
+}
+
+/**
+ * A run under the full profile with network through the sandbox proxy (design 4.6 step 5). Returns the result, or,
+ * when the run is not one to keep (sandboxNetwork.ts `proxiedRunFallback`), what it reached and why it falls back:
+ * the caller then runs the call as planned, so the model sees that one result and no failure note or card from
+ * this attempt. Its denials are not recorded for the chat, since a late denial note would invite an
+ * `unsandboxed: true` retry.
+ */
+async function runProxied(
+  command: string,
+  cwd: string,
+  timeoutMs: number,
+  context: ToolContext,
+  network: SandboxNetworkAccess
+): Promise<string | Required<SandboxNetworkReport>> {
+  const call = await network.open({
+    sessionId: context.sessionId,
+    callId: context.callId,
+    project: context.projectDirectory,
+  });
+  if (!call) return { networkHosts: [], fallback: 'proxy-unavailable' };
+  let launch: SandboxedCommand;
+  try {
+    const sandboxed = await launchCommand(command, context.roots, context.protectedPaths ?? [], cwd, {
+      sandboxed: true,
+      network: call.launch,
+    });
+    launch = {
+      ...sandboxed,
+      cleanup: async () => {
+        call.release();
+        await sandboxed.cleanup();
+      },
+    };
+  } catch {
+    call.release();
+    return { networkHosts: [], fallback: 'proxy-unavailable' };
+  }
+  let denialWatch: DenialWatch | null = null;
+  try {
+    let outcome: CommandOutcome;
+    try {
+      const env = await commandEnv(launch);
+      denialWatch = launch.denialTag ? await watchDenials(launch.denialTag) : null;
+      // Not movable: a run in the background could not fall back, so the planned run keeps the move offer.
+      outcome = await runCommand(launch, cwd, env, timeoutMs, context.signal, bashExecuteRunOptions);
+    } catch (error) {
+      // Only a failure to start lands here, so running the call as planned cannot repeat anything.
+      if (context.signal.aborted) throw error;
+      return { networkHosts: networkHostsOf(call.finish()), fallback: 'launch-failed' };
+    }
+    const denials =
+      outcome.exitCode === 0 || !denialWatch ? null : await denialWatch.finish(denialWait(outcome)).catch(() => null);
+    const connections = call.finish();
+    const hosts = networkHostsOf(connections);
+    // A stopped call is not run a second time.
+    const fallback = context.signal.aborted ? null : proxiedRunFallback({ outcome, connections, denials });
+    if (fallback) return { networkHosts: hosts, fallback };
+    context.reportSandboxNetwork?.({ networkHosts: hosts });
+    return capOutputMiddle(formatOutcome(command, cwd, timeoutMs, outcome));
+  } finally {
+    denialWatch?.release();
+    await launch.cleanup();
+  }
 }
 
 /**

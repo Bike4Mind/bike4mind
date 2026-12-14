@@ -602,7 +602,10 @@ const agentProactiveMessageQueue = new sst.aws.Queue('agentProactiveMessageQueue
     retry: 3,
   },
 });
-const agentProactiveMessageQueueSubscription = agentProactiveMessageQueue.subscribe(
+const agentProactiveMessageQueueSubscription = subscribeUnlessPreview(
+  isPreviewStage,
+  'agentProactiveMessageQueue',
+  agentProactiveMessageQueue,
   {
     handler: 'apps/workers/src/queueHandlers/agentProactiveMessage.dispatch',
     runtime: 'nodejs24.x',
@@ -717,7 +720,10 @@ const webhookDeliveryQueue = new sst.aws.Queue('webhookDeliveryQueue', {
     },
   },
 });
-const webhookDeliveryQueueSubscription = webhookDeliveryQueue.subscribe(
+const webhookDeliveryQueueSubscription = subscribeUnlessPreview(
+  isPreviewStage,
+  'webhookDeliveryQueue',
+  webhookDeliveryQueue,
   {
     handler: 'apps/workers/src/queueHandlers/webhookDelivery.dispatch',
     runtime: 'nodejs24.x',
@@ -797,7 +803,10 @@ const callableFunctionCallQueue = new sst.aws.Queue('callableFunctionCallQueue',
     retry: 2,
   },
 });
-const callableFunctionCallQueueSubscription = callableFunctionCallQueue.subscribe(
+const callableFunctionCallQueueSubscription = subscribeUnlessPreview(
+  isPreviewStage,
+  'callableFunctionCallQueue',
+  callableFunctionCallQueue,
   {
     handler: 'apps/workers/src/queueHandlers/callableFunctionCall.dispatch',
     runtime: 'nodejs24.x',
@@ -832,7 +841,10 @@ const questExportQueue = new sst.aws.Queue('questExportQueue', {
     retry: 2,
   },
 });
-const questExportQueueSubscription = questExportQueue.subscribe(
+const questExportQueueSubscription = subscribeUnlessPreview(
+  isPreviewStage,
+  'questExportQueue',
+  questExportQueue,
   {
     handler: 'apps/workers/src/queueHandlers/questExport.dispatch',
     runtime: 'nodejs24.x',
@@ -932,7 +944,10 @@ const accountDataExportQueue = new sst.aws.Queue('accountDataExportQueue', {
     retry: 2,
   },
 });
-const accountDataExportQueueSubscription = accountDataExportQueue.subscribe(
+const accountDataExportQueueSubscription = subscribeUnlessPreview(
+  isPreviewStage,
+  'accountDataExportQueue',
+  accountDataExportQueue,
   {
     handler: 'apps/workers/src/queueHandlers/accountDataExport.dispatch',
     runtime: 'nodejs24.x',
@@ -1073,7 +1088,10 @@ const dataLakeCleanupQueueSubscription = dataLakeCleanupQueue.subscribe(
 // background AI tag suggestion. A single bounded OpenAI call over already-uploaded
 // FabFiles - no buckets needed (metadata-only sampling in v1), but links websocketApi
 // so the handler can push `data_lake_batch_progress` taxonomyStatus updates live.
-const dataLakeTaxonomyQueueSubscription = dataLakeTaxonomyQueue.subscribe(
+const dataLakeTaxonomyQueueSubscription = subscribeUnlessPreview(
+  isPreviewStage,
+  'dataLakeTaxonomyQueue',
+  dataLakeTaxonomyQueue,
   {
     handler: 'apps/workers/src/queueHandlers/dataLakeTaxonomyAnalysis.dispatch',
     runtime: 'nodejs24.x',
@@ -1092,7 +1110,10 @@ const dataLakeTaxonomyQueueSubscription = dataLakeTaxonomyQueue.subscribe(
 // taxonomy because it does per-document LLM work across the whole lake, not a single inference (the
 // queue's visibilityTimeout is set to 12 min above to stay ahead of it). SINGLE_RECORD_BATCH so one
 // lake fails in isolation and DLQs on its own.
-const lakeMemoryQueueSubscription = lakeMemoryQueue.subscribe(
+const lakeMemoryQueueSubscription = subscribeUnlessPreview(
+  isPreviewStage,
+  'lakeMemoryQueue',
+  lakeMemoryQueue,
   {
     handler: 'apps/workers/src/queueHandlers/lakeMemoryExtraction.dispatch',
     runtime: 'nodejs24.x',
@@ -1138,7 +1159,10 @@ const riskEvidenceQueueSubscription = riskEvidenceQueue.subscribe(
 // remaining clock between batches and stops cleanly rather than being killed mid-call. No self-link:
 // this handler does not re-enqueue - the pass is bounded to one sample per run by design.
 // SINGLE_RECORD_BATCH so one lake fails in isolation and DLQs on its own.
-const lakeInconsistencyModelQueueSubscription = lakeInconsistencyModelQueue.subscribe(
+const lakeInconsistencyModelQueueSubscription = subscribeUnlessPreview(
+  isPreviewStage,
+  'lakeInconsistencyModelQueue',
+  lakeInconsistencyModelQueue,
   {
     handler: 'apps/workers/src/queueHandlers/lakeInconsistencyModelDetection.dispatch',
     runtime: 'nodejs24.x',
@@ -1177,7 +1201,10 @@ const dataLakeResearchQueueSubscription = dataLakeResearchQueue.subscribe(
   SINGLE_RECORD_BATCH
 );
 
-const driveLakeIngestQueueSubscription = driveLakeIngestQueue.subscribe(
+const driveLakeIngestQueueSubscription = subscribeUnlessPreview(
+  isPreviewStage,
+  'driveLakeIngestQueue',
+  driveLakeIngestQueue,
   {
     handler: 'apps/workers/src/queueHandlers/driveLakeIngest.dispatch',
     runtime: 'nodejs24.x',
@@ -1207,7 +1234,10 @@ const driveDisconnectPurgeQueue = new sst.aws.Queue('driveDisconnectPurgeQueue',
     retry: 3,
   },
 });
-const driveDisconnectPurgeQueueSubscription = driveDisconnectPurgeQueue.subscribe(
+const driveDisconnectPurgeQueueSubscription = subscribeUnlessPreview(
+  isPreviewStage,
+  'driveDisconnectPurgeQueue',
+  driveDisconnectPurgeQueue,
   {
     handler: 'apps/workers/src/queueHandlers/driveDisconnectPurge.dispatch',
     runtime: 'nodejs24.x',
@@ -1270,7 +1300,10 @@ const generatedMediaPurgeQueue = new sst.aws.Queue('generatedMediaPurgeQueue', {
     retry: 3,
   },
 });
-const generatedMediaPurgeQueueSubscription = generatedMediaPurgeQueue.subscribe(
+const generatedMediaPurgeQueueSubscription = subscribeUnlessPreview(
+  isPreviewStage,
+  'generatedMediaPurgeQueue',
+  generatedMediaPurgeQueue,
   {
     handler: 'apps/workers/src/queueHandlers/generatedMediaPurge.dispatch',
     runtime: 'nodejs24.x',
@@ -1394,7 +1427,10 @@ const deepAgentWakeQueue = new sst.aws.Queue('deepAgentWakeQueue', {
     retry: 2,
   },
 });
-const deepAgentWakeQueueSubscription = deepAgentWakeQueue.subscribe(
+const deepAgentWakeQueueSubscription = subscribeUnlessPreview(
+  isPreviewStage,
+  'deepAgentWakeQueue',
+  deepAgentWakeQueue,
   {
     handler: 'apps/workers/src/deepAgent/wakeHandler.dispatch',
     runtime: 'nodejs24.x',

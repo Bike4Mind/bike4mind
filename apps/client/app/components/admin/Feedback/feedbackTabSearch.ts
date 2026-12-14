@@ -39,6 +39,7 @@ export const FEEDBACK_RECEIVED_PARAM = 'feedbackReceived';
 export const FEEDBACK_FROM_PARAM = 'feedbackFrom';
 export const FEEDBACK_TO_PARAM = 'feedbackTo';
 export const FEEDBACK_COMMENT_PARAM = 'feedbackComment';
+export const FEEDBACK_MINE_PARAM = 'feedbackMine';
 export const FEEDBACK_ORDER_PARAM = 'feedbackOrder';
 export const FEEDBACK_PAGE_PARAM = 'feedbackPage';
 export const FEEDBACK_LIMIT_PARAM = 'feedbackLimit';
@@ -57,6 +58,7 @@ const FEEDBACK_VIEW_PARAMS = [
   FEEDBACK_FROM_PARAM,
   FEEDBACK_TO_PARAM,
   FEEDBACK_COMMENT_PARAM,
+  FEEDBACK_MINE_PARAM,
   FEEDBACK_ORDER_PARAM,
   FEEDBACK_PAGE_PARAM,
   FEEDBACK_LIMIT_PARAM,
@@ -88,6 +90,7 @@ export type FeedbackSearch = {
   [FEEDBACK_FROM_PARAM]?: string;
   [FEEDBACK_TO_PARAM]?: string;
   [FEEDBACK_COMMENT_PARAM]?: FeedbackCommentFilter;
+  [FEEDBACK_MINE_PARAM]?: 'true';
   [FEEDBACK_ORDER_PARAM]?: FeedbackOrder;
   [FEEDBACK_PAGE_PARAM]?: number;
   [FEEDBACK_LIMIT_PARAM]?: number;
@@ -114,6 +117,8 @@ export type FeedbackView = {
   createdTo: string | undefined;
   /** Undefined is reports with or without a comment. */
   comment: FeedbackCommentFilter | undefined;
+  /** Only reports the viewer owns. */
+  mine: boolean;
   sortAscending: boolean;
   page: number;
   limit: number;
@@ -138,6 +143,7 @@ export const DEFAULT_FEEDBACK_VIEW: FeedbackView = {
   createdFrom: undefined,
   createdTo: undefined,
   comment: undefined,
+  mine: false,
   sortAscending: false,
   page: 1,
   limit: FEEDBACK_DEFAULT_PAGE_SIZE,
@@ -194,6 +200,7 @@ export const FEEDBACK_SEARCH_PARSERS: {
   [FEEDBACK_FROM_PARAM]: parseCalendarDate,
   [FEEDBACK_TO_PARAM]: parseCalendarDate,
   [FEEDBACK_COMMENT_PARAM]: oneOf(FEEDBACK_COMMENT_FILTERS),
+  [FEEDBACK_MINE_PARAM]: oneOf(['true'] as const),
   [FEEDBACK_ORDER_PARAM]: parseOrder,
   [FEEDBACK_PAGE_PARAM]: parsePage,
   [FEEDBACK_LIMIT_PARAM]: parseLimit,
@@ -238,6 +245,7 @@ export function feedbackViewFromSearch(search: Record<string, unknown>): Feedbac
       : FEEDBACK_SEARCH_PARSERS[FEEDBACK_RECEIVED_PARAM](search[FEEDBACK_RECEIVED_PARAM]),
     ...range,
     comment: FEEDBACK_SEARCH_PARSERS[FEEDBACK_COMMENT_PARAM](search[FEEDBACK_COMMENT_PARAM]),
+    mine: search[FEEDBACK_MINE_PARAM] === 'true',
     sortAscending: search[FEEDBACK_ORDER_PARAM] === 'asc',
     page: parsePage(search[FEEDBACK_PAGE_PARAM]) ?? DEFAULT_FEEDBACK_VIEW.page,
     limit: parseLimit(search[FEEDBACK_LIMIT_PARAM]) ?? DEFAULT_FEEDBACK_VIEW.limit,
@@ -269,6 +277,7 @@ export function feedbackViewToSearch(view: FeedbackView): {
     [FEEDBACK_FROM_PARAM]: range.createdFrom,
     [FEEDBACK_TO_PARAM]: range.createdTo,
     [FEEDBACK_COMMENT_PARAM]: FEEDBACK_SEARCH_PARSERS[FEEDBACK_COMMENT_PARAM](view.comment),
+    [FEEDBACK_MINE_PARAM]: view.mine ? 'true' : undefined,
     [FEEDBACK_ORDER_PARAM]: view.sortAscending ? 'asc' : undefined,
     [FEEDBACK_PAGE_PARAM]: view.page === DEFAULT_FEEDBACK_VIEW.page ? undefined : parsePage(view.page),
     [FEEDBACK_LIMIT_PARAM]: view.limit === DEFAULT_FEEDBACK_VIEW.limit ? undefined : parseLimit(view.limit),

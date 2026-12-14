@@ -97,6 +97,11 @@ import type { WorkspaceChanges } from './workspaceChanges';
 import type { SkillsScope, SkillsState } from './skills';
 import type { PermissionMutationResult, PermissionRuleLists, PermissionScope, PermissionsState } from './permissions';
 import type {
+  ApprovalLogExportOptions,
+  ApprovalLogExportPreview,
+  ApprovalLogExportSaveResult,
+} from './approvalLogExport';
+import type {
   SkillMarketDetailResult,
   SkillMarketFilters,
   SkillMarketImportRequest,
@@ -125,6 +130,7 @@ import type {
   TerminalsChangedEvent,
 } from './terminal';
 import type { UpdateInstallResult, UpdateState } from './update';
+import type { WhatsNewLaunchInfo } from './whatsNewNotes';
 import type {
   CuratedCheckResult,
   CuratedList,
@@ -402,6 +408,8 @@ export const IPC_CHANNELS = {
   permissionsSetRules: 'permissions:set-rules',
   permissionsSetSharing: 'permissions:set-sharing',
   permissionsExportApprovalSummary: 'permissions:export-approval-summary',
+  permissionsApprovalLogExportPreview: 'permissions:approval-log-export-preview',
+  permissionsApprovalLogExportSave: 'permissions:approval-log-export-save',
   capabilitiesGetState: 'capabilities:get-state',
   capabilitiesRevoke: 'capabilities:revoke',
   /**
@@ -434,6 +442,10 @@ export const IPC_CHANNELS = {
   updateInstall: 'update:install',
   /** main -> renderer push; a check, a download or an install offer changed state. */
   updateStateChanged: 'update:state-changed',
+  /** This launch's current, previous and seen versions, for the What's new card and section. */
+  whatsNewGetLaunchInfo: 'whatsnew:get-launch-info',
+  /** Record that the after-update card for this version was dismissed or opened. */
+  whatsNewMarkSeen: 'whatsnew:mark-seen',
   modelsGetStatus: 'models:get-status',
   modelsListInstalled: 'models:list-installed',
   modelsSearch: 'models:search',
@@ -917,6 +929,10 @@ export interface DesktopApi {
      */
     install(force: boolean): Promise<UpdateInstallResult>;
     onStateChanged(listener: (state: UpdateState) => void): () => void;
+  };
+  whatsNew: {
+    getLaunchInfo(): Promise<WhatsNewLaunchInfo>;
+    markSeen(version: string): Promise<void>;
   };
   /** The Models screen. `serverId` picks a saved model server; omitted means this computer. */
   models: {
@@ -1471,6 +1487,10 @@ export interface DesktopApi {
      * False when the save dialog was cancelled.
      */
     exportApprovalSummary(): Promise<boolean>;
+    /** The approval log export the dialog previews: allow-listed fields only, built in main (see buildApprovalLogExport.ts). */
+    previewApprovalLogExport(options: ApprovalLogExportOptions): Promise<ApprovalLogExportPreview>;
+    /** Saves the same export where the user picks; `saved` is false when the save dialog was cancelled. */
+    saveApprovalLogExport(options: ApprovalLogExportOptions): Promise<ApprovalLogExportSaveResult>;
   };
   capabilities: {
     getState(): Promise<CapabilityLedgerState>;

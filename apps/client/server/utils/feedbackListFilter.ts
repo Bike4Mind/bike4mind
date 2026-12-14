@@ -13,7 +13,9 @@ export async function buildFeedbackListFilter(
     organization?: string | string[];
   },
   readable: FilterQuery<unknown>,
-  isAdmin: boolean
+  isAdmin: boolean,
+  /** Whose reports `mine` means. Under impersonation this is the impersonated user, matching the rest of the view. */
+  viewerId?: string
 ): Promise<FilterQuery<unknown>> {
   const clauses: FilterQuery<unknown>[] = [readable];
   for (const key of ['userId', 'sessionId', 'questId', 'organizationId', 'subject'] as const) {
@@ -37,6 +39,8 @@ export async function buildFeedbackListFilter(
       clauses.push({ _id: { $in: matches.map(row => row.feedbackId) } });
     }
   }
+  // No viewer means nothing is "mine": fail closed rather than drop the filter.
+  if (query.mine) clauses.push(viewerId ? { assigneeId: viewerId } : { _id: { $in: [] } });
   if (query.resolution) clauses.push({ status: FeedbackStatus.Closed, resolution: query.resolution });
   for (const key of ['organization', 'status'] as const) {
     const value = query[key];

@@ -47,6 +47,8 @@ if (isMonitoredStage) {
         name: metricName,
         namespace: metricNamespace,
         value: '1',
+        // Emit 0 for every non-matching log line, so a quiet hour reads as zero rather than missing data.
+        defaultValue: '0',
         unit: 'Count',
       },
     });

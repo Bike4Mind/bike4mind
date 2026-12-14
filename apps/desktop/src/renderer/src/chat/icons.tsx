@@ -68,6 +68,15 @@ export function ChevronIcon({ open }: { open: boolean }) {
   );
 }
 
+/** A row that opens somewhere else, as the account menu's version row does. */
+export function ChevronRightIcon() {
+  return (
+    <Glyph>
+      <path d="M6 4l4 4-4 4" />
+    </Glyph>
+  );
+}
+
 /** A find step: up to the previous match, or down to the next. */
 export function FindStepIcon({ direction }: { direction: 'up' | 'down' }) {
   return (

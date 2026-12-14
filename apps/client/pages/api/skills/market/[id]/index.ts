@@ -5,6 +5,7 @@ import { NotFoundError } from '@bike4mind/common';
 import { findListing } from '@bike4mind/server-utils/skillMarket/market';
 import { withdrawOwnListing } from '@server/skillMarket/author';
 import { buildListingDetail } from '@server/skillMarket/detail';
+import { requestExposureCeiling } from '@server/skills/exposureCeiling';
 
 const handler = baseApi({ auth: 'jwtOnly' })
   /** GET /api/skills/market/[id] - listing detail. Unlisted share links open through `by-token` (`x-share-token`). */
@@ -15,7 +16,7 @@ const handler = baseApi({ auth: 'jwtOnly' })
   })
   /** DELETE /api/skills/market/[id] - the author withdraws the listing (see `withdrawListing`). */
   .delete<Request<{}, {}, {}, { id: string }>>(async (req, res) => {
-    await withdrawOwnListing(req.user!.id, String(req.query.id));
+    await withdrawOwnListing(req.user!.id, String(req.query.id), { exposureCeiling: requestExposureCeiling(req) });
     res.status(204).end();
   });
 

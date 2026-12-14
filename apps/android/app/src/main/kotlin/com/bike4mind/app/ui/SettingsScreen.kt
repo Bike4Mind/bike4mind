@@ -36,6 +36,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -66,13 +67,24 @@ import com.bike4mind.kit.briefs.BusyBlockBriefState
 import com.bike4mind.kit.credits.CreditsController
 import com.bike4mind.kit.credits.CreditsState
 import com.bike4mind.kit.push.NotificationCategory
+import com.bike4mind.kit.voice.VoiceCatalog
 import java.math.BigDecimal
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 
 class SettingsViewModel(graph: AppGraph) : ViewModel() {
     val controller = graph.settings(viewModelScope).also { it.load() }
     val credits = graph.credits(viewModelScope).also { it.load() }
     val busyBlocks = graph.busyBlockBrief(viewModelScope).also { it.load() }
+    val voiceCatalog = graph.voiceCatalog
+    val voices = graph.voicePicker().also { picker -> viewModelScope.launch { picker.load() } }
+
+    override fun onCleared() {
+        // viewModelScope is already cancelled, and a sample may still be playing.
+        CoroutineScope(Dispatchers.Main.immediate).launch(NonCancellable) { voices.stopSample() }
+    }
 }
 
 /**
@@ -92,12 +104,39 @@ fun SettingsRoute(graph: AppGraph, onBack: () -> Unit, onDeleteAccount: () -> Un
         model.busyBlocks.setEnabled(true, accessGranted = granted)
     }
 
+    // Read here so the route recomposes, and offersVoices is re-read, whenever the catalog state changes.
+    val catalogState by model.voiceCatalog.state.collectAsStateWithLifecycle()
+    val voiceSelection by model.voiceCatalog.selection.collectAsStateWithLifecycle()
+    val playingSampleId by model.voices.playingSampleId.collectAsStateWithLifecycle()
+    val offersVoices = catalogState.let { model.voiceCatalog.offersVoices }
+    var pickingVoice by rememberSaveable { mutableStateOf(false) }
+    if (pickingVoice) {
+        val catalog = catalogState
+        VoicePickerDialog(
+            state = VoicePickerUiState(
+                voices = (catalog as? VoiceCatalog.State.Loaded)?.voices.orEmpty(),
+                selectedId = voiceSelection?.id,
+                playingSampleId = playingSampleId,
+                loading = catalog == VoiceCatalog.State.Idle || catalog == VoiceCatalog.State.Loading,
+                empty = catalog is VoiceCatalog.State.Failed || (catalog is VoiceCatalog.State.Loaded && catalog.voices.isEmpty()),
+            ),
+            onSelect = { voice -> scope.launch { model.voices.select(voice) } },
+            onToggleSample = { voice -> scope.launch { model.voices.toggleSample(voice) } },
+            onDismiss = {
+                pickingVoice = false
+                scope.launch { model.voices.stopSample() }
+            },
+        )
+    }
+
     SettingsScreen(
         state = state,
         credits = credits,
         busyBlocks = busyBlocks,
         systemAllowsNotifications = systemAllows,
         serverUrl = graph.environment.baseUrl,
+        offersVoices = offersVoices,
+        voiceName = voiceSelection?.name,
         onBack = onBack,
         onRetryLoad = model.controller::load,
         onCategoryChange = model.controller::setEnabled,
@@ -122,6 +161,7 @@ fun SettingsRoute(graph: AppGraph, onBack: () -> Unit, onDeleteAccount: () -> Un
         },
         onSignOut = { scope.launch { graph.signOut() } },
         onDeleteAccount = onDeleteAccount,
+        onPickVoice = { pickingVoice = true },
     )
 
     // Coming back from the system settings page re-reads whether notifications are allowed.
@@ -139,6 +179,8 @@ fun SettingsScreen(
     busyBlocks: BusyBlockBriefState,
     systemAllowsNotifications: Boolean,
     serverUrl: String,
+    offersVoices: Boolean,
+    voiceName: String?,
     onBack: () -> Unit,
     onRetryLoad: () -> Unit,
     onCategoryChange: (NotificationCategory, Boolean) -> Unit,
@@ -148,6 +190,7 @@ fun SettingsScreen(
     onOpenAppSettings: () -> Unit,
     onSignOut: () -> Unit,
     onDeleteAccount: () -> Unit,
+    onPickVoice: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Scaffold(
@@ -230,6 +273,18 @@ fun SettingsScreen(
                         )
                     },
                 )
+            }
+
+            if (offersVoices) {
+                item(key = "voice") {
+                    SettingsActionRow(
+                        headline = { Text(stringResource(R.string.voice_picker_title)) },
+                        supporting = { Text(voiceName ?: stringResource(R.string.voice_picker_device)) },
+                        actionLabel = stringResource(R.string.voice_picker_change),
+                        tag = "settings-voice-btn",
+                        onClick = onPickVoice,
+                    )
+                }
             }
 
             item { SectionHeader(stringResource(R.string.settings_account)) }
@@ -378,6 +433,7 @@ private fun SettingsPreview(
     credits: CreditsState,
     systemAllowsNotifications: Boolean = true,
     busyBlocks: BusyBlockBriefState = BusyBlockBriefState(isLoaded = true),
+    offersVoices: Boolean = false,
 ) {
     B4MTheme {
         SettingsScreen(
@@ -386,6 +442,8 @@ private fun SettingsPreview(
             busyBlocks = busyBlocks,
             systemAllowsNotifications = systemAllowsNotifications,
             serverUrl = "https://app.example.com",
+            offersVoices = offersVoices,
+            voiceName = null,
             onBack = {},
             onRetryLoad = {},
             onCategoryChange = { _, _ -> },
@@ -395,6 +453,7 @@ private fun SettingsPreview(
             onOpenAppSettings = {},
             onSignOut = {},
             onDeleteAccount = {},
+            onPickVoice = {},
         )
     }
 }
@@ -407,6 +466,7 @@ private fun SettingsLoadedPreview() {
         state = SettingsState(loading = false, profile = PREVIEW_PROFILE),
         credits = CreditsState(loading = false, balance = BigDecimal("1250.5")),
         busyBlocks = BusyBlockBriefState(isEnabled = true, isLoaded = true),
+        offersVoices = true,
     )
 }
 

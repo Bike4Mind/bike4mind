@@ -100,7 +100,7 @@ export interface OrchestratorViewProps {
 export interface InnkeeperDesk {
   /** The parent's latest finished reply, for the Innkeeper's speech bubble. */
   reply?: { id: string; snippet: string };
-  /** "Read all" on that bubble: show the reply in the conversation. */
+  /** Show the reply in the conversation when the bubble is activated. */
   onReadReply(id: string): void;
   /** The conversation is out of sight, so a reply has nowhere else to show. */
   conversationHidden: boolean;

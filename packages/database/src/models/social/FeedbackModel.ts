@@ -78,6 +78,13 @@ const feedbackSchema = new Schema<IFeedbackDocument>(
     handledBy: { type: String, required: false },
     handledAt: { type: Date, required: false },
     handledAuditEntryId: { type: String, required: false },
+    // Owner routing (feedbackRouting.ts). Written only by routing and the admin assignee route.
+    assigneeId: { type: String, required: false },
+    assignedAt: { type: Date, required: false },
+    routingTeamId: { type: String, required: false },
+    routingRuleId: { type: String, required: false },
+    escalationLevel: { type: Number, required: false, default: 0 },
+    lastEscalatedAt: { type: Date, required: false },
   },
   {
     timestamps: true,
@@ -135,6 +142,11 @@ feedbackSchema.index(
   { status: 1, contentStored: 1, createdAt: -1 },
   { name: 'feedback_status_contentStored_createdAt' }
 );
+
+// "Mine" in the admin queue, and each routing member's open load when picking an owner.
+feedbackSchema.index({ assigneeId: 1, status: 1, createdAt: -1 }, { name: 'feedback_assignee_status_createdAt' });
+// The escalation sweep: New reports by owner, oldest assignment first.
+feedbackSchema.index({ status: 1, assigneeId: 1, assignedAt: 1 }, { name: 'feedback_status_assignee_assignedAt' });
 
 export const FeedbackModel: Model<IFeedbackDocument> =
   mongoose.models.Feedback ?? model<IFeedbackDocument>('Feedback', feedbackSchema);

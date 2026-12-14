@@ -17,6 +17,11 @@ fixes every scene.
    - `cast`: sprite height, poses, sheets and the host's sprites;
    - `states`: the zone and pose for each agent state;
    - `ambience`, `look` and `copy`: colours, the finale look, and every line the scene says.
+     `look.dialogue` (`SceneDialogueTokens` in `src/shared/mods.ts`) dresses the dialogue box, host reply
+     bubble, quest notes, speech bubbles and overflow stack: a tone per app theme (panel, frame, accent,
+     name, ink, note, pin, ...) plus font, radius, edge and bubble colours. Components read it through
+     `resolveDialogue` (`dialogueTokens.ts`); never hard-code a colour or font there. Omit it and the scene
+     draws in the Tavern's wood and parchment.
 
    `id` must equal the view id: test ids are `orchestrator-<id>-...`. Parse it in a test with
    `parseSceneDefinition` so a bad map fails CI, not the chat screen.
@@ -42,9 +47,11 @@ block may override part of that scene's definition:
   host's sprites;
 - `map`: a zone's seats, overflow point and place, the door, host spot, board, reply anchor (replaces),
   lights (replace), moon and embers;
+- `look.dialogue`: any of the dialogue tokens (below), merged over the scene's, or the Tavern's when the
+  scene sets none;
 - `copy`: any of the scene's lines, including the stage lines and the finale title.
 
-States, aspect, occluders, ambience and look are not skinnable. `sceneSkin.ts` (`skinScene`,
+States, aspect, occluders, ambience, and the rest of `look` are not skinnable. `sceneSkin.ts` (`skinScene`,
 `useSkinnedScene`) is the only place a block meets a definition: objects merge key by key, lists replace,
 and the result is parsed with `sceneDefinitionSchema`. A block that breaks the scene is dropped whole,
 with one `SKINS:` warning, and the scene draws as it ships. So a skin, like a scene, can change how a

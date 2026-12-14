@@ -45,6 +45,7 @@ import { SessionStore } from '../main/chat/SessionStore';
 import { TurnExtensionsPreference } from '../main/chat/TurnExtensionsPreference';
 import { ShellSandboxPreference } from '../main/chat/ShellSandboxPreference';
 import { SANDBOX_NETWORK_FILE, SandboxNetworkStore } from '../main/chat/SandboxNetworkStore';
+import { SandboxNetworkGateway } from '../main/chat/tools/sandboxNetwork';
 import { AccessStore } from '../main/chat/tools/AccessStore';
 import { ApprovalGate } from '../main/chat/tools/ApprovalGate';
 import { BackgroundProcessRegistry } from '../main/chat/tools/BackgroundProcessRegistry';
@@ -173,7 +174,12 @@ export class HostRuntime {
     this.recentFolders = new RecentFolderStore(join(dataDirectory, 'recent-folders.json'));
 
     // App-wide like approval-mode.json: a record of decisions, kept after their conversations.
-    this.approvalLog = new ApprovalLog(join(dataDirectory, 'approval-log.jsonl'), message => logger.warn(message));
+    this.approvalLog = new ApprovalLog(
+      join(dataDirectory, 'approval-log.jsonl'),
+      message => logger.warn(message),
+      undefined,
+      environment.appVersion
+    );
     // Beside approval-mode.json and app-wide like it; see ModelPreference for why.
     const modelPreference = new ModelPreference(join(dataDirectory, 'model-preference.json'));
     // Unconditional: it is the one way to check which model a launch will start conversations on
@@ -297,6 +303,7 @@ export class HostRuntime {
       modelMemory: modelPreference,
       turnExtensions: () => this.turnExtensions.read(),
       shellSandbox: () => this.shellSandbox.read(),
+      sandboxNetwork: new SandboxNetworkGateway(this.sandboxNetwork, dataDirectory, message => logger.warn(message)),
       approvals: this.approvals,
       approvalLog: this.approvalLog,
       background: this.background,
@@ -316,7 +323,7 @@ export class HostRuntime {
         return protection.tool.unresolved();
       },
       get uncoverablePaths() {
-        return protection.permission.paths();
+        return protection.permission.roots();
       },
       get deferredTools() {
         return deferredTools.current();

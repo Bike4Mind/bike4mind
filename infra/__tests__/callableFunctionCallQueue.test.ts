@@ -32,11 +32,7 @@ const minutes = (text: string, key: string) => {
 
 describe('asynchronous callable function call queue', () => {
   const queue = block(QUEUES, "new sst.aws.Queue('callableFunctionCallQueue'", '\n});');
-  const subscription = block(
-    QUEUES,
-    'const callableFunctionCallQueueSubscription = callableFunctionCallQueue.subscribe(',
-    '\n);'
-  );
+  const subscription = block(QUEUES, 'const callableFunctionCallQueueSubscription = subscribeUnlessPreview(', '\n);');
 
   it('sends failed jobs to its own dead-letter queue', () => {
     expect(QUEUES).toMatch(/new sst\.aws\.Queue\('callableFunctionCallQueueDLQ', \{\}\)/);

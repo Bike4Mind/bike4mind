@@ -224,6 +224,10 @@ const api: DesktopApi = {
       return () => ipcRenderer.removeListener(IPC_CHANNELS.updateStateChanged, handler);
     },
   },
+  whatsNew: {
+    getLaunchInfo: () => ipcRenderer.invoke(IPC_CHANNELS.whatsNewGetLaunchInfo),
+    markSeen: (version: string) => ipcRenderer.invoke(IPC_CHANNELS.whatsNewMarkSeen, version),
+  },
   models: {
     getStatus: (serverId?: string) => ipcRenderer.invoke(IPC_CHANNELS.modelsGetStatus, serverId),
     listInstalled: (serverId?: string) => ipcRenderer.invoke(IPC_CHANNELS.modelsListInstalled, serverId),
@@ -621,6 +625,8 @@ const api: DesktopApi = {
     setRules: (scope, lists) => ipcRenderer.invoke(IPC_CHANNELS.permissionsSetRules, scope, lists),
     setSharing: (share: boolean) => ipcRenderer.invoke(IPC_CHANNELS.permissionsSetSharing, share),
     exportApprovalSummary: () => ipcRenderer.invoke(IPC_CHANNELS.permissionsExportApprovalSummary),
+    previewApprovalLogExport: options => ipcRenderer.invoke(IPC_CHANNELS.permissionsApprovalLogExportPreview, options),
+    saveApprovalLogExport: options => ipcRenderer.invoke(IPC_CHANNELS.permissionsApprovalLogExportSave, options),
   },
   capabilities: {
     getState: () => ipcRenderer.invoke(IPC_CHANNELS.capabilitiesGetState),

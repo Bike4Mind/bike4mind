@@ -29,6 +29,7 @@ import {
   type FeedbackReporterSummary,
 } from '@bike4mind/common';
 import FeedbackHistory from './FeedbackHistory';
+import { FeedbackOwnerControl } from './FeedbackRouting';
 import { getFeedbackByIdFromServer, getFeedbackReporterSummaryFromServer } from '@client/app/utils/feedbackAPICalls';
 import { relativeTimeFormat } from '@client/app/utils/dateUtils';
 import { openHelpPanel, useHelpPanel } from '@client/app/hooks/useHelpPanel';
@@ -519,6 +520,7 @@ const FeedbackDetailBody = ({
             ))}
           </Select>
         </Fact>
+        <FeedbackOwnerControl record={record} />
         <Fact label="Reported" data-testid="feedback-detail-created">
           {formatDateTime(record.createdAt)}
         </Fact>

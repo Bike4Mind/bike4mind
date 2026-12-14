@@ -11,13 +11,30 @@ export const REQUEST_DIRECTORY_TOOL_NAME = 'request_directory';
  * the call. 'cancelled' is a stop, an interrupt or a new message closing the card unanswered.
  */
 export type DirectoryRequestOutcome =
-  { status: 'granted' } | { status: 'already' } | { status: 'declined' } | { status: 'cancelled' };
+  /** `linked`: the places links directly inside the folder point at, which it also reads (home shown as `~`). */
+  { status: 'granted'; linked?: string[] } | { status: 'already' } | { status: 'declined' } | { status: 'cancelled' };
 
 export function parseDirectoryOutcome(value: unknown): DirectoryRequestOutcome | null {
   const status = (value as { status?: unknown } | null)?.status;
-  return status === 'granted' || status === 'already' || status === 'declined' || status === 'cancelled'
-    ? { status }
-    : null;
+  if (status === 'granted') {
+    const linked = (value as { linked?: unknown }).linked;
+    const paths = Array.isArray(linked) ? linked.filter((path): path is string => typeof path === 'string') : [];
+    return paths.length > 0 ? { status, linked: paths } : { status };
+  }
+  return status === 'already' || status === 'declined' || status === 'cancelled' ? { status } : null;
+}
+
+/** How many linked locations a grant row names before it says "and N more". */
+export const LINKED_LOCATIONS_SHOWN = 3;
+
+/** The grant row's text for `folder`, per the copy for 0, 1, 2 to 3, and 4 or more linked locations. */
+export function grantedRowLabel(folder: string, linked: readonly string[] | undefined): string {
+  const paths = [...(linked ?? [])].sort();
+  if (paths.length === 0) return `Added ${folder}`;
+  if (paths.length === 1) return `Added ${folder} (also reads 1 linked location: ${paths[0]})`;
+  const shown = paths.slice(0, LINKED_LOCATIONS_SHOWN).join(', ');
+  const more = paths.length > LINKED_LOCATIONS_SHOWN ? `, and ${paths.length - LINKED_LOCATIONS_SHOWN} more` : '';
+  return `Added ${folder} (also reads ${paths.length} linked locations: ${shown}${more})`;
 }
 
 /**
@@ -29,3 +46,20 @@ export type ShareDirectoryResult =
   | { status: 'already'; path: string }
   | { status: 'refused'; error: string }
   | { status: 'cancelled' };
+
+/**
+ * What the `request_directory` tool returns to the model, and so what the row's expanded detail shows,
+ * for a folder the user added. `linked` is listed alphabetically, one path per line, as the row label names them.
+ */
+export function grantedResultText(path: string, linked: readonly string[] | undefined): string {
+  const paths = [...(linked ?? [])].sort();
+  return (
+    `The user added ${path} to this conversation. Your file tools can now read and change files ` +
+    'in it, for the rest of this conversation, and they are offered from your next call on: this ' +
+    'replaces anything said earlier about having no file access. Continue with the task.' +
+    (paths.length > 0
+      ? ' Links directly inside it also let you READ (never write) the places listed below.' +
+        `\n\nReads, never writes:\n${paths.map(place => `  ${place}`).join('\n')}`
+      : '')
+  );
+}

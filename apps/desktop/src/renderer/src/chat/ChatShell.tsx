@@ -2125,6 +2125,8 @@ export function ChatShell({
     if (!pendingDeletions.current.has(id)) setDeleteRequest({ id, keepWorktree });
   }
 
+  const origin = activeSummary?.origin ?? conversation.session?.origin;
+  const taskOrigin = origin?.kind !== 'side-chat' ? origin : undefined;
   const thread = opening ? (
     <Box sx={{ flex: 1 }} data-testid="chat-thread-opening" />
   ) : (
@@ -2158,6 +2160,7 @@ export function ChatShell({
                     messages={conversation.messages}
                     findable
                     childSessions={paneSessions}
+                    {...(taskOrigin && { seedPrompt: taskOrigin.seedPrompt })}
                     sessionId={activeId}
                     // What stands in for the transcript when there is no session to have one. It is the
                     // only control on screen that starts one from here, so it is a button and not a
@@ -2622,6 +2625,7 @@ export function ChatShell({
         <AgentsPlace
           groups={board}
           onOpen={selectSessionInSurface}
+          onMarkRead={markSessionViewed}
           onOpenMissionControl={() => setScreen('mission-control')}
         />
       ) : inLibrary ? (

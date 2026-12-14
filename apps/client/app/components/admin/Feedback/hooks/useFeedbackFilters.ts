@@ -57,6 +57,7 @@ export const useFeedbackFilters = (): UseFeedbackFiltersReturn => {
     createdFrom,
     createdTo,
     comment,
+    mine,
     sortAscending,
     page,
   } = view;
@@ -113,6 +114,8 @@ export const useFeedbackFilters = (): UseFeedbackFiltersReturn => {
     [updateView]
   );
 
+  const setMine = useCallback((next: boolean) => updateView({ mine: next, page: 1 }), [updateView]);
+
   const showOnly = useCallback<UseFeedbackFiltersReturn['showOnly']>(
     next => {
       clearSearchTerm('');
@@ -126,6 +129,7 @@ export const useFeedbackFilters = (): UseFeedbackFiltersReturn => {
         createdFrom: DEFAULT_FEEDBACK_VIEW.createdFrom,
         createdTo: DEFAULT_FEEDBACK_VIEW.createdTo,
         comment: DEFAULT_FEEDBACK_VIEW.comment,
+        mine: DEFAULT_FEEDBACK_VIEW.mine,
         area: undefined,
         severity: undefined,
         resolution: undefined,
@@ -155,6 +159,7 @@ export const useFeedbackFilters = (): UseFeedbackFiltersReturn => {
     createdFrom,
     createdTo,
     comment,
+    mine,
     sortAscending,
   };
 
@@ -176,6 +181,7 @@ export const useFeedbackFilters = (): UseFeedbackFiltersReturn => {
       ...(createdFrom ? { createdFrom: calendarDayBoundary(createdFrom, 'start') } : {}),
       ...(createdTo ? { createdTo: calendarDayBoundary(createdTo, 'end') } : {}),
       ...(comment ? { hasComment: comment === 'with' } : {}),
+      ...(mine ? { mine } : {}),
       ...(debouncedSearchTerm.trim() ? { search: debouncedSearchTerm.trim() } : {}),
       sort: sortAscending ? 'asc' : 'desc',
     };
@@ -192,6 +198,7 @@ export const useFeedbackFilters = (): UseFeedbackFiltersReturn => {
     createdFrom,
     createdTo,
     comment,
+    mine,
     debouncedSearchTerm,
     sortAscending,
   ]);
@@ -210,6 +217,7 @@ export const useFeedbackFilters = (): UseFeedbackFiltersReturn => {
     setReceived,
     setCreatedRange,
     setComment,
+    setMine,
     showOnly,
     toggleSortDirection,
     filterParams,

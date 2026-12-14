@@ -523,7 +523,7 @@ describe('find', () => {
       container.remove();
     });
 
-    const render = (findable = true, messages = thread) =>
+    const render = (findable = true, messages = thread, seedPrompt?: string) =>
       act(() =>
         root.render(
           <CssVarsProvider>
@@ -534,6 +534,7 @@ describe('find', () => {
               onRespond={() => undefined}
               onContinue={() => undefined}
               findable={findable}
+              {...(seedPrompt && { seedPrompt })}
             />
           </CssVarsProvider>
         )
@@ -563,6 +564,59 @@ describe('find', () => {
     };
     const toolRow = () => one('chat-tool-row') as HTMLDetailsElement;
     const relay = () => one('chat-message-relay') as HTMLDetailsElement;
+
+    it('shows the assignment first and opens delegated context from the card or Find', () => {
+      render(true, [
+        {
+          id: 'seed',
+          role: 'user',
+          seed: true,
+          content: [
+            '[You are working in the same checkout as the conversation that started you, workspace note.]',
+            '## Task\nVerify the dropdown.\n\n## Context\nSee the reference fixture.\n\n## Verification\nCheck keyboard navigation.',
+          ].join('\n\n'),
+          createdAt: at,
+        },
+        { id: 'follow-up', role: 'user', seed: true, content: 'Check focus as well.', createdAt: at },
+      ]);
+
+      const card = one('delegated-task-card')!;
+      const disclosure = card.querySelector<HTMLButtonElement>('button[aria-expanded]')!;
+      expect(card.textContent).toContain('Verify the dropdown.');
+      expect(card.textContent).toContain('Check keyboard navigation.');
+      expect(card.textContent).not.toContain('reference fixture');
+      expect(one('chat-message-user')?.textContent).toContain('Check focus as well.');
+
+      act(() => disclosure.click());
+      expect(disclosure.getAttribute('aria-expanded')).toBe('true');
+      expect(card.textContent).toContain('workspace note');
+      expect(card.textContent).toContain('reference fixture');
+      act(() => disclosure.click());
+
+      chord('f');
+      type('reference fixture');
+      expect(one('chat-find-count')?.textContent).toBe('1 of 1');
+      expect(disclosure.getAttribute('aria-expanded')).toBe('true');
+    });
+
+    it('keeps unsectioned briefs intact and ignores context headings inside code examples', () => {
+      const content = 'Check this example.\n\n```markdown\n## Context\nExample content\n```';
+      render(true, [{ id: 'seed', role: 'user', seed: true, content, createdAt: at }]);
+
+      const card = one('delegated-task-card');
+      expect(card?.textContent).toContain(content);
+      expect(card?.querySelector('button[aria-expanded]')).toBeNull();
+    });
+
+    it('uses the recorded brief to identify a legacy assignment', () => {
+      const prompt = 'Inspect the rollout.';
+      const message: ChatMessage = { id: 'old-seed', role: 'user', content: prompt, createdAt: at };
+
+      render(true, [message]);
+      expect(one('delegated-task-card')).toBeNull();
+      render(true, [message], prompt);
+      expect(one('delegated-task-card')?.textContent).toContain(prompt);
+    });
 
     it('opens on Mod+F with the input focused, and counts matches in collapsed and clipped content', () => {
       render();

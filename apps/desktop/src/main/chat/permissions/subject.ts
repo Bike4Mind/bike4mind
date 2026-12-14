@@ -71,6 +71,7 @@ export function permissionSubject(
         ungranted: prompt?.always?.ungranted ?? [],
         ...(prompt?.always?.writes ? { writes: prompt.always.writes } : {}),
         ...(prompt?.always?.writtenTrees ? { writtenTrees: prompt.always.writtenTrees } : {}),
+        ...(prompt?.always?.followed ? { followed: true } : {}),
       },
       ...irreversible,
     };

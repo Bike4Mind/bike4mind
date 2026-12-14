@@ -6,8 +6,7 @@ import {
   GoneException,
   PostToConnectionCommand,
 } from '@aws-sdk/client-apigatewaymanagementapi';
-import { z } from 'zod';
-import { MessageDataToClient, receivesUserFanout } from '@bike4mind/common';
+import { type IMessageDataToClient, receivesUserFanout } from '@bike4mind/common';
 import { Connection } from '@bike4mind/database/models/social/ConnectionModel';
 import { Logger } from '@bike4mind/observability';
 import { Context } from 'aws-lambda';
@@ -31,7 +30,7 @@ let apiGatewayManagement: ApiGatewayManagementApiClient;
 type PendingUpdate = {
   userId: string;
   endpoint: string;
-  data: z.infer<typeof MessageDataToClient>;
+  data: IMessageDataToClient;
 };
 
 let lastSentTime = 0;
@@ -43,9 +42,9 @@ const throttleInterval = 10000; // milliseconds
  *
  * @param userId - The ID of the user to whom the message will be sent.
  * @param endpoint - The endpoint of the WebSocket API.
- * @param data - The message content, structured according to the MessageDataToClient schema.
+ * @param data - The message content, structured according to IMessageDataToClient.
  */
-export async function sendThrottledUpdate(userId: string, endpoint: string, data: z.infer<typeof MessageDataToClient>) {
+export async function sendThrottledUpdate(userId: string, endpoint: string, data: IMessageDataToClient) {
   const currentTime = Date.now();
   if (currentTime - lastSentTime >= throttleInterval) {
     await sendToClient(userId, endpoint, data);
@@ -78,13 +77,9 @@ setInterval(async () => {
  *
  * @param connectionId - The ID of the WebSocket connection to send the message to.
  * @param endpoint - The endpoint of the WebSocket API.
- * @param action - The message content, structured according to the MessageDataToClient schema.
+ * @param action - The message content, structured according to IMessageDataToClient.
  */
-export async function sendToConnection(
-  connectionId: string,
-  endpoint: string,
-  action: z.infer<typeof MessageDataToClient>
-) {
+export async function sendToConnection(connectionId: string, endpoint: string, action: IMessageDataToClient) {
   apiGatewayManagement ||= new ApiGatewayManagementApiClient({ endpoint });
 
   await apiGatewayManagement.send(
@@ -105,13 +100,13 @@ export interface SendToClientOptions {
  *
  * @param userId - The ID of the user to whom the message will be sent.
  * @param endpoint - The endpoint of the WebSocket API.
- * @param action - The message content, structured according to the MessageDataToClient schema.
+ * @param action - The message content, structured according to IMessageDataToClient.
  * @param options - Optional settings for filtering connections.
  */
 export async function sendToClient(
   userId: string,
   endpoint: string,
-  action: z.infer<typeof MessageDataToClient>,
+  action: IMessageDataToClient,
   options?: SendToClientOptions
 ) {
   const query: { userId: string; source?: string } = { userId };

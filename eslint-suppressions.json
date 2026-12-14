@@ -2048,10 +2048,7 @@
     }
   },
   "apps/client/pages/api/chat.ts": {
-    "b4m/require-update-validators": { "count": 1 },
-    "@typescript-eslint/no-explicit-any": {
-      "count": 1
-    }
+    "b4m/require-update-validators": { "count": 1 }
   },
   "apps/client/pages/api/elabs/voice/[id]/index.ts": {
     "b4m/no-raw-entity-response": {

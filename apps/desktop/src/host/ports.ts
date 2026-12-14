@@ -16,6 +16,8 @@ export type HostEnvironment = {
   platform: NodeJS.Platform;
   /** A prerelease build: the default for the sandbox network preference. */
   prerelease?: boolean;
+  /** This build's full version, canary suffix included; stamped on every approval-log entry. */
+  appVersion?: string;
 };
 
 /**

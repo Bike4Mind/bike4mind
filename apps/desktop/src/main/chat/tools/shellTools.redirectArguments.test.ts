@@ -1,4 +1,5 @@
 import { execFileSync } from 'node:child_process';
+import type { ProtectedRoot } from '../permissions/protectedPlaces';
 import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -25,7 +26,7 @@ describe('arguments written after a redirect', () => {
   let home: string;
   let proj: string;
   let context: ToolContext;
-  let permissionRoots: readonly string[];
+  let permissionRoots: readonly ProtectedRoot[];
 
   beforeAll(async () => {
     base = await realpath(await mkdtemp(join(tmpdir(), 'b4m-redirect-args-')));
@@ -42,7 +43,7 @@ describe('arguments written after a redirect', () => {
     vi.stubEnv('HOME', home);
     permissionRoots = permissionProtectedLocations(userData, home, join(base, 'managed'), {
       warn: () => {},
-    }).paths();
+    }).roots();
     context = {
       roots: [proj],
       workingDirectory: proj,

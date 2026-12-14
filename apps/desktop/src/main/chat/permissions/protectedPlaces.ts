@@ -1,0 +1,370 @@
+import { lstatSync } from 'node:fs';
+import { join } from 'node:path';
+import { claudeConfigDirectory } from '../skills/claudeConfigDirectory';
+import { guardForm, guardFormWithin } from '../tools/paths';
+
+/**
+ * The one table of protected places: locations whose content changes how Claude or Desktop behaves when it is
+ * loaded, so a write there always asks, in every mode, and no saved rule covers it. The shell check
+ * (shellTools.ts), rule coverage (rules.ts), the file tools' refusals and both sandbox profiles (sandbox.ts)
+ * all read this table; none keeps a list of its own. A folder of Claude's config directory that is not listed
+ * (`orchestrations`, `plans`, `todos`, a skill's own state) is working state and follows the ordinary write rules.
+ *
+ * Must stay in sync with the paths Desktop's own loaders read (see `loader`), which protectedPlaces.test.ts
+ * enumerates against this table.
+ */
+
+export type PlaceScope = 'app' | 'home' | 'managed' | 'project';
+
+/** What loading the place does: runs code, grants permissions, feeds the prompt, or holds a secret. */
+export type PlaceKind = 'code' | 'permissions' | 'instructions' | 'credentials';
+
+/** Where the entry's name is looked up. */
+type Anchor =
+  /** Desktop's own data folder. */
+  | 'app'
+  /** The managed settings folders. */
+  | 'managed'
+  /** A Claude config folder: `~/.claude`, and the folder `CLAUDE_CONFIG_DIR` names. */
+  | 'config'
+  /** The user's home folder, beside `~/.claude`. */
+  | 'home'
+  /** The `.claude` folder of any project. */
+  | 'project';
+
+/** How the entry's name is matched; whatever it matches is protected with everything below it. */
+type Name =
+  | { exact: string }
+  | { prefix: string }
+  /** Every file directly in the folder not matched by another entry; see `protectedPlaceAt`. */
+  | { otherFiles: true }
+  /** The anchor itself, whole. */
+  | { whole: true };
+
+export type ProtectedPlace = {
+  scope: PlaceScope;
+  anchor: Anchor;
+  name: Name;
+  kind: PlaceKind;
+  /** Whether a read is allowed; an unreadable place also holds a secret. */
+  readable: boolean;
+  /** What reads it: the code or engine feature that makes writing it matter. */
+  loader: string;
+  /** Whether the file tools refuse a write whatever was granted (sandbox.ts `protectionFor`). */
+  refusedByFileTools: boolean;
+  /**
+   * Whether an agent CLI (`claude`, `codex`) writes it in normal operation without it being settings, permissions
+   * or code. Only the engine variant of the protected-paths profile leaves these writable (sandbox.ts); the shell
+   * check and rule coverage ignore it.
+   */
+  engineState: boolean;
+};
+
+const CLAUDE_CODE = 'the Claude Code engine';
+
+const configEntry = (name: Name, rest: Omit<ProtectedPlace, 'scope' | 'anchor' | 'name'>): ProtectedPlace => ({
+  scope: 'home',
+  anchor: 'config',
+  name,
+  ...rest,
+});
+
+export const PROTECTED_PLACES: readonly ProtectedPlace[] = [
+  {
+    scope: 'app',
+    anchor: 'app',
+    name: { whole: true },
+    kind: 'credentials',
+    readable: false,
+    loader: 'Desktop',
+    refusedByFileTools: true,
+    engineState: false,
+  },
+  {
+    scope: 'managed',
+    anchor: 'managed',
+    name: { whole: true },
+    kind: 'permissions',
+    readable: true,
+    loader: CLAUDE_CODE,
+    refusedByFileTools: true,
+    engineState: false,
+  },
+  {
+    scope: 'project',
+    anchor: 'project',
+    name: { prefix: 'settings' },
+    kind: 'permissions',
+    readable: true,
+    loader: CLAUDE_CODE,
+    refusedByFileTools: true,
+    engineState: false,
+  },
+  {
+    scope: 'home',
+    anchor: 'home',
+    name: { prefix: '.claude.json' },
+    kind: 'credentials',
+    readable: false,
+    loader: CLAUDE_CODE,
+    refusedByFileTools: true,
+    engineState: true,
+  },
+  configEntry(
+    { exact: '.credentials.json' },
+    { kind: 'credentials', readable: false, loader: CLAUDE_CODE, refusedByFileTools: true, engineState: false }
+  ),
+  // Unreadable as well as unwritable: its `env` is where API keys and exporter auth headers go.
+  configEntry(
+    { prefix: 'settings' },
+    {
+      kind: 'permissions',
+      readable: false,
+      loader: 'Desktop and the Claude Code engine',
+      refusedByFileTools: true,
+      engineState: false,
+    }
+  ),
+  configEntry(
+    { prefix: 'remote-settings' },
+    {
+      kind: 'permissions',
+      readable: true,
+      loader: 'Desktop and the Claude Code engine',
+      refusedByFileTools: true,
+      engineState: false,
+    }
+  ),
+  configEntry(
+    { prefix: 'policy-limits' },
+    { kind: 'permissions', readable: true, loader: CLAUDE_CODE, refusedByFileTools: true, engineState: false }
+  ),
+  configEntry(
+    { prefix: 'statusline' },
+    { kind: 'code', readable: true, loader: CLAUDE_CODE, refusedByFileTools: true, engineState: false }
+  ),
+  configEntry(
+    { exact: 'CLAUDE.md' },
+    {
+      kind: 'instructions',
+      readable: true,
+      loader: 'Desktop and the Claude Code engine',
+      refusedByFileTools: false,
+      engineState: false,
+    }
+  ),
+  configEntry(
+    { exact: 'keybindings.json' },
+    { kind: 'instructions', readable: true, loader: CLAUDE_CODE, refusedByFileTools: false, engineState: false }
+  ),
+  configEntry(
+    { otherFiles: true },
+    {
+      kind: 'instructions',
+      readable: true,
+      loader: 'Desktop and the Claude Code engine (CLAUDE.md, keybindings)',
+      refusedByFileTools: false,
+      engineState: true,
+    }
+  ),
+  configEntry(
+    { exact: 'skills' },
+    {
+      kind: 'instructions',
+      readable: true,
+      loader: 'Desktop skill catalog',
+      refusedByFileTools: false,
+      engineState: false,
+    }
+  ),
+  configEntry(
+    { exact: 'commands' },
+    {
+      kind: 'instructions',
+      readable: true,
+      loader: 'Desktop skill catalog',
+      refusedByFileTools: false,
+      engineState: false,
+    }
+  ),
+  configEntry(
+    { exact: 'agents' },
+    { kind: 'instructions', readable: true, loader: CLAUDE_CODE, refusedByFileTools: false, engineState: false }
+  ),
+  configEntry(
+    { exact: 'output-styles' },
+    { kind: 'instructions', readable: true, loader: CLAUDE_CODE, refusedByFileTools: false, engineState: false }
+  ),
+  configEntry(
+    { exact: 'rules' },
+    { kind: 'instructions', readable: true, loader: CLAUDE_CODE, refusedByFileTools: false, engineState: false }
+  ),
+  // The memory index is loaded at session start and transcripts are resumed.
+  configEntry(
+    { exact: 'projects' },
+    {
+      kind: 'instructions',
+      readable: true,
+      loader: 'Desktop memory and the Claude Code engine',
+      refusedByFileTools: true,
+      engineState: true,
+    }
+  ),
+  configEntry(
+    { exact: 'file-history' },
+    { kind: 'instructions', readable: true, loader: CLAUDE_CODE, refusedByFileTools: false, engineState: true }
+  ),
+  configEntry(
+    { exact: 'hooks' },
+    { kind: 'code', readable: true, loader: CLAUDE_CODE, refusedByFileTools: true, engineState: false }
+  ),
+  // Folders that hold programs the engine or a shell starts: the installed CLI, helper binaries, its packages and downloaded builds.
+  ...['local', 'bin', 'node_modules', 'downloads'].map(folder =>
+    configEntry(
+      { exact: folder },
+      { kind: 'code', readable: true, loader: CLAUDE_CODE, refusedByFileTools: false, engineState: false }
+    )
+  ),
+  configEntry(
+    { exact: 'plugins' },
+    { kind: 'code', readable: true, loader: CLAUDE_CODE, refusedByFileTools: true, engineState: false }
+  ),
+  configEntry(
+    { exact: 'scheduled-tasks' },
+    { kind: 'code', readable: true, loader: CLAUDE_CODE, refusedByFileTools: false, engineState: false }
+  ),
+  configEntry(
+    { exact: 'shell-snapshots' },
+    { kind: 'code', readable: true, loader: CLAUDE_CODE, refusedByFileTools: false, engineState: true }
+  ),
+  configEntry(
+    { exact: 'ide' },
+    { kind: 'code', readable: true, loader: CLAUDE_CODE, refusedByFileTools: false, engineState: true }
+  ),
+  configEntry(
+    { exact: 'sessions' },
+    { kind: 'credentials', readable: false, loader: CLAUDE_CODE, refusedByFileTools: true, engineState: true }
+  ),
+  configEntry(
+    { prefix: 'daemon' },
+    { kind: 'credentials', readable: false, loader: CLAUDE_CODE, refusedByFileTools: true, engineState: true }
+  ),
+];
+
+/** The managed settings folders, which a managed policy owns. */
+export const MANAGED_FOLDERS: readonly string[] = ['/Library/Application Support/ClaudeCode', '/etc/claude-code'];
+
+/** A root of a protected tree, or a Claude config folder whose entries `PROTECTED_PLACES` lists. */
+export type ProtectedRoot = string | { readonly configFolder: string };
+
+export const configFolderRoot = (configFolder: string): ProtectedRoot => ({ configFolder });
+
+/** The roots a list holds: whole protected trees, and the config folders matched entry by entry. */
+export function splitRoots(roots: readonly ProtectedRoot[]): { trees: string[]; configFolders: string[] } {
+  const trees: string[] = [];
+  const configFolders: string[] = [];
+  for (const root of roots) {
+    if (typeof root === 'string') trees.push(root);
+    else configFolders.push(root.configFolder);
+  }
+  return { trees, configFolders };
+}
+
+/** The Claude config folders on this machine: `~/.claude`, and the one `CLAUDE_CONFIG_DIR` relocates it to. */
+export function configFolders(userHome: string, env: NodeJS.ProcessEnv = process.env): string[] {
+  return [...new Set([join(userHome, '.claude'), claudeConfigDirectory(env, userHome)])];
+}
+
+/** Whether `candidate` is a folder (not a link) in the file system; false when it is missing. */
+function isRealFolder(candidate: string): boolean {
+  try {
+    return lstatSync(candidate, { throwIfNoEntry: false })?.isDirectory() === true;
+  } catch {
+    return false;
+  }
+}
+
+const homeEntries = (kind: 'config' | 'home'): ProtectedPlace[] =>
+  PROTECTED_PLACES.filter(place => place.scope === 'home' && place.anchor === kind);
+
+/** A name as a file system compares it: a trailing dot or space is dropped on some systems, and case is ignored. */
+const comparable = (segment: string): string => segment.replace(/[. ]+$/, '').toLowerCase();
+
+const named = (name: Name, segment: string): boolean => {
+  const lower = comparable(segment);
+  return 'exact' in name
+    ? lower === comparable(name.exact)
+    : 'prefix' in name
+      ? lower.startsWith(name.prefix.toLowerCase())
+      : false;
+};
+
+/**
+ * The table entry that protects `path` within the config folder `folder`, both in guard form: the entry named by
+ * the first component below the folder, or `otherFiles` for a name directly in the folder that no entry names and
+ * that is not an existing real folder (a file, a link, or a name not created yet: a new file in the folder is
+ * protected, a new folder is made by creating it and its contents follow the ordinary rules). Undefined for the
+ * folder itself, for working state below an unlisted folder and for a path outside the folder.
+ */
+export function protectedPlaceAt(folder: string, path: string): ProtectedPlace | undefined {
+  if (path === folder || !guardFormWithin(folder, path)) return undefined;
+  const below = path.slice(folder.length).replace(/^\/+/, '');
+  const [first, ...rest] = below.split('/');
+  const entries = homeEntries('config');
+  const listed = entries.find(place => named(place.name, first));
+  if (listed) return listed;
+  if (rest.some(segment => segment !== '')) return undefined;
+  if (isRealFolder(path)) return undefined;
+  return entries.find(place => 'otherFiles' in place.name);
+}
+
+/** Whether `path` is the config folder itself, which may not be deleted, renamed, moved or linked. */
+export const isConfigFolder = (folder: string, path: string): boolean => path.replace(/\/+$/, '') === folder;
+
+/**
+ * Whether a write that reaches everything under `target` (a glob, a recursive command, a tree rewrite) reaches a
+ * protected place of the config folder `folder`, all in guard form: `target` is the folder or above it, or lies
+ * within a protected entry. `dotless` when only names without a leading dot are reached directly under `target`.
+ */
+export function treeReachesProtected(folder: string, target: string, dotless = false): boolean {
+  if (guardFormWithin(target, folder)) {
+    return !dotless || !folder.slice(target.length).replace(/^\/+/, '').startsWith('.');
+  }
+  return protectedPlaceAt(folder, target) !== undefined;
+}
+
+/** `path` in guard form, trailing separators dropped. */
+export const placeForm = (path: string): string => guardForm(path).replace(/\/+$/, '') || '/';
+
+/** The name every project's and config folder's Claude folder goes by. */
+export const CLAUDE_FOLDER_NAME = '.claude';
+
+const projectSettingsPrefix = (): string => {
+  const entry = PROTECTED_PLACES.find(place => place.anchor === 'project');
+  if (!entry || !('prefix' in entry.name)) throw new Error('The protected-places table has no project settings entry.');
+  return entry.name.prefix;
+};
+
+const SETTINGS_PATH = new RegExp(`(^|[\\\\/])\\.claude[\\\\/]${projectSettingsPrefix()}[^\\\\/]*$`, 'i');
+
+/** Whether `path` is a `.claude/settings*` file of any folder, which grants permissions and hooks; any case, either separator. */
+export const isProjectSettingsPath = (path: string): boolean => SETTINGS_PATH.test(path);
+
+/** The name prefix of a project's protected settings files, for the sandbox profile's `isProjectSettingsPath` match. */
+export const projectSettingsNamePrefix = projectSettingsPrefix;
+
+/** Whether `path` names a `.claude` folder itself, whose replacement as a whole replaces the settings in it. */
+export const isClaudeFolderPath = (path: string): boolean => /[\\/]\.claude[\\/]*$/i.test(path);
+
+/** The entries the sandbox profiles and the file tools turn into path rules, for one config folder. */
+export const configFolderPlaces = (): readonly ProtectedPlace[] => homeEntries('config');
+
+/** The entries that sit beside the config folder, in the user's home. */
+export const homePlaces = (): readonly ProtectedPlace[] => homeEntries('home');
+
+/** Whole-tree places of one scope. */
+export const wholePlaces = (scope: 'app' | 'managed'): ProtectedPlace | undefined =>
+  PROTECTED_PLACES.find(place => place.scope === scope && 'whole' in place.name);
+
+export const projectPlace = (): ProtectedPlace | undefined =>
+  PROTECTED_PLACES.find(place => place.anchor === 'project');

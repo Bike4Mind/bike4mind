@@ -217,11 +217,10 @@ export interface ChatToolCall {
   /** Set with `approvalId` when main will honour only an allow-once, so the card offers no "always". */
   approvalOnceOnly?: boolean;
   /**
-   * Set with `approvalId` when the card asks for a reason the user may not expect: a hard-floor
-   * stop (`floor`), a verdict recorded by an approval check (`judge`), or a check that could not or would
-   * no longer rate the call (`unchecked`). `reason` is one sentence, ready to display.
+   * Set with `approvalId` when a step beyond the approval mode raised the card, named by the step
+   * that decided (`ChatApprovalWhyBy`). `reason` is one sentence, ready to display.
    */
-  approvalWhy?: { by: 'judge' | 'floor' | 'unchecked'; reason: string };
+  approvalWhy?: { by: ChatApprovalWhyBy; reason: string };
   /**
    * Set with `approvalId` when the gate asks about this call in every mode because it acts as the
    * signed-in user (`askInFull`). Only the full app card may answer it, never the menu bar.
@@ -372,7 +371,8 @@ export type ChatApprovalDecidedBy =
   | { kind: 'system'; reason: ChatApprovalSystemReason; detail?: string };
 
 export interface ChatToolApproval {
-  outcome: 'allowed' | 'denied';
+  /** `refused`: stopped inside the tool before any approval step (a path outside the shared folders); never asked. */
+  outcome: 'allowed' | 'denied' | 'refused';
   decidedBy: ChatApprovalDecidedBy;
   /** Whether a card was shown for this call. */
   asked: boolean;
@@ -1525,6 +1525,15 @@ export interface ChatReplyStats {
  * sidebar. See tools/registry.ts toolsForRequest.
  */
 export type ChatSessionMode = 'chat' | 'code' | 'studio';
+
+/**
+ * The step that raised an approval card, one chip each: the always-ask list and irreversible calls
+ * (`floor`), a rule of the user's (`ask-rule`), a repeated call (`loop`), a run outside the sandbox
+ * (`escape`) and a signed-in site (`identity`) in Approve for me. The first three are steps of the
+ * kernel (main/chat/permissions/decide.ts DecisionStep), the last two its effects settled at the
+ * `mode` step; permissions/approvalWhy.ts checks the values against both.
+ */
+export type ChatApprovalWhyBy = 'floor' | 'ask-rule' | 'loop' | 'escape' | 'identity';
 
 /**
  * How much the user has agreed to be asked before a tool that runs code or changes a file

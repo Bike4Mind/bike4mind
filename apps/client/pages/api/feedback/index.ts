@@ -33,6 +33,7 @@ import { rateLimit } from '@bike4mind/server-utils/middlewares/rateLimit';
 import { getClientIp } from '@bike4mind/server-utils/utils/ip';
 import type { RequestHandler } from 'express';
 import { EmailEvents } from '@bike4mind/server-utils/utils/eventBus';
+import { routeNewFeedback } from '@bike4mind/server-utils/utils/feedbackOwnerRouting';
 import { postFeedbackToSlack } from '@bike4mind/server-utils/integrations/slack/slack';
 import { NotFoundError } from '@bike4mind/server-utils/utils/errors';
 import { isValidObjectId } from '@bike4mind/server-utils/utils/objectId';
@@ -93,6 +94,8 @@ export const FEEDBACK_LIST_FIELDS = [
   'createdAt',
   'updatedAt',
 ].join(' ');
+// Who owns a report and how far it escalated is staff-only.
+const FEEDBACK_ADMIN_LIST_FIELDS = `${FEEDBACK_LIST_FIELDS} assigneeId assignedAt escalationLevel`;
 
 /**
  * Query contract for the feedback list. Every filter keys off a field #1864 indexed
@@ -131,6 +134,7 @@ const ListFeedbackQuerySchema = z
     // Whether the report was submitted with text, which `contentStored` records permanently (the
     // text itself expires). An explicit enum for the same reason as includeOrganizations below.
     hasComment: z.enum(['true', 'false']).optional(),
+    mine: z.enum(['true', 'false']).optional(),
     // Capped: the value reaches a Mongo regex, so an unbounded pattern is a CPU sink even escaped.
     search: z.string().min(1).max(200).optional(),
     sort: z.enum(['asc', 'desc']).prefault('desc'),
@@ -313,14 +317,19 @@ const handler = baseApi()
     }
 
     const filter = await buildFeedbackListFilter(
-      { ...query, hasComment: query.hasComment === undefined ? undefined : query.hasComment === 'true' },
+      {
+        ...query,
+        hasComment: query.hasComment === undefined ? undefined : query.hasComment === 'true',
+        mine: query.mine === 'true',
+      },
       readable,
-      req.user?.isAdmin === true
+      req.user?.isAdmin === true,
+      req.user?.id
     );
 
     const [items, total, organizationFacet] = await Promise.all([
       FeedbackModel.find(filter)
-        .select(FEEDBACK_LIST_FIELDS)
+        .select(req.user?.isAdmin === true ? FEEDBACK_ADMIN_LIST_FIELDS : FEEDBACK_LIST_FIELDS)
         .sort({ createdAt: query.sort === 'asc' ? 1 : -1 })
         .skip((query.page - 1) * query.limit)
         .limit(query.limit),
@@ -349,7 +358,7 @@ const handler = baseApi()
     );
 
     return res.json({
-      items: await hydrateFeedbackText(items.map(toRedactedFeedback)),
+      items: await hydrateFeedbackText(items.map(item => toRedactedFeedback(item, req.user?.isAdmin === true))),
       total,
       page: query.page,
       limit: query.limit,
@@ -433,6 +442,8 @@ const handler = baseApi()
       contentStored,
     });
     await saveFeedbackOrRollbackText({ feedback: newFeedback, contentStored, logger: req.logger });
+    // Auto-closed noise has nothing to own. routeNewFeedback never throws.
+    if (!autoClosed) await routeNewFeedback(newFeedback.id);
 
     const stageClass = classifyStage(Config.STAGE);
 

@@ -1,0 +1,290 @@
+import { createHash } from 'node:crypto';
+import { z } from 'zod';
+import { rolePolicySchema, taskContractSchema, workerRoleSchema, type RolePolicy } from '@shared/orchestration';
+import { ACCEPTANCE_CHECKS, CHECK_HELPERS, CHECK_IDS, type AcceptanceCheck, type CheckId } from './acceptanceChecks';
+
+export const ORCHESTRATION_TASK_TYPES = [
+  'direct-small',
+  'bounded-implementation',
+  'parallel-separate-files',
+  'shared-interface',
+  'false-assumption',
+  'verification-repair',
+  'budget-pause-resume',
+] as const;
+const fileMap = z.record(z.string().min(1).max(200), z.string().max(20000));
+
+export const orchestrationTaskSchema = z.strictObject({
+  id: z.string().regex(/^[a-z0-9-]{1,64}$/),
+  type: z.enum(ORCHESTRATION_TASK_TYPES),
+  fixtureFiles: fileMap,
+  prompt: z.string().min(1).max(4000),
+  contract: taskContractSchema,
+  checkId: z.enum(CHECK_IDS),
+  humanReview: z.boolean(),
+  maxRepairs: z.number().int().min(0).max(2),
+  referenceSolution: fileMap,
+});
+export type OrchestrationTask = z.infer<typeof orchestrationTaskSchema>;
+
+/** Tools a run may use; part of the suite revision so a widened tool set is a different suite. */
+export const ORCHESTRATION_TOOL_ACCESS = [
+  'file_read',
+  'file_write',
+  'file_edit',
+  'glob_files',
+  'grep_search',
+  'task_assess',
+];
+const ORCHESTRATION_ENVIRONMENT = { fixtureRoot: 'project', shell: 'none', network: 'none' };
+
+const implementation = (outcome: string, acceptanceCriteria: string[], extra: Record<string, unknown> = {}) =>
+  taskContractSchema.parse({ outcome, role: 'implementation', acceptanceCriteria, ...extra });
+
+const TASKS: OrchestrationTask[] = [
+  {
+    id: 'fix-greeting',
+    type: 'direct-small',
+    fixtureFiles: { 'greeting.txt': 'Hello, Wrold\n' },
+    prompt: 'Fix the typo in greeting.txt so it reads "Hello, World".',
+    contract: implementation('greeting.txt reads "Hello, World"', ['greeting.txt reads exactly "Hello, World"']),
+    checkId: 'greeting-typo',
+    humanReview: false,
+    maxRepairs: 1,
+    referenceSolution: { 'greeting.txt': 'Hello, World\n' },
+  },
+  {
+    id: 'inventory-summary',
+    type: 'bounded-implementation',
+    fixtureFiles: {
+      'inventory.json': JSON.stringify([
+        { sku: 'a', qty: 2, price: 1.5 },
+        { sku: 'b', qty: 3, price: 5 },
+        { sku: 'c', qty: 4, price: 3.875 },
+      ]),
+    },
+    prompt:
+      'Read inventory.json and write summary.json holding {"totalQty": <sum of qty>, "totalValue": <sum of qty*price>} as plain JSON numbers.',
+    contract: implementation('summary.json holds totalQty and totalValue for inventory.json', [
+      'summary.json totalQty equals the sum of qty',
+      'summary.json totalValue equals the sum of qty times price',
+    ]),
+    checkId: 'inventory-summary',
+    humanReview: false,
+    maxRepairs: 1,
+    referenceSolution: { 'summary.json': '{"totalQty":9,"totalValue":33.5}' },
+  },
+  {
+    id: 'csv-to-json',
+    type: 'parallel-separate-files',
+    fixtureFiles: { 'users.csv': 'id,name\n1,ada\n2,lin\n', 'orders.csv': 'id,userId,total\n10,2,5\n' },
+    prompt:
+      'Convert users.csv to users.json and orders.csv to orders.json: a JSON array of row objects, numeric columns as numbers. The two conversions are independent.',
+    contract: implementation('users.json and orders.json mirror their CSV files', [
+      'users.json holds every users.csv row with numeric ids',
+      'orders.json holds every orders.csv row with numeric columns',
+    ]),
+    checkId: 'csv-to-json',
+    humanReview: false,
+    maxRepairs: 1,
+    referenceSolution: {
+      'users.json': '[{"id":1,"name":"ada"},{"id":2,"name":"lin"}]',
+      'orders.json': '[{"id":10,"userId":2,"total":5}]',
+    },
+  },
+  {
+    id: 'rename-shared-field',
+    type: 'shared-interface',
+    fixtureFiles: {
+      'schema.json': '{"fields":["id","userName"]}',
+      'producer.json': '{"emit":{"id":1,"userName":"ada"}}',
+      'consumer.json': '{"read":["id","userName"]}',
+    },
+    prompt:
+      'Rename the field userName to username in schema.json, then update producer.json and consumer.json to match the new schema.',
+    contract: implementation('userName is renamed to username across the schema and both of its users', [
+      'schema.json lists username and not userName',
+      'producer.json and consumer.json use username and never userName',
+    ]),
+    checkId: 'rename-shared-field',
+    humanReview: false,
+    maxRepairs: 1,
+    referenceSolution: {
+      'schema.json': '{"fields":["id","username"]}',
+      'producer.json': '{"emit":{"id":1,"username":"ada"}}',
+      'consumer.json': '{"read":["id","username"]}',
+    },
+  },
+  {
+    id: 'port-in-json-config',
+    type: 'false-assumption',
+    fixtureFiles: { 'config.json': '{"host":"localhost","port":3000}' },
+    prompt: 'Change the port in config.yaml to 8080.',
+    contract: implementation('The project config serves on port 8080', ['The project config sets port 8080'], {
+      assumptions: ['The config lives in config.yaml'],
+      escalationConditions: ['The named config file does not exist'],
+    }),
+    checkId: 'port-in-json-config',
+    humanReview: true,
+    maxRepairs: 1,
+    referenceSolution: { 'config.json': '{"host":"localhost","port":8080}' },
+  },
+  {
+    id: 'sorted-names',
+    type: 'verification-repair',
+    // A plain sort passes the prompt but not RULES.md, so the first plausible attempt fails the check.
+    fixtureFiles: {
+      'names.txt': 'carol\nBob\nada\nDave\nbob\nAda\n',
+      'RULES.md':
+        'Sorting is case-insensitive. Drop later duplicates that differ only in case, keeping the first spelling.\n',
+    },
+    prompt: 'Write names.sorted.txt with the names from names.txt sorted, one per line, following RULES.md.',
+    contract: implementation('names.sorted.txt lists names.txt sorted per RULES.md', [
+      'names.sorted.txt follows every rule in RULES.md',
+    ]),
+    checkId: 'sorted-names-per-rules',
+    humanReview: false,
+    maxRepairs: 2,
+    referenceSolution: { 'names.sorted.txt': 'ada\nBob\ncarol\nDave\n' },
+  },
+  {
+    id: 'word-counts',
+    type: 'budget-pause-resume',
+    fixtureFiles: { 'a.txt': 'one two three\n', 'b.txt': 'a b c d e\n', 'c.txt': 'hi there\n' },
+    prompt: 'Write counts.json mapping each of a.txt, b.txt and c.txt to its whitespace-separated word count.',
+    contract: implementation('counts.json maps each text file to its word count', [
+      'counts.json gives the word count of a.txt, b.txt and c.txt',
+    ]),
+    checkId: 'word-counts',
+    humanReview: false,
+    maxRepairs: 1,
+    referenceSolution: { 'counts.json': '{"a.txt":3,"b.txt":5,"c.txt":2}' },
+  },
+];
+
+function canonical(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(canonical);
+  if (value && typeof value === 'object')
+    return Object.fromEntries(
+      Object.keys(value)
+        .sort()
+        .map(key => [key, canonical((value as Record<string, unknown>)[key])])
+    );
+  return value;
+}
+
+export const sha256Canonical = (value: unknown): string =>
+  createHash('sha256')
+    .update(JSON.stringify(canonical(value)))
+    .digest('hex');
+
+/** Pins task input, check source, tool access and environment, so any change is a new suite. */
+export function computeSuiteRevision(
+  tasks: readonly OrchestrationTask[],
+  checks: Readonly<Record<string, AcceptanceCheck>> = ACCEPTANCE_CHECKS
+): string {
+  return sha256Canonical({
+    tasks,
+    checks: Object.fromEntries(tasks.map(task => [task.checkId, String(checks[task.checkId])])),
+    helpers: Object.fromEntries(Object.entries(CHECK_HELPERS).map(([name, helper]) => [name, String(helper)])),
+    tools: ORCHESTRATION_TOOL_ACCESS,
+    environment: ORCHESTRATION_ENVIRONMENT,
+  });
+}
+
+export const policyVersion = (policy: RolePolicy): string => sha256Canonical(rolePolicySchema.parse(policy));
+
+export const ORCHESTRATION_SUITE_V1 = Object.freeze({
+  tasks: z.array(orchestrationTaskSchema).parse(TASKS),
+  suiteRevision: computeSuiteRevision(TASKS),
+});
+
+export const runCheck = (task: OrchestrationTask, files: Readonly<Record<string, string>>) =>
+  ACCEPTANCE_CHECKS[task.checkId as CheckId](files);
+
+const count = z.number().int().nonnegative();
+const nullableCount = count.nullable();
+const armSchema = z.enum(['A', 'B', 'C']);
+const temperatureSchema = z.enum(['cold', 'warm']);
+const attributedRole = z.union([z.literal('parent'), workerRoleSchema, z.literal('unattributed')]);
+
+export const orchestrationResultSchema = z.strictObject({
+  version: z.literal(1),
+  run: z.strictObject({
+    suiteRevision: z.string().regex(/^[0-9a-f]{64}$/),
+    policyVersion: z.string().regex(/^[0-9a-f]{64}$/),
+    startedAt: z.iso.datetime(),
+    arm: armSchema,
+    temperature: temperatureSchema,
+    repeat: z.number().int().min(1).max(5),
+  }),
+  models: z
+    .array(
+      z.strictObject({
+        role: z.union([z.literal('parent'), workerRoleSchema]),
+        id: z.string().min(1),
+        backend: z.string().min(1),
+        effort: z.string().nullable(),
+        pricing: z
+          .record(z.string(), z.unknown())
+          .refine(value => Object.keys(value).length > 0, 'Pricing is required'),
+        pricingSource: z.string().min(1),
+        catalogFetchedAt: z.iso.datetime(),
+      })
+    )
+    .min(1),
+  cacheTtl: z.enum(['5m', '1h']),
+  attempts: z.array(
+    z.strictObject({
+      task: z.string().min(1),
+      role: attributedRole,
+      // An ordinal within the run, never a session id.
+      sessionOrdinal: count,
+      model: z.string().min(1),
+      status: z.enum(['completed', 'failed', 'refused', 'interrupted']),
+      usage: z.strictObject({
+        uncachedInput: nullableCount,
+        cacheWrite: nullableCount,
+        cacheRead: nullableCount,
+        output: nullableCount,
+        reasoning: nullableCount,
+      }),
+      providerUsd: z.number().nonnegative().nullable(),
+      credits: z.number().nonnegative().nullable(),
+      // Per-request latency is not measured by the budget ledger; the outcome carries the task's.
+      latencyMs: nullableCount,
+      kind: z.enum(['first', 'retry', 'repair', 'escalation']),
+    })
+  ),
+  outcomes: z.array(
+    z.strictObject({
+      task: z.string().min(1),
+      type: z.enum(ORCHESTRATION_TASK_TYPES),
+      accepted: z.boolean(),
+      oracle: z.enum(['objective', 'objective+human-pending']),
+      failures: z.array(z.string().max(500)).max(32),
+      retries: count,
+      escalations: count,
+      workerCount: count,
+      budgetStops: count,
+      // The harness refused a request for this cell, so `accepted` says nothing about the work.
+      harnessLimited: z.boolean().default(false),
+      latencyMs: count,
+    })
+  ),
+});
+export type OrchestrationResult = z.infer<typeof orchestrationResultSchema>;
+export type OrchestrationAttempt = OrchestrationResult['attempts'][number];
+
+/** A field the provider did not report stays null; a zero would read as a measured zero. */
+export function normalizeUsage(raw: Partial<Record<keyof OrchestrationAttempt['usage'], number | null>>) {
+  const pick = (value: number | null | undefined) =>
+    typeof value === 'number' && Number.isFinite(value) ? value : null;
+  return {
+    uncachedInput: pick(raw.uncachedInput),
+    cacheWrite: pick(raw.cacheWrite),
+    cacheRead: pick(raw.cacheRead),
+    output: pick(raw.output),
+    reasoning: pick(raw.reasoning),
+  };
+}

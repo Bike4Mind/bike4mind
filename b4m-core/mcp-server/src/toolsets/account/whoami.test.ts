@@ -55,10 +55,12 @@ const HIDDEN_TOOLS = [
   { name: 'generate_image', toolset: 'generate', scope: 'ai:generate' },
   { name: 'get_artifact', toolset: 'notebooks', scope: 'notebooks:read' },
   { name: 'get_live_artifact', toolset: 'live_artifacts', scope: 'artifacts:publish' },
+  { name: 'get_skill', toolset: 'skills', scope: 'skills:write' },
   { name: 'list_artifacts', toolset: 'notebooks', scope: 'notebooks:read' },
   { name: 'list_lakes', toolset: 'lakes', scope: 'datalake:read' },
   { name: 'list_live_artifact_comments', toolset: 'live_artifacts', scope: 'artifacts:publish' },
   { name: 'list_live_artifacts', toolset: 'live_artifacts', scope: 'artifacts:publish' },
+  { name: 'list_skills', toolset: 'skills', scope: 'skills:write' },
   { name: 'manage_live_artifact_share_link', toolset: 'live_artifacts', scope: 'artifacts:publish' },
   { name: 'publish_live_artifact', toolset: 'live_artifacts', scope: 'artifacts:publish' },
   { name: 'read_notebook', toolset: 'notebooks', scope: 'notebooks:read' },
@@ -67,8 +69,10 @@ const HIDDEN_TOOLS = [
   { name: 'search_notebooks', toolset: 'notebooks', scope: 'notebooks:read' },
   { name: 'send_message', toolset: 'chat', scope: 'ai:chat' },
   { name: 'stage_live_artifact_upload', toolset: 'live_artifacts', scope: 'artifacts:publish' },
+  { name: 'submit_skill_version', toolset: 'skills', scope: 'skills:write' },
   { name: 'unpublish_live_artifact', toolset: 'live_artifacts', scope: 'artifacts:publish' },
   { name: 'update_live_artifact', toolset: 'live_artifacts', scope: 'artifacts:publish' },
+  { name: 'update_skill', toolset: 'skills', scope: 'skills:write' },
 ];
 
 describe('whoami over an in-memory MCP client', () => {

@@ -1,5 +1,9 @@
 package com.bike4mind.app.ui
 
+import android.Manifest
+import android.content.pm.PackageManager
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -28,6 +32,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -38,6 +43,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -49,6 +55,7 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
@@ -146,6 +153,27 @@ fun ChatScreen(
         if (rows > 0) list.animateScrollToItem(rows - 1)
     }
 
+    // Counts openings, so each gets a fresh conversation (VoiceConversationRoute's view model key).
+    var voiceOpenings by rememberSaveable { mutableIntStateOf(0) }
+    var voiceOpen by rememberSaveable { mutableStateOf(false) }
+    val context = LocalContext.current
+    val voicePermissionDenied = stringResource(R.string.voice_failed_permission)
+    val voiceMicrophone = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) {
+            voiceOpenings += 1
+            voiceOpen = true
+        } else {
+            problem = voicePermissionDenied
+        }
+    }
+    if (voiceOpen) {
+        VoiceConversationRoute(graph, sessionId = state.sessionId, key = "voice-$voiceOpenings") { startedSessionId ->
+            voiceOpen = false
+            model.controller.reload(startedSessionId)
+        }
+        return
+    }
+
     DictationDialog(
         state = dictation,
         onDone = { model.dictation.finish { text -> draft = caretAtEnd(if (draft.text.isBlank()) text else "${draft.text} $text") } },
@@ -161,6 +189,23 @@ fun ChatScreen(
                     if (showBack) TopBarBackButton(onClick = onBack, modifier = Modifier.testTag("chat-back-btn"))
                 },
                 actions = {
+                    TopBarIconButton(
+                        R.drawable.ic_graphic_eq,
+                        stringResource(R.string.voice_open),
+                        onClick = {
+                            problem = null
+                            val allowed = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
+                                PackageManager.PERMISSION_GRANTED
+                            if (allowed) {
+                                voiceOpenings += 1
+                                voiceOpen = true
+                            } else {
+                                voiceMicrophone.launch(Manifest.permission.RECORD_AUDIO)
+                            }
+                        },
+                        modifier = Modifier.testTag("chat-voice-btn"),
+                        enabled = !state.sending,
+                    )
                     state.sessionId?.let { id ->
                         ChatOverflowMenu(
                             busy = transcriptBusy,

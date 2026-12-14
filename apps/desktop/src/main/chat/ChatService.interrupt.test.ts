@@ -12,6 +12,7 @@ import type { ModelCatalog } from './ModelCatalog';
 import { SessionStore } from './SessionStore';
 import type { AccessStore } from './tools/AccessStore';
 import { STOP_GRACE_MS } from './tools/interruptible';
+import { sandboxDenialRecord } from './tools/sandboxDenialRecord';
 import type { BrowserPage, BrowserProvider, ToolDefinition, ToolReporter } from './tools/types';
 
 vi.mock('../git/hostGitArgs', async importOriginal =>
@@ -263,6 +264,20 @@ describe('ChatService interrupting a running tool', () => {
       status: 'error',
       error: expect.stringMatching(/^Interrupted/),
     });
+  });
+
+  it("adds a sandbox denial reported late for an earlier command to the chat's next tool result", async () => {
+    const id = await hangOnTool();
+    sandboxDenialRecord.recordLate(id, 'make install', root, { operation: 'file-write-create', target: '/opt/x' });
+
+    finishHung?.('Waited.');
+    const ended = () => events.find(event => event.type === 'tool-end' && event.sessionId === id);
+    await vi.waitUntil(ended, { timeout: 3000, interval: 5 });
+    const settled = ended();
+    expect(settled?.type === 'tool-end' ? settled.call.preview : undefined).toMatch(
+      /^Waited\.\n\nSandbox note: .*`make install` \(file-write-create \/opt\/x\)/
+    );
+    expect(sandboxDenialRecord.takeLateNotes(id)).toBeNull();
   });
 
   it('waits out a call that has started writing, and records what it wrote', async () => {

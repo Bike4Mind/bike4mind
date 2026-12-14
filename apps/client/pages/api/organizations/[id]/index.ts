@@ -250,6 +250,21 @@ const handler = baseApi({
         });
       }
 
+      // Stripe mails invoices, receipts and payment-failure notices to the customer's email, so a changed
+      // billing contact is mirrored there. Best-effort, as in transfer-ownership.ts: the update has committed.
+      // A cleared contact leaves the Stripe email as it was, so those notices keep a recipient.
+      const { stripeCustomerId, billingContact } = updatedOrganization;
+      if (before && stripeCustomerId && billingContact && billingContact !== before.billingContact) {
+        try {
+          const { stripe } = await import('@bike4mind/server-utils/integrations/stripe/stripe');
+          await stripe.customers.update(stripeCustomerId, { email: billingContact });
+        } catch (error) {
+          req.logger.warn(`Could not mirror the billing contact to Stripe for organization ${orgId}`, {
+            error: error instanceof Error ? error.message : String(error),
+          });
+        }
+      }
+
       const [safeOrganization] = await attachOrganizationLogos([
         toSafeOrganization(updatedOrganization, orgViewerOf(req.user!)),
       ]);

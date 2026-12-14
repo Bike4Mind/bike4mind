@@ -42,7 +42,15 @@ describe('launchCommand with the sandbox routing', () => {
 
     expect(launch.sandboxed).toBe(true);
     expect(launch.executable).toBe('/usr/bin/sandbox-exec');
-    expect(sandboxCommand).toHaveBeenCalledWith('echo hi', ['/work'], ['/work/.env']);
+    expect(sandboxCommand).toHaveBeenCalledWith('echo hi', ['/work'], ['/work/.env'], undefined);
+  });
+
+  it('hands the proxy launch to the sandbox only for a call on the proxy route', async () => {
+    const network = { env: { HTTPS_PROXY: 'http://call-x:x@127.0.0.1:1' }, gitConfig: [] };
+    await launchCommand('gh pr view 1', ['/work'], [], '/work', { sandboxed: true, network });
+    const { sandboxCommand } = await import('./sandbox');
+
+    expect(sandboxCommand).toHaveBeenLastCalledWith('gh pr view 1', ['/work'], [], network);
   });
 
   it('launches plain bash for a command with no profile', async () => {
@@ -60,7 +68,13 @@ describe('launchCommand with the sandbox routing', () => {
 
     expect(launch.sandboxed).toBeUndefined();
     expect(launch.args).toEqual(['-f', 'guard.sb']);
-    expect(protectedOnlyCommand).toHaveBeenCalledWith('echo hi', ['/work/.env']);
+    expect(protectedOnlyCommand).toHaveBeenCalledWith('echo hi', ['/work/.env'], 'default');
+  });
+
+  it('launches an agent CLI under the engine variant of the protected-locations profile', async () => {
+    const { protectedOnlyCommand } = await import('./sandbox');
+    await launchCommand('claude -p x', ['/work'], ['/work/.env'], '/work', { guarded: true, engineState: true });
+    expect(protectedOnlyCommand).toHaveBeenLastCalledWith('claude -p x', ['/work/.env'], 'engine');
   });
 
   it('launches a guarded command as before when this machine has no sandbox-exec', async () => {

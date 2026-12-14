@@ -92,6 +92,7 @@ export async function composeHeadlessHost(options: HeadlessHostOptions): Promise
     homeDirectory,
     appName: 'Bike4Mind Host',
     platform: process.platform,
+    appVersion: options.version,
   };
   const host = composeHost({
     environment,

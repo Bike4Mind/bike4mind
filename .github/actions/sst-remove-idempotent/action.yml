@@ -155,27 +155,20 @@ runs:
             # (falls into the NotFound branch below) or fully deleted.
             echo "  [heal ${heal}] provider wait timed out (AWS API slowness) - sleeping 60s and retrying"
             sleep 60
-          elif echo "$OUTPUT" | grep -qiE "NotFound|does not exist|was not ACTIVE|ResourceNotFoundException|NoSuchEntity|no longer exists|could not be found"; then
+          elif PHANTOMS=$(echo "$OUTPUT" | bash "${GITHUB_ACTION_PATH}/gone-resources.sh") && [ -n "$PHANTOMS" ]; then
             # "Already gone / inactive parent" desync: the resource (or a parent
             # it needs) was deleted out-of-band, so its delete errors. AWS phrases
             # this differently per service - ListenerNotFound, ECS "Cluster was not
-            # ACTIVE" on ClusterCapacityProviders, IAM NoSuchEntity, Lambda
-            # ResourceNotFoundException, etc. - so match the family, not one string.
-            # Drop the phantom from state and retry. (DependencyViolation, i.e. a
-            # LIVE resource still pinning another, is handled by the branch above.)
-            # Logical name of the failed resource is the token before its
-            # " aws:/sst:/random:/command:" type on the sst "|  Error ..." line
-            # (last such token on the line, i.e. the child, not its parent).
-            PHANTOMS=$(echo "$OUTPUT" | grep -aE '^\|[[:space:]]+Error' \
-              | sed -E 's/.* ([A-Za-z0-9_]+) (aws|sst|random|command|pulumi[A-Za-z-]*):[A-Za-z].*/\1/' \
-              | grep -aE '^[A-Za-z0-9_]+$' | sort -u)
-            if [ -z "$PHANTOMS" ]; then
-              echo "  [heal ${heal}] not-found error but no resource parsed; stopping self-heal"
-              break
-            fi
+            # ACTIVE" on ClusterCapacityProviders, IAM NoSuchEntity, S3
+            # NoSuchBucket, etc. - so gone-resources.sh matches the family, and
+            # only against the message that belongs to each errored resource.
+            # (DependencyViolation, i.e. a LIVE resource still pinning another, is
+            # handled by the branch above.) It prints both state names of each
+            # one: `sst state remove` matches exactly, and an SST dynamic
+            # resource is stored as <name>.<type with dots>.
             for p in $PHANTOMS; do
               echo "  [heal ${heal}] dropping phantom (already-gone) resource from state: ${p}"
-              printf 'y\n' | pnpm sst state remove "${p}" --stage "${STAGE}" >/dev/null 2>&1 || true
+              printf 'y\n' | pnpm sst state remove "${p}" --stage "${STAGE}" 2>&1 | tail -2 | sed 's/^/    /' || true
             done
           else
             echo "  [heal ${heal}] failure is not a recoverable desync; stopping self-heal"

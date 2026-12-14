@@ -448,26 +448,29 @@ if (isMonitoredStage) {
    * Monitors the Lambda function itself for execution errors.
    * Complements the application-level failure metric.
    */
-  new aws.cloudwatch.MetricAlarm('webhookDeliveryLambdaErrors', {
-    name: `${$app.name}-${$app.stage}-webhook-delivery-lambda-errors`,
-    alarmDescription: 'Webhook delivery Lambda has errors',
-    comparisonOperator: 'GreaterThanThreshold',
-    evaluationPeriods: 1,
-    metricName: 'Errors',
-    namespace: 'AWS/Lambda',
-    period: 300, // 5 minutes
-    statistic: 'Sum',
-    threshold: 0, // Alert on any error
-    treatMissingData: 'notBreaching',
-    dimensions: {
-      FunctionName: webhookDeliveryQueueSubscription.nodes.function.name,
-    },
-    alarmActions: [dlqAlarmTopic.arn],
-    tags: {
-      Application: 'WebhookDelivery',
-      Severity: 'High',
-    },
-  });
+  // Undefined on a preview, which never runs this consumer (infra/previewQueueConsumers.ts).
+  if (webhookDeliveryQueueSubscription) {
+    new aws.cloudwatch.MetricAlarm('webhookDeliveryLambdaErrors', {
+      name: `${$app.name}-${$app.stage}-webhook-delivery-lambda-errors`,
+      alarmDescription: 'Webhook delivery Lambda has errors',
+      comparisonOperator: 'GreaterThanThreshold',
+      evaluationPeriods: 1,
+      metricName: 'Errors',
+      namespace: 'AWS/Lambda',
+      period: 300, // 5 minutes
+      statistic: 'Sum',
+      threshold: 0, // Alert on any error
+      treatMissingData: 'notBreaching',
+      dimensions: {
+        FunctionName: webhookDeliveryQueueSubscription.nodes.function.name,
+      },
+      alarmActions: [dlqAlarmTopic.arn],
+      tags: {
+        Application: 'WebhookDelivery',
+        Severity: 'High',
+      },
+    });
+  }
 
   /**
    * Alarm: Integration Rate Limit Near Threshold

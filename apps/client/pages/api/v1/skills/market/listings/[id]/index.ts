@@ -15,6 +15,7 @@ import { findListing } from '@bike4mind/server-utils/skillMarket/market';
 import { buildListingDetail } from '@server/skillMarket/detail';
 import { withdrawOwnListing } from '@server/skillMarket/author';
 import { toPublicDetail } from '@server/skillMarket/publicView';
+import { requestExposureCeiling } from '@server/skills/exposureCeiling';
 
 const getRoute = nextRouteForContract(getSkillMarketListingContract).get(async (req, res) => {
   const listing = await findListing(req.validatedParams.id);
@@ -31,7 +32,7 @@ const getRoute = nextRouteForContract(getSkillMarketListingContract).get(async (
 });
 
 const withdrawRoute = nextRouteForContract(withdrawSkillMarketListingContract).delete(async (req, res) => {
-  await withdrawOwnListing(req.user.id, req.validatedParams.id);
+  await withdrawOwnListing(req.user.id, req.validatedParams.id, { exposureCeiling: requestExposureCeiling(req) });
   return res.status(204).end();
 });
 

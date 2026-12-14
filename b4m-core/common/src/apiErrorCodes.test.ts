@@ -28,6 +28,7 @@ import {
   PUBLIC_SHARING_BLOCKED_ERROR_CODE,
   EXTERNAL_SHARING_BLOCKED_ERROR_CODE,
   BILLING_ORGANIZATION_UNAVAILABLE_ERROR_CODE,
+  EXPOSURE_CEILING_EXCEEDED_ERROR_CODE,
 } from './apiErrorCodes';
 import { QUEST_ERROR_CODES } from './types/entities/SessionTypes';
 import { TTS_ERROR_CODES, ttsErrorResponseSchema } from './voiceGeneration';
@@ -120,6 +121,7 @@ describe('API_ERROR_CODES', () => {
     // FUNCTION_REVIEW_REQUIRED_ERROR_CODE likewise; proven by apps/client/pages/api/v1/functions/__tests__/functions.routes.test.ts.
     // The publish policy codes (public/external sharing blocked, billing organization unavailable) likewise; proven by
     // apps/client/server/services/publish/organizationPolicy.test.ts.
+    // EXPOSURE_CEILING_EXCEEDED_ERROR_CODE likewise; proven by apps/client/server/skills/exposureCeiling.test.ts.
     const emitted = new Set<string>([
       ...NARROWING_TUPLES.flat(),
       UNKNOWN_MODEL_ERROR_CODE,
@@ -156,6 +158,7 @@ describe('API_ERROR_CODES', () => {
       PUBLIC_SHARING_BLOCKED_ERROR_CODE,
       EXTERNAL_SHARING_BLOCKED_ERROR_CODE,
       BILLING_ORGANIZATION_UNAVAILABLE_ERROR_CODE,
+      EXPOSURE_CEILING_EXCEEDED_ERROR_CODE,
     ]);
     expect(API_ERROR_CODES.filter(code => !emitted.has(code))).toEqual([]);
   });

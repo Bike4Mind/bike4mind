@@ -1,5 +1,20 @@
 # @bike4mind/utils
 
+## 13.4.0
+
+### Minor Changes
+
+- [#10204](https://github.com/Bike4Mind/bike4mind/pull/10204) [`86c0f56`](https://github.com/Bike4Mind/bike4mind/commit/86c0f56f1ef3e8c89fd4eab3ff2f071b49dedee2) Thanks [@cleffrem-dev](https://github.com/cleffrem-dev)! - let packages contribute prompt categories, websocket actions and high-risk tools
+
+### Patch Changes
+
+- [#10164](https://github.com/Bike4Mind/bike4mind/pull/10164) [`33818a6`](https://github.com/Bike4Mind/bike4mind/commit/33818a63e3f07b5e23dc0f9611a84dceb40fd324) Thanks [@ken-b4m](https://github.com/ken-b4m)! - keep line breaks in extracted PDF text
+
+- Updated dependencies [[`217e9d8`](https://github.com/Bike4Mind/bike4mind/commit/217e9d89ed8d1a32fedb8ef823b1076fba9d1906), [`42d9b79`](https://github.com/Bike4Mind/bike4mind/commit/42d9b7986a24e2d4a67f4fe3cd6c0d0c7691b602), [`6da0884`](https://github.com/Bike4Mind/bike4mind/commit/6da0884d5a43ce191f9b59706c6078146f7fc986), [`31302d2`](https://github.com/Bike4Mind/bike4mind/commit/31302d25d9274359962efa923db1cca15eb90cd5), [`d4c469b`](https://github.com/Bike4Mind/bike4mind/commit/d4c469b18ca57a0fa3dae4ecb9694cd850c77201), [`be7f081`](https://github.com/Bike4Mind/bike4mind/commit/be7f081860b039453cc8dbee28fc6fa8f0d6c535), [`ee140a5`](https://github.com/Bike4Mind/bike4mind/commit/ee140a590ab72e907617656eb2119b2adfb37dcf), [`86c0f56`](https://github.com/Bike4Mind/bike4mind/commit/86c0f56f1ef3e8c89fd4eab3ff2f071b49dedee2)]:
+  - @bike4mind/common@35.2.0
+  - @bike4mind/fab-pipeline@4.0.7
+  - @bike4mind/llm-adapters@2.14.4
+
 ## 13.3.5
 
 ### Patch Changes

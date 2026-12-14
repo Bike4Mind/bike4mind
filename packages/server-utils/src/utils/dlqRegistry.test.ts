@@ -53,6 +53,7 @@ const mockDlqUrls = vi.hoisted(() => ({
       'api-probe-detector',
       'detection-clear-case-digest',
       'image-moderation-review-sweep',
+      'feedback-escalation-sweep',
       'spend-monitor',
       'signup-grant-held-release',
       'revenue-snapshot',

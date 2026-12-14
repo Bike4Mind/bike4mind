@@ -17,6 +17,7 @@ import {
 import { recordRecentFile } from './recentFiles';
 import { protectionFor } from './sandbox';
 import { shellHome } from './shellScan';
+import { evaluationContext } from '../evaluationBudget';
 import { recordSessionWrite } from './sessionScripts';
 import { requireString, type ApprovalPrompt, type ToolContext, type ToolDefinition } from './types';
 
@@ -45,9 +46,13 @@ export async function resolveWritablePath(
   context: ToolContext,
   options: { temp?: boolean } = {}
 ): Promise<string> {
+  // An evaluation writes only inside its fixture project: no temp, scratch or other granted root.
+  const evaluation = evaluationContext.getStore();
   // With `temp`, the temp folders the shell may already write freely (shellHome) are writable too.
-  const { temp } = options.temp ? await shellHome(context.workingDirectory ?? context.roots[0] ?? '/') : { temp: [] };
-  const target = await resolveWithinRoots(requested, [...context.roots, ...temp], context.workingDirectory);
+  const { temp } =
+    options.temp && !evaluation ? await shellHome(context.workingDirectory ?? context.roots[0] ?? '/') : { temp: [] };
+  const roots = evaluation ? (evaluation.writeRoot ? [evaluation.writeRoot] : []) : [...context.roots, ...temp];
+  const target = await resolveWithinRoots(requested, roots, context.workingDirectory);
   const unresolved = context.unresolvedProtectedPaths?.[0];
   if (unresolved !== undefined) {
     throw new PathAccessDenied(

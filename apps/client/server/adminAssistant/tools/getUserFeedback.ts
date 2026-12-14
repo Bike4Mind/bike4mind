@@ -33,7 +33,7 @@ export const getUserFeedbackTool = defineAdminTool({
       .select(FEEDBACK_SELECT)
       .sort({ createdAt: -1 })
       .limit(limit + 1);
-    const reports = docs.slice(0, limit).map(toRedactedFeedback);
+    const reports = docs.slice(0, limit).map(doc => toRedactedFeedback(doc, true));
     // The same feedback.viewed row GET /api/feedback writes, awaited before the text is loaded: a
     // failed write throws, and defineAdminTool fails the tool call rather than return the text.
     await recordFeedbackReadBy(
