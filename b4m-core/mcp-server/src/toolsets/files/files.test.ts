@@ -14,6 +14,17 @@ const call = async (transport: ReturnType<typeof mockTransport>, name: string, a
   (await connectClient(makeCtx({ transport }))).callTool({ name, arguments: args });
 
 describe('files toolset', () => {
+  it('lists upload_file with files:write and the reads with files:read', async () => {
+    const names = async (scopes: string[]) =>
+      (await (await connectClient(makeCtx({ scopes }))).listTools()).tools.map(t => t.name);
+    const write = await names(['files:write']);
+    expect(write).toContain('upload_file');
+    expect(write).not.toContain('list_files');
+    const read = await names(['files:read']);
+    expect(read).toEqual(expect.arrayContaining(['get_file', 'list_files']));
+    expect(read).not.toContain('upload_file');
+  });
+
   it('list_files passes search and the cursor', async () => {
     const transport = mockTransport(async () => json(200, { data: [file], next_cursor: null }));
     const res = await call(transport, 'list_files', { search: 'notes' });
@@ -30,7 +41,20 @@ describe('files toolset', () => {
       json(200, { ...file, download_url: 'https://app.example.com/x', download_url_expires_at: 'soon' })
     );
     const res = await call(transport, 'get_file', { file_id: ID });
-    expect(res.structuredContent).toMatchObject({ result: { download_url: 'https://app.example.com/x' } });
+    expect(transport.call).toHaveBeenCalledWith('getFile', { params: { id: ID } });
+    expect(res.structuredContent).toEqual({
+      status: 'done',
+      result: {
+        id: ID,
+        untrusted_file_name: 'notes.pdf',
+        mime_type: 'application/pdf',
+        file_size: 10,
+        moderation_status: 'clean',
+        created_at: '2026-01-01T00:00:00.000Z',
+        download_url: 'https://app.example.com/x',
+        download_url_expires_at: 'soon',
+      },
+    });
     const missing = await call(
       mockTransport(async () => json(404, {})),
       'get_file',

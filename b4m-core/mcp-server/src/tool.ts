@@ -19,6 +19,8 @@ export interface ToolDefinition<I extends z.ZodRawShape, O extends z.ZodRawShape
   toolset: ToolsetId;
   /** API-key scope needed to list the tool; `null` for a tool that works (or fails gracefully) without one. */
   scope: string | null;
+  /** Other scopes that also list the tool, for a route that accepts any of several. `scope` is the one whoami names. */
+  alsoScopes?: readonly string[];
   annotations: ToolHints;
   inputSchema: I;
   outputSchema: O;
@@ -34,6 +36,7 @@ export interface Tool {
   description: string;
   toolset: ToolsetId;
   scope: string | null;
+  alsoScopes?: readonly string[];
   annotations: ToolHints;
   inputSchema: z.ZodRawShape;
   outputSchema: z.ZodRawShape;

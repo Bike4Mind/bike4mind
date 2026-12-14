@@ -14,9 +14,11 @@ import { inlineBudgetMs, settleInline, startRefusal } from '../../refusal';
 import { envelope, fail, ok, resourceLink } from '../../results';
 import { defineTool } from '../../tool';
 import type { OperationName } from '../../transport/operations';
-import { str, strOrNull } from '../http';
+import type { TransportResponse } from '../../transport/types';
+import { apiError, str, strOrNull } from '../http';
 
 const SCOPE = ApiKeyScope.AI_GENERATE;
+const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 export const editImage = defineTool({
   name: 'edit_image',
@@ -47,9 +49,10 @@ export const editImage = defineTool({
   ),
   async handler({ file_id, prompt, model, mask_file_id, size, wait_seconds }, ctx) {
     const startedAt = Date.now();
+    // The route takes lower-case hex ids only; objectIdSchema accepts either case.
     const inputs = [
-      { role: 'edit_source', file_id },
-      ...(mask_file_id ? [{ role: 'mask', file_id: mask_file_id }] : []),
+      { role: 'edit_source', file_id: file_id.toLowerCase() },
+      ...(mask_file_id ? [{ role: 'mask', file_id: mask_file_id.toLowerCase() }] : []),
     ];
     const res = await ctx.transport.call('createImageJob', {
       body: { model, mode: 'edit', prompt, inputs, ...(size ? { size } : {}) },
@@ -87,8 +90,31 @@ async function generateAudio(
   body: Record<string, unknown>,
   what: string
 ): Promise<CallToolResult> {
-  const res = await ctx.transport.call(operation, { body: { ...body, encoding: 'base64' }, signal: ctx.signal });
-  if (res.status === 504) return fail(`Generating the ${what} took too long. Try a shorter text.`);
+  // The route keeps generating (and bills) after a timeout or a dropped request, so neither may read as retryable.
+  const doNotRetry = 'Do not call this again for the same text: that generates and bills a second clip.';
+  const stillRunning = (detail: string) =>
+    fail(
+      `${detail} The ${what} may still finish; when it is saved, it appears in the user's Files (list_files). ${doNotRetry}`
+    );
+  let res: TransportResponse;
+  try {
+    res = await ctx.transport.call(operation, { body: { ...body, encoding: 'base64' }, signal: ctx.signal });
+  } catch (error) {
+    return stillRunning(`The request ended before the ${what} came back (${errorText(error)}).`);
+  }
+  if (res.status === 504) {
+    // The route's three 504s (tts.ts / sound-effects.ts in apps/client): a jobId alone is a clip still saving to
+    // Files; a jobId with a message is one still billing that Files never gets; neither is a job cancelled before it
+    // ran. A 504 without a JSON body is a gateway's, and the route may still be running.
+    const timedOut = res.json as { jobId?: unknown; message?: unknown } | undefined;
+    const raw = apiError(res, `Generating the ${what} outlasted the request`);
+    const error = /[.!?]$/.test(raw) ? raw : `${raw}.`;
+    if (timedOut && typeof timedOut.jobId !== 'string')
+      return fail(`${error} It was cancelled before it ran and is not billed; a shorter text finishes sooner.`);
+    const note = strOrNull(timedOut?.message);
+    if (note) return fail(`${error} ${note} ${doNotRetry}`);
+    return stillRunning(error);
+  }
   if (res.status !== 200) return startRefusal(res, ctx, `generate the ${what}`);
   const out = (res.json ?? {}) as Record<string, unknown>;
   const contentType = str(out.contentType) || 'audio/mpeg';

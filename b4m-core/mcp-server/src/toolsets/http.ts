@@ -23,6 +23,10 @@ export function httpFailure(res: TransportResponse, action: string, scope: strin
     return `${action} was refused: ${apiError(res, 'forbidden')}.`;
   }
   if (res.status === 400 || res.status === 422) return `${action} was rejected: ${apiError(res, 'invalid request')}.`;
+  if (res.status === 401)
+    return `${action} was refused: the credential is not valid or has expired. Reconnect, or use a new API key.`;
+  if (res.status === 413)
+    return `${action} was refused: the request is too large (the limit is about 1 MB). Send a smaller request.`;
   if (res.status === 429) return 'Rate limited. Wait a minute, then try again.';
   return `${action} failed with HTTP ${res.status}. Try again shortly.`;
 }

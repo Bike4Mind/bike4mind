@@ -14,6 +14,10 @@ const SCOPE = ApiKeyScope.WRITE_NOTEBOOKS;
 const title = z.string().trim().min(1).max(255);
 const description = z.string().max(1000);
 const tags = z.array(z.string().min(1).max(50)).max(20);
+// The route's JSON body limit is 1 MB (Next.js default); this leaves room for the other fields. Multi-byte text can
+// still pass this and exceed it, which the route answers 413 (see httpFailure).
+const CONTENT_MAX_CHARS = 1_000_000;
+const content = z.string().min(1).max(CONTENT_MAX_CHARS);
 
 const artifact = (res: TransportResponse) => ok(toArtifact((res.json ?? {}) as UpstreamArtifact));
 
@@ -29,7 +33,7 @@ export const createArtifact = defineTool({
   inputSchema: {
     type: ArtifactTypeSchema,
     title,
-    content: z.string().min(1).describe('The whole artifact source, e.g. the HTML, Mermaid or code.'),
+    content: content.describe('The whole artifact source, e.g. the HTML, Mermaid or code. At most about 1 MB.'),
     description: description.optional(),
     notebook_id: objectIdSchema.optional().describe('Attach it to this notebook.'),
     project_id: objectIdSchema.optional().describe('Attach it to this project.'),
@@ -60,7 +64,7 @@ export const updateArtifact = defineTool({
     artifact_id: objectIdSchema.describe('An artifact id from list_artifacts.'),
     title: title.optional(),
     description: description.optional(),
-    content: z.string().min(1).optional().describe('The whole new source; replaces the current version.'),
+    content: content.optional().describe('The whole new source; replaces the current version. At most about 1 MB.'),
     tags: tags.optional().describe('Replaces the tag list.'),
   },
   outputSchema: envelope(artifactSchema),

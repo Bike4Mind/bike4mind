@@ -41,10 +41,15 @@ export const functionCallJob: JobKind = {
   },
 
   async stop(id, ctx, signal) {
+    // The cancel route answers an already-cancelled call exactly like one it just cancelled, so read the call first:
+    // a call already finished (cancelled included) or gone has nothing left to stop.
+    const before = await ctx.transport.call('getFunctionCall', { params: { call_id: id }, signal });
+    if (before.status === 404) return false;
+    if (before.status === 200 && (before.json as UpstreamCall | undefined)?.status === 'finished') return false;
     const res = await ctx.transport.call('cancelFunctionCall', { params: { call_id: id }, signal });
     if (res.status === 404) return false;
     if (res.status !== 200) throw new Error(`cancelling the function call returned HTTP ${res.status}`);
-    // A call that had already finished comes back unchanged with its own outcome.
+    // A call that finished between the two requests comes back unchanged with its own outcome.
     return (res.json as UpstreamCall | undefined)?.outcome === 'cancelled';
   },
 };

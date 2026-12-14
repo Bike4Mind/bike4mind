@@ -48,6 +48,7 @@ interface Gated {
   name: string;
   toolset: ToolsetId;
   scope: string | null;
+  alsoScopes?: readonly string[];
 }
 
 /** What `ctx` may see: toolset first, then scope, sorted by name. Pure, so listing is deterministic. */
@@ -55,7 +56,13 @@ export function selectGated<T extends Gated>(ctx: Pick<ToolContext, 'toolsets' |
   const scopes = ctx.scopes;
   return items
     .filter(t => ctx.toolsets.has(t.toolset))
-    .filter(t => t.scope === null || scopes === 'all' || scopes.includes(t.scope))
+    .filter(
+      t =>
+        t.scope === null ||
+        scopes === 'all' ||
+        scopes.includes(t.scope) ||
+        (t.alsoScopes ?? []).some(s => scopes.includes(s))
+    )
     .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
 }
 

@@ -20,8 +20,10 @@ import {
   ON_USER_REQUEST,
   proposalSchema,
   READ,
+  READ_ALSO,
   researchFailure,
   runSchema,
+  toConfig,
   toProposal,
   toRun,
   unusableDomain,
@@ -44,9 +46,10 @@ export const listResearchConfigs = defineTool({
   title: 'List research configs',
   description:
     "Lists a data lake's saved research configs, newest first, with their settings, cadence and schedule_paused. " +
-    `Paginated. ${LOOP}`,
+    `Paginated. ${LOOP} ${UNTRUSTED_NOTE}`,
   toolset: 'research',
   scope: READ,
+  alsoScopes: READ_ALSO,
   annotations: reads,
   inputSchema: { lake_id: lakeId, ...paginationInput },
   outputSchema: page('configs', configSchema),
@@ -58,7 +61,7 @@ export const listResearchConfigs = defineTool({
     if (res.status === 422) return fail(CURSOR_HINT);
     if (res.status !== 200) return fail(researchFailure(res, 'Listing research configs', READ));
     const body = (res.json ?? {}) as Body;
-    return ok({ configs: body.data ?? [], next_cursor: nextCursor(body) });
+    return ok({ configs: (body.data ?? []).map(toConfig), next_cursor: nextCursor(body) });
   },
 });
 
@@ -79,7 +82,7 @@ export const createResearchConfig = defineTool({
   description:
     'Saves what a lake researches: a query plus the rules for what a run proposes. Nothing a run finds enters the ' +
     'lake directly unless auto_admit_trusted admits it; the rest become proposals for a person. ' +
-    `${HISTORY_NOTE} ${ON_USER_REQUEST}`,
+    `${HISTORY_NOTE} ${ON_USER_REQUEST} ${UNTRUSTED_NOTE}`,
   toolset: 'research',
   scope: WRITE,
   annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
@@ -91,7 +94,7 @@ export const createResearchConfig = defineTool({
     const res = await ctx.transport.call('createDataLakeResearchConfig', { params: { id: lake_id }, body });
     if (res.status !== 201 && res.status !== 200)
       return fail(researchFailure(res, 'Creating the research config', WRITE));
-    return ok(data(res.json));
+    return ok(toConfig(data(res.json)));
   },
 });
 
@@ -101,7 +104,7 @@ export const updateResearchConfig = defineTool({
   description:
     'Changes a saved config; omitted fields stay as they are. Send only schedule_paused to pause or resume its ' +
     "schedule. Runs already started keep their settings. A run's largest_drop names the setting to change when it " +
-    `drops most hits. Trust-widening changes apply at once. ${HISTORY_NOTE} ${ON_USER_REQUEST}`,
+    `drops most hits. Trust-widening changes apply at once. ${HISTORY_NOTE} ${ON_USER_REQUEST} ${UNTRUSTED_NOTE}`,
   toolset: 'research',
   scope: WRITE,
   annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
@@ -122,7 +125,7 @@ export const updateResearchConfig = defineTool({
       body,
     });
     if (res.status !== 200) return fail(researchFailure(res, 'Updating the research config', WRITE));
-    return ok(data(res.json));
+    return ok(toConfig(data(res.json)));
   },
 });
 
@@ -132,7 +135,7 @@ export const moveResearchSite = defineTool({
   description:
     "Puts one site on a config's trusted (Always use), review (Ask me) or blocked (Never use) list, or on none; it " +
     'leaves whichever list held it. Refused when the list is full or a blocked entry already covers the site. ' +
-    `${HISTORY_NOTE} ${ON_USER_REQUEST}`,
+    `${HISTORY_NOTE} ${ON_USER_REQUEST} ${UNTRUSTED_NOTE}`,
   toolset: 'research',
   scope: WRITE,
   annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
@@ -150,7 +153,7 @@ export const moveResearchSite = defineTool({
       body: { domain, list },
     });
     if (res.status !== 200) return fail(researchFailure(res, 'Moving the site', WRITE));
-    return ok(data(res.json));
+    return ok(toConfig(data(res.json)));
   },
 });
 
@@ -205,9 +208,7 @@ export const runResearch = defineTool({
       inlineBudgetMs(budgetSeconds(wait_seconds, ctx), startedAt),
       ctx
     );
-    const settled =
-      status.state === 'done' ? { ...status, result: toRun(status.result as Record<string, unknown>, false) } : status;
-    return settleInline(`research_run:${job}`, settled, toRun(run, false));
+    return settleInline(`research_run:${job}`, status, toRun(run, false));
   },
 });
 
@@ -216,9 +217,10 @@ export const getResearchRun = defineTool({
   title: 'Get a research run',
   description:
     'Returns one run: status, stop_reason, spend, the settings it ran with (levers) and totals of what each hit ' +
-    'became. largest_drop names the biggest dropped bucket, why, and the setting that changes it.',
+    `became. largest_drop names the biggest dropped bucket, why, and the setting that changes it. ${UNTRUSTED_NOTE}`,
   toolset: 'research',
   scope: READ,
+  alsoScopes: READ_ALSO,
   annotations: reads,
   inputSchema: {
     lake_id: lakeId,
@@ -240,6 +242,7 @@ export const listResearchRuns = defineTool({
     'get_research_run shows the settings a run used. Paginated.',
   toolset: 'research',
   scope: READ,
+  alsoScopes: READ_ALSO,
   annotations: reads,
   inputSchema: { lake_id: lakeId, ...paginationInput },
   outputSchema: page('runs', runSchema),
@@ -263,6 +266,7 @@ export const listResearchProposals = defineTool({
     `with decide_research_proposal. Paginated. ${UNTRUSTED_NOTE}`,
   toolset: 'research',
   scope: READ,
+  alsoScopes: READ_ALSO,
   annotations: reads,
   inputSchema: { lake_id: lakeId, status: z.enum(DATA_LAKE_PROPOSAL_STATUSES).optional(), ...paginationInput },
   outputSchema: page('proposals', proposalSchema),
@@ -322,6 +326,7 @@ export const getLakeConfigHistory = defineTool({
     `a window. Rows with undoable true can be undone once with undo_lake_change. ${UNTRUSTED_NOTE}`,
   toolset: 'research',
   scope: READ,
+  alsoScopes: READ_ALSO,
   annotations: reads,
   inputSchema: {
     lake_id: lakeId,

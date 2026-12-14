@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { toRun } from '../toolsets/research/shared';
 import { isTransientStatus, type JobKind, type JobStatus } from './types';
 
 /** `<lakeId>.<runId>`: a run is read under its lake (GET /api/v1/data-lakes/{id}/research/runs/{run_id}). */
@@ -7,7 +8,8 @@ export const researchRunId = (lakeId: string, runId: string) => `${lakeId}.${run
 
 export function researchRunStatus(body: unknown): JobStatus {
   const run = ((body ?? {}) as { data?: Record<string, unknown> }).data ?? {};
-  if (run.status === 'completed') return { state: 'done', result: run };
+  // Same shape as run_research's inline result.
+  if (run.status === 'completed') return { state: 'done', result: toRun(run, false) };
   if (run.status === 'failed')
     return { state: 'failed', error: typeof run.failure_reason === 'string' ? run.failure_reason : 'The run failed.' };
   return { state: 'pending' };

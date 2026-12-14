@@ -1,5 +1,6 @@
 import {
   ApiKeyScope,
+  DATA_LAKE_READ_API_KEY_SCOPES,
   normalizeDomainEntry,
   RESEARCH_COST_CEILING_MICRO_USD_LIMIT,
   RESEARCH_DOMAIN_LIST_MAX,
@@ -24,6 +25,8 @@ import { httpFailure } from '../http';
 
 export const READ = ApiKeyScope.DATALAKE_READ;
 export const WRITE = ApiKeyScope.DATALAKE_WRITE;
+/** The read routes also accept datalake:write and datalake:query, so those keys see the read tools too. */
+export const READ_ALSO: readonly string[] = DATA_LAKE_READ_API_KEY_SCOPES.filter(scope => scope !== READ);
 
 export const lakeId = objectIdSchema.describe('A data lake id from list_lakes.');
 export const configId = objectIdSchema.describe('A research config id from list_research_configs.');
@@ -124,6 +127,20 @@ export const runSchema = z
   })
   .passthrough();
 
+// Text a lake manager wrote; on a shared lake that is another person, so it goes out as untrusted_*.
+const AUTHORED_KEYS = ['name', 'query', 'proposed_tags', 'item_rules'] as const;
+
+/** A config, or a run's levers, with its manager-written text under untrusted_* keys. */
+export function toConfig(config: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = { ...config };
+  for (const key of AUTHORED_KEYS) {
+    if (!(key in out)) continue;
+    out[`untrusted_${key}`] = out[key];
+    delete out[key];
+  }
+  return out;
+}
+
 /** A run with its largest_drop; `levers` only when asked, as list views leave it to get_research_run. */
 export function toRun(run: Record<string, unknown>, withLevers: boolean) {
   const { levers, ...rest } = run;
@@ -132,7 +149,9 @@ export function toRun(run: Record<string, unknown>, withLevers: boolean) {
     id: String(run.id ?? ''),
     status: String(run.status ?? ''),
     largest_drop: largestDrop(run.totals),
-    ...(withLevers ? { levers } : {}),
+    ...(withLevers
+      ? { levers: levers && typeof levers === 'object' ? toConfig(levers as Record<string, unknown>) : levers }
+      : {}),
   };
 }
 
@@ -146,7 +165,7 @@ export const proposalSchema = z.object({
   confidence: z.number().nullable(),
   source_tier: z.string().nullable(),
   review_reason: z.string().nullable(),
-  decline_reason: z.string().nullable(),
+  untrusted_decline_reason: z.string().nullable(),
   admitted_file_id: z.string().nullable(),
   created_at: z.string().nullable(),
 });
@@ -168,7 +187,7 @@ export function toProposal(p: Record<string, unknown>): z.infer<typeof proposalS
     confidence: typeof p.confidence === 'number' ? p.confidence : null,
     source_tier: s(provenance.source_tier),
     review_reason: s(provenance.review_reason),
-    decline_reason: s(p.decline_reason),
+    untrusted_decline_reason: s(p.decline_reason),
     admitted_file_id: s(p.admitted_file_id),
     created_at: s(p.created_at),
   };

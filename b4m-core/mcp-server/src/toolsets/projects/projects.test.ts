@@ -12,6 +12,15 @@ const project = {
   created_at: '2026-01-01T00:00:00.000Z',
   updated_at: '2026-01-02T00:00:00.000Z',
 };
+const mapped = {
+  id: ID,
+  untrusted_name: project.name,
+  untrusted_description: 'Q3',
+  notebook_ids: ['a'],
+  file_ids: [],
+  created_at: project.created_at,
+  updated_at: project.updated_at,
+};
 const names = async (scopes: string[]) =>
   (await (await connectClient(makeCtx({ scopes }))).listTools()).tools.map(t => t.name);
 const call = async (transport: ReturnType<typeof mockTransport>, name: string, args: Record<string, unknown>) =>
@@ -59,7 +68,14 @@ describe('projects toolset', () => {
     expect(transport.call).toHaveBeenCalledWith('createProject', {
       body: { name: 'Q3', description: 'Plans', session_ids: [ID] },
     });
-    expect(res.isError).toBeFalsy();
+    expect(res.structuredContent).toEqual({ status: 'done', result: mapped });
+  });
+
+  it('get_project reads by id and maps the project', async () => {
+    const transport = mockTransport(async () => json(200, project));
+    const res = await call(transport, 'get_project', { project_id: ID });
+    expect(transport.call).toHaveBeenCalledWith('getProject', { params: { id: ID } });
+    expect(res.structuredContent).toEqual({ status: 'done', result: mapped });
   });
 
   it('names the missing scope on a scope 403', async () => {

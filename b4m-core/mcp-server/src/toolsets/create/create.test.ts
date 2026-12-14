@@ -10,7 +10,47 @@ const routed = (routes: Partial<Record<OperationName, () => TransportResponse>>)
 const call = async (transport: ReturnType<typeof mockTransport>, name: string, args: Record<string, unknown>) =>
   (await connectClient(makeCtx({ transport }))).callTool({ name, arguments: args });
 
+const TOOLS = ['edit_image', 'generate_sound_effect', 'text_to_speech'];
+const STILL_GENERATING =
+  'The clip is still being generated and will be saved to your Files when it finishes. It is billed only if it ' +
+  'succeeds. Retrying makes and bills a second clip.';
+const DO_NOT_RETRY = 'Do not call this again for the same text: that generates and bills a second clip.';
+
 describe('create toolset', () => {
+  it('lists its tools only with ai:generate', async () => {
+    const names = async (scopes: string[]) =>
+      (await (await connectClient(makeCtx({ scopes }))).listTools()).tools.map(t => t.name);
+    expect(await names(['ai:generate'])).toEqual(expect.arrayContaining(TOOLS));
+    const without = await names(['ai:chat', 'files:write']);
+    expect(without.filter(n => TOOLS.includes(n))).toEqual([]);
+  });
+
+  it('edit_image sends upper-case file ids lower-cased, as the route accepts only those', async () => {
+    const transport = routed({
+      createImageJob: () => json(202, { data: [{ id: JOB }] }),
+      getImageJob: () => json(200, { id: JOB, state: 'running' }),
+    });
+    await call(transport, 'edit_image', {
+      file_id: FILE.toUpperCase(),
+      mask_file_id: JOB.toUpperCase(),
+      prompt: 'make it blue',
+      model: 'gpt-image-1',
+      size: '1024x1024',
+      wait_seconds: 0,
+    });
+    expect(transport.call).toHaveBeenCalledWith('createImageJob', {
+      body: {
+        model: 'gpt-image-1',
+        mode: 'edit',
+        prompt: 'make it blue',
+        inputs: [
+          { role: 'edit_source', file_id: FILE },
+          { role: 'mask', file_id: JOB },
+        ],
+        size: '1024x1024',
+      },
+    });
+  });
   it('edit_image starts an edit image job on the file and returns the image job', async () => {
     const transport = routed({
       createImageJob: () => json(202, { data: [{ id: JOB }] }),
@@ -46,11 +86,20 @@ describe('create toolset', () => {
         }),
     });
     const res = await call(transport, 'text_to_speech', { text: 'hi', language_code: 'en' });
-    expect(transport.call.mock.calls[0][1]).toMatchObject({
+    expect(transport.call).toHaveBeenCalledWith('synthesizeSpeech', {
       body: { text: 'hi', languageCode: 'en', encoding: 'base64' },
+      signal: undefined,
     });
-    expect(res.structuredContent).toMatchObject({
-      result: { saved: true, file_id: FILE, url: 'https://app.example.com/f' },
+    expect(res.structuredContent).toEqual({
+      status: 'done',
+      result: {
+        saved: true,
+        file_id: FILE,
+        url: 'https://app.example.com/f',
+        content_type: 'audio/mpeg',
+        provider: null,
+        save_skipped_reason: null,
+      },
     });
     expect(JSON.stringify(res.content)).not.toContain('AAAA');
   });
@@ -66,9 +115,80 @@ describe('create toolset', () => {
           saveSkippedReason: 'quota',
         }),
     });
-    const res = await call(transport, 'generate_sound_effect', { text: 'rain' });
+    const res = await call(transport, 'generate_sound_effect', {
+      text: 'rain',
+      duration_seconds: 3,
+      prompt_influence: 0.5,
+    });
+    expect(transport.call).toHaveBeenCalledWith('generateSoundEffect', {
+      body: { text: 'rain', durationSeconds: 3, promptInfluence: 0.5, encoding: 'base64' },
+      signal: undefined,
+    });
     expect(res.content).toContainEqual({ type: 'audio', data: 'AAAA', mimeType: 'audio/mpeg' });
-    expect(res.structuredContent).toMatchObject({ result: { saved: false, save_skipped_reason: 'quota' } });
+    expect(res.structuredContent).toEqual({
+      status: 'done',
+      result: {
+        saved: false,
+        file_id: null,
+        url: null,
+        content_type: 'audio/mpeg',
+        provider: null,
+        save_skipped_reason: 'quota',
+      },
+    });
+  });
+
+  it('a request that ends before the clip comes back says it may still land in Files and must not be retried', async () => {
+    const abort = Object.assign(new Error('This operation was aborted'), { name: 'AbortError' });
+    const transport = mockTransport(async () => {
+      throw abort;
+    });
+    const res = await call(transport, 'text_to_speech', { text: 'a long passage' });
+    expect(res.isError).toBe(true);
+    const text = resultText(res);
+    expect(text).toContain('This operation was aborted');
+    expect(text).toContain("appears in the user's Files");
+    expect(text).toContain(DO_NOT_RETRY);
+    expect(text).not.toMatch(/try again|retry|Try a shorter text/i);
+  });
+
+  it("a 504 passes on the route's still-generating message and says not to call again", async () => {
+    const transport = routed({ generateSoundEffect: () => json(504, { error: STILL_GENERATING, jobId: JOB }) });
+    const res = await call(transport, 'generate_sound_effect', { text: 'rain' });
+    expect(res.isError).toBe(true);
+    const text = resultText(res);
+    expect(text.startsWith(STILL_GENERATING)).toBe(true);
+    expect(text).toContain(DO_NOT_RETRY);
+    expect(text).not.toContain('Try a shorter text');
+  });
+
+  it('a 504 with a message (a clip Files never gets) includes it and says not to call again', async () => {
+    const UNDELIVERABLE =
+      'The clip was already being generated and may still be billed, but it cannot be saved to your Files. ' +
+      'Retrying generates and bills another clip.';
+    const transport = routed({
+      synthesizeSpeech: () =>
+        json(504, { error: 'Speech generation took too long', message: UNDELIVERABLE, jobId: JOB }),
+    });
+    const text = resultText(await call(transport, 'text_to_speech', { text: 'hi' }));
+    expect(text).toBe(`Speech generation took too long. ${UNDELIVERABLE} ${DO_NOT_RETRY}`);
+  });
+
+  it('a 504 with no job id (cancelled before it ran) says it was not billed', async () => {
+    const transport = routed({
+      synthesizeSpeech: () => json(504, { error: 'Speech generation took too long', errorCode: 'request_timeout' }),
+    });
+    const text = resultText(await call(transport, 'text_to_speech', { text: 'hi' }));
+    expect(text).toBe(
+      'Speech generation took too long. It was cancelled before it ran and is not billed; a shorter text finishes sooner.'
+    );
+  });
+
+  it("a gateway's 504 with no JSON body is treated as still running", async () => {
+    const transport = mockTransport(async () => ({ status: 504, headers: {} }));
+    const text = resultText(await call(transport, 'generate_sound_effect', { text: 'rain' }));
+    expect(text).toContain('Generating the sound effect outlasted the request.');
+    expect(text).toContain(DO_NOT_RETRY);
   });
 
   it('maps credit refusals', async () => {
