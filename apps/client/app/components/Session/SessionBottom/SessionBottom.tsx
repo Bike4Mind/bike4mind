@@ -424,9 +424,18 @@ const SessionBottom = forwardRef<HTMLDivElement, Props>(({ enableFileAttachments
       t,
       handleSendClick,
       onBlocked: logBlockedSend,
-      sendIntoCall: () => sendComposerTextIntoCall(useChatInput.getState().chatInputValue, () => setChatInputValue('')),
+      sendIntoCall: () =>
+        sendComposerTextIntoCall(useChatInput.getState().chatInputValue, () => setChatInputValue(''), currentSessionId),
     });
-  }, [sendBlockedReason, shouldToastBlockedSend, t, handleSendClick, logBlockedSend, setChatInputValue]);
+  }, [
+    sendBlockedReason,
+    shouldToastBlockedSend,
+    t,
+    handleSendClick,
+    logBlockedSend,
+    setChatInputValue,
+    currentSessionId,
+  ]);
 
   // Expose handleSendClick for programmatic use (e.g., InteractiveChessBoard, reply-choice
   // buttons); resolves false when the send was refused before dispatch so a caller can undo

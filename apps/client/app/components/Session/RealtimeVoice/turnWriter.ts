@@ -13,7 +13,7 @@ export function createTurnWriter(save: SaveTurn) {
 
   const run = (turn: VoiceTurn): Promise<void> => {
     const done = save(turn)
-      .catch(() => {})
+      .catch((err: unknown) => console.warn('Could not save a voice call turn', { turnId: turn.id, err }))
       .then(() => {
         const queued = next.get(turn.id);
         next.delete(turn.id);

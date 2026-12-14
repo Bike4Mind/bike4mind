@@ -319,6 +319,48 @@ describe('useRealtimeVoiceStore', () => {
     expect(postsTo(activityUrl('nb-1'))).toHaveLength(beats);
   });
 
+  it('keeps one beat and one time limit through a reconnect, and stops both on hang-up', async () => {
+    vi.useFakeTimers();
+    await store.getState().start('nb-1');
+    callbacks().onConnect({ conversationId: 'conv-1' });
+    await vi.advanceTimersByTimeAsync(10_000);
+    callbacks().onConnect({ conversationId: 'conv-1' });
+
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(postsTo(activityUrl('nb-1'))).toHaveLength(2);
+
+    store.getState().end();
+    const beats = postsTo(activityUrl('nb-1')).length;
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(postsTo(activityUrl('nb-1'))).toHaveLength(beats);
+  });
+
+  it('knows which notebook the call writes to', async () => {
+    await store.getState().start('nb-1');
+    expect(store.getState().callSessionId).toBe('nb-1');
+  });
+
+  it('settles the hold with a request that outlives the page when the tab closes mid-call', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('{}'));
+    const added = vi.spyOn(window, 'addEventListener');
+    const removed = vi.spyOn(window, 'removeEventListener');
+    await store.getState().start('nb-1');
+    callbacks().onConnect({ conversationId: 'conv-1' });
+    const onPageHide = added.mock.calls.find(([type]) => type === 'pagehide')?.[1] as EventListener;
+
+    onPageHide(new Event('pagehide'));
+
+    expect(fetchSpy).toHaveBeenCalledWith(
+      '/api/voice/v2/sessions/nb-1/end',
+      expect.objectContaining({ method: 'POST', keepalive: true })
+    );
+    store.getState().end();
+    expect(removed).toHaveBeenCalledWith('pagehide', onPageHide);
+    fetchSpy.mockRestore();
+    added.mockRestore();
+    removed.mockRestore();
+  });
+
   it('sends no notebook for a later call from outside one and reports which notebook the server resolved', async () => {
     const first = vi.fn();
     await store.getState().start(undefined, { onSessionResolved: first });

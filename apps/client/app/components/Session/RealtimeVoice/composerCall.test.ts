@@ -84,6 +84,16 @@ describe('sendComposerTextIntoCall', () => {
     expect(onSent).toHaveBeenCalledTimes(1);
   });
 
+  it("leaves the send to chat in a notebook other than the call's", () => {
+    useRealtimeVoiceStore.setState({ phase: 'connected', callSessionId: 'nb-a' });
+    const onSent = vi.fn();
+    expect(sendComposerTextIntoCall('hello', onSent, 'nb-b')).toBe(false);
+    expect(sendText).not.toHaveBeenCalled();
+
+    expect(sendComposerTextIntoCall('hello', onSent, 'nb-a')).toBe(true);
+    expect(sendText).toHaveBeenCalledWith('hello');
+  });
+
   it('falls through to chat when the call refuses the text', () => {
     useRealtimeVoiceStore.setState({ phase: 'connected' });
     sendText.mockReturnValue(false);

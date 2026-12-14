@@ -5,7 +5,7 @@ import axios from 'axios';
 import { api } from '@client/app/contexts/ApiContext';
 import { MAX_SESSION_SECONDS } from '@bike4mind/server-utils/voice/voiceSessionLimits';
 import { muteAgentAudioElements, stopMutingLateAgentAudio } from './agentAudio';
-import { holdsSettled, settleHold, startActivityBeats } from './callHold';
+import { holdsSettled, settleHold, settleHoldAsPageCloses, startActivityBeats } from './callHold';
 import { playEndCue, playReadyCue, primeCallCues, releaseCallCues } from './callCues';
 import { createCallTranscript, type CallTranscript } from './callTranscript';
 import { beginConnectProbe, endConnectProbe, markConnectStep, markSessionRequest } from './connectProbe';
@@ -48,6 +48,8 @@ interface RealtimeCallState {
   callStartVoiceId: string | null;
   /** The voice the call speaks with: set when the caller moves the call and when the agent is heard in another. */
   callVoiceId: string | null;
+  /** The notebook the call writes to; known once the call has been provisioned. */
+  callSessionId: string | null;
   /** When the call went live; kept after a drop so the time it lasted can still be shown. */
   connectedAt: number | null;
   /** A live call was cut off by an error, as opposed to one that never got going. */
@@ -99,6 +101,7 @@ const NO_CALL = {
   agentMuted: false,
   callStartVoiceId: null,
   callVoiceId: null,
+  callSessionId: null,
   connectedAt: null,
   dropped: false,
   droppedSessionId: null,
@@ -186,7 +189,13 @@ function hangUp(): void {
   void ended?.endSession().catch(() => {});
   const sessionId = liveSessionId;
   liveSessionId = null;
+  window.removeEventListener('pagehide', settleOnPageHide);
   settleHold(sessionId);
+}
+
+// Closing or reloading the tab runs no hang-up, so the hold is settled as the page goes.
+function settleOnPageHide(): void {
+  settleHoldAsPageCloses(liveSessionId);
 }
 
 function formatStartError(err: unknown): string {
@@ -258,8 +267,10 @@ export const useRealtimeVoiceStore = create<RealtimeVoiceState>((set, get) => ({
       liveVoiceLabels: boot.liveVoiceLabels ?? [],
       callStartVoiceId: null,
       callVoiceId: null,
+      callSessionId: boot.sessionId,
     });
     voiceReminders = 0;
+    window.addEventListener('pagehide', settleOnPageHide);
 
     try {
       const started = await Conversation.startSession({
@@ -274,9 +285,10 @@ export const useRealtimeVoiceStore = create<RealtimeVoiceState>((set, get) => ({
           markConnectStep('connected');
           // Read only now: the browser files a request's timing a while after its response is handled.
           markSessionRequest('/api/voice/realtime/sessions');
-          stopBeats = startActivityBeats(boot.sessionId, endConnectProbe());
+          // The SDK connects again after a network blip; the call keeps its first beats and time limit.
+          stopBeats ??= startActivityBeats(boot.sessionId, endConnectProbe());
           // The hold covers a call this long and no longer.
-          capTimer = setTimeout(() => get().end(), MAX_SESSION_SECONDS * 1000);
+          capTimer ??= setTimeout(() => get().end(), MAX_SESSION_SECONDS * 1000);
           // Last, so a sound that fails to play cannot cut the connect handling short.
           playReadyCue();
         },

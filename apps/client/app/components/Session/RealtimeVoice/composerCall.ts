@@ -14,12 +14,13 @@ export function getInCallPlaceholder(kind: CallBarKind | null): string | null {
 
 /**
  * Offers composer text to the call. True means the call owns the send: it went in, or the field
- * was empty, or the call is still connecting and the text waits in the field. False (no call)
- * leaves it to the normal chat send.
+ * was empty, or the call is still connecting and the text waits in the field. False (no call, or
+ * a composer on a notebook other than the call's) leaves it to the normal chat send.
  */
-export function sendComposerTextIntoCall(text: string, onSent: () => void): boolean {
+export function sendComposerTextIntoCall(text: string, onSent: () => void, fromSessionId?: string | null): boolean {
   const voice = useRealtimeVoiceStore.getState();
   if (!isRealtimeCallActive(voice.phase)) return false;
+  if (fromSessionId && voice.callSessionId && fromSessionId !== voice.callSessionId) return false;
   if (voice.phase !== 'connected' || !text.trim()) return true;
   if (!voice.sendText(text)) return false;
   onSent();
