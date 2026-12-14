@@ -26,7 +26,7 @@ const ClientDiagnosticsCard = ({ diagnostics }: { diagnostics?: FeedbackDiagnost
 
   return (
     <SectionCard title="Client diagnostics" body="custom" data-testid="feedback-detail-diagnostics">
-      <Stack gap={0.75}>
+      <Stack gap={0.75} sx={{ px: 2, pb: 2 }}>
         {newestFirst.map((entry, index) => (
           <Stack key={`${entry.at}-${index}`} data-testid="feedback-detail-diagnostic-entry">
             <Typography level="body-xs" sx={{ color: 'admin.inkMuted' }}>
