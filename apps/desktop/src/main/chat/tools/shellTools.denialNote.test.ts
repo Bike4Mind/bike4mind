@@ -65,6 +65,8 @@ describe.skipIf(process.platform === 'win32')('what a sandboxed bash_execute rep
       const withReport = {
         ...context,
         shellSandbox: true,
+        // Auto keeps an `unsandboxed: true` call on the sandbox-first path (shellTools.ts `leavesSandbox`),
+        // and only that path records the `full` plan the run reads to report `unsandboxedRequested`.
         approvalMode: 'auto' as const,
         reportSandboxRun: (report: unknown) => reports.push(report),
       };
