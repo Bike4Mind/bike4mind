@@ -1,6 +1,6 @@
 import http from 'node:http';
 import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { commandEnv } from './commandLaunch';
@@ -152,6 +152,25 @@ describe('proxiedRunFallback', () => {
     expect(
       proxiedRunFallback(evidence({ timedOut: true }, { connections: [{ host: 'x', decision: 'refused-host' }] }))
     ).toBeNull();
+  });
+
+  it('falls back for an install that exits 0 when any host was refused or a write that matters was denied', () => {
+    const refused = { host: 'nodejs.org', decision: 'refused-host' as const };
+    const install = { install: true };
+    expect(proxiedRunFallback(evidence({ exitCode: 0 }, { ...install, connections: [...allowed, refused] }))).toBe(
+      'refused'
+    );
+    const denied = [{ operation: 'file-write-create', target: '/Users/u/Library/Caches/ms-playwright/x' }];
+    expect(proxiedRunFallback(evidence({ exitCode: 0 }, { ...install, denials: denied }))).toBe('sandbox-denied');
+    const harmless = [{ operation: 'file-write-create', target: `${homedir()}/.local/state/pnpm/x` }];
+    expect(proxiedRunFallback(evidence({ exitCode: 0 }, { ...install, denials: harmless }))).toBeNull();
+    expect(proxiedRunFallback(evidence({ exitCode: 0 }, { ...install, denials: null }))).toBeNull();
+    // pnpm copies when the sandbox refuses its hard links from the store, and the install is whole.
+    const link = [{ operation: 'forbidden-link-priv<network*>', target: '/Users/u/Library/pnpm/store/v10/f /p/x' }];
+    expect(proxiedRunFallback(evidence({ exitCode: 0 }, { ...install, denials: link }))).toBeNull();
+    expect(proxiedRunFallback(evidence({ exitCode: 0 }, install))).toBeNull();
+    // A timeout is still kept, so the wait is never doubled.
+    expect(proxiedRunFallback(evidence({ timedOut: true }, { ...install, connections: [refused] }))).toBeNull();
   });
 
   it('falls back for a success only when the proxy refused everything it tried', () => {

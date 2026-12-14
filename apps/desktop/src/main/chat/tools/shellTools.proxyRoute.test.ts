@@ -32,6 +32,11 @@ const host = vi.hoisted(() => ({
   proxied: 'echo proxied-run',
   planned: 'echo planned-run',
   denials: null as SandboxDenial[] | null,
+  /** What `installLaunch` gives an install run; null makes it fall back. */
+  install: { folders: ['/caches/npm', '/caches/pnpm'], env: { npm_config_cache: '/caches/npm' } } as {
+    folders: string[];
+    env: Record<string, string>;
+  } | null,
 }));
 
 vi.mock('./commandLaunch', async importOriginal => {
@@ -68,6 +73,11 @@ vi.mock('./sandbox', async importOriginal => ({
 vi.mock('./sandboxDenials', async importOriginal => ({
   ...(await importOriginal<typeof import('./sandboxDenials')>()),
   watchDenials: vi.fn(async () => ({ finish: async () => host.denials, release: () => undefined })),
+}));
+// Desktop's real cache folders are never created by a test.
+vi.mock('./sandboxInstalls', async importOriginal => ({
+  ...(await importOriginal<typeof import('./sandboxInstalls')>()),
+  installLaunch: vi.fn(async () => host.install),
 }));
 vi.mock('./userPath', async importOriginal => ({
   ...(await importOriginal<typeof import('./userPath')>()),
@@ -179,6 +189,7 @@ beforeEach(() => {
   host.proxied = 'echo proxied-run';
   host.planned = 'echo planned-run';
   host.denials = null;
+  host.install = { folders: ['/caches/npm', '/caches/pnpm'], env: { npm_config_cache: '/caches/npm' } };
 });
 
 describe.skipIf(process.platform === 'win32')('bash_execute on the sandbox proxy route', () => {
@@ -376,7 +387,10 @@ describe.skipIf(process.platform === 'win32')('bash_execute on the sandbox proxy
     it.each([
       ['gh pr list', 'gh-credentials'],
       ['git ls-remote git@github.com:o/r.git', 'gh-credentials'],
-      ['pnpm install', 'store-outside-roots'],
+      ['yarn add zod', 'store-outside-roots'],
+      ['npm i -g tsx', 'global-install'],
+      ['npm_config_cache=/x npm ci', 'store-unsafe'],
+      ['pnpm install --store-dir /x', 'store-unsafe'],
     ] as const)('%s keeps the routing it has on main, logged as deferred (%s)', async (command, reason) => {
       const on = await shellApproval('bash_execute', { command }, contextFor());
       const main = await shellApproval('bash_execute', { command }, contextFor({ sandboxNetwork: undefined }));
@@ -392,6 +406,69 @@ describe.skipIf(process.platform === 'win32')('bash_execute on the sandbox proxy
       expect(launches()).toEqual([{ sandboxed: false, guarded: true }]);
       expect(result).toContain('net=none cred=0');
       expect(reports).toEqual([]);
+    });
+
+    it("runs npx inside with Desktop's caches and logs what it could write", async () => {
+      network.setConnections([{ host: 'registry.npmjs.org', decision: 'allowed' }]);
+
+      const prompt = await shellApproval('bash_execute', { command: 'npx tsx x.ts' }, contextFor());
+      expect(prompt.sandboxRoute).toBe('proxy');
+      const result = await approveAndRun('npx tsx x.ts');
+
+      expect(launches()).toEqual([expect.objectContaining({ sandboxed: true, install: host.install })]);
+      expect(result).toContain('proxied-run');
+      expect(reports).toEqual([
+        {
+          networkHosts: [{ host: 'registry.npmjs.org', allowed: true }],
+          install: { proxyWrites: ['/caches/npm', '/caches/pnpm'], sessionCode: false },
+        },
+      ]);
+    });
+
+    it('re-runs outside an install that exits 0 after a refused postinstall download, with one result', async () => {
+      network.setConnections([
+        { host: 'registry.npmjs.org', decision: 'allowed' },
+        { host: 'nodejs.org', decision: 'refused-host' },
+      ]);
+
+      const result = await approveAndRun('npm ci');
+
+      expect(launches()).toEqual([
+        expect.objectContaining({ sandboxed: true, install: host.install }),
+        { sandboxed: false, guarded: true },
+      ]);
+      expect(result).toContain('planned-run');
+      expect(result).not.toContain('unsandboxed');
+      expect(reports).toEqual([
+        expect.objectContaining({
+          networkHosts: [
+            { host: 'registry.npmjs.org', allowed: true },
+            { host: 'nodejs.org', allowed: false },
+          ],
+          fallback: 'refused',
+        }),
+      ]);
+    });
+
+    it('re-runs outside an install that exits 0 after a write the sandbox denied', async () => {
+      network.setConnections([{ host: 'registry.npmjs.org', decision: 'allowed' }]);
+      host.denials = [{ operation: 'file-write-create', target: '/Users/u/.zshrc' }];
+
+      const result = await approveAndRun('npm ci');
+
+      expect(result).toContain('planned-run');
+      expect(reports).toEqual([expect.objectContaining({ fallback: 'sandbox-denied' })]);
+    });
+
+    it('runs the install as planned when its folders cannot be granted at launch', async () => {
+      host.install = null;
+
+      const result = await approveAndRun('npm ci');
+
+      expect(launches()).toEqual([{ sandboxed: false, guarded: true }]);
+      expect(result).toContain('planned-run');
+      expect(reports).toEqual([expect.objectContaining({ networkHosts: [], fallback: 'launch-failed' })]);
+      expect(network.released).toHaveBeenCalled();
     });
 
     it('proxies an install whose store resolves inside the roots', async () => {

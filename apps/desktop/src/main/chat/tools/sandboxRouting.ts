@@ -4,6 +4,7 @@ import { wslLocation } from '../../wsl/wslPath';
 import { isWithin } from './paths';
 import { sandboxAvailable } from './sandbox';
 import type { SandboxDenial } from './sandboxDenials';
+import type { InstallDecision, InstallDeferral, NpmFamilyPart } from './sandboxInstalls';
 import { scanNotFullyRead, type ShellScan } from './shellScan';
 import type { ToolContext } from './types';
 
@@ -466,9 +467,10 @@ export function namesGhAuth(scan: ShellScan): boolean {
  * running twice. `gh-credentials`: gh is signed in through the keychain, which the full profile cannot read, so a
  * call that needs the GitHub login waits until the app can hand it `GH_TOKEN`; `gh auth` always does, since it
  * manages the keychain login itself. `store-outside-roots`: a package install writes to a store the profile does
- * not let it.
+ * not let it. `store-unsafe` and `global-install`: an npm-family install that cannot run inside (sandboxInstalls.ts
+ * `installDecision`). Append-only: the approval log records these.
  */
-export type ProxyDeferral = 'gh-credentials' | 'store-outside-roots';
+export type ProxyDeferral = 'gh-credentials' | 'store-outside-roots' | InstallDeferral;
 
 /**
  * Package managers' subcommands that fill a store or install target outside the project: `''` is the bare command
@@ -574,23 +576,43 @@ function storeManager(rawProgram: string, rawArgs: readonly string[]): string | 
   return subcommands.has(first) || (second !== undefined && subcommands.has(`${first} ${second}`)) ? program : null;
 }
 
+/** Managers whose installs and one-off runs may run inside (design 4.10). */
+const NPM_FAMILY = new Set(['npm', 'pnpm']);
+
+/** The npm-family install and one-off run parts of a call (`npx`, `pnpm dlx` and the rest), for `installDecision`. */
+export function npmFamilyParts(scan: ShellScan): NpmFamilyPart[] {
+  return scan.commands.flatMap(entry => {
+    const part = programOf(entry.text);
+    const manager = part ? storeManager(part.program, part.args) : null;
+    return part && manager && NPM_FAMILY.has(manager)
+      ? [{ manager: manager as NpmFamilyPart['manager'], args: part.args }]
+      : [];
+  });
+}
+
 /**
  * The reason a call `networkNeed` finds proxyable stays outside for now, or null. Errs towards deferring: a store
  * path it cannot see inside the roots (a store set only in a shell profile, a project `.npmrc`) counts as outside.
+ * With `installs` (sandboxInstalls.ts `installDecision` for this call), npm-family parts follow that decision
+ * instead; without it they defer as every other manager does.
  */
 export function proxyDeferral(
   scan: ShellScan,
   roots: readonly string[],
-  login: { github: boolean } = { github: false },
+  options: { github: boolean; installs?: InstallDecision | null } = { github: false },
   env: NodeJS.ProcessEnv = process.env,
   home = homedir()
 ): ProxyDeferral | null {
   const parts = scan.commands.map(entry => programOf(entry.text)).filter(part => part !== null);
   if (namesGhAuth(scan)) return 'gh-credentials';
-  if (!login.github && githubLoginUse(scan) === 'required') return 'gh-credentials';
+  if (!options.github && githubLoginUse(scan) === 'required') return 'gh-credentials';
   for (const { program, args } of parts) {
     const manager = storeManager(program, args);
     if (!manager) continue;
+    if (NPM_FAMILY.has(manager) && options.installs) {
+      if (options.installs.kind === 'deferred') return options.installs.reason;
+      continue;
+    }
     const stores = packageStorePaths(manager, env, home);
     const inside = (store: string | undefined) => store !== undefined && roots.some(root => isWithin(root, store));
     if (!stores.every(inside)) return 'store-outside-roots';
@@ -901,8 +923,12 @@ export function takeSandboxPlan(key: PlanKey): SandboxPlan {
   return planned;
 }
 
-/** What approval decided for a proxied run: `github` when the run gets the GitHub login (`githubLoginUse`). */
-export type ProxyRoute = { github: boolean };
+/**
+ * What approval decided for a proxied run: `github` when the run gets the GitHub login (`githubLoginUse`); `install`
+ * for an npm-family install (design 4.10): the pnpm stores it may write, whether it has a pnpm part, and whether the
+ * call runs session code.
+ */
+export type ProxyRoute = { github: boolean; install?: { stores: string[]; pnpm: boolean; sessionCode: boolean } };
 
 /**
  * Marks an approved call whose network parts are all proxyable, approved while the `sandboxNetwork` preference was
