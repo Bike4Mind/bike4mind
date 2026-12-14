@@ -67,7 +67,7 @@ describe('orchestration suite v1', () => {
 
   it('changes the suite revision when the delegation brief or the worker task types change', () => {
     const reworded = {
-      brief: (task: OrchestrationTask) => `${delegationBrief(task)} `,
+      brief: (task: OrchestrationTask, maxWorkers: number) => `${delegationBrief(task, maxWorkers)} `,
       workerTaskTypes: WORKER_TASK_TYPES,
     };
     expect(computeSuiteRevision(tasks, ACCEPTANCE_CHECKS, reworded)).not.toBe(ORCHESTRATION_SUITE_V1.suiteRevision);
@@ -80,11 +80,19 @@ describe('orchestration suite v1', () => {
   it('delegates every task type but direct-small, naming role implementation and embedding the contract', () => {
     expect([...WORKER_TASK_TYPES].sort()).toEqual(ORCHESTRATION_TASK_TYPES.filter(t => t !== 'direct-small').sort());
     for (const task of tasks.filter(candidate => WORKER_TASK_TYPES.has(candidate.type))) {
-      const brief = delegationBrief(task);
+      const brief = delegationBrief(task, 2);
       expect(brief).toContain('session_spawn');
       expect(brief).toContain('role "implementation"');
       expect(brief).toContain(JSON.stringify(task.contract));
     }
+  });
+
+  it('offers one agent per output file, each owning only its file, only when more than one worker fits', () => {
+    const parallel = tasks.find(task => task.type === 'parallel-separate-files')!;
+    expect(delegationBrief(parallel, 2)).toContain('ownedChanges set to only its own file');
+    expect(delegationBrief(parallel, 1)).not.toContain('one agent per output file');
+    const single = { brief: (task: OrchestrationTask) => delegationBrief(task, 1), workerTaskTypes: WORKER_TASK_TYPES };
+    expect(computeSuiteRevision(tasks, ACCEPTANCE_CHECKS, single)).not.toBe(ORCHESTRATION_SUITE_V1.suiteRevision);
   });
 });
 

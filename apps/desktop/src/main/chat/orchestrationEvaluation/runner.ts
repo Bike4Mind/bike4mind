@@ -262,6 +262,8 @@ export async function runOrchestrationEvaluation(
         };
     if (state.suiteRevision !== suiteRevision || JSON.stringify(state.config) !== JSON.stringify(config))
       throw new Error('Evaluation checkpoint configuration changed.');
+    // A fresh checkpoint is a new run: its caps and results must not count an earlier run's ledger rows.
+    if (!stored) budget.startNewRun();
     const cells = evaluationCells(settings, tasks);
     const requestShare = Math.floor(EVALUATION_LIMITS.requests / cells.length);
     if (requestShare < 1) throw new Error('The run has more cells than the request cap allows; lower the repeats.');
@@ -527,7 +529,10 @@ export async function runOrchestrationEvaluation(
             await store.setRolePolicy(policy);
             await service.setSessionOrchestrate(parentId, true);
           }
-          const delegation = policy !== null && WORKER_TASK_TYPES.has(task.type) ? `\n\n${delegationBrief(task)}` : '';
+          const delegation =
+            policy !== null && WORKER_TASK_TYPES.has(task.type)
+              ? `\n\n${delegationBrief(task, settings.maxWorkers)}`
+              : '';
           const brief = `${task.prompt}\n\nAcceptance criteria:\n${task.contract.acceptanceCriteria.map(item => `- ${item}`).join('\n')}${delegation}`;
           for (let turn = 0; ; turn++) {
             const sent = await service.send(
@@ -566,8 +571,10 @@ export async function runOrchestrationEvaluation(
         // A cell that stopped mid-send never reached settle, so its spawns are counted here.
         await scanChildren();
         const parentMessages = parentId ? ((await store.get(parentId))?.messages ?? []) : [];
+        const harnessLimited = budget.budgetRefusals > refusalsBefore;
+        // A cell the harness stopped records that stop, not a delegation failure.
         const dispatch = dispatchFailures({
-          delegated: policy !== null && WORKER_TASK_TYPES.has(task.type),
+          delegated: policy !== null && WORKER_TASK_TYPES.has(task.type) && !thrown && !harnessLimited,
           workers: children.size,
           structuredWorkers: structured.size,
           spawnRefused: parentMessages.some(message =>
@@ -582,7 +589,6 @@ export async function runOrchestrationEvaluation(
               : null,
         });
         if (dispatch.length) accepted = false;
-        const harnessLimited = budget.budgetRefusals > refusalsBefore;
         if (harnessLimited) {
           budgetStops += budget.budgetRefusals - refusalsBefore;
           failures = [...failures, 'The evaluation budget refused a request for this cell.'];

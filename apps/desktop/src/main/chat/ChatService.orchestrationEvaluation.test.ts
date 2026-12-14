@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
@@ -30,7 +30,6 @@ const worker = {
   pricing: { 200_000: { input: 0.000001, output: 0.000004 } },
 };
 const premium = { ...worker, id: ChatModels.CLAUDE_5_5_OPUS, name: 'Premium fixture', backend: 'anthropic' };
-const runId = randomUUID();
 const DELEGATION_MARKER = 'do not create or edit the fixture files yourself';
 const frame = (value: unknown) => `data: ${typeof value === 'string' ? value : JSON.stringify(value)}\n\n`;
 
@@ -104,6 +103,8 @@ function scriptedServer(cells: readonly Cell[], options: ServerOptions = {}) {
   const late = new Set<string>();
   const wrote = new Set<string>();
   const spawned = new Set<string>();
+  // One server run per scripted server, as a real server mints one per root identity.
+  const serverRunId = randomUUID();
   const limits = {
     version: 1,
     maxProviderUsd: EVALUATION_LIMITS.usd,
@@ -134,7 +135,7 @@ function scriptedServer(cells: readonly Cell[], options: ServerOptions = {}) {
     get: vi.fn(async () => ({ data: snapshot() })),
     post: vi.fn(async (url: string, body: Wire) => {
       if (url === '/api/v1/completion-runs')
-        return { data: { runId, createdAt: new Date().toISOString(), evaluation: snapshot() } };
+        return { data: { runId: serverRunId, createdAt: new Date().toISOString(), evaluation: snapshot() } };
       completions.push(body);
       receipts.push(receipt(body.evaluation.requestId, body.model));
       const text = JSON.stringify(body.messages);
@@ -493,6 +494,40 @@ describe('orchestration evaluation on scripted responses', () => {
     expect(report.cells[0].costPerAcceptedUsd).toBeNull();
   }, 120_000);
 
+  it('reruns with the checkpoint moved aside on a fresh run that counts none of the earlier run', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'b4m-orchestration-scenario-'));
+    roots.push(root);
+    const config = evaluationConfigSchema.parse({
+      version: 1,
+      suite: 'orchestration',
+      orchestration: {
+        premiumModelId: premium.id,
+        workerModelId: worker.id,
+        orchestrationArms: ['B'],
+        temperatures: ['cold'],
+        spendCapUsd: EVALUATION_LIMITS.usd,
+        maxWorkers: 1,
+      },
+    });
+    const cells = evaluationCells(config.orchestration!, ORCHESTRATION_SUITE_V1.tasks);
+    const results = join(root, 'results-orchestration.json');
+    const read = async () => {
+      const saved = JSON.parse(await readFile(results, 'utf8'));
+      expect(saved.status).toBe('complete');
+      return orchestrationResultSchema.parse(saved.results[0]);
+    };
+    await runOrchestrationEvaluation(scriptedServer(cells, { obeyBrief: true }).auth, root, config, { quietMs: 50 });
+    const first = await read();
+    expect(first.attempts.length).toBeGreaterThan(0);
+    await rename(join(root, 'checkpoint-orchestration.json'), join(root, 'checkpoint-orchestration.earlier.json'));
+    await rename(results, join(root, 'results-orchestration.earlier.json'));
+    const rerun = scriptedServer(cells, { obeyBrief: true });
+    await runOrchestrationEvaluation(rerun.auth, root, config, { quietMs: 50 });
+    const second = await read();
+    expect(second.attempts).toHaveLength(first.attempts.length);
+    expect(second.outcomes.map(outcome => outcome.accepted)).toEqual(first.outcomes.map(outcome => outcome.accepted));
+  }, 120_000);
+
   it('keeps the attempts a stopped cell paid for, through the stop and a crash resume', async () => {
     const root = await mkdtemp(join(tmpdir(), 'b4m-orchestration-scenario-'));
     roots.push(root);
@@ -535,12 +570,11 @@ describe('orchestration evaluation on scripted responses', () => {
     const paid = stoppedResult.attempts.filter(attempt => attempt.task === target.id);
     expect(paid.length).toBeGreaterThan(0);
     expect(paid.every(attempt => attempt.role === 'parent' && attempt.providerUsd !== null)).toBe(true);
-    // The parent writes for itself here, so a worker task also names the missing dispatch.
-    const noWorker = WORKER_TASK_TYPES.has(target.type) ? ['worker-dispatch:no-worker'] : [];
+    // The stop is the cell's failure; it is not also counted as a missed dispatch.
     expect(stoppedResult.outcomes.at(-1)).toMatchObject({
       task: target.id,
       accepted: false,
-      failures: ['The cell stopped: Fixture send failed.', ...noWorker],
+      failures: ['The cell stopped: Fixture send failed.'],
     });
 
     // A crash after the paid turn: the checkpoint still marks the cell in flight and holds none of its rows.

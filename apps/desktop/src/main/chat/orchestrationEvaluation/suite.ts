@@ -52,12 +52,15 @@ export const WORKER_DISPATCH_PREFIX = 'worker-dispatch:';
  * parent, which may write, does the work itself and no worker model is ever measured. Must stay
  * deterministic: a warm cell reuses its cold sibling's prompt prefix.
  */
-export function delegationBrief(task: OrchestrationTask): string {
+export function delegationBrief(task: OrchestrationTask, maxWorkers: number): string {
   return [
     'Delegate this task: do not create or edit the fixture files yourself.',
     `Start an implementation agent with session_spawn, passing role "implementation" and this contract: ${JSON.stringify(task.contract)}`,
-    ...(task.type === 'parallel-separate-files'
-      ? ['The output files are independent, so you may start one agent per output file, each owning only its file.']
+    // With one worker slot a second spawn is refused, so the per-file split is offered only when it fits.
+    ...(task.type === 'parallel-separate-files' && maxWorkers > 1
+      ? [
+          'The output files are independent, so you may instead start one agent per output file: give each this contract with ownedChanges set to only its own file.',
+        ]
       : []),
     'When the agents finish, read the files they wrote and use task_assess to accept or revise the task.',
   ].join('\n');
@@ -207,7 +210,10 @@ export const sha256Canonical = (value: unknown): string =>
 export function computeSuiteRevision(
   tasks: readonly OrchestrationTask[],
   checks: Readonly<Record<string, AcceptanceCheck>> = ACCEPTANCE_CHECKS,
-  delegation: { brief: (task: OrchestrationTask) => string; workerTaskTypes: ReadonlySet<string> } = {
+  delegation: {
+    brief: (task: OrchestrationTask, maxWorkers: number) => string;
+    workerTaskTypes: ReadonlySet<string>;
+  } = {
     brief: delegationBrief,
     workerTaskTypes: WORKER_TASK_TYPES,
   }
@@ -218,7 +224,10 @@ export function computeSuiteRevision(
     helpers: Object.fromEntries(Object.entries(CHECK_HELPERS).map(([name, helper]) => [name, String(helper)])),
     delegation: {
       briefs: Object.fromEntries(
-        tasks.filter(task => delegation.workerTaskTypes.has(task.type)).map(task => [task.id, delegation.brief(task)])
+        tasks
+          .filter(task => delegation.workerTaskTypes.has(task.type))
+          // Both variants: the brief differs between one worker slot and several.
+          .map(task => [task.id, [delegation.brief(task, 1), delegation.brief(task, 2)]])
       ),
     },
     tools: ORCHESTRATION_TOOL_ACCESS,
