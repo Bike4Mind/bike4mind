@@ -99,7 +99,7 @@ type NavItem = {
 };
 
 /**
- * Primary sidebar navigation - a vertical icon list (New Chat, Files Manager, Agents, Projects,
+ * Primary sidebar navigation - a vertical icon list (New Chat, Files Manager, Live Artifacts, Projects,
  * contributed workspaces, Tavern). Workspaces and Tavern keep the same entitlement gating as the footer menu, and
  * Agents follows the `enableAgents` flag. The active row is highlighted by route (Files Manager
  * by the file-browser drawer's open state, since it isn't a route). Past MAX_NAV_ROWS rows, the
@@ -314,27 +314,23 @@ const SidenavNav = ({ section = 'all' }: { section?: 'pinned' | 'scroll' | 'all'
         },
       };
     }),
-    ...(isAgentsEnabled
-      ? [
-          {
-            key: 'agents',
-            priority: 0,
-            label: t('agents.title'),
-            icon: (
-              <NavIcon>
-                <SmartToyOutlinedIcon sx={{ fontSize: '18px' }} />
-              </NavIcon>
-            ),
-            // Active only on the overall agents grid, not a specific agent screen (/agents/:id),
-            // which highlights its own row in the list below instead.
-            isActive: location.pathname === '/agents',
-            onClick: () => {
-              closeOnMobile();
-              navigate({ to: '/agents' });
-            },
-          },
-        ]
-      : []),
+    {
+      // Live Artifacts (published shares) are the product's lead-gen surface -
+      // a first-class destination instead of Profile -> Live Artifacts (3 clicks deep).
+      key: 'published',
+      priority: 0,
+      label: t('sidenav.published', 'Live Artifacts'),
+      icon: (
+        <NavIcon>
+          <PublicOutlinedIcon sx={{ fontSize: '18px' }} />
+        </NavIcon>
+      ),
+      isActive: location.pathname === '/profile' && (location.search as { tab?: string }).tab === 'published',
+      onClick: () => {
+        closeOnMobile();
+        navigate({ to: '/profile', search: { tab: 'published' } });
+      },
+    },
     {
       key: 'projects',
       priority: 3,
@@ -407,23 +403,27 @@ const SidenavNav = ({ section = 'all' }: { section?: 'pinned' | 'scroll' | 'all'
           },
         ]
       : []),
-    {
-      // Live Artifacts (published shares) are the product's lead-gen surface -
-      // a first-class destination instead of Profile -> Live Artifacts (3 clicks deep).
-      key: 'published',
-      priority: 2,
-      label: t('sidenav.published', 'Live Artifacts'),
-      icon: (
-        <NavIcon>
-          <PublicOutlinedIcon sx={{ fontSize: '18px' }} />
-        </NavIcon>
-      ),
-      isActive: location.pathname === '/profile' && (location.search as { tab?: string }).tab === 'published',
-      onClick: () => {
-        closeOnMobile();
-        navigate({ to: '/profile', search: { tab: 'published' } });
-      },
-    },
+    ...(isAgentsEnabled
+      ? [
+          {
+            key: 'agents',
+            priority: 2,
+            label: t('agents.title'),
+            icon: (
+              <NavIcon>
+                <SmartToyOutlinedIcon sx={{ fontSize: '18px' }} />
+              </NavIcon>
+            ),
+            // Active only on the overall agents grid, not a specific agent screen (/agents/:id),
+            // which highlights its own row in the list below instead.
+            isActive: location.pathname === '/agents',
+            onClick: () => {
+              closeOnMobile();
+              navigate({ to: '/agents' });
+            },
+          },
+        ]
+      : []),
     {
       // A discovery surface, so it sits in the nav rather than behind Profile -> Skills.
       key: 'skill-market',
