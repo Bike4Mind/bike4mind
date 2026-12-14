@@ -271,7 +271,8 @@ const OAuthAuthorizePage = () => {
   if (status === 'consent' && consentInfo) {
     const { clientName, clientHost, scopes, grantedScopes = [], ceilingOptions } = consentInfo;
     const newScopes = scopes.filter(s => !grantedScopes.includes(s));
-    const existingScopes = scopes.filter(s => grantedScopes.includes(s));
+    // The grant keeps every scope it already holds and the ceiling covers all of them, so show them all.
+    const existingScopes = grantedScopes;
     const isStepUp = existingScopes.length > 0;
     return (
       <Box
