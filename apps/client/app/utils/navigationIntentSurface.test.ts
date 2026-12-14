@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { NavigationIntent } from '@bike4mind/common';
+import { buildWorkspaceSurfaces, OPTI_SURFACE, type NavigableView, type NavigationIntent } from '@bike4mind/common';
+import { fixtureWorkspaceRow } from '@client/__tests__/fixtures/workspaceSurfaces';
 
-import { intentSurface, leadsIntoHiddenSurface } from './navigationIntentSurface';
+import { buildActionTargetSurfaces, intentSurface, leadsIntoHiddenSurface } from './navigationIntentSurface';
 
 // The view registry still files its family actions under OPTI_SURFACE, so the contributed workspace
 // here carries that id for the action cases to reach it.
@@ -12,11 +13,25 @@ vi.mock('@bike4mind/server-utils/premium-generated/premiumWorkspaceSurfaces.gene
   return {
     premiumWorkspaceSurfaces: buildWorkspaceSurfaces([
       fixtureWorkspaceRow({ id: OPTI_SURFACE, routePrefix: `/${OPTI_SURFACE}` }),
+      fixtureWorkspaceRow({ id: 'lab', routePrefix: '/lab' }),
     ]),
   };
 });
 
-const intent = (navigationType: string, target: string) => ({ navigationType, target }) as NavigationIntent;
+const view = (target: string, surface?: string) =>
+  ({
+    id: `${surface}.${target}`,
+    section: 'test',
+    surface,
+    navigationType: 'action',
+    target,
+    label: 'Bench',
+    description: 'An action',
+    keywords: [],
+  }) as NavigableView;
+
+const intent = (navigationType: string, target: string, surface?: string) =>
+  ({ navigationType, target, ...(surface ? { surface } : {}) }) as NavigationIntent;
 const outside = { hiddenSurfaces: ['opti'], pathname: '/notebooks/abc', hostHandlesFamilyInPlace: false };
 
 describe('intentSurface', () => {
@@ -35,10 +50,38 @@ describe('intentSurface', () => {
   });
 });
 
+describe('buildActionTargetSurfaces', () => {
+  const surfaces = buildWorkspaceSurfaces([fixtureWorkspaceRow({ id: OPTI_SURFACE, routePrefix: `/${OPTI_SURFACE}` })]);
+
+  it('maps actions that carry a registered surface', () => {
+    const route = { ...view('bench_route', 'opti'), navigationType: 'route' } as NavigableView;
+    const map = buildActionTargetSurfaces([view('bench', 'opti'), view('crater', 'moon'), route], surfaces);
+    expect([...map]).toEqual([['bench', 'opti']]);
+  });
+
+  it('lets the first view for a target claim it, surface-less or not', () => {
+    expect(buildActionTargetSurfaces([view('loose'), view('loose', 'opti')], surfaces).size).toBe(0);
+  });
+
+  it('maps nothing against an empty surface table', () => {
+    expect(buildActionTargetSurfaces([view('bench', 'opti')], buildWorkspaceSurfaces([])).size).toBe(0);
+  });
+});
+
 describe('leadsIntoHiddenSurface', () => {
   it('flags a suggestion into a hidden workspace from outside it', () => {
     expect(leadsIntoHiddenSurface(intent('route', '/opti'), outside)).toBe(true);
     expect(leadsIntoHiddenSurface(intent('action', 'scheduling'), outside)).toBe(true);
+  });
+
+  it('flags a contributed action by the surface it carries', () => {
+    expect(leadsIntoHiddenSurface(intent('action', 'bench', 'opti'), outside)).toBe(true);
+    expect(leadsIntoHiddenSurface(intent('action', 'bench', 'opti'), { ...outside, hiddenSurfaces: [] })).toBe(false);
+    expect(leadsIntoHiddenSurface(intent('action', 'bench'), outside)).toBe(false);
+  });
+
+  it('flags a contributed workspace route by its prefix', () => {
+    expect(leadsIntoHiddenSurface(intent('route', '/lab/bench'), { ...outside, hiddenSurfaces: ['lab'] })).toBe(true);
   });
 
   it('never flags an unknown action', () => {
