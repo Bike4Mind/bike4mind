@@ -75,7 +75,7 @@ describe('API reference scopes table', () => {
 describe('API reference base URL', () => {
   it('uses the given origin in place of a placeholder host', () => {
     expect(API_REFERENCE_CONTENT).toContain('served from `https://b4m.test`');
-    expect(API_REFERENCE_CONTENT).toContain('curl -i -X POST https://b4m.test/api/chat');
+    expect(API_REFERENCE_CONTENT).toContain('curl -i -N -X POST https://b4m.test/api/v1/turns');
     expect(API_REFERENCE_CONTENT).not.toContain('https://your-deployment.example.com');
   });
 });

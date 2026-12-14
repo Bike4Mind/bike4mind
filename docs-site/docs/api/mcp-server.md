@@ -25,6 +25,7 @@ A new MCP key holds `me:read`, `notebooks:read`, `files:read`, `datalake:read` a
 - **Also search your data lakes (spends credits)** (`datalake:query`), for `search_lakes`.
 - **Also use AI chat (chat turns in your notebooks; uses credits)** (`ai:chat`), for `send_message`.
 - **Also use AI generation (images, video, music and audio; uses credits)** (`ai:generate`), for `generate_image`.
+- **Also read and update your skills, and submit new Skill Market versions** (`skills:write`), for the four skill tools.
 - **Also call your functions** and **Also author your functions** (`functions:invoke`, `functions:author`), where callable functions are enabled for your organization.
 
 The key expires: the default lifetime is 180 days.
@@ -92,11 +93,13 @@ Tools are listed in alphabetical order. A key sees only the tools its scopes all
 | `generate_image`                  | `generate`       | `ai:generate`       | Generates one image from a prompt and saves it to your Files. Spends credits.                   |
 | `get_artifact`                    | `notebooks`      | `notebooks:read`    | Reads one artifact and its content, the current version or one you name.                        |
 | `get_live_artifact` | `live_artifacts` | `artifacts:publish` | Reads one of your pages: settings, open comment count, versions, files and share-link view counts. |
+| `get_skill`                       | `skills`         | `skills:write`      | Returns one of your skills as the text of its SKILL.md, ready to edit.                                   |
 | `list_artifacts`                  | `notebooks`      | `notebooks:read`    | Lists the artifacts you own, newest first, or searches them by text.                            |
 | `list_lakes`                      | `lakes`          | `datalake:read`     | Lists the data lakes your key can reach.                                                        |
 | `list_live_artifact_comments` | `live_artifacts` | `artifacts:publish` | Lists the comments on one page, or your inbox of comments across all your pages, paginated. |
 | `list_live_artifacts` | `live_artifacts` | `artifacts:publish` | Lists your published pages, paginated. |
 | `list_public_models`              | `about`          | none to list        | Lists the AI models available, paginated. A call needs a key with `me:read`, `ai:chat` or `ai:generate`.                    |
+| `list_skills`                     | `skills`         | `skills:write`      | Lists the skills you own, or an organization's that you manage, paginated.                               |
 | `manage_live_artifact_share_link` | `live_artifacts` | `artifacts:publish` | Lists, creates or revokes the no-sign-in share links of a page.                                 |
 | `publish_live_artifact`           | `live_artifacts` | `artifacts:publish` | Publishes a page, private by default, then reads it back and checks the served bytes.           |
 | `read_notebook`                   | `notebooks`      | `notebooks:read`    | Reads the turns of a notebook, newest first.                                                    |
@@ -106,8 +109,10 @@ Tools are listed in alphabetical order. A key sees only the tools its scopes all
 | `send_message`                    | `chat`           | `ai:chat`           | Sends a message to an AI model and returns its reply. Spends credits.                           |
 | `stage_live_artifact_upload`      | `live_artifacts` | `artifacts:publish` | Starts a publish for a bundle too large to send inline and returns an upload URL for each file. |
 | `stop_job`                        | `jobs`           | none                | Cancels a running job. For a confirmation, this withdraws it.                                   |
+| `submit_skill_version`            | `skills`         | `skills:write`      | Submits a skill's current content as the next version of its Skill Market listing.                       |
 | `unpublish_live_artifact`         | `live_artifacts` | `artifacts:publish` | Takes a page down. Always needs your confirmation.                                              |
 | `update_live_artifact`            | `live_artifacts` | `artifacts:publish` | Changes a page's settings, or rolls its `index.html` back to an earlier version.                |
+| `update_skill`                    | `skills`         | `skills:write`      | Replaces a skill's content with a new SKILL.md. Its Skill Market listing is not changed.                 |
 | `wait_for_job`                    | `jobs`           | none                | Waits for one or more jobs to finish and returns each one's state.                              |
 | `whats_new`                       | `about`          | none                | Lists recent release notes, newest first, paginated.                                            |
 | `whoami`                          | `account`        | none                | Shows your key's scopes, exposure ceiling and expiry, and the tools hidden from it.             |
@@ -156,6 +161,20 @@ These tools spend your credits, so a key lists them only when you opted in to `a
 
 Both wait up to `wait_seconds`, at most 25 seconds on the hosted endpoint. Work not finished by then comes back as a job: call `wait_for_job` to keep waiting or `stop_job` to stop it. For most models, an image can be cancelled only before it starts rendering.
 
+### Update a skill
+
+These tools are listed only when your key holds `skills:write`, which you choose when you create the key.
+
+1. `list_skills` finds the skill, and `get_skill` returns it as the full text of its SKILL.md.
+2. The client edits that text and sends the whole file back with `update_skill`. Frontmatter fields the new file leaves out are cleared, and a new `name` needs `allow_rename`. Supporting files are kept. The change reaches everyone the skill is shared with at once.
+3. `update_skill` does not change the skill's Skill Market listing. `submit_skill_version` submits the skill's current content as the listing's next version.
+
+Every version is safety-scanned. A clean version goes live for everyone who can see the listing. A version that needs a reviewer waits, and people who imported the skill keep the previous approved version until it is approved. Content that is already live or waiting for review is reported as up to date.
+
+`submit_skill_version` only adds versions to a listing that exists. Publish a skill's first listing from the Skills page in Bike4Mind. If someone else's version is live or waiting for review on an organization or Space listing, the tool stops and returns the conflict; resolve it on the listing in the app.
+
+Your key's [exposure ceiling](#exposure-ceiling-and-confirmation) also applies to skills. `update_skill` is refused when the skill is shared with other people, or has a Skill Market listing, whose audience is wider than the ceiling. `submit_skill_version` is refused when the listing's audience is wider than the ceiling. Nothing changes, and the tool names the key's ceiling and the audience. Make the change in Bike4Mind in the browser, or with a key whose ceiling is wide enough.
+
 ## Toolsets
 
 Tools are grouped into toolsets. A request enables the default set unless you choose others with the `toolsets` query parameter:
@@ -174,8 +193,9 @@ https://app.bike4mind.com/mcp?toolsets=about,account,live_artifacts
 | `lakes`          | `list_lakes`, `search_lakes`                                          |
 | `live_artifacts` | The nine Live Artifact tools                                          |
 | `notebooks`      | `search_notebooks`, `read_notebook`, `list_artifacts`, `get_artifact` |
+| `skills`         | `list_skills`, `get_skill`, `update_skill`, `submit_skill_version`    |
 
-Separate ids with commas or spaces. `default` enables the default set and `all` enables every toolset. The default set is all eight toolsets. `generate` and `chat` are in it, but a key lists their tools only when it holds `ai:generate` or `ai:chat`. A request without a key lists every tool. An unknown id answers `400` and names the valid ids.
+Separate ids with commas or spaces. `default` enables the default set and `all` enables every toolset. The default set is all nine toolsets. `generate`, `chat` and `skills` are in it, but a key lists their tools only when it holds `ai:generate`, `ai:chat` or `skills:write`. A request without a key lists every tool. An unknown id answers `400` and names the valid ids.
 
 ## Scopes
 
@@ -185,8 +205,9 @@ A tool is listed only when your key holds the scope it needs. The `about`, `acco
 - `notebooks:read` for the `notebooks` tools, the notebook resource and the `continue-notebook` prompt.
 - `datalake:read` for `list_lakes`, and `datalake:query` for `search_lakes`.
 - `ai:generate` for `generate_image`, and `ai:chat` for `send_message`.
+- `skills:write` for the four skill tools.
 
-An MCP key can hold only these scopes: `me:read`, `notebooks:read`, `files:read`, `datalake:read`, `datalake:query`, `artifacts:publish`, `functions:invoke`, `functions:author`, `ai:chat` and `ai:generate`. It never holds an admin scope or the ability to manage API keys.
+An MCP key can hold only these scopes: `me:read`, `notebooks:read`, `files:read`, `datalake:read`, `datalake:query`, `artifacts:publish`, `functions:invoke`, `functions:author`, `ai:chat`, `ai:generate` and `skills:write`. Beyond the scopes a new key starts with, each is held only when you tick it, as listed in [Before you connect](#before-you-connect). It never holds an admin scope or the ability to manage API keys.
 
 ## Exposure ceiling and confirmation
 
@@ -206,6 +227,19 @@ A tool never decides exposure itself. When a client asks for a page to be visibl
 4. The client calls `wait_for_job` with the job id to read the outcome. It calls `stop_job` to withdraw a confirmation you no longer want.
 
 `unpublish_live_artifact` always asks for confirmation, whatever the ceiling.
+
+### Skills and the Skill Market
+
+The ceiling also applies to skills, through the MCP tools and through the same key on the REST API. A skill action beyond it is refused, not held for confirmation: the call answers `403` with `errorCode: exposure_ceiling_exceeded`, the key's `exposure_ceiling` and the `audience` the action would reach, and nothing changes.
+
+| Action                                        | Audience it counts                                                                             |
+| --------------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| Publish a listing, submit or rescan a version | `public` for a Public or unlisted listing, `organization` for an Organization or Space listing |
+| Share a skill with more people or permissions | `organization` for named people, `public` for everyone                                         |
+| Create a skill in an organization             | `organization`                                                                                 |
+| Update or delete a skill                      | The widest of its sharing and its live listings                                                |
+
+A key with a ceiling never withdraws a listing, or deletes a skill that has one: do that in the app. Removing people from a skill's sharing is never refused.
 
 ## Jobs and limits
 

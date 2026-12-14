@@ -101,6 +101,11 @@ export interface ShellCommand {
    * stdin): the leading words that name that form. A permission rule covers it only by naming them.
    */
   opaque?: string;
+  /**
+   * The code this part's opaque form runs was read after all: a nested script folded into the call, or a script file
+   * it sources, which counts as read as `bash file` does. Only `scanWritesUnread` consults it.
+   */
+  opaqueRead?: true;
   /** The words of each part of a nested script this part runs (`bash -c`, `eval`), whose effects are this part's. */
   nestedWords?: string[];
   /** This part has something the scan cannot follow; never set when the whole script is unread (`ShellScan.unreadScript`). */
@@ -179,11 +184,23 @@ export interface ShellScan {
   /** A command has words written after one of its redirects (`git push > /dev/null --force`); it asks every time. */
   argumentsAfterRedirect?: true;
   /**
-   * The script runs code the scan did not read: inline interpreter code, a shell reading its script from stdin, or a
-   * nested shell script the scan could not follow. It stays opaque to rules and modes; only the settings-place check
+   * The script runs code the scan did not read: inline interpreter code, a shell reading its script from stdin, a
+   * sed or awk script that acts itself, or a nested shell script the scan could not follow. It stays opaque to rules and modes; only the settings-place check
    * of shellTools reads it.
    */
   unreadCode?: true;
+  /**
+   * The script sets `BASH_ENV` or `ENV` (an assignment, `export` or `env VAR=`), or starts a shell with `--rcfile` or
+   * `--init-file`: the shell runs startup code from a file the scan does not read.
+   */
+  startupCode?: true;
+  /** A command writes at a target the scan cannot place: a computed path, or a relative one after a lost directory change. */
+  unplacedWrite?: true;
+  /**
+   * A later program may run from a folder the scan cannot place: a `PATH=` prefix, a `PATH=`/`PATH+=` statement or
+   * `export`, or `hash -p` naming such a folder.
+   */
+  programPathUnplaced?: true;
   /** Set when the script exports or rebinds an environment variable every later part inherits, so its parts are not decided one by one. */
   setsEnvironment?: true;
   /** A `git config` key the script sets that makes git run a program, such as `core.fsmonitor`. */
@@ -193,6 +210,120 @@ export interface ShellScan {
   /** Set when a command checks out a tree from another computer, whose files no scan can list beforehand. */
   remoteTree?: true;
 }
+
+/**
+ * Whether the call may write locally through something the scan did not read: no scan at all; code it does not read
+ * (inline interpreter code, a shell reading its script from stdin, a dynamic `eval`, a nested script it could not
+ * fold, a sed or awk script that acts itself, shell startup files, a folder it cannot place that git or a later
+ * program may run from); or a
+ * write or delete whose target it cannot place. An unread operand of a program whose effect stays where the scan
+ * placed it (a git ref, a file `wc` reads) is not one. Drives shellTools.ts `unread-write` (design section 8).
+ */
+export function scanWritesUnread(scan: ShellScan | null): boolean {
+  if (scan === null) return true;
+  return (
+    scan.unreadCode === true ||
+    scan.startupCode === true ||
+    scan.gitPathUnplaced === true ||
+    scan.programPathUnplaced === true ||
+    scan.unplacedWrite === true ||
+    scan.commands.some(
+      entry =>
+        (entry.opaque !== undefined && !entry.opaqueRead) ||
+        (entry.deletes === true && (entry.unread === true || !entry.deletedPlaces || scan.unreadScript === true))
+    )
+  );
+}
+
+/** Variables naming a file of startup code a shell runs before its script. */
+const STARTUP_FILE_ASSIGNMENT = /(?:^|\s)(?:BASH_ENV|ENV)=/;
+
+/**
+ * A `PATH=` or `PATH+=` word with a folder the scan cannot place: anything but a plain path, the inherited `$PATH`,
+ * or a path under `$PWD` or `$HOME` while the script does not assign them (`placed`).
+ */
+function unplacedPathAssignment(word: string, placed = false): boolean {
+  const match = /^PATH\+?=([^]*)$/.exec(word);
+  if (!match) return false;
+  return (match[1] as string)
+    .replace(/["']/g, '')
+    .split(':')
+    .map(entry => (placed ? entry.replace(/^\$(?:\{(?:PWD|HOME)\}|(?:PWD|HOME)(?!\w))/, '.') : entry))
+    .some(entry => entry !== '$PATH' && entry !== '${PATH}' && !/^[\w@%+=,./~-]*$/.test(entry));
+}
+
+/** `hash -p <file> <name>` with a file the scan cannot place: the name then runs that file. */
+function hashPathUnplaced(args: readonly string[]): boolean {
+  return args.some((arg, index) => {
+    const word = unquote(arg);
+    const file = word === '-p' ? args[index + 1] : /^-[a-z]*p(.+)$/.exec(word)?.[1];
+    return file !== undefined && !/^[\w@%+=,./~-]+$/.test(unquote(file));
+  });
+}
+
+/**
+ * Programs that write, delete or change the mode of their file operands, with the options that take a value and
+ * whether the first operand is not a file (a mode, an owner). Copies, links and `tee` are placed in `noteWrites`.
+ */
+const OPERAND_WRITERS: ReadonlyMap<string, { valueOptions: readonly string[]; firstIsValue: boolean }> = new Map([
+  ['touch', { valueOptions: ['-d', '-t', '-r'], firstIsValue: false }],
+  ['mkdir', { valueOptions: ['-m'], firstIsValue: false }],
+  ['truncate', { valueOptions: ['-s', '-r'], firstIsValue: false }],
+  ['chmod', { valueOptions: [], firstIsValue: true }],
+  ['chown', { valueOptions: [], firstIsValue: true }],
+  ['chgrp', { valueOptions: [], firstIsValue: true }],
+  ['rm', { valueOptions: [], firstIsValue: false }],
+  ['rmdir', { valueOptions: [], firstIsValue: false }],
+  ['unlink', { valueOptions: [], firstIsValue: false }],
+  ['shred', { valueOptions: ['-n', '-s'], firstIsValue: false }],
+]);
+
+/** git subcommands that write the work tree or the repository, held when the repository is one the scan cannot place. */
+const GIT_REPOSITORY_WRITES: ReadonlySet<string> = new Set([
+  'add',
+  'am',
+  'apply',
+  'checkout',
+  'clean',
+  'commit',
+  'merge',
+  'pull',
+  'reset',
+  'restore',
+  'rm',
+  'stash',
+  'switch',
+]);
+
+/** GNU parallel options that take a value as the next word. */
+const PARALLEL_VALUE_OPTIONS: ReadonlySet<string> = new Set([
+  '-j',
+  '--jobs',
+  '-P',
+  '--max-procs',
+  '-N',
+  '-n',
+  '--max-args',
+  '-S',
+  '--sshlogin',
+  '-d',
+  '--delimiter',
+  '-I',
+  '-E',
+  '--colsep',
+  '-C',
+  '--joblog',
+  '--results',
+  '--tmpdir',
+  '--workdir',
+  '--wd',
+  '--timeout',
+  '--retries',
+  '--delay',
+]);
+/** Shells and their options that name a file of startup code. */
+const SHELL_PROGRAM = /^(ba|z|da|k|mk)?sh$/;
+const STARTUP_FILE_OPTION = /^--(rcfile|init-file)(=|$)/;
 
 /**
  * Whether the scan could not follow some part of the call: a path or program decided by something it cannot read,
@@ -1525,6 +1656,9 @@ const UNQUOTED_BOUND_WORD = /^([\w./+@:%=-]*)\$(?:\{([A-Za-z_]\w*)\}|([A-Za-z_]\
  * no leading `-` a program would read as an option.
  */
 const PLAIN_LOOP_VALUE = /^(?!-)[\w./+@:%=-]+$/;
+
+/** A loop value that is a glob over the current folder's non-hidden names: `*.sh`, `test_?.py`. */
+const FOLDER_GLOB_VALUE = /^(?![-.])[\w+@%=.-]*[*?][\w*?+@%=.-]*$/;
 
 /**
  * The words a `for` variable takes. `unquoted` is false when the script may set IFS, which can split an unquoted
@@ -5492,6 +5626,28 @@ export function opaqueForm(tokens: readonly string[]): string | null {
   return operands.length === 0 || operands[0] === '-' || STDIN_SCRIPT_ARG.test(operands[0]) ? head(1) : null;
 }
 
+/** Whether `source` or `.` runs a script file it names, rather than its standard input or a substitution. */
+function sourcesScriptFile(name: string, args: readonly string[]): boolean {
+  if (name !== 'source' && name !== '.') return false;
+  const [script] = args.map(unquote);
+  return script !== undefined && script !== '-' && !STDIN_SCRIPT_ARG.test(script);
+}
+
+/**
+ * Whether an interpreter is given no script, inline or on its standard input (`node --version`, `python3 -V`): its
+ * opaque form is the program alone and nothing feeds it, so it runs no code the scan has not read.
+ */
+function idleInterpreter(
+  name: string,
+  opaque: string,
+  tokens: readonly string[],
+  rest: readonly string[],
+  node: Node
+): boolean {
+  if (name === 'source' || name === '.' || !STDIN_SCRIPT.test(name)) return false;
+  return opaque === tokens.slice(0, tokens.length - rest.length).join(' ') && !readsStdin(node);
+}
+
 /** Arguments that name the command's own standard input rather than a script file. */
 const STDIN_SCRIPT_ARG = /^(\/(dev|proc\/self)\/fd\/[\d]+|\/dev\/stdin|[<>]\()/;
 
@@ -7640,6 +7796,12 @@ export async function scanShell(
       if (!homeKnown && expanded !== text) homeGuessed = true;
       return expanded;
     };
+    /** A write target as `expand` gives it, with a leading `$PWD` read as the folder while the scan knows it. */
+    const expandTarget = (text: string): string => {
+      const expanded = expand(text);
+      if (state.lost || rebound) return expanded;
+      return expanded.replace(/^\$(?:\{PWD\}|PWD(?!\w))(?=\/|$)/, () => state.cwd);
+    };
     const allowed = [...roots, ...temp];
     const commands: ShellCommand[] = [];
     const paths = new Set<string>([await realpathNearest(startDirectory)]);
@@ -7648,6 +7810,9 @@ export async function scanShell(
     // Bash removes quotes and backslashes before it reads a name, so the name gates read the script without them.
     const gateText = command.replace(/[\\'"]/g, '');
     const variables = scriptVariables(tree.rootNode);
+    // A name bash decides as it runs (`read $Y`, `printf -v "$Y"`, `declare -n r=$Y`) may be any variable, so no
+    // literal or loop binding is trusted in a script that has one; operands and redirects both read these bindings.
+    const setsComputedName = variables.set.some(each => each.nameref || !/^[A-Za-z_]\w*(\[|$)/.test(each.name));
     const anyName = rebindsAnyName(tree.rootNode, command, gateText, variables);
     // bash -c runs BASH_ENV first, which may set any shell option or export any variable.
     const bashEnv = (process.env.BASH_ENV ?? '') !== '';
@@ -7697,7 +7862,8 @@ export async function scanShell(
     const mkdirIds = new Set<number>();
     // Copies that bring no `.git` along, so a folder they make is no repository.
     const plainCopies = new Set<number>();
-    const rebound = anyName || REBINDS_HOME.test(gateText);
+    // A computed name (`read $Y`) may be HOME or PWD, so `~`, `$HOME` and `$PWD` are not placed after one either.
+    const rebound = anyName || setsComputedName || REBINDS_HOME.test(gateText);
     const user = loginName();
     const loopBindings = new Map<string, LoopBinding>();
     /** Statement-level assignments a bound loop derives a name from (derivedNames), by node id. */
@@ -7862,6 +8028,11 @@ export async function scanShell(
     const laterChecks: { own: ReadonlySet<number>; anywhere: boolean; alongside: ReadonlySet<number> }[] = [];
     let readOnly = true;
     let unreadCode = false;
+    let startupCode = false;
+    let programPathUnplaced = false;
+    let unplacedWrite = false;
+    /** Parts running a sed or awk script that may act itself (`runsOpaqueScript`); unread ones are unread code. */
+    const actingScripts = new Set<ShellCommand>();
     // A script run by `sh -c` or `eval` with words after one of its redirects.
     let nestedArgumentsAfterRedirect = false;
     // What each command names, and whether it only reads; a writer's places, cwd included, go to `writtenPlaces`.
@@ -9668,19 +9839,32 @@ export async function scanShell(
               : false)
         ) {
           unreadOperands++;
+          // A writer run on names the scan could not check writes where it cannot place.
+          if (writing) unplacedWrite = true;
         }
       }
       if (inner === 'mkdir') mkdirIds.add(node.id);
-      if (wrapped !== undefined) noteWrites(wrapped, wrappedRest);
+      // `builtin command touch f` runs the writer past both.
+      const [writeProgram, ...writeArgs] =
+        inner === 'builtin' ? withoutWrappers(wrappedRest) : [wrapped, ...wrappedRest];
+      if (writeProgram !== undefined) noteWrites(writeProgram, writeArgs);
+      if (inner === 'git' && gitWritesUnplacedRepository(wrappedRest)) unplacedWrite = true;
       if (inner === 'cp' || inner === 'rsync') await noteTemplateCopy(inner, wrappedRest, node.id);
       const inPlace = await inPlaceWrites(withoutWrappers(tokens.map(unquote)), node, state.cwd, {
         script: gitScript,
         env: gitEnvironment,
         roots,
       });
-      if (inPlace.unread) unreadOperands++;
+      if (inPlace.unread) {
+        unreadOperands++;
+        // What git rewrites stays in the repository the scan placed; only the ref or path it is given is unread.
+        if (inner !== 'git') unplacedWrite = true;
+      }
       // In-place writes come back resolved against a folder that may not be where bash is.
-      if (state.lost && inPlace.files.length + inPlace.trees.length > 0) unreadOperands++;
+      if (state.lost && inPlace.files.length + inPlace.trees.length > 0) {
+        unreadOperands++;
+        unplacedWrite = true;
+      }
       for (const file of inPlace.files) noteWrite(file);
       for (const tree of inPlace.trees) noteWrite(tree, writtenTrees);
       if (
@@ -9829,6 +10013,23 @@ export async function scanShell(
       const writes = writtenCommands.has(node.id) || hasWriteRedirect(node);
       const arithmetic = tokens.some(token => EVALUATES_ARITHMETIC.test(token));
       const name = programName(unquote(wrapped ?? ''));
+      // `BASH_ENV=f bash x`, `env ENV=f sh x`, `bash --rcfile f`: the words before the program, and its options.
+      const wrapperWords = tokens.slice(0, tokens.length - 1 - wrappedRest.length).map(unquote);
+      if (
+        assignments.some(child => STARTUP_FILE_ASSIGNMENT.test(` ${child?.text ?? ''}`)) ||
+        wrapperWords.some(word => STARTUP_FILE_ASSIGNMENT.test(` ${word}`)) ||
+        (SHELL_PROGRAM.test(name) && wrappedRest.some(arg => STARTUP_FILE_OPTION.test(unquote(arg))))
+      ) {
+        startupCode = true;
+      }
+      // `PATH=$X:$PATH git status`, `env PATH=... make`: the program found may be one the scan never saw.
+      if (
+        assignments.some(child => unplacedPathAssignment(unquote(child?.text ?? ''), !state.lost && !rebound)) ||
+        wrapperWords.some(word => unplacedPathAssignment(word, !state.lost && !rebound)) ||
+        (name === 'hash' && hashPathUnplaced(wrappedRest))
+      ) {
+        programPathUnplaced = true;
+      }
       const findRun = name === 'find' ? findActions(wrappedRest) : null;
       // A program find runs on each name reads code the scan did not read as its xargs form would.
       for (const found of findRun?.runs ?? []) {
@@ -9867,9 +10068,16 @@ export async function scanShell(
             ? [...assignments.map(child => child?.text ?? ''), ...tokens].join(' ')
             : original,
         ...(opaque ? { opaque } : {}),
+        ...(opaque &&
+        (nestedScan !== null ||
+          sourcesScriptFile(name, wrappedRest) ||
+          idleInterpreter(name, opaque, tokens, wrappedRest, node))
+          ? { opaqueRead: true as const }
+          : {}),
         ...(trailing ? { unread: true as const } : {}),
       };
       commands.push(entry);
+      if (runsOpaqueScript(name, wrappedRest)) actingScripts.add(entry);
       entries.set(node.id, { entry, original });
       const reason =
         [tokens, ...(findRun?.runs ?? [])].map(run => outboundReason(run, readsStdin(node))).find(Boolean) ?? null;
@@ -10469,11 +10677,12 @@ export async function scanShell(
         }
       }
       // The word as bash passes it (`.cl''aude`), and as written, in case a quote kept a `~` literal.
-      for (const text of new Set([expand(unquote(raw)), expand(value ? raw : wordValue(raw))])) {
+      for (const text of new Set([expandTarget(unquote(raw)), expandTarget(value ? raw : wordValue(raw))])) {
         if (!text || HARMLESS_REDIRECT_TARGETS.has(text)) continue;
         const homeWord = rebound && /^~|\$\{?HOME\b/.test(unquote(raw));
         if (isDynamic(text) || (state.lost && !isAbsolutePath(text)) || processPath(text, state.cwd) || homeWord) {
           unreadOperands++;
+          unplacedWrite = true;
           return;
         }
         for (const target of operandTargets(state.cwd, text)) {
@@ -10483,10 +10692,136 @@ export async function scanShell(
       }
     };
 
+    /** Marks a write the scan cannot place among a writer's file operands; where a placed one lands is not recorded. */
+    const noteUnplacedOperands = (
+      writer: { valueOptions: readonly string[]; firstIsValue: boolean },
+      rest: readonly string[]
+    ): void => {
+      const files: string[] = [];
+      let skipFirst = writer.firstIsValue && !rest.some(arg => arg.startsWith('--reference'));
+      for (let index = 0; index < rest.length; index++) {
+        const arg = rest[index] as string;
+        if (arg === '--') {
+          files.push(...rest.slice(index + 1));
+          break;
+        }
+        if (arg.startsWith('-')) {
+          if (writer.valueOptions.includes(arg)) index++;
+          continue;
+        }
+        if (skipFirst) {
+          skipFirst = false;
+          continue;
+        }
+        files.push(arg);
+      }
+      if (files.some(raw => unplacedOperand(raw))) unplacedWrite = true;
+    };
+
+    /** Whether the scan cannot place a file operand, after the loop and literal bindings `noteWrite` also resolves. */
+    const unplacedOperand = (raw: string): boolean => {
+      const bound = boundWords(raw, loopBindings);
+      if (bound) return bound.some(word => unplacedOperand(wordValue(word)));
+      // `for f in *.sh; do chmod +x $f`: what a one-folder glob gives splits only into names in the current folder.
+      const plain = UNQUOTED_BOUND_WORD.exec(raw);
+      const binding = plain && !plain[1] && !plain[4] ? loopBindings.get(plain[2] ?? plain[3] ?? '') : undefined;
+      if (binding?.unquoted && !state.lost && binding.values.every(value => FOLDER_GLOB_VALUE.test(value)))
+        return false;
+      if (literalBindings.size > 0 && raw.includes('$')) {
+        const words = operandWords(raw, scope());
+        if (words?.length && words.every(word => word.expandAt === null && !word.glob.some(Boolean) && word.text)) {
+          return words.some(word => state.lost && !isAbsolutePath(word.text));
+        }
+      }
+      // A script that assigns HOME or PWD moves what `~`, `$HOME` and `$PWD` name.
+      if (rebound && /^~|\$\{?(HOME|PWD)\b/.test(unquote(raw))) return true;
+      const text = expandTarget(unquote(raw));
+      return isDynamic(text) || (state.lost && !isAbsolutePath(text));
+    };
+
+    /** Marks a write among the file operands of a program find or parallel runs; `{}` stands for a fed name. */
+    const noteUnplacedRun = (run: readonly string[]): void => {
+      const [program = '', ...args] = withoutWrappers([...run]);
+      const name = programName(unquote(program));
+      const fed = args.filter(arg => !/^\{[^}]*\}$/.test(unquote(arg)));
+      const operandWriter = OPERAND_WRITERS.get(name);
+      if (operandWriter) noteUnplacedOperands(operandWriter, fed);
+      if (!COPIES.has(name)) return;
+      const target = copyTarget(name, args)?.value ?? args.filter(arg => !arg.startsWith('-')).at(-1);
+      if (target !== undefined && !/^\{[^}]*\}$/.test(unquote(target)) && unplacedOperand(target)) {
+        unplacedWrite = true;
+      }
+    };
+
+    /** find's writers run under each root, so one under a root the scan cannot place writes where it cannot place. */
+    const noteFindWrites = (rest: readonly string[]): void => {
+      let at = 0;
+      while (at < rest.length && /^-([HLP]|O\d*|D)$/.test(unquote(rest[at] as string))) {
+        at += unquote(rest[at] as string) === '-D' ? 2 : 1;
+      }
+      const roots: string[] = [];
+      for (; at < rest.length && !/^[-(!]/.test(unquote(rest[at] as string)); at++) roots.push(rest[at] as string);
+      const rootUnplaced = roots.some(root => unplacedOperand(root));
+      for (const run of findActions(rest).runs) {
+        if (onlyReads(run)) continue;
+        if (rootUnplaced) unplacedWrite = true;
+        noteUnplacedRun(run);
+      }
+    };
+
+    /** GNU parallel runs its command on each input as xargs does; inputs it reads from a file or a pipe are unread names. */
+    const noteParallelWrites = (rest: readonly string[]): void => {
+      let at = 0;
+      let fileFed = false;
+      for (; at < rest.length; at++) {
+        const word = unquote(rest[at] as string);
+        if (!word.startsWith('-')) break;
+        if (word === '-a' || word === '--arg-file' || word.startsWith('--arg-file=')) fileFed = true;
+        if (PARALLEL_VALUE_OPTIONS.has(word) || word === '-a' || word === '--arg-file') at++;
+      }
+      const separator = rest.findIndex((word, index) => index >= at && /^::::?\+?$/.test(unquote(word)));
+      const command = rest.slice(at, separator === -1 ? undefined : separator);
+      if (command.length === 0 || onlyReads(command.filter(arg => !/^\{[^}]*\}$/.test(unquote(arg))))) return;
+      const inputs = separator === -1 ? [] : rest.slice(separator + 1);
+      if (
+        fileFed ||
+        separator === -1 ||
+        inputs.some(word => /^::::\+?$/.test(unquote(word))) ||
+        unquote(rest[separator] as string).startsWith('::::') ||
+        inputs.some(word => !/^:::\+?$/.test(unquote(word)) && unplacedOperand(word))
+      ) {
+        unplacedWrite = true;
+      }
+      noteUnplacedRun(command);
+    };
+
+    /** A git subcommand that writes a repository named by `-C`, `--git-dir` or `--work-tree`, or after a lost `cd`. */
+    const gitWritesUnplacedRepository = (args: readonly string[]): boolean => {
+      let unplaced = state.lost;
+      let at = 0;
+      for (; at < args.length; at++) {
+        const word = unquote(args[at] as string);
+        if (!word.startsWith('-')) break;
+        const glued = /^--(git-dir|work-tree)=([^]*)$/.exec(word);
+        if (glued) {
+          if (unplacedOperand((args[at] as string).replace(/^[^=]*=/, ''))) unplaced = true;
+        } else if (word === '-C' || word === '--git-dir' || word === '--work-tree') {
+          if (unplacedOperand(args[++at] ?? '$')) unplaced = true;
+        } else if (word === '-c' || word === '--namespace' || word === '--exec-path') {
+          at++;
+        }
+      }
+      return unplaced && GIT_REPOSITORY_WRITES.has(unquote(args[at] ?? ''));
+    };
+
     const noteWrites = (program: string, rest: string[]): void => {
       const rules = operandRules(state.cwd);
       const operands = rest.filter(arg => !arg.startsWith('-'));
       if (program === 'tee') for (const operand of operands) noteWrite(operand);
+      const operandWriter = OPERAND_WRITERS.get(programName(unquote(program)));
+      if (operandWriter) noteUnplacedOperands(operandWriter, rest);
+      if (programName(unquote(program)) === 'find') noteFindWrites(rest);
+      if (programName(unquote(program)) === 'parallel') noteParallelWrites(rest);
       const uniqWrites = program === 'uniq' ? uniqOutput(rest) : undefined;
       if (uniqWrites === null) unreadOperands++;
       else if (uniqWrites !== undefined) noteWrite(uniqWrites);
@@ -10518,7 +10853,10 @@ export async function scanShell(
       if (target === undefined) return;
       noteWrite(target);
       for (const source of operands) {
-        if (source !== target) noteWrite(rules.join(unquote(target), rules.basename(unquote(source))), writes, true);
+        if (source === target) continue;
+        // A source the scan cannot name still lands inside the target folder.
+        if (isDynamic(expand(unquote(source)))) noteWrite(target, writtenTrees);
+        else noteWrite(rules.join(unquote(target), rules.basename(unquote(source))), writes, true);
       }
       const recursive =
         program === 'rsync' ||
@@ -10647,6 +10985,7 @@ export async function scanShell(
         return { folded: null, words };
       }
       if (inner.unreadCode) unreadCode = true;
+      if (inner.startupCode) startupCode = true;
       for (const path of inner.paths ?? []) addPath(path);
       for (const path of inner.writes) writes.add(path);
       for (const path of inner.writtenTrees) writtenTrees.add(path);
@@ -10709,7 +11048,7 @@ export async function scanShell(
      */
     const bindLiteral = (node: Node): void => {
       if (node.type !== 'variable_assignment' || !runsFirst(node)) return;
-      if (branching > 0 || sourced || state.lost || MAY_UNBIND.test(gateText)) return;
+      if (branching > 0 || sourced || state.lost || setsComputedName || MAY_UNBIND.test(gateText)) return;
       if (node.children.some(child => child?.type === '+=')) return;
       const name = node.childForFieldName('name');
       const value = node.childForFieldName('value');
@@ -10856,6 +11195,14 @@ export async function scanShell(
         (node.type === 'variable_assignment' && !ASSIGNMENT_OWNERS.has(node.parent?.type ?? ''))
       ) {
         commands.push({ text: node.text, always: node.text, coverable: false, words: node.text });
+        if (STARTUP_FILE_ASSIGNMENT.test(node.text)) startupCode = true;
+        const statementAssignments =
+          node.type === 'variable_assignment'
+            ? [node]
+            : node.namedChildren.filter(child => child?.type === 'variable_assignment');
+        if (statementAssignments.some(child => unplacedPathAssignment(unquote(child?.text ?? ''), !state.lost && !rebound))) {
+          programPathUnplaced = true;
+        }
         // A name derivedNames binds is lowercase with no underscore, which is no variable a listed program reads,
         // as the loop header reasons for its own variable; its loop binding already holds what it reads as.
         const derived = derivedAssignments.has(node.id);
@@ -10886,7 +11233,7 @@ export async function scanShell(
         const values = valueNodes.map(value => value?.text ?? '');
         const isFor = node.text.startsWith('for');
         const bodyText = body ? withoutSingleQuoted(body) : '';
-        const bind = loopBinds(isFor, variable, values, bodyText, functions) && !state.lost;
+        const bind = loopBinds(isFor, variable, values, bodyText, functions) && !state.lost && !setsComputedName;
         // `for f in $(lister)` takes the names the lister prints, split as an unquoted substitution splits them.
         const [only] = valueNodes;
         const splitsOne =
@@ -11149,6 +11496,8 @@ export async function scanShell(
       tree.rootNode
         .descendantsOfType(['file_redirect', 'heredoc_redirect'])
         .some(redirect => redirect !== null && holdsWordsAfterTarget(redirect));
+    // A sed or awk script the scan left unread (`system(`, `w`, `e`) is code it does not read.
+    if ([...actingScripts].some(entry => entry.unread)) unreadCode = true;
     if (unreadScript) {
       for (const entry of commands) {
         entry.coverable = false;
@@ -11177,6 +11526,9 @@ export async function scanShell(
       ...(unreadScript ? { unreadScript: true as const } : {}),
       ...(argumentsAfterRedirect ? { argumentsAfterRedirect: true as const } : {}),
       ...(unreadCode ? { unreadCode: true as const } : {}),
+      ...(startupCode ? { startupCode: true as const } : {}),
+      ...(programPathUnplaced ? { programPathUnplaced: true as const } : {}),
+      ...(unplacedWrite ? { unplacedWrite: true as const } : {}),
       ...(setsEnvironment ? { setsEnvironment: true as const } : {}),
       ...(gitProgram ? { gitProgram } : {}),
       ...(pathUnplaced ? { gitPathUnplaced: true as const } : {}),

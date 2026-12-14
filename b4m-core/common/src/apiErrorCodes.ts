@@ -36,6 +36,7 @@ export const FUNCTION_REVIEW_REQUIRED_ERROR_CODE = 'review_required';
 export const PUBLIC_SHARING_BLOCKED_ERROR_CODE = 'public_sharing_blocked';
 export const EXTERNAL_SHARING_BLOCKED_ERROR_CODE = 'external_sharing_blocked';
 export const BILLING_ORGANIZATION_UNAVAILABLE_ERROR_CODE = 'billing_organization_unavailable';
+export const EXPOSURE_CEILING_EXCEEDED_ERROR_CODE = 'exposure_ceiling_exceeded';
 
 /**
  * The one enumerated vocabulary for the `errorCode` field on a public error body
@@ -256,6 +257,11 @@ export const API_ERROR_CODES = [
   EXTERNAL_SHARING_BLOCKED_ERROR_CODE,
   /** A 400: the organization an org-billed API key bills no longer exists; remediation is re-minting the key. */
   BILLING_ORGANIZATION_UNAVAILABLE_ERROR_CODE,
+  /**
+   * A 403 on a skill or Skill Market write: it would reach people beyond the API key's exposure ceiling, or it
+   * withdraws a listing, which a key with a ceiling never does. Remediation is the browser or a wider key.
+   */
+  EXPOSURE_CEILING_EXCEEDED_ERROR_CODE,
 ] as const;
 
 export type ApiErrorCode = (typeof API_ERROR_CODES)[number];

@@ -33,14 +33,22 @@ function noticeTitle(state: UpdateState, inApp: boolean): string {
 }
 
 /**
+ * The version the notice shows, or null when it shows nothing. Shared with AppNotices, which holds
+ * the What's new card back while this notice is up.
+ */
+export function shownNoticeVersion(state: UpdateState, downloadFailed: boolean): string | null {
+  // A failed download outranks an earlier dismissal: the user has just asked for this version.
+  return (
+    updateNoticeVersion(state) ?? (downloadFailed ? updateNoticeVersion({ ...state, dismissedVersion: null }) : null)
+  );
+}
+
+/**
  * Given `actions` the card downloads and installs; which version it shows, if any,
  * is updateNoticeVersion's call.
  */
 export function UpdateNotice({ state, onOpenRelease, onDismiss, actions, contained = false }: UpdateNoticeProps) {
-  // A failed download outranks an earlier dismissal: the user has just asked for this version.
-  const version =
-    updateNoticeVersion(state) ??
-    (actions?.downloadFailed ? updateNoticeVersion({ ...state, dismissedVersion: null }) : null);
+  const version = shownNoticeVersion(state, actions?.downloadFailed ?? false);
   if (!version) return null;
   const releaseUrl = state.releaseUrl;
   const offer = !actions || state.status === 'available';

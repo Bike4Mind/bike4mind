@@ -115,6 +115,19 @@ export const OPERATIONS = {
   sendChatMessage: { method: 'POST', path: '/api/chat', sdkOperationId: 'sendChatMessage' },
   getQuest: { method: 'GET', path: '/api/v1/quests/{id}', sdkOperationId: 'getQuest' },
   stopQuest: { method: 'POST', path: '/api/v1/quests/{id}/stop', sdkOperationId: 'stopQuest' },
+  listMySkills: { method: 'GET', path: '/api/v1/skills/mine', sdkOperationId: 'listMySkills' },
+  getSkill: { method: 'GET', path: '/api/v1/skills/{id}', sdkOperationId: 'getSkill' },
+  updateSkill: { method: 'PUT', path: '/api/v1/skills/{id}', sdkOperationId: 'updateSkill' },
+  listMySkillMarketListings: {
+    method: 'GET',
+    path: '/api/v1/skills/market/listings/mine',
+    sdkOperationId: 'listMySkillMarketListings',
+  },
+  submitSkillMarketListingVersion: {
+    method: 'POST',
+    path: '/api/v1/skills/market/listings/{id}/versions',
+    sdkOperationId: 'submitSkillMarketListingVersion',
+  },
 } as const satisfies Record<string, OperationDef>;
 
 export type OperationName = keyof typeof OPERATIONS;

@@ -33,7 +33,7 @@ vi.mock('../auth/RailAccount', async importOriginal => ({
   ...(await importOriginal<typeof import('../auth/RailAccount')>()),
   SignedInRailAccount: () => null,
 }));
-vi.mock('../chat/UpdateNotice', () => ({ AppUpdateNotice: () => null }));
+vi.mock('../chat/AppNotices', () => ({ AppNotices: () => null }));
 vi.mock('../chat/useAppUpdate', () => ({ useAppUpdate: () => ({}) }));
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;

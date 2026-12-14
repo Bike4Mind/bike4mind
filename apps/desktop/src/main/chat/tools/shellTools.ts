@@ -8,6 +8,7 @@ import { CappedOutput } from './cappedOutput';
 import { guardForm, isWithin, realpathNearest, resolveWithinRoots, withinGuarded } from './paths';
 import {
   inUngrantedDistro,
+  scanWritesUnread,
   scanShell,
   scanUnchecked,
   SYSTEM_DISTRO,
@@ -54,6 +55,7 @@ import { commandShape, SHAPE_PLACEHOLDER } from './commandShape';
 import { impliedPushBranch } from './ownRepository';
 import {
   agentCliOnly,
+  containsUnreadWrites,
   gitUnread,
   networkNeed,
   networkReason,
@@ -62,6 +64,8 @@ import {
   rememberSandboxPlan,
   guardOffered,
   nestingReason,
+  RAN_SANDBOXED_FIRST_NOTE,
+  ranSandboxedFirstNote,
   requestsUnsandboxed,
   sandboxPlanFor,
   SANDBOX_DESCRIPTION,
@@ -73,7 +77,9 @@ import {
   UNSANDBOXED_REASON_INPUT,
 } from './sandboxRouting';
 import { watchDenials, type DenialWatch } from './sandboxDenials';
-import { denialWait, sandboxRunNote } from './sandboxRunNote';
+import { denialWait, sandboxRunResult, type RunIdentity } from './sandboxRunNote';
+import { wasDeniedRecently } from './sandboxDenialRecord';
+import type { SandboxRunReport } from './sandboxRunNote';
 import {
   networkHosts as networkHostsOf,
   proxiedRunFallback,
@@ -580,6 +586,30 @@ async function impliedPushDestination(scan: ShellScan): Promise<{ entry: ShellCo
 }
 
 /**
+ * Whether a call's `unsandboxed: true` is honored. With the full sandbox on, a `bash_execute` leaves it only after a
+ * sandboxed run of the same command (same folder, normalized text, this chat) failed with a sandbox denial
+ * (sandboxDenialRecord.ts); a first try, or a run that succeeded, stays in the sandbox with no ask. Leaving the guard
+ * profile alone, and `bash_background`, are asked as before.
+ */
+function leavesSandbox(
+  input: Record<string, unknown>,
+  call: {
+    tool: string;
+    offered: boolean;
+    mode: string | undefined;
+    chatId: string | undefined;
+    command: string;
+    cwd: string | null;
+  }
+): boolean {
+  if (!requestsUnsandboxed(input)) return false;
+  // Only Approve for me and Full access try first. Ask already shows a card that says the call leaves the sandbox,
+  // and a mode that is not known keeps today's behavior.
+  if (!call.offered || call.tool !== 'bash_execute' || (call.mode !== 'auto' && call.mode !== 'full')) return true;
+  return call.chatId !== undefined && call.cwd !== null && wasDeniedRecently(call.chatId, call.command, call.cwd);
+}
+
+/**
  * The prompt for a shell command, shared by bash_execute and bash_background.
  *
  * The script is parsed here rather than at decision time so the card can say what "always" will
@@ -613,10 +643,13 @@ export async function shellApproval(
   const summary = described ? { summary: described } : {};
 
   let startDirectory: string;
+  // The folder a run records its denials under (the run resolves it the same way), for the try-first check.
+  let runDirectory: string | null = null;
   const directories: string[] = [];
   const ungranted: string[] = [];
   try {
-    startDirectory = await realpathNearest(await resolveCwd(input, context.roots, context.workingDirectory));
+    runDirectory = await resolveCwd(input, context.roots, context.workingDirectory);
+    startDirectory = await realpathNearest(runDirectory);
   } catch {
     startDirectory = context.workingDirectory ?? context.roots[0] ?? process.cwd();
     const target = resolve(startDirectory, cwd);
@@ -631,18 +664,25 @@ export async function shellApproval(
   const planKey = { sessionId: context.sessionId, callId: context.callId, tool, cwd, command };
   if (!scan) {
     // Leaving a profile, the full sandbox or only the guard, is consented to each time.
-    const escape = (offered || guardable) && requestsUnsandboxed(input);
-    const sandboxed = offered && !escape;
-    rememberSandboxPlan(
-      planKey,
-      sandboxPlanFor({
+    const escape =
+      (offered || guardable) &&
+      leavesSandbox(input, {
+        tool,
         offered,
-        guardable,
-        leaves: escape,
-        routedOut: false,
-        nesting: false,
-      })
-    );
+        mode: context.approvalMode,
+        chatId: context.sessionId,
+        command,
+        cwd: runDirectory,
+      });
+    const sandboxed = offered && !escape;
+    const plan = sandboxPlanFor({
+      offered,
+      guardable,
+      leaves: escape,
+      routedOut: false,
+      nesting: false,
+    });
+    rememberSandboxPlan(planKey, plan);
     const unread = unreadApproval(tool, command, detail, escape ? escapeKey(key) : key, ungranted, [
       startDirectory,
       ...context.roots,
@@ -655,10 +695,13 @@ export async function shellApproval(
     // The hard floor does not depend on the scan: a command padded past the scan's limit, or one that does not
     // parse, still asks when a part of its text is a floor item (`git push --force origin main`, `npm publish`).
     const floorSentences = unreadShellFloor(command, { roots: context.roots, cwd: startDirectory });
+    // An unread command may write, so outside a profile that contains it every mode asks (see unreadWrite below).
+    const unreadWrite = !containsUnreadWrites(plan);
     const lead: { sentence: string; code: ApprovalReasonCode }[] = [
       ...(escapeSentence ? [{ sentence: escapeSentence, code: 'sandbox-escape' as const }] : []),
       ...(settingsSentence ? [{ sentence: settingsSentence, code: 'settings-write-unfollowable' as const }] : []),
       ...floorSentences.map(([code, sentence]) => ({ sentence, code })),
+      ...(unreadWrite ? [{ sentence: UNREAD_WRITE_SENTENCE, code: 'unread-write' as const }] : []),
     ];
     return {
       ...unread,
@@ -671,6 +714,7 @@ export async function shellApproval(
             effects: [
               ...(escapeSentence ? ['escape' as const] : []),
               ...(settingsSentence ? ['protected' as const] : []),
+              ...(unreadWrite ? ['unread-write' as const] : []),
               ...(unread.effects ?? []),
             ],
             ...(escapeSentence ? { allowOnce: true as const } : {}),
@@ -685,7 +729,17 @@ export async function shellApproval(
   const nesting = nestingReason(scan);
   const needsNetwork = offered && (networkReason(scan) !== null || signingRisk);
   const routedOut = needsNetwork || nesting !== null;
-  const escape = (offered || guardable) && !routedOut && requestsUnsandboxed(input);
+  const escape =
+    (offered || guardable) &&
+    !routedOut &&
+    leavesSandbox(input, {
+      tool,
+      offered,
+      mode: context.approvalMode,
+      chatId: context.sessionId,
+      command,
+      cwd: runDirectory,
+    });
   const sandboxed = offered && !routedOut && !escape;
   // Recorded whether or not the sandbox setting is on, so nesting routing can be counted.
   const sandboxRoute: SandboxRoute | undefined =
@@ -730,7 +784,12 @@ export async function shellApproval(
         spellings
       ));
   // A call the user approves on a protected-location card is what they asked for: it runs with no profile.
-  if (writesProtected && !scan.readOnly) rememberSandboxPlan(planKey, sandboxPlanFor({ ...planned, leaves: true }));
+  const leavesForProtected = writesProtected && !scan.readOnly;
+  const launchPlan = sandboxPlanFor(leavesForProtected ? { ...planned, leaves: true } : planned);
+  if (leavesForProtected) rememberSandboxPlan(planKey, launchPlan);
+  // Contained or asked: a call that may write through code or to a target the scan did not read runs under a profile
+  // that contains its writes, or every mode asks. Decided on the plan the launch uses, including the one above.
+  const unreadWrite = !scan.readOnly && scanWritesUnread(scan) && !containsUnreadWrites(launchPlan);
   // Only a foreground run can fall back to its plan when the proxy route fails, so bash_background stays outside.
   // Calls that would only fail inside and run twice keep today's route until a later step can serve them.
   const proxyDeferred = networkProxyable && tool === 'bash_execute' ? proxyDeferral(scan, context.roots) : null;
@@ -740,7 +799,7 @@ export async function shellApproval(
     tool === 'bash_execute' &&
     proxyDeferred === null &&
     sandboxPlanFor(planned) === 'guard' &&
-    !(writesProtected && !scan.readOnly) &&
+    !leavesForProtected &&
     (await context.sandboxNetwork?.enabled()) === true;
   if (proxied) rememberProxyRoute(planKey);
   const secret = readsSecret(scan, protectedPaths, spellings);
@@ -872,6 +931,7 @@ export async function shellApproval(
           ),
         ]
       : []),
+    ...(unreadWrite ? [shellReason('unread-write', UNREAD_WRITE_SENTENCE, { auto: true, full: true })] : []),
     ...(gitUnlisted.length > 0
       ? [
           shellReason('git-unlisted', `Runs git in a form Desktop does not list as safe (${gitUnlisted.join(', ')}).`, {
@@ -1158,6 +1218,9 @@ function shellEffects(
   return { commands: guardBesideEffects(own, vouched), call };
 }
 
+/** The card's reason for `unread-write`. */
+const UNREAD_WRITE_SENTENCE = 'Desktop cannot read everything this command runs, and it is not running in the sandbox.';
+
 /** A run outside the sandbox is filed apart, so an "always" given to the same command sandboxed never covers it. */
 function escapeKey(key: string): string {
   return `${key}\x00unsandboxed`;
@@ -1252,14 +1315,19 @@ export const bashExecuteRunOptions: RunOptions = {};
  */
 function movableOptions(
   context: ToolContext,
-  started: { command: string; cwd: string; startedAt: string; launch: SandboxedCommand }
+  started: { command: string; cwd: string; startedAt: string; launch: SandboxedCommand },
+  onAdopted?: (child: ChildProcess) => void
 ): RunOptions {
   const { foreground, background, sessionId, callId } = context;
   if (!foreground || !background || !sessionId || !callId) return {};
 
   return {
     offerMove: move => foreground.register(sessionId, callId, move),
-    adopt: handover => background.adopt({ sessionId, ...started, ...handover, wakeOnExit: true }),
+    adopt: handover => {
+      const info = background.adopt({ sessionId, ...started, ...handover, wakeOnExit: true });
+      onAdopted?.(handover.child);
+      return info;
+    },
   };
 }
 
@@ -1375,7 +1443,7 @@ export const bashExecute: ToolDefinition = {
       command,
     };
     const offered = sandboxOffered(context, cwd);
-    const plan = takeSandboxPlan(planKey, offered, guardOffered(cwd));
+    const plan = takeSandboxPlan(planKey);
     // An agent CLI's `guard-engine` plan keeps its own state writable, which the full profile would not.
     const proxyRoute = takeProxyRoute(planKey) && plan === 'guard' && offered;
     if (proxyRoute && context.sandboxNetwork) {
@@ -1383,9 +1451,42 @@ export const bashExecute: ToolDefinition = {
       if (typeof proxied === 'string') return proxied;
       context.reportSandboxNetwork?.(proxied);
     }
-    return runPlanned(command, cwd, timeoutMs, context, plan);
+    const asked = plan === 'full' && requestsUnsandboxed(input);
+    let ended: SandboxRunReport | undefined;
+    const watched = asked
+      ? {
+          ...context,
+          reportSandboxRun: (report: SandboxRunReport) => {
+            ended = report;
+            context.reportSandboxRun?.(report);
+          },
+        }
+      : context;
+    const result = await runPlanned(command, cwd, timeoutMs, watched, plan, asked);
+    // Asked to leave the sandbox but not allowed to yet: the model learns why it ran inside, and what to do next.
+    if (!asked) return result;
+    const denied = context.sessionId !== undefined && wasDeniedRecently(context.sessionId, command, cwd);
+    const note = ended
+      ? ranSandboxedFirstNote({ exitCode: ended.exitCode, denied, unknown: ended.denialCount === null })
+      : RAN_SANDBOXED_FIRST_NOTE;
+    return `${result}\n\n${note}`;
   },
 };
+
+/**
+ * Finishes the denial watch of a command moved to the background when it ends, so a refusal it hit still qualifies a
+ * later `unsandboxed: true` retry. The run's report line is not written: its call has already returned.
+ */
+function recordMovedRun(child: ChildProcess, watch: DenialWatch, identity: RunIdentity): void {
+  let done = false;
+  const finish = (exitCode: number | null): void => {
+    if (done) return;
+    done = true;
+    void sandboxRunResult({ exitCode, stdout: '', stderr: '' }, watch, identity).finally(() => watch.release());
+  };
+  child.once('exit', code => finish(code));
+  child.once('error', () => finish(null));
+}
 
 /** A run of `bash_execute` under the plan approval recorded: the route every call took before the proxy. */
 async function runPlanned(
@@ -1393,7 +1494,8 @@ async function runPlanned(
   cwd: string,
   timeoutMs: number,
   context: ToolContext,
-  plan: SandboxPlan
+  plan: SandboxPlan,
+  unsandboxedRequested = false
 ): Promise<string> {
   const launch = await launchCommand(command, context.roots, context.protectedPaths ?? [], cwd, {
     sandboxed: plan === 'full',
@@ -1406,10 +1508,19 @@ async function runPlanned(
   try {
     const env = await commandEnv(launch);
     denialWatch = launch.denialTag ? await watchDenials(launch.denialTag) : null;
+    const began = Date.now();
     const outcome = await runCommand(launch, cwd, env, timeoutMs, context.signal, {
       ...bashExecuteRunOptions,
-      ...movableOptions(context, { command, cwd, startedAt, launch }),
+      ...movableOptions(context, { command, cwd, startedAt, launch }, child => {
+        // The watch outlives this call: the registry owns the child now, so the run is recorded when it ends.
+        const watch = denialWatch;
+        if (launch.sandboxed && watch)
+          recordMovedRun(child, watch, { chatId: context.sessionId, command, cwd, roots: context.roots });
+        else watch?.release();
+        denialWatch = null;
+      }),
     });
+    const durationMs = Date.now() - began;
 
     if (outcome.movedToBackground) {
       moved = true;
@@ -1417,10 +1528,14 @@ async function runPlanned(
       return formatMoved(command, cwd, outcome.movedToBackground);
     }
     const formatted = formatOutcome(command, cwd, timeoutMs, outcome);
-    const note = launch.sandboxed
-      ? await sandboxRunNote(outcome, denialWatch, { chatId: context.sessionId, command, cwd })
+    const sandboxRun = launch.sandboxed
+      ? await sandboxRunResult(outcome, denialWatch, { chatId: context.sessionId, command, cwd, roots: context.roots })
       : null;
-    return capOutputMiddle(note ? `${formatted}\n\n${note}` : formatted);
+    if (sandboxRun) {
+      const { note: _note, ...facts } = sandboxRun;
+      context.reportSandboxRun?.({ ...facts, durationMs, unsandboxedRequested });
+    }
+    return capOutputMiddle(sandboxRun?.note ? `${formatted}\n\n${sandboxRun.note}` : formatted);
   } finally {
     denialWatch?.release();
     // The background registry owns the launch once it has the child, and runs this cleanup

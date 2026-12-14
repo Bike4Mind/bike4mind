@@ -4,6 +4,7 @@ import {
   gitUnread,
   networkReason,
   rememberSandboxPlan,
+  sandboxExitedZeroNote,
   sandboxFailureNote,
   isHarmlessDenial,
   nestingReason,
@@ -107,11 +108,13 @@ describe('sandbox plans', () => {
 
   it('carries the approval routing to the run, once', () => {
     rememberSandboxPlan(key, 'none');
-    expect(takeSandboxPlan(key, true, true)).toBe('none');
-    // Consumed: an unrouted repeat falls back to the sandbox.
-    expect(takeSandboxPlan(key, true, true)).toBe('full');
-    expect(takeSandboxPlan(key, false, true)).toBe('guard');
-    expect(takeSandboxPlan(key, false, false)).toBe('none');
+    expect(takeSandboxPlan(key)).toBe('none');
+    // Consumed: a repeat has no approval on record and is not run.
+    expect(() => takeSandboxPlan(key)).toThrow(/no approval on record for this run, so it was not run/);
+  });
+
+  it('refuses a call whose approval recorded no plan', () => {
+    expect(() => takeSandboxPlan({ ...key, callId: 'never-approved' })).toThrow(/Call the tool again/);
   });
 
   it('keeps each call of a batch to its own routing when the same command appears twice', () => {
@@ -119,13 +122,13 @@ describe('sandbox plans', () => {
     const second = { ...first, callId: 'call-2' };
     rememberSandboxPlan(first, 'guard');
     rememberSandboxPlan(second, 'none');
-    expect(takeSandboxPlan(first, true, true)).toBe('guard');
-    expect(takeSandboxPlan(second, true, true)).toBe('none');
+    expect(takeSandboxPlan(first)).toBe('guard');
+    expect(takeSandboxPlan(second)).toBe('none');
   });
 
   it('ignores the unsandboxed flag at the run: only the plan approval recorded decides', () => {
     rememberSandboxPlan(key, 'full');
-    expect(takeSandboxPlan(key, true, true)).toBe('full');
+    expect(takeSandboxPlan(key)).toBe('full');
   });
 });
 
@@ -267,5 +270,53 @@ describe('sandboxFailureNote', () => {
     expect(note).toContain('- file-write-create /out/7');
     expect(note).not.toContain('/out/8');
     expect(note).toContain('- and 4 more');
+  });
+});
+
+describe('sandboxExitedZeroNote', () => {
+  const home = '/Users/someone';
+  const write = (path: string) => ({ operation: 'file-write-create', target: `${home}/${path}` });
+
+  it('says plainly that a refusal did not stop a command that exited 0', () => {
+    expect(sandboxExitedZeroNote({ exitCode: 0 }, [write('.local/state/x/slot')], home)).toBe(
+      'Exited 0. The sandbox refused 1 write (~/.local/state/x/slot), which did not stop the command.'
+    );
+  });
+
+  it('counts each kind and names at most three distinct paths', () => {
+    const denials = [
+      write('.a'),
+      write('.a'),
+      write('.b'),
+      write('.c'),
+      write('.d'),
+      { operation: 'file-read-data', target: `${home}/.ssh/id` },
+      { operation: 'network-outbound', target: '/private/var/run/mDNSResponder' },
+      { operation: 'process-exec', target: '' },
+    ];
+    expect(sandboxExitedZeroNote({ exitCode: 0 }, denials, home)).toBe(
+      'Exited 0. The sandbox refused 5 writes, 1 read, 1 network connection, 1 other operation ' +
+        '(~/.a, ~/.b, ~/.c, and 3 more), which did not stop the command. ' +
+        'If what it refused matters, you may call again with `unsandboxed: true`.'
+    );
+  });
+
+  it('writes home as ~ and leaves other paths alone', () => {
+    const note = sandboxExitedZeroNote({ exitCode: 0 }, [{ operation: 'file-write-data', target: '/var/x' }], home);
+    expect(note).toContain('(/var/x)');
+    expect(note).not.toContain(home);
+  });
+
+  it('does not suggest leaving the sandbox when only tool state writes were refused', () => {
+    const note = sandboxExitedZeroNote({ exitCode: 0 }, [write('.local/state/x/slot')], home) ?? '';
+    expect(note).toContain('which did not stop the command.');
+    expect(note).not.toContain('unsandboxed');
+  });
+
+  it('is silent for a failure, unknown denials or none', () => {
+    expect(sandboxExitedZeroNote({ exitCode: 1 }, [write('.a')], home)).toBeNull();
+    expect(sandboxExitedZeroNote({ exitCode: null }, [write('.a')], home)).toBeNull();
+    expect(sandboxExitedZeroNote({ exitCode: 0 }, null, home)).toBeNull();
+    expect(sandboxExitedZeroNote({ exitCode: 0 }, [], home)).toBeNull();
   });
 });

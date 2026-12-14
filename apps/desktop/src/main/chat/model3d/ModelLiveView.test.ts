@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ModelViewState } from '@shared/model3d';
+import { fakeFsWatch } from '../../../../test-utils/fakeFsWatch';
 import { realpathNearest } from '../tools/paths';
 import { withPathLock } from '../tools/writeTools';
 import { isModelPaneGlb } from './glbMarker';
@@ -35,6 +36,10 @@ vi.mock('node:fs/promises', async importOriginal => {
       return fsControl.linkError ? fail(fsControl.linkError) : actual.link(from, to);
     },
   };
+});
+vi.mock('node:fs', async importOriginal => {
+  const { fakeFsWatch: fake } = await import('../../../../test-utils/fakeFsWatch');
+  return { ...(await importOriginal<typeof import('node:fs')>()), watch: fake.watch };
 });
 import { ModelLiveView, type ModelCaptureRequest } from './ModelLiveView';
 import { ModelVersionStore } from './ModelVersionStore';
@@ -73,6 +78,7 @@ describe('ModelLiveView', () => {
   let view: ModelLiveView;
 
   beforeEach(() => {
+    fakeFsWatch.reset();
     fsControl.failMove = false;
     fsControl.linkError = null;
     fsControl.beforeLink = null;
@@ -110,15 +116,9 @@ describe('ModelLiveView', () => {
 
   it('bumps the generation when the file changes on disk', async () => {
     await view.open(file);
-    // FSEvents arms the watch asynchronously, so a write in the first few ms can go unseen; keep
-    // writing the same text until it is noticed (an unchanged re-read never bumps the generation).
-    await waitFor(
-      () => {
-        writeFileSync(file, SOURCE.replace('60', '70'));
-        expect(view.current().generation).toBe(2);
-      },
-      { timeout: 2000, interval: 100 }
-    );
+    writeFileSync(file, SOURCE.replace('60', '70'));
+    fakeFsWatch.emitChange(file);
+    await waitFor(() => expect(view.current().generation).toBe(2), { timeout: 5000 });
     expect(view.current().source).toContain('value: 70');
   });
 

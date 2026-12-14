@@ -285,7 +285,10 @@ class DesktopVersionTest(unittest.TestCase):
         self.assertIn('Version selection: minor', notes)
         self.assertIn('https://github.com/example/dist/releases/latest/download/install.sh', notes)
         self.assertIn('setup.exe for Windows (one installer for x64 and ARM64)', notes)
-        self.assertIn('feat(desktop): add feature', notes)
+        self.assertIn("## What's new", notes)
+        self.assertIn('### New\n\n- Add feature.', notes)
+        self.assertIn('<summary>Commits</summary>', notes)
+        self.assertIn('- feat(desktop): add feature ([', notes)
         self.assertNotIn('feat(web): unrelated', notes)
         self.assertIn('https://github.com/example/repo/commit/', notes)
         sha = self.git('rev-parse', 'HEAD')
@@ -301,7 +304,8 @@ class DesktopVersionTest(unittest.TestCase):
         self.commit('test(desktop): expand coverage', 'apps/desktop/src/app.test.ts')
         self.commit('fix(desktop): repair window')
         notes = release_notes('0.1.1', 'desktop-v0.1.0', 'example/repo', 'example/dist')
-        self.assertIn('fix(desktop): repair window', notes)
+        self.assertIn('- Repair window.', notes)
+        self.assertIn('- fix(desktop): repair window (', notes)
         for subject in ('fix(retrieval)', 'fix(api)', 'chore(release)', 'test(desktop)'):
             self.assertNotIn(subject, notes)
 
@@ -436,13 +440,15 @@ import { client } from '@bike4mind/mcp';""",
         self.assertEqual(select_version(self.releases, '0.1.0')[0], '0.2.0')
         notes = release_notes('0.2.0', 'desktop-v0.1.1', 'example/repo', 'example/dist')
         self.assertIn('Version selection: minor.', notes)
-        self.assertIn('Build-only changes; no desktop-facing changes.', notes)
+        self.assertIn('No user-facing changes in this version.', notes)
+        self.assertNotIn('<details>', notes)
         self.assertNotIn('server-only feature', notes)
 
     def test_notes_explain_empty_build_only_release(self):
         self.commit('test(desktop): expand coverage', 'apps/desktop/src/app.test.ts')
         notes = release_notes('0.1.1', 'desktop-v0.1.0', 'example/repo', 'example/dist')
-        self.assertIn('Build-only changes; no desktop-facing changes.', notes)
+        self.assertIn('No user-facing changes in this version.', notes)
+        self.assertNotIn('<details>', notes)
         self.assertNotIn('test(desktop): expand coverage', notes)
 
 

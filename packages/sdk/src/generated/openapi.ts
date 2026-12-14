@@ -12,7 +12,8 @@ export interface paths {
     put?: never;
     /**
      * Send a chat message
-     * @description Sends a message to the AI and creates a quest to process it. By default (async) the call returns immediately with a quest id; poll `GET /api/v1/quests/{id}` for the reply. Send `wait: true` to block until the reply is ready and receive it inline. A `wait: true` turn is bounded at about 45 seconds: one that runs longer is ended (unused credits refunded) and answered with a 504 naming the quest in `quest_id`; one whose reasoning model spends its whole output budget thinking is answered with a 422 or 502 (see those responses). Send long or tool-heavy turns (large attachments, tool calls) in the default async mode and poll instead. A tool that produced machine-readable state reports it under `toolPayloads` - an array of `{ type, payload }` entries in emission order, alongside (never instead of) the prose reply - on the `wait: true` body and on the polled quest. A turn can FAIL after the ACK - reported on the polled quest as `type: "error"`, since the ACK was already sent. A terminal `status: "stopped"` (a missing session, a user-cancelled turn) is ALSO a failure even without `type: "error"` - it carries an explanatory string in `reply`/`replies` rather than an answer. `type` is the failure signal for the classified failure classes (an abort, a provider timeout, credit exhaustion); `errorCode` is an optional refinement present only when the failure has a classified reason. A recovered stuck quest is NOT in that list: one that still has renderable content resolves as a success by design. `QUEST_ERROR_CODES` has five members: `insufficient_credits`, `spend_cap_exceeded`, `spend_frozen`, `free_quest_limit_reached`, and `run_budget_exhausted`. `insufficient_credits` and `spend_frozen` are raised as quest errorCodes on this endpoint: a spending pause in force when the request arrives is refused synchronously with a 403, and one that lands after the ACK reaches the quest. `free_quest_limit_reached` is no longer raised: it survives only on quests that settled with it before the in-chat QuestMaster plan was retired. `spend_cap_exceeded`: an API key (or the connected app behind an OAuth key) at its monthly spend cap is refused synchronously with a 422, and one that reaches the cap after the ACK reaches the quest. `run_budget_exhausted` is raised only by image generation. A turn that prompt moderation refuses settles as `type: "error"` with `errorCode: "content_blocked"` and the refusal text in `reply`, on the 200 `wait: true` body and on the polled quest alike; do not resend it unchanged. A caller must treat `type: "error"` OR a terminal `status: "stopped"` as failure even when `errorCode` is absent, and must not read `reply` as an answer without checking those first. Organization-policy preflight refusals use 403 with `errorCode: "org_model_not_allowed"` or `"org_tool_not_allowed"`. An explicit-model JWT request can instead be accepted and refused during quest execution: that refusal appears on the 200 `wait: true` body or polled quest as `type: "error"`, without a policy `errorCode`. Check the quest outcome as described above. Authenticate with an API key (`b4m_live_`) or a JWT. Session resolution: pass `sessionId` to continue an existing notebook. An API-key caller that omits it gets a BRAND-NEW notebook rather than the notebook the human last had open, and `newConversation: true` forces a new notebook for any auth mode; both return the new id as `sessionId`, so the caller can continue the conversation by passing it back. A first-party JWT caller that omits `sessionId` keeps the last-opened-notebook fallback. Sending `sessionId` and `newConversation` together is a 422.
+     * @deprecated
+     * @description **Deprecated, sunset 2027-06-30.** Use `/api/v1/turns` instead. Sends a message to the AI and creates a quest to process it. By default (async) the call returns immediately with a quest id; poll `GET /api/v1/quests/{id}` for the reply. Send `wait: true` to block until the reply is ready and receive it inline. A `wait: true` turn is bounded at about 45 seconds: one that runs longer is ended (unused credits refunded) and answered with a 504 naming the quest in `quest_id`; one whose reasoning model spends its whole output budget thinking is answered with a 422 or 502 (see those responses). Send long or tool-heavy turns (large attachments, tool calls) in the default async mode and poll instead. A tool that produced machine-readable state reports it under `toolPayloads` - an array of `{ type, payload }` entries in emission order, alongside (never instead of) the prose reply - on the `wait: true` body and on the polled quest. A turn can FAIL after the ACK - reported on the polled quest as `type: "error"`, since the ACK was already sent. A terminal `status: "stopped"` (a missing session, a user-cancelled turn) is ALSO a failure even without `type: "error"` - it carries an explanatory string in `reply`/`replies` rather than an answer. `type` is the failure signal for the classified failure classes (an abort, a provider timeout, credit exhaustion); `errorCode` is an optional refinement present only when the failure has a classified reason. A recovered stuck quest is NOT in that list: one that still has renderable content resolves as a success by design. `QUEST_ERROR_CODES` has five members: `insufficient_credits`, `spend_cap_exceeded`, `spend_frozen`, `free_quest_limit_reached`, and `run_budget_exhausted`. `insufficient_credits` and `spend_frozen` are raised as quest errorCodes on this endpoint: a spending pause in force when the request arrives is refused synchronously with a 403, and one that lands after the ACK reaches the quest. `free_quest_limit_reached` is no longer raised: it survives only on quests that settled with it before the in-chat QuestMaster plan was retired. `spend_cap_exceeded`: an API key (or the connected app behind an OAuth key) at its monthly spend cap is refused synchronously with a 422, and one that reaches the cap after the ACK reaches the quest. `run_budget_exhausted` is raised only by image generation. A turn that prompt moderation refuses settles as `type: "error"` with `errorCode: "content_blocked"` and the refusal text in `reply`, on the 200 `wait: true` body and on the polled quest alike; do not resend it unchanged. A caller must treat `type: "error"` OR a terminal `status: "stopped"` as failure even when `errorCode` is absent, and must not read `reply` as an answer without checking those first. Organization-policy preflight refusals use 403 with `errorCode: "org_model_not_allowed"` or `"org_tool_not_allowed"`. An explicit-model JWT request can instead be accepted and refused during quest execution: that refusal appears on the 200 `wait: true` body or polled quest as `type: "error"`, without a policy `errorCode`. Check the quest outcome as described above. Authenticate with an API key (`b4m_live_`) or a JWT. Session resolution: pass `sessionId` to continue an existing notebook. An API-key caller that omits it gets a BRAND-NEW notebook rather than the notebook the human last had open, and `newConversation: true` forces a new notebook for any auth mode; both return the new id as `sessionId`, so the caller can continue the conversation by passing it back. A first-party JWT caller that omits `sessionId` keeps the last-opened-notebook fallback. Sending `sessionId` and `newConversation` together is a 422.
      */
     post: operations['sendChatMessage'];
     delete?: never;
@@ -1671,7 +1672,7 @@ export interface paths {
     put?: never;
     /**
      * Create a session
-     * @description Creates a session (called a "notebook" in the product UI). Pass the returned `id` as `sessionId` to `POST /api/chat`, then poll `GET /api/v1/quests/{id}` for the reply. An API key needs `notebooks:write` for this call, so a chat round trip needs that scope as well as `ai:chat`. A key holding `ai:generate` without `notebooks:write` may create a bare session only (`name`, `lastUsedModel`, `temperature`, `autoNamePlaceholder`, `retentionMode`); any other field is a 403. Unknown body fields are ignored. Naming a data lake with `dataLakeId` (ids come from `GET /api/v1/data-lakes`) seeds the session with that lake's retrieval defaults and turns on forced retrieval. Set `organizationId` to create in an organization you belong to; this binding cannot be changed later. Set `retentionMode` to `temporary` for a temporary chat, which stays out of lists and search and is deleted 30 days after creation.
+     * @description Creates a session (called a "notebook" in the product UI). Pass the returned `id` as `session_id` to `POST /api/v1/turns` to stream a reply. An API key needs `notebooks:write` for this call, so a chat round trip needs that scope as well as `ai:chat`. A key holding `ai:generate` without `notebooks:write` may create a bare session only (`name`, `lastUsedModel`, `temperature`, `autoNamePlaceholder`, `retentionMode`); any other field is a 403. Unknown body fields are ignored. Naming a data lake with `dataLakeId` (ids come from `GET /api/v1/data-lakes`) seeds the session with that lake's retrieval defaults and turns on forced retrieval. Set `organizationId` to create in an organization you belong to; this binding cannot be changed later. Set `retentionMode` to `temporary` for a temporary chat, which stays out of lists and search and is deleted 30 days after creation.
      */
     post: operations['createSession'];
     delete?: never;
@@ -18752,6 +18753,38 @@ export interface components {
         created_at: string;
       };
     };
+    publishSkillMarketListingResponse403: {
+      error: string;
+      request_id?: string;
+      /** @enum {string} */
+      errorCode?: 'account_suspended' | 'exposure_ceiling_exceeded';
+      suspension?: {
+        /**
+         * @description Which Terms of Service rule the account was suspended under. New categories may be added.
+         * @enum {string}
+         */
+        reason_category:
+          'multiple_accounts' | 'automated_misuse' | 'payment_fraud' | 'prohibited_content' | 'terms_violation';
+        /** @description The policy page for this category. Absent on self-hosted deployments. */
+        terms_url?: string;
+        /** @description Where to appeal the suspension. Absent on self-hosted deployments. */
+        appeal_url?: string;
+      };
+      /** @description API key scopes this route accepts. Holding any one of them satisfies it. */
+      required_scopes?: string[];
+      /** @description API key scopes this route also requires. Every one must be held, on top of `required_scopes`. */
+      also_required_scopes?: string[];
+      /**
+       * @description With `exposure_ceiling_exceeded`: the exposure ceiling of the API key that made the request.
+       * @enum {string}
+       */
+      exposure_ceiling?: 'private' | 'organization' | 'public';
+      /**
+       * @description With `exposure_ceiling_exceeded`: the widest audience the refused write would reach.
+       * @enum {string}
+       */
+      audience?: 'private' | 'organization' | 'public';
+    };
     /**
      * @example {
      *       "skill_id": "664f1c2b9a1e4d0012ab34cd",
@@ -18869,6 +18902,38 @@ export interface components {
       }[];
       next_cursor: string | null;
     };
+    withdrawSkillMarketListingResponse403: {
+      error: string;
+      request_id?: string;
+      /** @enum {string} */
+      errorCode?: 'account_suspended' | 'exposure_ceiling_exceeded';
+      suspension?: {
+        /**
+         * @description Which Terms of Service rule the account was suspended under. New categories may be added.
+         * @enum {string}
+         */
+        reason_category:
+          'multiple_accounts' | 'automated_misuse' | 'payment_fraud' | 'prohibited_content' | 'terms_violation';
+        /** @description The policy page for this category. Absent on self-hosted deployments. */
+        terms_url?: string;
+        /** @description Where to appeal the suspension. Absent on self-hosted deployments. */
+        appeal_url?: string;
+      };
+      /** @description API key scopes this route accepts. Holding any one of them satisfies it. */
+      required_scopes?: string[];
+      /** @description API key scopes this route also requires. Every one must be held, on top of `required_scopes`. */
+      also_required_scopes?: string[];
+      /**
+       * @description With `exposure_ceiling_exceeded`: the exposure ceiling of the API key that made the request.
+       * @enum {string}
+       */
+      exposure_ceiling?: 'private' | 'organization' | 'public';
+      /**
+       * @description With `exposure_ceiling_exceeded`: the widest audience the refused write would reach.
+       * @enum {string}
+       */
+      audience?: 'private' | 'organization' | 'public';
+    };
     submitSkillMarketListingVersionResponse201: {
       listing: {
         id: string;
@@ -18962,6 +19027,38 @@ export interface components {
         /** @description ISO 8601 timestamp. */
         created_at: string;
       };
+    };
+    submitSkillMarketListingVersionResponse403: {
+      error: string;
+      request_id?: string;
+      /** @enum {string} */
+      errorCode?: 'account_suspended' | 'exposure_ceiling_exceeded';
+      suspension?: {
+        /**
+         * @description Which Terms of Service rule the account was suspended under. New categories may be added.
+         * @enum {string}
+         */
+        reason_category:
+          'multiple_accounts' | 'automated_misuse' | 'payment_fraud' | 'prohibited_content' | 'terms_violation';
+        /** @description The policy page for this category. Absent on self-hosted deployments. */
+        terms_url?: string;
+        /** @description Where to appeal the suspension. Absent on self-hosted deployments. */
+        appeal_url?: string;
+      };
+      /** @description API key scopes this route accepts. Holding any one of them satisfies it. */
+      required_scopes?: string[];
+      /** @description API key scopes this route also requires. Every one must be held, on top of `required_scopes`. */
+      also_required_scopes?: string[];
+      /**
+       * @description With `exposure_ceiling_exceeded`: the exposure ceiling of the API key that made the request.
+       * @enum {string}
+       */
+      exposure_ceiling?: 'private' | 'organization' | 'public';
+      /**
+       * @description With `exposure_ceiling_exceeded`: the widest audience the refused write would reach.
+       * @enum {string}
+       */
+      audience?: 'private' | 'organization' | 'public';
     };
     submitSkillMarketListingVersionResponse409: {
       error: string;
@@ -19074,6 +19171,38 @@ export interface components {
         created_at: string;
       };
     };
+    rescanSkillMarketVersionResponse403: {
+      error: string;
+      request_id?: string;
+      /** @enum {string} */
+      errorCode?: 'account_suspended' | 'exposure_ceiling_exceeded';
+      suspension?: {
+        /**
+         * @description Which Terms of Service rule the account was suspended under. New categories may be added.
+         * @enum {string}
+         */
+        reason_category:
+          'multiple_accounts' | 'automated_misuse' | 'payment_fraud' | 'prohibited_content' | 'terms_violation';
+        /** @description The policy page for this category. Absent on self-hosted deployments. */
+        terms_url?: string;
+        /** @description Where to appeal the suspension. Absent on self-hosted deployments. */
+        appeal_url?: string;
+      };
+      /** @description API key scopes this route accepts. Holding any one of them satisfies it. */
+      required_scopes?: string[];
+      /** @description API key scopes this route also requires. Every one must be held, on top of `required_scopes`. */
+      also_required_scopes?: string[];
+      /**
+       * @description With `exposure_ceiling_exceeded`: the exposure ceiling of the API key that made the request.
+       * @enum {string}
+       */
+      exposure_ceiling?: 'private' | 'organization' | 'public';
+      /**
+       * @description With `exposure_ceiling_exceeded`: the widest audience the refused write would reach.
+       * @enum {string}
+       */
+      audience?: 'private' | 'organization' | 'public';
+    };
     createSkillResponse201: {
       id: string;
       /** @description The skill in the Bike4Mind app. Publish it with `POST /api/v1/skills/market/listings`. */
@@ -19106,6 +19235,38 @@ export interface components {
       }[];
       /** @description Frontmatter keys that Bike4Mind skills have no field for. They were ignored. */
       dropped_fields: string[];
+    };
+    createSkillResponse403: {
+      error: string;
+      request_id?: string;
+      /** @enum {string} */
+      errorCode?: 'account_suspended' | 'exposure_ceiling_exceeded';
+      suspension?: {
+        /**
+         * @description Which Terms of Service rule the account was suspended under. New categories may be added.
+         * @enum {string}
+         */
+        reason_category:
+          'multiple_accounts' | 'automated_misuse' | 'payment_fraud' | 'prohibited_content' | 'terms_violation';
+        /** @description The policy page for this category. Absent on self-hosted deployments. */
+        terms_url?: string;
+        /** @description Where to appeal the suspension. Absent on self-hosted deployments. */
+        appeal_url?: string;
+      };
+      /** @description API key scopes this route accepts. Holding any one of them satisfies it. */
+      required_scopes?: string[];
+      /** @description API key scopes this route also requires. Every one must be held, on top of `required_scopes`. */
+      also_required_scopes?: string[];
+      /**
+       * @description With `exposure_ceiling_exceeded`: the exposure ceiling of the API key that made the request.
+       * @enum {string}
+       */
+      exposure_ceiling?: 'private' | 'organization' | 'public';
+      /**
+       * @description With `exposure_ceiling_exceeded`: the widest audience the refused write would reach.
+       * @enum {string}
+       */
+      audience?: 'private' | 'organization' | 'public';
     };
     /**
      * @example {
@@ -19160,6 +19321,38 @@ export interface components {
       }[];
       /** @description Frontmatter keys that Bike4Mind skills have no field for. They were ignored. */
       dropped_fields: string[];
+    };
+    updateSkillResponse403: {
+      error: string;
+      request_id?: string;
+      /** @enum {string} */
+      errorCode?: 'account_suspended' | 'exposure_ceiling_exceeded';
+      suspension?: {
+        /**
+         * @description Which Terms of Service rule the account was suspended under. New categories may be added.
+         * @enum {string}
+         */
+        reason_category:
+          'multiple_accounts' | 'automated_misuse' | 'payment_fraud' | 'prohibited_content' | 'terms_violation';
+        /** @description The policy page for this category. Absent on self-hosted deployments. */
+        terms_url?: string;
+        /** @description Where to appeal the suspension. Absent on self-hosted deployments. */
+        appeal_url?: string;
+      };
+      /** @description API key scopes this route accepts. Holding any one of them satisfies it. */
+      required_scopes?: string[];
+      /** @description API key scopes this route also requires. Every one must be held, on top of `required_scopes`. */
+      also_required_scopes?: string[];
+      /**
+       * @description With `exposure_ceiling_exceeded`: the exposure ceiling of the API key that made the request.
+       * @enum {string}
+       */
+      exposure_ceiling?: 'private' | 'organization' | 'public';
+      /**
+       * @description With `exposure_ceiling_exceeded`: the widest audience the refused write would reach.
+       * @enum {string}
+       */
+      audience?: 'private' | 'organization' | 'public';
     };
     /**
      * @example {
@@ -21895,6 +22088,12 @@ export interface operations {
           'X-Daily-Credits-Remaining'?: string;
           /** @description Unix epoch (seconds) of the next UTC midnight, when the allowance resets. */
           'X-Daily-Credits-Reset'?: string;
+          /** @description RFC 9745: when this endpoint was deprecated. Always `@1796947200` on this endpoint. */
+          Deprecation?: string;
+          /** @description RFC 8594: the first day this endpoint may stop being served. Always `Wed, 30 Jun 2027 00:00:00 GMT` on this endpoint. */
+          Sunset?: string;
+          /** @description RFC 8288: the replacement endpoint (`rel="successor-version"`). Always `</api/v1/turns>; rel="successor-version"` on this endpoint. */
+          Link?: string;
           /** @description Request quota per minute. */
           'X-RateLimit-Limit-Minute'?: number;
           /** @description Requests remaining in the current minute. */
@@ -21918,6 +22117,12 @@ export interface operations {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */
           'X-Request-ID'?: string;
+          /** @description RFC 9745: when this endpoint was deprecated. Always `@1796947200` on this endpoint. */
+          Deprecation?: string;
+          /** @description RFC 8594: the first day this endpoint may stop being served. Always `Wed, 30 Jun 2027 00:00:00 GMT` on this endpoint. */
+          Sunset?: string;
+          /** @description RFC 8288: the replacement endpoint (`rel="successor-version"`). Always `</api/v1/turns>; rel="successor-version"` on this endpoint. */
+          Link?: string;
           /** @description Request quota per minute. */
           'X-RateLimit-Limit-Minute'?: number;
           /** @description Requests remaining in the current minute. */
@@ -21952,6 +22157,12 @@ export interface operations {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */
           'X-Request-ID'?: string;
+          /** @description RFC 9745: when this endpoint was deprecated. Always `@1796947200` on this endpoint. */
+          Deprecation?: string;
+          /** @description RFC 8594: the first day this endpoint may stop being served. Always `Wed, 30 Jun 2027 00:00:00 GMT` on this endpoint. */
+          Sunset?: string;
+          /** @description RFC 8288: the replacement endpoint (`rel="successor-version"`). Always `</api/v1/turns>; rel="successor-version"` on this endpoint. */
+          Link?: string;
           /** @description Request quota per minute. */
           'X-RateLimit-Limit-Minute'?: number;
           /** @description Requests remaining in the current minute. */
@@ -21975,6 +22186,12 @@ export interface operations {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */
           'X-Request-ID'?: string;
+          /** @description RFC 9745: when this endpoint was deprecated. Always `@1796947200` on this endpoint. */
+          Deprecation?: string;
+          /** @description RFC 8594: the first day this endpoint may stop being served. Always `Wed, 30 Jun 2027 00:00:00 GMT` on this endpoint. */
+          Sunset?: string;
+          /** @description RFC 8288: the replacement endpoint (`rel="successor-version"`). Always `</api/v1/turns>; rel="successor-version"` on this endpoint. */
+          Link?: string;
           /** @description Request quota per minute. */
           'X-RateLimit-Limit-Minute'?: number;
           /** @description Requests remaining in the current minute. */
@@ -22011,6 +22228,12 @@ export interface operations {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */
           'X-Request-ID'?: string;
+          /** @description RFC 9745: when this endpoint was deprecated. Always `@1796947200` on this endpoint. */
+          Deprecation?: string;
+          /** @description RFC 8594: the first day this endpoint may stop being served. Always `Wed, 30 Jun 2027 00:00:00 GMT` on this endpoint. */
+          Sunset?: string;
+          /** @description RFC 8288: the replacement endpoint (`rel="successor-version"`). Always `</api/v1/turns>; rel="successor-version"` on this endpoint. */
+          Link?: string;
           /** @description Request quota per minute. */
           'X-RateLimit-Limit-Minute'?: number;
           /** @description Requests remaining in the current minute. */
@@ -22063,6 +22286,12 @@ export interface operations {
           'X-Daily-Credits-Remaining'?: string;
           /** @description Unix epoch (seconds) of the next UTC midnight, when the allowance resets. */
           'X-Daily-Credits-Reset'?: string;
+          /** @description RFC 9745: when this endpoint was deprecated. Always `@1796947200` on this endpoint. */
+          Deprecation?: string;
+          /** @description RFC 8594: the first day this endpoint may stop being served. Always `Wed, 30 Jun 2027 00:00:00 GMT` on this endpoint. */
+          Sunset?: string;
+          /** @description RFC 8288: the replacement endpoint (`rel="successor-version"`). Always `</api/v1/turns>; rel="successor-version"` on this endpoint. */
+          Link?: string;
           /** @description Request quota per minute. */
           'X-RateLimit-Limit-Minute'?: number;
           /** @description Requests remaining in the current minute. */
@@ -22086,6 +22315,12 @@ export interface operations {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */
           'X-Request-ID'?: string;
+          /** @description RFC 9745: when this endpoint was deprecated. Always `@1796947200` on this endpoint. */
+          Deprecation?: string;
+          /** @description RFC 8594: the first day this endpoint may stop being served. Always `Wed, 30 Jun 2027 00:00:00 GMT` on this endpoint. */
+          Sunset?: string;
+          /** @description RFC 8288: the replacement endpoint (`rel="successor-version"`). Always `</api/v1/turns>; rel="successor-version"` on this endpoint. */
+          Link?: string;
           /** @description Request quota per minute. */
           'X-RateLimit-Limit-Minute'?: number;
           /** @description Requests remaining in the current minute. */
@@ -22109,6 +22344,12 @@ export interface operations {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */
           'X-Request-ID'?: string;
+          /** @description RFC 9745: when this endpoint was deprecated. Always `@1796947200` on this endpoint. */
+          Deprecation?: string;
+          /** @description RFC 8594: the first day this endpoint may stop being served. Always `Wed, 30 Jun 2027 00:00:00 GMT` on this endpoint. */
+          Sunset?: string;
+          /** @description RFC 8288: the replacement endpoint (`rel="successor-version"`). Always `</api/v1/turns>; rel="successor-version"` on this endpoint. */
+          Link?: string;
           /** @description Request quota per minute. */
           'X-RateLimit-Limit-Minute'?: number;
           /** @description Requests remaining in the current minute. */
@@ -58519,7 +58760,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorResponse'];
         };
       };
-      /** @description The API key lacks `skills:write`, or the caller may not act on this listing. Also: you are not in the organization or Space (or Spaces are not enabled), your account is too new for a Public listing, or moderators removed this skill from the market. */
+      /** @description The API key lacks `skills:write`, or the caller may not act on this listing. Also: you are not in the organization or Space (or Spaces are not enabled), your account is too new for a Public listing, or moderators removed this skill from the market. A write that would let the skill reach people beyond the API key's exposure ceiling is refused (`errorCode: exposure_ceiling_exceeded`, with `exposure_ceiling` and `audience`). Public and unlisted listings and skills shared with everyone count as `public`; Organization and Space listings, organization skills and skills shared with named people count as `organization`. Nothing is changed: do it in the app, or with a key whose ceiling is wide enough. */
       403: {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */
@@ -58539,7 +58780,7 @@ export interface operations {
           [name: string]: unknown;
         };
         content: {
-          'application/json': components['schemas']['ScopeForbiddenResponse'];
+          'application/json': components['schemas']['publishSkillMarketListingResponse403'];
         };
       };
       /** @description No skill with that id is yours. */
@@ -58893,7 +59134,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorResponse'];
         };
       };
-      /** @description The API key lacks `skills:write`, or the caller may not act on this listing. Only the author can withdraw. */
+      /** @description The API key lacks `skills:write`, or the caller may not act on this listing. Only the author can withdraw. An API key with an exposure ceiling never withdraws a listing (`errorCode: exposure_ceiling_exceeded`): withdraw it in the app. */
       403: {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */
@@ -58913,7 +59154,7 @@ export interface operations {
           [name: string]: unknown;
         };
         content: {
-          'application/json': components['schemas']['ScopeForbiddenResponse'];
+          'application/json': components['schemas']['withdrawSkillMarketListingResponse403'];
         };
       };
       /** @description No listing with that id exists. */
@@ -59273,7 +59514,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorResponse'];
         };
       };
-      /** @description The API key lacks `skills:write`, or the caller may not act on this listing. The author can submit, and so can an administrator of an Organization or Space listing's audience (with `from_skill_id`). Both must still belong to it. */
+      /** @description The API key lacks `skills:write`, or the caller may not act on this listing. The author can submit, and so can an administrator of an Organization or Space listing's audience (with `from_skill_id`). Both must still belong to it. A write that would let the skill reach people beyond the API key's exposure ceiling is refused (`errorCode: exposure_ceiling_exceeded`, with `exposure_ceiling` and `audience`). Public and unlisted listings and skills shared with everyone count as `public`; Organization and Space listings, organization skills and skills shared with named people count as `organization`. Nothing is changed: do it in the app, or with a key whose ceiling is wide enough. */
       403: {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */
@@ -59293,7 +59534,7 @@ export interface operations {
           [name: string]: unknown;
         };
         content: {
-          'application/json': components['schemas']['ScopeForbiddenResponse'];
+          'application/json': components['schemas']['submitSkillMarketListingVersionResponse403'];
         };
       };
       /** @description The listing, or the skill it was published from, no longer exists. */
@@ -59719,7 +59960,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorResponse'];
         };
       };
-      /** @description The API key lacks `skills:write`, or the caller may not act on this listing. Only the author can rescan. */
+      /** @description The API key lacks `skills:write`, or the caller may not act on this listing. Only the author can rescan. A write that would let the skill reach people beyond the API key's exposure ceiling is refused (`errorCode: exposure_ceiling_exceeded`, with `exposure_ceiling` and `audience`). Public and unlisted listings and skills shared with everyone count as `public`; Organization and Space listings, organization skills and skills shared with named people count as `organization`. Nothing is changed: do it in the app, or with a key whose ceiling is wide enough. */
       403: {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */
@@ -59739,7 +59980,7 @@ export interface operations {
           [name: string]: unknown;
         };
         content: {
-          'application/json': components['schemas']['ScopeForbiddenResponse'];
+          'application/json': components['schemas']['rescanSkillMarketVersionResponse403'];
         };
       };
       /** @description No version with that id exists. */
@@ -59942,7 +60183,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorResponse'];
         };
       };
-      /** @description The API key lacks `skills:write`. */
+      /** @description The API key lacks `skills:write`. A write that would let the skill reach people beyond the API key's exposure ceiling is refused (`errorCode: exposure_ceiling_exceeded`, with `exposure_ceiling` and `audience`). Public and unlisted listings and skills shared with everyone count as `public`; Organization and Space listings, organization skills and skills shared with named people count as `organization`. Nothing is changed: do it in the app, or with a key whose ceiling is wide enough. */
       403: {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */
@@ -59962,7 +60203,7 @@ export interface operations {
           [name: string]: unknown;
         };
         content: {
-          'application/json': components['schemas']['ScopeForbiddenResponse'];
+          'application/json': components['schemas']['createSkillResponse403'];
         };
       };
       /** @description `scope.organization_id` names an organization that does not exist or that you do not own or manage, or is malformed. */
@@ -60342,7 +60583,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorResponse'];
         };
       };
-      /** @description The API key lacks `skills:write`. Also: you can see the skill but may not edit it. */
+      /** @description The API key lacks `skills:write`. Also: you can see the skill but may not edit it. A write that would let the skill reach people beyond the API key's exposure ceiling is refused (`errorCode: exposure_ceiling_exceeded`, with `exposure_ceiling` and `audience`). Public and unlisted listings and skills shared with everyone count as `public`; Organization and Space listings, organization skills and skills shared with named people count as `organization`. Nothing is changed: do it in the app, or with a key whose ceiling is wide enough. An update counts the audience of the skill and of its live Skill Market listings. */
       403: {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */
@@ -60362,7 +60603,7 @@ export interface operations {
           [name: string]: unknown;
         };
         content: {
-          'application/json': components['schemas']['ScopeForbiddenResponse'];
+          'application/json': components['schemas']['updateSkillResponse403'];
         };
       };
       /** @description No skill with that id is visible to the caller. A skill you cannot see, a deleted skill and a malformed id are all reported as 404. */

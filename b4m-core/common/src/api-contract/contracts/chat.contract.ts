@@ -16,6 +16,12 @@ import {
   SPEND_FROZEN_FORBIDDEN_NOTE,
 } from '../../schemas/chat';
 
+export const CHAT_ROUTE_DEPRECATION = {
+  since: '2026-12-11',
+  sunset: '2027-06-30',
+  successor: '/api/v1/turns',
+} as const;
+
 /**
  * Contract for POST /api/chat. Single source of truth: the Next.js handler
  * (apps/client/pages/api/chat.ts) derives its auth + validation from this, and
@@ -70,6 +76,7 @@ export const chatContract = defineEndpoint({
     'first-party JWT caller that omits `sessionId` keeps the last-opened-notebook fallback. ' +
     'Sending `sessionId` and `newConversation` together is a 422.',
   tags: ['AI'],
+  deprecated: CHAT_ROUTE_DEPRECATION,
   auth: 'apiKeyOrJwt',
   scopes: [ApiKeyScope.AI_CHAT, ApiKeyScope.AI_GENERATE],
   request: SimplifiedChatRequestSchema,

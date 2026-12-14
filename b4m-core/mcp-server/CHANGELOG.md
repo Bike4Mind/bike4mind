@@ -1,5 +1,17 @@
 # @bike4mind/mcp-server
 
+## 0.6.0
+
+### Minor Changes
+
+- [#10238](https://github.com/Bike4Mind/bike4mind/pull/10238) [`866beb7`](https://github.com/Bike4Mind/bike4mind/commit/866beb7b215776d16f85aeff8b773c0f45c9ebf9) Thanks [@cgtorniado](https://github.com/cgtorniado)! - add skill tools for updating a skill and submitting a market version
+
+### Patch Changes
+
+- Updated dependencies [[`55d3dbe`](https://github.com/Bike4Mind/bike4mind/commit/55d3dbe1f9822590549842e095cbe4db99fff8d0), [`866beb7`](https://github.com/Bike4Mind/bike4mind/commit/866beb7b215776d16f85aeff8b773c0f45c9ebf9)]:
+  - @bike4mind/common@35.3.0
+  - @bike4mind/sdk@7.6.0
+
 ## 0.5.1
 
 ### Patch Changes

@@ -519,6 +519,8 @@ export function ChatShell({
   const localMode = isLocalMode(auth);
   const catalog = useModelCatalog(localMode);
   const sessionCopy = useSessionCopy(catalog.models);
+  const { copyText, engineOf, notifyFailure } = sessionCopy;
+  const agentDevTools = useMemo(() => ({ copyText, engineOf, notifyFailure }), [copyText, engineOf, notifyFailure]);
   const noLocal = localMode ? noLocalModels(catalog) : null;
   // A remote host is signed in to this environment (HostLink checks it), so it offers the same
   // hosted models; this machine's local engine is not one it can run.
@@ -2846,6 +2848,7 @@ export function ChatShell({
                     background={backgroundJobs}
                     prSummaries={prSummaries}
                     unreadReplies={unreadReplies}
+                    devTools={agentDevTools}
                     canStartAgents={orchestrateCapable}
                     layout={orchestratorLayout}
                     onLayoutChange={changeOrchestratorLayout}

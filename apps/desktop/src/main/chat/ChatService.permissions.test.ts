@@ -7,6 +7,7 @@ import type { AuthenticatedApiClient } from '@bike4mind/client-auth';
 import type { ChatApprovalMode, ChatStreamEvent, ChatToolCall } from '@shared/chat';
 import type { PermissionList } from '@shared/permissions';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { sandboxDenialRecord } from './tools/sandboxDenialRecord';
 import { ChatService } from './ChatService';
 import { SessionStore } from './SessionStore';
 import { PermissionRuleSet, compileRule, parseRule, type CompiledRule } from './permissions/rules';
@@ -15,10 +16,10 @@ import { ApprovalGate } from './tools/ApprovalGate';
 import { toolsForRequest } from './tools/registry';
 import { bashExecute } from './tools/shellTools';
 
-const host = vi.hoisted(() => ({ shellSandbox: false as boolean | undefined }));
+const host = vi.hoisted(() => ({ shellSandbox: false as boolean | undefined, sandboxAvailable: true }));
 vi.mock('./tools/sandbox', async importOriginal => ({
   ...(await importOriginal<typeof import('./tools/sandbox')>()),
-  sandboxAvailable: () => true,
+  sandboxAvailable: () => host.sandboxAvailable,
 }));
 
 vi.mock('../git/hostGitArgs', async importOriginal =>
@@ -80,6 +81,7 @@ describe('ChatService permission rules', () => {
     warn = vi.fn<(message: string) => void>();
     rememberAllows = vi.fn<(rules: readonly string[]) => Promise<void>>().mockResolvedValue(undefined);
     host.shellSandbox = false;
+    host.sandboxAvailable = true;
     const testEvents: ChatStreamEvent[] = [];
     const testStreams: PassThrough[] = [];
     events = testEvents;
@@ -232,6 +234,20 @@ describe('ChatService permission rules', () => {
     }
   );
 
+  it.each(['auto', 'full'] as const)(
+    'asks in %s before an opaque command outside the sandbox that only program rules name',
+    async mode => {
+      host.sandboxAvailable = false;
+      rules = ruleSet({ allow: ['Bash(cat:*)', 'Bash(rm:*)'] });
+      const execute = vi.spyOn(bashExecute, 'run').mockResolvedValue('test execution');
+      await run(mode, 'bash_execute', { command: 'cat notes.txt && rm "$OPAQUE_TARGET"', cwd: root });
+
+      const asked = await awaitCall('bash_execute', 'awaiting-approval');
+      expect(JSON.stringify(asked)).toContain('it is not running in the sandbox');
+      expect(execute).not.toHaveBeenCalled();
+    }
+  );
+
   it.each(['ask', 'auto', 'full'] as const)('refuses tool execution when rules fail to load in %s', async mode => {
     rulesFailure = new Error('permission file unreadable');
     await run(mode, 'file_read', { path: join(root, 'notes.txt') });
@@ -331,6 +347,7 @@ describe('ChatService permission rules', () => {
   });
 
   it('asks for a run outside the sandbox that an allow rule covers, while the sandboxed run stays covered', async () => {
+    vi.spyOn(sandboxDenialRecord, 'wasDeniedRecently').mockReturnValue(true);
     host.shellSandbox = true;
     rules = ruleSet({ allow: ['Bash(wc:*)'] });
     const execute = vi.spyOn(bashExecute, 'run').mockResolvedValue('test execution');
@@ -343,6 +360,7 @@ describe('ChatService permission rules', () => {
   });
 
   it('asks in Approve for me for a run outside the sandbox that no rule names, and runs the sandboxed one', async () => {
+    vi.spyOn(sandboxDenialRecord, 'wasDeniedRecently').mockReturnValue(true);
     host.shellSandbox = true;
     const execute = vi.spyOn(bashExecute, 'run').mockResolvedValue('test execution');
     await run('auto', 'bash_execute', { command: 'wc -l notes.txt', cwd: root });
@@ -356,6 +374,7 @@ describe('ChatService permission rules', () => {
   it.skipIf(process.platform !== 'darwin')(
     'turns the sandbox on in Approve for me until the user chooses, so leaving it asks',
     async () => {
+      vi.spyOn(sandboxDenialRecord, 'wasDeniedRecently').mockReturnValue(true);
       const execute = vi.spyOn(bashExecute, 'run').mockResolvedValue('test execution');
       host.shellSandbox = undefined;
       await run('auto', 'bash_execute', { command: 'echo hi', cwd: root, unsandboxed: true });

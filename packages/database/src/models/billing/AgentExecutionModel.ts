@@ -24,6 +24,9 @@ export { AGENT_EXECUTION_STATUSES, ACTIVE_AGENT_EXECUTION_STATUSES, type AgentEx
 
 // --- Iteration Billing ---
 
+/** An execution `markAbandoned` flipped; `lastUpdatedAt` is its updatedAt before the sweep wrote. */
+export type AbandonedExecution = { id: string; userId: string; linkedQuestId?: string; lastUpdatedAt: Date };
+
 export interface IIterationBilling {
   iteration: number;
   inputTokens: number;
@@ -1409,12 +1412,12 @@ class AgentExecutionRepository extends BaseRepository<IAgentExecution> {
    * thousands of stale docs would otherwise hammer the connection pool on the
    * first sweep.
    */
-  async markAbandoned(ids: string[], olderThan?: Date): Promise<Array<{ id: string; userId: string }>> {
+  async markAbandoned(ids: string[], olderThan?: Date): Promise<AbandonedExecution[]> {
     if (ids.length === 0) return [];
     const CHUNK_SIZE = 200;
     const now = new Date();
-    const projection = { _id: 1, userId: 1 } as const;
-    const results: Array<{ id: string; userId: string }> = [];
+    const projection = { _id: 1, userId: 1, linkedQuestId: 1, updatedAt: 1 } as const;
+    const results: AbandonedExecution[] = [];
     for (let i = 0; i < ids.length; i += CHUNK_SIZE) {
       const chunk = ids.slice(i, i + CHUNK_SIZE);
       const updates = await Promise.all(
@@ -1434,13 +1437,22 @@ class AgentExecutionRepository extends BaseRepository<IAgentExecution> {
                   error: { message: 'Abandoned: stale active execution' },
                 },
               },
-              { projection, new: true, lean: true }
+              // new: false returns the pre-update doc, so `updatedAt` is when the run last made progress
+              // rather than the sweep's own write.
+              { projection, new: false, lean: true }
             )
-            .lean<{ _id: mongoose.Types.ObjectId; userId: string } | null>()
+            .lean<{ _id: mongoose.Types.ObjectId; userId: string; linkedQuestId?: string; updatedAt: Date } | null>()
         )
       );
       for (const doc of updates) {
-        if (doc) results.push({ id: doc._id.toString(), userId: doc.userId });
+        if (doc) {
+          results.push({
+            id: doc._id.toString(),
+            userId: doc.userId,
+            linkedQuestId: doc.linkedQuestId,
+            lastUpdatedAt: doc.updatedAt,
+          });
+        }
       }
     }
     return results;

@@ -7,6 +7,7 @@ import type { AuthenticatedApiClient } from '@bike4mind/client-auth';
 import type { ChatApprovalMode, ChatSessionSummary, ChatStreamEvent, ChatToolCall } from '@shared/chat';
 import type { PermissionList } from '@shared/permissions';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { sandboxDenialRecord } from './tools/sandboxDenialRecord';
 import { ChatService } from './ChatService';
 import { SessionStore } from './SessionStore';
 import type { ApprovalLogEntry } from './permissions/ApprovalLog';
@@ -19,12 +20,13 @@ import type { BrowserPage, BrowserProvider } from './tools/types';
 import * as shellScanner from './tools/shellScan';
 import * as wslPaths from '../wsl/wslPath';
 
-// On only inside the "what each mode asks for" tests, which need a sandbox to exist.
+// On only inside the "what each mode asks for" tests, which need a sandbox to exist. Off elsewhere on every host,
+// so a call runs under no profile, as on Windows and Linux.
 const fakeSandbox = vi.hoisted(() => ({ available: false }));
-vi.mock('./tools/sandbox', async importOriginal => {
-  const actual = await importOriginal<typeof import('./tools/sandbox')>();
-  return { ...actual, sandboxAvailable: () => fakeSandbox.available || actual.sandboxAvailable() };
-});
+vi.mock('./tools/sandbox', async importOriginal => ({
+  ...(await importOriginal<typeof import('./tools/sandbox')>()),
+  sandboxAvailable: () => fakeSandbox.available,
+}));
 
 vi.mock('../git/hostGitArgs', async importOriginal =>
   (await import('./plainFolderGit.testHelper')).skipGitOutsideRepositories(await importOriginal())
@@ -503,7 +505,6 @@ describe('ChatService approval modes', () => {
       'git fetch origin main -q && git merge --ff-only origin/main 2>&1 | tail -2',
       'git status --frobnicate',
       'cd sub && ls ; wc -l ../notes.txt',
-      'git status && rm -f "$OPAQUE_TARGET"',
     ])('runs in full without asking when the scan cannot follow it: %s', async command => {
       const execute = vi.spyOn(bashExecute, 'run').mockResolvedValue('test execution');
       await startTurn('full');
@@ -513,6 +514,21 @@ describe('ChatService approval modes', () => {
       expect(execute).toHaveBeenCalled();
       expect(calls('awaiting-approval')).toHaveLength(0);
     });
+
+    it.each(['auto', 'full'] as const)(
+      'asks in %s with no sandbox profile before a delete whose target the scan cannot place',
+      async mode => {
+        // No sandbox profile wraps this call (Windows, Linux, or no sandbox), so a write it cannot read asks.
+        const execute = vi.spyOn(bashExecute, 'run').mockResolvedValue('test execution');
+        await startTurn(mode);
+        streams[0].write(
+          toolTurn('c1', 'bash_execute', { command: 'git status && rm -f "$OPAQUE_TARGET"', cwd: root })
+        );
+        streams[0].write(frame('[DONE]'));
+        await awaitStatus('awaiting-approval');
+        expect(execute).not.toHaveBeenCalled();
+      }
+    );
 
     it('runs a command the scan cannot follow in auto without asking', async () => {
       const execute = vi.spyOn(bashExecute, 'run').mockResolvedValue('test execution');
@@ -524,7 +540,8 @@ describe('ChatService approval modes', () => {
       expect(calls('awaiting-approval')).toHaveLength(0);
     });
 
-    it('runs assembled protected destinations and unknown curl in full access without asking', async () => {
+    it('asks in full access with no sandbox profile before assembled protected destinations and unknown curl', async () => {
+      // No sandbox profile wraps this call (Windows, Linux, or no sandbox), so a write it cannot read asks.
       const settings = join(root, '.claude', 'settings.json');
       await mkdir(join(root, '.claude'), { recursive: true });
       await writeFile(settings, 'protected fixture');
@@ -538,19 +555,18 @@ describe('ChatService approval modes', () => {
         })
       );
       streams[0].write(frame('[DONE]'));
-      await awaitStatus('done');
-      expect(calls('awaiting-approval')).toHaveLength(0);
-      expect(execute).toHaveBeenCalled();
+      await awaitStatus('awaiting-approval');
+      expect(execute).not.toHaveBeenCalled();
     });
 
-    it('runs unparsed commands in full access without asking', async () => {
+    it('asks in full access with no sandbox profile before a command it cannot parse', async () => {
+      // No sandbox profile wraps this call (Windows, Linux, or no sandbox), so a write it cannot read asks.
       const execute = vi.spyOn(bashExecute, 'run').mockResolvedValue('test execution');
       await startTurn('full');
       streams[0].write(toolTurn('c1', 'bash_execute', { command: 'if then fi ((', cwd: root }));
       streams[0].write(frame('[DONE]'));
-      await awaitStatus('done');
-      expect(execute).toHaveBeenCalled();
-      expect(calls('awaiting-approval')).toHaveLength(0);
+      await awaitStatus('awaiting-approval');
+      expect(execute).not.toHaveBeenCalled();
     });
 
     it.each([...routine.map(command => ['auto', command] as const), ['full', routine[0]] as const])(
@@ -570,7 +586,6 @@ describe('ChatService approval modes', () => {
     it.each([
       ['a .env read', 'cat .env'],
       ['a folder outside the granted ones it may write in', 'cd /etc && make'],
-      ['a script it cannot parse that names .env', 'cat .env; if then fi (('],
     ])('runs in approve for me without asking before %s', async (_, command) => {
       await writeFile(join(root, '.env'), 'SECRET=1\n', 'utf8');
       const execute = vi.spyOn(bashExecute, 'run').mockResolvedValue('test execution');
@@ -581,6 +596,17 @@ describe('ChatService approval modes', () => {
       await awaitStatus('done');
       expect(execute).toHaveBeenCalled();
       expect(calls('awaiting-approval')).toHaveLength(0);
+    });
+
+    it('asks in approve for me with no sandbox profile before a script it cannot parse that names .env', async () => {
+      // No sandbox profile wraps this call (Windows, Linux, or no sandbox), so a write it cannot read asks.
+      await writeFile(join(root, '.env'), 'SECRET=1\n', 'utf8');
+      const execute = vi.spyOn(bashExecute, 'run').mockResolvedValue('test execution');
+      await startTurn('auto');
+      streams[0].write(toolTurn('c1', 'bash_execute', { command: 'cat .env; if then fi ((', cwd: root }));
+      streams[0].write(frame('[DONE]'));
+      await awaitStatus('awaiting-approval');
+      expect(execute).not.toHaveBeenCalled();
     });
 
     it.each([
@@ -666,7 +692,8 @@ describe('ChatService approval modes', () => {
       expect(execute).not.toHaveBeenCalled();
     });
 
-    it('runs in full access without asking when an unread command may reach an ungranted WSL distro', async () => {
+    it('asks in full access before an unread command that may reach an ungranted WSL distro', async () => {
+      // No sandbox profile wraps a command in a WSL folder, so a command it cannot read asks.
       // Exercise the real prompt and ChatService decision without requiring a running distro.
       vi.spyOn(bashExecute, 'run').mockResolvedValue('test execution');
       vi.spyOn(shellScanner, 'scanShell').mockResolvedValue(null);
@@ -677,8 +704,8 @@ describe('ChatService approval modes', () => {
       await startTurn('full');
       streams[0].write(toolTurn('c1', 'bash_execute', { command: 'echo "unterminated', cwd: root }));
       streams[0].write(frame('[DONE]'));
-      await awaitStatus('done');
-      expect(calls('awaiting-approval')).toHaveLength(0);
+      await awaitStatus('awaiting-approval');
+      expect(calls('done')).toHaveLength(0);
     });
 
     it('keeps known protected destinations when an earlier Git command changes refs', async () => {
@@ -901,6 +928,7 @@ describe('ChatService approval modes', () => {
       });
 
       it('asks for a run outside the sandbox, offering once or deny only, and runs it once the user allows', async () => {
+        vi.spyOn(sandboxDenialRecord, 'wasDeniedRecently').mockReturnValue(true);
         shellSandbox = true;
         await runTool('auto', 'bash_execute', { ...outsideSandbox, cwd: root });
         const asked = await awaitCall('c1', 'awaiting-approval');
@@ -910,6 +938,7 @@ describe('ChatService approval modes', () => {
       });
 
       it('asks for a run outside the sandbox over an allow rule', async () => {
+        vi.spyOn(sandboxDenialRecord, 'wasDeniedRecently').mockReturnValue(true);
         shellSandbox = true;
         rules = ruleSet({ allow: ['Bash(wc:*)'] });
         await runTool('auto', 'bash_execute', { ...outsideSandbox, cwd: root });
@@ -919,6 +948,7 @@ describe('ChatService approval modes', () => {
       });
 
       it('asks again for the same run outside the sandbox after an "Allow in this chat" answer', async () => {
+        vi.spyOn(sandboxDenialRecord, 'wasDeniedRecently').mockReturnValue(true);
         shellSandbox = true;
         await runTool('auto', 'bash_execute', { ...outsideSandbox, cwd: root });
         const first = await awaitCall('c1', 'awaiting-approval');
@@ -928,6 +958,7 @@ describe('ChatService approval modes', () => {
       });
 
       it('asks again for the same run outside the sandbox after the user allowed it once', async () => {
+        vi.spyOn(sandboxDenialRecord, 'wasDeniedRecently').mockReturnValue(true);
         shellSandbox = true;
         await runTool('auto', 'bash_execute', { ...outsideSandbox, cwd: root });
         await answer('once');

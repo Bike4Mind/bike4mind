@@ -1,5 +1,14 @@
 # @bike4mind/llm-adapters
 
+## 2.14.5
+
+### Patch Changes
+
+- [#10266](https://github.com/Bike4Mind/bike4mind/pull/10266) [`9a68e16`](https://github.com/Bike4Mind/bike4mind/commit/9a68e163d1760a02d11d9b32e2545c3ff46ff032) Thanks [@maconard](https://github.com/maconard)! - keep every message in a same-role run on the Anthropic adapter
+
+- Updated dependencies [[`55d3dbe`](https://github.com/Bike4Mind/bike4mind/commit/55d3dbe1f9822590549842e095cbe4db99fff8d0), [`866beb7`](https://github.com/Bike4Mind/bike4mind/commit/866beb7b215776d16f85aeff8b773c0f45c9ebf9)]:
+  - @bike4mind/common@35.3.0
+
 ## 2.14.4
 
 ### Patch Changes

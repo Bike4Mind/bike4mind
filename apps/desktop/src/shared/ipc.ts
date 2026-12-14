@@ -130,6 +130,7 @@ import type {
   TerminalsChangedEvent,
 } from './terminal';
 import type { UpdateInstallResult, UpdateState } from './update';
+import type { WhatsNewLaunchInfo } from './whatsNewNotes';
 import type {
   CuratedCheckResult,
   CuratedList,
@@ -320,6 +321,7 @@ export const IPC_CHANNELS = {
   chatListWorktrees: 'chat:list-worktrees',
   chatRemoveWorktrees: 'chat:remove-worktrees',
   chatRevealWorktree: 'chat:reveal-worktree',
+  chatRevealSessionFolder: 'chat:reveal-session-folder',
   chatSuggestNextPrompt: 'chat:suggest-next-prompt',
   chatGetRunSpend: 'chat:get-run-spend',
   chatGetHeldRelays: 'chat:get-held-relays',
@@ -441,6 +443,10 @@ export const IPC_CHANNELS = {
   updateInstall: 'update:install',
   /** main -> renderer push; a check, a download or an install offer changed state. */
   updateStateChanged: 'update:state-changed',
+  /** This launch's current, previous and seen versions, for the What's new card and section. */
+  whatsNewGetLaunchInfo: 'whatsnew:get-launch-info',
+  /** Record that the after-update card for this version was dismissed or opened. */
+  whatsNewMarkSeen: 'whatsnew:mark-seen',
   modelsGetStatus: 'models:get-status',
   modelsListInstalled: 'models:list-installed',
   modelsSearch: 'models:search',
@@ -925,6 +931,10 @@ export interface DesktopApi {
     install(force: boolean): Promise<UpdateInstallResult>;
     onStateChanged(listener: (state: UpdateState) => void): () => void;
   };
+  whatsNew: {
+    getLaunchInfo(): Promise<WhatsNewLaunchInfo>;
+    markSeen(version: string): Promise<void>;
+  };
   /** The Models screen. `serverId` picks a saved model server; omitted means this computer. */
   models: {
     getStatus(serverId?: string): Promise<ModelRuntimeStatus>;
@@ -1145,6 +1155,8 @@ export interface DesktopApi {
     removeWorktrees(directory: string, paths?: string[]): Promise<WorktreeSweepItem[]>;
     /** Reveals a currently listed worktree in the file manager; false when it is not listed. */
     revealWorktree(directory: string, path: string): Promise<boolean>;
+    /** Reveals a local session's working folder in the file manager; false when it has none on disk. */
+    revealSessionFolder(sessionId: string): Promise<boolean>;
     /**
      * Guess the message the user is most likely to send next, for the composer to draw greyed
      * out in its empty input. Null when there is nothing worth offering, which includes every

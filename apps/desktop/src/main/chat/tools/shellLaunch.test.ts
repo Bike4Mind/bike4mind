@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { BackgroundProcessRegistry } from './BackgroundProcessRegistry';
 import { launchCommand } from './commandLaunch';
 import { bashExecute } from './shellTools';
+import { approvedRun } from './shellApproval.testHelper';
 
 vi.mock('node:child_process', async importOriginal => {
   const actual = await importOriginal<typeof import('node:child_process')>();
@@ -42,7 +43,7 @@ beforeEach(() => {
 
 describe('where a command is launched', () => {
   it('hands bash_execute the folder it runs in, which decides whether it runs in a distro', async () => {
-    await expect(bashExecute.run({ command: 'ls' }, context)).rejects.toThrow('stopped before spawning');
+    await expect(approvedRun(bashExecute, { command: 'ls' }, context)).rejects.toThrow('stopped before spawning');
 
     expect(launchCommand).toHaveBeenCalledWith(
       'ls',
@@ -75,7 +76,11 @@ describe('how a command is spawned', () => {
 
   it('keeps a command in a distro attached to the app, since wsl.exe without a console loses its output', async () => {
     vi.mocked(launchCommand).mockResolvedValueOnce(echo('Ubuntu'));
-    await bashExecute.run({ command: 'ls' }, { ...context, workingDirectory: process.cwd(), roots: [process.cwd()] });
+    await approvedRun(
+      bashExecute,
+      { command: 'ls' },
+      { ...context, workingDirectory: process.cwd(), roots: [process.cwd()] }
+    );
     expect(options().detached).toBe(false);
 
     vi.mocked(launchCommand).mockResolvedValueOnce(echo('Ubuntu'));
@@ -87,7 +92,11 @@ describe('how a command is spawned', () => {
 
   it('gives any other command its own process group', async () => {
     vi.mocked(launchCommand).mockResolvedValueOnce(echo());
-    await bashExecute.run({ command: 'ls' }, { ...context, workingDirectory: process.cwd(), roots: [process.cwd()] });
+    await approvedRun(
+      bashExecute,
+      { command: 'ls' },
+      { ...context, workingDirectory: process.cwd(), roots: [process.cwd()] }
+    );
     expect(options().detached).toBe(true);
 
     vi.mocked(launchCommand).mockResolvedValueOnce(echo());
