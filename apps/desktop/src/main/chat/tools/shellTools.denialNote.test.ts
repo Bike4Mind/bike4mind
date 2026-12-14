@@ -65,11 +65,13 @@ describe.skipIf(process.platform === 'win32')('what a sandboxed bash_execute rep
       const withReport = {
         ...context,
         shellSandbox: true,
+        // Approve for me runs an `unsandboxed: true` call inside the sandbox first, which is what the flag reports.
+        approvalMode: 'auto' as const,
         reportSandboxRun: (report: unknown) => reports.push(report),
       };
 
-      await bashExecute.run({ command: 'exit 3', unsandboxed: true }, withReport);
-      await bashExecute.run({ command: 'true' }, withReport);
+      await approvedRun(bashExecute, { command: 'exit 3', unsandboxed: true }, withReport);
+      await approvedRun(bashExecute, { command: 'true' }, withReport);
 
       expect(reports[0]).toMatchObject({
         exitCode: 3,
@@ -166,7 +168,7 @@ describe.skipIf(process.platform === 'win32')('a sandboxed bash_execute moved to
     watch.denials = [{ operation: 'file-write-create', target: '/elsewhere/out.txt' }];
 
     try {
-      const pending = bashExecute.run({ command }, moving);
+      const pending = approvedRun(bashExecute, { command }, moving);
       const offered = await vi.waitFor(
         () => {
           const result = foreground.moveToBackground('s-move', 'c-move');
