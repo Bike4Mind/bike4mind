@@ -5,6 +5,7 @@ import { resolveGitBash } from './gitBash';
 import { wslCommand, wslCommandEnv, wslEnvNames, wslLocation } from '../../wsl/wslPath';
 import { resolveLoginShellVariables, resolveUserPath } from './userPath';
 import { protectedOnlyCommand, sandboxAvailable, sandboxCommand, type SandboxedCommand } from './sandbox';
+import type { InstallLaunch } from './sandboxInstalls';
 import type { SandboxNetworkLaunch } from './sandboxNetwork';
 
 export const COMMAND_ENV = 'B4M_DESKTOP_COMMAND';
@@ -29,6 +30,8 @@ export async function launchCommand(
     network?: SandboxNetworkLaunch;
     /** A lone `nix shell|develop|run` call (sandboxRouting.ts `nixDaemonCall`): the full profile may reach the Nix daemon. */
     nixDaemon?: boolean;
+    /** An npm-family install on the proxy route (sandboxInstalls.ts `installLaunch`): its store and cache folders. */
+    install?: InstallLaunch;
   } = {}
 ): Promise<SandboxedCommand> {
   // Decided before approval by sandboxRouting.ts, which never picks the sandbox for a WSL folder or off macOS.
@@ -36,7 +39,7 @@ export async function launchCommand(
     if (!sandboxAvailable()) {
       throw new Error('This command was approved to run in the macOS sandbox, which is unavailable on this machine.');
     }
-    return sandboxCommand(command, roots, protectedPaths, options.network, options.nixDaemon);
+    return sandboxCommand(command, roots, protectedPaths, options.network, options.nixDaemon, options.install);
   }
   const wsl = wslLocation(cwd);
   // A guarded command runs under a profile that denies writes to protected locations whatever path the command
