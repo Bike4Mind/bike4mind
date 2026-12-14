@@ -389,7 +389,7 @@ const GH_LOGIN_COMMANDS = new Set([
 
 /** A gh part gets the login for a listed command, on github.com, with no `--` (which `gh repo clone` hands to git). */
 function ghLoginPart(args: readonly string[]): boolean {
-  const sub = subcommandOf('gh', args);
+  const sub = leadingSubcommand(args, GH_LEADING_VALUE_OPTIONS, new Set());
   return sub !== undefined && GH_LOGIN_COMMANDS.has(sub) && !args.includes('--') && !namesOtherGhHost(args);
 }
 
@@ -403,14 +403,44 @@ const GIT_REFUSED_OPTION =
 
 function gitLoginPart(args: readonly string[]): boolean {
   if (args.some(arg => GIT_REFUSED_OPTION.test(arg))) return false;
-  const sub = subcommandOf('git', args);
-  if (sub === undefined || !GIT_LOGIN_COMMANDS.has(sub)) return false;
+  const at = leadingSubcommandIndex(args, GIT_LEADING_VALUE_OPTIONS, GIT_LEADING_FLAGS);
+  const sub = at === undefined ? undefined : args[at];
+  if (at === undefined || sub === undefined || !GIT_LOGIN_COMMANDS.has(sub)) return false;
   // `clone -u` is `--upload-pack`.
-  const rest = args.slice(args.indexOf(sub) + 1);
+  const rest = args.slice(at + 1);
   if (sub === 'clone' && rest.includes('-u')) return false;
   if (sub !== 'submodule') return true;
   const action = rest.find(word => !word.startsWith('-'));
   return action !== undefined && GIT_SUBMODULE_LOGIN_COMMANDS.has(action);
+}
+
+/** The only options a login part may have before its subcommand; any other leading dash word refuses the part. */
+const GH_LEADING_VALUE_OPTIONS = new Set(['-R', '--repo']);
+const GIT_LEADING_VALUE_OPTIONS = new Set(['-C']);
+const GIT_LEADING_FLAGS = new Set(['--no-pager', '--no-optional-locks']);
+
+/** Where the subcommand is when only the listed options come before it, else undefined. */
+function leadingSubcommandIndex(
+  args: readonly string[],
+  valued: ReadonlySet<string>,
+  flags: ReadonlySet<string>
+): number | undefined {
+  for (let at = 0; at < args.length; at++) {
+    const word = args[at] as string;
+    if (!word.startsWith('-')) return at;
+    if (valued.has(word)) at++;
+    else if (!flags.has(word)) return undefined;
+  }
+  return undefined;
+}
+
+function leadingSubcommand(
+  args: readonly string[],
+  valued: ReadonlySet<string>,
+  flags: ReadonlySet<string>
+): string | undefined {
+  const at = leadingSubcommandIndex(args, valued, flags);
+  return at === undefined ? undefined : args[at];
 }
 
 /** A token variable by name (`$GH_TOKEN`, `${GITHUB_TOKEN}`, `printenv GH_TOKEN`), or jq's `$ENV` or `env` (gh --jq). */

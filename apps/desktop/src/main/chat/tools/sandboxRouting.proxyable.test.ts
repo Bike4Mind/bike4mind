@@ -396,6 +396,13 @@ describe('githubLoginAllowed', () => {
     ['git clone -c core.sshCommand=x https://github.com/o/r.git', false],
     ['git clone --template=/tmp/t https://github.com/o/r.git', false],
     ['git status', false],
+    ['git --attr-source fetch bisect run x', false],
+    ['git --super-prefix fetch rebase main', false],
+    ['git --unknown fetch', false],
+    ['gh --unknown pr view', false],
+    ['git -C sub fetch', true],
+    ['git --no-pager fetch', true],
+    ['git -C', false],
   ])('%s -> %s', (text, expected) => {
     expect(githubLoginAllowed(scanOf(text.split(' && ')), text)).toBe(expected);
   });
