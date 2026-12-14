@@ -474,19 +474,17 @@ export function nestingReason(scan: ShellScan): string | null {
 const NIX_DAEMON_SUBCOMMANDS: ReadonlySet<string> = new Set(['shell', 'develop', 'run']);
 
 /**
- * Whether a part of the call is `nix shell`, `nix develop` or `nix run`, read from the scan's parts (never the raw
+ * Whether the whole call is one `nix shell`, `nix develop` or `nix run`, read from the scan's parts (never the raw
  * text, which a comment or a quoted word could imitate). Only such a call is given the daemon socket and Nix cache
- * folder (sandbox.ts `buildProfile`), because a daemon client can make the daemon fetch over the network for it. A
- * call the scan could not read in full never qualifies.
+ * folder (sandbox.ts `buildProfile`); a pipeline, list or substitution beside it, or a call the scan could not read
+ * in full, runs in the full sandbox without them.
  */
 export function nixDaemonCall(scan: ShellScan): boolean {
-  if (scanNotFullyRead(scan)) return false;
-  return scan.commands.some(entry => {
-    const parsed = programOf(entry.text);
-    if (parsed?.program !== 'nix') return false;
-    const sub = subcommandOf('nix', parsed.args);
-    return sub !== undefined && NIX_DAEMON_SUBCOMMANDS.has(sub);
-  });
+  if (scanNotFullyRead(scan) || scan.commands.length !== 1) return false;
+  const parsed = programOf(scan.commands[0]?.text ?? '');
+  if (parsed?.program !== 'nix') return false;
+  const sub = subcommandOf('nix', parsed.args);
+  return sub !== undefined && NIX_DAEMON_SUBCOMMANDS.has(sub);
 }
 
 /** The program a simple command runs and the words after it, past wrappers and `VAR=` assignments. */

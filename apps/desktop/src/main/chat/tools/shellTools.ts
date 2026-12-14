@@ -758,10 +758,12 @@ export async function shellApproval(
     nesting: nesting !== null,
     engineOnly: agentCliOnly(scan, command),
   };
+  const nixDaemon = sandboxPlanFor(planned) === 'full' && nixDaemonCall(scan);
   rememberSandboxPlan(planKey, sandboxPlanFor(planned));
-  if (sandboxPlanFor(planned) === 'full' && nixDaemonCall(scan)) rememberNixDaemonCall(planKey);
-  // Whether the sandbox settles what the scan could not follow.
-  const contained = sandboxed && !gitUnread(scan);
+  if (nixDaemon) rememberNixDaemonCall(planKey);
+  // Whether the sandbox settles what the scan could not follow. A call holding the Nix daemon socket is not: the
+  // daemon fetches over the network for it, and what it runs inherits the socket.
+  const contained = sandboxed && !gitUnread(scan) && !nixDaemon;
 
   // Recorded before the check, so a script written and run by this same command counts.
   for (const written of scan.writes) await recordSessionWrite(context, written);
@@ -863,6 +865,16 @@ export async function shellApproval(
       : []),
     ...(scan.outbound.length > 0
       ? [shellReason('outbound', `Can send data off this computer (${scan.outbound.join(', ')}).`)]
+      : []),
+    ...(nixDaemon
+      ? [
+          // Stops auto as a network call routed outside the sandbox would: the sandbox does not bound this one.
+          shellReason(
+            'outbound',
+            'This nix call can reach the Nix daemon, which can fetch from the network; programs it starts can too.',
+            { auto: true }
+          ),
+        ]
       : []),
     ...(scan.commands.some(entry => entry.deletes)
       ? [shellReason('recursive-delete', 'Deletes files recursively or forcefully, which cannot be undone.')]
