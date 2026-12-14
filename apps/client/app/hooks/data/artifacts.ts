@@ -3,6 +3,12 @@ import { useCallback, useMemo } from 'react';
 import { api } from '@/app/contexts/ApiContext';
 import { useSubscribeCollection, updateAllQueryData } from '@/app/utils/react-query';
 import { IArtifactDocument, IArtifactVersionDocument } from '@bike4mind/common';
+import type {
+  ArtifactAccessLevel,
+  ArtifactListResponse,
+  ArtifactListSortBy,
+  ArtifactLiveStatusFilter,
+} from '@bike4mind/common';
 import type { artifactService } from '@bike4mind/services';
 
 type ArtifactViewerView = artifactService.ArtifactViewerView;
@@ -270,27 +276,67 @@ export function useArtifactVersionContent(artifactId: string | null, version: nu
 
 export const ARTIFACT_LIBRARY_PAGE_SIZE = 20;
 
-export type ArtifactLibraryPage = {
-  artifacts: IArtifactDocument[];
-  pagination: { total: number; limit: number; offset: number; hasMore: boolean };
+export type ArtifactLibraryPage = ArtifactListResponse;
+
+/** Filters and sort for the artifact library. Every field optional; the defaults reproduce the library's original newest-edited-first list. */
+export type ArtifactLibraryQuery = {
+  search: string;
+  sortBy?: ArtifactListSortBy;
+  sortOrder?: 'asc' | 'desc';
+  liveStatus?: ArtifactLiveStatusFilter;
+  access?: ArtifactAccessLevel;
+  type?: string;
+  projectId?: string;
+  sessionId?: string;
+  /** Ask for filter-chip counts. They come back on every page; read them from the first. */
+  facets?: boolean;
 };
 
+export function buildArtifactLibraryParams(query: ArtifactLibraryQuery, offset: number): URLSearchParams {
+  const {
+    search,
+    sortBy = 'updatedAt',
+    sortOrder = 'desc',
+    liveStatus,
+    access,
+    type,
+    projectId,
+    sessionId,
+    facets,
+  } = query;
+  const params = new URLSearchParams({
+    limit: String(ARTIFACT_LIBRARY_PAGE_SIZE),
+    offset: String(offset),
+    sortBy,
+    sortOrder,
+  });
+  if (search) params.append('search', search);
+  if (liveStatus) params.append('liveStatus', liveStatus);
+  if (access) params.append('access', access);
+  if (type) params.append('type', type);
+  if (projectId) params.append('projectId', projectId);
+  if (sessionId) params.append('sessionId', sessionId);
+  // Only the first page pays for the counts.
+  if (facets && offset === 0) params.append('facets', 'true');
+  return params;
+}
+
 /**
- * The signed-in user's own artifacts, newest first. `GET /api/artifacts` scopes the list to the
- * caller's userId server-side, so this never returns another user's artifacts.
+ * The signed-in user's own artifacts, newest edit first unless the caller sorts otherwise.
+ * `GET /api/artifacts` scopes the list to the caller's userId server-side, so this never returns
+ * another user's artifacts.
  */
-export function useArtifactLibrary({ search }: { search: string }) {
+export function useArtifactLibrary(query: ArtifactLibraryQuery) {
+  const { search, sortBy, sortOrder, liveStatus, access, type, projectId, sessionId, facets } = query;
   return useInfiniteQuery({
-    queryKey: ['artifact-library', search],
+    queryKey: [
+      'artifact-library',
+      search,
+      { sortBy, sortOrder, liveStatus, access, type, projectId, sessionId, facets },
+    ],
     initialPageParam: 0,
     queryFn: async ({ pageParam }) => {
-      const params = new URLSearchParams({
-        limit: String(ARTIFACT_LIBRARY_PAGE_SIZE),
-        offset: String(pageParam),
-        sortBy: 'updatedAt',
-        sortOrder: 'desc',
-      });
-      if (search) params.append('search', search);
+      const params = buildArtifactLibraryParams(query, pageParam);
       const response = await api.get<ArtifactLibraryPage>(`/api/artifacts?${params}`);
       return response.data;
     },

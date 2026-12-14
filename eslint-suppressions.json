@@ -3701,11 +3701,6 @@
       "count": 1
     }
   },
-  "b4m-core/services/src/artifactService/list.ts": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 1
-    }
-  },
   "b4m-core/services/src/artifactService/update.test.ts": {
     "@typescript-eslint/no-explicit-any": {
       "count": 6
