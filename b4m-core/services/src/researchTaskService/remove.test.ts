@@ -96,4 +96,24 @@ describe('researchTaskService - remove', () => {
     expect(mockResearchTaskRepo.findByIdAndUserId).not.toHaveBeenCalled();
     expect(mockResearchTaskRepo.update).not.toHaveBeenCalled();
   });
+
+  it('answers a task under another agent like a missing one and deletes nothing', async () => {
+    mockResearchTaskRepo.findByIdAndUserId.mockResolvedValueOnce(mockResearchTask({ id: taskId }));
+
+    await expect(remove(mockUser, { id: taskId, researchAgentId: 'other-agent' }, adapters)).rejects.toThrow(
+      NotFoundError
+    );
+    expect(mockResearchTaskRepo.update).not.toHaveBeenCalled();
+    expect(mockResearchDataRepo.deleteAllByResearchTaskId).not.toHaveBeenCalled();
+  });
+
+  it('removes the task when the agent id matches', async () => {
+    const task = mockResearchTask({ id: taskId });
+    mockResearchTaskRepo.findByIdAndUserId.mockResolvedValueOnce(task);
+
+    await remove(mockUser, { id: taskId, researchAgentId: task.researchAgentId }, adapters);
+
+    expect(mockResearchTaskRepo.update).toHaveBeenCalledOnce();
+    expect(mockResearchDataRepo.deleteAllByResearchTaskId).toHaveBeenCalledWith(taskId);
+  });
 });

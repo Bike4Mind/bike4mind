@@ -267,7 +267,7 @@ export const DERIVED_API_KEY_SCOPE_ENDPOINTS: Readonly<Partial<Record<ApiKeyScop
     'POST /api/agents/:id/transfer-credits',
     'POST /api/agents/create-from-context',
     'GET|POST /api/research/agents',
-    'GET|POST|DELETE /api/research/agents/:id/tasks',
+    'GET|POST /api/research/agents/:id/tasks',
     'GET|POST /api/v1/agents',
     'GET|PATCH|DELETE /api/v1/agents/:id',
     'POST /api/v1/agents/:id/enhance-field',
