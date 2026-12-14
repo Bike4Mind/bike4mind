@@ -3,8 +3,9 @@
  *
  * No security group in infra/ or sst.config.ts may admit every port from the whole internet:
  * a `0.0.0.0/0` / `::/0` ingress with protocol `-1` (or a value this cannot read) or the full
- * 0-65535 range. Egress, and world ingress on a narrow port (tcp 443), are out of scope. SST
- * components that create such a group by default must carry a transform that replaces it.
+ * 0-65535 (or 1-65535) range. Egress, and world ingress on a narrow port (tcp 443), are out of
+ * scope. SST components that create such a group by default must carry a transform that replaces
+ * it; one whose arguments this cannot read, or that has no such transform, is flagged.
  * Text-matched, not executed: infra/ is an SST program and does not load outside `sst`.
  */
 import { describe, it, expect } from 'vitest';
@@ -28,9 +29,11 @@ const DIRECTION_TYPE = /\btype["']?\s*:\s*(['"`])(egress|ingress)\1/;
 const DIRECTION_RULE = /\bnew\s+aws\.vpc\.SecurityGroup(Egress|Ingress)Rule\s*$/;
 const PROTOCOL = /\b(?:protocol|ipProtocol)["']?\s*:\s*([^,}\n]*)/;
 const PORT = (key: string) => new RegExp(`\\b${key}["']?\\s*:\\s*([^,}\\n]*)`);
-// SST's Vpc NAT group, Service load-balancer group, Task public group and Alb group all default to
-// protocol -1 from 0.0.0.0/0 (.sst/platform/src/components/aws/{vpc,service,task,alb}.ts).
-const SST_COMPONENT = /\bnew\s+sst\.aws\.(Vpc|Service|Task|Alb)\s*\(/g;
+// SST's Vpc NAT group, Service load-balancer group, public Task group and Alb group all default to
+// protocol -1 from 0.0.0.0/0 (.sst/platform/src/components/aws/{vpc,service,task,alb}.ts), as do the
+// .v1 Vpc and Cluster-v1 services (vpc-v1.ts, service-v1.ts). Cluster#addService/addTask build the
+// same Service/Task (cluster.ts).
+const SST_COMPONENT = /\bnew\s+sst\.aws\.(Vpc|Service|Task|Alb|Cluster)(\.v1)?\s*\(|\.add(Service|Task)\s*\(/g;
 
 const OPEN = '([{';
 const CLOSE = ')]}';
@@ -97,7 +100,7 @@ function allPortsReason(rule: string): string | null {
     return `world ingress with unreadable ports ${from ?? '(none)'}-${to ?? '(none)'}`;
   }
   const [low, high] = [Number(from), Number(to)];
-  if ((low <= 0 && high >= 65535) || (low === 0 && high === 0)) return `world ingress on ports ${low}-${high}`;
+  if ((low <= 1 && high >= 65535) || (low === 0 && high === 0)) return `world ingress on ports ${low}-${high}`;
   return null;
 }
 
@@ -121,52 +124,78 @@ function worldCidrHits(source: string, file: string): Hit[] {
 interface SstComponent {
   kind: string;
   line: number;
-  args: string;
+  /** The options object literal, null when the call passes none, undefined when it is not a readable literal. */
+  options: string | null | undefined;
+}
+
+/** Top-level comma-separated items of the bracketed text `list`. */
+function topLevelItems(list: string): string[] {
+  const items: string[] = [];
+  let from = 1;
+  while (from < list.length - 1) {
+    const end = Math.min(expressionEnd(list, from), list.length - 1);
+    if (list.slice(from, end).trim()) items.push(list.slice(from, end).trim());
+    from = end + 1;
+  }
+  return items;
+}
+
+function optionsOf(args: string): string | null | undefined {
+  const options = topLevelItems(args)[1];
+  if (options === undefined) return null;
+  if (!options.startsWith('{') || topLevelItems(options).some(item => item.startsWith('...'))) return undefined;
+  return options;
 }
 
 function sstComponents(source: string): SstComponent[] {
   return [...source.matchAll(SST_COMPONENT)].map(match => ({
-    kind: match[1],
+    kind: match[3] ?? match[1] + (match[2] ?? ''),
     line: lineOf(source, match.index),
-    args: balanced(source, match.index, '(', ')'),
+    options: optionsOf(balanced(source, match.index, '(', ')')),
   }));
 }
 
-/** The text of `key`'s value in `args`, or null when the key is absent. */
-function valueOf(args: string, key: string): string | null {
-  const match = new RegExp(`\\b${key}\\s*:\\s*`).exec(args);
-  return match ? args.slice(match.index + match[0].length, expressionEnd(args, match.index + match[0].length)) : null;
+/** The text of `key`'s value among the top-level properties of object literal `object`, or null when absent. */
+function valueOf(object: string | null | undefined, key: string): string | null {
+  for (const item of object ? topLevelItems(object) : []) {
+    const match = new RegExp(`^["']?${key}["']?\\s*(:|$)`).exec(item);
+    if (match) return match[1] === ':' ? item.slice(match[0].length).trim() : item;
+  }
+  return null;
 }
 
-const hasNat = (component: SstComponent) => component.kind === 'Vpc' && valueOf(component.args, 'nat') !== null;
+const hasNat = (component: SstComponent) => component.kind === 'Vpc' && valueOf(component.options, 'nat') !== null;
 const hasLoadBalancer = (component: SstComponent) =>
-  component.kind === 'Service' && valueOf(component.args, 'loadBalancer') !== null;
+  component.kind === 'Service' && valueOf(component.options, 'loadBalancer') !== null;
+const transformOf = (component: SstComponent, key: string) =>
+  valueOf(valueOf(component.options, 'transform'), key) ?? '';
+
+function sstDefaultReason(component: SstComponent): string | null {
+  const { kind, options } = component;
+  if (kind === 'Cluster') return null;
+  if (kind.endsWith('.v1')) return `sst.aws.${kind}: default SG is world-open and this guard does not read it`;
+  if (kind === 'Alb') return 'sst.aws.Alb: default SG is world-open; add a transform and extend this guard';
+  if (options === undefined) return `sst.aws.${kind}: options are not an object literal this guard can read`;
+  if (kind === 'Task') {
+    const isPublic = valueOf(options, 'public');
+    return isPublic !== null && isPublic !== 'false'
+      ? 'sst.aws.Task public: its SG admits every port from the world and has no transform hook'
+      : null;
+  }
+  if (hasNat(component) && !/\brestrictNatIngressToVpc\s*\(/.test(transformOf(component, 'natSecurityGroup'))) {
+    return 'sst.aws.Vpc nat without a natSecurityGroup transform calling restrictNatIngressToVpc';
+  }
+  if (hasLoadBalancer(component) && !/\.ingress\s*=/.test(transformOf(component, 'loadBalancerSecurityGroup'))) {
+    return 'sst.aws.Service loadBalancer without a loadBalancerSecurityGroup transform setting ingress';
+  }
+  return null;
+}
 
 function sstDefaultHits(source: string, file: string): Hit[] {
-  const hits: Hit[] = [];
-  for (const component of sstComponents(source)) {
-    const { kind, line, args } = component;
-    if (kind === 'Task' || kind === 'Alb') {
-      hits.push({
-        file,
-        line,
-        reason: `sst.aws.${kind}: default SG is world-open; add a transform and extend this guard`,
-      });
-    } else if (hasNat(component) && !/\brestrictNatIngressToVpc\s*\(/.test(valueOf(args, 'natSecurityGroup') ?? '')) {
-      hits.push({
-        file,
-        line,
-        reason: 'sst.aws.Vpc nat without a natSecurityGroup transform calling restrictNatIngressToVpc',
-      });
-    } else if (hasLoadBalancer(component) && !/\.ingress\s*=/.test(valueOf(args, 'loadBalancerSecurityGroup') ?? '')) {
-      hits.push({
-        file,
-        line,
-        reason: 'sst.aws.Service loadBalancer without a loadBalancerSecurityGroup transform setting ingress',
-      });
-    }
-  }
-  return hits;
+  return sstComponents(source).flatMap(component => {
+    const reason = sstDefaultReason(component);
+    return reason ? [{ file, line: component.line, reason }] : [];
+  });
 }
 
 function scanSource(raw: string, file: string): Hit[] {
@@ -233,7 +262,17 @@ describe('scanSource', () => {
       "new sst.aws.Service('S', { loadBalancer: { public: true }, transform: { loadBalancerSecurityGroup: a => { a.tags = {}; } } })",
     ],
     ["new sst.aws.Task('T', { cluster, public: true })"],
+    ["cluster.addTask('T', { public: true })"],
+    ["cluster.addService('S', { loadBalancer: { public: true } })"],
     ["new sst.aws.Alb('A', { vpc })"],
+    ["new sst.aws.Vpc.v1('V', { az: 1 })"],
+    ["new sst.aws.Cluster.v1('C', { vpc })"],
+    ["new sst.aws.Vpc('V', vpcArgs)"],
+    ["new sst.aws.Service('S', { ...serviceArgs, cluster })"],
+    ["new sst.aws.Task('T', taskArgs)"],
+    [
+      "new aws.ec2.SecurityGroup('S', { ingress: [{ protocol: 'tcp', fromPort: 1, toPort: 65535, cidrBlocks: ['0.0.0.0/0'] }] })",
+    ],
   ])('flags %s', source => {
     expect(flagged(source)).not.toEqual([]);
   });
@@ -263,8 +302,18 @@ describe('scanSource', () => {
       "new sst.aws.Service('S', { loadBalancer: { public: true }, transform: { loadBalancerSecurityGroup: a => { a.ingress = []; } } })",
     ],
     ["new sst.aws.Cluster('C', { vpc })"],
+    ["new sst.aws.Cluster('C', { vpc, ...(preview ? { forceUpgrade: 'v2' } : {}) })"],
+    ["new sst.aws.Task('T', { cluster })"],
+    ["new sst.aws.Task('T', { cluster, public: false })"],
+    ["cluster.addService('S', { image })"],
+    ["new sst.aws.Service('S', { cluster, environment: { ...env }, transform: { loadBalancer: a => {} } })"],
   ])('passes %s', source => {
     expect(flagged(source)).toEqual([]);
+  });
+
+  it('reads loadBalancer only as a top-level Service option, not a transform key', () => {
+    const components = sstComponents("new sst.aws.Service('S', { cluster, transform: { loadBalancer: a => {} } })");
+    expect(components.filter(hasLoadBalancer)).toEqual([]);
   });
 
   it('reports the line of a world CIDR in a multiline ingress rule', () => {
