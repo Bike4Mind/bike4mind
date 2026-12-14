@@ -53,6 +53,10 @@ type Fixture =
   | 'broken'
   | 'overflow'
   | 'tree'
+  | 'archive'
+  | 'submodule'
+  | 'submoduleBroken'
+  | 'worktreeBroken'
   | 'sequence';
 
 const STOP = 'git-session-program';
@@ -226,6 +230,49 @@ beforeAll(async () => {
   await hook(join(tree, '.git', 'hooks', 'pre-push'));
   await recordSessionTreeWrite(session('tree'), tree);
 
+  // An archive unpacked over the repository root, whose entries no scan can list beforehand.
+  const archive = await repository('archive');
+  await hook(join(archive, '.git', 'hooks', 'pre-push'));
+  await ran('archive', 'tar -xf ../hooks.tar');
+
+  // A submodule's .git is a file naming its git dir inside the superproject, where its hooks live.
+  const superproject = await repository('submodule');
+  const submodule = join(superproject, 'sub');
+  await mkdir(join(superproject, '.git', 'modules'), { recursive: true });
+  execFileSync('git', ['init', '-q', '--separate-git-dir', join(superproject, '.git', 'modules', 'sub'), submodule]);
+  await hook(join(superproject, '.git', 'modules', 'sub', 'hooks', 'pre-push'));
+  await recordSessionWrite(session('submodule'), join(superproject, '.git', 'modules', 'sub', 'hooks', 'pre-push'));
+  repos.submodule = submodule;
+
+  // A submodule whose config git cannot read, so its git dir is found from disk; the session wrote inside it.
+  const brokenSuper = await repository('submoduleBroken');
+  const brokenSub = join(brokenSuper, 'sub');
+  const brokenGitDir = join(brokenSuper, '.git', 'modules', 'sub');
+  await mkdir(join(brokenSuper, '.git', 'modules'), { recursive: true });
+  execFileSync('git', ['init', '-q', '--separate-git-dir', brokenGitDir, brokenSub]);
+  await writeFile(join(brokenGitDir, 'config'), '[core\n\tbare = false\n');
+  await writeFile(join(brokenGitDir, 'info', 'exclude'), 'dist\n');
+  await recordSessionWrite(session('submoduleBroken'), join(brokenGitDir, 'info', 'exclude'));
+  repos.submoduleBroken = brokenSub;
+
+  // A linked worktree whose shared config git cannot read; the session wrote in the common git dir.
+  const brokenMain = await repository('worktreeBroken');
+  execFileSync('git', ['-C', brokenMain, 'commit', '-q', '--allow-empty', '-m', 'init'], {
+    env: {
+      ...process.env,
+      GIT_AUTHOR_NAME: 't',
+      GIT_AUTHOR_EMAIL: 't@example.com',
+      GIT_COMMITTER_NAME: 't',
+      GIT_COMMITTER_EMAIL: 't@example.com',
+    },
+  });
+  const brokenLinked = join(base, 'worktree-broken-linked');
+  execFileSync('git', ['-C', brokenMain, 'worktree', 'add', '-q', brokenLinked]);
+  await writeFile(join(brokenMain, '.git', 'config'), '[core\n\tbare = false\n');
+  await writeFile(join(brokenMain, '.git', 'info', 'exclude'), 'dist\n');
+  await recordSessionWrite(session('worktreeBroken'), join(brokenMain, '.git', 'info', 'exclude'));
+  repos.worktreeBroken = brokenLinked;
+
   const sequence = await repository('sequence', '.husky');
   await hook(join(sequence, '.husky', 'pre-push'));
   await recordSessionWrite(session('sequence'), join(sequence, '.husky', 'pre-push'));
@@ -362,6 +409,10 @@ describe('git over hooks this session wrote, outside the full sandbox', () => {
     ['broken', 'a config git cannot read, which the session wrote'],
     ['overflow', 'a hook written before the record forgot writes'],
     ['tree', 'a folder copied over the repository root'],
+    ['archive', 'an archive unpacked over the repository root'],
+    ['submodule', 'a submodule, whose hooks are in the superproject git dir'],
+    ['submoduleBroken', 'a submodule git cannot read, whose git dir the session wrote in'],
+    ['worktreeBroken', 'a linked worktree git cannot read, whose common git dir the session wrote in'],
   ] as const)('asks for git push with %s (%s)', (fixture, _about) => expectAsksOutside('git push', fixture, 'full'));
 
   it('keeps asking after runs inside the full sandbox and runs answered once', async () => {
