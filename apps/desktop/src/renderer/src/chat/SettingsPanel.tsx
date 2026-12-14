@@ -917,7 +917,7 @@ function useSettingsEntries(
   const entries: ConfigEntry[] = [
     launchPlaceEntry(launchPlace, setLaunchPlace),
     appearanceEntry(mode, setMode, theme.palette.mode),
-    ambientGlowEntry(glowEnabled, enabled => chooseAmbientGlow(enabled, 'settings')),
+    ambientGlowEntry(glowEnabled, chooseAmbientGlow),
     menuBarEntry(menuBar, toggleMenuBar),
     suggestionsEntry(suggestions, toggleSuggestions, suggestionModel),
     nestedSessionsEntry(nestedSessions, toggleNestedSessions),
