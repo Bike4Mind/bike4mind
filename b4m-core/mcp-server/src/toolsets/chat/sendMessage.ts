@@ -62,7 +62,8 @@ export const sendMessage = defineTool({
     const res = await ctx.transport.call('sendChatMessage', {
       body: {
         message,
-        ...(notebook_id ? { sessionId: notebook_id } : {}),
+        // A JWT caller (stdio stored login) would otherwise land in its last-opened notebook.
+        ...(notebook_id ? { sessionId: notebook_id } : { newConversation: true }),
         ...(model ? { model } : {}),
         wait: false,
         toolMode: enable_tools ? 'smart' : 'fast',

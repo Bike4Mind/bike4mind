@@ -24,7 +24,7 @@ describe('send_message', () => {
     );
     const res = await run({}, transport);
     expect(transport.call).toHaveBeenCalledWith('sendChatMessage', {
-      body: { message: 'hi', wait: false, toolMode: 'fast', skip_auto_offers: true },
+      body: { message: 'hi', newConversation: true, wait: false, toolMode: 'fast', skip_auto_offers: true },
     });
     expect(res.structuredContent).toMatchObject({
       status: 'done',
@@ -40,6 +40,7 @@ describe('send_message', () => {
     expect(transport.call).toHaveBeenCalledWith('sendChatMessage', {
       body: { message: 'hi', sessionId: NOTEBOOK, model: 'm2', wait: false, toolMode: 'smart', skip_auto_offers: true },
     });
+    expect(transport.call.mock.calls[0][1].body).not.toHaveProperty('newConversation');
   });
 
   it('returns a chat_reply job with the notebook when the reply is not ready within the wait', async () => {
