@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   detectNixDaemonAccess,
   isTrustedNixUser,
+  nixCacheDirectory,
   NIX_DAEMON_SOCKETS,
   parseTrustedUsers,
   TRUSTED_USERS_QUERIES,
@@ -31,6 +32,28 @@ describe('parseTrustedUsers', () => {
   it('reads nothing from an empty answer, which is unknown rather than nobody', () => {
     expect(parseTrustedUsers('')).toBeNull();
     expect(parseTrustedUsers('\n  \n')).toBeNull();
+  });
+});
+
+describe('nixCacheDirectory', () => {
+  const home = '/Users/alice';
+
+  it('is nix under ~/.cache by default', () => {
+    expect(nixCacheDirectory({}, home)).toBe('/Users/alice/.cache/nix');
+  });
+
+  it('puts nix under an absolute XDG_CACHE_HOME', () => {
+    expect(nixCacheDirectory({ XDG_CACHE_HOME: '/data/cache' }, home)).toBe('/data/cache/nix');
+  });
+
+  it('uses NIX_CACHE_HOME itself, ahead of XDG_CACHE_HOME', () => {
+    expect(nixCacheDirectory({ NIX_CACHE_HOME: '/data/nixcache', XDG_CACHE_HOME: '/data/cache' }, home)).toBe(
+      '/data/nixcache'
+    );
+  });
+
+  it('ignores a relative value, as Nix does', () => {
+    expect(nixCacheDirectory({ NIX_CACHE_HOME: 'cache', XDG_CACHE_HOME: 'xdg' }, home)).toBe('/Users/alice/.cache/nix');
   });
 });
 
