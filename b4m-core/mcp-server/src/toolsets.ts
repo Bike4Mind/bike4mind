@@ -20,7 +20,7 @@ export const TOOLSETS = {
   artifacts_write: { description: 'Create and update artifacts. Needs notebooks:write.' },
   notebook_admin: {
     description:
-      "Read a notebook's details (notebooks:read); create, rename, clone and delete notebooks (notebooks:write; a delete waits for the owner's approval).",
+      "Read a notebook's details (notebooks:read); create, rename, clone and delete notebooks (notebooks:write; an MCP key deletes one notebook at a time, each approved by the owner; a connector cannot delete).",
   },
   files: { description: 'List and read your files (files:read), and upload new ones (files:write).' },
   projects: { description: 'List and read projects (projects:read), and create them (projects:write).' },

@@ -51,10 +51,20 @@ const {
   mockPurgeMedia: vi.fn(),
 }));
 
-const { mockCreateConfirmation, mockFindOwnSession } = vi.hoisted(() => ({
+const { mockCreateConfirmation, mockFindOwnSession, mockKeyExists } = vi.hoisted(() => ({
   mockCreateConfirmation: vi.fn(),
   mockFindOwnSession: vi.fn(),
+  mockKeyExists: vi.fn(),
 }));
+vi.mock('@bike4mind/database/models/auth/UserApiKeyModel', async orig => {
+  const actual = await orig<Record<string, unknown>>();
+  return {
+    ...actual,
+    UserApiKey: Object.assign(Object.create(actual.UserApiKey as object), {
+      exists: (...a: unknown[]) => mockKeyExists(...a),
+    }),
+  };
+});
 vi.mock('@bike4mind/database/models/content/McpConfirmationModel', () => ({
   mcpConfirmationRepository: { create: (...a: unknown[]) => mockCreateConfirmation(...a) },
 }));
@@ -610,16 +620,18 @@ describe('/api/sessions/[id] (integration - dispatcher + contract wiring)', () =
     });
 
     describe('from a key with an exposure ceiling (an MCP key)', () => {
+      const MCP_KEY_ID = '65f000000000000000000abc';
       beforeEach(() => {
         mockValidate.mockResolvedValue({
           isValid: true,
-          keyId: 'mcp-key',
+          keyId: MCP_KEY_ID,
           userId: 'user-1',
           scopes: [ApiKeyScope.WRITE_NOTEBOOKS],
           explicitScopeOnly: true,
           exposureCeiling: 'private',
           rateLimit: { requestsPerMinute: 60, requestsPerDay: 1000 },
         });
+        mockKeyExists.mockResolvedValue({ _id: MCP_KEY_ID });
       });
 
       it('deletes nothing and answers 202 needs_confirmation for the owner to approve', async () => {
@@ -637,7 +649,7 @@ describe('/api/sessions/[id] (integration - dispatcher + contract wiring)', () =
         expect(mockFindOwnSession).toHaveBeenCalledWith('sess-1', 'user-1');
         expect(mockCreateConfirmation).toHaveBeenCalledWith({
           userId: 'user-1',
-          credentialKeyId: 'mcp-key',
+          credentialKeyId: MCP_KEY_ID,
           operation: 'deleteSession',
           publicId: null,
           frozen: { params: { sessionId: 'sess-1' } },
@@ -645,6 +657,19 @@ describe('/api/sessions/[id] (integration - dispatcher + contract wiring)', () =
         });
         expect(mockDeleteSession).not.toHaveBeenCalled();
         vi.unstubAllEnvs();
+      });
+
+      // A connector's keyId is its grant id, which names no UserApiKey, so approval could never replay it.
+      it('refuses a connector with 403, freezing and deleting nothing', async () => {
+        mockKeyExists.mockResolvedValue(null);
+        mockFindOwnSession.mockResolvedValue({ id: 'sess-1', name: 'Plans' });
+        const { req, res } = fire({ method: 'DELETE' });
+        await handler(req, res);
+        expect(res._getStatusCode()).toBe(403);
+        expect(JSON.stringify(res._getData())).toContain('A connector cannot delete notebooks');
+        expect(mockKeyExists).toHaveBeenCalledWith({ _id: MCP_KEY_ID });
+        expect(mockCreateConfirmation).not.toHaveBeenCalled();
+        expect(mockDeleteSession).not.toHaveBeenCalled();
       });
 
       it('404s a notebook the user does not own without freezing anything', async () => {

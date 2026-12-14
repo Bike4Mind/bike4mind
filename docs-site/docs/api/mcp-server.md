@@ -27,7 +27,7 @@ A new MCP key holds `me:read`, `notebooks:read`, `files:read`, `datalake:read` a
 - **Also use AI generation (images, video, music and audio; uses credits)** (`ai:generate`), for `generate_image`.
 - **Also read and update your skills, and submit new Skill Market versions** (`skills:write`), for the four skill tools.
 - **Also call your functions** and **Also author your functions** (`functions:invoke`, `functions:author`), where callable functions are enabled for your organization.
-- **Also create, rename, clone, share and delete your notebooks (a delete waits for your approval), and create, edit and delete your artifacts** (`notebooks:write`).
+- **Also create, rename, clone, share and delete your notebooks (one at a time, each delete waiting for your approval; a connector cannot delete notebooks), and create, edit and delete your artifacts** (`notebooks:write`).
 - **Also upload, change and delete files in your library** (`files:write`).
 - **Also read your projects, with their members and invites** (`projects:read`), and **Also create, change, share and delete your projects** (`projects:write`).
 - **Also create, change and delete data lakes you can edit and their files, and manage their research** (`datalake:write`).

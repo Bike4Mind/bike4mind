@@ -248,7 +248,7 @@ const MCP_OPT_IN_LABELS: Record<string, string> = {
   [ApiKeyScope.SKILLS_WRITE]:
     "Also read and update your skills, and submit new Skill Market versions. A clean version goes live to the listing's audience at once. The exposure ceiling below limits which skills and listings the key can change or share.",
   [ApiKeyScope.WRITE_NOTEBOOKS]:
-    'Also create, rename, clone, share and delete your notebooks (a delete waits for your approval), and create, edit and delete your artifacts. The exposure ceiling below limits sharing.',
+    'Also create, rename, clone, share and delete your notebooks (one at a time, each delete waiting for your approval), and create, edit and delete your artifacts. The exposure ceiling below limits sharing.',
   [ApiKeyScope.WRITE_FILES]: 'Also upload, change and delete files in your library',
   [ApiKeyScope.READ_PROJECTS]: 'Also read your projects, with their members and invites',
   [ApiKeyScope.WRITE_PROJECTS]:

@@ -11,9 +11,9 @@ export const deleteNotebook = defineTool({
   name: 'delete_notebook',
   title: 'Delete a notebook',
   description:
-    'Deletes a notebook you own, with the files you uploaded to it; it cannot be undone. With an MCP key or ' +
-    'connector it returns needs_confirmation and nothing is deleted until the owner approves at confirm_url. ' +
-    'Show it to them, then wait_for_job.',
+    'Deletes a notebook you own, with the files you uploaded to it; it cannot be undone. With an MCP key it ' +
+    'returns needs_confirmation and nothing is deleted until the owner approves at confirm_url. Show it to ' +
+    'them, then wait_for_job. A connector cannot delete notebooks.',
   toolset: 'notebook_admin',
   scope: ApiKeyScope.WRITE_NOTEBOOKS,
   annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
