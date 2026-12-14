@@ -44,6 +44,9 @@ export const WORKER_TASK_TYPES: ReadonlySet<OrchestrationTask['type']> = new Set
   ORCHESTRATION_TASK_TYPES.filter(type => type !== 'direct-small')
 );
 
+/** Prefix of the failure codes a delegated cell records when no routed worker did the task. */
+export const WORKER_DISPATCH_PREFIX = 'worker-dispatch:';
+
 /**
  * Appended to the parent's first message in arms B and C for a WORKER_TASK_TYPES task. Without it the
  * parent, which may write, does the work itself and no worker model is ever measured. Must stay

@@ -294,11 +294,13 @@ describe('orchestration evaluation on scripted responses', () => {
     expect(a.costPerAcceptedUsd).toBeNull();
     expect(a.providerUsd).toBeGreaterThan(0);
     expect(b.accepted).toBe(taskCount);
-    // The fixture worker is an openai model, offered apply_patch in place of file_write, and the
-    // evaluation permits no apply_patch, so only arm C's direct-small task (kept on the parent) lands.
+    // Pinned on purpose: the evaluation's write tools stay file_write-only, and the openai fixture
+    // worker is offered apply_patch instead, so only arm C's direct-small task (kept on the parent) lands.
     expect(c.accepted).toBe(1);
     expect(b.workerCount).toBeGreaterThan(0);
     expect(c.workerCount).toBeGreaterThan(0);
+    expect(b.workerDispatchFailures).toEqual([]);
+    expect(c.workerDispatchFailures).toEqual([]);
     const armC = report.breakdown.filter(row => row.arm === 'C' && row.role === 'implementation');
     expect(armC.length, JSON.stringify(report.breakdown)).toBeGreaterThan(0);
     expect(armC.every(row => row.model === worker.id)).toBe(true);
@@ -386,6 +388,61 @@ describe('orchestration evaluation on scripted responses', () => {
     expect(result.outcomes.map(outcome => outcome.workerCount)).toEqual(ORCHESTRATION_SUITE_V1.tasks.map(() => 1));
     expect(result.attempts.some(attempt => attempt.role === 'unattributed')).toBe(true);
     expect(result.attempts.every(attempt => attempt.role === 'parent' || attempt.role === 'unattributed')).toBe(true);
+    for (const outcome of result.outcomes)
+      expect(outcome.failures.includes('worker-dispatch:no-contract'), outcome.task).toBe(
+        WORKER_TASK_TYPES.has(outcome.type)
+      );
+  }, 120_000);
+
+  it.each(['B', 'C'] as const)(
+    'rejects an arm %s worker task the parent did itself and names the missing dispatch',
+    async arm => {
+      const { result } = await runArm(arm);
+      expect(result.outcomes).toHaveLength(ORCHESTRATION_SUITE_V1.tasks.length);
+      for (const outcome of result.outcomes) {
+        const delegated = WORKER_TASK_TYPES.has(outcome.type);
+        expect(outcome.accepted, outcome.task).toBe(!delegated);
+        expect(outcome.workerCount, outcome.task).toBe(0);
+        expect(outcome.failures.includes('worker-dispatch:no-worker'), outcome.task).toBe(delegated);
+      }
+    },
+    120_000
+  );
+
+  it('names a contract that never reached the arm C worker model', async () => {
+    const { result } = await runArm('C', {
+      obeyBrief: true,
+      spawnArgs: (task, index) => ({
+        prompt: task.prompt,
+        title: `${task.id}-${index}`,
+        contract: { ...task.contract, role: 'exploration' },
+      }),
+    });
+    const delegated = result.outcomes.filter(outcome => WORKER_TASK_TYPES.has(outcome.type));
+    expect(delegated.length).toBeGreaterThan(0);
+    for (const outcome of delegated) {
+      expect(outcome.accepted, outcome.task).toBe(false);
+      expect(outcome.workerCount, outcome.task).toBeGreaterThan(0);
+      expect(outcome.failures, outcome.task).toContain('worker-dispatch:worker-model-unused');
+    }
+  }, 120_000);
+
+  it('names a refused spawn when the parent asks for a model outside the policy', async () => {
+    const { result } = await runArm('C', {
+      obeyBrief: true,
+      spawnArgs: (task, index) => ({
+        prompt: task.prompt,
+        title: `${task.id}-${index}`,
+        contract: task.contract,
+        requested_model_id: 'model-outside-policy',
+      }),
+    });
+    const delegated = result.outcomes.filter(outcome => WORKER_TASK_TYPES.has(outcome.type));
+    expect(delegated.length).toBeGreaterThan(0);
+    for (const outcome of delegated) {
+      expect(outcome.workerCount, outcome.task).toBe(0);
+      expect(outcome.failures, outcome.task).toContain('worker-dispatch:spawn-refused');
+    }
   }, 120_000);
 
   it('attributes a role-only spawn to its role and routes it to the arm C worker model', async () => {
@@ -478,10 +535,12 @@ describe('orchestration evaluation on scripted responses', () => {
     const paid = stoppedResult.attempts.filter(attempt => attempt.task === target.id);
     expect(paid.length).toBeGreaterThan(0);
     expect(paid.every(attempt => attempt.role === 'parent' && attempt.providerUsd !== null)).toBe(true);
+    // The parent writes for itself here, so a worker task also names the missing dispatch.
+    const noWorker = WORKER_TASK_TYPES.has(target.type) ? ['worker-dispatch:no-worker'] : [];
     expect(stoppedResult.outcomes.at(-1)).toMatchObject({
       task: target.id,
       accepted: false,
-      failures: ['The cell stopped: Fixture send failed.'],
+      failures: ['The cell stopped: Fixture send failed.', ...noWorker],
     });
 
     // A crash after the paid turn: the checkpoint still marks the cell in flight and holds none of its rows.
@@ -506,7 +565,8 @@ describe('orchestration evaluation on scripted responses', () => {
     });
     for (const body of completions.slice(before)) expect(JSON.stringify(body.messages)).not.toContain(target.prompt);
     expect(result.outcomes).toHaveLength(ORCHESTRATION_SUITE_V1.tasks.length);
-    expect(result.outcomes.filter(outcome => outcome.task !== target.id).every(outcome => outcome.accepted)).toBe(true);
+    for (const outcome of result.outcomes.filter(outcome => outcome.task !== target.id))
+      expect(outcome.accepted, outcome.task).toBe(!WORKER_TASK_TYPES.has(outcome.type));
   }, 120_000);
 
   it('denies a worker upgrade when the committed spend leaves no room under the cap', async () => {
@@ -672,7 +732,8 @@ describe('orchestration evaluation on scripted responses', () => {
     });
     expect(result.attempts.some(attempt => attempt.task === stopped.id)).toBe(false);
     for (const body of completions) expect(JSON.stringify(body.messages)).not.toContain(stopped.prompt);
-    expect(result.outcomes.slice(1).every(outcome => outcome.accepted)).toBe(true);
+    for (const outcome of result.outcomes.slice(1))
+      expect(outcome.accepted, outcome.task).toBe(!WORKER_TASK_TYPES.has(outcome.type));
     expect(result.outcomes).toHaveLength(ORCHESTRATION_SUITE_V1.tasks.length);
   }, 120_000);
 

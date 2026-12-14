@@ -2,7 +2,15 @@ import { describe, expect, it } from 'vitest';
 import type { ChatModelOption } from '@shared/chat';
 import { workerTaskSchema, type WorkerTask } from '@shared/orchestration';
 import { homedir } from 'node:os';
-import { armPolicy, decideEscalation, descendsFrom, evaluationCells, reasonOf, resolveArmModels } from './runner';
+import {
+  armPolicy,
+  decideEscalation,
+  descendsFrom,
+  dispatchFailures,
+  evaluationCells,
+  reasonOf,
+  resolveArmModels,
+} from './runner';
 import { ORCHESTRATION_SUITE_V1 } from './suite';
 
 const priced = { 200_000: { input: 0.000001, output: 0.000004 } };
@@ -161,5 +169,24 @@ describe('descendsFrom', () => {
     expect(descendsFrom('other', 'parent', origins)).toBe(false);
     expect(descendsFrom('parent', 'parent', origins)).toBe(false);
     expect(descendsFrom('loop-a', 'parent', origins)).toBe(false);
+  });
+});
+
+describe('dispatchFailures', () => {
+  const routed = { delegated: true, workers: 1, structuredWorkers: 1, spawnRefused: false, workerModelUsed: true };
+
+  it('records nothing for a task kept on the parent or a routed worker', () => {
+    expect(dispatchFailures({ ...routed, delegated: false, workers: 0, structuredWorkers: 0 })).toEqual([]);
+    expect(dispatchFailures(routed)).toEqual([]);
+    expect(dispatchFailures({ ...routed, workerModelUsed: null })).toEqual([]);
+  });
+
+  it('names the first missing step of the dispatch', () => {
+    expect(dispatchFailures({ ...routed, workers: 0, structuredWorkers: 0 })).toEqual(['worker-dispatch:no-worker']);
+    expect(dispatchFailures({ ...routed, workers: 0, structuredWorkers: 0, spawnRefused: true })).toEqual([
+      'worker-dispatch:spawn-refused',
+    ]);
+    expect(dispatchFailures({ ...routed, structuredWorkers: 0 })).toEqual(['worker-dispatch:no-contract']);
+    expect(dispatchFailures({ ...routed, workerModelUsed: false })).toEqual(['worker-dispatch:worker-model-unused']);
   });
 });
