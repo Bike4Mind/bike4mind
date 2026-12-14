@@ -16,6 +16,8 @@ import {
   Textarea,
   Typography,
 } from '@mui/joy';
+import { useDeepAgentRoles } from '@client/app/hooks/data/deepAgents';
+import { resolveRoleOptions, roleOptionLabel } from './roleOptions';
 
 export interface EnrollFormValues {
   name: string;
@@ -37,6 +39,7 @@ interface EnrollModalProps {
 const EnrollModal: FC<EnrollModalProps> = ({ open, onClose, onEnroll, pending, errorMessage }) => {
   const [name, setName] = useState('');
   const [role, setRole] = useState('default');
+  const roleOptions = resolveRoleOptions(useDeepAgentRoles(open).data);
   const [goal, setGoal] = useState('');
   const [enableTools, setEnableTools] = useState(true);
 
@@ -60,8 +63,11 @@ const EnrollModal: FC<EnrollModalProps> = ({ open, onClose, onEnroll, pending, e
             <FormControl>
               <FormLabel>Role</FormLabel>
               <Select value={role} onChange={(_e, v) => v && setRole(v)} data-testid="enroll-role-select">
-                <Option value="default">default — general web agent</Option>
-                <Option value="paper-repro">paper-repro — scientific reproduction</Option>
+                {roleOptions.map(option => (
+                  <Option key={option.role} value={option.role} data-testid={`role-option-${option.role}`}>
+                    {roleOptionLabel(option)}
+                  </Option>
+                ))}
               </Select>
               <FormHelperText>Selects the toolbelt profile and run budget.</FormHelperText>
             </FormControl>

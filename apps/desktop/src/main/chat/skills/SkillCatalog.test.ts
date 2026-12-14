@@ -171,6 +171,7 @@ describe('SkillCatalog readable directories', () => {
   let base: string;
   let project: string;
   let claude: string;
+  let codex: string;
   let store: SkillCatalog;
 
   async function writeSkill(root: string, name: string): Promise<string> {
@@ -184,8 +185,10 @@ describe('SkillCatalog readable directories', () => {
     base = await realpath(await mkdtemp(join(tmpdir(), 'b4m-skill-dirs-')));
     project = join(base, 'repo');
     claude = join(base, 'claude');
+    codex = join(base, 'codex');
     store = new SkillCatalog(new ProjectTrustStore(join(base, 'trust.json')), () => null, undefined, {
       claudeConfigDirectory: () => claude,
+      codexHomeDirectory: () => codex,
     });
   });
 
@@ -208,6 +211,16 @@ describe('SkillCatalog readable directories', () => {
     await expect(store.readableDirectories(project)).resolves.not.toContain(deploy);
     await store.setTrusted(project, true);
     await expect(store.readableDirectories(project)).resolves.toContain(deploy);
+  });
+
+  it("adds each Codex skill's folder without offering it as a skill", async () => {
+    const review = await writeSkill(join(codex, 'skills'), 'review-pr');
+    const system = await writeSkill(join(codex, 'skills', '.system'), 'skill-creator');
+
+    const directories = await store.readableDirectories(null);
+    expect(directories).toEqual(expect.arrayContaining([review, system]));
+    expect(directories).not.toContain(join(codex, 'skills'));
+    expect((await store.state(null)).skills.map(skill => skill.name)).not.toContain('review-pr');
   });
 });
 

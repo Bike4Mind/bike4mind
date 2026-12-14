@@ -3,6 +3,7 @@ import {
   CreditHolderType,
   DETECTION_LINK_SPEND_DAYS,
   type CohortShadowDetector,
+  type ShadowDetectionBurstPeers,
   type ShadowDetectionItem,
   type UserDetectionLinks,
 } from '@bike4mind/common';
@@ -21,6 +22,8 @@ export type DetectionLinkDeps = {
     userId: string,
     query: { detectors: readonly CohortShadowDetector[]; limit: number }
   ) => Promise<{ data: ShadowDetectionItem[]; truncated: boolean }>;
+  /** The accounts a signupNetworkBurst detection names by IP and window (it stores only the signup that tripped it). */
+  findBurstPeers: (detections: ShadowDetectionItem[]) => Promise<ShadowDetectionBurstPeers[]>;
   findLinkStates: (ids: string[]) => Promise<UserLinkState[]>;
   aiSpendSince: (ownerIds: string[], ownerType: CreditHolderType, since: Date) => Promise<Record<string, number>>;
   countActiveApiKeys: (userIds: string[]) => Promise<Record<string, number>>;
@@ -46,14 +49,25 @@ export async function findDetectionLinkedAccounts(
   const detections = listed.data.flatMap(item =>
     isCohortDetector(item.detector) ? [{ ...item, detector: item.detector }] : []
   );
+  const burstPeers = await deps.findBurstPeers(detections);
+  const namedIdsOf = (detection: ShadowDetectionItem): string[] => [
+    ...new Set([
+      ...detection.userIds,
+      ...burstPeers.filter(peers => peers.detectionId === detection.id).flatMap(peers => peers.userIds),
+    ]),
+  ];
 
   const detectionIdsByAccount = new Map<string, string[]>();
+  const accountCountByDetection = new Map<string, number>();
   for (const detection of detections) {
-    for (const memberId of detection.userIds) {
+    const namedIds = namedIdsOf(detection);
+    accountCountByDetection.set(detection.id, namedIds.length);
+    for (const memberId of namedIds) {
       if (memberId === userId) continue;
       detectionIdsByAccount.set(memberId, [...(detectionIdsByAccount.get(memberId) ?? []), detection.id]);
     }
   }
+  const peersTruncated = burstPeers.some(peers => peers.truncated);
   const linkedIds = [...detectionIdsByAccount.keys()];
   const shownIds = linkedIds.slice(0, DETECTION_LINK_ACCOUNT_LIMIT);
 
@@ -87,9 +101,9 @@ export async function findDetectionLinkedAccounts(
       summary: detection.summary,
       detectedAt: detection.detectedAt,
       verdict: detection.verdict,
-      accountCount: detection.userIds.length,
+      accountCount: accountCountByDetection.get(detection.id) ?? detection.userIds.length,
     })),
     accounts,
-    truncated: listed.truncated || linkedIds.length > shownIds.length,
+    truncated: listed.truncated || peersTruncated || linkedIds.length > shownIds.length,
   };
 }

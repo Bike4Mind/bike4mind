@@ -808,6 +808,7 @@ are left out of this file so that branches adding different routes do not confli
 | `/api/deep-agent/agents/[agentId]` | GET | jwt+key | - | - | no | - | 1: `hooks/data/deepAgents.ts` |
 | `/api/deep-agent/mission-counts` | GET | jwt+key | - | - | no | - | 1: `hooks/data/deepAgents.ts` |
 | `/api/deep-agent/review` | POST | jwt | - | - | no | - | 1: `hooks/data/deepAgents.ts` |
+| `/api/deep-agent/roles` | GET | jwt | - | - | no | - | 1: `hooks/data/deepAgents.ts` |
 | `/api/deep-agent/spin` | POST | jwt | - | - | no | - | 1: `hooks/data/deepAgents.ts` |
 
 ### documentation
