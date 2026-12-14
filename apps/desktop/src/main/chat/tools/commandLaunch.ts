@@ -25,7 +25,7 @@ export async function launchCommand(
     guarded?: boolean;
     engineState?: boolean;
     network?: SandboxNetworkLaunch;
-    /** A call of `nix shell|develop|run` (sandboxRouting.ts `nixDaemonCall`): the full profile may reach the Nix daemon. */
+    /** A lone `nix shell|develop|run` call (sandboxRouting.ts `nixDaemonCall`): the full profile may reach the Nix daemon. */
     nixDaemon?: boolean;
   } = {}
 ): Promise<SandboxedCommand> {

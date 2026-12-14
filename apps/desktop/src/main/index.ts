@@ -31,7 +31,6 @@ import { createRemoteRuntimeProvider, defaultRemoteRuntimeCacheDir } from './hos
 import { electronSystemSignals } from './host/systemSignals';
 import { sessionScopeFor, sessionScopeForChat, sessionScopeKey } from './chat/sessionScope';
 import { closeBrowsersOnScopeChange } from './chat/browser/browserScope';
-import { nixDaemonAccess } from './chat/tools/nixTrust';
 import { resolveUserPath } from './chat/tools/userPath';
 import { attachDevLogShortcut, closeDevLogWindow, registerDevLog } from './devlog';
 import { registerFleet } from './fleet';
@@ -206,8 +205,6 @@ void app.whenReady().then(async () => {
   persistConsoleWarnings(console, app.getPath('logs'));
   // Started now so the first command or PR poll does not wait on a slow login shell.
   void resolveUserPath();
-  // Same reason: the one-time Nix trusted-user check runs here, not in the first sandboxed command.
-  void nixDaemonAccess();
 
   // macOS reads the dock icon from the app bundle, which only a packaged build has, so a
   // dev run would otherwise sit in the dock as Electron's own atom.

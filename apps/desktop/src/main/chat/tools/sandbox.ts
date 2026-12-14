@@ -343,11 +343,10 @@ function expandHome(value: string): string {
  * Starting a program outside the sandbox is denied too: LaunchServices (`open`), Apple events
  * (`osascript`) and launchd jobs would each run it unconfined.
  *
- * `nix` is set only for a call of `nix shell|develop|run` (sandboxRouting.ts `nixDaemonCall`) by a user who is not a
- * Nix trusted user (nixTrust.ts): the daemon's socket, by exact path, and Nix's cache folder. A trusted user's daemon
- * access is effectively root, so it is never granted. The daemon is an egress path: it fetches over the network for
- * its clients (a fixed-output derivation's builder gets network access), so a call holding the socket is not
- * network-contained, and anything it runs inherits the socket. That is why it is given to these calls and no other.
+ * `nix` is set only for a call that is a lone `nix shell|develop|run` (sandboxRouting.ts `nixDaemonCall`), when the
+ * daemon says this user is not trusted (nixTrust.ts): the daemon's socket, by exact path, and Desktop's own Nix cache
+ * folder. The daemon fetches over the network for its clients and anything the call runs inherits the socket, so
+ * shellApproval does not count such a call as contained.
  */
 export function buildProfile(
   writableRoots: readonly string[],
@@ -506,7 +505,7 @@ export async function sandboxCommand(
   alwaysDenied: readonly string[],
   /** Set only for a call routed through the sandbox proxy (sandboxNetwork.ts); the profile is the same either way. */
   network?: SandboxNetworkLaunch,
-  /** Only for a call of `nix shell|develop|run` (sandboxRouting.ts `nixDaemonCall`): it may reach the Nix daemon. */
+  /** Only for a lone `nix shell|develop|run` call (sandboxRouting.ts `nixDaemonCall`); the daemon is asked each time. */
   nixDaemon = false
 ): Promise<SandboxedCommand> {
   const directory = await mkdtemp(join(tmpdir(), 'b4m-desktop-sandbox-'));
@@ -530,7 +529,8 @@ export async function sandboxCommand(
     args: ['-f', profilePath, '/bin/bash', '-c', command],
     sandboxed: true,
     denialTag,
-    ...(network ? { env: network.env, gitConfig: network.gitConfig } : {}),
+    ...(network || nix ? { env: { ...network?.env, ...(nix ? { NIX_CACHE_HOME: nix.cacheDirectory } : {}) } } : {}),
+    ...(network ? { gitConfig: network.gitConfig } : {}),
     cleanup: () => rm(directory, { recursive: true, force: true }).catch(() => undefined),
   };
 }
