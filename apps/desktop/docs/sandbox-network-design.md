@@ -51,9 +51,21 @@ All paths are under `apps/desktop/src/main/chat/`.
   - `(deny network*)`, then allow bind and inbound on `localhost`, and outbound to
     `localhost:*` except ports 22 and 5900;
   - allow Unix sockets under the shared roots and the profile's own folder;
+  - for a call that is one `nix shell`, `nix develop` or `nix run` and nothing else (`nixDaemonCall` in
+    `tools/sandboxRouting.ts`, read from the scan's parts), also allow outbound to the Nix daemon socket by its exact
+    path and writes to Desktop's own Nix cache folder (`~/Library/Caches/bike4mind-desktop/nix`, made with mode 0700
+    and passed to the call as `NIX_CACHE_HOME`), so these commands stay in the sandbox. Both are granted only when
+    the running daemon says this user is not trusted: at each launch `tools/nixTrust.ts` runs the root-owned system
+    client (`/nix/var/nix/profiles/default/bin/nix`) with no `NIX_*` variables and reads `trusted` from
+    `nix store info --json --store daemon` (`store ping` on older Nix). Anything but an explicit 0 or false, an
+    unsafe or missing client, and every other call get neither. The daemon is an egress path: it fetches over the
+    network for its clients and a program the call runs inherits the socket, so `shellApproval` does not count a
+    marked call as contained and gives it an `outbound` reason, decided like any other call that can send data
+    off this computer (a card in Ask mode; Approve for me and Full access run it);
   - DNS goes through a socket outside those rules, so a name outside the computer does not resolve.
 - `tools/commandLaunch.ts`, `commandEnv`, drops `SSH_AUTH_SOCK` and `TMUX*` for a sandboxed run and
-  sets `B4M_DESKTOP_SANDBOX=1`. `SandboxedCommand.env` exists but is unused today.
+  sets `B4M_DESKTOP_SANDBOX=1`. `SandboxedCommand.env` carries the proxy
+  variables (4.2) and, for a marked nix call, `NIX_CACHE_HOME`.
 - The full profile keeps writes to the roots, their git folders and temp, and keeps the guarded
   folders unreadable (`~/.ssh`, `~/.aws`, `~/.config/gcloud`, keychains, Claude credentials and
   settings, the app's data folder).
