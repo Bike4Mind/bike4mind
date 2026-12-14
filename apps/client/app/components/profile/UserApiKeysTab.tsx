@@ -246,6 +246,12 @@ const MCP_OPT_IN_LABELS: Record<string, string> = {
   [ApiKeyScope.AI_GENERATE]: 'Also use AI generation (images, video, music and audio; uses credits)',
   [ApiKeyScope.SKILLS_WRITE]:
     "Also read and update your skills, and submit new Skill Market versions. A clean version goes live to the listing's audience at once. The exposure ceiling below limits which skills and listings the key can change or share.",
+  [ApiKeyScope.WRITE_NOTEBOOKS]: 'Also create, rename and clone your notebooks, and create and edit your artifacts',
+  [ApiKeyScope.WRITE_FILES]: 'Also upload files to your library',
+  [ApiKeyScope.READ_PROJECTS]: 'Also read your projects',
+  [ApiKeyScope.WRITE_PROJECTS]: 'Also create projects',
+  [ApiKeyScope.DATALAKE_WRITE]:
+    'Also manage research on data lakes you can edit: configure it, start runs (uses credits) and decide proposals',
 };
 const MCP_EXPOSURE_OPTIONS: { value: ApiKeyExposureCeiling; label: string }[] = [
   { value: 'private', label: 'Private (only you)' },
