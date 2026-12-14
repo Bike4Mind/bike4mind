@@ -226,6 +226,11 @@ ArtifactSchema.index({ sourceQuestId: 1 });
 // Pre-built by 20260921235993_ensure-artifact-owned-keyset-index rather than left to autoIndex: the
 // build is fire-and-forget and would start on a cold Lambda boot, on a user request.
 ArtifactSchema.index({ userId: 1, deletedAt: 1, _id: 1 });
+// The owner's library (artifactService.list) sorts by updatedAt or createdAt with an _id tiebreak and
+// pages with skip/limit; ascending sorts walk the same index backwards. Pre-built by
+// 20261214131837_ensure-artifact-owner-sort-indexes for the same reason as the keyset index above.
+ArtifactSchema.index({ userId: 1, deletedAt: 1, updatedAt: -1, _id: -1 });
+ArtifactSchema.index({ userId: 1, deletedAt: 1, createdAt: -1, _id: -1 });
 
 // Text search index for title and description
 ArtifactSchema.index(
