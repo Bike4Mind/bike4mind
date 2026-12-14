@@ -87,7 +87,9 @@ export const readFile = defineTool({
 
     // A storage that ignores Range answers 200 with the whole body; cut it to the same cap.
     const bytes = got.bytes.subarray(0, READ_FILE_MAX_BYTES);
-    const truncated = bytes.byteLength < Math.max(size, got.bytes.byteLength);
+    // A 206's Content-Range names the stored length, which outranks a stale or zero file_size.
+    const rangeTotal = Number(/\/(\d+)$/.exec(got.headers['content-range'] ?? '')?.[1] ?? 0);
+    const truncated = bytes.byteLength < Math.max(size, rangeTotal, got.bytes.byteLength);
     let text = new TextDecoder('utf-8').decode(bytes);
     if (text.includes('\u0000')) return fail('The file holds binary data, not text. Use get_file instead.');
     // A cut can split a multi-byte character; drop the replacement character it decodes to.

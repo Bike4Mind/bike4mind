@@ -152,6 +152,15 @@ describe('create toolset', () => {
     expect(text).not.toMatch(/try again|retry|Try a shorter text/i);
   });
 
+  it('a throw that is not an abort or timeout is a plain failure, not a clip that may still land', async () => {
+    const transport = mockTransport(async () => {
+      throw new TypeError('Invalid URL');
+    });
+    const res = await call(transport, 'text_to_speech', { text: 'hi' });
+    expect(res.isError).toBe(true);
+    expect(resultText(res)).toBe('Generating the speech failed (Invalid URL).');
+  });
+
   it("a 504 passes on the route's still-generating message and says not to call again", async () => {
     const transport = routed({ generateSoundEffect: () => json(504, { error: STILL_GENERATING, jobId: JOB }) });
     const res = await call(transport, 'generate_sound_effect', { text: 'rain' });

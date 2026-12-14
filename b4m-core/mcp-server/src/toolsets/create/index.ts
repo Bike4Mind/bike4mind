@@ -100,6 +100,9 @@ async function generateAudio(
   try {
     res = await ctx.transport.call(operation, { body: { ...body, encoding: 'base64' }, signal: ctx.signal });
   } catch (error) {
+    // Only an abort or timeout leaves a request the route may still be serving; any other throw never reached it.
+    const cutOff = error instanceof Error && (error.name === 'AbortError' || error.name === 'TimeoutError');
+    if (!cutOff) return fail(`Generating the ${what} failed (${errorText(error)}).`);
     return stillRunning(`The request ended before the ${what} came back (${errorText(error)}).`);
   }
   if (res.status === 504) {

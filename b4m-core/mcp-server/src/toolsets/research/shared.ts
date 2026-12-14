@@ -164,7 +164,10 @@ export const proposalSchema = z.object({
   untrusted_rationale: z.string().nullable(),
   confidence: z.number().nullable(),
   source_tier: z.string().nullable(),
-  review_reason: z.string().nullable(),
+  review_reason: z
+    .object({ kind: z.string(), untrusted_conditions: z.array(z.string()) })
+    .nullable()
+    .describe('Why the proposal waits for review; untrusted_conditions is rule text a lake manager wrote.'),
   untrusted_decline_reason: z.string().nullable(),
   admitted_file_id: z.string().nullable(),
   created_at: z.string().nullable(),
@@ -172,6 +175,16 @@ export const proposalSchema = z.object({
 
 const EXCERPT_MAX_CHARS = 400;
 const s = (v: unknown) => (typeof v === 'string' ? v : null);
+
+function toReviewReason(v: unknown): z.infer<typeof proposalSchema>['review_reason'] {
+  if (!v || typeof v !== 'object') return null;
+  const { kind, conditions } = v as { kind?: unknown; conditions?: unknown };
+  if (typeof kind !== 'string') return null;
+  return {
+    kind,
+    untrusted_conditions: Array.isArray(conditions) ? conditions.filter(c => typeof c === 'string') : [],
+  };
+}
 
 export function toProposal(p: Record<string, unknown>): z.infer<typeof proposalSchema> {
   const excerpt = s(p.excerpt);
@@ -186,7 +199,7 @@ export function toProposal(p: Record<string, unknown>): z.infer<typeof proposalS
     untrusted_rationale: s(p.rationale),
     confidence: typeof p.confidence === 'number' ? p.confidence : null,
     source_tier: s(provenance.source_tier),
-    review_reason: s(provenance.review_reason),
+    review_reason: toReviewReason(provenance.review_reason),
     untrusted_decline_reason: s(p.decline_reason),
     admitted_file_id: s(p.admitted_file_id),
     created_at: s(p.created_at),

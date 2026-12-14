@@ -76,6 +76,20 @@ describe('read_file', () => {
     expect(text.length).toBe(READ_FILE_MAX_BYTES);
   });
 
+  it('takes the length from a 206 Content-Range when file_size is stale', async () => {
+    const blobs = mockBlobs();
+    blobs.get.mockResolvedValue({
+      status: 206,
+      headers: { 'content-range': `bytes 0-${READ_FILE_MAX_BYTES - 1}/${READ_FILE_MAX_BYTES + 500}` },
+      bytes: new TextEncoder().encode('a'.repeat(READ_FILE_MAX_BYTES)),
+    });
+    const res = await call(
+      mockTransport(async () => json(200, file({ file_size: 0 }))),
+      blobs
+    );
+    expect(res.structuredContent).toMatchObject({ result: { bytes_read: READ_FILE_MAX_BYTES, truncated: true } });
+  });
+
   it('drops a multi-byte character split by the cut', async () => {
     const body = 'a'.repeat(READ_FILE_MAX_BYTES - 1) + '\u00e9';
     const res = await call(
