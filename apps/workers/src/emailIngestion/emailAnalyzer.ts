@@ -40,8 +40,24 @@ export type EmailRecoveryOwner = { emailId: string; userId: string; organization
 export type EmailRecoveryDependencies = {
   resolveBackend(): Promise<{ backend: ICompletionBackend; modelInfo: ModelInfo }>;
   remainingTime(): number;
+  canDispatch(stage: EmailAnalysisStage): Promise<boolean>;
 };
-const backends: readonly ModelBackend[] = [ModelBackend.Bedrock, ModelBackend.Anthropic, ModelBackend.OpenAI];
+
+class EmailDispatchBlocked extends Error {}
+
+// A confirmed provider throttle can be retried. Missing usage alone also occurs when an
+// accepted request loses its acknowledgement, so keep ambiguous failures on the durable path.
+const providerThrottles = new Map<ModelBackend, z.ZodType>([
+  [
+    ModelBackend.Bedrock,
+    z.object({
+      name: z.literal('ThrottlingException'),
+      $metadata: z.object({ httpStatusCode: z.literal(429) }),
+    }),
+  ],
+  [ModelBackend.Anthropic, z.object({ status: z.literal(429), type: z.literal('rate_limit_error') })],
+  [ModelBackend.OpenAI, z.object({ status: z.literal(429), code: z.literal('rate_limit_exceeded') })],
+]);
 const PERSISTENCE_RESERVE_MS = 55_000;
 const MIN_DISPATCH_BUDGET_MS = 70_000;
 const MAX_PROVIDER_MS = 25_000;
@@ -71,8 +87,12 @@ export function meterEmailBackend(
       throw new EmailAnalysisRecoveryError('Email stage deferred to preserve recording time');
     const { backend, modelInfo: configuredModel } = await deps.resolveBackend();
     const modelInfo = structuredClone(configuredModel);
-    if (!backends.includes(modelInfo.backend))
-      throw new EmailAnalysisRecoveryError('Email model does not support single-attempt recovery');
+    const providerThrottle = providerThrottles.get(modelInfo.backend);
+    if (!providerThrottle) throw new EmailAnalysisRecoveryError('Email model does not support single-attempt recovery');
+    // The stage receipt and policy can both change after the handler first read them.
+    if (!(await deps.canDispatch(stage))) {
+      throw new EmailDispatchBlocked('Email inference is disabled or at capacity');
+    }
     if (deps.remainingTime() < MIN_DISPATCH_BUDGET_MS)
       throw new EmailAnalysisRecoveryError('Email stage deferred after model setup to preserve recording time');
     const token = await attempts.claimDispatch(attempt, modelInfo);
@@ -91,12 +111,14 @@ export function meterEmailBackend(
     let reply = '';
     let failure: unknown;
     let timedOut = false;
+    let receivedCallback = false;
     try {
       await backend.complete(
         modelInfo.id,
         messages,
         { ...options, retryMode: 'single-attempt', abortSignal: signal },
         async (chunks, info) => {
+          receivedCallback = true;
           latchUsage(usage, info);
           if (info?.cacheWrite1hInputTokens !== undefined) usage.cacheWrite1hInputTokens = info.cacheWrite1hInputTokens;
           if (info?.stopReason !== undefined) usage.stopReason = info.stopReason;
@@ -120,6 +142,16 @@ export function meterEmailBackend(
     }
     const priced = priceCompletionUsage(modelInfo, usage);
     const hasUsage = priced.inputTokens + priced.outputTokens + priced.cachedInputTokens + priced.cacheWriteTokens > 0;
+    if (
+      failure instanceof Error &&
+      !receivedCallback &&
+      !hasUsage &&
+      !timedOut &&
+      providerThrottle.safeParse(failure).success
+    ) {
+      await attempts.releaseUnsentClaim(attempt, token);
+      throw failure;
+    }
     const fact: EmailAnalysisUsageFact | undefined = hasUsage
       ? {
           feature: 'operations',
@@ -218,6 +250,16 @@ function parseTemperature(value: unknown, logger: Logger): number {
   return 0.3;
 }
 
+async function hasReachedDailyAnalysisLimit(userId: string): Promise<boolean> {
+  const limit = Number((await adminSettingsRepository.getSettingsValue('MaxDailyEmailAnalyses')) ?? 100);
+  const count = await IngestedEmailModel.countDocuments({
+    userId,
+    'aiAnalysis.summary': { $exists: true },
+    ingestedAt: { $gte: new Date(Date.now() - 24 * 60 * 60 * 1000) },
+  });
+  return count >= limit;
+}
+
 export const dispatch: SQSHandler = dispatchWithLogger(async (event: SQSEvent, context, logger: Logger) => {
   const { emailId } = EmailAnalysisPayload.parse(JSON.parse(event.Records[0].body));
   const remainingTime = () => context.getRemainingTimeInMillis?.() ?? 120_000;
@@ -248,16 +290,8 @@ export const dispatch: SQSHandler = dispatchWithLogger(async (event: SQSEvent, c
     ...(user.organizationId ? { organizationId: String(user.organizationId) } : {}),
   };
   const enabled = Boolean(await adminSettingsRepository.getSettingsValue('EnableEmailAnalysis'));
-  if (!enabled && !analysisAttempt) return;
-  if (!email.aiAnalysis?.summary && !analysisAttempt) {
-    const limit = Number((await adminSettingsRepository.getSettingsValue('MaxDailyEmailAnalyses')) || '100');
-    const count = await IngestedEmailModel.countDocuments({
-      userId: email.userId,
-      'aiAnalysis.summary': { $exists: true },
-      ingestedAt: { $gte: new Date(Date.now() - 24 * 60 * 60 * 1000) },
-    });
-    if (count >= limit) return;
-  }
+  // Skip registering idle attempts while analysis is disabled or already at the limit.
+  if (!analysisAttempt && (!enabled || (await hasReachedDailyAnalysisLimit(owner.userId)))) return;
   const configuredModel =
     (await adminSettingsRepository.getSettingsValue('EmailAnalysisModel')) || ChatModels.CLAUDE_5_5_HAIKU_BEDROCK;
   const temperature = parseTemperature(
@@ -285,7 +319,15 @@ export const dispatch: SQSHandler = dispatchWithLogger(async (event: SQSEvent, c
     resolveBackend = async () => selection;
     return selection;
   };
-  const deps = { resolveBackend: () => resolveBackend(), remainingTime };
+  const deps: EmailRecoveryDependencies = {
+    resolveBackend: () => resolveBackend(),
+    remainingTime,
+    async canDispatch(stage) {
+      if (!(await adminSettingsRepository.getSettingsValue('EnableEmailAnalysis'))) return false;
+      if (stage === 'triage') return Boolean(await adminSettingsRepository.getSettingsValue('EnableEmailTriage'));
+      return !(await hasReachedDailyAnalysisLimit(owner.userId));
+    },
+  };
   let analysis = email.aiAnalysis;
   if (!analysis?.summary) {
     try {
@@ -312,6 +354,7 @@ export const dispatch: SQSHandler = dispatchWithLogger(async (event: SQSEvent, c
       };
       await attempts.projectAnalysis(emailId, analysis);
     } catch (error) {
+      if (error instanceof EmailDispatchBlocked) return;
       const saved = await attempts.get(emailId, 'analysis');
       if (
         saved?.state === 'outcome_known' &&
@@ -361,7 +404,7 @@ export const dispatch: SQSHandler = dispatchWithLogger(async (event: SQSEvent, c
           await llmBackend.complete(
             configuredModel,
             [{ role: 'user', content: prompt }],
-            { maxTokens: TRIAGE_MAX_TOKENS, temperature },
+            { maxTokens: TRIAGE_MAX_TOKENS, temperature, stream: false },
             async (chunks: (string | null | undefined)[], info?: CompletionInfo) => {
               if (!info?.channel) reply += chunks.filter(Boolean).join('');
               if (info?.inputTokens !== undefined || info?.outputTokens !== undefined)
@@ -386,6 +429,7 @@ export const dispatch: SQSHandler = dispatchWithLogger(async (event: SQSEvent, c
       }
     );
   } catch (error) {
+    if (error instanceof EmailDispatchBlocked) return;
     const attempt = await attempts.get(emailId, 'triage');
     if (
       attempt?.state === 'outcome_known' &&

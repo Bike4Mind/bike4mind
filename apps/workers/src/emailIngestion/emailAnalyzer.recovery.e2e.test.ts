@@ -134,6 +134,7 @@ beforeEach(async () => {
   h.models.mockResolvedValue([model]);
   h.complete.mockImplementation(async (_model, _messages, options, callback) => {
     expect(options.retryMode).toBe('single-attempt');
+    expect(options.stream).toBe(false);
     await callback([JSON.stringify(options.maxTokens === 2000 ? analysis : triage)], usage);
   });
 });
@@ -314,6 +315,39 @@ it('retains reported usage on provider failure and acknowledges terminal redeliv
   expect(await countEvents()).toBe(1);
   expect((await attempts.get(emailId, 'analysis'))?.accounting).toBe('recorded');
 });
+it.each([
+  { stage: 'analysis', tokens: 2000, sent: [2000, 2000, 1200], eventsBeforeRetry: 0 },
+  { stage: 'triage', tokens: 1200, sent: [2000, 1200, 1200], eventsBeforeRetry: 1 },
+] as const)(
+  'redelivers $stage after a confirmed provider throttle without recording it',
+  async ({ stage, tokens, sent, eventsBeforeRetry }) => {
+    const failure = Object.assign(new Error('Provider throttled'), {
+      name: 'ThrottlingException',
+      $metadata: { httpStatusCode: 429 },
+    });
+    const complete = h.complete.getMockImplementation();
+    if (!complete) throw new Error('Expected the successful provider fixture');
+    let throttled = false;
+    h.complete.mockImplementation(async (...args) => {
+      if (!throttled && args[2].maxTokens === tokens) {
+        expect(args[2].stream).toBe(false);
+        throttled = true;
+        throw failure;
+      }
+      return complete(...args);
+    });
+
+    await expect(run()).rejects.toBe(failure);
+    expect((await attempts.get(emailId, stage))?.state).toBe('registered');
+    expect(await countEvents()).toBe(eventsBeforeRetry);
+
+    await run();
+    expect(stages()).toEqual(sent);
+    expect((await attempts.get(emailId, stage))?.state).toBe('completed');
+    expect(await countEvents()).toBe(2);
+  }
+);
+
 it('blocks late outcome and usage after source email deletion', async () => {
   h.complete.mockImplementationOnce(async (_m, _messages, _options, callback) => {
     await IngestedEmailModel.deleteOne({ _id: emailId });
@@ -344,6 +378,69 @@ it('defers a new stage when the remaining invocation budget cannot cover provide
   expect(stages()).toEqual([2000, 1200]);
   expect(await countEvents()).toBe(2);
 });
+it.each(['analysis disabled', 'daily cap reached', 'daily cap set to zero'] as const)(
+  'does not dispatch registered analysis when redelivered after %s',
+  async condition => {
+    await expect(run(60000)).rejects.toThrow('deferred');
+    expect((await attempts.get(emailId, 'analysis'))?.state).toBe('registered');
+    if (condition === 'analysis disabled') {
+      settings.EnableEmailAnalysis = false;
+    } else if (condition === 'daily cap set to zero') {
+      settings.MaxDailyEmailAnalyses = 0;
+    } else {
+      settings.MaxDailyEmailAnalyses = 1;
+      await IngestedEmailModel.collection.insertOne({
+        userId,
+        ingestedAt: new Date(),
+        aiAnalysis: { summary: 'Counts toward the daily limit' },
+      });
+    }
+
+    await run();
+
+    expect(h.complete).not.toHaveBeenCalled();
+    expect((await attempts.get(emailId, 'analysis'))?.state).toBe('registered');
+    expect(await countEvents()).toBe(0);
+  }
+);
+
+it('rechecks fresh analysis policy if a claim is released after the handler reads it', async () => {
+  await expect(run(60000)).rejects.toThrow('deferred');
+  const registered = await attempts.get(emailId, 'analysis');
+  if (!registered) throw new Error('Expected the deferred attempt');
+  const token = await attempts.claimDispatch(registered, model);
+  if (!token) throw new Error('Expected the test to own the dispatch claim');
+
+  settings.EnableEmailAnalysis = false;
+  const get = attempts.get.bind(attempts);
+  vi.spyOn(attempts, 'get').mockImplementationOnce(async (...args) => {
+    const dispatched = await get(...args);
+    expect(dispatched?.state).toBe('dispatched');
+    await attempts.releaseUnsentClaim(registered, token);
+    return dispatched;
+  });
+
+  await run();
+
+  expect(h.complete).not.toHaveBeenCalled();
+  expect((await attempts.get(emailId, 'analysis'))?.state).toBe('registered');
+  expect(await countEvents()).toBe(0);
+});
+
+it('projects a saved analysis after new inference has been disabled', async () => {
+  const projectionError = new Error('Projection temporarily unavailable');
+  vi.spyOn(attempts, 'projectAnalysis').mockRejectedValueOnce(projectionError);
+  await expect(run()).rejects.toBe(projectionError);
+  expect((await attempts.get(emailId, 'analysis'))?.state).toBe('outcome_known');
+
+  settings.EnableEmailAnalysis = false;
+  await run();
+
+  expect(stages()).toEqual([2000]);
+  expect((await IngestedEmailModel.findById(emailId))?.aiAnalysis?.summary).toBe(analysis.summary);
+  expect(await countEvents()).toBe(1);
+});
+
 it('does not introduce new triage spending for an already-analyzed legacy email', async () => {
   await IngestedEmailModel.updateOne({ _id: emailId }, { $set: { aiAnalysis: analysis } }, { runValidators: true });
   await run();

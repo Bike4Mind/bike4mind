@@ -56,11 +56,15 @@ const usage = {
   stopReason: 'end_turn',
 };
 const callback = vi.fn();
-const run = (stage: 'analysis' | 'triage' = 'analysis') =>
-  emailStageBackend(stage, owner, { resolveBackend: h.resolveBackend, remainingTime: h.remaining }).complete(
+const run = (stage: 'analysis' | 'triage' = 'analysis', abortSignal?: AbortSignal) =>
+  emailStageBackend(stage, owner, {
+    resolveBackend: h.resolveBackend,
+    remainingTime: h.remaining,
+    canDispatch: async () => true,
+  }).complete(
     model.id,
     [{ role: 'user', content: 'Fixture input' }],
-    { maxTokens: 2000 },
+    { maxTokens: 2000, stream: false, abortSignal },
     callback
   );
 beforeEach(() => {
@@ -162,6 +166,77 @@ it('retains usage and the original provider failure after successful recording',
   });
   expect(h.flushUsage).toHaveBeenCalledOnce();
 });
+const bedrockThrottle = Object.assign(new Error('Provider throttled'), {
+  name: 'ThrottlingException',
+  $metadata: { httpStatusCode: 429 },
+});
+
+it.each([
+  { backend: ModelBackend.Bedrock, failure: bedrockThrottle },
+  {
+    backend: ModelBackend.Anthropic,
+    failure: Object.assign(new Error('Provider throttled'), { status: 429, type: 'rate_limit_error' }),
+  },
+  {
+    backend: ModelBackend.OpenAI,
+    failure: Object.assign(new Error('Provider throttled'), { status: 429, code: 'rate_limit_exceeded' }),
+  },
+])('releases a confirmed $backend throttle and surfaces the exact provider error', async ({ backend, failure }) => {
+  h.resolveBackend.mockResolvedValue({ backend: { complete: h.provider }, modelInfo: { ...model, backend } });
+  h.provider.mockRejectedValueOnce(failure);
+
+  await expect(run()).rejects.toBe(failure);
+
+  expect(h.releaseUnsentClaim).toHaveBeenCalledExactlyOnceWith(record, 'owned');
+  expect(h.stageOutcome).not.toHaveBeenCalled();
+  expect(h.flushUsage).not.toHaveBeenCalled();
+});
+
+it.each([
+  {
+    name: 'a 5xx response',
+    failure: Object.assign(new Error('Provider failed'), {
+      name: 'ServiceUnavailableException',
+      $metadata: { httpStatusCode: 503 },
+    }),
+  },
+  { name: 'a connection reset', failure: Object.assign(new Error('Connection reset'), { code: 'ECONNRESET' }) },
+  { name: 'an untyped 429', failure: Object.assign(new Error('Provider rejected'), { status: 429 }) },
+])('keeps $name on the durable failure path', async ({ failure }) => {
+  h.provider.mockRejectedValueOnce(failure);
+
+  await expect(run()).rejects.toBe(failure);
+
+  expect(h.releaseUnsentClaim).not.toHaveBeenCalled();
+  expect(h.stageOutcome.mock.calls[0][2].result.failure).toBeDefined();
+  expect(h.flushUsage).toHaveBeenCalledOnce();
+});
+
+it('does not release a claim when a throttle follows a callback without tokens or output', async () => {
+  h.provider.mockImplementationOnce(async (_model, _messages, _options, onStream) => {
+    await onStream([], {});
+    throw bedrockThrottle;
+  });
+
+  await expect(run()).rejects.toBe(bedrockThrottle);
+
+  expect(h.releaseUnsentClaim).not.toHaveBeenCalled();
+  expect(h.stageOutcome).toHaveBeenCalledOnce();
+});
+
+it('does not release a claim when the caller aborts and the provider reports a throttle', async () => {
+  const controller = new AbortController();
+  h.provider.mockImplementationOnce(async () => {
+    controller.abort();
+    throw bedrockThrottle;
+  });
+
+  await expect(run('analysis', controller.signal)).rejects.toBe(bedrockThrottle);
+
+  expect(h.releaseUnsentClaim).not.toHaveBeenCalled();
+  expect(h.stageOutcome).toHaveBeenCalledOnce();
+});
+
 it('keeps a recording failure visible for recovery rather than acknowledging it', async () => {
   const failure = new Error('recording failed');
   h.flushUsage.mockRejectedValueOnce(failure);
