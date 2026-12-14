@@ -347,6 +347,7 @@ const SessionSchema = new Schema<ISession, ISessionModel, {}>(
     voiceBilledCredits: { type: Number, required: false },
     voiceHoldUserId: { type: String, required: false },
     voiceHoldApiKeyId: { type: String, required: false },
+    voiceMinimumCredits: { type: Number, required: false },
     ...ShareableDocumentSchema,
   },
   {
@@ -931,15 +932,19 @@ export class SessionRepository extends BaseRepository<ISessionDocument> implemen
           voiceConnectedAt: null,
           voiceLastActivityAt: null,
         },
-        $unset: { voiceBilledCredits: '', voiceHoldUserId: '', voiceHoldApiKeyId: '' },
+        $unset: { voiceBilledCredits: '', voiceHoldUserId: '', voiceHoldApiKeyId: '', voiceMinimumCredits: '' },
       },
-      { new: false, projection: { voiceBilledCredits: 1, voiceHoldUserId: 1, voiceHoldApiKeyId: 1 } }
+      {
+        new: false,
+        projection: { voiceBilledCredits: 1, voiceHoldUserId: 1, voiceHoldApiKeyId: 1, voiceMinimumCredits: 1 },
+      }
     );
     return before
       ? {
           billedCredits: before.voiceBilledCredits ?? null,
           payerId: before.voiceHoldUserId ?? null,
           apiKeyId: before.voiceHoldApiKeyId ?? null,
+          minimumCredits: before.voiceMinimumCredits ?? null,
         }
       : null;
   }
@@ -953,6 +958,10 @@ export class SessionRepository extends BaseRepository<ISessionDocument> implemen
       realtime: boolean;
       payerId: string;
       apiKeyId?: string;
+      /** Counts the call as connected from this moment, for a call whose audio never reaches us. */
+      connectedAt?: Date;
+      /** The least the hold settles for once connected. */
+      minimumCredits?: number | null;
     }
   ) {
     // Conditional on the hold the bootstrap read: once it is settled (null) or, if it held no reserve
@@ -964,6 +973,7 @@ export class SessionRepository extends BaseRepository<ISessionDocument> implemen
     const unset = {
       ...(hold.apiKeyId ? {} : { voiceHoldApiKeyId: '' }),
       ...(hold.realtime ? {} : { voiceBilledCredits: '' }),
+      ...(hold.minimumCredits ? {} : { voiceMinimumCredits: '' }),
     };
     const { matchedCount } = await this.sessionModel.updateOne(
       {
@@ -977,9 +987,10 @@ export class SessionRepository extends BaseRepository<ISessionDocument> implemen
         $set: {
           voiceReservedCredits: hold.voiceReservedCredits,
           voiceSessionStartedAt: hold.voiceSessionStartedAt,
-          voiceConnectedAt: null,
+          voiceConnectedAt: hold.connectedAt ?? null,
           voiceLastActivityAt: null,
           voiceHoldUserId: hold.payerId,
+          ...(hold.minimumCredits ? { voiceMinimumCredits: hold.minimumCredits } : {}),
           ...(hold.apiKeyId ? { voiceHoldApiKeyId: hold.apiKeyId } : {}),
           // Realtime holds are billed per response against this marker (server/websocket/voiceSessionEnded.ts).
           ...(hold.realtime ? { voiceBilledCredits: 0 } : {}),

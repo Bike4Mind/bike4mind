@@ -123,6 +123,15 @@ describe('POST /api/voice/realtime/sessions', () => {
     );
   });
 
+  it('bills the call from the token it hands out, at no less than a minute of the reserve', async () => {
+    await post();
+
+    // The call runs between the browser and the provider, so its start is the only moment the server sees.
+    expect(h.reserve).toHaveBeenCalledWith(
+      expect.objectContaining({ reservedCredits: 100, connectedFromStart: true, minimumCredits: 20 })
+    );
+  });
+
   it('tells the browser the agent accepts a caller-chosen voice and which voices it can move to', async () => {
     h.assertAgent.mockResolvedValue({ voiceOverride: true, liveVoiceLabels: ['Sarah', 'Roger'] });
 
@@ -167,7 +176,7 @@ describe('POST /api/voice/realtime/sessions', () => {
   it('opens the hold without a reserve when credits are not enforced', async () => {
     h.settings.enforceCredits = false;
     await post(undefined, 0);
-    expect(h.reserve).toHaveBeenCalledWith(expect.objectContaining({ reservedCredits: null }));
+    expect(h.reserve).toHaveBeenCalledWith(expect.objectContaining({ reservedCredits: null, minimumCredits: null }));
   });
 
   it('refuses while the switch is off', async () => {

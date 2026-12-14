@@ -4,6 +4,9 @@
 // so the reserve and the refund can never drift apart.
 export const MAX_SESSION_SECONDS = 5 * 60;
 
+// The least a call to an agent whose audio skips our servers is billed for, once its token is out.
+export const AGENT_CALL_MINIMUM_SECONDS = 60;
+
 // Lifetime of an ElevenLabs call's session token, measured from its hold's start: the call cap plus
 // headroom for the provider's last turns. The llm-proxy refuses any turn past it, so reconnecting
 // onto the same hold can never stretch one reserve past this window.

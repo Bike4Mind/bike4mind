@@ -35,7 +35,11 @@ import {
 } from '@bike4mind/server-utils/utils/errors';
 import { isValidObjectId } from '@bike4mind/server-utils/utils/objectId';
 import { reserveVoiceHold, settlePriorVoiceHold } from '@bike4mind/server-utils/voice/settleVoiceHold';
-import { MAX_SESSION_SECONDS } from '@bike4mind/server-utils/voice/voiceSessionLimits';
+import {
+  AGENT_CALL_MINIMUM_SECONDS,
+  MAX_SESSION_SECONDS,
+  creditsForElapsed,
+} from '@bike4mind/server-utils/voice/voiceSessionLimits';
 import { resolveSessionOrigin } from '@server/managers/sessionOrigin';
 import { assertAiAccessAllowed } from '@bike4mind/server-utils/auth/assertAiAccessAllowed';
 import { admitRequestCompletion } from '@bike4mind/server-utils/utils/untrustedCompletionQuota';
@@ -180,6 +184,9 @@ const handler = baseApi({ auth: 'jwtOnly' }).post<Request>(async (req, res) => {
     startedAt: new Date(),
     // `realtime` there means the per-response billing of the OpenAI transport; this call bills connected time.
     realtime: false,
+    // The call runs between the browser and the provider, so the token going out is the one moment we see.
+    connectedFromStart: true,
+    minimumCredits: enforceCredits ? creditsForElapsed(reservedCredits, AGENT_CALL_MINIMUM_SECONDS) : null,
     unaffordable: () => {
       void recordVoiceRefusal(user.id, reservedCredits);
       return holdUnaffordableError(reservedCredits);
