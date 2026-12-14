@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
 import { randomUUID } from 'node:crypto';
-import type { AxiosInstance } from 'axios';
+import { AxiosError, AxiosHeaders, type AxiosInstance } from 'axios';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AuthService } from '../auth/AuthService';
 import type { ChatModelOption } from '@shared/chat';
@@ -546,4 +546,54 @@ describe('durable evaluation admission', () => {
       }
     }
   );
+
+  it('stops the controlled-cost run on the first completion a model allowlist refuses', async () => {
+    const { root } = await setup();
+    let completions = 0;
+    const axios = {
+      get: vi.fn(async () => ({ data: snapshot() })),
+      post: vi.fn(async (url: string) => {
+        if (url === '/api/v1/completion-runs')
+          return { data: { runId, createdAt: new Date().toISOString(), evaluation: snapshot() } };
+        completions++;
+        throw new AxiosError('Request failed with status code 400', 'ERR_BAD_REQUEST', undefined, undefined, {
+          status: 400,
+          statusText: '',
+          headers: {},
+          config: { headers: new AxiosHeaders() },
+          data: new PassThrough().end(
+            JSON.stringify({ error: 'Evaluation model is not enabled in the evaluationModelIds admin setting.' })
+          ),
+        });
+      }),
+    };
+    const api = {
+      getAxiosInstance: () => axios,
+      get: async (url: string) =>
+        url === '/api/models'
+          ? { models: [{ ...model, type: 'text', contextWindow: 131072, max_tokens: 2048, supportsTools: true }] }
+          : {},
+    };
+    const auth = {
+      getSessionBoundApiClient: () => api,
+      getState: () => ({ environment: { url: 'https://fixture.invalid' } }),
+    } as unknown as AuthService;
+    const config = join(root, 'config.json');
+    // Two paid stages, so a run that ignores the refusal would send a second completion.
+    await writeFile(
+      config,
+      JSON.stringify({ version: 1, arms: ['reference'], warm: true, longLoop: false, toolChange: false })
+    );
+    const outcome = await runLiveEvaluation(auth, root, true, config, { workerQuietMs: 50 });
+    expect(completions).toBe(1);
+    expect(outcome).toEqual({
+      status: 'server-administrative-authorization-required',
+      reason: expect.stringContaining('Controlled Evaluation: Allowed Model IDs'),
+    });
+    const report = JSON.parse(await readFile(join(root, 'report.json'), 'utf8'));
+    expect(report.outcomes).toEqual([
+      { arm: 'reference', stage: 'fresh', accepted: null, status: 'admission-refused' },
+    ]);
+    expect(report.byArm[0].rejected).toBe(0);
+  });
 });
