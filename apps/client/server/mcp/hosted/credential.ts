@@ -36,7 +36,16 @@ export const CONNECTOR_TOKEN_FAILURE_PREFIX = 'connector_token:';
 type CredentialCarrier = { headers: IncomingHttpHeaders; query?: Record<string, unknown> };
 
 // tools/call is keyless too: the route serves the `about` tools and answers every other tool with key guidance.
-const KEYLESS_METHODS = new Set(['initialize', 'ping', 'tools/list', 'prompts/list', 'resources/list', 'tools/call']);
+// server/discover is the 2026-07-28 handshake. tasks/* is not here: a keyless poll gets the 401 challenge.
+const KEYLESS_METHODS = new Set([
+  'initialize',
+  'server/discover',
+  'ping',
+  'tools/list',
+  'prompts/list',
+  'resources/list',
+  'tools/call',
+]);
 
 type RpcBody = { method?: unknown; id?: unknown; params?: { clientInfo?: { name?: unknown } } };
 const rpcBody = (body: unknown): RpcBody =>
