@@ -581,7 +581,7 @@ describe('SidenavNav More overflow', () => {
       'sidenav-nav-acme',
       'sidenav-nav-bob',
       'sidenav-nav-files',
-      'sidenav-nav-agents',
+      'sidenav-nav-published',
       'sidenav-nav-studio',
       'sidenav-nav-gears',
       'sidenav-nav-more',
@@ -591,7 +591,7 @@ describe('SidenavNav More overflow', () => {
       'sidenav-more-premium-forge',
       'sidenav-more-projects',
       'sidenav-more-artifacts',
-      'sidenav-more-published',
+      'sidenav-more-agents',
       'sidenav-more-skill-market',
     ]);
   });
@@ -641,7 +641,7 @@ describe('SidenavNav More overflow', () => {
 
   it('leaves More unmarked while a visible row is active', () => {
     seeEverything();
-    location.pathname = '/agents';
+    location.pathname = '/studio/video';
     renderNav();
     expect(screen.getByTestId('sidenav-nav-more')).not.toHaveAttribute('aria-current');
   });
