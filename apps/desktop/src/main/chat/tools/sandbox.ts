@@ -343,8 +343,11 @@ function expandHome(value: string): string {
  * Starting a program outside the sandbox is denied too: LaunchServices (`open`), Apple events
  * (`osascript`) and launchd jobs would each run it unconfined.
  *
- * `nix` is set only for a user who is not a Nix trusted user (nixTrust.ts): the daemon's socket, by exact
- * path, and Nix's cache folder. A trusted user's daemon access is effectively root, so it is never granted.
+ * `nix` is set only for a call of `nix shell|develop|run` (sandboxRouting.ts `nixDaemonCall`) by a user who is not a
+ * Nix trusted user (nixTrust.ts): the daemon's socket, by exact path, and Nix's cache folder. A trusted user's daemon
+ * access is effectively root, so it is never granted. The daemon is an egress path: it fetches over the network for
+ * its clients (a fixed-output derivation's builder gets network access), so a call holding the socket is not
+ * network-contained, and anything it runs inherits the socket. That is why it is given to these calls and no other.
  */
 export function buildProfile(
   writableRoots: readonly string[],
@@ -502,13 +505,15 @@ export async function sandboxCommand(
   writableRoots: readonly string[],
   alwaysDenied: readonly string[],
   /** Set only for a call routed through the sandbox proxy (sandboxNetwork.ts); the profile is the same either way. */
-  network?: SandboxNetworkLaunch
+  network?: SandboxNetworkLaunch,
+  /** Only for a call of `nix shell|develop|run` (sandboxRouting.ts `nixDaemonCall`): it may reach the Nix daemon. */
+  nixDaemon = false
 ): Promise<SandboxedCommand> {
   const directory = await mkdtemp(join(tmpdir(), 'b4m-desktop-sandbox-'));
   const profilePath = join(directory, 'profile.sb');
   const git = await gitDirectories(writableRoots);
   const denialTag = newDenialTag();
-  const nix = await nixDaemonAccess();
+  const nix = nixDaemon ? await nixDaemonAccess() : null;
   await writeFile(
     profilePath,
     tagDenyRules(buildProfile(writableRoots, alwaysDenied, git, directory, nix), denialTag),
