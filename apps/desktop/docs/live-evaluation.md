@@ -197,10 +197,11 @@ required instructions; existing tool path protections and session approvals rema
 
 ## Persistence, receipts, and recovery
 
-State lives in `controlled-evaluation/` under Electron userData. For the
-controlled-cost suite, do not remove or copy its database/checkpoint to reset
-spending. The orchestration suite is different: moving its checkpoint aside starts
-a new server run with its own spend cap (see "Orchestration suite" above). Normal completion-run ownership
+State lives in `controlled-evaluation/` under Electron userData. Never remove or
+copy either suite's database. For the controlled-cost suite, do not move its
+checkpoint to reset spending either. For the orchestration suite, moving the
+checkpoint aside starts a new server run with its own spend cap (see
+"Orchestration suite" above). Normal completion-run ownership
 checks bind the remote run to the signed-in account and billing owner.
 
 - `budget-v2.sqlite`: durable local holds, server identity, authoritative receipt
