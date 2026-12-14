@@ -783,20 +783,6 @@ export const selfhostParityPolicy: readonly ParityPolicyEntry[] = [
     'queue:infra/queues.ts:notebookCurationQueueDLQ',
     '5ec9eb83c70f34e66f4239d3a8366d9d6d0133d012e3d194d2131078a9721bec'
   ),
-  gap(
-    'queue:infra/queues.ts:optihashiRunCompletionQueue',
-    '22030c6b30647690914a99ed325f112dbccad064066f394778eea81a0c7ef4ce',
-    [
-      'bedrock:InvokeModel',
-      'bedrock:InvokeModelWithResponseStream',
-      'cloudwatch:PutMetricData',
-      'execute-api:ManageConnections',
-    ]
-  ),
-  broker(
-    'queue:infra/queues.ts:optihashiRunCompletionQueueDLQ',
-    '37a2dc491c730c2bc828b7b2d5b578d986d6bd4d6f8ae22f14115fa2d7795402'
-  ),
   broker(
     'queue:infra/queues.ts:overwatchAnalyticsEmitDLQ',
     '5120b954b3a825127cd58bafc1ac1061b4f74244cdfdcc9ba03151bc60a59cd6'
