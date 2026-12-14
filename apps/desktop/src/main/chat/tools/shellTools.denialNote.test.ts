@@ -7,6 +7,7 @@ import type { FinishOptions, SandboxDenial } from './sandboxDenials';
 import { BackgroundProcessRegistry } from './BackgroundProcessRegistry';
 import { ForegroundCommandRegistry } from './ForegroundCommandRegistry';
 import { bashExecute } from './shellTools';
+import { approvedRun } from './shellApproval.testHelper';
 import type { ToolContext } from './types';
 
 const watch = vi.hoisted(() => ({
@@ -50,7 +51,7 @@ beforeEach(() => {
   watch.release.mockReset();
 });
 
-const run = (command: string) => bashExecute.run({ command }, context);
+const run = (command: string) => approvedRun(bashExecute, { command }, context);
 
 describe.skipIf(process.platform === 'win32')('what a sandboxed bash_execute reports for the approval log', () => {
   it.skipIf(process.platform !== 'darwin')(
