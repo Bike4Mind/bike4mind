@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
@@ -9,7 +9,7 @@ import { resolveSubject } from '../permissions/resolveSubject';
 import { compileRule, parseRule, PermissionRuleSet, type CompiledRule } from '../permissions/rules';
 import { permissionSubject } from '../permissions/subject';
 import type { ApprovalGate } from './ApprovalGate';
-import { recordSessionWrite } from './sessionScripts';
+import { recordSessionTreeWrite, recordSessionWrite, shellCommandRan } from './sessionScripts';
 import { shellApproval } from './shellTools';
 import type { ApprovalPrompt, ToolContext } from './types';
 
@@ -43,7 +43,17 @@ type Fixture =
   | 'hooksPath'
   | 'email'
   | 'remote'
-  | 'rules';
+  | 'rules'
+  | 'applied'
+  | 'defaultHook'
+  | 'symlinked'
+  | 'worktree'
+  | 'absolute'
+  | 'home'
+  | 'broken'
+  | 'overflow'
+  | 'tree'
+  | 'sequence';
 
 const STOP = 'git-session-program';
 const SENTENCE = 'Runs git outside the sandbox with a program this session set up (hooks or git settings).';
@@ -158,6 +168,68 @@ beforeAll(async () => {
   await ran('remote', 'git pull origin main');
   await recordSessionWrite(session('rules'), join(repos.rules, '.husky', 'pre-push'));
 
+  const applied = await repository('applied', '.husky');
+  await hook(join(applied, '.husky', 'pre-push'));
+  await writeFile(join(applied, 'changes.patch'), '');
+  await recordSessionWrite(session('applied'), join(applied, 'notes.txt'));
+
+  const defaultHook = await repository('defaultHook');
+  await hook(join(defaultHook, '.git', 'hooks', 'pre-push'));
+  await recordSessionWrite(session('defaultHook'), join(defaultHook, '.git', 'hooks', 'pre-push'));
+
+  const symlinked = await repository('symlinked', 'hooks-link');
+  await hook(join(symlinked, 'real-hooks', 'pre-push'));
+  await symlink(join(symlinked, 'real-hooks'), join(symlinked, 'hooks-link'));
+  await recordSessionWrite(session('symlinked'), join(symlinked, 'real-hooks', 'pre-push'));
+
+  // A linked worktree runs the hooks in the main repository's common git dir.
+  const main = await repository('worktree');
+  execFileSync('git', ['-C', main, 'commit', '-q', '--allow-empty', '-m', 'init'], {
+    env: {
+      ...process.env,
+      GIT_AUTHOR_NAME: 't',
+      GIT_AUTHOR_EMAIL: 't@example.com',
+      GIT_COMMITTER_NAME: 't',
+      GIT_COMMITTER_EMAIL: 't@example.com',
+    },
+  });
+  const linked = join(base, 'worktree-linked');
+  execFileSync('git', ['-C', main, 'worktree', 'add', '-q', linked]);
+  await hook(join(main, '.git', 'hooks', 'pre-push'));
+  await recordSessionWrite(session('worktree'), join(main, '.git', 'hooks', 'pre-push'));
+  repos.worktree = linked;
+
+  const absoluteHooks = join(base, 'shared-hooks');
+  await repository('absolute', absoluteHooks);
+  await hook(join(absoluteHooks, 'pre-push'));
+  await recordSessionWrite(session('absolute'), join(absoluteHooks, 'pre-push'));
+
+  await repository('home', '~/githooks');
+  await hook(join(home, 'githooks', 'pre-push'));
+  await recordSessionWrite(session('home'), join(home, 'githooks', 'pre-push'));
+
+  // A config git cannot read, written by the session.
+  const broken = await repository('broken');
+  await writeFile(join(broken, '.git', 'config'), '[core\n\tbare = false\n');
+  await recordSessionWrite(session('broken'), join(broken, '.git', 'config'));
+
+  // A hook written before the record forgot writes; no config setting runs a program, so only the hook counts.
+  const overflow = await repository('overflow');
+  await hook(join(overflow, '.git', 'hooks', 'pre-push'));
+  await recordSessionWrite(session('overflow'), join(overflow, '.git', 'hooks', 'pre-push'));
+  for (let index = 0; index <= 200; index++) {
+    await recordSessionWrite(session('overflow'), join(overflow, `generated-${index}.txt`));
+  }
+
+  // A folder copied over the repository root, which holds its hooks folder; no config setting runs a program.
+  const tree = await repository('tree');
+  await hook(join(tree, '.git', 'hooks', 'pre-push'));
+  await recordSessionTreeWrite(session('tree'), tree);
+
+  const sequence = await repository('sequence', '.husky');
+  await hook(join(sequence, '.husky', 'pre-push'));
+  await recordSessionWrite(session('sequence'), join(sequence, '.husky', 'pre-push'));
+
   const defaults = await repository('default');
   await hook(join(defaults, '.git', 'hooks', 'post-merge'));
   await recordSessionWrite(session('default'), join(defaults, 'notes.txt'));
@@ -268,16 +340,40 @@ describe('git over hooks this session wrote, outside the full sandbox', () => {
     expect((await decided(command, 'written', 'full', 'auto')).codes).not.toContain(STOP);
   });
 
-  it.each(['git config user.email t@example.com', 'git apply changes.patch'])(
-    'runs %s, whose own writes land outside any hooks folder',
-    async command => {
-      for (const profile of ['guard', 'none'] as const) {
-        const auto = await decided(command, 'own', profile, 'auto');
-        expect(auto.codes, profile).not.toContain(STOP);
-        expect(auto.verdict, profile).toBe('allow');
-      }
+  it('runs git config user.email, whose own write lands outside any hooks folder', async () => {
+    for (const profile of ['guard', 'none'] as const) {
+      const auto = await decided('git config user.email t@example.com', 'own', profile, 'auto');
+      expect(auto.codes, profile).not.toContain(STOP);
+      expect(auto.verdict, profile).toBe('allow');
     }
-  );
+  });
+
+  it('asks for git apply, which may rewrite a hooks folder, and for git after it', async () => {
+    await expectAsksOutside('git apply changes.patch', 'applied', 'guard');
+    await expectAsksOutside('git push', 'applied', 'full');
+  });
+
+  it.each([
+    ['defaultHook', 'a hook in the default .git/hooks'],
+    ['symlinked', 'a hooks folder reached through a symlink'],
+    ['worktree', 'a linked worktree, whose hooks are in the common git dir'],
+    ['absolute', 'an absolute core.hooksPath'],
+    ['home', 'a ~ core.hooksPath'],
+    ['broken', 'a config git cannot read, which the session wrote'],
+    ['overflow', 'a hook written before the record forgot writes'],
+    ['tree', 'a folder copied over the repository root'],
+  ] as const)('asks for git push with %s (%s)', (fixture, _about) => expectAsksOutside('git push', fixture, 'full'));
+
+  it('keeps asking after runs inside the full sandbox and runs answered once', async () => {
+    const commit = await decided('git commit -m x', 'sequence', 'full', 'auto');
+    expect(commit.verdict).toBe('allow');
+    shellCommandRan({ ...session('sequence'), approvedKey: commit.prompt.key } as ToolContext);
+    await expectAsksOutside('git push', 'sequence', 'full');
+    const status = await decided('git status', 'sequence', 'guard', 'auto');
+    expect(status.verdict).toBe('ask');
+    shellCommandRan({ ...session('sequence'), approvedKey: status.prompt.key } as ToolContext);
+    await expectAsksOutside('git push', 'sequence', 'full');
+  });
 
   it('lets an exact answer cover the call until a hook is rewritten', async () => {
     const first = await decided('git pull', 'custom', 'full', 'auto', { standing: true });
@@ -305,7 +401,7 @@ describe('git with a program the call itself sets up, outside the full sandbox',
     'git -c core.pager=./pager.sh log',
     'GIT_SSH_COMMAND=./ssh.sh git fetch',
     'GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.pager GIT_CONFIG_VALUE_0=./pager.sh git log',
-    'export GIT_PAGER=./pager.sh; git log',
+    'export GIT_SSH_COMMAND=./ssh.sh; git fetch',
     'GIT_EXTERNAL_DIFF=./diff.sh git diff',
     'git config core.pager ./pager.sh && git log',
     'git config url.ext::sh.insteadOf https:// && git fetch',

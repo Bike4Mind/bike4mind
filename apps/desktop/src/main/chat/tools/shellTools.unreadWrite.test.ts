@@ -52,15 +52,18 @@ afterAll(async () => {
 afterEach(() => {
   host.sandboxAvailable = true;
   host.protectedPlacesCreatable = false;
+  chat = 's1';
 });
 
+// Each test file run shares one chat, whose earlier calls may have rewritten the repository (and so its hooks folder).
+let chat = 's1';
 const contextFor = (profile: Profile): ToolContext => {
   host.sandboxAvailable = profile !== 'none';
   return {
     roots: [project],
     workingDirectory: project,
     signal: new AbortController().signal,
-    sessionId: 's1',
+    sessionId: chat,
     ...(profile === 'full' ? { shellSandbox: true } : {}),
   };
 };
@@ -397,6 +400,7 @@ describe('a write the scan did not read, outside a profile that contains it', ()
   });
 
   it.each(READ_WRITES)('runs a write it reads in full on every profile: %j', async command => {
+    chat = `fresh-${command}`;
     for (const profile of PROFILES) {
       for (const mode of ['auto', 'full'] as const) {
         expect((await decided(command, profile, mode)).verdict, `${profile} ${mode}`).toBe('allow');

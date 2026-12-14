@@ -4,9 +4,9 @@ import { configRunsProgram } from './shellScan';
 
 /**
  * What a call's own words make git run: program-running config given on git's command line, in its environment or by a
- * `git config` part beside another git part. Outside the full sandbox that program runs with the network and the
- * user's logins, so shellApproval asks (`git-session-program`); the config files a session wrote are checked at run
- * time in sessionScripts.ts (`sessionScriptRun`'s `configWrites`).
+ * `git config` part beside another git part. shellApproval asks for it outside the full sandbox
+ * (`git-session-program`); the config files a session wrote are checked when git runs in sessionScripts.ts
+ * (`sessionScriptRun`'s `configWrites`).
  */
 
 /** gh commands that run git in the local repository (or clone into a folder under the working one), so its hooks run. */
@@ -16,20 +16,41 @@ const GH_LOCAL_GIT: ReadonlyMap<string, ReadonlySet<string>> = new Map([
   ['gist', new Set(['clone'])],
 ]);
 
+/** gh commands that run git locally only with one of these options, by group and command. */
+const GH_LOCAL_GIT_WITH: ReadonlyArray<{ group: string; command: string; option: RegExp }> = [
+  { group: 'repo', command: 'fork', option: /^--clone(=(true|1))?$/ },
+  // Deletes the local branch, checking out the default one.
+  { group: 'pr', command: 'close', option: /^(-d|--delete-branch(=(true|1))?)$/ },
+  { group: 'issue', command: 'develop', option: /^(-c|--checkout(=(true|1))?)$/ },
+  { group: 'repo', command: 'create', option: /^(-s|--source|--source=.*|-c|--clone(=(true|1))?|--push(=(true|1))?)$/ },
+];
+
 /**
- * Whether gh with `args` runs git locally; `repo fork` does only with `--clone`. An option value may sit before the
- * subcommand (`gh pr -R o/r checkout 1`), so any later word counts, which can only add a match.
+ * Whether gh with `args` runs git locally. An option value may sit before the subcommand (`gh pr -R o/r checkout 1`),
+ * so any later word counts, which can only add a match.
  */
 export function ghRunsLocalGit(args: readonly string[]): boolean {
   const [group, ...rest] = args.filter(arg => !arg.startsWith('-'));
   const commands = GH_LOCAL_GIT.get(group ?? '');
   if (commands && rest.some(word => commands.has(word))) return true;
-  return group === 'repo' && rest.includes('fork') && args.some(arg => /^--clone(=(true|1))?$/.test(arg));
+  return GH_LOCAL_GIT_WITH.some(
+    form => form.group === group && rest.includes(form.command) && args.some(arg => form.option.test(arg))
+  );
 }
 
-/** Environment variables that name a program git runs, or config or templates it reads. */
+/** Environment variables that name a program git runs, or config or templates it reads, on a gh part's own prefix. */
 const GIT_PROGRAM_VARIABLE =
-  /(^|[^A-Za-z0-9_])(GIT_SSH_COMMAND|GIT_SSH|GIT_CONFIG_COUNT|GIT_CONFIG_KEY_\d+|GIT_CONFIG_VALUE_\d+|GIT_CONFIG_PARAMETERS|GIT_CONFIG_GLOBAL|GIT_CONFIG_SYSTEM|GIT_EXTERNAL_DIFF|GIT_PAGER|GIT_EDITOR|GIT_SEQUENCE_EDITOR|GIT_ASKPASS|GIT_PROXY_COMMAND|GIT_EXEC_PATH|GIT_TEMPLATE_DIR)\+?=/;
+  /^(GIT_SSH_COMMAND|GIT_SSH|GIT_CONFIG_COUNT|GIT_CONFIG_KEY_\d+|GIT_CONFIG_VALUE_\d+|GIT_CONFIG_PARAMETERS|GIT_CONFIG_GLOBAL|GIT_CONFIG_SYSTEM|GIT_EXTERNAL_DIFF|GIT_PAGER|GIT_EDITOR|GIT_SEQUENCE_EDITOR|GIT_ASKPASS|GIT_PROXY_COMMAND|GIT_EXEC_PATH|GIT_TEMPLATE_DIR)\+?=/;
+
+/** The program variable a gh part's own `VAR=` prefix hands the git it runs, else null. */
+function ghPrefixVariable(text: string): string | null {
+  for (const word of text.trim().split(/\s+/)) {
+    if (!/^[A-Za-z_][A-Za-z0-9_]*\+?=/.test(word)) return null;
+    const variable = GIT_PROGRAM_VARIABLE.exec(word)?.[1];
+    if (variable) return variable;
+  }
+  return null;
+}
 
 const unquoted = (word: string): string => word.replace(/^(['"])(.*)\1$/, '$2');
 
@@ -82,17 +103,24 @@ function commandLineProgram(args: readonly string[]): string | null {
   return null;
 }
 
+/** What the scan found the call hands git: a `git config` key that runs a program, and program variables git uses. */
+export type GitScanSettings = { gitProgram?: string; gitProgramEnvironment?: true };
+
 /**
- * The program-running setting the call's own words give git, by name; null when they give none. `gitConfigKey` is the
- * key a `git config` part of the call sets when it runs a program (ShellScan.gitProgram).
+ * The program-running setting the call's own words give git, by name; null when they give none. A program variable
+ * counts where the scan judged git uses it (ShellScan.gitProgramEnvironment), so `GIT_PAGER=cat` or an editor on
+ * `git status` does not.
  */
-export function gitOwnProgram(parts: readonly Part[], script: string, gitConfigKey: string | null): string | null {
+export function gitOwnProgram(parts: readonly Part[], scan: GitScanSettings): string | null {
   const gitParts = parts.filter(part => runsLocalGit(written(part)));
   if (gitParts.length === 0) return null;
-  const variable = GIT_PROGRAM_VARIABLE.exec(script)?.[2];
-  if (variable) return variable;
+  if (scan.gitProgramEnvironment) return 'a git program variable';
   for (const part of gitParts) {
     const parsed = partProgram(written(part));
+    if (parsed?.program === 'gh') {
+      const variable = ghPrefixVariable(written(part));
+      if (variable) return variable;
+    }
     if (parsed?.program !== 'git') continue;
     const key = commandLineProgram(parsed.args);
     if (key) return key;
@@ -105,7 +133,7 @@ export function gitOwnProgram(parts: readonly Part[], script: string, gitConfigK
       return 'an ext:: remote';
   }
   // A `git config` part changes what a later git part in the same call runs.
-  return gitConfigKey !== null && gitParts.length > 1 ? gitConfigKey : null;
+  return scan.gitProgram !== undefined && gitParts.length > 1 ? scan.gitProgram : null;
 }
 
 /** Whether a `git config` part only reads or sets a key that runs no program, as a plain literal; any other part is not git config. */
@@ -125,8 +153,8 @@ function plainGitConfig(args: readonly string[]): boolean {
  * Such a write (`git config user.email`, `git remote add`, tracking a branch) leaves the program settings already in
  * the file as they were, so sessionScripts.ts does not count them as this session's.
  */
-export function gitWritesArePlain(parts: readonly Part[], script: string, gitConfigKey: string | null): boolean {
-  if (gitConfigKey !== null || gitOwnProgram(parts, script, null) !== null) return false;
+export function gitWritesArePlain(parts: readonly Part[], scan: GitScanSettings): boolean {
+  if (scan.gitProgram !== undefined || gitOwnProgram(parts, scan) !== null) return false;
   return parts.every(part => {
     if (part.readOnly) return true;
     if (!runsLocalGit(written(part))) return false;

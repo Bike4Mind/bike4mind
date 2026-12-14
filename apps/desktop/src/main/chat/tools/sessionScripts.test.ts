@@ -501,20 +501,31 @@ describe('sessionScriptRun', () => {
       'gh repo fork --clone',
       'gh repo fork o/r --clone=true',
       'gh gist clone 1',
+      'gh pr close 1 -d',
+      'gh pr close 1 --delete-branch',
+      'gh issue develop 1 --checkout',
+      'gh repo create o/r --source .',
+      'gh repo create o/r --clone',
     ])('flags %s, which runs git locally', async command => {
       const id = 'session-scripts-hooks-path-gh';
       await recordSessionWrite({ sessionId: id } as ToolContext, hookFile());
       expect((await sessionScriptRun(command, repo, id))?.hooks).toHaveLength(1);
     });
 
-    it.each(['gh pr view 1', 'gh api repos/o/r', 'gh repo fork o/r', 'gh issue create', 'gh repo view'])(
-      'does not flag %s',
-      async command => {
-        const id = 'session-scripts-hooks-path-gh';
-        await recordSessionWrite({ sessionId: id } as ToolContext, hookFile());
-        expect(await sessionScriptRun(command, repo, id)).toBeNull();
-      }
-    );
+    it.each([
+      'gh pr view 1',
+      'gh api repos/o/r',
+      'gh repo fork o/r',
+      'gh issue create',
+      'gh repo view',
+      'gh pr close 1',
+      'gh issue develop 1',
+      'gh repo create o/r --public',
+    ])('does not flag %s', async command => {
+      const id = 'session-scripts-hooks-path-gh';
+      await recordSessionWrite({ sessionId: id } as ToolContext, hookFile());
+      expect(await sessionScriptRun(command, repo, id)).toBeNull();
+    });
   });
 
   it('asks before any script run once more files were written than it keeps', async () => {

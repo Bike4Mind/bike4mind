@@ -1,4 +1,4 @@
-import { stat } from 'node:fs/promises';
+import { readdir, readFile, stat } from 'node:fs/promises';
 import { basename, join, posix, relative, resolve } from 'node:path';
 import type { Node } from 'web-tree-sitter';
 import { parseWslPath, wslLocation } from '../../wsl/wslPath';
@@ -23,7 +23,7 @@ import {
 } from './shellScan';
 import { ghRunsLocalGit } from './gitSessionProgram';
 import { configRunsProgram } from './shellScan';
-import { gitConfigOrigins, gitDirectories, gitHooksFolder, repositoryRoot } from './shellWrites';
+import { gitConfigOrigins, gitDirectories, gitHooksFolder, repositoryRoot, type GitConfigOrigin } from './shellWrites';
 import type { ToolContext } from './types';
 
 const MAX_FILES_PER_SESSION = 200;
@@ -467,6 +467,57 @@ function operandFrom(from: string, path: string): string {
   return base && target ? posix.relative(base.linuxPath, target.linuxPath) : relative(from, path);
 }
 
+/** What git reads from a folder: its repository, its config with origins, and the folders it may run hooks from. */
+interface GitPlace {
+  repository: string;
+  settings: GitConfigOrigin[] | null;
+  /** The resolved hooks folder (if any), the common dir's `hooks` read from disk, and `.husky`, as physical paths. */
+  hooksFolders: string[];
+  /** Whether git resolved the hooks folder. */
+  resolved: boolean;
+  /** The git dir and common dir, from git, else from the `.git` file and `commondir` on disk. */
+  gitDirs: string[];
+}
+
+/** The git dir and common dir of `repository` read from disk (`.git` folder or `gitdir:` file, then `commondir`). */
+async function diskGitDirs(repository: string): Promise<string[]> {
+  const dotGit = join(repository, '.git');
+  const info = await stat(dotGit).catch(() => null);
+  if (!info) return [];
+  let gitDir = dotGit;
+  if (info.isFile()) {
+    const pointer = /^gitdir:\s*(.+)$/m.exec(await readFile(dotGit, 'utf8').catch(() => ''))?.[1]?.trim();
+    if (!pointer) return [];
+    gitDir = resolve(repository, pointer);
+  }
+  const common = (await readFile(join(gitDir, 'commondir'), 'utf8').catch(() => null))?.trim();
+  return [...new Set([gitDir, common ? resolve(gitDir, common) : gitDir])];
+}
+
+async function gitPlace(physical: string): Promise<GitPlace> {
+  const repository = await repositoryRoot(physical);
+  const settings = await gitConfigOrigins(physical);
+  const resolvedFolder = await gitHooksFolder(physical, settings);
+  const gitDirs = (await gitDirectories(physical))?.filter(Boolean) ?? [];
+  const onDisk = await diskGitDirs(repository);
+  const dirs = [...new Set([...gitDirs, ...onDisk])];
+  const common = onDisk.at(-1) ?? gitDirs.at(-1);
+  const folders = [
+    ...(resolvedFolder === null ? [] : [resolvedFolder]),
+    ...(common === undefined ? [] : [join(common, 'hooks')]),
+    join(repository, '.git', 'hooks'),
+    join(repository, '.husky'),
+  ];
+  const physicalOf = (path: string): Promise<string> => hostPhysicalTarget(path).catch(() => path);
+  return {
+    repository,
+    settings,
+    hooksFolders: [...new Set(await Promise.all(folders.map(physicalOf)))],
+    resolved: resolvedFolder !== null,
+    gitDirs: [...new Set(await Promise.all(dirs.map(physicalOf)))],
+  };
+}
+
 /** Adds what `command` runs to `found`, `hooks` and `hookWrites`; a nested `sh -c` string adds to the same maps. */
 async function scanScripts(
   command: string,
@@ -615,21 +666,44 @@ async function scanScripts(
       .map(child => child?.childForFieldName('destination')?.text ?? '');
   };
 
+  /** The newest write still recorded, for a check that counts writes the record may have forgotten. */
+  const anyWrite = (): number => {
+    const newest = newestWrite();
+    return newest === '*' ? 0 : newest;
+  };
+
+  /** What git reads from a folder, resolved once per repository for this check. */
+  const places = new Map<string, Promise<GitPlace>>();
+  const placeOf = (physical: string): Promise<GitPlace> => {
+    let place = places.get(physical);
+    if (!place) places.set(physical, (place = gitPlace(physical)));
+    return place;
+  };
+
   /**
-   * The newest session write at or under a hooks folder git may run from `physical`, by repository: the folder git
-   * resolves (`core.hooksPath` included) and, whether or not git can say, `.git/hooks` and `.husky`. Null for none.
+   * The newest session write that may be a hook git runs from `place`: a file at or under one of its hooks folders,
+   * or a rewritten folder at, under or above one. When git could not resolve the folder, any write under the
+   * repository's git dir; when the record forgot writes, any hooks folder that holds a hook. Null for none.
    */
-  const hooksFolderWrite = async (physical: string): Promise<[string, number] | null> => {
-    const repository = await repositoryRoot(physical);
-    const resolved = await gitHooksFolder(physical);
-    const folders = await Promise.all(
-      [...(resolved === null ? [] : [resolved]), join(repository, '.git', 'hooks'), join(repository, '.husky')].map(
-        folder => hostPhysicalTarget(folder).catch(() => folder)
-      )
-    );
+  const hooksFolderWrite = async (place: GitPlace): Promise<[string, number] | null> => {
+    const { repository, hooksFolders, resolved, gitDirs } = place;
+    if (overflowed) {
+      for (const folder of hooksFolders) {
+        const names = await readdir(folder).catch(() => []);
+        if (names.some(name => !name.endsWith('.sample'))) return [repository, anyWrite()];
+      }
+    }
+    // Outside a repository there is no git dir to fall back on.
+    const inGitDir = (path: string): boolean => gitDirs.some(dir => isWithin(dir, path));
     let newest = 0;
-    for (const [path, generation] of [...written, ...trees]) {
-      if (folders.some(folder => isWithin(folder, path))) newest = Math.max(newest, generation);
+    for (const [path, generation] of written) {
+      if (hooksFolders.some(folder => isWithin(folder, path)) || (!resolved && inGitDir(path))) {
+        newest = Math.max(newest, generation);
+      }
+    }
+    for (const [tree, generation] of trees) {
+      const holds = hooksFolders.some(folder => isWithin(folder, tree) || isWithin(tree, folder));
+      if (holds || (!resolved && inGitDir(tree))) newest = Math.max(newest, generation);
     }
     return newest > 0 ? [repository, newest] : null;
   };
@@ -644,50 +718,58 @@ async function scanScripts(
   };
 
   /**
-   * The newest session write of a config file a program-running setting git reads from `physical` comes from, by
-   * repository. When git cannot list its config, any counted write of the repository's own config files.
+   * The newest session write of a config file a program-running setting git reads from `place` comes from. When git
+   * cannot list its config, any counted write of the repository's own config files; when the record forgot writes,
+   * any program setting from a file in the repository or its git dir.
    */
-  const configFileWrite = async (physical: string): Promise<[string, number] | null> => {
-    const repository = await repositoryRoot(physical);
-    const settings = await gitConfigOrigins(physical);
-    const files =
-      settings === null
-        ? ((await gitDirectories(physical)) ?? [join(repository, '.git')]).flatMap(dir => [
-            join(dir, 'config'),
-            join(dir, 'config.worktree'),
-          ])
-        : settings.flatMap(({ key, value, file }) =>
-            file !== null && configRunsProgram(key, value ?? undefined) ? [file] : []
-          );
+  const configFileWrite = async (place: GitPlace): Promise<[string, number] | null> => {
+    const { repository, settings, gitDirs } = place;
+    if (settings === null) {
+      let newest = 0;
+      for (const dir of gitDirs) {
+        for (const file of ['config', 'config.worktree']) newest = Math.max(newest, await configWrite(join(dir, file)));
+      }
+      return newest > 0 || overflowed ? [repository, newest || anyWrite()] : null;
+    }
+    const files = new Set(
+      settings.flatMap(({ key, value, file }) =>
+        file !== null && configRunsProgram(key, value ?? undefined) ? [file] : []
+      )
+    );
+    if (overflowed) {
+      for (const file of files) {
+        if (isWithin(repository, file) || gitDirs.some(dir => isWithin(dir, file))) return [repository, anyWrite()];
+      }
+    }
     let newest = 0;
-    for (const file of new Set(files)) newest = Math.max(newest, await configWrite(file));
+    for (const file of files) newest = Math.max(newest, await configWrite(file));
     return newest > 0 ? [repository, newest] : null;
   };
 
   /**
-   * Repositories git run from `directories` would run code in that this session may have supplied. A write in a hooks
-   * folder (`hooksFolderWrite`) also lands in `hookWrites`, and a written config file a program setting comes from
+   * Repositories git run from `directories` would run code in that this session may have supplied. A possible hook
+   * write (`hooksFolderWrite`) also lands in `hookWrites`, and a written config file a program setting comes from
    * (`configFileWrite`) in `configWrites`. The wider floor, any write the session recorded under a `.git` or `.husky`
-   * folder or over a repository (`recordWrite`), includes git's own writes to its config and the work tree, so it
-   * only names the repository.
+   * folder or over a repository (`recordWrite`), includes git's own writes to its config, so it only names the
+   * repository.
    */
   const gitHooks = async (directories: string[]): Promise<void> => {
-    const add = (repository: string, generation: number): void => {
-      hooks.set(repository, Math.max(hooks.get(repository) ?? 0, generation));
+    const add = (target: Map<string, number>, [repository, generation]: [string, number]): void => {
+      target.set(repository, Math.max(target.get(repository) ?? 0, generation));
     };
-    if (!record) return;
     for (const directory of directories) {
       const physical = await hostPhysicalTarget(directory).catch(() => directory);
-      for (const [repository, generation] of record.hooks) {
-        if (isWithin(repository, physical)) add(repository, generation);
+      for (const [repository, generation] of record?.hooks ?? []) {
+        if (isWithin(repository, physical)) add(hooks, [repository, generation]);
       }
-      const folderWrite = await hooksFolderWrite(physical);
+      const place = await placeOf(physical);
+      const folderWrite = await hooksFolderWrite(place);
       if (folderWrite) {
-        add(...folderWrite);
+        add(hooks, folderWrite);
         hookWrites.add(folderWrite[0]);
       }
-      const fileWrite = await configFileWrite(physical);
-      if (fileWrite) configWrites.set(fileWrite[0], Math.max(configWrites.get(fileWrite[0]) ?? 0, fileWrite[1]));
+      const fileWrite = await configFileWrite(place);
+      if (fileWrite) add(configWrites, fileWrite);
     }
   };
 

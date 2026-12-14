@@ -781,8 +781,8 @@ export async function shellApproval(
   const contained = sandboxed && !gitUnread(scan) && !nixDaemon;
 
   // The program-running settings the call's own words give git, and whether its config writes are git's own.
-  const ownGitProgram = gitOwnProgram(scan.commands, command, scan.gitProgram ?? null);
-  const plainWrites = gitWritesArePlain(scan.commands, command, scan.gitProgram ?? null);
+  const ownGitProgram = gitOwnProgram(scan.commands, scan);
+  const plainWrites = gitWritesArePlain(scan.commands, scan);
   // Recorded before the check, so a script written and run by this same command counts.
   for (const written of scan.writes) await recordSessionWrite(context, written, { plain: plainWrites });
   for (const tree of scan.writtenTrees) await recordSessionTreeWrite(context, tree);
@@ -815,8 +815,7 @@ export async function shellApproval(
   // that contains its writes, or every mode asks. Decided on the plan the launch uses, including the one above.
   const unreadWrite = !scan.readOnly && scanWritesUnread(scan) && !containsUnreadWrites(launchPlan);
   const sessionHooks = !!script && script.hooks.length > 0;
-  // A hook or git setting this session supplied is code it chose; outside the full profile git runs it with the
-  // network and the user's logins.
+  // git running a hook or git setting this session set up: asked in Approve for me outside the full sandbox.
   const sessionGitProgram =
     ownGitProgram !== null || (!!script && (script.hookWrites.length > 0 || script.configWrites.length > 0));
   const sessionGitProgramOutside = sessionGitProgram && !containsSessionGitProgram(launchPlan);
@@ -846,7 +845,7 @@ export async function shellApproval(
     routable &&
     githubLoginUse(scan) !== 'none' &&
     githubLoginAllowed(scan, command) &&
-    // The login would reach a hook or program this session set up, which git runs; an unchecked call may have some.
+    // No login for a call that runs a hook or git setting this session set up, nor for one that could not be checked.
     !sessionHooks &&
     !sessionGitProgram &&
     !scriptCheckFailed &&
