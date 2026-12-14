@@ -18,6 +18,8 @@ import { EvaluationBudget, EVALUATION_LIMITS, evaluationContext } from '../evalu
 import { acquireLock, load, save, type EvaluationConfig, type OrchestrationConfig } from '../liveEvaluation';
 import {
   ORCHESTRATION_SUITE_V1,
+  WORKER_TASK_TYPES,
+  delegationBrief,
   normalizeUsage,
   orchestrationResultSchema,
   policyVersion,
@@ -469,7 +471,8 @@ export async function runOrchestrationEvaluation(
             await store.setRolePolicy(policy);
             await service.setSessionOrchestrate(parentId, true);
           }
-          const brief = `${task.prompt}\n\nAcceptance criteria:\n${task.contract.acceptanceCriteria.map(item => `- ${item}`).join('\n')}`;
+          const delegation = policy !== null && WORKER_TASK_TYPES.has(task.type) ? `\n\n${delegationBrief(task)}` : '';
+          const brief = `${task.prompt}\n\nAcceptance criteria:\n${task.contract.acceptanceCriteria.map(item => `- ${item}`).join('\n')}${delegation}`;
           for (let turn = 0; ; turn++) {
             const sent = await service.send(
               parentId,

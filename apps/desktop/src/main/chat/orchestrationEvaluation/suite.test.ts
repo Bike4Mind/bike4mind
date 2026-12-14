@@ -4,7 +4,10 @@ import { ACCEPTANCE_CHECKS } from './acceptanceChecks';
 import {
   ORCHESTRATION_SUITE_V1,
   ORCHESTRATION_TASK_TYPES,
+  WORKER_TASK_TYPES,
   computeSuiteRevision,
+  delegationBrief,
+  type OrchestrationTask,
   normalizeUsage,
   orchestrationResultSchema,
   policyVersion,
@@ -60,6 +63,28 @@ describe('orchestration suite v1', () => {
     expect(computeSuiteRevision(tasks, changed)).not.toBe(ORCHESTRATION_SUITE_V1.suiteRevision);
     const edited = tasks.map(task => (task.id === 'fix-greeting' ? { ...task, prompt: `${task.prompt} ` } : task));
     expect(computeSuiteRevision(edited)).not.toBe(ORCHESTRATION_SUITE_V1.suiteRevision);
+  });
+
+  it('changes the suite revision when the delegation brief or the worker task types change', () => {
+    const reworded = {
+      brief: (task: OrchestrationTask) => `${delegationBrief(task)} `,
+      workerTaskTypes: WORKER_TASK_TYPES,
+    };
+    expect(computeSuiteRevision(tasks, ACCEPTANCE_CHECKS, reworded)).not.toBe(ORCHESTRATION_SUITE_V1.suiteRevision);
+    const narrowed = new Set([...WORKER_TASK_TYPES].filter(type => type !== 'bounded-implementation'));
+    expect(
+      computeSuiteRevision(tasks, ACCEPTANCE_CHECKS, { brief: delegationBrief, workerTaskTypes: narrowed })
+    ).not.toBe(ORCHESTRATION_SUITE_V1.suiteRevision);
+  });
+
+  it('delegates every task type but direct-small, naming role implementation and embedding the contract', () => {
+    expect([...WORKER_TASK_TYPES].sort()).toEqual(ORCHESTRATION_TASK_TYPES.filter(t => t !== 'direct-small').sort());
+    for (const task of tasks.filter(candidate => WORKER_TASK_TYPES.has(candidate.type))) {
+      const brief = delegationBrief(task);
+      expect(brief).toContain('session_spawn');
+      expect(brief).toContain('role "implementation"');
+      expect(brief).toContain(JSON.stringify(task.contract));
+    }
   });
 });
 

@@ -14,6 +14,7 @@ import { buildOrchestrationReport, serializeOrchestrationReport } from './orches
 import { evaluationCells, runOrchestrationEvaluation, type Cell } from './orchestrationEvaluation/runner';
 import {
   ORCHESTRATION_SUITE_V1,
+  WORKER_TASK_TYPES,
   orchestrationResultSchema,
   type OrchestrationResult,
 } from './orchestrationEvaluation/suite';
@@ -30,6 +31,7 @@ const worker = {
 };
 const premium = { ...worker, id: ChatModels.CLAUDE_5_5_OPUS, name: 'Premium fixture', backend: 'anthropic' };
 const runId = randomUUID();
+const DELEGATION_MARKER = 'do not create or edit the fixture files yourself';
 const frame = (value: unknown) => `data: ${typeof value === 'string' ? value : JSON.stringify(value)}\n\n`;
 
 type Wire = { model: string; sessionId: string; messages: unknown[]; evaluation: { requestId: string } };
@@ -77,15 +79,21 @@ const writeSolution = (task: SuiteTask, directory: string) => ({
   })),
 });
 
+interface ServerOptions {
+  spawn?: number;
+  /** The parent spawns (`spawn` workers, default 1) only when its message carries the delegation brief. */
+  obeyBrief?: boolean;
+  script?: Script;
+  settled?: () => boolean;
+  delayMs?: (body: Wire) => number;
+}
+
 /**
  * A scripted server: arm A never writes, so every task fails;
  * arms B and C write the task's reference solution on a session's first request.
  * With `spawn`, the parent's first request starts that many workers instead.
  */
-function scriptedServer(
-  cells: readonly Cell[],
-  options: { spawn?: number; script?: Script; settled?: () => boolean; delayMs?: (body: Wire) => number } = {}
-) {
+function scriptedServer(cells: readonly Cell[], options: ServerOptions = {}) {
   const spawn = (options.spawn ?? 0) > 0;
   const parents = new Map<string, string>();
   // Each cold cell gets a fresh fixture directory, so the n-th new directory is the n-th cell.
@@ -141,13 +149,17 @@ function scriptedServer(
           directory && task
             ? options.script?.({ body, task, directory, child: parents.get(directory) !== body.sessionId })
             : undefined;
+        const child = directory ? parents.get(directory) !== body.sessionId : false;
+        const delegate = options.obeyBrief
+          ? !child && text.includes(DELEGATION_MARKER)
+          : spawn && body.model === premium.id;
         if (scripted !== undefined) stream.write(frame(scripted));
-        else if (spawn && task && body.model === premium.id && !spawned.has(directory!)) {
+        else if (delegate && task && !spawned.has(directory!)) {
           spawned.add(directory!);
           stream.write(
             frame({
               type: 'tool_use',
-              tools: Array.from({ length: options.spawn! }, (_, index) => ({
+              tools: Array.from({ length: options.spawn ?? 1 }, (_, index) => ({
                 id: `spawn-${index}`,
                 name: 'session_spawn',
                 arguments: JSON.stringify({
@@ -162,7 +174,7 @@ function scriptedServer(
           directory &&
           task &&
           cell?.arm !== 'A' &&
-          (!spawn || body.model === worker.id) &&
+          (options.obeyBrief ? child || !spawned.has(directory) : !spawn || body.model === worker.id) &&
           !wrote.has(body.sessionId)
         ) {
           wrote.add(body.sessionId);
@@ -203,7 +215,7 @@ afterEach(async () => {
 /** Runs one arm over the whole suite against the scripted server and returns the saved run. */
 async function runArm(
   arm: 'A' | 'B' | 'C',
-  server: { spawn?: number; script?: Script; settled?: () => boolean; delayMs?: (body: Wire) => number } = {},
+  server: ServerOptions = {},
   settings: { maxWorkers?: number; maxEscalationsPerTask?: number } = {},
   before?: (root: string, config: ReturnType<typeof evaluationConfigSchema.parse>, cells: Cell[]) => Promise<Cell[]>
 ) {
@@ -247,7 +259,9 @@ describe('orchestration evaluation on scripted responses', () => {
         maxWorkers: 1,
       },
     });
-    const { auth, completions } = scriptedServer(evaluationCells(config.orchestration!, ORCHESTRATION_SUITE_V1.tasks));
+    const { auth, completions } = scriptedServer(evaluationCells(config.orchestration!, ORCHESTRATION_SUITE_V1.tasks), {
+      obeyBrief: true,
+    });
     await runOrchestrationEvaluation(auth, root, config, { quietMs: 50 });
     const saved = JSON.parse(await readFile(join(root, 'results-orchestration.json'), 'utf8'));
     expect(saved.status, JSON.stringify(saved).slice(0, 2000)).toBe('complete');
@@ -276,7 +290,14 @@ describe('orchestration evaluation on scripted responses', () => {
     expect(a.costPerAcceptedUsd).toBeNull();
     expect(a.providerUsd).toBeGreaterThan(0);
     expect(b.accepted).toBe(taskCount);
-    expect(c.accepted).toBe(taskCount);
+    // The fixture worker is an openai model, offered apply_patch in place of file_write, and the
+    // evaluation permits no apply_patch, so only arm C's direct-small task (kept on the parent) lands.
+    expect(c.accepted).toBe(1);
+    expect(b.workerCount).toBeGreaterThan(0);
+    expect(c.workerCount).toBeGreaterThan(0);
+    const armC = report.breakdown.filter(row => row.arm === 'C' && row.role === 'implementation');
+    expect(armC.length, JSON.stringify(report.breakdown)).toBeGreaterThan(0);
+    expect(armC.every(row => row.model === worker.id)).toBe(true);
     // Every request reached the report, the failing arm's repairs included.
     expect(report.cells.reduce((n, cell) => n + cell.attempts, 0)).toBe(completions.length);
     expect(a.attempts).toBeGreaterThan(taskCount);
@@ -318,6 +339,24 @@ describe('orchestration evaluation on scripted responses', () => {
       expect(report.breakdown.filter(row => row.role === 'parent').every(row => row.model === premium.id)).toBe(true);
       expect(report.cells[0].workerCount).toBeGreaterThan(0);
       if (arm === 'B') expect(completions.every(body => body.model === premium.id)).toBe(true);
+    },
+    120_000
+  );
+
+  it.each(['A', 'B', 'C'] as const)(
+    'arm %s asks the parent to delegate exactly the worker task types',
+    async arm => {
+      const briefed = new Map<string, boolean>();
+      await runArm(arm, {
+        script: ({ body, task, child }) => {
+          if (!child && !briefed.has(task.type))
+            briefed.set(task.type, JSON.stringify(body.messages).includes(DELEGATION_MARKER));
+          return undefined;
+        },
+      });
+      expect(briefed.size).toBe(ORCHESTRATION_SUITE_V1.tasks.length);
+      for (const [type, carried] of briefed)
+        expect(carried, type).toBe(arm !== 'A' && WORKER_TASK_TYPES.has(type as SuiteTask['type']));
     },
     120_000
   );
