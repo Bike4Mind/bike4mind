@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useCallback, useState } from 'react';
 import { useUser } from '@client/app/contexts/UserContext';
 import { useDocumentTitle } from '@client/app/hooks/useDocumentTitle';
+import { useSuppressHelpSuggestion } from '@client/app/hooks/useHelpSuggestionSuppression';
 import { IAgent, IAgentCapabilities } from '@bike4mind/common';
 import { toast } from 'sonner';
 import { AGENT_FORM_ID, DEFAULT_MAX_ITERATIONS } from '../../constants/agentForm';
@@ -87,6 +88,10 @@ const AgentForm: React.FC<AgentFormProps> = ({
 }) => {
   const { currentUser, setCurrentUser } = useUser();
   const scrollContainerRef = useRef<HTMLDivElement>(null);
+  const hasStickyFooter = mode === 'create' || mode === 'edit';
+  // The bottom-center help banner would sit over the footer's right-aligned actions once the
+  // viewport narrows, so it stands down while the footer is on screen.
+  useSuppressHelpSuggestion(hasStickyFooter);
 
   // Simple vs Full Custom mode - edit/view always use full custom
   const [formMode, setFormMode] = useState<'simple' | 'custom'>(mode === 'create' ? 'simple' : 'custom');
@@ -727,7 +732,7 @@ const AgentForm: React.FC<AgentFormProps> = ({
       )}
 
       {/* Sticky footer — pinned Create Agent button */}
-      {(mode === 'create' || mode === 'edit') && (
+      {hasStickyFooter && (
         <Box
           sx={{
             position: 'sticky',
