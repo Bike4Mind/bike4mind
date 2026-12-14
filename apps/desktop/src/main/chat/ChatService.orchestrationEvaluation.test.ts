@@ -552,7 +552,8 @@ describe('orchestration evaluation on scripted responses', () => {
       },
     });
     const cells = evaluationCells(config.orchestration!, ORCHESTRATION_SUITE_V1.tasks);
-    const results = join(root, 'results-orchestration.json');
+    const files = orchestrationRunFiles(config.orchestration!);
+    const results = join(root, files.results);
     const read = async () => {
       const saved = JSON.parse(await readFile(results, 'utf8'));
       expect(saved.status).toBe('complete');
@@ -561,7 +562,7 @@ describe('orchestration evaluation on scripted responses', () => {
     await runOrchestrationEvaluation(scriptedServer(cells, { obeyBrief: true }).auth, root, config, { quietMs: 50 });
     const first = await read();
     expect(first.attempts.length).toBeGreaterThan(0);
-    await rename(join(root, 'checkpoint-orchestration.json'), join(root, 'checkpoint-orchestration.earlier.json'));
+    await rename(join(root, files.checkpoint), join(root, 'checkpoint-orchestration.earlier.json'));
     await rename(results, join(root, 'results-orchestration.earlier.json'));
     const rerun = scriptedServer(cells, { obeyBrief: true });
     await runOrchestrationEvaluation(rerun.auth, root, config, { quietMs: 50 });
@@ -918,7 +919,7 @@ describe('orchestration evaluation on scripted responses', () => {
         config.orchestration!,
         ORCHESTRATION_SUITE_V1.tasks.filter(task => tasks.includes(task.id))
       );
-      const { auth } = scriptedServer(cells);
+      const { auth } = scriptedServer(cells, { obeyBrief: true });
       expect(await runOrchestrationEvaluation(auth, root, config, { quietMs: 50 })).toEqual({ status: 'complete' });
       saved.push(JSON.parse(await readFile(join(root, orchestrationRunFiles(config.orchestration!).results), 'utf8')));
     }
