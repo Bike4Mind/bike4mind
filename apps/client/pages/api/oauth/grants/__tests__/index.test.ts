@@ -125,4 +125,36 @@ describe('GET /api/oauth/grants', () => {
     const body = JSON.parse(res._getData());
     expect(body.grants[0].clientName).toBe('unknown-client');
   });
+
+  it('marks a connector grant and returns its host, approved name, ceiling and last use', async () => {
+    const lastUsedAt = new Date('2026-12-14T10:00:00Z');
+    mockListActiveByUser.mockResolvedValue([
+      {
+        clientId: 'https://claude.example/client.json',
+        source: 'mcp-connector',
+        clientName: 'Claude',
+        exposureCeiling: 'organization',
+        lastUsedAt,
+        scopes: ['me:read'],
+        updatedAt: new Date('2026-12-01'),
+      },
+      { clientId: 'https://other.example/c.json', source: 'mcp-connector', scopes: ['me:read'], updatedAt: new Date() },
+      { clientId: 'client-a', source: 'authorize', scopes: ['openid'], updatedAt: new Date() },
+    ]);
+    mockRefs.clientName = null;
+    const { req, res } = createMocks({ method: 'GET' });
+    req.user = { id: 'u1' };
+    await mockRefs.getHandler!(req, res);
+    const [connector, unused, app] = JSON.parse(res._getData()).grants;
+
+    expect(connector).toMatchObject({
+      kind: 'connector',
+      clientName: 'Claude',
+      clientHost: 'claude.example',
+      exposureCeiling: 'organization',
+      lastUsedAt: lastUsedAt.toISOString(),
+    });
+    expect(unused).toMatchObject({ kind: 'connector', exposureCeiling: 'private', lastUsedAt: null });
+    expect(app).toMatchObject({ kind: 'app', clientHost: null, exposureCeiling: null, lastUsedAt: null });
+  });
 });

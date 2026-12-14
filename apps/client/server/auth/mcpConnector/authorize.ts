@@ -11,6 +11,7 @@ import {
   CreditHolderType,
   type ApiKeyExposureCeiling,
   MCP_API_KEY_SCOPES,
+  MCP_CONNECTOR_GRANT_SOURCE,
   MCP_OPT_IN_API_KEY_SCOPES,
   isMcpConnectorRequestableScope,
 } from '@bike4mind/common';
@@ -29,17 +30,14 @@ import {
 } from '@bike4mind/server-utils/utils/apiKeyNonSpendingScopes';
 import { generateAuthCode } from '@server/auth/oauthServer';
 import { ClientMetadataError, redirectUriMatches, resolveClientMetadataDocument } from './clientMetadataDocument';
-import { mcpResourceUrl, oauthIssuer } from './resource';
+import { connectorClientHost, mcpResourceUrl, oauthIssuer } from './resource';
 
 type LogError = (error: string, status: number) => void;
 
 /** A connector as the authorize step sees it, from a metadata document or a registration row. */
 export type ConnectorClient = { clientId: string; name: string; redirectUris: readonly string[] };
 
-/** The grant `source` a connector consent is recorded under. */
 const OFFLINE_ACCESS_SCOPE = 'offline_access';
-
-export const MCP_CONNECTOR_GRANT_SOURCE = 'mcp-connector';
 
 /** Scopes granted when a connector asks for none: the MCP key preset without its opt-in scopes. */
 export const MCP_CONNECTOR_DEFAULT_SCOPES: readonly ApiKeyScope[] = MCP_API_KEY_SCOPES.filter(
@@ -63,18 +61,6 @@ export async function resolveDocumentClient(
     throw error;
   }
 }
-
-/**
- * The host a metadata-document client_id lives on, which the consent screen shows ahead of the self-declared name.
- * Null for a registered client whose id is not a URL.
- */
-export const connectorClientHost = (clientId: string): string | null => {
-  try {
-    return new URL(clientId).host || null;
-  } catch {
-    return null;
-  }
-};
 
 export async function authorizeConnector(
   res: Response,
