@@ -2,7 +2,7 @@ import type { ChatApprovalMode, ChatToolApproval } from '@shared/chat';
 import type { SandboxRoute } from './approvalReasons';
 import type { NetworkHost, ProxyFallbackReason } from '../tools/sandboxNetwork';
 import type { ProxyDeferral } from '../tools/sandboxRouting';
-import { redact } from '../../devlog/redact';
+import { redact } from '../../../shared/redact';
 import { JsonlLog } from '../JsonlLog';
 import type { McpToolHints } from '@bike4mind/mcp';
 import type { ApprovalReasonCode } from './approvalReasons';

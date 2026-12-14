@@ -14,7 +14,7 @@ const COPIED_TEXT: Record<SessionCopyKind, string> = {
   debug: 'Debug info copied',
 };
 
-async function readAppInfo() {
+export async function readAppInfo() {
   try {
     return await window.b4m.getAppInfo();
   } catch {
@@ -24,32 +24,41 @@ async function readAppInfo() {
 }
 
 /**
- * Copies a session's ID or its debug-info block, for the sidebar row menu and the chat header
- * menu alike, and owns the one "Copied" toast both show. `models` is the catalog, read for the
- * session model's provider.
+ * Copies a session's ID or its debug-info block, for the sidebar row menu, the chat header menu and the
+ * Agent View's details menu alike, and owns the one "Copied" toast they all show. `models` is the catalog,
+ * read for the session model's provider.
  */
 export function useSessionCopy(models: readonly ChatModelOption[]) {
   const [notice, setNotice] = useState<CopyNotice | null>(null);
 
+  const copyText = useCallback(async (text: string | (() => Promise<string>), copiedText: string) => {
+    try {
+      await navigator.clipboard.writeText(typeof text === 'string' ? text : await text());
+      setNotice({ kind: 'copied', text: copiedText });
+    } catch {
+      setNotice({ kind: 'failed', text: "Couldn't copy to the clipboard" });
+    }
+  }, []);
+
+  const notifyFailure = useCallback((text: string) => setNotice({ kind: 'failed', text }), []);
+
+  const engineOf = useCallback((model: string) => models.find(option => option.id === model)?.backend, [models]);
+
   const copy = useCallback(
-    async (session: CopyableSession, kind: SessionCopyKind) => {
-      try {
-        const text =
-          kind === 'id'
-            ? session.id
-            : formatSessionDebugInfo({
+    (session: CopyableSession, kind: SessionCopyKind) =>
+      copyText(
+        kind === 'id'
+          ? session.id
+          : async () =>
+              formatSessionDebugInfo({
                 sessionId: session.id,
                 model: session.model,
-                engine: models.find(option => option.id === session.model)?.backend,
+                engine: engineOf(session.model),
                 appInfo: await readAppInfo(),
-              });
-        await navigator.clipboard.writeText(text);
-        setNotice({ kind: 'copied', text: COPIED_TEXT[kind] });
-      } catch {
-        setNotice({ kind: 'failed', text: "Couldn't copy to the clipboard" });
-      }
-    },
-    [models]
+              }),
+        COPIED_TEXT[kind]
+      ),
+    [copyText, engineOf]
   );
 
   const toast = (
@@ -67,5 +76,5 @@ export function useSessionCopy(models: readonly ChatModelOption[]) {
     </Snackbar>
   );
 
-  return { copy, toast };
+  return { copy, copyText, notifyFailure, engineOf, toast };
 }

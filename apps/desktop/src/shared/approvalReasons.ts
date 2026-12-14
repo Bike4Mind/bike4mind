@@ -18,6 +18,7 @@ export const APPROVAL_REASON_CODES = [
   'remote-clone',
   'protected-location',
   'unfollowable',
+  'unread-write',
   'git-unlisted',
   'settings-write-unfollowable',
   'redirect-arguments',
