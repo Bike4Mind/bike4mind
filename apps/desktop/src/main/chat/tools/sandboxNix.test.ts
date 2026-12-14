@@ -49,9 +49,9 @@ describe('the profile for a trusted user, or when Nix cannot be checked', () => 
 });
 
 describe.skipIf(!sandboxAvailable())('the profile sandboxCommand writes', () => {
-  async function profileFor(result: NixDaemonAccess | null): Promise<string> {
+  async function profileFor(result: NixDaemonAccess | null, nixDaemon: boolean): Promise<string> {
     vi.mocked(nixDaemonAccess).mockResolvedValue(result);
-    const launch = await sandboxCommand('true', ['/Users/someone/code'], []);
+    const launch = await sandboxCommand('true', ['/Users/someone/code'], [], undefined, nixDaemon);
     try {
       return readFileSync(launch.args[1], 'utf8');
     } finally {
@@ -59,14 +59,20 @@ describe.skipIf(!sandboxAvailable())('the profile sandboxCommand writes', () => 
     }
   }
 
-  it('carries the Nix socket and cache folder for a user who is not trusted', async () => {
-    const profile = await profileFor(access);
+  it('carries the Nix socket and cache folder for a nix shell|develop|run call by a user who is not trusted', async () => {
+    const profile = await profileFor(access, true);
     expect(profile).toContain('(literal "/nix/var/nix/daemon-socket/socket")');
     expect(profile).toContain('(subpath "/Users/someone/.cache/nix")');
   });
 
+  it('carries neither for any other call, even by a user who is not trusted', async () => {
+    const profile = await profileFor(access, false);
+    expect(profile).not.toContain('/nix/var');
+    expect(profile).not.toContain('.cache/nix');
+  });
+
   it('carries neither for a trusted user or when Nix cannot be checked', async () => {
-    const profile = await profileFor(null);
+    const profile = await profileFor(null, true);
     expect(profile).not.toContain('/nix/var');
     expect(profile).not.toContain('.cache/nix');
   });
