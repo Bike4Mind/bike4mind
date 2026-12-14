@@ -1904,10 +1904,9 @@ function generateSystemPrompts(packages) {
 
 // Premium packages can contribute admin pages and workspace views to the navigate_view registry
 // (b4mContributions.navigableViewsExport -> a module exporting `navigableViews: NavigableView[]`).
-// server-utils' navigation/registerContributedViews.ts imports this file for its side effect, and
-// the client's app/utils/navigationIntentSurface.ts imports it too, so the exported module ships in
-// the SPA bundle and must stay plain data with no server-only imports. It must exist in BOTH forms;
-// the registry validates every entry when it registers.
+// server-utils' navigation/registerContributedViews.ts imports this file for its side effect, so it
+// must exist in BOTH forms; the registry validates every entry when it registers. The SPA must not
+// import it (navigationIntentSurface.repo.test.ts guards that).
 function generateNavigableViews(packages) {
   const outPath = join(SERVER_UTILS_GENERATED_DIR, 'premiumNavigableViews.generated.ts');
   const typeImport = `import type { NavigableView } from '@bike4mind/common';`;

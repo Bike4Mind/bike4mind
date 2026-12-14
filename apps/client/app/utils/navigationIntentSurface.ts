@@ -1,10 +1,8 @@
-import { premiumNavigableViews } from '@bike4mind/server-utils/premium-generated/premiumNavigableViews.generated';
 import { premiumWorkspaceSurfaces } from '@bike4mind/server-utils/premium-generated/premiumWorkspaceSurfaces.generated';
 import { useCallback } from 'react';
 import { useLocation } from '@tanstack/react-router';
 import {
   getWorkspaceSurface,
-  isAcceptableContributedView,
   isSurfaceHidden,
   VIEW_REGISTRY,
   type NavigableView,
@@ -15,33 +13,24 @@ import { useHiddenSurfaceIds } from '@client/app/hooks/useHiddenSurfaces';
 import { useOptiNavigation } from '@client/app/hooks/useOptiNavigation';
 
 /**
- * Action target -> the registered workspace its view files under. Every static action claims its
- * target first, surface or not, so a contributed copy cannot remap it; a contributed view counts only
- * when registerContributedViews would accept it, which admits opti actions alone. Any other action
- * maps to no workspace, so it is never hidden.
+ * Action target -> the registered workspace its view files under. The first view for a target claims
+ * it, surface or not. Any other action maps to no workspace, so it is never hidden.
  */
 export function buildActionTargetSurfaces(
-  staticViews: readonly NavigableView[],
-  contributedViews: readonly NavigableView[],
+  views: readonly NavigableView[],
   surfaces: WorkspaceSurfaceTable
 ): ReadonlyMap<string, string> {
   const claimed = new Set<string>();
   const map = new Map<string, string>();
-  const claim = (view: NavigableView) => {
-    if (view.navigationType !== 'action' || claimed.has(view.target)) return;
+  for (const view of views) {
+    if (view.navigationType !== 'action' || claimed.has(view.target)) continue;
     claimed.add(view.target);
     if (view.surface && surfaces.some(entry => entry.id === view.surface)) map.set(view.target, view.surface);
-  };
-  staticViews.forEach(claim);
-  contributedViews.filter(view => isAcceptableContributedView(view, surfaces)).forEach(claim);
+  }
   return map;
 }
 
-const ACTION_TARGET_SURFACES = buildActionTargetSurfaces(
-  VIEW_REGISTRY,
-  premiumNavigableViews,
-  premiumWorkspaceSurfaces
-);
+const ACTION_TARGET_SURFACES = buildActionTargetSurfaces(VIEW_REGISTRY, premiumWorkspaceSurfaces);
 
 const isUnderPrefix = (path: string, prefix: string) => path === prefix || path.startsWith(`${prefix}/`);
 
