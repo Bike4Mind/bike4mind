@@ -926,9 +926,13 @@ describe('write tools', () => {
 
     const shared = (...roots: string[]): ToolContext => ({ roots, signal: new AbortController().signal });
 
-    it('writes a skill when the skills folder is shared', async () => {
+    it('prepares and applies an edit when the skill folder is shared', async () => {
       const target = join(claude, 'skills', 'x', 'SKILL.md');
-      await fileWrite.run({ path: target, content: 'new\n' }, shared(join(claude, 'skills')));
+      const input = { path: target, oldText: 'old', newText: 'new' };
+      const context = shared(dirname(target));
+      await expect(fileEdit.approval?.(input, context)).resolves.toMatchObject({ diff: expect.anything() });
+      await expect(readFile(target, 'utf8')).resolves.toBe('old\n');
+      await fileEdit.run(input, context);
       await expect(readFile(target, 'utf8')).resolves.toBe('new\n');
     });
 
