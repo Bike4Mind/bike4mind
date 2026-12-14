@@ -2,7 +2,7 @@ import { parseArgs } from 'node:util';
 import { isMaskedSensitiveSettingValue, maskSensitiveSettingValue } from '@bike4mind/common';
 
 /**
- * Seeds the admin settings a PR preview needs for QA (provider keys plus a few toggles) through the
+ * Seeds the admin settings a preview needs for QA (provider keys plus a few toggles) through the
  * admin `PUT /api/settings/update` route, so every write gets the route's schema validation,
  * at-rest encryption, audit row and cache invalidation. The preview data sync never copies
  * sensitive settings from staging (apps/workers/src/jobs/dataSyncerHandler.ts), which is why a

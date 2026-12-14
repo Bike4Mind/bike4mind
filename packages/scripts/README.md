@@ -246,7 +246,7 @@ The `concurrent-cap` test aborts the 3 long-running parents as soon as the 4th's
 - **MongoDB inspection is out of scope.** The script prints the exact `db.agentExecutions.findOne(...)` queries to run for parent/child linkage and credit-rollup verification — these need direct DB access.
 - **MFA test users.** The script fails fast if the test user has MFA configured. Use a non-MFA account for automated testing.
 
-## Seed a PR preview's admin settings
+## Seed a preview's admin settings
 
 A fresh preview never receives sensitive admin settings from staging (the preview data sync skips
 them), so provider-key-gated tools start out unavailable. `preview:seed-settings` fills them in from
