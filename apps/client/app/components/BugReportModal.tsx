@@ -145,7 +145,7 @@ const BugReportModal: React.FC<BugReportModalProps> = ({
 
   return (
     <Modal open={open} onClose={onClose}>
-      <ModalDialog sx={{ display: 'flex', flexDirection: 'column' }}>
+      <ModalDialog>
         <Stack direction="row" justifyContent="space-between">
           <Typography level="h1">Submit Bug & Feedback Report</Typography>
         </Stack>
@@ -161,6 +161,9 @@ const BugReportModal: React.FC<BugReportModalProps> = ({
             display: 'flex',
             flexDirection: 'column',
             gap: 'inherit',
+            // Room for the chips' focus outline, which overflow clipping would otherwise cut off.
+            px: 0.5,
+            mx: -0.5,
           }}
         >
           <Stack direction="row" justifyContent="start" spacing={5}>
