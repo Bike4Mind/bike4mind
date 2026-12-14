@@ -5,6 +5,7 @@ import { getThemeConfig } from '@client/app/utils/themes';
 import HelpModal from './HelpModal';
 import { toast } from 'sonner';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { version as bundleVersion } from '../../package.json';
 
 const h = vi.hoisted(() => ({
   createFeedbackOnServer: vi.fn(),
@@ -102,6 +103,16 @@ describe('HelpModal', () => {
     expect(screen.queryByText(/Welcome/)).toBeNull();
   });
 
+  it('names the dialog with its visible title', () => {
+    renderModal();
+
+    const dialog = screen.getByRole('dialog', { name: 'Help & Feedback' });
+    const labelledBy = dialog.getAttribute('aria-labelledby');
+
+    expect(labelledBy).toBeTruthy();
+    expect(document.getElementById(labelledBy as string)).toBe(screen.getByTestId('help-modal-title'));
+  });
+
   it('opens the Files Manager and closes the dialog from the files link', () => {
     renderModal();
 
@@ -142,7 +153,6 @@ describe('HelpModal', () => {
 
   it('sends the web client context with the report', async () => {
     h.createFeedbackOnServer.mockResolvedValue({ id: 'fb1', delivery: { delivered: true, channels: {} } });
-    queryClient.setQueryData(['appVersion'], { version: '3.2.1' });
     renderModal();
 
     submitFeedback('great app');
@@ -150,7 +160,7 @@ describe('HelpModal', () => {
     await waitFor(() => expect(h.createFeedbackOnServer).toHaveBeenCalled());
     expect(h.createFeedbackOnServer.mock.calls[0][0].clientContext).toMatchObject({
       platform: 'web',
-      appVersion: '3.2.1',
+      appVersion: bundleVersion,
       path: window.location.pathname,
     });
   });

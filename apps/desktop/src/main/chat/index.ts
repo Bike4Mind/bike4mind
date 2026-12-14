@@ -119,6 +119,7 @@ import { registerModelServersIpc } from '../modelServers/ipc';
 import { LocalModels, optionCatalogSampling, type CatalogSamplingHook } from '../modelServers/LocalModels';
 import { hostLaunchers } from '../modelServers/LocalServerSupervisor';
 import { ModelServerRegistry } from '../modelServers/ModelServerRegistry';
+import { modelServerSshSetup } from '../modelServers/modelServerSshSetup';
 import { ModelServerStore } from '../modelServers/ModelServerStore';
 import { readHostOllamaEnv } from '../modelServers/observedOllama';
 import { withEnteredSpecs } from '../models/enteredHardware';
@@ -150,6 +151,7 @@ import { composeHost } from '../../host/composeHost';
 import { simulatorToolsPresent } from '../../host/nativePieces';
 import { permissionRulesPath } from '../../host/permissionStack';
 import { localHostControl } from '../host/localHostControl';
+import { KNOWN_HOSTS_FILE_NAME } from '../host/remote/hostKeys/desktopKnownHosts';
 import { nodePtyResolves } from '../terminal/nodePty';
 import { openRuntimeSocket } from '../claudeImport/WebLiveSocket';
 import type { LocalHost } from '../host/registerHostConnections';
@@ -420,6 +422,8 @@ export function registerChat(
     edited: () => models.forgetLocal(),
     listedLate: lateReload.notify,
     readOllamaEnv: url => readHostOllamaEnv(url),
+    // Host keys are checked against the same known_hosts files as Remote Connections.
+    sshSetup: modelServerSshSetup({ knownHostsFiles: [join(userData, KNOWN_HOSTS_FILE_NAME)] }),
     launchers: hostLaunchers({
       unifiedMemory: async () => (await localHardware.profile())?.memoryKind === 'unified',
       // The probe itself: hardware entered in Settings carries no vendor.

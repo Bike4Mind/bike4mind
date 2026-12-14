@@ -55,7 +55,7 @@ describe('the Settings ambient glow switch', () => {
       addEventListener: () => {},
       removeEventListener: () => {},
     }));
-    useAmbientGlowPreference.setState({ enabled: true, promptSeen: false });
+    useAmbientGlowPreference.setState({ enabled: true });
     container = document.createElement('div');
     document.body.appendChild(container);
     root = createRoot(container);
@@ -69,7 +69,7 @@ describe('the Settings ambient glow switch', () => {
     vi.unstubAllGlobals();
   });
 
-  it('applies the choice, retires the prompt and reports it as a settings choice', () => {
+  it('applies and reports the settings choice', () => {
     act(() =>
       root.render(
         <CssVarsProvider>
@@ -82,7 +82,7 @@ describe('the Settings ambient glow switch', () => {
 
     act(() => input?.click());
 
-    expect(useAmbientGlowPreference.getState()).toMatchObject({ enabled: false, promptSeen: true });
+    expect(useAmbientGlowPreference.getState().enabled).toBe(false);
     expect(recordAmbientGlowChoice).toHaveBeenCalledWith({ enabled: false, source: 'settings' });
   });
 });

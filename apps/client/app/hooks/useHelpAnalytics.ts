@@ -151,7 +151,7 @@ export function useHelpFeedback() {
     }) => {
       const { data } = await api.post('/api/help/feedback', {
         ...payload,
-        clientContext: buildFeedbackClientContext(queryClient),
+        clientContext: buildFeedbackClientContext(),
       });
       return data;
     },
@@ -169,7 +169,7 @@ export function useHelpFeedback() {
     }) => {
       const { data } = await api.post('/api/help/chat-feedback', {
         ...payload,
-        clientContext: buildFeedbackClientContext(queryClient),
+        clientContext: buildFeedbackClientContext(),
       });
       return data;
     },

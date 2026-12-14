@@ -260,7 +260,7 @@ fun AppRoot(
                     graph.discardLakeTempFiles()
                 }
                 BackHandler(onBack = closeLakes)
-                LakeListScreen(
+                LakeListRoute(
                     graph = graph,
                     openLakeId = openLakes?.takeIf { it != LAKE_LIST },
                     onOpenLake = { openLakes = it ?: LAKE_LIST },

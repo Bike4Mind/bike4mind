@@ -3,6 +3,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { renderHook, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { useHelpFeedback } from './useHelpAnalytics';
+import { version as bundleVersion } from '../../package.json';
 
 const h = vi.hoisted(() => ({ post: vi.fn() }));
 
@@ -15,7 +16,6 @@ const wrapper = ({ children }: { children: ReactNode }) => (
 
 beforeEach(() => {
   queryClient = new QueryClient();
-  queryClient.setQueryData(['appVersion'], { version: '1.2.3' });
   h.post.mockReset();
   h.post.mockResolvedValue({ data: { success: true } });
 });
@@ -33,7 +33,7 @@ describe('useHelpFeedback', () => {
       slug: 'getting-started',
       rating: 'helpful',
       comment: 'nice',
-      clientContext: { platform: 'web', appVersion: '1.2.3', path: window.location.pathname },
+      clientContext: { platform: 'web', appVersion: bundleVersion, path: window.location.pathname },
     });
   });
 
@@ -48,7 +48,7 @@ describe('useHelpFeedback', () => {
     expect(payload).toMatchObject({
       chatQuestion: 'q',
       rating: 'not_helpful',
-      clientContext: { platform: 'web', appVersion: '1.2.3' },
+      clientContext: { platform: 'web', appVersion: bundleVersion },
     });
   });
 });

@@ -161,6 +161,49 @@ describe('ssh arguments', () => {
     expect(args).toEqual(expect.arrayContaining(['ControlMaster=auto', 'ControlPath=~/.ssh/b4m/%C']));
     expect(args.slice(-2)).toEqual(['--', 'gpu']);
   });
+
+  // The CLI calls sshArgs with no host-key options: its argv must stay exactly this.
+  it('stay exactly the same without host-key options', () => {
+    const fixed = [
+      ...['-o', 'BatchMode=yes', '-o', 'ConnectTimeout=15', '-o', 'RemoteCommand=none'],
+      ...['-o', 'StrictHostKeyChecking=yes', '-o', 'ForwardAgent=no', '-o', 'ForwardX11=no'],
+      ...['-o', 'ClearAllForwardings=yes', '-o', 'PermitLocalCommand=no'],
+      ...['-o', 'ServerAliveInterval=15', '-o', 'ServerAliveCountMax=3'],
+    ];
+    expect(sshArgs('gpu', null, 'linux')).toEqual([
+      ...fixed,
+      ...['-o', 'ControlMaster=no', '-W', '127.0.0.1:11434', '--', 'gpu'],
+    ]);
+    expect(sshArgs('gpu', '~/.ssh/b4m/%C', 'darwin', 8080, [])).toEqual([
+      ...fixed,
+      ...['-o', 'ControlMaster=auto', '-o', 'ControlPath=~/.ssh/b4m/%C', '-o', 'ControlPersist=120'],
+      ...['-W', '127.0.0.1:8080', '--', 'gpu'],
+    ]);
+  });
+
+  it('add host-key options after StrictHostKeyChecking=yes, so they cannot relax it', () => {
+    const options = ['GlobalKnownHostsFile="/etc/ssh/ssh_known_hosts" "/data/known_hosts"', 'CheckHostIP=no'];
+    const args = sshArgs('gpu', null, 'linux', 11434, [...options, 'UpdateHostKeys=no']);
+    const at = (value: string) => args.indexOf(value);
+    for (const option of [...options, 'UpdateHostKeys=no']) {
+      expect(args[at(option) - 1], option).toBe('-o');
+      expect(at(option)).toBeGreaterThan(at('StrictHostKeyChecking=yes'));
+      expect(at(option)).toBeLessThan(at('-W'));
+    }
+  });
+
+  it('refuse any other option passed as a host-key option', () => {
+    for (const bad of [
+      'StrictHostKeyChecking=no',
+      'ProxyCommand=sh -c x',
+      'UserKnownHostsFile=/dev/null',
+      'CheckHostIP=no\nProxyCommand=x',
+      '-oProxyCommand=x',
+      'globalknownhostsfile=/x',
+    ]) {
+      expect(() => sshArgs('gpu', null, 'linux', 11434, [bad]), bad).toThrow('Not a host-key option');
+    }
+  });
 });
 
 describe('connection sharing', () => {
@@ -900,5 +943,81 @@ describe('the ssh config read', () => {
       await vi.waitFor(() => expect(isolatedCount()).toBe(0));
       process.off('exit', added[0]);
     });
+  });
+});
+
+describe('createSshFetch with a host app setup', () => {
+  const desktopKnownHosts = 'GlobalKnownHostsFile="/etc/ssh/ssh_known_hosts" "/data/known_hosts"';
+  const hostKeyOptions = [desktopKnownHosts, 'CheckHostIP=no', 'UpdateHostKeys=no'];
+
+  it('runs ssh -G and the forward with its command, filtered env and host-key options', async () => {
+    const ssh = fakeSsh(await ollama());
+    const setup = vi.fn(async () => ({
+      command: '/opt/homebrew/bin/ssh',
+      env: { ...SECRET_ENV, PATH: '/opt/homebrew/bin:/usr/bin' },
+      hostKeyOptions,
+    }));
+    const fetch = createSshFetch(
+      { destination: 'me@gpu', label: 'gpu' },
+      { spawn: ssh.spawn, env: SECRET_ENV, platform: 'linux', home: '/home/me', makeDir: async () => undefined, setup }
+    );
+    await (await fetch(`${SSH_OLLAMA_URL}/api/version`)).json();
+    await (await fetch(`${SSH_OLLAMA_URL}/api/tags`)).json();
+    expect(setup).toHaveBeenCalledTimes(1);
+    expect(setup).toHaveBeenCalledWith('me@gpu');
+    expect(ssh.spawned[0]).toMatchObject({ command: '/opt/homebrew/bin/ssh', args: ['-G', '--', 'me@gpu'] });
+    const forwards = ssh.spawned.filter(call => call.args.includes('-W'));
+    expect(forwards).toHaveLength(2);
+    for (const forward of forwards) {
+      expect(forward.command).toBe('/opt/homebrew/bin/ssh');
+      expect(forward.args).toEqual(sshArgs('me@gpu', '~/.ssh/b4m/%C', 'linux', 11434, hostKeyOptions));
+    }
+    for (const call of ssh.spawned)
+      expect(call.env).toEqual({ PATH: '/opt/homebrew/bin:/usr/bin', HOME: '/home/me', SSH_AUTH_SOCK: '/agent' });
+  });
+
+  it('applies the host-key options where connection sharing is skipped', async () => {
+    for (const deps of [
+      { platform: 'win32' as const },
+      { platform: 'darwin' as const, home: `/Users/${'x'.repeat(80)}` },
+    ]) {
+      const ssh = fakeSsh(await ollama());
+      const fetch = createSshFetch(
+        { destination: 'gpu', label: 'gpu' },
+        { spawn: ssh.spawn, ...deps, setup: async () => ({ hostKeyOptions }) }
+      );
+      await (await fetch(`${SSH_OLLAMA_URL}/api/version`)).json();
+      const forward = ssh.spawned.find(call => call.args.includes('-W'));
+      expect(forward?.args, deps.platform).toEqual(sshArgs('gpu', null, deps.platform, 11434, hostKeyOptions));
+    }
+  });
+
+  it('fails the request when setup fails, without starting ssh, and sets up again on the next one', async () => {
+    const ssh = fakeSsh(await ollama());
+    const setup = vi
+      .fn<NonNullable<SshDeps['setup']>>()
+      .mockRejectedValueOnce(new Error('No ssh program was found on PATH.'))
+      .mockResolvedValueOnce({ hostKeyOptions });
+    const fetch = createSshFetch({ destination: 'gpu', label: 'gpu' }, { spawn: ssh.spawn, platform: 'win32', setup });
+    const failure = await fetch(`${SSH_OLLAMA_URL}/api/version`).catch((error: unknown) => error);
+    expect(failure).toBeInstanceOf(SshConnectionError);
+    expect((failure as Error).message).toBe('Desktop could not set up ssh for gpu: No ssh program was found on PATH.');
+    expect(ssh.spawned).toHaveLength(0);
+    await (await fetch(`${SSH_OLLAMA_URL}/api/version`)).json();
+    expect(setup).toHaveBeenCalledTimes(2);
+    expect(ssh.spawned[0].args).toEqual(sshArgs('gpu', null, 'win32', 11434, hostKeyOptions));
+  });
+
+  it('runs the same ssh as before when there is no setup (the CLI)', async () => {
+    const ssh = fakeSsh(await ollama());
+    const fetch = createSshFetch(
+      { destination: 'gpu', label: 'gpu', app: 'b4m' },
+      { spawn: ssh.spawn, env: SECRET_ENV, platform: 'linux', home: '/home/me', makeDir: async () => undefined }
+    );
+    await (await fetch(`${SSH_OLLAMA_URL}/api/version`)).json();
+    expect(ssh.spawned.map(call => [call.command, call.args])).toEqual([
+      ['ssh', ['-G', '--', 'gpu']],
+      ['ssh', sshArgs('gpu', '~/.ssh/b4m/%C', 'linux', 11434)],
+    ]);
   });
 });

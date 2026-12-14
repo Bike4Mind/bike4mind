@@ -1,6 +1,7 @@
 import { mkdir, mkdtemp, realpath, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { requireOutsideSandbox } from '../../../../vitest.sandboxGuard';
 import { sandboxedHome } from '../../../../vitest.tempRoot';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -240,6 +241,7 @@ describe('import containment', () => {
   it.each(['settings.json', 'settings.local.json', 'Settings.local.json'])(
     'refuses a markdown alias to prefix-protected ~/.claude/%s inside a home project',
     async file => {
+      requireOutsideSandbox();
       const home = sandboxedHome();
       await mkdir(join(home, '.claude'), { recursive: true });
       await writeFile(join(home, '.claude', file), 'SECRET SETTINGS PAYLOAD', 'utf8');
