@@ -50,6 +50,23 @@ characters or fewer, no `confirm` input (confirmation is a `needs_confirmation` 
 
 All five are in the default set. `search_lakes` and `search_notebooks` with a query spend credits.
 
+The opt-in toolsets (`OPT_IN_TOOLSETS`) are enabled only when named in `?toolsets=` / `--toolsets`, or with `all`;
+`default` leaves them off. `whoami` lists the ones a connection has not enabled under `available_toolsets`.
+
+| Toolset | Tools | Scope |
+|---|---|---|
+| `create` | `edit_image`, `text_to_speech`, `generate_sound_effect` | `ai:generate` |
+| `artifacts_write` | `create_artifact`, `update_artifact` | `notebooks:write` |
+| `notebook_admin` | `create_notebook`, `rename_notebook`, `clone_notebook` | `notebooks:write` |
+| `files` | `list_files`, `get_file`, `upload_file` | `files:read`, `files:write` (upload) |
+| `projects` | `list_projects`, `get_project`, `create_project` | `projects:read`, `projects:write` (create) |
+| `functions` | `list_functions`, `get_function`, `call_function` | `functions:invoke` |
+| `research` | `list_research_configs`, `create_research_config`, `update_research_config`, `move_research_site`, `delete_research_config`, `run_research`, `get_research_run`, `list_research_runs`, `list_research_proposals`, `decide_research_proposal`, `get_lake_config_history`, `undo_lake_change` | `datalake:read`, `datalake:write` (changes and runs) |
+
+`upload_file` and `get_file` hand back presigned URLs for the client to PUT to or fetch itself: the server moves no
+file bytes. `text_to_speech` and `generate_sound_effect` answer synchronously and return the saved copy's URL; audio
+that was not saved comes back as an MCP audio block.
+
 `skills:write` is opt-in on an MCP key (`MCP_OPT_IN_API_KEY_SCOPES`): the skill routes accept no narrower scope, and
 `submit_skill_version` sends a version to the Skill Market's scan and review, after which everyone the listing reaches
 sees it. A first listing is published from the app; the toolset only submits new versions of an existing one. The
@@ -79,6 +96,8 @@ by the transport's wait budget) and returns the job only if it has not settled.
 | `confirmation:<uuid>` | a publish above the key's exposure ceiling | `GET /api/v1/mcp-confirmations/{id}` | withdraws it |
 | `image_job:<id>` | `generate_image` | `GET /api/v1/image-jobs/{id}` | `POST .../cancel` requests a cancel (a render already finishing may still complete and be charged); a sync model's is refused once rendering |
 | `chat_reply:<questId>` | `send_message` | `GET /api/v1/quests/{id}` | `POST /api/v1/quests/{id}/stop` |
+| `function_call:<callId>` | `call_function` (always invoked async) | `GET /api/v1/functions/calls/{id}` | `POST .../cancel` |
+| `research_run:<lakeId>.<runId>` | `run_research` | `GET /api/v1/data-lakes/{id}/research/runs/{run_id}` | cannot be stopped; the run ends at its own limits |
 
 `poll` returns `failed` only for a definitive answer and throws on a transient one (408, 425, 429, 5xx), so the job
 stays pending.

@@ -158,11 +158,27 @@ https://app.bike4mind.com/mcp?toolsets=about,account,live_artifacts
 
 Separate ids with commas or spaces. `default` enables the default set and `all` enables every toolset. The default set is `about`, `account`, `jobs`, `live_artifacts` and `skills`. An unknown id answers `400` and names the valid ids.
 
+### Opt-in toolsets
+
+These toolsets are never in the default set. Name them, or use `all`, to enable them, for example `?toolsets=default,files,projects`. Each tool is still listed only when your key holds its scope. `whoami` lists the opt-in toolsets your connection has not enabled under `available_toolsets`.
+
+| Toolset           | Contains                                                                                                                                                                                                                                                        | Scope                                             |
+| ----------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------- |
+| `create`          | `edit_image`, `text_to_speech`, `generate_sound_effect`. These spend credits.                                                                                                                                                                                   | `ai:generate`                                     |
+| `artifacts_write` | `create_artifact`, `update_artifact`                                                                                                                                                                                                                            | `notebooks:write`                                 |
+| `notebook_admin`  | `create_notebook`, `rename_notebook`, `clone_notebook`                                                                                                                                                                                                          | `notebooks:write`                                 |
+| `files`           | `list_files`, `get_file`, `upload_file`                                                                                                                                                                                                                         | `files:read`; `files:write` to upload             |
+| `projects`        | `list_projects`, `get_project`, `create_project`                                                                                                                                                                                                                | `projects:read`; `projects:write` to create       |
+| `functions`       | `list_functions`, `get_function`, `call_function`                                                                                                                                                                                                               | `functions:invoke`                                |
+| `research`        | `list_research_configs`, `create_research_config`, `update_research_config`, `move_research_site`, `delete_research_config`, `run_research`, `get_research_run`, `list_research_runs`, `list_research_proposals`, `decide_research_proposal`, `get_lake_config_history`, `undo_lake_change`. Runs spend credits. | `datalake:read`; `datalake:write` to change or run |
+
+`upload_file` returns a presigned URL: your client uploads the bytes to it directly. `get_file` returns a short-lived download URL the same way. `call_function` and `run_research` wait up to `wait_seconds`, then return a job for `wait_for_job`. `stop_job` cancels a function call; a research run cannot be stopped and ends at its own spend ceiling.
+
 ## Scopes
 
 A tool is listed only when your key holds the scope it needs. The `about`, `account` and `jobs` tools need no scope, so every key lists them. The nine Live Artifact tools need `artifacts:publish`, and the four skill tools need `skills:write`.
 
-An MCP key can hold only these scopes: `me:read`, `notebooks:read`, `files:read`, `artifacts:publish`, `functions:invoke`, `functions:author` and `skills:write`. A new MCP key does not hold `skills:write` unless you tick it. It never holds an admin scope or the ability to manage API keys.
+An MCP key can hold only these scopes: `me:read`, `notebooks:read`, `files:read`, `datalake:read`, `datalake:query`, `artifacts:publish`, `functions:invoke`, `functions:author`, `ai:chat`, `ai:generate`, `skills:write`, `notebooks:write`, `files:write`, `projects:read`, `projects:write` and `datalake:write`. A new MCP key holds none of the last eight unless you tick them. It never holds an admin scope or the ability to manage API keys.
 
 ## Exposure ceiling and confirmation
 
