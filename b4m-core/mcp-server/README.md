@@ -57,7 +57,7 @@ The opt-in toolsets (`OPT_IN_TOOLSETS`) are enabled only when named in `?toolset
 |---|---|---|
 | `create` | `edit_image`, `text_to_speech`, `generate_sound_effect` | `ai:generate` |
 | `artifacts_write` | `create_artifact`, `update_artifact` | `notebooks:write` |
-| `notebook_admin` | `get_notebook`, `create_notebook`, `rename_notebook`, `clone_notebook`, `delete_notebook` (asks the owner first) | `notebooks:read` (`get_notebook`), `notebooks:write` |
+| `notebook_admin` | `get_notebook`, `create_notebook`, `rename_notebook`, `clone_notebook`, `delete_notebook` (MCP key: asks the owner first; connector: refused) | `notebooks:read` (`get_notebook`), `notebooks:write` |
 | `files` | `list_files`, `get_file`, `read_file`, `upload_file` | `files:read`, `files:write` (upload) |
 | `projects` | `list_projects`, `get_project`, `create_project` | `projects:read`, `projects:write` (create) |
 | `functions` | `list_functions`, `get_function`, `call_function` | `functions:invoke` |
@@ -96,7 +96,7 @@ by the transport's wait budget) and returns the job only if it has not settled.
 | Kind | Started by | Polls | Stops |
 | --- | --- | --- | --- |
 | `confirmation:<uuid>` | a publish above the key's exposure ceiling, an unpublish, or an MCP key's `delete_notebook` | `GET /api/v1/mcp-confirmations/{id}` | withdraws it |
-| `image_job:<id>` | `generate_image` | `GET /api/v1/image-jobs/{id}` | `POST .../cancel` requests a cancel (a render already finishing may still complete and be charged); a sync model's is refused once rendering |
+| `image_job:<id>` | `generate_image`, `edit_image` | `GET /api/v1/image-jobs/{id}` | `POST .../cancel` requests a cancel (a render already finishing may still complete and be charged); a sync model's is refused once rendering |
 | `chat_reply:<questId>` | `send_message` | `GET /api/v1/quests/{id}` | `POST /api/v1/quests/{id}/stop` |
 | `function_call:<callId>` | `call_function` (always invoked async) | `GET /api/v1/functions/calls/{id}` | `POST .../cancel` |
 | `research_run:<lakeId>.<runId>` | `run_research` | `GET /api/v1/data-lakes/{id}/research/runs/{run_id}` | cannot be stopped; the run ends at its own limits |

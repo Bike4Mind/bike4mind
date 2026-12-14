@@ -80,6 +80,22 @@ const audioSchema = z.object({
   save_skipped_reason: z.string().nullable(),
 });
 
+// Connect-phase codes on a `fetch failed` TypeError (stdio transport, global fetch): the body was never sent.
+const PRE_SEND_CODES = new Set(['ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN', 'UND_ERR_CONNECT_TIMEOUT']);
+
+/**
+ * Whether a transport throw may have left the route serving (and billing) the request. An abort or timeout may;
+ * so may a `fetch failed` whose cause is a dropped socket (ECONNRESET, UND_ERR_SOCKET). Only throws known to
+ * precede sending (an invalid URL has no cause; a connect-phase code) are plain failures.
+ */
+function wasCutOff(error: unknown): boolean {
+  if (!(error instanceof Error)) return false;
+  if (error.name === 'AbortError' || error.name === 'TimeoutError') return true;
+  if (!(error instanceof TypeError) || !error.cause || typeof error.cause !== 'object') return false;
+  const code = (error.cause as { code?: unknown }).code;
+  return !(typeof code === 'string' && PRE_SEND_CODES.has(code));
+}
+
 /**
  * Generated audio (generatedAudioDelivery.ts in apps/client, base64 JSON): the saved copy's URL, the oversized-audio
  * link, or, with neither, the bytes as an MCP audio block so the paid-for result is never dropped.
@@ -100,9 +116,7 @@ async function generateAudio(
   try {
     res = await ctx.transport.call(operation, { body: { ...body, encoding: 'base64' }, signal: ctx.signal });
   } catch (error) {
-    // Only an abort or timeout leaves a request the route may still be serving; any other throw never reached it.
-    const cutOff = error instanceof Error && (error.name === 'AbortError' || error.name === 'TimeoutError');
-    if (!cutOff) return fail(`Generating the ${what} failed (${errorText(error)}).`);
+    if (!wasCutOff(error)) return fail(`Generating the ${what} failed (${errorText(error)}).`);
     return stillRunning(`The request ended before the ${what} came back (${errorText(error)}).`);
   }
   if (res.status === 504) {

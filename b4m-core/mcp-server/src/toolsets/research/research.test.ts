@@ -173,6 +173,27 @@ describe('research toolset', () => {
     });
   });
 
+  it.each([
+    ['absent', undefined, null],
+    ['null', null, null],
+    ['a non-string kind', { kind: 1, conditions: ['a'] }, null],
+    ['absent conditions', { kind: 'rule_match' }, { kind: 'rule_match', untrusted_conditions: [] }],
+    [
+      'non-string conditions',
+      { kind: 'rule_match', conditions: ['a', 1] },
+      { kind: 'rule_match', untrusted_conditions: ['a'] },
+    ],
+  ])('maps a review_reason that is %s', async (_label, reviewReason, expected) => {
+    const transport = routed({
+      listDataLakeProposals: () =>
+        json(200, { data: [{ id: 'p1', status: 'pending', provenance: { review_reason: reviewReason } }] }),
+    });
+    const res = await call(transport, 'list_research_proposals', { lake_id: LAKE });
+    const [proposal] = (res.structuredContent as { result: { proposals: { review_reason: unknown }[] } }).result
+      .proposals;
+    expect(proposal.review_reason).toEqual(expected);
+  });
+
   it('refuses an unusable domain before any call', async () => {
     const transport = mockTransport();
     const res = await call(transport, 'update_research_config', {

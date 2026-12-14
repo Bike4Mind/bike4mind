@@ -161,6 +161,30 @@ describe('create toolset', () => {
     expect(resultText(res)).toBe('Generating the speech failed (Invalid URL).');
   });
 
+  it('a stdio connection drop mid-request (ECONNRESET) may still be billing, so it says not to retry', async () => {
+    const transport = mockTransport(async () => {
+      throw new TypeError('fetch failed', {
+        cause: Object.assign(new Error('read ECONNRESET'), { code: 'ECONNRESET' }),
+      });
+    });
+    const text = resultText(await call(transport, 'text_to_speech', { text: 'hi' }));
+    expect(text).toBe(
+      "The request ended before the speech came back (fetch failed). The speech may still finish; when it is saved, it appears in the user's Files (list_files). " +
+        DO_NOT_RETRY
+    );
+  });
+
+  it('a connect-phase failure (ECONNREFUSED) never reached the route, so it is a plain failure', async () => {
+    const transport = mockTransport(async () => {
+      throw new TypeError('fetch failed', {
+        cause: Object.assign(new Error('connect ECONNREFUSED'), { code: 'ECONNREFUSED' }),
+      });
+    });
+    const res = await call(transport, 'text_to_speech', { text: 'hi' });
+    expect(res.isError).toBe(true);
+    expect(resultText(res)).toBe('Generating the speech failed (fetch failed).');
+  });
+
   it("a 504 passes on the route's still-generating message and says not to call again", async () => {
     const transport = routed({ generateSoundEffect: () => json(504, { error: STILL_GENERATING, jobId: JOB }) });
     const res = await call(transport, 'generate_sound_effect', { text: 'rain' });
