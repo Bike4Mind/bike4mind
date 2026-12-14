@@ -108,6 +108,7 @@ export async function handleMcpCommand(subcommand: string, argv: McpCommandArgs)
         apiKey: typeof argv.apiKey === 'string' ? argv.apiKey : undefined,
         apiUrl: typeof argv.apiUrl === 'string' ? argv.apiUrl : undefined,
         token: typeof argv.token === 'string' ? argv.token : undefined,
+        toolsets: typeof argv.toolsets === 'string' ? argv.toolsets : undefined,
         version: packageJson.version,
       });
       break;

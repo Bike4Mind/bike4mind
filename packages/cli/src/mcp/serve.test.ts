@@ -8,6 +8,7 @@ import type { ConfigStore } from '../storage/ConfigStore';
 import { ApiEndpointUnconfiguredError } from '../utils/apiUrl';
 import { B4mApiClient } from './b4mApiClient';
 import { MODEL_TOOL_NAMES } from './modelTools';
+import { stubCaller, surfaceFor } from '../test-utils/mcpSurface';
 import {
   buildServeStdioServer,
   createHttpHandler,
@@ -46,6 +47,7 @@ describe('buildServeStdioServer', () => {
     });
     vi.spyOn(B4mApiClient.prototype, 'getSolverCatalog').mockRejectedValue(new Error('offline'));
     vi.spyOn(B4mApiClient.prototype, 'getOwnKeyScopes').mockRejectedValue(new Error('offline'));
+    stubCaller({ isAdmin: false });
   });
 
   afterEach(() => {
@@ -99,6 +101,12 @@ describe('handleMcpServeCommand', () => {
     await expect(handleMcpServeCommand({ local: true, http: true, version: '0.0.0' })).rejects.toThrow(
       '--local serves over stdio only; drop --http.'
     );
+    expect(process.stdout.write).toBe(write);
+  });
+
+  it('rejects an unknown toolset before touching stdout', async () => {
+    const write = process.stdout.write;
+    await expect(handleMcpServeCommand({ toolsets: 'notebooks,nope', version: '0.0.0' })).rejects.toThrow('nope');
     expect(process.stdout.write).toBe(write);
   });
 });
@@ -158,7 +166,12 @@ describe('HTTP handler', () => {
     const { port } = server.address() as AddressInfo;
     server.on(
       'request',
-      createHttpHandler({ baseURL: 'http://localhost:3000', apiKey: 'b4m_live_key', version: '0.0.0' }, port, TOKEN)
+      createHttpHandler(
+        { baseURL: 'http://localhost:3000', apiKey: 'b4m_live_key', version: '0.0.0' },
+        surfaceFor(),
+        port,
+        TOKEN
+      )
     );
     return `http://127.0.0.1:${port}/mcp`;
   }

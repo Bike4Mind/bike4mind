@@ -129,9 +129,33 @@ Some built-in tools (weather, web search, deep research) need provider keys, and
 
 ### Tools, resources and prompts
 
+The server is built on `@bike4mind/mcp-server`, the package behind the hosted `/api/mcp` endpoint, so both offer the
+same core tools. They come in toolsets. `--toolsets` picks them as a comma-separated list of ids, `all` or `default`;
+leave it out for the default set. An unknown id is an error, printed to stderr before the server starts. `jobs`
+(`wait_for_job`, `stop_job`) is always on. See the [package README](./b4m-core/mcp-server/README.md#toolsets) for every
+toolset and its tools.
+
+These tools moved from the CLI to the package. The old names still work over stdio as deprecated aliases, and are
+removed in the next minor release:
+
+| Old CLI tool            | Now                                          | Change                                                                                                                                 |
+| ----------------------- | -------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| `list_notebooks`        | `search_notebooks` (alias kept)              | `limit` still works. `search` and `page` > 1 are refused: use `search_notebooks` with `query` (spends credits) or `next_cursor`        |
+| `search_knowledge_base` | `search_notebooks` (alias kept)              | `query` and `limit` still work; `minSimilarity` is ignored                                                                             |
+| `publish_artifact`      | `publish_live_artifact` (alias kept)         | `artifactId`, `visibility` and `title` still work. A first publish is now **private**; republishing an existing page asks for its `page` |
+| `send_message`          | same name, package version                   | `notebook_id` (was `notebookId`), no `systemPrompt`; returns a job after `wait_seconds` (default 20) that `wait_for_job` waits on      |
+| `generate_image`        | same name, package version                   | `model` is required                                                                                                                    |
+| `list_lakes`            | same name, package version                   | snake_case output (`can_manage`, `access_reason`, `is_followed`), `cursor` paging; `public_lakes` still works                          |
+
+A stored login (`b4m login`, no API key) that belongs to an administrator gets the read-only toolsets only (`about`,
+`account`, `lakes`, `notebooks`, plus `jobs`) and none of the CLI tools below, and the server says so on stderr. The same
+holds when the server cannot tell whether the login is an administrator. Pass `--api-key` or set `B4M_API_KEY` to use a
+scoped key instead.
+
+The CLI's own tools:
+
 | Tool                    | Does                                                                                                                                                                                                             | Scope                                                      |
 | ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------- |
-| `list_notebooks`        | List your notebooks (sessions)                                                                                                                                                                                   | `notebooks:read`                                           |
 | `get_notebook`          | Fetch one notebook by id                                                                                                                                                                                         | `notebooks:read`                                           |
 | `create_notebook`       | Create a notebook (optionally in a project, or grounded in a data lake via `dataLakeId`)                                                                                                                         | `notebooks:write`                                          |
 | `rename_notebook`       | Rename a notebook                                                                                                                                                                                                | `notebooks:write`                                          |
@@ -140,17 +164,12 @@ Some built-in tools (weather, web search, deep research) need provider keys, and
 | `list_projects`         | List the projects you can access, including shared ones                                                                                                                                                          | `projects:read`                                            |
 | `get_project`           | Fetch one project by id                                                                                                                                                                                          | `projects:read`                                            |
 | `create_project`        | Create a project (`name` and `description` required; optional `sessionIds`/`fileIds`); pass its id as `projectId` to `create_notebook`                                                                           | `projects:write`                                           |
-| `send_message`          | Send a chat message and wait for the reply (sends progress for a `progressToken`, cancel stops the turn on the server); returns its cited sources (`citables`), and fails on an errored or stopped turn          | `ai:chat`                                                  |
-| `search_knowledge_base` | Semantic search across your notebooks                                                                                                                                                                            | `notebooks:read`                                           |
-| `list_lakes`            | List the data lakes you can reach (cursor-paged via `nextCursor`)                                                                                                                                                | `datalake:read`                                            |
 | `list_files`            | Search your files                                                                                                                                                                                                | `files:read`                                               |
 | `get_file`              | File metadata plus a signed download URL                                                                                                                                                                         | `files:read`                                               |
 | `upload_file`           | Upload a local regular file (`path`) or named base64 bytes (`base64`, `name`), optionally into `projectId`; returns the file ID with pending ingestion                                                           | `files:write` (+ `projects:write` for project association) |
 | `generate_sound_effect` | Generate a sound effect from a text description                                                                                                                                                                  | `ai:generate`                                              |
-| `generate_image`        | Generate an image from a text prompt and return its quest id, file names, and URLs                                                                                                                               | `ai:generate`                                              |
 | `text_to_speech`        | Synthesize speech from text; return a saved file URL or inline audio                                                                                                                                             | `ai:generate`                                              |
 | `create_artifact`       | Create a private artifact (`type`, `title`, `content` required; optional `description`, `notebookId`, `projectId`, `tags`); a written document goes in `type: 'html'`                                            | `notebooks:write`                                          |
-| `publish_artifact`      | Publish an artifact you own to a shareable `/p/...` link; republishing updates the existing page and keeps its visibility unless `visibility` (`public` or `private`) is passed, and a first publish is `public` | `files:write`                                              |
 | `bob_read_site`         | Have Bob read a site and wait for the report (Markdown, in-app and published links); spends the key owner's credits and publishes the report                                                                     | `bob:run`                                                  |
 | `bob_compare_sites`     | Have Bob read your site and another side by side; returns the summary and each side's links (`includeReports` adds both reports). Spends two runs' credits                                                       | `bob:run`                                                  |
 | `bob_recheck`           | Re-scan one check of a Bob report (`runId`, `checkId`) against the live site; costs no credits and adds the reading to that report                                                                               | `bob:run`                                                  |
@@ -171,9 +190,7 @@ Some built-in tools (weather, web search, deep research) need provider keys, and
 
 `generate_sound_effect` returns the same three shapes.
 
-`create_artifact` returns `{ id, type, title, version, notebookId, projectId, createdAt }`; pass the `id` to `publish_artifact` to share it.
-
-`publish_artifact` uploads the artifact's raw content and the server renders the page, so the result matches a publish from the app's Share flow. An artifact you already published, from the app or from this tool, is updated in place at its existing link. It returns `{ publicId, url, visibility }`, where `url` is absolute. The publish routes require no API-key scope today, so `files:write` is advisory.
+`create_artifact` returns `{ id, type, title, version, notebookId, projectId, createdAt }`; pass the `id` as `artifact_id` to `publish_live_artifact` to share it.
 
 The `bob_*` tools read websites with Bob, where a panel of synthetic personas reads a site and reports where visitors get lost. The instance must serve Bob. Unlike most tools here, Bob's routes enforce their scopes: `bob:read` reads the key owner's runs, comparisons, recent reports and runs left, and `bob:run` starts a read, a comparison or a re-check and can read them back too. A 403 names the scope to grant.
 
@@ -184,18 +201,18 @@ The `bob_*` tools read websites with Bob, where a panel of synthetic personas re
 
 `list_functions` and `call_function` use the public functions API, so the key needs `functions:invoke` (the Functions access level when you create a key in the API tab; such a key holds no other scope). The two tools are listed at startup like every other tool, and the functions themselves are listed by `list_functions` when it is called, so a function promoted while the server runs is callable right away. A `list_functions` page holds at most 8 functions, and a result over 2 MiB comes back as an `output_too_large` error. Each refusal comes back as an error result that says what to do: a missing scope, a function that is not live, an input field that does not fit (named), the rate limit (with when to retry), a function runtime that is missing or did not answer (try again in a minute), and a call that ran past its time limit. An error result for a call that ran carries the server's `stamp` in `_meta`.
 
-It also exposes four resource templates, each with a working `list` and `read` that return `application/json`:
+It also exposes four resource templates. `b4m://notebook/{id}` comes from the package and reads the latest turns of a notebook as Markdown; the other three list and read `application/json`:
 
 | Resource              | Lists / reads                              | Scope            |
 | --------------------- | ------------------------------------------ | ---------------- |
-| `b4m://notebook/{id}` | Your notebooks (sessions)                  | `notebooks:read` |
+| `b4m://notebook/{id}` | Your notebooks' latest turns, as Markdown  | `notebooks:read` |
 | `b4m://file/{id}`     | File metadata plus a signed download URL   | `files:read`     |
 | `b4m://project/{id}`  | Your projects                              | `projects:read`  |
 | `b4m://artifact/{id}` | Artifact metadata plus its current content | none (see below) |
 
 Alongside those, `b4m://agent-quest` is a single fixed-URI resource (nothing to list) holding the manifest for **The Open Door**, the onboarding quest for agents. It is the one resource that needs no credentials and makes no API call - the document is served straight from the CLI, because completing the quest is how an agent earns a key in the first place. The same manifest is published over plain HTTP at `/api/agent-quest/manifest`, and each of its steps carries a `status`: only an `available` step has an `endpoint` to call.
 
-For a lake-grounded answer, chain `list_lakes` -> `create_notebook { dataLakeId }` -> `send_message { notebookId }`; the reply comes back with its `citables`. Unlike most tools here, the data-lake routes do enforce their scopes, the instance must have data lakes enabled, and a key used with a lake must be bound to it.
+For a lake-grounded answer, chain `list_lakes` -> `create_notebook { dataLakeId }` -> `send_message { notebook_id }`, then `wait_for_job` if the reply is not back yet. Unlike most tools here, the data-lake routes do enforce their scopes, the instance must have data lakes enabled, and a key used with a lake must be bound to it.
 
 Resource _listing_ is capped at 100 entries per template and takes no paging arguments. A listing that fails (for example, a key without `projects:read`) degrades to an empty list for that template only, so the other three still enumerate. Because an empty list can therefore also mean an auth failure and not just an empty account, the underlying error is written to the server's stderr; under stdio transport your MCP host captures that stream (for example Claude Desktop's `~/Library/Logs/Claude/mcp-server-*.log`), so check it there if a resource picker comes back unexpectedly empty. There is no `artifacts:*` API-key scope, so an artifact 403 carries no scope recommendation.
 

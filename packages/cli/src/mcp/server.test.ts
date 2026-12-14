@@ -4,8 +4,10 @@ import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import type { LocalRuntime } from '@bike4mind/local-models';
 import { B4mApiClient } from './b4mApiClient';
 import { MODEL_TOOL_NAMES, type ModelToolsDeps } from './modelTools';
-import { buildLocalMcpServer, buildMcpServer } from './server';
-import { TOOL_NAMES, restrictToolsToKeyScopes } from './tools';
+import { UnknownToolsetError, parseToolsets } from '@bike4mind/mcp-server';
+import { stubCaller, surfaceFor } from '../test-utils/mcpSurface';
+import { buildLocalMcpServer, buildMcpServer, buildStdioMcpServer, resolveSurface } from './server';
+import { TOOL_NAMES } from './tools';
 
 describe('buildLocalMcpServer', () => {
   it('serves callable model tools and no resources or prompts', async () => {
@@ -50,23 +52,130 @@ describe('buildLocalMcpServer', () => {
   });
 });
 
+const BASE = 'http://localhost:3000';
+const KEYED = { baseURL: BASE, apiKey: 'b4m_live_key', version: '0.0.0' };
+const STORED_LOGIN = { baseURL: BASE, version: '0.0.0' };
+
+const connect = async (server: ReturnType<typeof buildMcpServer>) => {
+  const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+  const client = new Client({ name: 'test-client', version: '0.0.0' });
+  await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
+  return client;
+};
+
 describe('buildMcpServer', () => {
   afterEach(() => {
     vi.restoreAllMocks();
   });
 
-  it('serves the briefcase catalog over prompts/list', async () => {
+  it('lists the briefcase catalog ahead of the package prompts', async () => {
     vi.spyOn(B4mApiClient.prototype, 'getBriefcaseCatalog').mockResolvedValue({
       general: [{ id: 'a'.repeat(24), name: 'Summarize' }],
     });
-    const server = buildMcpServer({ baseURL: 'http://localhost:3000', apiKey: 'b4m_live_key', version: '0.0.0' });
-    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
-    const client = new Client({ name: 'test-client', version: '0.0.0' });
-    await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
+    const client = await connect(buildMcpServer(KEYED, surfaceFor()));
 
     const { prompts } = await client.listPrompts();
 
-    expect(prompts.map(p => p.title)).toEqual(['Summarize']);
+    expect(prompts[0].title).toBe('Summarize');
+  });
+
+  it('lists every tool name once, with the package tools and the old names as aliases', async () => {
+    const names = (await (await connect(buildMcpServer(KEYED, surfaceFor()))).listTools()).tools.map(t => t.name);
+
+    expect(new Set(names).size).toBe(names.length);
+    expect(names).toEqual(
+      expect.arrayContaining([
+        'search_notebooks',
+        'list_notebooks',
+        'search_knowledge_base',
+        'send_message',
+        'generate_image',
+        'list_lakes',
+        'publish_live_artifact',
+        'publish_artifact',
+        ...TOOL_NAMES,
+      ])
+    );
+  });
+
+  it('serves the notebook resource template once, from the package', async () => {
+    const client = await connect(buildMcpServer(KEYED, surfaceFor()));
+
+    const { resourceTemplates } = await client.listResourceTemplates();
+
+    expect(resourceTemplates.filter(t => t.uriTemplate === 'b4m://notebook/{id}')).toHaveLength(1);
+  });
+});
+
+describe('resolveSurface', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('refuses an unknown toolset before any request', async () => {
+    const fetchMock = stubCaller();
+
+    await expect(
+      resolveSurface({ ...KEYED, toolsets: 'notebooks,nope' }, new B4mApiClient(BASE, undefined, 'b4m_live_key'))
+    ).rejects.toThrow(UnknownToolsetError);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("takes an API key's scopes from the header and never narrows it", async () => {
+    stubCaller({ status: 403, scopes: ['notebooks:read', 'files:read'] });
+
+    const surface = await resolveSurface(KEYED, new B4mApiClient(BASE, undefined, 'b4m_live_key'));
+
+    expect(surface.readOnly).toBe(false);
+    expect(surface.ctx.scopes).toEqual(['notebooks:read', 'files:read']);
+    expect(surface.ctx.toolsets).toEqual(parseToolsets(undefined));
+  });
+
+  it('serves a stored login that is not an admin in full', async () => {
+    stubCaller({ isAdmin: false });
+
+    const surface = await resolveSurface({ ...STORED_LOGIN, toolsets: 'all' }, new B4mApiClient(BASE));
+
+    expect(surface.readOnly).toBe(false);
+    expect(surface.ctx.toolsets).toEqual(parseToolsets('all'));
+    expect(surface.ctx.scopes).toBe('all');
+  });
+
+  it.each([
+    ['an admin', { isAdmin: true }],
+    ['an older server that does not say', {}],
+    ['a failed read', new Error('offline')],
+  ] as const)('narrows a stored login to the read-only toolsets for %s', async (_name, me) => {
+    stubCaller(me);
+
+    const surface = await resolveSurface({ ...STORED_LOGIN, toolsets: 'all' }, new B4mApiClient(BASE));
+
+    expect(surface.readOnly).toBe(true);
+    expect([...surface.ctx.toolsets].sort()).toEqual(['about', 'account', 'jobs', 'lakes', 'notebooks']);
+    expect(surface.withheld).toEqual(expect.arrayContaining(['chat', 'generate', 'live_artifacts', 'skills']));
+  });
+});
+
+describe('buildStdioMcpServer read-only session', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('lists only read-only tools and says how to get the rest', async () => {
+    stubCaller({ isAdmin: true });
+    const notice = vi.fn();
+    const modelTools = { hub: vi.fn() } as unknown as ModelToolsDeps;
+
+    const server = await buildStdioMcpServer(STORED_LOGIN, modelTools, notice);
+    const { tools } = await (await connect(server)).listTools();
+
+    const names = tools.map(t => t.name);
+    expect(names).toEqual(expect.arrayContaining(['search_notebooks', 'wait_for_job', ...MODEL_TOOL_NAMES]));
+    expect(names.filter(n => TOOL_NAMES.includes(n))).toEqual([]);
+    // stop_job (the always-on jobs toolset) and the local model tools are the only writes left.
+    const writes = tools.filter(t => !t.annotations?.readOnlyHint).map(t => t.name);
+    expect(writes.sort()).toEqual(['models_pull', 'models_remove', 'stop_job']);
+    expect(notice).toHaveBeenCalledWith(expect.stringContaining('--api-key or set B4M_API_KEY'));
   });
 });
 
@@ -75,19 +184,10 @@ describe('restrictToolsToKeyScopes', () => {
     vi.restoreAllMocks();
   });
 
-  async function listedTools(scopes: string[] | undefined | Error) {
-    vi.spyOn(B4mApiClient.prototype, 'getOwnKeyScopes').mockImplementation(async () => {
-      if (scopes instanceof Error) throw scopes;
-      return scopes;
-    });
-    const client = new B4mApiClient('http://localhost:3000', undefined, 'b4m_live_key');
-    const options = { baseURL: 'http://localhost:3000', apiKey: 'b4m_live_key', version: '0.0.0' };
-    const server = buildMcpServer(options, client);
-    await restrictToolsToKeyScopes(server, client);
-    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
-    const mcpClient = new Client({ name: 'test-client', version: '0.0.0' });
-    await Promise.all([server.connect(serverTransport), mcpClient.connect(clientTransport)]);
-    return (await mcpClient.listTools()).tools.map(t => t.name);
+  /** The CLI's own tools a key with these scopes sees; the package filters its tools by the same scopes. */
+  async function listedTools(scopes: readonly string[] | 'all') {
+    const client = await connect(buildMcpServer(KEYED, surfaceFor(scopes)));
+    return (await client.listTools()).tools.map(t => t.name).filter(n => TOOL_NAMES.includes(n));
   }
 
   it('lists the function tools alone for a key that holds only functions:invoke', async () => {
@@ -96,14 +196,13 @@ describe('restrictToolsToKeyScopes', () => {
 
   it('lists a tool for each scope the key holds', async () => {
     const names = await listedTools(['functions:invoke', 'notebooks:read']);
-    expect(names).toEqual(expect.arrayContaining(['list_functions', 'call_function', 'list_notebooks']));
+    expect(names).toEqual(expect.arrayContaining(['list_functions', 'call_function', 'get_notebook']));
     expect(names).not.toContain('create_notebook');
   });
 
   it.each([
-    ['notebooks:write', ['list_notebooks', 'get_notebook', 'search_knowledge_base']],
-    ['datalake:query', ['list_lakes']],
-    ['ai:generate', ['get_file', 'send_message']],
+    ['notebooks:write', ['get_notebook']],
+    ['ai:generate', ['get_file']],
     ['bob:run', ['bob_read_site', 'get_bob_report', 'list_bob_reports', 'bob_runs_left']],
   ])('keeps the read tools listed for a key that holds only %s', async (scope, tools) => {
     expect(await listedTools([scope])).toEqual(expect.arrayContaining(tools));
@@ -126,17 +225,6 @@ describe('restrictToolsToKeyScopes', () => {
     expect(names).toContain('create_project');
   });
 
-  it('hides publish_artifact from a key that holds only artifacts:publish', async () => {
-    expect(await listedTools(['artifacts:publish'])).not.toContain('publish_artifact');
-  });
-
-  it.each([['notebooks:read'], ['notebooks:write']])(
-    'lists publish_artifact for a key that holds artifacts:publish and %s',
-    async scope => {
-      expect(await listedTools(['artifacts:publish', scope])).toContain('publish_artifact');
-    }
-  );
-
   it.each([['files:write'], ['ai:generate']])('hides list_files from a key that holds only %s', async scope => {
     expect(await listedTools([scope])).not.toContain('list_files');
   });
@@ -145,7 +233,7 @@ describe('restrictToolsToKeyScopes', () => {
     expect(await listedTools(['files:write'])).not.toContain('get_file');
   });
 
-  it('lists only list_notebooks and the Bob tools for a key that holds only admin:*', async () => {
+  it('lists only the Bob tools for a key that holds only admin:*', async () => {
     expect((await listedTools(['admin:*'])).sort()).toEqual(
       [
         'bob_compare_sites',
@@ -155,26 +243,14 @@ describe('restrictToolsToKeyScopes', () => {
         'get_bob_comparison',
         'get_bob_report',
         'list_bob_reports',
-        'list_notebooks',
       ].sort()
     );
   });
 
-  it('lists the file tools beside list_notebooks for an admin key that also holds files:read', async () => {
-    expect(await listedTools(['admin:*', 'files:read'])).toEqual(
-      expect.arrayContaining(['get_file', 'list_files', 'list_notebooks'])
-    );
-  });
-
-  it('lists publish_artifact for an admin key that also holds notebooks:read', async () => {
-    expect(await listedTools(['admin:*', 'notebooks:read'])).toContain('publish_artifact');
-  });
-
   it.each([
-    ['scopes that cannot be read', undefined],
+    ['unknown or keyless scopes', 'all'],
     ['an unidentified key', []],
-    ['a failed lookup', new Error('offline')],
-  ])('lists every tool for %s', async (_name, scopes) => {
-    expect(await listedTools(scopes as string[] | undefined | Error)).toEqual(TOOL_NAMES);
+  ] as const)('lists every tool for %s', async (_name, scopes) => {
+    expect(await listedTools(scopes)).toEqual(TOOL_NAMES);
   });
 });

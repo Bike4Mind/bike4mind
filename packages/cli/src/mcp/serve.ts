@@ -6,6 +6,8 @@
  * `--api-key` > `B4M_API_KEY` > the stored OAuth JWT; the endpoint is
  * `B4M_API_URL` > `--api-url` > the CLI's configured backend. `--local` (stdio
  * only) serves just the local model tools and needs no endpoint at all.
+ * `--toolsets` picks the package toolsets (default: the default set); an unknown
+ * id fails before any frame is written.
  *
  * Transport contract for stdio: stdout carries the JSON-RPC frame stream and
  * NOTHING else, so all diagnostics are forced to stderr before ANY other work
@@ -25,7 +27,17 @@ import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/
 import { ConfigStore } from '../storage/ConfigStore.js';
 import { parseApiUrl, requireApiUrl } from '../utils/apiUrl.js';
 import { MODEL_TOOL_NAMES } from './modelTools.js';
-import { buildLocalMcpServer, buildMcpServer, buildStdioMcpServer, type BuildServerOptions } from './server.js';
+import { parseToolsets } from '@bike4mind/mcp-server';
+import { B4mApiClient } from './b4mApiClient.js';
+import {
+  buildLocalMcpServer,
+  buildMcpServer,
+  buildStdioMcpServer,
+  readOnlyNotice,
+  resolveSurface,
+  type BuildServerOptions,
+  type Surface,
+} from './server.js';
 import { logger } from '../utils/Logger.js';
 
 const HTTP_PATH = '/mcp';
@@ -38,6 +50,8 @@ export interface ServeOptions {
   apiKey?: string;
   apiUrl?: string;
   token?: string;
+  /** Comma-separated toolset ids, `all` or `default`. */
+  toolsets?: string;
   /** CLI version, reported to the client as the server's `version`. */
   version: string;
 }
@@ -84,7 +98,7 @@ function resolveBaseURL(options: ServeOptions, configStore: ConfigStore): Promis
 async function resolveBuildOptions(options: ServeOptions, configStore: ConfigStore): Promise<BuildServerOptions> {
   const baseURL = await resolveBaseURL(options, configStore);
   const apiKey = options.apiKey ?? process.env.B4M_API_KEY;
-  return { baseURL, apiKey, configStore, version: options.version };
+  return { baseURL, apiKey, configStore, version: options.version, toolsets: options.toolsets };
 }
 
 /**
@@ -149,12 +163,13 @@ async function handleHttpRequest(
   req: IncomingMessage,
   res: ServerResponse,
   buildOptions: BuildServerOptions,
+  surface: Surface,
   port: number
 ): Promise<void> {
   // Stateless: a fresh server + transport per request so concurrent clients can
   // never observe each other's in-flight request state. DNS-rebinding protection
   // rejects requests whose Host header is not our loopback origin.
-  const server = buildMcpServer(buildOptions);
+  const server = buildMcpServer(buildOptions, surface);
   const transport = new StreamableHTTPServerTransport({
     sessionIdGenerator: undefined,
     enableJsonResponse: true,
@@ -185,6 +200,7 @@ async function handleHttpRequest(
 
 export function createHttpHandler(
   buildOptions: BuildServerOptions,
+  surface: Surface,
   port: number,
   token: string
 ): (req: IncomingMessage, res: ServerResponse) => void {
@@ -203,7 +219,7 @@ export function createHttpHandler(
       return;
     }
 
-    handleHttpRequest(req, res, buildOptions, port).catch(err => {
+    handleHttpRequest(req, res, buildOptions, surface, port).catch(err => {
       logger.error('MCP HTTP request failed', err);
       if (!res.headersSent) {
         res.writeHead(500, { 'Content-Type': 'application/json' });
@@ -216,7 +232,13 @@ export function createHttpHandler(
 }
 
 async function serveHttp(buildOptions: BuildServerOptions, port: number, resolved: ResolvedToken): Promise<void> {
-  const httpServer = createServer(createHttpHandler(buildOptions, port, resolved.token));
+  // Resolved once: the caller's scopes and role do not change per request.
+  const surface = await resolveSurface(
+    buildOptions,
+    new B4mApiClient(buildOptions.baseURL, buildOptions.configStore, buildOptions.apiKey)
+  );
+  if (surface.readOnly) process.stderr.write(readOnlyNotice(surface));
+  const httpServer = createServer(createHttpHandler(buildOptions, surface, port, resolved.token));
 
   // Bind loopback only; there is no flag to change the bind address.
   await new Promise<void>((resolve, reject) => {
@@ -243,6 +265,8 @@ export async function handleMcpServeCommand(options: ServeOptions): Promise<void
   if (options.local && options.http) {
     throw new Error('--local serves over stdio only; drop --http.');
   }
+  // Fails on an unknown id before stdout is seized, so the error never lands in the frame stream.
+  parseToolsets(options.toolsets);
 
   // stdio mode: seize stdout for the frame stream BEFORE anything else can print
   // to it (ConfigStore load, endpoint resolution, ...). HTTP mode leaves stdout

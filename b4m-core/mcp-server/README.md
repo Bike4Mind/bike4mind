@@ -59,7 +59,13 @@ ceiling and the audience. Nothing is held for confirmation.
 
 A tool's `stdioAliases` are former names registered only when `kind` is `stdio`, with a "Deprecated: use <name>."
 description, so configs written for the old CLI server keep working: `search_notebooks` carries `list_notebooks` and
-`search_knowledge_base`.
+`search_knowledge_base`, and `publish_live_artifact` carries `publish_artifact`. A string alias takes the tool's own
+arguments; an object alias keeps its old input schema and maps old arguments onto the new ones (`mapArgs` may throw
+to refuse one that has no safe equivalent). A tool marked `hosted: false` is listed on stdio only.
+
+`readCaller(transport)` reads the caller once from `GET /api/v1/me`: the key's scopes from the `X-Api-Key-Scopes`
+header and, for a stored login, `is_admin`. `readOnlyToolsets()` lists the toolsets whose every tool is read-only.
+The CLI uses both to serve an administrator's stored login read-only.
 
 ## Resources and prompts
 
