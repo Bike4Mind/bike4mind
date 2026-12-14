@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { BackgroundProcessRegistry } from './BackgroundProcessRegistry';
 import { bashBackground, bashKill, bashList, bashOutput, SETTLE_MS } from './backgroundTools';
+import { approvedRun } from './shellApproval.testHelper';
 import { ForegroundCommandRegistry } from './ForegroundCommandRegistry';
 import { bashExecute } from './shellTools';
 import type { ToolContext } from './types';
@@ -41,7 +42,7 @@ describe('background tools', () => {
   ): Promise<string> {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     try {
-      const pending = bashBackground.run({ command, ...extra }, context);
+      const pending = approvedRun(bashBackground, { command, ...extra }, context);
       await vi.waitFor(() => expect(ready()).toBe(true), { timeout: 8_000, interval: 20 });
       await vi.advanceTimersByTimeAsync(SETTLE_MS);
       return await pending;
@@ -76,11 +77,13 @@ describe('background tools', () => {
   });
 
   it('refuses the same commands the foreground tool refuses', async () => {
-    await expect(bashBackground.run({ command: 'sudo npm run dev' }, context)).rejects.toThrow(/elevated privileges/);
+    await expect(approvedRun(bashBackground, { command: 'sudo npm run dev' }, context)).rejects.toThrow(
+      /elevated privileges/
+    );
   });
 
   it('refuses a working directory outside the granted roots', async () => {
-    await expect(bashBackground.run({ command: 'sleep 1', cwd: '/etc' }, context)).rejects.toThrow(
+    await expect(approvedRun(bashBackground, { command: 'sleep 1', cwd: '/etc' }, context)).rejects.toThrow(
       /outside the folders/
     );
   });
@@ -124,7 +127,7 @@ describe('background tools', () => {
     const movable: ToolContext = { ...context, callId: 'call-1', foreground };
     const marker = `b4m-handover-${Date.now()}`;
 
-    const pending = bashExecute.run({ command: `echo ${marker}; sleep 20` }, movable);
+    const pending = approvedRun(bashExecute, { command: `echo ${marker}; sleep 20` }, movable);
 
     const deadline = Date.now() + 8_000;
     let moved = foreground.moveToBackground('session-a', 'call-1');
@@ -191,8 +194,8 @@ describe('background tools', () => {
   });
 
   it('refuses to run at all without a conversation to own the process', async () => {
-    await expect(bashBackground.run({ command: 'sleep 1' }, { ...context, sessionId: undefined })).rejects.toThrow(
-      /conversation/
-    );
+    await expect(
+      approvedRun(bashBackground, { command: 'sleep 1' }, { ...context, sessionId: undefined })
+    ).rejects.toThrow(/conversation/);
   });
 });

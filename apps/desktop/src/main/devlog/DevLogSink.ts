@@ -1,5 +1,5 @@
 import type { DevLogRecord, DevLogSnapshot } from '@shared/devLog';
-import { redact } from './redact';
+import { redact } from '../../shared/redact';
 import { ERRORS_TAG } from './tags';
 
 /**

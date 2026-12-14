@@ -1,6 +1,6 @@
 import type { ApprovalLogExportOptions, ApprovalLogExportRange } from '@shared/approvalLogExport';
 import type { ChatApprovalMode } from '@shared/chat';
-import { redact } from '../../devlog/redact';
+import { redact } from '../../../shared/redact';
 import type { ApprovalReasonCode } from './approvalReasons';
 import type { ApprovalLogEntry } from './ApprovalLog';
 

@@ -251,7 +251,8 @@ describe('AgentPeekDrawer', () => {
     await renderDrawer(agentFixture('a1', 'working', { title }));
     const header = el('orchestrator-peek-header');
     const titleEl = el('orchestrator-peek-title');
-    expect(header.firstElementChild).toBe(titleEl);
+    // The title row: the title, then the stage's More menu when it lends one.
+    expect(header.firstElementChild?.firstElementChild).toBe(titleEl);
     expect(titleEl.textContent).toBe(title);
     expect(titleEl.getAttribute('title')).toBe(title);
     const statusRow = el('orchestrator-peek-status-row');

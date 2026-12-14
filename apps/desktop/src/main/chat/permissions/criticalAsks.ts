@@ -6,7 +6,9 @@ import type { ApprovalReasonCode } from './approvalReasons';
  * repeat-call guard), since Full access runs every call the floor, an ask rule and an irreversible step
  * leave alone (MODE_TABLE in decide.ts):
  * - `critical`: the hard floor (`FLOOR_CODES` in hardFloor.ts); asks every time.
- * - `asks`: the user's ask rule, the repeat-call guard, a run outside the sandbox, and tools whose card is the interaction itself.
+ * - `asks`: the user's ask rule, the repeat-call guard, a run outside the sandbox, a command that may write and is not
+ *   fully read with no profile containing it (`unread-write`, asked in every mode), and tools whose card is the
+ *   interaction itself.
  * - `refuses`: a command refused outright.
  * - `runs`: every other code; the call runs immediately.
  *
@@ -29,6 +31,7 @@ export const CRITICALITY: Readonly<Record<ApprovalReasonCode, Criticality>> = {
   'remote-clone': 'runs',
   'protected-location': 'critical', // Desktop's own permission, hook and app settings
   unfollowable: 'runs',
+  'unread-write': 'asks', // not contained by a sandbox profile; a saved rule or chat allowance settles it
   'git-unlisted': 'runs',
   'settings-write-unfollowable': 'critical',
   'redirect-arguments': 'critical',
