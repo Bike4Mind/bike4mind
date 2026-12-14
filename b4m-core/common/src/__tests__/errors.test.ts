@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { z } from 'zod';
 import {
   formatZodError,
@@ -86,6 +86,35 @@ describe('HTTP error classes', () => {
     const err = new CorruptedFileError('file.pdf', 'application/pdf');
     expect(err.message).toContain('file.pdf');
     expect(err.message).not.toContain(':');
+  });
+});
+
+describe('HTTPError across copies of this package', () => {
+  // vi.resetModules gives a second module instance, as a process that loads both the CJS and ESM build has.
+  const loadSecondCopy = async () => {
+    vi.resetModules();
+    const other = await import('../errors');
+    expect(other.HTTPError).not.toBe(HTTPError);
+    return other;
+  };
+
+  it('matches an HTTPError subclass thrown by the other copy', async () => {
+    const other = await loadSecondCopy();
+    expect(new other.NotFoundError('Session not found')).toBeInstanceOf(HTTPError);
+    expect(new NotFoundError('Session not found')).toBeInstanceOf(other.HTTPError);
+  });
+
+  it('keeps the plain prototype test for subclasses', async () => {
+    const other = await loadSecondCopy();
+    expect(new other.NotFoundError() instanceof NotFoundError).toBe(false);
+    expect(new NotFoundError() instanceof BadRequestError).toBe(false);
+    expect(new NotFoundError()).toBeInstanceOf(NotFoundError);
+  });
+
+  it('does not match errors that are not HTTPErrors', () => {
+    expect(Object.assign(new Error('x'), { statusCode: 404 }) instanceof HTTPError).toBe(false);
+    expect((null as unknown) instanceof HTTPError).toBe(false);
+    expect(('HTTPError' as unknown) instanceof HTTPError).toBe(false);
   });
 });
 

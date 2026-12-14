@@ -185,6 +185,44 @@ describe('reserveVoiceHold on a real replica set', () => {
       spendFreezes: { findActiveForSubject: async () => null },
     });
 
+  it('bills an agent call from its start, at no less than its minimum, with no activity ever reported', async () => {
+    const ids = await seedSession();
+    const startedAt = new Date();
+    const minimumCredits = HOLD_CREDITS / 5;
+    expect(
+      await reserveVoiceHold({
+        ...ids,
+        priorStartedAt: null,
+        reservedCredits: HOLD_CREDITS,
+        startedAt,
+        realtime: false,
+        connectedFromStart: true,
+        minimumCredits,
+        unaffordable: () => new Error('insufficient credits'),
+        organizationId: null,
+        spendFreezes: { findActiveForSubject: async () => null },
+      })
+    ).toBe(true);
+    const opened = await Session.findById(ids.sessionId).lean();
+    const hold: VoiceHold = {
+      id: ids.sessionId,
+      userId: ids.userId,
+      voiceReservedCredits: HOLD_CREDITS,
+      voiceSessionStartedAt: startedAt,
+      voiceConnectedAt: opened?.voiceConnectedAt ?? null,
+      voiceLastActivityAt: opened?.voiceLastActivityAt ?? null,
+    };
+
+    // Ended the moment it opened.
+    expect(await settleVoiceHold(hold, startedAt, 'end')).toMatchObject({
+      settled: true,
+      connected: true,
+      chargedCredits: minimumCredits,
+    });
+    expect(await balanceOf(ids.userId)).toBe(STARTING_BALANCE - minimumCredits);
+    expect(await ledgerRows(hold)).toBe(1);
+  });
+
   it('opens the hold and takes the reserve together', async () => {
     const ids = await seedSession();
 

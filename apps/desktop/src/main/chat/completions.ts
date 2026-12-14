@@ -16,6 +16,7 @@ import { ERRORS_TAG } from '../devlog/tags';
 import { CHAT_STREAM_TAG } from './devLogTag';
 import { parseStreamEvent, type CompletionStreamEvent } from './streamEvents';
 import { evaluationContext } from './evaluationBudget';
+import { evaluationAdmissionRefusal } from './evaluationAdmission';
 import { isConnectionDrop, readErrorBody, readSseResponse, releaseRequestTimeout, type ErrorBody } from './sseResponse';
 
 /** Same-origin default; a self-host stack overrides it with `sseCompletionsUrl` from serverConfig. */
@@ -319,6 +320,13 @@ async function streamOnce(
       const body = await readErrorBody(err);
       if (isRunNotFound(err, body)) throw new RunNotFoundError(body?.message);
       if (isRunBudgetExhausted(err, body)) throw new RunBudgetExhaustedError(body?.message);
+      if (evaluation) {
+        const refusal = evaluationAdmissionRefusal(isAxiosError(err) ? err.response?.status : undefined, body);
+        if (refusal) {
+          evaluation.refuseAdmission(refusal);
+          throw refusal;
+        }
+      }
       const failure = toRequestError(err, body?.message);
       logError(failure, 'request', context, {
         ...(isAxiosError(err) && err.response?.status ? { status: err.response.status } : {}),

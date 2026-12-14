@@ -108,7 +108,9 @@ describe.each(RELEASED)('working state below %s', name => {
     expect(await writeCodes(target)).not.toContain('protected-location');
     expect(editAllowed(target)).toBe(true);
     for (const profile of [buildProfile([home], []), buildProtectedOnlyProfile([])]) {
-      expect(profile).not.toContain(`^${ci(claude)}/${ci(name)}`);
+      // The sandbox profile allows the named working-state folders; neither profile denies one.
+      const denies = profile.split('\n').filter(line => line.startsWith('(deny'));
+      expect(denies.join('\n')).not.toContain(`^${ci(claude)}/${ci(name)}`);
     }
   });
 });

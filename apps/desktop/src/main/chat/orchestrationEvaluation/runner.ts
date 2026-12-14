@@ -13,6 +13,7 @@ import { MessageQueue } from '../MessageQueue';
 import { SessionStore } from '../SessionStore';
 import { AccessStore } from '../tools/AccessStore';
 import { bindEvaluationModel } from '../completions';
+import { EvaluationAdmissionError, type LiveEvaluationOutcome } from '../evaluationAdmission';
 import { EvaluationBudget, EVALUATION_LIMITS, evaluationContext } from '../evaluationBudget';
 import { acquireLock, load, save, type EvaluationConfig, type OrchestrationConfig } from '../liveEvaluation';
 import {
@@ -181,7 +182,7 @@ export async function runOrchestrationEvaluation(
   directory: string,
   config: EvaluationConfig,
   options: { recoverRunId?: string; quietMs?: number } = {}
-): Promise<void> {
+): Promise<LiveEvaluationOutcome> {
   const settings = config.orchestration;
   if (!settings) throw new Error('The orchestration suite needs its config block.');
   const { tasks, suiteRevision } = ORCHESTRATION_SUITE_V1;
@@ -477,7 +478,9 @@ export async function runOrchestrationEvaluation(
                 : `The acceptance check failed:\n${failures.map(item => `- ${item}`).join('\n')}\nRepair the files so every criterion holds.`
             );
             if (!sent.ok) throw new Error('Fixture send failed.');
-            if (!(await settle())) {
+            const quiet = await settle();
+            if (budget.admissionRefusal) throw budget.admissionRefusal;
+            if (!quiet) {
               accepted = false;
               failures = ['The sessions were still running at the evaluation deadline.'];
               break;
@@ -530,9 +533,9 @@ export async function runOrchestrationEvaluation(
       status = 'complete';
     });
   } catch (error) {
-    reason = reasonOf(error);
+    reason = error instanceof EvaluationAdmissionError ? error.message : reasonOf(error);
     status =
-      isAxiosError(error) && error.response?.status === 403
+      error instanceof EvaluationAdmissionError || (isAxiosError(error) && error.response?.status === 403)
         ? 'server-administrative-authorization-required'
         : 'stopped-recovery-or-authorization-required';
   } finally {
@@ -552,4 +555,5 @@ export async function runOrchestrationEvaluation(
       await releaseLock();
     });
   }
+  return { status, ...(reason ? { reason } : {}) };
 }

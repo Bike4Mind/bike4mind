@@ -391,14 +391,13 @@ and feature every 10 minutes on each server instance.
 
 ## Desktop appearance choices
 
-When you answer the desktop app's one-time ambient glow card, or change the
-**Ambient glow** switch in Settings, the app records one
+When you change the desktop app's **Ambient glow** switch in Settings, the app records one
 `desktop_ambient_glow_choice` event through `POST /api/analytics/log-event`, in
 the same activity log as other in-app actions. Its metadata is only:
 
 - `enabled`: whether the glow is now on.
-- `source`: `prompt` for an answer on the card, `prompt_dismissed` when the card
-  was closed (which keeps the glow), or `settings` for the switch.
+- `source`: `settings` for the switch. Earlier versions used `prompt` for an
+  answer on the one-time card and `prompt_dismissed` when it was closed.
 
 The event is sent only while you are signed in to the hosted Bike4Mind server.
 A self-hosted or custom server, local-model use and a signed-out app record

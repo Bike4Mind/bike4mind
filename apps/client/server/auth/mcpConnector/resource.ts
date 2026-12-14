@@ -14,3 +14,24 @@ export const mcpProtectedResourceMetadataUrl = (): string => `${oauthIssuer()}${
  */
 export const mcpAuthChallenge = (): string =>
   process.env.APP_URL ? `Bearer resource_metadata="${mcpProtectedResourceMetadataUrl()}"` : 'Bearer';
+
+/**
+ * The host a metadata-document client_id lives on, which the consent screen and Connected apps show ahead of the
+ * name the client gives itself. Null for a registered client whose id is not a URL.
+ */
+export const connectorClientHost = (clientId: string): string | null => {
+  try {
+    return new URL(clientId).host || null;
+  } catch {
+    return null;
+  }
+};
+
+/**
+ * The challenge a 403 from the MCP endpoint carries when a connector's grant lacks a tool's scope. `scopes` is the
+ * full set to ask for, so the client's step-up authorization requests everything it needs at once.
+ */
+export const mcpInsufficientScopeChallenge = (scopes: readonly string[]): string => {
+  const metadata = process.env.APP_URL ? `, resource_metadata="${mcpProtectedResourceMetadataUrl()}"` : '';
+  return `Bearer error="insufficient_scope", scope="${scopes.join(' ')}"${metadata}`;
+};

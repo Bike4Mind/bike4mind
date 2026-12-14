@@ -49,7 +49,9 @@ import {
   type CompletionRunAttribution,
   type PlanProgress,
   type PromptCacheTtl,
+  type SessionTurnDesktopDirectoryEvent,
   type SessionTurnDesktopShellEvent,
+  type SessionTurnDesktopToolEvent,
 } from '@bike4mind/common';
 import { localRunSettlement, type RunSpend } from '@shared/runSpend';
 import { readReplyStats } from '@shared/replyStats';
@@ -165,6 +167,7 @@ import {
 } from '@shared/questions';
 import {
   REQUEST_DIRECTORY_TOOL_NAME,
+  parseDirectoryOutcome,
   type DirectoryRequestOutcome,
   type ShareDirectoryResult,
 } from '@shared/directoryRequest';
@@ -4404,10 +4407,11 @@ export class ChatService {
     let failed = false;
     let failedCode: string | undefined;
     let settled = false;
-    const shellCalls = new Map<string, Promise<void>>();
-    const shellResults: ChatToolCall[] = [];
-    const localShell = new AbortController();
-    const shellAvailable = !!this.deps.approvals;
+    const localCalls = new Map<string, Promise<void>>();
+    const localResults: ChatToolCall[] = [];
+    const localRequests = new AbortController();
+    const directoryTurn: DirectoryTurn = { declined: [], granted: [] };
+    const localToolsAvailable = !!this.deps.approvals;
     // Events are applied one after another: the prompt's store write must land before the reply's.
     let applying = Promise.resolve();
     const begin = (id: string): string => {
@@ -4427,7 +4431,7 @@ export class ChatService {
           content: slots.text,
           createdAt: new Date().toISOString(),
           model: session.model,
-          ...(shellResults.length ? { toolCalls: shellResults } : {}),
+          ...(localResults.length ? { toolCalls: localResults } : {}),
           ...changes,
         },
         { running }
@@ -4466,7 +4470,7 @@ export class ChatService {
           model: session.model,
           ...(organizationId ? { organization_id: organizationId } : {}),
           ...(uploaded.fileIds.length > 0 ? { message_file_ids: uploaded.fileIds } : {}),
-          ...(shellAvailable ? { desktop_shell: true as const } : {}),
+          ...(localToolsAvailable ? { desktop_shell: true as const, desktop_directory: true as const } : {}),
           client_submitted_at: Date.parse(promptAt),
         },
         event => {
@@ -4490,28 +4494,35 @@ export class ChatService {
               if (added) this.emit({ type: 'delta', sessionId, messageId: replyId, text: added });
               return;
             }
-            if (event.type === 'desktop_shell' && shellAvailable && event.quest_id === questId && replyId && !settled) {
-              if (shellCalls.has(event.call_id)) return;
-              const task = this.runLinkedShell(
+            if (
+              (event.type === 'desktop_shell' || event.type === 'desktop_directory') &&
+              localToolsAvailable &&
+              event.quest_id === questId &&
+              replyId &&
+              !settled
+            ) {
+              if (localCalls.has(event.call_id)) return;
+              const task = this.runLinkedDesktopTool(
                 session,
                 replyId,
                 event,
                 storeScope,
                 api,
                 desktopShellResultEndpoint(endpoint),
-                AbortSignal.any([controller.signal, localShell.signal])
+                directoryTurn,
+                AbortSignal.any([controller.signal, localRequests.signal])
               )
                 .then(call => {
-                  if (call) shellResults.push(call);
+                  if (call) localResults.push(call);
                 })
                 .catch((error: unknown) => {
-                  this.deps.logger.warn(`CHAT: could not finish a local shell request: ${String(error)}`);
+                  this.deps.logger.warn(`CHAT: could not finish a local tool request: ${String(error)}`);
                 });
-              shellCalls.set(event.call_id, task);
+              localCalls.set(event.call_id, task);
               return;
             }
             if (event.type === 'settled' && event.quest_id === questId) {
-              localShell.abort();
+              localRequests.abort();
               settled = true;
               failed = event.failed;
               failedCode = event.error_code;
@@ -4521,8 +4532,8 @@ export class ChatService {
         stream.signal
       );
       await applying;
-      localShell.abort();
-      await Promise.all(shellCalls.values());
+      localRequests.abort();
+      await Promise.all(localCalls.values());
       if (!replyId) {
         if (controller.signal.aborted) {
           // Stopped before the POST went out, or the server ended it without a quest: nothing runs.
@@ -4556,14 +4567,14 @@ export class ChatService {
         sessionId,
         messageId,
         content: slots.text,
-        ...(shellResults.length ? { toolCalls: shellResults } : {}),
+        ...(localResults.length ? { toolCalls: localResults } : {}),
         ...(stopReason ? { stopReason } : {}),
       });
       return stopReason ? 'aborted' : 'completed';
     } catch (err) {
       await applying.catch(() => undefined);
-      localShell.abort();
-      await Promise.all(shellCalls.values());
+      localRequests.abort();
+      await Promise.all(localCalls.values());
       const reason = err instanceof Error ? err.message : String(err);
       this.deps.logger.warn(`CHAT: linked web turn failed: ${reason}`);
       if (!replyId) {
@@ -4582,13 +4593,14 @@ export class ChatService {
     }
   }
 
-  private async runLinkedShell(
+  private async runLinkedDesktopTool(
     session: ChatSession,
     messageId: string,
-    event: SessionTurnDesktopShellEvent,
+    event: SessionTurnDesktopToolEvent,
     storeScope: string | null,
     api: AuthenticatedApiClient,
     resultEndpoint: string,
+    directoryTurn: DirectoryTurn,
     turnSignal: AbortSignal
   ): Promise<ChatToolCall | undefined> {
     const timeout = Math.min(DESKTOP_SHELL_TIMEOUT_MS, event.expires_at - Date.now());
@@ -4603,51 +4615,17 @@ export class ChatService {
       current.importOrigin?.sourceId !== session.importOrigin?.sourceId
     )
       return;
-    const roots = current.grantedDirectories ?? [];
-    let call: ChatToolCall | undefined;
-    let output = 'Ask the user to share a folder in this Desktop chat with Add folder or /add-dir and wait for them.';
-    if (roots.length) {
-      [call] = await this.runTools(
-        [{ id: event.call_id, name: 'bash_execute', arguments: JSON.stringify(event.input) }],
-        {
-          roots,
-          readOnlyRoots: [],
-          linkedRoots: [],
-          workingDirectory: roots[0],
-          media: undefined,
-          host: undefined,
-          explore: undefined,
-          browser: undefined,
-          screen: undefined,
-          simulator: undefined,
-          model: undefined,
-          images: undefined,
-          memory: undefined,
-          skills: undefined,
-          web: undefined,
-          patchEdits: false,
-          ask: false,
-          attended: true,
-          isLoopTurn: false,
-          title: session.title,
-          linkedShellApproval: async () => {
-            const fresh = await this.deps.store.get(session.id);
-            if (
-              signal.aborted ||
-              this.deps.store.scopeKey() !== storeScope ||
-              !fresh ||
-              !isLinkedWebSession(fresh) ||
-              !roots.every(root => fresh.grantedDirectories?.includes(root))
-            )
-              throw new Error('The Desktop chat or its folder access changed before the command ran.');
-          },
-        },
-        session.id,
-        messageId,
-        signal
-      );
-      output = call.preview ?? call.error ?? 'The shell command returned no output.';
-    }
+    const call =
+      event.type === 'desktop_directory'
+        ? await this.runLinkedDirectory(current, messageId, event, storeScope, signal, directoryTurn)
+        : await this.runLinkedShell(current, messageId, event, storeScope, signal);
+    const output =
+      call?.preview ??
+      call?.error ??
+      (call
+        ? 'The shell command returned no output.'
+        : 'Call request_directory if available to ask the user for the folder. Otherwise ask them to use Add folder in Desktop.');
+
     if (!signal.aborted && this.deps.store.scopeKey() === storeScope) {
       try {
         await api
@@ -4658,9 +4636,112 @@ export class ChatService {
             { signal }
           );
       } catch (error) {
-        if (!signal.aborted) this.deps.logger.warn(`CHAT: could not return the local shell result: ${String(error)}`);
+        if (!signal.aborted) this.deps.logger.warn(`CHAT: could not return the local tool result: ${String(error)}`);
       }
     }
+    return call;
+  }
+
+  private async runLinkedDirectory(
+    session: ChatSession,
+    messageId: string,
+    event: SessionTurnDesktopDirectoryEvent,
+    storeScope: string | null,
+    signal: AbortSignal,
+    turn: DirectoryTurn
+  ): Promise<ChatToolCall> {
+    const roots = session.grantedDirectories ?? [];
+    const call: ChatToolCall = {
+      id: event.call_id,
+      name: REQUEST_DIRECTORY_TOOL_NAME,
+      input: event.input,
+      status: 'running',
+    };
+    const result = await this.awaitDirectory(
+      call,
+      {
+        roots,
+        workingDirectory: roots[0],
+        protectedPaths: this.deps.protectedPaths,
+        shareableUnderProtected: this.deps.shareableUnderProtected,
+      },
+      session.id,
+      messageId,
+      signal,
+      turn,
+      { storeScope, sourceId: session.importOrigin?.sourceId }
+    );
+    if (result.settled) return result.settled;
+
+    const outcome = parseDirectoryOutcome(result.input.outcome);
+    const path = result.input.path;
+    const available = outcome?.status === 'granted' || outcome?.status === 'already';
+    const settled: ChatToolCall = {
+      ...call,
+      input: result.input,
+      status: available ? 'done' : 'denied',
+      approval: result.approval,
+      ...(available
+        ? { preview: `${path} is shared with this conversation. Use desktop_shell with this folder as cwd.` }
+        : {
+            error:
+              outcome?.status === 'declined'
+                ? 'The user declined to share that folder. Do not ask for it again in this turn.'
+                : 'The folder request ended without approval.',
+          }),
+    };
+    this.emit({ type: 'tool-end', sessionId: session.id, messageId, call: settled });
+    return settled;
+  }
+
+  private async runLinkedShell(
+    session: ChatSession,
+    messageId: string,
+    event: SessionTurnDesktopShellEvent,
+    storeScope: string | null,
+    signal: AbortSignal
+  ): Promise<ChatToolCall | undefined> {
+    const roots = session.grantedDirectories ?? [];
+    if (!roots.length) return;
+    const [call] = await this.runTools(
+      [{ id: event.call_id, name: 'bash_execute', arguments: JSON.stringify(event.input) }],
+      {
+        roots,
+        readOnlyRoots: [],
+        linkedRoots: [],
+        workingDirectory: roots[0],
+        media: undefined,
+        host: undefined,
+        explore: undefined,
+        browser: undefined,
+        screen: undefined,
+        simulator: undefined,
+        model: undefined,
+        images: undefined,
+        memory: undefined,
+        skills: undefined,
+        web: undefined,
+        patchEdits: false,
+        ask: false,
+        attended: true,
+        isLoopTurn: false,
+        title: session.title,
+        linkedShellApproval: async () => {
+          const fresh = await this.deps.store.get(session.id);
+          if (
+            signal.aborted ||
+            this.deps.store.scopeKey() !== storeScope ||
+            !fresh ||
+            !isLinkedWebSession(fresh) ||
+            !roots.every(root => fresh.grantedDirectories?.includes(root))
+          )
+            throw new Error('The Desktop chat or its folder access changed before the command ran.');
+        },
+      },
+      session.id,
+      messageId,
+      signal
+    );
     return call;
   }
 
@@ -10499,11 +10580,12 @@ export class ChatService {
    */
   private async awaitDirectory(
     call: ChatToolCall,
-    context: ToolContext,
+    context: Pick<ToolContext, 'roots' | 'workingDirectory' | 'protectedPaths' | 'shareableUnderProtected'>,
     sessionId: string,
     messageId: string,
     signal: AbortSignal,
-    turn: DirectoryTurn
+    turn: DirectoryTurn,
+    linkedSession?: { storeScope: string | null; sourceId: string | undefined }
   ): Promise<ApprovalOutcome> {
     const { outcome: _ignored, ...rest } = call.input;
     const settle = (status: 'denied' | 'error', error: string, approval: ChatToolApproval): ApprovalOutcome => {
@@ -10574,13 +10656,22 @@ export class ChatService {
     }
     const granted = answered('allowed', { kind: 'user', answer: 'once' });
     // Read at the moment of consent: the row names exactly these, and a link made later is not added to them.
-    const project = (await this.deps.store.get(sessionId))?.project;
-    const linked = await this.linkedFolders(
-      [inspection.path],
-      await this.skillFolders(project?.workingDirectory ?? null),
-      true
-    );
-    if (!(await this.grantSessionDirectory(sessionId, inspection.path)).ok) {
+    const linked = linkedSession
+      ? []
+      : await this.linkedFolders(
+          [inspection.path],
+          await this.skillFolders((await this.deps.store.get(sessionId))?.project?.workingDirectory ?? null),
+          true
+        );
+    const grant = linkedSession
+      ? await this.withWorkspaceBindings(() =>
+          this.grantSessionDirectoryWithWorkspaceLease(sessionId, inspection.path, linkedSession.storeScope, {
+            sourceId: linkedSession.sourceId,
+            signal,
+          })
+        )
+      : await this.grantSessionDirectory(sessionId, inspection.path);
+    if (!grant.ok) {
       return settle(
         'error',
         `${inspection.path} changed or disappeared before it could be added; it was not shared.`,
@@ -10739,7 +10830,8 @@ export class ChatService {
   private async grantSessionDirectoryWithWorkspaceLease(
     sessionId: string,
     directory: string,
-    expectedScope: string | null
+    expectedScope: string | null,
+    linkedTurn?: { sourceId: string | undefined; signal: AbortSignal }
   ): Promise<{ ok: true; session: ChatSessionSummary } | { ok: false }> {
     if (this.deps.store.scopeKey() !== expectedScope) return { ok: false };
     const scopeKey = expectedScope ?? 'local';
@@ -10747,7 +10839,14 @@ export class ChatService {
     const kind = real ? await stat(real).catch(() => null) : null;
     if (real !== directory || !kind?.isDirectory()) return { ok: false };
     const session = await this.deps.store.get(sessionId);
-    if (!session) return { ok: false };
+    if (
+      !session ||
+      (linkedTurn &&
+        (linkedTurn.signal.aborted ||
+          !isLinkedWebSession(session) ||
+          session.importOrigin?.sourceId !== linkedTurn.sourceId))
+    )
+      return { ok: false };
     const updated =
       session.mode === 'code' && session.project
         ? await this.deps.store.addContextDirectory(sessionId, directory, expectedScope)
@@ -11612,6 +11711,9 @@ const BROWSER_GUIDANCE: readonly string[] = [
   'browser_evaluate runs JavaScript in the page with its cookies, for reading state or calling',
   'the app API as the signed-in user. Do not interact through it: scroll, click and type with',
   'browser_scroll, browser_click and browser_type, using refs from the snapshot.',
+  'To upload a file the user asked to share, use browser_upload with a file input ref and paths in shared folders.',
+  'Run navigation, file selection and form submission in separate tool rounds, in that order.',
+  'Use the fresh snapshot from each step. Submit only if the site still requires it, then verify the receipt.',
   'The browser has tabs, and every browser tool acts on the active one. browser_tabs lists, opens,',
   'selects and closes them; browser_navigate with new_tab opens a page beside the current one.',
   'A link that opens a new tab opens it in the background and the step result says which tab;',

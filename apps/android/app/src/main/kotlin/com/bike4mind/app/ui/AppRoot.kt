@@ -252,7 +252,7 @@ fun AppRoot(
             }
             openArtifacts -> ScreenScope(key = Screen.Artifacts(graph)) {
                 BackHandler { openArtifacts = false }
-                ArtifactListScreen(graph = graph, onBack = { openArtifacts = false })
+                ArtifactListRoute(graph = graph, onBack = { openArtifacts = false })
             }
             openLakes != null -> ScreenScope(key = Screen.Lakes(graph)) {
                 val closeLakes = {
@@ -260,7 +260,7 @@ fun AppRoot(
                     graph.discardLakeTempFiles()
                 }
                 BackHandler(onBack = closeLakes)
-                LakeListScreen(
+                LakeListRoute(
                     graph = graph,
                     openLakeId = openLakes?.takeIf { it != LAKE_LIST },
                     onOpenLake = { openLakes = it ?: LAKE_LIST },

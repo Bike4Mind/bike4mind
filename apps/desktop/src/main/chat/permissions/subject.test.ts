@@ -27,6 +27,16 @@ function shellPrompt(
 }
 
 describe('permissionSubject', () => {
+  it('honors restrictions on reading files selected for browser upload', () => {
+    const subject = permissionSubject({ name: 'browser_upload', input: { paths: ['report.txt'] } }, undefined, place);
+    expect(subject.paths).toEqual(['/work/project/report.txt']);
+    const verdict = (list: 'allow' | 'ask' | 'deny') =>
+      new PermissionRuleSet([compileFor(list, 'Read(//work/project/report.txt)')]).evaluate(subject).decision;
+    expect(verdict('deny')).toBe('deny');
+    expect(verdict('ask')).toBe('ask');
+    expect(verdict('allow')).toBeNull();
+  });
+
   it('lets an ask rule match a part of a script the scan could not read, and no allow rule cover it', () => {
     const script = 'cd x && git push origin main';
     const subject = permissionSubject({ name: 'bash_execute', input: { command: script } }, undefined, place);

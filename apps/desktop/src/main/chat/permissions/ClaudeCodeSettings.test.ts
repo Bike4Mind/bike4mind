@@ -2,8 +2,9 @@ import { watch, unwatchFile } from 'node:fs';
 import { mkdir, mkdtemp, rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fakeFsWatch } from '../../../../test-utils/fakeFsWatch';
+import { requireOutsideSandbox } from '../../../../vitest.sandboxGuard';
 import { ClaudeCodeSettings } from './ClaudeCodeSettings';
 
 vi.mock('node:fs', async importOriginal => {
@@ -15,6 +16,7 @@ vi.mock('node:fs', async importOriginal => {
 });
 
 describe('ClaudeCodeSettings failure and replacement handling', () => {
+  beforeAll(requireOutsideSandbox);
   let home: string;
   let settings: ClaudeCodeSettings;
   const warn = vi.fn<(message: string) => void>();

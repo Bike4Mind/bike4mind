@@ -39,6 +39,7 @@ on:
           - Prompts
           - Referrals
           - Search
+          - Share
           - Signup
           - Skills
           - Static Asset
@@ -123,6 +124,7 @@ jobs:
             "Profile")          ARGS="--project=profile" ;;
             "Tavern")           ARGS="--project=tavern" ;;
             "Search")           ARGS="--project=search" ;;
+            "Share")            ARGS="--project=share" ;;
             "Data Lake")        ARGS="--project=data-lake" ;;
             "Skills")           ARGS="--project=skills" ;;
             "Credits")          ARGS="--project=credits" ;;

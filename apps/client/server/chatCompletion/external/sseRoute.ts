@@ -18,7 +18,6 @@ import {
   BadRequestError,
   HTTPError,
   REQUEST_ID_HEADER,
-  TooManyRequestsError,
   UnauthorizedError,
   UnprocessableEntityError,
   buildMetaEvent,
@@ -491,7 +490,7 @@ export function registerExternalRoutes(app: Express, track: (p: Promise<void>) =
       }
 
       // After the response so a slow analytics write cannot delay it.
-      if (userId && body && !(error instanceof TooManyRequestsError)) {
+      if (userId && body && !(error instanceof HTTPError && error.statusCode === 429)) {
         await logCompletionAnalytics({
           type: 'failure',
           requestId,

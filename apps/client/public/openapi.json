@@ -4393,6 +4393,53 @@
               "type": {
                 "type": "string",
                 "enum": [
+                  "desktop_directory"
+                ]
+              },
+              "quest_id": {
+                "type": "string"
+              },
+              "call_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "input": {
+                "type": "object",
+                "properties": {
+                  "path": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 1024
+                  },
+                  "reason": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 500
+                  }
+                },
+                "required": [
+                  "path",
+                  "reason"
+                ]
+              },
+              "expires_at": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "type",
+              "quest_id",
+              "call_id",
+              "input",
+              "expires_at"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
                   "error"
                 ]
               },
@@ -4673,6 +4720,13 @@
               true
             ],
             "description": "The sending desktop can handle approved local shell calls."
+          },
+          "desktop_directory": {
+            "type": "boolean",
+            "enum": [
+              true
+            ],
+            "description": "The sending desktop can show folder access requests."
           }
         },
         "required": [

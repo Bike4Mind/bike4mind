@@ -10,6 +10,7 @@ import { createHash, randomBytes, timingSafeEqual } from 'crypto';
 import {
   MCP_CONNECTOR_ACCESS_TOKEN_TTL_SECONDS,
   MCP_CONNECTOR_TOKEN_PREFIX,
+  type ApiKeyExposureCeiling,
   type IUserDocument,
 } from '@bike4mind/common';
 import { isTokenVersionCurrent } from '@bike4mind/auth/tokens';
@@ -57,6 +58,8 @@ export type ConnectorGrant = {
   familyId: string;
   grantId: string;
   grantCreatedAt?: Date;
+  /** The ceiling the user picked at consent; a grant from before consent stored one is private. */
+  exposureCeiling: ApiKeyExposureCeiling;
 };
 
 export type ConnectorTokenRefusal = 'malformed' | 'unknown' | 'expired' | 'revoked';
@@ -108,6 +111,7 @@ export async function resolveConnectorAccessToken(token: string): Promise<Connec
       familyId: family.familyId,
       grantId: grant.id,
       grantCreatedAt: grant.createdAt,
+      exposureCeiling: grant.exposureCeiling ?? 'private',
     },
   };
 }
