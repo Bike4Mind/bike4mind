@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from '
 import { createServer, type Server } from 'node:net';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { NIX_DAEMON_SOCKETS, nixDaemonAccess, type NixDaemonAccess } from './nixTrust';
 import { buildProfile, sandboxAvailable, sandboxCommand } from './sandbox';
 
@@ -12,9 +12,12 @@ vi.mock('./nixTrust', async importOriginal => ({
   nixDaemonAccess: vi.fn(),
 }));
 
-const access: NixDaemonAccess = { sockets: NIX_DAEMON_SOCKETS, cacheDirectory: '/Users/someone/.cache/nix' };
+const access: NixDaemonAccess = {
+  sockets: NIX_DAEMON_SOCKETS,
+  cacheDirectory: '/Users/someone/Library/Caches/bike4mind-desktop/nix',
+};
 
-describe('the profile for a user who is not a Nix trusted user', () => {
+describe('the profile when the daemon says this user is not trusted', () => {
   const profile = buildProfile(['/Users/someone/code'], [], undefined, undefined, access);
 
   it('lets a command connect to the daemon socket by exactly its link path and its real path', () => {
@@ -33,10 +36,12 @@ describe('the profile for a user who is not a Nix trusted user', () => {
   });
 
   it('allows writing only the Nix cache folder, before the blanket guard denials', () => {
-    const allow = profile.indexOf('(allow file-write* (subpath "/Users/someone/.cache/nix"))');
+    const allow = profile.indexOf(
+      '(allow file-write* (subpath "/Users/someone/Library/Caches/bike4mind-desktop/nix"))'
+    );
     expect(allow).toBeGreaterThan(profile.indexOf('(deny file-write*)'));
     expect(allow).toBeLessThan(profile.indexOf('(deny network*)'));
-    expect(profile).not.toContain('(subpath "/Users/someone/.cache"))');
+    expect(profile).not.toContain('(subpath "/Users/someone/Library/Caches"))');
   });
 });
 
@@ -49,32 +54,52 @@ describe('the profile for a trusted user, or when Nix cannot be checked', () => 
 });
 
 describe.skipIf(!sandboxAvailable())('the profile sandboxCommand writes', () => {
-  async function profileFor(result: NixDaemonAccess | null, nixDaemon: boolean): Promise<string> {
+  beforeEach(() => {
+    vi.mocked(nixDaemonAccess).mockClear();
+  });
+
+  async function launchFor(result: NixDaemonAccess | null, nixDaemon: boolean) {
     vi.mocked(nixDaemonAccess).mockResolvedValue(result);
     const launch = await sandboxCommand('true', ['/Users/someone/code'], [], undefined, nixDaemon);
     try {
-      return readFileSync(launch.args[1], 'utf8');
+      return { profile: readFileSync(launch.args[1], 'utf8'), env: launch.env };
     } finally {
       await launch.cleanup();
     }
   }
+  const profileFor = async (result: NixDaemonAccess | null, nixDaemon: boolean) =>
+    (await launchFor(result, nixDaemon)).profile;
+
+  it('points NIX_CACHE_HOME at the granted folder, and asks the daemon for each call', async () => {
+    const first = await launchFor(access, true);
+    expect(first.env).toEqual({ NIX_CACHE_HOME: access.cacheDirectory });
+    expect(nixDaemonAccess).toHaveBeenCalledTimes(1);
+    await launchFor(access, true);
+    expect(nixDaemonAccess).toHaveBeenCalledTimes(2);
+  });
+
+  it('neither asks the daemon nor sets NIX_CACHE_HOME for a call not marked as a nix call', async () => {
+    const other = await launchFor(access, false);
+    expect(other.env).toBeUndefined();
+    expect(nixDaemonAccess).not.toHaveBeenCalled();
+  });
 
   it('carries the Nix socket and cache folder for a nix shell|develop|run call by a user who is not trusted', async () => {
     const profile = await profileFor(access, true);
     expect(profile).toContain('(literal "/nix/var/nix/daemon-socket/socket")');
-    expect(profile).toContain('(subpath "/Users/someone/.cache/nix")');
+    expect(profile).toContain('(subpath "/Users/someone/Library/Caches/bike4mind-desktop/nix")');
   });
 
   it('carries neither for any other call, even by a user who is not trusted', async () => {
     const profile = await profileFor(access, false);
     expect(profile).not.toContain('/nix/var');
-    expect(profile).not.toContain('.cache/nix');
+    expect(profile).not.toContain('bike4mind-desktop/nix');
   });
 
   it('carries neither for a trusted user or when Nix cannot be checked', async () => {
     const profile = await profileFor(null, true);
     expect(profile).not.toContain('/nix/var');
-    expect(profile).not.toContain('.cache/nix');
+    expect(profile).not.toContain('bike4mind-desktop/nix');
   });
 });
 
