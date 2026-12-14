@@ -467,7 +467,10 @@ export const publishLiveArtifact = defineTool({
       name: 'publish_artifact',
       inputSchema: {
         artifactId: artifactIdSchema.describe('The artifact id'),
-        visibility: z.enum(['public', 'private']).optional().describe("Who can open the link; default 'private'"),
+        visibility: z
+          .enum(['public', 'private'])
+          .optional()
+          .describe("Who can open the link. Omit to keep an existing page's visibility; a first publish is private."),
         title: settingsInput.title.describe("Page title; defaults to the artifact's title"),
       },
       mapArgs: ({ artifactId, visibility, title }) => ({ artifact_id: artifactId, visibility, title }),
