@@ -572,6 +572,12 @@ const BRANCHES = new Set([
 /** Nodes whose body can run more than once, or later than where the scan reads it. */
 const REPEATS = new Set(['while_statement', 'for_statement', 'c_style_for_statement', 'function_definition']);
 
+/** Whether `node` sits in a repeated body, where a folder change from one pass moves the next pass's git. */
+function insideRepeat(node: Node): boolean {
+  for (let at = node.parent; at; at = at.parent) if (REPEATS.has(at.type)) return true;
+  return false;
+}
+
 const HARMLESS_REDIRECT_TARGETS = new Set(['/dev/null', '/dev/stdin', '/dev/stdout', '/dev/stderr', '/dev/tty']);
 
 /** Devices an operand may name without reaching a folder outside the project (`cat /dev/null`, `head /dev/urandom`). */
@@ -10091,8 +10097,10 @@ export async function scanShell(
           : {}),
         ...(trailing ? { unread: true as const } : {}),
         ...(() => {
-          // A backgrounded cd already moved `state.cwd`, but the shell runs this part in the folder it started in.
-          if (name !== 'git' || wrapperWords.length > 0 || assignments.length > 0 || backgrounded) return {};
+          // A backgrounded cd already moved `state.cwd`, but the shell runs this part in the folder it started in; a
+          // repeated body may change folder after this part, which the next pass then runs in.
+          if (name !== 'git' || wrapperWords.length > 0 || assignments.length > 0 || backgrounded || insideRepeat(node))
+            return {};
           const calls = gitCalls(wrappedRest, scope());
           const folder = calls.length === 1 ? gitFolder(calls[0] as GitWord[]) : null;
           return folder === null ? {} : { gitFolder: folder };

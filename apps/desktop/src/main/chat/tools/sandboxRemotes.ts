@@ -49,7 +49,8 @@ export async function gitRemoteUrlsFor(
       if (urls && urls.every(url => urlOnAllowlist(allowlist, url))) resolved.set(entry, urls);
     }
     if (parsed.program === 'git') {
-      if (!INERT_GIT.has(sub)) remoteMayChange = branchMayChange = true;
+      const inert = INERT_GIT.has(sub) && !(sub === 'stash' && parsed.args.includes('branch'));
+      if (!inert) remoteMayChange = branchMayChange = true;
     } else if (!INERT_PROGRAMS.has(parsed.program)) {
       remoteMayChange = branchMayChange = true;
     }

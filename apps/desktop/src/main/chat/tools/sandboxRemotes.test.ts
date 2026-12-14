@@ -209,4 +209,21 @@ describe('git remote names resolved for the proxy route', () => {
     expect((await classify('git fetch', folder)).need).toBe('not-proxyable');
     expect((await classify('git fetch up', folder)).need).toBe('proxyable');
   });
+
+  it('gives no folder to a git part in a repeated body that may change folder', async () => {
+    for (const command of [
+      'while true; do git fetch origin; cd nsub; done',
+      'while true; do git pull; cd nsub; done',
+      'while true; do git fetch; cd nsub; done',
+      'until false; do git fetch origin; cd nsub; done',
+      'for i in 1 2; do git fetch origin; cd nsub; done',
+    ]) {
+      expect((await classify(command, app())).need, command).toBe('not-proxyable');
+    }
+  });
+
+  it('treats git stash branch as a branch change', async () => {
+    expect((await classify('git stash list && git fetch', app())).need).toBe('proxyable');
+    expect((await classify('git stash branch other2 && git fetch', app())).need).toBe('not-proxyable');
+  });
 });
