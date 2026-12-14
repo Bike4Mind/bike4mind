@@ -29,7 +29,7 @@ describe('FEATURE_PATH_PREFIXES', () => {
   it('is derived from the registry, not hardcoded', () => {
     const expected = new Set(
       VIEW_REGISTRY.filter(v => v.navigationType === 'route' && v.target.startsWith('/') && v.target !== '/').map(
-        v => `/${v.target.split('/')[1]}`
+        v => `/${v.target.split(/[/?]/)[1]}`
       )
     );
     expect(new Set(FEATURE_PATH_PREFIXES)).toEqual(expected);
@@ -660,6 +660,13 @@ describe('contributed workspace views', () => {
         if (view.navigationType === 'route') expect(isNavigableFeaturePath(view.target)).toBe(true);
       }
     });
+  });
+
+  it('points the profile API keys and security views at their tab URLs', () => {
+    expect(getViewById('global.profile_api_keys')?.target).toBe('/profile?tab=api-keys');
+    expect(getViewById('global.profile_security')?.target).toBe('/profile?tab=security');
+    expect(FEATURE_PATH_PREFIXES).toContain('/profile');
+    expect(FEATURE_PATH_PREFIXES.some(prefix => prefix.includes('?'))).toBe(false);
   });
 
   it('uses a view every deployment has as the summary example', () => {

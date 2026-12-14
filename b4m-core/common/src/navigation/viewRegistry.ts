@@ -1280,7 +1280,7 @@ export const VIEW_REGISTRY: NavigableView[] = [
     label: 'Security Settings',
     description: 'MFA, password, and security settings for your account',
     navigationType: 'route',
-    target: '/profile/security',
+    target: '/profile?tab=security',
     keywords: ['security', 'MFA', 'password', 'two-factor', '2FA'],
   },
   {
@@ -1289,7 +1289,7 @@ export const VIEW_REGISTRY: NavigableView[] = [
     label: 'API Keys',
     description: 'Manage your personal API keys for integrations',
     navigationType: 'route',
-    target: '/profile/api-keys',
+    target: '/profile?tab=api-keys',
     keywords: ['API keys', 'tokens', 'integrations', 'developer'],
   },
   {
@@ -1590,14 +1590,14 @@ export function getAdminViewSummaryForLLM(): string {
  * the main chat page (`/`) since it isn't a "feature page" for navigation
  * suggestions, and tab/action views since they don't have their own path.
  *
- * `/profile/security` and `/profile/api-keys` both collapse to `/profile`.
+ * `/profile?tab=security` and `/profile?tab=api-keys` both collapse to `/profile`.
  */
 const featurePathPrefixesOf = (views: Iterable<NavigableView>): string[] =>
   Array.from(
     new Set(
       [...views]
         .filter(v => v.navigationType === 'route' && v.target.startsWith('/') && v.target !== '/')
-        .map(v => `/${v.target.split('/')[1]}`)
+        .map(v => `/${v.target.split(/[/?]/)[1]}`)
     )
   );
 
