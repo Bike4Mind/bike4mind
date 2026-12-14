@@ -15,6 +15,7 @@ import {
 } from '../../schemas/projectSharingPublic';
 import { PaginationQuerySchema } from '../../schemas/pagination';
 import { ApiErrorSchema, ScopeForbiddenErrorSchema } from '../../schemas/chat';
+import { ExposureCeilingForbiddenSchema, INVITE_EXPOSURE_403_NOTE } from './skillExposureResponses';
 
 /**
  * Who a project is shared with and the system prompts its chats use, as `/api/v1` twins of the SPA
@@ -146,8 +147,10 @@ export const createProjectInviteContract = defineEndpoint({
       schema: ApiErrorSchema,
     },
     403: {
-      description: "The API key lacks `projects:write`, or the caller's account may not send invitations right now.",
-      schema: ScopeForbiddenErrorSchema,
+      description:
+        "The API key lacks `projects:write`, or the caller's account may not send invitations right now." +
+        INVITE_EXPOSURE_403_NOTE,
+      schema: ExposureCeilingForbiddenSchema,
     },
     404: { description: NOT_SHAREABLE_404, schema: ApiErrorSchema },
     422: { description: 'Request body failed validation.', schema: ApiErrorSchema },

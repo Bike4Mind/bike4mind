@@ -3,6 +3,7 @@ import { artifactService } from '@bike4mind/services';
 import { artifactRepository, artifactContentRepository, artifactVersionRepository } from '@bike4mind/database';
 import { asyncHandler } from '@server/middlewares/asyncHandler';
 import { baseApi } from '@server/middlewares/baseApi';
+import { artifactShareAudience, enforceExposureCeiling, requestExposureCeiling } from '@server/sharing/exposureCeiling';
 import { ApiKeyScope } from '@bike4mind/common';
 import { assertApiKeyScope } from '@bike4mind/server-utils/middlewares/apiKeyScopeGate';
 import { BadRequestError } from '@bike4mind/server-utils/utils/errors';
@@ -110,6 +111,11 @@ const handler = baseApi({ requiredScopes: [ApiKeyScope.READ_NOTEBOOKS, ApiKeySco
       }
 
       const validatedData = UpdateArtifactSchema.parse(req.body);
+      await enforceExposureCeiling(
+        requestExposureCeiling(req),
+        'Sharing this artifact',
+        artifactShareAudience(userId, validatedData)
+      );
 
       const result = await artifactService.update(userId, { id: artifactId, ...validatedData }, { db: ARTIFACT_DB });
 

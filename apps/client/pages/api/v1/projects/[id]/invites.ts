@@ -19,6 +19,7 @@ import { nextRouteForContract } from '@server/middlewares/defineNextRoute';
 import { dispatchByMethod } from '@server/middlewares/dispatchByMethod';
 import { perUserRateLimit } from '@server/middlewares/perUserRateLimit';
 import { createProjectInvite } from '@server/projects/projectSharingMutations';
+import { enforceExposureCeiling, inviteAudience, requestExposureCeiling } from '@server/sharing/exposureCeiling';
 import { toPublicProjectInvite } from '@server/projects/toPublicProjectInvite';
 import { decodeCursor, encodeCursor } from '@server/utils/cursorPagination';
 import { isValidObjectId } from '@bike4mind/server-utils/utils/objectId';
@@ -58,6 +59,11 @@ const createRoute = nextRouteForContract(createProjectInviteContract, {
   rateLimit: perUserRateLimit('POST /api/v1/projects/[id]/invites'),
 }).post(async (req, res) => {
   await assertOutboundActionAllowed(req.user, req);
+  await enforceExposureCeiling(
+    requestExposureCeiling(req),
+    'Inviting people to this project',
+    inviteAudience(req.validated.recipients)
+  );
   const { permissions, recipients, description, expires_at: expiresAt } = req.validated;
   if (expiresAt !== undefined && new Date(expiresAt) <= new Date()) {
     throw new UnprocessableEntityError('expires_at must be in the future');
