@@ -1,5 +1,11 @@
 # @bike4mind/sdk
 
+## 7.6.1
+
+### Patch Changes
+
+- [#10323](https://github.com/Bike4Mind/bike4mind/pull/10323) [`07c0afe`](https://github.com/Bike4Mind/bike4mind/commit/07c0afeae14525753a7ebe8232f00b155871df53) Thanks [@vinchi777](https://github.com/vinchi777)! - request folder access in synced chats
+
 ## 7.6.0
 
 ### Minor Changes

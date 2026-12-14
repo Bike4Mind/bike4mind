@@ -1,5 +1,11 @@
 # @bike4mind/cli
 
+## 5.6.0
+
+### Minor Changes
+
+- [#10304](https://github.com/Bike4Mind/bike4mind/pull/10304) [`68f9e2a`](https://github.com/Bike4Mind/bike4mind/commit/68f9e2a7c33f0e64e13c0ba1b81a094f4b8a2932) Thanks [@onoya](https://github.com/onoya)! - model servers over SSH verify host keys like Remote Connections
+
 ## 5.5.2
 
 ### Patch Changes
