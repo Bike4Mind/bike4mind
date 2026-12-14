@@ -8,6 +8,9 @@ import {
   sandboxFailureNote,
   isHarmlessDenial,
   nestingReason,
+  nixDaemonCall,
+  rememberNixDaemonCall,
+  takeNixDaemonCall,
   sandboxPlanFor,
   takeSandboxPlan,
 } from './sandboxRouting';
@@ -193,6 +196,48 @@ describe('nestingReason', () => {
     expect(nestingReason(scanOf('ls', 'git status'))).toBeNull();
     expect(nestingReason(scanOf('$PROGRAM build', '"$X" run'))).toBeNull();
     expect(nestingReason(scanOf())).toBeNull();
+  });
+});
+
+describe('nixDaemonCall', () => {
+  it.each([
+    'nix shell nixpkgs#hello -c hello',
+    "nix shell nixpkgs#hello -c sh -c 'echo sandbox=$B4M_DESKTOP_SANDBOX; hello'",
+    'nix develop -c true',
+    'nix run nixpkgs#hello',
+    'cd flake-project && nix develop -c make',
+    'env FOO=1 nix shell nixpkgs#hello -c hello',
+  ])('finds the daemon call in %s', command => {
+    expect(nixDaemonCall(scanOf(command.split(/ && /)))).toBe(true);
+  });
+
+  it.each([
+    'bash ./scripts/build.sh',
+    "echo 'nix shell nixpkgs#hello'",
+    'nix build .#default',
+    'nix flake check',
+    'nix store ping',
+    'nix-shell -p hello',
+    'ls',
+  ])('leaves %s without the daemon', command => {
+    expect(nixDaemonCall(scanOf([command]))).toBe(false);
+  });
+
+  it('never grants a call the scan could not read in full', () => {
+    expect(nixDaemonCall(scanOf(['nix shell nixpkgs#hello -c hello'], { unread: true }))).toBe(false);
+    expect(nixDaemonCall(scanOf(['nix shell nixpkgs#hello -c hello'], { unreadCode: true }))).toBe(false);
+  });
+
+  it('is read once for the run its approval marked, and cleared when the plan is recorded again', () => {
+    const key = { tool: 'bash_execute', cwd: '/work', command: 'nix develop -c true', callId: 'nix-1' };
+    expect(takeNixDaemonCall(key)).toBe(false);
+    rememberNixDaemonCall(key);
+    expect(takeNixDaemonCall(key)).toBe(true);
+    expect(takeNixDaemonCall(key)).toBe(false);
+
+    rememberNixDaemonCall(key);
+    rememberSandboxPlan(key, 'none');
+    expect(takeNixDaemonCall(key)).toBe(false);
   });
 });
 
