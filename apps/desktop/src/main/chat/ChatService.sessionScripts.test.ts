@@ -364,7 +364,7 @@ describe('ChatService running a script written in the same session', () => {
         'ask'
       );
       const asked = await awaitCall('bash_execute', 'awaiting-approval');
-      expect(asked.approvalDetail).toContain('.git or .husky folder was changed in this session');
+      expect(asked.approvalDetail).toContain('whose hooks were changed in this session');
       approvals.resolve(asked.approvalId!, { decision: 'once' });
       await settled('bash_execute', 2);
 
@@ -373,7 +373,7 @@ describe('ChatService running a script written in the same session', () => {
       streams[next].write(toolTurn('again', 'bash_execute', { command: 'git status', cwd: root }));
       streams[next].write(frame('[DONE]'));
       const again = await awaitCall('bash_execute', 'awaiting-approval');
-      expect(again.approvalDetail).not.toContain('.git or .husky folder');
+      expect(again.approvalDetail).not.toContain('hooks were changed');
     });
 
     it('runs a plain git commit unasked when nothing under .git was written', async () => {

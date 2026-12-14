@@ -878,6 +878,16 @@ export function containsUnreadWrites(plan: SandboxPlan): boolean {
   }
 }
 
+/**
+ * Whether a call run under `plan` is limited in what code it runs can reach: only `full` holds it to the project
+ * folders without the network and the user's logins. Unlike `containsUnreadWrites`, `guard` does not count: it
+ * refuses writes to protected places, not network use. git that runs hooks this session wrote asks outside it
+ * (shellTools.ts `git-hooks-changed`).
+ */
+export function containsSessionHooks(plan: SandboxPlan): boolean {
+  return plan === 'full';
+}
+
 /** True when this session's commands may run under the sandbox at all: the setting is on and this machine has it. */
 export function sandboxOffered(context: Pick<ToolContext, 'shellSandbox'>, cwd: string): boolean {
   return context.shellSandbox === true && sandboxAvailable() && wslLocation(cwd) === null;

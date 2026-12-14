@@ -972,6 +972,44 @@ export async function gitDirectories(directory: string): Promise<string[] | null
   return lines(plain.stdout).map(line => resolve(directory, line));
 }
 
+/**
+ * `core.hooksPath` from the repository's worktree and local config, includes followed: undefined when neither sets it,
+ * null when git could not say. Read by scope because every query sets its own `core.hooksPath` on the command line.
+ */
+async function localHooksPath(directory: string): Promise<string | null | undefined> {
+  for (const scope of ['--worktree', '--local']) {
+    const result = await gitRun(directory, ['config', scope, '--includes', '--type=path', '--get', 'core.hookspath']);
+    if (result === null) return null;
+    if (result.code === 0) return result.stdout.split(/\r?\n/)[0] ?? '';
+    // 1 is unset; anything else (128 outside a repository) is an answer git did not give.
+    if (result.code !== 1) return null;
+  }
+  return undefined;
+}
+
+/**
+ * The folder git runs hooks from in `directory`, as a host path: `core.hooksPath` from the repository's own config (a
+ * relative one is from the work tree root), else `hooks` in the common git dir. Null outside a repository or when git
+ * could not say.
+ */
+export async function gitHooksFolder(directory: string): Promise<string | null> {
+  const location = wslLocation(directory);
+  // Linux git answers with Linux paths.
+  const host = (path: string): string => (location && path.startsWith('/') ? wslUncPath(location, path) : path);
+  const configured = await localHooksPath(directory);
+  if (configured === null || configured === '') return null;
+  const directories = await gitDirectories(directory);
+  const commonDir = directories?.at(-1);
+  if (commonDir === undefined) return null;
+  if (configured === undefined) return join(host(commonDir), 'hooks');
+  if (isAbsolute(configured) || (location && configured.startsWith('/'))) return host(configured);
+  const top = await gitRun(directory, ['rev-parse', '--show-toplevel']);
+  if (top === null) return null;
+  // A bare repository has no work tree; its hooks run from the git dir.
+  const from = top.code === 0 ? top.stdout.split(/\r?\n/)[0] : directories?.[0];
+  return from ? join(host(from), configured) : null;
+}
+
 /** Whether `program` is in one of `entries`, folders a script put on PATH, as host paths. */
 export async function pathHolds(entries: readonly string[], program: string): Promise<boolean> {
   return (

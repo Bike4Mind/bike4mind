@@ -2,13 +2,13 @@ import type { ApprovalReasonCode } from './approvalReasons';
 
 /**
  * What Approve for me does for each approval reason code. Full access follows the
- * same table except for three `asks` codes that run there: `sandbox-escape`, `signed-in-site` and `loop` (the
- * repeat-call guard), since Full access runs every call the floor, an ask rule and an irreversible step
+ * same table except for four `asks` codes that run there: `sandbox-escape`, `signed-in-site`, `loop` (the
+ * repeat-call guard) and `git-hooks-changed`, since Full access runs every call the floor, an ask rule and an irreversible step
  * leave alone (MODE_TABLE in decide.ts):
  * - `critical`: the hard floor (`FLOOR_CODES` in hardFloor.ts); asks every time.
  * - `asks`: the user's ask rule, the repeat-call guard, a run outside the sandbox, a command that may write and is not
- *   fully read with no profile containing it (`unread-write`, asked in every mode), and tools whose card is the
- *   interaction itself.
+ *   fully read with no profile containing it (`unread-write`, asked in every mode), git run outside the full sandbox
+ *   over hooks this session wrote (`git-hooks-changed`), and tools whose card is the interaction itself.
  * - `refuses`: a command refused outright.
  * - `runs`: every other code; the call runs immediately.
  *
@@ -24,7 +24,7 @@ export const CRITICALITY: Readonly<Record<ApprovalReasonCode, Criticality>> = {
   outbound: 'runs',
   'recursive-delete': 'runs', // outside the project it is 'delete-outside-folders'
   'session-code': 'runs',
-  'git-hooks-changed': 'runs',
+  'git-hooks-changed': 'asks', // outside the full sandbox; inside it the reason is raised and runs
   'git-program': 'runs',
   'git-path-unplaced': 'runs',
   'git-signing': 'runs',

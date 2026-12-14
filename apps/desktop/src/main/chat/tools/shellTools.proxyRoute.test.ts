@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { mkdtemp, realpath, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -16,6 +16,7 @@ import {
   type SandboxNetworkReport,
 } from './sandboxNetwork';
 import type { SandboxNetworkLogEntry } from './sandboxProxy';
+import { forgetSessionWrites, recordSessionWrite } from './sessionScripts';
 import { bashExecute, INSTALL_RAN_TWICE_NOTE, shellApproval } from './shellTools';
 import type { ToolContext } from './types';
 
@@ -689,6 +690,28 @@ describe.skipIf(process.platform === 'win32')('bash_execute on the sandbox proxy
 
       expect(prompt.sandboxRoute).toBe('proxy');
       expect(network.githubAsked).toHaveBeenCalled();
+    });
+
+    describe('in a repository whose hooks this session wrote', () => {
+      const sessionId = 'proxy-route-session-hooks';
+      beforeAll(async () => {
+        await mkdir(join(root, '.husky'), { recursive: true });
+        await writeFile(join(root, '.husky', 'pre-push'), '#!/bin/sh\nexit 0\n');
+        await recordSessionWrite({ sessionId } as ToolContext, join(root, '.husky', 'pre-push'));
+      });
+      afterAll(() => forgetSessionWrites(sessionId));
+
+      it.each(['gh pr checkout 1', 'git fetch https://github.com/o/r.git'])(
+        'gives no login to %s, which keeps the route it has without one',
+        async command => {
+          const on = await shellApproval('bash_execute', { command }, contextFor({ sessionId }));
+          expect(network.githubAsked).not.toHaveBeenCalled();
+          expect(on.reasonCodes).toContain('git-hooks-changed');
+          network.setGithub(false);
+          const off = await shellApproval('bash_execute', { command }, contextFor({ sessionId }));
+          expect(on).toEqual(off);
+        }
+      );
     });
 
     it('gives the login to gh run by name beside cd', async () => {

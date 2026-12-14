@@ -33,6 +33,7 @@ const AUTO_STOP_EFFECTS: Partial<Record<ApprovalReasonCode, Effect>> = {
   'git-program': 'foreign-code',
   'signed-in-site': 'identity',
   'git-path-unplaced': 'foreign-code',
+  'git-hooks-changed': 'session-hooks',
 };
 
 /** The effect a reason code stands for, given the modes the tool says it stops; null for card context. */
@@ -187,6 +188,7 @@ const STOPS_FULL: ReadonlySet<Effect> = new Set([
 const STOPS_AUTO: ReadonlySet<Effect> = new Set([
   ...STOPS_FULL,
   'identity',
+  'session-hooks',
   'write-outside',
   'secret-read',
   'remote-write',

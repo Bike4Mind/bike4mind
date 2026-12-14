@@ -55,6 +55,7 @@ import { commandShape, SHAPE_PLACEHOLDER } from './commandShape';
 import { impliedPushBranch } from './ownRepository';
 import {
   agentCliOnly,
+  containsSessionHooks,
   containsUnreadWrites,
   gitUnread,
   githubLoginAllowed,
@@ -809,6 +810,9 @@ export async function shellApproval(
   // Contained or asked: a call that may write through code or to a target the scan did not read runs under a profile
   // that contains its writes, or every mode asks. Decided on the plan the launch uses, including the one above.
   const unreadWrite = !scan.readOnly && scanWritesUnread(scan) && !containsUnreadWrites(launchPlan);
+  // Hooks this session wrote are code it wrote; outside the full profile git runs them with the network and logins.
+  const sessionHooks = !!script && script.hooks.length > 0;
+  const sessionHooksOutside = sessionHooks && !containsSessionHooks(launchPlan);
   // Only a foreground run can fall back to its plan when the proxy route fails, so bash_background stays outside.
   // Calls that would only fail inside and run twice keep today's route until a later step can serve them.
   const proxyCandidate = networkProxyable && tool === 'bash_execute';
@@ -835,6 +839,9 @@ export async function shellApproval(
     routable &&
     githubLoginUse(scan) !== 'none' &&
     githubLoginAllowed(scan, command) &&
+    // The login would reach hooks this session wrote, which git runs; an unchecked call may have some.
+    !sessionHooks &&
+    !scriptCheckFailed &&
     proxyDeferral(scan, context.roots, { github: true, installs }) === null &&
     (await context.sandboxNetwork?.githubCredentials?.(context.roots).catch(() => false)) === true;
   const proxyDeferred = proxyCandidate ? proxyDeferral(scan, context.roots, { github: githubLogin, installs }) : null;
@@ -927,14 +934,22 @@ export async function shellApproval(
           ),
         ]
       : []),
-    ...(script && script.hooks.length > 0
+    ...(sessionHooksOutside
       ? [
           shellReason(
             'git-hooks-changed',
-            'Runs git in a repository whose .git or .husky folder was changed in this session.'
+            'Runs git outside the sandbox in a repository whose hooks were changed in this session.',
+            { auto: true }
           ),
         ]
-      : []),
+      : sessionHooks
+        ? [
+            shellReason(
+              'git-hooks-changed',
+              'Runs git in a repository whose .git or .husky folder was changed in this session.'
+            ),
+          ]
+        : []),
     ...(signingRisk
       ? [
           shellReason(

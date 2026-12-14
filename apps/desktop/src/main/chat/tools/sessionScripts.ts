@@ -21,7 +21,7 @@ import {
   words,
   wrapperEffects,
 } from './shellScan';
-import { repositoryRoot } from './shellWrites';
+import { gitHooksFolder, repositoryRoot } from './shellWrites';
 import type { ToolContext } from './types';
 
 const MAX_FILES_PER_SESSION = 200;
@@ -35,6 +35,11 @@ interface SessionWrites {
   trees: Map<string, number>;
   /** Repositories whose `.git` or `.husky` folder was written, so git there can run new hooks. */
   hooks: Map<string, number>;
+  /**
+   * Repositories -> the newest write in their hooks folder that an approved git run has already seen, so a write
+   * matched through `core.hooksPath` (see `gitHooks`) asks once, like an entry of `hooks`, until written again.
+   */
+  hooksSeen: Map<string, number>;
   /** Some writes were forgotten, so any script run asks. */
   overflowed: boolean;
 }
@@ -44,6 +49,8 @@ export interface StoredSessionWrites {
   files: [string, number][];
   trees: [string, number][];
   hooks: [string, number][];
+  /** Absent in a record kept before it existed. */
+  hooksSeen?: [string, number][];
   overflowed: boolean;
 }
 
@@ -102,6 +109,7 @@ function fromStored(value: unknown): SessionWrites | null {
     files: new Map(files ?? []),
     trees: new Map(trees ?? []),
     hooks: new Map(hooks ?? []),
+    hooksSeen: new Map(entries(stored.hooksSeen ?? []) ?? []),
     overflowed: stored.overflowed === true || !files || !trees || !hooks,
   };
   for (const map of [record.files, record.trees, record.hooks])
@@ -132,7 +140,7 @@ async function sessionRecord(sessionId: string): Promise<SessionWrites | undefin
       try {
         return fromStored(await from.loadSessionWrites(sessionId));
       } catch {
-        return { files: new Map(), trees: new Map(), hooks: new Map(), overflowed: true };
+        return { files: new Map(), trees: new Map(), hooks: new Map(), hooksSeen: new Map(), overflowed: true };
       }
     }).finally(() => loading.delete(sessionId));
     loading.set(sessionId, pending);
@@ -149,6 +157,7 @@ function save(sessionId: string, record: SessionWrites): Promise<void> {
       files: [...record.files],
       trees: [...record.trees],
       hooks: [...record.hooks],
+      hooksSeen: [...record.hooksSeen],
       overflowed: record.overflowed,
     })
   ).catch(() => undefined);
@@ -164,6 +173,7 @@ async function recordWrite(context: ToolContext, target: string, kind: 'files' |
       files: new Map(),
       trees: new Map(),
       hooks: new Map(),
+      hooksSeen: new Map(),
       overflowed: evicted.has(id),
     }
   );
@@ -211,7 +221,8 @@ export function shellCommandRan(context: ToolContext): void {
   const record = bySession.get(pending.sessionId);
   if (!record) return;
   for (const [repository, generation] of pending.hooks) {
-    if (record.hooks.get(repository) === generation) record.hooks.delete(repository);
+    if ((record.hooks.get(repository) ?? Infinity) <= generation) record.hooks.delete(repository);
+    record.hooksSeen.set(repository, Math.max(record.hooksSeen.get(repository) ?? 0, generation));
   }
   void save(pending.sessionId, record);
 }
@@ -254,6 +265,24 @@ const PROJECT_FILES = new Map<string, readonly string[]>([
   ['just', ['justfile', 'Justfile', '.justfile']],
   ['task', ['Taskfile.yml', 'Taskfile.yaml']],
 ]);
+
+/** gh commands that run git in the local repository (or clone into a folder under the working one), so its hooks run. */
+const GH_LOCAL_GIT: ReadonlyMap<string, ReadonlySet<string>> = new Map([
+  ['pr', new Set(['checkout', 'create', 'merge'])],
+  ['repo', new Set(['sync', 'clone'])],
+  ['gist', new Set(['clone'])],
+]);
+
+/**
+ * Whether gh with `args` runs git locally; `repo fork` does only with `--clone`. An option value may sit before the
+ * subcommand (`gh pr -R o/r checkout 1`), so any later word counts, which can only add a match.
+ */
+function ghRunsLocalGit(args: readonly string[]): boolean {
+  const [group, ...rest] = args.filter(arg => !arg.startsWith('-'));
+  const commands = GH_LOCAL_GIT.get(group ?? '');
+  if (commands && rest.some(word => commands.has(word))) return true;
+  return group === 'repo' && rest.includes('fork') && args.some(arg => /^--clone(=(true|1))?$/.test(arg));
+}
 
 /** yarn's `--cwd`, which bashArity does not drop. */
 function cwdOptionValues(args: readonly string[]): string[] {
@@ -581,12 +610,37 @@ async function scanScripts(
       .map(child => child?.childForFieldName('destination')?.text ?? '');
   };
 
+  /** The newest session write in the hooks folder git uses from `physical`, by repository; null when none counts. */
+  const hooksFolderWrite = async (physical: string): Promise<[string, number] | null> => {
+    if (!record) return null;
+    const folder = await gitHooksFolder(physical);
+    if (folder === null) return null;
+    const physicalFolder = await hostPhysicalTarget(folder).catch(() => folder);
+    let newest = 0;
+    for (const [file, generation] of written) if (isWithin(physicalFolder, file)) newest = Math.max(newest, generation);
+    for (const [tree, generation] of trees) {
+      if (isWithin(physicalFolder, tree) || isWithin(tree, physicalFolder)) newest = Math.max(newest, generation);
+    }
+    const repository = await repositoryRoot(physical);
+    return newest > (record.hooksSeen.get(repository) ?? 0) ? [repository, newest] : null;
+  };
+
+  /**
+   * Repositories git run from `directories` would run hooks in that this session wrote: any write in the hooks folder
+   * git resolves there (`core.hooksPath` included), and, as a floor that holds when git cannot say, any write the
+   * session recorded under a `.git` or `.husky` folder (`recordWrite`).
+   */
   const gitHooks = async (directories: string[]): Promise<void> => {
+    const add = (repository: string, generation: number): void => {
+      hooks.set(repository, Math.max(hooks.get(repository) ?? 0, generation));
+    };
     for (const directory of directories) {
       const physical = await hostPhysicalTarget(directory).catch(() => directory);
       for (const [repository, generation] of record?.hooks ?? []) {
-        if (isWithin(repository, physical)) hooks.set(repository, generation);
+        if (isWithin(repository, physical)) add(repository, generation);
       }
+      const folderWrite = await hooksFolderWrite(physical);
+      if (folderWrite) add(...folderWrite);
     }
   };
 
@@ -646,6 +700,7 @@ async function scanScripts(
     }
     const name = programName(executable);
     if (name === 'git') await visitGit(words(node).map(wordValue).slice(start), from);
+    if (name === 'gh' && ghRunsLocalGit(args)) await gitHooks([from]);
     if (name === 'find') {
       for (const run of findActions(words(node).slice(start + 1)).runs) {
         const command = run.map(wordValue);

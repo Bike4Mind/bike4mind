@@ -28,6 +28,7 @@ export const EFFECTS = [
   'guarded',
   'unverifiable',
   'unread-write',
+  'session-hooks',
   'consent',
   'identity',
   'escape',
@@ -56,6 +57,8 @@ export const MODE_TABLE: Readonly<Record<Effect, Readonly<Record<ChatApprovalMod
   guarded: GUARDED,
   unverifiable: GUARDED,
   'unread-write': EVERY_MODE_ASKS,
+  // git outside the full sandbox over hooks this session wrote: code it wrote, run with the network and logins.
+  'session-hooks': { ask: 'ask', auto: 'ask', full: 'allow' },
   consent: GUARDED,
   identity: { ask: 'ask', auto: 'ask', full: 'allow' },
   escape: { ask: 'ask', auto: 'ask', full: 'allow' },
@@ -90,6 +93,8 @@ export const COVER: Readonly<
   guarded: { rule: true, allowances: ['exact'] },
   unverifiable: { rule: true, allowances: ['exact', 'shape'] },
   'unread-write': { rule: true, wholeTool: true, allowances: ['exact'] },
+  // An exact answer is keyed on the hooks' write generation (shellTools.ts `runKey`), so a rewrite asks again.
+  'session-hooks': { rule: true, allowances: ['exact'] },
   consent: { rule: true, allowances: ['exact'] },
   identity: { rule: true, allowances: ['exact'] },
   escape: { rule: false, allowances: [] },
