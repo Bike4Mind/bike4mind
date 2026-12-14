@@ -56,6 +56,7 @@ import { registerWatch } from './watch';
 import { registerWindowTheme } from './windowTheme';
 import { registerSessionHandoff } from './handoff';
 import { runLiveEvaluation } from './chat/liveEvaluation';
+import { liveEvaluationExit } from './chat/evaluationAdmission';
 
 // electron-vite sets this in dev only; a packaged build loads the renderer off disk.
 const rendererDevUrl = process.env.ELECTRON_RENDERER_URL;
@@ -508,26 +509,33 @@ void app.whenReady().then(async () => {
   // the `initializing` state and is pushed the outcome, so a slow or unreachable backend
   // delays the auth card, not the whole app.
   const authReady = auth.initialize();
-  void authReady.then(
-    () =>
-      runLiveEvaluation(
-        auth,
-        join(app.getPath('userData'), 'controlled-evaluation'),
-        process.argv.includes('--controlled-cost-evaluation-live'),
-        process.argv
-          .find(argument => argument.startsWith('--controlled-cost-evaluation-config='))
-          ?.split('=')
-          .slice(1)
-          .join('='),
-        {
-          finalPhase: process.argv.includes('--controlled-cost-evaluation-final'),
-          recoverRunId: process.argv
-            .find(argument => argument.startsWith('--controlled-cost-evaluation-recover-run='))
-            ?.split('=')[1],
-        }
-      ).catch((error: unknown) => console.warn('EVALUATION: stopped; inspect the local evaluation report.', error)),
-    (error: unknown) => console.error('Auth restore failed at startup', error)
+  const liveEvaluation = process.argv.includes('--controlled-cost-evaluation-live');
+  const evaluated = authReady.then(() =>
+    runLiveEvaluation(
+      auth,
+      join(app.getPath('userData'), 'controlled-evaluation'),
+      liveEvaluation,
+      process.argv
+        .find(argument => argument.startsWith('--controlled-cost-evaluation-config='))
+        ?.split('=')
+        .slice(1)
+        .join('='),
+      {
+        finalPhase: process.argv.includes('--controlled-cost-evaluation-final'),
+        recoverRunId: process.argv
+          .find(argument => argument.startsWith('--controlled-cost-evaluation-recover-run='))
+          ?.split('=')[1],
+      }
+    )
   );
+  void authReady.catch((error: unknown) => console.error('Auth restore failed at startup', error));
+  // The evaluator script waits on this process, so an opted-in run must end it whatever the outcome.
+  void Promise.allSettled([evaluated]).then(([settled]) => {
+    if (!liveEvaluation) return;
+    const { code, message } = liveEvaluationExit(settled);
+    (code === 0 ? console.log : console.error)(message);
+    app.exit(code);
+  });
   app.on('activate', () => {
     if (appWindows().length === 0) createWindow();
   });

@@ -1,7 +1,20 @@
-# @bike4mind/desktop
+# Bike4Mind Desktop
 
-Electron desktop client for Bike4Mind. It signs in against a Bike4Mind backend, holds local
-conversations in two modes, and runs local tools behind an approval gate.
+Chat with AI, run coding agents, and generate images and video from your desktop. Use cloud
+models, models on your computer, or inference servers you manage.
+
+**[Download Bike4Mind Desktop](https://github.com/Bike4Mind/desktop-releases/releases/latest)**
+for macOS (Apple silicon), Windows (x64 or ARM64), or Linux (x64). The user guide (install, sign-in,
+Chat and Code, approvals, local models, model servers, loops and billing) is at
+[docs.bike4mind.com/desktop](https://docs.bike4mind.com/desktop). This README is for
+contributors: it covers how the app is built, packaged, signed and released, and the design
+decisions behind it. A user-facing fact belongs on the docs site (`docs-site/docs/desktop`), with
+a link from here.
+
+## About this package
+
+`@bike4mind/desktop` is the Electron desktop client for Bike4Mind. It signs in against a Bike4Mind
+backend, holds local conversations in two modes, and runs local tools behind an approval gate.
 
 The web SPA (`apps/client`) cannot be wrapped: it is a Next.js server-rendered shell that
 hydrates Tanstack Router, not a static bundle. So this app has its own lean renderer
@@ -11,38 +24,33 @@ ported over from `apps/client` only as later tasks need them.
 
 ## Download and install
 
-Download installers from [Desktop releases](https://github.com/Bike4Mind/desktop-releases/releases).
-No Node.js, pnpm, or source checkout is required.
+Install steps for users are in [Install Desktop](https://docs.bike4mind.com/desktop/install).
+The macOS build is currently a beta signed with a self-signed certificate (not Developer ID signed
+or notarized; see Self-signed macOS beta below), installed with the release's `install.sh` or, from
+a browser-downloaded dmg, through Privacy & Security > Open Anyway. The Windows installer is not
+code signed yet. Intel macOS builds are paused. Each release carries `SHA256SUMS.txt` with a
+detached signature and build provenance; see Release integrity below. Legacy unsigned macOS builds
+do not gain an updater retroactively: install a feed-enabled build manually.
 
-1. On macOS, choose `arm64.dmg` for Apple Silicon (Intel builds are paused), open it,
-   and drag Bike4Mind into Applications.
-2. On Linux x64, download the `.AppImage`, mark it executable (`chmod +x <file>.AppImage`),
-   and launch it. Some distributions require FUSE support to run AppImages.
-3. On Windows, download `setup.exe` and run it. The one installer covers x64 and ARM64
-   Windows and installs the build native to the PC. It is not code signed yet,
-   so SmartScreen shows a warning on first run. In-app updates work on Windows. Shell commands
-   run in Git Bash, so Code projects need [Git for Windows](https://git-scm.com/download/win).
-   A project opened from `\\wsl.localhost\<distro>\...` (or `\\wsl$\<distro>\...`) runs git,
-   shell commands, search and the terminal inside that WSL distro instead, with the distro's own
-   git and toolchain and the PATH of the user's login shell there; such a project does not need
-   Git for Windows, but the distro needs bash and GNU coreutils (a path check uses `realpath -z`),
-   so a minimal distro such as Alpine denies every path. File search lists the folder with
-   `find -printf`, which needs GNU findutils; with busybox `find` it walks the share from
-   Windows instead, which is slower. `gh` still runs on Windows, so finding a project's open
-   pull request by branch needs `gh` installed and signed in on the Windows side;
-   it is pointed at the repository gh would pick from the distro's remotes (the one
-   `gh repo set-default` marked, else `upstream`, else `origin`), so it needs no git on Windows.
-   The rest of the local tool layer (file access, sandboxing) is not yet verified on Windows.
+### Platform notes
 
-On every platform, a Code project needs git 2.26 or newer: app-run git calls that reach a remote
-read the repository's config with `--show-scope` to tell the user's own settings from the
-repository's, and refuse to contact the remote when they cannot. Disabling a repository's
-config-defined hooks needs git 2.54 or newer, which is when git began running them.
-
-New distribution releases require Developer ID signing and notarization. Legacy unsigned
-builds in the source repository do not gain an updater retroactively: install the first signed
-feed-enabled build manually. `SHA256SUMS.txt` accompanies each release for checksum verification,
-with a detached signature and build provenance; see Release integrity below.
+- **Windows.** Shell commands run in Git Bash, so Code projects need
+  [Git for Windows](https://git-scm.com/download/win) (`src/main/chat/tools/gitBash.ts`).
+  A project opened from `\\wsl.localhost\<distro>\...` (or `\\wsl$\<distro>\...`) runs git,
+  shell commands, search and the terminal inside that WSL distro instead, with the distro's own
+  git and toolchain and the PATH of the user's login shell there; such a project does not need
+  Git for Windows, but the distro needs bash and GNU coreutils (a path check uses `realpath -z`),
+  so a minimal distro such as Alpine denies every path. File search lists the folder with
+  `find -printf`, which needs GNU findutils; with busybox `find` it walks the share from
+  Windows instead, which is slower. `gh` still runs on Windows, so finding a project's open
+  pull request by branch needs `gh` installed and signed in on the Windows side;
+  it is pointed at the repository gh would pick from the distro's remotes (the one
+  `gh repo set-default` marked, else `upstream`, else `origin`), so it needs no git on Windows.
+  The rest of the local tool layer (file access, sandboxing) is not yet verified on Windows.
+- **Git.** On every platform, a Code project needs git 2.26 or newer: app-run git calls that reach
+  a remote read the repository's config with `--show-scope` to tell the user's own settings from
+  the repository's, and refuse to contact the remote when they cannot. Disabling a repository's
+  config-defined hooks needs git 2.54 or newer, which is when git began running them.
 
 ## Running it
 
@@ -73,190 +81,66 @@ Desktop version and whether it was an installed build or a development run.
 
 The Desktop sandbox does not allow writing a `.claude/settings*` file or removing a `.claude` folder, so a suite or test that does either calls `requireOutsideSandbox` (`vitest.sandboxGuard.ts`) and fails once inside the sandbox with that message: run it outside the sandbox. Find them with `grep -rl requireOutsideSandbox src`; a new suite with such fixtures should call it too.
 
-## Private and gated Hugging Face models
+## User features on the docs site
 
-In Models > Explore, choose Add token and enter a Hugging Face read token from
-[huggingface.co/settings/tokens](https://huggingface.co/settings/tokens). Desktop checks it
-before saving. Replace changes the token; Remove deletes it. The token is sent only to
-Hugging Face, and stays in the main process after you submit it.
+The user how-to for these features lives on the docs site; edit it there
+(`docs-site/docs/desktop`), not here:
 
-Desktop encrypts the saved token with the OS secret store. Without secure storage, including
-Linux's `basic_text` backend, it keeps the token only until you quit. The token row says
-whether it is saved for this run or across restarts.
+- Hugging Face tokens and gated models, per-model load settings, memory for local models,
+  starting local model servers and their troubleshooting (including saved SSH servers that show
+  Refused): [Local models](https://docs.bike4mind.com/desktop/local-models).
+- Images in conversations, context and credits rings, suggested next prompt, local history and
+  Import from Claude: [Chat and Code](https://docs.bike4mind.com/desktop/chat-and-code).
+- Model servers on other machines: [Model servers](https://docs.bike4mind.com/desktop/model-servers).
 
-Ollama downloads the files itself using its own SSH key. For private or gated repos, grant
-your Hugging Face account access and register Ollama's public key (usually
-`~/.ollama/id_ed25519.pub`) at
-[huggingface.co/settings/keys](https://huggingface.co/settings/keys). The token checks Hub
-access; it does not give Ollama access. Desktop, CLI and MCP use `huggingface.co/...` for
-these pulls and recognize installed models under either Hugging Face hostname.
+Implementation notes that the user pages leave out:
 
-Show abliterated models is off by default and is remembered on this computer across restarts.
-
-### Troubleshooting Hugging Face access
-
-- Token rejected: check that the token is complete, has not been revoked, and can read the repo.
-- Token cannot read the file: request gated access on the repo page, or grant the token access
-  to the private repo, then check again.
-- Ollama download refused: register Ollama's public key on the account with repo access.
-- Saved token could not be read: check access to Desktop's user-data folder, then select Retry.
-- Save or Remove failed: the previous token remains active. Resolve the storage error and retry.
-- Token missing after restart: check whether the token row said it was kept only until quit.
-
-## Images in conversations
-
-Right-click an image in a sent message or tool result to open its menu. From the keyboard,
-focus the image and press Shift+F10 or the context-menu key. Local images offer **Copy image**,
-**Save image...**, **Attach as context** for the next message, a **Copy** submenu for the image,
-file path or Markdown, and **Show in Finder** (File Explorer on Windows, folder on Linux).
-Draft attachment tiles have no context menu. Cancelling the save dialog leaves the image alone.
-
-A remote image linked in a Markdown reply offers only **Copy > Markdown**: it has no local file,
-and the desktop renderer does not load remote images.
-
-If an action fails, read the error notice. "That image is no longer available" means the stored
-file could not be found; paste or attach the original image again. If the clipboard cannot decode
-the image format, use **Save image...** instead. A failed attachment appears as a rejection above
-the composer, where it can be dismissed.
-
-## Chat costs
-
-The footer ring shows your personal credit balance as a percentage of your monthly personal
-plan allowance. Organization credit pools are separate. A balance above the allowance, for
-example after rollover or a top-up, fills the ring while the tooltip keeps the actual percentage.
-Accounts without a monthly personal allowance show the balance without a percentage.
-If the balance or allowance is unavailable, check that you are signed in and can reach the
-backend; older backends may not report an allowance. The separate Context panel shows context usage.
-
-A second ring, left of the credits ring, shows how full the conversation's context is. Its
-tooltip adds how long the last reply's prompt cache stays warm, for models Desktop caches. For an
-Ollama model on this computer or a saved Ollama server, it says whether the model is loaded and
-when keep-alive unloads it, checked every 20 seconds while the conversation is idle. If the
-server cannot be reached, checks pause until you hover the ring or return to the window. A
-loaded model can still have lost its prompt cache. OpenAI-compatible servers show no cache state.
-
-Chat shows the credits reported by the server while a reply streams, after it finishes, and
-in the composer's usage details. Missing credit usage is left blank rather than shown as zero.
-
-In development (`pnpm dev`), Settings offers **Show dollar costs**, off by default. It switches
-the streaming cost and the composer's last-turn cost to the server's dollar figure, and adds
-dollars to the completed reply's tooltip. Completed replies keep their credit headline.
-The choice is saved locally. Production builds hide this setting and always display credits,
-even if a development run previously saved the dollar preference.
-
-If a cost is absent, the server may not have reported it yet; older replies may have no saved
-usage. The app does not estimate credits by converting dollars. A developer dollar display
-falls back to credits when the server reports no dollar figure.
-
-## Suggested next prompt
-
-Settings has a **Suggested next prompt** switch and model picker. **Automatic** uses a small
-hosted model when the server offers one. You can also pin an offered hosted model or an Ollama
-model. Ollama requests use the server's configured endpoint, which may run on a different
-machine from the desktop app.
-
-A saved model that disappears stays marked **unavailable**, and suggestions stop until it
-returns or you choose another model. It never silently falls back to a hosted model. Use
-**Refresh models** after changing the server's model configuration. If the catalog cannot be
-loaded, the picker shows an error; refresh to retry without losing the saved choice. Turning
-the switch off or changing models clears the current hint and discards late answers from the
-previous choice. Ollama completion requests time out after 30 seconds; hosted requests after
-five. Loading the model list can add time before generation starts.
-
-## Troubleshooting saved SSH model servers
-
-A saved SSH server with an invalid port or destination stays visible under Settings > Model
-servers as **Refused**, with a message naming the problem. Desktop does not connect to it.
-Remove that server and add it again with a destination such as `user@gpu.example.com` and
-its model server's port from 1 to 65535. A missing saved port uses Ollama's 11434.
-
-## Starting local model servers
-
-Settings > Model servers offers Start, Stop, Restart and Launch settings for This computer
-and saved loopback addresses. Desktop runs `ollama serve` for Ollama, or a llama-server
-router for an OpenAI-compatible address. For the router, enter an absolute models folder
-and, if it is not on PATH, the full llama-server program path.
-
-Launch settings apply when Desktop next starts the server. Save changes and choose Restart
-when the row says Restart to apply. A server started outside Desktop has its launch settings
-locked; stop it first, check again, and start it from Desktop to use those settings.
-Fit badges use the running server's cache type and flash attention when Desktop knows them.
-When Desktop cannot read an unmanaged local Ollama's settings, it uses the saved launch
-settings as an assumption.
-
-### Troubleshooting local server startup
-
-- Port in use: stop the program holding the address, then choose Check now.
-- Ollama not found: install Ollama and check again. A llama-server without router support
-  needs a newer build that accepts `--models-dir`.
-- Desktop closed unexpectedly: Linux and macOS can recover a recorded server whose process
-  still matches. Windows requires ending ollama.exe or llama-server.exe in Task Manager.
-  A router can be recovered only when the OS keychain could store its key securely.
-- Stop failed: retry Stop before removing the server. Desktop retains the saved row when
-  stopping fails. On quit it logs a shutdown failure and continues after the shutdown deadline.
-
-## Local history and offline models
-
-Turn on **Local history** for a conversation to index its messages and visited browser pages
-on this device. The switch is in the browser pane's **...** menu (open the pane with the globe
-button in the conversation header); an icon in the header shows while it is on. Use **Search conversations** in the sidebar to search opted-in history while
-offline. Turning the switch off removes that conversation from the index. Settings -> General ->
-Local history -> **Clear local history** clears the current account's index; it does not delete
-the original conversations or disable future capture in opted-in sessions.
-
-Run Ollama locally on `127.0.0.1:11434` with a downloaded chat model, then choose that model
-in the model picker. From the signed-out screen, choose **Use local models**. These models
-send inference requests to the local daemon; cloud-backed Ollama models are excluded.
-Local context follows the choice in Settings. Auto estimates a size from this computer's
-memory, starting at 16K tokens when it cannot measure the model, capped at the model's trained
-length. Without a GPU, Auto starts at no more than 32K; conversations can grow when needed.
-Local Code sessions can still use network tools when permitted, so offline inference does not
-make tool execution offline.
-
-If a model is missing, check that Ollama is running at that address and the installed model
-supports chat, then refresh the model list. If history is missing, check the conversation's
-switch and the selected account. A clear or search error is shown in the interface; retry after
-resolving the reported problem. The search index is separate from the saved conversations.
-
-### Per-model load settings
-
-Open Models > Installed > Settings on a chat model to set its Context, Draft tokens and
-Keep loaded where its server supports them, then Save. These choices apply to every request
-for that model, including titles, suggestions and summaries. Clear all restores the defaults.
-
-For Ollama, Context can follow Settings, use Auto where Desktop measures the model, or use a
-fixed size. Auto can also have a cap below the trained length. The Runs at note shows the
-resulting size; a memory warning means the model may fail to load. A changed context or draft
-count can reload the model on the next request. Draft tokens appears only for models with
-a draft layer or embedded MTP head: blank uses the model default, 0 disables drafting, and
-whole numbers up to 16 set the count. Keep loaded controls how long Ollama keeps the model
-after its last request; Until Ollama stops keeps it loaded indefinitely.
-
-On a saved Ollama server, Desktop cannot measure that computer's memory, so context choices
-have no memory ratings. On an OpenAI-compatible server that reports its context, Context
-offers smaller client budgets that make chats summarise sooner; it does not reload the server.
-
-If load controls are missing, check that the server is reachable and reopen the dialog.
-Unsupported options stay hidden. A failed settings read disables Save; a failed save keeps
-the dialog open with an error. Resolve the reported problem and retry. If a model will not
-load, lower Context or Draft tokens, or close other applications before trying again.
-
-## Import from Claude
-
-Open Settings -> Import to enable Claude Code sync or select a claude.ai data export.
-Code sync reads `~/.claude/projects` by default and imports only sessions run inside a
-repository's `.claude/worktrees/<name>` directory. Use the folder picker to choose another
-transcript source and the project filter to narrow the imported repositories.
-
-For claude.ai, export your data from Claude's settings, then choose the downloaded ZIP or
-its `conversations.json`. You can also select a folder to watch for new exports. Reimporting
-an export updates changed conversations. Sending a message here makes the imported session
-your own copy, which later imports and removal of untouched imports leave alone.
-
-If nothing appears, check that you are signed in, sync is enabled, the selected source is
-readable, and the session ran in a Claude Code worktree. Review the Import page's error and
-failed counts, repair file permissions or select a complete export, then retry. The source
-files remain read-only throughout import.
+- **Hugging Face.** The token stays in the main process after the user submits it. Without
+  secure storage, including Linux's `basic_text` backend (`src/main/models/HuggingFaceTokenStore.ts`),
+  it is kept only until quit. Desktop, CLI and MCP use `huggingface.co/...` for Ollama pulls and
+  recognize installed models under either Hugging Face hostname. A failed Save or Remove leaves the
+  previous token active.
+- **Images.** Draft attachment tiles have no context menu. Cancelling the save dialog leaves the
+  image alone. The desktop renderer does not load remote images, which is why a remote image offers
+  only Copy > Markdown. If the clipboard cannot decode an image format, Save image... still works. A
+  failed attachment appears as a rejection above the composer.
+- **Costs.** Organization credit pools are separate from the personal balance the rings show.
+  Missing credit usage is left blank rather than shown as zero; the app never estimates
+  credits by converting dollars. The credits ring appears only when the balance is low
+  (`src/renderer/src/chat/statusLine.ts`); otherwise the balance is in the context ring's tooltip.
+  For an Ollama model, the loaded state is polled every 20 seconds while the conversation is idle
+  and pauses while the server is unreachable. OpenAI-compatible servers show no cache state.
+  In development (`pnpm dev`), Settings offers **Show dollar costs**, off by default: it switches the
+  streaming cost and the composer's last-turn cost to the server's dollar figure and adds dollars to
+  the completed reply's tooltip. Production builds hide it and always show credits, even if a
+  development run saved the dollar preference. A dollar display falls back to credits when the
+  server reports no dollar figure.
+- **Suggested next prompt.** A saved model that disappears never silently falls back to a hosted
+  model. Ollama requests use the server's configured endpoint and time out after 30 seconds; hosted
+  requests after five (`ChatService.ts`). Turning the switch off or changing models discards late
+  answers from the previous choice.
+- **Local model servers.** Fit badges use the running server's cache type and flash attention when
+  Desktop knows them; when it cannot read an unmanaged local Ollama's settings, it assumes the saved
+  launch settings. After an unexpected exit, Linux and macOS can adopt a recorded server whose
+  process still matches (`src/main/modelServers/adoptedServers.ts`); a router is recovered only when
+  the OS keychain could store its key. A failed Stop keeps the saved row; on quit Desktop logs the
+  failure and continues after the shutdown deadline.
+- **Local history.** The search index is separate from the saved conversations, and clearing it
+  does not disable future capture in opted-in conversations. Local inference does not make a Code
+  session's tools offline: network tools still run when permitted.
+- **Per-model settings.** They also apply to titles, suggestions and summaries. Draft tokens appears
+  only for models with a draft layer or an embedded MTP head. On a saved Ollama server Desktop cannot
+  measure that computer's memory, so context choices have no memory ratings. On an
+  OpenAI-compatible server that reports its context, Context offers smaller client budgets that make
+  chats summarise sooner; it does not reload the server. A failed settings read disables Save.
+- **Troubleshooting not yet on the docs site.** If a local model is missing, check that Ollama is
+  running at that address and the installed model supports chat, then refresh the model list. If a
+  model will not load, lower Context or Draft tokens, or close other applications. If an Import
+  from Claude shows nothing, check that the user is signed in, sync is enabled, the source is
+  readable, and the session ran in a Claude Code worktree.
+- **Import from Claude.** Sending a message in an imported claude.ai chat makes it the user's own
+  copy, which later imports and removal of untouched imports leave alone. Reimporting an export
+  updates changed conversations.
 
 ## Packaging
 
@@ -688,9 +572,10 @@ pnpm package:mac -c.mac.notarize=true
 ```
 
 **Still blocked on certificates:** a Developer ID Application certificate (macOS) and an
-EV or OV code-signing certificate (Windows). Until then a macOS user has to clear
-quarantine by hand and a Windows user gets a SmartScreen warning. The config does not
-change when they arrive - only the environment does.
+EV or OV code-signing certificate (Windows). Until then macOS releases ship on the self-signed
+beta path (installed with the install command, or Open Anyway for a browser-downloaded dmg) and a
+Windows user gets a SmartScreen warning. The config does not change when they arrive - only the
+environment does.
 
 ### What ships, and what does not
 
@@ -738,7 +623,9 @@ _state_ but never a token.
 
 ## Chat and Code modes
 
-Every conversation has a mode, chosen with the segmented control at the top of the sidebar.
+Every conversation has a mode, chosen by the Chat or Code place on the app rail
+(`src/renderer/src/chat/rail/places.ts`). The user guide is
+[Chat and Code](https://docs.bike4mind.com/desktop/chat-and-code).
 
 - **Chat** is the default, and is what every conversation before modes existed reads back as.
   It is grounded in nothing in particular: its tools use the folders granted under **More**.
@@ -751,15 +638,14 @@ tools. Code mode's distinction is _where_ they run.
 
 ### The chip row
 
-A Code session's grounding sits above the composer as a row of pills - the backend, the project
-directory, the branch paired with a worktree checkbox, and the folders granted for context -
-and every one of them is editable mid-session. It is a persistent surface rather than a setup
-step, because what it shows is where the _next_ turn's commands will run.
+A Code session's grounding sits above the composer as a row of chips - the project folder, the
+git branch, the worktree checkbox, and the folders granted for context. The folder, branch and
+worktree are fixed once the session starts (its first message or tool run,
+`src/renderer/src/chat/chipState.ts`); context folders stay editable.
 
-The first chip names the b4m backend (the environment from `src/main/auth/environment.ts`), not
-where the agent runs: the agent is this app's main process and has nowhere else to be, so a
-local/remote switch would offer a choice that does not exist. That setting is app-wide, which
-the chip's tooltip says.
+The backend is not a chip: it is the app-wide Settings > Advanced > Bike4Mind server entry (the
+environment from `src/main/auth/environment.ts`), and it does not say where the agent runs: the
+agent is this app's main process and has nowhere else to be.
 
 **Changing the branch, worktree or directory is refused while the session is busy** - a reply
 streaming, or a background process still alive in the current working directory. The working
@@ -922,7 +808,8 @@ groups with per-group actions (new session, search, settings) and a leading stat
 the artifacts created by this app across your machines.
 Thumbnails load as cards approach the viewport; select a card to view it or share its live link.
 Use Back or Escape to return to the grid. **Refresh** reloads the list and thumbnail bodies after
-an edit in the web app. Search, filters and counts cover the newest 100 artifacts at most.
+an edit in the web app. The grid loads 50 artifacts at a time, with **Load more** for the rest
+(`src/renderer/src/chat/rail/useArtifactsFeed.ts`).
 
 The library requires a signed-in account and network access. If the list or an opened artifact
 cannot load, its error offers **Try again**; sign in again if your session has expired.
@@ -976,7 +863,7 @@ and about 400 MB free in the home directory while the runtime is installed.
 
 ## Orchestration worker models and task evidence
 
-Settings -> General -> Orchestration worker models configures implementation, exploration,
+Settings > Agents and code > Models for helper agents configures implementation, exploration,
 and review roles for the current account and connected environment. Each role can inherit its
 parent model or use an available tool-capable catalog model. The conversation model picker
 still selects the planner. Nothing changes until you save defaults and enable Orchestrate for
@@ -1117,7 +1004,7 @@ local static server. See `resolveFeedUrl` in `src/main/update/feed.ts`.
 | ----------------- | ----------------------------------------------------------------------------- |
 | 15s after launch  | The first check, deliberately behind the window, auth and model catalog       |
 | Every 6 hours     | Because this app is left running for days, so "on launch" alone is not enough |
-| The Customize row | On demand                                                                     |
+| Check again       | On demand, from Settings > About and updates                                  |
 
 Nothing downloads or installs itself. `autoDownload` and `autoInstallOnAppQuit` are both off:
 the user presses Download, and then Restart. An install asks main what is in flight first - a
@@ -1312,6 +1199,10 @@ ideally `./schemas`), and make the two `process.env` reads lazy. That would let 
 renderer drop both workarounds above and cut roughly a megabyte.
 
 ## Standing permission rules
+
+The user guide (modes, approval cards, rules syntax, the capability ledger and the sandbox
+setting) is [Approvals and the sandbox](https://docs.bike4mind.com/desktop/approvals-and-sandbox).
+This section is the reference for how a decision is reached.
 
 "Approve for me" runs a call unasked unless one of these holds it, in this order: a deny rule (blocked);
 a hard-floor item, which asks every time and no rule or saved answer can cover (deleting outside the

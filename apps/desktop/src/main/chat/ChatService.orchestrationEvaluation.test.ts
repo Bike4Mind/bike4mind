@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
 import { randomUUID } from 'node:crypto';
+import { AxiosError, AxiosHeaders } from 'axios';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ChatModels } from '@bike4mind/common';
 import type { AuthService } from '../auth/AuthService';
@@ -191,7 +192,7 @@ function scriptedServer(
     getSessionBoundApiClient: () => api,
     getState: () => ({ environment: { url: 'https://fixture.invalid' } }),
   } as unknown as AuthService;
-  return { auth, completions };
+  return { auth, completions, axios };
 }
 
 const roots: string[] = [];
@@ -686,4 +687,73 @@ describe('orchestration evaluation on scripted responses', () => {
     );
     expect(result.outcomes.find(entry => entry.task === target)!.escalations).toBe(1);
   }, 120_000);
+});
+
+describe('orchestration evaluation admission refusals', () => {
+  const rejection = (status: number, data: unknown) =>
+    new AxiosError(`Request failed with status code ${status}`, 'ERR_BAD_REQUEST', undefined, undefined, {
+      status,
+      statusText: '',
+      headers: {},
+      config: { headers: new AxiosHeaders() },
+      data,
+    });
+
+  async function setupRun() {
+    const root = await mkdtemp(join(tmpdir(), 'b4m-orchestration-admission-'));
+    roots.push(root);
+    const config = evaluationConfigSchema.parse({
+      version: 1,
+      suite: 'orchestration',
+      orchestration: {
+        premiumModelId: premium.id,
+        workerModelId: worker.id,
+        orchestrationArms: ['B'],
+        temperatures: ['cold'],
+        spendCapUsd: EVALUATION_LIMITS.usd,
+        maxWorkers: 1,
+      },
+    });
+    const server = scriptedServer(evaluationCells(config.orchestration!, ORCHESTRATION_SUITE_V1.tasks));
+    return { root, config, ...server };
+  }
+
+  it('ends the run on a 403 evaluation_not_enabled at mint and names the user allowlist setting', async () => {
+    const { root, config, auth, axios } = await setupRun();
+    axios.post.mockRejectedValueOnce(
+      rejection(403, {
+        error: 'Evaluation execution is not enabled for this account.',
+        errorCode: 'evaluation_not_enabled',
+      })
+    );
+    const outcome = await runOrchestrationEvaluation(auth, root, config, { quietMs: 50 });
+    expect(outcome).toEqual({
+      status: 'server-administrative-authorization-required',
+      reason: expect.stringContaining('Controlled Evaluation: Allowed User IDs'),
+    });
+    expect(axios.post).toHaveBeenCalledTimes(1);
+    const saved = JSON.parse(await readFile(join(root, 'results-orchestration.json'), 'utf8'));
+    expect(saved.reason).toBe(outcome.reason);
+  });
+
+  it('stops after the first completion a model allowlist refuses instead of running every cell', async () => {
+    const { root, config, auth, axios, completions } = await setupRun();
+    const original = axios.post.getMockImplementation()!;
+    axios.post.mockImplementation(async (url: string, body: Wire) => {
+      if (url === '/api/v1/completion-runs') return original(url, body);
+      completions.push(body);
+      throw rejection(
+        400,
+        new PassThrough().end(
+          JSON.stringify({ error: 'Evaluation model is not enabled in the evaluationModelIds admin setting.' })
+        )
+      );
+    });
+    const outcome = await runOrchestrationEvaluation(auth, root, config, { quietMs: 50 });
+    expect(completions).toHaveLength(1);
+    expect(outcome).toEqual({
+      status: 'server-administrative-authorization-required',
+      reason: expect.stringContaining('Controlled Evaluation: Allowed Model IDs'),
+    });
+  }, 60_000);
 });

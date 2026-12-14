@@ -80,7 +80,9 @@ describe('sessionRepository voice holds', () => {
       sessionRepository.claimVoiceHold(id, startedAt),
     ]);
 
-    expect(results.filter(Boolean)).toEqual([{ billedCredits: null, payerId: null, apiKeyId: null }]);
+    expect(results.filter(Boolean)).toEqual([
+      { billedCredits: null, payerId: null, apiKeyId: null, minimumCredits: null },
+    ]);
     const after = await Session.findById(id).lean();
     expect(after).toMatchObject({ voiceReservedCredits: null, voiceSessionStartedAt: null });
   });
@@ -100,6 +102,7 @@ describe('sessionRepository voice holds', () => {
       billedCredits: 30,
       payerId: null,
       apiKeyId: null,
+      minimumCredits: null,
     });
     expect(await Session.findById(realtime).lean()).toMatchObject({
       voiceReservedCredits: null,
@@ -216,8 +219,32 @@ describe('sessionRepository voice holds', () => {
       billedCredits: null,
       payerId: 'payer-1',
       apiKeyId: null,
+      minimumCredits: null,
     });
     expect(await Session.findById(id).lean()).not.toHaveProperty('voiceHoldUserId');
+  });
+
+  it('opens an agent call connected from its start, and hands its minimum charge to the one claim', async () => {
+    const id = await seed('call', null, null);
+    const startedAt = minutesAgo(0);
+
+    await sessionRepository.openVoiceHold(id, null, {
+      voiceReservedCredits: 100,
+      voiceSessionStartedAt: startedAt,
+      realtime: false,
+      payerId: 'payer-1',
+      connectedAt: startedAt,
+      minimumCredits: 20,
+    });
+    expect(await Session.findById(id).lean()).toMatchObject({ voiceConnectedAt: startedAt, voiceMinimumCredits: 20 });
+
+    expect(await sessionRepository.claimVoiceHold(id, startedAt)).toEqual({
+      billedCredits: null,
+      payerId: 'payer-1',
+      apiKeyId: null,
+      minimumCredits: 20,
+    });
+    expect(await Session.findById(id).lean()).not.toHaveProperty('voiceMinimumCredits');
   });
 
   it('records the API key that opened a hold, and hands it to the one claim that settles it', async () => {
@@ -237,6 +264,7 @@ describe('sessionRepository voice holds', () => {
       billedCredits: 0,
       payerId: 'payer-1',
       apiKeyId: 'key-1',
+      minimumCredits: null,
     });
     expect(await Session.findById(id).lean()).not.toHaveProperty('voiceHoldApiKeyId');
   });

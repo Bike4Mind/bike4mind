@@ -1,13 +1,13 @@
 ---
 title: Desktop Model Servers
 description: Chat with models running on another machine from Bike4Mind Desktop, over Tailscale, an https proxy, an SSH tunnel, or your LAN
-sidebar_position: 31
+sidebar_position: 7
 tags: [desktop, models, ollama, llama-server, self-hosted]
 ---
 
 # Desktop Model Servers
 
-Model servers let Bike4Mind Desktop chat with models that run on another machine, such as a GPU box at home or in a lab. You add the server once under Settings > Model servers, and its models appear in the model picker next to the ones on your own computer.
+Model servers let Bike4Mind Desktop chat with models that run on another machine, such as a GPU box at home or in a lab. You add the server once under Settings > Models > Model servers, and its models appear in the model picker next to the ones on your own computer.
 
 Desktop supports two kinds of server:
 
@@ -66,7 +66,7 @@ Desktop trusts plain `http` with credentials only on the Tailscale IPv6 address.
 tailscale serve --bg --https=443 http://127.0.0.1:11434
 ```
 
-Then add `https://<machine>.<tailnet>.ts.net` in Settings > Model servers. Check the Tailscale documentation for the current `serve` syntax and to enable HTTPS certificates for your tailnet.
+Then add `https://<machine>.<tailnet>.ts.net` in Settings > Models > Model servers. Check the Tailscale documentation for the current `serve` syntax and to enable HTTPS certificates for your tailnet.
 
 Ollama rejects requests whose `Host` header is not a local name, and Tailscale's documentation does not say whether `serve` rewrites that header. Before you add the server, run `curl -i https://<machine>.<tailnet>.ts.net/api/version` from another machine on the tailnet. If it returns `403`, use the Caddy setup below on the same machine instead, or connect over the Tailscale IPv6 address without `serve`.
 
@@ -151,7 +151,7 @@ curl -i -H "Authorization: Bearer $CHAT_TOKEN" https://ollama.example.com/api/ch
 
 ### Which token goes in Desktop
 
-In Settings > Model servers, add `https://ollama.example.com`, set Credentials to Bearer token and paste one token:
+In Settings > Models > Model servers, add `https://ollama.example.com`, set Credentials to Bearer token and paste one token:
 
 - For Access set to Chat only, paste the chat token.
 - For Access set to Chat and manage, paste the manage token.
@@ -264,7 +264,7 @@ Before you add the server:
 
 Then add it in Desktop:
 
-1. Open Settings > Model servers. Under Add a server, set Connect with to SSH.
+1. Open Settings > Models > Model servers. Under Add a server, set Connect with to SSH.
 2. Enter the SSH destination: `user@gpu.example.com`, or a `Host` alias from your SSH config. A destination may contain only letters, digits, dots, dashes, underscores and one `@`.
 3. Leave Port on that machine empty to look on all the usual ports, or enter the port your server listens on.
 4. Select Test. Desktop signs in over SSH with one request first, then checks the other ports at the same time, and gives up after 30 seconds. It lists each server that answers with its kind, version and model count, or says why it found none.
@@ -316,7 +316,7 @@ ssh -N -L 21434:127.0.0.1:11434 user@gpu.example.com
 
 Use a local port other than `11434`. Desktop's This computer entry always uses `127.0.0.1:11434`, so a tunnel on that port would clash with a local Ollama or make This computer talk to the remote machine.
 
-Add `http://127.0.0.1:21434` in Settings > Model servers. The server shows Unreachable whenever the SSH session is closed, so keep it running, or use a tool such as `autossh` to restart it.
+Add `http://127.0.0.1:21434` in Settings > Models > Model servers. The server shows Unreachable whenever the SSH session is closed, so keep it running, or use a tool such as `autossh` to restart it.
 
 ## Plain LAN without credentials
 
@@ -329,7 +329,7 @@ Desktop marks the server Unencrypted. Anyone on that network can read your conve
 
 ## Add a server in Desktop
 
-1. Open Settings > Model servers.
+1. Open Settings > Models > Model servers.
 2. Under Add a server, enter the address. A bare `host:port` is treated as `http`.
 3. Set Credentials to None, Bearer token or Custom header, and fill in the token, or the header name and value.
 4. Select Test. Desktop reports the kind, version, model count and latency, or the reason it could not connect.
@@ -341,7 +341,7 @@ If Test warns that a public address answered without credentials, put a proxy wi
 
 ## Manage models on an Ollama server
 
-1. In Settings > Model servers, set the Ollama server's Access to Chat and manage.
+1. In Settings > Models > Model servers, set the Ollama server's Access to Chat and manage.
 2. Open Models and select the server in the server switcher. This computer manages models on your own computer instead.
 3. Use Explore to choose a model and build, then select Download and confirm the destination. The download uses the server's saved connection and credentials, and stores the model on that server.
 4. Use Installed to see the server's models or remove one. Removing a model affects other users of that server too.
@@ -356,7 +356,7 @@ Removing a saved server or changing its Access to Chat only stops its downloads 
 
 Desktop cannot measure a remote server's memory, so by default the Models screen shows no fit badges for a saved server and its Curated picks are not chosen for it. To rate models for the server, enter its hardware:
 
-1. In Settings > Model servers, select Hardware on the server.
+1. In Settings > Models > Model servers, select Hardware on the server.
 2. Enter its RAM and, if it has one, its GPU memory, in GB as the hardware is sold. Tick The GPU shares this RAM for a machine with unified memory, such as an Apple silicon Mac. For a machine whose GPU can use only part of that memory, enter that part as GPU memory.
 3. Select Save hardware.
 
