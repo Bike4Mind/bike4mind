@@ -590,5 +590,10 @@ describe('durable evaluation admission', () => {
       status: 'server-administrative-authorization-required',
       reason: expect.stringContaining('Controlled Evaluation: Allowed Model IDs'),
     });
+    const report = JSON.parse(await readFile(join(root, 'report.json'), 'utf8'));
+    expect(report.outcomes).toEqual([
+      { arm: 'reference', stage: 'fresh', accepted: null, status: 'admission-refused' },
+    ]);
+    expect(report.byArm[0].rejected).toBe(0);
   });
 });

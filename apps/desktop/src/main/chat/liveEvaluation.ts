@@ -464,7 +464,12 @@ export async function runLiveEvaluation(
                 (stage === 'fresh' ? readLedger : chain ? followedChain : true);
               if (service.isSessionBusy(id)) service.stop(id);
             }
-            checkpoint.outcomes.push({ arm: arm.name, stage, accepted, status: accepted ? 'accepted' : 'rejected' });
+            checkpoint.outcomes.push(
+              // A refused stage never ran the model, so it must not count as a wrong answer.
+              budget.admissionRefusal
+                ? { arm: arm.name, stage, accepted: null, status: 'admission-refused' }
+                : { arm: arm.name, stage, accepted, status: accepted ? 'accepted' : 'rejected' }
+            );
             checkpoint.inFlight = false;
             // Save the next stage before admitting another paid turn.
             checkpoint.stageIndex++;
