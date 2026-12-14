@@ -189,6 +189,13 @@ describe.skipIf(!sandboxAvailable())('the full sandbox and the Claude config fol
     }
   });
 
+  it('refuses a write under plans like any unlisted folder', async () => {
+    expect(CLAUDE_WORKING_STATE_FOLDERS).not.toContain('plans');
+    mkdirSync(join(claude, 'plans'), { recursive: true });
+    refused(await run(`echo x > "${claude}/plans/p.md"`));
+    refused(await run(`mkdir -p "${claude}/plans-new" && echo x > "${claude}/plans-new/p.md"`));
+  });
+
   it('allows no write to the config folder itself', () => {
     const profile = buildProfile([project], []);
     expect(profile).not.toContain(`(subpath "${claude}")`);

@@ -190,6 +190,9 @@ function protectedPlaceRules(reads: boolean, engine = false): string[] {
  * name is added only when nothing loads it as code, settings or instructions; every other folder of the config
  * folder, listed in the protected-places table or not, keeps the ordinary rules. The table's denies come after
  * these allowances, so a name that is later added to the table is refused.
+ *
+ * - `orchestrations`: not read by the agent CLI at all; only the user's own tooling reads it, as notes.
+ * - `todos`: state the agent CLI writes and clears itself, and does not load back as instructions.
  */
 export const CLAUDE_WORKING_STATE_FOLDERS: readonly string[] = ['orchestrations', 'todos'];
 
