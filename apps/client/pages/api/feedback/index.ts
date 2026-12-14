@@ -7,12 +7,16 @@ import {
   FEEDBACK_SUBJECTS,
   FEEDBACK_AI_AREAS,
   FEEDBACK_AI_SEVERITIES,
+  FEEDBACK_BUG_REASONS,
+  FeedbackBugReasonSchema,
   FeedbackEvents,
   FeedbackStatus,
   FeedbackType,
   hasFeedbackComment,
   isFeedbackTriageNoise,
   parseFeedbackClientContext,
+  parseFeedbackDiagnostics,
+  parseFeedbackTurnState,
   Permission,
   PromptMetaZodSchema,
   redactPromptMetaForViewer,
@@ -89,6 +93,7 @@ export const FEEDBACK_LIST_FIELDS = [
   'subject',
   'helpContext',
   'clientContext',
+  'bugReason',
   'sessionId',
   'questId',
   'createdAt',
@@ -126,6 +131,7 @@ const ListFeedbackQuerySchema = z
     area: z.enum(FEEDBACK_AI_AREAS).optional(),
     severity: z.enum(FEEDBACK_AI_SEVERITIES).optional(),
     type: z.union([z.enum(FeedbackType), z.array(z.enum(FeedbackType))]).optional(),
+    bugReason: z.enum(FEEDBACK_BUG_REASONS).optional(),
     received: z.enum(FEEDBACK_RECEIVED_WINDOWS).optional(),
     // A custom created-date range, both ends inclusive. Instants rather than calendar days: the
     // admin picks days in their own time zone, so the client resolves them to instants.
@@ -177,6 +183,10 @@ const CreateFeedbackRequestSchema = z.object({
   // Left loose here on purpose: parseFeedbackClientContext validates and bounds it, and a malformed
   // object must cost the report its context, not the report.
   clientContext: z.unknown().optional(),
+  // Same policy as clientContext: parsed leniently below, so a bad value costs the field, not the report.
+  bugReason: z.unknown().optional(),
+  diagnostics: z.unknown().optional(),
+  turnState: z.unknown().optional(),
 });
 
 // Trim each address and drop blanks so 'a@x.com, b@x.com' doesn't leave a leading space on every
@@ -382,7 +392,11 @@ const handler = baseApi()
       sessionId,
       contextQuestId,
       clientContext: rawClientContext,
+      bugReason: rawBugReason,
+      diagnostics: rawDiagnostics,
+      turnState: rawTurnState,
     } = newFeedbackData;
+    const bugReason = type === FeedbackType.BUG ? FeedbackBugReasonSchema.safeParse(rawBugReason).data : undefined;
     const clientContext = parseFeedbackClientContext(rawClientContext, req.headers['user-agent']);
 
     // The org lookup must key off the resolved identity too, not the raw body userEmail -- otherwise
@@ -439,6 +453,9 @@ const handler = baseApi()
       organizationId: feedbackContext.organizationId,
       subject: feedbackContext.subject,
       clientContext,
+      bugReason,
+      diagnostics: parseFeedbackDiagnostics(rawDiagnostics),
+      turnState: parseFeedbackTurnState(rawTurnState),
       contentStored,
     });
     await saveFeedbackOrRollbackText({ feedback: newFeedback, contentStored, logger: req.logger });

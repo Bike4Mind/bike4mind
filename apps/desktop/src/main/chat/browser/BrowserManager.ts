@@ -10,6 +10,7 @@ import {
   type Session,
   type WebContents,
 } from 'electron';
+import { randomUUID } from 'node:crypto';
 import { paneDocument } from '@shared/artifactPaneDocument';
 import {
   DEFAULT_COOKIE_RETENTION,
@@ -36,6 +37,7 @@ import type { BrowserContext, BrowserPage, BrowserProvider, BrowserTabInfo } fro
 import { CookieImporter } from './cookies/CookieImporter';
 import {
   CLICK_REF,
+  FILE_INPUT_REF,
   FILL_REF,
   pageCall,
   SCROLL_PAGE,
@@ -167,8 +169,8 @@ class ElectronPage implements BrowserPage {
   /** In the app window but hidden for a moment; see hold(). */
   private held = false;
   /**
-   * Live screenshots using the debugger, and whether they own its attachment. A timeout
-   * releases only its own use so overlapping captures can finish within their deadlines.
+   * Live steps using the debugger, and whether they own its attachment. A timeout
+   * releases only its own use so overlapping steps can finish within their deadlines.
    */
   private debuggerUsers = 0;
   private attachedDebugger = false;
@@ -540,6 +542,48 @@ class ElectronPage implements BrowserPage {
     return outcome.description;
   }
 
+  async setFiles(ref: string, paths: readonly string[], expectedUrl: string, signal: AbortSignal): Promise<void> {
+    const controller = new AbortController();
+    const active = AbortSignal.any([signal, controller.signal]);
+    const generation = this.frameGeneration;
+    const assertCurrent = () => {
+      active.throwIfAborted();
+      if (this.currentUrl() !== expectedUrl || this.frameGeneration !== generation) {
+        throw new Error('The page changed before the files could be selected. Read the new page before retrying.');
+      }
+    };
+    assertCurrent();
+    const group = randomUUID();
+    try {
+      const result = await within(
+        this.asAgent(() =>
+          this.withDebugger(this.contents, active, async cdp => {
+            try {
+              const { result } = (await cdp.sendCommand('Runtime.evaluate', {
+                expression: pageCall(FILE_INPUT_REF, ref, paths.length, expectedUrl),
+                objectGroup: group,
+              })) as { result: { objectId?: string } };
+              assertCurrent();
+              if (!result.objectId) {
+                throw new Error(
+                  `[${ref}] is not an available file input for this selection. Check the latest snapshot and the input's file count.`
+                );
+              }
+              await cdp.sendCommand('DOM.setFileInputFiles', { objectId: result.objectId, files: paths });
+            } finally {
+              if (!active.aborted)
+                void cdp.sendCommand('Runtime.releaseObjectGroup', { objectGroup: group }).catch(() => {});
+            }
+          })
+        ),
+        SCRIPT_TIMEOUT_MS
+      );
+      if (result === TIMED_OUT) throw new Error('Selecting files timed out. Check the page before retrying.');
+    } finally {
+      controller.abort();
+    }
+  }
+
   async press(key: string): Promise<void> {
     const contents = this.contents;
     const origin = new URL(contents.getURL()).origin;
@@ -608,7 +652,10 @@ class ElectronPage implements BrowserPage {
     // capturePage can settle after its caller has timed out; do not start more work then.
     signal.throwIfAborted();
     try {
-      return await this.captureWithDevTools(contents, signal);
+      return await this.withDebugger(contents, signal, async cdp => {
+        const { data } = (await cdp.sendCommand('Page.captureScreenshot', { format: 'png' })) as { data: string };
+        return nativeImage.createFromBuffer(Buffer.from(data, 'base64'));
+      });
     } catch (err) {
       signal.throwIfAborted();
       console.warn(`BROWSER: could not capture ${this.currentUrl()}: ${String(failure)}; DevTools: ${String(err)}`);
@@ -616,8 +663,13 @@ class ElectronPage implements BrowserPage {
     }
   }
 
-  /** Attached for this capture only. A debugger something else attached is used and left attached. */
-  private async captureWithDevTools(contents: WebContents, signal: AbortSignal): Promise<NativeImage> {
+  /** A debugger something else attached is used and left attached. */
+  private async withDebugger<T>(
+    contents: WebContents,
+    signal: AbortSignal,
+    step: (cdp: WebContents['debugger']) => Promise<T>
+  ): Promise<T> {
+    signal.throwIfAborted();
     const cdp = contents.debugger;
     if (!cdp.isAttached()) {
       cdp.attach('1.3');
@@ -634,14 +686,13 @@ class ElectronPage implements BrowserPage {
     };
     signal.addEventListener('abort', release, { once: true });
     try {
-      const { data } = (await cdp.sendCommand('Page.captureScreenshot', { format: 'png' })) as { data: string };
-      return nativeImage.createFromBuffer(Buffer.from(data, 'base64'));
+      return await step(cdp);
     } finally {
       release();
     }
   }
 
-  /** Detaching the last live capture also rejects commands abandoned after their deadline. */
+  /** Detaching the last live step also rejects commands abandoned after their deadline. */
   private releaseDebugger(): void {
     if (!this.attachedDebugger) return;
     this.attachedDebugger = false;

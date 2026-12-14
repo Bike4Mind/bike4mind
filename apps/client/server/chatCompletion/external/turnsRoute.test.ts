@@ -305,6 +305,35 @@ describe('POST /api/v1/turns', () => {
     });
   });
 
+  it.each([
+    { capabilities: {}, viaKey: false, tools: [] },
+    { capabilities: { desktop_shell: true }, viaKey: false, tools: ['desktop_shell'] },
+    {
+      capabilities: { desktop_shell: true, desktop_directory: true },
+      viaKey: false,
+      tools: ['desktop_shell', 'request_directory'],
+    },
+    { capabilities: { desktop_shell: true, desktop_directory: true }, viaKey: true, tools: [] },
+  ])(
+    'offers desktop tools $tools for capabilities $capabilities and API key $viaKey',
+    async ({ capabilities, viaKey, tools }) => {
+      processQuest.mockResolvedValueOnce(undefined);
+      if (viaKey) {
+        db.findUser.mockResolvedValue({ id: USER.id });
+        resolveContractAuth.mockResolvedValue(apiKeyAuth([ApiKeyScope.AI_CHAT]));
+      }
+      const res = await post({ ...VALID_BODY, ...capabilities });
+      await res.text();
+
+      expect(res.status).toBe(200);
+      const options = processQuest.mock.calls[0][2];
+      const desktopTools = (options.desktopTools ?? []) as Array<
+        (getSignal: () => undefined) => { toolSchema: { name: string } }
+      >;
+      expect(desktopTools.map(create => create(() => undefined).toolSchema.name)).toEqual(tools);
+    }
+  );
+
   it('keeps the turn running when the client disconnects', async () => {
     let finish: () => void = () => {};
     let sender: ClientFrameSender | undefined;

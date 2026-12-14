@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { OAUTH_OPT_IN_SCOPES } from '@bike4mind/common';
+import { MCP_CONNECTOR_REQUESTABLE_SCOPES, OAUTH_OPT_IN_SCOPES } from '@bike4mind/common';
 import { toConsentScopes } from './consentScopes';
 
 /**
@@ -79,5 +79,11 @@ describe('toConsentScopes', () => {
     // Guards against a loose match (prefix/substring) creeping in later: 'email:verify' is a
     // different grant from 'email' and must not borrow its wording.
     expect(toConsentScopes(['email:verify'])).toEqual([{ id: 'email:verify', label: null }]);
+  });
+});
+
+describe('MCP connector scope labels', () => {
+  it.each(MCP_CONNECTOR_REQUESTABLE_SCOPES)('labels %s in plain words', scope => {
+    expect(toConsentScopes([scope])[0].label).toEqual(expect.any(String));
   });
 });

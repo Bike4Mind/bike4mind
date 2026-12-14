@@ -1,4 +1,4 @@
-import { mkdtemp, realpath } from 'node:fs/promises';
+import { mkdtemp, realpath, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
@@ -66,6 +66,7 @@ describe('ChatService agent browser', () => {
     click: async () => 'Add',
     scroll: async () => 'Add',
     fill: async () => 'filled',
+    setFiles: async () => undefined,
     press: async () => undefined,
     screenshot: async () => Buffer.from([137, 80, 78, 71]),
     evaluate: async () => ({ ok: true }),
@@ -172,8 +173,45 @@ describe('ChatService agent browser', () => {
     await vi.waitUntil(() => streams.length === 1, { timeout: 3000, interval: 5 });
     const request = post.mock.calls[0][1];
     const names = request.options.tools.map((entry: { toolSchema: { name: string } }) => entry.toolSchema.name);
-    expect(names).toEqual(expect.arrayContaining(['browser_navigate', 'browser_click', 'browser_screenshot']));
+    expect(names).toEqual(
+      expect.arrayContaining(['browser_navigate', 'browser_click', 'browser_screenshot', 'browser_upload'])
+    );
     expect(request.messages[0].content).toContain('You also have a browser');
+    expect(request.messages[0].content).toContain('Run navigation, file selection and form submission in separate tool rounds');
+  });
+
+  it('selects the file through the browser after the upload is approved', async () => {
+    const path = join(root, 'report.txt');
+    await writeFile(path, 'test report');
+    pageUrl = 'https://forms.example/submit';
+    const setFiles = vi.spyOn(page, 'setFiles');
+    try {
+      const id = await codeSession();
+      await store.setApprovalMode(id, 'ask');
+      await service.send(id, 'Upload report.txt to the form.');
+      await vi.waitUntil(() => streams.length === 1, { timeout: 3000, interval: 5 });
+      streams[0].write(
+        frame({
+          type: 'tool_use',
+          tools: [
+            { id: 'upload_1', name: 'browser_upload', arguments: JSON.stringify({ ref: '3', paths: ['report.txt'] }) },
+          ],
+        })
+      );
+      streams[0].write(frame('[DONE]'));
+      const card = await vi.waitUntil(
+        () => events.find(event => event.type === 'tool-start' && event.call.status === 'awaiting-approval'),
+        { timeout: 3000, interval: 5 }
+      );
+      if (card.type !== 'tool-start' || !card.call.approvalId) throw new Error('Expected an upload approval card.');
+      expect(setFiles).not.toHaveBeenCalled();
+      approvals.resolve(card.call.approvalId, { decision: 'once' });
+      await vi.waitUntil(() => streams.length === 2, { timeout: 3000, interval: 5 });
+      expect(setFiles).toHaveBeenCalledOnce();
+      expect(setFiles).toHaveBeenCalledWith('3', [path], pageUrl, expect.any(AbortSignal));
+    } finally {
+      setFiles.mockRestore();
+    }
   });
 
   it('offers the browser to a Chat session, which has no project, and still withholds the host tools', async () => {

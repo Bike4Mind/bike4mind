@@ -293,6 +293,7 @@ describe('feedbackViewToSearch', () => {
         'feedbackOrder',
         'feedbackOrg',
         'feedbackPage',
+        'feedbackReason',
         'feedbackReceived',
         'feedbackResolution',
         'feedbackSeverity',

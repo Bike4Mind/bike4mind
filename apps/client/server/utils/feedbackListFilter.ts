@@ -50,6 +50,7 @@ export async function buildFeedbackListFilter(
   const types = query.type === undefined ? [] : Array.isArray(query.type) ? query.type : [query.type];
   if (types.length > 0)
     clauses.push({ type: { $in: types.includes(FeedbackType.FEEDBACK) ? [...types, null] : types } });
+  if (query.bugReason) clauses.push({ bugReason: query.bugReason });
   if (query.received) clauses.push({ createdAt: { $gt: feedbackReceivedSince(query.received, new Date()) } });
   if (query.createdFrom || query.createdTo) {
     clauses.push({

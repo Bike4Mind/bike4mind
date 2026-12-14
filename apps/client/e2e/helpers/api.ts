@@ -229,8 +229,9 @@ export async function apiCreateThrowawayUser(
   const { retry, repeatEachIndex } = test.info();
   const slug = `auth-${label}${retry}r${repeatEachIndex}`;
   const email = `${slug}-${idSuffix}-e2e@test.com`;
+  const username = `${slug}-${idSuffix}`;
   const result = await apiCreateTestUser(request, {
-    username: `${slug}-${idSuffix}`,
+    username,
     email,
     name: `Auth ${label} ${idSuffix}`,
     password: `E2eAuth${label}Pass123!`,
@@ -239,6 +240,7 @@ export async function apiCreateThrowawayUser(
   });
   return {
     email,
+    username,
     userId: (result.user.id || result.user._id) as string,
     accessToken: result.accessToken,
     refreshToken: result.refreshToken,

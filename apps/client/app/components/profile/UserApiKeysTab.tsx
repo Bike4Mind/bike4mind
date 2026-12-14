@@ -93,6 +93,7 @@ import {
   type ApiKeyScopeOption,
 } from '@bike4mind/server-utils/app/constants/apiKeyScopes';
 import { useGenericApiKeyScopes } from '@client/app/hooks/useGenericApiKeyScopes';
+import { EXPOSURE_CEILING_OPTIONS } from '@client/app/utils/exposureCeilingOptions';
 import { useCallableFunctionsEnabled } from '@client/app/hooks/data/callableFunctions';
 import { isRevoked, revocationTooltip } from '@client/app/utils/apiKeyRevocation';
 import { ExternalLinks } from '@client/app/utils/externalLinks';
@@ -247,11 +248,6 @@ const MCP_OPT_IN_LABELS: Record<string, string> = {
   [ApiKeyScope.SKILLS_WRITE]:
     "Also read and update your skills, and submit new Skill Market versions. A clean version goes live to the listing's audience at once. The exposure ceiling below limits which skills and listings the key can change or share.",
 };
-const MCP_EXPOSURE_OPTIONS: { value: ApiKeyExposureCeiling; label: string }[] = [
-  { value: 'private', label: 'Private (only you)' },
-  { value: 'organization', label: 'Organization' },
-  { value: 'public', label: 'Public' },
-];
 
 const isFunctionsOnly = (scopes: ApiKeyScopeValue[]) =>
   scopes.includes(ApiKeyScope.FUNCTIONS_INVOKE) && scopes.every(scope => FUNCTIONS_SCOPES.includes(scope));
@@ -572,7 +568,7 @@ function NewKeyModal({ open, onClose, onSuccess }: NewKeyModalProps) {
                   }
                   data-testid="api-key-exposure-ceiling-select"
                 >
-                  {MCP_EXPOSURE_OPTIONS.map(option => (
+                  {EXPOSURE_CEILING_OPTIONS.map(option => (
                     <Option key={option.value} value={option.value}>
                       {option.label}
                     </Option>

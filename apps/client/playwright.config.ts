@@ -88,6 +88,15 @@ const specProjects: readonly SpecProject[] = [
     testMatch: /(?:^|\/)chat-history\.spec\.ts$/,
     auth: './e2e/.auth/chat-history-user.json',
   },
+  // Seeds its chats through the API and shares them by link or username only, so it makes no model
+  // call and sends no mail.
+  {
+    name: 'share',
+    setupMatch: /(?:^|\/)share\.setup\.ts$/,
+    testMatch: /(?:^|\/)share\.spec\.ts$/,
+    auth: './e2e/.auth/share-user.json',
+    skipWarmup: true,
+  },
   // One cheap Haiku prompt per tool; the tools reach live providers (web, weather, Wolfram, FMP).
   {
     name: 'chat-tools',

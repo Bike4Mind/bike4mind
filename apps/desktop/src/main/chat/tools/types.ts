@@ -174,6 +174,7 @@ export interface BrowserPage {
   /** Scroll and describe what moved; an element target resolves to its visible name. */
   scroll(target: ScrollTarget): Promise<string>;
   fill(ref: string, text: string): Promise<string>;
+  setFiles(ref: string, paths: readonly string[], expectedUrl: string, signal: AbortSignal): Promise<void>;
   /** A named key such as Enter, Tab, Escape or ArrowDown, sent as real input to the focused element. */
   press(key: string): Promise<void>;
   screenshot(): Promise<Buffer>;

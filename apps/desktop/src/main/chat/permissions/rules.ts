@@ -572,7 +572,12 @@ export class PermissionRuleSet {
   }
 
   evaluate(subject: PermissionSubject): PermissionVerdict {
-    const rules = subject.mcp ? this.mcp : (this.byTool.get(subject.tool) ?? []);
+    const ownRules = subject.mcp ? this.mcp : (this.byTool.get(subject.tool) ?? []);
+    // Permission to read a file locally does not authorize sharing it with a site.
+    const rules =
+      subject.tool === 'browser_upload'
+        ? [...ownRules, ...(this.byTool.get(READ_TOOL) ?? []).filter(rule => rule.list !== 'allow')]
+        : ownRules;
     if (rules.length === 0) return NO_VERDICT;
     const deny = rules.find(each => each.list === 'deny' && this.touches(each, subject, false));
     if (deny) return { decision: 'deny', rule: deny };

@@ -93,6 +93,19 @@ describe('useCloseTemporaryChat', () => {
     expect(fetchSpy).not.toHaveBeenCalled();
   });
 
+  it('never deletes the optimistic id when the first send swaps in the real one', () => {
+    const optimistic: FakeSession = { id: 'optimistic-session-1', retentionMode: 'temporary' };
+    h.pathname = '/notebooks/optimistic-session-1';
+    h.currentSession = optimistic;
+    const { rerender } = render(ui());
+
+    open(rerender, '/notebooks/t1', temporary);
+    expect(fetchSpy).not.toHaveBeenCalled();
+
+    open(rerender, '/new', null);
+    expect(deletes()).toEqual([['/api/sessions/t1', 'DELETE', true]]);
+  });
+
   it('keeps the chat while its own route changes underneath it', () => {
     const { rerender } = render(ui());
     open(rerender, '/notebooks/t1/knowledge', temporary);

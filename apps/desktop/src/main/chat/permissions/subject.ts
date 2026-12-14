@@ -98,6 +98,10 @@ export function permissionSubject(
     const host = hostOf(call.input.url);
     return { tool: call.name, ...(host ? { host } : {}), ...irreversible };
   }
+  if (call.name === 'browser_upload' && Array.isArray(call.input.paths)) {
+    const paths = call.input.paths.flatMap(path => (typeof path === 'string' ? [absolute(path, place)] : []));
+    return { tool: call.name, paths };
+  }
   // A signed-in site's card is per site, so its rule is too: the host comes from the card's own key.
   const signedInOrigin = prompt?.key.startsWith(SIGNED_IN_KEY) ? prompt.key.slice(SIGNED_IN_KEY.length) : undefined;
   const signedInHost = hostOf(signedInOrigin);
