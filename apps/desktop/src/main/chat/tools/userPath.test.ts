@@ -1,3 +1,4 @@
+import type { ExecFileOptions } from 'node:child_process';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
@@ -116,6 +117,8 @@ describe.skipIf(process.platform === 'win32')('resolveUserPath', () => {
 
   afterEach(async () => {
     vi.unstubAllEnvs();
+    vi.useRealTimers();
+    vi.doUnmock('node:child_process');
     await rm(directory, { recursive: true, force: true });
   });
 
@@ -252,6 +255,116 @@ describe.skipIf(process.platform === 'win32')('resolveUserPath', () => {
       '/run/current-system/sw/bin',
       '/nix/var/nix/profiles/default/bin',
     ]);
+  });
+
+  describe('after a failed probe', () => {
+    /** Wraps the real execFile so each call can be counted and awaited to completion. */
+    async function trackProbes() {
+      const actual = await vi.importActual<typeof import('node:child_process')>('node:child_process');
+      const finished: Promise<void>[] = [];
+      const execFile = vi.fn(
+        (
+          file: string,
+          args: string[],
+          options: ExecFileOptions,
+          callback: (error: Error | null, stdout: string) => void
+        ) => {
+          let done = () => {};
+          finished.push(new Promise<void>(resolve => (done = resolve)));
+          return actual.execFile(file, args, options, (error, stdout) => {
+            callback(error, String(stdout));
+            done();
+          });
+        }
+      );
+      vi.doMock('node:child_process', () => ({ ...actual, execFile }));
+      return { execFile, settled: () => Promise.all(finished) };
+    }
+
+    async function flakyShell(flag: string): Promise<string> {
+      const shell = join(directory, 'shell');
+      await writeFile(
+        shell,
+        `#!/bin/sh\n[ -e "${flag}" ] || exit 1\nexport PATH="/login/bin:/usr/bin:/bin"\nexport B4M_RETRY=1\nexec /bin/sh -c "$2"\n`,
+        { mode: 0o755 }
+      );
+      return shell;
+    }
+
+    it('replaces the fallback with the login shell PATH and variables once a later probe succeeds', async () => {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      const flag = join(directory, 'ready');
+      vi.stubEnv('SHELL', await flakyShell(flag));
+      vi.stubEnv('PATH', '/custom/bin');
+      const { execFile, settled } = await trackProbes();
+      const { resolveLoginShellVariables, resolveUserPath } = await import('./userPath');
+
+      expect((await resolveUserPath()).split(delimiter)[0]).toBe('/custom/bin');
+      expect(await resolveLoginShellVariables()).toEqual({});
+
+      await writeFile(flag, '');
+      await resolveUserPath();
+      expect(execFile).toHaveBeenCalledTimes(1);
+
+      vi.setSystemTime(Date.now() + 5_000);
+      expect((await resolveUserPath()).split(delimiter)[0]).toBe('/custom/bin');
+      await settled();
+
+      expect((await resolveUserPath()).split(delimiter)[0]).toBe('/login/bin');
+      expect((await resolveLoginShellVariables()).B4M_RETRY).toBe('1');
+      vi.setSystemTime(Date.now() + 3_600_000);
+      await resolveUserPath();
+      expect(execFile).toHaveBeenCalledTimes(2);
+    });
+
+    it('stops re-probing after a bounded number of attempts', async () => {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      vi.stubEnv('SHELL', join(directory, 'missing-shell'));
+      const { execFile, settled } = await trackProbes();
+      const { resolveUserPath } = await import('./userPath');
+
+      for (let call = 0; call < 6; call += 1) {
+        await resolveUserPath();
+        await settled();
+        vi.setSystemTime(Date.now() + 3_600_000);
+      }
+
+      expect(execFile).toHaveBeenCalledTimes(3);
+    });
+
+    it('shares one in-flight probe between concurrent callers, first or re-probe', async () => {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      vi.stubEnv('SHELL', join(directory, 'missing-shell'));
+      const { execFile, settled } = await trackProbes();
+      const { resolveLoginShellVariables, resolveUserPath } = await import('./userPath');
+
+      await Promise.all([resolveUserPath(), resolveUserPath(), resolveLoginShellVariables()]);
+      await settled();
+      expect(execFile).toHaveBeenCalledTimes(1);
+
+      vi.setSystemTime(Date.now() + 5_000);
+      await Promise.all([resolveUserPath(), resolveUserPath(), resolveLoginShellVariables()]);
+      await settled();
+      expect(execFile).toHaveBeenCalledTimes(2);
+    });
+
+    it('does not retry a shell that printed its PATH but no listing', async () => {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      const shell = join(directory, 'shell');
+      await writeFile(shell, '#!/bin/sh\nprintf "__B4M_PATH__/login/bin__B4M_PATH____B4M_ENV____B4M_ENV__"\n', {
+        mode: 0o755,
+      });
+      vi.stubEnv('SHELL', shell);
+      const { execFile, settled } = await trackProbes();
+      const { resolveUserPath } = await import('./userPath');
+
+      await resolveUserPath();
+      vi.setSystemTime(Date.now() + 3_600_000);
+      await resolveUserPath();
+      await settled();
+
+      expect(execFile).toHaveBeenCalledTimes(1);
+    });
   });
 });
 
