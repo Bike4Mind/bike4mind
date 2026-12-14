@@ -41,12 +41,13 @@ const DeleteArtifactOptionsSchema = z.object({
   unpublish: z.union([z.boolean(), z.enum(['true', 'false']).transform(value => value === 'true')]).optional(),
 });
 
-function wantsUnpublish(req: { body?: unknown; query: Record<string, unknown> }): boolean {
-  const fromBody = DeleteArtifactOptionsSchema.safeParse(req.body ?? {});
+/** The body wins over the query; a value that is present but not a boolean is a 400, never a silent false. */
+export function wantsUnpublish(req: { body?: unknown; query: Record<string, unknown> }): boolean {
+  const body = req.body && typeof req.body === 'object' ? req.body : {};
+  const fromBody = DeleteArtifactOptionsSchema.safeParse(body);
   const fromQuery = DeleteArtifactOptionsSchema.safeParse({ unpublish: req.query.unpublish });
-  if (fromBody.success && fromBody.data.unpublish !== undefined) return fromBody.data.unpublish;
-  if (!fromQuery.success) throw new BadRequestError('unpublish must be true or false');
-  return fromQuery.data.unpublish ?? false;
+  if (!fromBody.success || !fromQuery.success) throw new BadRequestError('unpublish must be true or false');
+  return fromBody.data.unpublish ?? fromQuery.data.unpublish ?? false;
 }
 
 // Gated per verb below: the route-level scopes admit read keys for the GET.
@@ -109,7 +110,7 @@ const handler = baseApi({ requiredScopes: [ApiKeyScope.READ_NOTEBOOKS, ApiKeySco
       // The owner's detail page names the notebook or project, as the library list does.
       if (includeSourceParam === 'true' && result.access === 'owner') {
         const { resolveArtifactSource } = await import('@server/services/artifacts/artifactListReaders');
-        return res.json({ ...result, source: await resolveArtifactSource(result.artifact) });
+        return res.json({ ...result, source: await resolveArtifactSource(userId, result.artifact) });
       }
 
       return res.json(result);

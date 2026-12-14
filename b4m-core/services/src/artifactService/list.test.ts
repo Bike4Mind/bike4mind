@@ -22,8 +22,8 @@ const makeAdapters = ({
   total = rows.length,
   publications = [] as ArtifactLivePublication[],
   states = new Map<string, ArtifactLiveState>(),
-  existingSessions = new Map<string, string>(),
-  existingProjects = new Map<string, string>(),
+  existingSessions = new Map<string, string | null>(),
+  existingProjects = new Map<string, string | null>(),
   liveRowIds = [] as string[],
 } = {}) => {
   // The facet query projects `{ id: 1 }`; every other find returns the page.
@@ -445,9 +445,9 @@ describe('artifactService - list row state', () => {
     const result = await list('user-1', params(), adapters);
 
     expect(findSessionNames).toHaveBeenCalledTimes(1);
-    expect(findSessionNames).toHaveBeenCalledWith(['s1', 's2']);
+    expect(findSessionNames).toHaveBeenCalledWith('user-1', ['s1', 's2']);
     // p-gone belongs to a row filed under a notebook, so it is never looked up.
-    expect(findProjectNames).toHaveBeenCalledWith(['p1', 'p2']);
+    expect(findProjectNames).toHaveBeenCalledWith('user-1', ['p1', 'p2']);
     expect(Object.fromEntries(result.artifacts.map(row => [row.id, row.sourceExists]))).toEqual({
       'live-notebook': true,
       'gone-notebook': false,
@@ -462,5 +462,15 @@ describe('artifactService - list row state', () => {
       'gone-project': null,
       standalone: null,
     });
+  });
+  it('reports a source the caller cannot open as existing, without its name', async () => {
+    const { adapters } = makeAdapters({
+      rows: [{ id: 'other-project', projectId: 'p9' }],
+      existingProjects: new Map([['p9', null]]),
+    });
+
+    const result = await list('user-1', params(), adapters);
+
+    expect(result.artifacts[0]).toMatchObject({ sourceExists: true, sourceName: null });
   });
 });

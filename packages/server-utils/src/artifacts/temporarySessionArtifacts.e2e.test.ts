@@ -39,8 +39,8 @@ const create = (title: string, sessionId?: string) =>
 const rowStateStubs = {
   liveState: { listLivePublications: async () => [], findLiveStates: async () => new Map() },
   sources: {
-    findSessionNames: async () => new Map<string, string>(),
-    findProjectNames: async () => new Map<string, string>(),
+    findSessionNames: async () => new Map<string, string | null>(),
+    findProjectNames: async () => new Map<string, string | null>(),
   },
 };
 

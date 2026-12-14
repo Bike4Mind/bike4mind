@@ -52,10 +52,13 @@ export type ArtifactLiveStateReader = {
   findLiveStates(ownerId: string, artifactIds: string[]): Promise<Map<string, ArtifactLiveState>>;
 };
 
-/** Names of the notebooks / projects that still exist, keyed by id; a missing one is absent. Each method is a single query. */
+/**
+ * The notebooks / projects that still exist, keyed by id; a missing one is absent. The value is the
+ * name, or null when `userId` cannot open that source, so its name is not disclosed. Each method is a single query.
+ */
 export type ArtifactSourceReader = {
-  findSessionNames(ids: string[]): Promise<Map<string, string>>;
-  findProjectNames(ids: string[]): Promise<Map<string, string>>;
+  findSessionNames(userId: string, ids: string[]): Promise<Map<string, string | null>>;
+  findProjectNames(userId: string, ids: string[]): Promise<Map<string, string | null>>;
 };
 
 interface ListArtifactsAdapters {
@@ -200,8 +203,12 @@ async function attachRowState(
       userId,
       artifacts.map(a => a.id)
     ),
-    sessionIds.length > 0 ? sources.findSessionNames(sessionIds) : Promise.resolve(new Map<string, string>()),
-    projectIds.length > 0 ? sources.findProjectNames(projectIds) : Promise.resolve(new Map<string, string>()),
+    sessionIds.length > 0
+      ? sources.findSessionNames(userId, sessionIds)
+      : Promise.resolve(new Map<string, string | null>()),
+    projectIds.length > 0
+      ? sources.findProjectNames(userId, projectIds)
+      : Promise.resolve(new Map<string, string | null>()),
   ]);
 
   return artifacts.map(artifact => {

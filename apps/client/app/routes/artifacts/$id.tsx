@@ -105,7 +105,11 @@ const ArtifactPage: React.FC = () => {
 
   const artifact = data?.artifact;
   const isOwner = data?.access === 'owner';
-  const { data: livePages } = useArtifactLivePages(isOwner && artifact ? artifact.id : null);
+  const {
+    data: livePages,
+    isError: livePagesFailed,
+    refetch: refetchLivePages,
+  } = useArtifactLivePages(isOwner && artifact ? artifact.id : null);
   const livePage = livePages?.[0];
   const actions = useArtifactActions({ onDeleted: () => void navigate({ to: '/artifacts' }) });
 
@@ -121,16 +125,18 @@ const ArtifactPage: React.FC = () => {
   const source = isOwner && data ? data.source : undefined;
   const livePath = livePage ? toArtifactSharePath(livePage.tier, livePage.scopeId, livePage.slug) : null;
 
-  const target: ArtifactActionTarget | null = ownerArtifact
-    ? {
-        id: ownerArtifact.id,
-        title: ownerArtifact.title,
-        type: ownerArtifact.type,
-        versionCount: ownerArtifact.version ?? 1,
-        live: livePage && livePath ? { url: livePath, viewCount: livePage.viewCount ?? 0 } : null,
-        content: data?.content?.content,
-      }
-    : null;
+  // No actions until the live state is known: a Delete before then could not offer to take the live page down.
+  const target: ArtifactActionTarget | null =
+    ownerArtifact && livePages
+      ? {
+          id: ownerArtifact.id,
+          title: ownerArtifact.title,
+          type: ownerArtifact.type,
+          versionCount: ownerArtifact.version ?? 1,
+          live: livePage && livePath ? { url: livePath, viewCount: livePage.viewCount ?? 0 } : null,
+          content: data?.content?.content,
+        }
+      : null;
   const sourceLink =
     ownerArtifact && source
       ? getArtifactSourceLink({
@@ -174,7 +180,7 @@ const ArtifactPage: React.FC = () => {
     }
     return (
       <Box sx={{ position: 'relative', flex: 1, display: 'flex', minWidth: 0 }}>
-        {renderViewer()}
+        {!fullScreen && renderViewer()}
         <Tooltip title="Full screen" size="sm">
           <IconButton
             size="sm"
@@ -243,7 +249,6 @@ const ArtifactPage: React.FC = () => {
                 onVersionChange={setPinnedVersion}
               />
               {target &&
-                livePages &&
                 (target.live ? (
                   <Button
                     variant="outlined"
@@ -275,6 +280,20 @@ const ArtifactPage: React.FC = () => {
             </Box>
           )}
         </Stack>
+      )}
+
+      {isOwner && livePagesFailed && (
+        <Alert
+          color="warning"
+          data-testid="artifact-page-live-error"
+          endDecorator={
+            <Button size="sm" variant="soft" color="warning" onClick={() => void refetchLivePages()}>
+              Retry
+            </Button>
+          }
+        >
+          Could not load whether this artifact is live. Publishing and deleting wait until it loads.
+        </Alert>
       )}
 
       {livePage && livePath && target?.live && (

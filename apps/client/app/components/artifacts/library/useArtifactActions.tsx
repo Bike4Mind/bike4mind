@@ -154,12 +154,13 @@ export function useArtifactActions({ onDeleted }: UseArtifactActionsOptions = {}
 
   const unpublishMutation = useMutation({
     mutationFn: (target: ArtifactActionTarget) => unpublishAllPages(target.id),
-    onSuccess: (_data, target) => {
+    onSuccess: () => {
       toast.success('Unpublished. The live link no longer works.');
       setDialog(null);
-      void refreshArtifact(target.id);
     },
     onError: (err: unknown) => toast.error(apiErrorMessage(err, 'Could not unpublish')),
+    // Pages go down one at a time, so a failure part way still changed the live state.
+    onSettled: (_data, _err, target) => void refreshArtifact(target.id),
   });
 
   const deleteMutation = useMutation({
@@ -172,7 +173,11 @@ export function useArtifactActions({ onDeleted }: UseArtifactActionsOptions = {}
       queryClient.removeQueries({ queryKey: ['artifact', target.id] });
       onDeleted?.(target);
     },
-    onError: (err: unknown) => toast.error(apiErrorMessage(err, 'Could not delete this artifact')),
+    onError: (err: unknown, { target, unpublish }) => {
+      toast.error(apiErrorMessage(err, 'Could not delete this artifact'));
+      // Some live pages may have gone down before the failure.
+      if (unpublish) void refreshArtifact(target.id);
+    },
   });
 
   const renameMutation = useMutation({

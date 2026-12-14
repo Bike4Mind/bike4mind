@@ -9,10 +9,13 @@ type SourceFields = Pick<IArtifactDocument, 'sessionId' | 'projectId'> & {
   sourceName: string | null;
 };
 
-/** Where the artifact's notebook or project lives, when it still exists. Null for a standalone or a deleted source. */
+/**
+ * Where the artifact's notebook or project lives, when it still exists and the caller can open it
+ * (the API withholds the name otherwise). Null for a standalone, a deleted or an unreadable source.
+ */
 export function getArtifactSourceLink(artifact: SourceFields): { kind: 'notebook' | 'project'; to: string } | null {
   const source = getArtifactSource(artifact);
-  if (source.kind === 'standalone' || artifact.sourceExists !== true) return null;
+  if (source.kind === 'standalone' || artifact.sourceExists !== true || artifact.sourceName === null) return null;
   return source.kind === 'notebook'
     ? { kind: 'notebook', to: `/notebooks/${source.sessionId}` }
     : { kind: 'project', to: `/projects/${source.projectId}` };
@@ -27,12 +30,13 @@ export function ArtifactSourceLine({ artifact }: { artifact: SourceFields }) {
   if (source.kind === 'standalone' || artifact.sourceExists === null) return <>From API</>;
   if (artifact.sourceExists === false) return <>From a deleted {source.kind}</>;
   const link = getArtifactSourceLink(artifact);
+  if (!link) return <>From a {source.kind}</>;
   return (
     <>
       From{' '}
       <Link
         component={RouterLink}
-        to={link?.to}
+        to={link.to}
         onClick={(event: React.MouseEvent) => event.stopPropagation()}
         color="neutral"
         underline="hover"

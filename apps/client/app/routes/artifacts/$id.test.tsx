@@ -207,6 +207,23 @@ describe('ArtifactPage', () => {
     await waitFor(() => expect(h.navigate).toHaveBeenCalledWith({ to: '/artifacts' }));
   });
 
+  it('holds the actions until the live state loads, and offers a retry when it fails', async () => {
+    h.livePages = [LIVE_PAGE];
+    h.get.mockRejectedValueOnce(new Error('network'));
+    h.artifactResult = loaded({});
+    renderPage();
+
+    const alert = await screen.findByTestId('artifact-page-live-error');
+    expect(screen.queryByTestId('artifact-page-menu')).toBeNull();
+    expect(screen.queryByTestId('artifact-publish-btn')).toBeNull();
+
+    fireEvent.click(within(alert).getByText('Retry'));
+
+    expect(await screen.findByTestId('artifact-manage-access-btn')).toBeInTheDocument();
+    expect(screen.getByTestId('artifact-page-menu')).toBeInTheDocument();
+    expect(screen.queryByTestId('artifact-page-live-error')).toBeNull();
+  });
+
   it('shows no publish controls to a reader the artifact was shared with', async () => {
     h.artifactResult = { ...loaded({}), data: { ...loaded({}).data, access: 'shared' } };
     renderPage();
