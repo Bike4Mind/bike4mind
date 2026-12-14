@@ -10,7 +10,7 @@
 
 import { z } from 'zod';
 import { baseApi } from '@server/middlewares/baseApi';
-import { OAUTH_ROLES_SCOPE } from '@bike4mind/common';
+import { API_KEY_EXPOSURE_CEILINGS, OAUTH_ROLES_SCOPE } from '@bike4mind/common';
 import { oauthGrantRepository } from '@bike4mind/database/models/auth/OAuthGrantModel';
 import { generateAuthCode, validateClient } from '@server/auth/oauthServer';
 import { PKCE_S256_CHALLENGE_RE } from '@server/auth/pkce';
@@ -41,6 +41,8 @@ const RequestSchema = z.object({
   prompt: z.string().optional(),
   // RFC 8707: only an MCP connector may name a resource, and it must be the MCP endpoint.
   resource: z.string().optional(),
+  // The highest publish visibility the user allowed on the consent screen (MCP connectors only, with consent).
+  exposure_ceiling: z.enum(API_KEY_EXPOSURE_CEILINGS).optional(),
 });
 
 const DEFAULT_SCOPE = 'openid email profile';
@@ -61,8 +63,17 @@ const handler = baseApi({ auth: 'jwtOnly' }).post(async (req, res) => {
     return res.status(400).json({ error: 'invalid_request', error_description: parsed.error.message });
   }
 
-  const { client_id, redirect_uri, code_challenge, code_challenge_method, nonce, consent, prompt, resource } =
-    parsed.data;
+  const {
+    client_id,
+    redirect_uri,
+    code_challenge,
+    code_challenge_method,
+    nonce,
+    consent,
+    prompt,
+    resource,
+    exposure_ceiling,
+  } = parsed.data;
   // RFC 9207: every authorization response names its issuer, so a client talking to several servers can tell them apart.
   const iss = oauthIssuer();
   // `prompt` is a space-delimited set (OIDC Core 3.1.2.1), so e.g. `prompt=login consent` must still force consent -
@@ -89,7 +100,7 @@ const handler = baseApi({ auth: 'jwtOnly' }).post(async (req, res) => {
     resource,
     codeChallenge: code_challenge,
     consent,
-    forceConsent,
+    exposureCeiling: exposure_ceiling,
   };
 
   // An MCP connector identified by a Client ID Metadata Document: the URL is fetched (only for a signed-in user) and
@@ -120,6 +131,12 @@ const handler = baseApi({ auth: 'jwtOnly' }).post(async (req, res) => {
     return res
       .status(400)
       .json({ error: 'invalid_target', error_description: 'This client may not request a resource', iss });
+  }
+  if (exposure_ceiling !== undefined) {
+    logError('invalid_request', 400);
+    return res
+      .status(400)
+      .json({ error: 'invalid_request', error_description: 'This client may not set an exposure ceiling', iss });
   }
   const scope = parsed.data.scope ?? DEFAULT_SCOPE;
 
