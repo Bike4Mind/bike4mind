@@ -101,11 +101,35 @@ Each cell gets an equal share of that cap, and arms alternate task by task; a
 request refused by the share or the spend cap is recorded as a budget stop.
 Writes are refused anywhere outside each task's fixture project.
 
+In arms B and C, every task except the direct-small one is a worker task: its
+first message asks the parent not to edit the fixture itself but to start an
+implementation agent with `session_spawn`, passing role `implementation` and the
+task's contract, then check the files. Every session the parent's spawns reach is
+counted in `workerCount`, and a worker task is accepted only when a routed worker
+took it. Otherwise the cell is rejected with one fixed reason code in its
+`failures`:
+
+- `worker-dispatch:no-worker`: the parent started no worker.
+- `worker-dispatch:spawn-refused`: no worker started and a `session_spawn` call failed.
+- `worker-dispatch:no-contract`: workers started, but none with a contract or role.
+- `worker-dispatch:worker-model-unused` (arm C): no implementation attempt ran on
+  the worker model.
+
+Each report cell sums these as `workerDispatchFailures` (`{ reason, count }`
+entries); only the codes reach the report, never model or error text.
+
 Results are checkpointed per cell in `checkpoint-orchestration.json` and written to
 `results-orchestration.json` in the evaluation directory. A cell that was in flight
 when a run stopped is recorded as `interrupted-not-replayed` on resume, never
 re-sent; the attempts it already paid for stay in its results. Build the report from the results with `buildOrchestrationReport`
 (`src/main/chat/orchestrationEvaluation/report.ts`); no command does that step yet.
+
+A completed checkpoint from an earlier suite revision refuses a new run with
+"Evaluation checkpoint configuration changed." To rerun, move
+`checkpoint-orchestration.json` and `results-orchestration.json` out of the
+evaluation directory (keep them; never delete a paid run's results) and leave
+`budget-orchestration.sqlite` in place, since it holds the run's ledger. Then start
+the live command again.
 
 ## Independent controls
 
