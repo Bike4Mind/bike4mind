@@ -14,13 +14,13 @@ import {
   ATTACHMENT_DELIVERED_NOTICE,
   ATTACHMENT_END_DELIMITER,
   HISTORY_WINDOW_STEP,
-  IN_FLIGHT_QUEST_STALE_AFTER_MS,
   resolveHistoryWindowStart,
 } from './utils';
 import { ensureToolPairingIntegrity, stripAllToolBlocks } from '@bike4mind/llm-adapters';
 import {
   DEFAULT_HISTORY_FETCH_LIMIT,
   FORMAT_PROMPT_TEMPLATE,
+  QUEST_TIMEOUT_THRESHOLD_MS,
   UNLIMITED_HISTORY_COUNT,
   extractChoicesBlock,
   formatChoicesBlock,
@@ -5087,7 +5087,7 @@ describe('fetchAndProcessPreviousMessages - two turns in one session at once', (
 
   it('replays a turn left running with no update past the stale threshold, as a dead run', async () => {
     const current = running(3, { replies: [] });
-    const dead = running(2, { updatedAt: new Date(now - IN_FLIGHT_QUEST_STALE_AFTER_MS - 1000) });
+    const dead = running(2, { updatedAt: new Date(now - QUEST_TIMEOUT_THRESHOLD_MS - 1000) });
     const messages = await historyFor([makeItem(1), dead, current], current);
 
     expect(contents(messages)).toEqual(['prompt 1', 'reply 1', 'prompt 2', 'half a rep']);

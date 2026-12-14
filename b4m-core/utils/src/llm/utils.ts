@@ -40,6 +40,7 @@ import {
   visibleReplyText,
   isPasswordProtectedPdfError,
   PASSWORD_PROTECTED_PDF_MESSAGE,
+  QUEST_TIMEOUT_THRESHOLD_MS,
 } from '@bike4mind/common';
 import { BaseStorage, detectURLs, fetchAndParseURL, hasURLs } from '@bike4mind/fab-pipeline';
 import { getSettingsValue } from '../settings';
@@ -437,16 +438,10 @@ export function isStoppedBeforeReply(
 }
 
 /**
- * How long a `running` quest can go without an update before history stops treating it as live. Same
- * value as QUEST_TIMEOUT_THRESHOLD_MS (packages/server-utils/src/chatCompletion/questTimeoutRecovery.ts),
- * past which the timeout recovery settles the quest as dead.
- */
-export const IN_FLIGHT_QUEST_STALE_AFTER_MS = 120_000;
-
-/**
  * Another turn of the session that is still being generated. Replayed, its prompt (with no reply or
  * half of one) reads as the last thing asked, and the model answers it instead of the current turn.
- * A run that has stopped heartbeating is dead rather than in flight, so it keeps its place in history.
+ * A run that has stopped heartbeating (QUEST_TIMEOUT_THRESHOLD_MS, past which the timeout recovery
+ * settles it) is dead rather than in flight, so it keeps its place in history.
  */
 export function isTurnInFlight(
   item: Pick<IChatHistoryItem, 'status'> & { updatedAt?: Date | string | number },
@@ -454,7 +449,7 @@ export function isTurnInFlight(
 ): boolean {
   if (item.status !== 'running') return false;
   if (item.updatedAt === undefined) return true;
-  return nowMs - new Date(item.updatedAt).getTime() <= IN_FLIGHT_QUEST_STALE_AFTER_MS;
+  return nowMs - new Date(item.updatedAt).getTime() <= QUEST_TIMEOUT_THRESHOLD_MS;
 }
 
 /**

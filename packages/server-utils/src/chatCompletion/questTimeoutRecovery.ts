@@ -1,4 +1,5 @@
 import {
+  QUEST_TIMEOUT_THRESHOLD_MS,
   RUN_ABANDONED_FINISH_REASON,
   RUN_TIMED_OUT_FINISH_REASON,
   questGenerationJobs,
@@ -6,17 +7,8 @@ import {
   type IChatHistoryItem,
 } from '@bike4mind/common';
 
-/**
- * A quest is considered stuck as a pure function of LIVENESS, not content: it is still 'running'
- * yet its `updatedAt` has gone stale past this threshold. The server-side streaming heartbeat bumps
- * `updatedAt` every ~10s for as long as the Lambda is alive, so any actively-streaming quest looks
- * fresh well before this; only a genuinely dead run (Lambda hard-killed/OOM, execution-timeout, or a
- * lost terminal WebSocket frame) ages past it.
- *
- * 120s = 12x the 10s streaming heartbeat, so a live run survives many missed beats before it can
- * ever look stuck; only a genuinely dead run (no heartbeat at all) crosses it.
- */
-export const QUEST_TIMEOUT_THRESHOLD_MS = 120_000;
+// Defined in @bike4mind/common so history (isTurnInFlight in @bike4mind/utils) reads the same value.
+export { QUEST_TIMEOUT_THRESHOLD_MS };
 
 /** The subset of a quest the recovery decision reads. */
 export type QuestTimeoutView = Pick<IChatHistoryItem, 'status'> &

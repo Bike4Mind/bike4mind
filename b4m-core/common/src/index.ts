@@ -19,6 +19,7 @@ export * from './organizationSharingPolicy';
 export * from './validation';
 export * from './apikey';
 export * from './agentQuest';
+export * from './questLiveness';
 export * from './briefcasePromptResolution';
 export * from './models';
 export * from './offPeakPricing';
