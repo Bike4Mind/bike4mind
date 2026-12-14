@@ -13,6 +13,7 @@ import {
 import type { AuthLogger } from '@bike4mind/client-auth';
 import type { SkillSource, SkillSummary, SkillsState } from '@shared/skills';
 import { claudeConfigDirectory } from './claudeConfigDirectory';
+import { codexHomeDirectory, codexSkillDirectories } from './codexSkills';
 import { skillDirectory } from './expand';
 import type { ProjectTrustStore } from './ProjectTrustStore';
 
@@ -40,6 +41,8 @@ export type RemoteSkills = () => { key: string; source: RemoteSkillSource } | nu
 export type SkillCatalogOptions = {
   /** The Claude Code config folder whose skills are global; read on every scan, so a change applies on the next one. */
   claudeConfigDirectory?: () => string;
+  /** The Codex engine's home folder, whose `skills/` become readable; read on every call. */
+  codexHomeDirectory?: () => string;
 };
 
 /**
@@ -76,6 +79,7 @@ export class SkillCatalog {
   /** Trusted project root -> its watchers, least recently scanned first. */
   private readonly projectWatchers = new Map<string, FSWatcher[]>();
   private readonly claudeDirectory: () => string;
+  private readonly codexDirectory: () => string;
   /** The Claude config folder the global watchers cover, or null when none are armed. */
   private watchedClaudeDirectory: string | null = null;
   private debounce: NodeJS.Timeout | null = null;
@@ -90,6 +94,7 @@ export class SkillCatalog {
     options: SkillCatalogOptions = {}
   ) {
     this.claudeDirectory = options.claudeConfigDirectory ?? (() => claudeConfigDirectory());
+    this.codexDirectory = options.codexHomeDirectory ?? (() => codexHomeDirectory());
   }
 
   /**
@@ -159,13 +164,18 @@ export class SkillCatalog {
    * The installed skills' own folders, which a session's read tools may open without asking and
    * nothing may write to (ChatService.resolveToolScope passes them as ToolContext.readOnlyRoots).
    * Every loaded skill counts, the user-only ones too, since the user can start those with a slash.
-   * A project's skills only once it is trusted, like everything else from the project.
+   * A project's skills only once it is trusted, like everything else from the project. The Codex
+   * engine's installed skills count too: its model is told to read them (see codexSkillDirectories).
    */
   async readableDirectories(projectRoot: string | null): Promise<readonly string[]> {
     const root = projectRoot ? resolve(projectRoot) : null;
     const trusted = root ? await this.trust.isTrusted(root) : false;
-    const directories = (await this.load(root, trusted)).map(skillDirectory);
-    return [...new Set(directories.filter((directory): directory is string => directory !== null))];
+    const [commands, codex] = await Promise.all([
+      this.load(root, trusted),
+      codexSkillDirectories(this.codexDirectory()),
+    ]);
+    const directories = commands.map(skillDirectory).filter((directory): directory is string => directory !== null);
+    return [...new Set([...directories, ...codex])];
   }
 
   /**
