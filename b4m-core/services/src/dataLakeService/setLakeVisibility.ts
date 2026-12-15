@@ -75,6 +75,9 @@ export const setLakeVisibility = async (
   if (!canManageLake(existing, actor, grants)) {
     throw new BadRequestError('You do not have permission to change the visibility of this data lake');
   }
+  if (visibility === 'organization' && existing.ownerKind === 'platform') {
+    throw new BadRequestError('A platform lake belongs to no organization, so it cannot be shared to one.');
+  }
   const exposes = visibility === 'organization' || visibility === 'public';
   // Exposing (org or public) targets the ACTOR's own scope, so only the OWNER may do it -
   // otherwise a platform admin (or a curator/org-admin who can otherwise manage) acting on the

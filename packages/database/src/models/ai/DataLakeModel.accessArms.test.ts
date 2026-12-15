@@ -145,7 +145,7 @@ describe('buildAccessibleQuery - arm labelling', () => {
   const SHAPE: Record<FindAccessibleArm, (a: Arm) => boolean> = {
     owner: a => 'createdByUserId' in a,
     public: a => conjuncts(a)[0]?.isPublic === true,
-    orgGate: a => conjuncts(a).length === 3,
+    orgGate: a => conjuncts(a).length === 4,
     orgAdmin: a => typeof a.organizationId === 'object' && !('_id' in a),
     grant: a => '_id' in a && !('organizationId' in a) && !('createdByUserId' in a),
     orgGrant: a => '_id' in a && typeof a.organizationId === 'string',
