@@ -11,6 +11,7 @@ import { ASK_USER_TOOL_NAME } from '@shared/questions';
 import { HeldRelayRow } from '../HeldRelayCard';
 import { TaskDecisionCard } from '../TaskDecisionCards';
 import { PendingRequests } from './AgentPeekDrawer';
+import { foldPath } from './decisionTree';
 
 /** Who asked: the name the stage gives the session, and its chain from the root, e.g. ["Quest", "Ada", "Bo"]. */
 export interface DecisionAsker {
@@ -27,6 +28,15 @@ export interface DecisionCardProps {
   onSettled?(): void;
 }
 
+export interface DecisionCardOwnProps {
+  /** Answered somewhere else: the body gives way to one muted line until the surface drops the card. */
+  answeredElsewhere?: boolean;
+  /** The user clicked one of the card's buttons, so the decision going next is their own answer. */
+  onActed?(): void;
+  /** Main found the decision already settled when the user acted, e.g. a Retry while a turn runs. */
+  onStale?(): void;
+}
+
 function errorText(error: unknown): string {
   return error instanceof Error ? error.message : 'Something went wrong';
 }
@@ -36,7 +46,15 @@ function errorText(error: unknown): string {
  * and, inline, the nested Agent view. Every action is the same renderer-only IPC the session's own
  * conversation uses, and each is first-wins in main, so a second surface clicking is a no-op.
  */
-export function DecisionCard({ decision, asker, onOpenDetails, onSettled }: DecisionCardProps) {
+export function DecisionCard({
+  decision,
+  asker,
+  onOpenDetails,
+  onSettled,
+  answeredElsewhere = false,
+  onActed,
+  onStale,
+}: DecisionCardProps & DecisionCardOwnProps) {
   const { sessionId } = decision;
   // An answered approval goes at once, so no empty shell waits on the refetch.
   const [answered, setAnswered] = useState(false);
@@ -58,11 +76,7 @@ export function DecisionCard({ decision, asker, onOpenDetails, onSettled }: Deci
           <Typography level="title-sm" noWrap data-testid="decision-card-asker">
             {asker.name}
           </Typography>
-          {asker.path.length > 1 && (
-            <Typography level="body-xs" textColor="text.tertiary" noWrap data-testid="decision-card-path">
-              {asker.path.join(' > ')}
-            </Typography>
-          )}
+          <AskerPath path={asker.path} />
         </Box>
         <Button
           size="sm"
@@ -74,14 +88,55 @@ export function DecisionCard({ decision, asker, onOpenDetails, onSettled }: Deci
           Details
         </Button>
       </Box>
-      <DecisionBody
-        decision={decision}
-        asker={asker}
-        onOpenDetails={onOpenDetails}
-        onSettled={onSettled}
-        onAnswered={settleAnswered}
-      />
+      {answeredElsewhere ? (
+        <Sheet
+          variant="soft"
+          color="neutral"
+          sx={{ borderRadius: 'md', px: 1.5, py: 1, display: 'flex', alignItems: 'center', gap: 1 }}
+          data-testid="decision-card-answered-elsewhere"
+        >
+          <Typography level="body-sm" color="success" fontWeight="lg" aria-hidden>
+            {'\u2713'}
+          </Typography>
+          <Typography level="body-sm" textColor="text.secondary">
+            Answered elsewhere
+          </Typography>
+        </Sheet>
+      ) : (
+        // Capture: the body's buttons live in shared cards (approvals, questions, relays) with no click hook of
+        // their own. A link-style button (Review) counts too; its only cost is a silent close.
+        <Box
+          onClickCapture={event => {
+            if (event.target instanceof Element && event.target.closest('button')) onActed?.();
+          }}
+        >
+          <DecisionBody
+            decision={decision}
+            asker={asker}
+            onOpenDetails={onOpenDetails}
+            onSettled={onSettled}
+            onAnswered={settleAnswered}
+            onStale={onStale}
+          />
+        </Box>
+      )}
     </Stack>
+  );
+}
+
+/** The asker's chain from the root, folded from depth 4 down (foldPath); the full chain is on hover. */
+function AskerPath({ path }: { path: readonly string[] }) {
+  if (path.length < 2) return null;
+  return (
+    <Typography
+      level="body-xs"
+      textColor="text.tertiary"
+      noWrap
+      title={path.join(' > ')}
+      data-testid="decision-card-path"
+    >
+      {foldPath(path)}
+    </Typography>
   );
 }
 
@@ -91,10 +146,12 @@ export function DecisionBody({
   onOpenDetails,
   onSettled,
   onAnswered,
-}: DecisionCardProps & {
-  /** It was answered here: approved or denied for an approval, else answered. */
-  onAnswered(outcome: 'approved' | 'denied' | 'answered'): void;
-}) {
+  onStale,
+}: DecisionCardProps &
+  Pick<DecisionCardOwnProps, 'onStale'> & {
+    /** It was answered here: approved or denied for an approval, else answered. */
+    onAnswered(outcome: 'approved' | 'denied' | 'answered'): void;
+  }) {
   const { sessionId } = decision;
   switch (decision.kind) {
     case 'approval':
@@ -157,7 +214,7 @@ export function DecisionBody({
       );
     case 'error':
     case 'stopped':
-      return <RerunCard decision={decision} onSettled={onSettled} />;
+      return <RerunCard decision={decision} onSettled={onSettled} onStale={onStale} />;
   }
 }
 
@@ -165,9 +222,11 @@ export function DecisionBody({
 function RerunCard({
   decision,
   onSettled,
+  onStale,
 }: {
   decision: ErrorPendingDecision | StoppedPendingDecision;
   onSettled?(): void;
+  onStale?(): void;
 }) {
   const [busy, setBusy] = useState(false);
   const [started, setStarted] = useState(false);
@@ -183,7 +242,8 @@ function RerunCard({
         : await hostChat.continueTurn(decision.sessionId);
       if (result.ok) setStarted(true);
       // `busy`: a turn is already running, most likely this same click from another surface.
-      else if (!result.busy) setError(result.error);
+      else if (result.busy) onStale?.();
+      else setError(result.error);
     } catch (caught) {
       setError(errorText(caught));
     } finally {
