@@ -204,6 +204,11 @@ for one run over all three arms. It refuses files whose suite revision, premium
 model or worker model differ, or that cover the same arm cell twice. A run that
 still runs out stops with `stopped-evaluation-budget-exhausted`; its cut-short
 cell is marked harness-limited and left out of every arm's gate inputs.
+Partial results are not release evidence. Before reading the gates, check that
+every arm's run completed rather than stopped, and that each arm has a scored
+outcome for the same task, temperature and repeat keys; otherwise a passing gate
+can compare one arm's cost over work the other arm never did. If either check
+fails, keep the results for diagnosis and rerun the arm that stopped.
 
 A completed checkpoint from an earlier suite revision refuses a new run with
 "Evaluation checkpoint configuration changed." To rerun, move

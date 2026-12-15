@@ -127,7 +127,7 @@ Paired task deltas (14 pairs per comparison, median cost delta 0 in each):
 | C vs B | -0.0902 to +0.0002 | 0 |
 
 Gates (arm C warm hit the harness request limit on `fix-greeting`, so that cell
-is excluded from every arm's gate inputs, leaving 12 cells per arm):
+is excluded from every arm's gate inputs, leaving 13 cells per arm):
 
 | Gate | Result |
 |------|--------|
@@ -197,8 +197,7 @@ over a five-task subset: `csv-to-json` (parallel-separate-files),
 `rename-shared-field` (shared-interface), `sorted-names` (verification-repair),
 `word-counts` (budget-pause-resume) and `regional-sales` (delegation-required).
 All nine runs share suite revision `2b98483e`. Pricing came from the model
-catalog at run time; the cache TTL was 5 minutes. Repetition 1 is the run first
-recorded on this page as the "second run"; its numbers are unchanged. The config
+catalog at run time; the cache TTL was 5 minutes. The config
 for arm A (B and C differ only in `orchestrationArms`), the same in every
 repetition:
 
