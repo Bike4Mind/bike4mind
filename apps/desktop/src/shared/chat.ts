@@ -665,11 +665,80 @@ export interface ChatArtifactSummary {
   currentVersion?: number;
   /** The local session a desktop artifact was made in, from `metadata.desktopSessionId`. */
   desktopSessionId?: string;
+  /** Its newest live published page, or null when nothing is published. Absent on a server that predates it. */
+  live?: ChatArtifactLive | null;
+  /** The notebook or project it was made in, or null for one made through the API. Absent on a server that predates it. */
+  source?: ChatArtifactSource | null;
+}
+
+/** Where an artifact came from, as the list row reports it. A notebook wins over a project. */
+export interface ChatArtifactSource {
+  kind: 'notebook' | 'project';
+  /** False when the notebook or project has since been deleted. */
+  exists: boolean;
+  /** Null when the server withholds it (the caller cannot open the source). */
+  name: string | null;
 }
 
 export type ChatArtifactOrigin = 'desktop' | 'web';
 
-export type ChatArtifactSortBy = 'updatedAt' | 'createdAt' | 'title';
+/**
+ * Who can open a live page. A gate outranks visibility: a passphrase-gated public page is
+ * `passphrase`. Mirrors `ArtifactAccessLevel` in `@bike4mind/common`, kept here because this
+ * file stays free of core imports.
+ */
+export type ChatArtifactAccessLevel = 'public' | 'organization' | 'project' | 'private' | 'passphrase' | 'domain';
+
+/** `live`: at least one live page links back to the artifact. Mirrors `ArtifactLiveStatusFilter`. */
+export type ChatArtifactLiveStatus = 'live' | 'notPublished';
+
+/** The newest live page of an artifact. Mirrors `ArtifactLiveState`, with an absolute `url`. */
+export interface ChatArtifactLive {
+  /** The page's id on the publish routes, which change a live page in place. */
+  publicId: string;
+  /** Absolute, shareable. */
+  url: string;
+  visibility: ChatArtifactAccessLevel;
+  /** A gate on the page that Desktop cannot edit, or null. */
+  gateKind: 'passphrase' | 'domain' | null;
+  access: ChatArtifactAccessLevel;
+  viewCount: number;
+  /** How many live pages link back to the artifact (one may be published under several slugs). */
+  liveCount: number;
+  publishedAt?: string;
+}
+
+/**
+ * The types the Artifacts place offers as filters, and the ones its sidebar counts. The server's
+ * `types` route lists its registry but no per-type counts, so this is the short list people
+ * actually make; a type not listed still shows under "All types".
+ */
+export const ARTIFACT_FILTER_TYPES: readonly string[] = [
+  'html',
+  'react',
+  'mermaid',
+  'recharts',
+  'code',
+  'python',
+  'svg',
+];
+
+/** Change who can open a live page in place, keeping its link. `clearGate` drops a passphrase or domain gate. */
+export interface ChatArtifactAccessChange {
+  publicId: string;
+  visibility: ChatArtifactPublishVisibility;
+  clearGate: boolean;
+}
+
+/** Counts for the sidebar's Status and Access rows. Mirrors `ArtifactListFacets`. */
+export interface ChatArtifactFacets {
+  all: number;
+  live: number;
+  notPublished: number;
+  byAccess: Record<ChatArtifactAccessLevel, number>;
+}
+
+export type ChatArtifactSortBy = 'updatedAt' | 'createdAt' | 'title' | 'type';
 
 /** One page of the account's artifacts; every field is optional and narrows the server query. */
 export interface ChatArtifactListQuery {
@@ -680,6 +749,10 @@ export interface ChatArtifactListQuery {
   origin?: ChatArtifactOrigin;
   sortBy?: ChatArtifactSortBy;
   sortOrder?: 'asc' | 'desc';
+  liveStatus?: ChatArtifactLiveStatus;
+  access?: ChatArtifactAccessLevel;
+  /** Ask for `facets` on the answer. The renderer sets it on the first page of a query only. */
+  facets?: boolean;
 }
 
 /**
@@ -696,6 +769,8 @@ export interface ChatArtifactLibrary {
   total: number;
   /** Whether a later page exists past this one. */
   hasMore: boolean;
+  /** Present when the query asked for `facets`. */
+  facets?: ChatArtifactFacets;
   error?: string;
 }
 
@@ -704,8 +779,28 @@ export interface ChatArtifactCounts {
   all: number;
   desktop: number;
   web: number;
+  /** Per server artifact type, under the origin the query named. Absent types had a count of zero. */
+  types?: Record<string, number>;
   error?: string;
 }
+
+/** What `artifactCounts` narrows its type counts by. */
+export interface ChatArtifactCountsQuery {
+  origin?: ChatArtifactOrigin;
+}
+
+/**
+ * The outcome of an action on a library artifact. Failures are values, never rejections, so the
+ * place can say what went wrong next to the thing the user clicked.
+ */
+export type ChatArtifactActionResult = { ok: true } | { ok: false; error: string };
+
+/** `unpublishArtifact`'s outcome: how many live pages came down. */
+export type ChatArtifactUnpublishResult = { ok: true; unpublished: number } | { ok: false; error: string };
+
+/** `downloadArtifact`'s outcome. `canceled` is the user closing the save dialog, not a failure. */
+export type ChatArtifactDownloadResult =
+  { status: 'saved'; path: string } | { status: 'canceled' } | { status: 'failed'; error: string };
 
 export interface ChatArtifactVersionSummary {
   version: number;
@@ -773,6 +868,8 @@ export interface ChatArtifactPublish {
   /** What the server actually resolved, which may be stricter than what was asked for. */
   visibility?: ChatArtifactPublishVisibility;
   publishedAt?: string;
+  /** The page's stable identifier from finalize, so access can be changed before any list refresh. */
+  publicId?: string;
   /** Plain-language account of a non-'published' outcome. */
   reason?: string;
   /**

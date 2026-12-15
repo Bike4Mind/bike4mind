@@ -1,9 +1,17 @@
 import { isAxiosError } from 'axios';
 import { z } from 'zod';
 import type { AuthenticatedApiClient } from '@bike4mind/client-auth';
+import { ARTIFACT_FILTER_TYPES } from '@shared/chat';
 import type {
+  ChatArtifactAccessLevel,
+  ChatArtifactActionResult,
   ChatArtifactContent,
   ChatArtifactCounts,
+  ChatArtifactCountsQuery,
+  ChatArtifactDownloadResult,
+  ChatArtifactFacets,
+  ChatArtifactLive,
+  ChatArtifactUnpublishResult,
   ChatArtifactLibrary,
   ChatArtifactListQuery,
   ChatArtifactSummary,
@@ -13,6 +21,25 @@ import type {
 } from '@shared/chat';
 
 const ARTIFACTS_ENDPOINT = '/api/artifacts';
+const PUBLISHED_ARTIFACTS_ENDPOINT = '/api/publish/artifacts';
+
+/** The server's artifact types the sidebar counts, which are the ones it offers as filters. */
+const COUNTED_TYPES = ARTIFACT_FILTER_TYPES;
+
+/**
+ * File extension per type, so a download opens in the right tool. Mirrors the web library's
+ * download; anything it does not name is plain text.
+ */
+const TYPE_EXTENSION: Record<string, string> = {
+  html: 'html',
+  react: 'jsx',
+  svg: 'svg',
+  mermaid: 'mmd',
+  recharts: 'json',
+  python: 'py',
+};
+
+const ACCESS_LEVELS = ['public', 'organization', 'project', 'private', 'passphrase', 'domain'] as const;
 
 /**
  * The tag ArtifactPublisher stamps on every row it writes, and what "Desktop" means as an origin:
@@ -37,10 +64,29 @@ const listQuerySchema = z
     search: z.string().max(200).optional(),
     type: z.string().max(50).optional(),
     origin: z.enum(['desktop', 'web']).optional(),
-    sortBy: z.enum(['updatedAt', 'createdAt', 'title']).optional(),
+    sortBy: z.enum(['updatedAt', 'createdAt', 'title', 'type']).optional(),
     sortOrder: z.enum(['asc', 'desc']).optional(),
+    liveStatus: z.enum(['live', 'notPublished']).optional(),
+    access: z.enum(ACCESS_LEVELS).optional(),
+    facets: z.boolean().optional(),
   })
   .optional();
+
+const countsQuerySchema = z.object({ origin: z.enum(['desktop', 'web']).optional() }).optional();
+
+/** An artifact id goes into a URL path, so it is checked rather than trusted from IPC. */
+const idSchema = z.string().min(1).max(200);
+const accessChangeSchema = z.object({
+  publicId: idSchema,
+  visibility: z.enum(['private', 'organization', 'public']),
+  clearGate: z.boolean(),
+});
+const titleSchema = z.string().trim().min(1).max(255);
+
+/** Where `download` writes, injected so main supplies the dialog and the file system. */
+export interface ArtifactLibraryFiles {
+  writeFile(path: string, content: string): Promise<void>;
+}
 
 /**
  * Reads the artifacts this account has on the server, for the Artifacts place.
@@ -56,7 +102,8 @@ const listQuerySchema = z
 export class ArtifactLibrary {
   constructor(
     private readonly getApiClient: () => AuthenticatedApiClient | null,
-    private readonly logger: { debug(message: string): void }
+    private readonly logger: { debug(message: string): void },
+    private readonly files?: ArtifactLibraryFiles
   ) {}
 
   async list(rawQuery?: unknown): Promise<ChatArtifactLibrary> {
@@ -69,7 +116,7 @@ export class ArtifactLibrary {
 
     try {
       const response = await api.getAxiosInstance().get(ARTIFACTS_ENDPOINT, { params: toListParams(query) });
-      const library = toLibrary(response.data);
+      const library = toLibrary(response.data, response.config?.baseURL ?? api.getAxiosInstance().defaults.baseURL);
       // A server older than `excludeTags` ignores it and answers with every row, so the Web origin
       // is also enforced on the page itself; its total is then the unfiltered one.
       return query.origin === 'web'
@@ -82,24 +129,148 @@ export class ArtifactLibrary {
     }
   }
 
-  /** Two one-row reads: the unfiltered total and the desktop-tagged total. Web is the difference. */
-  async counts(): Promise<ChatArtifactCounts> {
+  /**
+   * The origin counts and the per-type counts, as one-row reads (`limit: 1` still reports the total).
+   * The server has no group-by, so each type is its own read; they run together and are cheap
+   * counts, with no `facets` and so no library-wide live-page scan. Status and Access counts
+   * are NOT here: they ride on the list call itself (`facets: true`).
+   */
+  async counts(rawQuery?: unknown): Promise<ChatArtifactCounts> {
+    const parsed = countsQuerySchema.safeParse(rawQuery);
+    const query: ChatArtifactCountsQuery = parsed.success ? (parsed.data ?? {}) : {};
     const api = this.getApiClient();
     if (!api) return { all: 0, desktop: 0, web: 0, error: SIGNED_OUT };
 
     try {
       const http = api.getAxiosInstance();
-      const [all, desktop] = await Promise.all([
-        http.get(ARTIFACTS_ENDPOINT, { params: { limit: 1 } }),
-        http.get(ARTIFACTS_ENDPOINT, { params: { limit: 1, tags: [DESKTOP_TAG] } }),
+      const originParams = originFilterParams(query.origin);
+      const total = async (extra: Record<string, unknown>) =>
+        toLibrary((await http.get(ARTIFACTS_ENDPOINT, { params: { limit: 1, ...extra } })).data).total;
+      const [allTotal, desktopTotal, ...typeTotals] = await Promise.all([
+        total({}),
+        total({ tags: [DESKTOP_TAG] }),
+        ...COUNTED_TYPES.map(type => total({ ...originParams, type })),
       ]);
-      const allTotal = toLibrary(all.data).total;
-      const desktopTotal = toLibrary(desktop.data).total;
-      return { all: allTotal, desktop: desktopTotal, web: Math.max(0, allTotal - desktopTotal) };
+      const types: Record<string, number> = {};
+      COUNTED_TYPES.forEach((type, index) => {
+        types[type] = typeTotals[index] ?? 0;
+      });
+      return { all: allTotal, desktop: desktopTotal, web: Math.max(0, allTotal - desktopTotal), types };
     } catch (err) {
       const error = describe(err);
       this.logger.debug(`ARTIFACTS: library counts failed: ${error}`);
       return { all: 0, desktop: 0, web: 0, error };
+    }
+  }
+
+  async rename(rawId: unknown, rawTitle: unknown): Promise<ChatArtifactActionResult> {
+    const id = idSchema.safeParse(rawId);
+    const title = titleSchema.safeParse(rawTitle);
+    if (!id.success) return { ok: false, error: 'That artifact could not be found.' };
+    if (!title.success) return { ok: false, error: 'Give the artifact a title.' };
+    const api = this.getApiClient();
+    if (!api) return { ok: false, error: SIGNED_OUT };
+
+    try {
+      await api.getAxiosInstance().put(`${ARTIFACTS_ENDPOINT}/${encodeURIComponent(id.data)}`, { title: title.data });
+      return { ok: true };
+    } catch (err) {
+      const error = describe(err);
+      this.logger.debug(`ARTIFACTS: renaming ${id.data} failed: ${error}`);
+      return { ok: false, error };
+    }
+  }
+
+  /**
+   * Changes the live page itself rather than publishing again: a re-publish picks its page by a
+   * slug built from the CURRENT title, so after a rename it would leave the old page, and its old
+   * access, up. `clearGate` also removes a passphrase or domain gate, which a visibility change
+   * alone keeps.
+   */
+  async setAccess(rawChange: unknown): Promise<ChatArtifactActionResult> {
+    const change = accessChangeSchema.safeParse(rawChange);
+    if (!change.success) return { ok: false, error: 'That page could not be found.' };
+    const api = this.getApiClient();
+    if (!api) return { ok: false, error: SIGNED_OUT };
+
+    const { publicId, visibility, clearGate } = change.data;
+    try {
+      await api.getAxiosInstance().patch(`${PUBLISHED_ARTIFACTS_ENDPOINT}/${encodeURIComponent(publicId)}`, {
+        visibility,
+        ...(clearGate ? { accessGate: null } : {}),
+      });
+      return { ok: true };
+    } catch (err) {
+      const error = describe(err);
+      this.logger.debug(`ARTIFACTS: changing access of ${publicId} failed: ${error}`);
+      return { ok: false, error };
+    }
+  }
+
+  /** `unpublish` rides in the body, where the route reads it; it also takes the live pages down. */
+  async delete(rawId: unknown, unpublish: unknown): Promise<ChatArtifactActionResult> {
+    const id = idSchema.safeParse(rawId);
+    if (!id.success || typeof unpublish !== 'boolean') return { ok: false, error: 'Invalid delete request.' };
+    const api = this.getApiClient();
+    if (!api) return { ok: false, error: SIGNED_OUT };
+
+    try {
+      await api.getAxiosInstance().delete(`${ARTIFACTS_ENDPOINT}/${encodeURIComponent(id.data)}`, {
+        data: { unpublish },
+      });
+      return { ok: true };
+    } catch (err) {
+      const error = describe(err);
+      this.logger.debug(`ARTIFACTS: deleting ${id.data} failed: ${error}`);
+      return { ok: false, error };
+    }
+  }
+
+  /**
+   * Takes down every live page published from the artifact with ONE bulk request. Listing the
+   * pages and deleting them one by one would stop at the list's page size and leave the rest live.
+   */
+  async unpublish(rawId: unknown): Promise<ChatArtifactUnpublishResult> {
+    const id = idSchema.safeParse(rawId);
+    if (!id.success) return { ok: false, error: 'Invalid artifact.' };
+    const api = this.getApiClient();
+    if (!api) return { ok: false, error: SIGNED_OUT };
+
+    try {
+      const response = await api
+        .getAxiosInstance()
+        .delete(PUBLISHED_ARTIFACTS_ENDPOINT, { params: { sourceArtifactId: id.data } });
+      const unpublished = asRecord(response.data)?.unpublished;
+      return { ok: true, unpublished: typeof unpublished === 'number' ? unpublished : 0 };
+    } catch (err) {
+      const error = describe(err);
+      this.logger.debug(`ARTIFACTS: unpublishing ${id.data} failed: ${error}`);
+      return { ok: false, error };
+    }
+  }
+
+  /** Reads the body, asks `pickSavePath` where it goes, and writes it. `null` from the picker is a cancel. */
+  async download(
+    rawId: unknown,
+    pickSavePath: (suggestedName: string) => Promise<string | null>
+  ): Promise<ChatArtifactDownloadResult> {
+    const id = idSchema.safeParse(rawId);
+    if (!id.success) return { status: 'failed', error: 'Invalid artifact.' };
+    if (!this.files) return { status: 'failed', error: 'Saving files is not available.' };
+
+    const read = await this.read(id.data);
+    if (!read.artifact) return { status: 'failed', error: read.error ?? 'Could not read this artifact.' };
+    const { title, type, content } = read.artifact;
+
+    try {
+      const path = await pickSavePath(downloadFileName(title, type));
+      if (!path) return { status: 'canceled' };
+      await this.files.writeFile(path, content);
+      return { status: 'saved', path };
+    } catch (err) {
+      const error = err instanceof Error ? err.message : 'Could not save the file.';
+      this.logger.debug(`ARTIFACTS: downloading ${id.data} failed: ${error}`);
+      return { status: 'failed', error };
     }
   }
 
@@ -163,12 +334,37 @@ function toListParams(query: ChatArtifactListQuery): Record<string, unknown> {
     limit: query.limit ?? DEFAULT_PAGE_SIZE,
     offset: query.offset ?? 0,
     sortBy: query.sortBy ?? 'updatedAt',
-    sortOrder: query.sortOrder ?? (query.sortBy === 'title' ? 'asc' : 'desc'),
+    sortOrder: query.sortOrder ?? (query.sortBy === 'title' || query.sortBy === 'type' ? 'asc' : 'desc'),
     ...(search ? { search } : {}),
     ...(query.type ? { type: query.type } : {}),
-    ...(query.origin === 'desktop' ? { tags: [DESKTOP_TAG] } : {}),
-    ...(query.origin === 'web' ? { excludeTags: [DESKTOP_TAG] } : {}),
+    ...originFilterParams(query.origin),
+    ...(query.liveStatus ? { liveStatus: query.liveStatus } : {}),
+    ...(query.access ? { access: query.access } : {}),
+    ...(query.facets ? { facets: true } : {}),
   };
+}
+
+function originFilterParams(origin: ChatArtifactCountsQuery['origin']): Record<string, unknown> {
+  if (origin === 'desktop') return { tags: [DESKTOP_TAG] };
+  if (origin === 'web') return { excludeTags: [DESKTOP_TAG] };
+  return {};
+}
+
+/** `Q3 launch plan` of type `html` is `Q3 launch plan.html`; characters a file name cannot hold become `-`. */
+export function downloadFileName(title: string, type: string): string {
+  const cleaned =
+    Array.from(
+      title
+        // eslint-disable-next-line no-control-regex -- control characters are exactly what is being removed
+        .replace(/[\\/:*?"<>|\u0000-\u001f\u202a-\u202e\u2066-\u2069]+/g, '-')
+        .replace(/^[-.\s]+|[-.\s]+$/g, '')
+    )
+      .slice(0, 100)
+      .join('')
+      .replace(/[-.\s]+$/, '') || 'artifact';
+  // Windows refuses a file named for a device, whatever its extension.
+  const stem = /^(con|prn|aux|nul|com\d|lpt\d)$/i.test(cleaned) ? `${cleaned}_` : cleaned;
+  return `${stem}.${TYPE_EXTENSION[type] ?? 'txt'}`;
 }
 
 /**
@@ -186,7 +382,35 @@ const summarySchema = z.object({
   version: z.number().optional().catch(undefined),
   tags: z.array(z.unknown()).optional().catch(undefined),
   metadata: z.record(z.string(), z.unknown()).optional().catch(undefined),
+  sessionId: z.string().nullable().optional().catch(undefined),
+  projectId: z.string().nullable().optional().catch(undefined),
+  sourceExists: z.boolean().nullable().optional().catch(undefined),
+  sourceName: z.string().nullable().optional().catch(undefined),
+  live: z
+    .object({
+      publicId: z.string().catch(''),
+      url: z.string(),
+      visibility: z.enum(ACCESS_LEVELS).catch('private'),
+      gateKind: z.enum(['passphrase', 'domain']).nullable().catch(null),
+      access: z.enum(ACCESS_LEVELS).catch('private'),
+      viewCount: z.number().catch(0),
+      liveCount: z.number().catch(1),
+      publishedAt: z.string().nullable().optional().catch(undefined),
+    })
+    .nullable()
+    .optional()
+    .catch(undefined),
 });
+
+const facetsSchema = z
+  .object({
+    all: z.number(),
+    live: z.number(),
+    notPublished: z.number(),
+    byAccess: z.record(z.string(), z.number()),
+  })
+  .optional()
+  .catch(undefined);
 
 const paginationSchema = z
   .object({ total: z.number().optional().catch(undefined), hasMore: z.boolean().optional().catch(undefined) })
@@ -204,19 +428,59 @@ const versionRowSchema = z.object({
   changeDescription: z.string().optional().catch(undefined),
 });
 
-function toLibrary(data: unknown): Omit<ChatArtifactLibrary, 'error'> {
+function toLibrary(data: unknown, baseUrl?: string): Omit<ChatArtifactLibrary, 'error'> {
   const body = asRecord(data);
   const rows = Array.isArray(body?.artifacts) ? body.artifacts : [];
-  const artifacts = rows.map(toSummary).filter((row): row is ChatArtifactSummary => row !== null);
+  const artifacts = rows.map(row => toSummary(row, baseUrl)).filter((row): row is ChatArtifactSummary => row !== null);
   const pagination = paginationSchema.parse(body?.pagination);
+  const facets = toFacets(body?.facets);
   return {
     artifacts,
     total: pagination?.total ?? artifacts.length,
     hasMore: pagination?.hasMore ?? false,
+    ...(facets ? { facets } : {}),
   };
 }
 
-function toSummary(row: unknown): ChatArtifactSummary | null {
+/** Access levels the server did not send count as zero, so a newer or older server cannot leave a hole. */
+function toFacets(value: unknown): ChatArtifactFacets | undefined {
+  const parsed = facetsSchema.parse(value);
+  if (!parsed) return undefined;
+  const byAccess = Object.fromEntries(ACCESS_LEVELS.map(level => [level, parsed.byAccess[level] ?? 0])) as Record<
+    ChatArtifactAccessLevel,
+    number
+  >;
+  return { all: parsed.all, live: parsed.live, notPublished: parsed.notPublished, byAccess };
+}
+
+/** The server's live path is relative to the app origin; the renderer copies and opens an absolute one. */
+function toLive(
+  live: z.output<typeof summarySchema>['live'],
+  baseUrl: string | undefined
+): ChatArtifactLive | null | undefined {
+  if (!live) return live === null ? null : undefined;
+  return {
+    publicId: live.publicId,
+    url: toAbsoluteUrl(baseUrl, live.url),
+    visibility: live.visibility,
+    gateKind: live.gateKind,
+    access: live.access,
+    viewCount: live.viewCount,
+    liveCount: Math.max(1, live.liveCount),
+    ...(live.publishedAt ? { publishedAt: live.publishedAt } : {}),
+  };
+}
+
+function toAbsoluteUrl(baseUrl: string | undefined, path: string): string {
+  if (!baseUrl) return path;
+  try {
+    return new URL(path, baseUrl).toString();
+  } catch {
+    return path;
+  }
+}
+
+function toSummary(row: unknown, baseUrl?: string): ChatArtifactSummary | null {
   const parsed = summarySchema.safeParse(row);
   if (!parsed.success) return null;
   const artifact = parsed.data;
@@ -233,7 +497,17 @@ function toSummary(row: unknown): ChatArtifactSummary | null {
     ...(artifact.description ? { description: artifact.description } : {}),
     ...(artifact.version !== undefined ? { currentVersion: artifact.version } : {}),
     ...(typeof desktopSessionId === 'string' && desktopSessionId ? { desktopSessionId } : {}),
+    ...(artifact.live !== undefined ? { live: toLive(artifact.live, baseUrl) } : {}),
+    ...toSource(artifact),
   };
+}
+
+/** A standalone artifact (neither a notebook nor a project) is `null`; a row that predates the fields has none. */
+function toSource(artifact: z.output<typeof summarySchema>): Pick<ChatArtifactSummary, 'source'> {
+  if (artifact.sourceExists === undefined) return {};
+  const kind = artifact.sessionId ? 'notebook' : artifact.projectId ? 'project' : null;
+  if (!kind || artifact.sourceExists === null) return { source: null };
+  return { source: { kind, exists: artifact.sourceExists, name: artifact.sourceName ?? null } };
 }
 
 /** `GET /api/artifacts/{id}?includeContent=true` answers `{ artifact, content }`, the body on `content.content`. */
