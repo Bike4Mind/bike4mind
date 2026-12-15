@@ -50,7 +50,7 @@ export interface StartRequest {
   cwd: string;
   roots: readonly string[];
   protectedPaths: readonly string[];
-  /** Run under the macOS sandbox, as approval routed it (sandboxRouting.ts). */
+  /** Run under the sandbox, as approval routed it (sandboxRouting.ts). */
   sandboxed?: boolean;
   /** With `guarded`: the engine variant of the profile (sandbox.ts `GuardVariant`). */
   engineState?: boolean;
