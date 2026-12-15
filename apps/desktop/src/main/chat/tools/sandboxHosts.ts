@@ -3,6 +3,7 @@ import { execFile } from 'node:child_process';
 import { gitArgumentPath, gitCommand, gitCommandEnv, hostGitArgs, quickGitTimeout } from '../../git/hostGitArgs';
 import { parseRemoteLocation } from '../../fleet/repository';
 import { findAllowedHost, type AllowedHost } from './sandboxProxy';
+import { githubRepoOf } from './githubGrant';
 
 /**
  * The hosts a sandboxed command may reach before the user adds any (docs/sandbox-network-design.md 4.3).
@@ -158,4 +159,13 @@ export function urlOnAllowlist(allowlist: readonly AllowedHost[], url: string): 
   const host = parseRemoteLocation(url)?.host;
   const checked = host ? validateHostInput(host) : null;
   return checked?.ok === true && findAllowedHost(allowlist, checked.host) !== undefined;
+}
+
+/**
+ * The project's GitHub repositories (`owner/name`, lower case), from its git remotes as the main process reads them
+ * (githubGrant.ts `githubRepoOf`). The read grant's scope; empty when there are none.
+ */
+export async function discoverGitHubRepos(project: string, read: RemoteUrlReader = readRemoteUrls): Promise<string[]> {
+  const repos = (await read(project)).map(githubRepoOf).filter(repo => repo !== null);
+  return [...new Set(repos)];
 }

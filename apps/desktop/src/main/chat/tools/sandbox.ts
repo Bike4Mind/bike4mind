@@ -405,6 +405,8 @@ function expandHome(value: string): string {
  *
  * `installFolders` is set only for an npm-family install on the proxy route (sandboxInstalls.ts `installLaunch`):
  * the user's pnpm store and Desktop's npm and pnpm caches, granted before the protected-place denials below.
+ *
+ * `sockets` is set only for a call with the GitHub read grant (sandboxNetwork.ts): its own gh socket, by exact path.
  */
 export function buildProfile(
   writableRoots: readonly string[],
@@ -412,7 +414,8 @@ export function buildProfile(
   git: GitDirectories = { writable: [], protected: [] },
   socketDirectory?: string,
   nix: NixDaemonAccess | null = null,
-  installFolders: readonly string[] = []
+  installFolders: readonly string[] = [],
+  sockets: readonly string[] = []
 ): string {
   const shared = [...writableRoots, ...git.writable].flatMap(withRealPath);
   const writable = [...shared, ...withRealPath(tmpdir())];
@@ -443,7 +446,7 @@ export function buildProfile(
       `(allow network* (local unix-socket (subpath "${escapeProfilePath(root)}")))`,
       `(allow network-outbound (remote unix-socket (subpath "${escapeProfilePath(root)}")))`,
     ]),
-    ...(nix?.sockets ?? [])
+    ...[...(nix?.sockets ?? []), ...sockets]
       .flatMap(withRealPath)
       .map(socket => `(allow network-outbound (remote unix-socket (literal "${escapeProfilePath(socket)}")))`),
     // Test tools' sockets in the shared temp folders, matched by the exact name each makes: tsx's IPC pipe, which
@@ -584,7 +587,10 @@ export async function sandboxCommand(
   const nix = nixDaemon ? await nixDaemonAccess() : null;
   await writeFile(
     profilePath,
-    tagDenyRules(buildProfile(writableRoots, alwaysDenied, git, directory, nix, install?.folders), denialTag),
+    tagDenyRules(
+      buildProfile(writableRoots, alwaysDenied, git, directory, nix, install?.folders, network?.sockets),
+      denialTag
+    ),
     {
       encoding: 'utf8',
       mode: 0o600,
