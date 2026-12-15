@@ -130,18 +130,74 @@ export function registerToolbelts(profiles: readonly ToolbeltProfile[]): { taken
   return { taken, invalid };
 }
 
-/** Resolve the toolbelt profile for a role (built-in, then contributed), falling back to the default. */
+/** Tool names appended to an existing role's toolbelt, without redefining the role's profile. */
+export interface ToolbeltAddition {
+  role: string;
+  toolNames: string[];
+}
+
+// role -> names appended after that role's base list, deduped against it. Never merged into
+// TOOLBELT_PROFILES or contributedToolbelts, so the base profiles stay as declared.
+const toolbeltAdditions = new Map<string, string[]>();
+
+const toolbeltAdditionSchema = z.object({
+  role: z.string().min(1),
+  toolNames: z.array(z.string().min(1)).min(1),
+});
+
+function baseToolbelt(role: string): ToolbeltProfile | undefined {
+  return Object.hasOwn(TOOLBELT_PROFILES, role) ? TOOLBELT_PROFILES[role] : contributedToolbelts.get(role);
+}
+
+/**
+ * Append tool names to existing roles (built-in or already contributed). Additions only widen a
+ * role's list; names already present are skipped, so re-registering is a no-op. Additions for an
+ * unknown role and malformed entries are dropped and returned for the host to log.
+ */
+export function registerToolbeltAdditions(additions: readonly ToolbeltAddition[]): {
+  unknownRoles: string[];
+  invalid: number;
+} {
+  const unknownRoles: string[] = [];
+  let invalid = 0;
+  for (const addition of additions) {
+    if (!addition || typeof addition !== 'object' || !toolbeltAdditionSchema.safeParse(addition).success) {
+      invalid++;
+      continue;
+    }
+    const base = baseToolbelt(addition.role);
+    if (!base) {
+      unknownRoles.push(addition.role);
+      continue;
+    }
+    const extra = toolbeltAdditions.get(addition.role) ?? [];
+    for (const name of addition.toolNames) {
+      if (!base.enabledToolNames.includes(name) && !extra.includes(name)) extra.push(name);
+    }
+    if (extra.length > 0) toolbeltAdditions.set(addition.role, extra);
+  }
+  return { unknownRoles, invalid };
+}
+
+function withAdditions(profile: ToolbeltProfile): ToolbeltProfile {
+  const extra = toolbeltAdditions.get(profile.role);
+  if (!extra) return profile;
+  return { ...profile, enabledToolNames: [...profile.enabledToolNames, ...extra] };
+}
+
+/**
+ * Resolve the toolbelt profile for a role (built-in, then contributed), falling back to the
+ * default, with any registered additions appended. A role without additions gets the registry
+ * object itself.
+ */
 export function resolveToolbeltProfile(role: string): ToolbeltProfile {
-  return (
-    (Object.hasOwn(TOOLBELT_PROFILES, role) ? TOOLBELT_PROFILES[role] : contributedToolbelts.get(role)) ??
-    TOOLBELT_PROFILES[DEFAULT_TOOLBELT_ROLE]
-  );
+  return withAdditions(baseToolbelt(role) ?? TOOLBELT_PROFILES[DEFAULT_TOOLBELT_ROLE]);
 }
 
 /** Every selectable role: built-ins first, then contributed roles in registration order. */
 export function listToolbeltProfiles(): ToolbeltProfile[] {
-  return [...Object.values(TOOLBELT_PROFILES), ...contributedToolbelts.values()].map(profile => ({
-    ...profile,
-    enabledToolNames: [...profile.enabledToolNames],
-  }));
+  return [...Object.values(TOOLBELT_PROFILES), ...contributedToolbelts.values()].map(profile => {
+    const merged = withAdditions(profile);
+    return { ...merged, enabledToolNames: [...merged.enabledToolNames] };
+  });
 }

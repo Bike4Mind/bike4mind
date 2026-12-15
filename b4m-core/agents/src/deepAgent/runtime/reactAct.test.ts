@@ -4,7 +4,13 @@ import type { AgentResult } from '../../types';
 import type { Charter, DriveVector } from '../schemas';
 import { agentResultToActResult, applyAgentToolPolicy, createReActRunAct } from './reactAct';
 import type { ActContext } from './types';
-import { resolveToolbeltProfile, registerToolbelts, DEFAULT_TOOLBELT_ROLE, TOOLBELT_PROFILES } from './toolbelts';
+import {
+  resolveToolbeltProfile,
+  registerToolbelts,
+  registerToolbeltAdditions,
+  DEFAULT_TOOLBELT_ROLE,
+  TOOLBELT_PROFILES,
+} from './toolbelts';
 
 // Hoisted so the vi.mock factories (hoisted above imports) can reference them.
 const {
@@ -295,6 +301,26 @@ describe('createReActRunAct sandbox wiring', () => {
     expect(buildTools).toHaveBeenCalledWith(expect.any(Array), actContext().charter.identity.ownerUserId, [
       actContext().charter.goal.description,
     ]);
+  });
+
+  it('materializes the names an addition appended to the role', async () => {
+    registerToolbelts([{ ...TOOLBELT_PROFILES[DEFAULT_TOOLBELT_ROLE], role: 'additions-role' }]);
+    registerToolbeltAdditions([{ role: 'additions-role', toolNames: ['extra_tool'] }]);
+    const ctx = actContext();
+    ctx.charter.identity.role = 'additions-role';
+    const buildTools = vi.fn(async () => []);
+    await createReActRunAct({
+      llm: {} as never,
+      model: 'global.anthropic.claude-sonnet-4-6',
+      logger: logger as unknown as Logger,
+      buildTools,
+    })(ctx);
+
+    expect(buildTools).toHaveBeenCalledWith(
+      [...TOOLBELT_PROFILES[DEFAULT_TOOLBELT_ROLE].enabledToolNames, 'extra_tool'],
+      ctx.charter.identity.ownerUserId,
+      expect.any(Array)
+    );
   });
 
   it('runs guest code in an isolated-vm isolate, never a shared-realm backend', async () => {

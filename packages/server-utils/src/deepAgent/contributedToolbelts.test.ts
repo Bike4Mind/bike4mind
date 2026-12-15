@@ -12,7 +12,12 @@ const fixture = vi.hoisted(() => (role: string): ToolbeltProfile => ({
 }));
 
 vi.mock('../premium-generated/premiumAgentExtensions.generated', () => ({
-  premiumAgentExtensions: [{ toolbelts: [fixture('fixture-role')] }],
+  premiumAgentExtensions: [
+    {
+      toolbelts: [fixture('fixture-role')],
+      toolbeltAdditions: [{ role: 'fixture-role', toolNames: ['web_fetch'] }],
+    },
+  ],
 }));
 
 import { registerContributedToolbelts } from './contributedToolbelts';
@@ -44,5 +49,29 @@ describe('contributed toolbelts', () => {
     expect(logger.warn).toHaveBeenCalledTimes(1);
     expect(logger.warn).toHaveBeenCalledWith('Dropped malformed contributed toolbelts', { count: 3 });
     expect(resolveToolbeltProfile('no-tools').role).toBe(DEFAULT_TOOLBELT_ROLE);
+  });
+
+  it('applies an addition that targets a role contributed in the same batch', () => {
+    expect(resolveToolbeltProfile('fixture-role').enabledToolNames).toEqual(['web_search', 'web_fetch']);
+  });
+
+  it('warns about additions for unknown roles separately from malformed ones', () => {
+    const logger = { warn: vi.fn() };
+    registerContributedToolbelts(
+      [
+        { toolbeltAdditions: [{ role: 'no-such-role', toolNames: ['web_fetch'] }] },
+        { toolbeltAdditions: [null as never, { role: 'fixture-role', toolNames: [] }] },
+      ],
+      logger
+    );
+
+    expect(logger.warn).toHaveBeenCalledTimes(2);
+    expect(logger.warn).toHaveBeenCalledWith('Dropped toolbelt additions for unknown roles', {
+      roles: ['no-such-role'],
+    });
+    expect(logger.warn).toHaveBeenCalledWith('Dropped malformed toolbelt additions', { count: 2 });
+    expect(resolveToolbeltProfile('no-such-role').enabledToolNames).toEqual(
+      resolveToolbeltProfile(DEFAULT_TOOLBELT_ROLE).enabledToolNames
+    );
   });
 });

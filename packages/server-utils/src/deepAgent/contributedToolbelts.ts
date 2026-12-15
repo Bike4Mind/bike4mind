@@ -1,5 +1,5 @@
 import '../lib/settings/registerContributedSettings';
-import { registerToolbelts, type AgentExtensionContribution } from '@bike4mind/agents';
+import { registerToolbeltAdditions, registerToolbelts, type AgentExtensionContribution } from '@bike4mind/agents';
 import { Logger } from '@bike4mind/observability';
 import { premiumAgentExtensions } from '../premium-generated/premiumAgentExtensions.generated';
 
@@ -15,6 +15,14 @@ export function registerContributedToolbelts(
   }
   if (invalid > 0) {
     logger.warn('Dropped malformed contributed toolbelts', { count: invalid });
+  }
+  // After registerToolbelts, so an addition can target a role contributed in the same batch.
+  const additions = registerToolbeltAdditions(contributions.flatMap(c => c?.toolbeltAdditions ?? []));
+  if (additions.unknownRoles.length > 0) {
+    logger.warn('Dropped toolbelt additions for unknown roles', { roles: additions.unknownRoles });
+  }
+  if (additions.invalid > 0) {
+    logger.warn('Dropped malformed toolbelt additions', { count: additions.invalid });
   }
 }
 
