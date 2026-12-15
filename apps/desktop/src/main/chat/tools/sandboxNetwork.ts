@@ -101,6 +101,7 @@ function githubReadLaunch(configDirectory: string, socket: string): Pick<Sandbox
       GITHUB_ENTERPRISE_TOKEN: '',
       GH_HOST: 'github.com',
       GH_NO_UPDATE_NOTIFIER: '1',
+      GH_TELEMETRY: 'false',
       GH_NO_EXTENSION_UPDATE_NOTIFIER: '1',
       GH_PROMPT_DISABLED: '1',
     },

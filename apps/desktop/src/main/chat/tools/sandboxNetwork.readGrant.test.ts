@@ -113,6 +113,7 @@ describe.skipIf(process.platform === 'win32')('SandboxNetworkGateway read grant'
     const configDirectory = call.launch.env.GH_CONFIG_DIR ?? '';
     expect(socket).toBeDefined();
     expect(call.launch.env.GH_TOKEN).toBe(GITHUB_PLACEHOLDER_TOKEN);
+    expect(call.launch.env.GH_TELEMETRY).toBe('false');
     expect(JSON.stringify(call.launch)).not.toContain(LOGIN);
     expect(await readFile(join(configDirectory, 'config.yml'), 'utf8')).toContain(`http_unix_socket: "${socket}"`);
 

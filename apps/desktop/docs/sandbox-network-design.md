@@ -481,20 +481,30 @@ without the login in its environment. The app attaches the login to each request
 - **Grant per call:** `none` or `read`, decided at approval (`githubReadGrant` in
   `sandboxRouting.ts`) and logged on the approval line as `githubGrant`. Every process in the call
   can reach its socket, so `read` needs all of: macOS; every part of the call read by the scan;
-  a pure read with no writes, no loop (`for`, `select`, `while`, `until`) and nothing run in the
-  background; every part `cd`, a jq filter, or a recorded and fitted gh read (`GH_READ_OPTIONS`:
-  `pr view`, `pr list`, `pr diff`, `issue view`, `issue list`, `run view`, `run list`,
-  `repo view`, `release list`, `workflow list`, and `gh api` REST reads), each with only the
-  options listed for it, with at least one gh part; gh and jq written by bare name first, with no
-  assignment, function or alias that changes lookup; every word read after quote removal, with no
-  expansion or glob (`$`, backtick, `*`, `?`, `[`, `{` outside single quotes, or a leading `~`);
-  no `GH_REPO`, `GH_HOST` or token variable; no code or git hooks this session set up, and no
-  session-code check that failed, as for the login route; and every repository the call names (`-R`, `--repo`, a github.com URL, a `gh api repos/{owner}/{repo}`
-  path) in scope. A jq part has only options from a fixed list (`-r`, `-c`, `-e`, `-s`, `-n`, `-j`,
-  `-a`, `-S`, `-M`, `-C`, `--tab` and their long forms, `--arg`, `--argjson`, `--indent`) and one
-  filter that neither imports nor includes a module, so it reads only its standard input. `gh api graphql` and any other gh command, including `gh pr checks`, `gh pr status`, `gh issue status`
-  and `gh search`, keeps the `GH_TOKEN` route of 4.7 unchanged, as does a call with a write. A gh
-  version that sends a request the scope does not cover is withheld and falls back.
+  a pure read with no writes; a script that fits a small grammar (`readGrantScript`): simple
+  commands of plain words joined only by `&&`, `||`, `;`, `|` or a newline, each starting with
+  `cd`, `gh` or `jq` by bare name, with `2>&1`, `>/dev/null` and `2>/dev/null` the only
+  redirects, and outside quotes no other shell character (no `$`, backtick, glob, brace,
+  bracket, parenthesis, `!`, `#`, `<`, other `>`, a lone `&` or a leading `~`), with no `$`,
+  backtick or glob inside double quotes either; as many commands read by the grammar, not
+  counting `cd`, as the scan lists, else no grant. So a subshell, a brace group, `if`, `case`,
+  a loop, `time`, a test, a here-doc or a here-string gets no grant. Each gh command is a
+  recorded read (`GH_READ_OPTIONS`: `pr view`, `pr list`, `pr diff`, `issue view`,
+  `issue list`, `run view`, `run list`, `repo view`, `release list`, `workflow list`, and
+  `gh api` REST reads), parsed once (`parseGhRead`) with only the options listed for it and
+  none repeated; `gh api` takes no method option and exactly one endpoint, `repos/{owner}/{repo}`
+  or below; at least one gh command; no assignment, function or alias that changes lookup; no
+  `GH_REPO`, `GH_HOST` or token variable; no code or git hooks this session set up, and no
+  session-code check that failed, as for the login route; and every repository the call names
+  (`-R`, `--repo`, a github.com URL, the `gh api` endpoint) in scope. A jq command has only
+  options from a fixed list (`-r`, `-c`, `-e`, `-s`, `-n`, `-j`, `-a`, `-S`, `-M`, `-C`, `--tab`
+  and their long forms, `--arg`, `--argjson`, `--indent`) and one filter that neither imports
+  nor includes a module, so it reads only its standard input. `gh api graphql` and any other gh
+  command, including `gh pr checks`, `gh pr status`, `gh issue status`, `gh search` and
+  `gh run view --log`, keeps the `GH_TOKEN` route of 4.7 unchanged, as does a call with a write.
+  A gh version that sends a request the scope does not cover is withheld and falls back. The
+  call runs with `GH_TELEMETRY=false` and `GH_NO_UPDATE_NOTIFIER=1`, so gh sends
+  no telemetry or update check.
 - **Scope:** the GitHub repositories named by the project's git remotes, read once when a chat
   starts its first turn in this run of the app (`fixChatScope`). A remote added later does not
   extend it, and a chat dropped from the app's cache keeps an empty scope rather than a new read.
