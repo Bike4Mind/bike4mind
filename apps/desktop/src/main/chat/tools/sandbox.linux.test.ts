@@ -240,3 +240,76 @@ describe('the Linux protected-locations route', () => {
     expect(launch.args).not.toContain('--tmpfs');
   });
 });
+
+describe('what the Linux launcher covers beyond the named folders', () => {
+  it('hides the Linux credential stores in a granted home folder', async () => {
+    await mkdir(join(home, '.local', 'share', 'keyrings'), { recursive: true });
+    await mkdir(join(home, '.password-store'));
+
+    const launch = await sandboxCommand('true', [home], []);
+
+    expect(at(launch.args, '--tmpfs', join(home, '.local', 'share', 'keyrings'))).toBeGreaterThan(-1);
+    expect(at(launch.args, '--tmpfs', join(home, '.password-store'))).toBeGreaterThan(-1);
+  });
+
+  it("pins the folder above a nested repository's .git and a nested .claude folder, so renaming it fails", async () => {
+    const nested = join(project, 'packages', 'app');
+    await mkdir(join(nested, '.git', 'hooks'), { recursive: true });
+    await mkdir(join(project, 'tools', 'cli', '.claude'), { recursive: true });
+    const folders = [nested, join(project, 'packages'), join(project, 'tools', 'cli'), join(project, 'tools')];
+
+    for (const launch of [
+      await sandboxCommand('true', [project], []),
+      await protectedOnlyCommand('true', [], 'default', [project]),
+    ]) {
+      for (const folder of folders) {
+        expect(at(launch.args, '--bind', folder, folder), folder).toBeGreaterThan(-1);
+      }
+      expect(
+        at(launch.args, '--ro-bind', join(project, 'tools', 'cli', '.claude'), join(project, 'tools', 'cli', '.claude'))
+      ).toBeGreaterThan(at(launch.args, '--bind', join(project, 'tools', 'cli'), join(project, 'tools', 'cli')));
+    }
+  });
+
+  describe('the scan for repositories and .claude folders', () => {
+    let warn: ReturnType<typeof vi.spyOn>;
+    beforeEach(() => {
+      warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    });
+    afterEach(() => warn.mockRestore());
+
+    it('finds a repository at its depth limit without logging', async () => {
+      const deepest = join(project, 'a', 'b', 'c', 'd');
+      await mkdir(join(deepest, '.git'), { recursive: true });
+
+      const launch = await sandboxCommand('true', [project], []);
+
+      expect(at(launch.args, '--bind', join(deepest, '.git'), join(deepest, '.git'))).toBeGreaterThan(-1);
+      expect(warn).not.toHaveBeenCalled();
+    });
+
+    it('does not find one below its depth limit, and logs that it stopped there', async () => {
+      const tooDeep = join(project, 'a', 'b', 'c', 'd', 'e');
+      await mkdir(join(tooDeep, '.git'), { recursive: true });
+
+      const launch = await sandboxCommand('true', [project], []);
+
+      expect(at(launch.args, '--bind', join(tooDeep, '.git'), join(tooDeep, '.git'))).toBe(-1);
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(String(warn.mock.calls[0]?.[0])).toContain('depth limit (4)');
+      expect(String(warn.mock.calls[0]?.[0])).toContain(project);
+
+      await sandboxCommand('true', [project], []);
+
+      expect(warn).toHaveBeenCalledTimes(1);
+    });
+
+    it('stops at its folder limit and logs it', async () => {
+      await Promise.all(Array.from({ length: 3_050 }, (_, index) => mkdir(join(project, `d${index}`))));
+
+      await sandboxCommand('true', [project], []);
+
+      expect(String(warn.mock.calls[0]?.[0])).toContain('folder limit (3000)');
+    });
+  });
+});
