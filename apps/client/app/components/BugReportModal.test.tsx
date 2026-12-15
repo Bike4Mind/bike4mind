@@ -342,4 +342,20 @@ describe('BugReportModal', () => {
       expect(h.createFeedbackOnServer).toHaveBeenCalledWith(expect.objectContaining({ turnState }));
     });
   });
+
+  it('scrolls the content between a fixed title and fixed actions so Submit stays reachable on a short screen', () => {
+    renderModal();
+
+    const region = screen.getByTestId('bug-report-modal-scroll-region');
+    const style = window.getComputedStyle(region);
+    expect(style.overflowY).toBe('auto');
+    expect(style.minHeight).toBe('0px');
+
+    expect(region).toContainElement(screen.getByTestId('bug-report-modal-reasons'));
+    expect(region).toContainElement(screen.getByTestId('bug-report-modal-content-textarea'));
+    expect(region).toContainElement(screen.getByTestId('bug-report-modal-detail-hint'));
+    expect(region).not.toContainElement(screen.getByTestId('bug-report-modal-submit-btn'));
+    expect(region).not.toContainElement(screen.getByTestId('bug-report-modal-cancel-btn'));
+    expect(region).not.toContainElement(screen.getByText('Submit Bug & Feedback Report'));
+  });
 });
