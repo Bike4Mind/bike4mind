@@ -20,7 +20,11 @@ export const isComposerViaTurnsEnabled = (): boolean => {
   }
 };
 
+// Same-origin only: the ChatCompletion service's direct URL (`sseTurnsUrl`) has no CORS handling for this
+// route, so local and self-host browsers cannot reach turns through it yet.
 const TURNS_PATH = '/api/v1/turns';
+// Any authenticated route works: a 401 on it runs the shared axios refresh-and-retry that fetch lacks.
+const TOKEN_REFRESH_PROBE_PATH = '/api/v1/client-config';
 const NEW_SESSION_NAME = 'New Notebook';
 
 type ComposerTurnBody = SessionTurnRequest & { composer: SessionTurnComposerOptions };
@@ -60,17 +64,6 @@ const toAxiosError = (message: string, code: string, status?: number, data?: unk
   );
 };
 
-let cachedTurnsUrl: string | undefined;
-
-/** Hosted serves the turns route on the app origin; local/self-host advertises a direct URL. */
-async function resolveTurnsUrl(): Promise<string> {
-  if (cachedTurnsUrl === undefined) {
-    const { data } = await api.get<{ sseTurnsUrl?: string }>('/api/settings/serverConfig');
-    cachedTurnsUrl = data?.sseTurnsUrl || TURNS_PATH;
-  }
-  return cachedTurnsUrl;
-}
-
 type TurnStarted = { questId: string; sessionId: string };
 
 /**
@@ -79,18 +72,15 @@ type TurnStarted = { questId: string; sessionId: string };
  * Failures are raised as AxiosErrors so the composer's status-to-toast mapping applies unchanged.
  */
 async function postTurn(body: ComposerTurnBody, timeoutMs: number): Promise<TurnStarted> {
-  const url = await resolveTurnsUrl();
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
-  const token = useAccessToken.getState().accessToken;
 
-  try {
-    let response: Response;
+  const requestTurn = async (): Promise<Response> => {
+    const token = useAccessToken.getState().accessToken;
     try {
-      response = await fetch(url, {
+      return await fetch(TURNS_PATH, {
         method: 'POST',
         signal: controller.signal,
-        credentials: 'include',
         headers: {
           'Content-Type': 'application/json',
           Accept: 'text/event-stream',
@@ -105,6 +95,14 @@ async function postTurn(body: ComposerTurnBody, timeoutMs: number): Promise<Turn
         timedOut ? `timeout of ${timeoutMs}ms exceeded` : 'Network Error',
         timedOut ? AxiosError.ECONNABORTED : AxiosError.ERR_NETWORK
       );
+    }
+  };
+
+  try {
+    let response = await requestTurn();
+    if (response.status === 401) {
+      await api.get(TOKEN_REFRESH_PROBE_PATH, { timeout: timeoutMs }).catch(() => undefined);
+      response = await requestTurn();
     }
 
     if (!response.ok) {
@@ -167,13 +165,16 @@ export type ComposerTurnResult = { session: ISessionDocument; quest: IChatHistor
 /**
  * The turns-endpoint equivalent of POST /api/ai/llm for the composer: creates the session first when
  * there is none (agents, retention mode and project are session-creation inputs), then sends the turn
- * and resolves the session and quest documents the composer's optimistic flow expects.
+ * and resolves the session and quest documents the composer's optimistic flow expects. `timeoutMs` is one
+ * budget for the whole sequence.
  */
 export async function sendComposerTurn(
   payload: LLMApiRequestBody,
   currentSession: ISessionDocument | null | undefined,
   timeoutMs: number
 ): Promise<ComposerTurnResult> {
+  const deadline = Date.now() + timeoutMs;
+  const remainingMs = () => Math.max(deadline - Date.now(), 1);
   let session = currentSession ?? undefined;
   let createdSessionId: string | undefined;
   if (!session?.id) {
@@ -185,7 +186,7 @@ export async function sendComposerTurn(
         ...(payload.retentionMode ? { retentionMode: payload.retentionMode } : {}),
         ...(payload.projectId ? { projectId: payload.projectId } : {}),
       },
-      { timeout: timeoutMs }
+      { timeout: remainingMs() }
     );
     session = created.data;
     createdSessionId = session.id;
@@ -193,16 +194,19 @@ export async function sendComposerTurn(
 
   let started: TurnStarted;
   try {
-    started = await postTurn(buildComposerTurnBody(payload, session.id), timeoutMs);
+    started = await postTurn(buildComposerTurnBody(payload, session.id), remainingMs());
   } catch (error) {
-    // A refusal carries a status, so no turn started. /api/ai/llm creates the session only after its
-    // gates pass, so drop the empty one rather than leave it in the sidebar. A timeout or network
-    // error may still have started the turn, so those keep the session.
-    if (createdSessionId && error instanceof AxiosError && error.response) {
+    // A 4xx is a refusal from before the turn was created, and /api/ai/llm creates the session only
+    // after its gates pass, so drop the empty one rather than leave it in the sidebar. A 5xx, timeout or
+    // network error may follow a quest that already exists, so those keep the session.
+    const status = error instanceof AxiosError ? error.response?.status : undefined;
+    if (createdSessionId && status !== undefined && status >= 400 && status < 500) {
       await api.delete(`/api/sessions/${createdSessionId}`).catch(() => undefined);
     }
     throw error;
   }
-  const { data: quest } = await api.get<IChatHistoryItemDocument>(`/api/quests/${started.questId}`);
+  const { data: quest } = await api.get<IChatHistoryItemDocument>(`/api/quests/${started.questId}`, {
+    timeout: remainingMs(),
+  });
   return { session, quest };
 }

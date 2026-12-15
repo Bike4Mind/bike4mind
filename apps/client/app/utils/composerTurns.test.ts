@@ -2,8 +2,9 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
 const { post, get, del } = vi.hoisted(() => ({ post: vi.fn(), get: vi.fn(), del: vi.fn() }));
 vi.mock('@client/app/contexts/ApiContext', () => ({ api: { post, get, delete: del } }));
+const { token } = vi.hoisted(() => ({ token: { value: 'jwt-1' } }));
 vi.mock('@client/app/hooks/useAccessToken', () => ({
-  useAccessToken: { getState: () => ({ accessToken: 'jwt-1' }) },
+  useAccessToken: { getState: () => ({ accessToken: token.value }) },
 }));
 
 import { AxiosError } from 'axios';
@@ -88,9 +89,8 @@ describe('sendComposerTurn', () => {
     del.mockResolvedValue({});
     fetchMock.mockReset();
     vi.stubGlobal('fetch', fetchMock);
-    get.mockImplementation(async (url: string) =>
-      url.includes('serverConfig') ? { data: { sseTurnsUrl: '' } } : { data: { id: 'q-9' } }
-    );
+    token.value = 'jwt-1';
+    get.mockResolvedValue({ data: { id: 'q-9' } });
   });
   afterEach(() => vi.unstubAllGlobals());
 
@@ -167,5 +167,49 @@ describe('sendComposerTurn', () => {
     await expect(sendComposerTurn(payload, { id: 's-1' } as never, 1000)).rejects.toBeInstanceOf(AxiosError);
 
     expect(del).not.toHaveBeenCalled();
+  });
+
+  it('keeps a created session when the refusal is a 5xx, since a quest may already exist', async () => {
+    post.mockResolvedValue({ data: { id: 's-new' } });
+    fetchMock.mockResolvedValue(new Response('{}', { status: 500 }));
+
+    await expect(sendComposerTurn(payload, null, 1000)).rejects.toBeInstanceOf(AxiosError);
+
+    expect(del).not.toHaveBeenCalled();
+  });
+
+  it('retries once with the refreshed token after a 401', async () => {
+    fetchMock
+      .mockResolvedValueOnce(new Response('{}', { status: 401 }))
+      .mockResolvedValueOnce(sse('data: {"type":"turn","quest_id":"q-9","session_id":"s-1"}\n\n'));
+    get.mockImplementation(async (url: string) => {
+      if (url === '/api/v1/client-config') token.value = 'jwt-2';
+      return { data: { id: 'q-9' } };
+    });
+
+    await sendComposerTurn(payload, { id: 's-1' } as never, 1000);
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock.mock.calls[0][1].headers.Authorization).toBe('Bearer jwt-1');
+    expect(fetchMock.mock.calls[1][1].headers.Authorization).toBe('Bearer jwt-2');
+  });
+
+  it('surfaces a second 401 without retrying again', async () => {
+    fetchMock.mockImplementation(async () => new Response('{}', { status: 401 }));
+
+    const error = await sendComposerTurn(payload, { id: 's-1' } as never, 1000).catch(e => e);
+
+    expect(error.response.status).toBe(401);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('spends one budget across session creation, the turn and the quest read', async () => {
+    post.mockResolvedValue({ data: { id: 's-new' } });
+    fetchMock.mockResolvedValue(sse('data: {"type":"turn","quest_id":"q-9","session_id":"s-new"}\n\n'));
+
+    await sendComposerTurn(payload, null, 1000);
+
+    expect(post.mock.calls[0][2].timeout).toBeLessThanOrEqual(1000);
+    expect(get.mock.calls[0][1].timeout).toBeLessThanOrEqual(1000);
   });
 });
