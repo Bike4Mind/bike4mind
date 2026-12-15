@@ -217,9 +217,9 @@ export async function performDeepResearch(
         if (firecrawlApp) {
           const result = await firecrawlApp.scrapeUrl(url, {
             formats: ['markdown'],
-            actions: [{ type: 'wait', milliseconds: 1000 }],
+            waitFor: 1000,
           });
-          if (result && !result.error && 'markdown' in result && result.markdown) {
+          if (result && 'markdown' in result && result.markdown) {
             text = result.markdown.slice(0, 10_000); // Limit to 10000 characters
           }
         } else if (isPdfUrl(url)) {
