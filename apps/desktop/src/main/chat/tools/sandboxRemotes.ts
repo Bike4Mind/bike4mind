@@ -1,7 +1,7 @@
 import { readGitRemoteUrls, urlOnAllowlist, type GitRemoteUrlReader } from './sandboxHosts';
 import type { AllowedHost } from './sandboxProxy';
 import { namedGitRemote, programOf, subcommandOf, type GitRemoteUrls } from './sandboxRouting';
-import type { ShellCommand, ShellScan } from './shellScan';
+import { wordValue, type ShellCommand, type ShellScan } from './shellScan';
 
 /**
  * git subcommands that change neither the branch, its upstream nor a remote's URL. Any other git word earlier in the
@@ -49,7 +49,7 @@ export async function gitRemoteUrlsFor(
       if (urls && urls.every(url => urlOnAllowlist(allowlist, url))) resolved.set(entry, urls);
     }
     if (parsed.program === 'git') {
-      const inert = INERT_GIT.has(sub) && !(sub === 'stash' && parsed.args.includes('branch'));
+      const inert = INERT_GIT.has(sub) && !(sub === 'stash' && parsed.args.some(arg => wordValue(arg) === 'branch'));
       if (!inert) remoteMayChange = branchMayChange = true;
     } else if (!INERT_PROGRAMS.has(parsed.program)) {
       remoteMayChange = branchMayChange = true;

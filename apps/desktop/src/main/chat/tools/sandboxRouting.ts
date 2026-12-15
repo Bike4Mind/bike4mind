@@ -320,6 +320,8 @@ const GIT_REMOTE_NAME = /^[A-Za-z0-9_][\w.-]*$/;
  */
 export function namedGitRemote(args: readonly string[]): { name: string | null } | null {
   if (args.some(arg => GIT_REFUSED_OPTION.test(arg))) return null;
+  // Words are compared as written; a quoted or escaped one may spell something else to bash, so it never resolves.
+  if (args.some(arg => /['"\\$`]/.test(arg))) return null;
   const at = leadingSubcommandIndex(args, new Set(), GIT_LEADING_FLAGS);
   const sub = at === undefined ? undefined : args[at];
   if (at === undefined || sub === undefined || !GIT_REMOTE_NAME_COMMANDS.has(sub)) return null;

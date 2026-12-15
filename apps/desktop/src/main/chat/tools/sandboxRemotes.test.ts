@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { gitRemoteUrlsFor } from './sandboxRemotes';
-import { githubLoginUse, networkNeed, proxyDeferral } from './sandboxRouting';
+import { githubLoginUse, namedGitRemote, networkNeed, proxyDeferral } from './sandboxRouting';
 import { scanShell } from './shellScan';
 
 const ALLOWED = [{ host: 'github.com' }];
@@ -225,5 +225,29 @@ describe('git remote names resolved for the proxy route', () => {
   it('treats git stash branch as a branch change', async () => {
     expect((await classify('git stash list && git fetch', app())).need).toBe('proxyable');
     expect((await classify('git stash branch other2 && git fetch', app())).need).toBe('not-proxyable');
+  });
+
+  it('reads quoted and escaped words as bash does when looking for stash branch', async () => {
+    for (const command of [
+      'git stash "branch" other2 && git fetch',
+      "git stash 'branch' other2; git pull",
+      'git "stash" "branch" other2 && git fetch',
+      'git stash b\\ranch other2 && git fetch',
+    ]) {
+      expect((await classify(command, app())).need, command).toBe('not-proxyable');
+    }
+  });
+
+  it('never resolves a remote from words that carry quotes or escapes', () => {
+    for (const args of [
+      ['fetch', 'origin', "'--multiple'"],
+      ['fetch', '"origin"'],
+      ['"fetch"', 'origin'],
+      ['fetch', '-"-multiple"', 'origin'],
+      ['fetch', 'origin', '\\--multiple'],
+    ]) {
+      expect(namedGitRemote(args), args.join(' ')).toBeNull();
+    }
+    expect(namedGitRemote(['fetch', 'origin'])).toEqual({ name: 'origin' });
   });
 });
