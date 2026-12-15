@@ -56,9 +56,9 @@ export const searchTool = defineTool({
     // one half is named in a note beside the other half's results, since a silent half reads as "no matches"; credits
     // and rate-limit refusals fail the call when nothing else matched, so the caller sees what to fix.
     const nbFailed = notebooks.status !== 200 && notebooks.status !== 403;
-    const nbReason = nbFailed
-      ? searchFailure(notebooks.status, (notebooks.json ?? {}) as { errorCode?: unknown; error?: unknown })
-      : '';
+    const nbBody = (notebooks.json ?? {}) as { errorCode?: unknown; error?: unknown };
+    const nbReason = nbFailed ? searchFailure(notebooks.status, nbBody) : '';
+    const nbRefused = [422, 429].includes(notebooks.status);
     if (artifacts.status !== 200) {
       if (nbFailed) return fail(nbReason);
       if (notebooks.status !== 200) return fail(`Search failed with HTTP ${artifacts.status}. Try again shortly.`);
@@ -89,9 +89,18 @@ export const searchTool = defineTool({
         });
       }
     }
-    if (nbFailed && results.length === 0 && [422, 429].includes(notebooks.status)) return fail(nbReason);
+    if (nbFailed && results.length === 0 && nbRefused) return fail(nbReason);
     const answer = bare({ results });
-    if (nbFailed) answer.content.push({ type: 'text', text: `Notebooks are missing from these results. ${nbReason}` });
+    if (nbFailed) {
+      // Only credits and rate-limit refusals carry advice; other statuses are configuration errors a retry won't fix.
+      const detail = typeof nbBody.error === 'string' ? ` (${nbBody.error})` : '';
+      answer.content.push({
+        type: 'text',
+        text: nbRefused
+          ? `Notebooks are missing from these results. ${nbReason}`
+          : `Notebooks are missing from these results: searching them failed with HTTP ${notebooks.status}${detail}.`,
+      });
+    }
     if (artifacts.status !== 200) {
       answer.content.push({
         type: 'text',

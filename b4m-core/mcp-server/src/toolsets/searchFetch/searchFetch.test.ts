@@ -40,9 +40,17 @@ describe('search_fetch toolset', () => {
 
   it('search still answers from artifacts when the billed notebook search is refused', async () => {
     const res = await call(routed({ ...searchRoutes, searchSessions: json(403, {}) }), 'search', { query: 'trip' });
+    expect(res.isError).toBeFalsy();
     expect(res.structuredContent).toEqual({
       results: [{ id: 'artifact:art1', title: 'Packing list', url: `${BASE}/artifacts/art1` }],
     });
+    expect(res.content).toHaveLength(1);
+  });
+
+  it('search fails when notebooks are refused and the artifact search fails', async () => {
+    const res = await call(routed({ searchSessions: json(403, {}) }), 'search', { query: 'trip' });
+    expect(res.isError).toBe(true);
+    expect(resultText(res)).toMatch(/^Search failed with HTTP 500\./);
   });
 
   const noArtifacts = json(200, { data: [], next_cursor: null });
@@ -64,18 +72,24 @@ describe('search_fetch toolset', () => {
   });
 
   it.each([
-    [json(400, { error: 'no embedding credential' }), /Notebooks are missing.*HTTP 400/],
+    [
+      json(400, { error: 'no embedding credential' }),
+      /^Notebooks are missing.*HTTP 400 \(no embedding credential\)\.$/,
+    ],
     [json(422, { errorCode: 'insufficient_credits' }), /Notebooks are missing.*Not enough credits/],
     [json(429, {}), /Notebooks are missing.*Too many requests/],
-    [json(500, {}), /Notebooks are missing.*HTTP 500/],
+    [json(500, {}), /^Notebooks are missing.*HTTP 500\.$/],
   ])('search keeps artifact matches and notes a failed notebook half', async (notebooks, note) => {
     const res = await call(routed({ ...searchRoutes, searchSessions: notebooks }), 'search', { query: 'trip' });
     expect(res.isError).toBeFalsy();
     expect(res.structuredContent).toEqual({
       results: [{ id: 'artifact:art1', title: 'Packing list', url: `${BASE}/artifacts/art1` }],
     });
-    expect(res.content).toHaveLength(2);
-    expect((res.content as { text: string }[])[1].text).toMatch(note);
+    const content = res.content as { text: string }[];
+    expect(content).toHaveLength(2);
+    expect(content[0].text).toBe(JSON.stringify(res.structuredContent));
+    expect(content[1].text).toMatch(note);
+    if (notebooks.status !== 429) expect(content[1].text).not.toMatch(/Try again shortly/);
   });
 
   it('search answers an empty list with a note when a notebook config error meets no artifact match', async () => {
@@ -98,12 +112,14 @@ describe('search_fetch toolset', () => {
 
   it('search reports the notebook rate limit when both sources fail', async () => {
     const res = await call(routed({ searchSessions: json(429, {}) }), 'search', { query: 'trip' });
+    expect(res.isError).toBe(true);
     expect(resultText(res)).toMatch(/Too many requests/);
   });
 
   it('search fails when neither source answers', async () => {
     const res = await call(routed({}), 'search', { query: 'trip' });
     expect(res.isError).toBe(true);
+    expect(resultText(res)).toMatch(/^Searching notebooks failed with HTTP 500\./);
   });
 
   it('fetch reads a notebook id that search returned, oldest turn first', async () => {
