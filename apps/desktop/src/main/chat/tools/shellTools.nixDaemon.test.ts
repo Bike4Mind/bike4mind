@@ -92,7 +92,7 @@ async function approveAndRun(command: string) {
 
 const socketRule = `(literal "${NIX_DAEMON_SOCKETS[0]}")`;
 
-describe('a call that is one nix shell|develop|run', () => {
+describe.skipIf(process.platform !== 'darwin')('a call that is one nix shell|develop|run', () => {
   it.each(['nix shell nixpkgs#hello -c hello', 'nix develop -c true', 'nix run nixpkgs#hello'])(
     '%s is marked, carries the outbound reason, and launches with the daemon socket',
     async command => {
@@ -113,7 +113,7 @@ describe('a call that is one nix shell|develop|run', () => {
   );
 });
 
-describe('a call that is not only a nix shell|develop|run', () => {
+describe.skipIf(process.platform !== 'darwin')('a call that is not only a nix shell|develop|run', () => {
   it.each([
     'nix shell nixpkgs#hello -c hello | cat',
     'ls && nix develop -c true',
