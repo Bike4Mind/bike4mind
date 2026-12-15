@@ -1,5 +1,5 @@
 import { afterEach, describe, it, expect, vi } from 'vitest';
-import { parseQaFilters, parseQaSummaryFilters } from './filters';
+import { parseQaFilters, parseQaSummaryFilters, parseQaTimeZone } from './filters';
 import { rangeInstants, resolveRange, spanDays } from '../../app/components/QaStatus/dateRange';
 
 afterEach(() => {
@@ -125,5 +125,15 @@ describe('parseQaSummaryFilters', () => {
     expect(() => parseQaSummaryFilters({ from: '2026-11-01T00:00:00.000Z' })).toThrow();
     expect(() => parseQaSummaryFilters({ from: '2026-11-14T00:00:00.000Z', to: '2026-11-01T00:00:00.000Z' })).toThrow();
     expect(() => parseQaSummaryFilters({ from: '2025-01-01T00:00:00.000Z', to: '2026-11-01T00:00:00.000Z' })).toThrow();
+  });
+});
+
+describe('parseQaTimeZone', () => {
+  it('keeps a known IANA zone and falls back to UTC otherwise', () => {
+    expect(parseQaTimeZone('America/New_York')).toBe('America/New_York');
+    expect(parseQaTimeZone('UTC')).toBe('UTC');
+    for (const bad of [undefined, '', 'Not/AZone', ['Asia/Manila'], 'x'.repeat(65)]) {
+      expect(parseQaTimeZone(bad)).toBe('UTC');
+    }
   });
 });
