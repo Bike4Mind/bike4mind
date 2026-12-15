@@ -289,7 +289,7 @@ describe('buildStdioMcpServer read-only session', () => {
 describe('package tools for a key holding a scope their routes also accept', () => {
   it.each([
     ['ai:generate', ['generate_image', 'send_message']],
-    ['notebooks:write', ['list_notebooks', 'search_knowledge_base', 'search_notebooks']],
+    ['notebooks:write', ['list_notebooks', 'search', 'search_knowledge_base', 'search_notebooks']],
     ['datalake:query', ['list_lakes', 'search_lakes']],
   ])('lists the package tools for a key that holds only %s', async (scope, tools) => {
     const client = await connect(buildMcpServer(KEYED, surfaceFor([scope])));
