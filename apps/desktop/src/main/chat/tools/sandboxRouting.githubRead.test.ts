@@ -23,6 +23,13 @@ describe('githubReadGrant', () => {
     'gh api repos/{owner}/{repo}/pulls --jq ".[].number"',
     'gh api graphql -f query="{ repository(owner:\\"o\\", name:\\"r\\") { id } }"',
     'cd sub && gh issue view 3',
+    'gh pr diff 12 | head',
+    'gh pr list --limit 5 -R Bike4Mind/bike4mind',
+    'gh issue list --state open',
+    'gh run view 123 --json jobs',
+    'gh repo view --json name',
+    'gh release list',
+    'gh workflow list',
   ])('gives the read grant to %s', async command => {
     expect(await grant(command)).toBe(true);
   });
@@ -45,6 +52,10 @@ describe('githubReadGrant', () => {
     ['a git network part', 'git fetch && gh pr view 12'],
     ['no gh part', 'ls'],
     ['code the scan cannot read', 'gh pr view 12; bash -c "$(cat x)"'],
+    ['a read not recorded and fitted', 'gh release view v1'],
+    ['another unrecorded read', 'gh label list'],
+    ['issue status', 'gh issue status'],
+    ['a fitted read beside an unrecorded one', 'gh pr view 12 && gh gist list'],
   ])('withholds the read grant from %s', async (_name, command) => {
     expect(await grant(command)).toBe(false);
   });

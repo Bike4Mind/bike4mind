@@ -198,10 +198,18 @@ describe('openGitHubSocket', () => {
       variables: { o: 'bike4mind', n: 'bike4mind' },
     });
     expect(Number(seen[0]?.headers['content-length'])).toBe(Buffer.byteLength(seen[0]?.body ?? ''));
-    expect(records.map(record => [record.reason, record.attached])).toEqual([
-      ['read', true],
-      ['mutation', false],
+    expect(records.map(record => [record.shape, record.reason, record.attached])).toEqual([
+      ['/graphql {repository}', 'read', true],
+      ['/graphql {addStar}', 'mutation', false],
     ]);
+  });
+
+  it('logs a withheld GraphQL request by its top-level fields, never their arguments', async () => {
+    const { path, records } = await open();
+    const body = JSON.stringify({ query: '{ viewer { login } node(id: "secret-id") { id } v2: viewer { id } }' });
+    await request(path, 'POST', '/graphql', { body, headers: { 'content-type': 'application/json' } });
+
+    expect(records).toEqual([expect.objectContaining({ shape: '/graphql {viewer,node}', reason: 'graphql-field' })]);
   });
 
   it('refuses another host when it has no way through the proxy', async () => {

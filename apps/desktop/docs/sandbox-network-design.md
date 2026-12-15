@@ -480,12 +480,14 @@ without the login in its environment. The app attaches the login to each request
 
 - **Grant per call:** `none` or `read`, decided at approval (`githubReadGrant` in
   `sandboxRouting.ts`) and logged on the approval line as `githubGrant`. `read` needs all of:
-  macOS; every part of the call read by the scan; at least one gh part, every gh part a read
-  (`readOnlyGh`) run by bare name; no `gh auth`, `GH_REPO` or `GH_HOST`; no git network part; and
+  macOS; every part of the call read by the scan; at least one gh part, every gh part a recorded
+  and fitted read (`GH_FITTED_READS`: `pr view`, `pr list`, `pr diff`, `issue view`, `issue list`,
+  `run view`, `run list`, `repo view`, `release list`, `workflow list`, and `gh api` reads) run by
+  bare name; no `gh auth`, `GH_REPO` or `GH_HOST`; no git network part; and
   every repository the call names (`-R`, `--repo`, a github.com URL, a `gh api repos/{owner}/{repo}`
-  path) in scope. `gh pr checks`, `gh pr status`, `gh issue status` and `gh search` are left out:
-  their requests are outside what the scope covers. A call with a write keeps the `GH_TOKEN` route
-  of 4.7 unchanged.
+  path) in scope. Any other gh command, including `gh pr checks`, `gh pr status`, `gh issue status`
+  and `gh search`, keeps the `GH_TOKEN` route of 4.7 unchanged, as does a call with a write. A gh
+  version that sends a request the scope does not cover is withheld and falls back.
 - **Scope:** the GitHub repositories named by the project's git remotes, read once when a chat
   starts its first turn in this run of the app (`fixChatScope`). A remote added later does not
   extend it.
@@ -508,19 +510,19 @@ without the login in its environment. The app attaches the login to each request
   - A request to another host is tunnelled through the proxy as the call, so the allowlist and log
     of 4.3 and 4.8 apply, and it never carries the login.
 - **Logging:** each `api.github.com` request is a `socket` entry in the connection log, and the
-  proxy-run line carries `github`: the grant and, per request, the method, a path shape with no
-  owner, name or number, the reason, whether the login was attached, and the status.
+  proxy-run line carries `github`: the grant and, per request, the method, a shape (a REST path with
+  no owner, name or number, or a GraphQL request's top-level field names), the reason, whether the login was attached, and the status.
 - **Fallback:** a request that went out without the login and failed makes the run fall back
   (`login-withheld`). The call runs again outside, as 4.9, only when it writes nothing here;
   otherwise the failure is the result and the model is told to retry with `unsandboxed: true`,
   which keeps the call off the read grant. Running again outside is sound only while the scan reads
   every part of a read-grant call; a change that lets unread code take this route must stop the
   automatic re-run.
-- **What gh sends:** recorded with gh 2.103 for the common `pr`, `issue`, `run`, `workflow`,
-  `release` and `repo` reads and `gh api`: REST `GET` under `/repos/{owner}/{repo}/` and GraphQL
-  queries whose only top-level field is `repository`, plus `__type` probes. `gh pr checks` reads by
-  node id, which is why it is left out. None of them called `/user`, `/rate_limit` or `viewer`, so the
-  scope does not cover those.
+- **What gh sends:** recorded with gh 2.103.3 for the fitted reads above: REST `GET` under
+  `/repos/{owner}/{repo}/` and GraphQL queries whose only top-level field is `repository`, plus
+  `__type` probes. `gh pr checks` reads by node id, which the scope does not cover. None of them
+  called `/user`, `/rate_limit` or `viewer`, so the scope does not cover those either. Withheld
+  requests are counted from the log by shape to choose later additions.
 
 ## 5. Fit with the approval redesign
 

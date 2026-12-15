@@ -47,7 +47,14 @@ export type GitHubDecisionReason =
  * Whether to attach the login, and the request to send: `target` and `body` are rebuilt from what was read, and
  * absent when the request could not be read (it is then sent as it came, without the login).
  */
-export type GitHubDecision = { attach: boolean; reason: GitHubDecisionReason; target?: string; body?: string };
+export type GitHubDecision = {
+  attach: boolean;
+  reason: GitHubDecisionReason;
+  target?: string;
+  body?: string;
+  /** A read GraphQL body's top-level field names, for the log (`fieldsShape`). */
+  fields?: string[];
+};
 
 export const GITHUB_API_HOST = 'api.github.com';
 
@@ -122,7 +129,28 @@ function classifyGraphql(
     variables: request.variables,
     ...(request.operationName === undefined ? {} : { operationName: request.operationName }),
   });
-  return decide(grant, graphqlReason(request.document, request.variables, scope), target, rebuilt);
+  return {
+    ...decide(grant, graphqlReason(request.document, request.variables, scope), target, rebuilt),
+    fields: rootFieldNames(request.document),
+  };
+}
+
+/** Top-level field names of every operation, `...` for a fragment spread there; never arguments or aliases. */
+function rootFieldNames(document: DocumentNode): string[] {
+  const names = new Set<string>();
+  for (const definition of document.definitions) {
+    if (definition.kind !== Kind.OPERATION_DEFINITION) continue;
+    for (const selection of definition.selectionSet.selections) {
+      names.add(selection.kind === Kind.FIELD ? selection.name.value : '...');
+    }
+  }
+  return [...names];
+}
+
+/** The log's shape for a GraphQL request: `/graphql {repository,__type}`, at most 8 names of at most 40 characters. */
+export function fieldsShape(fields: readonly string[]): string {
+  const listed = fields.slice(0, 8).map(name => name.slice(0, 40));
+  return `/graphql {${listed.join(',')}${fields.length > 8 ? ',...' : ''}}`;
 }
 
 type GraphqlRequest = {

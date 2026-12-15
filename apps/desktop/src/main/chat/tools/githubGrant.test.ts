@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { classifyGitHubRequest, pathShape, type GitHubRequest } from './githubGrant';
+import { classifyGitHubRequest, fieldsShape, pathShape, type GitHubRequest } from './githubGrant';
 import { githubRepoOf } from './sandboxHosts';
 
 const SCOPE = new Set(['bike4mind/bike4mind']);
@@ -218,5 +218,13 @@ describe('githubRepoOf', () => {
     ['/local/path', null],
   ])('%s -> %s', (remote, repo) => {
     expect(githubRepoOf(remote)).toBe(repo);
+  });
+});
+
+describe('fieldsShape', () => {
+  it('lists at most 8 names, each cut to 40 characters', () => {
+    expect(fieldsShape(['repository', '__type'])).toBe('/graphql {repository,__type}');
+    expect(fieldsShape([...'abcdefghij'])).toBe('/graphql {a,b,c,d,e,f,g,h,...}');
+    expect(fieldsShape(['x'.repeat(50)])).toBe(`/graphql {${'x'.repeat(40)}}`);
   });
 });

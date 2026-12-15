@@ -5,11 +5,12 @@ import type { Duplex } from 'node:stream';
 import tls from 'node:tls';
 import {
   classifyGitHubRequest,
-  pathShape,
+  fieldsShape,
   GITHUB_API_HOST,
   type GitHubDecisionReason,
   type GitHubGrant,
   type GitHubScope,
+  pathShape,
 } from './githubGrant';
 
 /**
@@ -150,7 +151,16 @@ async function handle(
     request.headers,
     login,
     response,
-    status => record(decision.reason, login !== null, status)
+    status =>
+      options.onRequest({
+        host,
+        method,
+        // GraphQL by top-level field, so withheld requests can be counted by what they asked for.
+        shape: decision.fields ? fieldsShape(decision.fields) : pathShape(host, target),
+        reason: decision.reason,
+        attached: login !== null,
+        status,
+      })
   );
 }
 

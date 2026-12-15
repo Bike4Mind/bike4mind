@@ -455,7 +455,7 @@ export function githubLoginAllowed(scan: ShellScan, script: string): boolean {
  * socket of its own, and the app attaches the login only to reads of the chat's project repositories. No process in
  * the call holds the login, so the call's other parts are not limited, but each must be one the scan reads in full.
  * Holds when the call has a gh part and every gh part is a listed read (`ghLoginPart`, `readOnlyGh`) that sends only
- * what the scope covers: it names no repository outside `scope` and is not one of `GH_READS_OUTSIDE_SCOPE`. A git
+ * what the scope covers: it names no repository outside `scope` and is one of `GH_FITTED_READS`. A git
  * network part (git reads are a later stage), `gh auth`, or a script that sets `GH_REPO` or `GH_HOST` keeps today's
  * route. macOS only, where the profile can allow the one socket.
  */
@@ -473,7 +473,7 @@ export function githubReadGrant(
     if (!parsed) continue;
     if (parsed.program === 'git' && commandNetworkReason(entry.text) !== null) return false;
     if (parsed.program !== 'gh') continue;
-    if (!ghLoginPart(parsed.args) || !readOnlyGh(parsed.args) || readsOutsideScope(parsed.args)) return false;
+    if (!ghLoginPart(parsed.args) || !readOnlyGh(parsed.args) || !fittedRead(parsed.args)) return false;
     const named = ghNamedRepositories(parsed.args);
     if (named === null || named.some(repository => !scope.has(repository))) return false;
     gh = true;
@@ -482,20 +482,25 @@ export function githubReadGrant(
 }
 
 /**
- * gh reads whose requests the scope never covers, so they would only fail and run again: `pr checks` reads checks by
- * node id, and `pr status`, `issue status` and `search` use GitHub search.
+ * The gh reads whose requests were recorded (gh 2.103) and fitted to the scope (design 4.11): every other gh command
+ * keeps today's route, so a request a later gh sends that the scope does not cover is withheld and falls back.
+ * `gh api` is listed whole: `readOnlyGh` keeps it to reads, and the socket checks each request.
  */
-const GH_READS_OUTSIDE_SCOPE: Readonly<Record<string, ReadonlySet<string> | true>> = {
-  pr: new Set(['checks', 'status']),
-  issue: new Set(['status']),
-  search: true,
+const GH_FITTED_READS: Readonly<Record<string, ReadonlySet<string> | true>> = {
+  pr: new Set(['view', 'list', 'diff']),
+  issue: new Set(['view', 'list']),
+  run: new Set(['view', 'list']),
+  repo: new Set(['view']),
+  release: new Set(['list']),
+  workflow: new Set(['list']),
+  api: true,
 };
 
-function readsOutsideScope(args: readonly string[]): boolean {
+function fittedRead(args: readonly string[]): boolean {
   const [command, action] = args.filter(
     (arg, index) => !arg.startsWith('-') && !GH_REPO_FLAGS.has(args[index - 1] ?? '')
   );
-  const listed = command === undefined ? undefined : GH_READS_OUTSIDE_SCOPE[command];
+  const listed = command === undefined ? undefined : GH_FITTED_READS[command];
   return listed === true || (listed !== undefined && action !== undefined && listed.has(action));
 }
 
