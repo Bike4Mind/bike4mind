@@ -1,7 +1,7 @@
 import type { AuthenticatedApiClient } from '@bike4mind/client-auth';
 import { AxiosError } from 'axios';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { ArtifactLibrary } from './ArtifactLibrary';
+import { ArtifactLibrary, downloadFileName } from './ArtifactLibrary';
 
 /** An axios rejection as the library sees it: `isAxiosError` keys on the flag, not the class. */
 function httpError(status?: number): AxiosError {
@@ -16,13 +16,21 @@ function row(overrides: Record<string, unknown> = {}) {
 
 describe('ArtifactLibrary', () => {
   let get: ReturnType<typeof vi.fn>;
+  let put: ReturnType<typeof vi.fn>;
+  let del: ReturnType<typeof vi.fn>;
+  let writeFile: ReturnType<typeof vi.fn<(path: string, content: string) => Promise<void>>>;
   let apiClient: AuthenticatedApiClient | null;
   let library: ArtifactLibrary;
 
   beforeEach(() => {
     get = vi.fn();
-    apiClient = { getAxiosInstance: () => ({ get }) } as unknown as AuthenticatedApiClient;
-    library = new ArtifactLibrary(() => apiClient, { debug: vi.fn() });
+    put = vi.fn();
+    del = vi.fn();
+    writeFile = vi.fn(async (_path: string, _content: string) => undefined);
+    apiClient = {
+      getAxiosInstance: () => ({ get, put, delete: del, defaults: { baseURL: 'https://app.example.test' } }),
+    } as unknown as AuthenticatedApiClient;
+    library = new ArtifactLibrary(() => apiClient, { debug: vi.fn() }, { writeFile });
   });
 
   describe('list', () => {
@@ -162,20 +170,199 @@ describe('ArtifactLibrary', () => {
     });
   });
 
-  describe('counts', () => {
-    it('reads the unfiltered and desktop totals and derives Web from them', async () => {
-      get.mockImplementation((_endpoint: string, config: { params: Record<string, unknown> }) =>
-        Promise.resolve({ data: { artifacts: [], pagination: { total: config.params.tags ? 131 : 214 } } })
-      );
+  describe('live state and facets', () => {
+    const live = {
+      publicId: 'p1',
+      url: '/p/u/user1/q3-launch-plan',
+      visibility: 'public',
+      gateKind: 'passphrase',
+      access: 'passphrase',
+      viewCount: 41,
+      thumbnailUrl: null,
+      publishedAt: '2026-12-01T00:00:00.000Z',
+      liveCount: 2,
+    };
 
-      expect(await library.counts()).toEqual({ all: 214, desktop: 131, web: 83 });
-      expect(get.mock.calls.map(call => call[1].params)).toEqual([{ limit: 1 }, { limit: 1, tags: ['desktop'] }]);
+    it("passes each row's live page through, with an absolute url", async () => {
+      get.mockResolvedValue({
+        data: { artifacts: [row({ id: 'a', live }), row({ id: 'b', live: null }), row({ id: 'c' })] },
+      });
+
+      const { artifacts } = await library.list();
+
+      expect(artifacts[0].live).toEqual({
+        url: 'https://app.example.test/p/u/user1/q3-launch-plan',
+        visibility: 'public',
+        gateKind: 'passphrase',
+        access: 'passphrase',
+        viewCount: 41,
+        liveCount: 2,
+        publishedAt: '2026-12-01T00:00:00.000Z',
+      });
+      expect(artifacts[1].live).toBeNull();
+      expect(artifacts[2]).not.toHaveProperty('live');
+    });
+
+    it('maps the status, access and facets params onto the route', async () => {
+      get.mockResolvedValue({ data: { artifacts: [] } });
+
+      await library.list({ liveStatus: 'live', access: 'public', facets: true });
+
+      expect(get.mock.calls[0][1].params).toMatchObject({ liveStatus: 'live', access: 'public', facets: true });
+    });
+
+    it('returns the facets, filling any access level the server left out with zero', async () => {
+      get.mockResolvedValue({
+        data: {
+          artifacts: [],
+          facets: { all: 42, live: 16, notPublished: 26, byAccess: { public: 7, passphrase: 5 } },
+        },
+      });
+
+      const result = await library.list({ facets: true });
+
+      expect(result.facets).toEqual({
+        all: 42,
+        live: 16,
+        notPublished: 26,
+        byAccess: { public: 7, passphrase: 5, organization: 0, project: 0, private: 0, domain: 0 },
+      });
+    });
+
+    it('rejects a status it does not know', async () => {
+      expect((await library.list({ liveStatus: 'gone' })).error).toBe('Invalid artifact query.');
+    });
+  });
+
+  describe('counts', () => {
+    it('reads the unfiltered, desktop and per-type totals and derives Web from them', async () => {
+      get.mockImplementation((_endpoint: string, config: { params: Record<string, unknown> }) => {
+        const { tags, type } = config.params;
+        const total = tags ? 131 : type === 'html' ? 21 : type === 'react' ? 9 : type ? 0 : 214;
+        return Promise.resolve({ data: { artifacts: [], pagination: { total } } });
+      });
+
+      const counts = await library.counts();
+
+      expect(counts).toMatchObject({ all: 214, desktop: 131, web: 83 });
+      expect(counts.types).toMatchObject({ html: 21, react: 9, svg: 0 });
+      expect(get.mock.calls.map(call => call[1].params)).toContainEqual({ limit: 1, tags: ['desktop'] });
+      // No facets on a count: that would scan every live page once per type.
+      expect(get.mock.calls.every(call => !('facets' in call[1].params))).toBe(true);
+    });
+
+    it('narrows the type counts to the origin it is asked about', async () => {
+      get.mockResolvedValue({ data: { artifacts: [], pagination: { total: 1 } } });
+
+      await library.counts({ origin: 'desktop' });
+
+      const typed = get.mock.calls.map(call => call[1].params).filter(params => params.type);
+      expect(typed.length).toBeGreaterThan(0);
+      expect(typed.every(params => JSON.stringify(params.tags) === '["desktop"]')).toBe(true);
     });
 
     it('reports a signed-out read', async () => {
       apiClient = null;
 
       expect(await library.counts()).toEqual({ all: 0, desktop: 0, web: 0, error: 'Sign in to see your artifacts.' });
+    });
+  });
+
+  describe('rename', () => {
+    it('PUTs the trimmed title to the artifact', async () => {
+      put.mockResolvedValue({ data: {} });
+
+      expect(await library.rename('a/1', '  New name ')).toEqual({ ok: true });
+      expect(put).toHaveBeenCalledWith('/api/artifacts/a%2F1', { title: 'New name' });
+    });
+
+    it('refuses an empty title without a request', async () => {
+      expect(await library.rename('a', '   ')).toEqual({ ok: false, error: 'Give the artifact a title.' });
+      expect(put).not.toHaveBeenCalled();
+    });
+
+    it('returns a failure as a value', async () => {
+      put.mockRejectedValue(httpError(404));
+
+      expect(await library.rename('a', 'x')).toEqual({ ok: false, error: 'That artifact is no longer on the server.' });
+    });
+
+    it('reports a signed-out request', async () => {
+      apiClient = null;
+
+      expect(await library.rename('a', 'x')).toEqual({ ok: false, error: 'Sign in to see your artifacts.' });
+    });
+  });
+
+  describe('delete', () => {
+    it('sends unpublish in the body', async () => {
+      del.mockResolvedValue({ data: {} });
+
+      expect(await library.delete('a', true)).toEqual({ ok: true });
+      expect(del).toHaveBeenCalledWith('/api/artifacts/a', { data: { unpublish: true } });
+
+      await library.delete('a', false);
+      expect(del).toHaveBeenLastCalledWith('/api/artifacts/a', { data: { unpublish: false } });
+    });
+
+    it('refuses a request whose unpublish is not a boolean', async () => {
+      expect(await library.delete('a', 'yes')).toEqual({ ok: false, error: 'Invalid delete request.' });
+      expect(del).not.toHaveBeenCalled();
+    });
+
+    it('returns a failure as a value', async () => {
+      del.mockRejectedValue(httpError(500));
+
+      expect(await library.delete('a', true)).toEqual({ ok: false, error: 'The server answered 500.' });
+    });
+  });
+
+  describe('unpublish', () => {
+    it('takes every page down with ONE bulk request keyed by sourceArtifactId', async () => {
+      del.mockResolvedValue({ data: { unpublished: 250 } });
+
+      expect(await library.unpublish('art-1')).toEqual({ ok: true, unpublished: 250 });
+
+      expect(del).toHaveBeenCalledTimes(1);
+      expect(del).toHaveBeenCalledWith('/api/publish/artifacts', { params: { sourceArtifactId: 'art-1' } });
+      // Never walks the (200-capped) published-page list.
+      expect(get).not.toHaveBeenCalled();
+    });
+
+    it('returns a failure as a value', async () => {
+      del.mockRejectedValue(httpError(403));
+
+      expect(await library.unpublish('art-1')).toEqual({ ok: false, error: 'The server answered 403.' });
+    });
+  });
+
+  describe('download', () => {
+    const body = { artifact: row({ id: 'a', title: 'Q3: launch/plan' }), content: { content: '<p>hi</p>' } };
+
+    it('writes the body to the path the user picks, named for the artifact and its type', async () => {
+      get.mockResolvedValue({ data: body });
+      const pick = vi.fn(async () => '/tmp/out.html');
+
+      expect(await library.download('a', pick)).toEqual({ status: 'saved', path: '/tmp/out.html' });
+
+      expect(pick).toHaveBeenCalledWith('Q3- launch-plan.html');
+      expect(writeFile).toHaveBeenCalledWith('/tmp/out.html', '<p>hi</p>');
+    });
+
+    it('writes nothing when the save dialog is cancelled', async () => {
+      get.mockResolvedValue({ data: body });
+
+      expect(await library.download('a', async () => null)).toEqual({ status: 'canceled' });
+      expect(writeFile).not.toHaveBeenCalled();
+    });
+
+    it('returns a read or write failure as a value', async () => {
+      get.mockRejectedValue(httpError(404));
+      expect((await library.download('a', async () => '/x')).status).toBe('failed');
+
+      get.mockResolvedValue({ data: body });
+      writeFile.mockRejectedValue(new Error('disk full'));
+      expect(await library.download('a', async () => '/x')).toEqual({ status: 'failed', error: 'disk full' });
     });
   });
 
@@ -263,5 +450,18 @@ describe('ArtifactLibrary', () => {
 
       expect(await library.read('a')).toEqual({ error: 'That artifact is no longer on the server.' });
     });
+  });
+});
+
+describe('downloadFileName', () => {
+  it("uses the type's extension, and txt for one it does not name", () => {
+    expect(downloadFileName('Plan', 'react')).toBe('Plan.jsx');
+    expect(downloadFileName('Plan', 'mermaid')).toBe('Plan.mmd');
+    expect(downloadFileName('Plan', 'code')).toBe('Plan.txt');
+  });
+
+  it('replaces characters a file name cannot hold and never returns an empty stem', () => {
+    expect(downloadFileName('a/b\\c:d', 'html')).toBe('a-b-c-d.html');
+    expect(downloadFileName('...', 'html')).toBe('artifact.html');
   });
 });

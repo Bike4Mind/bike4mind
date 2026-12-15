@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import Alert from '@mui/joy/Alert';
 import Box from '@mui/joy/Box';
 import Button from '@mui/joy/Button';
@@ -6,14 +6,36 @@ import Chip from '@mui/joy/Chip';
 import CircularProgress from '@mui/joy/CircularProgress';
 import IconButton from '@mui/joy/IconButton';
 import Stack from '@mui/joy/Stack';
+import ListDivider from '@mui/joy/ListDivider';
+import ListItemDecorator from '@mui/joy/ListItemDecorator';
+import Menu from '@mui/joy/Menu';
+import MenuItem from '@mui/joy/MenuItem';
+import Sheet from '@mui/joy/Sheet';
 import Tooltip from '@mui/joy/Tooltip';
 import Typography from '@mui/joy/Typography';
-import type { ChatArtifactSummary, ChatArtifactVersionSummary, ChatArtifactView } from '@shared/chat';
+import type {
+  ChatArtifactLive,
+  ChatArtifactPublish,
+  ChatArtifactSummary,
+  ChatArtifactVersionSummary,
+  ChatArtifactView,
+} from '@shared/chat';
 import { ArtifactCard } from '../ArtifactCard';
-import { ArtifactPublishControl } from '../ArtifactPublishControl';
+import { ArtifactPublishControl, type ManageAccess } from '../ArtifactPublishControl';
 import { originLabel, relativeDate, typeLabel } from '../artifactLibrary';
-import { CloseIcon, ExpandIcon, ExternalLinkIcon } from '../icons';
+import {
+  CloseIcon,
+  CopyIcon,
+  DownloadIcon,
+  ExpandIcon,
+  ExternalLinkIcon,
+  MoreIcon,
+  PenIcon,
+  TrashIcon,
+} from '../icons';
 import { thinScrollbarSx } from '../layout';
+import { ArtifactStatusBadge, liveHelpLine } from './artifactLive';
+import { toTarget, type ArtifactActions, type ArtifactTarget } from './useArtifactActions';
 import type { ArtifactsApi, CardBody } from './useArtifactsFeed';
 
 export const DETAIL_PANE_WIDTH = 420;
@@ -76,6 +98,7 @@ function Meta({ summary }: { summary: ChatArtifactSummary }) {
   const updated = relativeDate(summary.updatedAt);
   return (
     <Stack direction="row" spacing={0.75} alignItems="center" sx={{ minWidth: 0, mt: 0.25 }}>
+      <ArtifactStatusBadge live={summary.live} testId="artifacts-place-detail-status" />
       <Chip size="sm" variant="soft" color="neutral" data-testid="artifacts-place-detail-type">
         {typeLabel(summary.type)}
       </Chip>
@@ -96,6 +119,67 @@ function Meta({ summary }: { summary: ChatArtifactSummary }) {
           .join(' - ')}
       </Typography>
     </Stack>
+  );
+}
+
+/** Desktop edits the three rungs; a project page or one behind a gate is shown, and edited on the web. */
+export function toManageAccess(live: ChatArtifactLive, onChangeOnWeb: (() => void) | undefined): ManageAccess {
+  const gate = live.gateKind ?? (live.visibility === 'project' ? 'project' : undefined);
+  const visibility = live.visibility === 'public' || live.visibility === 'organization' ? live.visibility : 'private';
+  return { visibility, ...(gate ? { gate } : {}), ...(onChangeOnWeb ? { onChangeOnWeb } : {}) };
+}
+
+/** The live link under the header: shown only when live, with who can open it and how often it was. */
+function LiveBar({ target, actions }: { target: ArtifactTarget; actions: ArtifactActions }) {
+  const live = target.live;
+  if (!live) return null;
+  return (
+    <Sheet
+      variant="soft"
+      color="neutral"
+      sx={{ borderRadius: 'md', px: 1.5, py: 1, minWidth: 0, flexShrink: 0 }}
+      data-testid="artifacts-place-live-bar"
+    >
+      <Stack direction="row" spacing={1} alignItems="center" sx={{ minWidth: 0 }}>
+        <Chip size="sm" variant="soft" color="success" data-testid="artifacts-place-live-chip">
+          Live
+        </Chip>
+        <Typography
+          level="body-xs"
+          noWrap
+          title={live.url}
+          sx={{ flex: 1, minWidth: 0, fontFamily: 'code', color: 'text.primary' }}
+          data-testid="artifacts-place-live-url"
+        >
+          {live.url}
+        </Typography>
+        <Button
+          size="sm"
+          variant="outlined"
+          color="neutral"
+          startDecorator={<CopyIcon />}
+          aria-label="Copy live link"
+          onClick={() => actions.copyLiveLink(target)}
+          data-testid="artifacts-place-live-copy-btn"
+        >
+          Copy link
+        </Button>
+        <Button
+          size="sm"
+          variant="outlined"
+          color="neutral"
+          startDecorator={<ExternalLinkIcon />}
+          aria-label="Open live page"
+          onClick={() => actions.openLivePage(target)}
+          data-testid="artifacts-place-live-open-btn"
+        >
+          Open
+        </Button>
+      </Stack>
+      <Typography level="body-xs" textColor="text.secondary" sx={{ mt: 0.5 }} data-testid="artifacts-place-live-help">
+        {liveHelpLine(live)}
+      </Typography>
+    </Sheet>
   );
 }
 
@@ -201,6 +285,10 @@ export function ArtifactDetailPane({
   onToggleExpanded,
   onClose,
   onOpenInChat,
+  actions,
+  settling,
+  publishRequest,
+  onPublished,
 }: {
   summary: ChatArtifactSummary;
   /** The current body, from the shared card-body cache. */
@@ -213,12 +301,35 @@ export function ArtifactDetailPane({
   onToggleExpanded: () => void;
   onClose: () => void;
   onOpenInChat: (artifact: ChatArtifactView, summary: ChatArtifactSummary) => void;
+  actions: ArtifactActions;
+  /**
+   * True while the list is being re-read, so the live state shown may be about to change. The
+   * actions that depend on it stay disabled until it lands: Delete must know whether to offer
+   * taking the live page down.
+   */
+  settling: boolean;
+  /** Asks for the publish form (Publish... or Manage access...) from outside the pane, once per `nonce`. */
+  publishRequest: { id: string; nonce: number } | null;
+  onPublished: (result: ChatArtifactPublish) => void;
 }) {
   const [selectedVersion, setSelectedVersion] = useState<number | null>(null);
   const [publishOpen, setPublishOpen] = useState(false);
+  // Whether the form opened as Manage access. Held from the opening, so publishing from it (which
+  // makes the artifact live) keeps showing its outcome instead of remounting as Manage access.
+  const [manageForm, setManageForm] = useState(false);
   const [copy, setCopy] = useState<CopyState>('idle');
+  const [menuOpen, setMenuOpen] = useState(false);
+  const moreButton = useRef<HTMLButtonElement>(null);
   const versions = useVersionList(api, summary.id);
   const versionBody = useVersionBody(api, summary.id, selectedVersion);
+
+  const handledRequest = useRef(0);
+  useEffect(() => {
+    if (!publishRequest || publishRequest.id !== summary.id || publishRequest.nonce === handledRequest.current) return;
+    handledRequest.current = publishRequest.nonce;
+    setManageForm(summary.live != null);
+    setPublishOpen(true);
+  }, [publishRequest, summary.id, summary.live]);
 
   useEffect(() => {
     if (copy === 'idle') return;
@@ -252,7 +363,88 @@ export function ArtifactDetailPane({
     }
   };
 
-  const actions = (
+  const live = summary.live ?? null;
+  const target = toTarget(summary);
+  const closeMenu = () => setMenuOpen(false);
+  const run = (act: () => void) => () => {
+    closeMenu();
+    act();
+  };
+
+  const moreMenu = (
+    <>
+      <IconButton
+        ref={moreButton}
+        size="sm"
+        variant="outlined"
+        color="neutral"
+        aria-label={`More actions for ${summary.title}`}
+        aria-haspopup="menu"
+        aria-expanded={menuOpen}
+        onClick={() => setMenuOpen(open => !open)}
+        onKeyDown={event => event.key === 'Escape' && menuOpen && closeMenu()}
+        data-testid="artifacts-place-detail-more-btn"
+      >
+        <MoreIcon />
+      </IconButton>
+      <Menu
+        open={menuOpen}
+        anchorEl={moreButton.current}
+        onClose={closeMenu}
+        placement="bottom-end"
+        size="sm"
+        sx={{ minWidth: 190, zIndex: 1300 }}
+        data-testid="artifacts-place-detail-menu"
+      >
+        <MenuItem onClick={run(() => actions.requestRename(target))} data-testid="artifacts-place-menu-rename">
+          <ListItemDecorator>
+            <PenIcon />
+          </ListItemDecorator>
+          Rename...
+        </MenuItem>
+        <Tooltip title="Coming soon" size="sm" placement="left">
+          {/* A disabled item fires no pointer events, so the tooltip hangs off this wrapper. */}
+          <span>
+            <MenuItem disabled data-testid="artifacts-place-install-app-btn">
+              Install as app
+              <Typography level="body-xs" textColor="text.tertiary" sx={{ ml: 'auto', pl: 2 }}>
+                Soon
+              </Typography>
+            </MenuItem>
+          </span>
+        </Tooltip>
+        <MenuItem onClick={run(() => actions.download(target))} data-testid="artifacts-place-menu-download">
+          <ListItemDecorator>
+            <DownloadIcon />
+          </ListItemDecorator>
+          Download
+        </MenuItem>
+        <ListDivider />
+        {live && (
+          <MenuItem
+            disabled={settling}
+            onClick={run(() => actions.requestUnpublish(target))}
+            data-testid="artifacts-place-menu-unpublish"
+          >
+            Unpublish...
+          </MenuItem>
+        )}
+        <MenuItem
+          color="danger"
+          disabled={settling}
+          onClick={run(() => actions.requestDelete(target))}
+          data-testid="artifacts-place-menu-delete"
+        >
+          <ListItemDecorator>
+            <TrashIcon />
+          </ListItemDecorator>
+          Delete...
+        </MenuItem>
+      </Menu>
+    </>
+  );
+
+  const actionRow = (
     <Stack direction="row" spacing={0.75} useFlexGap flexWrap="wrap" data-testid="artifacts-place-detail-actions">
       <Button
         size="sm"
@@ -278,12 +470,15 @@ export function ArtifactDetailPane({
         size="sm"
         variant="outlined"
         color="neutral"
-        disabled={!current}
+        disabled={!current || settling}
         aria-expanded={publishOpen}
-        onClick={() => setPublishOpen(open => !open)}
+        onClick={() => {
+          setManageForm(live !== null);
+          setPublishOpen(open => !open);
+        }}
         data-testid="artifacts-place-publish-btn"
       >
-        Publish...
+        {live ? 'Manage access...' : 'Publish...'}
       </Button>
       <Button
         size="sm"
@@ -296,14 +491,7 @@ export function ArtifactDetailPane({
       >
         Open on web
       </Button>
-      <Tooltip title="Coming soon" size="sm">
-        {/* A disabled button fires no pointer events, so the tooltip hangs off this wrapper. */}
-        <span>
-          <Button size="sm" variant="plain" color="neutral" disabled data-testid="artifacts-place-install-app-btn">
-            Install as app
-          </Button>
-        </span>
-      </Tooltip>
+      {moreMenu}
     </Stack>
   );
 
@@ -377,8 +565,21 @@ export function ArtifactDetailPane({
   }
 
   const publish = publishOpen && current && (
-    <ArtifactPublishControl artifact={current} defaultOpen onClose={() => setPublishOpen(false)} />
+    <ArtifactPublishControl
+      // Keyed by the mode it opened in, so each starts from its own defaults.
+      key={manageForm ? 'manage' : 'publish'}
+      artifact={current}
+      defaultOpen
+      manage={
+        manageForm && live
+          ? toManageAccess(live, webUrl ? () => void window.b4m.shell.openExternal(webUrl) : undefined)
+          : undefined
+      }
+      onPublished={onPublished}
+      onClose={() => setPublishOpen(false)}
+    />
   );
+  const liveBar = live && <LiveBar target={target} actions={actions} />;
   const versionsList = (
     <VersionsList
       list={versions}
@@ -407,11 +608,14 @@ export function ArtifactDetailPane({
           sx={{ px: 2, py: 1.25, borderBottom: '1px solid', borderColor: 'divider' }}
         >
           {title}
-          {actions}
+          {actionRow}
           {headerButtons}
         </Stack>
         <Stack direction="row" spacing={2} sx={{ flex: 1, minHeight: 0, p: 2 }}>
-          <Box sx={{ flex: 1, minWidth: 0, minHeight: 0, display: 'flex', flexDirection: 'column' }}>{preview}</Box>
+          <Stack spacing={1.5} sx={{ flex: 1, minWidth: 0, minHeight: 0 }}>
+            {liveBar}
+            <Box sx={{ flex: 1, minWidth: 0, minHeight: 0, display: 'flex', flexDirection: 'column' }}>{preview}</Box>
+          </Stack>
           <Stack spacing={1.5} sx={{ width: 260, flexShrink: 0, overflowY: 'auto', ...thinScrollbarSx }}>
             {publish}
             {versionsList}
@@ -439,8 +643,9 @@ export function ArtifactDetailPane({
         {headerButtons}
       </Stack>
       <Stack spacing={1.5} sx={{ flex: 1, minHeight: 0, overflowY: 'auto', px: 2, pb: 2, ...thinScrollbarSx }}>
+        {liveBar}
         <Box sx={{ height: 280, flexShrink: 0, display: 'flex', flexDirection: 'column' }}>{preview}</Box>
-        {actions}
+        {actionRow}
         {publish}
         {versionsList}
       </Stack>

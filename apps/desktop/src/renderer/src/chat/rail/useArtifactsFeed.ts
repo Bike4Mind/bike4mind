@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type {
+  ChatArtifactAccessLevel,
   ChatArtifactCounts,
+  ChatArtifactFacets,
+  ChatArtifactLiveStatus,
   ChatArtifactLibrary,
   ChatArtifactListQuery,
   ChatArtifactSortBy,
@@ -21,6 +24,10 @@ export type ArtifactsApi = Pick<
   | 'readArtifactVersion'
   | 'publishArtifact'
   | 'readArtifactPublishState'
+  | 'renameArtifact'
+  | 'deleteArtifact'
+  | 'unpublishArtifact'
+  | 'downloadArtifact'
   | 'onArtifactPublishProgress'
 >;
 
@@ -28,6 +35,10 @@ export interface ArtifactsQuery {
   search: string;
   type: string | null;
   origin: ArtifactOriginFilter;
+  /** Null is "All". */
+  liveStatus: ChatArtifactLiveStatus | null;
+  /** Null is any access. */
+  access: ChatArtifactAccessLevel | null;
   sortBy: ChatArtifactSortBy;
 }
 
@@ -39,8 +50,12 @@ export interface ArtifactsFeed {
   /** True until the first page of the current query has answered. */
   initial: boolean;
   error: string | null;
+  /** Status and Access counts for the query as asked (those two filters excluded); null until they arrive. */
+  facets: ChatArtifactFacets | null;
   loadMore: () => void;
   retry: () => void;
+  /** Changes one row in place, ahead of the re-read an action triggers. */
+  patchItem: (id: string, patch: Partial<ChatArtifactSummary>) => void;
 }
 
 function toListQuery(query: ArtifactsQuery, offset: number): ChatArtifactListQuery {
@@ -53,6 +68,10 @@ function toListQuery(query: ArtifactsQuery, offset: number): ChatArtifactListQue
     ...(search ? { search } : {}),
     ...(query.type ? { type: query.type } : {}),
     ...(query.origin !== 'all' ? { origin: query.origin } : {}),
+    ...(query.liveStatus ? { liveStatus: query.liveStatus } : {}),
+    ...(query.access ? { access: query.access } : {}),
+    // Counts do not change with the page, so only the first one asks for them.
+    ...(offset === 0 ? { facets: true } : {}),
   };
 }
 
@@ -80,11 +99,15 @@ export function useArtifactsFeed(
   const [loading, setLoading] = useState(false);
   const [initial, setInitial] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [facets, setFacets] = useState<ChatArtifactFacets | null>(null);
   const generation = useRef(0);
   // The server offset of the next page; not items.length, since the Web fallback filters a page.
   const nextOffset = useRef(0);
-  const { search, type, origin, sortBy } = query;
-  const stableQuery = useMemo(() => ({ search, type, origin, sortBy }), [search, type, origin, sortBy]);
+  const { search, type, origin, liveStatus, access, sortBy } = query;
+  const stableQuery = useMemo(
+    () => ({ search, type, origin, liveStatus, access, sortBy }),
+    [search, type, origin, liveStatus, access, sortBy]
+  );
 
   const fetchPage = useCallback(
     async (offset: number) => {
@@ -107,6 +130,7 @@ export function useArtifactsFeed(
       });
       setTotal(result.total);
       setHasMore(result.hasMore);
+      if (offset === 0) setFacets(result.facets ?? null);
     },
     [api, stableQuery]
   );
@@ -119,6 +143,7 @@ export function useArtifactsFeed(
     setHasMore(false);
     setInitial(true);
     setError(null);
+    setFacets(null);
     if (!enabled) {
       setLoading(false);
       return;
@@ -133,29 +158,36 @@ export function useArtifactsFeed(
 
   const retry = useCallback(() => void fetchPage(nextOffset.current), [fetchPage]);
 
-  return { items, total, hasMore, loading, initial, error, loadMore, retry };
+  const patchItem = useCallback(
+    (id: string, patch: Partial<ChatArtifactSummary>) =>
+      setItems(current => current.map(item => (item.id === id ? { ...item, ...patch } : item))),
+    []
+  );
+
+  return { items, total, hasMore, loading, initial, error, facets, loadMore, retry, patchItem };
 }
 
-/** The origin counts for the sidebar, re-read with the list. Null until they arrive or when they fail. */
+/** The origin and type counts for the sidebar, re-read with the list. Null until they arrive or when they fail. */
 export function useArtifactCounts(
   accountKey: string,
   reload: number,
   enabled: boolean,
-  api: Pick<ArtifactsApi, 'artifactCounts'>
+  api: Pick<ArtifactsApi, 'artifactCounts'>,
+  origin: ArtifactOriginFilter = 'all'
 ): ChatArtifactCounts | null {
   const [counts, setCounts] = useState<ChatArtifactCounts | null>(null);
   useEffect(() => {
     setCounts(null);
     if (!enabled) return;
     let live = true;
-    api.artifactCounts().then(
+    api.artifactCounts(origin === 'all' ? undefined : { origin }).then(
       result => live && setCounts(result.error ? null : result),
       () => live && setCounts(null)
     );
     return () => {
       live = false;
     };
-  }, [api, accountKey, reload, enabled]);
+  }, [api, accountKey, reload, enabled, origin]);
   return counts;
 }
 

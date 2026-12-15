@@ -16,6 +16,7 @@ import type {
   ChatArtifactPublishVisibility,
   ChatArtifactView,
 } from '@shared/chat';
+import { ExternalLinkIcon } from './icons';
 
 /**
  * What each rung MEANS, in the words someone deciding needs rather than the server's token.
@@ -37,6 +38,18 @@ const VISIBILITY: ReadonlyArray<{
   },
   { value: 'public', label: 'Anyone on the internet', detail: 'No sign-in needed. Anyone with the link can read it.' },
 ];
+
+/** The state of a live page, as Manage access opens it. */
+export interface ManageAccess {
+  /** The page's current rung, when it is one Desktop offers. Ignored when `gate` is set. */
+  visibility: ChatArtifactPublishVisibility;
+  /** A restriction Desktop cannot edit (a passphrase, a domain list, a project). Nothing is preselected then. */
+  gate?: 'passphrase' | 'domain' | 'project';
+  /** Opens the page's settings on the web, where such a restriction is edited. */
+  onChangeOnWeb?: () => void;
+}
+
+const GATE_NAME = { passphrase: 'passphrase', domain: 'domain restriction', project: 'project restriction' } as const;
 
 const STEP_LABEL: Record<Exclude<ChatArtifactPublishProgress['step'], 'done'>, string> = {
   requesting: 'Preparing...',
@@ -182,20 +195,32 @@ export function ArtifactPublishControl({
   artifact,
   defaultOpen = false,
   onClose,
+  manage,
+  onPublished,
 }: {
   artifact: ChatArtifactView;
   /** Start with the form open, for a caller whose own button already asked for it. */
   defaultOpen?: boolean;
   /** Called on Cancel, so such a caller can take the form away again. */
   onClose?: () => void;
+  /**
+   * Manage access for an artifact that is already live: the same three rungs, prefilled with the
+   * page's current one, and saved by publishing again (the same slug, so the page is replaced).
+   */
+  manage?: ManageAccess;
+  /** Called with every settled publish, so the place can show the new state without a reload. */
+  onPublished?: (result: ChatArtifactPublish) => void;
 }) {
   const [open, setOpen] = useState(defaultOpen);
-  const [visibility, setVisibility] = useState<ChatArtifactPublishVisibility>('private');
+  const [visibility, setVisibility] = useState<ChatArtifactPublishVisibility | null>(
+    manage ? (manage.gate ? null : manage.visibility) : 'private'
+  );
   const [step, setStep] = useState<ChatArtifactPublishProgress['step'] | null>(null);
   // `artifact.publish` is the state a transcript card arrives with; this holds whatever this
   // control has since learned, from a publish or from the lazy read below.
   const [state, setState] = useState<ChatArtifactPublish | null>(artifact.publish ?? null);
-  const [checked, setChecked] = useState(!!artifact.publish);
+  // Manage access already knows the page is live, so it has nothing to look up.
+  const [checked, setChecked] = useState(!!artifact.publish || !!manage);
 
   // One query, when the user opens the form - never on mount. A library of hundreds of rows
   // would otherwise be hundreds of requests to draw a list nobody has looked at yet.
@@ -222,6 +247,7 @@ export function ArtifactPublishControl({
   }, [open, artifact.id]);
 
   const publish = useCallback(() => {
+    if (!visibility) return;
     setStep('requesting');
     setState(null);
     void window.b4m.chat
@@ -233,7 +259,10 @@ export function ArtifactPublishControl({
         visibility,
       })
       .then(
-        result => setState(result),
+        result => {
+          setState(result);
+          onPublished?.(result);
+        },
         () =>
           setState({
             status: 'unknown',
@@ -241,10 +270,11 @@ export function ArtifactPublishControl({
           })
       )
       .finally(() => setStep(null));
-  }, [artifact.id, artifact.type, artifact.title, artifact.content, visibility]);
+  }, [artifact.id, artifact.type, artifact.title, artifact.content, visibility, onPublished]);
 
   const busy = step !== null;
   const isPublic = visibility === 'public';
+  const gateName = manage?.gate ? GATE_NAME[manage.gate] : null;
 
   if (!open) {
     return (
@@ -274,8 +304,16 @@ export function ArtifactPublishControl({
           Who should be able to open this?
         </Typography>
 
+        {gateName && (
+          <Alert size="sm" variant="soft" color="primary" data-testid="artifact-publish-gate-note">
+            <Typography level="body-xs">
+              {`This page has a ${gateName}. You can change the ${gateName} on the web. Picking an option here replaces it.`}
+            </Typography>
+          </Alert>
+        )}
+
         <RadioGroup
-          value={visibility}
+          value={visibility ?? ''}
           onChange={event => setVisibility(event.target.value as ChatArtifactPublishVisibility)}
           data-testid="artifact-publish-visibility-group"
         >
@@ -313,15 +351,27 @@ export function ArtifactPublishControl({
         )}
 
         <Stack direction="row" spacing={1} alignItems="center">
+          {manage?.onChangeOnWeb && gateName && (
+            <Button
+              size="sm"
+              variant="outlined"
+              color="neutral"
+              endDecorator={<ExternalLinkIcon />}
+              onClick={manage.onChangeOnWeb}
+              data-testid="artifact-publish-change-on-web-btn"
+            >
+              Change on web
+            </Button>
+          )}
           <Button
             size="sm"
             variant="solid"
             color={isPublic ? 'warning' : 'primary'}
-            disabled={busy}
+            disabled={busy || !visibility}
             onClick={publish}
             data-testid="artifact-publish-confirm-btn"
           >
-            {isPublic ? 'Publish publicly' : 'Publish'}
+            {manage ? 'Save' : isPublic ? 'Publish publicly' : 'Publish'}
           </Button>
           <Button
             size="sm"

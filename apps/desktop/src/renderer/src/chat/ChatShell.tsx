@@ -15,6 +15,7 @@ import type { AuthState } from '@shared/auth';
 import { DEFAULT_PROMPT_CACHE_TTL, type PromptCacheTtl } from '@bike4mind/common';
 import type {
   ChatArtifact,
+  ChatArtifactFacets,
   ChatArtifactSummary,
   ChatArtifactView,
   ChatModelOption,
@@ -55,7 +56,7 @@ import type { ModelSettings } from '@shared/modelSettings';
 import { alertableSessions, needsYouBadgeCount, rootSessionOf } from '@shared/needsYou';
 import { activeTodos } from '@shared/todos';
 import { artifactAttachment } from './artifactLibrary';
-import { ArtifactsMain, ArtifactsSidebar, type ArtifactsFilter } from './rail/ArtifactsPlace';
+import { ArtifactsMain, ArtifactsSidebar, DEFAULT_ARTIFACTS_FILTER, type ArtifactsFilter } from './rail/ArtifactsPlace';
 import { useArtifactCounts } from './rail/useArtifactsFeed';
 import { MissionControl } from './missionControl/MissionControl';
 import { useMissionControlActions } from './missionControl/useMissionControlActions';
@@ -615,7 +616,9 @@ export function ChatShell({
   const inLibrary = place === 'library';
   const [libraryFilter, setLibraryFilter] = useState<LibraryFilter>('all');
   const inArtifacts = place === 'artifacts';
-  const [artifactsFilter, setArtifactsFilter] = useState<ArtifactsFilter>({ origin: 'all', type: null });
+  const [artifactsFilter, setArtifactsFilter] = useState<ArtifactsFilter>(DEFAULT_ARTIFACTS_FILTER);
+  // The list's Status and Access counts, reported up by the place because the search that shapes them lives there.
+  const [artifactFacets, setArtifactFacets] = useState<ChatArtifactFacets | null>(null);
   // Bumped by the place's refresh button: the grid and the sidebar counts re-read together.
   const [artifactsReload, setArtifactsReload] = useState(0);
   const [studioRegion, studioWidth] = useElementWidth();
@@ -632,7 +635,8 @@ export function ChatShell({
     studioAccountKey,
     artifactsReload,
     inArtifacts && auth?.status === 'signed-in',
-    window.b4m.chat
+    window.b4m.chat,
+    artifactsFilter.origin
   );
   // The Studio place saves into its own session; the pane beside a conversation saves into that one.
   const studioSession = useStudioSession({
@@ -2501,6 +2505,7 @@ export function ChatShell({
               width={readSidebarWidth()}
               filter={artifactsFilter}
               counts={artifactCounts}
+              facets={artifactFacets}
               onChange={filter => {
                 setScreen('conversation');
                 setArtifactsFilter(filter);
@@ -2639,6 +2644,8 @@ export function ChatShell({
           accountKey={studioAccountKey}
           reload={artifactsReload}
           onRefresh={() => setArtifactsReload(current => current + 1)}
+          onClearFilters={() => setArtifactsFilter(DEFAULT_ARTIFACTS_FILTER)}
+          onFacets={setArtifactFacets}
           onOpenInChat={openArtifactInChat}
         />
       ) : inAgents ? (
