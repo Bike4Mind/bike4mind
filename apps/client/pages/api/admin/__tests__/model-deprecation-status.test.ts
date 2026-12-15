@@ -705,7 +705,18 @@ describe('POST /api/admin/model-deprecation-status admin audit', () => {
 
 describe('POST /api/admin/model-deprecation-status edit', () => {
   const edit = (body: object, extra: { isAdmin?: boolean; adminPermissions?: string[] } = {}) =>
-    call({ method: 'POST', ...extra, body: { modelId: 'gpt-sunset', action: 'edit', note: 'vendor page', ...body } });
+    call({
+      method: 'POST',
+      ...extra,
+      // The default expected is the gpt-sunset lifecycle beforeEach puts in force.
+      body: {
+        modelId: 'gpt-sunset',
+        action: 'edit',
+        note: 'vendor page',
+        expected: { status: 'deprecated', deprecationDate: '2026-01-01' },
+        ...body,
+      },
+    });
 
   it('adds a successor after an accept, keeping status and dates, without touching the suggestion', async () => {
     const { res, run } = edit({ status: 'deprecated', deprecationDate: '2026-01-01', replacedBy: 'gpt-live' });
@@ -735,7 +746,13 @@ describe('POST /api/admin/model-deprecation-status edit', () => {
       catalogRow('gpt-live', { status: 'active' }),
       catalogRow('gpt-sunset', { status: 'deprecated' }),
     ]);
-    await edit({ status: 'deprecated', deprecationDate: '2026-12-16', retirementDate: null, replacedBy: null }).run();
+    await edit({
+      status: 'deprecated',
+      deprecationDate: '2026-12-16',
+      retirementDate: null,
+      replacedBy: null,
+      expected: { status: 'deprecated', deprecationDate: '', retirementDate: '', replacedBy: '' },
+    }).run();
 
     expect(mockAppend.mock.calls[0][0].patch.lifecycle).toEqual({
       status: 'deprecated',
@@ -756,7 +773,7 @@ describe('POST /api/admin/model-deprecation-status edit', () => {
   it('audits no status change when a served model with no stored status is saved as active', async () => {
     mockRowsInForce.mockResolvedValue([catalogRow('gpt-live', { status: 'active' })]);
     mockGetAvailableModels.mockResolvedValue([LIVE_MODEL, { id: 'gpt-sunset', name: 'Sunset' }]);
-    await edit({ status: 'active', deprecationDate: '2026-12-16' }).run();
+    await edit({ status: 'active', deprecationDate: '2026-12-16', expected: { status: 'active' } }).run();
 
     expect(mockAudit.mock.calls[0][1].changes).toEqual([
       { field: 'lifecycle.deprecationDate', before: null, after: '2026-12-16' },
@@ -768,7 +785,11 @@ describe('POST /api/admin/model-deprecation-status edit', () => {
       LIVE_MODEL,
       { id: 'gpt-sunset', name: 'Sunset', deprecationDate: '2026-06-01' },
     ]);
-    await edit({ status: 'deprecated', deprecationDate: '2026-12-16' }).run();
+    await edit({
+      status: 'deprecated',
+      deprecationDate: '2026-12-16',
+      expected: { status: 'deprecated', deprecationDate: '2026-06-01' },
+    }).run();
 
     expect(mockAudit.mock.calls[0][1].changes).toContainEqual({
       field: 'lifecycle.deprecationDate',
@@ -782,7 +803,13 @@ describe('POST /api/admin/model-deprecation-status edit', () => {
       catalogRow('gpt-live', { status: 'active' }),
       catalogRow('gpt-sunset', { status: 'deprecated', deprecationDate: '2026-01-01', replacedBy: 'gpt-live' }),
     ]);
-    await edit({ status: 'active', deprecationDate: null, retirementDate: '', replacedBy: '  ' }).run();
+    await edit({
+      status: 'active',
+      deprecationDate: null,
+      retirementDate: '',
+      replacedBy: '  ',
+      expected: { status: 'deprecated', deprecationDate: '2026-01-01', replacedBy: 'gpt-live' },
+    }).run();
 
     expect(mockAppend.mock.calls[0][0].patch.lifecycle).toEqual({ status: 'active' });
   });
@@ -826,7 +853,12 @@ describe('POST /api/admin/model-deprecation-status edit', () => {
 
   it('accepts a hardcoded adapter model that neither a key nor the catalog lists', async () => {
     const [adapterId] = await seededModelIds();
-    const { res, run } = edit({ modelId: adapterId, status: 'deprecated', deprecationDate: '2026-12-16' });
+    const { res, run } = edit({
+      modelId: adapterId,
+      status: 'deprecated',
+      deprecationDate: '2026-12-16',
+      expected: {},
+    });
     await run();
 
     expect(res._getStatusCode()).toBe(200);
@@ -842,9 +874,10 @@ describe('POST /api/admin/model-deprecation-status edit', () => {
 
   it('rejects a successor that is itself sunsetting', async () => {
     mockGetAvailableModels.mockResolvedValue([LIVE_MODEL, { id: 'gpt-sunset' }]);
-    await expect(edit({ modelId: 'gpt-live', status: 'deprecated', replacedBy: 'gpt-sunset' }).run()).rejects.toThrow(
-      /is deprecated and cannot replace/
-    );
+    const expected = { status: 'active' };
+    await expect(
+      edit({ modelId: 'gpt-live', status: 'deprecated', replacedBy: 'gpt-sunset', expected }).run()
+    ).rejects.toThrow(/is deprecated and cannot replace/);
     expect(mockAppend).not.toHaveBeenCalled();
   });
 
@@ -869,7 +902,7 @@ describe('POST /api/admin/model-deprecation-status edit', () => {
       catalogRow('gpt-live', { status: 'active' }),
       catalogRow('gpt-sunset', { status: 'deprecated', isSuperseded: true }),
     ]);
-    await edit({ status: 'deprecated', deprecationDate: '2026-12-16' }).run();
+    await edit({ status: 'deprecated', deprecationDate: '2026-12-16', expected: { status: 'deprecated' } }).run();
 
     expect(mockAppend.mock.calls[0][0].patch.lifecycle).toEqual({
       status: 'deprecated',
@@ -885,7 +918,12 @@ describe('POST /api/admin/model-deprecation-status edit', () => {
       { id: 'gpt-sunset', name: 'Sunset', replacedBy: 'gpt-live' },
     ]);
     mockPriceRowsInForce.mockResolvedValue([priceRow('gpt-sunset', 1e-6, 4e-6), priceRow('gpt-live', 9e-6, 9e-6)]);
-    const { res, run } = edit({ status: 'deprecated', deprecationDate: '2026-12-16', replacedBy: 'gpt-live' });
+    const { res, run } = edit({
+      status: 'deprecated',
+      deprecationDate: '2026-12-16',
+      replacedBy: 'gpt-live',
+      expected: { status: 'deprecated', deprecationDate: '2026-01-01', replacedBy: 'gpt-live' },
+    });
     await run();
 
     expect(res._getStatusCode()).toBe(200);
@@ -930,7 +968,12 @@ describe('POST /api/admin/model-deprecation-status edit', () => {
       catalogRow('gpt-live', { status: 'active' }),
       catalogRow('gpt-sunset', { status: 'deprecated', replacedBy: 'gpt-live' }),
     ]);
-    const { res, run } = edit({ status: 'deprecated', deprecationDate: '2026-12-16', replacedBy: 'gpt-live' });
+    const { res, run } = edit({
+      status: 'deprecated',
+      deprecationDate: '2026-12-16',
+      replacedBy: 'gpt-live',
+      expected: { status: 'deprecated', replacedBy: 'gpt-live' },
+    });
     await run();
 
     expect(res._getStatusCode()).toBe(200);
@@ -971,5 +1014,39 @@ describe('POST /api/admin/model-deprecation-status edit', () => {
       // Only the fields that changed, which the model's Admin log tab lists.
       changes: [{ field: 'lifecycle.replacedBy', before: null, after: 'gpt-live' }],
     });
+  });
+
+  it('answers 409 when another admin changed the lifecycle since it was loaded, writing nothing', async () => {
+    // Loaded with no date; another admin has since saved 2026-01-01 (beforeEach).
+    const { res, run } = edit({
+      status: 'deprecated',
+      deprecationDate: null,
+      retirementDate: '2027-03-01',
+      expected: { status: 'deprecated', deprecationDate: '', retirementDate: '', replacedBy: '' },
+    });
+    await run();
+
+    expect(res._getStatusCode()).toBe(409);
+    expect(res._getJSONData()).toMatchObject({
+      code: 'lifecycle-changed',
+      modelId: 'gpt-sunset',
+      lifecycle: { status: 'deprecated', deprecationDate: '2026-01-01' },
+    });
+    expect(mockAppend).not.toHaveBeenCalled();
+    expect(mockBumpModelListRevision).not.toHaveBeenCalled();
+    expect(mockAudit).not.toHaveBeenCalled();
+  });
+
+  it('answers 409 when the status in force differs from the one loaded', async () => {
+    const { res, run } = edit({ status: 'retired', expected: { status: 'active', deprecationDate: '2026-01-01' } });
+    await run();
+
+    expect(res._getStatusCode()).toBe(409);
+    expect(mockAppend).not.toHaveBeenCalled();
+  });
+
+  it('rejects an edit that does not say what lifecycle it loaded', async () => {
+    await expect(edit({ status: 'deprecated', expected: undefined }).run()).rejects.toMatchObject({ statusCode: 400 });
+    expect(mockAppend).not.toHaveBeenCalled();
   });
 });

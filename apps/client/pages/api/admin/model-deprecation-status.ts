@@ -258,11 +258,24 @@ const EditBody = z.object({
   retirementDate: z.string().nullable().optional(),
   replacedBy: z.string().nullable().optional(),
   acknowledgeBlockers: z.boolean().optional(),
+  /**
+   * The lifecycle the client loaded, as the admin model list showed it. The row restates the whole lifecycle, so a
+   * stale client would silently undo a newer change; any difference from what is in force answers 409.
+   */
+  expected: z.object({
+    status: z.string().nullable().optional(),
+    deprecationDate: z.string().nullable().optional(),
+    retirementDate: z.string().nullable().optional(),
+    replacedBy: z.string().nullable().optional(),
+  }),
 });
+
+const LIFECYCLE_FIELDS = ['status', 'deprecationDate', 'retirementDate', 'replacedBy'] as const;
 
 /**
  * An operator edit of the lifecycle in force, with or without a discovery suggestion. The client sends the whole
- * lifecycle prefilled from what is in force, so an untouched field is restated. A pending suggestion is left alone.
+ * lifecycle prefilled from what is in force, so an untouched field is restated; it is refused when what the client
+ * loaded is no longer in force. A pending suggestion is left alone.
  */
 async function editLifecycle(req: Request, res: Response) {
   const parsed = EditBody.safeParse(req.body);
@@ -301,6 +314,16 @@ async function editLifecycle(req: Request, res: Response) {
           ...(served?.replacedBy ? { replacedBy: served.replacedBy } : {}),
         }
       : undefined;
+
+  const { expected } = parsed.data;
+  if (LIFECYCLE_FIELDS.some(field => cleared(expected[field]) !== (shown?.[field] || undefined))) {
+    return res.status(409).json({
+      code: 'lifecycle-changed',
+      modelId,
+      lifecycle: shown ?? null,
+      message: `${modelId}'s lifecycle changed since it was loaded; reload it and try again.`,
+    });
+  }
 
   const written = await writeOperatorLifecycle(req, res, {
     modelId,

@@ -22,9 +22,15 @@ const FIELDS = [
   ['replacedBy', 'Successor'],
 ] as const;
 
+const isLifecycleChanged = (error: unknown): boolean => {
+  const response = (error as { response?: { status?: number; data?: { code?: string } } } | null)?.response;
+  return response?.status === 409 && response.data?.code === 'lifecycle-changed';
+};
+
 /**
  * Edits the lifecycle in force through the 'edit' action of the lifecycle route. The server writes the whole
- * lifecycle it is sent, so every field starts from what is in force and an emptied field is cleared.
+ * lifecycle it is sent, so every field starts from what is in force and an emptied field is cleared. It also gets
+ * the lifecycle this dialog opened with, and refuses the save if another admin changed it since.
  */
 export function EditLifecycleDialog({ model, onClose }: { model: AdminModelRow; onClose: () => void }) {
   const { lifecycle } = model;
@@ -32,6 +38,8 @@ export function EditLifecycleDialog({ model, onClose }: { model: AdminModelRow; 
   const [deprecationDate, setDeprecationDate] = useState(lifecycle.deprecationDate ?? '');
   const [retirementDate, setRetirementDate] = useState(lifecycle.retirementDate ?? '');
   const [replacedBy, setReplacedBy] = useState(lifecycle.replacedBy ?? '');
+  // Pinned at open: after a refresh the prop holds the newer lifecycle, which must not let this draft through.
+  const [expected] = useState(() => Object.fromEntries(FIELDS.map(([field]) => [field, lifecycle[field] ?? null])));
   // Set only by a 409: the clauses a new successor missed, held until it is overruled or changed.
   const [blockers, setBlockers] = useState<string[] | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
@@ -57,12 +65,16 @@ export function EditLifecycleDialog({ model, onClose }: { model: AdminModelRow; 
         deprecationDate: deprecationDate || null,
         retirementDate: retirementDate || null,
         replacedBy: successor || null,
+        expected,
         ...(blockers ? { acknowledgeBlockers: true } : {}),
       });
     } catch (error) {
       const refused = replacementBlockers(error);
       if (refused) setBlockers(refused);
-      else setFailure(apiErrorMessage(error, 'Save failed'));
+      else if (isLifecycleChanged(error)) {
+        setFailure('Someone else changed this lifecycle. Close and reopen this dialog to see the new values.');
+        void queryClient.invalidateQueries({ queryKey: ADMIN_MODELS_QUERY_KEY });
+      } else setFailure(apiErrorMessage(error, 'Save failed'));
       throw error;
     }
     toast.success(`Lifecycle saved for ${model.name}`);

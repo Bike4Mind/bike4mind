@@ -769,6 +769,7 @@ describe('editing the lifecycle from the Overview tab', () => {
         deprecationDate: null,
         retirementDate: '2027-03-01',
         replacedBy: 'gpt-next',
+        expected: { status: 'deprecated', deprecationDate: '2026-12-20', retirementDate: null, replacedBy: null },
       })
     );
     await waitFor(() => expect(screen.queryByTestId('model-lifecycle-edit-dialog')).not.toBeInTheDocument());
@@ -810,6 +811,39 @@ describe('editing the lifecycle from the Overview tab', () => {
     await waitFor(() => expect(post).toHaveBeenCalledTimes(2));
     expect(post.mock.calls[0][1]).not.toHaveProperty('acknowledgeBlockers');
     expect(post.mock.calls[1][1]).toMatchObject({ replacedBy: 'gpt-next', acknowledgeBlockers: true });
+  });
+
+  it('says the lifecycle changed on a stale save, refreshes the list, and keeps refusing until reopened', async () => {
+    const stale = { response: { status: 409, data: { code: 'lifecycle-changed', message: 'changed' } } };
+    post.mockRejectedValue(stale);
+    serve([lifecycleRow]);
+    const { queryClient } = await renderModelsRoute(`/admin/models/${BEDROCK_ID}`, () => null, { Detail: DetailRoute });
+    const invalidate = vi.spyOn(queryClient, 'invalidateQueries');
+    fireEvent.click(await screen.findByTestId('model-lifecycle-edit-btn'));
+    await screen.findByTestId('model-lifecycle-edit-dialog');
+    // Another admin's save, which the refresh after the 409 brings in.
+    serve([
+      modelRow({
+        id: BEDROCK_ID,
+        lifecycle: { status: 'deprecated', deprecationDate: '2026-12-20', retirementDate: '2027-01-01' },
+      }),
+    ]);
+
+    fireEvent.change(screen.getByTestId('model-lifecycle-edit-successor'), { target: { value: 'gpt-next' } });
+    fireEvent.click(screen.getByTestId('model-lifecycle-edit-dialog-reason-input-preset-0'));
+    fireEvent.click(screen.getByTestId('model-lifecycle-edit-dialog-confirm-btn'));
+
+    expect(await screen.findByTestId('model-lifecycle-edit-error')).toHaveTextContent(
+      'Someone else changed this lifecycle'
+    );
+    expect(screen.queryByTestId('model-lifecycle-edit-blockers')).not.toBeInTheDocument();
+    await waitFor(() => expect(invalidate).toHaveBeenCalledWith({ queryKey: ADMIN_MODELS_QUERY_KEY }));
+
+    fireEvent.click(screen.getByTestId('model-lifecycle-edit-dialog-confirm-btn'));
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(2));
+    // Still what the dialog opened with, so the refreshed list cannot wave the stale draft through.
+    expect(post.mock.calls[1][1].expected).toEqual(post.mock.calls[0][1].expected);
+    expect(post.mock.calls[1][1].expected).toMatchObject({ retirementDate: null });
   });
 
   it('drops the held blockers when the successor changes', async () => {
