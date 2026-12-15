@@ -150,9 +150,15 @@ const tableSx = {
   '--TableCell-paddingX': '12px',
   '--TableCell-height': '52px',
   tableLayout: 'auto',
-  // A phone keeps title, status and the menu; fixed layout lets a long title truncate instead of
-  // pushing the menu off screen.
-  [MOBILE]: { tableLayout: 'fixed' },
+  // A phone keeps title, status and the menu. A zero max-width title column takes the leftover width
+  // and truncates a long title instead of pushing the menu off screen; fixed layout would instead
+  // split the width over the group header's colSpan, hidden columns included.
+  [MOBILE]: {
+    '& thead th:first-of-type, & tbody tr:not(.artifact-library-group) > td:first-of-type': {
+      width: '100%',
+      maxWidth: 0,
+    },
+  },
   '& th': { fontSize: 'xs', fontWeight: 600, color: 'text.tertiary', whiteSpace: 'nowrap' },
   '& td': { verticalAlign: 'middle' },
   '& tbody tr': { position: 'relative' },
