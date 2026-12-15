@@ -882,7 +882,13 @@ curl -H "Authorization: Bearer $B4M_API_KEY" \\
 
   return (
     <Modal open={open} onClose={onClose} className="project-api-keys-created-modal">
-      <ModalDialog size="lg" className="project-api-keys-created-dialog" data-testid="api-key-created-dialog">
+      <ModalDialog
+        size="lg"
+        className="project-api-keys-created-dialog"
+        data-testid="api-key-created-dialog"
+        // Joy caps the dialog height; scroll so the actions stay reachable on short windows
+        sx={{ overflowY: 'auto' }}
+      >
         <Typography level="h4" mb={2} color="success" className="project-api-keys-created-title">
           🎉 API Key Created Successfully!
         </Typography>
@@ -959,7 +965,12 @@ interface SigningSecretRevealModalProps {
 function SigningSecretRevealModal({ open, onClose, keyName, secret }: SigningSecretRevealModalProps) {
   return (
     <Modal open={open} onClose={onClose} className="project-api-keys-signing-secret-modal">
-      <ModalDialog size="lg" className="project-api-keys-signing-secret-dialog">
+      <ModalDialog
+        size="lg"
+        className="project-api-keys-signing-secret-dialog"
+        data-testid="api-key-signing-secret-dialog"
+        sx={{ overflowY: 'auto' }}
+      >
         <Typography level="h4" mb={2} color="success" className="project-api-keys-signing-secret-title">
           Signing secret ready for {keyName}
         </Typography>
