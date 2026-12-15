@@ -195,86 +195,90 @@ export function repositoryWrite(tokens: readonly string[], cwd: string): Reposit
   return null;
 }
 
-/** gh options that take the next word as a value, so it is not mistaken for a file operand. */
-const GH_VALUED_OPTIONS = new Set([
-  '-R',
-  '--repo',
-  '-d',
-  '--desc',
-  '-f',
-  '--filename',
-  '-t',
-  '--title',
-  '-n',
-  '--notes',
-  '-F',
-  '--notes-file',
-  '--target',
-  '--discussion-category',
-  '--notes-start-tag',
-  '-D',
-  '--dir',
-  '-O',
-  '--output',
-  '-p',
-  '--pattern',
-  '-A',
-  '--archive',
-  '-n',
-  '--name',
-]);
-
-/** The words after `gh <sub> <action>` that are not options or option values. */
-function ghPositionals(args: readonly string[]): string[] {
-  const words: string[] = [];
-  for (let i = 0; i < args.length; i++) {
-    const word = args[i] as string;
-    if (word === '-') continue;
-    if (!word.startsWith('-')) words.push(word);
-    else if (GH_VALUED_OPTIONS.has(word)) i++;
-  }
-  return words;
+/**
+ * Each value of the given gh options, however written: `-D dir`, `-Ddir`, `--dir dir` or `--dir=dir`. A short
+ * flag may carry its value glued on, which a plain next-word read would miss.
+ */
+function ghOptionValues(args: readonly string[], shorts: readonly string[], longs: readonly string[]): string[] {
+  const values: string[] = [];
+  args.forEach((word, index) => {
+    if (shorts.includes(word) || longs.includes(word)) {
+      const next = args[index + 1];
+      if (next !== undefined) values.push(next);
+      return;
+    }
+    const long = longs.find(flag => word.startsWith(`${flag}=`));
+    if (long) return void values.push(word.slice(long.length + 1));
+    const short = word.startsWith('--') ? undefined : shorts.find(flag => word.startsWith(flag) && word.length > 2);
+    if (short) values.push(word.slice(short.length));
+  });
+  return values;
 }
 
 /**
- * The files a gh call reads and sends (a `--body-file`, an API `--input`, an `@file` field, a gist's files, a
- * release's assets or notes file) and the folders and files it writes (a download's `--dir` or `--output`). The
- * scan checks both like any path argument, so a body read from outside the project, or a download landing
- * outside it, still asks.
+ * Every word that is not an option, option values included. The gh options that take a value cannot be told
+ * apart from booleans without a table per subcommand (`-p` is a path argument in one and a flag in another),
+ * so a tag or a title is read as a path too: it resolves inside the shared folder and costs nothing.
+ */
+function ghWords(args: readonly string[]): string[] {
+  return args.filter(word => word !== '-' && !word.startsWith('-'));
+}
+
+const withoutLabel = (file: string): string => file.replace(/#.*$/, '');
+
+/** `key=@file` names the file after the `@`; any other value is a file name itself. */
+const fieldFile = (value: string): string => (value.includes('=@') ? value.slice(value.indexOf('=@') + 2) : value);
+
+/**
+ * The files a gh call reads and sends and the paths it writes, as the scan checks them like any path argument
+ * (so a body read from outside the project, or a download landing outside it, still asks).
+ *
+ * Reads: `-F`/`--body-file`/`--notes-file` (and a `key=@file` value of any subcommand), an API `--input` or
+ * `@file` field, the files of `gist create`/`edit`, `release create`/`upload`, `secret`/`variable set --env-file`,
+ * the key adds, `alias import`, `repo create --source` and the local side of `codespace cp`.
+ * Writes: a download's `-D`/`--dir` and `-O`/`--output`, and the local destination of `codespace cp`.
+ * Not covered: the target folder of `repo clone` and `gist clone`, and `extension install` of a local folder.
  */
 export function ghFileOperands(tokens: readonly string[]): { reads: string[]; writes: string[] } {
-  const [program, sub, action, ...rest] = tokens;
+  const [program, sub, action = '', ...rest] = tokens;
   if (program !== 'gh') return { reads: [], writes: [] };
-  const args = sub === 'api' ? [action, ...rest].filter((word): word is string => word !== undefined) : rest;
-  const reads: string[] =
-    sub === 'api'
-      ? [
-          ...optionValues(args, ['--input']),
-          ...optionValues(args, ['-F', '--field'])
-            .map(field => field.slice(field.indexOf('=') + 1))
-            .filter(value => value.startsWith('@'))
-            .map(value => value.slice(1)),
-        ]
-      : optionValues(args, ['-F', '--body-file', '--notes-file']);
-  if (sub === 'gist' && action === 'create') reads.push(...ghPositionals(args));
-  // A release asset may carry a display label after `#`: `dist.zip#Build`.
-  if (sub === 'release' && action === 'upload') {
+  const isApi = sub === 'api';
+  const args = isApi ? [action, ...rest] : rest;
+  const reads: string[] = [];
+  const writes: string[] = [];
+  const bodyFiles = ghOptionValues(args, ['-F'], ['--field', '--body-file', '--notes-file']);
+  if (isApi) {
+    reads.push(...ghOptionValues(args, [], ['--input']));
     reads.push(
-      ...ghPositionals(args)
-        .slice(1)
-        .map(file => file.replace(/#.*$/, ''))
+      ...ghOptionValues(args, ['-F'], ['--field'])
+        .filter(value => value.includes('=@'))
+        .map(fieldFile)
     );
+  } else {
+    reads.push(...bodyFiles.map(fieldFile));
   }
-  if (sub === 'release' && action === 'create') {
-    reads.push(
-      ...ghPositionals(args)
-        .slice(1)
-        .map(file => file.replace(/#.*$/, ''))
-    );
+  const creates = action === 'create' || action === 'new';
+  if (sub === 'gist' && (creates || action === 'edit')) {
+    reads.push(...ghWords(args), ...ghOptionValues(args, ['-a'], ['--add']));
   }
-  const downloads = (sub === 'release' || sub === 'run') && action === 'download';
-  const writes = downloads ? optionValues(args, ['-D', '--dir', '-O', '--output']) : [];
-  return { reads: reads.filter(file => file && file !== '-'), writes: writes.filter(file => file && file !== '-') };
+  if (sub === 'release' && (creates || action === 'upload')) reads.push(...ghWords(args).map(withoutLabel));
+  if ((sub === 'secret' || sub === 'variable') && action === 'set') {
+    reads.push(...ghOptionValues(args, ['-f'], ['--env-file']));
+  }
+  const keyAdd = (sub === 'ssh-key' || sub === 'gpg-key') && action === 'add';
+  if (keyAdd || (sub === 'repo' && action === 'deploy-key' && rest[0] === 'add')) reads.push(...ghWords(args));
+  if (sub === 'alias' && action === 'import') reads.push(...ghWords(args));
+  if (sub === 'repo' && creates) reads.push(...ghOptionValues(args, ['-s'], ['--source']));
+  if (sub === 'codespace' && action === 'cp') {
+    const local = ghWords(args).filter(word => !word.startsWith('remote:'));
+    reads.push(...local);
+    if (local.length > 0 && !(ghWords(args).at(-1) ?? '').startsWith('remote:')) writes.push(local.at(-1) as string);
+  }
+  if ((sub === 'release' || sub === 'run') && action === 'download') {
+    writes.push(...ghOptionValues(args, ['-D', '-O'], ['--dir', '--output']));
+  }
+  const clean = (files: string[]): string[] => files.filter(file => file && file !== '-');
+  return { reads: clean(reads), writes: clean(writes) };
 }
 
 /** Files a gh call reads and sends; see {@link ghFileOperands}. */

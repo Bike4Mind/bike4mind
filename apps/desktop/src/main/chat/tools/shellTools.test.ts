@@ -1253,11 +1253,27 @@ describe('shellApproval for folders a command only reads', () => {
     ['a gist file', (dir: string) => `gh gist create ${dir}/token`],
     ['a release asset', (dir: string) => `gh release upload v1 ${dir}/token`],
     ['an issue body file', (dir: string) => `gh issue create -t x -F ${dir}/token`],
+    ['a gist file after a boolean flag', (dir: string) => `gh gist create -p ${dir}/token`],
+    ['a release asset after a boolean flag', (dir: string) => `gh release create v1 -d ${dir}/token`],
+    ['an attached body file', (dir: string) => `gh issue create -F${dir}/token`],
+    ['a workflow field file', (dir: string) => `gh workflow run x -F key=@${dir}/token`],
+    ['a secret env file', (dir: string) => `gh secret set --env-file ${dir}/token`],
+    ['an attached download folder', (dir: string) => `gh release download v1 -D${dir}`],
     ['a gh release download folder', (dir: string) => `gh release download v1 -D ${dir}`],
     ['a gh run download folder', (dir: string) => `gh run download 12 --dir ${dir}`],
     ['a gh release download file', (dir: string) => `gh release download v1 -O ${dir}/asset.zip`],
   ])('counts every folder outside the shared ones when the command sends data out: %s', async (_, command) => {
     expect((await approval(command(outside))).always?.writtenDirectories).toEqual([outside]);
+  });
+
+  it.each([
+    'gh release create v1.2.3 -t "Release 1.2" -n notes',
+    'gh gist create a.txt -d "my /tmp note"',
+    'gh api /user',
+    'gh api repos/o/r/issues -f title=x',
+    'gh pr create -t x -b y',
+  ])('reaches no folder outside the shared ones for an ordinary gh call: %s', async command => {
+    expect((await approval(command)).always?.writtenDirectories ?? []).toEqual([]);
   });
 
   it.each(['-g', '--globoff'])(

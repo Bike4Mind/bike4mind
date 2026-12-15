@@ -280,28 +280,63 @@ describe('impliedPushBranch', () => {
 });
 
 describe('ghFileOperands', () => {
-  it('names the files a gist or release sends', () => {
-    expect(ghFileOperands(words('gh gist create -d note a.txt /tmp/b.txt')).reads).toEqual(['a.txt', '/tmp/b.txt']);
-    expect(ghFileOperands(words('gh gist create -f name.txt -')).reads).toEqual([]);
-    expect(ghFileOperands(words('gh release upload v1 dist.zip#Build /tmp/x.tgz --clobber')).reads).toEqual([
-      'dist.zip',
-      '/tmp/x.tgz',
-    ]);
-    expect(ghFileOperands(words('gh release create v1 /tmp/a.zip -F /tmp/notes.md -t Title')).reads).toEqual([
-      '/tmp/notes.md',
-      '/tmp/a.zip',
-    ]);
-    expect(ghFileOperands(words('gh release create v1 --notes-file n.md')).reads).toEqual(['n.md']);
+  const reads = (command: string) => ghFileOperands(words(command)).reads;
+  const writes = (command: string) => ghFileOperands(words(command)).writes;
+
+  it('reads every word of a gist or release that creates or uploads, whatever the options mean', () => {
+    expect(reads('gh gist create -p /tmp/a.txt')).toContain('/tmp/a.txt');
+    expect(reads('gh gist new -d note a.txt /tmp/b.txt')).toEqual(expect.arrayContaining(['a.txt', '/tmp/b.txt']));
+    expect(reads('gh release create v1 -d /tmp/a.zip')).toContain('/tmp/a.zip');
+    expect(reads('gh release create v1 -p /tmp/a.zip')).toContain('/tmp/a.zip');
+    expect(reads('gh release new v1 /tmp/a.zip#Build')).toContain('/tmp/a.zip');
+    expect(reads('gh release upload v1 dist.zip#Build /tmp/x.tgz --clobber')).toEqual(
+      expect.arrayContaining(['dist.zip', '/tmp/x.tgz'])
+    );
+    expect(reads('gh gist create -f name.txt -')).not.toContain('-');
   });
 
-  it('names where a download writes', () => {
-    expect(ghFileOperands(words('gh release download v1 -D /tmp/out')).writes).toEqual(['/tmp/out']);
-    expect(ghFileOperands(words('gh release download v1 --dir=/tmp/out -O /tmp/f.zip')).writes).toEqual([
-      '/tmp/out',
-      '/tmp/f.zip',
-    ]);
-    expect(ghFileOperands(words('gh run download 12 -D /tmp/out')).writes).toEqual(['/tmp/out']);
-    expect(ghFileOperands(words('gh release download v1 -O -')).writes).toEqual([]);
-    expect(ghFileOperands(words('gh release list -D /tmp/out')).writes).toEqual([]);
+  it('reads the notes, body and env files, attached or not', () => {
+    expect(reads('gh release create v1 --notes-file /tmp/n.md')).toContain('/tmp/n.md');
+    expect(reads('gh issue create -F/tmp/body.md')).toEqual(['/tmp/body.md']);
+    expect(reads('gh workflow run x -F key=@/tmp/f')).toEqual(['/tmp/f']);
+    expect(reads('gh api repos/o/r/issues -F body=@/tmp/f')).toEqual(['/tmp/f']);
+    expect(reads('gh api repos/o/r/issues -Fbody=@/tmp/f')).toEqual(['/tmp/f']);
+    expect(reads('gh secret set A --env-file /tmp/e')).toEqual(['/tmp/e']);
+    expect(reads('gh variable set -f/tmp/e')).toEqual(['/tmp/e']);
+  });
+
+  it('reads the files of the other commands that send one', () => {
+    expect(reads('gh gist edit abc -a /tmp/f')).toContain('/tmp/f');
+    expect(reads('gh ssh-key add /tmp/k.pub -t t')).toContain('/tmp/k.pub');
+    expect(reads('gh gpg-key add /tmp/k.asc')).toContain('/tmp/k.asc');
+    expect(reads('gh repo deploy-key add /tmp/k.pub')).toContain('/tmp/k.pub');
+    expect(reads('gh alias import /tmp/aliases.yml')).toEqual(['/tmp/aliases.yml']);
+    expect(reads('gh repo create x --source /tmp/dir')).toContain('/tmp/dir');
+    expect(reads('gh codespace cp /tmp/a remote:/home/b')).toEqual(['/tmp/a']);
+    expect(writes('gh codespace cp remote:/home/b /tmp/a')).toEqual(['/tmp/a']);
+    expect(writes('gh codespace cp /tmp/a remote:/home/b')).toEqual([]);
+  });
+
+  it('names where a download writes, attached or not', () => {
+    expect(writes('gh release download v1 -D /tmp/out')).toEqual(['/tmp/out']);
+    expect(writes('gh release download v1 -D/tmp/out -O/tmp/f.zip')).toEqual(['/tmp/out', '/tmp/f.zip']);
+    expect(writes('gh release download v1 --dir=/tmp/out --output /tmp/f.zip')).toEqual(['/tmp/out', '/tmp/f.zip']);
+    expect(writes('gh run download 12 -D /tmp/out')).toEqual(['/tmp/out']);
+    expect(writes('gh release download v1 -O -')).toEqual([]);
+    expect(writes('gh release list -D /tmp/out')).toEqual([]);
+  });
+
+  it('adds no path outside the command for ordinary calls', () => {
+    for (const command of [
+      'gh release create v1.2.3 -t Release -n notes',
+      'gh api /user',
+      'gh api repos/o/r/issues -f title=x',
+      'gh pr create -t x -b y',
+    ]) {
+      expect(
+        reads(command).filter(file => file.startsWith('/') && !file.startsWith('/user')),
+        command
+      ).toEqual([]);
+    }
   });
 });
