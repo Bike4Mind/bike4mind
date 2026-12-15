@@ -478,12 +478,15 @@ function dumpsEnvironment(
   return false;
 }
 
-/** jq's `env` builtin or `$ENV`, as a filter word; a `.env` field, a quoted string or an object key is not one. */
+/** jq's `env` builtin or `$ENV`, as a filter word; a `.env` field or an object key is not one. */
 const JQ_ENVIRONMENT = /(?<![\w.$"'])(?:\$ENV|env)(?![\w:"'(])/;
+
+/** A program file read from stdin cannot be inspected here, so `-f /dev/stdin` is held like an env read. */
+const JQ_STDIN_PROGRAM = /^(?:-|\/dev\/stdin|\/dev\/fd\/\d+)$/;
 
 /** A filter written as an ANSI-C string (`$'env'`) is decoded by the shell, so any such filter is held. */
 function readsEnvironment(filter: string): boolean {
-  return JQ_ENVIRONMENT.test(filter) || /^\$['"]/.test(filter);
+  return JQ_ENVIRONMENT.test(filter) || /^\$['"]/.test(filter) || JQ_STDIN_PROGRAM.test(filter);
 }
 
 const JQ_FLAGS = new Set(
@@ -494,20 +497,24 @@ const JQ_FLAGS = new Set(
 const JQ_TWO_VALUES = new Set(['--arg', '--argjson', '--slurpfile', '--rawfile']);
 const JQ_ONE_VALUE = new Set(['-L', '--indent']);
 
+function programFromStdin(file: string | undefined): string[] {
+  return file !== undefined && JQ_STDIN_PROGRAM.test(file) ? [file] : [];
+}
+
 /**
  * The words of a jq call that are its filter: the first word that is not an option or an option value. With
- * `-f` the filter is in a file and there is none to read. An option this table does not know makes every word
- * a candidate, so a new option never hides a filter.
+ * `-f` the filter is in a file and there is none to read, unless the file is stdin. An option this table does
+ * not know makes every word a candidate, so a new option never hides a filter.
  */
 function jqFilterWords(args: readonly string[]): string[] {
   for (let index = 0; index < args.length; index += 1) {
     const word = args[index] as string;
-    if (word === '--from-file' || word === '-f') return [];
+    if (word === '--from-file' || word === '-f') return programFromStdin(args[index + 1]);
     if (JQ_TWO_VALUES.has(word)) index += 2;
     else if (JQ_ONE_VALUE.has(word)) index += 1;
     else if (JQ_FLAGS.has(word) || /^-L./.test(word)) continue;
     else if (/^-[nrRsCSMejabchV]+$/.test(word)) continue;
-    else if (/^-[nrRsCSMejabchV]*f$/.test(word)) return [];
+    else if (/^-[nrRsCSMejabchV]*f$/.test(word)) return programFromStdin(args[index + 1]);
     else if (word.startsWith('-') && word !== '-') return [...args];
     else return [word];
   }
@@ -517,7 +524,7 @@ function jqFilterWords(args: readonly string[]): string[] {
 /** The values of gh's embedded jq option (`--jq f`, `--jq=f`, `-q f`, `-qf`). */
 function ghJqFilters(args: readonly string[]): string[] {
   return args.flatMap((word, index) => {
-    if (word === '--jq' || word === '-q') return args.slice(index + 1, index + 2);
+    if (word === '--jq' || /^-[A-Za-z]*q$/.test(word)) return args.slice(index + 1, index + 2);
     if (word.startsWith('--jq=')) return [word.slice('--jq='.length)];
     if (/^-[A-Za-z]*q./.test(word) && !word.startsWith('--')) return [word.slice(word.indexOf('q') + 1)];
     return [];

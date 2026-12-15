@@ -224,6 +224,11 @@ describe('shellFloorReasons', () => {
     'jq -c env',
     'jq -nc env',
     "gh api user --jq $'env'",
+    'gh api user -iq env',
+    "gh api user -iq '$ENV'",
+    'jq -n -f /dev/stdin',
+    'jq -nf /dev/stdin',
+    'jq --from-file /dev/fd/0',
   ])('holds a jq filter that reads the environment: %s', words => {
     expect(codes(facts({ words: [words] })), words).toEqual(['environment-dump']);
   });
