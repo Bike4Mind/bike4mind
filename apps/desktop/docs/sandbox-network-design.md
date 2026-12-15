@@ -587,8 +587,8 @@ back, or ask instead, is a later decision on that data, as for the rest of 4.9.
     at the proxy's own port and forwards to it, so the proxy variables of 4.2 are the same. On the host
     the socket is a private-folder bridge to the proxy's loopback port, so the per-call login, the
     allowlist and the log are unchanged.
-  - Offered only where `bwrap` runs with those namespaces (probed once, and the answer is kept for the life of
-    the process, so installing `bwrap` takes effect after a restart). A proxied route also needs
+  - Offered only where `bwrap` runs with those namespaces (probed once; a missing or refused `bwrap` is remembered for the life of
+    the process, so installing it takes effect after a restart, while a probe that timed out is retried after 30 seconds). A proxied route also needs
     `socat`; without it the proxy is reported unavailable and network calls route outside, as when the
     proxy fails to start.
   - Differences from macOS: the host's loopback is out of reach (a dev server or database on this
@@ -601,8 +601,8 @@ back, or ask instead, is a later decision on that data, as for the rest of 4.9.
     whole, and each `.git` is bound onto itself so it cannot be moved aside. The folders above each protected
     place that a command could rename are bound onto themselves too, so a place cannot be carried off by
     renaming its parent and recreated empty. The repositories and `.claude` folders under a granted folder
-    are found by a bounded scan (depth 4 and 3000 folders per granted folder, skipping `node_modules`); ones
-    below those limits are not covered, and the first scan of a granted folder that stops early is logged. The
+    are found by a bounded scan (depth 4 and 3000 folders per granted folder, skipping `node_modules`); the scan is
+    bounded, and the first scan of a granted folder that stops early is logged. The
     Linux secret stores (`~/.local/share/keyrings`, `~/.password-store`) are hidden with the others. `bwrap` mounts only paths that
     exist when the command starts, so on Linux a call that may write through code the shell check did not read
     asks first (`containsUnreadWrites`), as it did before the sandbox was offered there.
