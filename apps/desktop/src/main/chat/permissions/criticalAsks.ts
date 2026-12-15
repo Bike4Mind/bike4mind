@@ -42,7 +42,7 @@ export const CRITICALITY: Readonly<Record<ApprovalReasonCode, Criticality>> = {
   'wsl-management': 'critical',
   unreadable: 'runs',
   'unreadable-wsl': 'runs',
-  // A run outside the macOS sandbox the model asked for.
+  // A run outside the sandbox the model asked for.
   'sandbox-escape': 'asks',
   // Acting as the user on a signed-in site: the card appears once per site per chat.
   'signed-in-site': 'asks',
