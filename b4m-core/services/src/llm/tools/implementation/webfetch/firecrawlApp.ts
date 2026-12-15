@@ -5,16 +5,19 @@ import { refuseFetch, resolveAndVetUrl } from './ssrfGuard';
 // never imports @mendable/firecrawl-js (its types drag in DOM-only event listener types).
 interface FirecrawlV2Client {
   scrape: (url: string, options?: FirecrawlScrapeParams & { autoResume?: boolean }) => Promise<FirecrawlScrapeResult>;
-  search: (query: string) => Promise<{ web?: FirecrawlV2SearchHit[] }>;
+  search: (query: string) => Promise<{ web?: (FirecrawlV2SearchHit | FirecrawlV2ScrapedHit)[] }>;
 }
 
-// A plain search yields url/title/description; a search that also scrapes yields Documents, which
-// carry the same fields under `metadata`.
 interface FirecrawlV2SearchHit {
   url?: string;
   title?: string;
   description?: string;
-  metadata?: { url?: string; title?: string; description?: string };
+}
+
+// The SDK types a search hit as a Document when the request also scrapes. We never ask for that, so
+// these are skipped; the shape only has to keep the SDK's union assignable.
+interface FirecrawlV2ScrapedHit {
+  metadata?: unknown;
 }
 
 type FirecrawlAppCtor = new (config: FirecrawlAppConfig) => FirecrawlV2Client;
@@ -101,11 +104,9 @@ export function createFirecrawlApp(config: FirecrawlAppConfig): FirecrawlClient 
     search: async query => {
       const { web = [] } = await app.search(query);
       return {
-        data: web.map(hit => ({
-          url: hit.url ?? hit.metadata?.url,
-          title: hit.title ?? hit.metadata?.title,
-          description: hit.description ?? hit.metadata?.description,
-        })),
+        data: web.flatMap(hit =>
+          'url' in hit && hit.url ? [{ url: hit.url, title: hit.title, description: hit.description }] : []
+        ),
       };
     },
   };
