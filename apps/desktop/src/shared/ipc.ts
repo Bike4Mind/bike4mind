@@ -98,7 +98,13 @@ import type { SidebarSectionsState } from './sidebarSections';
 import type { ComposerDrafts } from './composerDrafts';
 import type { WorkspaceChanges } from './workspaceChanges';
 import type { SkillsScope, SkillsState } from './skills';
-import type { PermissionMutationResult, PermissionRuleLists, PermissionScope, PermissionsState } from './permissions';
+import type {
+  PermissionMutationResult,
+  PermissionRuleLists,
+  PermissionScope,
+  PermissionsState,
+  RememberedLaunch,
+} from './permissions';
 import type {
   ApprovalLogExportOptions,
   ApprovalLogExportPreview,
@@ -411,6 +417,7 @@ export const IPC_CHANNELS = {
   permissionsGetState: 'permissions:get-state',
   permissionsSetRules: 'permissions:set-rules',
   permissionsSetSharing: 'permissions:set-sharing',
+  permissionsForgetLaunch: 'permissions:forget-launch',
   permissionsExportApprovalSummary: 'permissions:export-approval-summary',
   permissionsApprovalLogExportPreview: 'permissions:approval-log-export-preview',
   permissionsApprovalLogExportSave: 'permissions:approval-log-export-save',
@@ -1490,6 +1497,8 @@ export interface DesktopApi {
     /** Replaces one scope's lists. Refused, with the reason, when any rule does not parse. */
     setRules(scope: PermissionScope, lists: PermissionRuleLists): Promise<PermissionMutationResult>;
     setSharing(share: boolean): Promise<PermissionsState>;
+    /** Stops remembering one launch, so its next run asks again. */
+    forgetLaunch(launch: RememberedLaunch): Promise<PermissionsState>;
     /**
      * Saves a Markdown digest of the local approval log where the user picks (see approvalSummary.ts).
      * False when the save dialog was cancelled.
