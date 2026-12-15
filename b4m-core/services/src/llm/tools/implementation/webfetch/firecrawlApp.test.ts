@@ -68,7 +68,7 @@ describe('createFirecrawlApp', () => {
 
     const result = await app?.scrapeUrl('https://93.184.216.34/page', params);
 
-    expect(scrapeSpy).toHaveBeenCalledWith('https://93.184.216.34/page', params);
+    expect(scrapeSpy).toHaveBeenCalledWith('https://93.184.216.34/page', { ...params, autoResume: false });
     expect(result).toBe(scraped);
     scrapeSpy.mockRestore();
   });

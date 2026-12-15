@@ -4,7 +4,7 @@ import { refuseFetch, resolveAndVetUrl } from './ssrfGuard';
 // The slice of the firecrawl-js v2 client this wrapper calls, declared locally so the published .d.ts
 // never imports @mendable/firecrawl-js (its types drag in DOM-only event listener types).
 interface FirecrawlV2Client {
-  scrape: (url: string, options?: FirecrawlScrapeParams) => Promise<FirecrawlScrapeResult>;
+  scrape: (url: string, options?: FirecrawlScrapeParams & { autoResume?: boolean }) => Promise<FirecrawlScrapeResult>;
   search: (query: string) => Promise<{ web?: FirecrawlV2SearchHit[] }>;
 }
 
@@ -94,7 +94,9 @@ export function createFirecrawlApp(config: FirecrawlAppConfig): FirecrawlClient 
       // A private or protocol-refused target is permanent (no retry); a DNS hiccup is not, so it
       // keeps the caller's normal retry path (see refuseFetch).
       if (!vetted.safe) throw refuseFetch(url, vetted);
-      return app.scrape(url, params);
+      // autoResume would make the SDK sleep and re-poll a timed-out scrape for minutes, past the
+      // caller's own deadline; a timeout should surface at once.
+      return app.scrape(url, { ...params, autoResume: false });
     },
     search: async query => {
       const { web = [] } = await app.search(query);
