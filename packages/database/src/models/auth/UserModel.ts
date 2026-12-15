@@ -1186,6 +1186,20 @@ export class UserRepository extends BaseRepository<IUserDocument> implements IUs
     }));
   }
 
+  /**
+   * Whether each user's staged signup grant has paid any credits; users without a staged grant (created
+   * before grants were staged) are absent.
+   */
+  async signupGrantReceivedByIds(ids: string[]): Promise<Record<string, boolean>> {
+    const validIds = ids.filter(id => mongoose.Types.ObjectId.isValid(id));
+    if (validIds.length === 0) return {};
+    const docs = await this.model
+      .find({ _id: { $in: convertIds(validIds) }, signupGrant: { $exists: true, $ne: null } })
+      .select('signupGrant.creditsReleased')
+      .lean();
+    return Object.fromEntries(docs.map(doc => [String(doc._id), (doc.signupGrant?.creditsReleased ?? 0) > 0]));
+  }
+
   async searchCollections(
     userId: string,
     options: { page: number; limit: number; search: string; type?: CollectionType },

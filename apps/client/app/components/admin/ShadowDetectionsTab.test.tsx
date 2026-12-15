@@ -144,6 +144,7 @@ const list = (over: Partial<ShadowDetectionListResponse> = {}): ShadowDetectionL
   burstPeers: [],
   reviewers: [],
   caseAccounts: [],
+  accountActivity: [],
   briefs: [],
   ...over,
 });
@@ -165,18 +166,22 @@ vi.mock('./Users/List/UsersBulkActionDialog', () => ({
     onDone,
     onClose,
     initialReason,
+    initialSetCreditsToZero,
     detectionGrade,
+    target,
   }: {
     type: string;
     onDone: (outcome: { reason: string; pending: boolean; detectionGrade?: unknown }) => void;
     onClose: () => void;
     initialReason?: { note: string };
+    initialSetCreditsToZero?: boolean;
     detectionGrade?: unknown;
+    target?: unknown;
   }) => (
     <button
       data-testid={`bulk-dialog-stub-${type}`}
       onClick={() => {
-        m.bulkDialogProps({ type, detectionGrade });
+        m.bulkDialogProps({ type, detectionGrade, initialReason, initialSetCreditsToZero, target });
         onDone(
           m.bulkPending
             ? { reason: initialReason?.note ?? '', pending: true }
@@ -1101,7 +1106,8 @@ describe('ShadowDetectionsTab', () => {
       renderTab();
       const account = `shadow-detection-account-${DETECTION_ID}-${ACTOR}`;
       expect(screen.getByTestId(`${account}-status`).textContent).toBe('Suspended');
-      expect(screen.getByTestId(`${account}-facts`).textContent).toBe('google / balance 0 credits / 1 API key');
+      expect(screen.getByTestId(`${account}-facts`).textContent).toBe('google / 1 API key');
+      expect(screen.getByTestId(`${account}-spend-text`).textContent).toBe('balance 0 credits');
 
       const dialog = await openDialog();
       expect(within(dialog).getByTestId(`shadow-detection-dialog-account-${ACTOR}-status`).textContent).toBe(
@@ -1120,8 +1126,162 @@ describe('ShadowDetectionsTab', () => {
       const dialog = await openDialog();
       const dialogPeers = within(dialog).getByTestId('shadow-detection-dialog-burst-peers');
       expect(within(dialogPeers).getByTestId(`shadow-detection-dialog-account-${PEER}-facts`).textContent).toBe(
-        'email / balance 1,500 credits'
+        'email'
       );
+      expect(within(dialogPeers).getByTestId(`shadow-detection-dialog-account-${PEER}-spend-text`).textContent).toBe(
+        'balance 1,500 credits'
+      );
+    });
+
+    describe('account spend line', () => {
+      const caseAccountOf = (userId: string, spent30d: number) => ({
+        userId,
+        status: 'active' as const,
+        maskedEmail: null,
+        username: null,
+        signedUpAt: null,
+        spent30d,
+        grantCredits: 2000,
+        balance: 0,
+        activeApiKeys: 1,
+        shape: {
+          randomPlusTag: false,
+          dottedGmail: false,
+          disposableDomain: false,
+          aliasDomain: false,
+          generatedLocalPart: false,
+          keyboardMashUsername: false,
+        },
+      });
+      const spendLine = `shadow-detection-account-${DETECTION_ID}-${ACTOR}-spend`;
+
+      it('shows the balance, 30-day spend and latest key use in the row and the dialog', async () => {
+        const keyUse = new Date(Date.now() - 4 * 60_000).toISOString();
+        m.useShadowDetections.mockReturnValue(
+          queryResult({
+            ...triageList(),
+            caseAccounts: [caseAccountOf(ACTOR, 1623)],
+            accountActivity: [{ userId: ACTOR, lastApiKeyUseAt: keyUse, receivedSignupGrant: true }],
+          })
+        );
+        renderTab();
+
+        expect(screen.getByTestId(`${spendLine}-text`).textContent).toBe(
+          'balance 0 credits | spent 1,623 in 30d | key used 4 minutes ago'
+        );
+        expect(screen.getByTestId(`${spendLine}-key`).getAttribute('dateTime')).toBe(keyUse);
+        expect(screen.queryByTestId(`${spendLine}-no-grant`)).toBeNull();
+
+        const dialog = await openDialog();
+        expect(within(dialog).getByTestId(`shadow-detection-dialog-account-${ACTOR}-spend-text`).textContent).toContain(
+          'spent 1,623 in 30d'
+        );
+      });
+
+      it('shows zero spend, a never-used key and the no-grant marker for an idle account', () => {
+        m.useShadowDetections.mockReturnValue(
+          queryResult({
+            ...triageList(),
+            caseAccounts: [caseAccountOf(ACTOR, 0)],
+            accountActivity: [{ userId: ACTOR, lastApiKeyUseAt: null, receivedSignupGrant: false }],
+          })
+        );
+        renderTab();
+
+        expect(screen.getByTestId(`${spendLine}-text`).textContent).toBe(
+          'balance 0 credits | spent 0 in 30d | key never used'
+        );
+        expect(screen.getByTestId(`${spendLine}-no-grant`).textContent).toBe('No signup grant');
+      });
+
+      it('shows no marker for an account that predates staged grants', () => {
+        m.useShadowDetections.mockReturnValue(
+          queryResult({
+            ...triageList(),
+            accountActivity: [{ userId: ACTOR, lastApiKeyUseAt: null, receivedSignupGrant: null }],
+          })
+        );
+        renderTab();
+
+        expect(screen.queryByTestId(`${spendLine}-no-grant`)).toBeNull();
+      });
+
+      it('falls back to the balance alone when the spend and activity reads came back empty', () => {
+        renderTab();
+
+        expect(screen.getByTestId(`${spendLine}-text`).textContent).toBe('balance 0 credits');
+        expect(screen.queryByTestId(`${spendLine}-key`)).toBeNull();
+      });
+    });
+
+    describe('bulk confirm and suspend', () => {
+      const select = (id: string) =>
+        fireEvent.click(within(screen.getByTestId(`admin-table-select-${id}`)).getByRole('checkbox'));
+      const lastDialogProps = () => m.bulkDialogProps.mock.calls.at(-1)?.[0];
+
+      it('suspends the distinct accounts of the selection with the multi-account reason and zeroed credits', () => {
+        renderTab();
+        select(DETECTION_ID);
+        select(OTHER_ID);
+
+        const button = screen.getByTestId('shadow-detection-bulk-suspend-btn');
+        expect(button).toHaveTextContent('Confirm abuse and suspend 2 accounts');
+        expect(button).toHaveAttribute('aria-label', 'Confirm abuse and suspend 2 accounts');
+        fireEvent.click(button);
+        fireEvent.click(screen.getByTestId('bulk-dialog-stub-suspend'));
+
+        expect(lastDialogProps()).toEqual({
+          type: 'suspend',
+          target: { kind: 'ids', userIds: [ACTOR, 'dddddddddddddddddddddddd'] },
+          initialReason: { preset: null, note: 'Multiple accounts to obtain free credits' },
+          initialSetCreditsToZero: true,
+          detectionGrade: {
+            items: [
+              { id: DETECTION_ID, expectedRevision: 4 },
+              { id: OTHER_ID, expectedRevision: 2 },
+            ],
+          },
+        });
+        expect(screen.queryByTestId('admin-bulk-action-bar')).toBeNull();
+      });
+
+      it('counts an account two selected detections share once, and pre-fills nothing for a mixed selection', () => {
+        renderTab();
+        select(DETECTION_ID);
+        select(SPEND_ID);
+
+        fireEvent.click(screen.getByTestId('shadow-detection-bulk-suspend-btn'));
+        expect(screen.getByTestId('shadow-detection-bulk-suspend-btn')).toHaveTextContent(
+          'Confirm abuse and suspend 1 account'
+        );
+        fireEvent.click(screen.getByTestId('bulk-dialog-stub-suspend'));
+
+        expect(lastDialogProps()).toMatchObject({
+          target: { kind: 'ids', userIds: [ACTOR] },
+          initialReason: undefined,
+          initialSetCreditsToZero: false,
+        });
+      });
+
+      it('names the detections the batch did not grade', () => {
+        m.bulkDetectionGrade = { graded: 1, notGraded: 1 };
+        renderTab();
+        select(DETECTION_ID);
+        select(OTHER_ID);
+
+        fireEvent.click(screen.getByTestId('shadow-detection-bulk-suspend-btn'));
+        fireEvent.click(screen.getByTestId('bulk-dialog-stub-suspend'));
+
+        expect(screen.getByText(/1 detection was not graded confirmed abuse/)).toBeTruthy();
+      });
+
+      it('is disabled without the suspend permission', () => {
+        m.currentUser = { isAdmin: false, adminPermissions: ['support:read'] };
+        renderTab();
+        select(DETECTION_ID);
+
+        expect(screen.getByTestId('shadow-detection-bulk-suspend-btn')).toBeDisabled();
+      });
     });
 
     it('counts API keys in the plural and leaves out an unknown balance', () => {
