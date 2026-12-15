@@ -60,6 +60,15 @@ describe('deriveAccessChannels - gate-based read paths in a stable order', () =>
       { kind: 'public' },
     ]);
   });
+  it('lists no gate channels on an unreleased platform lake, and all of them once released', () => {
+    const gated = { requiredUserTag: 'vip', requiredEntitlement: 'product:pro', isPublic: true } as const;
+    expect(deriveAccessChannels(lake({ ...gated, ownerKind: 'platform' }))).toEqual([]);
+    expect(deriveAccessChannels(lake({ ...gated, ownerKind: 'platform', releasedAt: new Date(NOW) }))).toEqual([
+      { kind: 'tag', value: 'vip' },
+      { kind: 'entitlement', value: 'product:pro' },
+      { kind: 'public' },
+    ]);
+  });
 });
 
 const event = (over: Partial<ILakeAccessEventDocument>): ILakeAccessEventDocument =>

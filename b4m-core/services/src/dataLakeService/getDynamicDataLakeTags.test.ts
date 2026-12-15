@@ -1722,6 +1722,18 @@ describe('getDynamicDataLakeAccess - publicOnlyReach label', () => {
     expect(labelled(res)).toEqual({ pub: false });
   });
 
+  it('does not label an unreleased public platform lake, and labels it once released', async () => {
+    const platform = { ownerKind: 'platform', isPublic: true } as const;
+    const run = async (extra: object) =>
+      labelled(
+        await getDynamicDataLakeAccess(
+          ctx([dbLake({ id: 'pf', ...platform, ...extra } as never)], { user: { id: 'u1', tags: [] } })
+        )
+      );
+    expect(await run({})).toEqual({ pf: false });
+    expect(await run({ releasedAt: new Date('2026-01-01') })).toEqual({ pf: true });
+  });
+
   it('never labels a registry lake', async () => {
     const res = await getDynamicDataLakeAccess(ctx([], { user: { id: 'u1', tags: [] } }));
     expect(res.lakes.every(l => l.publicOnlyReach === undefined)).toBe(true);

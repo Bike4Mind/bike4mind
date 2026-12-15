@@ -83,7 +83,13 @@ type AssertLakeAccessWithGrantsAdapters = AssertLakeAccessAdapters & {
 export function canAccessLake(
   lake: Pick<
     IDataLakeDocument,
-    'createdByUserId' | 'ownerKind' | 'organizationId' | 'requiredUserTag' | 'requiredEntitlement' | 'isPublic'
+    | 'createdByUserId'
+    | 'ownerKind'
+    | 'releasedAt'
+    | 'organizationId'
+    | 'requiredUserTag'
+    | 'requiredEntitlement'
+    | 'isPublic'
   >,
   ctx: AccessContext,
   grants: readonly LakeGrant[] = []
