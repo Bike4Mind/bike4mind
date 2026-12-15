@@ -25,7 +25,7 @@ export type DetectionLinkDeps = {
   /** The accounts a signupNetworkBurst detection names by IP and window (it stores only the signup that tripped it). */
   findBurstPeers: (detections: ShadowDetectionItem[]) => Promise<ShadowDetectionBurstPeers[]>;
   /** The other accounts whose email reaches the same inbox as this user's (UserRepository.findSameMailboxPeers). */
-  findSameMailboxPeers: (userId: string) => Promise<string[]>;
+  findSameMailboxPeers: (userId: string) => Promise<{ ids: string[]; truncated: boolean }>;
   findLinkStates: (ids: string[]) => Promise<UserLinkState[]>;
   aiSpendSince: (ownerIds: string[], ownerType: CreditHolderType, since: Date) => Promise<Record<string, number>>;
   countActiveApiKeys: (userIds: string[]) => Promise<Record<string, number>>;
@@ -38,7 +38,7 @@ const isCohortDetector = (detector: string): detector is CohortShadowDetector =>
 /**
  * The other accounts that cohort shadow detections (account campaign, signup network burst, signup IP
  * linked to a blocked account) name together with this user, or whose email reaches the same inbox, with
- * their spend, balance and live API keys. An account linked only by the mailbox carries no email, so the
+ * their spend, balance and live API keys. An account that shares the mailbox carries no email, so the
  * shared address is never shown. Read-only: acting on them goes through the admin suspend path, one
  * account at a time.
  */
@@ -75,7 +75,7 @@ export async function findDetectionLinkedAccounts(
     }
   }
   const peersTruncated = burstPeers.some(peers => peers.truncated);
-  const sameMailbox = new Set(mailboxPeers.filter(id => id !== userId));
+  const sameMailbox = new Set(mailboxPeers.ids.filter(id => id !== userId));
   // Mailbox peers first: the strongest link should survive the account limit.
   const linkedIds = [...new Set([...sameMailbox, ...detectionIdsByAccount.keys()])];
   const shownIds = linkedIds.slice(0, DETECTION_LINK_ACCOUNT_LIMIT);
@@ -92,7 +92,8 @@ export async function findDetectionLinkedAccounts(
     .map(state => ({
       id: state.id,
       name: state.name,
-      email: detectionIdsByAccount.has(state.id) ? state.email : null,
+      // A mailbox peer's address is an alias of this user's, so it is withheld even when a detection names it.
+      email: detectionIdsByAccount.has(state.id) && !sameMailbox.has(state.id) ? state.email : null,
       signedUpAt: state.createdAt,
       blocked: userService.accountBlockReasons(state).length > 0,
       isBanned: state.isBanned,
@@ -114,6 +115,6 @@ export async function findDetectionLinkedAccounts(
       accountCount: accountCountByDetection.get(detection.id) ?? detection.userIds.length,
     })),
     accounts,
-    truncated: listed.truncated || peersTruncated || linkedIds.length > shownIds.length,
+    truncated: listed.truncated || peersTruncated || mailboxPeers.truncated || linkedIds.length > shownIds.length,
   };
 }

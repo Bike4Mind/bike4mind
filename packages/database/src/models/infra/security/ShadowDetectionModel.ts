@@ -1079,14 +1079,14 @@ class ShadowDetectionRepository {
             .select('isBanned deletedAt currentCredits acquisition.signupMethod authProviders.strategy')
             .lean<AccountContextDoc[]>(),
       userApiKeyRepository.countActiveByUserIds(validIds),
-      userRepository.findSameMailboxPeers(validIds),
+      userRepository.countSameMailboxPeers(validIds),
     ]);
     const byId = new Map(docs.map(doc => [doc._id.toString(), doc]));
     const accounts = ids.map((userId): ShadowDetectionAccount => {
       const doc = byId.get(userId);
       // Counted for missing and deleted accounts too: a key that outlived its user still matters to a reviewer.
       const activeApiKeys = apiKeys[userId] ?? 0;
-      const sameMailboxAccounts = sameMailbox.get(userId)?.length ?? 0;
+      const sameMailboxAccounts = sameMailbox.get(userId) ?? 0;
       if (!doc) {
         return {
           userId,

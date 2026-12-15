@@ -47,7 +47,7 @@ function deps(overrides: Partial<DetectionLinkDeps> = {}): DetectionLinkDeps {
   return {
     listDetections: vi.fn().mockResolvedValue({ data: [], truncated: false }),
     findBurstPeers: vi.fn().mockResolvedValue([]),
-    findSameMailboxPeers: vi.fn().mockResolvedValue([]),
+    findSameMailboxPeers: vi.fn().mockResolvedValue({ ids: [], truncated: false }),
     findLinkStates: vi.fn(async (ids: string[]) => ids.map(id => state(id))),
     aiSpendSince: vi.fn().mockResolvedValue({}),
     countActiveApiKeys: vi.fn().mockResolvedValue({}),
@@ -60,7 +60,7 @@ describe('findDetectionLinkedAccounts', () => {
   it('lists an account on the same mailbox with no detection, without its email', async () => {
     const result = await findDetectionLinkedAccounts(
       SUBJECT,
-      deps({ findSameMailboxPeers: vi.fn().mockResolvedValue([LINKED_ONE]) })
+      deps({ findSameMailboxPeers: vi.fn().mockResolvedValue({ ids: [LINKED_ONE], truncated: false }) })
     );
 
     expect(result.detections).toEqual([]);
@@ -69,21 +69,32 @@ describe('findDetectionLinkedAccounts', () => {
     ]);
   });
 
-  it('marks a detection-linked account that also shares the mailbox, and keeps the others unmarked', async () => {
+  it('marks a detection-linked account that also shares the mailbox and withholds its email, and keeps the others unmarked', async () => {
     const campaign = detection({ id: 'campaign', userIds: [SUBJECT, LINKED_ONE, LINKED_TWO] });
     const result = await findDetectionLinkedAccounts(
       SUBJECT,
       deps({
         listDetections: vi.fn().mockResolvedValue({ data: [campaign], truncated: false }),
-        findSameMailboxPeers: vi.fn().mockResolvedValue([LINKED_TWO]),
+        findSameMailboxPeers: vi.fn().mockResolvedValue({ ids: [LINKED_TWO], truncated: false }),
       })
     );
 
     const byId = new Map(result.accounts.map(account => [account.id, account]));
-    expect(byId.get(LINKED_ONE)).toEqual(expect.objectContaining({ sameMailbox: false, detectionIds: ['campaign'] }));
-    expect(byId.get(LINKED_TWO)).toEqual(
-      expect.objectContaining({ sameMailbox: true, detectionIds: ['campaign'], email: 'c@example.com' })
+    expect(byId.get(LINKED_ONE)).toEqual(
+      expect.objectContaining({ sameMailbox: false, detectionIds: ['campaign'], email: 'b@example.com' })
     );
+    expect(byId.get(LINKED_TWO)).toEqual(
+      expect.objectContaining({ sameMailbox: true, detectionIds: ['campaign'], email: null })
+    );
+  });
+
+  it('flags the list as truncated when the mailbox peer list was cut', async () => {
+    const result = await findDetectionLinkedAccounts(
+      SUBJECT,
+      deps({ findSameMailboxPeers: vi.fn().mockResolvedValue({ ids: [LINKED_ONE], truncated: true }) })
+    );
+
+    expect(result.truncated).toBe(true);
   });
 
   it('lists the account a signup network burst names by IP and window, which the detection does not store', async () => {

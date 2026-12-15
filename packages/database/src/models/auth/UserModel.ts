@@ -463,7 +463,7 @@ export const overdueDeletionRequestFilter = (requestedBefore: Date) => ({
   'deletion.requestedAt': { $lte: requestedBefore },
 });
 
-/** Same-mailbox peers read per findSameMailboxPeers call, so a mailbox on many accounts cannot blow up the read. */
+/** Same-mailbox peers listed per account (findSameMailboxPeers), so a mailbox on many accounts cannot blow up the read. */
 export const SAME_MAILBOX_PEER_LIMIT = 500;
 
 export class UserRepository extends BaseRepository<IUserDocument> implements IUserRepository {
@@ -1160,39 +1160,66 @@ export class UserRepository extends BaseRepository<IUserDocument> implements IUs
   }
 
   /**
-   * For each of `ids`, the other accounts whose email reaches the same inbox (mailboxKey). Ids only: the
-   * address never leaves this method. Ids with no such account are absent. Reads at most `limit` peers.
+   * The mailboxKey of each of `ids`: the stored key, else the key of its email (an account the backfill
+   * has not reached yet). `stored` says whether the account itself is in the mailboxKey index.
    */
-  async findSameMailboxPeers(ids: string[], limit = SAME_MAILBOX_PEER_LIMIT): Promise<Map<string, string[]>> {
+  private async mailboxKeysOf(ids: string[]): Promise<Map<string, { key: string; stored: boolean }>> {
     const validIds = ids.filter(id => mongoose.Types.ObjectId.isValid(id));
     if (validIds.length === 0) return new Map();
     const docs = await this.model
       .find({ _id: { $in: convertIds(validIds) } })
       .select('email mailboxKey')
       .lean<{ _id: mongoose.Types.ObjectId; email?: string | null; mailboxKey?: string | null }[]>();
-    // An account the backfill has not reached yet still finds its peers by the key of its email.
-    const keyById = new Map(
+    return new Map(
       docs.flatMap(doc => {
         const key = doc.mailboxKey ?? mailboxKeyOf(doc.email);
-        return key ? [[String(doc._id), key] as const] : [];
+        return key ? [[String(doc._id), { key, stored: !!doc.mailboxKey }] as const] : [];
       })
     );
-    if (keyById.size === 0) return new Map();
-    const peers = await this.model
-      .find({ mailboxKey: { $in: [...new Set(keyById.values())] } })
-      .select('mailboxKey')
-      .limit(limit)
-      .maxTimeMS(2000)
-      .lean<{ _id: mongoose.Types.ObjectId; mailboxKey: string }[]>();
-    const idsByKey = new Map<string, string[]>();
-    for (const peer of peers)
-      idsByKey.set(peer.mailboxKey, [...(idsByKey.get(peer.mailboxKey) ?? []), String(peer._id)]);
-    const result = new Map<string, string[]>();
-    for (const [id, key] of keyById) {
-      const others = (idsByKey.get(key) ?? []).filter(peerId => peerId !== id);
-      if (others.length > 0) result.set(id, others);
+  }
+
+  /**
+   * For each of `ids`, how many other accounts' email reaches the same inbox (mailboxKey), counted per
+   * mailbox so one large group cannot crowd out the others. Soft-deleted accounts are counted, as on the
+   * user card (findSameMailboxPeers). Ids with no such account are absent.
+   */
+  async countSameMailboxPeers(ids: string[]): Promise<Map<string, number>> {
+    const keysById = await this.mailboxKeysOf(ids);
+    if (keysById.size === 0) return new Map();
+    const groups = await this.model
+      .aggregate<{ _id: string; count: number }>([
+        { $match: { mailboxKey: { $in: [...new Set([...keysById.values()].map(({ key }) => key))] } } },
+        { $group: { _id: '$mailboxKey', count: { $sum: 1 } } },
+      ])
+      .option({ maxTimeMS: 2000 });
+    const countByKey = new Map(groups.map(group => [group._id, group.count]));
+    const result = new Map<string, number>();
+    for (const [id, { key, stored }] of keysById) {
+      // An account whose key is not stored yet is not in its own group.
+      const others = (countByKey.get(key) ?? 0) - (stored ? 1 : 0);
+      if (others > 0) result.set(id, others);
     }
     return result;
+  }
+
+  /**
+   * The other accounts whose email reaches the same inbox as `id` (mailboxKey), oldest first, at most
+   * `limit`. Ids only: the address never leaves this method. Soft-deleted accounts are included.
+   */
+  async findSameMailboxPeers(
+    id: string,
+    limit = SAME_MAILBOX_PEER_LIMIT
+  ): Promise<{ ids: string[]; truncated: boolean }> {
+    const key = (await this.mailboxKeysOf([id])).get(id)?.key;
+    if (!key) return { ids: [], truncated: false };
+    const peers = await this.model
+      .find({ mailboxKey: key, _id: { $ne: new mongoose.Types.ObjectId(id) } })
+      .select('_id')
+      .sort({ _id: 1 })
+      .limit(limit + 1)
+      .maxTimeMS(2000)
+      .lean<{ _id: mongoose.Types.ObjectId }[]>();
+    return { ids: peers.slice(0, limit).map(peer => String(peer._id)), truncated: peers.length > limit };
   }
 
   /** `lastCreditsPurchasedAt` per id (the purchase half of paid standing); ids that are not users are absent. */
@@ -3025,7 +3052,7 @@ UserSchema.index(
   }
 );
 
-// Same-mailbox account links (findSameMailboxPeers). Partial so accounts with no usable email are not
+// Same-mailbox account links (findSameMailboxPeers, countSameMailboxPeers). Partial so accounts with no usable email are not
 // indexed. Explicit name so migration 20261215031926 and autoIndex agree.
 UserSchema.index(
   { mailboxKey: 1 },
