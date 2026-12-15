@@ -47,6 +47,13 @@ import { requireFullAdmin } from '@server/admin/models/requireFullAdmin';
 /** The catalog's date format. A docs parser can produce anything, and the append throws on it. */
 const CALENDAR_DATE = /^\d{4}-\d{2}-\d{2}$/;
 
+/** The shape check passes 2026-13-45 and 2026-02-31; only a real calendar day survives a round trip. */
+function isCalendarDate(value: string): boolean {
+  if (!CALENDAR_DATE.test(value)) return false;
+  const parsed = new Date(`${value}T00:00:00Z`);
+  return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
+}
+
 /**
  * The rates the queue prices successors against, per MTok for display. Read
  * through the discovery service's own accessor so the delta an operator sees is
@@ -164,7 +171,7 @@ async function writeOperatorLifecycle(
     ['deprecationDate', deprecationDate],
     ['retirementDate', retirementDate],
   ] as const) {
-    if (value !== undefined && !CALENDAR_DATE.test(value)) {
+    if (value !== undefined && !isCalendarDate(value)) {
       throw new BadRequestError(`${field} '${value}' is not a YYYY-MM-DD calendar date`);
     }
   }
@@ -282,10 +289,14 @@ async function editLifecycle(req: Request, res: Response) {
   // What the dialog showed: the admin list prefers the served model's date and successor, which can come from
   // adapter code with no catalog row (adminModelList.ts). Blockers and the audit diff read the same view.
   const served = live.find(model => model.id === modelId);
+  // A served model's missing or 'discovered' status reads as active, as in the admin list.
+  const shownStatus =
+    served && (current?.status === undefined || current.status === 'discovered') ? 'active' : current?.status;
   const shown =
     current || served
       ? {
           ...current,
+          ...(shownStatus ? { status: shownStatus } : {}),
           ...(served?.deprecationDate ? { deprecationDate: served.deprecationDate } : {}),
           ...(served?.replacedBy ? { replacedBy: served.replacedBy } : {}),
         }

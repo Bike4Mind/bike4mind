@@ -743,6 +743,26 @@ describe('POST /api/admin/model-deprecation-status edit', () => {
     });
   });
 
+  it('answers with the lifecycle it wrote', async () => {
+    const { res, run } = edit({ status: 'deprecated', deprecationDate: '2026-01-01', replacedBy: 'gpt-live' });
+    await run();
+
+    expect(res._getJSONData()).toEqual({
+      modelId: 'gpt-sunset',
+      lifecycle: { status: 'deprecated', deprecationDate: '2026-01-01', replacedBy: 'gpt-live' },
+    });
+  });
+
+  it('audits no status change when a served model with no stored status is saved as active', async () => {
+    mockRowsInForce.mockResolvedValue([catalogRow('gpt-live', { status: 'active' })]);
+    mockGetAvailableModels.mockResolvedValue([LIVE_MODEL, { id: 'gpt-sunset', name: 'Sunset' }]);
+    await edit({ status: 'active', deprecationDate: '2026-12-16' }).run();
+
+    expect(mockAudit.mock.calls[0][1].changes).toEqual([
+      { field: 'lifecycle.deprecationDate', before: null, after: '2026-12-16' },
+    ]);
+  });
+
   it('clears a deprecation: active, no dates, no successor', async () => {
     mockRowsInForce.mockResolvedValue([
       catalogRow('gpt-live', { status: 'active' }),
@@ -771,6 +791,13 @@ describe('POST /api/admin/model-deprecation-status edit', () => {
 
   it('rejects a date that is not YYYY-MM-DD', async () => {
     await expect(edit({ status: 'deprecated', deprecationDate: '12/16/2026' }).run()).rejects.toThrow(
+      /not a YYYY-MM-DD calendar date/
+    );
+    expect(mockAppend).not.toHaveBeenCalled();
+  });
+
+  it.each(['2026-13-45', '2026-02-31'])('rejects %s, which matches the shape but is not a day', async date => {
+    await expect(edit({ status: 'deprecated', deprecationDate: date }).run()).rejects.toThrow(
       /not a YYYY-MM-DD calendar date/
     );
     expect(mockAppend).not.toHaveBeenCalled();
@@ -879,6 +906,7 @@ describe('POST /api/admin/model-deprecation-status edit', () => {
 
     expect(res._getStatusCode()).toBe(200);
     expect(mockAppend.mock.calls[0][0].note).toBe('vendor page [override; acknowledged blockers: cost-not-lower]');
+    expect(mockAudit.mock.calls[0][1]).toMatchObject({ details: { acknowledgedBlockers: ['cost-not-lower'] } });
   });
 
   it('does not re-check blockers on the successor already in force', async () => {
