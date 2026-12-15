@@ -1310,7 +1310,6 @@ const SystemPromptEditor: React.FC<SystemPromptEditorProps> = ({ renderHeader })
               <Option value="system">System</Option>
               <Option value="admin">Admin</Option>
               <Option value="automation">Automation</Option>
-              <Option value="optihashi">OptiHashi</Option>
               <Option value="sales_intelligence">Sales Intelligence</Option>
               {contributedSystemPromptCategories().map(c => (
                 <Option key={c.value} value={c.value}>

@@ -20,12 +20,11 @@ The source of truth stays in code:
 - Every key on the Invite Center Schedule and Rewards sections (`SETTING_HOMES` in `settingHomes.ts`).
 - Every key in the `Credits System` group (`API_SERVICE_GROUPS.CREDITS`).
 - Every key in the `API Rate Limiting` group (`API_SERVICE_GROUPS.RATE_LIMITING`).
-- The settings that price compute in credits (`HardwareComputeCreditsPerUsd`, `SimulatorComputeCreditsPerRound`).
 - Pricing that is not an admin setting: the model pricing catalog, credit packs, subscription plans and the
   deploy-time markup. These are listed separately, after the settings table.
 
-Out of scope: spend brakes that cap usage without pricing it (data lake embedding budgets, the hardware
-compute per-run and per-day USD caps) and settings that only toggle a feature.
+Out of scope: spend brakes that cap usage without pricing it (data lake embedding budgets) and settings
+that only toggle a feature.
 
 ## Columns
 
@@ -76,8 +75,6 @@ compute per-run and per-day USD caps) and settings that only toggle a feature.
 | `pricePerCredit` | Growth and Pricing > Credits and pricing | The per-credit Stripe purchase (`handlePerCreditTransaction` in `apps/client/lib/credits/utils.ts`, reached from `/api/stripe/start-payment`), the floor check on save (`apps/client/pages/api/settings/update.ts`) and `PaymentButton.tsx`. | yes, but only on the per-credit purchase path. No UI offers it today (every `PaymentButton` is a credit pack), and credit packs ignore this key. | Credit pricing and conversion |
 | `enforceCredits` | Growth and Pricing > Credits and pricing | 62 files. The credit gates on every billed path: chat completion and reservation (`packages/server-utils/src/billing/reserveRequestCredits.ts`, `creditPreflight.ts`), image, music, video and generation jobs, voice sessions, embeddings, the agent executor in `apps/workers`, and `areCreditsEnforced` in `b4m-core/services/src/billing/isOperationalBillingEnabled.ts`; plus the credit UI (balance chip, composer, billing and credits modals). Default is off on self-host (`B4M_SELF_HOST`). | yes. Off means usage is not deducted from balances. | Credit pricing and conversion |
 | `billOperationalUsage` | Growth and Pricing > Credits and pricing (only editor; Admin Settings links here) | `isOperationalBillingEnabled` and `recordOperationalUsage` (`b4m-core/services/src/billing/`), used by session preflight and lake semantic search. Lake research runs (`apps/workers/src/dataLakes/runLakeResearch.ts`) do not read it: they bill credits through `forceCreditBilling` whatever this key is set to. | yes. With credits enforced, free accounts already pay background model and embedding charges; on extends these charges to paid accounts and organization pools. Off does not disable free-account billing. | Credit pricing and conversion |
-| `HardwareComputeCreditsPerUsd` | Admin Settings > Features > Experimental | No reader in this repository. Its default is `CREDITS_PER_USD_COST` from `b4m-core/common/src/pricing.ts`. | yes. Credits charged per $1 of compute hardware cost. | Credit pricing and conversion |
-| `SimulatorComputeCreditsPerRound` | Admin Settings > Features > Experimental | No reader in this repository. | yes. Credits charged per simulator round. | Credit pricing and conversion |
 | `enableTeamPlan` | Growth and Pricing > Team plan | The team checkout gate (`apps/client/pages/api/organizations/subscriptions/subscribe.ts`), the disabled-purchase message (`packages/server-utils/src/lib/subscriptions/constants.ts`), and the team UI through `useTeamPlanAvailable` (`CreateTeamModal.tsx`, `OrganizationBillingSection.tsx`, `PlansSection.tsx`, the organizations route). | no. Decides whether the Team plan is sold, not its price. | Plans, seats and packs |
 | `teamPlanMinSeats` | Growth and Pricing > Team plan | `resolveTeamPlanSettings` (`b4m-core/common/src/utils/teamPlanSettings.ts`), read on the server through `getTeamPlanSettings` and `assertSeatsWithinPlan` (`packages/server-utils/src/services/teamPlanSettings.ts`): team checkout, seat updates, admin grants and conversion to paid. In the UI through `useTeamSeatLimits`. | yes. Sets the smallest team purchase, and so the minimum charge. | Plans, seats and packs |
 | `teamPlanMaxSeats` | Growth and Pricing > Team plan | The same resolver and helpers as `teamPlanMinSeats`, plus admin seat changes (`apps/client/pages/api/admin/organizations/[id]/seats.ts`), the partner-signup auto-raise (`applyPartnerRuleMembership.ts`, `OrganizationModel.ts`) and the admin Organizations tab. | no. A cap on seats. | Plans, seats and packs |
@@ -116,8 +113,6 @@ compute per-run and per-day USD caps) and settings that only toggle a feature.
 - **`pricePerCredit` prices a path no UI offers.** Only the per-credit branch of `/api/stripe/start-payment`
   reads it, and every purchase button in the app sells a credit pack. It is a candidate for the legacy-path
   cleanup in the admin settings epic.
-- **Two credit prices have no reader here.** `HardwareComputeCreditsPerUsd` and `SimulatorComputeCreditsPerRound`
-  are defined and editable, but nothing in this repository reads them.
 - **The Credits System group holds no pricing control.** `billOperationalUsage`, the one key there that
   priced anything, is edited on Growth and Pricing; `blockDisposableEmails` and `syntheticUserEmailDomains`
   are signup controls.
@@ -332,16 +327,6 @@ files (`AdminGrowthPricingTab.tsx`, `AdminSettingsTab.tsx`, `settingHomes.ts`) a
 - `b4m-core/common/src/types/entities/UsageEventTypes.ts`
 - `b4m-core/services/src/billing/isOperationalBillingEnabled.ts`
 - `b4m-core/services/src/billing/recordOperationalUsage.ts`
-
-</details>
-
-<details><summary><code>HardwareComputeCreditsPerUsd</code> (0 files)</summary>
-
-
-</details>
-
-<details><summary><code>SimulatorComputeCreditsPerRound</code> (0 files)</summary>
-
 
 </details>
 
