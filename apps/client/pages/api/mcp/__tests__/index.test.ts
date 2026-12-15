@@ -703,7 +703,7 @@ describe('keyless', () => {
 });
 
 describe('protocol', () => {
-  it.each(['2025-06-18', '2025-11-25'])(
+  it.each(['2025-03-26', '2025-06-18', '2025-11-25'])(
     'initializes at %s and answers tools/list',
     async version => {
       const init = await post(initialize(version));
