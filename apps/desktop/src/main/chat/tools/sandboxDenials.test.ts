@@ -8,7 +8,7 @@ import { delimiter, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mkdtempOutsideTemp } from '../../../../vitest.tempRoot';
 import { commandEnv, launchCommand } from './commandLaunch';
-import { sandboxAvailable } from './sandbox';
+import { seatbeltAvailable } from './sandbox';
 import {
   DenialStream,
   DENIAL_TAG_PREFIX,
@@ -75,7 +75,7 @@ describe('parseDenialReport', () => {
   });
 });
 
-describe.skipIf(!sandboxAvailable())('denials of a sandboxed run', () => {
+describe.skipIf(!seatbeltAvailable())('denials of a sandboxed run', () => {
   let project: string;
   let outside: string;
 
