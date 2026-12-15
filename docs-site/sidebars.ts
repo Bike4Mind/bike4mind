@@ -1,6 +1,7 @@
-import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import type { SidebarsConfig } from '@docusaurus/plugin-content-docs';
+import { findUngroupedDirs } from './scripts/sidebar-helpers.mjs';
 
 type SidebarItem = Extract<SidebarsConfig[string], unknown[]>[number];
 
@@ -25,10 +26,13 @@ function category(dirName: string): SidebarItem {
   const { label, link, collapsed, collapsible, className, customProps } = JSON.parse(
     readFileSync(join(docsDir, dirName, '_category_.json'), 'utf8')
   );
+  // Hand-built categories lose Docusaurus's automatic category-index link, so restore it.
+  const categoryLink =
+    link ?? (existsSync(join(docsDir, dirName, 'index.md')) ? { type: 'doc', id: `${dirName}/index` } : undefined);
   return {
     type: 'category',
     label,
-    ...(link && { link }),
+    ...(categoryLink && { link: categoryLink }),
     ...(collapsed !== undefined && { collapsed }),
     ...(collapsible !== undefined && { collapsible }),
     ...(className && { className }),
@@ -42,9 +46,10 @@ function heading(label: string): SidebarItem {
 }
 
 // Fail the build rather than silently leave a new top-level directory out of the sidebar.
-const grouped = new Set(AUDIENCE_GROUPS.flatMap(([, dirNames]) => dirNames.map(d => d.split('/')[0])));
-const ungrouped = readdirSync(docsDir).filter(
-  name => statSync(join(docsDir, name)).isDirectory() && !grouped.has(name) && !NOT_IN_SIDEBAR.includes(name)
+const ungrouped = findUngroupedDirs(
+  AUDIENCE_GROUPS,
+  readdirSync(docsDir).filter(name => statSync(join(docsDir, name)).isDirectory()),
+  NOT_IN_SIDEBAR
 );
 if (ungrouped.length > 0) {
   throw new Error(`sidebars.ts: add docs/${ungrouped.join(', docs/')} to an entry in AUDIENCE_GROUPS`);

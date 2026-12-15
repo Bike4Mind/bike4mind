@@ -1,5 +1,6 @@
 import { themes as prismThemes } from 'prism-react-renderer';
 import type { Config } from '@docusaurus/types';
+import { filterContributing } from './scripts/sidebar-helpers.mjs';
 import type * as Preset from '@docusaurus/preset-classic';
 
 // This runs in Node.js - Don't use client-side code here (browser APIs, JSX...)
@@ -35,9 +36,7 @@ const config: Config = {
           async sidebarItemsGenerator({ defaultSidebarItemsGenerator, ...args }) {
             const items = await defaultSidebarItemsGenerator(args);
             if (args.item.dirName !== 'developers') return items;
-            const isContributingDoc = (item: (typeof items)[number]) =>
-              item.type === 'doc' && item.id.startsWith('developers/contributing/');
-            return items.filter(item => !(item.type === 'category' && item.items.some(isContributingDoc)));
+            return filterContributing(items);
           },
           // Pages that live in the in-app help corpus but are not reviewed for the public site yet.
           // Default-excluded globs are repeated because setting `exclude` replaces them.
