@@ -3,7 +3,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { createMocks } from 'node-mocks-http';
 import { CATALOG_SCHEMA_VERSION, ModelCatalogRowInput } from '@bike4mind/common';
 import type { IModelCatalogRow } from '@bike4mind/common';
-import { resolveCatalogRecords, seededModelIds } from '@bike4mind/llm-adapters';
+import { catalogLifecycles, resolveCatalogRecords, seededModelIds } from '@bike4mind/llm-adapters';
 
 // Middleware stripped so the handler body runs directly (same pattern as
 // __tests__/model-prices.test.ts). The chain object doubles as the exported
@@ -88,6 +88,16 @@ vi.mock('@bike4mind/server-utils/modelDiscovery/modelListRevision', () => ({
   bumpModelListRevision: mockBumpModelListRevision,
 }));
 
+// The admin list's rows are what the edit dialog loaded. By default they restate the catalog lifecycles in force;
+// tests of served or hidden adapter models set the row the real list would show.
+const mockLoadAdminModelRows = vi.hoisted(() => vi.fn());
+vi.mock('@server/admin/models/adminModelList', () => ({ loadAdminModelRows: mockLoadAdminModelRows }));
+const adminRowsFromCatalog = async () =>
+  [...catalogLifecycles(await mockRowsInForce())].map(([id, lifecycle]) => {
+    const { status, deprecationDate, retirementDate, replacedBy } = lifecycle;
+    return { id, lifecycle: JSON.parse(JSON.stringify({ status, deprecationDate, retirementDate, replacedBy })) };
+  });
+
 import handler from '../model-deprecation-status';
 
 const LIVE_MODEL = { id: 'gpt-live', name: 'Live', backend: 'openai' };
@@ -149,6 +159,7 @@ beforeEach(() => {
   mockFindByModelId.mockResolvedValue({ modelId: 'gpt-sunset', suggestion: SUGGESTION });
   mockResolveSuggestion.mockResolvedValue({ modelId: 'gpt-sunset' });
   mockAppend.mockResolvedValue({ id: 'row1' });
+  mockLoadAdminModelRows.mockImplementation(adminRowsFromCatalog);
 });
 
 describe('GET /api/admin/model-deprecation-status', () => {
@@ -773,6 +784,7 @@ describe('POST /api/admin/model-deprecation-status edit', () => {
   it('audits no status change when a served model with no stored status is saved as active', async () => {
     mockRowsInForce.mockResolvedValue([catalogRow('gpt-live', { status: 'active' })]);
     mockGetAvailableModels.mockResolvedValue([LIVE_MODEL, { id: 'gpt-sunset', name: 'Sunset' }]);
+    mockLoadAdminModelRows.mockResolvedValue([{ id: 'gpt-sunset', lifecycle: { status: 'active' } }]);
     await edit({ status: 'active', deprecationDate: '2026-12-16', expected: { status: 'active' } }).run();
 
     expect(mockAudit.mock.calls[0][1].changes).toEqual([
@@ -784,6 +796,9 @@ describe('POST /api/admin/model-deprecation-status edit', () => {
     mockGetAvailableModels.mockResolvedValue([
       LIVE_MODEL,
       { id: 'gpt-sunset', name: 'Sunset', deprecationDate: '2026-06-01' },
+    ]);
+    mockLoadAdminModelRows.mockResolvedValue([
+      { id: 'gpt-sunset', lifecycle: { status: 'deprecated', deprecationDate: '2026-06-01' } },
     ]);
     await edit({
       status: 'deprecated',
@@ -853,11 +868,15 @@ describe('POST /api/admin/model-deprecation-status edit', () => {
 
   it('accepts a hardcoded adapter model that neither a key nor the catalog lists', async () => {
     const [adapterId] = await seededModelIds();
+    // The live list hides it, but the admin list still shows it with its adapter date: that is what the dialog sends.
+    const shown = { status: 'active', deprecationDate: '2025-01-01', replacedBy: 'gpt-live' };
+    mockLoadAdminModelRows.mockResolvedValue([{ id: adapterId, lifecycle: shown }]);
     const { res, run } = edit({
       modelId: adapterId,
       status: 'deprecated',
       deprecationDate: '2026-12-16',
-      expected: {},
+      replacedBy: 'gpt-live',
+      expected: shown,
     });
     await run();
 
@@ -916,6 +935,9 @@ describe('POST /api/admin/model-deprecation-status edit', () => {
     mockGetAvailableModels.mockResolvedValue([
       LIVE_MODEL,
       { id: 'gpt-sunset', name: 'Sunset', replacedBy: 'gpt-live' },
+    ]);
+    mockLoadAdminModelRows.mockResolvedValue([
+      { id: 'gpt-sunset', lifecycle: { status: 'deprecated', deprecationDate: '2026-01-01', replacedBy: 'gpt-live' } },
     ]);
     mockPriceRowsInForce.mockResolvedValue([priceRow('gpt-sunset', 1e-6, 4e-6), priceRow('gpt-live', 9e-6, 9e-6)]);
     const { res, run } = edit({
@@ -1037,8 +1059,12 @@ describe('POST /api/admin/model-deprecation-status edit', () => {
     expect(mockAudit).not.toHaveBeenCalled();
   });
 
-  it('answers 409 when the status in force differs from the one loaded', async () => {
-    const { res, run } = edit({ status: 'retired', expected: { status: 'active', deprecationDate: '2026-01-01' } });
+  it.each([
+    ['status', { status: 'active', deprecationDate: '2026-01-01' }],
+    ['successor', { status: 'deprecated', deprecationDate: '2026-01-01', replacedBy: 'gpt-live' }],
+    ['retirement date', { status: 'deprecated', deprecationDate: '2026-01-01', retirementDate: '2027-01-01' }],
+  ])('answers 409 when the %s in force differs from the one loaded', async (_field, expected) => {
+    const { res, run } = edit({ status: 'retired', expected });
     await run();
 
     expect(res._getStatusCode()).toBe(409);

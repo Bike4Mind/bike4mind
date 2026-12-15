@@ -23,6 +23,7 @@ import { bumpModelListRevision } from '@bike4mind/server-utils/modelDiscovery/mo
 import { ApiKeyScope, LIFECYCLE_STATUSES, toPerMTokRate, type IModelPrice, type PerMTokRate } from '@bike4mind/common';
 import { BadRequestError } from '@bike4mind/server-utils/utils/errors';
 import { requireFullAdmin } from '@server/admin/models/requireFullAdmin';
+import { loadAdminModelRows } from '@server/admin/models/adminModelList';
 
 /**
  * Deprecation queue and lifecycle report (spec sec 5.10 / 7).
@@ -36,7 +37,9 @@ import { requireFullAdmin } from '@server/admin/models/requireFullAdmin';
  *         appends an operator lifecycle row and then records it. 'edit' appends
  *         an operator lifecycle row at any time, suggestion or not. An accept or
  *         edit whose successor fails the auto-remap constraints answers 409 with
- *         the blocker list until the operator re-sends acknowledgeBlockers.
+ *         the blocker list until the operator re-sends acknowledgeBlockers. An
+ *         edit whose loaded lifecycle is no longer in force answers 409
+ *         'lifecycle-changed'.
  *
  * The expired view reads catalog lifecycle rather than getAvailableModels,
  * whose deprecation filter is precisely what hides these models - which is why
@@ -284,7 +287,7 @@ async function editLifecycle(req: Request, res: Response) {
   const note = parsed.data.note?.trim() ?? '';
   if (!note) throw new BadRequestError('note is required: it is the audit trail for this lifecycle change');
 
-  const { live, rows, priceRows } = await lifecycleInputs();
+  const [{ live, rows, priceRows }, adminRows] = await Promise.all([lifecycleInputs(), loadAdminModelRows()]);
   // An operator row for an id nothing knows would invent a model.
   // Adapter literals too: the admin list shows a hidden hardcoded model (past its date, no key here) with Edit enabled.
   if (
@@ -299,21 +302,10 @@ async function editLifecycle(req: Request, res: Response) {
   const deprecationDate = cleared(parsed.data.deprecationDate);
   const retirementDate = cleared(parsed.data.retirementDate);
   const replacedBy = cleared(parsed.data.replacedBy);
-  // What the dialog showed: the admin list prefers the served model's date and successor, which can come from
-  // adapter code with no catalog row (adminModelList.ts). Blockers and the audit diff read the same view.
-  const served = live.find(model => model.id === modelId);
-  // A served model's missing or 'discovered' status reads as active, as in the admin list.
-  const shownStatus =
-    served && (current?.status === undefined || current.status === 'discovered') ? 'active' : current?.status;
-  const shown =
-    current || served
-      ? {
-          ...current,
-          ...(shownStatus ? { status: shownStatus } : {}),
-          ...(served?.deprecationDate ? { deprecationDate: served.deprecationDate } : {}),
-          ...(served?.replacedBy ? { replacedBy: served.replacedBy } : {}),
-        }
-      : undefined;
+  // What the dialog showed: the admin list's own row, read from the same loader. The live list cannot stand in for
+  // it: it hides models past their date or with no key here, whose admin row still carries adapter dates. The stale
+  // check, blockers and the audit diff all read this view.
+  const shown = adminRows.find(row => row.id === modelId)?.lifecycle;
 
   const { expected } = parsed.data;
   if (LIFECYCLE_FIELDS.some(field => cleared(expected[field]) !== (shown?.[field] || undefined))) {
