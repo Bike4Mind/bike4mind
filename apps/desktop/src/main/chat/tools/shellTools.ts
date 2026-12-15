@@ -860,6 +860,9 @@ export async function shellApproval(
     routable &&
     context.sessionId !== undefined &&
     !requestsUnsandboxed(input) &&
+    // As for the login route: no grant for a call that runs code or hooks this session set up, or could not be checked.
+    !sessionHooks &&
+    !sessionCode &&
     githubReadGrant(scan, command, (await context.sandboxNetwork?.chatScope?.(context.sessionId)) ?? new Set()) &&
     proxyDeferral(scan, context.roots, { github: true, installs }, undefined, undefined, remoteConfig) === null &&
     (await context.sandboxNetwork?.githubCredentials?.(context.roots).catch(() => false)) === true;

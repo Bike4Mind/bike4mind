@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { BackgroundProcessRegistry } from './BackgroundProcessRegistry';
 import { bashBackground } from './backgroundTools';
 import { ForegroundCommandRegistry } from './ForegroundCommandRegistry';
@@ -18,7 +18,8 @@ import {
 import type { GitHubGrant } from './githubGrant';
 import type { GitHubRequestRecord } from './githubSocket';
 import type { SandboxNetworkLogEntry } from './sandboxProxy';
-import { forgetSessionWrites, recordSessionWrite } from './sessionScripts';
+import * as sessionScripts from './sessionScripts';
+import { forgetSessionWrites, recordSessionWrite, type SessionScriptRun } from './sessionScripts';
 import { bashExecute, INSTALL_RAN_TWICE_NOTE, READ_GRANT_NOT_RUN_AGAIN_NOTE, shellApproval } from './shellTools';
 import type { ToolContext } from './types';
 
@@ -892,6 +893,31 @@ describe.skipIf(process.platform === 'win32')('bash_execute on the GitHub read g
     const decision = await shellApproval('bash_execute', { command }, contextFor());
 
     expect(decision.githubGrant).toBeUndefined();
+  });
+
+  describe('with code this session set up', () => {
+    const run = (overrides: Partial<SessionScriptRun>): SessionScriptRun => ({
+      names: [],
+      hooks: [],
+      hookWrites: [],
+      configWrites: [],
+      untracked: false,
+      generation: '1',
+      ...overrides,
+    });
+    afterEach(() => vi.restoreAllMocks());
+
+    it.each<[string, () => Promise<SessionScriptRun | null>]>([
+      ['hooks this session wrote', async () => run({ hooks: [['/repo/.husky/pre-push', 1]] })],
+      ['a program this session wrote', async () => run({ names: ['tool.sh'] })],
+      ['a check that failed', async () => Promise.reject(new Error('unreadable'))],
+    ])('gives no read grant to a call with %s', async (_name, result) => {
+      const command = 'gh pr view 12 --json title --jq .title';
+      expect((await shellApproval('bash_execute', { command }, contextFor())).githubGrant).toBe('read');
+
+      vi.spyOn(sessionScripts, 'sessionScriptRun').mockImplementation(result);
+      expect((await shellApproval('bash_execute', { command }, contextFor())).githubGrant).toBeUndefined();
+    });
   });
 
   it('gives no read grant to a chat with no project repositories', async () => {
