@@ -165,6 +165,8 @@ export const HelpModal: React.FC = () => {
       setIsSubmitting(false);
     }
   };
+  // The modal stays mounted while hidden, so drop a stale error before the next open.
+  if (!settings.showHelp && feedbackError) setFeedbackError(false);
   if (!settings.showHelp) return null;
 
   const renderContent = () => {

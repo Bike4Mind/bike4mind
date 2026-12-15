@@ -14,6 +14,7 @@ const h = vi.hoisted(() => ({
   currentSessionId: null as string | null,
   setFileBrowserOpen: vi.fn(),
   openHelpCenter: vi.fn(),
+  showHelp: true,
 }));
 
 vi.mock('@client/app/components/Files/fileBrowserStore', () => ({
@@ -37,7 +38,7 @@ vi.mock('@client/app/contexts/UserContext', () => ({
 
 vi.mock('@client/app/contexts/UserSettingsContext', () => ({
   useUserSettings: () => ({
-    settings: { showHelp: true },
+    settings: { showHelp: h.showHelp },
     updatePreferences: h.updatePreferences,
   }),
 }));
@@ -80,6 +81,7 @@ const seedQuests = (sessionId: string, questIds: string[][]) =>
 beforeEach(() => {
   queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   h.currentSessionId = null;
+  h.showHelp = true;
   h.createFeedbackOnServer.mockReset();
   h.logEventMutate.mockClear();
   h.updatePreferences.mockClear();
@@ -383,6 +385,27 @@ describe('HelpModal', () => {
     expect(screen.getByTestId('help-modal-feedback-error')).toBeInTheDocument();
 
     fireEvent.change(screen.getByRole('textbox'), { target: { value: 'a' } });
+
+    expect(screen.queryByTestId('help-modal-feedback-error')).toBeNull();
+    expect(screen.getByRole('textbox')).not.toHaveAttribute('aria-invalid');
+  });
+
+  it('does not show a stale empty-message error after the dialog is closed and reopened', () => {
+    const { rerender } = renderModal();
+    submitFeedback('');
+    expect(screen.getByTestId('help-modal-feedback-error')).toBeInTheDocument();
+    const tree = () => (
+      <QueryClientProvider client={queryClient}>
+        <CssVarsProvider theme={appTheme}>
+          <HelpModal />
+        </CssVarsProvider>
+      </QueryClientProvider>
+    );
+
+    h.showHelp = false;
+    rerender(tree());
+    h.showHelp = true;
+    rerender(tree());
 
     expect(screen.queryByTestId('help-modal-feedback-error')).toBeNull();
     expect(screen.getByRole('textbox')).not.toHaveAttribute('aria-invalid');
