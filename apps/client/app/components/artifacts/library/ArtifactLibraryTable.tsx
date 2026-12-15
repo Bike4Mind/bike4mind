@@ -150,6 +150,9 @@ const tableSx = {
   '--TableCell-paddingX': '12px',
   '--TableCell-height': '52px',
   tableLayout: 'auto',
+  // A phone keeps title, status and the menu; fixed layout lets a long title truncate instead of
+  // pushing the menu off screen.
+  [MOBILE]: { tableLayout: 'fixed' },
   '& th': { fontSize: 'xs', fontWeight: 600, color: 'text.tertiary', whiteSpace: 'nowrap' },
   '& td': { verticalAlign: 'middle' },
   '& tbody tr': { position: 'relative' },
@@ -179,7 +182,8 @@ function HeaderRow() {
       <Box component="th" sx={{ width: 110, ...hideOnMobile }}>
         Updated
       </Box>
-      <th style={{ width: 120 }} aria-label="Actions" />
+      {/* The quick actions are hidden on a phone, leaving only the menu button. */}
+      <Box component="th" sx={{ width: 120, [MOBILE]: { width: 44 } }} aria-label="Actions" />
     </tr>
   );
 }
