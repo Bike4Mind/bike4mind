@@ -485,26 +485,30 @@ without the login in its environment. The app attaches the login to each request
   commands of plain words joined only by `&&`, `||`, `;`, `|` or a newline, each starting with
   `cd`, `gh` or `jq` by bare name, with `2>&1`, `>/dev/null` and `2>/dev/null` the only
   redirects, and outside quotes no other shell character (no `$`, backtick, glob, brace,
-  bracket, parenthesis, `!`, `#`, `<`, other `>`, a lone `&` or a leading `~`), with no `$`,
-  backtick or glob inside double quotes either; as many commands read by the grammar, not
+  bracket, parenthesis, `!`, `#`, `<`, other `>`, a lone `&` or `~`), with no `$`, backtick,
+  glob or `~` inside double quotes either; as many commands read by the grammar, not
   counting `cd`, as the scan lists, else no grant. So a subshell, a brace group, `if`, `case`,
   a loop, `time`, a test, a here-doc or a here-string gets no grant. Each gh command is a
   recorded read (`GH_READ_OPTIONS`: `pr view`, `pr list`, `pr diff`, `issue view`,
   `issue list`, `run view`, `run list`, `repo view`, `release list`, `workflow list`, and
   `gh api` REST reads), parsed once (`parseGhRead`) with only the options listed for it and
   none repeated; `gh api` takes no method option and exactly one endpoint, `repos/{owner}/{repo}`
-  or below; at least one gh command; no assignment, function or alias that changes lookup; no
+  or below; `gh repo view` takes at most one repository, `[github.com/]OWNER/REPO` or its https
+  URL; at least one gh command; no assignment, function or alias that changes lookup; no
   `GH_REPO`, `GH_HOST` or token variable; no code or git hooks this session set up, and no
   session-code check that failed, as for the login route; and every repository the call names
-  (`-R`, `--repo`, a github.com URL, the `gh api` endpoint) in scope. A jq command has only
+  (`-R`, `--repo`, a github.com URL, the `gh api` endpoint, the `gh repo view` repository) in
+  scope. A jq command has only
   options from a fixed list (`-r`, `-c`, `-e`, `-s`, `-n`, `-j`, `-a`, `-S`, `-M`, `-C`, `--tab`
   and their long forms, `--arg`, `--argjson`, `--indent`) and one filter that neither imports
-  nor includes a module, so it reads only its standard input. `gh api graphql` and any other gh
+  nor includes a module and names neither `modulemeta` nor `get_search_list`, so it reads only
+  its standard input. `gh api graphql` and any other gh
   command, including `gh pr checks`, `gh pr status`, `gh issue status`, `gh search` and
   `gh run view --log`, keeps the `GH_TOKEN` route of 4.7 unchanged, as does a call with a write.
   A gh version that sends a request the scope does not cover is withheld and falls back. The
   call runs with `GH_TELEMETRY=false` and `GH_NO_UPDATE_NOTIFIER=1`, so gh sends
-  no telemetry or update check.
+  no telemetry or update check, and with `BASH_ENV`, `GH_FORCE_TTY`, `GH_PAGER`, `PAGER`,
+  `GH_BROWSER`, `BROWSER` and `GH_REPO` set empty over the user's environment.
 - **Scope:** the GitHub repositories named by the project's git remotes, read once when a chat
   starts its first turn in this run of the app (`fixChatScope`). A remote added later does not
   extend it, and a chat dropped from the app's cache keeps an empty scope rather than a new read.

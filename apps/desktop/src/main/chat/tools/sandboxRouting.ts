@@ -492,9 +492,9 @@ const GRANT_PROGRAMS = new Set(['cd', 'gh', 'jq']);
 /** The only redirects a read-grant script may hold, each a whole word. */
 const GRANT_REDIRECT = /^(?:2>&1|2>\/dev\/null|>\/dev\/null)(?=[ \t\n;|&]|$)/;
 /** Characters that mean something to bash outside quotes and have no place in a read-grant script. */
-const GRANT_REFUSED_CHARACTER = /[$`*?[\]{}()!#<>\r]/;
-/** Inside double quotes: expansions, and the glob characters `plainWords`-style reading has always refused. */
-const GRANT_REFUSED_QUOTED_CHARACTER = /[$`*?[{]/;
+const GRANT_REFUSED_CHARACTER = /[$`*?[\]{}()!#<>\r~]/;
+/** Inside double quotes: expansions, glob characters and `~`, refused as outside quotes. */
+const GRANT_REFUSED_QUOTED_CHARACTER = /[$`*?[{~]/;
 
 /**
  * The commands of `script` as bash would hand them their words, or null when the script falls outside this grammar:
@@ -580,7 +580,7 @@ export function readGrantScript(script: string): string[][] | null {
       value += next;
       inWord = true;
       at++;
-    } else if (GRANT_REFUSED_CHARACTER.test(char) || (char === '~' && !inWord)) {
+    } else if (GRANT_REFUSED_CHARACTER.test(char)) {
       return null;
     } else {
       raw += char;
@@ -628,7 +628,7 @@ function jqFilterPart(args: readonly string[]): boolean {
     } else if (word.startsWith('-') && word.length > 1) {
       if (![...word.slice(1)].every(flag => JQ_SHORT_FLAGS.has(flag))) return false;
     } else {
-      if (/\b(import|include)\b/.test(word)) return false;
+      if (/\b(import|include|modulemeta|get_search_list)\b/.test(word)) return false;
       filters++;
     }
   }
@@ -799,6 +799,13 @@ export function ghReadRepositories(args: readonly string[]): string[] | null {
     const repository = repositoryOf(`${owner}/${name}`);
     return repository ? [...named, repository] : null;
   }
+  if (read.key === 'repo view') {
+    const [target, ...more] = read.positionals;
+    if (more.length > 0) return null;
+    if (target === undefined) return named;
+    const repository = repositoryOf(target.replace(/^(https:\/\/)?github\.com\//i, ''));
+    return repository ? [...named, repository] : null;
+  }
   for (const positional of read.positionals) {
     if (!/^https?:\/\//i.test(positional)) continue;
     const url = /^https:\/\/github\.com\/([^/]+\/[^/?#]+)/i.exec(positional);
@@ -811,7 +818,7 @@ export function ghReadRepositories(args: readonly string[]): string[] | null {
 
 /** `owner/name` as GitHub spells a repository, in lower case; null for anything else. */
 function repositoryOf(text: string): string | null {
-  const match = /^([A-Za-z0-9-]+)\/([A-Za-z0-9._-]+?)(\.git)?\/?$/.exec(text);
+  const match = /^([A-Za-z0-9-]+)\/([A-Za-z0-9._-]+?)(\.git)?$/.exec(text);
   return match ? `${match[1]}/${match[2]}`.toLowerCase() : null;
 }
 

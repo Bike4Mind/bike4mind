@@ -37,6 +37,7 @@ describe('githubReadGrant', () => {
     'gh issue list --state open',
     'gh run view 123 --json jobs',
     'gh repo view --json name',
+    'gh repo view Bike4Mind/bike4mind --json name',
     'gh release list',
     'gh workflow list',
   ])('gives the read grant to %s', async command => {
@@ -133,6 +134,17 @@ describe('githubReadGrant', () => {
     ['jq importing a module', 'gh pr view 1 --json n | jq \'import "x" as x; .\''],
     ['jq including a module', 'gh pr view 1 --json n | jq \'include "x"; .\''],
     ['gh api graphql', 'gh api graphql -f query=x'],
+    ['repo view of another repository', 'gh repo view other/secret'],
+    ['repo view of another repository by host', 'gh repo view github.com/other/x'],
+    ['repo view of an ssh address', 'gh repo view git@github.com:Bike4Mind/bike4mind.git'],
+    ['repo view with two positionals', 'gh repo view Bike4Mind/bike4mind other/x'],
+    ['a repository with a trailing slash', 'gh pr view 1 -R Bike4Mind/bike4mind/'],
+    ['a tilde after =', 'gh pr view a=~'],
+    ['a tilde after :', 'gh pr view a=b:~'],
+    ['a tilde-plus assignment', 'X=~+ gh pr view 1'],
+    ['a tilde in double quotes', 'gh pr view "~"'],
+    ['jq reading module metadata', 'gh pr view 1 --json n | jq \'"a" | modulemeta\''],
+    ['jq reading the search list', 'gh pr view 1 --json n | jq get_search_list'],
   ])('withholds the read grant from %s', async (_name, command) => {
     expect(await grant(command)).toBe(false);
   });
@@ -176,6 +188,16 @@ describe('ghReadRepositories', () => {
     [['pr', 'view', '1', '-c', '--comments'], null],
     [['run', 'view', '1', '--log'], null],
     [['run', 'view', '1', '--log-failed'], null],
+    [['repo', 'view'], []],
+    [['repo', 'view', 'O/R'], ['o/r']],
+    [['repo', 'view', 'github.com/o/r'], ['o/r']],
+    [['repo', 'view', 'https://github.com/o/r.git'], ['o/r']],
+    [['repo', 'view', 'other/secret'], ['other/secret']],
+    [['repo', 'view', 'git@github.com:o/r.git'], null],
+    [['repo', 'view', 'example.com/o/r'], null],
+    [['repo', 'view', 'o/r', 'x/y'], null],
+    [['repo', 'view', 'r'], null],
+    [['pr', 'view', '1', '-R', 'o/r/'], null],
   ])('reads %j as %j', (args, expected) => {
     expect(ghReadRepositories(args)).toEqual(expected);
   });
@@ -184,6 +206,11 @@ describe('ghReadRepositories', () => {
 describe('readGrantScript', () => {
   it.each<[string, string[][] | null]>([
     ['gh pr view 1', [['gh', 'pr', 'view', '1']]],
+    ['gh pr view a=~', null],
+    ['gh pr view a=b:~', null],
+    ['X=~+ gh pr view 1', null],
+    ['gh pr view \\~', [['gh', 'pr', 'view', '~']]],
+    ["gh pr view '~'", [['gh', 'pr', 'view', '~']]],
     [
       "gh pr view 1 --jq '.a | .b' | jq -r .",
       [

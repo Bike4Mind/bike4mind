@@ -104,6 +104,15 @@ function githubReadLaunch(configDirectory: string, socket: string): Pick<Sandbox
       GH_TELEMETRY: 'false',
       GH_NO_EXTENSION_UPDATE_NOTIFIER: '1',
       GH_PROMPT_DISABLED: '1',
+      // Set empty, as the launch env is laid over the user's own: no pager, browser, forced TTY,
+      // repository override or bash start-up file reaches the call.
+      BASH_ENV: '',
+      GH_FORCE_TTY: '',
+      GH_PAGER: '',
+      PAGER: '',
+      GH_BROWSER: '',
+      BROWSER: '',
+      GH_REPO: '',
     },
     sockets: [socket],
   };
