@@ -6,14 +6,13 @@ import { api } from '@client/app/contexts/ApiContext';
 import { useUser } from '@client/app/contexts/UserContext';
 import { useSelectedAccount } from '@client/app/components/Credits/AccountSelector';
 import { usePublishShare } from '@client/app/hooks/usePublishShare';
-import { buildArtifactPublishWiring, deletePublishedArtifact } from '@client/app/utils/publishApi';
+import { buildArtifactPublishWiring, unpublishArtifactSource } from '@client/app/utils/publishApi';
 import { ArtifactDeleteDialog } from './ArtifactDeleteDialog';
 import { ArtifactRenameDialog } from './ArtifactRenameDialog';
 import { ArtifactUnpublishDialog } from './ArtifactUnpublishDialog';
 import {
   ArtifactManageAccessModal,
   apiErrorMessage,
-  fetchArtifactLivePages,
   useInvalidateArtifactLiveState,
 } from './ArtifactManageAccessModal';
 import { downloadArtifactFile } from './artifactLibraryFormat';
@@ -46,12 +45,6 @@ async function fetchArtifactContent(target: ArtifactActionTarget): Promise<strin
     `/api/artifacts/${encodeURIComponent(target.id)}?includeContent=true`
   );
   return data.content?.content ?? '';
-}
-
-/** Takes down every live page the caller published from this artifact, so the row stops reading as live. */
-async function unpublishAllPages(artifactId: string): Promise<void> {
-  const pages = await fetchArtifactLivePages(artifactId);
-  for (const page of pages) await deletePublishedArtifact(page.publicId);
 }
 
 export type UseArtifactActionsOptions = {
@@ -153,7 +146,7 @@ export function useArtifactActions({ onDeleted }: UseArtifactActionsOptions = {}
   }, []);
 
   const unpublishMutation = useMutation({
-    mutationFn: (target: ArtifactActionTarget) => unpublishAllPages(target.id),
+    mutationFn: (target: ArtifactActionTarget) => unpublishArtifactSource(target.id),
     onSuccess: () => {
       toast.success('Unpublished. The live link no longer works.');
       setDialog(null);

@@ -147,3 +147,32 @@ describe('deleting an artifact with its live pages', () => {
     expect((await Artifact.collection.findOne({ id: ARTIFACT_ID }))?.deletedAt).toBeInstanceOf(Date);
   });
 });
+
+describe('unpublishing an artifact without deleting it', () => {
+  // More pages than one listing page holds (LIST_MAX_LIMIT), so a client that read
+  // GET /api/publish/artifacts once would leave the oldest ones live.
+  it('takes down every live page however many there are', async () => {
+    const pageCount = 201;
+    const pages = await PublishedArtifact.insertMany(
+      Array.from({ length: pageCount }, (_, index) => ({
+        publicId: `bulk-${index}`,
+        tier: 'user',
+        scopeId: OWNER,
+        slug: `bulk-page-${index}`,
+        title: ARTIFACT_ID,
+        ownerId: OWNER,
+        visibility: 'public',
+        source: { kind: 'bundle', artifactId: ARTIFACT_ID },
+        publishedAt: new Date(Date.now() - index * 1000),
+      }))
+    );
+    const unrelated = await publish('another-artifact');
+
+    const unpublished = await unpublishArtifactPages({ user: { id: OWNER } as never, logger, artifactId: ARTIFACT_ID });
+
+    expect(unpublished).toBe(pageCount);
+    expect(await PublishedArtifact.countDocuments({ 'source.artifactId': ARTIFACT_ID, deletedAt: null })).toBe(0);
+    expect(await resolvesOnViewer(pages[pageCount - 1])).toBe(false);
+    expect(await resolvesOnViewer(unrelated)).toBe(true);
+  });
+});
