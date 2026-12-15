@@ -561,6 +561,19 @@ describe('ci.yml test-shards turbo commands', () => {
   it('saves the cache only from trusted events', () => {
     const save = ci.slice(ci.indexOf('- name: Prune turbo test cache'), ci.indexOf('- name: Save turbo test cache'));
     expect(save).toMatch(/if: \$\{\{ !cancelled\(\) && github\.event_name == 'push' && /);
-    expect(ci.match(/actions\/cache\/save@/g)).toHaveLength(1);
+  });
+
+  // A pull_request run must never write a cache another ref reads: every save is gated on a
+  // prune step that itself runs only on push.
+  it('gates every cache save on a push-only step', () => {
+    const steps = ci.split(/\n(?=\s+- name: )/);
+    const saves = steps.filter(step => /uses: actions\/cache\/save@/.test(step));
+    expect(saves.length).toBeGreaterThan(0);
+    for (const save of saves) {
+      const gate = save.match(/if: \$\{\{.*steps\.([\w-]+)\.outcome == 'success'/)?.[1];
+      expect(gate, save.split('\n')[0]).toBeDefined();
+      const gateStep = steps.find(step => new RegExp(`\\n\\s+id: ${gate}\\n`).test(step));
+      expect(gateStep, gate).toMatch(/if: \$\{\{[^\n]*github\.event_name == 'push'/);
+    }
   });
 });
