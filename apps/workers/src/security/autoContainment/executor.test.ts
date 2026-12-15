@@ -358,6 +358,7 @@ describe('applyAutoContainment', () => {
     const off = makeDeps({ mode: 'off' });
     expect(await applyAutoContainment(assessment, off.deps)).toEqual({ status: 'skipped', reason: 'mode_off' });
     expect(off.deps.findDetection).not.toHaveBeenCalled();
+    expect(off.deps.logger.info).not.toHaveBeenCalledWith('[AUTO_CONTAINMENT] decision skipped', expect.anything());
 
     const weak = makeDeps({ mode: 'enforce' });
     expect(await applyAutoContainment({ ...assessment, confidence: 0.6 }, weak.deps)).toEqual({
