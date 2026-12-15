@@ -524,6 +524,18 @@ describe('web_fetch Firecrawl scrape timeout', () => {
     expect(result).not.toContain('block automated access');
   });
 
+  it('treats a SCRAPE_TIMEOUT code answered with a non-408 status as a timeout', async () => {
+    scrapeUrl.mockRejectedValueOnce(new SdkError('Scrape timed out', 200, 'SCRAPE_TIMEOUT'));
+    const context = makeContext(vi.fn(async () => {}));
+
+    const result = (await webFetchTool
+      .implementation(context, {})
+      .toolFn({ url: 'https://example.com/page' })) as string;
+
+    expect(result).toContain('timed out before loading');
+    expect(result).not.toContain('could not be reached');
+  });
+
   it('firecrawlFetch rethrows the timeout unchanged instead of as an unreachable-target error', async () => {
     const timeout = new SdkError('Scrape timed out', 408, 'SCRAPE_TIMEOUT');
     scrapeUrl.mockRejectedValueOnce(timeout);

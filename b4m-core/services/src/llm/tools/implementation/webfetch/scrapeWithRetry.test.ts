@@ -116,6 +116,7 @@ describe('scrapeWithRetry', () => {
     // Second call should NOT have actions
     const secondCallArgs = mockScrapeUrl.mock.calls[1][1];
     expect(secondCallArgs).not.toHaveProperty('actions');
+    expect(secondCallArgs).toHaveProperty('timeout', 60_000);
     expect(mockLogger.info).toHaveBeenCalledWith(expect.stringContaining('Actions not supported'));
   });
 
@@ -163,6 +164,7 @@ describe('scrapeWithRetry', () => {
       ['503 service unavailable', sdkError(503)],
       ['429 rate limited', sdkError(429)],
       ['408 SCRAPE_TIMEOUT', sdkError(408, 'SCRAPE_TIMEOUT')],
+      ['SCRAPE_TIMEOUT code without a 408 status', sdkError(200, 'SCRAPE_TIMEOUT')],
       ['no response (no status)', sdkError(undefined, 'ECONNABORTED')],
     ])('retries %s up to the attempt cap', async (_label, failure) => {
       const mockScrapeUrl = vi.fn().mockRejectedValue(failure);
