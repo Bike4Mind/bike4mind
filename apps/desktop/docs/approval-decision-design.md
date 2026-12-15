@@ -257,12 +257,12 @@ profile that contains its writes, or asks in every mode. The tool raises `unread
 1. **Not contained.** The routing plan the launch uses (`sandboxPlanFor`, including a call that
    leaves the sandbox once approved on its protected-location card) is not one that contains
    unread writes: `containsUnreadWrites(plan)` in `sandboxRouting.ts`. Two profiles do: `full`
-   (the sandbox), and `guard` (the sandbox setting off on macOS, and a call the sandbox routes out
+   (the sandbox), and `guard` (the sandbox setting off on macOS or Linux, and a call the sandbox routes out
    for the network or for signing), which denies every protected place in the shell check's table.
    A command run under the protected-paths profile is treated as contained. `guard-engine` is not:
    it leaves the agent CLIs' memory and config writable and is chosen only for a fully read call,
-   so a call that is not fully read and were given it would still ask. `none` (Windows, Linux, a
-   WSL folder, no `sandbox-exec`, a nesting program, an approved escape) never is. So on macOS two kinds of call run under no
+   so a call that is not fully read and were given it would still ask. `none` (Windows, a
+   WSL folder, no `sandbox-exec` or `bwrap`, a nesting program, an approved escape) never is. So on macOS two kinds of call run under no
    profile and, when not fully read, ask in Approve for me and Full access: a command that asks to
    run outside the sandbox, and a command made only of programs that start their own sandbox (a
    build tool, say, with an output redirect to a target the scan cannot place).
