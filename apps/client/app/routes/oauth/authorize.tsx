@@ -11,6 +11,8 @@
  *      first; only Allow mints the code.
  *    - An MCP connector always gets the consent screen: its host first, then the name it gives
  *      itself, the scopes split into new and already allowed, and an exposure ceiling picker.
+ *      Credit-spending scopes it asks for are unchecked opt-ins; ticking one asks for the grant's
+ *      monthly spend cap (server side: server/auth/mcpConnector/authorize.ts).
  * 3. If the user is NOT logged in -> send to /login with this URL as `redirectTo`.
  *    - `screen_hint=signup` sends them to /register instead, with the same `redirectTo`.
  *    - Email/password login reads `redirectTo` from the URL and returns here.
@@ -36,10 +38,14 @@ import {
   FormLabel,
   Radio,
   RadioGroup,
+  Checkbox,
+  Input,
+  FormHelperText,
 } from '@mui/joy';
 import type { ApiKeyExposureCeiling } from '@bike4mind/common';
 import useGetLogo from '@client/app/hooks/useGetLogo';
 import { EXPOSURE_CEILING_OPTIONS } from '@client/app/utils/exposureCeilingOptions';
+import { parseMonthlySpendCap } from '@client/app/components/profile/MonthlySpendCapModal';
 import { toConsentScopes } from './consentScopes';
 
 interface ConsentInfo {
@@ -53,6 +59,8 @@ interface ConsentInfo {
   grantedScopes?: string[];
   /** MCP connectors only: the ceilings this account may pick; absent for any other client. */
   ceilingOptions?: ApiKeyExposureCeiling[];
+  /** MCP connectors only: requested credit-spending scopes the grant does not hold yet, each an opt-in. */
+  spendingScopes?: string[];
 }
 
 /** One permission row. An unmapped scope shows its raw id as the heading: never fewer permissions than granted. */
@@ -89,6 +97,8 @@ const OAuthAuthorizePage = () => {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [consentInfo, setConsentInfo] = useState<ConsentInfo | null>(null);
   const [ceiling, setCeiling] = useState<ApiKeyExposureCeiling>('private');
+  const [optedInSpending, setOptedInSpending] = useState<string[]>([]);
+  const [spendCapDraft, setSpendCapDraft] = useState('');
   const didRun = useRef(false);
 
   const {
@@ -133,6 +143,9 @@ const OAuthAuthorizePage = () => {
         resource,
         ...(consent ? { consent: true } : {}),
         ...(consent && consentInfo?.ceilingOptions ? { exposure_ceiling: ceiling } : {}),
+        ...(consent && optedInSpending.length > 0
+          ? { spending_scopes: optedInSpending, monthly_spend_cap: parseMonthlySpendCap(spendCapDraft) }
+          : {}),
       }),
     })
       .then(async r => {
@@ -159,6 +172,8 @@ const OAuthAuthorizePage = () => {
           granted_scopes,
           exposure_ceiling,
           ceiling_options,
+          spending_scopes,
+          monthly_spend_cap,
           iss,
           error,
           error_description,
@@ -176,7 +191,11 @@ const OAuthAuthorizePage = () => {
             clientHost: client_host,
             grantedScopes: granted_scopes,
             ceilingOptions: ceiling_options,
+            spendingScopes: spending_scopes,
           });
+          // Default off: nothing that spends credits is ticked until the user ticks it.
+          setOptedInSpending([]);
+          setSpendCapDraft(typeof monthly_spend_cap === 'number' ? String(monthly_spend_cap) : '');
           // Never preselect a ceiling the account may not pick, whatever the grant stored.
           setCeiling(ceiling_options?.includes(exposure_ceiling) ? exposure_ceiling : 'private');
           setStatus('consent');
@@ -269,8 +288,18 @@ const OAuthAuthorizePage = () => {
   }
 
   if (status === 'consent' && consentInfo) {
-    const { clientName, clientHost, scopes, grantedScopes = [], ceilingOptions } = consentInfo;
-    const newScopes = scopes.filter(s => !grantedScopes.includes(s));
+    const { clientName, clientHost, scopes, grantedScopes = [], ceilingOptions, spendingScopes = [] } = consentInfo;
+    // Opt-in spending scopes get their own checkboxes below, so the plain lists leave them out.
+    const listedScopes = scopes.filter(s => !spendingScopes.includes(s));
+    const newScopes = listedScopes.filter(s => !grantedScopes.includes(s));
+    const spendCap = parseMonthlySpendCap(spendCapDraft);
+    const needsSpendCap = optedInSpending.length > 0;
+    const spendCapInvalid = needsSpendCap && typeof spendCap !== 'number';
+    // An empty field holds Allow but is not flagged as an error until something has been typed.
+    const showSpendCapError = spendCapInvalid && spendCapDraft.trim() !== '';
+    const grantsNothing = listedScopes.length === 0 && optedInSpending.length === 0 && grantedScopes.length === 0;
+    const toggleSpending = (id: string, checked: boolean) =>
+      setOptedInSpending(current => (checked ? [...current, id] : current.filter(s => s !== id)));
     // The grant keeps every scope it already holds and the ceiling covers all of them, so show them all.
     const existingScopes = grantedScopes;
     const isStepUp = existingScopes.length > 0;
@@ -341,7 +370,56 @@ const OAuthAuthorizePage = () => {
               </Box>
             </>
           ) : (
-            <ScopeList scopes={scopes} testId="oauth-consent-scopes" />
+            listedScopes.length > 0 && <ScopeList scopes={listedScopes} testId="oauth-consent-scopes" />
+          )}
+
+          {spendingScopes.length > 0 && (
+            <Box data-testid="oauth-consent-spending">
+              <Typography level="title-sm">Spend credits (optional)</Typography>
+              <Typography level="body-xs" textColor="text.primary" sx={{ mb: 1 }}>
+                These use your credits. Tick only what you want {clientName} to do.
+              </Typography>
+              <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
+                {toConsentScopes(spendingScopes).map(({ id, label }) => (
+                  <Checkbox
+                    key={id}
+                    checked={optedInSpending.includes(id)}
+                    onChange={event => toggleSpending(id, event.target.checked)}
+                    label={
+                      // Typography inside a label renders inline, so each line is set to block.
+                      <Box>
+                        <Typography level="body-sm" textColor="text.primary" sx={{ display: 'block' }}>
+                          {label ?? id}
+                        </Typography>
+                        {label && (
+                          <Typography level="body-xs" color="neutral" sx={{ display: 'block' }}>
+                            {id}
+                          </Typography>
+                        )}
+                      </Box>
+                    }
+                    slotProps={{ input: { 'data-testid': `oauth-consent-spending-${id}` } }}
+                  />
+                ))}
+              </Box>
+              {needsSpendCap && (
+                <FormControl error={showSpendCapError} sx={{ mt: 1.5 }}>
+                  <FormLabel>Monthly spend cap (credits)</FormLabel>
+                  <Input
+                    type="number"
+                    required
+                    value={spendCapDraft}
+                    onChange={event => setSpendCapDraft(event.target.value)}
+                    slotProps={{ input: { min: 1, step: 1, 'data-testid': 'oauth-consent-spend-cap-input' } }}
+                  />
+                  <FormHelperText data-testid="oauth-consent-spend-cap-help">
+                    {showSpendCapError
+                      ? 'Enter a whole number of credits greater than 0.'
+                      : 'Requests are refused once it has spent this much in a calendar month (UTC).'}
+                  </FormHelperText>
+                </FormControl>
+              )}
+            </Box>
           )}
 
           {ceilingOptions && (
@@ -382,7 +460,12 @@ const OAuthAuthorizePage = () => {
             <Button variant="plain" color="neutral" data-testid="oauth-consent-deny-btn" onClick={denyConsent}>
               Deny
             </Button>
-            <Button variant="solid" data-testid="oauth-consent-allow-btn" onClick={() => requestCode(true)}>
+            <Button
+              variant="solid"
+              data-testid="oauth-consent-allow-btn"
+              disabled={spendCapInvalid || grantsNothing}
+              onClick={() => requestCode(true)}
+            >
               Allow
             </Button>
           </Box>

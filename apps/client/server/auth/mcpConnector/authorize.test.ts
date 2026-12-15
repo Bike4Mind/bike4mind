@@ -30,7 +30,12 @@ type Body = Record<string, unknown>;
 const call = async (
   scope: string,
   consent = true,
-  extra: { exposureCeiling?: 'private' | 'organization' | 'public'; redirectUri?: string } = {}
+  extra: {
+    exposureCeiling?: 'private' | 'organization' | 'public';
+    redirectUri?: string;
+    spendingScopes?: string[];
+    monthlySpendCap?: number;
+  } = {}
 ) => {
   const res = {
     statusCode: 200,
@@ -56,6 +61,8 @@ const call = async (
       codeChallenge: 'challenge',
       consent,
       exposureCeiling: extra.exposureCeiling,
+      spendingScopes: extra.spendingScopes,
+      monthlySpendCap: extra.monthlySpendCap,
     },
     vi.fn()
   );
@@ -112,9 +119,88 @@ describe('authorizeConnector paid-scope gate', () => {
     expect(h.generateAuthCode).not.toHaveBeenCalled();
   });
 
-  it('allows a spending scope for a paid account', async () => {
-    const res = await call('me:read ai:chat');
+  it('allows a spending scope for a paid account that opts in with a cap', async () => {
+    const res = await call('me:read ai:chat', true, { spendingScopes: ['ai:chat'], monthlySpendCap: 500 });
     expect(res.body).toEqual({ code: 'the-code', iss: APP_URL });
+  });
+});
+
+describe('authorizeConnector spending opt-in', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    process.env.APP_URL = APP_URL;
+    (h.tier as Mock).mockResolvedValue('full');
+    (h.findGrant as Mock).mockResolvedValue(null);
+  });
+
+  it('offers each requested spending scope for opt-in, with the stored cap', async () => {
+    (h.findGrant as Mock).mockResolvedValue({ scopes: ['me:read', 'ai:generate'], monthlySpendCap: 250 });
+    const res = await call('me:read ai:chat ai:generate bob:run', false);
+
+    expect(res.body).toEqual(
+      expect.objectContaining({
+        consent_required: true,
+        // ai:generate is already allowed, so it needs no new opt-in.
+        spending_scopes: ['ai:chat', 'bob:run'],
+        monthly_spend_cap: 250,
+      })
+    );
+  });
+
+  it('reports no cap and no opt-in for a request without spending scopes', async () => {
+    const res = await call('me:read notebooks:read', false);
+    expect(res.body).toEqual(expect.objectContaining({ spending_scopes: [], monthly_spend_cap: null }));
+  });
+
+  it('leaves every spending scope out of the grant and the code on a bare Allow (default off)', async () => {
+    const res = await call('me:read ai:chat ai:generate bob:run');
+
+    expect(res.body).toEqual({ code: 'the-code', iss: APP_URL });
+    expect(h.upsertGrant).toHaveBeenCalledWith(expect.objectContaining({ scopes: ['me:read'] }));
+    expect(h.upsertGrant).toHaveBeenCalledWith(expect.not.objectContaining({ monthlySpendCap: expect.anything() }));
+    expect(h.generateAuthCode).toHaveBeenCalledWith(expect.objectContaining({ scopes: ['me:read'] }));
+  });
+
+  it('grants only the ticked spending scopes and stores the cap on the grant', async () => {
+    await call('me:read ai:chat ai:generate', true, { spendingScopes: ['ai:chat'], monthlySpendCap: 300 });
+
+    expect(h.upsertGrant).toHaveBeenCalledWith(
+      expect.objectContaining({ scopes: ['me:read', 'ai:chat'], monthlySpendCap: 300 })
+    );
+    expect(h.generateAuthCode).toHaveBeenCalledWith(expect.objectContaining({ scopes: ['me:read', 'ai:chat'] }));
+  });
+
+  it('keeps a spending scope an earlier consent allowed without a new opt-in', async () => {
+    (h.findGrant as Mock).mockResolvedValue({ scopes: ['ai:chat'], monthlySpendCap: 100 });
+    await call('me:read ai:chat');
+
+    expect(h.upsertGrant).toHaveBeenCalledWith(expect.objectContaining({ scopes: ['me:read', 'ai:chat'] }));
+    expect(h.upsertGrant).toHaveBeenCalledWith(expect.not.objectContaining({ monthlySpendCap: expect.anything() }));
+  });
+
+  it('refuses an opt-in without a cap, storing nothing', async () => {
+    const res = await call('me:read ai:chat', true, { spendingScopes: ['ai:chat'] });
+
+    expect(res.statusCode).toBe(400);
+    expect(res.body).toEqual(expect.objectContaining({ error: 'invalid_request' }));
+    expect(h.upsertGrant).not.toHaveBeenCalled();
+    expect(h.generateAuthCode).not.toHaveBeenCalled();
+  });
+
+  it('refuses an opt-in to a scope the request did not ask for', async () => {
+    const res = await call('me:read', true, { spendingScopes: ['ai:chat'], monthlySpendCap: 50 });
+
+    expect(res.statusCode).toBe(400);
+    expect(String(res.body?.error_description)).toContain('ai:chat');
+    expect(h.upsertGrant).not.toHaveBeenCalled();
+  });
+
+  it('refuses an Allow that would grant nothing', async () => {
+    const res = await call('ai:chat');
+
+    expect(res.statusCode).toBe(400);
+    expect(h.upsertGrant).not.toHaveBeenCalled();
+    expect(h.generateAuthCode).not.toHaveBeenCalled();
   });
 });
 
@@ -138,6 +224,8 @@ describe('authorizeConnector consent', () => {
       granted_scopes: ['me:read'],
       exposure_ceiling: 'organization',
       ceiling_options: ['private', 'organization', 'public'],
+      spending_scopes: [],
+      monthly_spend_cap: null,
       iss: APP_URL,
     });
     expect(h.upsertGrant).not.toHaveBeenCalled();

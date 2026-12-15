@@ -22,7 +22,8 @@ export const formatMonthlySpend = (spentCredits: number, cap: number | null | un
     ? `${formatCredits(spentCredits)} credits this month`
     : `${formatCredits(spentCredits)} / ${formatCredits(cap)} credits this month`;
 
-const parseCap = (raw: string): number | null | 'invalid' => {
+/** A cap field's value: a whole number of credits, null for an empty field, or 'invalid'. */
+export const parseMonthlySpendCap = (raw: string): number | null | 'invalid' => {
   const trimmed = raw.trim();
   if (trimmed === '') return null;
   if (!/^\d+$/.test(trimmed)) return 'invalid';
@@ -53,7 +54,7 @@ const MonthlySpendCapForm: React.FC<MonthlySpendCapFormProps> = ({
   onSave,
 }) => {
   const [draft, setDraft] = React.useState(currentCap === null ? '' : String(currentCap));
-  const parsed = parseCap(draft);
+  const parsed = parseMonthlySpendCap(draft);
   const invalid = parsed === 'invalid';
 
   return (
