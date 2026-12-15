@@ -231,6 +231,7 @@ export function useArtifactActions({ onDeleted }: UseArtifactActionsOptions = {}
       <ArtifactUnpublishDialog
         open={dialog?.kind === 'unpublish' || dialog?.kind === 'unpublishPage'}
         title={displayTitle(dialog?.kind === 'unpublishPage' ? dialog.page.title : dialog?.target.title)}
+        hasArtifact={dialog?.kind !== 'unpublishPage'}
         pending={unpublishMutation.isPending || unpublishPageMutation.isPending}
         onCancel={closeDialog}
         onConfirm={() => {

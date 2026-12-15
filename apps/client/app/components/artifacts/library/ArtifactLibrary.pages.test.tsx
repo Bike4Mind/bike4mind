@@ -382,6 +382,15 @@ describe('ArtifactLibrary with live pages merged in', () => {
       ]);
     });
 
+    it('caps the title column so a long reply excerpt cannot push the row menu off screen', async () => {
+      h.get.mockResolvedValue(page([pageRow('long-reply', { title: 'A long reply excerpt '.repeat(20) })]));
+      renderLibrary();
+
+      const row = await screen.findByTestId('artifact-library-row-page-long-reply');
+      // jsdom has no layout, so this checks the rule that lets the cell truncate rather than its width.
+      expect(row.querySelector('td')).toHaveStyle({ width: '100%', maxWidth: '0' });
+    });
+
     it('unpublishes the one page through the publish route and refetches the list', async () => {
       h.get.mockResolvedValue(page(rows(), { ...FACETS, live: 5, all: 5 }));
       renderLibrary({ show: 'live' });
@@ -390,6 +399,8 @@ describe('ArtifactLibrary with live pages merged in', () => {
       fireEvent.click(await screen.findByTestId('artifact-row-menu-unpublish'));
       const dialog = await screen.findByTestId('artifact-unpublish-dialog');
       expect(dialog).toHaveTextContent('Unpublish "A file"?');
+      expect(dialog).toHaveTextContent('The live link stops working for everyone.');
+      expect(dialog).not.toHaveTextContent('The artifact itself stays here.');
 
       const callsBefore = listCalls().length;
       fireEvent.click(within(dialog).getByTestId('artifact-unpublish-confirm-btn'));
