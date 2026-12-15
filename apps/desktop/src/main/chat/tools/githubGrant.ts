@@ -1,5 +1,4 @@
 import { Kind, parse, print, type DocumentNode, type FieldNode, type SelectionNode, type ValueNode } from 'graphql';
-import { parseRemoteLocation } from '../../fleet/repository';
 
 /**
  * Which GitHub API requests of a sandboxed call the app sends with the user's login (docs/sandbox-network-design.md
@@ -22,12 +21,14 @@ export type GitHubRequest = {
   target: string;
   /** The request body as text; absent when there is none. */
   body?: string;
+  /** Whether the request carried a method-override header (`X-HTTP-Method-Override` and kin). */
+  methodOverride?: boolean;
 };
 
 /**
  * Why a request got the login or not. Append-only: the approval log counts these.
  * `read`: a read the grant covers. `no-grant`: the call has no grant. `other-host`: not the API host; never sent.
- * `method`: a REST method other than GET or HEAD. `endpoint`: an endpoint that names no repository and is not listed.
+ * `method`: a REST method other than GET or HEAD, or any method-override header. `endpoint`: names no repository.
  * `out-of-scope`: names a repository outside the scope. `mutation`: a GraphQL document with a non-query operation.
  * `graphql-field`: a GraphQL query with a top-level selection that is not listed. `unparseable`: anything not read.
  */
@@ -50,9 +51,6 @@ export type GitHubDecision = { attach: boolean; reason: GitHubDecisionReason; ta
 
 export const GITHUB_API_HOST = 'api.github.com';
 
-/** REST endpoints that name no repository and need the login to answer for it. */
-const UNSCOPED_REST_READS = new Set(['/user', '/rate_limit']);
-
 /** Characters a path segment may hold as sent; anything else (`%` escapes included) is not read. */
 const PLAIN_SEGMENT = /^[A-Za-z0-9._~!$&'()*+,;=:@-]+$/;
 
@@ -64,11 +62,11 @@ export function classifyGitHubRequest(request: GitHubRequest, grant: GitHubGrant
   const target = canonicalTarget(request.target);
   if (!target) return { attach: false, reason: grant === 'read' ? 'unparseable' : 'no-grant' };
   if (target.path === '/graphql') {
-    if (request.method !== 'POST') return decide(grant, 'method', target.text);
+    if (request.method !== 'POST' || request.methodOverride) return decide(grant, 'method', target.text);
     return classifyGraphql(request.body, grant, scope, target.text);
   }
+  if (request.methodOverride) return decide(grant, 'method', target.text);
   if (request.method !== 'GET' && request.method !== 'HEAD') return decide(grant, 'method', target.text);
-  if (UNSCOPED_REST_READS.has(target.path)) return decide(grant, 'read', target.text);
   const [first, owner, name] = target.segments;
   if (first !== 'repos' || owner === undefined || name === undefined) return decide(grant, 'endpoint', target.text);
   return decide(grant, scope.has(repoKey(owner, name)) ? 'read' : 'out-of-scope', target.text);
@@ -79,15 +77,6 @@ function decide(grant: GitHubGrant, reason: GitHubDecisionReason, target: string
   const rebuilt = body === undefined ? { target } : { target, body };
   if (grant !== 'read') return { attach: false, reason: 'no-grant', ...rebuilt };
   return { attach: reason === 'read', reason, ...rebuilt };
-}
-
-/** The scope entry for a remote URL on github.com, or null for any other host or shape. */
-export function githubRepoOf(remote: string): string | null {
-  const location = parseRemoteLocation(remote);
-  if (!location || location.host.toLowerCase() !== 'github.com') return null;
-  const segments = location.path.split('/').filter(Boolean);
-  if (segments.length !== 2) return null;
-  return repoKey(segments[0] as string, segments[1] as string);
 }
 
 /** `owner/name` in scope form; `name` may carry git's `.git`. */
@@ -114,10 +103,11 @@ function canonicalTarget(raw: string): CanonicalTarget | null {
 
 // --- GraphQL ---------------------------------------------------------------------------------------------------
 
-/** Fields of `viewer` a query may select: who the login is, nothing it owns. */
-const VIEWER_FIELDS = new Set(['login', 'id', 'databaseId', 'name', '__typename']);
-/** Top-level fields that name no repository and read only the schema or the rate limit. */
-const UNSCOPED_ROOT_FIELDS = new Set(['rateLimit', '__typename', '__type', '__schema']);
+/**
+ * Top-level fields that name no repository and read only the schema. gh asks `__type(name:)` before some queries
+ * (`pr checks`, `release list`), and GitHub answers no GraphQL request without a login.
+ */
+const UNSCOPED_ROOT_FIELDS = new Set(['__typename', '__type']);
 
 function classifyGraphql(
   body: string | undefined,
@@ -196,19 +186,11 @@ function rootFieldReason(
   if (selection.kind !== Kind.FIELD) return 'graphql-field';
   const name = selection.name.value;
   if (UNSCOPED_ROOT_FIELDS.has(name)) return 'read';
-  if (name === 'viewer') return plainViewer(selection) ? 'read' : 'graphql-field';
   if (name !== 'repository') return 'graphql-field';
   const owner = stringArgument(selection, 'owner', variables);
   const repo = stringArgument(selection, 'name', variables);
   if (owner === null || repo === null) return 'unparseable';
   return scope.has(repoKey(owner, repo)) ? 'read' : 'out-of-scope';
-}
-
-function plainViewer(field: FieldNode): boolean {
-  if ((field.arguments?.length ?? 0) > 0 || !field.selectionSet) return false;
-  return field.selectionSet.selections.every(
-    child => child.kind === Kind.FIELD && VIEWER_FIELDS.has(child.name.value) && !child.selectionSet
-  );
 }
 
 /** A string argument given literally or by a variable the request sets to a string; else null. */
@@ -224,4 +206,29 @@ function stringArgument(field: FieldNode, name: string, variables: Record<string
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/** Resource names in a REST path, which the log keeps; any other segment is left out. */
+const RESOURCE_SEGMENT = /^[a-z][a-z_-]*$/;
+const MAX_SHAPE_SEGMENTS = 8;
+
+/**
+ * A request's path with its names and numbers left out, for the approval log: `/repos/{owner}/{repo}/pulls/{n}`.
+ * Another host is logged by name only, and a path that is not read as `{unread}`.
+ */
+export function pathShape(host: string, target: string): string {
+  if (host.toLowerCase() !== GITHUB_API_HOST) return `${host.toLowerCase()} {path}`;
+  const canonical = canonicalTarget(target);
+  if (!canonical) return '{unread}';
+  // A file path follows `contents`: none of it is a resource name.
+  const files = canonical.segments.indexOf('contents');
+  const segments = canonical.segments.map((segment, index) => {
+    if (files !== -1 && index > files) return '{x}';
+    if (canonical.segments[0] === 'repos' && index === 1) return '{owner}';
+    if (canonical.segments[0] === 'repos' && index === 2) return '{repo}';
+    if (/^\d+$/.test(segment)) return '{n}';
+    return RESOURCE_SEGMENT.test(segment) ? segment : '{x}';
+  });
+  const shown = segments.slice(0, MAX_SHAPE_SEGMENTS);
+  return `/${shown.join('/')}${segments.length > shown.length ? '/...' : ''}`;
 }

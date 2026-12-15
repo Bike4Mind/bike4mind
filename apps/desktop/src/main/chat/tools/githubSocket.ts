@@ -1,8 +1,11 @@
 import { chmod, rm } from 'node:fs/promises';
 import http, { type IncomingHttpHeaders, type OutgoingHttpHeaders } from 'node:http';
 import https from 'node:https';
+import type { Duplex } from 'node:stream';
+import tls from 'node:tls';
 import {
   classifyGitHubRequest,
+  pathShape,
   GITHUB_API_HOST,
   type GitHubDecisionReason,
   type GitHubGrant,
@@ -17,14 +20,16 @@ import {
  * request itself.
  */
 
-/** One request a call sent through its socket, as the approval log counts it. */
+/** One request a call sent through its socket, as the approval log records it. Never headers or bodies. */
 export type GitHubRequestRecord = {
-  /** The host the request named: api.github.com, or one the socket refused. */
+  /** The host the request named. */
   host: string;
   method: string;
+  /** The path with names and numbers left out (githubGrant.ts `pathShape`). */
+  shape: string;
   reason: GitHubDecisionReason | 'too-large' | 'refused-host';
   attached: boolean;
-  /** The status the call got: GitHub's, or the socket's own for a request it did not send. */
+  /** The status the call got: the server's, or the socket's own for a request it did not send. */
   status: number;
 };
 
@@ -35,11 +40,16 @@ export type GitHubSocketOptions = {
   scope: GitHubScope;
   /** The login for a request that gets it; null sends the request without one. Never throws. */
   login: () => Promise<string | null>;
-  /** Whether the call's allowlist lets it reach api.github.com; when not, nothing is sent. */
+  /** Whether the call's allowlist lets it reach api.github.com; when not, nothing is sent there. */
   apiAllowed: boolean;
   onRequest: (record: GitHubRequestRecord) => void;
-  /** Sends one request upstream; tests swap in a local server. */
+  /** Sends one request to api.github.com; tests swap in a local server. */
   send?: (options: https.RequestOptions) => http.ClientRequest;
+  /**
+   * A TLS connection to another host on port 443 through the sandbox proxy as this call, so the proxy's allowlist,
+   * address checks and log apply exactly as to the call's other traffic. Absent: other hosts are refused here.
+   */
+  connectOther?: (host: string) => Promise<Duplex>;
 };
 
 export type GitHubSocket = { close: () => Promise<void> };
@@ -51,12 +61,13 @@ const UPSTREAM_TIMEOUT_MS = 60_000;
 /** Request headers never passed on: credentials, method overrides, and the ones that describe this hop. */
 const DROPPED_REQUEST_HEADER =
   /^(authorization|cookie|host|content-length|transfer-encoding|connection|keep-alive|te|trailer|upgrade|expect|forwarded|proxy-.*|x-forwarded-.*|x-http-method.*|x-method-override)$/i;
+const METHOD_OVERRIDE_HEADER = /^(x-http-method.*|x-method-override)$/i;
 const DROPPED_RESPONSE_HEADER = /^(connection|keep-alive|transfer-encoding|trailer|upgrade|proxy-.*)$/i;
+const HOST_NAME = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/;
 
 export async function openGitHubSocket(options: GitHubSocketOptions): Promise<GitHubSocket> {
-  const send = options.send ?? https.request;
   const server = http.createServer((request, response) => {
-    void handle(request, response, options, send).catch(() => {
+    void handle(request, response, options).catch(() => {
       if (!response.headersSent) respond(response, 502, 'The request could not be sent.');
       else response.destroy();
     });
@@ -84,43 +95,86 @@ export async function openGitHubSocket(options: GitHubSocketOptions): Promise<Gi
 async function handle(
   request: http.IncomingMessage,
   response: http.ServerResponse,
-  options: GitHubSocketOptions,
-  send: NonNullable<GitHubSocketOptions['send']>
+  options: GitHubSocketOptions
 ): Promise<void> {
   const method = request.method ?? 'GET';
-  const host = (request.headers.host ?? '').replace(/:\d+$/, '').toLowerCase();
+  const named = (request.headers.host ?? '').replace(/:\d+$/, '').toLowerCase();
+  const host = HOST_NAME.test(named) && named.length <= 253 ? named : 'invalid';
+  const target = request.url ?? '/';
   const record = (reason: GitHubRequestRecord['reason'], attached: boolean, status: number): void =>
-    options.onRequest({ host: /^[a-z0-9.-]{1,253}$/.test(host) ? host : 'invalid', method, reason, attached, status });
+    options.onRequest({ host, method, shape: pathShape(host, target), reason, attached, status });
   const body = await readBody(request);
   if (body === null) {
     record('too-large', false, 413);
     return respond(response, 413, 'The request body is too large to send from inside the sandbox.');
   }
+  if (host !== GITHUB_API_HOST) {
+    // Never with the login, and only where the proxy would let this call go.
+    const connectOther = options.connectOther;
+    if (host === 'invalid' || !connectOther) {
+      record('refused-host', false, 403);
+      return respond(response, 403, `${host} is not reachable from inside the sandbox.`);
+    }
+    let socket: Duplex;
+    try {
+      socket = await connectOther(host);
+    } catch {
+      record('refused-host', false, 403);
+      return respond(response, 403, `${host} is not in the sandbox network allowlist.`);
+    }
+    const sendOther = (sent: https.RequestOptions): http.ClientRequest =>
+      http.request({ ...sent, createConnection: () => socket as never });
+    return forward(sendOther, host, method, target, body, request.headers, null, response, status =>
+      record('other-host', false, status)
+    );
+  }
+  const methodOverride = Object.keys(request.headers).some(name => METHOD_OVERRIDE_HEADER.test(name));
   const decision = classifyGitHubRequest(
-    { host, method, target: request.url ?? '', ...(body.length > 0 ? { body: body.toString('utf8') } : {}) },
+    { host, method, target, methodOverride, ...(body.length > 0 ? { body: body.toString('utf8') } : {}) },
     options.grant,
     options.scope
   );
-  if (decision.reason === 'other-host') {
-    record('other-host', false, 502);
-    return respond(response, 502, `Only ${GITHUB_API_HOST} is reachable through this socket.`);
-  }
   if (!options.apiAllowed) {
     record('refused-host', false, 403);
     return respond(response, 403, `${GITHUB_API_HOST} is not in the sandbox network allowlist.`);
   }
   const login = decision.attach ? await options.login() : null;
-  const attached = login !== null;
   const outgoing = decision.body !== undefined ? Buffer.from(decision.body, 'utf8') : body;
-  const headers = forwardedHeaders(request.headers, outgoing.length);
+  // The destination is always the API host: the target is the one the classifier rebuilt, else the client's.
+  return forward(
+    options.send ?? https.request,
+    GITHUB_API_HOST,
+    method,
+    decision.target ?? target,
+    outgoing,
+    request.headers,
+    login,
+    response,
+    status => record(decision.reason, login !== null, status)
+  );
+}
+
+/** Sends one request and pipes the answer back; the app follows no redirect, which goes back to the client as is. */
+function forward(
+  send: (options: https.RequestOptions) => http.ClientRequest,
+  host: string,
+  method: string,
+  target: string,
+  body: Buffer,
+  incoming: IncomingHttpHeaders,
+  login: string | null,
+  response: http.ServerResponse,
+  done: (status: number) => void
+): Promise<void> {
+  const headers = forwardedHeaders(incoming, host, body.length);
   if (login !== null) headers.authorization = `token ${login}`;
-  await new Promise<void>((resolve, reject) => {
+  return new Promise<void>((resolve, reject) => {
     const upstream = send({
-      host: GITHUB_API_HOST,
+      host,
       port: 443,
-      servername: GITHUB_API_HOST,
+      servername: host,
       method,
-      path: decision.target ?? request.url ?? '/',
+      path: target,
       headers,
       timeout: UPSTREAM_TIMEOUT_MS,
     });
@@ -130,25 +184,25 @@ async function handle(
         response.destroy();
         resolve();
       } else {
-        record(decision.reason, attached, 502);
+        done(502);
         reject(error);
       }
     });
-    upstream.on('response', incoming => {
-      const status = incoming.statusCode ?? 502;
-      response.writeHead(status, incoming.statusMessage, returnedHeaders(incoming.headers));
-      incoming.pipe(response);
-      incoming.on('end', () => {
-        record(decision.reason, attached, status);
+    upstream.on('response', answer => {
+      const status = answer.statusCode ?? 502;
+      response.writeHead(status, answer.statusMessage, returnedHeaders(answer.headers));
+      answer.pipe(response);
+      answer.on('end', () => {
+        done(status);
         resolve();
       });
-      incoming.on('error', () => {
-        record(decision.reason, attached, status);
+      answer.on('error', () => {
+        done(status);
         response.destroy();
         resolve();
       });
     });
-    upstream.end(outgoing);
+    upstream.end(body);
   });
 }
 
@@ -165,12 +219,12 @@ async function readBody(request: http.IncomingMessage): Promise<Buffer | null> {
   return Buffer.concat(chunks);
 }
 
-function forwardedHeaders(incoming: IncomingHttpHeaders, length: number): OutgoingHttpHeaders {
+function forwardedHeaders(incoming: IncomingHttpHeaders, host: string, length: number): OutgoingHttpHeaders {
   const headers: OutgoingHttpHeaders = {};
   for (const [name, value] of Object.entries(incoming)) {
     if (value !== undefined && !DROPPED_REQUEST_HEADER.test(name)) headers[name] = value;
   }
-  headers.host = GITHUB_API_HOST;
+  headers.host = host;
   headers['content-length'] = String(length);
   return headers;
 }
@@ -187,4 +241,36 @@ function respond(response: http.ServerResponse, status: number, message: string)
   const body = `${JSON.stringify({ message: `B4M Desktop sandbox: ${message}` })}\n`;
   response.writeHead(status, { 'content-type': 'application/json', 'content-length': Buffer.byteLength(body) });
   response.end(body);
+}
+
+/**
+ * A TLS connection to `host` on port 443 through the sandbox proxy at `proxyUrl` (the call's own credential), so the
+ * proxy decides, logs and limits it like the call's other connections. Rejects when the proxy refuses it.
+ */
+export function connectThroughProxy(proxyUrl: string, host: string): Promise<Duplex> {
+  const proxy = new URL(proxyUrl);
+  const credential = `${decodeURIComponent(proxy.username)}:${decodeURIComponent(proxy.password)}`;
+  return new Promise((resolve, reject) => {
+    const connect = http.request({
+      host: proxy.hostname,
+      port: Number(proxy.port),
+      method: 'CONNECT',
+      path: `${host}:443`,
+      headers: { host: `${host}:443`, 'proxy-authorization': `Basic ${Buffer.from(credential).toString('base64')}` },
+      timeout: UPSTREAM_TIMEOUT_MS,
+    });
+    connect.once('timeout', () => connect.destroy(new Error('timed out')));
+    connect.once('error', reject);
+    connect.once('connect', (answer, socket) => {
+      if (answer.statusCode !== 200) {
+        socket.destroy();
+        reject(new Error(`the proxy answered ${answer.statusCode}`));
+        return;
+      }
+      const secure = tls.connect({ socket, servername: host, ALPNProtocols: ['http/1.1'] });
+      secure.once('secureConnect', () => resolve(secure));
+      secure.once('error', reject);
+    });
+    connect.end();
+  });
 }

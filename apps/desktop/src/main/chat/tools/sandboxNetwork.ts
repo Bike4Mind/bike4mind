@@ -5,7 +5,7 @@ import { startProxyBridge, type ProxyBridge } from './sandboxBridge';
 import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { GITHUB_API_HOST, type GitHubGrant, type GitHubScope } from './githubGrant';
-import { openGitHubSocket, type GitHubRequestRecord, type GitHubSocket } from './githubSocket';
+import { connectThroughProxy, openGitHubSocket, type GitHubRequestRecord, type GitHubSocket } from './githubSocket';
 import { GitHubTokenCache, type GitHubCredentialSource, type GitHubCredentials } from './githubToken';
 import { registerProtectedWrite } from './sandbox';
 import { discoverGitHubRepos } from './sandboxHosts';
@@ -425,13 +425,17 @@ export class SandboxNetworkGateway implements SandboxNetworkAccess {
     };
     const record: CallRecord = { allowlist, entries: [] };
     const requests: GitHubRequestRecord[] = [];
-    const socket =
-      grant === 'read'
-        ? await this.openSocket(call, allowlist, identity.sessionId, options.writable ?? [], record, requests)
-        : undefined;
-    if (socket === null) return null;
     this.calls.set(call.callId, record);
     const url = proxy.registerCall(call);
+    const socket =
+      grant === 'read'
+        ? await this.openSocket(call, url, allowlist, identity.sessionId, options.writable ?? [], record, requests)
+        : undefined;
+    if (socket === null) {
+      proxy.revokeCall(call.callId);
+      if (this.calls.get(call.callId) === record) this.calls.delete(call.callId);
+      return null;
+    }
     let released = false;
     const release = (): void => {
       if (released) return;
@@ -465,6 +469,7 @@ export class SandboxNetworkGateway implements SandboxNetworkAccess {
    */
   private async openSocket(
     call: SandboxCallIdentity,
+    proxyUrl: string,
     allowlist: readonly AllowedHost[],
     sessionId: string | undefined,
     writable: readonly string[],
@@ -490,8 +495,10 @@ export class SandboxNetworkGateway implements SandboxNetworkAccess {
         apiAllowed: findAllowedHost(allowlist, GITHUB_API_HOST) !== undefined,
         onRequest: request => {
           requests.push(request);
-          record.entries.push(socketEntry(call, request, startedAt, this.now()));
+          // Another host went through the proxy, which records that connection itself.
+          if (request.host === GITHUB_API_HOST) record.entries.push(socketEntry(call, request, startedAt, this.now()));
         },
+        connectOther: host => connectThroughProxy(proxyUrl, host),
         ...(this.socketOptions.send ? { send: this.socketOptions.send } : {}),
       });
       return {
@@ -577,7 +584,7 @@ function socketEntry(
   startedAt: number,
   now: number
 ): SandboxNetworkLogEntry {
-  const refused = request.reason === 'other-host' || request.reason === 'refused-host';
+  const refused = request.reason === 'refused-host';
   return {
     ts: new Date(now).toISOString(),
     sessionId: call.sessionId,

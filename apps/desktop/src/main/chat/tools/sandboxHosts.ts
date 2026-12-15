@@ -3,7 +3,7 @@ import { execFile } from 'node:child_process';
 import { gitArgumentPath, gitCommand, gitCommandEnv, hostGitArgs, quickGitTimeout } from '../../git/hostGitArgs';
 import { parseRemoteLocation } from '../../fleet/repository';
 import { findAllowedHost, type AllowedHost } from './sandboxProxy';
-import { githubRepoOf } from './githubGrant';
+import { repoKey } from './githubGrant';
 
 /**
  * The hosts a sandboxed command may reach before the user adds any (docs/sandbox-network-design.md 4.3).
@@ -104,6 +104,15 @@ export async function discoverRemoteHosts(project: string, read: RemoteUrlReader
   return remoteHostsFromUrls(await read(project));
 }
 
+/** The scope entry for a remote URL on github.com, or null for any other host or shape. */
+export function githubRepoOf(remote: string): string | null {
+  const location = parseRemoteLocation(remote);
+  if (!location || location.host.toLowerCase() !== 'github.com') return null;
+  const segments = location.path.split('/').filter(Boolean);
+  if (segments.length !== 2) return null;
+  return repoKey(segments[0] as string, segments[1] as string);
+}
+
 /**
  * The URLs git itself uses for a remote of the repository at `folder`, with `insteadOf` rewrites applied and no
  * network use: `git remote get-url --all <name>`, or for the remote a bare fetch or pull implies (the branch's upstream
@@ -163,7 +172,7 @@ export function urlOnAllowlist(allowlist: readonly AllowedHost[], url: string): 
 
 /**
  * The project's GitHub repositories (`owner/name`, lower case), from its git remotes as the main process reads them
- * (githubGrant.ts `githubRepoOf`). The read grant's scope; empty when there are none.
+ * (`githubRepoOf`). The read grant's scope; empty when there are none.
  */
 export async function discoverGitHubRepos(project: string, read: RemoteUrlReader = readRemoteUrls): Promise<string[]> {
   const repos = (await read(project)).map(githubRepoOf).filter(repo => repo !== null);

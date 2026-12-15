@@ -1,6 +1,7 @@
 import { mkdtemp, rm, stat } from 'node:fs/promises';
 import http, { type IncomingHttpHeaders } from 'node:http';
 import type https from 'node:https';
+import net from 'node:net';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import {
@@ -122,7 +123,7 @@ describe('openGitHubSocket', () => {
   it('sends an in-scope read with the login in place of what the client sent', async () => {
     const { path, records } = await open();
     const response = await request(path, 'GET', '/repos/Bike4Mind/bike4mind/pulls/1?per_page=1', {
-      headers: { cookie: 'session=x', 'x-http-method-override': 'DELETE', accept: 'application/vnd.github+json' },
+      headers: { cookie: 'session=x', accept: 'application/vnd.github+json' },
     });
 
     expect(response).toMatchObject({ status: 200, body: '{"ok":true}' });
@@ -136,8 +137,33 @@ describe('openGitHubSocket', () => {
       accept: 'application/vnd.github+json',
     });
     expect(seen[0]?.headers.cookie).toBeUndefined();
+    expect(records).toEqual([
+      {
+        host: 'api.github.com',
+        method: 'GET',
+        shape: '/repos/{owner}/{repo}/pulls/{n}',
+        reason: 'read',
+        attached: true,
+        status: 200,
+      },
+    ]);
+  });
+
+  it('sends a request with a method override without the login, and without the override', async () => {
+    const { path, records } = await open();
+    await request(path, 'GET', '/repos/bike4mind/bike4mind', { headers: { 'x-http-method-override': 'DELETE' } });
+    expect(seen[0]?.headers.authorization).toBeUndefined();
     expect(seen[0]?.headers['x-http-method-override']).toBeUndefined();
-    expect(records).toEqual([{ host: 'api.github.com', method: 'GET', reason: 'read', attached: true, status: 200 }]);
+    expect(records[0]).toMatchObject({ reason: 'method', attached: false });
+  });
+
+  it('sends to api.github.com whatever absolute target arrives, without the login', async () => {
+    const { path, records } = await open();
+    await request(path, 'GET', 'https://evil.example/repos/bike4mind/bike4mind');
+    expect(seen).toHaveLength(1);
+    expect(seen[0]?.headers.host).toBe('api.github.com');
+    expect(seen[0]?.headers.authorization).toBeUndefined();
+    expect(records[0]).toMatchObject({ host: 'api.github.com', reason: 'unparseable', attached: false });
   });
 
   it.each([
@@ -150,7 +176,9 @@ describe('openGitHubSocket', () => {
 
     expect(response.status).toBe(404);
     expect(seen[0]?.headers.authorization).toBeUndefined();
-    expect(records).toEqual([{ host: 'api.github.com', method, reason, attached: false, status: 404 }]);
+    expect(records).toEqual([
+      expect.objectContaining({ host: 'api.github.com', method, reason, attached: false, status: 404 }),
+    ]);
   });
 
   it('sends a GraphQL query rebuilt from what it read, and a mutation without the login', async () => {
@@ -176,20 +204,57 @@ describe('openGitHubSocket', () => {
     ]);
   });
 
-  it('answers a request for another host itself and sends nothing', async () => {
+  it('refuses another host when it has no way through the proxy', async () => {
     const { path, records } = await open();
     const response = await request(path, 'GET', '/some/asset', { headers: { host: 'objects.githubusercontent.com' } });
 
-    expect(response.status).toBe(502);
+    expect(response.status).toBe(403);
     expect(seen).toEqual([]);
     expect(records).toEqual([
-      { host: 'objects.githubusercontent.com', method: 'GET', reason: 'other-host', attached: false, status: 502 },
+      {
+        host: 'objects.githubusercontent.com',
+        method: 'GET',
+        shape: 'objects.githubusercontent.com {path}',
+        reason: 'refused-host',
+        attached: false,
+        status: 403,
+      },
     ]);
+  });
+
+  it('sends another host through the proxy connection, never with the login', async () => {
+    const asked: string[] = [];
+    const { path, records } = await open({
+      connectOther: async host => {
+        asked.push(host);
+        return net.connect(upstreamPort, '127.0.0.1');
+      },
+    });
+    const response = await request(path, 'GET', '/some/asset?sig=x', {
+      headers: { host: 'Objects.GitHubUserContent.com', cookie: 'c=1' },
+    });
+
+    expect(asked).toEqual(['objects.githubusercontent.com']);
+    expect(response.status).toBe(404);
+    expect(seen[0]).toMatchObject({ url: '/some/asset?sig=x' });
+    expect(seen[0]?.headers.host).toBe('objects.githubusercontent.com');
+    expect(seen[0]?.headers.authorization).toBeUndefined();
+    expect(seen[0]?.headers.cookie).toBeUndefined();
+    expect(records[0]).toMatchObject({ reason: 'other-host', attached: false, status: 404 });
+  });
+
+  it('refuses another host the proxy refuses', async () => {
+    const { path, records } = await open({
+      connectOther: async () => Promise.reject(new Error('the proxy answered 403')),
+    });
+    const response = await request(path, 'GET', '/x', { headers: { host: 'example.com' } });
+    expect(response.status).toBe(403);
+    expect(records[0]).toMatchObject({ host: 'example.com', reason: 'refused-host' });
   });
 
   it('sends nothing when the allowlist leaves out api.github.com', async () => {
     const { path, records } = await open({ apiAllowed: false });
-    expect((await request(path, 'GET', '/user')).status).toBe(403);
+    expect((await request(path, 'GET', '/repos/bike4mind/bike4mind')).status).toBe(403);
     expect(seen).toEqual([]);
     expect(records[0]).toMatchObject({ reason: 'refused-host', attached: false, status: 403 });
   });
@@ -204,14 +269,14 @@ describe('openGitHubSocket', () => {
 
   it('sends a read without the login when the login cannot be read', async () => {
     const { path, records } = await open({ login: async () => null });
-    expect((await request(path, 'GET', '/user')).status).toBe(404);
+    expect((await request(path, 'GET', '/repos/bike4mind/bike4mind')).status).toBe(404);
     expect(seen[0]?.headers.authorization).toBeUndefined();
     expect(records[0]).toMatchObject({ reason: 'read', attached: false, status: 404 });
   });
 
   it('never attaches without the read grant', async () => {
     const { path, records } = await open({ grant: 'none' });
-    await request(path, 'GET', '/user');
+    await request(path, 'GET', '/repos/bike4mind/bike4mind');
     expect(seen[0]?.headers.authorization).toBeUndefined();
     expect(records[0]).toMatchObject({ reason: 'no-grant', attached: false });
   });
@@ -220,7 +285,7 @@ describe('openGitHubSocket', () => {
     const { path, records } = await open({
       send: options => http.request({ ...options, host: '127.0.0.1', port: 1 }),
     });
-    expect((await request(path, 'GET', '/user')).status).toBe(502);
+    expect((await request(path, 'GET', '/repos/bike4mind/bike4mind')).status).toBe(502);
     expect(records[0]).toMatchObject({ reason: 'read', status: 502 });
   });
 

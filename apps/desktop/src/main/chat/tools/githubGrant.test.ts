@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { classifyGitHubRequest, githubRepoOf, type GitHubRequest } from './githubGrant';
+import { classifyGitHubRequest, pathShape, type GitHubRequest } from './githubGrant';
+import { githubRepoOf } from './sandboxHosts';
 
 const SCOPE = new Set(['bike4mind/bike4mind']);
 
@@ -20,14 +21,14 @@ describe('classifyGitHubRequest: REST', () => {
     ['GET', '/repos/Bike4Mind/bike4mind/pulls/1', 'read'],
     ['HEAD', '/repos/bike4mind/BIKE4MIND', 'read'],
     ['GET', '/repos/bike4mind/bike4mind/contents/README.md?ref=main', 'read'],
-    ['GET', '/user', 'read'],
-    ['GET', '/rate_limit', 'read'],
-    ['GET', '/user/', 'read'],
+    ['GET', '/repos/bike4mind/bike4mind/', 'read'],
+    ['GET', '/user', 'endpoint'],
+    ['GET', '/rate_limit', 'endpoint'],
     ['POST', '/repos/bike4mind/bike4mind/issues/1/comments', 'method'],
     ['PATCH', '/repos/bike4mind/bike4mind/pulls/1', 'method'],
     ['PUT', '/repos/bike4mind/bike4mind/pulls/1/merge', 'method'],
     ['DELETE', '/repos/bike4mind/bike4mind/git/refs/heads/x', 'method'],
-    ['get', '/user', 'method'],
+    ['get', '/repos/bike4mind/bike4mind', 'method'],
     ['GET', '/repos/someone/private-thing/issues', 'out-of-scope'],
     ['GET', '/repos/bike4mind/bike4mind-other', 'out-of-scope'],
     ['GET', '/meta', 'endpoint'],
@@ -67,13 +68,21 @@ describe('classifyGitHubRequest: REST', () => {
   });
 
   it('never attaches without the read grant', () => {
-    const decision = classifyGitHubRequest(api('GET', '/user'), 'none', SCOPE);
-    expect(decision).toEqual({ attach: false, reason: 'no-grant', target: '/user' });
+    const decision = classifyGitHubRequest(api('GET', '/repos/bike4mind/bike4mind'), 'none', SCOPE);
+    expect(decision).toEqual({ attach: false, reason: 'no-grant', target: '/repos/bike4mind/bike4mind' });
+  });
+
+  it('withholds a request carrying a method override', () => {
+    const request = { ...api('GET', '/repos/bike4mind/bike4mind'), methodOverride: true };
+    expect(classifyGitHubRequest(request, 'read', SCOPE)).toMatchObject({ attach: false, reason: 'method' });
+    const query = { ...graphql('{ __typename }'), methodOverride: true };
+    expect(classifyGitHubRequest(query, 'read', SCOPE)).toMatchObject({ attach: false, reason: 'method' });
   });
 
   it('never serves another host, whatever the grant', () => {
     for (const host of ['github.com', 'uploads.github.com', 'objects.githubusercontent.com', 'API.GITHUB.COM.evil']) {
-      expect(classifyGitHubRequest({ host, method: 'GET', target: '/user' }, 'read', SCOPE)).toEqual({
+      const target = '/repos/bike4mind/bike4mind';
+      expect(classifyGitHubRequest({ host, method: 'GET', target }, 'read', SCOPE)).toEqual({
         attach: false,
         reason: 'other-host',
       });
@@ -81,7 +90,7 @@ describe('classifyGitHubRequest: REST', () => {
   });
 
   it('matches the host case-insensitively', () => {
-    expect(reasonOf({ host: 'API.github.com', method: 'GET', target: '/user' })).toBe('read');
+    expect(reasonOf({ host: 'API.github.com', method: 'GET', target: '/repos/bike4mind/bike4mind' })).toBe('read');
   });
 });
 
@@ -97,12 +106,18 @@ describe('classifyGitHubRequest: GraphQL', () => {
     ['anonymous', '{ repository(owner: "bike4mind", name: "bike4mind") { id } }', 'read'],
     ['literal arguments', 'query { repository(name: "bike4mind", owner: "bike4mind") { id } }', 'read'],
     ['escaped literal', 'query { repository(owner: "bike\\u0034mind", name: "bike4mind") { id } }', 'read'],
-    ['viewer login', 'query { viewer { login } }', 'read'],
-    ['rate limit and typename', 'query { rateLimit { remaining } __typename }', 'read'],
-    ['schema probe', 'query { __type(name: "PullRequest") { fields { name } } }', 'read'],
-    ['two queries', 'query A { viewer { login } } query B { rateLimit { limit } }', 'read'],
+    ['schema probe', 'query PullRequest_fields { __type(name: "PullRequest") { fields { name } } }', 'read'],
+    ['typename', 'query { __typename }', 'read'],
+    [
+      'two queries',
+      'query A { __typename } query B { repository(owner: "bike4mind", name: "bike4mind") { id } }',
+      'read',
+    ],
+    ['viewer login', 'query { viewer { login } }', 'graphql-field'],
+    ['rate limit', 'query { rateLimit { remaining } }', 'graphql-field'],
+    ['whole schema', 'query { __schema { types { name } } }', 'graphql-field'],
     ['mutation', 'mutation { addComment(input: {subjectId: "x", body: "y"}) { clientMutationId } }', 'mutation'],
-    ['query beside a mutation', 'query A { viewer { login } } mutation B { x }', 'mutation'],
+    ['query beside a mutation', 'query A { __typename } mutation B { x }', 'mutation'],
     ['subscription', 'subscription { x }', 'mutation'],
     ['out-of-scope repository', 'query { repository(owner: "other", name: "private") { id } }', 'out-of-scope'],
     [
@@ -111,17 +126,17 @@ describe('classifyGitHubRequest: GraphQL', () => {
       'out-of-scope',
     ],
     ['viewer repositories', 'query { viewer { login repositories(first: 5) { nodes { name } } } }', 'graphql-field'],
-    ['node by id', 'query { node(id: "R_x") { id } }', 'graphql-field'],
+    ['node by id (gh pr checks)', 'query PullRequestStatusChecks($id: ID!) { node(id: $id) { id } }', 'graphql-field'],
     ['search', 'query { search(query: "x", type: REPOSITORY, first: 1) { repositoryCount } }', 'graphql-field'],
     ['alias hiding a field', 'query { repository: organization(login: "x") { id } }', 'graphql-field'],
-    ['top-level inline fragment', 'query { ... on Query { viewer { login } } }', 'graphql-field'],
-    ['top-level fragment spread', 'query { ...q } fragment q on Query { viewer { login } }', 'graphql-field'],
+    ['top-level inline fragment', 'query { ... on Query { __typename } }', 'graphql-field'],
+    ['top-level fragment spread', 'query { ...q } fragment q on Query { __typename }', 'graphql-field'],
     ['missing name', 'query { repository(owner: "bike4mind") { id } }', 'unparseable'],
     ['repeated owner', '{ repository(owner: "bike4mind", owner: "x", name: "bike4mind") { id } }', 'unparseable'],
     ['numeric owner', '{ repository(owner: 1, name: "bike4mind") { id } }', 'unparseable'],
     ['syntax error', 'query { repository(owner: "bike4mind" name: ', 'unparseable'],
     ['type definition', 'type Query { x: Int }', 'unparseable'],
-    ['fragments only', 'fragment f on Query { viewer { login } }', 'unparseable'],
+    ['fragments only', 'fragment f on Query { __typename }', 'unparseable'],
   ])('%s -> %s', (_label, query, reason) => {
     expect(reasonOf(graphql(query))).toBe(reason);
   });
@@ -160,10 +175,10 @@ describe('classifyGitHubRequest: GraphQL', () => {
   });
 
   it('sends a body rebuilt from the parsed request, keeping only what it read', () => {
-    const body = `{"query": "query { repository(owner: \\"x\\", name: \\"y\\") { id } }", "query": "{ viewer { login } } # last wins", "variables": {"a": 1}, "extensions": {"persistedQuery": {}}}`;
+    const body = `{"query": "query { repository(owner: \\"x\\", name: \\"y\\") { id } }", "query": "{ __typename } # last wins", "variables": {"a": 1}, "extensions": {"persistedQuery": {}}}`;
     const decision = classifyGitHubRequest(api('POST', '/graphql', body), 'read', SCOPE);
     expect(decision.attach).toBe(true);
-    expect(JSON.parse(decision.body ?? '')).toEqual({ query: '{\n  viewer {\n    login\n  }\n}', variables: { a: 1 } });
+    expect(JSON.parse(decision.body ?? '')).toEqual({ query: '{\n  __typename\n}', variables: { a: 1 } });
   });
 
   it('keeps operationName in the rebuilt body', () => {
@@ -173,6 +188,20 @@ describe('classifyGitHubRequest: GraphQL', () => {
       SCOPE
     );
     expect(JSON.parse(decision.body ?? '')).toMatchObject({ operationName: 'A', variables: {} });
+  });
+});
+
+describe('pathShape', () => {
+  it.each([
+    ['api.github.com', '/repos/Bike4Mind/bike4mind/pulls/10404?per_page=1', '/repos/{owner}/{repo}/pulls/{n}'],
+    ['api.github.com', '/repos/o/r/contents/src/secret-plan.md', '/repos/{owner}/{repo}/contents/{x}/{x}'],
+    ['api.github.com', '/repos/o/r/actions/runs/1/jobs', '/repos/{owner}/{repo}/actions/runs/{n}/jobs'],
+    ['api.github.com', '/graphql', '/graphql'],
+    ['api.github.com', '/a/b/c/d/e/f/g/h/i/j', '/a/b/c/d/e/f/g/h/...'],
+    ['api.github.com', '/repos/o/%2e%2e', '{unread}'],
+    ['Objects.GitHubUserContent.com', '/private/path', 'objects.githubusercontent.com {path}'],
+  ])('%s %s -> %s', (host, target, shape) => {
+    expect(pathShape(host, target)).toBe(shape);
   });
 });
 
