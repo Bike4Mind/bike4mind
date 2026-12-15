@@ -168,33 +168,29 @@ export type ProxyFallbackReason =
 export type SandboxNetworkReport = {
   networkHosts: NetworkHost[];
   fallback?: ProxyFallbackReason;
+  /** A read-grant call that failed with `fallback` and was not run again, since it writes locally (design 4.11). */
+  fallbackHeld?: true;
   install?: InstallRunReport;
   github?: GitHubRunReport;
 };
 
 /**
- * A read-grant call's gh requests (design 4.11): how many were sent with the login, how many without it, and how
- * many of those without it failed (the `login-withheld` fallback). `reasons` counts every request by its reason.
+ * A read-grant call's gh requests (design 4.11), each as the approval log keeps it: method, path shape, whether the
+ * login went with it, why, and the status. Never headers or bodies. Past `MAX_LOGGED_REQUESTS`, only counted.
  */
 export type GitHubRunReport = {
   grant: GitHubGrant;
-  attached: number;
-  withheld: number;
-  withheldFailed: number;
-  reasons: Partial<Record<GitHubRequestRecord['reason'], number>>;
+  requests: Omit<GitHubRequestRecord, 'host'>[];
+  /** Requests past the cap, left out of `requests`. */
+  more?: number;
 };
 
+const MAX_LOGGED_REQUESTS = 50;
+
 export function githubRunReport(grant: GitHubGrant, records: readonly GitHubRequestRecord[]): GitHubRunReport {
-  const reasons: GitHubRunReport['reasons'] = {};
-  for (const { reason } of records) reasons[reason] = (reasons[reason] ?? 0) + 1;
-  const withheld = records.filter(record => !record.attached);
-  return {
-    grant,
-    attached: records.length - withheld.length,
-    withheld: withheld.length,
-    withheldFailed: withheld.filter(withheldFailed).length,
-    reasons,
-  };
+  const requests = records.slice(0, MAX_LOGGED_REQUESTS).map(({ host: _host, ...request }) => request);
+  const more = records.length - requests.length;
+  return { grant, requests, ...(more > 0 ? { more } : {}) };
 }
 
 /** A request sent without the login (or not sent at all) whose answer was not a success. */

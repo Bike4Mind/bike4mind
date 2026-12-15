@@ -15,15 +15,23 @@ import {
   type SandboxNetworkLaunch,
   type SandboxNetworkReport,
 } from './sandboxNetwork';
+import type { GitHubGrant } from './githubGrant';
+import type { GitHubRequestRecord } from './githubSocket';
 import type { SandboxNetworkLogEntry } from './sandboxProxy';
 import { forgetSessionWrites, recordSessionWrite } from './sessionScripts';
-import { bashExecute, INSTALL_RAN_TWICE_NOTE, shellApproval } from './shellTools';
+import { bashExecute, INSTALL_RAN_TWICE_NOTE, READ_GRANT_NOT_RUN_AGAIN_NOTE, shellApproval } from './shellTools';
 import type { ToolContext } from './types';
 
 const PROXY_URL = 'http://call-test-credential:x@127.0.0.1:9';
 /** Shaped like a gh token; never a real one. */
 const FAKE_TOKEN = `gho_${'T'.repeat(36)}`;
 const GITHUB = { token: FAKE_TOKEN, gh: '/usr/local/bin/gh' };
+/** What a read-grant call launches with: the proxy plus gh pointed at its socket, never the login. */
+const READ_LAUNCH: SandboxNetworkLaunch = {
+  ...proxyLaunch(PROXY_URL),
+  env: { ...proxyLaunch(PROXY_URL).env, GH_TOKEN: 'b4m-desktop-sandbox-placeholder', GH_CONFIG_DIR: '/sock/gh' },
+  sockets: ['/sock/gh.sock'],
+};
 
 /**
  * What each launch runs instead of the approved command: `proxied` for the launch that carries the proxy
@@ -97,6 +105,8 @@ type Network = SandboxNetworkAccess & {
   setConnections: (entries: Pick<SandboxNetworkLogEntry, 'host' | 'decision'>[]) => void;
   opened: ReturnType<typeof vi.fn>;
   released: ReturnType<typeof vi.fn>;
+  setScope: (repositories: readonly string[]) => void;
+  setRequests: (records: GitHubRequestRecord[]) => void;
 };
 
 function fakeNetwork(): Network {
@@ -104,6 +114,8 @@ function fakeNetwork(): Network {
   let available = true;
   let connections: Pick<SandboxNetworkLogEntry, 'host' | 'decision'>[] = [];
   let github = false;
+  let scope: ReadonlySet<string> = new Set();
+  let requests: GitHubRequestRecord[] = [];
   let githubLater: boolean | null = null;
   const released = vi.fn();
   const forgotten = vi.fn();
@@ -112,24 +124,38 @@ function fakeNetwork(): Network {
     if (githubLater !== null) [github, githubLater] = [githubLater, null];
     return now;
   });
-  const opened = vi.fn(async (_identity: unknown, options: { github?: boolean } = {}): Promise<ProxiedCall | null> => {
-    if (!available || (options.github && !github)) return null;
-    const entries = () => connections.map(entry => ({ ...entry }) as SandboxNetworkLogEntry);
-    return {
-      launch: proxyLaunch(PROXY_URL, options.github ? GITHUB : undefined),
-      finish: () => {
-        released();
-        return entries();
-      },
-      release: released,
-    };
-  });
+  const opened = vi.fn(
+    async (
+      _identity: unknown,
+      options: { github?: boolean; grant?: GitHubGrant } = {}
+    ): Promise<ProxiedCall | null> => {
+      if (!available || ((options.github || options.grant === 'read') && !github)) return null;
+      const entries = () => connections.map(entry => ({ ...entry }) as SandboxNetworkLogEntry);
+      return {
+        launch: options.grant === 'read' ? READ_LAUNCH : proxyLaunch(PROXY_URL, options.github ? GITHUB : undefined),
+        finish: () => {
+          released();
+          return entries();
+        },
+        release: released,
+        grant: options.grant ?? 'none',
+        githubRequests: () => requests.map(request => ({ ...request })),
+      };
+    }
+  );
   return {
     enabled: async () => enabled,
     githubCredentials: githubAsked,
     githubAsked,
     forgetGithubLogin: forgotten,
     forgotten,
+    chatScope: async () => scope,
+    setScope: value => {
+      scope = new Set(value);
+    },
+    setRequests: value => {
+      requests = value;
+    },
     open: opened,
     opened,
     released,
@@ -813,5 +839,122 @@ describe.skipIf(process.platform === 'win32')('bash_execute on the sandbox proxy
       await bashBackground.run({ command: 'curl -sf https://api.example.com/x' }, context).catch(() => undefined);
       expect(network.opened).not.toHaveBeenCalled();
     });
+  });
+});
+
+// The read grant is macOS-only (design 4.11); the routing runs as on macOS here so every platform tests it.
+vi.mock('./sandboxRouting', async importOriginal => {
+  const actual = await importOriginal<typeof import('./sandboxRouting')>();
+  return {
+    ...actual,
+    githubReadGrant: (...args: Parameters<typeof actual.githubReadGrant>) =>
+      actual.githubReadGrant(args[0], args[1], args[2], 'darwin'),
+  };
+});
+
+describe.skipIf(process.platform === 'win32')('bash_execute on the GitHub read grant', () => {
+  const read = (overrides: Partial<GitHubRequestRecord> = {}): GitHubRequestRecord => ({
+    host: 'api.github.com',
+    method: 'GET',
+    shape: '/repos/{owner}/{repo}/pulls/{n}',
+    reason: 'read',
+    attached: true,
+    status: 200,
+    ...overrides,
+  });
+
+  beforeEach(() => {
+    network.setGithub(true);
+    network.setScope(['o/r']);
+    // The gateway logs each API request on the socket as a connection (kind `socket`).
+    network.setConnections([{ host: 'api.github.com', decision: 'allowed' }]);
+  });
+
+  it.each(['gh pr view 12 --json title | jq .title', 'for n in 1 2; do gh pr view $n; done', 'gh pr view 1 -R o/r'])(
+    'puts a read-only gh call on the read grant: %s',
+    async command => {
+      const decision = await shellApproval('bash_execute', { command }, contextFor());
+
+      expect(decision.sandboxRoute).toBe('proxy');
+      expect(decision.githubGrant).toBe('read');
+    }
+  );
+
+  it.each([
+    ['a write', 'gh pr comment 1 --body hi'],
+    ['a repository outside the project', 'gh pr view 1 -R other/repo'],
+    ['an API path outside the project', 'gh api repos/other/repo'],
+    ['a GH_REPO override', 'GH_REPO=other/repo gh pr view 1'],
+    ['a read the scope never covers', 'gh pr checks 1'],
+    ['gh auth', 'gh auth token'],
+  ])('keeps the login route it has today for %s', async (_name, command) => {
+    const decision = await shellApproval('bash_execute', { command }, contextFor());
+
+    expect(decision.githubGrant).toBeUndefined();
+  });
+
+  it('gives no read grant to a chat with no project repositories', async () => {
+    network.setScope([]);
+    const decision = await shellApproval('bash_execute', { command: 'gh pr view 1' }, contextFor());
+
+    expect(decision.githubGrant).toBeUndefined();
+  });
+
+  it('runs inside on the socket, never with the login, and reports each request', async () => {
+    host.proxied = 'echo "seen=$GH_TOKEN"';
+    network.setRequests([read()]);
+
+    const result = await approveAndRun('gh pr view 12');
+
+    expect(network.opened).toHaveBeenCalledWith(expect.anything(), { grant: 'read', writable: [root] });
+    expect(launches()).toEqual([expect.objectContaining({ sandboxed: true, network: READ_LAUNCH })]);
+    expect(result).toContain('seen=b4m-desktop-sandbox-placeholder');
+    expect(result).toContain('token=0');
+    expect(result).not.toContain(FAKE_TOKEN);
+    expect(reports).toEqual([
+      {
+        networkHosts: [{ host: 'api.github.com', allowed: true }],
+        github: {
+          grant: 'read',
+          requests: [
+            { method: 'GET', shape: '/repos/{owner}/{repo}/pulls/{n}', reason: 'read', attached: true, status: 200 },
+          ],
+        },
+      },
+    ]);
+  });
+
+  it('runs again outside a failed call that writes nothing here, after a request it withheld the login from', async () => {
+    host.proxied = 'exit 1';
+    network.setRequests([read({ reason: 'out-of-scope', attached: false, status: 404 })]);
+
+    const result = await approveAndRun('gh pr view 12');
+
+    expect(launches()).toEqual([
+      expect.objectContaining({ sandboxed: true, network: READ_LAUNCH }),
+      expect.not.objectContaining({ network: expect.anything() }),
+    ]);
+    expect(result).toContain('planned-run');
+  });
+
+  it('keeps the failure of a call that also writes here, and says how to run it on the login route', async () => {
+    host.proxied = 'exit 1';
+    network.setRequests([read({ reason: 'out-of-scope', attached: false, status: 404 })]);
+
+    const result = await approveAndRun('gh pr view 12 > pr.txt');
+
+    expect(launches()).toHaveLength(1);
+    expect(result).toContain(READ_GRANT_NOT_RUN_AGAIN_NOTE);
+    expect(reports).toEqual([expect.objectContaining({ fallback: 'login-withheld', fallbackHeld: true })]);
+  });
+
+  it('keeps a failure whose requests all carried the login', async () => {
+    host.proxied = 'exit 1';
+    network.setRequests([read({ status: 404 })]);
+
+    const result = await approveAndRun('gh pr view 12');
+
+    expect(launches()).toHaveLength(1);
+    expect(result).not.toContain(READ_GRANT_NOT_RUN_AGAIN_NOTE);
   });
 });

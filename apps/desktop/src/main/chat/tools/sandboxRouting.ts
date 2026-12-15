@@ -11,7 +11,7 @@ import {
   type InstallDeferral,
   type NpmFamilyPart,
 } from './sandboxInstalls';
-import { scanNotFullyRead, wordValue, type ShellCommand, type ShellScan } from './shellScan';
+import { readOnlyGh, scanNotFullyRead, wordValue, type ShellCommand, type ShellScan } from './shellScan';
 import type { ToolContext } from './types';
 
 /**
@@ -448,6 +448,133 @@ export function githubLoginAllowed(scan: ShellScan, script: string): boolean {
     if (parsed.program === 'git') return gitLoginPart(parsed.args);
     return false;
   });
+}
+
+/**
+ * Whether a call gets the GitHub read grant (docs/sandbox-network-design.md 4.11): its gh requests go through a
+ * socket of its own, and the app attaches the login only to reads of the chat's project repositories. No process in
+ * the call holds the login, so the call's other parts are not limited, but each must be one the scan reads in full.
+ * Holds when the call has a gh part and every gh part is a listed read (`ghLoginPart`, `readOnlyGh`) that sends only
+ * what the scope covers: it names no repository outside `scope` and is not one of `GH_READS_OUTSIDE_SCOPE`. A git
+ * network part (git reads are a later stage), `gh auth`, or a script that sets `GH_REPO` or `GH_HOST` keeps today's
+ * route. macOS only, where the profile can allow the one socket.
+ */
+export function githubReadGrant(
+  scan: ShellScan,
+  script: string,
+  scope: ReadonlySet<string>,
+  platform: NodeJS.Platform = process.platform
+): boolean {
+  if (platform !== 'darwin' || scope.size === 0 || scanNotFullyRead(scan) || namesGhAuth(scan)) return false;
+  if (/\bGH_(REPO|HOST)\b/.test(script)) return false;
+  let gh = false;
+  for (const entry of scan.commands) {
+    const parsed = programOf(entry.text);
+    if (!parsed) continue;
+    if (parsed.program === 'git' && commandNetworkReason(entry.text) !== null) return false;
+    if (parsed.program !== 'gh') continue;
+    if (!ghLoginPart(parsed.args) || !readOnlyGh(parsed.args) || readsOutsideScope(parsed.args)) return false;
+    const named = ghNamedRepositories(parsed.args);
+    if (named === null || named.some(repository => !scope.has(repository))) return false;
+    gh = true;
+  }
+  return gh;
+}
+
+/**
+ * gh reads whose requests the scope never covers, so they would only fail and run again: `pr checks` reads checks by
+ * node id, and `pr status`, `issue status` and `search` use GitHub search.
+ */
+const GH_READS_OUTSIDE_SCOPE: Readonly<Record<string, ReadonlySet<string> | true>> = {
+  pr: new Set(['checks', 'status']),
+  issue: new Set(['status']),
+  search: true,
+};
+
+function readsOutsideScope(args: readonly string[]): boolean {
+  const [command, action] = args.filter(
+    (arg, index) => !arg.startsWith('-') && !GH_REPO_FLAGS.has(args[index - 1] ?? '')
+  );
+  const listed = command === undefined ? undefined : GH_READS_OUTSIDE_SCOPE[command];
+  return listed === true || (listed !== undefined && action !== undefined && listed.has(action));
+}
+
+const GH_REPO_FLAGS = new Set(['-R', '--repo']);
+/** `gh api` options that take a value, so the endpoint is found past them. */
+const GH_API_VALUE_OPTIONS = new Set([
+  '-X',
+  '--method',
+  '-H',
+  '--header',
+  '-f',
+  '--raw-field',
+  '-F',
+  '--field',
+  '-q',
+  '--jq',
+  '-t',
+  '--template',
+  '--input',
+  '-p',
+  '--preview',
+  '--cache',
+  '--hostname',
+]);
+
+/**
+ * The repositories a gh part names (`owner/name`, lower case): `-R`/`--repo`, github.com URLs, and a `gh api`
+ * endpoint under `repos/`. Null when it names something that is not read as one, or a `gh api` endpoint the scope
+ * never covers. `{owner}/{repo}` and a part naming none run against the folder's own repository.
+ */
+export function ghNamedRepositories(args: readonly string[]): string[] | null {
+  const named: string[] = [];
+  for (let at = 0; at < args.length; at++) {
+    const word = args[at] as string;
+    const value = GH_REPO_FLAGS.has(word)
+      ? args[++at]
+      : word.startsWith('--repo=')
+        ? word.slice(7)
+        : /^-R./.test(word)
+          ? word.slice(2)
+          : undefined;
+    if (value !== undefined) {
+      const repository = repositoryOf(value.replace(/^(https:\/\/)?github\.com\//i, ''));
+      if (!repository) return null;
+      named.push(repository);
+    } else if (/^https?:\/\//i.test(word) && !/^https:\/\/api\.github\.com\//i.test(word)) {
+      // An API URL is `gh api`'s endpoint, read below.
+      const url = /^https:\/\/github\.com\/([^/]+\/[^/?#]+)/i.exec(word);
+      const repository = url ? repositoryOf(url[1] as string) : null;
+      if (!repository) return null;
+      named.push(repository);
+    }
+  }
+  const command = args.find(arg => !arg.startsWith('-'));
+  if (command !== 'api') return named;
+  const endpoint = apiEndpoint(args.slice(args.indexOf('api') + 1));
+  if (endpoint === undefined) return null;
+  if (endpoint === 'graphql') return named;
+  const path = endpoint.replace(/^https:\/\/api\.github\.com/i, '').replace(/^\//, '');
+  const [first, owner, name] = path.split(/[/?]/);
+  if (first !== 'repos' || owner === undefined || name === undefined) return null;
+  if (owner === '{owner}' && name === '{repo}') return named;
+  const repository = repositoryOf(`${owner}/${name}`);
+  return repository ? [...named, repository] : null;
+}
+
+function apiEndpoint(args: readonly string[]): string | undefined {
+  for (let at = 0; at < args.length; at++) {
+    const word = args[at] as string;
+    if (GH_API_VALUE_OPTIONS.has(word)) at++;
+    else if (!word.startsWith('-')) return word;
+  }
+  return undefined;
+}
+
+/** `owner/name` as GitHub spells a repository, in lower case; null for anything else. */
+function repositoryOf(text: string): string | null {
+  const match = /^([A-Za-z0-9-]+)\/([A-Za-z0-9._-]+?)(\.git)?\/?$/.exec(text);
+  return match ? `${match[1]}/${match[2]}`.toLowerCase() : null;
 }
 
 /**
@@ -1071,11 +1198,17 @@ export function takeSandboxPlan(key: PlanKey): SandboxPlan {
 }
 
 /**
- * What approval decided for a proxied run: `github` when the run gets the GitHub login (`githubLoginUse`); `install`
+ * What approval decided for a proxied run: `github` when the run gets the GitHub login (`githubLoginUse`); `read`
+ * when it gets the read grant instead (`githubReadGrant`); `install`
  * for an npm-family install (design 4.10): the pnpm stores it may write, whether it has a pnpm part, and whether the
  * call runs session code.
  */
-export type ProxyRoute = { github: boolean; install?: { stores: string[]; pnpm: boolean; sessionCode: boolean } };
+export type ProxyRoute = {
+  github: boolean;
+  /** The GitHub read grant (design 4.11); `rerun` when a failed run may run again on the planned route. */
+  read?: { rerun: boolean };
+  install?: { stores: string[]; pnpm: boolean; sessionCode: boolean };
+};
 
 /**
  * Marks an approved call whose network parts are all proxyable, approved while the `sandboxNetwork` preference was
