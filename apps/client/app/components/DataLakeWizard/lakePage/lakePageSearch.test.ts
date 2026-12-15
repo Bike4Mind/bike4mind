@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseLakePageSearch, withoutSettings, withTab } from './lakePageSearch';
+import { parseLakePageSearch, withoutDigest, withoutSettings, withTab } from './lakePageSearch';
 
 describe('parseLakePageSearch', () => {
   it('keeps a known tab and drops anything else', () => {
@@ -17,6 +17,23 @@ describe('parseLakePageSearch', () => {
     expect(parseLakePageSearch({ settings: 'proposals' }).settings).toBeUndefined();
     expect(parseLakePageSearch({ settings: 3 }).settings).toBeUndefined();
     expect(parseLakePageSearch({ tab: 'new', settings: 'research' })).toEqual({ tab: 'new', settings: 'research' });
+  });
+});
+
+describe('digest param', () => {
+  it('keeps only the value on', () => {
+    expect(parseLakePageSearch({ digest: 'on' }).digest).toBe('on');
+    expect(parseLakePageSearch({ digest: 'off' }).digest).toBeUndefined();
+    expect(parseLakePageSearch({ digest: true }).digest).toBeUndefined();
+    expect(parseLakePageSearch({}).digest).toBeUndefined();
+  });
+
+  it('clearing it keeps the rest of the search', () => {
+    expect(withoutDigest({ tab: 'new', settings: 'spend', digest: 'on' })).toEqual({
+      tab: 'new',
+      settings: 'spend',
+      digest: undefined,
+    });
   });
 });
 

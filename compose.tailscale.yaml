@@ -9,7 +9,7 @@
 #   docker compose -f compose.selfhost.yaml -f compose.tailscale.yaml \
 #     --env-file .env.selfhost --profile tailnet up -d
 #
-# Prerequisites (see "Share your instance with friends" in SELF_HOST.md):
+# Prerequisites (see https://docs.bike4mind.com/self-host/security#share-your-instance-with-friends-secure-internet-exposure):
 #   - A Tailscale account with MagicDNS AND HTTPS Certificates enabled (tailnet
 #     admin console -> DNS). HTTPS is what gives the app a secure-context URL,
 #     which it requires for remote browsers.

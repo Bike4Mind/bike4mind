@@ -1,5 +1,59 @@
 # @bike4mind/services
 
+## 33.7.1
+
+### Patch Changes
+
+- [#10355](https://github.com/Bike4Mind/bike4mind/pull/10355) [`f1648d3`](https://github.com/Bike4Mind/bike4mind/commit/f1648d337f853b511286573d2b228b413a70b9ce) Thanks [@biletskiy6](https://github.com/biletskiy6)! - keep another in-flight turn out of a turn's history
+
+- Updated dependencies [[`f1648d3`](https://github.com/Bike4Mind/bike4mind/commit/f1648d337f853b511286573d2b228b413a70b9ce)]:
+  - @bike4mind/common@35.6.1
+  - @bike4mind/utils@13.4.5
+  - @bike4mind/agents@1.10.3
+  - @bike4mind/auth@1.5.22
+  - @bike4mind/db-core@1.1.10
+  - @bike4mind/fab-pipeline@4.0.12
+  - @bike4mind/llm-adapters@2.14.9
+  - @bike4mind/mcp@2.3.12
+
+## 33.7.0
+
+### Minor Changes
+
+- [#10362](https://github.com/Bike4Mind/bike4mind/pull/10362) [`be6ce61`](https://github.com/Bike4Mind/bike4mind/commit/be6ce61e58f8decf4aca6f9df206aa5850482ed4) Thanks [@onoya](https://github.com/onoya)! - return live status, filters and database paging from the artifact list
+
+### Patch Changes
+
+- Updated dependencies [[`be6ce61`](https://github.com/Bike4Mind/bike4mind/commit/be6ce61e58f8decf4aca6f9df206aa5850482ed4)]:
+  - @bike4mind/common@35.6.0
+  - @bike4mind/agents@1.10.2
+  - @bike4mind/auth@1.5.21
+  - @bike4mind/db-core@1.1.9
+  - @bike4mind/fab-pipeline@4.0.11
+  - @bike4mind/llm-adapters@2.14.8
+  - @bike4mind/mcp@2.3.11
+  - @bike4mind/utils@13.4.4
+
+## 33.6.0
+
+### Minor Changes
+
+- [#10203](https://github.com/Bike4Mind/bike4mind/pull/10203) [`94849d0`](https://github.com/Bike4Mind/bike4mind/commit/94849d0469b217e2357a68fb27d2ef6c09c58927) Thanks [@cleffrem-dev](https://github.com/cleffrem-dev)! - accept contributed views for registered workspaces
+
+### Patch Changes
+
+- [#10335](https://github.com/Bike4Mind/bike4mind/pull/10335) [`e1f0c08`](https://github.com/Bike4Mind/bike4mind/commit/e1f0c08d9087a9324f83ddfe1bc0f6ca3b3c8d8c) Thanks [@julsanchez](https://github.com/julsanchez)! - check the agent id on single-task routes and drop the broken bulk task DELETE
+
+- Updated dependencies [[`94849d0`](https://github.com/Bike4Mind/bike4mind/commit/94849d0469b217e2357a68fb27d2ef6c09c58927), [`89bfe2c`](https://github.com/Bike4Mind/bike4mind/commit/89bfe2c9a1187452fd9a5b5626dd6d62d97f31ae)]:
+  - @bike4mind/common@35.5.0
+  - @bike4mind/agents@1.10.1
+  - @bike4mind/auth@1.5.20
+  - @bike4mind/db-core@1.1.8
+  - @bike4mind/fab-pipeline@4.0.10
+  - @bike4mind/llm-adapters@2.14.7
+  - @bike4mind/mcp@2.3.10
+  - @bike4mind/utils@13.4.3
+
 ## 33.5.3
 
 ### Patch Changes

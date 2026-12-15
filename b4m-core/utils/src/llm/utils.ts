@@ -8,6 +8,7 @@ import { stripToolOutputMarker } from '../artifactParser';
 import { assemblyTokenBuffer, MIN_ATTACHED_CONTENT_TOKEN_ALLOCATION } from './contextBudget';
 import {
   type AttachmentLakeAccess,
+  type SessionQuestCursor,
   extractSnippetMeta,
   FORMAT_PROMPT_TEMPLATE,
   ICacheRepository,
@@ -39,6 +40,7 @@ import {
   visibleReplyText,
   isPasswordProtectedPdfError,
   PASSWORD_PROTECTED_PDF_MESSAGE,
+  QUEST_TIMEOUT_THRESHOLD_MS,
 } from '@bike4mind/common';
 import { BaseStorage, detectURLs, fetchAndParseURL, hasURLs } from '@bike4mind/fab-pipeline';
 import { getSettingsValue } from '../settings';
@@ -436,6 +438,21 @@ export function isStoppedBeforeReply(
 }
 
 /**
+ * Another turn of the session that is still being generated. Replayed, its prompt (with no reply or
+ * half of one) reads as the last thing asked, and the model answers it instead of the current turn.
+ * A run that has stopped heartbeating (QUEST_TIMEOUT_THRESHOLD_MS, past which the timeout recovery
+ * settles it) is dead rather than in flight, so it keeps its place in history.
+ */
+export function isTurnInFlight(
+  item: Pick<IChatHistoryItem, 'status'> & { updatedAt?: Date | string | number },
+  nowMs: number
+): boolean {
+  if (item.status !== 'running') return false;
+  if (item.updatedAt === undefined) return true;
+  return nowMs - new Date(item.updatedAt).getTime() <= QUEST_TIMEOUT_THRESHOLD_MS;
+}
+
+/**
  * Whether the history text ends with the turn's last visible slot, the only place a choices block
  * belongs. It does not when that slot opens with `<think>`, which `historyReplySlots` leaves out.
  */
@@ -682,6 +699,7 @@ export async function fetchAndProcessPreviousMessages(
     db,
     verbatimTokenBudget,
     excludeCurrentPrompt = false,
+    currentQuest,
     model,
     includeReplyChoices = false,
   }: {
@@ -704,6 +722,12 @@ export async function fetchAndProcessPreviousMessages(
      * contract is a bare completion (API promptMode raw) set this to get the message exactly once.
      */
     excludeCurrentPrompt?: boolean;
+    /**
+     * The current turn's position. The query stops there before applying the history limit, and
+     * running siblings are omitted from replay. Older callers can omit this and use the newest row
+     * as the current turn.
+     */
+    currentQuest?: { id: string; timestamp?: Date };
     /**
      * The model this history is being fetched for. Used to decide whether Priority 2
      * tool-pairing reconstruction is safe for the TARGET backend - currently, Gemini is
@@ -772,13 +796,27 @@ export async function fetchAndProcessPreviousMessages(
     return [[], 0, { cacheHit: false }];
   }
 
+  let cursor: SessionQuestCursor | undefined;
+  if (currentQuest) {
+    const { id, timestamp } = currentQuest;
+    if (!(timestamp instanceof Date) || !Number.isFinite(timestamp.getTime())) {
+      Logger.globalInstance.warn('Skipping chat history for a turn without a valid timestamp', {
+        sessionId: session.id,
+        questId: id,
+      });
+      return [[], 0, { cacheHit: false }];
+    }
+    cursor = { id, timestamp };
+  }
+
   const limit = resolveHistoryFetchLimit(historyCount);
   const disableToolReplay = !!model && isGeminiModelId(model);
 
-  // Query with descending timestamp, to get the <limit> most-recent messages
-  // Add 1 to the limit to account for the current prompt
+  // Fetch one extra row for the current prompt. The cursor bounds the query before it takes the page.
   const startTime = Date.now();
-  const chatHistoryItems = await db.quests.getMostRecentChatHistory(session.id, limit + 1);
+  const chatHistoryItems = cursor
+    ? await db.quests.getMostRecentChatHistory(session.id, limit + 1, cursor)
+    : await db.quests.getMostRecentChatHistory(session.id, limit + 1);
   const fetchTime = Date.now() - startTime;
 
   // Cache-performance telemetry (fetch under 50ms treated as a cache hit).
@@ -793,14 +831,18 @@ export async function fetchAndProcessPreviousMessages(
   // window can need aligning (see below). Read before the pop; shorter sessions skip the count query.
   const mayExceedWindow = chatHistoryItems.length > limit;
 
-  // Reverse the chat history items and remove the last item (the current prompt)
   chatHistoryItems.reverse();
 
-  // Keep the current prompt if it is the only item, so a session's first prompt stays in history -
-  // unless the caller needs history to hold no part of the current turn (see excludeCurrentPrompt).
-  const keptCurrentPrompt = chatHistoryItems.length === 1 && !excludeCurrentPrompt ? chatHistoryItems[0] : undefined;
-  if (chatHistoryItems.length > 1 || excludeCurrentPrompt) {
-    chatHistoryItems.pop();
+  // Preserve the first prompt when it is this turn's own prompt and the caller wants it included.
+  const currentIndex = cursor ? chatHistoryItems.findIndex(item => item.id === cursor.id) : chatHistoryItems.length - 1;
+  const keptCurrentPrompt =
+    currentIndex === 0 && chatHistoryItems.length === 1 && !excludeCurrentPrompt ? chatHistoryItems[0] : undefined;
+  if (currentIndex >= 0 && !keptCurrentPrompt) {
+    chatHistoryItems.splice(currentIndex, 1);
+  }
+  // A deleted current turn leaves a full page of prior turns, including the extra row we reserved.
+  if (chatHistoryItems.length > limit) {
+    chatHistoryItems.shift();
   }
 
   // Past `limit` quests the newest-N window would drop the oldest quest every turn, changing the head
@@ -817,7 +859,9 @@ export async function fetchAndProcessPreviousMessages(
     // Without it the window keeps the pre-alignment newest-N shape.
     let questCount: number | null = null;
     try {
-      questCount = await db.quests.countBySessionId(session.id);
+      questCount = cursor
+        ? await db.quests.countBySessionId(session.id, cursor)
+        : await db.quests.countBySessionId(session.id);
     } catch (error) {
       Logger.globalInstance.warn('History quest count failed; keeping the unaligned window', {
         sessionId: session.id,
@@ -826,9 +870,9 @@ export async function fetchAndProcessPreviousMessages(
     }
 
     if (questCount !== null) {
-      // The count includes the current turn's quest. Floored at what was fetched in case a concurrent
-      // write made the two reads disagree.
-      const priorQuestCount = Math.max(questCount - 1, chatHistoryItems.length);
+      // Only the unbounded legacy count includes the current turn. Floor it at what was fetched
+      // in case a concurrent write made the two reads disagree.
+      const priorQuestCount = Math.max(questCount - (cursor ? 0 : 1), chatHistoryItems.length);
       const windowStart = resolveHistoryWindowStart(priorQuestCount, limit);
       windowStartIndex = priorQuestCount - chatHistoryItems.length;
       const dropCount = Math.min(Math.max(windowStart - windowStartIndex, 0), chatHistoryItems.length - 1);
@@ -892,6 +936,13 @@ export async function fetchAndProcessPreviousMessages(
   }
 
   const oldestIncludedQuestId = chatHistoryItems[0]?.id ?? null;
+
+  // Keep the summary boundary at the start of the chosen window even when its first turn is skipped in replay.
+  if (cursor) {
+    const nowMs = Date.now();
+    const settled = chatHistoryItems.filter(item => item === keptCurrentPrompt || !isTurnInFlight(item, nowMs));
+    chatHistoryItems.splice(0, chatHistoryItems.length, ...settled);
+  }
 
   // Convert to IMessage format with tool pairing reconstruction.
   const toolTurns: HistoryToolTurn[] = [];

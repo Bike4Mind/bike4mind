@@ -1,6 +1,7 @@
 ---
 sidebar_position: 10
 title: "Function Calling Tools Manual"
+description: "How the function calling tools system lets LLMs run external functions and APIs during a conversation."
 content_type: ["how-to", "reference"]
 feature_status: stable
 audience: ["developers"]

@@ -1,0 +1,93 @@
+---
+title: Plugins
+description: Install, write and manage plugins that add tools, system-prompt text and slash commands to the interactive B4M CLI.
+sidebar_position: 15
+---
+
+# Plugins
+
+A plugin is an npm package that adds tools, a system-prompt section, slash commands and optionally WebSocket handlers to the interactive `b4m` session without changing the CLI itself.
+
+## Manage plugins
+
+```bash
+b4m plugin add @someone/b4m-plugin-foo     # install from npm
+b4m plugin add github:user/b4m-plugin-foo  # install from GitHub
+b4m plugin add file:/path/to/local/plugin  # install a local directory
+b4m plugin list                            # show installed plugins and their state
+b4m plugin remove foo                      # uninstall and disable
+```
+
+`b4m plugin add <spec>` accepts these spec forms:
+
+- an npm package name, optionally with a version or tag appended after an `@` (for example `name`, or a scoped `@scope/name`)
+- `github:user/repo`, or the `user/repo` shorthand, optionally followed by `#ref`
+- `file:<path>`
+
+Any other spec is rejected with `Unsupported plugin spec`.
+
+`b4m plugin remove <name>` matches an installed plugin by its config key, its package name, or its short name (the package name without its scope, with or without a `b4m-plugin-` prefix). If a short name matches more than one plugin, the command lists the matches and exits so you can use the full name.
+
+Plugins install to `~/.bike4mind/plugins/`. The CLI installs them with `npm install --prefix`, so npm must be available. Each plugin is gated by a key in the `features` map of your config:
+
+- `b4m plugin add` sets that key to `true` for the plugin you asked for. A dependency that happens to carry its own plugin manifest is not enabled automatically.
+- `b4m plugin remove` uninstalls the package and sets the key to `false`.
+- Every installed plugin also appears in the `/config` editor as a `Plugin: <name>` toggle.
+- A newly installed plugin loads the next time you start `b4m`. Toggling an already-installed plugin in `/config` reloads it in place.
+
+`b4m plugin list` prints each plugin as its name and version, whether it is enabled or disabled, and its config key. A plugin whose manifest is invalid is listed with the reason instead.
+
+## Write a plugin
+
+A plugin declares itself with a `b4m-plugin` field in its `package.json`:
+
+```json
+{
+  "name": "@someone/b4m-plugin-foo",
+  "type": "module",
+  "b4m-plugin": { "entry": "./dist/index.js", "configKey": "foo" }
+}
+```
+
+- `entry` (required) is the module the CLI imports. It must resolve to a file inside the package.
+- `configKey` (optional, defaults to the package name) is the `features` key that gates the plugin. It cannot be a key that belongs to a built-in feature, and two plugins cannot share a key.
+
+The entry default-exports a factory. The factory receives a context, currently `{ logger }`, whose `debug`, `info`, `warn` and `error` methods write to the CLI debug log with a `[plugin:<name>]` prefix. The factory can be async and returns the module object:
+
+```js
+export default ctx => ({
+  name: 'foo', // unique module name
+  description: 'What this plugin does',
+  getTools: () => [
+    {
+      toolFn: async args => 'result', // invoked when the agent calls the tool
+      toolSchema: {
+        name: 'foo_tool',
+        description: 'What the tool does',
+        parameters: { type: 'object', properties: {} }, // JSON Schema
+      },
+    },
+  ],
+  getSystemPromptSection: () => 'Extra system-prompt text (or an empty string)',
+  getCommands: () => [{ name: 'foo', description: '...', execute: args => {} }], // optional
+  registerWsHandlers: wsManager => {}, // optional
+  dispose: () => {}, // optional, runs when the plugin is disabled or the session ends
+});
+```
+
+`name`, `description`, `getTools` and `getSystemPromptSection` are required. Each tool needs a `toolFn`, and a `toolSchema` with a non-empty `name`, a string `description` and `parameters` of the form `{ type: 'object', properties: { ... } }`. A tool name must not collide with a CLI tool or another plugin's tool.
+
+Write tool objects out structurally as shown. Plugin packages cannot import `@bike4mind/*` packages at runtime, because those are bundled into the CLI.
+
+## Limitations and trust
+
+- **Plugins run in-process with your privileges.** Installing one runs `npm install` without `--ignore-scripts`, so its install scripts run, and enabling it executes its code inside the CLI. Only install plugins you trust.
+- **Interactive mode only.** Headless (`b4m -p`) and ACP sessions do not load feature modules or plugins.
+- **A plugin that fails to load never blocks the CLI.** A bad manifest, an import error, a factory that throws, a malformed tool or a duplicate name causes the plugin to be skipped. At startup the CLI prints `Plugins skipped: <names> (see debug log)` and writes the reason to the debug log. `b4m plugin list` shows the reason for manifest problems.
+- **Hot reload keeps live WebSocket events off until restart.** If you enable a plugin that consumes WebSocket events from `/config`, its tools and commands work immediately, but it receives no live events until the next launch.
+
+## Next steps
+
+- [Commands reference](./commands.md)
+- [Configuration](./configuration.md)
+- [MCP integration](./mcp-integration.md)

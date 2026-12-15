@@ -69,7 +69,7 @@ You can link to a tab with `?tab=decisions` or `?tab=knows`. If you cannot read 
 
 The daily digest is one email that lists the new files added to the lakes you subscribed to. It has a section for each lake with new files. On a day when none of your lakes has anything new, you get no email.
 
-To turn it on, open the lake's page, open the **More** menu in the header and choose **Email me a daily digest**. You can subscribe to any lake you can read. Choose the item again to turn it off. You can also remove a lake under **Lake digests** on the Settings tab of your profile (see [Profile & Settings](./profile-settings.md#lake-digests)), or use the links in the email. They open a page that lists your lake digests, where you can stop one lake or all of them without signing in. The page only turns digests off. To turn one back on, open the lake and use its **More** menu.
+To turn it on, open the lake's page, open the **More** menu in the header and choose **Email me a daily digest**. You can subscribe to any lake you can read. Choose the item again to turn it off. You can also remove a lake under **Lake digests** on the Settings tab of your profile (see [Profile & Settings](./profile-settings.md#lake-digests)), or use the links in the email. They open a page that lists your lake digests, where you can stop one lake or all of them without signing in. The page only turns digests off. Its **Turn back on** link opens the lake and asks before switching the digest on.
 
 Subscribing is separate from following. Unfollowing a lake does not turn its digest off. If you lose access to a lake, its section stops appearing, and you can still remove the subscription.
 

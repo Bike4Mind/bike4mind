@@ -76,7 +76,7 @@ describe('test-shards selection for a PR diff (real turbo graph and ci.yml)', ()
     for (const name of desktopLegs) expect(legs[name].unitFilter, name).toBe('--filter @bike4mind/desktop');
   });
 
-  it('runs the client legs and workers (which reads apps/client) for a client server change', () => {
+  it('runs the client legs, and not workers, for a client server change', () => {
     const legs = legsFor(['apps/client/server/utils/foo.ts']);
     for (const name of clientLegs) expect(legs[name].unitFilter, name).toBe('--filter @bike4mind/client');
     for (const name of clientIntegrationLegs) {
@@ -86,7 +86,11 @@ describe('test-shards selection for a PR diff (real turbo graph and ci.yml)', ()
         setup: true,
       });
     }
-    expect(legs['cli-workers'].unitFilter).toContain('--filter @bike4mind/workers');
+    expect(legs['cli-workers'].unitFilter).not.toContain('--filter @bike4mind/workers');
+  });
+
+  it('runs workers for a change to an apps/client file it reads', () => {
+    expect(legsFor(['apps/client/vitest.setup.ts'])['cli-workers'].unitFilter).toContain('--filter @bike4mind/workers');
   });
 
   it('runs the workers integration lane on its own leg, and only the scripts unit suite on scripts', () => {

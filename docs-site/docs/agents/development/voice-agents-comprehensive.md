@@ -4,11 +4,11 @@ description: Comprehensive guide to voice-enabled agents in Bike4Mind
 sidebar_position: 9
 ---
 
-# 🎙️ Voice Agents - Complete Implementation Guide
+# Voice Agents - Complete Implementation Guide
 
-## 🎉 Current Status: Voice System with Clean State Machine ✅
+## Current Status: Voice System with Clean State Machine
 
-### ✅ What's Working Now
+### What's Working Now
 - **Clean State Machine** - NEW: Eliminates race conditions with single source of truth
 - **Hybrid Voice Mode** - NEW: Voice input works with ANY model (preserves user selection)
 - **Push-to-talk voice input** - Tap microphone to record  
@@ -23,12 +23,12 @@ sidebar_position: 9
 - **Enhanced debugging** - NEW: VoiceDebugPanelV2 with state machine diagnostics
 - **Interrupt capability** - NEW: Interrupt AI speech to respond immediately
 
-### 🧪 Ready for Testing
+### Ready for Testing
 - **Full bidirectional voice** - Complete voice input → voice output flow
 - **Content-aware speaking** - Different strategies for code, lists, and text
 - **Audio controls** - Volume, pause, resume, stop functionality
 
-### 🎯 Immediate Priorities
+### Immediate Priorities
 
 #### 1. Production Voice Testing
 Voice implementation is complete and ready for full testing:
@@ -43,7 +43,7 @@ Voice implementation is complete and ready for full testing:
 7. Test cancellation: Stop Nova mid-speech
 ```
 
-#### 2. Hybrid Voice Mode ✅ **IMPLEMENTED**
+#### 2. Hybrid Voice Mode **IMPLEMENTED**
 **Previous**: Forced switch to expensive realtime model for ANY voice use  
 **Current**: ✅ Voice input on ANY model with smart voice output
 
@@ -77,9 +77,9 @@ const hybridVoice = useHybridVoice({
 - Configurable per user preference
 - "Still listening..." for long pauses
 
-## 🏗️ Architecture Overview
+## Architecture Overview
 
-### Voice Infrastructure Layers ✅ **UPDATED**
+### Voice Infrastructure Layers **UPDATED**
 
 ```mermaid
 graph TD
@@ -115,7 +115,7 @@ graph TD
     F2[Text-to-Speech] --> F
 ```
 
-### NEW: State Machine Architecture ✅
+### NEW: State Machine Architecture
 
 The core improvement is a **clean state machine** that eliminates race conditions:
 
@@ -168,7 +168,7 @@ const canInterrupt = state === VoiceState.SPEAKING;
 | `AudioStreamProcessor` | Real-time audio capture | `/utils/audio/` | ✅ Production Ready |
 | `AudioStreamPlayer` | Queue-based audio playback | `/utils/audio/` | ✅ Production Ready |
 
-## 🎯 Voice UX Patterns
+## Voice UX Patterns
 
 ### Current: Push-to-Talk
 ```
@@ -186,7 +186,7 @@ const canInterrupt = state === VoiceState.SPEAKING;
 "Hey Nova" → [Listening...] → [Auto-detect end] → [Response]
 ```
 
-## 🔊 Voice Response Intelligence
+## Voice Response Intelligence
 
 ### Smart Truncation Rules
 
@@ -227,7 +227,7 @@ function getVoiceResponseStrategy(text: string, context: Context) {
 | **Silent Mode** | Text only, no audio |
 | **Code/Lists** | "I've written code for you" + text display |
 
-## 🐛 Known Issues & Edge Cases
+## Known Issues & Edge Cases
 
 ### The Silence Detection Challenge
 - **Too aggressive**: Cuts off thoughtful pauses → Frustration
@@ -244,36 +244,36 @@ function getVoiceResponseStrategy(text: string, context: Context) {
 - **Current**: Must wait for processing
 - **Solution**: Cancel button during recording
 
-## 📊 Implementation Roadmap
+## Implementation Roadmap
 
-### ✅ Phase 1: Foundation (COMPLETE)
+### Phase 1: Foundation (COMPLETE)
 - [x] Backend voice infrastructure
 - [x] WebSocket voice handlers
 - [x] Audio encoding/decoding
 - [x] Visual recording interface
 - [x] Basic voice input working
 
-### ✅ Phase 2: Voice Responses (COMPLETE)
+### Phase 2: Voice Responses (COMPLETE)
 - [x] Response infrastructure built
 - [x] Audio playback with Nova implemented
 - [x] Smart truncation verified and working
 - [x] Response cancellation implemented
 - [x] Full bidirectional voice communication
 
-### 📅 Phase 3: Hybrid Mode (THIS WEEK)
+### Phase 3: Hybrid Mode (THIS WEEK)
 - [ ] Implement Whisper fallback for non-realtime models
 - [ ] Smart model switching only for responses
 - [ ] Cost optimization logic
 - [ ] User preference system
 
-### 🔮 Phase 4: Advanced Features (NEXT SPRINT)
+### Phase 4: Advanced Features (NEXT SPRINT)
 - [ ] Wake word activation
 - [ ] Continuous conversation mode
 - [ ] Multi-language support
 - [ ] Emotion detection
 - [ ] Voice cloning for agents
 
-## 🎬 Testing Scenarios
+## Testing Scenarios
 
 ### Scenario 1: Basic Voice Chat
 ```
@@ -295,7 +295,7 @@ Nova: [SPEAKS] "I've written a Python sorting function for you to review."
 [DISPLAYS] [Complete code with syntax highlighting]
 ```
 
-## 🚨 Emergency Procedures
+## Emergency Procedures
 
 ### If Voice Goes Haywire
 1. **Global Kill Switch**: Admin panel → Disable voice features
@@ -303,7 +303,7 @@ Nova: [SPEAKS] "I've written a Python sorting function for you to review."
 3. **Model Fallback**: Force text-only mode
 4. **Credit Circuit Breaker**: Auto-stop if burning credits
 
-## 🎯 Success Metrics
+## Success Metrics
 
 ### Current Achievement
 - ✅ Voice input accuracy: >95%
@@ -320,7 +320,7 @@ Nova: [SPEAKS] "I've written a Python sorting function for you to review."
 - Response truncation relevance: >85%
 - Credit efficiency: &lt;2x text-only cost
 
-## 🔗 Technical References
+## Technical References
 
 ### Key Files
 - Backend: `server/websocket/voice/*.ts`

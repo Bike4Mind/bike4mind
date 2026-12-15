@@ -41,7 +41,7 @@ pnpm lint:check        # ESLint, error severity only (mirrors the CI gate)
 
 If all three pass on a clean checkout, you're ready. **Most contributions can be fully developed and validated with just typecheck + tests + lint** - you do not need AWS access or a running full stack to fix a bug in the engine, adapters, or data models.
 
-To run the full application locally (needed for UI work), see [Self-Hosting](/self-host). `compose.yaml` provides a local MongoDB replica set (`docker compose up db`).
+To run the full application locally (needed for UI work), see [Self-Hosting](../../self-host/index.md). `compose.yaml` provides a local MongoDB replica set (`docker compose up db`).
 
 ## Where the code lives
 
@@ -65,10 +65,10 @@ Quick orientation for common contribution targets:
 
 | I want to work on... | Start in |
 |---|---|
-| Agent behavior, tools, ReAct loop | `b4m-core/agents`, and see [Agents](/agents) |
+| Agent behavior, tools, ReAct loop | `b4m-core/agents`, and see [Agents](../../agents/index.md) |
 | A new LLM provider | `b4m-core/llm-adapters` |
-| The CLI | `apps/cli`, and see [CLI docs](/cli) |
-| API routes / backend | `apps/client/server`, and see [API docs](/api) |
+| The CLI | `apps/cli`, and see [CLI docs](../../cli/index.md) |
+| API routes / backend | `apps/client/server`, and see [API docs](../../api/index.md) |
 | Data models | `packages/database` |
 | These docs | `docs-site/` |
 

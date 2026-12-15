@@ -2,6 +2,7 @@ import { ApiKeyScope } from '@bike4mind/common';
 import { artifactService } from '@bike4mind/services';
 import { artifactRepository } from '@bike4mind/database';
 import { asyncHandler } from '@server/middlewares/asyncHandler';
+import { artifactLiveStateReader, artifactSourceReader } from '@server/services/artifacts/artifactListReaders';
 import { baseApi } from '@server/middlewares/baseApi';
 import { z } from 'zod';
 import qs from 'qs';
@@ -45,6 +46,8 @@ const handler = baseApi({ requiredScopes: [ApiKeyScope.READ_NOTEBOOKS, ApiKeySco
           db: {
             artifacts: artifactRepository as any,
           },
+          liveState: artifactLiveStateReader,
+          sources: artifactSourceReader,
         }
       );
 

@@ -131,41 +131,59 @@ export default function LakeDigestUnsubscribePage() {
               </Button>
             )}
             <Stack spacing={1} data-testid="lake-digest-unsub-list">
-              {ordered.map(sub => (
-                <Box
-                  key={sub.dataLakeId}
-                  sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 2 }}
-                  data-testid={`lake-digest-unsub-row-${sub.dataLakeId}`}
-                >
-                  <Typography>{lakeLabel(sub.name)}</Typography>
-                  {stopped.has(sub.dataLakeId) ? (
-                    <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
-                      <Typography level="body-sm" data-testid={`lake-digest-unsub-stopped-${sub.dataLakeId}`}>
-                        Stopped
-                      </Typography>
-                      {sub.name !== null && (
-                        <Link
-                          level="body-sm"
-                          href={`/lakes/${sub.dataLakeId}`}
-                          data-testid={`lake-digest-unsub-reenable-${sub.dataLakeId}-link`}
-                        >
-                          Turn back on
-                        </Link>
-                      )}
-                    </Stack>
-                  ) : (
-                    <Button
-                      size="sm"
-                      variant="outlined"
-                      onClick={() => stop({ lakeId: sub.dataLakeId })}
-                      loading={working === sub.dataLakeId}
-                      data-testid={`lake-digest-unsub-stop-${sub.dataLakeId}-btn`}
-                    >
-                      Stop
-                    </Button>
-                  )}
-                </Box>
-              ))}
+              {ordered
+                .filter(
+                  sub => !(linkLake && sub.dataLakeId === linkLake.dataLakeId && !stopped.has(linkLake.dataLakeId))
+                )
+                .map(sub => (
+                  <Box
+                    key={sub.dataLakeId}
+                    sx={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      flexWrap: 'wrap',
+                      columnGap: 2,
+                      rowGap: 0.5,
+                    }}
+                    data-testid={`lake-digest-unsub-row-${sub.dataLakeId}`}
+                  >
+                    <Typography sx={{ flex: '1 1 8rem', minWidth: 0, overflowWrap: 'anywhere' }}>
+                      {lakeLabel(sub.name)}
+                    </Typography>
+                    {stopped.has(sub.dataLakeId) ? (
+                      <Stack
+                        direction="row"
+                        spacing={1}
+                        sx={{ alignItems: 'center', flexShrink: 0, whiteSpace: 'nowrap' }}
+                      >
+                        <Typography level="body-sm" data-testid={`lake-digest-unsub-stopped-${sub.dataLakeId}`}>
+                          Stopped
+                        </Typography>
+                        {sub.name !== null && (
+                          <Link
+                            level="body-sm"
+                            href={`/lakes/${sub.dataLakeId}?digest=on`}
+                            data-testid={`lake-digest-unsub-reenable-${sub.dataLakeId}-link`}
+                          >
+                            Turn back on
+                          </Link>
+                        )}
+                      </Stack>
+                    ) : (
+                      <Button
+                        size="sm"
+                        variant="outlined"
+                        sx={{ flexShrink: 0, whiteSpace: 'nowrap' }}
+                        onClick={() => stop({ lakeId: sub.dataLakeId })}
+                        loading={working === sub.dataLakeId}
+                        data-testid={`lake-digest-unsub-stop-${sub.dataLakeId}-btn`}
+                      >
+                        Stop
+                      </Button>
+                    )}
+                  </Box>
+                ))}
             </Stack>
             {prefs.linkScope === 'lake' && ordered.length > 1 && !allStopped && (
               <Button
@@ -187,7 +205,7 @@ export default function LakeDigestUnsubscribePage() {
         )}
         {anyStopped && (
           <Typography level="body-sm" data-testid="lake-digest-unsub-undo-note">
-            Changed your mind? Open the lake and turn the digest back on from its More menu.
+            Changed your mind? Turn back on opens the lake and asks before switching the digest on.
           </Typography>
         )}
       </Stack>

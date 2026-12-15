@@ -43,7 +43,6 @@ Export and import your notebooks for backup, migration, and data portability.
 #### Filtering Options
 
 - **Date Range**: Export only notebooks from specific time periods
-- **Specific Notebooks**: Choose individual notebooks to export (coming soon)
 
 ### Export Process
 

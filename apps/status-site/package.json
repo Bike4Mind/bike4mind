@@ -1,6 +1,6 @@
 {
   "name": "@bike4mind/status-site",
-  "version": "0.0.9",
+  "version": "0.0.12",
   "private": true,
   "type": "module",
   "description": "The hosted status site: a static build of @bike4mind/status-ui that reads the published files under /data/v1.",
@@ -25,7 +25,7 @@
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.1.2",
     "typescript": "^5.9.3",
-    "vite": "^8.3.4",
+    "vite": "^8.3.7",
     "vitest": "^4.1.12"
   }
 }

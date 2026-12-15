@@ -1,5 +1,6 @@
 import { themes as prismThemes } from 'prism-react-renderer';
 import type { Config } from '@docusaurus/types';
+import { filterContributing } from './scripts/sidebar-helpers.mjs';
 import type * as Preset from '@docusaurus/preset-classic';
 
 // This runs in Node.js - Don't use client-side code here (browser APIs, JSX...)
@@ -30,6 +31,13 @@ const config: Config = {
         docs: {
           sidebarPath: './sidebars.ts',
           routeBasePath: '/', // Serve docs at the root
+          editUrl: 'https://github.com/Bike4Mind/bike4mind/tree/main/docs-site/',
+          // sidebars.ts lists developers/contributing under Contribute, so drop it from the Developers category.
+          async sidebarItemsGenerator({ defaultSidebarItemsGenerator, ...args }) {
+            const items = await defaultSidebarItemsGenerator(args);
+            if (args.item.dirName !== 'developers') return items;
+            return filterContributing(items);
+          },
           // Pages that live in the in-app help corpus but are not reviewed for the public site yet.
           // Default-excluded globs are repeated because setting `exclude` replaces them.
           exclude: [
@@ -64,6 +72,8 @@ const config: Config = {
           { from: '/features/desktop-model-servers', to: '/desktop/model-servers' },
           { from: '/features/desktop-loops', to: '/desktop/loops' },
           { from: '/features/desktop-billing', to: '/desktop/billing' },
+          { from: '/getting-started/development', to: '/developers/contributing/development' },
+          { from: '/getting-started/fork-setup-guide', to: '/developers/contributing/fork-setup-guide' },
         ],
       },
     ],
@@ -98,6 +108,11 @@ const config: Config = {
           to: '/',
         },
         {
+          to: '/getting-started',
+          label: 'Get started',
+          position: 'left',
+        },
+        {
           to: '/features/overview',
           label: 'Features',
           position: 'left',
@@ -105,6 +120,16 @@ const config: Config = {
         {
           to: '/desktop',
           label: 'Desktop',
+          position: 'left',
+        },
+        {
+          to: '/cli',
+          label: 'CLI',
+          position: 'left',
+        },
+        {
+          href: 'https://app.bike4mind.com/api/v1/docs',
+          label: 'API reference',
           position: 'left',
         },
         {

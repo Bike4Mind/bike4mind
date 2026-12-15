@@ -4786,6 +4786,16 @@ describe('ChatCompletionProcess', () => {
         );
       });
 
+      it('tells history which quest is the current turn', async () => {
+        mockTextModel();
+        const base = { ...startQuestParams, tools: [], projectId: undefined, organizationId: undefined };
+
+        await service.process({ body: base, logger: mockLogger });
+        expect(mockedFetchAndProcessPreviousMessages.mock.calls.at(-1)?.[2]).toEqual(
+          expect.objectContaining({ currentQuest: { id: startQuestParams.questId, timestamp: mockQuest.timestamp } })
+        );
+      });
+
       // Auto-added tools are OUR additions, and any attached tool also pulls the provider's
       // server-side tool-use preamble into the request (observed live: an Anthropic completion
       // with only auto-added tools knew the current date on a fresh raw session). The same

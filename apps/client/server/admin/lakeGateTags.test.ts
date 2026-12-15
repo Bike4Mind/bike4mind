@@ -4,6 +4,12 @@ import { DATA_LAKES, ForbiddenError } from '@bike4mind/common';
 
 const findGateValues = vi.hoisted(() => vi.fn());
 vi.mock('@bike4mind/database', () => ({ dataLakeRepository: { findGateValues } }));
+vi.mock('@bike4mind/server-utils/premium-generated/premiumEntitlementGrants.generated', () => ({
+  premiumEntitlementGrants: {
+    tagGrants: [{ tag: 'example-bundle', entitlements: ['example:bundle'] }],
+    impliedEntitlements: [{ ifHeld: 'example:bundle', alsoGrant: ['example:lake'] }],
+  },
+}));
 
 import { assertCanChangeLakeGateTags, assertCanChangeLakeGateTagsBetween, lakeGateTagsIn } from './lakeGateTags';
 
@@ -22,6 +28,14 @@ describe('lakeGateTagsIn', () => {
 
   it('matches a tag that grants a stored requiredEntitlement', async () => {
     await expect(lakeGateTagsIn(['ACME:Pro'])).resolves.toEqual(['ACME:Pro']);
+  });
+
+  it('matches a tag whose granted key only implies a stored requiredEntitlement', async () => {
+    findGateValues.mockResolvedValue({ userTags: [], entitlements: ['example:lake'] });
+    await expect(lakeGateTagsIn(['Example-Bundle', 'example:bundle', 'pilot'])).resolves.toEqual([
+      'Example-Bundle',
+      'example:bundle',
+    ]);
   });
 
   it('matches the gates of registry lakes', async () => {

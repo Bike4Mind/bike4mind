@@ -1,6 +1,7 @@
 ---
 sidebar_position: 0
 title: "Database Documentation"
+description: "Supported databases for Bike4Mind: MongoDB Atlas for hosted deployments and MongoDB Community for self-host."
 content_type: ["conceptual"]
 feature_status: stable
 audience: ["administrators", "developers"]

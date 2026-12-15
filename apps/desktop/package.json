@@ -1,6 +1,6 @@
 {
   "name": "@bike4mind/desktop",
-  "version": "0.2.20",
+  "version": "0.2.23",
   "private": true,
   "description": "Bike4Mind Electron desktop client",
   "author": "Bike4Mind",
@@ -83,7 +83,7 @@
     "tree-sitter-bash": "0.25.0",
     "tsx": "^4.23.0",
     "typescript": "^6.0.3",
-    "vite": "^8.3.4",
+    "vite": "^8.3.7",
     "vitest": "^4.1.12",
     "web-tree-sitter": "0.25.10",
     "zustand": "^5.0.15"

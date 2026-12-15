@@ -2,7 +2,7 @@ import React from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import { renderHook } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { useSubscribeToArtifactVersions } from './artifacts';
+import { buildArtifactLibraryParams, useSubscribeToArtifactVersions } from './artifacts';
 
 type VersionsCallback = (type: string, val: { _id: string; artifactId: string }) => void;
 
@@ -30,5 +30,45 @@ describe('useSubscribeToArtifactVersions', () => {
     const keys = invalidate.mock.calls.map(([filters]) => filters?.queryKey);
     expect(keys).toContainEqual(['artifactVersions', 'artifact_react_counter_1_0']);
     expect(keys).toContainEqual(['artifact', 'artifact_react_counter_1_0']);
+  });
+});
+
+describe('buildArtifactLibraryParams', () => {
+  it('reproduces the original library request when only a search is given', () => {
+    expect(Object.fromEntries(buildArtifactLibraryParams({ search: 'chart' }, 40))).toEqual({
+      limit: '20',
+      offset: '40',
+      sortBy: 'updatedAt',
+      sortOrder: 'desc',
+      search: 'chart',
+    });
+  });
+
+  it('passes sort and filters through, and asks for facets on the first page only', () => {
+    const query = {
+      search: '',
+      sortBy: 'title',
+      sortOrder: 'asc',
+      liveStatus: 'live',
+      access: 'passphrase',
+      type: 'html',
+      projectId: 'p1',
+      sessionId: 's1',
+      facets: true,
+    } as const;
+
+    expect(Object.fromEntries(buildArtifactLibraryParams(query, 0))).toEqual({
+      limit: '20',
+      offset: '0',
+      sortBy: 'title',
+      sortOrder: 'asc',
+      liveStatus: 'live',
+      access: 'passphrase',
+      type: 'html',
+      projectId: 'p1',
+      sessionId: 's1',
+      facets: 'true',
+    });
+    expect(buildArtifactLibraryParams(query, 20).has('facets')).toBe(false);
   });
 });

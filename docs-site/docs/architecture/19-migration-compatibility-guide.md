@@ -159,7 +159,7 @@ When creating API handlers, always add a transformation layer between `qs.parse(
 
 ---
 
-## 5. Field Name Mapping (Frontend ↔ Schema)
+## 5. Field Name Mapping (Frontend Schema)
 
 ### Issue
 Frontend may send different field names than what the validation schema expects (e.g., `orderBy.by` vs `orderBy.field`).

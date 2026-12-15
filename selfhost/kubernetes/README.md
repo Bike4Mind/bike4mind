@@ -180,7 +180,7 @@ For a mutation proof, repeat the command with `SELFHOST_MUTATE_EXPECTED=true`. I
 
 The chart's bundled MongoDB is pinned to 8.0 (`mongo:8.0.38`); releases installed earlier run 7.0. A MongoDB major upgrade rewrites on-disk data, moves one major at a time, and MongoDB Community does not support a binary downgrade, so the only way back is a [backup](#backup-and-restore) taken before the upgrade. `backup.py` guards each step; the chart never upgrades data on its own. External MongoDB (`externalMongo.enabled`) is out of scope: follow your provider's upgrade.
 
-Check the nodes first: MongoDB 8.0 recommends transparent huge pages enabled (the reverse of 7.0), and nodes on Linux kernel 6.19 through 7.0.13 need MongoDB 8.0.37 or later, which the pinned 8.0.38 satisfies. Pods share the node's setting and kernel.
+Check the nodes first: MongoDB 8.0 recommends transparent huge pages enabled (the reverse of 7.0), and on Linux kernel 6.19 through 7.0.13 MongoDB 8.0 crashes or exits during startup, so nodes need kernel 7.0.14 or later. On distributions whose kernel release string differs from the upstream one, such as Ubuntu's `7.0.0-XX-generic`, MongoDB also needs 8.0.37 or later, which the pinned 8.0.38 satisfies. See the MongoDB [production notes](https://www.mongodb.com/docs/manual/administration/production-notes/). Pods share the node's setting and kernel.
 
 1. **Stay on 7.0 while updating the chart:** upgrade with `--set images.mongo=mongo:7.0.48@sha256:41e8195b2791692695e1dc9bd21cd51d0a3af05fff8ace9304a5c1acf94f1ae1` (or the same value in your values file).
 2. **Back up** with `backup.py backup` (see [Backup and restore](#backup-and-restore)). The manifest records the MongoDB version and `featureCompatibilityVersion`.

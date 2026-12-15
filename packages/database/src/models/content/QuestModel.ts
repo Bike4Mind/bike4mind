@@ -17,6 +17,7 @@ import {
   QUEST_GENERATION_JOB_KINDS,
   PENDING_ACTION_OUTCOMES,
   type IPendingActionResolution,
+  type SessionQuestCursor,
 } from '@bike4mind/common';
 import { softDeletePlugin } from '../../utils/mongo';
 import BaseRepository, { convertId } from '@bike4mind/db-core';
@@ -977,23 +978,25 @@ function staleCallbackDispatchFilter({
 }
 
 /**
- * The filter findPageAfterBySessionId runs. Exported so its index test explains this filter
- * rather than a hand-written copy that could drift from it.
+ * The shared keyset filter for paging and history at a specific turn. Exported so the index
+ * test uses the same filter as the repository.
  * @internal
  */
 export function sessionKeysetFilter(
   sessionId: string,
-  after?: { timestamp: Date; id: string },
-  order: 'asc' | 'desc' = 'asc'
+  cursor?: SessionQuestCursor,
+  order: 'asc' | 'desc' = 'asc',
+  includeCursor = false
 ) {
   const filter: Record<string, unknown> = { sessionId, deletedAt: null };
-  if (after) {
+  if (cursor) {
     // The $gte/$lte bound is implied by the $or but lets the planner range-scan sessionId_timestamp_id.
     const [bound, strict] = order === 'asc' ? ['$gte', '$gt'] : ['$lte', '$lt'];
-    filter.timestamp = { [bound]: after.timestamp };
+    const idComparison = includeCursor ? bound : strict;
+    filter.timestamp = { [bound]: cursor.timestamp };
     filter.$or = [
-      { timestamp: { [strict]: after.timestamp } },
-      { timestamp: after.timestamp, _id: { [strict]: convertId(after.id) } },
+      { timestamp: { [strict]: cursor.timestamp } },
+      { timestamp: cursor.timestamp, _id: { [idComparison]: convertId(cursor.id) } },
     ];
   }
   return filter;
@@ -1139,7 +1142,7 @@ class QuestRepository extends BaseRepository<IChatHistoryItemDocument> implement
    */
   async findPageAfterBySessionId(
     sessionId: string,
-    options: { limit: number; after?: { timestamp: Date; id: string }; order?: 'asc' | 'desc' }
+    options: { limit: number; after?: SessionQuestCursor; order?: 'asc' | 'desc' }
   ): Promise<IChatHistoryItemDocument[]> {
     const { limit, after, order = 'asc' } = options;
     const direction = order === 'asc' ? 1 : -1;
@@ -1177,11 +1180,9 @@ class QuestRepository extends BaseRepository<IChatHistoryItemDocument> implement
     });
   }
 
-  async getMostRecentChatHistory(sessionId: string, limit: number) {
-    // DEFENSE-IN-DEPTH: Explicit deletedAt filter ensures soft-deleted messages are excluded
-    // even though Mongoose middleware should handle this.
+  async getMostRecentChatHistory(sessionId: string, limit: number, through?: SessionQuestCursor) {
     const result = await this.model
-      .find({ sessionId, deletedAt: null })
+      .find(sessionKeysetFilter(sessionId, through, 'desc', true))
       // Include structuredReplies, toolResults, promptMeta for tool pairing reconstruction
       // Include jupyterNotebook for notebook execution state display
       // Include fabFileIds so image generation can use an image the user attached to an
@@ -1193,10 +1194,12 @@ class QuestRepository extends BaseRepository<IChatHistoryItemDocument> implement
       // in @bike4mind/utils).
       // Include generationJobs so the recent-images note can see job-made images (recentImageJobs in
       // @bike4mind/utils).
+      // Include updatedAt so history can tell a turn still in flight from a dead one (isTurnInFlight in
+      // @bike4mind/utils).
       .select(
-        'sessionId timestamp type prompt reply replies structuredReplies toolResults promptMeta images fabFileIds researchModeResults jupyterNotebook oob suggestedChoices pinned status generationJobs _id'
+        'sessionId timestamp type prompt reply replies structuredReplies toolResults promptMeta images fabFileIds researchModeResults jupyterNotebook oob suggestedChoices pinned status generationJobs updatedAt _id'
       )
-      .sort({ timestamp: -1 })
+      .sort(through ? { timestamp: -1, _id: -1 } : { timestamp: -1 })
       .limit(limit)
       .lean();
 
@@ -1207,10 +1210,8 @@ class QuestRepository extends BaseRepository<IChatHistoryItemDocument> implement
       .map(doc => ({ ...doc, id: doc._id.toString() }) as IChatHistoryItemDocument);
   }
 
-  async countBySessionId(sessionId: string) {
-    // Explicit deletedAt, like getMostRecentChatHistory, so the window math counts exactly the quests
-    // that query can return. Covered by deletedAt_sessionId_timestamp_desc: an index-only count.
-    return this.model.countDocuments({ sessionId, deletedAt: null });
+  async countBySessionId(sessionId: string, before?: SessionQuestCursor) {
+    return this.model.countDocuments(sessionKeysetFilter(sessionId, before, 'desc'));
   }
 
   async findByIdWithStatus(id: string) {

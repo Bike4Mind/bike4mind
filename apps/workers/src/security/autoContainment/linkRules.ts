@@ -24,11 +24,12 @@ const TIER_RANK: Record<LinkRuleTier, number> = { limit: 0, holdGrant: 1 };
 function firingRules(facts: LinkRuleFacts): LinkRuleHit[] {
   const hits: LinkRuleHit[] = [];
   const devices = facts.bannedSameDevice ?? 0;
-  if (devices >= 1 && facts.creditsSpent > 0) {
+  if (devices >= 1) {
+    const spent = facts.creditsSpent > 0;
     hits.push({
       rule: 'bannedSameDevice',
-      tier: 'limit',
-      why: `same device as ${devices} banned account(s), spent credits`,
+      tier: spent ? 'limit' : 'holdGrant',
+      why: `same device as ${devices} banned account(s), ${spent ? 'spent credits' : 'no spend yet'}`,
     });
   }
   const cluster = facts.ownedDomainCluster;

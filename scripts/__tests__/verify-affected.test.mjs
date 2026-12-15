@@ -60,8 +60,10 @@ describe('packagesReachedByForeignInputs (real turbo.json)', () => {
     expect(reached([file], ['test:integration'])).toContain('@bike4mind/client');
   });
 
-  it('runs workers when only apps/client source changed', () => {
-    expect(reached(['apps/client/server/utils/foo.ts'])).toContain('@bike4mind/workers');
+  it('runs workers only for the apps/client files it reads', () => {
+    expect(reached(['apps/client/global.d.ts'])).toContain('@bike4mind/workers');
+    expect(reached(['apps/client/vitest.setup.ts'], ['test'])).toContain('@bike4mind/workers');
+    expect(reached(['apps/client/server/utils/foo.ts'])).not.toContain('@bike4mind/workers');
   });
 
   it('only follows edges of the requested tasks', () => {
@@ -98,7 +100,7 @@ describe('selectAffected', () => {
 
   it('runs changed packages with dependents and foreign-input readers without', () => {
     const selection = selectAffected({
-      changedFiles: ['apps/client/server/a.ts', 'docs-site/a.md'],
+      changedFiles: ['apps/client/vitest.setup.ts', 'docs-site/a.md'],
       turbo,
       packageDirs,
       tasks: ['test'],
