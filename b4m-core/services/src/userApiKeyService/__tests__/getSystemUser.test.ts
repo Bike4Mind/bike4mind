@@ -114,6 +114,14 @@ describe('getOrCreatePlatformLakesSystemUser', () => {
     );
   });
 
+  it('throws when the email upsert resolves to an account with another id', async () => {
+    const db = makeDb();
+    db.users.findOrCreateByEmail.mockResolvedValue({ id: 'someone-else', isSystem: false });
+    await expect(getOrCreatePlatformLakesSystemUser({ db: db as unknown as PlatformAdapters['db'] })).rejects.toThrow(
+      'fixed id'
+    );
+  });
+
   it('returns the existing principal without creating', async () => {
     const existing = { id: PLATFORM_LAKES_SYSTEM_USER_ID, isSystem: true };
     const db = makeDb({ existing });
