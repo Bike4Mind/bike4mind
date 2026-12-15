@@ -74,7 +74,7 @@ The CLI adds its own tools. They belong to no toolset: they are served only when
 | `create_research_config`, `update_research_config`, `move_research_site`, `delete_research_config`, `run_research`, `decide_research_proposal`, `undo_lake_change` | Change lake research setup and run it. | `datalake:write` |
 | `list_functions`, `call_function` | List your live functions and call one by id or slug. | `functions:invoke` |
 
-The table is not exhaustive. Over stdio, `optihashi_solvers` and `optihashi_solve` (list solvers, race them on an optimization problem; free, no credits) appear when the key holds `optihashi:read` and `optihashi:compute` and the account has the feature, and further tools can appear depending on the account.
+The table is not exhaustive: further tools can appear depending on the key's scopes and the account's features.
 
 The scope column is the recommended key configuration. A key that holds a broader scope for the same area also lists the tool (for example `notebooks:write` admits `notebooks:read` tools, and `bob:run` admits `bob:read` tools).
 
