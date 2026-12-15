@@ -11,7 +11,7 @@ import {
   type InstallDeferral,
   type NpmFamilyPart,
 } from './sandboxInstalls';
-import { scanNotFullyRead, wordValue, type ShellScan } from './shellScan';
+import { scanNotFullyRead, wordValue, type ShellCommand, type ShellScan } from './shellScan';
 import type { ToolContext } from './types';
 
 /**
@@ -278,6 +278,78 @@ function isGitRemoteProxyable(args: readonly string[]): boolean {
   return remotes.length > 0 && remotes.every(arg => /^https?:\/\//i.test(arg) || isGitHubSshRemote(arg));
 }
 
+/** git options that take no value, so the word after them is not a remote name. */
+const GIT_FLAG_ONLY_OPTIONS = new Set([
+  '-f',
+  '--force',
+  '-p',
+  '--prune',
+  '-n',
+  '--dry-run',
+  '-q',
+  '--quiet',
+  '-v',
+  '--verbose',
+  '-t',
+  '--tags',
+  '--no-tags',
+  '--ff-only',
+  '--no-ff',
+  '--rebase',
+  '--no-rebase',
+  '--autostash',
+  '--no-autostash',
+  '--no-edit',
+  '--prune-tags',
+  '--heads',
+  '--refs',
+  '--exit-code',
+  '--no-recurse-submodules',
+  '--progress',
+  '-a',
+  '--append',
+  '--unshallow',
+]);
+const GIT_REMOTE_NAME_COMMANDS = new Set(['fetch', 'pull', 'ls-remote']);
+/** Characters that bash passes through unchanged; a word with any other may expand to something else. */
+export const PLAIN_GIT_WORD = /^[A-Za-z0-9_.:/+@=^-]*$/;
+const GIT_REMOTE_NAME = /^[A-Za-z0-9_][\w.-]*$/;
+
+/**
+ * The remote a git `fetch`, `pull` or `ls-remote` names: `{ name }`, or `{ name: null }` when it names none so the
+ * branch's upstream applies. Null when the part is another form, already names a URL or path, or has an option that
+ * could point git elsewhere or whose value this cannot tell from a remote. Push is never resolved.
+ */
+export function namedGitRemote(args: readonly string[]): { name: string | null } | null {
+  if (args.some(arg => GIT_REFUSED_OPTION.test(arg))) return null;
+  // Only plain words resolve: quotes, escapes, braces and globs can hand git a different word than the one compared.
+  if (!args.every(arg => PLAIN_GIT_WORD.test(arg))) return null;
+  const at = leadingSubcommandIndex(args, new Set(), GIT_LEADING_FLAGS);
+  const sub = at === undefined ? undefined : args[at];
+  if (at === undefined || sub === undefined || !GIT_REMOTE_NAME_COMMANDS.has(sub)) return null;
+  const rest = args.slice(at + 1);
+  // Options before the remote must take no value. Words after it must be refspecs: an option there (`--multiple`)
+  // can make git contact more remotes than the one resolved.
+  const remoteAt = rest.findIndex(word => !word.startsWith('-'));
+  const optionsBefore = remoteAt === -1 ? rest : rest.slice(0, remoteAt);
+  if (!optionsBefore.every(word => GIT_FLAG_ONLY_OPTIONS.has(word))) return null;
+  if (remoteAt === -1) return { name: null };
+  if (rest.slice(remoteAt + 1).some(word => word.startsWith('-'))) return null;
+  return GIT_REMOTE_NAME.test(rest[remoteAt] as string) ? { name: rest[remoteAt] as string } : null;
+}
+
+/** The part's words with the remote it names (or implies) replaced by its resolved URLs; `args` when none. */
+export function withResolvedRemote(args: readonly string[], urls: readonly string[] | undefined): readonly string[] {
+  const remote = namedGitRemote(args);
+  if (!remote || !urls || urls.length === 0) return args;
+  const proxyableUrl = (url: string) => /^https:\/\//i.test(url) || isGitHubSshRemote(url);
+  if (!urls.every(proxyableUrl)) return args;
+  return remote.name === null ? [...args, ...urls] : args.flatMap(word => (word === remote.name ? urls : [word]));
+}
+
+/** The URLs `gitRemoteUrlsFor` resolved for the parts of a scan that name a remote, by part. */
+export type GitRemoteUrls = ReadonlyMap<ShellCommand, readonly string[]>;
+
 /** Whether one simple command's network use can go through the proxy; only called for a network part. */
 function commandProxyable(program: string, args: readonly string[]): boolean {
   if (NOT_PROXYABLE_PROGRAMS.has(program)) return false;
@@ -297,7 +369,7 @@ function commandProxyable(program: string, args: readonly string[]): boolean {
  * Whether the network parts of `scan` all go through the sandbox proxy. Classification only: a call is never
  * routed differently because of it unless `proxyRouting` says the preference and the proxy allow it.
  */
-export function networkNeed(scan: ShellScan): NetworkNeed {
+export function networkNeed(scan: ShellScan, remotes?: GitRemoteUrls): NetworkNeed {
   let any = false;
   let unreadCode = false;
   for (const reason of scan.outbound) {
@@ -317,7 +389,8 @@ export function networkNeed(scan: ShellScan): NetworkNeed {
     const networked = commandNetworkReason(entry.text) !== null || NOT_PROXYABLE_PROGRAMS.has(parsed.program);
     if (!networked) continue;
     any = true;
-    if (!commandProxyable(parsed.program, parsed.args)) return 'not-proxyable';
+    const args = parsed.program === 'git' ? withResolvedRemote(parsed.args, remotes?.get(entry)) : parsed.args;
+    if (!commandProxyable(parsed.program, args)) return 'not-proxyable';
   }
   if (!any) return 'none';
   // The always-ask checks cover only the parts the scan reads, so an unread part could do what they would stop.
@@ -338,7 +411,7 @@ export type GitHubLoginUse = 'none' | 'optional' | 'required';
 
 const OPTIONAL_LOGIN_COMPANIONS = new Set(['cd']);
 
-export function githubLoginUse(scan: ShellScan): GitHubLoginUse {
+export function githubLoginUse(scan: ShellScan, remotes?: GitRemoteUrls): GitHubLoginUse {
   let use: GitHubLoginUse = 'none';
   let gitAlone = true;
   for (const entry of scan.commands) {
@@ -351,8 +424,9 @@ export function githubLoginUse(scan: ShellScan): GitHubLoginUse {
     const companion = OPTIONAL_LOGIN_COMPANIONS.has(parsed.raw);
     if (parsed.program !== 'git' && !companion) gitAlone = false;
     if (parsed.program !== 'git' || commandNetworkReason(entry.text) === null) continue;
-    if (parsed.args.some(isGitHubSshRemote)) return 'required';
-    if (parsed.args.some(isGitHubHttpsRemote)) use = 'optional';
+    const args = withResolvedRemote(parsed.args, remotes?.get(entry));
+    if (args.some(isGitHubSshRemote)) return 'required';
+    if (args.some(isGitHubHttpsRemote)) use = 'optional';
   }
   return use === 'optional' && !gitAlone ? 'none' : use;
 }
@@ -659,11 +733,12 @@ export function proxyDeferral(
   roots: readonly string[],
   options: { github: boolean; installs?: InstallDecision | null } = { github: false },
   env: NodeJS.ProcessEnv = process.env,
-  home = homedir()
+  home = homedir(),
+  remotes?: GitRemoteUrls
 ): ProxyDeferral | null {
   const parts = scan.commands.map(entry => programOf(entry.text)).filter(part => part !== null);
   if (namesGhAuth(scan)) return 'gh-credentials';
-  if (!options.github && githubLoginUse(scan) === 'required') return 'gh-credentials';
+  if (!options.github && githubLoginUse(scan, remotes) === 'required') return 'gh-credentials';
   for (const { program, args } of parts) {
     const manager = storeManager(program, args);
     if (!manager) continue;
@@ -731,7 +806,7 @@ export function nixDaemonCall(scan: ShellScan): boolean {
 }
 
 /** The program a simple command runs and the words after it, past wrappers and `VAR=` assignments. */
-function programOf(text: string): { program: string; raw: string; args: string[] } | null {
+export function programOf(text: string): { program: string; raw: string; args: string[] } | null {
   const words = text.trim().split(/\s+/).filter(Boolean);
   let at = 0;
   let wrapped = false;
@@ -754,7 +829,7 @@ function programOf(text: string): { program: string; raw: string; args: string[]
  * The first word after `args`' leading options, skipping the value of each option `program` reads one for. Words are
  * read as bash hands them over, so `pnpm "--silent" install` is an install.
  */
-function subcommandOf(program: string, args: readonly string[]): string | undefined {
+export function subcommandOf(program: string, args: readonly string[]): string | undefined {
   const valued = VALUE_OPTIONS.get(program);
   for (let at = 0; at < args.length; at++) {
     const word = wordValue(args[at] as string);

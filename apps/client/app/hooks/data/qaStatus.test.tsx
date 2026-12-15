@@ -40,8 +40,10 @@ describe('qaStatus hooks', () => {
     );
   });
 
-  it('pages runs with the before cursor', async () => {
-    mockGet.mockResolvedValueOnce({ data: { runs: [], nextBefore: '2026-09-28T09:00:00.000Z' } });
+  it.each([undefined, 'a'.repeat(24)])('pages runs with a timestamp and optional id cursor (%s)', async beforeId => {
+    mockGet.mockResolvedValueOnce({
+      data: { runs: [], nextBefore: '2026-09-28T09:00:00.000Z', nextBeforeId: beforeId },
+    });
     const { result } = renderHook(() => useQaRuns({ product: 'product-a', from: '2026-09-22', to: '2026-09-28' }), {
       wrapper: QaTestWrapper,
     });
@@ -54,8 +56,40 @@ describe('qaStatus hooks', () => {
         from: new Date(2026, 8, 22).toISOString(),
         to: new Date(2026, 8, 29).toISOString(),
         before: '2026-09-28T09:00:00.000Z',
+        ...(beforeId ? { beforeId } : {}),
       },
     });
+  });
+
+  it('refetches the first page when only the viewer timezone changes', async () => {
+    const resolveOptions = Intl.DateTimeFormat.prototype.resolvedOptions;
+    let timeZone = 'UTC';
+    const spy = vi.spyOn(Intl.DateTimeFormat.prototype, 'resolvedOptions').mockImplementation(function (
+      this: Intl.DateTimeFormat
+    ) {
+      return { ...resolveOptions.call(this), timeZone };
+    });
+    try {
+      const { rerender } = renderHook(() => useQaRuns({ product: 'product-a', from: '2026-01-01', to: '2026-12-31' }), {
+        wrapper: QaTestWrapper,
+      });
+      const filters = {
+        product: 'product-a',
+        branch: 'main',
+        from: new Date(2026, 0, 1).toISOString(),
+        to: new Date(2027, 0, 1).toISOString(),
+      };
+      await waitFor(() =>
+        expect(mockGet).toHaveBeenLastCalledWith('/api/admin/qa/runs', { params: { ...filters, tz: 'UTC' } })
+      );
+      timeZone = 'Europe/London';
+      rerender();
+      await waitFor(() =>
+        expect(mockGet).toHaveBeenLastCalledWith('/api/admin/qa/runs', { params: { ...filters, tz: 'Europe/London' } })
+      );
+    } finally {
+      spy.mockRestore();
+    }
   });
 });
 

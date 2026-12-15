@@ -2,14 +2,14 @@ import { AdminSettings } from '@bike4mind/database';
 import { type MigrationFile } from './index';
 
 /**
- * `EnableDataLakesDefault` and `EnableOptiHashiDefault` were removed from `SettingKeySchema`:
- * both were admin-visible toggles that seeded nothing, because neither feature has a per-user
- * preference for an `Enable<Feature>Default` row to seed.
+ * `EnableDataLakesDefault` was removed from `SettingKeySchema`: it was an admin-visible toggle
+ * that seeded nothing, because the feature has no per-user preference for an
+ * `Enable<Feature>Default` row to seed.
  *
- * Dropping the keys already hides the rows from every read - a `settingName` with no
+ * Dropping the key already hides the row from every read - a `settingName` with no
  * `settingsMap` entry is skipped by the settings projection and treated as sensitive by the
- * broadcast redaction - but the documents linger in `adminsettings` on any deployment where an
- * admin ever flipped either toggle. Delete them so nothing stale is left behind.
+ * broadcast redaction - but the document lingers in `adminsettings` on any deployment where an
+ * admin ever flipped the toggle. Delete it so nothing stale is left behind.
  *
  * Hard delete, for the reason spelled out on the call below. Note that 20260814000000, the
  * `prReportSlackChannel` cleanup this was first modelled on, omits that option and so tombstones
@@ -20,7 +20,7 @@ import { type MigrationFile } from './index';
 
 /** Exported so a test can pin these against `settingsMap` - deleting a name that is a LIVE
  *  setting key again would destroy a real admin row, so the two must never overlap. */
-export const DEAD_SETTING_NAMES = ['EnableDataLakesDefault', 'EnableOptiHashiDefault'];
+export const DEAD_SETTING_NAMES = ['EnableDataLakesDefault'];
 
 const migration: MigrationFile = {
   id: 20260911000000,

@@ -682,7 +682,8 @@ async function handleInteractiveAction(
   // Find the user in our system (required for other actions)
   const dbUser = await findUserBySlackId(user.id, payload.team?.id);
   if (!dbUser) {
-    Logger.error('[Slack Interactive] User not found', { slackUserId: user.id });
+    // Expected outcome (the user gets the link-your-account reply below), so not an alertable error.
+    Logger.warn('[Slack Interactive] User not found', { slackUserId: user.id });
     return {
       text: '❌ User not found. Please link your Slack account in your profile settings.',
       response_type: 'ephemeral',

@@ -1,5 +1,41 @@
 # @bike4mind/services
 
+## 33.8.1
+
+### Patch Changes
+
+- Updated dependencies [[`a84a287`](https://github.com/Bike4Mind/bike4mind/commit/a84a28734b15c1f820f1fcc930bcaa5de049d801)]:
+  - @bike4mind/common@35.8.1
+  - @bike4mind/agents@1.11.2
+  - @bike4mind/auth@1.5.25
+  - @bike4mind/db-core@1.1.13
+  - @bike4mind/fab-pipeline@4.0.15
+  - @bike4mind/llm-adapters@2.15.1
+  - @bike4mind/mcp@2.3.15
+  - @bike4mind/utils@13.4.8
+
+## 33.8.0
+
+### Minor Changes
+
+- [#10371](https://github.com/Bike4Mind/bike4mind/pull/10371) [`b1bb456`](https://github.com/Bike4Mind/bike4mind/commit/b1bb456b4db70c1410f0428f44a72b4c52087c4f) Thanks [@onoya](https://github.com/onoya)! - live status, filters and publish controls on the Artifacts list and detail pages
+
+### Patch Changes
+
+- [#10432](https://github.com/Bike4Mind/bike4mind/pull/10432) [`158dcb6`](https://github.com/Bike4Mind/bike4mind/commit/158dcb62db0e448d78ba9a16585c9c4a846bc500) Thanks [@onoya](https://github.com/onoya)! - report Firecrawl scrape timeouts as timeouts, retry only transient scrape failures (timeouts, 429, 5xx) and cap each scrape at 60s. A self-hosted Firecrawl server must serve the `/v2` endpoints.
+
+- [#10412](https://github.com/Bike4Mind/bike4mind/pull/10412) [`558c5b6`](https://github.com/Bike4Mind/bike4mind/commit/558c5b657db9ec75d7a01f3b49c3b292f43a4b81) Thanks [@michaeljymsgutierrez](https://github.com/michaeljymsgutierrez)! - move Firecrawl to its v2 API and fix error attribution
+
+- Updated dependencies [[`b1bb456`](https://github.com/Bike4Mind/bike4mind/commit/b1bb456b4db70c1410f0428f44a72b4c52087c4f), [`589689b`](https://github.com/Bike4Mind/bike4mind/commit/589689bd37925f32cf811a7cac9a9fee15ec842f)]:
+  - @bike4mind/common@35.8.0
+  - @bike4mind/llm-adapters@2.15.0
+  - @bike4mind/agents@1.11.1
+  - @bike4mind/auth@1.5.24
+  - @bike4mind/db-core@1.1.12
+  - @bike4mind/fab-pipeline@4.0.14
+  - @bike4mind/mcp@2.3.14
+  - @bike4mind/utils@13.4.7
+
 ## 33.7.2
 
 ### Patch Changes

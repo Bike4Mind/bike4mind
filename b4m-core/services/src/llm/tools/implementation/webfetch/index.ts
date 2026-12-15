@@ -7,6 +7,7 @@ import { GetEffectiveApiKeyAdapters, getFirecrawlConfig } from '../../../../apiK
 import { BadGatewayError, CitableSource, ExpectedToolError, UnprocessableEntityError } from '@bike4mind/common';
 import { SdkError } from '@mendable/firecrawl-js';
 import { createFirecrawlApp, type FirecrawlScrapeParams } from './firecrawlApp';
+import { isScrapeTimeoutError } from './scrapeTimeout';
 import { NoExtractableContentError, plainFetchScrape } from './plainFetch';
 import { refuseFetch, resolveAndVetUrl, unsafeFetchUrlReason } from './ssrfGuard';
 import { URL_NOT_IN_CONVERSATION_MESSAGE } from '../../base/urlProvenance';
@@ -381,6 +382,9 @@ export async function firecrawlFetch(
     if (scrapeError instanceof SdkError && scrapeError.status === 403) {
       throw new UnsupportedScrapeTargetError(url, scrapeError);
     }
+    // Ahead of the SCRAPE_* check below: a timeout carries that prefix but is not the site being down,
+    // and the web_fetch tool reports it as a timeout.
+    if (isScrapeTimeoutError(scrapeError)) throw scrapeError;
     if (isUnsupportedFileTypeError(scrapeError)) throw new UnsupportedContentTypeError(scrapeError);
     if (isAllEnginesFailedError(scrapeError) || isScrapeFailureError(scrapeError)) {
       throw new UnreachableScrapeTargetError(scrapeError);
@@ -591,8 +595,13 @@ export const webFetchTool: ToolDefinition = {
         // 400/403/408 + 502/503/504 are expected external failures - return user-friendly message
         // so the agent can continue rather than treating this as a hard failure.
         // firecrawlFetch rethrows Firecrawl's 403 as UnsupportedScrapeTargetError.
-        const firecrawlStatus =
-          error instanceof UnsupportedScrapeTargetError ? 403 : error instanceof SdkError ? error.status : undefined;
+        const firecrawlStatus = isScrapeTimeoutError(error)
+          ? 408
+          : error instanceof UnsupportedScrapeTargetError
+            ? 403
+            : error instanceof SdkError
+              ? error.status
+              : undefined;
         if (firecrawlStatus !== undefined && firecrawlStatus in FIRECRAWL_FAILURE_MESSAGES) {
           const { userMessage, statusLabel } = FIRECRAWL_FAILURE_MESSAGES[firecrawlStatus];
           context.logger.warn('WebFetch expected Firecrawl failure', {

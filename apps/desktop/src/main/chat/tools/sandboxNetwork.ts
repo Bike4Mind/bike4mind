@@ -205,6 +205,8 @@ export type SandboxNetworkAccess = {
    * Asked only for a call that names gh or a GitHub remote, so other calls never run gh to find out.
    */
   githubCredentials?: (writable: readonly string[]) => Promise<boolean>;
+  /** The hosts a call in `project` could reach, for classifying a resolved git remote; null when unreadable. Never throws. */
+  allowedHosts?: (project: string) => Promise<readonly AllowedHost[] | null>;
   /** Drops the cached GitHub login, so the next call reads it again (after a `gh auth` call). */
   forgetGithubLogin?: () => void;
   /**
@@ -263,6 +265,10 @@ export class SandboxNetworkGateway implements SandboxNetworkAccess {
 
   forgetGithubLogin(): void {
     this.github.forget?.();
+  }
+
+  allowedHosts(project: string): Promise<readonly AllowedHost[] | null> {
+    return this.source.effectiveAllowlist(project).catch(() => null);
   }
 
   async githubCredentials(writable: readonly string[]): Promise<boolean> {

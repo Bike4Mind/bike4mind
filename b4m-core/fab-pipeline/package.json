@@ -1,6 +1,6 @@
 {
   "name": "@bike4mind/fab-pipeline",
-  "version": "4.0.13",
+  "version": "4.0.15",
   "publishConfig": {
     "access": "restricted"
   },

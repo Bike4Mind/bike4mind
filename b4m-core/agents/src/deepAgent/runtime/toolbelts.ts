@@ -62,10 +62,6 @@ export const TOOLBELT_PROFILES: Record<string, ToolbeltProfile> = {
       'math_evaluate',
       'wolfram_alpha',
       'generate_jupyter_notebook',
-      'optihashi_formulate',
-      'optihashi_schedule',
-      // optihashi_edit_problem intentionally omitted - it edits the /opti active brief,
-      // absent here, so it would error on missing `currentProblem`.
     ],
     maxIterations: 20,
     maxTotalTokens: 300_000,

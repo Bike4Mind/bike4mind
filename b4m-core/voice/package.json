@@ -1,6 +1,6 @@
 {
   "name": "@bike4mind/voice",
-  "version": "0.12.4",
+  "version": "0.12.6",
   "publishConfig": {
     "access": "restricted"
   },

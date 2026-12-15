@@ -46,6 +46,8 @@ describe('settings-write floor on a command the scan cannot read', () => {
     ['gh pr merge 12', 'pr-merge'],
     ['git clean -fdx', 'git-clean'],
     ['env', 'environment-dump'],
+    ['jq -n env', 'environment-dump'],
+    ["gh api user --jq '$ENV'", 'environment-dump'],
   ])('holds %s behind an unreadable wrapper, however it is padded', async (part, code) => {
     for (const command of [`${'true; '.repeat(4000)}${part}`, `cd x && ${part}`, `echo $(date) && ${part}`]) {
       const verdict = await floor(command);

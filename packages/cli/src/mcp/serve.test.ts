@@ -47,7 +47,6 @@ describe('buildServeStdioServer', () => {
       stderr.push(String(chunk));
       return true;
     });
-    vi.spyOn(B4mApiClient.prototype, 'getSolverCatalog').mockRejectedValue(new Error('offline'));
     vi.spyOn(B4mApiClient.prototype, 'getOwnKeyScopes').mockRejectedValue(new Error('offline'));
     stubCaller({ isAdmin: false });
   });

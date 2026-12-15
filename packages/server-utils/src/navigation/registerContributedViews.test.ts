@@ -7,6 +7,7 @@ import {
   type ContributedWorkspaceSurface,
 } from '@bike4mind/common';
 import { premiumNavigableViews } from '../premium-generated/premiumNavigableViews.generated';
+import { premiumWorkspaceSurfaces } from '../premium-generated/premiumWorkspaceSurfaces.generated';
 
 const { warn } = vi.hoisted(() => ({ warn: vi.fn() }));
 vi.mock('@bike4mind/observability', async importOriginal => ({
@@ -43,8 +44,10 @@ describe('contributed navigation views', () => {
     resetContributedViews();
   });
 
+  // Only meaningful with an overlay hydrated before codegen; CI's open-core checkout generates an
+  // empty list. The workspace shape is pinned in common's viewRegistry.test.ts instead.
   it('no contributed view fails registration', () => {
-    const result = registerContributedViews(premiumNavigableViews);
+    const result = registerContributedViews(premiumNavigableViews, premiumWorkspaceSurfaces);
     expect(result.rejected).toEqual([]);
     expect(result.registered.length + result.duplicates.length).toBe(premiumNavigableViews.length);
   });
