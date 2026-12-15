@@ -1558,7 +1558,7 @@ are left out of this file so that branches adding different routes do not confli
 | `/api/settings` | GET | jwt+key | `admin:*` | GET: `settings:manage` | no | - | 0 |
 | `/api/settings/fetch` | GET | jwt+key | `admin:*`, `me:read` | - | no | - | 3: `contexts/AdminSettingsContext.tsx`, `hooks/data/settings.ts`, `utils/fabFileUtils.tsx` |
 | `/api/settings/logo` | GET | handler | - | - | no | - | 1: `hooks/data/settings.ts` |
-| `/api/settings/serverConfig` | GET | jwt+key | `admin:*`, `ai:chat`, `ai:generate`, `me:read` | - | no | - | 2: `hooks/data/settings.ts`, `utils/composerTurns.ts` |
+| `/api/settings/serverConfig` | GET | jwt+key | `admin:*`, `ai:chat`, `ai:generate`, `me:read` | - | no | - | 1: `hooks/data/settings.ts` |
 | `/api/settings/serverConfigPublic` | GET | handler | - | - | no | - | 0 |
 | `/api/settings/serverStatus` | GET | handler | - | - | no | - | 1: `hooks/data/settings.ts` |
 | `/api/settings/update` | PUT | jwt+key | `admin:*` | PUT: `settings:manage` | no | - | 1: `hooks/data/settings.ts` |
@@ -1867,7 +1867,7 @@ are left out of this file so that branches adding different routes do not confli
 | `/api/v1/briefs/busy-blocks` | GET, PUT | jwt | - | - | yes | - | 0 |
 | `/api/v1/briefs/follow-ups` | POST | jwt | - | - | yes | - | 0 |
 | `/api/v1/briefs/schedule` | GET, PUT | jwt | - | - | yes | - | 0 |
-| `/api/v1/client-config` | GET | jwt+key | `ai:chat`, `ai:generate`, `me:read` | - | yes | - | 1: `hooks/data/clientConfig.ts` |
+| `/api/v1/client-config` | GET | jwt+key | `ai:chat`, `ai:generate`, `me:read` | - | yes | - | 2: `hooks/data/clientConfig.ts`, `utils/composerTurns.ts` |
 | `/api/v1/client-config/public` | GET | handler | - | - | yes | - | 1: `hooks/data/clientConfig.ts` |
 | `/api/v1/completion-runs` | POST | jwt+key | `ai:chat`, `ai:generate` | - | yes | - | 0 |
 | `/api/v1/completion-runs/[runId]/budget` | POST | jwt+key | `ai:chat`, `ai:generate` | - | yes | - | 0 |
