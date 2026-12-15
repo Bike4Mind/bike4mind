@@ -1,4 +1,4 @@
-import { forwardRef, type ReactNode } from 'react';
+import { forwardRef, type AnchorHTMLAttributes, type ComponentType, type RefAttributes } from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import { QaTestWrapper } from '@client/app/components/QaStatus/testTheme';
@@ -9,19 +9,16 @@ vi.mock('@client/app/router', () => ({
   qaRunRoute: { useParams: () => ({ id: 'run-1' }), useSearch: () => search },
 }));
 vi.mock('@client/app/hooks/useDocumentTitle', () => ({ useDocumentTitle: vi.fn() }));
-// Renders the router Link as a plain anchor whose href shows the search it was given.
+// createLink renders a plain anchor whose href shows the search it was given.
 vi.mock('@tanstack/react-router', () => ({
   useNavigate: () => vi.fn(),
-  Link: forwardRef<HTMLAnchorElement, { to: string; search?: Record<string, string>; children: ReactNode }>(
-    ({ to, search: linkSearch, children, ...rest }, ref) => {
-      const query = new URLSearchParams(linkSearch).toString();
-      return (
-        <a ref={ref} href={query ? `${to}?${query}` : to} {...rest}>
-          {children}
-        </a>
-      );
-    }
-  ),
+  createLink: (Component: ComponentType<AnchorHTMLAttributes<HTMLAnchorElement> & RefAttributes<HTMLAnchorElement>>) =>
+    forwardRef<HTMLAnchorElement, { to: string; search?: Record<string, string> } & Record<string, unknown>>(
+      ({ to, search: linkSearch, ...rest }, ref) => {
+        const query = new URLSearchParams(linkSearch).toString();
+        return <Component ref={ref} href={query ? `${to}?${query}` : to} {...rest} />;
+      }
+    ),
 }));
 vi.mock('@client/app/hooks/data/qaStatus', async importOriginal => ({
   ...(await importOriginal<typeof import('@client/app/hooks/data/qaStatus')>()),

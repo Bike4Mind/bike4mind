@@ -1,11 +1,12 @@
 /** Admin QA run detail (`/admin/qa/runs/$id`): suites, metrics, changes since the previous run, tests, report link. */
 import { FC } from 'react';
-import { Alert, Box, CircularProgress, Link, Stack } from '@mui/joy';
-import { Link as RouterLink, useNavigate } from '@tanstack/react-router';
+import { Alert, Box, CircularProgress, Stack } from '@mui/joy';
+import { useNavigate } from '@tanstack/react-router';
 import { useDocumentTitle } from '@client/app/hooks/useDocumentTitle';
 import { qaRunRoute } from '@client/app/router';
 import { useQaRunDetail } from '@client/app/hooks/data/qaStatus';
 import StatusHeader from '@client/app/components/QaStatus/StatusHeader';
+import BackToStatusLink from '@client/app/components/QaStatus/BackToStatusLink';
 import RunDetail from '@client/app/components/QaStatus/RunDetail';
 
 const QaRunPage: FC = () => {
@@ -18,15 +19,7 @@ const QaRunPage: FC = () => {
     <Box>
       <Stack spacing={2}>
         <StatusHeader>
-          <Link
-            component={RouterLink}
-            to="/admin/qa"
-            search={search}
-            level="body-sm"
-            data-testid="qa-back-to-status-link"
-          >
-            Back to status
-          </Link>
+          <BackToStatusLink search={search} />
         </StatusHeader>
         {isLoading && <CircularProgress />}
         {isError && <Alert color="danger">Run not found.</Alert>}
