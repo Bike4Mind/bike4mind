@@ -251,7 +251,11 @@ export class SubjectMatcher {
     );
   }
 
-  /** The person's own lakes as first read, before an erasure clears their creator (`findOrganizationFileIds`). */
+  /**
+   * The person's own lakes as this matcher first read them (`findOrganizationFileIds`). Each instance
+   * snapshots on its first call, so a caller that must see them before an erasure clears their
+   * creator reads this ahead of any write.
+   */
   async createdLakes(): Promise<Parameters<typeof findOrganizationFileIds>[2]> {
     const { userId } = this.subject;
     const { documents } = await this.personalLakes();

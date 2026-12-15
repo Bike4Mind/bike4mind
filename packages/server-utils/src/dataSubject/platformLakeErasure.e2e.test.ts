@@ -170,4 +170,27 @@ describe('erasing a person leaves a platform lake and what belongs to it', () =>
 
     expect(await exists(FabFile, s.unrelated)).toBe(1);
   });
+
+  it("keeps a creator's prefix file the plan listed for deletion, by the executor's own snapshot of the lake", async () => {
+    const s = await seed();
+    const { SubjectErasurePlan } = await import('./subjectErasurePlan');
+    const collections = SubjectErasurePlan.prototype.collections;
+    // The executor snapshots the lake before the plan runs, so moving its creator now blinds only the plan.
+    const spy = vi.spyOn(SubjectErasurePlan.prototype, 'collections').mockImplementation(function (
+      this: InstanceType<typeof SubjectErasurePlan>,
+      checkpoint,
+      sink
+    ) {
+      return DataLakeModel.collection
+        .updateOne({ _id: new mongoose.Types.ObjectId(s.lakeId) }, { $set: { createdByUserId: id() } })
+        .then(() => collections.call(this, checkpoint, sink));
+    });
+    try {
+      await erase(s.creator);
+    } finally {
+      spy.mockRestore();
+    }
+
+    expect(await FabFile.collection.findOne({ _id: s.prefixed })).toMatchObject({ userId: DELETED_USER_ID });
+  });
 });
