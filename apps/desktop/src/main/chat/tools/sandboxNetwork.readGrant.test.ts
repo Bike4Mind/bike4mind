@@ -61,6 +61,7 @@ function makeGateway(): SandboxNetworkGateway {
     startSandboxProxy,
     Date.now,
     credentials,
+    null,
     async () => [...remotes],
     { send, base }
   );
