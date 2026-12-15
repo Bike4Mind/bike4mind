@@ -39,6 +39,7 @@ vi.mock('./commandLaunch', async importOriginal => {
 vi.mock('./sandbox', async importOriginal => ({
   ...(await importOriginal<typeof import('./sandbox')>()),
   sandboxAvailable: () => true,
+  protectedPlacesCreatable: () => false,
 }));
 
 vi.mock('./nixTrust', async importOriginal => {
