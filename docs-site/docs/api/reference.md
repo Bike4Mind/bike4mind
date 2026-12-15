@@ -1,3 +1,7 @@
+---
+description: "Where to find the reference for each API surface, plus the base URL and shared conventions."
+---
+
 # API Reference
 
 The two API surfaces have different references:

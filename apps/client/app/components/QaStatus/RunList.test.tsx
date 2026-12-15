@@ -75,6 +75,11 @@ describe('RunList', () => {
     expect(screen.getByTestId('qa-run-env-down-chip')).toHaveTextContent('env down: 0 of 90 ran');
   });
 
+  it('shows "-" for a backfilled run with no duration, and the duration otherwise', () => {
+    renderList([run({ id: 'a', source: 'slack-backfill', durationMs: 0 }), run({ id: 'b' })]);
+    expect(screen.getAllByTestId('qa-run-duration').map(el => el.textContent)).toEqual(['-', '4m12s']);
+  });
+
   it('shows the trigger, and skipped and not-started counts', () => {
     renderList([
       run({

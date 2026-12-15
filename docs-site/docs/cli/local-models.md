@@ -43,6 +43,54 @@ b4m --ollama-host http://ollama.example.com:11434
 b4m --ollama-host http://user:password@ollama.example.com:11434
 ```
 
+`b4m models` saves the host it reaches with `--ollama-host`; see [Use an Ollama on another machine](./model-commands.md#use-an-ollama-on-another-machine).
+
+---
+
+## Chat without signing in
+
+You do not need a Bike4Mind account to chat with a local model. Start Ollama, pull a model, and open the CLI:
+
+```bash
+ollama serve
+# In another terminal:
+ollama pull qwen3.5
+b4m
+```
+
+When you are signed out and a local model is available, the CLI starts a local session and prints:
+
+```text
+Signed out: chatting with local models only. Run /login to use Bike4Mind cloud models.
+```
+
+The session lists only local models, and `/usage` answers that it needs you to be signed in. Run `/login` to use Bike4Mind cloud models. Finish or stop the current reply with Esc first, or the CLI says `Finish or stop the current reply (Esc) before running /login.` If you cancel the sign-in, you stay in the local session (`Still signed out; chatting with local models. Run /login to try again.`). See [Getting started](./getting-started.md) for the sign-in steps.
+
+If no local model is found, the CLI says why instead (for example `No local model found: Ollama at <host> is not answering (<reason>). Start it (open the Ollama app or run "ollama serve").`) and then starts sign-in.
+
+For a headless prompt, save a local default first:
+
+```bash
+b4m models use qwen3.5
+b4m -p "say hello" </dev/null
+```
+
+A signed-out `b4m -p` uses the model you picked with `b4m models use`. If your default is a cloud model and you saved no local default, it exits with `Not signed in, and the default model <model> is not a local model. Pick a local model with: b4m models use <name>.` rather than choosing a model for you. ACP sessions also use local models while signed out.
+
+---
+
+## Desktop model settings
+
+When you chat with a model on this computer's Ollama (`http://127.0.0.1:11434`), the CLI applies that model's settings from Desktop's Models screen: context size, keep-alive, draft tokens, sampling values, max output and, for models with effort levels, effort. Under Auto, the CLI keeps its own context size and applies only the model's cap. The CLI reads Desktop's `model-settings.json` on every turn and never writes it, but the context size is the one it read at startup, so restart the CLI after changing it.
+
+The CLI finds the file in the same Desktop data folder as the saved model servers: `B4M_DESKTOP_USER_DATA` when set, otherwise `@bike4mind/desktop` or `Bike4Mind` under your operating system's application-data folder. With no file, no settings apply. A file that cannot be read, or has an invalid entry for the model in use, fails that model's turns with a message naming the file, the model and the field.
+
+| Variable                          | Effect                                                                                                                  |
+| --------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| `B4M_DESKTOP_USER_DATA`           | Use this folder as Desktop's data folder                                                                                |
+| `B4M_DESKTOP_MODEL_SETTINGS=path` | Read this file instead; it must exist                                                                                   |
+| `B4M_DESKTOP_MODEL_SETTINGS=off`  | Ignore Desktop's settings (`0`, `false`, `no` and `none` also turn them off)                                            |
+
 ---
 
 ## Running Ollama yourself

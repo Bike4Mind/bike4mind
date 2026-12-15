@@ -1431,6 +1431,8 @@ export const qaStatusRoute = createRoute({
 export const qaRunRoute = createRoute({
   getParentRoute: () => adminLayoutRoute,
   path: '/admin/qa/runs/$id',
+  // Carries the status page's filters so Back to status restores them.
+  validateSearch: parseQaStatusSearch,
   component: () => (
     <RestrictedPage requireAdmin>
       <Box sx={adminPageFrame}>
@@ -1447,6 +1449,8 @@ export const qaRunRoute = createRoute({
 export const qaTestRoute = createRoute({
   getParentRoute: () => adminLayoutRoute,
   path: '/admin/qa/tests/$testKey',
+  // Carries the status page's filters so Back to status restores them.
+  validateSearch: parseQaStatusSearch,
   component: () => (
     <RestrictedPage requireAdmin>
       <Box sx={adminPageFrame}>

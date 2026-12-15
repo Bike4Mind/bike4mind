@@ -8,7 +8,7 @@ const MAX_CONTENT_CHARS = 200000;
 const ARTIFACTS_FORBIDDEN = 'Reading artifacts was refused: the key needs notebooks:read.';
 const ARTIFACT_NOT_FOUND = 'No artifact (or version) with that id is visible to this key. Call list_artifacts for ids.';
 
-const artifactSchema = z.object({
+export const artifactSchema = z.object({
   id: z.string(),
   type: z.string(),
   untrusted_title: z.string(),
@@ -20,7 +20,7 @@ const artifactSchema = z.object({
   updated_at: z.string(),
 });
 
-interface UpstreamArtifact {
+export interface UpstreamArtifact {
   id?: unknown;
   type?: unknown;
   title?: unknown;
@@ -38,7 +38,7 @@ interface UpstreamArtifact {
 
 const strOrNull = (v: unknown) => (typeof v === 'string' ? v : null);
 
-const toArtifact = (a: UpstreamArtifact): z.infer<typeof artifactSchema> => ({
+export const toArtifact = (a: UpstreamArtifact): z.infer<typeof artifactSchema> => ({
   id: String(a.id ?? ''),
   type: String(a.type ?? ''),
   untrusted_title: String(a.title ?? ''),

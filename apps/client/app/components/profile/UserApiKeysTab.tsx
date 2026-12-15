@@ -242,11 +242,20 @@ const MCP_OPT_IN_SCOPES: readonly ApiKeyScopeValue[] = [...FUNCTIONS_SCOPES, Api
 const MCP_SCOPES: readonly ApiKeyScopeValue[] = MCP_API_KEY_SCOPES.filter(
   scope => !MCP_OPT_IN_SCOPES.includes(scope) && !MCP_OPT_IN_API_KEY_SCOPES.includes(scope)
 );
+const MCP_OPT_IN_SCOPE_NAMES: readonly string[] = MCP_OPT_IN_API_KEY_SCOPES;
 const MCP_OPT_IN_LABELS: Record<string, string> = {
   [ApiKeyScope.AI_CHAT]: 'Also use AI chat (chat turns in your notebooks; uses credits)',
   [ApiKeyScope.AI_GENERATE]: 'Also use AI generation (images, video, music and audio; uses credits)',
   [ApiKeyScope.SKILLS_WRITE]:
     "Also read and update your skills, and submit new Skill Market versions. A clean version goes live to the listing's audience at once. The exposure ceiling below limits which skills and listings the key can change or share.",
+  [ApiKeyScope.WRITE_NOTEBOOKS]:
+    'Also create, rename, clone, share and delete your notebooks (one at a time, each delete waiting for your approval), and create, edit and delete your artifacts. The exposure ceiling below limits sharing.',
+  [ApiKeyScope.WRITE_FILES]: 'Also upload, change and delete files in your library',
+  [ApiKeyScope.READ_PROJECTS]: 'Also read your projects, with their members and invites',
+  [ApiKeyScope.WRITE_PROJECTS]:
+    'Also create, change, share and delete your projects. The exposure ceiling below limits sharing.',
+  [ApiKeyScope.DATALAKE_WRITE]:
+    'Also create, change and delete data lakes you can edit and their files, connect and sync GitHub repos and Google Drive folders into them, and manage their research: configure it, start runs (uses credits) and decide proposals',
 };
 
 const isFunctionsOnly = (scopes: ApiKeyScopeValue[]) =>
@@ -519,8 +528,11 @@ function NewKeyModal({ open, onClose, onSuccess }: NewKeyModalProps) {
             <Sheet variant="outlined" sx={{ borderRadius: 'md', px: 1.5, py: 1.25 }} data-testid="api-key-mcp-summary">
               <Typography level="title-sm">MCP</Typography>
               <Typography level="body-sm" sx={{ color: 'text.secondary', mt: 0.5 }}>
-                Holds {formData.scopes.filter(scope => !MCP_OPT_IN_SCOPES.includes(scope)).join(', ')}. Works only on
-                endpoints that name one of its permissions, and expires.
+                Holds{' '}
+                {formData.scopes
+                  .filter(scope => !MCP_OPT_IN_SCOPES.includes(scope) && !MCP_OPT_IN_SCOPE_NAMES.includes(scope))
+                  .join(', ')}
+                . Works only on endpoints that name one of its permissions, and expires.
                 {formData.scopes.includes(ApiKeyScope.READ_NOTEBOOKS) &&
                   ' Searching notebooks with a query spends credits.'}
               </Typography>

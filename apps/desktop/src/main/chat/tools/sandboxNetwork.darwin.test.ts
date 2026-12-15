@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { commandEnv, launchCommand } from './commandLaunch';
-import { sandboxAvailable } from './sandbox';
+import { seatbeltAvailable } from './sandbox';
 import { stopDenialStream } from './sandboxDenials';
 import { SandboxNetworkGateway, type SandboxNetworkReport } from './sandboxNetwork';
 import { startSandboxProxy, type SandboxProxyOptions } from './sandboxProxy';
@@ -64,7 +64,7 @@ async function approveAndRun(command: string): Promise<string> {
   return bashExecute.run({ command, timeout: 30_000 }, context);
 }
 
-describe.skipIf(!sandboxAvailable())('network inside the macOS sandbox through the proxy', () => {
+describe.skipIf(!seatbeltAvailable())('network inside the macOS sandbox through the proxy', () => {
   beforeAll(async () => {
     root = await realpath(await mkdtemp(join(tmpdir(), 'b4m-proxy-darwin-')));
     dataDirectory = await mkdtemp(join(tmpdir(), 'b4m-proxy-darwin-data-'));

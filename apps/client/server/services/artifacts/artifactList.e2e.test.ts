@@ -316,5 +316,48 @@ describe('artifact list - source liveness', () => {
       'legacy-id': false,
       standalone: null,
     });
+    expect(Object.fromEntries(result.artifacts.map(row => [row.id, row.sourceName]))).toEqual({
+      'in-notebook': 'n',
+      'in-deleted-notebook': null,
+      'in-project': 'p',
+      'in-missing-project': null,
+      'legacy-id': null,
+      standalone: null,
+    });
+  });
+  it("names only the sources the caller can open: another user's project or notebook stays unnamed", async () => {
+    const othersSession = new mongoose.Types.ObjectId();
+    const othersProject = new mongoose.Types.ObjectId();
+    const sharedProject = new mongoose.Types.ObjectId();
+    const sharedSession = new mongoose.Types.ObjectId();
+    await Session.collection.insertMany([
+      { _id: othersSession, userId: OTHER, name: 'their notes', deletedAt: null },
+      {
+        _id: sharedSession,
+        userId: OTHER,
+        name: 'shared notes',
+        users: [{ userId: OWNER, permissions: ['read'] }],
+        deletedAt: null,
+      },
+    ]);
+    await Project.collection.insertMany([
+      { _id: othersProject, userId: OTHER, name: 'their project', deletedAt: null },
+      { _id: sharedProject, userId: OTHER, name: 'shared', users: [{ userId: OWNER }], deletedAt: null },
+    ]);
+    await seedArtifacts([
+      seedArtifact('their-notebook', { sessionId: String(othersSession) }),
+      seedArtifact('their-project', { projectId: String(othersProject) }),
+      seedArtifact('member-project', { projectId: String(sharedProject) }),
+      seedArtifact('shared-notebook', { sessionId: String(sharedSession) }),
+    ]);
+
+    const result = await list();
+
+    expect(Object.fromEntries(result.artifacts.map(row => [row.id, [row.sourceExists, row.sourceName]]))).toEqual({
+      'their-notebook': [true, null],
+      'their-project': [true, null],
+      'member-project': [true, 'shared'],
+      'shared-notebook': [true, 'shared notes'],
+    });
   });
 });

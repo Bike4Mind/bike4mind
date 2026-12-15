@@ -14,7 +14,11 @@ import {
 import type { ChatModelOption } from '@shared/chat';
 import type { CompletionRequest } from './completions';
 import { foldUsage, type CompletionStreamEvent } from './streamEvents';
-import { evaluationAdmissionRefusalOf, type EvaluationAdmissionError } from './evaluationAdmission';
+import {
+  evaluationAdmissionRefusalOf,
+  type EvaluationAdmissionError,
+  type EvaluationBudgetExhaustedError,
+} from './evaluationAdmission';
 
 export const EVALUATION_LIMITS = Object.freeze({
   usd: 150,
@@ -71,6 +75,8 @@ export class EvaluationBudget {
   private transportPaused = false;
   /** Set once the server refuses admission; the runners stop on it instead of dispatching more cells. */
   admissionRefusal: EvaluationAdmissionError | null = null;
+  /** Set once the server refuses a completion for lack of budget; the runners stop on it too. */
+  budgetExhaustion: EvaluationBudgetExhaustedError | null = null;
   allowWorker = false;
   allowWrites = false;
   /** The only folder an evaluation may write to; null refuses every write. */
@@ -243,8 +249,15 @@ export class EvaluationBudget {
     this.transportPaused = true;
   }
 
+  refuseBudget(exhausted: EvaluationBudgetExhaustedError): void {
+    this.budgetRefusals++;
+    this.budgetExhaustion ??= exhausted;
+    this.transportPaused = true;
+  }
+
   assertTransportOpen(): void {
     if (this.admissionRefusal) throw this.admissionRefusal;
+    if (this.budgetExhaustion) throw this.budgetExhaustion;
     if (this.closing || this.transportPaused) throw new Error('Evaluation transport is stopped.');
   }
 
@@ -564,17 +577,22 @@ export class EvaluationBudget {
   sessionAttempts() {
     return this.db
       .prepare(
-        `SELECT a.model, a.status, a.usage, a.provider_usd AS providerUsd, a.platform_credits AS credits, m.value AS measurement FROM attempts a LEFT JOIN measurements m ON m.id=a.id WHERE a.${CURRENT_RUN} ORDER BY a.rowid`
+        `SELECT a.model, a.status, a.usage, a.provider_usd AS providerUsd, a.platform_credits AS credits, m.value AS measurement, r.value AS receipt FROM attempts a LEFT JOIN measurements m ON m.id=a.id LEFT JOIN receipts r ON r.id=a.id WHERE a.${CURRENT_RUN} ORDER BY a.rowid`
       )
       .all()
-      .map(({ measurement, usage, ...row }) => {
+      .map(({ measurement, usage, receipt, ...row }) => {
         const measured = typeof measurement === 'string' ? (JSON.parse(measurement) as Record<string, unknown>) : {};
+        const settled = typeof receipt === 'string' ? receiptSchema.parse(JSON.parse(receipt)) : undefined;
         return {
           model: String(row.model),
           status: String(row.status),
-          usage: typeof usage === 'string' ? (JSON.parse(usage) as Record<string, number | undefined>) : null,
+          usage:
+            receiptUsage(settled) ??
+            (typeof usage === 'string' ? (JSON.parse(usage) as Record<string, number | undefined>) : null),
           providerUsd: row.providerUsd === null ? null : Number(row.providerUsd),
           credits: row.credits === null ? null : Number(row.credits),
+          /** The server refused it before any provider call, so it has no usage and no charge. */
+          rejectedBeforeDispatch: settled?.status === 'rejected-before-dispatch',
           stage: typeof measured.stage === 'string' ? measured.stage : null,
           sessionId: typeof measured.sessionId === 'string' ? measured.sessionId : null,
           reasoningEffort: typeof measured.reasoningEffort === 'string' ? measured.reasoningEffort : null,
@@ -587,6 +605,29 @@ export class EvaluationBudget {
     this.closing = true;
     if (!this.active) this.db.close();
   }
+}
+
+/**
+ * A settled receipt's provider-reported usage, in the stream's shape (inputTokens excludes cached input),
+ * so an attempt whose stream carried no usage still records what the provider billed.
+ */
+function receiptUsage(receipt: z.infer<typeof receiptSchema> | undefined): Record<string, number | undefined> | null {
+  if (
+    receipt?.status !== 'complete' ||
+    receipt.provenance !== 'provider-reported-usage/catalog-rates' ||
+    receipt.inputTokens === undefined ||
+    receipt.outputTokens === undefined
+  )
+    return null;
+  const cacheRead = receipt.cacheReadTokens ?? 0;
+  const cacheWrite = (receipt.cacheWrite5mTokens ?? 0) + (receipt.cacheWrite1hTokens ?? 0);
+  return {
+    inputTokens: receipt.inputTokens - cacheRead - cacheWrite,
+    outputTokens: receipt.outputTokens,
+    cacheReadInputTokens: cacheRead,
+    cacheCreationInputTokens: cacheWrite,
+    reasoningTokens: receipt.reasoningTokens,
+  };
 }
 
 export function filterEvaluationTools<T extends { toolSchema: { name: string } }>(tools: T[]): T[] {

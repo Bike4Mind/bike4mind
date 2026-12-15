@@ -314,16 +314,27 @@ export const MCP_API_KEY_SCOPES: readonly ApiKeyScope[] = [
   ApiKeyScope.AI_CHAT,
   ApiKeyScope.AI_GENERATE,
   ApiKeyScope.SKILLS_WRITE,
+  ApiKeyScope.WRITE_NOTEBOOKS,
+  ApiKeyScope.WRITE_FILES,
+  ApiKeyScope.READ_PROJECTS,
+  ApiKeyScope.WRITE_PROJECTS,
+  ApiKeyScope.DATALAKE_WRITE,
 ];
 
 /**
  * MCP scopes the mint form leaves unchecked, and a connector grant leaves out, until the minter opts in: `ai:*`
- * spends credits and `skills:write` submits Skill Market versions that other people see.
+ * spends credits, `skills:write` submits Skill Market versions that other people see, and the rest serve the MCP
+ * server's opt-in toolsets (b4m-core/mcp-server/src/toolsets.ts), which change or reveal more of the account.
  */
 export const MCP_OPT_IN_API_KEY_SCOPES: readonly ApiKeyScope[] = [
   ApiKeyScope.AI_CHAT,
   ApiKeyScope.AI_GENERATE,
   ApiKeyScope.SKILLS_WRITE,
+  ApiKeyScope.WRITE_NOTEBOOKS,
+  ApiKeyScope.WRITE_FILES,
+  ApiKeyScope.READ_PROJECTS,
+  ApiKeyScope.WRITE_PROJECTS,
+  ApiKeyScope.DATALAKE_WRITE,
 ];
 
 /** Scopes an MCP key must never hold. Documents intent and is asserted disjoint from {@link MCP_API_KEY_SCOPES}. */

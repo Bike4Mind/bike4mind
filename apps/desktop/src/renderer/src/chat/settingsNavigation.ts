@@ -110,7 +110,7 @@ export const SETTING_KEYWORDS: Record<SettingId, string> = {
   'curated-list': 'refresh catalog curated models list',
   'model-servers': 'ollama llama local llm credentials server endpoint',
   connections: 'ssh remote host machine server install sign in devbox connect',
-  'shell-sandbox': 'sandbox seatbelt contain isolate shell commands bash network approve for me',
+  'shell-sandbox': 'sandbox seatbelt bubblewrap contain isolate shell commands bash network approve for me',
   'sandbox-network': 'sandbox proxy allowlist hosts domains git npm registry network allow',
   permissions: 'allow deny approve rules access',
   'local-history': 'offline history search device local storage',

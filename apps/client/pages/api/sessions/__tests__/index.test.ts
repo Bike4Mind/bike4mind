@@ -177,6 +177,26 @@ describe('/api/sessions API-key scopes', () => {
     expect(mockPurgeMedia.mock.invocationCallOrder[0]).toBeGreaterThan(mockDeleteMany.mock.invocationCallOrder[0]);
   });
 
+  it('refuses DELETE to a notebooks:write key with an exposure ceiling, which deletes one at a time', async () => {
+    mockValidate.mockResolvedValue({
+      isValid: true,
+      keyId: 'k1',
+      userId: 'user-1',
+      scopes: [ApiKeyScope.WRITE_NOTEBOOKS],
+      exposureCeiling: 'private',
+      rateLimit: { requestsPerMinute: 60, requestsPerDay: 1000 },
+      createdAt: LEGACY_CREATED_AT,
+    });
+    const { req, res } = fire('DELETE');
+    await handler(req, res);
+
+    expect(res._getStatusCode()).toBe(403);
+    expect(JSON.stringify(res._getData())).toContain('one at a time');
+    expect(mockFind).not.toHaveBeenCalled();
+    expect(mockDeleteMany).not.toHaveBeenCalled();
+    expect(mockUnpublish).not.toHaveBeenCalled();
+  });
+
   it('still serves the notebook list to a notebooks:read key', async () => {
     keyWithScopes([ApiKeyScope.READ_NOTEBOOKS]);
     const { req, res } = fire('GET');

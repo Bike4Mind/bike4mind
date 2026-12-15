@@ -32,6 +32,11 @@ const orchestrationConfigSchema = z.strictObject({
     .max(2)
     .default(['cold', 'warm']),
   repeats: z.number().int().min(1).max(5).default(1),
+  // Omitted runs every suite task; a subset keeps a single-arm run inside the server's per-run token cap.
+  tasks: z
+    .array(z.enum(ORCHESTRATION_SUITE_V1.tasks.map(task => task.id) as [string, ...string[]]))
+    .min(1)
+    .optional(),
   spendCapUsd: z.number().positive().max(EVALUATION_LIMITS.usd),
   maxWorkers: z.number().int().min(1).max(ORCHESTRATION_MAX_WORKERS).default(2),
   maxEscalationsPerTask: z.number().int().min(0).max(2).default(1),
@@ -65,8 +70,9 @@ export const evaluationConfigSchema = z
     config =>
       !config.orchestration ||
       (new Set(config.orchestration.orchestrationArms).size === config.orchestration.orchestrationArms.length &&
-        new Set(config.orchestration.temperatures).size === config.orchestration.temperatures.length),
-    { message: 'Arms and temperatures must not repeat.', path: ['orchestration'] }
+        new Set(config.orchestration.temperatures).size === config.orchestration.temperatures.length &&
+        new Set(config.orchestration.tasks).size === (config.orchestration.tasks?.length ?? 0)),
+    { message: 'Arms, temperatures and tasks must not repeat.', path: ['orchestration'] }
   )
   // Every cell gets an equal share of the request cap (orchestrationEvaluation/runner.ts), so it needs at least one.
   .refine(
@@ -75,7 +81,7 @@ export const evaluationConfigSchema = z
       config.orchestration.orchestrationArms.length *
         config.orchestration.temperatures.length *
         config.orchestration.repeats *
-        ORCHESTRATION_SUITE_V1.tasks.length <=
+        (config.orchestration.tasks?.length ?? ORCHESTRATION_SUITE_V1.tasks.length) <=
         EVALUATION_LIMITS.requests,
     { message: 'The run has more cells than the request cap allows; lower the repeats.', path: ['orchestration'] }
   );

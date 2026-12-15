@@ -14,6 +14,7 @@ const scanned = vi.hoisted(() => ({ ungranted: [] as string[], unreadable: false
 vi.mock('./sandbox', async importOriginal => ({
   ...(await importOriginal<typeof import('./sandbox')>()),
   sandboxAvailable: () => true,
+  protectedPlacesCreatable: () => false,
 }));
 vi.mock('node:path', async importOriginal => {
   const { win32 } = await importOriginal<typeof import('node:path')>();

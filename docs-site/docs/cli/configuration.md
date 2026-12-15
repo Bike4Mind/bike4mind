@@ -32,26 +32,30 @@ cat ~/.bike4mind/config.json
 
 ### Example Configuration
 
+A trimmed example. The CLI writes and validates this file; prefer `/config` and the slash commands over editing it by hand.
+
 ```json
 {
-  "apiUrl": "https://app.bike4mind.com",
-  "accessToken": "eyJ...",
-  "refreshToken": "eyJ...",
-  "user": {
-    "email": "john@example.com",
-    "userId": "usr_abc123"
+  "version": "<cli-version>",
+  "userId": "<user-id>",
+  "defaultModel": "<model-id>",
+  "auth": {
+    "accessToken": "<access-token>",
+    "refreshToken": "<refresh-token>",
+    "expiresAt": "2026-01-01T00:00:00.000Z",
+    "userId": "<user-id>"
   },
-  "trustedTools": ["bash_execute", "web_search"],
-  "toolApiKeys": {
-    "serper": "your-serper-api-key",
-    "openweather": "your-openweather-api-key"
+  "apiConfig": {
+    "customUrl": "https://app.example.com",
+    "endpointChosen": true
   },
+  "trustedTools": ["bash_execute"],
   "mcpServers": [
     {
       "name": "github",
       "enabled": true,
       "env": {
-        "GITHUB_ACCESS_TOKEN": "ghp_..."
+        "GITHUB_ACCESS_TOKEN": "<your-token>"
       }
     }
   ]
@@ -62,58 +66,97 @@ cat ~/.bike4mind/config.json
 
 ## Authentication
 
-### OAuth Tokens
+### Sign in
 
-Automatically managed after running `/login`:
+You sign in with the `/login` command inside a `b4m` session. There is no `b4m login` subcommand.
 
-**Fields:**
-- `accessToken` - Short-lived access token (used for API requests)
-- `refreshToken` - Long-lived refresh token (used to get new access tokens)
-- `user.email` - Your email address
-- `user.userId` - Your user ID
+If you start `b4m` signed out and no local model is available, the CLI starts sign-in for you and prints `Welcome to B4M CLI! Sign in to use Bike4Mind cloud models.` If a local model is available, it starts a local session instead and prints `Signed out: chatting with local models only. Run /login to use Bike4Mind cloud models.`
 
-**Token Lifecycle:**
-- Access tokens expire after 90 days
-- Refresh tokens expire after 1 year
-- CLI automatically refreshes expired access tokens
-- If refresh fails, you'll be prompted to `/login` again
+Sign-in uses the OAuth device flow:
 
-### Custom API Endpoint
+1. The CLI shows a `Device Authorization` box with a sign-in link and a code. When the link is on the server you configured (https, or http on localhost), the CLI opens your browser and shows `Opening browser automatically... If it doesn't open, visit this link:`.
+2. Press `c` to copy the link, or open the address shown after `Or open` and type the code.
+3. In the browser, check that the page shows the same code and click **Approve Device**.
+4. The CLI prints `Successfully authenticated!` and `Logged in as <account> on <host>`.
 
-For self-hosted instances:
+While it waits, the box shows `Waiting for user authorization...` and how many minutes the code stays valid. Press Esc to cancel. You cannot run `/login` while a reply is running; the CLI prints `Finish or stop the current reply (Esc) before running /login.`
 
-```bash
-# Set custom endpoint
-/set-api https://b4m.yourcompany.com
+### Tokens
 
-# Reset to default
-/reset-api
-```
+The CLI saves the tokens under `auth` in `~/.bike4mind/config.json` (`accessToken`, `refreshToken`, `expiresAt`, `userId`) and keeps the file at mode `0600`.
 
-**Manual configuration:**
-
-```json
-{
-  "apiUrl": "https://b4m.yourcompany.com"
-}
-```
+- `/whoami` shows the signed-in user.
+- `/logout` clears the sign-in and prints `Successfully logged out`.
+- At startup, an expired access token is refreshed. If the server rejects the refresh, run `/login` again. If the refresh cannot finish (for example, no network), the CLI keeps the tokens and tries again next run.
 
 ---
 
+## Choose a backend
+
+The CLI talks to one Bike4Mind server at a time: the hosted service, a local dev server, or your own instance.
+
+### How the CLI picks a server
+
+The CLI resolves the server in this order:
+
+1. A custom URL you set with `--api-url`, `--dev` or `/set-api`.
+2. The default service built into the package when it was published.
+3. When you run the CLI from source (no built `dist/`), the local dev server `http://localhost:3000`.
+4. Otherwise, no server. The CLI asks you to pick one before you sign in.
+
+On a fresh install of a package that has a built-in default, the CLI also asks once, with the question `Where should b4m connect?` and three choices: `Hosted (<host>)`, `Local dev server (http://localhost:3000)` and `Custom / self-hosted URL...`. Any choice you make, with the picker or a flag or command below, is remembered in `~/.bike4mind/config.json`.
+
+The startup banner shows the server as `API Environment: <name> (<url>)`. The name is `Production` for the built-in default, `Local Dev` for a localhost URL, `Self-Hosted` for any other custom URL, and `Unconfigured` when there is none. Run `/api-info` inside a session to see it again.
+
+### Switch servers
+
+| Action | Command |
+|--------|---------|
+| Built-in default service | `b4m --prod` |
+| Local dev server (`http://localhost:3000`) | `b4m --dev` (also `--local`) |
+| Any other server | `b4m --api-url <url>`, or `/set-api <url>` in a session |
+| Back to the default | `b4m --reset-api`, or `/reset-api` in a session |
+| Show the current server | `/api-info` |
+
+A bare `b4m` reopens the server you last chose.
+
+- `--dev` and `--prod` keep a saved sign-in for each server, so switching back does not ask you to sign in again. On a server you have not used yet, the CLI prints `Not logged in here yet` and you run `/login`.
+- `--api-url` and `--reset-api` clear the current sign-in, print what they did, and exit. Run `b4m` again and sign in.
+- `/set-api` and `/reset-api` also clear the current sign-in. Restart the CLI, then run `/login`.
+
+The URL must start with `http://` or `https://`; the CLI trims spaces and trailing slashes.
+
+### Use your self-hosted instance
+
+The open core serves sign-in and chat itself, so `b4m` works against a self-hosted instance. With the default self-host stack, the app listens on port 3000:
+
+```bash
+b4m --api-url http://localhost:3000
+b4m
+```
+
+Then run `/login`. The default stack catches outgoing mail, including sign-in codes, in Mailpit at `http://localhost:8025`. If you changed the app's host port, use that port in the URL. See [Self-hosting](../self-host/index.md) to set up the stack.
+
+### Use any other deployment
+
+`--api-url` accepts any reachable Bike4Mind URL:
+
+```bash
+b4m --api-url https://app.example.com
+b4m --reset-api      # back to the built-in default
+```
+
 ## Tool API Keys
 
-**Good news:** B4M CLI's server-side tools (`weather_info`, `web_search`) use B4M's company API keys. No configuration needed!
+You do not configure API keys for the built-in tools. `weather_info`, `web_search` and `web_fetch` run on the Bike4Mind server, and the CLI offers them only while you are signed in.
 
 ### Server-Side Tools (No Keys Required)
 
-These tools run on B4M servers with company API keys:
-
-| Tool | Description | Key Required |
-|------|-------------|--------------|
-| `weather_info` | Get current weather | ❌ No (uses B4M keys) |
-| `web_search` | Search the web | ❌ No (uses B4M keys) |
-
-**You don't need to configure API keys for these tools.**
+| Tool | Description |
+|------|-------------|
+| `weather_info` | Get current weather |
+| `web_search` | Search the web |
+| `web_fetch` | Fetch a web page |
 
 ### Local Tools (No Keys Required)
 
@@ -489,42 +532,24 @@ rm ~/.bike4mind/config.json
 
 ## Environment Variables
 
-B4M CLI respects these environment variables:
+| Variable | Purpose |
+|----------|---------|
+| `B4M_VERBOSE` | Set to `1` to show debug logs in the console, like `--verbose`. |
+| `B4M_OLLAMA_HOST` | An Ollama server for `b4m models` and the MCP model tools. `--ollama-host` sets it for one run. |
+| `B4M_API_URL`, `B4M_API_KEY` | Server URL and API key for `b4m mcp serve`. See [Serve Bike4Mind as an MCP server](./mcp-server.md#authentication-and-endpoint). |
 
-| Variable | Purpose | Example |
-|----------|---------|---------|
-| `B4M_API_URL` | Override default API endpoint | `https://b4m.company.com` |
-| `B4M_VERBOSE` | Enable verbose logging | `1` or `true` |
-| `OPENWEATHER_API_KEY` | OpenWeather API key | `abc123...` |
-| `SERPER_API_KEY` | Serper API key | `xyz789...` |
-| `NO_COLOR` | Disable colored output | `1` |
-
-**Set environment variables:**
-
-```bash
-# Temporary (current session)
-export B4M_VERBOSE=1
-b4m
-
-# Permanent (add to ~/.bashrc or ~/.zshrc)
-echo 'export B4M_VERBOSE=1' >> ~/.zshrc
-```
+The interactive session reads its server from the config file, not from `B4M_API_URL`.
 
 ---
 
 ## Configuration Precedence
 
-When multiple configuration sources exist, this is the precedence (highest to lowest):
+Settings come from these layers, highest first:
 
-1. **Command-line flags** (e.g., `--verbose`)
-2. **Environment variables** (e.g., `B4M_API_URL`)
-3. **Config file** (`~/.bike4mind/config.json`)
-4. **Built-in defaults**
-
-**Example:**
-- Config file has `apiUrl: "https://example.com"`
-- Environment has `B4M_API_URL=https://custom.com`
-- Result: CLI uses `https://custom.com` (env overrides config)
+1. Command-line flags for this run (for example `--verbose` or `--add-dir`).
+2. Project configuration in `.bike4mind/config.json`, then `.bike4mind/local.json` (skip both with `--no-project-config`). Project files can set the default model and preferences, but they can only tighten security settings such as the sandbox and disabled tools.
+3. Your global configuration in `~/.bike4mind/config.json`.
+4. Built-in defaults.
 
 ---
 

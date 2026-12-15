@@ -15,6 +15,13 @@ import { generateTools } from './toolsets/generate';
 import { liveArtifactPrompts, liveArtifactResources, liveArtifactTools } from './toolsets/liveArtifacts';
 import { notebookPrompts, notebookResources, notebookTools } from './toolsets/notebooks';
 import { skillTools } from './toolsets/skills';
+import { artifactWriteTools } from './toolsets/artifactsWrite';
+import { createTools } from './toolsets/create';
+import { fileTools } from './toolsets/files';
+import { functionTools } from './toolsets/functions';
+import { notebookAdminTools } from './toolsets/notebookAdmin';
+import { projectTools } from './toolsets/projects';
+import { researchTools } from './toolsets/research';
 
 /** Every tool the package ships. Add a toolset's tools here. */
 export const ALL_TOOLS: readonly Tool[] = [
@@ -27,6 +34,13 @@ export const ALL_TOOLS: readonly Tool[] = [
   ...liveArtifactTools,
   ...notebookTools,
   ...skillTools,
+  ...artifactWriteTools,
+  ...createTools,
+  ...fileTools,
+  ...functionTools,
+  ...notebookAdminTools,
+  ...projectTools,
+  ...researchTools,
 ];
 export const ALL_RESOURCES: readonly Resource[] = [...liveArtifactResources, ...notebookResources];
 export const ALL_PROMPTS: readonly Prompt[] = [...liveArtifactPrompts, ...notebookPrompts];
@@ -35,6 +49,7 @@ interface Gated {
   name: string;
   toolset: ToolsetId;
   scope: string | null;
+  alsoScopes?: readonly string[];
   stdioAlternateScopes?: readonly string[];
   hosted?: false;
 }
@@ -45,7 +60,11 @@ export type GateContext = Pick<ToolContext, 'toolsets' | 'scopes'> & { kind?: To
 /** What `ctx` may see: transport, toolset, then scope, sorted by name. Pure, so listing is deterministic. */
 export function selectGated<T extends Gated>(ctx: GateContext, items: readonly T[]): T[] {
   const scopes = ctx.scopes;
-  const accepted = (t: T) => [t.scope, ...(ctx.kind === 'stdio' ? (t.stdioAlternateScopes ?? []) : [])];
+  const accepted = (tool: T) => [
+    tool.scope,
+    ...(tool.alsoScopes ?? []),
+    ...(ctx.kind === 'stdio' ? (tool.stdioAlternateScopes ?? []) : []),
+  ];
   return items
     .filter(t => t.hosted !== false || ctx.kind === 'stdio')
     .filter(t => ctx.toolsets.has(t.toolset))

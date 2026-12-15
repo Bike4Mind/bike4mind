@@ -348,6 +348,42 @@ describe('POST /api/artifacts API key scope posture', () => {
   });
 });
 
+describe('POST /api/artifacts exposure ceiling', () => {
+  const postAs = (body: Record<string, unknown>, exposureCeiling?: 'private' | 'organization' | 'public') => {
+    const { req, res } = invokePost({ type: 'html', title: 'Page', content: '<html></html>', ...body });
+    Object.assign(req, { apiKeyInfo: { scopes: ['notebooks:write'], ...(exposureCeiling && { exposureCeiling }) } });
+    return Promise.resolve(mockRefs.postHandler!(req, res));
+  };
+
+  beforeEach(() => {
+    mockRefs.createArgs = undefined;
+    mockRefs.settings = { EnableArtifacts: true, EnableArtifactsDefault: true };
+  });
+
+  it.each([
+    [{ visibility: 'public' }, 'public'],
+    [{ permissions: { isPublic: true } }, 'public'],
+    [{ visibility: 'organization' }, 'organization'],
+    [{ permissions: { canRead: ['someone-else'] } }, 'organization'],
+  ])('refuses %j from a private-ceiling key and creates nothing', async (body, audience) => {
+    await expect(postAs(body, 'private')).rejects.toMatchObject({
+      statusCode: 403,
+      additionalInfo: { errorCode: 'exposure_ceiling_exceeded', exposure_ceiling: 'private', audience },
+    });
+    expect(mockRefs.createArgs).toBeUndefined();
+  });
+
+  it('creates a private artifact for a private-ceiling key', async () => {
+    await postAs({ permissions: { canRead: ['user-1'] } }, 'private');
+    expect(mockRefs.createArgs).toBeDefined();
+  });
+
+  it.each([[undefined], ['public' as const]])('creates a public artifact for a key with ceiling %s', async ceiling => {
+    await postAs({ visibility: 'public' }, ceiling);
+    expect(mockRefs.createArgs).toBeDefined();
+  });
+});
+
 describe('POST /api/artifacts duplicate id', () => {
   const duplicateKeyError = Object.assign(new Error('E11000 duplicate key'), { code: 11000 });
   const body = { id: 'artifact_html_page_1_0', type: 'html', title: 'Page', content: '<html></html>' };

@@ -702,8 +702,9 @@ export const DATA_LAKES: DataLakeConfig[] = [
     // OR-semantics: keep the legacy `Opti` tag AND add the entitlement, so
     // existing Opti-tagged users retain access while tag-less holders of
     // the entitlement below (domain-based entitlement grants, future subscribers) also match.
+    // The key is product-neutral; a premium overlay grants it through an implied-entitlement row.
     requiredUserTag: 'Opti',
-    requiredEntitlement: 'optihashi:pro',
+    requiredEntitlement: 'opti-knowledge:read',
     fileTagPrefix: 'opti:',
     datalakeTag: 'datalake:opti-knowledge',
   },

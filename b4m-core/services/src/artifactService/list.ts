@@ -15,7 +15,8 @@ import { z } from 'zod';
 import { identifierFilter } from './identifierFilter';
 
 const listArtifactsSchema = z.object({
-  type: z.string().optional(),
+  /** One type, or any of several (the library's "Code" chip is code + python). */
+  type: z.union([z.string(), z.array(z.string()).min(1)]).optional(),
   status: z.enum(['draft', 'review', 'published', 'archived']).optional(),
   visibility: z.enum(['private', 'project', 'organization', 'public']).optional(),
   projectId: z.string().optional(),
@@ -27,8 +28,8 @@ const listArtifactsSchema = z.object({
   search: z.string().optional(),
   /** Live / not published, read from the published pages, not from `status` or `visibility` above. */
   liveStatus: ArtifactLiveStatusFilterSchema.optional(),
-  /** Only artifacts with a live page at this access level. */
-  access: ArtifactAccessLevelSchema.optional(),
+  /** Only artifacts with a live page at this access level, or at any of these levels. */
+  access: z.union([ArtifactAccessLevelSchema, z.array(ArtifactAccessLevelSchema).min(1)]).optional(),
   /** Also return the filter-chip counts. Off by default: they cost extra queries over the whole library. */
   facets: z.boolean().prefault(false),
   limit: z.number().min(1).max(100).prefault(20),
@@ -51,10 +52,13 @@ export type ArtifactLiveStateReader = {
   findLiveStates(ownerId: string, artifactIds: string[]): Promise<Map<string, ArtifactLiveState>>;
 };
 
-/** Reports which notebooks / projects still exist. Each method is a single query. */
+/**
+ * The notebooks / projects that still exist, keyed by id; a missing one is absent. The value is the
+ * name, or null when `userId` cannot open that source, so its name is not disclosed. Each method is a single query.
+ */
 export type ArtifactSourceReader = {
-  findExistingSessionIds(ids: string[]): Promise<Set<string>>;
-  findExistingProjectIds(ids: string[]): Promise<Set<string>>;
+  findSessionNames(userId: string, ids: string[]): Promise<Map<string, string | null>>;
+  findProjectNames(userId: string, ids: string[]): Promise<Map<string, string | null>>;
 };
 
 interface ListArtifactsAdapters {
@@ -116,7 +120,7 @@ function buildBaseFilter(userId: string, params: z.output<typeof listArtifactsSc
     params;
   const filter: Record<string, unknown> = { userId };
 
-  if (type) filter.type = type;
+  if (type) filter.type = Array.isArray(type) ? { $in: type } : type;
   if (status) filter.status = status;
   if (visibility) filter.visibility = visibility;
   if (projectId) filter.projectId = projectId;
@@ -139,9 +143,10 @@ function applyLiveFilter(
   baseFilter: Record<string, unknown>,
   livePublications: ArtifactLivePublication[],
   liveStatus: z.output<typeof listArtifactsSchema>['liveStatus'],
-  access: ArtifactAccessLevel | undefined
+  access: ArtifactAccessLevel | ArtifactAccessLevel[] | undefined
 ): Record<string, unknown> {
   if (liveStatus === undefined && access === undefined) return baseFilter;
+  const accessLevels = access === undefined ? undefined : new Set(Array.isArray(access) ? access : [access]);
 
   if (liveStatus === 'notPublished') {
     // An access level only exists on a live page, so "not published at access X" matches nothing.
@@ -149,7 +154,7 @@ function applyLiveFilter(
     return { ...baseFilter, id: { $nin: uniqueArtifactIds(livePublications) } };
   }
 
-  const matching = access === undefined ? livePublications : livePublications.filter(p => p.access === access);
+  const matching = accessLevels ? livePublications.filter(p => accessLevels.has(p.access)) : livePublications;
   return { ...baseFilter, id: { $in: uniqueArtifactIds(matching) } };
 }
 
@@ -198,19 +203,27 @@ async function attachRowState(
       userId,
       artifacts.map(a => a.id)
     ),
-    sessionIds.length > 0 ? sources.findExistingSessionIds(sessionIds) : Promise.resolve(new Set<string>()),
-    projectIds.length > 0 ? sources.findExistingProjectIds(projectIds) : Promise.resolve(new Set<string>()),
+    sessionIds.length > 0
+      ? sources.findSessionNames(userId, sessionIds)
+      : Promise.resolve(new Map<string, string | null>()),
+    projectIds.length > 0
+      ? sources.findProjectNames(userId, projectIds)
+      : Promise.resolve(new Map<string, string | null>()),
   ]);
 
-  return artifacts.map(artifact => ({
-    ...artifact,
-    live: liveStates.get(artifact.id) ?? null,
-    sourceExists: artifact.sessionId
-      ? existingSessions.has(artifact.sessionId)
+  return artifacts.map(artifact => {
+    const [names, sourceId] = artifact.sessionId
+      ? [existingSessions, artifact.sessionId]
       : artifact.projectId
-        ? existingProjects.has(artifact.projectId)
-        : null,
-  }));
+        ? [existingProjects, artifact.projectId]
+        : [null, null];
+    return {
+      ...artifact,
+      live: liveStates.get(artifact.id) ?? null,
+      sourceExists: names && sourceId ? names.has(sourceId) : null,
+      sourceName: names && sourceId ? (names.get(sourceId) ?? null) : null,
+    };
+  });
 }
 
 function uniqueArtifactIds(publications: ArtifactLivePublication[]): string[] {

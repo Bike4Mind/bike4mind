@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { launchCommand } from './commandLaunch';
-import { buildProfile, buildProtectedOnlyProfile, registerProtectedWrite, sandboxAvailable } from './sandbox';
+import { buildProfile, buildProtectedOnlyProfile, registerProtectedWrite, seatbeltAvailable } from './sandbox';
 
 describe('registerProtectedWrite', () => {
   const store = '/Users/test/Library/Application Support/b4m/sandbox-network.json';
@@ -25,7 +25,7 @@ describe('registerProtectedWrite', () => {
   });
 });
 
-describe.skipIf(!sandboxAvailable())('a guarded command with the store file registered', () => {
+describe.skipIf(!seatbeltAvailable())('a guarded command with the store file registered', () => {
   const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'b4m-store-')));
   const project = join(scratch, 'project');
   const store = join(scratch, 'config', 'sandbox-network.json');

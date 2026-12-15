@@ -1705,8 +1705,8 @@ importers:
         specifier: ^1.0.67
         version: 1.0.67
       '@mendable/firecrawl-js':
-        specifier: ^1.29.3
-        version: 1.29.3
+        specifier: ^4.60.0
+        version: 4.60.0
       axios:
         specifier: 1.20.0
         version: 1.20.0
@@ -2040,8 +2040,8 @@ importers:
         specifier: ^1.0.67
         version: 1.0.67
       '@mendable/firecrawl-js':
-        specifier: ^1.29.3
-        version: 1.29.3
+        specifier: ^4.60.0
+        version: 4.60.0
       '@modelcontextprotocol/sdk':
         specifier: 1.32.1
         version: 1.32.1(zod@4.6.6)
@@ -4792,9 +4792,9 @@ packages:
       '@types/react': '>=16'
       react: '>=16'
 
-  '@mendable/firecrawl-js@1.29.3':
-    resolution: {integrity: sha512-+uvDktesJmVtiwxMtimq+3f5bKlsan4T7TokxOI7DbxFkApwrRNss5GYEXbInveMTz8LpGth/9Ch5BTwCqrpfA==}
-    engines: {node: '>=22.0.0'}
+  '@mendable/firecrawl-js@4.60.0':
+    resolution: {integrity: sha512-E5yPcShrcVeP35rQ3JFZPqNRocb6laFIjtLAF39ZSQaHrS56jaLybZmkCeoUefgK56pRuGsZC7nEtNvCRnf5pA==}
+    engines: {node: '>=18.0.0'}
 
   '@mermaid-js/parser@1.2.1':
     resolution: {integrity: sha512-n12NohV3mrUyUL2o93IgG/ifeW9FTyeJn3zDxkhwa8MJ9Fxg3HQMlA3RiGmD/3UnJvheztkjjQAjA2T4LmUcpw==}
@@ -9172,6 +9172,10 @@ packages:
     resolution: {integrity: sha512-78/PXT1wlLLDgTzDs7sjq9hzz0vXD+zn+7wypEe4fXQxCmdmqfGsEPQxmiCSQI3ajFV91bVSsvNtrJRiW6nGng==}
     engines: {node: '>=10'}
 
+  firecrawl@4.60.0:
+    resolution: {integrity: sha512-hb5nr4mCaB+yF++iS3DPlJv7RgQ8w/XpeoaXcebkMfVnJy8Fnql0CWSgHmNloTKDIkWyr7RA8I2ve/KSWXcosw==}
+    engines: {node: '>=18.0.0'}
+
   flat-cache@4.0.1:
     resolution: {integrity: sha512-f7ccFPK3SXFHpx15UIGyRJ/FJQctuKZ0zVuN3frBo4HnK3cay9VEW0R6yPYFHC0AgqhukPzKjq22t5DmAyqGyw==}
     engines: {node: '>=16'}
@@ -13205,9 +13209,6 @@ packages:
       eslint: ^8.57.0 || ^9.0.0 || ^10.0.0
       typescript: '>=4.8.4 <6.1.0'
 
-  typescript-event-target@1.1.1:
-    resolution: {integrity: sha512-dFSOFBKV6uwaloBCCUhxlD3Pr/P1a/tJdcmPrTXCHlEFD3faj0mztjcGn6VBAhQ0/Bdy8K3VWrrqwbt/ffsYsg==}
-
   typescript@5.9.3:
     resolution: {integrity: sha512-jl1vZzPDinLr9eUt3J/t7V6FgNEw9QjvBPdysz9KfQDD41fQrC2Y4vKQdiaUpFT4bXlb1RHhLpp8wtm6M5TgSw==}
     engines: {node: '>=14.17'}
@@ -13890,13 +13891,13 @@ packages:
     resolution: {integrity: sha512-zK7YHHz4ZXpW89AHXUPbQVGKI7uvkd3hzusTdotCg1UxyaVtg0zFJSTfW/Dq5f7OBBVnq6cZIaC8Ti4hb6dtCA==}
     engines: {node: '>= 14'}
 
-  zod-to-json-schema@3.24.6:
-    resolution: {integrity: sha512-h/z3PKvcTcTetyjl1fkj79MHNEjm+HpD6NXheWjzOekY7kV+lwDYnHw+ivHkijnCSMz1yJaWBD9vu/Fcmk+vEg==}
+  zod-to-json-schema@3.25.1:
+    resolution: {integrity: sha512-pM/SU9d3YAggzi6MtR4h7ruuQlqKtad8e9S0fmxcMi+ueAK5Korys/aWcV9LIIHTVbj01NdzxcnXSN+O74ZIVA==}
     peerDependencies:
       zod: ^4.6.6
 
-  zod-to-json-schema@3.25.1:
-    resolution: {integrity: sha512-pM/SU9d3YAggzi6MtR4h7ruuQlqKtad8e9S0fmxcMi+ueAK5Korys/aWcV9LIIHTVbj01NdzxcnXSN+O74ZIVA==}
+  zod-to-json-schema@3.25.2:
+    resolution: {integrity: sha512-O/PgfnpT1xKSDeQYSCfRI5Gy3hPf91mKVDuYLUHZJMiDFptvP41MSnWofm8dnCm0256ZNfZIM7DSzuSMAFnjHA==}
     peerDependencies:
       zod: ^4.6.6
 
@@ -16634,12 +16635,12 @@ snapshots:
       '@types/react': 19.3.3
       react: 19.3.1
 
-  '@mendable/firecrawl-js@1.29.3':
+  '@mendable/firecrawl-js@4.60.0':
     dependencies:
       axios: 1.20.0
-      typescript-event-target: 1.1.1
+      firecrawl: 4.60.0
       zod: 4.6.6
-      zod-to-json-schema: 3.24.6(zod@4.6.6)
+      zod-to-json-schema: 3.25.2(zod@4.6.6)
     transitivePeerDependencies:
       - debug
       - supports-color
@@ -21194,6 +21195,15 @@ snapshots:
     dependencies:
       locate-path: 6.0.0
       path-exists: 4.0.0
+
+  firecrawl@4.60.0:
+    dependencies:
+      axios: 1.20.0
+      zod: 4.6.6
+      zod-to-json-schema: 3.25.2(zod@4.6.6)
+    transitivePeerDependencies:
+      - debug
+      - supports-color
 
   flat-cache@4.0.1:
     dependencies:
@@ -26227,8 +26237,6 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  typescript-event-target@1.1.1: {}
-
   typescript@5.9.3: {}
 
   typescript@6.0.3: {}
@@ -27015,11 +27023,11 @@ snapshots:
       compress-commons: 6.0.2
       readable-stream: 4.7.0
 
-  zod-to-json-schema@3.24.6(zod@4.6.6):
+  zod-to-json-schema@3.25.1(zod@4.6.6):
     dependencies:
       zod: 4.6.6
 
-  zod-to-json-schema@3.25.1(zod@4.6.6):
+  zod-to-json-schema@3.25.2(zod@4.6.6):
     dependencies:
       zod: 4.6.6
 

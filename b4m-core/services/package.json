@@ -1,7 +1,7 @@
 {
   "name": "@bike4mind/services-core",
   "description": "This packages contains all the core business logic",
-  "version": "33.7.1",
+  "version": "33.7.2",
   "publishConfig": {
     "access": "restricted"
   },
@@ -1265,7 +1265,7 @@
     "@casl/ability": "^6.8.1",
     "@google/genai": "^1.46.0",
     "@joplin/turndown-plugin-gfm": "^1.0.67",
-    "@mendable/firecrawl-js": "^1.29.3",
+    "@mendable/firecrawl-js": "^4.60.0",
     "axios": "1.20.0",
     "bcryptjs": "^3.0.3",
     "cheerio": "1.2.0",

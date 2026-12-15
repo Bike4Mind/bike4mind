@@ -626,6 +626,7 @@ const api: DesktopApi = {
     getState: () => ipcRenderer.invoke(IPC_CHANNELS.permissionsGetState),
     setRules: (scope, lists) => ipcRenderer.invoke(IPC_CHANNELS.permissionsSetRules, scope, lists),
     setSharing: (share: boolean) => ipcRenderer.invoke(IPC_CHANNELS.permissionsSetSharing, share),
+    forgetLaunch: launch => ipcRenderer.invoke(IPC_CHANNELS.permissionsForgetLaunch, launch),
     exportApprovalSummary: () => ipcRenderer.invoke(IPC_CHANNELS.permissionsExportApprovalSummary),
     previewApprovalLogExport: options => ipcRenderer.invoke(IPC_CHANNELS.permissionsApprovalLogExportPreview, options),
     saveApprovalLogExport: options => ipcRenderer.invoke(IPC_CHANNELS.permissionsApprovalLogExportSave, options),

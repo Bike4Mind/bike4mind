@@ -28,6 +28,7 @@ export const EFFECTS = [
   'guarded',
   'unverifiable',
   'unread-write',
+  'session-code-outside',
   'consent',
   'identity',
   'escape',
@@ -56,6 +57,8 @@ export const MODE_TABLE: Readonly<Record<Effect, Readonly<Record<ChatApprovalMod
   guarded: GUARDED,
   unverifiable: GUARDED,
   'unread-write': EVERY_MODE_ASKS,
+  // A call outside the full sandbox running code this session set up: asked in Approve for me, run in Full access.
+  'session-code-outside': { ask: 'ask', auto: 'ask', full: 'allow' },
   consent: GUARDED,
   identity: { ask: 'ask', auto: 'ask', full: 'allow' },
   escape: { ask: 'ask', auto: 'ask', full: 'allow' },
@@ -90,6 +93,8 @@ export const COVER: Readonly<
   guarded: { rule: true, allowances: ['exact'] },
   unverifiable: { rule: true, allowances: ['exact', 'shape'] },
   'unread-write': { rule: true, wholeTool: true, allowances: ['exact'] },
+  // Only an exact answer, keyed on the write generation (shellTools.ts `runKey`), so a rewrite asks again; no rule.
+  'session-code-outside': { rule: false, allowances: ['exact'] },
   consent: { rule: true, allowances: ['exact'] },
   identity: { rule: true, allowances: ['exact'] },
   escape: { rule: false, allowances: [] },

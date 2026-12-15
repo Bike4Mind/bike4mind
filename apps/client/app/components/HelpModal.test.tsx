@@ -14,6 +14,7 @@ const h = vi.hoisted(() => ({
   currentSessionId: null as string | null,
   setFileBrowserOpen: vi.fn(),
   openHelpCenter: vi.fn(),
+  showHelp: true,
 }));
 
 vi.mock('@client/app/components/Files/fileBrowserStore', () => ({
@@ -37,7 +38,7 @@ vi.mock('@client/app/contexts/UserContext', () => ({
 
 vi.mock('@client/app/contexts/UserSettingsContext', () => ({
   useUserSettings: () => ({
-    settings: { showHelp: true },
+    settings: { showHelp: h.showHelp },
     updatePreferences: h.updatePreferences,
   }),
 }));
@@ -80,6 +81,7 @@ const seedQuests = (sessionId: string, questIds: string[][]) =>
 beforeEach(() => {
   queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   h.currentSessionId = null;
+  h.showHelp = true;
   h.createFeedbackOnServer.mockReset();
   h.logEventMutate.mockClear();
   h.updatePreferences.mockClear();
@@ -350,6 +352,69 @@ describe('HelpModal', () => {
     expect(h.createFeedbackOnServer).not.toHaveBeenCalled();
     expect(toast.success).not.toHaveBeenCalled();
     expect(toast.warning).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['empty', ''],
+    ['whitespace-only', '   '],
+  ])('explains why nothing was sent for %s content', (_label, content) => {
+    renderModal();
+
+    submitFeedback(content);
+
+    const alert = screen.getByTestId('help-modal-feedback-error');
+    expect(alert).toHaveAttribute('role', 'alert');
+    expect(alert).toHaveTextContent('Please describe your feedback before sending.');
+    const textarea = screen.getByRole('textbox');
+    expect(textarea).toHaveAttribute('aria-invalid', 'true');
+    expect(textarea.getAttribute('aria-describedby')).toBe(alert.id);
+    expect(h.createFeedbackOnServer).not.toHaveBeenCalled();
+    expect(screen.getByTestId('help-modal-feedback-submit-btn')).toBeEnabled();
+  });
+
+  it('shows no error before a submit attempt', () => {
+    renderModal();
+
+    expect(screen.queryByTestId('help-modal-feedback-error')).toBeNull();
+    expect(screen.getByRole('textbox')).not.toHaveAttribute('aria-invalid');
+  });
+
+  it('clears the empty-message error as soon as the reporter types', () => {
+    renderModal();
+    submitFeedback('  ');
+    expect(screen.getByTestId('help-modal-feedback-error')).toBeInTheDocument();
+
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'a' } });
+
+    expect(screen.queryByTestId('help-modal-feedback-error')).toBeNull();
+    expect(screen.getByRole('textbox')).not.toHaveAttribute('aria-invalid');
+  });
+
+  it('does not show a stale empty-message error after the dialog is closed and reopened', () => {
+    const { rerender } = renderModal();
+    submitFeedback('');
+    expect(screen.getByTestId('help-modal-feedback-error')).toBeInTheDocument();
+    const tree = () => (
+      <QueryClientProvider client={queryClient}>
+        <CssVarsProvider theme={appTheme}>
+          <HelpModal />
+        </CssVarsProvider>
+      </QueryClientProvider>
+    );
+
+    h.showHelp = false;
+    rerender(tree());
+    h.showHelp = true;
+    rerender(tree());
+
+    expect(screen.queryByTestId('help-modal-feedback-error')).toBeNull();
+    expect(screen.getByRole('textbox')).not.toHaveAttribute('aria-invalid');
+  });
+
+  it('names the feedback box with its visible label', () => {
+    renderModal();
+
+    expect(screen.getByRole('textbox', { name: /Bug Reports, Questions and Feedback/ })).toBeInTheDocument();
   });
 
   it('gives the header icon buttons accessible names', () => {

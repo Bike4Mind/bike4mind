@@ -13,18 +13,24 @@ import { MessageQueue } from '../MessageQueue';
 import { SessionStore } from '../SessionStore';
 import { AccessStore } from '../tools/AccessStore';
 import { bindEvaluationModel } from '../completions';
-import { EvaluationAdmissionError, type LiveEvaluationOutcome } from '../evaluationAdmission';
+import {
+  EvaluationAdmissionError,
+  EvaluationBudgetExhaustedError,
+  type LiveEvaluationOutcome,
+} from '../evaluationAdmission';
 import { EvaluationBudget, EVALUATION_LIMITS, evaluationContext } from '../evaluationBudget';
 import { acquireLock, load, save, type EvaluationConfig, type OrchestrationConfig } from '../liveEvaluation';
 import {
-  ORCHESTRATION_SUITE_V1,
   WORKER_DISPATCH_PREFIX,
   WORKER_TASK_TYPES,
   delegationBrief,
+  markIncompleteRun,
   normalizeUsage,
   orchestrationResultSchema,
   policyVersion,
   runCheck,
+  selectOrchestrationTasks,
+  sha256Canonical,
   type OrchestrationAttempt,
   type OrchestrationResult,
   type OrchestrationTask,
@@ -119,6 +125,27 @@ export function evaluationCells(config: OrchestrationConfig, tasks: readonly Orc
   return cells;
 }
 
+/**
+ * Per-run file names. A run over a subset of arms, temperatures or tasks gets its own checkpoint, results and
+ * budget ledger, so separate per-arm runs never resume or overwrite each other and each mints its own server
+ * run (the ledger holds the server run identity). The full default run keeps the original names.
+ */
+export function orchestrationRunFiles(
+  settings: Pick<OrchestrationConfig, 'orchestrationArms' | 'temperatures' | 'tasks'>
+) {
+  const parts: string[] = [];
+  const arms = [...settings.orchestrationArms].sort();
+  if (arms.join('') !== 'ABC') parts.push(arms.join(''));
+  if (settings.temperatures.length !== 2) parts.push(...settings.temperatures);
+  if (settings.tasks) parts.push(`tasks-${sha256Canonical([...settings.tasks].sort()).slice(0, 8)}`);
+  const tag = parts.length ? `-${parts.join('-')}` : '';
+  return {
+    checkpoint: `checkpoint-orchestration${tag}.json`,
+    results: `results-orchestration${tag}.json`,
+    budget: `budget-orchestration${tag}.sqlite`,
+  };
+}
+
 const cellKey = (cell: Pick<Cell, 'arm' | 'temperature' | 'repeat'>) =>
   `${cell.arm}/${cell.temperature}/${cell.repeat}`;
 
@@ -153,8 +180,27 @@ async function resetProject(root: string, files: Readonly<Record<string, string>
   }
 }
 
-const attemptStatus = (status: string): OrchestrationAttempt['status'] =>
-  status === 'failed-unknown-charge' ? 'failed' : status === 'unknown' ? 'interrupted' : 'completed';
+const attemptStatus = (row: { status: string; rejectedBeforeDispatch: boolean }): OrchestrationAttempt['status'] =>
+  row.rejectedBeforeDispatch
+    ? 'refused'
+    : row.status === 'failed-unknown-charge'
+      ? 'failed'
+      : row.status === 'unknown'
+        ? 'interrupted'
+        : 'completed';
+
+const attemptUsage = (row: { usage: Record<string, number | undefined> | null }) =>
+  normalizeUsage({
+    uncachedInput: row.usage?.inputTokens,
+    cacheWrite: row.usage?.cacheCreationInputTokens,
+    cacheRead: row.usage?.cacheReadInputTokens,
+    output: row.usage?.outputTokens,
+    reasoning: row.usage?.reasoningTokens,
+  });
+
+// Without usage the cost is unknown, never 0, so a total that includes the attempt stays null.
+const attemptUsd = (row: { status: string; usage: unknown; providerUsd: number | null }) =>
+  row.status === 'complete' && row.usage ? row.providerUsd : null;
 
 /** An error's message for the saved results, with filesystem paths and email addresses removed. */
 export const reasonOf = (error: unknown) =>
@@ -223,11 +269,12 @@ export async function runOrchestrationEvaluation(
 ): Promise<LiveEvaluationOutcome> {
   const settings = config.orchestration;
   if (!settings) throw new Error('The orchestration suite needs its config block.');
-  const { tasks, suiteRevision } = ORCHESTRATION_SUITE_V1;
+  const { tasks, suiteRevision } = selectOrchestrationTasks(settings.tasks);
+  const files = orchestrationRunFiles(settings);
   await mkdir(directory, { recursive: true, mode: 0o700 });
   const releaseLock = await acquireLock(join(directory, 'active.lock'));
-  const budget = new EvaluationBudget(join(directory, 'budget-orchestration.sqlite'));
-  const checkpointPath = join(directory, 'checkpoint-orchestration.json');
+  const budget = new EvaluationBudget(join(directory, files.budget));
+  const checkpointPath = join(directory, files.checkpoint);
   let state: Checkpoint | undefined;
   let status = 'failed-before-dispatch';
   let reason: string | undefined;
@@ -322,15 +369,9 @@ export async function runOrchestrationEvaluation(
           role: (row.sessionId && roles.get(row.sessionId)) || 'unattributed',
           sessionOrdinal: ordinal ?? 0,
           model: row.model,
-          status: attemptStatus(row.status),
-          usage: normalizeUsage({
-            uncachedInput: row.usage?.inputTokens,
-            cacheWrite: row.usage?.cacheCreationInputTokens,
-            cacheRead: row.usage?.cacheReadInputTokens,
-            output: row.usage?.outputTokens,
-            reasoning: row.usage?.reasoningTokens,
-          }),
-          providerUsd: row.status === 'complete' ? row.providerUsd : null,
+          status: attemptStatus(row),
+          usage: attemptUsage(row),
+          providerUsd: attemptUsd(row),
           credits: row.credits,
           latencyMs: null,
           kind:
@@ -357,9 +398,10 @@ export async function runOrchestrationEvaluation(
             .forEach((attempt, index) => {
               const row = settled[index];
               if (row?.status !== 'complete' || (attempt.providerUsd !== null && attempt.credits !== null)) return;
-              attempt.providerUsd ??= row.providerUsd;
+              if (Object.values(attempt.usage).every(value => value === null)) attempt.usage = attemptUsage(row);
+              attempt.providerUsd ??= attemptUsd(row);
               attempt.credits ??= row.credits;
-              attempt.status = attemptStatus(row.status);
+              attempt.status = attemptStatus(row);
             });
         }
     };
@@ -544,6 +586,7 @@ export async function runOrchestrationEvaluation(
             if (!sent.ok) throw new Error('Fixture send failed.');
             const quiet = await settle();
             if (budget.admissionRefusal) throw budget.admissionRefusal;
+            if (budget.budgetExhaustion) throw budget.budgetExhaustion;
             if (!quiet) {
               accepted = false;
               failures = ['The sessions were still running at the evaluation deadline.'];
@@ -617,23 +660,28 @@ export async function runOrchestrationEvaluation(
       status = 'complete';
     });
   } catch (error) {
-    reason = error instanceof EvaluationAdmissionError ? error.message : reasonOf(error);
+    reason =
+      error instanceof EvaluationAdmissionError || error instanceof EvaluationBudgetExhaustedError
+        ? error.message
+        : reasonOf(error);
     status =
       error instanceof EvaluationAdmissionError || (isAxiosError(error) && error.response?.status === 403)
         ? 'server-administrative-authorization-required'
-        : 'stopped-recovery-or-authorization-required';
+        : error instanceof EvaluationBudgetExhaustedError
+          ? 'stopped-evaluation-budget-exhausted'
+          : 'stopped-recovery-or-authorization-required';
   } finally {
     budget.pauseDispatch();
     // A receipt that turns final after its cell was collected would otherwise leave that cost null.
     if (state && settleCosts) await budget.reconcile().then(settleCosts, () => undefined);
     if (state) await save(checkpointPath, state);
-    await save(join(directory, 'results-orchestration.json'), {
+    await save(join(directory, files.results), {
       kind: 'desktop-orchestration-evaluation-v1',
       status,
       ...(reason ? { reason } : {}),
       suiteRevision,
       config,
-      results: state?.results ?? [],
+      results: status === 'complete' ? (state?.results ?? []) : markIncompleteRun(state?.results ?? []),
     }).finally(async () => {
       budget.close();
       await releaseLock();

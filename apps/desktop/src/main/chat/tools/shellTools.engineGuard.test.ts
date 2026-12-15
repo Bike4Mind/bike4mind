@@ -6,7 +6,7 @@ import { promisify } from 'node:util';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { configFolderPlaces, homePlaces, type ProtectedPlace } from '../permissions/protectedPlaces';
 import { launchCommand } from './commandLaunch';
-import { buildProtectedOnlyProfile, caselessRegexLiteral as ci, sandboxAvailable } from './sandbox';
+import { buildProtectedOnlyProfile, caselessRegexLiteral as ci, seatbeltAvailable } from './sandbox';
 import { agentCliOnly, takeSandboxPlan } from './sandboxRouting';
 import { shellApproval } from './shellTools';
 import type { ToolContext } from './types';
@@ -40,7 +40,7 @@ async function planOf(command: string): Promise<string> {
   return takeSandboxPlan({ sessionId: 's', callId: 'c', tool: 'bash_execute', cwd: '', command });
 }
 
-describe.skipIf(!sandboxAvailable())('the protected-paths profile for a command that only runs an agent CLI', () => {
+describe.skipIf(!seatbeltAvailable())('the protected-paths profile for a command that only runs an agent CLI', () => {
   it.each([
     'claude -p x',
     'codex exec x',
@@ -95,7 +95,7 @@ describe('the engine variant', () => {
     }
   });
 
-  describe.skipIf(!sandboxAvailable())('under sandbox-exec', () => {
+  describe.skipIf(!seatbeltAvailable())('under sandbox-exec', () => {
     const home = () => realpathSync(process.env.HOME ?? '');
     const run = async (command: string, engineState: boolean) => {
       const launch = await launchCommand(command, [home()], [], home(), { guarded: true, engineState });

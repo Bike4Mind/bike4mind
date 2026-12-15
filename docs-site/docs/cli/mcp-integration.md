@@ -22,13 +22,13 @@ Extend B4M CLI's capabilities by integrating Model Context Protocol (MCP) server
 
 ---
 
-## 🚀 Quick Setup Guides
+## Quick Setup Guides
 
 ### GitHub Integration
 
 **Most developers want this!** Complete guide to integrating GitHub with B4M CLI:
 
-**[→ GitHub MCP Setup Guide](/cli/github-mcp-setup)**
+**[GitHub MCP Setup Guide](./github-mcp-setup.md)**
 
 Learn how to:
 - Generate GitHub tokens
@@ -46,19 +46,24 @@ Learn how to:
       "args": [
         "run", "-i", "--rm", "-e", "GITHUB_PERSONAL_ACCESS_TOKEN",
         "ghcr.io/github/github-mcp-server"
-      ]
+      ],
+      "env": {
+        "GITHUB_PERSONAL_ACCESS_TOKEN": "<your-token>"
+      }
     }
   }
 }
 ```
 
+A variable passed with `-e NAME` must also be listed in the server's `env` block; see [Environment variables](#environment-variables).
+
 ---
 
 ## Built-in MCP Servers
 
-B4M CLI includes these MCP servers in the monorepo:
+The monorepo ships four bundled MCP servers: `github`, `linkedin`, `atlassian` and `notion`. A server entry with no `command` starts the bundled server that matches its `name`. The tool modules below are what each server provides.
 
-### 🔧 GitHub
+### GitHub
 Manage repositories, issues, pull requests, and more.
 
 **Configuration:**
@@ -76,20 +81,13 @@ Manage repositories, issues, pull requests, and more.
 }
 ```
 
-**Get a GitHub token:**
-1. Visit https://github.com/settings/tokens
-2. Generate new token (fine-grained recommended)
-3. Grant permissions: `repo`, `read:org`, `read:user`
+Set `GITHUB_ACCESS_TOKEN` to a GitHub token. See the [GitHub MCP setup guide](./github-mcp-setup.md) for creating one.
 
-**Available tools:**
-- List/create/update repositories
-- Manage issues and PRs
-- Search code
-- And more...
+**Tool areas:** repositories, branches, commits, file contents, issues, issue types, labels, milestones, projects, pull requests, reviews, search, user, and workflows.
 
 ---
 
-### 🔧 LinkedIn
+### LinkedIn
 Manage LinkedIn posts and analytics.
 
 **Configuration:**
@@ -108,14 +106,11 @@ Manage LinkedIn posts and analytics.
 }
 ```
 
-**Available tools:**
-- Create/delete posts
-- Get post analytics
-- Manage company pages
+**Available tools:** `get_posts` and `get_company`.
 
 ---
 
-### 🔧 Atlassian
+### Atlassian
 Integrate with Jira and Confluence.
 
 **Configuration:**
@@ -135,10 +130,7 @@ Integrate with Jira and Confluence.
 }
 ```
 
-**Available tools:**
-- Create/update Jira issues
-- Search Jira
-- Create/update Confluence pages
+**Tool areas:** Jira issues, projects, users, workflows, agile boards, issue links and attachments; Confluence pages, comments, attachments and restrictions.
 
 ---
 
@@ -198,13 +190,13 @@ For MCP servers bundled with the monorepo, omit `command` and `args`—the CLI a
 ```
 
 **How it works:**
-- CLI looks in `b4m-core/mcp/dist/src/[name]/server.js`
-- Runs the server using Node.js
-- Communicates via stdio
+- The CLI starts the bundled server script for `name` (`github`, `linkedin`, `atlassian` or `notion`) with Node.js, from the built `@bike4mind/mcp` package
+- It talks to the server over stdio
+- The bundled server receives only the variables it declares, listed in [Environment variables](#environment-variables)
+- If the script is missing, the CLI reports `MCP Server script not found for <name>`
 
 **Requirements:**
-- MCP packages must be built: `pnpm core:build`
-- Only works when running from monorepo or with locally installed MCP packages
+- The MCP package must be built. In the monorepo, run `pnpm core:build`
 
 ---
 
@@ -222,11 +214,11 @@ Run MCP servers in Docker for isolation and portability:
         "run",
         "-i",
         "--rm",
-        "-e", "GITHUB_TOKEN",
+        "-e", "GITHUB_PERSONAL_ACCESS_TOKEN",
         "ghcr.io/github/github-mcp-server"
       ],
       "env": {
-        "GITHUB_TOKEN": "ghp_..."
+        "GITHUB_PERSONAL_ACCESS_TOKEN": "<your-token>"
       },
       "enabled": true
     }
@@ -237,7 +229,7 @@ Run MCP servers in Docker for isolation and portability:
 **Docker flags:**
 - `-i`: Interactive (required for stdio communication)
 - `--rm`: Auto-remove container after exit
-- `-e VAR`: Pass environment variable from host
+- `-e VAR`: Pass the variable through to the container. It must also be listed in this server's `env` block, because the server process does not inherit your shell environment
 
 **Requirements:**
 - Docker installed and running
@@ -274,38 +266,31 @@ Run any MCP server via npx or custom executables:
 
 ---
 
+## Environment variables
+
+The MCP server process is not started with your whole shell environment. It gets the `env` block of its server entry plus the MCP SDK's own defaults (`PATH`, `HOME`, `SHELL`, `TERM`, `USER` on POSIX).
+
+- **Entries with a `command`** (Docker, npx, any executable): everything in `env` is passed through, so `HTTPS_PROXY`, `NO_PROXY` and a `PATH` your wrapper needs all work. Keys that would make the runtime load code before the server starts are refused and logged by name: `NODE_*`, `LD_*`, `DYLD_*` and `ELECTRON_RUN_AS_NODE`.
+- **Entries without a `command`** (bundled servers): only the variables that server declares are passed. Anything else in `env` is withheld and named in a warning.
+
+| Bundled server | Variables it takes |
+|----------------|--------------------|
+| `github` | `GITHUB_ACCESS_TOKEN` (required), plus an optional selected-repositories variable |
+| `linkedin` | `LINKEDIN_ACCESS_TOKEN` and `COMPANY_NAME` (both required) |
+| `atlassian` | `ATLASSIAN_ACCESS_TOKEN`, `ATLASSIAN_CLOUD_ID`, `ATLASSIAN_SITE_URL` |
+| `notion` | `NOTION_ACCESS_TOKEN`, `NOTION_WORKSPACE_ID`, `NOTION_WRITE_ENABLED`, `NOTION_ROOT_PAGE_ID`, `NOTION_ACCESS_MODE`, `NOTION_ALLOWED_PAGES`, `NOTION_EXCLUDED_PAGE_IDS`, `NOTION_DEBUG` |
+
+A bundled `github` or `linkedin` server will not start without its required variables. The CLI checks first and reports the missing names.
+
+---
+
 ## Managing MCP Servers
 
 B4M CLI provides commands to manage MCP servers both inside and outside the interactive session.
 
 ### Inside CLI: View Status
 
-Use `/mcp` command inside the interactive session to view configured and connected MCP servers:
-
-```bash
-> /mcp
-
-📡 Configured MCP Servers:
-
-• context7 - ✅ Enabled
-  Command: npx -y @upstash/context7-mcp
-
-• github - ⏸️  Disabled
-  Command: docker run -i ghcr.io/modelcontextprotocol/servers/github
-  Env vars: GITHUB_TOKEN
-
-🔌 Connected & Active:
-
-• context7: 2 tools
-
-Total: 2 MCP tools available
-```
-
-This shows:
-- **Configured servers**: All servers defined in your config
-- **Status**: Whether each server is enabled or disabled
-- **Connected & Active**: Servers that successfully connected at startup
-- **Tool count**: Number of tools available from each connected server
+Run `/mcp` (alias `/mcp:list`) inside the interactive session to open a full-screen viewer of your configured MCP servers and the tools each connected server provides. See [Commands](./commands.md#mcp).
 
 ### Outside CLI: Manage Servers
 
@@ -394,7 +379,7 @@ This format is used by `.mcp.json` files and is compatible with Claude Code and 
     "github": {
       "command": "docker",
       "args": ["run", "-i", "--rm", "-e", "GITHUB_PERSONAL_ACCESS_TOKEN", "ghcr.io/github/github-mcp-server"],
-      "env": {},
+      "env": { "GITHUB_PERSONAL_ACCESS_TOKEN": "<your-token>" },
       "enabled": true
     },
     "context7": {
@@ -423,7 +408,7 @@ This format uses an array with explicit `name` fields:
       "name": "github",
       "command": "docker",
       "args": ["run", "-i", "--rm", "-e", "GITHUB_PERSONAL_ACCESS_TOKEN", "ghcr.io/github/github-mcp-server"],
-      "env": {},
+      "env": { "GITHUB_PERSONAL_ACCESS_TOKEN": "<your-token>" },
       "enabled": true
     },
     {
@@ -492,7 +477,8 @@ Create a `.mcp.json` file in your project root for team-shared MCP configuration
         "-e",
         "GITHUB_PERSONAL_ACCESS_TOKEN",
         "ghcr.io/github/github-mcp-server"
-      ]
+      ],
+      "env": { "GITHUB_PERSONAL_ACCESS_TOKEN": "<your-token>" }
     },
     "context7": {
       "command": "npx",
@@ -578,25 +564,7 @@ Here are your repositories:
 
 MCP tools follow the same permission system as built-in tools.
 
-**First use prompts for permission:**
-
-```
-┏━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
-┃ ⚠️ Permission Required                      ┃
-┃                                            ┃
-┃ Tool: github__create_issue                 ┃
-┃                                            ┃
-┃ Arguments:                                 ┃
-┃   {                                        ┃
-┃     "repository": "myuser/project-a",      ┃
-┃     "title": "Fix login bug"               ┃
-┃   }                                        ┃
-┃                                            ┃
-┃ ❯ ✓ Allow once                             ┃
-┃   ✓ Always allow (trust this tool)         ┃
-┃   ✗ Deny                                   ┃
-┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
-```
+**First use prompts for permission.** The prompt shows the tool name and its arguments, and offers Allow once, Allow for this session, Always allow (trust this tool) and Deny.
 
 **Manage permissions:**
 
@@ -727,9 +695,9 @@ npm search mcp-server
 docker ps
 ```
 
-**Check if internal server is built:**
+**Check if the bundled server is built:**
 ```bash
-ls b4m-core/mcp/dist/src/github/server.js
+ls b4m-core/mcp/dist/github/index.mjs
 ```
 
 If missing, build it:
@@ -763,11 +731,6 @@ tail -f ~/.bike4mind/debug/*.txt
   }
 }
 ```
-
-**Verify token permissions:**
-- GitHub: Needs `repo`, `read:org` scopes
-- LinkedIn: Needs `w_member_social` scope
-- Atlassian: Needs `read:jira-work`, `write:jira-work`
 
 ### Server Crashes
 
@@ -818,41 +781,16 @@ Run the same server multiple times with different configs:
 }
 ```
 
-### Conditional Servers
+### Enable a server for one project
 
-Enable servers per-project using context files:
-
-**~/.bike4mind/config.json** (default: disabled)
-```json
-{
-  "mcpServers": [
-    {
-      "name": "github",
-      "enabled": false,
-      "env": { "GITHUB_ACCESS_TOKEN": "..." }
-    }
-  ]
-}
-```
-
-**project/CLAUDE.md**
-```markdown
-Enable GitHub MCP server for this project.
-```
-
-Then manually enable when needed:
-```bash
-# Edit config to set enabled: true for this session
-```
-
-_(Full conditional config coming in future version)_
+Keep a server disabled in `~/.bike4mind/config.json`, then enable it in the project's `.bike4mind/local.json` (or `.bike4mind/config.json` to share it with your team). Later layers override earlier ones; see [Configuration Hierarchy](#configuration-hierarchy). Project config applies only in a trusted folder; see [`/trust folder`](./commands.md#trust).
 
 ---
 
-## See Also
+## Next steps
 
-- **[GitHub MCP Setup →](/cli/github-mcp-setup)** - Dedicated GitHub integration guide
-- [Configuration →](/cli/configuration) - General CLI configuration
-- [Commands Reference →](/cli/commands) - Tool permission commands
-- [MCP Specification](https://modelcontextprotocol.io/) - Official MCP docs
-- [Troubleshooting →](/cli/troubleshooting) - Common MCP issues
+- [GitHub MCP setup](./github-mcp-setup.md) - Dedicated GitHub integration guide
+- [Configuration](./configuration.md) - General CLI configuration
+- [Commands](./commands.md) - Tool permission commands
+- [Troubleshooting](./troubleshooting.md) - Common MCP issues
+- [MCP specification](https://modelcontextprotocol.io/) - Official MCP docs

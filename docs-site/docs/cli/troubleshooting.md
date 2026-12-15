@@ -150,90 +150,44 @@ node --version  # Should show v24.x.x
 
 ---
 
-## Authentication Issues
+### Native module errors after install
 
-### Can't authenticate / login fails
-
-**Problem:** OAuth flow doesn't complete or tokens don't save.
-
-**Solutions:**
-
-**1. Check internet connection:**
-
-```bash
-ping app.bike4mind.com
-```
-
-**2. Clear existing tokens:**
-
-```bash
-rm ~/.bike4mind/config.json
-b4m
-/login
-```
-
-**3. Check file permissions:**
-
-```bash
-ls -la ~/.bike4mind/config.json
-# Should show: -rw------- (600)
-
-# Fix if wrong:
-chmod 600 ~/.bike4mind/config.json
-```
-
-**4. Try manual auth flow:**
-
-```bash
-b4m
-/logout
-/login
-# Follow the verification URL manually
-```
-
-**5. Check for proxy/firewall:**
-If behind corporate proxy:
-
-```bash
-export HTTP_PROXY=http://proxy.company.com:8080
-export HTTPS_PROXY=http://proxy.company.com:8080
-b4m
-```
+The CLI uses the native module `better-sqlite3`. After `npm install -g @bike4mind/cli`, the package's install script checks that it loads and tries to rebuild it if its bindings are missing. If that fails, it prints `Could not rebuild better-sqlite3 automatically. If the CLI reports a native-bindings error, run: npm rebuild better-sqlite3`.
 
 ---
 
-### "Unauthorized" or "Invalid token"
+## Authentication Issues
 
-**Problem:** CLI shows authentication errors during use.
+### Sign-in fails
 
-**Solutions:**
+The CLI shows `Authentication Failed` with a reason. Common reasons:
 
-**1. Check token expiration:**
+- `Could not connect to <url> - is the server running?`: the CLI cannot reach the server. Run `/api-info` to see which server it uses, and see [Choose a backend](./configuration.md#choose-a-backend).
+- `Could not resolve hostname: <url>`: the server URL is wrong. Set it again with `b4m --api-url <url>`.
+- `Connection timed out - server may be unreachable`: check your network, proxy or VPN.
+- `User denied the authorization request`: someone clicked **Deny** in the browser. Run `/login` again.
+- `Authorization code has expired`: the code ran out before you approved it. Run `/login` again.
 
-```bash
-b4m
-/whoami
-# If shows expired, re-authenticate
-/login
-```
+If the browser does not open, the box says why (for example, `Not opening browser: verification URL origin ... does not match the configured server ...`). Only continue if you trust the address shown. Otherwise press `c` to copy the link, or open the address and type the code.
 
-**2. Verify API endpoint:**
+### Signed in but requests fail
 
-```bash
-b4m
-/api-info
-# Should show: https://app.bike4mind.com/api
+1. Run `/whoami` to check that you are signed in.
+2. Run `/api-info` to check the server. If it is wrong, run `b4m --reset-api` or `b4m --api-url <url>`.
+3. Run `/logout`, then `/login`.
 
-# If wrong, reset:
-/reset-api
-```
+### Sign-in seems stuck after switching servers
 
-**3. Clear and re-authenticate:**
+`--api-url`, `--reset-api`, `/set-api` and `/reset-api` clear the current sign-in. Restart `b4m` and run `/login`. If it still fails, run `/logout`, then `/login`.
 
-```bash
-rm ~/.bike4mind/config.json
-b4m
-```
+### Asked to pick a server, or the banner says `Unconfigured`
+
+Your build has no default server and none is set. Choose one at the prompt, or set one: `b4m --api-url <url>`. A source checkout does not ask; it defaults to `http://localhost:3000`.
+
+### Self-hosted instance
+
+- **Can't reach it.** Check that the app is up and that you used the right host port. The default self-host stack serves the app on port 3000. See [Self-hosting](../self-host/index.md).
+- **No sign-in code.** The default stack sends mail, including sign-in codes, to Mailpit at `http://localhost:8025`, not to your inbox.
 
 ---
 
@@ -298,326 +252,13 @@ chmod 600 ~/.bike4mind/config.json
 
 ### decide is missing or unavailable
 
-The CLI hides `decide` when the decision-model lookup fails or your account has no callable model. Activate an OpenAI or TypeSafe key in Profile > API Keys, or ask your administrator to configure one on the server. Local chat model availability alone does not enable this tool.
+The CLI hides `decide` when the decision-model lookup fails or your account has no callable model. Activate an OpenAI or TypeSafe key under the profile menu's **More > API Keys**, or ask your administrator to configure one on the server. Local chat model availability alone does not enable this tool.
 
 Check that your agent's tool allowlist includes `decide` and its denylist does not exclude it. CLI eval runs exclude it deliberately. After correcting the configuration or connection, restart the CLI to rebuild its tools. Use `b4m --verbose` to check for a decision-model availability lookup failure.
 
-### Tool API key errors
+### web_search or weather_info missing
 
-**Problem:** "API key required" or "Invalid API key" errors.
-
-**Solutions:**
-
-**1. Add keys to config:**
-
-```bash
-# Edit config
-nano ~/.bike4mind/config.json
-
-# Add:
-{
-  "toolApiKeys": {
-    "openweather": "your-key-here",
-    "serper": "your-key-here"
-  }
-}
-```
-
-**2. Use environment variables:**
-
-```bash
-export OPENWEATHER_API_KEY="your-key"
-export SERPER_API_KEY="your-key"
-b4m
-```
-
-**3. Verify keys are valid:**
-
-```bash
-# Test OpenWeather key
-curl "https://api.openweathermap.org/data/2.5/weather?q=London&appid=YOUR_KEY"
-
-# Test Serper key
-curl -X POST "https://google.serper.dev/search" \
-  -H "X-API-KEY: YOUR_KEY" \
-  -d '{"q":"test"}'
-```
-
----
-
-### "Permission denied" for bash_execute
-
-**Problem:** Bash commands won't run or permission prompts appear.
-
-**Solutions:**
-
-**1. Grant permission when asked:**
-
-```
-Select: ✓ Always allow (trust this tool)
-```
-
-**2. Trust bash_execute upfront:**
-
-```bash
-b4m
-/trust bash_execute
-```
-
-**3. Check tool isn't blocked:**
-
-```bash
-b4m
-/trusted
-# bash_execute should be in the list
-
-# If blocked, untrust and re-trust:
-/untrust bash_execute
-/trust bash_execute
-```
-
----
-
-### MCP server won't start
-
-**Problem:** MCP tools aren't available or server fails.
-
-**Solutions:**
-
-**1. Check server is enabled:**
-
-```json
-{
-  "mcpServers": [
-    {
-      "name": "github",
-      "enabled": true // Must be true!
-    }
-  ]
-}
-```
-
-**2. For Docker servers, check Docker:**
-
-```bash
-# Check if Docker is running
-docker ps
-
-# Start Docker if needed
-# macOS: Open Docker Desktop
-# Linux: sudo systemctl start docker
-```
-
-**3. For internal servers, build packages:**
-
-```bash
-cd /path/to/bike4mind
-pnpm core:build
-```
-
-**4. Check environment variables:**
-
-```json
-{
-  "env": {
-    "GITHUB_ACCESS_TOKEN": "ghp_..." // Must not be empty!
-  }
-}
-```
-
-**5. View debug logs:**
-
-```bash
-b4m --verbose
-# Look for MCP server startup errors
-```
-
----
-
-## Performance Issues
-
-### Slow responses
-
-**Problem:** Agent takes a long time to respond.
-
-**Causes & Solutions:**
-
-**1. Network latency:**
-
-```bash
-# Test connection speed
-curl -w "@-" -o /dev/null -s https://app.bike4mind.com/api << 'EOF'
-     time_total: %{time_total}s
-EOF
-```
-
-**2. Large context:**
-
-- Avoid very large context files (keep under 10KB)
-- Split large tasks into smaller steps
-
-**3. Complex tool chains:**
-
-- Agent making many tool calls sequentially
-- This is normal for complex tasks
-
----
-
-### High memory usage
-
-**Problem:** CLI consuming excessive memory.
-
-**Solutions:**
-
-**1. Restart CLI regularly:**
-
-```bash
-# After long sessions
-/exit
-b4m
-```
-
-**2. Limit session size:**
-
-```bash
-# Save and start fresh after ~50 messages
-/save my-work
-/exit
-b4m
-```
-
-**3. Check for memory leaks:**
-
-```bash
-# Monitor memory usage
-top -pid $(pgrep -f bike4mind-cli)
-```
-
----
-
-## UI/Display Issues
-
-### Colors don't display
-
-**Problem:** Terminal shows escape codes instead of colors.
-
-**Solutions:**
-
-**1. Check terminal support:**
-
-```bash
-echo $TERM
-# Should be: xterm-256color or similar
-```
-
-**2. Enable colors:**
-
-```bash
-export TERM=xterm-256color
-b4m
-```
-
-**3. Disable colors if needed:**
-
-```bash
-export NO_COLOR=1
-b4m
-```
-
----
-
-### Text wrapping issues
-
-**Problem:** Long lines don't wrap correctly.
-
-**Solution:**
-
-**1. Resize terminal:**
-
-- Make terminal wider
-- Most readable at 80-120 columns
-
-**2. Check terminal emulator:**
-
-- Use modern terminal (iTerm2, Windows Terminal, GNOME Terminal)
-- Avoid older terminals with limited rendering
-
----
-
-### Unicode/emoji display issues
-
-**Problem:** Emojis or special characters show as boxes.
-
-**Solutions:**
-
-**1. Use font with emoji support:**
-
-- JetBrains Mono (recommended)
-- Fira Code
-- Cascadia Code
-
-**2. Check locale:**
-
-```bash
-echo $LANG
-# Should be: en_US.UTF-8 or similar
-
-# Set if needed:
-export LANG=en_US.UTF-8
-```
-
----
-
-## Debug & Logging Issues
-
-### Can't find debug logs
-
-**Problem:** Debug logs aren't being created.
-
-**Solutions:**
-
-**1. Check directory exists:**
-
-```bash
-ls ~/.bike4mind/debug/
-```
-
-**2. Create if missing:**
-
-```bash
-mkdir -p ~/.bike4mind/debug
-chmod 755 ~/.bike4mind/debug
-```
-
-**3. Check disk space:**
-
-```bash
-df -h ~
-# Ensure sufficient space available
-```
-
----
-
-### Verbose mode not working
-
-**Problem:** `--verbose` flag doesn't show logs.
-
-**Solutions:**
-
-**1. Use correct flag:**
-
-```bash
-b4m --verbose    # ✓ Correct
-b4m -v           # ✓ Also works
-b4m verbose      # ✗ Wrong
-```
-
-**2. Check if logs appear in file:**
-
-```bash
-tail -f ~/.bike4mind/debug/*.txt
-# Even without --verbose, logs go to file
-```
+`weather_info`, `web_search` and `web_fetch` run on the Bike4Mind server and need no key from you. The CLI offers them only while you are signed in, so run `/login` if you are chatting signed out with local models.
 
 ---
 
@@ -625,38 +266,12 @@ tail -f ~/.bike4mind/debug/*.txt
 
 ### "Cannot connect to server"
 
-**Problem:** CLI can't reach Bike4Mind API.
+**Problem:** the CLI can't reach the Bike4Mind server.
 
-**Solutions:**
-
-**1. Check internet:**
-
-```bash
-ping app.bike4mind.com
-```
-
-**2. Check firewall:**
-
-- Ensure outbound HTTPS (port 443) is allowed
-- Disable VPN temporarily to test
-
-**3. Check API endpoint:**
-
-```bash
-b4m
-/api-info
-# Should show: https://app.bike4mind.com/api
-
-# Reset if wrong:
-/reset-api
-```
-
-**4. Try custom DNS:**
-
-```bash
-# Use Google DNS
-echo "nameserver 8.8.8.8" | sudo tee /etc/resolv.conf
-```
+1. Run `/api-info` to see the server URL, and check that you can reach it from this machine.
+2. Ensure outbound HTTPS is allowed, or test without your VPN.
+3. If the URL is wrong, run `b4m --reset-api` or `b4m --api-url <url>`.
+4. Run `b4m doctor` to check the installation, and `b4m --verbose` to see requests in the console. Every session also writes a debug log under `~/.bike4mind/debug/`.
 
 ---
 

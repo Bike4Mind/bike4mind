@@ -153,7 +153,8 @@ export function infoDescription(scopes: readonly string[] = PUBLIC_DOC_API_KEY_S
       '`POST /api/v1/published-pages/{public_id}/comments`, ' +
       '`PATCH /api/v1/published-pages/{public_id}/comments/{comment_id}` (a new comment text), ' +
       '`POST /api/v1/artifacts/{id}/publish`, ' +
-      '`DELETE /api/v1/artifacts/{id}/publish` and `POST /api/v1/artifacts/{id}/republish`. The key owner ' +
+      '`DELETE /api/v1/artifacts/{id}/publish` and `POST /api/v1/artifacts/{id}/republish`. A notebook delete ' +
+      '(`DELETE /api/sessions/{id}`) from such a key is always held the same way. The key owner ' +
       'approves it at `confirm_url`; poll `GET /api/v1/mcp-confirmations/{id}` with `confirmation_id` until ' +
       '`status` is `approved`, `failed`, `declined`, `expired` or `withdrawn`.',
     '- **File uploads** (`POST /api/v1/files`) return a presigned `upload_url`; after the `PUT`, poll ' +

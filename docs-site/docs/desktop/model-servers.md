@@ -210,7 +210,7 @@ Replace `8000` with the port your server listens on. Add the server in Desktop w
 
 ### Already self-hosting Bike4Mind?
 
-If you run the [self-host stack](https://github.com/Bike4Mind/bike4mind/blob/main/SELF_HOST.md) with its bundled Caddy ([Path B](https://github.com/Bike4Mind/bike4mind/blob/main/SELF_HOST.md#path-b-public-domain-with-the-bundled-caddy-proxy), which covers setting up that proxy), you can serve the stack's bundled Ollama to Desktop through the same Caddy. That guide does not cover Ollama through the proxy, so the steps are here.
+If you run the [self-host stack](../self-host/index.md) with its bundled Caddy ([Path B](../self-host/security.md#path-b-public-domain-with-the-bundled-caddy-proxy), which covers setting up that proxy), you can serve the stack's bundled Ollama to Desktop through the same Caddy. That guide does not cover Ollama through the proxy, so the steps are here.
 
 Use a separate host name for the models, such as `models.example.com`, with its own DNS record. Do not share the app's host name: the app serves its own `/api/chat`, so the model paths would collide. The stack's Caddy reaches the bundled `ollama` service by name on the compose network, so you start the `ollama` profile as well as the `proxy` profile.
 

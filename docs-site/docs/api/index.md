@@ -1,3 +1,7 @@
+---
+description: "Overview of the Bike4Mind REST API: authentication, authorization, errors, rate limits and real-time features."
+---
+
 # API Documentation
 
 Welcome to the Bike4Mind API documentation. This section provides comprehensive information about our RESTful API, including authentication, endpoints, and integration examples.

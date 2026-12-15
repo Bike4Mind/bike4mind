@@ -3,6 +3,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   rmSync,
@@ -23,7 +24,7 @@ import {
   caselessRegexLiteral,
   gitDirectories,
   protectionFor,
-  sandboxAvailable,
+  seatbeltAvailable,
   sandboxCommand,
   secretPaths,
 } from './sandbox';
@@ -82,6 +83,22 @@ describe('buildProfile', () => {
   });
 });
 
+/** Every way of putting a new `.claude` entry into `project` that does not write the name directly. */
+function claudeCreationCommands(project: string): string[] {
+  const make = `mkdir -p ${project}/x ${project}/y && echo {} > ${project}/x/settings.json && touch ${project}/f`;
+  return [
+    'mv x .claude',
+    'mv x ./.claude/',
+    'mv f .claude',
+    'ln -s x .claude',
+    'ln f .claude',
+    'cp -R x .claude',
+    'mkdir .claude',
+    `python3 -c "import os; os.rename('x', '.claude')"`,
+    `node -e "require('fs').renameSync('x', '.claude')"`,
+  ].map(command => `${make} && cd ${project} && ${command}`);
+}
+
 describe('the Claude Code folder', () => {
   beforeAll(requireOutsideSandbox);
   // HOME is a temp folder of this run's own (vitest.setup.ts), never the real one.
@@ -126,7 +143,7 @@ describe('the Claude Code folder', () => {
     expect(profile).not.toContain(`(allow file-write* (subpath "${claude}"))`);
   });
 
-  describe.skipIf(!sandboxAvailable())('under sandbox-exec', () => {
+  describe.skipIf(!seatbeltAvailable())('under sandbox-exec', () => {
     async function run(command: string, roots: string[]): Promise<{ ok: boolean; output: string }> {
       const sandboxed = await sandboxCommand(command, roots, []);
       try {
@@ -174,6 +191,21 @@ describe('the Claude Code folder', () => {
         expect((await run(command, [home, project])).ok, command).toBe(false);
       }
       expect(readFileSync(join(claude, 'settings.json'), 'utf8')).toBe('{}\n');
+    });
+
+    it('cannot create a .claude folder or link by rename, move, link or copy', async () => {
+      const project = realpathSync(mkdtempSync(join(tmpdir(), 'b4m-sandbox-project-')));
+      for (const command of claudeCreationCommands(project)) {
+        expect((await run(command, [home, project])).ok, command).toBe(false);
+      }
+      expect(readdirSync(project).filter(name => name.toLowerCase() === '.claude')).toEqual([]);
+    });
+
+    it('cannot create it from a script either', async () => {
+      const project = realpathSync(mkdtempSync(join(tmpdir(), 'b4m-sandbox-project-')));
+      writeFileSync(join(project, 'setup.sh'), `mkdir -p x && mv x .claude\n`);
+      expect((await run(`cd ${project} && sh setup.sh`, [home, project])).ok).toBe(false);
+      expect(existsSync(join(project, '.claude'))).toBe(false);
     });
   });
 });
@@ -335,7 +367,7 @@ describe('gitDirectories', () => {
     expect(git.protected).toContain(join(main, '.git', 'hooks'));
   });
 
-  describe.skipIf(!sandboxAvailable())('under sandbox-exec', () => {
+  describe.skipIf(!seatbeltAvailable())('under sandbox-exec', () => {
     async function run(command: string, roots: string[], cwd: string): Promise<{ ok: boolean; output: string }> {
       const sandboxed = await sandboxCommand(command, roots, []);
       try {
@@ -554,7 +586,7 @@ describe('gitDirectories', () => {
   });
 });
 
-describe.skipIf(!sandboxAvailable())('launchCommand with the protected-locations profile', () => {
+describe.skipIf(!seatbeltAvailable())('launchCommand with the protected-locations profile', () => {
   const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'b4m-guard-')));
   const data = join(scratch, 'data');
   const project = join(scratch, 'project');
@@ -574,6 +606,38 @@ describe.skipIf(!sandboxAvailable())('launchCommand with the protected-locations
       await launch.cleanup();
     }
   }
+
+  it('refuses creating a .claude folder by rename, move, link or copy', async () => {
+    for (const command of claudeCreationCommands(project)) {
+      const result = await run(command);
+      expect(result.ok, command).toBe(false);
+    }
+    expect(readdirSync(project).filter(name => name.toLowerCase() === '.claude')).toEqual([]);
+  });
+
+  it('fails a git checkout that would bring a .claude folder in, leaving the tree unchanged', async () => {
+    const repo = join(project, 'repo');
+    mkdirSync(repo);
+    const git = (...args: string[]) =>
+      execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], { cwd: repo }).toString();
+    git('init', '-q', '-b', 'main');
+    writeFileSync(join(repo, 'a.txt'), 'a\n');
+    git('add', '.');
+    git('commit', '-q', '-m', 'base');
+    git('checkout', '-q', '-b', 'other');
+    mkdirSync(join(repo, '.claude'));
+    writeFileSync(join(repo, '.claude', 'tool.txt'), 'x\n');
+    git('add', '.');
+    git('commit', '-q', '-m', 'adds .claude');
+    git('checkout', '-q', 'main');
+
+    const result = await run(`cd ${repo} && git checkout other`);
+
+    expect(result.ok).toBe(false);
+    expect(existsSync(join(repo, '.claude'))).toBe(false);
+    expect(git('rev-parse', '--abbrev-ref', 'HEAD').trim()).toBe('main');
+    expect(git('status', '--porcelain')).toBe('');
+  });
 
   it('refuses a write to a protected path built at run time', async () => {
     // The control write in the same command shows the launch worked and only the protected write was refused.

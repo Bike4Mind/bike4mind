@@ -33,6 +33,7 @@ const chat = {
     };
   }),
   getSession: vi.fn(),
+  getQueuedMessages: vi.fn(),
   getHeldRelays: vi.fn(),
   onAttachmentUploadProgress: vi.fn(() => () => undefined),
   pickAttachments: vi.fn<() => Promise<AttachmentUploadResult>>(),
@@ -149,6 +150,7 @@ beforeEach(() => {
   queueListener = null;
   queueListeners.clear();
   chat.getSession.mockResolvedValue(sessionWith('message 1', 'message 2', 'message 3', 'message 4'));
+  chat.getQueuedMessages.mockResolvedValue([]);
   chat.sendMessage.mockResolvedValue({ ok: true, messageId: 'x' });
   chat.cancelQueuedMessage.mockResolvedValue(undefined);
   chat.sendQueuedMessageNow.mockResolvedValue(undefined);
@@ -385,7 +387,7 @@ describe('AgentPeekDrawer', () => {
     await pressEnter();
     expect(chat.sendMessage).toHaveBeenCalledTimes(1);
     expect(chat.sendMessage).toHaveBeenCalledWith({ sessionId: 'a1', text: 'hello', typedText: 'hello' });
-    expect(query('orchestrator-peek-queued-note')).toBeNull();
+    expect(query('thread-queued-list')).toBeNull();
     expect(input().value).toBe('');
   });
 
@@ -437,7 +439,7 @@ describe('AgentPeekDrawer', () => {
     expect(chat.sendMessage).toHaveBeenLastCalledWith({ sessionId: 'worker-2', text: 'hello', typedText: 'hello' });
   });
 
-  it('shows the queued note, cancels, and sends now with the queued id', async () => {
+  it('shows the queued reply in history and keeps its queue actions', async () => {
     chat.sendMessage.mockResolvedValue({
       ok: true,
       queued: true,
@@ -445,26 +447,29 @@ describe('AgentPeekDrawer', () => {
     });
     await renderDrawer(agentFixture('a1'));
     await typeAndSend('hello');
-    expect(el('orchestrator-peek-queued-note').textContent).toContain(
-      'Queued - it will send when this agent finishes its current step.'
-    );
-    await act(async () => el('orchestrator-peek-queued-send-now-btn').click());
+    const queuedReply = el('thread-queued-message');
+    expect(el('chat-thread').contains(queuedReply)).toBe(true);
+    expect(queuedReply.textContent).toContain('Queued');
+    expect(queuedReply.textContent).toContain('hello');
+    await act(async () => el('thread-queued-send-now-btn').click());
     expect(chat.sendQueuedMessageNow).toHaveBeenCalledWith('a1', 'q1');
-    expect(query('orchestrator-peek-queued-note')).toBeNull();
+    expect(query('thread-queued-list')).toBeNull();
 
     await typeAndSend('again');
-    await act(async () => el('orchestrator-peek-queued-cancel-btn').click());
+    await act(async () => el('thread-queued-cancel-btn').click());
     expect(chat.cancelQueuedMessage).toHaveBeenCalledWith('a1', 'q1');
-    expect(query('orchestrator-peek-queued-note')).toBeNull();
+    expect(query('thread-queued-list')).toBeNull();
 
     chat.cancelQueuedMessage.mockRejectedValueOnce(new Error('too late'));
     await typeAndSend('third');
-    await act(async () => el('orchestrator-peek-queued-cancel-btn').click());
-    expect(el('orchestrator-peek-error').textContent, 'a failed settle keeps the note and says why').toBe('too late');
-    expect(query('orchestrator-peek-queued-note')).not.toBeNull();
+    await act(async () => el('thread-queued-cancel-btn').click());
+    expect(el('orchestrator-peek-error').textContent, 'a failed action keeps the queued reply and says why').toBe(
+      'too late'
+    );
+    expect(query('thread-queued-list')).not.toBeNull();
   });
 
-  it('clears the queued note once the message leaves that session queue', async () => {
+  it('clears the queued reply once the message leaves that session queue', async () => {
     const message = { id: 'q1', sessionId: 'a1', text: 'hello' } as ChatQueuedMessage;
     chat.sendMessage.mockResolvedValue({ ok: true, queued: true, message });
     await renderDrawer(agentFixture('a1'));
@@ -474,10 +479,10 @@ describe('AgentPeekDrawer', () => {
     const emit = (event: ChatQueueEvent) => act(async () => queueListener?.(event));
     await emit({ sessionId: 'other', queued: [] });
     await emit({ sessionId: 'a1', queued: [message] });
-    expect(query('orchestrator-peek-queued-note')).not.toBeNull();
+    expect(query('thread-queued-list')).not.toBeNull();
 
     await emit({ sessionId: 'a1', queued: [] });
-    expect(query('orchestrator-peek-queued-note')).toBeNull();
+    expect(query('thread-queued-list')).toBeNull();
 
     themed.unmount();
     expect(queueUnsubscribe.mock.calls.length, 'every queue subscription ends on unmount').toBe(
@@ -485,7 +490,16 @@ describe('AgentPeekDrawer', () => {
     );
   });
 
-  it('never shows the note when the queue drains before the send resolves', async () => {
+  it('loads an existing queued reply when the scene conversation opens', async () => {
+    chat.getQueuedMessages.mockResolvedValueOnce([
+      { id: 'q1', sessionId: 'a1', text: 'already waiting', queuedAt: '2026-10-01T00:00:00.000Z' },
+    ]);
+    await renderDrawer(agentFixture('a1'));
+    expect(chat.getQueuedMessages).toHaveBeenCalledWith('a1');
+    expect(el('thread-queued-message').textContent).toContain('already waiting');
+  });
+
+  it('never shows the queued reply when the queue drains before the send resolves', async () => {
     const message = { id: 'q1', sessionId: 'a1', text: 'hello' } as ChatQueuedMessage;
     // Main announces the enqueue, the reply ends and flushes it, and only then does the invoke resolve.
     chat.sendMessage.mockImplementation(async () => {
@@ -495,7 +509,7 @@ describe('AgentPeekDrawer', () => {
     });
     await renderDrawer(agentFixture('a1'));
     await typeAndSend('hello');
-    expect(query('orchestrator-peek-queued-note')).toBeNull();
+    expect(query('thread-queued-list')).toBeNull();
   });
 
   it.each([false, true])('restores a returned queued attachment (early return: %s)', async early => {
@@ -516,7 +530,7 @@ describe('AgentPeekDrawer', () => {
       expect(query('attachment-row')).toBeNull();
       await act(async () => queueListener?.(returned));
     }
-    expect(query('orchestrator-peek-queued-note')).toBeNull();
+    expect(query('thread-queued-list')).toBeNull();
     expect(el('orchestrator-peek-error').textContent).toBe(returned.returned.detail);
     expect(el('attachment-row').textContent).toContain('notes.txt');
     expect(input().value).toBe('hello');

@@ -61,7 +61,7 @@ Not measured here; both need a deployed stage.
 
 "Linked" lists the resources the declaration passes in `link`. `allSecrets` includes `MONGODB_URI`.
 
-The four handlers declared in `infra/queues.ts` whose source is generated outside this repository are not listed. They could not be traced and all stay attached.
+The three handlers declared in `infra/queues.ts` whose source is generated outside this repository are not listed. They could not be traced and all stay attached.
 
 <!-- prettier-ignore -->
 | Handler | Declared in | Reaches | VPC required | Justification |

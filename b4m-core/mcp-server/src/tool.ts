@@ -19,10 +19,9 @@ export interface ToolDefinition<I extends z.ZodRawShape, O extends z.ZodRawShape
   toolset: ToolsetId;
   /** API-key scope needed to list the tool; `null` for a tool that works (or fails gracefully) without one. */
   scope: string | null;
-  /**
-   * Other scopes every route the tool calls also accepts, so a key holding any one of them sees it. Stdio only:
-   * hosted consent keeps one scope per tool. Must match the route contracts.
-   */
+  /** Other scopes every route the tool calls accepts on either transport. `scope` is the one whoami names. */
+  alsoScopes?: readonly string[];
+  /** Other accepted scopes surfaced only to stdio clients. Must match the route contracts. */
   stdioAlternateScopes?: readonly string[];
   annotations: ToolHints;
   inputSchema: I;
@@ -68,6 +67,7 @@ export interface Tool {
   description: string;
   toolset: ToolsetId;
   scope: string | null;
+  alsoScopes?: readonly string[];
   stdioAlternateScopes?: readonly string[];
   annotations: ToolHints;
   inputSchema: z.ZodRawShape;

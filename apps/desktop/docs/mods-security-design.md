@@ -429,7 +429,7 @@ mods/
   `hashes` before serving it. A file that changed on disk after install is not served, and the mod
   shows as modified, with Reinstall offered.
 - Agent shell commands already cannot write the userData folder (`alwaysDenied` in
-  `src/main/chat/tools/sandbox.ts`, macOS `sandbox-exec`). On other platforms that wrapper does not
+  `src/main/chat/tools/sandbox.ts`, macOS `sandbox-exec` and Linux `bwrap`). On Windows that wrapper does not
   run, so an agent shell has the local user's file access and can rewrite the version files and
   `state.json` together; the hash check does not defend against that, and it is out of scope
   (section 3). The hash check catches corruption and partial edits.

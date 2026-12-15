@@ -122,6 +122,7 @@ import type {
   ContinueAsLocalCopyResult,
   WebUploadProgress,
 } from '@shared/chat';
+import type { RememberedLaunch } from '@shared/permissions';
 import { pendingCallsIn } from '@shared/needsYou';
 import { approvalSummary } from '@shared/watch';
 import {
@@ -790,7 +791,12 @@ export interface ChatServiceDeps {
    * only by the approval card's "Always allow"; no tool can reach it.
    */
   permissions?: Pick<PermissionService, 'rulesFor' | 'rememberAllows' | 'invalidate'> &
-    Partial<Pick<PermissionService, 'dispose' | 'projectRoot' | 'rememberProjectAllows'>>;
+    Partial<
+      Pick<
+        PermissionService,
+        'dispose' | 'projectRoot' | 'rememberProjectAllows' | 'rememberLaunch' | 'isLaunchRemembered'
+      >
+    >;
   capabilities?: Pick<CapabilityLedger, 'grant' | 'revokeMatching'>;
   /** Where each approval decision is appended, across sessions. Absent in tests that do not read it. */
   approvalLog?: Pick<ApprovalLog, 'append'> & Partial<Pick<ApprovalLog, 'appendProxyRun' | 'appendSandboxRun'>>;
@@ -900,7 +906,7 @@ export interface ChatServiceDeps {
    * @shared/turnExtensionSetting. Absent in tests, where a budget stop ends the turn as before.
    */
   turnExtensions?: () => Promise<number>;
-  /** The Settings switch that runs shell commands in the macOS sandbox (tools/sandboxRouting.ts): the user's explicit choice, or undefined when none (Approve for me then turns it on). Absent means off. */
+  /** The Settings switch that runs shell commands in the sandbox (tools/sandboxRouting.ts): the user's explicit choice, or undefined when none (Approve for me then turns it on). Absent means off. */
   shellSandbox?: () => Promise<boolean | undefined>;
   /** Network inside the shell sandbox through the app's proxy (tools/sandboxNetwork.ts). Absent: network calls run outside. */
   sandboxNetwork?: SandboxNetworkAccess;
@@ -10285,6 +10291,33 @@ export class ChatService {
         };
       }
     }
+    // An app launch the user approved for this project runs unasked in the modes that would otherwise
+    // ask. 'ask' mode asks about everything, and a floor stop or an ask rule keeps its card; the card
+    // offers "Allow in this project" only where this can apply.
+    const launchRememberable = !!prompt.launch && mode !== 'ask' && !floorHeld && !askedByRule;
+    if (
+      prompt.launch &&
+      launchRememberable &&
+      !stuck &&
+      !signal.aborted &&
+      (await this.deps.permissions?.isLaunchRemembered?.(prompt.launch).catch(() => false))
+    ) {
+      return {
+        input: applyOption(call.input, runnable[0]),
+        approval: approvalRecord('allowed', {
+          kind: 'remembered-launch',
+          directory: prompt.launch.directory,
+          command: prompt.launch.command,
+        }),
+        mode,
+        patterns,
+        reasonCodes,
+        parts: loggedDecision,
+        sandboxed,
+        sandboxRoute,
+        proxyDeferred,
+      };
+    }
     const asked: AskedCard = perPart ? narrowToParts(prompt, subject, decision) : { prompt, subject };
 
     const askedAlways = asked.prompt.always;
@@ -10395,6 +10428,9 @@ export class ChatService {
                 }
               : {}),
             ...(choice ? { approvalChoice: choice } : {}),
+            ...(prompt.launch && launchRememberable && this.deps.permissions?.rememberLaunch
+              ? { approvalLaunch: { directory: prompt.launch.directory, command: prompt.launch.command } }
+              : {}),
             ...(everywhere.length > 0 ? { approvalRules: everywhere } : {}),
             ...(projectRoot && forProject.length > 0
               ? { approvalProjectRules: forProject, approvalProject: projectRoot }
@@ -10506,15 +10542,41 @@ export class ChatService {
       }
     }
 
+    // Only what main derived from the call is saved; the renderer only said yes to it.
+    let rememberedLaunch: RememberedLaunch | undefined;
+    if (
+      answer.settledBy === 'user' &&
+      answer.decision === 'once' &&
+      answer.rememberLaunch &&
+      prompt.launch &&
+      launchRememberable
+    ) {
+      const launch = prompt.launch;
+      const saved = await this.deps.permissions?.rememberLaunch?.(launch).then(
+        () => true,
+        error => {
+          this.deps.logger.warn(`PERMISSIONS: could not remember ${launch.command}: ${String(error)}`);
+          context.report?.notice({
+            kind: 'permissions-save-failed',
+            text: `This launch could not be remembered for the project: ${String(error)}. This run still goes ahead, and the next launch asks again.`,
+          });
+          return false;
+        }
+      );
+      if (saved) rememberedLaunch = { directory: launch.directory, command: launch.command };
+    }
+
     const picked = findOption(prompt, answer.optionId);
     const card = shownCard(answer, requestedAt, askedBecause);
     const askedForCard = card ? askedFor : undefined;
-    const decidedBy = cardDecider(
+    const answeredBy = cardDecider(
       answer.settledBy,
       { ...answer, everywhere: savedEverywhere, project: savedForProject === true },
       picked,
       coveredBy
     );
+    const decidedBy: ChatApprovalDecidedBy =
+      rememberedLaunch && answeredBy.kind === 'user' ? { ...answeredBy, launch: rememberedLaunch } : answeredBy;
 
     // Keyed on the OPTION rather than on the decision, so an answer naming this option can only
     // ever redirect - never run the tool because it arrived with some other decision on it.

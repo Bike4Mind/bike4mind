@@ -10,7 +10,7 @@ import { compileRule, parseRule, PermissionRuleSet, type CompiledRule } from '..
 import { resolveSubject } from '../permissions/resolveSubject';
 import { permissionSubject } from '../permissions/subject';
 import { pauseExecFileMemo, resumeExecFileMemo } from './execFileMemo.testHelper';
-import { sandboxAvailable } from './sandbox';
+import { protectedPlacesCreatable, sandboxAvailable } from './sandbox';
 import { runsCheckedInFull } from './shellApproval.testHelper';
 import { shellApproval } from './shellTools';
 import type { ToolContext } from './types';
@@ -638,10 +638,12 @@ describe('shell commands that reach a protected location', () => {
       expect(await judge(command, 'P', join(proj, folder))).toEqual(verdict);
     });
 
-    it('runs a parallel writer fed from a pipe under a sandbox profile, and asks in every mode with none', async () => {
+    it('runs a parallel writer fed from a pipe under a profile that contains it, and asks in every mode with none', async () => {
       const verdict = await judge('echo ../payload/. .. | parallel -X cp -r', 'P', join(proj, 'src'));
-      // With no profile, the names parallel reads from the pipe are a write the scan cannot place.
-      expect(verdict).toEqual(sandboxAvailable() ? asBefore : { auto: false, full: false, allowed: true });
+      // With no profile, or on Linux where a profile cannot cover a place missing at launch, the names parallel reads
+      // from the pipe are a write the scan cannot place.
+      const contained = sandboxAvailable() && !protectedPlacesCreatable();
+      expect(verdict).toEqual(contained ? asBefore : { auto: false, full: false, allowed: true });
     });
   });
 

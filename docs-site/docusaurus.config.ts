@@ -1,5 +1,6 @@
 import { themes as prismThemes } from 'prism-react-renderer';
 import type { Config } from '@docusaurus/types';
+import { filterContributing } from './scripts/sidebar-helpers.mjs';
 import type * as Preset from '@docusaurus/preset-classic';
 
 // This runs in Node.js - Don't use client-side code here (browser APIs, JSX...)
@@ -31,6 +32,12 @@ const config: Config = {
           sidebarPath: './sidebars.ts',
           routeBasePath: '/', // Serve docs at the root
           editUrl: 'https://github.com/Bike4Mind/bike4mind/tree/main/docs-site/',
+          // sidebars.ts lists developers/contributing under Contribute, so drop it from the Developers category.
+          async sidebarItemsGenerator({ defaultSidebarItemsGenerator, ...args }) {
+            const items = await defaultSidebarItemsGenerator(args);
+            if (args.item.dirName !== 'developers') return items;
+            return filterContributing(items);
+          },
           // Pages that live in the in-app help corpus but are not reviewed for the public site yet.
           // Default-excluded globs are repeated because setting `exclude` replaces them.
           exclude: [
@@ -106,6 +113,11 @@ const config: Config = {
           position: 'left',
         },
         {
+          to: '/tutorials',
+          label: 'Tutorials',
+          position: 'left',
+        },
+        {
           to: '/features/overview',
           label: 'Features',
           position: 'left',
@@ -152,6 +164,14 @@ const config: Config = {
             {
               label: 'Getting Started',
               to: '/getting-started',
+            },
+            {
+              label: 'Tutorials',
+              to: '/tutorials',
+            },
+            {
+              label: "What's new",
+              to: '/getting-started/whats-new',
             },
             {
               label: 'Features',

@@ -122,7 +122,7 @@ function deciderLabel(entry: ApprovalLogEntry): string {
   const decidedBy = entry.approval.decidedBy;
   switch (decidedBy.kind) {
     case 'user':
-      return `user: ${decidedBy.answer}${decidedBy.everywhere ? ' (everywhere)' : decidedBy.project ? ' (project)' : ''}`;
+      return `user: ${decidedBy.answer}${decidedBy.everywhere ? ' (everywhere)' : decidedBy.project || decidedBy.launch ? ' (project)' : ''}`;
     case 'mode':
       return `mode: ${decidedBy.mode}`;
     case 'rule':
@@ -131,6 +131,8 @@ function deciderLabel(entry: ApprovalLogEntry): string {
       return `named by the user: ${decidedBy.host}`;
     case 'chat-allowance':
       return 'allowed earlier in this chat';
+    case 'remembered-launch':
+      return 'launch remembered for the project';
     case 'floor':
       return 'hard floor';
     case 'judge':
