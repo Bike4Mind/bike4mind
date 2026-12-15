@@ -92,13 +92,15 @@ export const searchTool = defineTool({
     if (nbFailed && results.length === 0 && nbRefused) return fail(nbReason);
     const answer = bare({ results });
     if (nbFailed) {
-      // Only credits and rate-limit refusals carry advice; other statuses are configuration errors a retry won't fix.
-      const detail = typeof nbBody.error === 'string' ? ` (${nbBody.error})` : '';
+      // Credits and rate-limit refusals carry our own advice; any other failure shows the server's error text,
+      // which says whether a retry helps.
+      const error = typeof nbBody.error === 'string' ? nbBody.error : '';
+      const detail = `${error ? `: ${error}` : ''}${/[.!?]$/.test(error) ? '' : '.'}`;
       answer.content.push({
         type: 'text',
         text: nbRefused
           ? `Notebooks are missing from these results. ${nbReason}`
-          : `Notebooks are missing from these results: searching them failed with HTTP ${notebooks.status}${detail}.`,
+          : `Notebooks are missing from these results: searching them failed with HTTP ${notebooks.status}${detail}`,
       });
     }
     if (artifacts.status !== 200) {

@@ -72,9 +72,10 @@ describe('search_fetch toolset', () => {
   });
 
   it.each([
+    [json(400, { error: 'no embedding credential' }), /^Notebooks are missing.*HTTP 400: no embedding credential\.$/],
     [
-      json(400, { error: 'no embedding credential' }),
-      /^Notebooks are missing.*HTTP 400 \(no embedding credential\)\.$/,
+      json(500, { error: 'Embedding model not configured. Please contact support.' }),
+      /^Notebooks are missing from these results: searching them failed with HTTP 500: Embedding model not configured\. Please contact support\.$/,
     ],
     [json(422, { errorCode: 'insufficient_credits' }), /Notebooks are missing.*Not enough credits/],
     [json(429, {}), /Notebooks are missing.*Too many requests/],
