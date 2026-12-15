@@ -9,6 +9,10 @@ import {
   getViewSummaryForLLM,
   HELP_CENTER_PROMPT,
   isModelDeprecated,
+  MAX_CONTRIBUTED_VIEW_DESCRIPTION_LENGTH,
+  MAX_CONTRIBUTED_VIEW_ID_LENGTH,
+  MAX_CONTRIBUTED_VIEW_LABEL_LENGTH,
+  MAX_CONTRIBUTED_WORKSPACE_VIEWS,
   REPLY_CHOICES_GUIDANCE,
   reservationOutputTokens,
   tokenEstimateMultiplier,
@@ -30,14 +34,21 @@ const DATE_CONTEXT_PROMPT = `${DATE_CONTEXT_PREFIX}Wednesday, September 30, 2026
 // admins only) and admin-overridden prompt settings, which the client cannot see.
 const VIEW_CONTEXT_ALLOWANCE_CHARS = 400;
 
-/**
- * The prompt every in-app chat turn carries before the user types a word, sized from the same
- * defaults the server sends (see the taggedContextMessages assembly in ChatCompletionProcess): the
- * always-on system blocks, the navigate_view registry and view context, and the auto-added tool
- * schemas. Must stay in sync with that always-on floor; a new always-on block belongs here too.
- */
-export const APP_PROMPT_TOKENS = Math.ceil(
-  ([
+// The navigate_view lines for workspace views that premium overlays contribute at server startup
+// (server-utils navigation/registerContributedViews.ts). The SPA must not import that list, so this is
+// the most registerContributedViews admits: every view at the cap and field limits, each under its own
+// section heading. The line shapes must stay in sync with getViewSummaryForLLM.
+const CONTRIBUTED_VIEW_LINE_MAX_CHARS =
+  '\n- : \u2014 '.length +
+  MAX_CONTRIBUTED_VIEW_ID_LENGTH +
+  MAX_CONTRIBUTED_VIEW_LABEL_LENGTH +
+  MAX_CONTRIBUTED_VIEW_DESCRIPTION_LENGTH;
+const CONTRIBUTED_SECTION_HEADING_MAX_CHARS = '\n\n[]\n'.length + MAX_CONTRIBUTED_VIEW_ID_LENGTH;
+export const CONTRIBUTED_VIEW_SUMMARY_ALLOWANCE_CHARS =
+  MAX_CONTRIBUTED_WORKSPACE_VIEWS * (CONTRIBUTED_VIEW_LINE_MAX_CHARS + CONTRIBUTED_SECTION_HEADING_MAX_CHARS);
+
+const APP_PROMPT_BASE_CHARS =
+  [
     DATE_CONTEXT_PROMPT,
     ARTIFACT_EMISSION_PROMPT,
     HELP_CENTER_PROMPT,
@@ -45,9 +56,25 @@ export const APP_PROMPT_TOKENS = Math.ceil(
     getViewSummaryForLLM({ isAdmin: false }),
     REPLY_CHOICES_GUIDANCE,
   ].join('\n\n').length +
-    AUTO_ADDED_TOOL_SCHEMA_CHARS +
-    VIEW_CONTEXT_ALLOWANCE_CHARS) /
-    CHARS_PER_TOKEN
+  AUTO_ADDED_TOOL_SCHEMA_CHARS +
+  VIEW_CONTEXT_ALLOWANCE_CHARS;
+
+/**
+ * The most prompt an in-app chat turn carries before the user types a word, sized from the same
+ * defaults the server sends (see the taggedContextMessages assembly in ChatCompletionProcess): the
+ * always-on system blocks, the navigate_view registry (static, plus contributed at its limit) and view
+ * context, and the auto-added tool schemas. Gates admission, so it must cover that always-on floor;
+ * a new always-on block belongs here too.
+ */
+export const APP_PROMPT_TOKENS = Math.ceil(
+  (APP_PROMPT_BASE_CHARS + CONTRIBUTED_VIEW_SUMMARY_ALLOWANCE_CHARS) / CHARS_PER_TOKEN
+);
+
+// Prices the typical answer only, so the contributed views count at today's size (~2,900 chars)
+// rather than the admission bound.
+const TYPICAL_CONTRIBUTED_VIEW_SUMMARY_CHARS = 3_200;
+const TYPICAL_APP_PROMPT_TOKENS = Math.ceil(
+  (APP_PROMPT_BASE_CHARS + TYPICAL_CONTRIBUTED_VIEW_SUMMARY_CHARS) / CHARS_PER_TOKEN
 );
 
 /**
@@ -56,7 +83,7 @@ export const APP_PROMPT_TOKENS = Math.ceil(
  * each model's tokenizer, so a model that counts the same text as more tokens is billed for more.
  */
 export const TYPICAL_PROMPT_TOKENS = 1_000;
-export const TYPICAL_ANSWER_INPUT_TOKENS = APP_PROMPT_TOKENS + TYPICAL_PROMPT_TOKENS;
+export const TYPICAL_ANSWER_INPUT_TOKENS = TYPICAL_APP_PROMPT_TOKENS + TYPICAL_PROMPT_TOKENS;
 export const TYPICAL_ANSWER_OUTPUT_TOKENS = 1_000;
 
 /** Recent context in the selected model's token units plus a conservative draft estimate. */
@@ -69,7 +96,8 @@ export function estimateNextInputTokens(
   const selectedMultiplier = tokenEstimateMultiplier(selectedModelId);
   const previousMultiplier = tokenEstimateMultiplier(previousModelId ?? selectedModelId);
   const previousTokens = ((previousInputTokens ?? 0) / previousMultiplier) * selectedMultiplier;
-  return Math.ceil(Math.max(previousTokens, TYPICAL_ANSWER_INPUT_TOKENS * selectedMultiplier) + draft.length);
+  const firstTurnTokens = (APP_PROMPT_TOKENS + TYPICAL_PROMPT_TOKENS) * selectedMultiplier;
+  return Math.ceil(Math.max(previousTokens, firstTurnTokens) + draft.length);
 }
 
 export interface ModelAnswerCost {
