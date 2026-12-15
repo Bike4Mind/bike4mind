@@ -62,10 +62,10 @@ The run uses your default model. To see or change it, see [Model commands](../cl
 
 ## 4. Pipe a diff in
 
-When stdin is not a terminal, the CLI reads all of it and appends it to your prompt inside `<stdin>` tags. Stage a change and pipe the diff:
+When stdin is not a terminal, the CLI reads all of it and appends it to your prompt inside `<stdin>` tags. Stage the files you want reviewed and pipe the diff. Only the staged changes are sent to the model:
 
 ```bash
-git add -A
+git add path/to/file.ts
 git diff --staged | b4m -p "Review this diff for bugs and unclear names. Reply with a short bulleted list."
 ```
 
