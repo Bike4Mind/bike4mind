@@ -259,9 +259,7 @@ const handler = baseApi({ auth: false }).delete(
           ],
         })
       ),
-
       deleteFrom('shareInvites', Invite.collection.deleteMany({ inviterId: { $in: userIdStrings } })),
-
       deleteFrom(
         'packageInviterAssignments',
         PackageInviterAssignment.collection.deleteMany({
