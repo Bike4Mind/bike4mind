@@ -343,6 +343,10 @@ describe('ghFileOperands', () => {
     expect(reads('gh release -R o/r upload v1 /tmp/f')).toContain('/tmp/f');
     expect(reads('gh -R o/r release upload v1 /tmp/f')).toContain('/tmp/f');
     expect(reads('gh --repo o/r gist create /tmp/f')).toContain('/tmp/f');
+    expect(reads('gh -Rcli/cli release upload v1 /tmp/f')).toContain('/tmp/f');
+    expect(reads('gh release -Rcli/cli upload v1 /tmp/f')).toContain('/tmp/f');
+    expect(reads('gh gist -fn.txt create /tmp/f')).toContain('/tmp/f');
+    expect(writes('gh release -Rcli/cli download v1 -D /tmp/out')).toEqual(['/tmp/out']);
     expect(writes('gh cs cp remote:/x /tmp/f')).toEqual(['/tmp/f']);
     expect(reads('gh pr create -T /tmp/t --recover /tmp/r --template /tmp/u')).toEqual(['/tmp/t', '/tmp/r', '/tmp/u']);
     expect(reads('gh pr create -dF /tmp/f')).toEqual(['/tmp/f']);

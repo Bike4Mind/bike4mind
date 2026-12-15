@@ -234,15 +234,16 @@ function ghWords(args: readonly string[]): string[] {
 
 /**
  * The command group and action of a gh call: the first two words that are not options. Before the action an
- * option without `=` takes the next word as its value (`gh gist -f n.txt create`, `gh -R o/r release upload`), as
- * cobra reads it. `rest` is every other word, in order.
+ * `--long` or two-character option without `=` takes the next word as its value (`gh gist -f n.txt create`,
+ * `gh -R o/r release upload`), as cobra reads it; `-Rcli/cli` and `-fn` carry their own. `rest` is every other word, in order.
  */
 function ghGroupAndAction(tokens: readonly string[]): { sub: string; action: string; rest: string[] } {
   const found: number[] = [];
   for (let index = 0; index < tokens.length && found.length < 2; index += 1) {
     const word = tokens[index] as string;
     if (word.startsWith('-')) {
-      if (!word.includes('=') && !['-', '-h', '--help', '--version'].includes(word)) index += 1;
+      const takesValue = word.startsWith('--') || word.length === 2;
+      if (takesValue && !word.includes('=') && !['-h', '--help', '--version'].includes(word)) index += 1;
     } else found.push(index);
     // `gh api` has no action: its next word is an endpoint, and an option may come before it.
     if (found.length === 1 && tokens[found[0] as number] === 'api') break;

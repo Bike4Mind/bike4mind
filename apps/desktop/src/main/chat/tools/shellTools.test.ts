@@ -1264,6 +1264,14 @@ describe('shellApproval for folders a command only reads', () => {
     ['a wrapped gh', (dir: string) => `command gh gist create ${dir}/token`],
     ['an option before the action', (dir: string) => `gh release -R o/r upload v1 ${dir}/token`],
     ['an option before the group', (dir: string) => `gh -R o/r release upload v1 ${dir}/token`],
+    [
+      'a short option with its value attached before the group',
+      (dir: string) => `gh -Rcli/cli release upload v1 ${dir}/token`,
+    ],
+    [
+      'a short option with its value attached before the action',
+      (dir: string) => `gh release -Rcli/cli upload v1 ${dir}/token`,
+    ],
     ['a pull request template', (dir: string) => `gh pr create -T ${dir}/token`],
     ['a combined short flag', (dir: string) => `gh pr create -dF ${dir}/token`],
     ['a combined short flag with a glued value', (dir: string) => `gh release download v1 -pD${dir}`],
