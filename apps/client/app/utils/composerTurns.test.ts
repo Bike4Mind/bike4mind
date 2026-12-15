@@ -238,4 +238,19 @@ describe('sendComposerTurn', () => {
     expect(post.mock.calls[0][2].timeout).toBeLessThanOrEqual(1000);
     expect(get.mock.calls[0][1].timeout).toBeLessThanOrEqual(1000);
   });
+
+  it('gives the quest read only what is left of the budget after session creation', async () => {
+    let now = 0;
+    vi.spyOn(Date, 'now').mockImplementation(() => now);
+    post.mockImplementation(async () => {
+      now += 400;
+      return { data: { id: 's-new' } };
+    });
+    fetchMock.mockResolvedValue(sse('data: {"type":"turn","quest_id":"q-9","session_id":"s-new"}\n\n'));
+
+    await sendComposerTurn(payload, null, 1000);
+    vi.mocked(Date.now).mockRestore();
+
+    expect(get.mock.calls[0][1].timeout).toBeLessThanOrEqual(600);
+  });
 });
