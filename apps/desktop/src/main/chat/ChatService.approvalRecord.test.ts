@@ -237,6 +237,48 @@ describe('ChatService approval record', () => {
       expect(logged).toHaveLength(1);
     });
 
+    it('logs the read grant with the decision, and each GitHub request with the run', async () => {
+      const approval = bashExecute.approval.bind(bashExecute);
+      vi.spyOn(bashExecute, 'approval').mockImplementation(async (input, context) => ({
+        ...(await approval(input, context)),
+        githubGrant: 'read',
+      }));
+      const github = {
+        grant: 'read' as const,
+        requests: [
+          {
+            method: 'GET',
+            shape: '/repos/{owner}/{repo}/pulls/{n}',
+            reason: 'read' as const,
+            attached: true,
+            status: 200,
+          },
+          {
+            method: 'GET',
+            shape: '/repos/{owner}/{repo}',
+            reason: 'out-of-scope' as const,
+            attached: false,
+            status: 404,
+          },
+        ],
+      };
+      vi.spyOn(bashExecute, 'run').mockImplementation(async (_input, context) => {
+        context.reportSandboxNetwork?.({
+          networkHosts: [{ host: 'api.github.com', allowed: true }],
+          fallback: 'login-withheld',
+          fallbackHeld: true,
+          github,
+        });
+        return 'failed';
+      });
+      await run('auto', 'curl -sf https://api.example.com/x');
+      await awaitCall('c1', 'done');
+
+      await vi.waitUntil(() => logged.length === 1 && proxyRuns.length === 1, { timeout: 5000, interval: 5 });
+      expect(logged[0]).toMatchObject({ githubGrant: 'read' });
+      expect(proxyRuns[0]).toMatchObject({ proxyFallback: 'login-withheld', proxyFallbackHeld: true, github });
+    });
+
     it('writes no proxy-run line for a call that reported nothing, and none off the route', async () => {
       host.sandboxNetwork = false;
       await run('auto', 'curl -sf https://api.example.com/x');

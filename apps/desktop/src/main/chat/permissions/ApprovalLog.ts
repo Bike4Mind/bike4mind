@@ -1,6 +1,7 @@
 import type { ChatApprovalMode, ChatToolApproval } from '@shared/chat';
 import type { SandboxRoute } from './approvalReasons';
-import type { NetworkHost, ProxyFallbackReason } from '../tools/sandboxNetwork';
+import type { GitHubGrant } from '../tools/githubGrant';
+import type { GitHubRunReport, NetworkHost, ProxyFallbackReason } from '../tools/sandboxNetwork';
 import type { ProxyDeferral } from '../tools/sandboxRouting';
 import { redact } from '../../../shared/redact';
 import { JsonlLog } from '../JsonlLog';
@@ -45,6 +46,8 @@ export type ApprovalLogEntry = {
   sandboxRoute?: SandboxRoute;
   /** `network` route only: a proxyable call kept outside for now, and why (tools/sandboxRouting.ts). */
   proxyDeferred?: ProxyDeferral;
+  /** `proxy` route only: the GitHub grant the call got (tools/sandboxRouting.ts `githubReadGrant`); absent is none. */
+  githubGrant?: GitHubGrant;
   /**
    * A call that carried `unsandboxed: true` (bash_execute and bash_background): `honored` when it left the sandbox
    * (asked or allowed there), `ignored` when it ran in the sandbox because no earlier run of it was refused.
@@ -70,6 +73,10 @@ export type ProxyRunLogEntry = {
   networkHosts: NetworkHost[];
   /** Why the call ran outside after all, as it would have without the proxy. */
   proxyFallback?: ProxyFallbackReason;
+  /** A read-grant call that failed with `proxyFallback` and was not run again, since it writes locally. */
+  proxyFallbackHeld?: true;
+  /** A read-grant call: each gh request's method, path shape, whether the login went with it, and why. */
+  github?: GitHubRunReport;
   /** An npm-family install (sandbox-network-design.md 4.10): the folders it could write besides the roots, `~/` form. */
   proxyWrites?: string[];
   /** An npm-family install: whether the call ran code this session wrote (the `session-code` fact). */
