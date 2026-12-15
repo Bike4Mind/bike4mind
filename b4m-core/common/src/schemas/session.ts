@@ -96,12 +96,6 @@ export const SessionUpdateRequestSchema = z.object({
         'A 1-hour cache costs more to write and the same to read; it applies only on models that ' +
         'support it, and other models keep the 5-minute cache. Omit to leave it unchanged.'
     ),
-  kbMaxSearches: kbToolLimit.describe(
-    'Knowledge-base searches allowed per completion, 1-10. Omit to leave it unchanged; the default is 3.'
-  ),
-  kbMaxRetrieves: kbToolLimit.describe(
-    'Knowledge-base retrieves allowed per completion, 1-10. Omit to leave it unchanged; the default is 2.'
-  ),
   // Defaults to true, matching what every caller did before this flag existed. Pass
   // false when the session gained a file WITHOUT the user asking for it to travel -
   // an upload that lands in notebook context by default has consented to this

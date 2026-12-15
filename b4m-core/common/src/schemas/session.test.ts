@@ -166,20 +166,21 @@ describe('CreateSessionRequestSchema maxToolCalls', () => {
 });
 
 describe('kbMaxSearches / kbMaxRetrieves', () => {
-  const schemas = [
-    ['create', (body: object) => CreateSessionRequestSchema.safeParse({ name: 'n', ...body })],
-    ['update', (body: object) => SessionUpdateRequestSchema.safeParse(body)],
-  ] as const;
-
-  it.each(schemas)('%s accepts integers 1-10 and an absent value', (_, parse) => {
-    expect(parse({}).success).toBe(true);
-    expect(parse({ kbMaxSearches: 1, kbMaxRetrieves: 10 }).success).toBe(true);
+  it('create accepts integers 1-10 and an absent value', () => {
+    expect(CreateSessionRequestSchema.safeParse({ name: 'n' }).success).toBe(true);
+    expect(CreateSessionRequestSchema.safeParse({ name: 'n', kbMaxSearches: 1, kbMaxRetrieves: 10 }).success).toBe(
+      true
+    );
   });
 
-  it.each(schemas)('%s rejects out-of-bounds and non-integer values', (_, parse) => {
+  it('create rejects out-of-bounds and non-integer values', () => {
     for (const bad of [0, 11, -1, 2.5]) {
-      expect(parse({ kbMaxSearches: bad }).success).toBe(false);
-      expect(parse({ kbMaxRetrieves: bad }).success).toBe(false);
+      expect(CreateSessionRequestSchema.safeParse({ name: 'n', kbMaxSearches: bad }).success).toBe(false);
+      expect(CreateSessionRequestSchema.safeParse({ name: 'n', kbMaxRetrieves: bad }).success).toBe(false);
     }
+  });
+
+  it('update does not accept them (create-only, like maxToolCalls)', () => {
+    expect(SessionUpdateRequestSchema.parse({ name: 'x', kbMaxSearches: 5, kbMaxRetrieves: 5 })).toEqual({ name: 'x' });
   });
 });

@@ -88,8 +88,6 @@ export const updateSession = async (
     lakeScope,
     includeLibraryFiles,
     promptCacheTtl,
-    kbMaxSearches,
-    kbMaxRetrieves,
     knowledgeIdsMode,
   } = secureParameters(parameters, updateSessionParamtersSchema);
 
@@ -182,8 +180,6 @@ export const updateSession = async (
   if (promptCacheTtl !== undefined) {
     update.promptCacheTtl = promptCacheTtl;
   }
-  if (kbMaxSearches !== undefined) update.kbMaxSearches = kbMaxSearches;
-  if (kbMaxRetrieves !== undefined) update.kbMaxRetrieves = kbMaxRetrieves;
   // The stored pair is always written together, never one half: `lakeScopeExplicit` is the only
   // thing separating "grounds on no lake" from "never chose", and leaving a stale flag beside a
   // fresh list inverts the meaning of an empty one. `null` is the caller's way to spell the
