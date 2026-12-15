@@ -1169,6 +1169,9 @@ export function registerChat(
   ipcMain.handle(IPC_CHANNELS.chatReadArtifactVersion, (_event, artifactId: string, version: number) =>
     artifactLibrary.readVersion(artifactId, version)
   );
+  ipcMain.handle(IPC_CHANNELS.chatReadArtifactThumbnail, (_event, artifactId: string) =>
+    artifactLibrary.readThumbnail(artifactId)
+  );
   ipcMain.handle(IPC_CHANNELS.chatPublishArtifact, (_event, request: ChatArtifactPublishRequest) =>
     sharePublisher.publish(request)
   );

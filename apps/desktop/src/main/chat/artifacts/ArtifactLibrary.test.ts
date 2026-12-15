@@ -199,11 +199,71 @@ describe('ArtifactLibrary', () => {
         gateKind: 'passphrase',
         access: 'passphrase',
         viewCount: 41,
+        // A server that predates the 7-day trend: zeros and no last view.
+        viewsLast7Days: [0, 0, 0, 0, 0, 0, 0],
+        lastViewedAt: null,
         liveCount: 2,
         publishedAt: '2026-12-01T00:00:00.000Z',
       });
       expect(artifacts[1].live).toBeNull();
       expect(artifacts[2]).not.toHaveProperty('live');
+    });
+
+    it('passes the 7-day trend and last view through, always seven days long', async () => {
+      get.mockResolvedValue({
+        data: {
+          artifacts: [
+            row({
+              id: 'a',
+              live: { ...live, viewsLast7Days: [1, 2, 3, 4, 5, 6, 7], lastViewedAt: '2026-12-14T09:00:00.000Z' },
+            }),
+            row({ id: 'b', live: { ...live, viewsLast7Days: [4, 9], lastViewedAt: null } }),
+            row({ id: 'c', live: { ...live, viewsLast7Days: 'bad' } }),
+          ],
+        },
+      });
+
+      const { artifacts } = await library.list();
+
+      expect(artifacts[0].live).toMatchObject({
+        viewsLast7Days: [1, 2, 3, 4, 5, 6, 7],
+        lastViewedAt: '2026-12-14T09:00:00.000Z',
+      });
+      expect(artifacts[1].live).toMatchObject({ viewsLast7Days: [0, 0, 0, 0, 0, 4, 9], lastViewedAt: null });
+      expect(artifacts[2].live?.viewsLast7Days).toEqual([0, 0, 0, 0, 0, 0, 0]);
+    });
+
+    it('reads a thumbnail by id from the signed link of the last list, keeping the link in main', async () => {
+      const url = 'https://bucket.example.test/t.webp?sig=1';
+      get.mockResolvedValue({ data: { artifacts: [row({ id: 'a', live: { ...live, thumbnailUrl: url } })] } });
+      const fetchMock = vi.fn(
+        async () => new Response(new Uint8Array([1, 2]), { headers: { 'content-type': 'image/webp' } })
+      );
+      vi.stubGlobal('fetch', fetchMock);
+      try {
+        const { artifacts } = await library.list();
+        expect(artifacts[0].live?.hasThumbnail).toBe(true);
+        expect(JSON.stringify(artifacts)).not.toContain('sig=1');
+
+        expect(await library.readThumbnail('a')).toBe('data:image/webp;base64,AQI=');
+        expect(await library.readThumbnail('unknown')).toBeNull();
+        expect(fetchMock).toHaveBeenCalledTimes(1);
+
+        fetchMock.mockResolvedValueOnce(new Response('<html>', { headers: { 'content-type': 'text/html' } }));
+        expect(await library.readThumbnail('a')).toBeNull();
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    });
+
+    it('sends several types or access levels as a list, and one as a plain value', async () => {
+      get.mockResolvedValue({ data: { artifacts: [] } });
+
+      await library.list({ type: ['html', 'react'], access: ['public', 'passphrase'] });
+      await library.list({ type: ['html'], access: ['public'] });
+
+      expect(get.mock.calls[0][1].params).toMatchObject({ type: ['html', 'react'], access: ['public', 'passphrase'] });
+      expect(get.mock.calls[1][1].params).toMatchObject({ type: 'html', access: 'public' });
     });
 
     it('maps the status, access and facets params onto the route', async () => {
