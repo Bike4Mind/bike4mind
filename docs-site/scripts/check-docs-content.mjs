@@ -154,7 +154,7 @@ export function scanText(text, path = '') {
 // outside the line-based `rules` above. Markdown pages only.
 const COMING_SOON = /coming soon/i;
 const HEADING = /^#{1,6}\s/;
-const FENCE = /^\s*(```|~~~)/;
+const FENCE = /^\s*(`{3,}|~{3,})(.*)$/;
 // Extended_Pictographic includes the copyright, registered and trademark signs, which are not emoji.
 const EMOJI = /(?![\u00A9\u00AE\u2122])[\p{Extended_Pictographic}\u{1F1E6}-\u{1F1FF}\u{FE0F}]/u;
 
@@ -164,14 +164,17 @@ function frontMatterLines(lines) {
   return end === -1 ? null : lines.slice(1, end);
 }
 
-// True when front matter has a non-blank `description`: an inline value other than empty quotes,
-// or a `>`/`|` block scalar followed by at least one indented line of text.
+// True when front matter has a non-blank `description`: an inline value other than empty quotes
+// (or only a comment), or a `>`/`|` block scalar followed by indented text after any blank lines.
 function hasDescription(frontMatter) {
   const i = frontMatter.findIndex((l) => /^description:/.test(l));
   if (i === -1) return false;
-  const value = frontMatter[i].replace(/^description:/, '').trim();
-  if (/^[>|][+-]?$/.test(value)) return /^\s+\S/.test(frontMatter[i + 1] ?? '');
-  return value !== '' && !/^(""|'')$/.test(value);
+  const value = frontMatter[i].replace(/^description:/, '').replace(/(^|\s)#.*$/, '').trim();
+  if (/^[>|][+-]?$/.test(value)) {
+    const next = frontMatter.slice(i + 1).find((l) => l.trim() !== '');
+    return next !== undefined && /^\s+\S/.test(next);
+  }
+  return value !== '' && !/^(""|'')$/.test(value.replace(/^(["'])\s+\1$/, '$1$1'));
 }
 
 export function checkPageStructure(text) {
@@ -181,9 +184,16 @@ export function checkPageStructure(text) {
   if (!frontMatter || !hasDescription(frontMatter)) {
     findings.push({ line: 1, rule: 'missing-description' });
   }
-  let inFence = false;
+  // The open fence's marker character and run length; a fence closes only on a bare run of the
+  // same character at least as long.
+  let fence = null;
   lines.forEach((line, i) => {
-    if (FENCE.test(line)) inFence = !inFence;
+    const m = FENCE.exec(line);
+    if (m) {
+      if (!fence) fence = { char: m[1][0], len: m[1].length };
+      else if (m[1][0] === fence.char && m[1].length >= fence.len && m[2].trim() === '') fence = null;
+    }
+    const inFence = fence !== null;
     if (i > 0 && lines[i - 1].trim() === IGNORE_MARKER) return;
     if (COMING_SOON.test(line)) findings.push({ line: i + 1, rule: 'coming-soon' });
     if (!inFence && HEADING.test(line) && EMOJI.test(line)) findings.push({ line: i + 1, rule: 'heading-emoji' });
@@ -210,7 +220,7 @@ function main() {
   const topDirs = readdirSync(docsDir).filter((n) => statSync(join(docsDir, n)).isDirectory());
   for (const d of checkTopLevel(topDirs)) {
     failures.push(
-      `docs/${d}: new top-level directory. Add it deliberately to KNOWN_TOP_LEVEL in scripts/check-docs-content.mjs and, if it is not for the public site, to the exclude list in docusaurus.config.ts (rule: unknown-top-level-dir)`
+      `docs/${d}: new top-level directory. Add it deliberately to KNOWN_TOP_LEVEL in scripts/check-docs-content.mjs and, if it is not for the public site, to the exclude list in docusaurus.config.ts (a public one also needs an AUDIENCE_GROUPS entry in sidebars.ts) (rule: unknown-top-level-dir)`
     );
   }
 

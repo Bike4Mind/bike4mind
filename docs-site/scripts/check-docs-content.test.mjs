@@ -1,5 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { copyFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { scanText, checkTopLevel, checkPageStructure, KNOWN_TOP_LEVEL } from './check-docs-content.mjs';
 
 const rulesFor = (text) => scanText(text).map((f) => f.rule);
@@ -131,4 +136,43 @@ test('heading-emoji: flags emoji in headings only, outside code fences', () => {
 
 test('page-shape rules honor the ignore marker', () => {
   assert.deepEqual(structureRules(page('<!-- docs-guard-ignore-next-line -->\nquoted: "coming soon"')), []);
+});
+
+test('missing-description: trims inside quotes and ignores trailing comments', () => {
+  for (const blank of ['description: " "', "description: ' '", 'description: "" # note', 'description: # note']) {
+    assert.ok(structureRules(page('# T', `title: T\n${blank}`)).includes('missing-description'), blank);
+  }
+  assert.deepEqual(structureRules(page('# T', 'title: T\ndescription: "Text." # note')), []);
+});
+
+test('missing-description: a block scalar may start after blank lines', () => {
+  assert.deepEqual(structureRules(page('# T', 'title: T\ndescription: >\n\n  Folded text.')), []);
+});
+
+test('heading-emoji: a closed fence ends the exemption', () => {
+  assert.ok(structureRules(page('```bash\n# in fence\n```\n## \u{1F680} Launch')).includes('heading-emoji'));
+});
+
+test('heading-emoji: a shorter or different fence run does not close a fence', () => {
+  assert.deepEqual(structureRules(page('````md\n```\n## \u{1F680} inside\n```\n````')), []);
+  assert.deepEqual(structureRules(page('~~~md\n```\n## \u{1F680} inside\n~~~')), []);
+});
+
+test('guard exits 1 on a page-shape finding and 0 on a clean tree', () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'docs-guard-')));
+  try {
+    mkdirSync(join(root, 'scripts'));
+    mkdirSync(join(root, 'docs', 'cli'), { recursive: true });
+    const script = join(root, 'scripts', 'check-docs-content.mjs');
+    copyFileSync(join(dirname(fileURLToPath(import.meta.url)), 'check-docs-content.mjs'), script);
+    const pagePath = join(root, 'docs', 'cli', 'bad.mdx');
+    writeFileSync(pagePath, page('# T', 'title: T'));
+    const bad = spawnSync(process.execPath, [script], { encoding: 'utf8' });
+    assert.equal(bad.status, 1);
+    assert.match(bad.stderr, /bad\.mdx:1 \(rule: missing-description/);
+    writeFileSync(pagePath, page('# T', 'title: T\ndescription: Fine.'));
+    assert.equal(spawnSync(process.execPath, [script], { encoding: 'utf8' }).status, 0);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });
