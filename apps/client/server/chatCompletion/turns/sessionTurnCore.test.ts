@@ -164,7 +164,12 @@ describe('runSessionTurnGates', () => {
 });
 
 const BODY = { message: 'hi', historyCount: 5, fabFileIds: [], params: { model: 'm' } };
-const LOOKUP = { fabFileIds: ['f1'], messageFileIds: ['m1'], origin: { channel: 'api' } } as never;
+const LOOKUP = {
+  fabFileIds: ['f1'],
+  messageFileIds: ['m1'],
+  messageOnlyFileIds: ['m1'],
+  origin: { channel: 'api' },
+} as never;
 const invokedBody = () => (m.invoke.mock.calls[0][0] as { body: Record<string, unknown> }).body;
 
 describe('createSessionTurn', () => {
@@ -210,6 +215,21 @@ describe('createSessionTurn', () => {
     const args = m.getOrCreateSession.mock.calls[0][0];
     expect(args.fabFileIds).toEqual([]);
     expect(args).not.toHaveProperty('messageFileIds');
+    expect(args).not.toHaveProperty('messageOnlyFileIds');
+  });
+
+  it('passes the message-only file ids to the session lookup for a signed-in caller', async () => {
+    await createSessionTurn({
+      caller: jwtCaller,
+      billingOrganizationId: null,
+      body: BODY,
+      sessionId: SESSION_ID,
+      lookupSession: LOOKUP,
+    });
+    expect(m.getOrCreateSession.mock.calls[0][0]).toMatchObject({
+      messageFileIds: ['m1'],
+      messageOnlyFileIds: ['m1'],
+    });
   });
 
   it('leaves the access check to invoke without lookupSession', async () => {
