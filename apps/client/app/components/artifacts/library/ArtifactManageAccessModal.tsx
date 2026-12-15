@@ -32,11 +32,19 @@ export function apiErrorMessage(err: unknown, fallback: string): string {
 /** The caller's live pages published from one library artifact, newest first. Owner-scoped server-side. */
 export const artifactLivePagesQueryKey = (artifactId: string) => ['artifact-live-pages', artifactId] as const;
 
-export async function fetchArtifactLivePages(artifactId: string): Promise<ManagedArtifact[]> {
-  const { data } = await api.get<{ artifacts?: ManagedArtifact[] }>(
+export type ArtifactLivePages = {
+  /** The first listing page only, newest first. */
+  pages: ManagedArtifact[];
+  /** Every live page, past the listing limit: what an unpublish takes down. */
+  total: number;
+};
+
+export async function fetchArtifactLivePages(artifactId: string): Promise<ArtifactLivePages> {
+  const { data } = await api.get<{ artifacts?: ManagedArtifact[]; total?: number }>(
     `/api/publish/artifacts?sourceArtifactId=${encodeURIComponent(artifactId)}`
   );
-  return data.artifacts ?? [];
+  const pages = data.artifacts ?? [];
+  return { pages, total: data.total ?? pages.length };
 }
 
 export function useArtifactLivePages(artifactId: string | null) {
@@ -69,8 +77,8 @@ export type ArtifactManageAccessModalProps = {
  * panel the Live Artifacts grid opens, with the same mutations.
  */
 export function ArtifactManageAccessModal({ artifactId, onClose }: ArtifactManageAccessModalProps) {
-  const { data: pages, isPending, error } = useArtifactLivePages(artifactId);
-  const page = pages?.[0];
+  const { data: livePages, isPending, error } = useArtifactLivePages(artifactId);
+  const page = livePages?.pages[0];
 
   return (
     <Modal open={artifactId !== null} onClose={onClose}>

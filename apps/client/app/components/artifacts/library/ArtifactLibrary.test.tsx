@@ -188,6 +188,24 @@ describe('ArtifactLibrary', () => {
     expect(screen.getByTestId('artifact-filter-type-code')).toHaveAttribute('aria-pressed', 'true');
   });
 
+  it('drops the access chips when the status goes back to All, and keeps them on Live', async () => {
+    h.get.mockResolvedValue(page([artifact(1, { live: LIVE })], 0, false));
+    renderLibrary();
+    await screen.findByTestId('artifact-filter-access-passphrase');
+
+    fireEvent.click(screen.getByTestId('artifact-filter-status-live'));
+    fireEvent.click(screen.getByTestId('artifact-filter-access-passphrase'));
+    await waitFor(() => expect(requestedParams(listCalls().length - 1).getAll('access')).toEqual(['passphrase']));
+
+    fireEvent.click(screen.getByTestId('artifact-filter-status-live'));
+    expect(screen.getByTestId('artifact-filter-access-passphrase')).toHaveAttribute('aria-pressed', 'true');
+
+    fireEvent.click(screen.getByTestId('artifact-filter-status-all'));
+    await waitFor(() => expect(requestedParams(listCalls().length - 1).getAll('access')).toEqual([]));
+    expect(requestedParams(listCalls().length - 1).get('liveStatus')).toBeNull();
+    expect(screen.getByTestId('artifact-filter-access-passphrase')).toHaveAttribute('aria-pressed', 'false');
+  });
+
   it('hides the access chips when nothing is live', async () => {
     h.get.mockResolvedValueOnce(
       page([artifact(1)], 0, false, { ...FACETS, live: 0, byAccess: { ...FACETS.byAccess, passphrase: 0 } })

@@ -13,6 +13,7 @@ const h = vi.hoisted(() => ({
   versionCalls: [] as Array<[string | null, number | null]>,
   versionError: null as Error | null,
   livePages: [] as unknown[],
+  livePageTotal: undefined as number | undefined,
   navigate: vi.fn(),
   delete: vi.fn(),
   get: vi.fn(),
@@ -113,10 +114,12 @@ describe('ArtifactPage', () => {
     h.versionCalls = [];
     h.versionError = null;
     h.livePages = [];
+    h.livePageTotal = undefined;
     h.navigate.mockReset();
     h.delete.mockReset().mockResolvedValue({ data: { success: true } });
     h.get.mockReset().mockImplementation(async (url: string) => {
-      if (url.startsWith('/api/publish/artifacts?sourceArtifactId=')) return { data: { artifacts: h.livePages } };
+      if (url.startsWith('/api/publish/artifacts?sourceArtifactId='))
+        return { data: { artifacts: h.livePages, total: h.livePageTotal ?? h.livePages.length } };
       throw new Error(`unexpected GET ${url}`);
     });
   });
@@ -205,6 +208,20 @@ describe('ArtifactPage', () => {
       expect(h.delete).toHaveBeenCalledWith(`/api/artifacts/${ARTIFACT_ID}`, { data: { unpublish: true } })
     );
     await waitFor(() => expect(h.navigate).toHaveBeenCalledWith({ to: '/artifacts' }));
+  });
+
+  it('counts every live page in the delete dialog, past the first listing page', async () => {
+    // The listing returns at most 200 pages; the server takes down all of them.
+    h.livePages = Array.from({ length: 200 }, (_, index) => ({ ...LIVE_PAGE, publicId: `pub-${index}` }));
+    h.livePageTotal = 201;
+    h.artifactResult = loaded({});
+    renderPage();
+    await screen.findByTestId('artifact-live-bar');
+
+    fireEvent.click(screen.getByTestId('artifact-page-menu'));
+    fireEvent.click(await screen.findByText('Delete...'));
+    const dialog = await screen.findByTestId('artifact-delete-dialog');
+    expect(dialog).toHaveTextContent('Also take down all 201 of its live pages');
   });
 
   it('holds the actions until the live state loads, and offers a retry when it fails', async () => {

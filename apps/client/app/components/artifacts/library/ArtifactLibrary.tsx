@@ -114,6 +114,12 @@ export const ArtifactLibrary: React.FC = () => {
   const total = data?.pages[0]?.pagination.total ?? 0;
   const isFiltering = Boolean(query) || status !== 'all' || access.length > 0 || typeChips.length > 0;
 
+  // Access narrows live pages only, so leaving Live for All or Not published drops it.
+  const selectStatus = (next: StatusFilter) => {
+    setStatus(next);
+    if (next !== 'live') setAccess([]);
+  };
+
   const clearFilters = () => {
     setSearch('');
     setStatus('all');
@@ -234,7 +240,7 @@ export const ArtifactLibrary: React.FC = () => {
             <FacetChip
               key={chip.value}
               selected={status === chip.value}
-              onToggle={() => setStatus(chip.value)}
+              onToggle={() => selectStatus(chip.value)}
               data-testid={`artifact-filter-status-${chip.value}`}
             >
               {withCount(chip.label, facets ? chip.count(facets) : undefined)}

@@ -49,7 +49,7 @@ async function fetchArtifactContent(target: ArtifactActionTarget): Promise<strin
 
 export type UseArtifactActionsOptions = {
   /** Runs after a delete lands, e.g. to leave the deleted artifact's page. */
-  onDeleted?: (target: ArtifactActionTarget) => void;
+  onDeleted?: (target: ArtifactActionTarget) => void | Promise<void>;
 };
 
 /**
@@ -159,14 +159,15 @@ export function useArtifactActions({ onDeleted }: UseArtifactActionsOptions = {}
   const deleteMutation = useMutation({
     mutationFn: ({ target, unpublish }: { target: ArtifactActionTarget; unpublish: boolean }) =>
       api.delete(`/api/artifacts/${encodeURIComponent(target.id)}`, { data: { unpublish } }),
-    onSuccess: (_data, { target }) => {
+    onSuccess: async (_data, { target }) => {
       toast.success(`Deleted "${displayTitle(target.title)}"`);
       setDialog(null);
       void invalidateLiveState(target.id);
-      queryClient.removeQueries({ queryKey: ['artifact', target.id] });
       // The target carries no sessionId, so every notebook's artifact list refetches.
       void queryClient.invalidateQueries({ queryKey: ['session-artifacts'] });
-      onDeleted?.(target);
+      // Leave a page showing the artifact before dropping its query, or the page refetches it and gets a 404.
+      await onDeleted?.(target);
+      queryClient.removeQueries({ queryKey: ['artifact', target.id] });
     },
     onError: (err: unknown, { target, unpublish }) => {
       toast.error(apiErrorMessage(err, 'Could not delete this artifact'));
@@ -178,11 +179,14 @@ export function useArtifactActions({ onDeleted }: UseArtifactActionsOptions = {}
   const renameMutation = useMutation({
     mutationFn: ({ target, title }: { target: ArtifactActionTarget; title: string }) =>
       api.put(`/api/artifacts/${encodeURIComponent(target.id)}`, { title }),
-    onSuccess: (_data, { target }) => {
+    // Waits for the refetch so the new title is on screen when the toast says it is renamed.
+    onSuccess: async (_data, { target }) => {
+      await Promise.all([
+        refreshArtifact(target.id),
+        queryClient.invalidateQueries({ queryKey: ['session-artifacts'] }),
+      ]);
       toast.success('Renamed');
       setDialog(null);
-      void refreshArtifact(target.id);
-      void queryClient.invalidateQueries({ queryKey: ['session-artifacts'] });
     },
     onError: (err: unknown) => toast.error(apiErrorMessage(err, 'Could not rename this artifact')),
   });

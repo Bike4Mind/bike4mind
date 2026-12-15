@@ -110,8 +110,8 @@ const ArtifactPage: React.FC = () => {
     isError: livePagesFailed,
     refetch: refetchLivePages,
   } = useArtifactLivePages(isOwner && artifact ? artifact.id : null);
-  const livePage = livePages?.[0];
-  const actions = useArtifactActions({ onDeleted: () => void navigate({ to: '/artifacts' }) });
+  const livePage = livePages?.pages[0];
+  const actions = useArtifactActions({ onDeleted: () => navigate({ to: '/artifacts' }) });
 
   const isViewingOlderVersion = pinnedVersion !== null && pinnedVersion !== artifact?.version;
   const {
@@ -135,7 +135,7 @@ const ArtifactPage: React.FC = () => {
           versionCount: ownerArtifact.version ?? 1,
           live:
             livePage && livePath
-              ? { url: livePath, viewCount: livePage.viewCount ?? 0, liveCount: livePages.length }
+              ? { url: livePath, viewCount: livePage.viewCount ?? 0, liveCount: livePages.total }
               : null,
           content: data?.content?.content,
         }
