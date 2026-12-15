@@ -5,6 +5,7 @@
 import { statusPathTarget } from '@bike4mind/common/status';
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import type {
+  QaDayTotal,
   QaDiffTest,
   QaE2eStats,
   QaFacets,
@@ -27,6 +28,7 @@ import { api } from '@client/app/contexts/ApiContext';
 import { rangeInstants, resolveRange } from '@client/app/components/QaStatus/dateRange';
 
 export type {
+  QaDayTotal,
   QaDiffTest,
   QaE2eStats,
   QaFacets,
@@ -118,17 +120,21 @@ export function useQaSummary(search: QaStatusSearch) {
 
 export function useQaRuns(search: QaStatusSearch) {
   const params = filterParams(search);
+  const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
   return useInfiniteQuery({
-    queryKey: ['qa-runs', params],
+    queryKey: ['qa-runs', params, timeZone],
     enabled: Boolean(search.product),
-    initialPageParam: undefined as string | undefined,
+    initialPageParam: undefined as { before: string; beforeId?: string } | undefined,
     queryFn: async ({ pageParam }) =>
       (
         await api.get<QaRunPage>('/api/admin/qa/runs', {
-          params: { ...params, ...(pageParam ? { before: pageParam } : {}) },
+          params: { ...params, ...(pageParam ?? { tz: timeZone }) },
         })
       ).data,
-    getNextPageParam: last => last.nextBefore,
+    getNextPageParam: last =>
+      last.nextBefore
+        ? { before: last.nextBefore, ...(last.nextBeforeId ? { beforeId: last.nextBeforeId } : {}) }
+        : undefined,
   });
 }
 
