@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
@@ -255,7 +255,7 @@ async function runArm(
   const saved = JSON.parse(await readFile(join(root, orchestrationRunFiles(config.orchestration!).results), 'utf8'));
   expect(saved.status, JSON.stringify(saved).slice(0, 2000)).toBe('complete');
   const [result] = saved.results.map((r: unknown) => orchestrationResultSchema.parse(r)) as OrchestrationResult[];
-  return { result, completions, report: buildOrchestrationReport([result]) };
+  return { result, completions, root, config, report: buildOrchestrationReport([result]) };
 }
 
 describe('orchestration evaluation on scripted responses', () => {
@@ -751,6 +751,7 @@ describe('orchestration evaluation on scripted responses', () => {
       const { result } = await runArm('A', { settled: () => settled });
       expect(result.attempts.length).toBeGreaterThanOrEqual(ORCHESTRATION_SUITE_V1.tasks.length);
       expect(result.attempts.map(attempt => attempt.providerUsd)).toEqual(result.attempts.map(() => 0.001));
+      expect(result.attempts.map(attempt => attempt.usage.output)).toEqual(result.attempts.map(() => 4));
     } finally {
       spy.mockRestore();
     }
@@ -788,6 +789,14 @@ describe('orchestration evaluation on scripted responses', () => {
     await runOrchestrationEvaluation(auth, root, config, { quietMs: 50 });
     const filled = await costs();
     expect(filled).toEqual(filled.map(() => 0.001));
+  }, 120_000);
+
+  it('keeps each arm and temperature subset in its own ledger file', async () => {
+    const { root, config } = await runArm('B');
+    const files = await readdir(root);
+    expect(files).toContain(orchestrationRunFiles(config.orchestration!).budget);
+    expect(files).toContain('budget-orchestration-B-cold.sqlite');
+    expect(files).not.toContain('budget-orchestration.sqlite');
   }, 120_000);
 
   it('resumes a stopped run at the next cell without replaying the interrupted one', async () => {
