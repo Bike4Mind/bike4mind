@@ -238,9 +238,10 @@ describe('ChatService approval record', () => {
     });
 
     it('logs the read grant with the decision, and each GitHub request with the run', async () => {
-      const approval = bashExecute.approval.bind(bashExecute);
+      const approval = bashExecute.approval;
+      if (!approval) throw new Error('bash_execute has an approval step');
       vi.spyOn(bashExecute, 'approval').mockImplementation(async (input, context) => ({
-        ...(await approval(input, context)),
+        ...(await approval.call(bashExecute, input, context)),
         githubGrant: 'read',
       }));
       const github = {
