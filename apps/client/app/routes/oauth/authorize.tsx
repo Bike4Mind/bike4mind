@@ -48,7 +48,7 @@ interface ConsentInfo {
   scopes: string[];
   /** RFC 9207 issuer, echoed on the denial redirect too. */
   iss?: string;
-  /** MCP connectors only: the host its client_id lives on, shown ahead of the name it gives itself. */
+  /** MCP connectors only: the host its client_id lives on, or a registered app's redirect host, shown ahead of its name. */
   clientHost?: string | null;
   /** MCP connectors only: scopes an earlier consent already allowed. */
   grantedScopes?: string[];
@@ -56,6 +56,8 @@ interface ConsentInfo {
   ceilingOptions?: ApiKeyExposureCeiling[];
   /** MCP connectors only: false for a self-registered app whose redirect address is not on the allowlist. */
   clientVerified?: boolean;
+  /** MCP connectors only: scopes an unverified app asked for and will not get. */
+  withheldScopes?: string[];
 }
 
 /** One permission row. An unmapped scope shows its raw id as the heading: never fewer permissions than granted. */
@@ -163,6 +165,7 @@ const OAuthAuthorizePage = () => {
           exposure_ceiling,
           ceiling_options,
           client_verified,
+          withheld_scopes,
           iss,
           error,
           error_description,
@@ -181,6 +184,7 @@ const OAuthAuthorizePage = () => {
             grantedScopes: granted_scopes,
             ceilingOptions: ceiling_options,
             clientVerified: client_verified,
+            withheldScopes: withheld_scopes,
           });
           // Never preselect a ceiling the account may not pick, whatever the grant stored.
           setCeiling(ceiling_options?.includes(exposure_ceiling) ? exposure_ceiling : 'private');
@@ -274,7 +278,15 @@ const OAuthAuthorizePage = () => {
   }
 
   if (status === 'consent' && consentInfo) {
-    const { clientName, clientHost, scopes, grantedScopes = [], ceilingOptions, clientVerified } = consentInfo;
+    const {
+      clientName,
+      clientHost,
+      scopes,
+      grantedScopes = [],
+      ceilingOptions,
+      clientVerified,
+      withheldScopes = [],
+    } = consentInfo;
     const newScopes = scopes.filter(s => !grantedScopes.includes(s));
     // The grant keeps every scope it already holds and the ceiling covers all of them, so show them all.
     const existingScopes = grantedScopes;
@@ -311,7 +323,7 @@ const OAuthAuthorizePage = () => {
           }}
         >
           {clientHost ? (
-            // A metadata document names itself, so the host it is served from is what the user can trust.
+            // A client names itself, so the host its metadata or redirect lives on is what the user can trust.
             <Box>
               <Typography level="h4" component="h1" data-testid="oauth-consent-client-host">
                 {clientHost}
@@ -336,6 +348,13 @@ const OAuthAuthorizePage = () => {
             <Alert color="warning" variant="soft" data-testid="oauth-consent-unverified">
               This app registered itself and is not verified. It cannot spend credits or publish beyond private.
             </Alert>
+          )}
+
+          {withheldScopes.length > 0 && (
+            <Box>
+              <Typography level="title-sm">Asked for, not granted</Typography>
+              <ScopeList scopes={withheldScopes} testId="oauth-consent-withheld-scopes" />
+            </Box>
           )}
 
           {isStepUp ? (

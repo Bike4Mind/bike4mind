@@ -264,10 +264,22 @@ describe('POST /api/oauth/code for a dynamically registered connector', () => {
     expect(prompt.body).toMatchObject({ consent_required: true, client_verified: false, ceiling_options: ['private'] });
 
     const paid = await call(request({ client_id: DCR, redirect_uri: DCR_REDIRECT, scope: 'me:read ai:chat' }));
-    expect(paid.statusCode).toBe(403);
+    expect(paid.statusCode).toBe(200);
+    expect(paid.body).toMatchObject({
+      consent_required: true,
+      scopes: ['me:read'],
+      withheld_scopes: ['ai:chat'],
+      client_host: '127.0.0.1',
+    });
+
+    const onlyPaid = await call(request({ client_id: DCR, redirect_uri: DCR_REDIRECT, scope: 'ai:chat' }));
+    expect(onlyPaid.statusCode).toBe(403);
+    expect(onlyPaid.body).toMatchObject({ error: 'access_denied', paid_scopes: ['ai:chat'] });
     expect(h.upsertGrant).not.toHaveBeenCalled();
 
-    await call(request({ client_id: DCR, redirect_uri: DCR_REDIRECT, consent: true }));
-    expect(h.upsertGrant).toHaveBeenCalledWith(expect.objectContaining({ clientId: DCR, clientUnverified: true }));
+    await call(request({ client_id: DCR, redirect_uri: DCR_REDIRECT, scope: 'me:read ai:chat', consent: true }));
+    expect(h.upsertGrant).toHaveBeenCalledWith(
+      expect.objectContaining({ clientId: DCR, clientUnverified: true, scopes: ['me:read'] })
+    );
   });
 });

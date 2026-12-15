@@ -146,7 +146,8 @@ export const connectorGrantAuth =
       explicitScopeOnly: true,
       exposureCeiling,
       credentialKind: 'connector',
-      ...(accessTier === 'nonSpending' ? { nonSpending: true as const } : {}),
+      // Read by the MCP route to skip step-ups to scopes this grant can never be given.
+      ...(nonSpending ? { nonSpending: true as const } : {}),
     };
     req.ability = ability(user);
     // Once per MCP request, not per route it dispatches. Best effort: a failed write never fails the request.

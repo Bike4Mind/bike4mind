@@ -31,7 +31,7 @@ import {
 } from '@bike4mind/server-utils/utils/apiKeyNonSpendingScopes';
 import { generateAuthCode } from '@server/auth/oauthServer';
 import { ClientMetadataError, redirectUriMatches, resolveClientMetadataDocument } from './clientMetadataDocument';
-import { connectorClientHost, mcpResourceUrl, oauthIssuer } from './resource';
+import { connectorClientHost, mcpResourceUrl, oauthIssuer, redirectUriHost } from './resource';
 
 type LogError = (error: string, status: number) => void;
 
@@ -102,8 +102,8 @@ export async function authorizeConnector(
   // The authorization-server metadata also serves OIDC relying parties and lists offline_access; a connector that
   // asks for it gets the refresh token it is always issued, rather than a refusal.
   const requestedScopes = params.scope?.split(' ').filter(s => s && s !== OFFLINE_ACCESS_SCOPE) ?? [];
-  const scopes = requestedScopes.length > 0 ? [...new Set(requestedScopes)] : [...MCP_CONNECTOR_DEFAULT_SCOPES];
-  const disallowed = scopes.filter(s => !isMcpConnectorRequestableScope(s));
+  const requested = requestedScopes.length > 0 ? [...new Set(requestedScopes)] : [...MCP_CONNECTOR_DEFAULT_SCOPES];
+  const disallowed = requested.filter(s => !isMcpConnectorRequestableScope(s));
   if (disallowed.length > 0) {
     logError('invalid_scope', 400);
     return res
@@ -112,7 +112,7 @@ export async function authorizeConnector(
   }
 
   // The MCP route admits a grant only by a scope it names, so a grant holding none of them could never connect.
-  if (!scopes.some(s => (MCP_API_KEY_SCOPES as readonly string[]).includes(s))) {
+  if (!requested.some(s => (MCP_API_KEY_SCOPES as readonly string[]).includes(s))) {
     logError('invalid_scope', 400);
     return res.status(400).json({ error: 'invalid_scope', error_description: 'Request at least one MCP scope', iss });
   }
@@ -134,7 +134,7 @@ export async function authorizeConnector(
     });
   }
   if (accessTier === 'nonSpending') {
-    const { paidScopes } = narrowKeyToNonSpending(scopes);
+    const { paidScopes } = narrowKeyToNonSpending(requested);
     if (paidScopes.length > 0) {
       logError(SUBSCRIPTION_REQUIRED_ERROR, 403);
       return res.status(403).json({
@@ -147,16 +147,21 @@ export async function authorizeConnector(
     }
   }
 
-  // An unverified client is held to what a non-spending account gets, whatever the account's standing;
-  // connectorGrantAuth applies the same narrowing per request from the grant's clientUnverified flag.
+  // An unverified client is held to what a non-spending account gets, whatever the account's standing:
+  // its paid scopes are dropped here (and shown as withheld), and connectorGrantAuth narrows per request from the
+  // grant's clientUnverified flag.
+  let scopes = requested;
+  let withheldScopes: string[] = [];
   if (!client.verified) {
-    const { paidScopes } = narrowKeyToNonSpending(scopes);
-    if (paidScopes.length > 0) {
+    const narrowed = narrowKeyToNonSpending(requested);
+    scopes = narrowed.scopes;
+    withheldScopes = narrowed.paidScopes;
+    if (!scopes.some(s => (MCP_API_KEY_SCOPES as readonly string[]).includes(s))) {
       logError('access_denied', 403);
       return res.status(403).json({
         error: 'access_denied',
         error_description: MCP_DCR_UNVERIFIED_CLIENT_MESSAGE,
-        paid_scopes: paidScopes,
+        paid_scopes: withheldScopes,
         iss,
       });
     }
@@ -172,8 +177,9 @@ export async function authorizeConnector(
     return res.json({
       consent_required: true,
       client_name: client.name,
-      client_host: connectorClientHost(client.clientId),
+      client_host: connectorClientHost(client.clientId) ?? redirectUriHost(redirectUri),
       scopes,
+      ...(withheldScopes.length > 0 ? { withheld_scopes: withheldScopes } : {}),
       granted_scopes: grant?.scopes ?? [],
       exposure_ceiling:
         grant?.exposureCeiling && ceilingOptions.includes(grant.exposureCeiling) ? grant.exposureCeiling : 'private',

@@ -275,6 +275,7 @@ describe('connectorGrantAuth', () => {
       expect(result).toEqual({ nexted: true });
       expect(req.apiKeyInfo?.scopes).toEqual([ApiKeyScope.ME_READ]);
       expect(req.apiKeyInfo?.exposureCeiling).toBe('private');
+      expect(req.apiKeyInfo?.nonSpending).toBe(true);
     });
 
     it('is refused on a credit-spending route, naming the client rather than the plan', async () => {

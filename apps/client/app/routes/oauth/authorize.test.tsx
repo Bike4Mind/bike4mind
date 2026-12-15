@@ -404,6 +404,21 @@ describe('OAuthAuthorizePage MCP connector parameters', () => {
     expect(screen.getByTestId('oauth-consent-ceiling-organization')).toBeDisabled();
     expect(screen.queryByTestId('oauth-consent-ceiling-upgrade-note')).not.toBeInTheDocument();
   });
+
+  it("names a registered app's redirect host and lists the scopes it will not get", async () => {
+    primeConnector({
+      client_host: 'chatgpt.example',
+      scopes: ['me:read'],
+      withheld_scopes: ['ai:chat'],
+      ceiling_options: ['private'],
+      client_verified: false,
+    });
+    renderPage();
+
+    expect(await screen.findByTestId('oauth-consent-client-host')).toHaveTextContent('chatgpt.example');
+    expect(screen.getByTestId('oauth-consent-withheld-scopes')).toHaveTextContent('ai:chat');
+    expect(screen.getByTestId('oauth-consent-scopes')).not.toHaveTextContent('ai:chat');
+  });
 });
 
 describe('OAuthAuthorizePage scope label readability', () => {
