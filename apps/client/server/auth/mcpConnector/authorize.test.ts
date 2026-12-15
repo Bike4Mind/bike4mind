@@ -260,6 +260,10 @@ describe('authorizeConnector unverified client', () => {
     expect(expected.length).toBeGreaterThan(0);
     expect(res.body).toMatchObject({ consent_required: true, scopes: expected, client_host: 'elsewhere.example' });
     expect(res.body?.withheld_scopes).toEqual(MCP_CONNECTOR_DEFAULT_SCOPES.filter(s => !isNonSpendingApiKeyScope(s)));
+    // Literals, so a paid default misclassified as non-spending in common cannot slip into the expectation above.
+    const paidDefaults = ['datalake:query', 'functions:invoke', 'functions:author'];
+    expect(res.body?.withheld_scopes).toEqual(expect.arrayContaining(paidDefaults));
+    for (const s of paidDefaults) expect(res.body?.scopes).not.toContain(s);
   });
 
   it('narrows a requested spending scope away at consent on a paid account', async () => {
