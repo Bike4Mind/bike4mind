@@ -174,6 +174,13 @@ const bedrockThrottle = Object.assign(new Error('Provider throttled'), {
 it.each([
   { backend: ModelBackend.Bedrock, failure: bedrockThrottle },
   {
+    backend: ModelBackend.Bedrock,
+    failure: Object.assign(new Error('Model is not ready'), {
+      name: 'ModelNotReadyException',
+      $metadata: { httpStatusCode: 429 },
+    }),
+  },
+  {
     backend: ModelBackend.Anthropic,
     failure: Object.assign(new Error('Provider throttled'), { status: 429, type: 'rate_limit_error' }),
   },
@@ -181,7 +188,7 @@ it.each([
     backend: ModelBackend.OpenAI,
     failure: Object.assign(new Error('Provider throttled'), { status: 429, code: 'rate_limit_exceeded' }),
   },
-])('releases a confirmed $backend throttle and surfaces the exact provider error', async ({ backend, failure }) => {
+])('releases a confirmed $backend rejection and surfaces the exact provider error', async ({ backend, failure }) => {
   h.resolveBackend.mockResolvedValue({ backend: { complete: h.provider }, modelInfo: { ...model, backend } });
   h.provider.mockRejectedValueOnce(failure);
 
@@ -194,15 +201,30 @@ it.each([
 
 it.each([
   {
-    name: 'a 5xx response',
+    name: 'a modeled Bedrock 503',
+    backend: ModelBackend.Bedrock,
     failure: Object.assign(new Error('Provider failed'), {
       name: 'ServiceUnavailableException',
       $metadata: { httpStatusCode: 503 },
     }),
   },
-  { name: 'a connection reset', failure: Object.assign(new Error('Connection reset'), { code: 'ECONNRESET' }) },
-  { name: 'an untyped 429', failure: Object.assign(new Error('Provider rejected'), { status: 429 }) },
-])('keeps $name on the durable failure path', async ({ failure }) => {
+  {
+    name: 'a modeled Anthropic 529',
+    backend: ModelBackend.Anthropic,
+    failure: Object.assign(new Error('Provider overloaded'), { status: 529, type: 'overloaded_error' }),
+  },
+  {
+    name: 'a connection reset',
+    backend: ModelBackend.Bedrock,
+    failure: Object.assign(new Error('Connection reset'), { code: 'ECONNRESET' }),
+  },
+  {
+    name: 'an untyped 429',
+    backend: ModelBackend.Bedrock,
+    failure: Object.assign(new Error('Provider rejected'), { status: 429 }),
+  },
+])('keeps $name on the durable failure path', async ({ backend, failure }) => {
+  h.resolveBackend.mockResolvedValue({ backend: { complete: h.provider }, modelInfo: { ...model, backend } });
   h.provider.mockRejectedValueOnce(failure);
 
   await expect(run()).rejects.toBe(failure);

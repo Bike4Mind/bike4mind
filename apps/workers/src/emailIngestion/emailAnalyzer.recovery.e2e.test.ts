@@ -314,24 +314,27 @@ it('retains reported usage on provider failure and acknowledges terminal redeliv
   expect(stages()).toEqual([2000]);
   expect(await countEvents()).toBe(1);
   expect((await attempts.get(emailId, 'analysis'))?.accounting).toBe('recorded');
+  expect(h.logger.warn).toHaveBeenCalledWith('Email analysis ended after a recorded model outcome', { error: 'Error' });
+  expect(h.logger.error).not.toHaveBeenCalled();
 });
 it.each([
-  { stage: 'analysis', tokens: 2000, sent: [2000, 2000, 1200], eventsBeforeRetry: 0 },
-  { stage: 'triage', tokens: 1200, sent: [2000, 1200, 1200], eventsBeforeRetry: 1 },
+  { stage: 'analysis', tokens: 2000, sent: [2000, 2000, 1200], eventsBeforeRetry: 0, name: 'ThrottlingException' },
+  { stage: 'triage', tokens: 1200, sent: [2000, 1200, 1200], eventsBeforeRetry: 1, name: 'ThrottlingException' },
+  { stage: 'analysis', tokens: 2000, sent: [2000, 2000, 1200], eventsBeforeRetry: 0, name: 'ModelNotReadyException' },
 ] as const)(
-  'redelivers $stage after a confirmed provider throttle without recording it',
-  async ({ stage, tokens, sent, eventsBeforeRetry }) => {
-    const failure = Object.assign(new Error('Provider throttled'), {
-      name: 'ThrottlingException',
+  'redelivers $stage after a confirmed $name without recording it',
+  async ({ stage, tokens, sent, eventsBeforeRetry, name }) => {
+    const failure = Object.assign(new Error('Provider rejected the request'), {
+      name,
       $metadata: { httpStatusCode: 429 },
     });
     const complete = h.complete.getMockImplementation();
     if (!complete) throw new Error('Expected the successful provider fixture');
-    let throttled = false;
+    let rejected = false;
     h.complete.mockImplementation(async (...args) => {
-      if (!throttled && args[2].maxTokens === tokens) {
+      if (!rejected && args[2].maxTokens === tokens) {
         expect(args[2].stream).toBe(false);
-        throttled = true;
+        rejected = true;
         throw failure;
       }
       return complete(...args);
@@ -345,6 +348,50 @@ it.each([
     expect(stages()).toEqual(sent);
     expect((await attempts.get(emailId, stage))?.state).toBe('completed');
     expect(await countEvents()).toBe(2);
+  }
+);
+
+it.each([
+  {
+    stage: 'analysis',
+    tokens: 2000,
+    sent: [2000],
+    events: 0,
+    backend: ModelBackend.Bedrock,
+    errorFields: { name: 'ServiceUnavailableException', $metadata: { httpStatusCode: 503 } },
+  },
+  {
+    stage: 'triage',
+    tokens: 1200,
+    sent: [2000, 1200],
+    events: 1,
+    backend: ModelBackend.Anthropic,
+    errorFields: { status: 529, type: 'overloaded_error' },
+  },
+] as const)(
+  'reports unresolved $stage accounting without replaying or logging the provider payload',
+  async ({ stage, tokens, sent, events, backend, errorFields }) => {
+    const providerMessage = 'Provider payload must not be logged';
+    const failure = Object.assign(new Error(providerMessage), errorFields);
+    h.models.mockResolvedValue([{ ...model, backend }]);
+    const complete = h.complete.getMockImplementation();
+    if (!complete) throw new Error('Expected the successful provider fixture');
+    h.complete.mockImplementation(async (...args) => {
+      if (args[2].maxTokens === tokens) throw failure;
+      return complete(...args);
+    });
+
+    await run();
+    await run();
+
+    expect(stages()).toEqual(sent);
+    expect(await countEvents()).toBe(events);
+    expect(await attempts.get(emailId, stage)).toMatchObject({ state: 'completed', accounting: 'unresolved' });
+    expect(h.logger.error).toHaveBeenCalledExactlyOnceWith(
+      'Email model stage ended with unresolved provider accounting',
+      { stage }
+    );
+    expect(JSON.stringify([h.logger.error.mock.calls, h.logger.warn.mock.calls])).not.toContain(providerMessage);
   }
 );
 

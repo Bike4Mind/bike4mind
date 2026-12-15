@@ -189,11 +189,12 @@ export async function triageEmail(
     deps.logger.info('Email triaged', { emailId: email.id, kind: triage.kind, created });
     return created ? 'created' : 'duplicate';
   } catch (error) {
+    // The recovery caller classifies and logs terminal failures after checking accounting.
+    if (deps.throwOnFailure) throw error;
     deps.logger.warn('Email triage failed; analysis will not be retried', {
       emailId: email.id,
       error: error instanceof Error ? error.message : String(error),
     });
-    if (deps.throwOnFailure) throw error;
     return 'failed';
   }
 }

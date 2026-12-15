@@ -45,13 +45,13 @@ export type EmailRecoveryDependencies = {
 
 class EmailDispatchBlocked extends Error {}
 
-// A confirmed provider throttle can be retried. Missing usage alone also occurs when an
+// A confirmed rejection before inference can be retried. Missing usage alone also occurs when an
 // accepted request loses its acknowledgement, so keep ambiguous failures on the durable path.
-const providerThrottles = new Map<ModelBackend, z.ZodType>([
+const providerRejections = new Map<ModelBackend, z.ZodType>([
   [
     ModelBackend.Bedrock,
     z.object({
-      name: z.literal('ThrottlingException'),
+      name: z.enum(['ThrottlingException', 'ModelNotReadyException']),
       $metadata: z.object({ httpStatusCode: z.literal(429) }),
     }),
   ],
@@ -87,8 +87,9 @@ export function meterEmailBackend(
       throw new EmailAnalysisRecoveryError('Email stage deferred to preserve recording time');
     const { backend, modelInfo: configuredModel } = await deps.resolveBackend();
     const modelInfo = structuredClone(configuredModel);
-    const providerThrottle = providerThrottles.get(modelInfo.backend);
-    if (!providerThrottle) throw new EmailAnalysisRecoveryError('Email model does not support single-attempt recovery');
+    const providerRejection = providerRejections.get(modelInfo.backend);
+    if (!providerRejection)
+      throw new EmailAnalysisRecoveryError('Email model does not support single-attempt recovery');
     // The stage receipt and policy can both change after the handler first read them.
     if (!(await deps.canDispatch(stage))) {
       throw new EmailDispatchBlocked('Email inference is disabled or at capacity');
@@ -147,7 +148,7 @@ export function meterEmailBackend(
       !receivedCallback &&
       !hasUsage &&
       !timedOut &&
-      providerThrottle.safeParse(failure).success
+      providerRejection.safeParse(failure).success
     ) {
       await attempts.releaseUnsentClaim(attempt, token);
       throw failure;
@@ -201,6 +202,21 @@ function savedFailure(result: EmailAnalysisStageResult): Error {
 
 async function recordEmailCompletionUsage(emailId: string, stage: EmailAnalysisStage) {
   return attempts.flushUsage(emailId, stage);
+}
+
+function logTerminalModelFailure(
+  logger: Logger,
+  stage: EmailAnalysisStage,
+  accounting: 'recorded' | 'unresolved',
+  error: unknown
+): void {
+  if (accounting === 'unresolved') {
+    logger.error('Email model stage ended with unresolved provider accounting', { stage });
+    return;
+  }
+  logger.warn(`Email ${stage} ended after a recorded model outcome`, {
+    error: error instanceof Error ? error.name : 'Error',
+  });
 }
 
 const EmailAnalysisPayload = z.object({ emailId: z.string().min(1, 'emailId is required') });
@@ -363,9 +379,7 @@ export const dispatch: SQSHandler = dispatchWithLogger(async (event: SQSEvent, c
       ) {
         await attempts.failResult(emailId, 'analysis');
         await attempts.retire(emailId, 'analysis');
-        logger.warn('Email analysis ended after a recorded model outcome', {
-          error: error instanceof Error ? error.name : 'Error',
-        });
+        logTerminalModelFailure(logger, 'analysis', saved.accounting, error);
         return;
       }
       throw error;
@@ -441,9 +455,7 @@ export const dispatch: SQSHandler = dispatchWithLogger(async (event: SQSEvent, c
     ) {
       await attempts.failResult(emailId, 'triage');
       await attempts.retire(emailId, 'triage');
-      logger.warn('Email triage ended after a recorded model outcome', {
-        error: error instanceof Error ? error.name : 'Error',
-      });
+      logTerminalModelFailure(logger, 'triage', attempt.accounting, error);
       return;
     }
     throw error;
