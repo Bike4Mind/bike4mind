@@ -393,7 +393,7 @@ describe('ChatService permission rules', () => {
         const execute = vi.spyOn(bashExecute, 'run').mockResolvedValue('test execution');
         await run(mode, 'bash_execute', { command: 'echo hi', cwd: root, unsandboxed: true });
         const asked = await awaitCall('bash_execute', 'awaiting-approval');
-        expect(asked.approvalDetail ?? '').toContain('outside the macOS sandbox');
+        expect(asked.approvalDetail ?? '').toContain('outside the sandbox');
         expect(execute).not.toHaveBeenCalled();
         execute.mockRestore();
       }
