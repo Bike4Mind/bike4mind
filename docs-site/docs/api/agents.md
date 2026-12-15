@@ -18,6 +18,7 @@ You need a JWT or an API key. These are the scopes the steps on this page use:
 | `agents:read` | List and read agents |
 | `agents:write` | Everything on agents, including reading them |
 | `ai:generate` | Create a plain session and run an agent in it |
+| `ai:chat` | Run an agent and read its runs (`ai:generate` also works). Creating the session then needs `notebooks:write` or `ai:generate` |
 
 ## 1. Create an agent
 

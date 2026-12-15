@@ -34,7 +34,7 @@ The client sends it as `Authorization: Bearer <key>` on every request. `baseUrl`
 
 Save this as `ask.mjs`. It prints your credit balance, then streams an answer:
 
-```ts
+```js
 import { B4mApiError, createClient } from '@bike4mind/sdk';
 
 const b4m = createClient({
