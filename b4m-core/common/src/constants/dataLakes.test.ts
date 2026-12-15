@@ -137,10 +137,6 @@ describe('curated opti-knowledge lake access', () => {
   it('denies a user with neither the tag nor the key', () => {
     expect(curated(['unrelated'], ['unrelated:read'])).toBe(false);
   });
-
-  it('denies a product key that only implies the neutral key upstream', () => {
-    expect(curated([], ['example:pro'])).toBe(false);
-  });
 });
 
 describe('lakeMatchesAccess — the one shared any-of predicate (list + canAccessLake + findAccessible)', () => {

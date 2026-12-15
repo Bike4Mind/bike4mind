@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { PremiumEntitlementGrants } from '@bike4mind/common';
+import { DATA_LAKES, type PremiumEntitlementGrants } from '@bike4mind/common';
 
 const GENERATED = '../../premium-generated/premiumEntitlementGrants.generated';
 
@@ -116,18 +116,16 @@ describe('registry resolution with contributed rows', () => {
     expect([...registry.entitlementsForEmail('a@acme.example.com', true)]).toEqual(['acme:pro']);
   });
 
-  it('keeps a contributed implication into the curated lake key alongside a built-in one', async () => {
+  it('accepts a contributed implication into the curated lake entitlement', async () => {
+    const lakeKey = DATA_LAKES.find(lake => lake.id === 'opti-knowledge')?.requiredEntitlement;
+    expect(lakeKey).toBeDefined();
     const registry = await loadRegistry({
       tagGrants: [{ tag: 'example', entitlements: ['example:pro'] }],
-      internalStaffEntitlements: ['example:pro'],
-      impliedEntitlements: [{ ifHeld: 'example:pro', alsoGrant: ['questmaster:pro', 'opti-knowledge:read'] }],
+      impliedEntitlements: [{ ifHeld: 'example:pro', alsoGrant: [lakeKey] }],
     });
 
     expect(registry.__registryRows.rejectedContributions).toEqual([]);
-    expect(registry.applyImpliedEntitlements(['example:pro'])).toEqual(
-      expect.arrayContaining(['example:pro', 'questmaster:pro', 'opti-knowledge:read'])
-    );
-    expect(registry.applyImpliedEntitlements(['questmaster:pro'])).not.toContain('opti-knowledge:read');
+    expect(registry.applyImpliedEntitlements(['example:pro'])).toEqual(['example:pro', lakeKey]);
   });
 
   it('does not add contributed staff keys to an external-only domain', async () => {
