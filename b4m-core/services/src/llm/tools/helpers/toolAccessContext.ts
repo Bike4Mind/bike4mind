@@ -18,6 +18,7 @@ export async function buildToolAccessContext(
       membershipOrgIds: () => context.db.organizations.findMembershipOrgIds(context.userId),
       entitlementKeys: async () => context.entitlementKeys ?? [],
       administeredOrgIds: () => context.db.organizations.findIdsWithAdminRights(context.userId),
+      spaceIds: async () => (await context.db.spaceMembership?.liveSpaceIdsForUser(context.userId)) ?? [],
     }
   );
   const auditPrincipal = toolAuditPrincipal(context);

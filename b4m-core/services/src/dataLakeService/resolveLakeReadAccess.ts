@@ -67,15 +67,16 @@ export interface LakeAccessLogger {
  * step with the trust rule - a role that gains injection trust has to say so at the point of grant.
  */
 export function resolveReadGrant(
-  ctx: Pick<AccessContext, 'userId' | 'organizationIds'>,
+  ctx: Pick<AccessContext, 'userId' | 'organizationIds' | 'spaceIds'>,
   grants: readonly LakeGrant[]
 ): boolean {
   const orgIds = ctx.organizationIds ?? [];
-  return grants.some(g =>
-    g.principalType === 'user'
-      ? !!ctx.userId && g.principalId === ctx.userId
-      : g.principalType === 'organization' && orgIds.includes(g.principalId)
-  );
+  const spaceIds = ctx.spaceIds ?? [];
+  return grants.some(g => {
+    if (g.principalType === 'user') return !!ctx.userId && g.principalId === ctx.userId;
+    if (g.principalType === 'organization') return orgIds.includes(g.principalId);
+    return g.role === 'reader' && spaceIds.includes(g.principalId);
+  });
 }
 
 /**
@@ -286,12 +287,17 @@ export interface LakeGrantReach {
  * A NEW PARAMETER HERE MUST BE ADDED TO `grantedLakeReachForTurn`'S MEMO KEY, which is built from
  * this signature's arguments by hand. An argument the key omits merges two call sites that meant to
  * differ - and the sites that differ, differ on exactly the security floor (see that key's doc).
+ *
+ * SPACE reader grants (for a live Space in `spaceIds`) join the user arm under `includeReaders`: a
+ * Space has no org to AND against, and `refuseGrantWrite` already limits an org lake to Spaces
+ * inside that org, so the grant row is the authorization, as for a user grant.
  */
 export const grantedLakeReachFor = async (
   userId: string,
   organizationIds: string[],
   grants?: PrincipalGrantLookup,
-  includeReaders = false
+  includeReaders = false,
+  spaceIds: readonly string[] = []
 ): Promise<LakeGrantReach> => {
   if (!grants) return { grantedLakeIds: [], orgGrantedLakes: {} };
   const activeAsOf = new Date();
@@ -302,6 +308,15 @@ export const grantedLakeReachFor = async (
   for (const row of userRows) {
     if (row.role === 'owner' || row.role === 'curator' || (includeReaders && row.role === 'reader')) {
       ids.add(row.dataLakeId);
+    }
+  }
+
+  if (includeReaders && spaceIds.length > 0) {
+    const spaceRowSets = await Promise.all(
+      spaceIds.map(spaceId => grants.listByPrincipal('space', spaceId, { activeAsOf }))
+    );
+    for (const row of spaceRowSets.flat()) {
+      if (row.role === 'reader') ids.add(row.dataLakeId);
     }
   }
 
@@ -330,6 +345,12 @@ export const grantedLakeReachFor = async (
     orgGrantedLakes: Object.fromEntries(Array.from(byOrg, ([orgId, lakeIds]) => [orgId, Array.from(lakeIds)])),
   };
 };
+
+/**
+ * The caller's live Space ids, already gated on `EnableSpaces` by the host (core cannot read that
+ * flag). Injected into retrieval contexts beside `db.organizations`; absent means no Space grants.
+ */
+export type LakeSpaceMembership = { liveSpaceIdsForUser(userId: string): Promise<string[]> };
 
 /** Backing store for `grantedLakeReachForTurn` - see its doc for what the key has to cover. */
 const reachByTurn = createScopedAsyncMemo<LakeGrantReach>();
@@ -375,10 +396,13 @@ export const grantedLakeReachForTurn = (
   userId: string,
   organizationIds: string[],
   grants?: PrincipalGrantLookup,
-  includeReaders = false
+  includeReaders = false,
+  spaceIds: readonly string[] = []
 ): Promise<LakeGrantReach> =>
-  reachByTurn(turnScope, JSON.stringify([userId, includeReaders, [...organizationIds].sort()]), () =>
-    grantedLakeReachFor(userId, organizationIds, grants, includeReaders)
+  reachByTurn(
+    turnScope,
+    JSON.stringify([userId, includeReaders, [...organizationIds].sort(), [...spaceIds].sort()]),
+    () => grantedLakeReachFor(userId, organizationIds, grants, includeReaders, spaceIds)
   );
 
 /**

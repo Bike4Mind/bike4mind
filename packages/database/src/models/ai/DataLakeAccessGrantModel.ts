@@ -145,6 +145,11 @@ class DataLakeAccessGrantRepository
     const res = await this.grantModel.deleteMany({ dataLakeId });
     return res.deletedCount ?? 0;
   }
+
+  async removeAllForPrincipal(principalType: DataLakePrincipalType, principalId: string): Promise<number> {
+    const res = await this.grantModel.deleteMany({ principalType, principalId });
+    return res.deletedCount ?? 0;
+  }
 }
 
 export const dataLakeAccessGrantRepository = new DataLakeAccessGrantRepository(DataLakeAccessGrantModel);

@@ -1332,7 +1332,13 @@ describe('getDynamicDataLakeAccess - the persisted access-grant rung', () => {
   const grantCtx = (
     lakes: IDataLakeDocument[],
     rows: unknown[],
-    over: { enforce?: boolean | undefined; organizationIds?: string[]; orgRows?: Record<string, unknown[]> } = {}
+    over: {
+      enforce?: boolean | undefined;
+      organizationIds?: string[];
+      orgRows?: Record<string, unknown[]>;
+      spaceIds?: string[];
+      spaceRows?: Record<string, unknown[]>;
+    } = {}
   ): DataLakeAccessContext => ({
     db: {
       dataLakes: {
@@ -1348,9 +1354,12 @@ describe('getDynamicDataLakeAccess - the persisted access-grant rung', () => {
       // org-reach test would pass on a row production cannot mint.
       dataLakeAccessGrants: {
         listByPrincipal: vi.fn(async (type: string, id: string) =>
-          type === 'user' ? rows : (over.orgRows?.[id] ?? [])
+          type === 'user' ? rows : type === 'space' ? (over.spaceRows?.[id] ?? []) : (over.orgRows?.[id] ?? [])
         ),
       } as never,
+      ...(over.spaceIds === undefined
+        ? {}
+        : { spaceMembership: { liveSpaceIdsForUser: vi.fn().mockResolvedValue(over.spaceIds) } }),
       ...(over.enforce === undefined
         ? {}
         : { adminSettings: { getSettingsValue: vi.fn().mockResolvedValue(over.enforce) } as never }),
@@ -1431,6 +1440,41 @@ describe('getDynamicDataLakeAccess - the persisted access-grant rung', () => {
     );
     // And the in-memory pass restores it past its own gate, as the id arm's counterpart.
     expect(res.dataLakeTags).toEqual(['datalake:theirs-in-a']);
+  });
+
+  it('reaches a lake granted reader to a Space the caller belongs to, under enforce', async () => {
+    const spaceRow = { dataLakeId: 'theirs', principalType: 'space', principalId: 's1', role: 'reader' } as never;
+    const ctxWithSpaceGrant = grantCtx([theirGatedLake], [], {
+      enforce: true,
+      spaceIds: ['s1'],
+      spaceRows: { s1: [spaceRow] },
+    });
+
+    const res = await getDynamicDataLakeAccess(ctxWithSpaceGrant);
+
+    expect(ctxWithSpaceGrant.db.spaceMembership!.liveSpaceIdsForUser).toHaveBeenCalledWith('grantee');
+    expect(ctxWithSpaceGrant.db.dataLakes!.findActiveByUserTagsAndEntitlements).toHaveBeenCalledWith(
+      [],
+      [],
+      [],
+      'grantee',
+      { grantedLakeIds: ['theirs'], orgGrantedLakes: {}, supersededOwnLakeIds: [] }
+    );
+    expect(res.dataLakeTags).toEqual(['datalake:theirs']);
+  });
+
+  it('does not resolve Space membership while reader grants are held back', async () => {
+    const spaceRow = { dataLakeId: 'theirs', principalType: 'space', principalId: 's1', role: 'reader' } as never;
+    const ctxOff = grantCtx([theirGatedLake], [], {
+      enforce: false,
+      spaceIds: ['s1'],
+      spaceRows: { s1: [spaceRow] },
+    });
+
+    const res = await getDynamicDataLakeAccess(ctxOff);
+
+    expect(ctxOff.db.spaceMembership!.liveSpaceIdsForUser).not.toHaveBeenCalled();
+    expect(res.dataLakeTags).toEqual([]);
   });
 
   it('never asks about an org the caller is not a member of', async () => {

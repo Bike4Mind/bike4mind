@@ -181,5 +181,21 @@ describe('DataLakeAccessGrantRepository', () => {
       expect(await repo.listByLake('lake-1')).toHaveLength(0);
       expect(await repo.listByLake('lake-2')).toHaveLength(1);
     });
+
+    it('removeAllForPrincipal removes every grant of that principal across lakes and leaves others', async () => {
+      const space = { principalType: 'space' as const, principalId: 's1' };
+      await repo.upsertGrant(grant({ dataLakeId: 'lake-1', ...space }));
+      await repo.upsertGrant(grant({ dataLakeId: 'lake-2', ...space }));
+      await repo.upsertGrant(grant({ dataLakeId: 'lake-1', principalType: 'space', principalId: 's2' }));
+      await repo.upsertGrant(grant({ dataLakeId: 'lake-1', principalType: 'user', principalId: 's1' }));
+
+      expect(await repo.removeAllForPrincipal('space', 's1')).toBe(2);
+      expect(await repo.removeAllForPrincipal('space', 's1')).toBe(0);
+      expect((await repo.listByLake('lake-1')).map(g => `${g.principalType}:${g.principalId}`).sort()).toEqual([
+        'space:s2',
+        'user:s1',
+      ]);
+      expect(await repo.listByLake('lake-2')).toHaveLength(0);
+    });
   });
 });

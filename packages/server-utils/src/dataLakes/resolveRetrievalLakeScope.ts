@@ -24,6 +24,7 @@ import { dataLakeRepository } from '@bike4mind/database/models/ai/DataLakeModel'
 import { organizationRepository } from '@bike4mind/database/models/infra/admin/OrganizationModel';
 import { getRequestEntitlements, getUserEntitlements, type EntitlementRequest } from '../entitlements/index';
 import type { Logger } from '@bike4mind/observability';
+import { lakeSpaceMembership } from './lakeSpaceMembership';
 import { getRequestMembershipOrgIds, type MembershipRequest } from './requestMembership';
 
 type RetrievalScopeRequest = EntitlementRequest & MembershipRequest;
@@ -216,6 +217,7 @@ export async function resolveRetrievalLakeScopeForUser(
         // silently drops a grant-reached lake out of retrieval.
         dataLakeAccessGrants: dataLakeAccessGrantRepository,
         adminSettings: adminSettingsRepository,
+        spaceMembership: lakeSpaceMembership,
       },
       user: { id: user.id, tags: user.tags ?? [] },
       entitlementKeys,

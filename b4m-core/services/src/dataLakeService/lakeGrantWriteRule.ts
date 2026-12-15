@@ -1,4 +1,4 @@
-import type { DataLakeAccessRole, DataLakePrincipalType, IDataLakeDocument } from '@bike4mind/common';
+import type { DataLakeAccessRole, DataLakePrincipalType, IDataLakeDocument, ISpaceDocument } from '@bike4mind/common';
 import { normalizeId } from '@bike4mind/utils';
 
 /** What a caller asks this door to grant: one principal, one role on one lake. */
@@ -68,6 +68,34 @@ export function refuseGrantWrite(
     if (input.role === 'curator') {
       return 'An organization can only be granted reader access; its admins already manage this data lake';
     }
+  }
+  if (input.principalType === 'space' && input.role !== 'reader') {
+    return 'A Space can only be granted reader access';
+  }
+  return null;
+}
+
+/**
+ * The Space half of the write rule, which needs the Space itself. The Space must be live and the
+ * granter must belong to it. An org-owned lake goes only to a Space whose parent is that org, the
+ * write-time counterpart of the org containment above; a personal lake may go to any of the
+ * granter's Spaces. Read reach does not re-check containment (see `grantedLakeReachFor`).
+ */
+export function refuseSpaceGrant(
+  lake: Pick<IDataLakeDocument, 'organizationId'>,
+  space: Pick<ISpaceDocument, 'ownerUserId' | 'members' | 'parentOrganizationId' | 'deletedAt'> | null,
+  actorUserId: string
+): string | null {
+  if (!space || space.deletedAt) {
+    return 'That Space no longer exists';
+  }
+  const isMember = space.ownerUserId === actorUserId || space.members.some(m => m.userId === actorUserId);
+  if (!isMember) {
+    return 'You can only share a data lake with a Space you belong to';
+  }
+  const lakeOrg = normalizeId(lake.organizationId);
+  if (lakeOrg && normalizeId(space.parentOrganizationId) !== lakeOrg) {
+    return "An organization's data lake can only be shared with a Space inside that organization";
   }
   return null;
 }

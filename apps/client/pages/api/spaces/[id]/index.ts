@@ -1,4 +1,5 @@
 // GET/PATCH/DELETE /api/spaces/:id
+import { dataLakeAccessGrantRepository } from '@bike4mind/database/models/ai/DataLakeAccessGrantModel';
 import {
   organizationRepository,
   orgDomainClaimRepository,
@@ -53,6 +54,7 @@ const handler = baseApi({ auth: 'jwtOnly' })
           { db: { spaces: spaceRepository, invites: inviteRepository, orgDomainClaims: orgDomainClaimRepository } }
         );
         await withdrawSpaceListings(space.id);
+        await dataLakeAccessGrantRepository.removeAllForPrincipal('space', space.id);
       });
       res.status(204).end();
     })
