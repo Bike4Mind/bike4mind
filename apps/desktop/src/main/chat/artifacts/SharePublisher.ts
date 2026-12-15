@@ -146,6 +146,7 @@ export class SharePublisher {
         url: this.toAbsoluteUrl(axios.defaults.baseURL, data.url),
         visibility: toPublishVisibility(data.visibility) ?? request.visibility,
         publishedAt: data.publishedAt,
+        ...(data.publicId ? { publicId: data.publicId } : {}),
       };
     } catch (err) {
       return this.describeFinalizeFailure(err, request.artifactId);

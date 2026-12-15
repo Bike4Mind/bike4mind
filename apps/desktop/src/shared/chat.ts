@@ -868,6 +868,8 @@ export interface ChatArtifactPublish {
   /** What the server actually resolved, which may be stricter than what was asked for. */
   visibility?: ChatArtifactPublishVisibility;
   publishedAt?: string;
+  /** The page's stable identifier from finalize, so access can be changed before any list refresh. */
+  publicId?: string;
   /** Plain-language account of a non-'published' outcome. */
   reason?: string;
   /**

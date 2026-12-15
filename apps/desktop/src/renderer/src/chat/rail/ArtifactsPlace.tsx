@@ -849,8 +849,7 @@ export function ArtifactsMain({
       if (!selectedId) return;
       const previous = selectedLive;
       const live: ChatArtifactLive = {
-        // The refresh below carries the real id; a page only just published has none yet.
-        publicId: previous?.publicId ?? '',
+        publicId: result.publicId ?? previous?.publicId ?? '',
         url,
         visibility,
         access: visibility,
