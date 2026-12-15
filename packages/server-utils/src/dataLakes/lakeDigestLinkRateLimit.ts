@@ -5,15 +5,18 @@ import { readLakeDigestUnsubscribeToken } from './lakeDigestUnsubscribeToken';
 
 const LAKE_DIGEST_LINK_BUCKET = 'lake-digest-link';
 
-/** Client IP plus the verified token's user, so a token holder cannot spend another client's allowance; IP alone when the token does not verify. */
+/**
+ * Client IP plus the verified token's user, so a token holder cannot spend another client's allowance; IP alone when the token does not verify.
+ * The token is in the body, or in the query for the one-click route.
+ */
 export const lakeDigestLinkRateLimitSubject = (req: Request): string => {
-  const token = (req.body as { token?: unknown } | undefined)?.token;
+  const token = (req.body as { token?: unknown } | undefined)?.token ?? req.query?.token;
   const scope = typeof token === 'string' ? readLakeDigestUnsubscribeToken(token) : null;
   const ip = getClientIp(req);
   return scope ? `${ip}:${scope.userId}` : ip;
 };
 
-/** One shared bucket for the preferences and unsubscribe routes behind a digest email link. */
+/** One shared bucket for the preferences, unsubscribe and one-click routes behind a digest email link. */
 export const lakeDigestLinkRateLimit = () =>
   rateLimit({
     limit: 30,
