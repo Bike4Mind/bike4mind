@@ -96,6 +96,8 @@ export const cloneSession = async (
     temperature: session.temperature,
     // A stored value can predate MAX_TOOL_CALLS_CEILING, which createSession enforces.
     maxToolCalls: session.maxToolCalls && Math.min(session.maxToolCalls, MAX_TOOL_CALLS_CEILING),
+    kbMaxSearches: session.kbMaxSearches,
+    kbMaxRetrieves: session.kbMaxRetrieves,
     retrievalExcludeFilenameMarkers: session.retrievalExcludeFilenameMarkers,
     retrievalVectorizedOnly: session.retrievalVectorizedOnly,
     // Also outside the gate. disabledTools/disableUserIntegrations only restrict. enabledTools and

@@ -107,6 +107,8 @@ export const snipSession = async (userId: string, parameters: SnipSessionParamet
         temperature: session.temperature,
         // A stored value can predate MAX_TOOL_CALLS_CEILING, which createSession enforces.
         maxToolCalls: session.maxToolCalls && Math.min(session.maxToolCalls, MAX_TOOL_CALLS_CEILING),
+        kbMaxSearches: session.kbMaxSearches,
+        kbMaxRetrieves: session.kbMaxRetrieves,
         corpusGroundingMode: session.corpusGroundingMode,
         retrievalExcludeFilenameMarkers: session.retrievalExcludeFilenameMarkers,
         retrievalVectorizedOnly: session.retrievalVectorizedOnly,

@@ -3864,6 +3864,8 @@ export class ChatCompletionProcess {
         sessionReaderConsentDatalakeTags: vetReaderConsentDatalakeTags(session, this.user.id),
         sessionLakeScopeExplicit: session.lakeScopeExplicit,
         sessionIncludeLibraryFiles: libraryFlagForScope(session),
+        sessionKbMaxSearches: session.kbMaxSearches,
+        sessionKbMaxRetrieves: session.kbMaxRetrieves,
         sessionPreauthorizedLakeIds: vetPreauthorizedLakeIds(session, this.user.id),
         followedLakeIds: await this.resolveFollowedLakeIds(),
         logger: this.logger,
