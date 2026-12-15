@@ -13,6 +13,7 @@ import {
   createHttpHandler,
   handleMcpServeCommand,
   isAuthorized,
+  MAX_BODY_BYTES,
   resolveHttpSurface,
   resolveHttpToken,
 } from './serve';
@@ -249,6 +250,23 @@ describe('HTTP handler', () => {
     expect(res.status).toBe(200);
     const body = (await res.json()) as { result?: { serverInfo?: unknown } };
     expect(body.result?.serverInfo).toBeDefined();
+  });
+
+  it.each(['GET', 'DELETE'])('answers an authorized %s with 405 instead of opening a stream', async method => {
+    // A v1 client opens this GET after every initialize; an endless SSE stream would hang it and leak the server.
+    const res = await fetch(await start(), {
+      method,
+      headers: { Accept: 'text/event-stream', Authorization: `Bearer ${TOKEN}` },
+      signal: AbortSignal.timeout(2000),
+    });
+    expect(res.status).toBe(405);
+    expect(res.headers.get('allow')).toBe('POST');
+    await res.text();
+  });
+
+  it('answers a body over the cap with 413', async () => {
+    const res = await post(await start(), `Bearer ${TOKEN}`, { ...initialize, pad: 'x'.repeat(MAX_BODY_BYTES) });
+    expect(res.status).toBe(413);
   });
 
   it('refuses a cross-origin browser post', async () => {

@@ -166,6 +166,12 @@ async function handleHttpRequest(
   surface: Surface,
   port: number
 ): Promise<void> {
+  const request = await toWebRequest(req, port);
+  if (!request) {
+    res.writeHead(413, { 'Content-Type': 'application/json', Connection: 'close' });
+    res.end(JSON.stringify({ jsonrpc: '2.0', error: { code: -32600, message: 'Request body too large' }, id: null }));
+    return;
+  }
   // Stateless: a fresh server + transport per request so concurrent clients can
   // never observe each other's in-flight request state. DNS-rebinding protection
   // rejects requests whose Host header is not our loopback origin.
@@ -181,7 +187,7 @@ async function handleHttpRequest(
   });
   try {
     await server.connect(transport);
-    const answer = await transport.handleRequest(await toWebRequest(req, port));
+    const answer = await transport.handleRequest(request);
     res.writeHead(answer.status, Object.fromEntries(answer.headers));
     res.end(Buffer.from(await answer.arrayBuffer()));
   } finally {
@@ -190,20 +196,30 @@ async function handleHttpRequest(
   }
 }
 
-/** The Node request as a fetch Request; JSON responses mean the whole body is read up front. */
-async function toWebRequest(req: IncomingMessage, port: number): Promise<Request> {
+/** The transport's own cap; reading stops here so an oversized body is never held whole. */
+export const MAX_BODY_BYTES = 4 * 1024 * 1024;
+
+/**
+ * The Node request as a fetch Request, or undefined when the body exceeds MAX_BODY_BYTES. JSON responses mean the
+ * whole body is read up front.
+ */
+async function toWebRequest(req: IncomingMessage, port: number): Promise<Request | undefined> {
   const chunks: Buffer[] = [];
-  for await (const chunk of req) chunks.push(chunk as Buffer);
+  let size = 0;
+  for await (const chunk of req) {
+    size += (chunk as Buffer).length;
+    if (size > MAX_BODY_BYTES) return undefined;
+    chunks.push(chunk as Buffer);
+  }
   const headers = new Headers();
   for (const [name, value] of Object.entries(req.headers)) {
     if (value === undefined) continue;
     for (const v of Array.isArray(value) ? value : [value]) headers.append(name, v);
   }
-  const hasBody = req.method !== 'GET' && req.method !== 'HEAD';
   return new Request(new URL(req.url ?? '/', `http://127.0.0.1:${port}`), {
     method: req.method,
     headers,
-    body: hasBody ? Buffer.concat(chunks) : undefined,
+    body: Buffer.concat(chunks),
   });
 }
 
@@ -225,6 +241,14 @@ export function createHttpHandler(
     if (!isAuthorized(req.headers.authorization, token)) {
       res.writeHead(401, { 'Content-Type': 'application/json', 'WWW-Authenticate': 'Bearer' });
       res.end(JSON.stringify({ error: 'Unauthorized. Send an Authorization: Bearer <token> header.' }));
+      return;
+    }
+
+    // The server is stateless JSON: a GET would open a standalone SSE stream that never ends, and there is no
+    // session to DELETE. 405 tells a client to go on without the stream.
+    if (req.method !== 'POST') {
+      res.writeHead(405, { 'Content-Type': 'application/json', Allow: 'POST' });
+      res.end(JSON.stringify({ jsonrpc: '2.0', error: { code: -32000, message: 'Method not allowed.' }, id: null }));
       return;
     }
 
