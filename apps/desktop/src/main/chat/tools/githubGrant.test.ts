@@ -166,7 +166,23 @@ describe('classifyGitHubRequest: GraphQL', () => {
 
   it('withholds a GraphQL request with no body or another method', () => {
     expect(reasonOf(api('POST', '/graphql'))).toBe('unparseable');
-    expect(reasonOf(api('GET', '/graphql?query={viewer{login}}'))).toBe('method');
+    expect(reasonOf(api('GET', '/graphql?query={viewer{login}}'))).toBe('endpoint');
+  });
+
+  it('withholds a GraphQL request with any query string, whatever its body', () => {
+    const body = JSON.stringify({ query: '{ repository(owner: "Bike4Mind", name: "bike4mind") { id } }' });
+    expect(reasonOf(api('POST', '/graphql?x=1', body))).toBe('endpoint');
+    expect(reasonOf(api('POST', '/graphql', body))).toBe('read');
+  });
+
+  it('never matches an owner or name outside ASCII, before folding case', () => {
+    // U+212A KELVIN SIGN lower-cases to an ASCII "k".
+    const scope = new Set(['k/r']);
+    const body = JSON.stringify({ query: '{ repository(owner: "\u212a", name: "r") { id } }' });
+    expect(classifyGitHubRequest(api('POST', '/graphql', body), 'read', scope).reason).toBe('out-of-scope');
+    const ascii = JSON.stringify({ query: '{ repository(owner: "K", name: "r") { id } }' });
+    expect(classifyGitHubRequest(api('POST', '/graphql', ascii), 'read', scope).reason).toBe('read');
+    expect(classifyGitHubRequest(api('GET', '/repos/\u212a/r'), 'read', scope).reason).not.toBe('read');
   });
 
   it('withholds a document past the token cap', () => {

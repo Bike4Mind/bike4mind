@@ -149,6 +149,64 @@ describe('openGitHubSocket', () => {
     ]);
   });
 
+  it('passes on only the listed request headers, less any the Connection header names', async () => {
+    const { path } = await open();
+    await request(path, 'GET', '/repos/Bike4Mind/bike4mind', {
+      headers: {
+        accept: 'application/json',
+        'user-agent': 'GitHub CLI 2.103.3',
+        'x-github-api-version': '2022-11-28',
+        'if-none-match': 'W/"etag"',
+        'x-custom': 'dropped',
+        'x-forwarded-for': '10.0.0.1',
+        connection: 'keep-alive, if-none-match',
+      },
+    });
+
+    const headers = seen[0]?.headers ?? {};
+    expect(headers).toMatchObject({
+      accept: 'application/json',
+      'user-agent': 'GitHub CLI 2.103.3',
+      'x-github-api-version': '2022-11-28',
+    });
+    expect(headers['if-none-match']).toBeUndefined();
+    expect(headers['x-custom']).toBeUndefined();
+    expect(headers['x-forwarded-for']).toBeUndefined();
+  });
+
+  it('sends an attached GET with no body, whatever the client sent', async () => {
+    const { path } = await open();
+    await request(path, 'GET', '/repos/Bike4Mind/bike4mind', { body: 'smuggled', headers: { 'content-length': '8' } });
+
+    expect(seen[0]?.headers.authorization).toBe(`token ${LOGIN}`);
+    expect(seen[0]?.body).toBe('');
+    expect(seen[0]?.headers['content-length']).toBeUndefined();
+  });
+
+  it('sets its own content type on a rebuilt GraphQL body', async () => {
+    const { path } = await open();
+    const body = JSON.stringify({ query: '{ repository(owner: "Bike4Mind", name: "bike4mind") { id } }' });
+    await request(path, 'POST', '/graphql', { body, headers: { 'content-type': 'text/plain' } });
+
+    expect(seen[0]?.headers['content-type']).toBe('application/json');
+  });
+
+  it('sends nothing for a call that ended while the login was read', async () => {
+    const opened: { socket?: GitHubSocket } = {};
+    const { path, records } = await open({
+      login: async () => {
+        await opened.socket?.close();
+        return LOGIN;
+      },
+    });
+    opened.socket = sockets.at(-1);
+    const response = await request(path, 'GET', '/repos/Bike4Mind/bike4mind').catch(() => ({ status: 0 }));
+
+    expect(seen).toEqual([]);
+    expect([0, 503]).toContain(response.status);
+    expect(records.every(record => !record.attached)).toBe(true);
+  });
+
   it('sends a request with a method override without the login, and without the override', async () => {
     const { path, records } = await open();
     await request(path, 'GET', '/repos/bike4mind/bike4mind', { headers: { 'x-http-method-override': 'DELETE' } });

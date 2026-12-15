@@ -452,29 +452,77 @@ export function githubLoginAllowed(scan: ShellScan, script: string): boolean {
 
 /**
  * Whether a call gets the GitHub read grant (docs/sandbox-network-design.md 4.11): its gh requests go through a
- * socket of its own, and the app attaches the login only to reads of the chat's project repositories. No process in
- * the call holds the login, so the call's other parts are not limited, but each must be one the scan reads in full.
- * Holds when the call has a gh part and every gh part is a listed read (`ghLoginPart`, `readOnlyGh`) that sends only
- * what the scope covers: it names no repository outside `scope` and is one of `GH_FITTED_READS`. A git
- * network part (git reads are a later stage), `gh auth`, or a script that sets `GH_REPO` or `GH_HOST` keeps today's
- * route. macOS only, where the profile can allow the one socket.
+ * socket of its own, and the app attaches the login only to reads of the chat's project repositories. Every process
+ * in the call can reach that socket, so the call may hold nothing but `cd`, a literal `for` header, a jq filter
+ * (`jqFilterPart`) and gh reads from `GH_FITTED_READS`, each
+ * written with its bare name first (no wrapper, assignment, path, function or alias), naming no repository outside
+ * `scope`. A script that sets `GH_REPO` or `GH_HOST`, or names a token variable, keeps today's route. macOS only,
+ * where the profile can allow the one socket.
  */
+/** jq options that take no value, alone or as a short cluster (`-rc`). */
+const JQ_SHORT_FLAGS = new Set([...'rcesnjaSMC']);
+const JQ_LONG_FLAGS = new Set([
+  '--raw-output',
+  '--compact-output',
+  '--exit-status',
+  '--slurp',
+  '--null-input',
+  '--join-output',
+  '--ascii-output',
+  '--sort-keys',
+  '--monochrome-output',
+  '--color-output',
+  '--tab',
+]);
+/** jq options that take values, by how many. */
+const JQ_VALUE_OPTIONS: Readonly<Record<string, number>> = { '--arg': 2, '--argjson': 2, '--indent': 1 };
+
+/**
+ * Whether a jq part only filters its input: run by bare name, every option from the lists above, and exactly one
+ * other word, the filter, so jq reads no file and loads no module. Any expansion in a word keeps the call off.
+ */
+function jqFilterPart(written: string): boolean {
+  const words = written.trim().match(/(?:[^\s'"]+|'[^']*'|"(?:[^"\\$`]|\\.)*")+/g);
+  if (!words || words.join(' ') !== written.trim().replace(/\s+/g, ' ') || words[0] !== 'jq') return false;
+  if (words.some(word => /[$`]/.test(word.replace(/'[^']*'/g, '')))) return false;
+  let filters = 0;
+  for (let at = 1; at < words.length; at++) {
+    const word = wordValue(words[at] as string);
+    const values = JQ_VALUE_OPTIONS[word];
+    if (values !== undefined) {
+      if (at + values >= words.length) return false;
+      at += values;
+    } else if (word.startsWith('--')) {
+      if (!JQ_LONG_FLAGS.has(word)) return false;
+    } else if (word.startsWith('-') && word.length > 1) {
+      if (![...word.slice(1)].every(flag => JQ_SHORT_FLAGS.has(flag))) return false;
+    } else {
+      filters++;
+    }
+  }
+  return filters === 1;
+}
+
+/** A `for` loop's header over literal words only, which runs nothing. */
+const LITERAL_FOR_HEADER = /^for [A-Za-z_][A-Za-z0-9_]* in( [A-Za-z0-9._\/:-]+)*$/;
+
 export function githubReadGrant(
   scan: ShellScan,
   script: string,
   scope: ReadonlySet<string>,
   platform: NodeJS.Platform = process.platform
 ): boolean {
-  if (platform !== 'darwin' || scope.size === 0 || scanNotFullyRead(scan) || namesGhAuth(scan)) return false;
+  if (platform !== 'darwin' || scope.size === 0 || scanNotFullyRead(scan) || scan.commands.length === 0) return false;
+  if (REDEFINES_PROGRAM_LOOKUP.test(script) || NAMES_TOKEN_VARIABLE.test(script)) return false;
   if (/\bGH_(REPO|HOST)\b/.test(script)) return false;
   let gh = false;
   for (const entry of scan.commands) {
-    const parsed = programOf(entry.text);
-    if (!parsed) continue;
-    if (parsed.program === 'git' && commandNetworkReason(entry.text) !== null) return false;
-    if (parsed.program !== 'gh') continue;
-    if (!ghLoginPart(parsed.args) || !readOnlyGh(parsed.args) || !fittedRead(parsed.args)) return false;
-    const named = ghNamedRepositories(parsed.args);
+    const [program, ...args] = entry.text.trim().split(/\s+/);
+    if (program === 'cd' || LITERAL_FOR_HEADER.test(entry.text.trim())) continue;
+    if (program === 'jq' && jqFilterPart(entry.words)) continue;
+    if (program !== 'gh') return false;
+    if (!ghLoginPart(args) || !readOnlyGh(args) || !fittedRead(args)) return false;
+    const named = ghNamedRepositories(args);
     if (named === null || named.some(repository => !scope.has(repository))) return false;
     gh = true;
   }
@@ -558,7 +606,8 @@ export function ghNamedRepositories(args: readonly string[]): string[] | null {
   if (command !== 'api') return named;
   const endpoint = apiEndpoint(args.slice(args.indexOf('api') + 1));
   if (endpoint === undefined) return null;
-  if (endpoint === 'graphql') return named;
+  // GraphQL the call writes itself stays on today's route; the socket sees only what gh composes.
+  if (endpoint === 'graphql') return null;
   const path = endpoint.replace(/^https:\/\/api\.github\.com/i, '').replace(/^\//, '');
   const [first, owner, name] = path.split(/[/?]/);
   if (first !== 'repos' || owner === undefined || name === undefined) return null;

@@ -195,7 +195,7 @@ export function githubRunReport(grant: GitHubGrant, records: readonly GitHubRequ
 
 /** A request sent without the login (or not sent at all) whose answer was not a success. */
 function withheldFailed(record: GitHubRequestRecord): boolean {
-  return !record.attached && (record.status < 200 || record.status >= 300);
+  return !record.attached && (record.status < 200 || record.status >= 300) && record.status !== 304;
 }
 
 export type InstallRunReport = { proxyWrites: string[]; sessionCode: boolean };
@@ -352,6 +352,7 @@ export class SandboxNetworkGateway implements SandboxNetworkAccess {
   private readonly calls = new Map<string, CallRecord>();
   private bridge: ProxyBridge | null = null;
   private readonly chatScopes = new Map<string, Promise<GitHubScope>>();
+  private readonly seenChats = new Set<string>();
   private socketFolder: Promise<string> | null = null;
   private socketCount = 0;
 
@@ -368,7 +369,9 @@ export class SandboxNetworkGateway implements SandboxNetworkAccess {
   ) {}
 
   fixChatScope(sessionId: string, project: string): void {
-    if (this.chatScopes.has(sessionId)) return;
+    // A chat's scope is read once: one dropped from the cache keeps an empty scope rather than a fresh read.
+    if (this.seenChats.has(sessionId)) return;
+    this.seenChats.add(sessionId);
     const scope = this.readRepos(project).then(
       repos => new Set(repos.map(repo => repo.toLowerCase())) as GitHubScope,
       (error: unknown) => {
@@ -446,9 +449,7 @@ export class SandboxNetworkGateway implements SandboxNetworkAccess {
       ...(this.bridge ? { bridge: { socketPath: this.bridge.socketPath, port: proxy.port } } : {}),
     };
     return {
-      launch: socket
-        ? { ...base, env: { ...base.env, ...socket.launch.env }, sockets: socket.launch.sockets }
-        : base,
+      launch: socket ? { ...base, env: { ...base.env, ...socket.launch.env }, sockets: socket.launch.sockets } : base,
       grant,
       finish: () => {
         release();

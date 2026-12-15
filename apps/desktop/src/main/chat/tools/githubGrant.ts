@@ -69,6 +69,8 @@ export function classifyGitHubRequest(request: GitHubRequest, grant: GitHubGrant
   const target = canonicalTarget(request.target);
   if (!target) return { attach: false, reason: grant === 'read' ? 'unparseable' : 'no-grant' };
   if (target.path === '/graphql') {
+    // Only the body is read, so a query string beside it is never passed on with the login.
+    if (target.text !== '/graphql') return decide(grant, 'endpoint', target.text);
     if (request.method !== 'POST' || request.methodOverride) return decide(grant, 'method', target.text);
     return classifyGraphql(request.body, grant, scope, target.text);
   }
@@ -76,7 +78,7 @@ export function classifyGitHubRequest(request: GitHubRequest, grant: GitHubGrant
   if (request.method !== 'GET' && request.method !== 'HEAD') return decide(grant, 'method', target.text);
   const [first, owner, name] = target.segments;
   if (first !== 'repos' || owner === undefined || name === undefined) return decide(grant, 'endpoint', target.text);
-  return decide(grant, scope.has(repoKey(owner, name)) ? 'read' : 'out-of-scope', target.text);
+  return decide(grant, inScope(scope, owner, name) ? 'read' : 'out-of-scope', target.text);
 }
 
 /** The decision for a request read as `reason`: only a `read` under the `read` grant attaches. */
@@ -85,6 +87,13 @@ function decide(grant: GitHubGrant, reason: GitHubDecisionReason, target: string
   if (grant !== 'read') return { attach: false, reason: 'no-grant', ...rebuilt };
   return { attach: reason === 'read', reason, ...rebuilt };
 }
+
+/** Whether `owner/name` is in scope; an owner or name outside GitHub's ASCII characters never is, before any case fold. */
+function inScope(scope: GitHubScope, owner: string, name: string): boolean {
+  return GITHUB_NAME.test(owner) && GITHUB_NAME.test(name) && scope.has(repoKey(owner, name));
+}
+
+const GITHUB_NAME = /^[A-Za-z0-9._-]+$/;
 
 /** `owner/name` in scope form; `name` may carry git's `.git`. */
 export function repoKey(owner: string, name: string): string {
@@ -218,7 +227,7 @@ function rootFieldReason(
   const owner = stringArgument(selection, 'owner', variables);
   const repo = stringArgument(selection, 'name', variables);
   if (owner === null || repo === null) return 'unparseable';
-  return scope.has(repoKey(owner, repo)) ? 'read' : 'out-of-scope';
+  return inScope(scope, owner, repo) ? 'read' : 'out-of-scope';
 }
 
 /** A string argument given literally or by a variable the request sets to a string; else null. */

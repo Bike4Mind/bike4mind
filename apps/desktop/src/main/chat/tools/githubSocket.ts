@@ -59,16 +59,26 @@ export type GitHubSocket = { close: () => Promise<void> };
 const MAX_BODY_BYTES = 1024 * 1024;
 const UPSTREAM_TIMEOUT_MS = 60_000;
 
-/** Request headers never passed on: credentials, method overrides, and the ones that describe this hop. */
-const DROPPED_REQUEST_HEADER =
-  /^(authorization|cookie|host|content-length|transfer-encoding|connection|keep-alive|te|trailer|upgrade|expect|forwarded|proxy-.*|x-forwarded-.*|x-http-method.*|x-method-override)$/i;
+/** The request headers passed on to the API; every other one, credentials and method overrides included, is dropped. */
+const FORWARDED_REQUEST_HEADERS = new Set([
+  'accept',
+  'accept-encoding',
+  'user-agent',
+  'content-type',
+  'x-github-api-version',
+  'graphql-features',
+  'if-none-match',
+  'if-modified-since',
+  'time-zone',
+]);
 const METHOD_OVERRIDE_HEADER = /^(x-http-method.*|x-method-override)$/i;
 const DROPPED_RESPONSE_HEADER = /^(connection|keep-alive|transfer-encoding|trailer|upgrade|proxy-.*)$/i;
 const HOST_NAME = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/;
 
 export async function openGitHubSocket(options: GitHubSocketOptions): Promise<GitHubSocket> {
+  let closed = false;
   const server = http.createServer((request, response) => {
-    void handle(request, response, options).catch(() => {
+    void handle(request, response, options, () => closed).catch(() => {
       if (!response.headersSent) respond(response, 502, 'The request could not be sent.');
       else response.destroy();
     });
@@ -86,6 +96,7 @@ export async function openGitHubSocket(options: GitHubSocketOptions): Promise<Gi
   await chmod(options.path, 0o600);
   return {
     close: async () => {
+      closed = true;
       server.closeAllConnections();
       await new Promise<void>(resolve => server.close(() => resolve()));
       await rm(options.path, { force: true });
@@ -96,7 +107,8 @@ export async function openGitHubSocket(options: GitHubSocketOptions): Promise<Gi
 async function handle(
   request: http.IncomingMessage,
   response: http.ServerResponse,
-  options: GitHubSocketOptions
+  options: GitHubSocketOptions,
+  isClosed: () => boolean
 ): Promise<void> {
   const method = request.method ?? 'GET';
   const named = (request.headers.host ?? '').replace(/:\d+$/, '').toLowerCase();
@@ -125,8 +137,17 @@ async function handle(
     }
     const sendOther = (sent: https.RequestOptions): http.ClientRequest =>
       http.request({ ...sent, createConnection: () => socket as never });
-    return forward(sendOther, host, method, target, body, request.headers, null, response, status =>
-      record('other-host', false, status)
+    const sent = method === 'GET' || method === 'HEAD' ? Buffer.alloc(0) : body;
+    return forward(
+      sendOther,
+      host,
+      method,
+      target,
+      sent,
+      forwardedHeaders(request.headers, host, sent.length, false),
+      null,
+      response,
+      status => record('other-host', false, status)
     );
   }
   const methodOverride = Object.keys(request.headers).some(name => METHOD_OVERRIDE_HEADER.test(name));
@@ -140,7 +161,18 @@ async function handle(
     return respond(response, 403, `${GITHUB_API_HOST} is not in the sandbox network allowlist.`);
   }
   const login = decision.attach ? await options.login() : null;
-  const outgoing = decision.body !== undefined ? Buffer.from(decision.body, 'utf8') : body;
+  // The call may have ended while the login was read; nothing is sent for it then.
+  if (isClosed()) {
+    record(decision.reason, false, 503);
+    return respond(response, 503, 'The call has ended.');
+  }
+  // GET and HEAD carry no body; a GraphQL body is the one the classifier printed.
+  const outgoing =
+    method === 'GET' || method === 'HEAD'
+      ? Buffer.alloc(0)
+      : decision.body !== undefined
+        ? Buffer.from(decision.body, 'utf8')
+        : body;
   // The destination is always the API host: the target is the one the classifier rebuilt, else the client's.
   return forward(
     options.send ?? https.request,
@@ -148,7 +180,7 @@ async function handle(
     method,
     decision.target ?? target,
     outgoing,
-    request.headers,
+    forwardedHeaders(request.headers, GITHUB_API_HOST, outgoing.length, decision.body !== undefined),
     login,
     response,
     status =>
@@ -171,12 +203,11 @@ function forward(
   method: string,
   target: string,
   body: Buffer,
-  incoming: IncomingHttpHeaders,
+  headers: OutgoingHttpHeaders,
   login: string | null,
   response: http.ServerResponse,
   done: (status: number) => void
 ): Promise<void> {
-  const headers = forwardedHeaders(incoming, host, body.length);
   if (login !== null) headers.authorization = `token ${login}`;
   return new Promise<void>((resolve, reject) => {
     const upstream = send({
@@ -229,13 +260,30 @@ async function readBody(request: http.IncomingMessage): Promise<Buffer | null> {
   return Buffer.concat(chunks);
 }
 
-function forwardedHeaders(incoming: IncomingHttpHeaders, host: string, length: number): OutgoingHttpHeaders {
+/**
+ * The request headers passed on: only `FORWARDED_REQUEST_HEADERS`, less any the client's Connection header names.
+ * A rebuilt GraphQL body gets the app's own content type.
+ */
+function forwardedHeaders(
+  incoming: IncomingHttpHeaders,
+  host: string,
+  length: number,
+  rebuiltJson: boolean
+): OutgoingHttpHeaders {
+  const hopByHop = new Set(
+    String(incoming.connection ?? '')
+      .split(',')
+      .map(name => name.trim().toLowerCase())
+  );
   const headers: OutgoingHttpHeaders = {};
   for (const [name, value] of Object.entries(incoming)) {
-    if (value !== undefined && !DROPPED_REQUEST_HEADER.test(name)) headers[name] = value;
+    if (value === undefined || hopByHop.has(name) || !FORWARDED_REQUEST_HEADERS.has(name)) continue;
+    if (name === 'content-type' && rebuiltJson) continue;
+    headers[name] = value;
   }
+  if (rebuiltJson) headers['content-type'] = 'application/json';
   headers.host = host;
-  headers['content-length'] = String(length);
+  if (length > 0) headers['content-length'] = String(length);
   return headers;
 }
 

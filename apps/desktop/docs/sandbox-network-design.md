@@ -479,18 +479,21 @@ A call whose gh parts only read the project's own GitHub repositories runs insid
 without the login in its environment. The app attaches the login to each request it can check.
 
 - **Grant per call:** `none` or `read`, decided at approval (`githubReadGrant` in
-  `sandboxRouting.ts`) and logged on the approval line as `githubGrant`. `read` needs all of:
-  macOS; every part of the call read by the scan; at least one gh part, every gh part a recorded
-  and fitted read (`GH_FITTED_READS`: `pr view`, `pr list`, `pr diff`, `issue view`, `issue list`,
-  `run view`, `run list`, `repo view`, `release list`, `workflow list`, and `gh api` reads) run by
-  bare name; no `gh auth`, `GH_REPO` or `GH_HOST`; no git network part; and
-  every repository the call names (`-R`, `--repo`, a github.com URL, a `gh api repos/{owner}/{repo}`
-  path) in scope. Any other gh command, including `gh pr checks`, `gh pr status`, `gh issue status`
+  `sandboxRouting.ts`) and logged on the approval line as `githubGrant`. Every process in the call
+  can reach its socket, so `read` needs all of: macOS; every part of the call read by the scan;
+  every part `cd`, a `for` header over literal words, a jq filter, or a recorded and fitted gh read
+  (`GH_FITTED_READS`: `pr view`, `pr list`, `pr diff`, `issue view`, `issue list`, `run view`,
+  `run list`, `repo view`, `release list`, `workflow list`, and `gh api` REST reads), with at least
+  one gh part; gh and jq written by bare name first, with no assignment, function or alias that
+  changes lookup; no `GH_REPO`, `GH_HOST` or token variable; and every repository the call names (`-R`, `--repo`, a github.com URL, a `gh api repos/{owner}/{repo}`
+  path) in scope. A jq part has only options from a fixed list (`-r`, `-c`, `-e`, `-s`, `-n`, `-j`,
+  `-a`, `-S`, `-M`, `-C`, `--tab` and their long forms, `--arg`, `--argjson`, `--indent`) and one
+  filter, so it reads only its input. `gh api graphql` and any other gh command, including `gh pr checks`, `gh pr status`, `gh issue status`
   and `gh search`, keeps the `GH_TOKEN` route of 4.7 unchanged, as does a call with a write. A gh
   version that sends a request the scope does not cover is withheld and falls back.
 - **Scope:** the GitHub repositories named by the project's git remotes, read once when a chat
   starts its first turn in this run of the app (`fixChatScope`). A remote added later does not
-  extend it.
+  extend it, and a chat dropped from the app's cache keeps an empty scope rather than a new read.
 - **Transport:** each `read` call gets its own unix socket and gh config folder in an app folder
   under `/private/tmp` that no sandboxed command may write. gh's `http_unix_socket` setting sends
   every request there as plain HTTP; `GH_TOKEN` is a placeholder, the update notifiers are off, and
@@ -498,21 +501,27 @@ without the login in its environment. The app attaches the login to each request
   the folder is removed when the call ends.
 - **Per request** (`githubGrant.ts`, `githubSocket.ts`): a request to `api.github.com` is
   classified and forwarded by the app to `api.github.com:443` only, from a target the app rebuilt:
-  - REST: `GET` or `HEAD` under `/repos/{owner}/{repo}/` for a repository in scope gets the login.
+  - REST: `GET` or `HEAD`, sent with no body, under `/repos/{owner}/{repo}/` for a repository in scope gets the login.
     Any other method, a method-override header, a path that is not canonical, or another endpoint
     goes out without it.
   - GraphQL: a body the reference parser reads, with query operations only and every top-level
-    field a `repository(owner, name)` in scope (or a schema probe), gets the login. The app forwards
+    field a `repository(owner, name)` in scope (or a schema probe), sent to `/graphql` with no query
+    string, gets the login. The app forwards
     the body it printed from the parsed document. A mutation, an unreadable body or any other
     top-level field goes out without the login.
-  - Authorization, Cookie, proxy and forwarding headers from the call are dropped. Redirects are
-    returned to gh, never followed.
+  - Only a listed set of request headers is passed on (`accept`, `accept-encoding`, `user-agent`,
+    `content-type`, `x-github-api-version`, `graphql-features`, `if-none-match`,
+    `if-modified-since`, `time-zone`), less any the Connection header names; a rebuilt GraphQL body
+    gets the app's own content type. Owner and name must be ASCII before the scope comparison.
+    Nothing is sent for a call that ended while its login was read. Redirects are returned to gh,
+    never followed.
   - A request to another host is tunnelled through the proxy as the call, so the allowlist and log
     of 4.3 and 4.8 apply, and it never carries the login.
 - **Logging:** each `api.github.com` request is a `socket` entry in the connection log, and the
   proxy-run line carries `github`: the grant and, per request, the method, a shape (a REST path with
   no owner, name or number, or a GraphQL request's top-level field names), the reason, whether the login was attached, and the status.
-- **Fallback:** a request that went out without the login and failed makes the run fall back
+- **Fallback:** a request that went out without the login and failed (any status outside 2xx but
+  304) makes the run fall back
   (`login-withheld`). The call runs again outside, as 4.9, only when it writes nothing here;
   otherwise the failure is the result and the model is told to retry with `unsandboxed: true`,
   which keeps the call off the read grant. Running again outside is sound only while the scan reads

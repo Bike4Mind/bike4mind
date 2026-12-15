@@ -92,6 +92,16 @@ describe.skipIf(process.platform === 'win32')('SandboxNetworkGateway read grant'
     expect([...(await network.chatScope('unknown'))]).toEqual([]);
   });
 
+  it('keeps an empty scope for a chat dropped from the cache, never reading its remotes again', async () => {
+    const network = makeGateway();
+    network.fixChatScope('first', '/work/repo');
+    for (let index = 0; index < 500; index++) network.fixChatScope(`chat-${index}`, '/work/repo');
+    remotes = ['other/repo'];
+    network.fixChatScope('first', '/work/repo');
+
+    expect([...(await network.chatScope('first'))]).toEqual([]);
+  });
+
   it('gives a read-grant call a socket and a placeholder login, and removes both when it ends', async () => {
     const network = makeGateway();
     network.fixChatScope('s1', '/work/repo');

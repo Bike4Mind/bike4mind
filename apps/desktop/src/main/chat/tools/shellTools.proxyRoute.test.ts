@@ -870,7 +870,7 @@ describe.skipIf(process.platform === 'win32')('bash_execute on the GitHub read g
     network.setConnections([{ host: 'api.github.com', decision: 'allowed' }]);
   });
 
-  it.each(['gh pr view 12 --json title | jq .title', 'for n in 1 2; do gh pr view $n; done', 'gh pr view 1 -R o/r'])(
+  it.each(['gh pr view 12 --json title --jq .title', 'for n in 1 2; do gh pr view $n; done', 'gh pr view 1 -R o/r'])(
     'puts a read-only gh call on the read grant: %s',
     async command => {
       const decision = await shellApproval('bash_execute', { command }, contextFor());
@@ -935,6 +935,20 @@ describe.skipIf(process.platform === 'win32')('bash_execute on the GitHub read g
       expect.not.objectContaining({ network: expect.anything() }),
     ]);
     expect(result).toContain('planned-run');
+  });
+
+  it('runs gh piped to jq again outside with no socket and no placeholder, after a withheld request', async () => {
+    host.proxied = 'exit 1';
+    host.planned = 'echo "planned-run sock=${GH_CONFIG_DIR:-none} tok=${GH_TOKEN:-none}"';
+    network.setRequests([read({ reason: 'out-of-scope', attached: false, status: 404 })]);
+
+    const result = await approveAndRun("gh pr view 12 --json title | jq -r '.title'");
+
+    expect(launches()).toEqual([
+      expect.objectContaining({ sandboxed: true, network: READ_LAUNCH }),
+      expect.not.objectContaining({ network: expect.anything() }),
+    ]);
+    expect(result).toContain('planned-run sock=none tok=none');
   });
 
   it('keeps the failure of a call that also writes here, and says how to run it on the login route', async () => {

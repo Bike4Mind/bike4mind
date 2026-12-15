@@ -122,22 +122,24 @@ describe.skipIf(REAL_LOGIN === null)('the GitHub read grant with the real gh and
     expect(/^true$/m.test(result)).toBe(true);
   }, 90_000);
 
-  it('withholds the login from a request for another repository, and runs the call again outside', async () => {
-    const reports: SandboxNetworkReport[] = [];
-    const query = '{ repository(owner: \\"cli\\", name: \\"cli\\") { name } }';
-    const { result, prompt } = await approveAndRun(
-      `gh api graphql -f query="${query}" --jq .data.repository.name`,
-      reports
-    );
+  it('withholds the login from a repository the remote names only after the chat started, and runs again outside', async () => {
+    // The scope was fixed at chat start; a remote changed later does not extend it.
+    execFileSync('git', ['-C', root, 'remote', 'set-url', 'origin', 'https://github.com/cli/cli.git']);
+    try {
+      const reports: SandboxNetworkReport[] = [];
+      const { result, prompt } = await approveAndRun('gh repo view --json name --jq .name', reports);
 
-    expect(prompt.githubGrant).toBe('read');
-    expect(reports[0]?.fallback).toBe('login-withheld');
-    expect(reports[0]?.github?.requests).toEqual([
-      expect.objectContaining({ reason: 'out-of-scope', attached: false }),
-    ]);
-    // It ran again outside, where tests have a temporary HOME and so a signed-out gh; inside, gh would have the
-    // placeholder and never ask to sign in.
-    expect(result.includes('gh auth login')).toBe(true);
+      expect(prompt.githubGrant).toBe('read');
+      expect(reports[0]?.fallback).toBe('login-withheld');
+      expect(reports[0]?.github?.requests.some(request => request.reason === 'out-of-scope' && !request.attached)).toBe(
+        true
+      );
+      // It ran again outside, where tests have a temporary HOME and so a signed-out gh; inside, gh would have the
+      // placeholder and never ask to sign in.
+      expect(result.includes('gh auth login')).toBe(true);
+    } finally {
+      execFileSync('git', ['-C', root, 'remote', 'set-url', 'origin', 'https://github.com/Bike4Mind/bike4mind.git']);
+    }
   }, 90_000);
 
   it('keeps a gh write on the login route it has today', async () => {
