@@ -130,7 +130,11 @@ describe('performDeepResearch discovery precedence', () => {
 
     await performDeepResearch(makeContext(), { topic: 'marine biology' }, { maxDepth: 1, duration: 1 });
 
-    expect(app.scrapeUrl).toHaveBeenCalledWith('https://fc.example/1', { formats: ['markdown'], waitFor: 1000 });
+    expect(app.scrapeUrl).toHaveBeenCalledWith('https://fc.example/1', {
+      formats: ['markdown'],
+      waitFor: 1000,
+      timeout: 60_000,
+    });
   });
 
   it('fails over to the backup provider when the lead fails and Firecrawl is absent', async () => {
