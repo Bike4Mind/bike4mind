@@ -10122,7 +10122,7 @@ export async function scanShell(
       }
       // The program may be written with a path or behind a wrapper (`/opt/homebrew/bin/gh`, `command gh`).
       const ghTokens = withoutWrappers(tokens.map(unquote));
-      if (ghTokens[0] !== undefined) ghTokens[0] = basename(ghTokens[0]);
+      if (ghTokens[0] !== undefined) ghTokens[0] = programName(ghTokens[0]);
       const ghFiles = ghFileOperands(ghTokens);
       for (const file of ghFiles.reads) await check(file, state.cwd);
       for (const file of ghFiles.writes) {

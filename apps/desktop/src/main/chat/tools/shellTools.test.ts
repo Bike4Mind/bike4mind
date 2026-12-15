@@ -1269,6 +1269,11 @@ describe('shellApproval for folders a command only reads', () => {
     ['a combined short flag with a glued value', (dir: string) => `gh release download v1 -pD${dir}`],
     ['a gh release download folder', (dir: string) => `gh release download v1 -D ${dir}`],
     ['a gh run download folder', (dir: string) => `gh run download 12 --dir ${dir}`],
+    ['an option value before the action', (dir: string) => `gh gist -f n.txt create ${dir}/token`],
+    ['an option value before the group', (dir: string) => `gh --clobber x release upload v1 ${dir}/token`],
+    ['an equals-attached short value', (dir: string) => `gh release download v1 -D=${dir}`],
+    ['an upper-case gh', (dir: string) => `GH gist create ${dir}/token`],
+    ['a gh.exe', (dir: string) => `gh.exe gist create ${dir}/token`],
     ['a gh release download file', (dir: string) => `gh release download v1 -O ${dir}/asset.zip`],
   ])('counts every folder outside the shared ones when the command sends data out: %s', async (_, command) => {
     expect((await approval(command(outside))).always?.writtenDirectories).toEqual([outside]);

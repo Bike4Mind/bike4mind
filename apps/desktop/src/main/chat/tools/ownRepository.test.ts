@@ -1,7 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   ghFileOperands,
-  ghReadFiles,
   impliedPushBranch,
   repositoryWrite,
   writesOwnRepository,
@@ -91,18 +90,6 @@ describe('repositoryWrite', () => {
     'gh api -Fbody=@/etc/x repos/acme/app/issues',
   ])('cannot pin %s to one repository', command => {
     expect(repositoryWrite(words(command), cwd)).toBeNull();
-  });
-});
-
-describe('ghReadFiles', () => {
-  it('names the files a gh call sends', () => {
-    expect(ghReadFiles(words('gh pr create --body-file /tmp/body.md'))).toEqual(['/tmp/body.md']);
-    expect(ghReadFiles(words('gh issue comment 3 -F notes.md'))).toEqual(['notes.md']);
-    expect(ghReadFiles(words('gh api repos/a/b/issues --input data.json -F body=@~/x -f title=@y'))).toEqual([
-      'data.json',
-      '~/x',
-    ]);
-    expect(ghReadFiles(words('gh pr comment 3 -F -'))).toEqual([]);
   });
 });
 
@@ -282,6 +269,32 @@ describe('impliedPushBranch', () => {
 describe('ghFileOperands', () => {
   const reads = (command: string) => ghFileOperands(words(command)).reads;
   const writes = (command: string) => ghFileOperands(words(command)).writes;
+
+  it('names the files a gh call sends', () => {
+    expect(reads('gh pr create --body-file /tmp/body.md')).toEqual(['/tmp/body.md']);
+    expect(reads('gh issue comment 3 -F notes.md')).toEqual(['notes.md']);
+    expect(reads('gh api repos/a/b/issues --input data.json -F body=@~/x -f title=@y')).toEqual(['data.json', '~/x']);
+    expect(reads('gh pr comment 3 -F -')).toEqual([]);
+  });
+
+  it('skips the value of an option that comes before the group or action', () => {
+    expect(reads('gh gist -f n.txt create /tmp/f')).toContain('/tmp/f');
+    expect(writes('gh release -p x download v1 -D /tmp/out')).toEqual(['/tmp/out']);
+    expect(reads('gh --clobber x release upload v1 /tmp/f')).toContain('/tmp/f');
+    expect(reads('gh cs -c name cp /tmp/f remote:/a')).toContain('/tmp/f');
+    expect(writes('gh cs -c name cp remote:/a /tmp/f')).toEqual(['/tmp/f']);
+  });
+
+  it('reads a value attached with = to a short flag', () => {
+    expect(writes('gh release download v1 -D=/tmp/out')).toEqual(['/tmp/out']);
+    expect(writes('gh release download v1 -O=/tmp/f')).toEqual(['/tmp/f']);
+    expect(writes('gh release download v1 -pD=/tmp/out')).toEqual(['/tmp/out']);
+    expect(reads('gh issue create -F=/tmp/body.md')).toEqual(['/tmp/body.md']);
+  });
+
+  it('writes nothing for a codespace copy to a remote path', () => {
+    expect(writes('gh cs cp remote:/a remote:/b')).toEqual([]);
+  });
 
   it('reads every word of a gist or release that creates or uploads, whatever the options mean', () => {
     expect(reads('gh gist create -p /tmp/a.txt')).toContain('/tmp/a.txt');

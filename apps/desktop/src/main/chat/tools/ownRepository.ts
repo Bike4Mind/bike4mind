@@ -214,7 +214,7 @@ function ghOptionValues(args: readonly string[], shorts: readonly string[], long
     const letters = /^-[A-Za-z]+/.exec(word)?.[0].length ?? 0;
     for (let at = 1; at < letters; at += 1) {
       if (!shorts.includes(`-${word[at]}`)) continue;
-      const attached = word.slice(at + 1);
+      const attached = word.slice(at + 1).replace(/^=/, '');
       const value = attached || args[index + 1];
       if (value !== undefined) values.push(value);
       break;
@@ -233,15 +233,17 @@ function ghWords(args: readonly string[]): string[] {
 }
 
 /**
- * The command group and action of a gh call: the first two words that are not options or the value of `-R` /
- * `--repo`, which may come before either (`gh -R o/r release upload`). `rest` is every other word, in order.
+ * The command group and action of a gh call: the first two words that are not options. Before the action an
+ * option without `=` takes the next word as its value (`gh gist -f n.txt create`, `gh -R o/r release upload`), as
+ * cobra reads it. `rest` is every other word, in order.
  */
 function ghGroupAndAction(tokens: readonly string[]): { sub: string; action: string; rest: string[] } {
   const found: number[] = [];
   for (let index = 0; index < tokens.length && found.length < 2; index += 1) {
     const word = tokens[index] as string;
-    if (word === '-R' || word === '--repo') index += 1;
-    else if (!word.startsWith('-')) found.push(index);
+    if (word.startsWith('-')) {
+      if (!word.includes('=') && !['-', '-h', '--help', '--version'].includes(word)) index += 1;
+    } else found.push(index);
     // `gh api` has no action: its next word is an endpoint, and an option may come before it.
     if (found.length === 1 && tokens[found[0] as number] === 'api') break;
   }
@@ -265,7 +267,6 @@ const fieldFile = (value: string): string => (value.includes('=@') ? value.slice
  * `@file` field, the files of `gist create`/`edit`, `release create`/`upload`, `secret`/`variable set --env-file`,
  * the key adds, `alias import`, `repo create --source` and the local side of `codespace cp`.
  * Writes: a download's `-D`/`--dir` and `-O`/`--output`, and the local destination of `codespace cp`.
- * Not covered: the target folder of `repo clone` and `gist clone`, and `extension install` of a local folder.
  */
 export function ghFileOperands(tokens: readonly string[]): { reads: string[]; writes: string[] } {
   const [program, ...afterProgram] = tokens;
@@ -309,11 +310,6 @@ export function ghFileOperands(tokens: readonly string[]): { reads: string[]; wr
   }
   const clean = (files: string[]): string[] => files.filter(file => file && file !== '-');
   return { reads: clean(reads), writes: clean(writes) };
-}
-
-/** Files a gh call reads and sends; see {@link ghFileOperands}. */
-export function ghReadFiles(tokens: readonly string[]): string[] {
-  return ghFileOperands(tokens).reads;
 }
 
 const runGit: GitReader = async (cwd, args) => {
