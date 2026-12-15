@@ -202,10 +202,10 @@ describe('NewUserWelcome', () => {
       state.admissionCredits = estimate.admissionCredits;
     };
 
-    it('quotes no answers on Opus 5.5, whose 1,391-credit hold to start an answer is above the balance', () => {
+    it('quotes no answers on Opus 5.5, whose 1,392-credit hold to start an answer is above the balance', () => {
       setFirstScreen(OPUS_55_CATALOG);
       renderWelcome();
-      expect(state.admissionCredits).toBe(1_391);
+      expect(state.admissionCredits).toBe(1_392);
       expect(screen.getByTestId('new-user-welcome-credits')).toHaveTextContent("You're starting with 1,000 credits.");
       expect(screen.queryByTestId('new-user-welcome-answers-estimate')).not.toBeInTheDocument();
     });

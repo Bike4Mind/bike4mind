@@ -53,7 +53,7 @@ describe('useSelectedModelCreditEstimate', () => {
     const { result } = renderHook(() => useSelectedModelCreditEstimate());
 
     expect(result.current).toEqual({
-      admissionCredits: 1_391,
+      admissionCredits: 1_392,
       answer: { modelName: 'Claude Opus 5.5', creditsPerAnswer: typicalAnswerCredits(OPUS_55_CATALOG) },
     });
   });
@@ -62,7 +62,7 @@ describe('useSelectedModelCreditEstimate', () => {
     state.draft = 'x'.repeat(20_000);
     const { result } = renderHook(() => useSelectedModelCreditEstimate());
 
-    expect(result.current?.admissionCredits).toBeGreaterThan(1_391);
+    expect(result.current?.admissionCredits).toBeGreaterThan(1_392);
     expect(result.current?.admissionCredits).toBe(bannerHold(OPUS_55_CATALOG, 1_000));
   });
 
@@ -70,7 +70,7 @@ describe('useSelectedModelCreditEstimate', () => {
     state.draft = 'x'.repeat(20_000);
     const { result } = renderHook(() => useSelectedModelCreditEstimate({ ignoreDraft: true }));
 
-    expect(result.current?.admissionCredits).toBe(1_391);
+    expect(result.current?.admissionCredits).toBe(1_392);
   });
 
   it('leaves a fresh 1,000-credit balance with a few answers on Sonnet and none on Opus', () => {

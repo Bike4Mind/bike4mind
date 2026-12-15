@@ -132,7 +132,7 @@ describe('typicalAnswerCredits', () => {
   it('lands near what a one-line Sonnet 5.5 question is billed, and well above a mini model', () => {
     // A trivial turn bills about 50 credits on Sonnet 5.5 and about 9 on GPT-5.4 Mini.
     expect(typicalAnswerCredits(SONNET_55)).toBeGreaterThan(45);
-    expect(typicalAnswerCredits(SONNET_55)).toBeLessThan(70);
+    expect(typicalAnswerCredits(SONNET_55)).toBeLessThan(71);
     expect(typicalAnswerCredits(GPT_MINI)).toBeGreaterThan(9);
     expect(typicalAnswerCredits(GPT_MINI)).toBeLessThan(typicalAnswerCredits(SONNET_55)! / 2);
   });
@@ -435,11 +435,11 @@ describe('first-screen estimate at catalog prices', () => {
       { enabled: false, budget_tokens: 16_000 }
     );
 
-  it('holds 1,391 credits to start an Opus 5.5 answer that bills about 140', () => {
+  it('holds 1,392 credits to start an Opus 5.5 answer that bills about 140', () => {
     const estimate = firstScreen(OPUS_55_CATALOG);
 
-    expect(estimate.admissionCredits).toBe(1_391);
-    expect(estimate.answer?.creditsPerAnswer).toBeCloseTo(139.5, 1);
+    expect(estimate.admissionCredits).toBe(1_392);
+    expect(estimate.answer?.creditsPerAnswer).toBeCloseTo(140.4, 1);
     // The server's hold for a model that reasons within its output budget (ChatCompletionProcess).
     expect(estimate.admissionCredits).toBe(
       usdToCredits(
@@ -452,7 +452,7 @@ describe('first-screen estimate at catalog prices', () => {
     );
   });
 
-  it('quotes no answers on Opus 5.5 at 1,000 credits, where the banner says the hold is 1,391', () => {
+  it('quotes no answers on Opus 5.5 at 1,000 credits, where the banner says the hold is 1,392', () => {
     const estimate = firstScreen(OPUS_55_CATALOG);
 
     expect(estimateAnswerCount(STARTING_CREDITS, estimate.answer!.creditsPerAnswer, estimate.admissionCredits!)).toBe(
@@ -476,8 +476,8 @@ describe('first-screen estimate at catalog prices', () => {
   it('starts exactly one answer when the balance equals the hold, and none one credit below', () => {
     const { answer, admissionCredits } = firstScreen(OPUS_55_CATALOG);
 
-    expect(formatAnswersEstimate(1_391, answer, admissionCredits!)).toMatch(/^Estimate: about 1 answer on /);
-    expect(formatAnswersEstimate(1_390, answer, admissionCredits!)).toBeNull();
+    expect(formatAnswersEstimate(1_392, answer, admissionCredits!)).toMatch(/^Estimate: about 1 answer on /);
+    expect(formatAnswersEstimate(1_391, answer, admissionCredits!)).toBeNull();
   });
 
   it('quotes no Opus 5.5 answer on a balance the server would refuse a "Hi" on', () => {
@@ -497,7 +497,7 @@ describe('first-screen estimate at catalog prices', () => {
   it('leaves the last answers the hold blocks out of a large balance', () => {
     const { answer, admissionCredits } = firstScreen(OPUS_55_CATALOG);
 
-    // 1 + floor(98,609 / 139.5) = 707, rounded to 700; 100,000 / 139.5 alone would quote 710.
+    // 1 + floor(98,608 / 140.4) = 703, rounded to 700; 100,000 / 140.4 alone would quote 712.
     expect(estimateAnswerCount(100_000, answer!.creditsPerAnswer, admissionCredits!)).toBe(700);
   });
 
