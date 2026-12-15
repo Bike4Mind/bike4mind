@@ -67,7 +67,6 @@ import {
   overwatchAnalyticsQueueDLQ,
   overwatchAnalyticsEmitDLQ,
   agentContinuationQueueDLQ,
-  optihashiRunCompletionQueueDLQ,
   bobRunQueueDLQ,
   libreoncologyAudioRenderQueueDLQ,
   contributedQueues,
@@ -613,14 +612,6 @@ const DLQ_DESCRIPTORS: InfraDlqDescriptor[] = [
     application: 'AgentExecutor',
     sourceQueue: 'agentContinuationQueue',
     queue: agentContinuationQueueDLQ,
-  },
-  // queues.ts - optihashi integration
-  {
-    label: 'optihashi-run-completion',
-    displayName: 'OptiHashi Run Completion',
-    application: 'OptiHashiIntegration',
-    sourceQueue: 'optihashiRunCompletionQueue',
-    queue: optihashiRunCompletionQueueDLQ,
   },
   // queues.ts - Bob panel run (@bike4mind/premium-bob, issue #33 step B)
   {
