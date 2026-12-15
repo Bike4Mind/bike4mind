@@ -3,8 +3,8 @@ import { CLIENT_UNLIMITED_HISTORY_VALUE, LLMApiRequestBodySchema } from '../llm'
 import { SessionTurnComposerOptionsSchema, SessionTurnRequestSchema } from './sessionTurns';
 
 describe('SessionTurnComposerOptionsSchema', () => {
-  it('accepts an empty object', () => {
-    expect(SessionTurnComposerOptionsSchema.safeParse({}).success).toBe(true);
+  it('accepts an empty object without defaulting messageFileIds', () => {
+    expect(SessionTurnComposerOptionsSchema.parse({})).toEqual({});
   });
 
   it('accepts the web unlimited history mark that the public history_count refuses', () => {

@@ -135,10 +135,11 @@ export const SessionTurnComposerOptionsSchema = ChatCompletionInvokeParamsSchema
   deepResearchConfig: true,
   historyCount: true,
   fabFileIds: true,
-  messageFileIds: true,
 })
   .partial()
   .extend({
+    // An omitted composer list must fall back to the public message_file_ids.
+    messageFileIds: ChatCompletionInvokeParamsSchema.shape.messageFileIds.unwrap().optional(),
     messageOnlyFileIds: LLMApiRequestBodySchema.shape.messageOnlyFileIds,
     // The model stays the request's `model`; these are the rest of the composer's LLM params.
     params: ChatCompletionCreateInputSchema.omit({ model: true }).partial().optional(),

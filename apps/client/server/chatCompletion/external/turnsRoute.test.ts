@@ -465,19 +465,19 @@ describe('POST /api/v1/turns', () => {
       expect(invoke.fn).not.toHaveBeenCalled();
     });
 
-    it('uses the composer messageFileIds over the public message_file_ids for the lookup', async () => {
+    it.each([
+      { label: 'public attachments', composer: { enableMementos: false }, messageFileIds: ['public-1'] },
+      { label: 'composer attachments', composer: { messageFileIds: ['composer-1'] }, messageFileIds: ['composer-1'] },
+      { label: 'an explicitly empty composer list', composer: { messageFileIds: [] }, messageFileIds: [] },
+    ])('uses $label for both the invoke body and lookup', async ({ composer, messageFileIds }) => {
       processQuest.mockResolvedValueOnce(undefined);
 
-      const res = await post({
-        ...VALID_BODY,
-        message_file_ids: ['public-1'],
-        composer: { messageFileIds: ['composer-1', 'composer-2'] },
-      });
+      const res = await post({ ...VALID_BODY, message_file_ids: ['public-1'], composer });
       await res.text();
 
-      expect(getOrCreateSession).toHaveBeenCalledWith(
-        expect.objectContaining({ messageFileIds: ['composer-1', 'composer-2'] })
-      );
+      expect(res.status).toBe(200);
+      expect((invoke.fn.mock.calls[0][0] as InvokeArgs).body.messageFileIds).toEqual(messageFileIds);
+      expect(getOrCreateSession).toHaveBeenCalledWith(expect.objectContaining({ messageFileIds }));
     });
 
     it('still refuses the reserved unlimited mark on the public history_count', async () => {
