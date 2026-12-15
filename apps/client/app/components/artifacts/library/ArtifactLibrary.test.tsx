@@ -248,6 +248,19 @@ describe('ArtifactLibrary', () => {
     expect(screen.queryByTestId('artifact-library-load-more-btn')).toBeNull();
   });
 
+  it('keeps stale rows inert and offers no Load more while a filter change loads', async () => {
+    const firstPage = Array.from({ length: 20 }, (_, index) => artifact(index));
+    h.get.mockResolvedValueOnce(page(firstPage, 0, true)).mockReturnValue(new Promise(() => {}));
+    renderLibrary();
+
+    expect(await screen.findByTestId('artifact-library-load-more-btn')).toBeEnabled();
+    fireEvent.click(screen.getByTestId('artifact-filter-type-html'));
+
+    await waitFor(() => expect(screen.queryByTestId('artifact-library-load-more-btn')).toBeNull());
+    const staleRows = screen.getByTestId('artifact-library-table').closest('[aria-busy="true"]');
+    expect(staleRows).toHaveStyle({ pointerEvents: 'none' });
+  });
+
   it('shows a row once when it shifts onto the next page between loads', async () => {
     const firstPage = Array.from({ length: 20 }, (_, index) => artifact(index));
     h.get
@@ -305,6 +318,13 @@ describe('ArtifactLibrary', () => {
         expect(h.delete).toHaveBeenCalledWith(`/api/artifacts/${row.id}`, { data: { unpublish: true } })
       );
       expect(h.toastSuccess).toHaveBeenCalledWith('Deleted "Artifact 1"');
+    });
+
+    it('names every live page when there are several', async () => {
+      const dialog = await openDelete(artifact(1, { live: { ...LIVE, liveCount: 3 } }));
+
+      expect(dialog).toHaveTextContent('It has 3 live pages; the newest has 42 views.');
+      expect(dialog).toHaveTextContent('Also take down all 3 of its live pages');
     });
 
     it('leaves the live page up when the box is unchecked', async () => {

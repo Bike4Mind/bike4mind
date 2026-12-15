@@ -273,8 +273,15 @@ export const ArtifactLibrary: React.FC = () => {
         </FacetGroup>
       </Box>
 
-      {/* Stale rows stay on screen, dimmed, while a filter or sort change loads. */}
-      <Box sx={{ opacity: isPlaceholderData ? 0.6 : 1, minWidth: 0 }} aria-busy={isPlaceholderData}>
+      {/* Stale rows stay on screen, dimmed and inert, while a filter or sort change loads. */}
+      <Box
+        sx={{
+          opacity: isPlaceholderData ? 0.6 : 1,
+          pointerEvents: isPlaceholderData ? 'none' : undefined,
+          minWidth: 0,
+        }}
+        aria-busy={isPlaceholderData}
+      >
         {renderBody()}
       </Box>
 

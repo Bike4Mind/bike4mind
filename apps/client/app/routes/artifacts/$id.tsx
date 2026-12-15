@@ -133,7 +133,10 @@ const ArtifactPage: React.FC = () => {
           title: ownerArtifact.title,
           type: ownerArtifact.type,
           versionCount: ownerArtifact.version ?? 1,
-          live: livePage && livePath ? { url: livePath, viewCount: livePage.viewCount ?? 0 } : null,
+          live:
+            livePage && livePath
+              ? { url: livePath, viewCount: livePage.viewCount ?? 0, liveCount: livePages.length }
+              : null,
           content: data?.content?.content,
         }
       : null;

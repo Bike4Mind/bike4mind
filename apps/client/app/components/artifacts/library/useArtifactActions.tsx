@@ -24,8 +24,8 @@ export type ArtifactActionTarget = {
   title: string;
   type: ArtifactType;
   versionCount: number;
-  /** The newest live page, or null when the artifact is not published. */
-  live: { url: string; viewCount: number } | null;
+  /** The newest live page and how many live pages there are, or null when the artifact is not published. */
+  live: { url: string; viewCount: number; liveCount: number } | null;
   /** The current version's body when the caller already has it; fetched on demand otherwise. */
   content?: string;
 };
@@ -164,6 +164,8 @@ export function useArtifactActions({ onDeleted }: UseArtifactActionsOptions = {}
       setDialog(null);
       void invalidateLiveState(target.id);
       queryClient.removeQueries({ queryKey: ['artifact', target.id] });
+      // The target carries no sessionId, so every notebook's artifact list refetches.
+      void queryClient.invalidateQueries({ queryKey: ['session-artifacts'] });
       onDeleted?.(target);
     },
     onError: (err: unknown, { target, unpublish }) => {
@@ -180,6 +182,7 @@ export function useArtifactActions({ onDeleted }: UseArtifactActionsOptions = {}
       toast.success('Renamed');
       setDialog(null);
       void refreshArtifact(target.id);
+      void queryClient.invalidateQueries({ queryKey: ['session-artifacts'] });
     },
     onError: (err: unknown) => toast.error(apiErrorMessage(err, 'Could not rename this artifact')),
   });
@@ -195,6 +198,7 @@ export function useArtifactActions({ onDeleted }: UseArtifactActionsOptions = {}
         title={displayTitle(dialog?.target.title)}
         versionCount={dialog?.target.versionCount ?? 1}
         liveViewCount={dialog?.target.live ? dialog.target.live.viewCount : null}
+        liveCount={dialog?.target.live?.liveCount}
         pending={deleteMutation.isPending}
         onCancel={closeDialog}
         onConfirm={({ unpublish }) => dialog && deleteMutation.mutate({ target: dialog.target, unpublish })}

@@ -25,7 +25,9 @@ export function toActionTarget(artifact: ArtifactListItem): ArtifactActionTarget
     title: artifact.title,
     type: artifact.type,
     versionCount: artifact.version ?? 1,
-    live: artifact.live ? { url: artifact.live.url, viewCount: artifact.live.viewCount } : null,
+    live: artifact.live
+      ? { url: artifact.live.url, viewCount: artifact.live.viewCount, liveCount: artifact.live.liveCount }
+      : null,
   };
 }
 
