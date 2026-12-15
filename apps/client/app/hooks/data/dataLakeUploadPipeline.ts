@@ -468,8 +468,7 @@ export async function runWithConcurrency<T>(
 /**
  * Callbacks the caller (useBatchUpload) supplies so this pure-ish orchestration
  * function can drive the wizard's store/step and react to completion - the seam
- * keeps this module's store coupling read-only (getState only), never importing
- * React or the store's write actions directly.
+ * keeps this module off the wizard store entirely, and off React.
  */
 export interface BatchUploadCallbacks {
   /** Store writers, injected so the pipeline never subscribes to react state. */
@@ -484,7 +483,7 @@ export interface BatchUploadCallbacks {
   /** Invalidate the lake list + gears status after upload-complete (the hook passes a closure over queryClient). */
   onUploadComplete: () => void;
   /** Refreshes the cached user (storage usage) for the fresh storage re-check below - injected so
-   * this module's store coupling stays getState-only and never imports a store write action. */
+   * this module never touches the wizard store. */
   refreshUser: () => Promise<void>;
 }
 

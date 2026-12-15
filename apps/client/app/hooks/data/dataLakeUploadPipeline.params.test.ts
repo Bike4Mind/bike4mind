@@ -82,7 +82,7 @@ describe('lake upload pipeline takes its inputs as parameters', () => {
         optionalSteps: useDataLakeWizardStore.getState().optionalSteps,
         pendingDriveFolder: null,
         recoverableLake: null,
-        createSource: 'upload',
+        createSource: 'googleDrive',
       },
       {
         updateUploadProgress: vi.fn(),
@@ -95,6 +95,6 @@ describe('lake upload pipeline takes its inputs as parameters', () => {
     );
 
     expect(result).toMatchObject({ dataLakeId: 'lake1', batchId: 'batch1', uploadedCount: 1, failedCount: 0 });
-    expect(postCall('/api/data-lakes')?.[1]).toMatchObject({ origin: 'curated' });
+    expect(postCall('/api/data-lakes')?.[1]).toMatchObject({ origin: 'connector-fed' });
   });
 });
