@@ -290,8 +290,8 @@ reports exactly.
 
 - **The quality gates hold consistently.** Every arm accepted every task in
   every repetition, with no new failures in C.
-- **The cost gate does not.** It passed only in repetition 1, the run first
-  recorded here, and only by 1.1 points. Repetitions 2 and 3 came in at 21.7% and
+- **The cost gate does not.** It passed only in repetition 1, and only by 1.1
+  points. Repetitions 2 and 3 came in at 21.7% and
   16.1%. The spread across repetitions (15 points) is larger than any margin
   over the gate.
 - **Part of the measured saving is cache order, not routing.** The arms of a
