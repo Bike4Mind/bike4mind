@@ -13,6 +13,7 @@ sidebar_position: 13
 | `b4m models ls`                           | List the models installed on Ollama                                      |
 | `b4m models search <terms>`               | Search Hugging Face for GGUF repos                                       |
 | `b4m models show <owner/repo>`            | List a repo's builds with size, fit and the ref to pull                  |
+| `b4m models curated`                      | List Bike4Mind's curated models, with picks for this computer first      |
 | `b4m models pull <ref>`                   | Download a model after showing its size, license and fit                 |
 | `b4m models use <name>`                   | Make an installed model, or a model on a saved server, the CLI's default |
 | `b4m models rm <name>`                    | Remove an installed model                                                |
@@ -21,7 +22,7 @@ sidebar_position: 13
 | `b4m models servers login <name>`         | Give the CLI its own credential for a server                             |
 | `b4m models servers logout <name>`        | Remove the CLI's credential for a server                                 |
 
-`ls`, `search`, `show` and `servers` print JSON with `--output-format json`. `ls`, `use`, `pull` and `rm` take `--server <name>` to act on a [Desktop model server](../desktop/model-servers.md) instead of the local Ollama.
+`ls`, `search`, `show`, `curated` and `servers` print JSON with `--output-format json`. `ls`, `use`, `pull` and `rm` take `--server <name>` to act on a [Desktop model server](../desktop/model-servers.md) instead of the local Ollama.
 
 ## Pick and download a model
 
@@ -32,7 +33,7 @@ b4m models search smollm2 135m
 b4m models show bartowski/SmolLM2-135M-Instruct-GGUF
 ```
 
-`show` lists every build, smallest first, with a fit rating for your machine and the ref to pull:
+`search` hides abliterated and uncensored builds and says how many it hid; add `--include-abliterated` to list them last. `show` lists every build, smallest first, with a fit rating for your machine and the ref to pull:
 
 ```text
 Builds (smallest first):
@@ -46,6 +47,19 @@ Builds (smallest first):
 Pull one with: b4m models pull bartowski/SmolLM2-135M-Instruct-GGUF:Q4_K_M
 ```
 
+## Browse the curated list
+
+`b4m models curated` lists the models Bike4Mind picked, with the picks for this computer's memory first, then every curated build with the ref to pull, its size, license and tags. It contacts no model runtime and downloads nothing; pull a row with `b4m models pull <ref>`.
+
+The CLI ships with a bundled list and can use a newer signed one. It checks for a newer list at most every 6 hours, waits at most 3 seconds, verifies it against the keys built into the CLI and caches it under `~/.bike4mind/model-hub/curated/`. A list that fails verification is ignored and the last good one stays. The output names where the list came from.
+
+- `--refresh` checks for a newer list now.
+- `--offline`, or `B4M_CURATED=off`, uses the last verified cached list (else the bundled one) and makes no request. `pull` accepts `--offline` too.
+
+A license that is not permissive, the model's own or its base model's, shows as `restricted: <license>` (with `(base: <license>)`) and must be accepted before `pull`. Abliterated builds are never on the list.
+
+## Pull a model
+
 Pull a Hugging Face build as `owner/repo:quant` (Q4_K_M when you leave the quant out), or an Ollama library model by name:
 
 ```bash
@@ -53,7 +67,7 @@ b4m models pull bartowski/SmolLM2-135M-Instruct-GGUF:Q4_K_M
 b4m models pull smollm2:135m
 ```
 
-Nothing downloads without your confirmation. `pull` prints the size, license and fit first, then asks `Download 271 MB? [y/N]`. `--yes` skips that question. A license that is not a permissive open-source one, or no declared license, is named with a link and must be accepted at a prompt or with `--accept-license`.
+Nothing downloads without your confirmation. `pull` prints the size, license and fit first, then asks `Download 271 MB? [y/N]`. `--yes` skips that question. A license that is not a permissive open-source one, or no declared license, is named with a link and must be accepted at a prompt or with `--accept-license`. For an Ollama library model, the CLI reads the license from the model's own license texts, and only unmodified Apache-2.0 or MIT texts count as permissive. Refs that name any other registry are refused.
 
 ```text
 Model:    smollm2:135m (Ollama registry)
@@ -63,6 +77,10 @@ License:  Apache-2.0
 Runtime:  Ollama at http://127.0.0.1:11434
 Fit:      fits. Rough estimate from the file size: about 490 MB before context memory, at up to the 32K context the CLI requests, of the 50.5 GB a model can use in RAM here.
 ```
+
+### Gated repositories
+
+A gated Hugging Face repo needs access granted to your account first. `pull` tells you to request access on the repo's page, set `HF_TOKEN` to a token of that account, and add your Ollama public key (`~/.ollama/id_ed25519.pub`) at https://huggingface.co/settings/keys so Ollama's own download is allowed.
 
 ## Check whether a model fits
 
@@ -130,7 +148,7 @@ Without a saved host, `b4m models` uses the first local runtime it finds. To use
 b4m models ls --ollama-host http://gpu-box.example.com:11434
 ```
 
-`B4M_OLLAMA_HOST` overrides the saved host.
+`B4M_OLLAMA_HOST` overrides the saved host. A host without a scheme gets `http://`, and one without a port gets 11434, so `gpu-box` means `http://gpu-box:11434`. `--ollama-host ''` clears the saved host and prints `Cleared the saved Ollama host.`
 
 The CLI cannot read another machine's memory, so builds on a remote host are rated `unknown` and never blocked:
 
@@ -174,7 +192,7 @@ Desktop keeps its credentials in your operating system's encrypted storage, whic
 b4m models servers login gpu-box
 ```
 
-Pipe the credential instead with `--token-stdin`. The CLI keeps its copy in `~/.bike4mind/config.json`, which only you can read, next to its own sign-in tokens. It never prints a credential. `b4m models servers logout gpu-box` removes it, and also accepts the raw server id to clear a credential whose server was deleted in Desktop. The same address rules as in Desktop apply: credentials go over https, or over http only to this computer or a Tailscale address.
+Pipe the credential instead with `--token-stdin`. Press Ctrl-C during `login` to end the credential check: the CLI prints `Cancelled.`, exits with code 130 and saves nothing. The CLI keeps its copy in `~/.bike4mind/config.json`, which only you can read, next to its own sign-in tokens. It never prints a credential. `b4m models servers logout gpu-box` removes it, and also accepts the raw server id to clear a credential whose server was deleted in Desktop. The same address rules as in Desktop apply: credentials go over https, or over http only to this computer or a Tailscale address.
 
 ### Find the servers on another machine
 

@@ -1,3 +1,7 @@
+---
+description: "The Bike4Mind API error response format, error codes and troubleshooting guidance."
+---
+
 # Error Handling
 
 Comprehensive guide to error handling in the Bike4Mind API, including error codes, response formats, and troubleshooting.

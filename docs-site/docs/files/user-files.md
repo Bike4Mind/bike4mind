@@ -1,6 +1,7 @@
 ---
 sidebar_position: 1
 title: "User Files"
+description: "How Bike4Mind handles user files: supported types, upload, storage and viewing."
 content_type: ["conceptual", "how-to"]
 feature_status: stable
 audience: ["end-users", "developers"]

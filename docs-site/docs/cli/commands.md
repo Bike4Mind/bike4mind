@@ -1,1039 +1,365 @@
 ---
 title: Commands Reference
-description: Complete reference for all B4M CLI commands
+description: Every slash command in an interactive b4m session, plus how to push a local skill with b4m skills push.
 sidebar_position: 3
 ---
 
 # Commands Reference
 
-Complete reference for all slash commands available in B4M CLI.
+Slash commands start with `/`, are typed at the prompt of an interactive `b4m` session, and control the CLI instead of sending a message to the agent.
 
-Slash commands are special commands that start with `/` and control the CLI's behavior rather than sending messages to the AI agent.
+This page mirrors the CLI's command registry. Run `/help` in a session for the live list, which also includes your custom commands.
 
-## Quick Reference
+## How commands are parsed
+
+- Command names are lowercase. A leading `/` followed by an uppercase letter (for example `/Users/me/file.ts`) is treated as text or a file path, not a command.
+- Arguments are split on single spaces. Do not chain commands on one line.
+- Typing `exit` or `quit` on its own line, without a slash, also quits the session.
+- An unknown name prints `Unknown command: /<name>` and `Type /help for available commands`.
+
+## Quick reference
+
+**Authentication**
 
 | Command | Description |
 |---------|-------------|
-| `/login` | Authenticate with Bike4Mind |
-| `/logout` | Sign out and clear tokens |
-| `/whoami` | Show current user |
-| `/sessions` | List saved sessions |
+| `/login` | Authenticate with your B4M account |
+| `/logout` | Clear authentication and sign out |
+| `/whoami` | Show current authenticated user |
+
+**Session management**
+
+| Command | Description |
+|---------|-------------|
 | `/save <name>` | Save current session |
-| `/clear` | Start a new session |
-| `/rewind` | Rewind conversation to previous point |
-| `/set-api <url>` | Connect to self-hosted instance |
-| `/reset-api` | Reset to default API |
-| `/api-info` | Show API configuration |
-| `/trust <tool>` | Trust a tool |
-| `/untrust <tool>` | Remove tool from trusted list |
-| `/trusted` | List trusted tools |
-| `/mcp` | Show MCP server status |
+| `/resume` (alias `/sessions`) | List and resume saved sessions |
+| `/clear` (alias `/new`) | Start a new session |
+| `/rewind` | Rewind conversation to a previous point |
+| `/compact [instructions]` | Compact conversation into new session |
+| `/context` | Show context window usage |
 | `/usage` | Show credit usage and balance |
-| `/config` | Open configuration editor |
-| `/commands` | List custom commands |
-| `/commands:new <name>` | Create custom command |
+| `/model [id-or-name]` | Switch the active model (opens a picker, or matches an id or name argument) |
+| `/peers <action>` | Discover and message local CLI sessions (opt-in); see [Local session messaging](./peer-messaging.md) |
+
+**API configuration**
+
+| Command | Description |
+|---------|-------------|
+| `/set-api <url>` | Connect to a self-hosted Bike4Mind instance |
+| `/reset-api` | Clear the custom API URL |
+| `/api-info` | Show current API configuration |
+
+**Files and checkpoints**
+
+| Command | Description |
+|---------|-------------|
+| `/add-dir <path>` | Add a directory for file access |
+| `/remove-dir <path>` | Remove a directory from file access |
+| `/dirs` | List all accessible directories |
+| `/undo` | Undo the last file change |
+| `/checkpoints` | List available file restore points |
+| `/restore <number>` | Restore files to a specific checkpoint |
+| `/diff [number]` | Show diff between current state and a checkpoint |
+
+**Tool permissions**
+
+| Command | Description |
+|---------|-------------|
+| `/trust <tool-name\|folder>` | Trust a tool, or `folder` to trust this project's repo config, agents, skills and MCP servers |
+| `/untrust <tool-name\|folder>` | Remove a tool from the trusted list, or `folder` to revoke project trust |
+| `/trusted` | Show folder-trust status and list all trusted tools |
+
+**Sandbox**
+
+| Command | Description |
+|---------|-------------|
+| `/sandbox` | Show sandbox status and configuration |
+| `/sandbox:enable` | Enable OS-level sandbox for bash commands |
+| `/sandbox:disable` | Disable sandbox mode |
+| `/sandbox:mode <auto-allow\|permissions>` | Set sandbox mode |
+| `/sandbox:network <on\|off>` | Toggle sandbox network egress (off is the fail-closed default) |
+| `/sandbox:trust-domain <domain> [...]` | Add domain(s) to the network proxy allowlist |
+| `/sandbox:domains` | Show network proxy allowed domains |
+| `/sandbox:violations [count]` | Show recent sandbox violations |
+| `/sandbox:violations:clear` | Clear all recorded sandbox violations |
+
+**MCP and agents**
+
+| Command | Description |
+|---------|-------------|
+| `/mcp` (alias `/mcp:list`) | Show MCP server status and connected tools |
+| `/agents` (alias `/agents:list`) | List all available agents |
+| `/agents:new <name>` | Create a new agent definition |
+| `/agents:reload` | Reload agent definitions from disk |
+
+**Custom commands**
+
+| Command | Description |
+|---------|-------------|
+| `/commands` | List all custom commands |
+| `/commands:new <name>` | Create a new custom command |
 | `/commands:reload` | Reload custom commands from disk |
+
+**Durable workflow** (cross-session continuity)
+
+| Command | Description |
+|---------|-------------|
+| `/workflow [decisions\|blockers\|handoff\|review-gates]` | Show the workflow overview or one section (`gates` is accepted for `review-gates`) |
+| `/decisions` | Show the decision log for the current session (same as `/workflow decisions`) |
+| `/blockers` | Show tracked blockers for the current session (same as `/workflow blockers`) |
+| `/review-gates` | Show review gates for the current session (same as `/workflow review-gates`) |
+| `/handoff [generate\|--local]` | Show or generate the session handoff; `--local` writes an LLM-free snapshot that works when rate-limited or offline |
+
+**General**
+
+| Command | Description |
+|---------|-------------|
+| `/help` | Show the help message |
+| `/config` | Open the interactive configuration editor |
 | `/project-config` | Show merged project configuration |
-| `/sandbox` | Show sandbox status |
-| `/sandbox:enable` | Enable OS-level sandbox |
-| `/sandbox:disable` | Disable sandbox |
-| `/sandbox:mode <mode>` | Set sandbox mode |
-| `/sandbox:trust-domain <domain>` | Trust a network domain |
-| `/sandbox:domains` | Show allowed domains |
-| `/sandbox:violations` | Show recent violations |
-| `/sandbox:violations:clear` | Clear violation log |
-| `/help` | Show help |
-| `/exit` | Exit CLI |
+| `/terminal-setup` | Configure Shift+Enter for multi-line input |
+| `/exit` (alias `/quit`) | Exit the CLI |
 
----
+## Authentication commands
 
-## Authentication Commands
+### /login
 
-### `/login`
+Starts sign-in. Run it inside a `b4m` session; there is no `b4m login` subcommand.
 
-Initiate OAuth authentication flow with Bike4Mind.
+If you start `b4m` signed out and no local model is available, the CLI starts sign-in for you and prints `Welcome to B4M CLI! Sign in to use Bike4Mind cloud models.` If a local model is available, it starts a local session and prints `Signed out: chatting with local models only. Run /login to use Bike4Mind cloud models.`
 
-**Usage:**
-```bash
-/login
-```
+Sign-in uses the OAuth device flow:
 
-**What happens:**
-1. Displays device authorization screen with a sign-in link that has the code filled in
-2. **Automatically opens browser** with that link
-3. Code is **prepopulated** in the browser
-4. You verify the code and click "Approve"
-5. CLI detects authorization and stores tokens
+1. The CLI shows a `Device Authorization` box with a sign-in link and a code. When the link is on the server you configured (https, or http on localhost), it opens your browser for you and says `Opening browser automatically... If it doesn't open, visit this link:`.
+2. Press `c` to copy the link (`Press c to copy the link`), or open the address shown after `Or open ... and enter this code:` and type the code.
+3. In the browser, check that the page shows the same code and click **Approve Device**.
+4. The CLI prints `Successfully authenticated!` and `Logged in as <account> on <host>`.
 
-Press `c` on the authorization screen to copy the sign-in link. If the browser is on another machine, paste the link there, or open the activation URL and type the code.
+While it waits, the box shows `Waiting for user authorization...` and `Expires in <n> minutes`; the hosted server issues codes valid for 600 seconds. Press Esc to cancel. You cannot run `/login` while a reply is running: the CLI prints `Finish or stop the current reply (Esc) before running /login.`
 
-**Example:**
+Tokens are saved in `~/.bike4mind/config.json`, which the CLI keeps at mode 0600. Switching with `--dev` or `--prod` keeps a saved sign-in for each backend, so you return to one without signing in again. Setting a URL with `--api-url`, `/set-api`, `--reset-api` or `/reset-api` clears the current sign-in.
+
+### /logout
+
+Clears your sign-in and prints `Successfully logged out`.
+
+### /whoami
+
+Shows the signed-in user. It prints your user ID, a status of `Authenticated` or `Token expired`, and the token expiry time. When you are not signed in it prints `Not authenticated. Run /login to authenticate.`
+
+## Session management commands
+
+### /save
+
 ```text
-> /login
-
-Device Authorization
-
-Opening browser automatically... If it doesn't open, visit this link:
-
-  https://app.bike4mind.com/activate?code=L2JQ-CRZ9
-
-Or open https://app.bike4mind.com/activate and enter this code:
-
-  L2JQ-CRZ9
-
-Press c to copy the link
-
-Waiting for user authorization...
-
-Expires in 10 minutes
-
-✓ Authentication successful!
-Logged in as: john@example.com
+/save [name]
 ```
 
-**When to use:**
-- First time running the CLI (required for AI features)
-- After logging out
-- When tokens expire (though auto-refresh usually handles this)
-- Switching accounts
+Saves the current session. Without a name it uses the session's current name. It refuses to save a session with no messages (`Cannot save session with no messages`). On success it prints `Session saved as "<name>"`. For longer sessions it also generates a handoff for the next session and prints its file path; if the model is unavailable it writes a local handoff instead.
 
----
+### /resume
 
-### `/logout`
+Opens a selector of your saved sessions (up to 20 most recent) to resume one. `/sessions` is an alias. With no saved sessions it prints `No saved sessions found.`
 
-Sign out and clear authentication tokens.
+### /clear
 
-**Usage:**
-```bash
-/logout
+Starts a new session with empty history and prints `New session started.` along with the new session name, model and token count. `/new` is an alias.
+
+### /rewind
+
+Opens a selector of your earlier messages. Choosing one rewinds the conversation to that point and puts the selected message back in the input so you can edit and resend it. It prints a warning instead when the conversation is empty, or when there is only one exchange (use `/clear` then).
+
+### /compact
+
+```text
+/compact [instructions]
 ```
 
-**What happens:**
-- Removes access and refresh tokens from config
-- Clears user information
-- Requires re-authentication to continue
+Compacts the conversation into a new session. Optional instructions guide what the summary keeps.
 
-**Example:**
-```bash
-> /logout
+### /context
 
-✓ Logged out successfully
-You'll need to authenticate again to continue.
+Shows context window usage: a usage bar with a percentage and token count, a system prompt breakdown, MCP tool counts, and the conversation size. When the context is almost full it suggests `/compact`.
+
+### /usage
+
+Shows credit usage and balance. You must be signed in. It prints `Credits Balance`, `Daily Burn Rate`, `Days Remaining`, and `Usage by Model` for the last 30 days. Results are cached for 5 minutes.
+
+### /model
+
+```text
+/model [id-or-name]
 ```
 
-**When to use:**
-- Switching to a different account
-- Security: removing credentials from shared machine
-- Troubleshooting authentication issues
+With no argument it opens the model picker. With an argument it switches to the model whose id or name matches, lists the matches if more than one fits, and prints `Already using <name> (<id>).` if it is the current model. You cannot switch while a reply is running. See [Local Model Commands](./model-commands.md) for models on other servers.
 
----
+## API configuration commands
 
-### `/whoami`
+### /set-api
 
-Display information about the currently authenticated user.
-
-**Usage:**
-```bash
-/whoami
+```text
+/set-api <url>
 ```
 
-**Example:**
-```bash
-> /whoami
+Points the CLI at a self-hosted Bike4Mind instance. The URL must be an http or https origin. The CLI saves it, clears your authentication and prints `API URL updated: <url>`, `Authentication cleared`, `Run /login to authenticate with <url>` and `Please restart the CLI for changes to take effect.` Without a URL it prints usage.
 
-Authenticated as:
-  Email: john@example.com
-  User ID: usr_abc123
-  API Endpoint: https://app.bike4mind.com/api
-  Token Status: Valid (expires in 89 days)
-```
+### /reset-api
 
-**When to use:**
-- Verifying you're logged in
-- Checking which account is active
-- Confirming API endpoint configuration
-- Debugging authentication issues
+Clears the custom API URL and your authentication. It prints `Custom API URL cleared` and `Authentication cleared`, then tells you to restart the CLI and run `/login`. If no default backend is configured, the next start prompts you to choose one.
 
----
+### /api-info
 
-## Session Management Commands
+Prints `API Configuration:` followed by the environment type and URL.
 
-### `/sessions`
+## Files and checkpoints
 
-List all saved sessions with metadata.
+### /add-dir, /remove-dir and /dirs
 
-**Usage:**
-```bash
-/sessions
-```
+`/add-dir <path>` gives the file tools access to a directory outside the working directory. A leading `~` is expanded. The path must exist and be a directory. `/remove-dir <path>` removes it. `/dirs` lists the working directory and any additional directories. You can also pass `--add-dir <path>` at startup.
 
-**Example:**
-```bash
-> /sessions
+### /undo, /checkpoints, /restore and /diff
 
-Saved Sessions:
-  1. project-work (3 hours ago, 42 messages)
-  2. research-notes (1 day ago, 18 messages)
-  3. code-review (3 days ago, 27 messages)
-  4. debugging-session (1 week ago, 56 messages)
-```
+The CLI creates checkpoints automatically before file changes.
 
-**Session Information Shown:**
-- Session name
-- Last modified time
-- Number of messages
-- Token usage (if available)
+- `/undo` restores the files changed by the most recent checkpoint and lists them.
+- `/checkpoints` lists checkpoints, most recent first, with age and file count.
+- `/restore <number>` restores files to checkpoint `<number>` from that list.
+- `/diff [number]` shows the diff between the current state and a checkpoint. The number defaults to 1, the most recent.
 
-**When to use:**
-- Finding a previous conversation
-- Managing saved work
-- Checking session history
+## Tool permission commands
 
----
+### /trust
 
-### `/save <name>`
-
-Save the current conversation session.
-
-**Usage:**
-```bash
-/save <session-name>
-```
-
-**Arguments:**
-- `session-name` - Name for the saved session (alphanumeric, hyphens, underscores)
-
-**Example:**
-```bash
-> /save my-project-work
-
-✓ Session saved as: my-project-work
-Location: ~/.bike4mind/sessions/my-project-work.json
-```
-
-**What gets saved:**
-- Full conversation history
-- Tool execution results
-- Agent reasoning steps
-- Token usage statistics
-- Metadata (timestamp, model, etc.)
-
-**When to use:**
-- End of a work session
-- Before switching tasks
-- Preserving important conversations
-- Creating checkpoints
-
-**Tips:**
-- Use descriptive names: `typescript-migration`, `bug-investigation`
-- Save early and often
-- Sessions are deduplicated by name (overwrites existing)
-
----
-
-### `/clear`
-
-Start a new conversation session (clears current context).
-
-**Usage:**
-```bash
-/clear
-```
-
-**Example:**
-```bash
-> /clear
-
-✓ Session cleared
-Starting fresh conversation.
-```
-
-**What happens:**
-- Clears current conversation history
-- Resets context (agent forgets previous messages)
-- Starts a new session with empty state
-
-**When to use:**
-- Switching to a completely different topic
-- Starting fresh after a long conversation
-- Clearing context to avoid confusion
-- Before working on unrelated tasks
-
-**Note:** Consider using `/save` before `/clear` to preserve your work.
-
----
-
-### `/rewind`
-
-Rewind the conversation to a previous point.
-
-**Usage:**
-```bash
-/rewind
-```
-
-**Example:**
-```bash
-> /rewind
-
-Select a point to rewind to:
-  1. Before last agent response (2 messages ago)
-  2. Before last 5 messages
-  3. Custom...
-
-> 1
-
-✓ Conversation rewound to 2 messages ago
-You can now continue from this point.
-```
-
-**What happens:**
-- Removes recent messages from conversation history
-- Returns to an earlier state in the conversation
-- Allows you to branch in a different direction
-
-**When to use:**
-- Agent made a mistake and you want to retry
-- Conversation went in the wrong direction
-- Testing different approaches to a problem
-- Undoing recent exchanges
-
----
-
-## API Configuration Commands
-
-### `/set-api <url>`
-
-Connect to a self-hosted Bike4Mind instance.
-
-**Usage:**
-```bash
-/set-api <api-url>
-```
-
-**Arguments:**
-- `api-url` - Base URL of your Bike4Mind instance (must include `https://`)
-
-**Example:**
-```bash
-> /set-api https://b4m.company.com
-
-✓ API endpoint updated
-New endpoint: https://b4m.company.com/api
-
-You'll need to re-authenticate with this instance.
-```
-
-**What happens:**
-1. Updates `apiUrl` in config
-2. Clears existing authentication tokens
-3. Prompts for re-authentication
-
-**When to use:**
-- Your organization runs a self-hosted instance
-- Using a dedicated enterprise deployment
-- Testing against a staging environment
-
-**Security Note:** Only connect to trusted instances you control.
-
----
-
-### `/reset-api`
-
-Reset API endpoint to the default Bike4Mind service.
-
-**Usage:**
-```bash
-/reset-api
-```
-
-**Example:**
-```bash
-> /reset-api
-
-✓ API endpoint reset to default
-Endpoint: https://app.bike4mind.com/api
-
-You'll need to re-authenticate.
-```
-
-**What happens:**
-- Resets `apiUrl` to `https://app.bike4mind.com`
-- Clears authentication tokens
-- Prompts for re-authentication
-
-**When to use:**
-- Returning to the main service after using self-hosted
-- Fixing misconfigured API endpoint
-- Troubleshooting connection issues
-
----
-
-### `/api-info`
-
-Display current API configuration.
-
-**Usage:**
-```bash
-/api-info
-```
-
-**Example:**
-```bash
-> /api-info
-
-API Configuration:
-  Endpoint: https://app.bike4mind.com/api
-  Status: Connected
-  Authentication: Valid
-  Last Checked: 2 minutes ago
-
-Limits:
-  Rate Limit: 100 requests/minute
-  Max Context: 200k tokens
-```
-
-**Information Shown:**
-- Current API endpoint
-- Connection status
-- Authentication state
-- Rate limits (if available)
-- Feature availability
-
-**When to use:**
-- Verifying configuration
-- Debugging connection issues
-- Checking which instance you're connected to
-
----
-
-## Tool Permission Commands
-
-### `/trust <tool>`
-
-Add a tool to the trusted list (won't ask permission again).
-
-**Usage:**
-```bash
+```text
 /trust <tool-name>
+/trust folder
 ```
 
-**Arguments:**
-- `tool-name` - Name of the tool to trust (e.g., `bash_execute`, `web_search`)
+`/trust <tool-name>` adds a tool to the trusted list so it stops asking permission. It then opens a selector for where to save the trust: this project only (`.bike4mind/local.json`), the whole team (`.bike4mind/config.json`, which you commit), or globally (`~/.bike4mind/config.json`). The project and team options require a trusted folder. A tool in the `prompt_always` category, or one your project config denies, cannot be trusted.
 
-**Example:**
-```bash
-> /trust bash_execute
+`/trust folder` trusts the current project root so the CLI loads its repo config, agents, skills and MCP servers. Project skills load immediately; restart `b4m` to load repo agents and MCP servers.
 
-✓ Tool trusted: bash_execute
-This tool will now execute automatically without permission prompts.
+### /untrust
 
-To remove: /untrust bash_execute
-```
-
-**What happens:**
-- Adds tool to `trustedTools` in config
-- Future executions of this tool won't prompt for permission
-- Permission prompts will show "Automatically allowed (trusted)"
-
-**When to use:**
-- You use a tool frequently and trust it
-- Streamlining workflow (e.g., trusting `bash_execute` for dev work)
-- After verifying a tool behaves as expected
-
-**Safety Tips:**
-- Only trust tools you fully understand
-- Be cautious with tools that modify files or run commands
-- Review what a tool does before trusting it
-
----
-
-### `/untrust <tool>`
-
-Remove a tool from the trusted list.
-
-**Usage:**
-```bash
+```text
 /untrust <tool-name>
+/untrust folder
 ```
 
-**Arguments:**
-- `tool-name` - Name of the tool to untrust
+Removes a tool from the trusted list, or with `folder` revokes trust for the project. After `/untrust folder`, repo config stays inert; restart `b4m` to fully unload repo agents and MCP servers.
 
-**Example:**
-```bash
-> /untrust bash_execute
+### /trusted
 
-✓ Tool untrusted: bash_execute
-This tool will now require permission before executing.
+Shows folder-trust status for the project root, then lists every trusted tool (`(none)` when empty).
+
+## MCP and agent commands
+
+### /mcp
+
+Opens a full-screen viewer of configured MCP servers and their connected tools. `/mcp:list` is an alias. To add or remove servers, see [MCP Integration](./mcp-integration.md).
+
+### /agents
+
+Lists agents grouped as built-in, global (`~/.claude/agents/` or `~/.bike4mind/agents/`) and project (`.claude/agents/` or `.bike4mind/agents/`), with a total. `/agents:list` is an alias. `/agents:new <name>` creates an agent file in `~/.claude/agents/` and tells you to run `/agents:reload`; `/agents:reload` re-reads agent definitions and prints the counts. See [Subagents](./subagents.md).
+
+## Custom commands
+
+### /commands
+
+Lists your custom commands, grouped as global (`~/.bike4mind/commands/`) and project (`.bike4mind/commands/`), with a total. With none, it explains how to create one.
+
+### /commands:new
+
+```text
+/commands:new <name>
 ```
 
-**What happens:**
-- Removes tool from `trustedTools` in config
-- Future executions will prompt for permission
-- Does not affect other tools
+Creates `<name>.md` in `~/.bike4mind/commands/` (global) and tells you to run `/commands:reload`. It fails if the file already exists. The generated template is:
 
-**When to use:**
-- You want more control over a tool
-- Security: requiring explicit permission
-- A tool behaved unexpectedly
-
----
-
-### `/trusted`
-
-List all currently trusted tools.
-
-**Usage:**
-```bash
-/trusted
-```
-
-**Example:**
-```bash
-> /trusted
-
-Trusted Tools (no permission required):
-  ✓ bash_execute - Execute shell commands
-  ✓ web_search - Search the web
-  ✓ weather_info - Get weather information
-
-To remove trust: /untrust <tool-name>
-```
-
-**Information Shown:**
-- Tool name
-- Tool description
-- How to untrust
-
-**When to use:**
-- Reviewing security settings
-- Checking which tools auto-execute
-- Auditing trusted tools list
-
----
-
-## MCP Commands
-
-### `/mcp`
-
-Show status of configured and connected MCP (Model Context Protocol) servers.
-
-**Usage:**
-```bash
-/mcp
-```
-
-**Aliases:** `/mcp:list`
-
-**Example:**
-```bash
-> /mcp
-
-📡 Configured MCP Servers:
-
-• context7 - ✅ Enabled
-  Command: npx -y @upstash/context7-mcp
-
-• github - ⏸️  Disabled
-  Command: docker run -i ghcr.io/modelcontextprotocol/servers/github
-  Env vars: GITHUB_TOKEN
-
-🔌 Connected & Active:
-
-• context7: 2 tools
-
-Total: 2 MCP tools available
-```
-
-**What it shows:**
-- **Configured servers:** All MCP servers defined in your config
-- **Status:** Whether each server is enabled (✅) or disabled (⏸️)
-- **Command:** The command used to start each server
-- **Environment variables:** API keys and config vars (names only, values hidden)
-- **Connected servers:** Servers that successfully started and connected
-- **Tool count:** Number of tools available from each connected server
-
-**Related:**
-- See [MCP Integration](/cli/mcp-integration) for complete MCP setup guide
-- Use `b4m mcp add` to add new MCP servers (external command)
-- Use `b4m mcp remove` to remove servers (external command)
-- Use `b4m mcp enable/disable` to toggle servers (external command)
-
-**When to use:**
-- Verifying MCP servers loaded successfully
-- Checking how many tools are available
-- Debugging MCP connection issues
-- Confirming server configuration
-
-**Troubleshooting:**
-- If a server is enabled but not connected, check debug logs: `b4m --verbose`
-- If no tools appear, verify the server command is correct
-- For Docker servers, ensure Docker is running: `docker ps`
-
----
-
-## Utility Commands
-
-### `/config`
-
-Display current CLI configuration.
-
-**Usage:**
-```bash
-/config
-```
-
-**Example:**
-```bash
-> /config
-
-Configuration (~/.bike4mind/config.json):
-
-Authentication:
-  User: john@example.com
-  API Endpoint: https://app.bike4mind.com/api
-  Token Status: Valid
-
-Trusted Tools:
-  - bash_execute
-  - web_search
-
-MCP Servers:
-  ✓ github (enabled)
-  ✗ atlassian (disabled)
-
-Tool API Keys:
-  ✓ serper (configured)
-  ✓ openweather (configured)
-
-Storage:
-  Sessions: ~/.bike4mind/sessions/
-  Debug Logs: ~/.bike4mind/debug/
-```
-
-**Information Shown:**
-- Authentication status
-- API configuration
-- Trusted tools
-- MCP servers status
-- Configured API keys
-- File locations
-
-**When to use:**
-- Reviewing your setup
-- Debugging configuration issues
-- Checking what's enabled/disabled
-
----
-
-### `/usage`
-
-Show credit usage and balance information.
-
-**Usage:**
-```bash
-/usage
-```
-
-**Example:**
-```bash
-> /usage
-
-Credit Usage:
-  Current Balance: 1,250 credits
-  Used This Month: 3,420 credits
-
-Recent Usage:
-  Today: 145 credits (12 requests)
-  Yesterday: 198 credits (15 requests)
-  This Week: 847 credits (68 requests)
-
-Average per Request: 28.5 credits
-Estimated Monthly Usage: ~4,200 credits
-```
-
-**Information Shown:**
-- Current credit balance
-- Credits used this month
-- Recent usage breakdown
-- Average credits per request
-- Usage projections
-
-**When to use:**
-- Checking remaining credits
-- Monitoring usage patterns
-- Planning budget
-- Identifying high-usage activities
-
----
-
-### `/help`
-
-Show help information and available commands.
-
-**Usage:**
-```bash
-/help
-```
-
-**Example:**
-```bash
-> /help
-
-B4M CLI - Interactive AI Assistant
-
-Available Commands:
-  Authentication:
-    /login              - Authenticate with Bike4Mind
-    /logout             - Sign out
-    /whoami             - Show current user
-
-  Session Management:
-    /sessions           - List saved sessions
-    /save <name>        - Save current session
-
-  [... more commands ...]
-
-For detailed documentation: https://docs.bike4mind.com/cli
-```
-
-**When to use:**
-- Forgot a command
-- Quick reference
-- Finding available commands
-
----
-
-### `/exit`
-
-Exit the CLI application.
-
-**Usage:**
-```bash
-/exit
-```
-
-**Alternatives:**
-- Press `Ctrl+C` (sends SIGINT)
-- Press `Ctrl+D` (EOF)
-- Close terminal window
-
-**Example:**
-```bash
-> /exit
-
-Goodbye! 👋
-```
-
-**What happens:**
-- Saves current session state (if applicable)
-- Closes all connections
-- Exits process gracefully
-
-**When to use:**
-- Ending your CLI session
-- Switching to a different task
-
-**Tip:** Consider using `/save` before exiting to preserve your conversation.
-
----
-
-## Custom Commands
-
-### `/commands`
-
-List all custom commands available in your project.
-
-**Usage:**
-```bash
-/commands
-```
-
-**Example:**
-```bash
-> /commands
-
-Custom Commands:
-  /review-pr <number>     - Review a pull request
-  /deploy-staging         - Deploy to staging environment
-  /run-tests              - Run test suite
-  /check-deps             - Check for outdated dependencies
-
-Location: .claude/commands/
-
-To create new command: /commands:new <name>
-```
-
-**What's shown:**
-- Command name and usage
-- Brief description
-- Location of command files
-
-**When to use:**
-- Discovering available project commands
-- Checking command syntax
-- Finding project-specific workflows
-
-**Note:** Custom commands are loaded from `.claude/commands/` directory in your project.
-
----
-
-### `/commands:new <name>`
-
-Create a new custom command.
-
-**Usage:**
-```bash
-/commands:new <command-name>
-```
-
-**Arguments:**
-- `command-name` - Name for the new command (alphanumeric, hyphens)
-
-**Example:**
-```bash
-> /commands:new review-pr
-
-✓ Created new command: review-pr
-Location: .claude/commands/review-pr.md
-
-The file has been created and opened for editing.
-Add your command instructions in Markdown format.
-
-Example content:
----
-description: Review a pull request
----
-
-Review pull request #{{arg1}}:
-1. Check the diff
-2. Review for code quality
-3. Test the changes
-4. Provide feedback
-```
-
-**What happens:**
-1. Creates `.claude/commands/` directory if it doesn't exist
-2. Creates `<command-name>.md` file
-3. Opens file for editing (if possible)
-4. Command becomes available immediately after saving
-
-**File Format:**
 ```markdown
 ---
-description: Brief description of what this command does
+description: <name> command
+argument-hint: [args]
 ---
 
-Instructions for the AI agent when this command runs.
-You can use {{arg1}}, {{arg2}}, etc. for arguments.
+# <name>
+
+Replace this with your command template.
+
+You can use:
+- $ARGUMENTS for all arguments
+- $1, $2, etc. for positional arguments
+- @filename for file references
 ```
 
-**When to use:**
-- Creating project-specific workflows
-- Automating repetitive tasks
-- Sharing commands with team
-- Building custom shortcuts
+The CLI also loads commands from `.claude/commands/` and `.claude/skills/` in a project. A custom command cannot reuse the name of a built-in command.
 
-**Tips:**
-- Use descriptive names: `/deploy-staging`, `/review-pr`
-- Include clear instructions in the command file
-- Use arguments for flexibility: `{{arg1}}`, `{{arg2}}`
-- Commit commands to version control for team sharing
+### /commands:reload
 
+Re-reads custom commands from disk and prints `Reloaded <n> custom command(s)`.
 
----
+## Other commands
 
-### `/commands:reload`
+### /project-config
 
-Reload custom commands from disk without restarting the CLI.
+Prints the project directory, the team config (`.bike4mind/config.json`) and local config (`.bike4mind/local.json`) fields, and the merged configuration: default model, number of trusted tools, denied tools and MCP servers. If the folder is not trusted it warns that team and local config are not applied and points to `/trust folder`. With no project config it prints `No project configuration found.`
 
-**Usage:**
-```bash
-/commands:reload
-```
+### /config
 
-**Example:**
-```bash
-> /commands:reload
+Opens the interactive configuration editor. See [Configuration](./configuration.md).
 
-✓ Reloaded custom commands
-Found 3 custom commands:
-  - /review-pr
-  - /deploy-staging
-  - /run-tests
-```
+### /terminal-setup
 
-**What happens:**
-- Scans `.claude/commands/` directory for command files
-- Reloads all `.md` files as custom commands
-- Updates command list for autocomplete
-- Makes new/modified commands immediately available
+Configures Shift+Enter for multi-line input.
 
-**When to use:**
-- After creating new command files manually
-- After editing existing command files
-- When commands aren't showing up in `/commands` list
-- Testing command file changes without CLI restart
+### /help
 
----
+Prints the commands, keyboard shortcuts and multi-line input options, and lists your custom commands.
 
-### `/project-config`
+### /exit
 
-Display the merged project configuration showing all active settings.
+Exits the CLI. `/quit` is an alias. Pressing Ctrl+C twice also exits.
 
-**Usage:**
-```bash
-/project-config
-```
+## Sandbox commands
 
-**Example:**
-```bash
-> /project-config
+The sandbox provides OS-level isolation for bash commands. For what each command does and how the modes differ, see [Sandbox commands](./sandbox/commands.md).
 
-Project Configuration:
-  Context Files:
-    - CLAUDE.md (project, 1.2 KB)
-    - ~/.bike4mind/AI.md (global, 0.8 KB)
+## Pushing a local skill
 
-  Custom Commands: 3 loaded
-    - /review-pr (project)
-    - /deploy-staging (project)
-    - /check-deps (global)
-
-  MCP Servers:
-    ✓ github (enabled)
-    ✗ atlassian (disabled)
-```
-
-**Information Shown:**
-- Active context files (project and global)
-- Custom commands and their sources
-- MCP server status
-- Configuration file locations
-- Merged settings from all sources
-
-**When to use:**
-- Verifying which context files are loaded
-- Debugging configuration issues
-- Checking if custom commands are registered
-- Understanding effective configuration for current project
-
----
-
-## Sandbox Commands
-
-The sandbox provides OS-level isolation for bash commands. These commands control filesystem restrictions, network filtering, and violation monitoring.
-
-| Command | Description |
-|---------|-------------|
-| `/sandbox` | Show sandbox status, platform, proxy, and session stats |
-| `/sandbox:enable` | Enable sandbox in auto-allow mode |
-| `/sandbox:disable` | Disable sandbox and stop proxy |
-| `/sandbox:mode <mode>` | Switch between `auto-allow` and `permissions` modes |
-| `/sandbox:trust-domain <domain>` | Add domain(s) to network proxy allowlist |
-| `/sandbox:domains` | List all allowed network domains |
-| `/sandbox:violations [count]` | Show recent violations (default: 20) |
-| `/sandbox:violations:clear` | Clear violation log and reset stats |
-
-For detailed sandbox command documentation, see [Sandbox Commands →](/cli/sandbox/commands).
-
----
-
-## Advanced Usage
-
-### Command History
-
-Press `Up` for your previous input and `Down` to move forward again. History survives restarts and is saved in `~/.bike4mind/history.jsonl`; see [Input History](./configuration.md#input-history) for what is stored and how to turn it off.
-
-### Command Chaining
-
-You cannot chain slash commands. Each command must be entered separately:
+`b4m skills push` runs from your shell, not inside a session. It creates or updates a Bike4Mind skill from a Claude Code skill folder, its `SKILL.md`, or any `.md` file.
 
 ```bash
-# ❌ Won't work
-> /save my-work /exit
-
-# ✅ Correct
-> /save my-work
-✓ Session saved
-> /exit
+b4m skills push ~/.claude/skills/my-skill
 ```
 
-### Aliases
+Sign in first with `/login` in a `b4m` session, or set `B4M_API_KEY`. The key needs the `skills:write` and `me:read` scopes.
 
-Several commands have aliases for convenience:
+| Option | Description |
+|--------|-------------|
+| `--update` | Overwrite your existing skill with the same name without asking |
+| `--yes` | Push another author's Skill Market skill as your own without asking |
+| `--publish` | Also list it on the Skill Market: a new listing, or a new version of its live listing |
+| `--visibility <organization\|public\|unlisted>` | Who can see a new listing, with `--publish` (default `organization`) |
+| `--org <id>` | Organization id for an organization listing; optional when you belong to exactly one |
+| `--tags <a,b>` | Comma-separated listing tags, with `--publish` |
+| `--api-key <key>` | API key to use instead of the stored login. It is visible in process listings; prefer `B4M_API_KEY`. The key takes precedence over the stored login in both forms |
 
-```bash
-# Available aliases
-/quit           → /exit
-/new            → /clear
-/undo           → /rewind
-```
+What gets pushed:
 
-**Example usage:**
-```bash
-# These are equivalent
-/exit
-/quit
+- Only the Markdown instructions are uploaded. Supporting files next to `SKILL.md` are listed as `Not uploaded` and skipped. Frontmatter the skill format does not support, including `allowed-tools`, is reported as `Ignored (not supported in Bike4Mind skills)`.
+- If the file has no description, the first non-empty body line (up to 500 characters) is used.
+- The skill name comes from the frontmatter `name`, else the folder or file name, lowercased.
+- Removing `argument-hint` from the file clears the stored hint when you update.
 
-# These are equivalent
-/clear
-/new
+If a skill with the same name already exists, an interactive push asks `Update it? [y/N]`. Without a terminal, the push stops with `already exists - re-run with --update to overwrite it` unless you pass `--update`. A skill you imported from the Skill Market cannot be overwritten; rename the local skill or delete the import first.
 
-# These are equivalent
-/rewind
-/undo
-```
+A file exported from another Skill Market author needs separate consent, because the copy becomes your own trusted skill. Import it from the market instead to keep attribution and updates. In a script, `--yes` acknowledges the warning.
 
----
+If the server rejects the skill, its validation error is printed and nothing is created or updated.
 
-## Command Tips
+## Next steps
 
-### Case Sensitivity
-
-Commands are case-insensitive:
-
-```bash
-/login    # ✓ Works
-/LOGIN    # ✓ Works
-/Login    # ✓ Works
-```
-
-### Spacing
-
-Extra spaces are ignored:
-
-```bash
-/save my-work           # ✓ Works
-/save   my-work         # ✓ Works
-/save     my-work       # ✓ Works
-```
-
-### Incomplete Commands
-
-If you forget arguments, the CLI will prompt you:
-
-```bash
-> /save
-Error: Session name required
-Usage: /save <session-name>
-```
-
-### Unknown Commands
-
-Unknown commands show an error:
-
-```bash
-> /unknown
-Error: Unknown command: /unknown
-Type /help for available commands
-```
-
----
-
-## See Also
-
-- [Configuration →](/cli/configuration) - Customize your CLI experience
-- [Features Guide →](/cli/features) - Deep dive into CLI capabilities
-- [Troubleshooting →](/cli/troubleshooting) - Common issues and solutions
+- [Configuration](./configuration.md)
+- [Features](./features.md)
+- [Local session messaging](./peer-messaging.md)
+- [Troubleshooting](./troubleshooting.md)

@@ -150,7 +150,7 @@ pnpm lint:check        # ESLint, error severity only (mirrors the CI gate)
 
 If all three pass on a clean checkout, you're ready. **Most contributions can be fully developed and validated with just typecheck + tests + lint** — you do not need AWS access or a running full stack to fix a bug in the engine, adapters, or data models.
 
-To run the application locally (needed for UI work), see [SELF_HOST.md](./SELF_HOST.md) and the [self-hosting documentation](https://docs.bike4mind.com/self-host). `compose.yaml` provides a local MongoDB replica set (`docker compose up db`).
+To run the application locally (needed for UI work), see the [self-hosting documentation](https://docs.bike4mind.com/self-host). `compose.yaml` provides a local MongoDB replica set (`docker compose up db`).
 
 The MongoDB version tests run against is pinned in the root `package.json` (`config.mongodbMemoryServer.version`); the CI binary cache follows it and `compose.yaml` tags the same major.minor. Change them together, on purpose (`packages/scripts/src/mongodbVersionPin.test.ts` enforces it). `MONGOMS_VERSION=<x.y.z>` overrides the pin for a one-off local run. If your local `./data/db` was created by the untagged `mongo` image at 8.1 or newer, `mongo:8.0` will not start on it: remove `./data/db` (or dump and restore) before `docker compose up db`.
 

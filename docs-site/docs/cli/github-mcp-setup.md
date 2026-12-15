@@ -409,7 +409,7 @@ pnpm install -g @bike4mind/cli@latest
 
 ## Security Best Practices
 
-### ✅ Do:
+### Do:
 
 - Use **fine-grained tokens** with minimal permissions
 - Set token expiration (90 days recommended)
@@ -419,7 +419,7 @@ pnpm install -g @bike4mind/cli@latest
 - Rotate tokens regularly
 - Use different tokens for personal/work
 
-### ❌ Don't:
+### Don't:
 
 - Commit tokens to git repositories
 - Use classic tokens with full repo access

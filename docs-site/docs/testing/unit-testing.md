@@ -1,6 +1,7 @@
 ---
 sidebar_position: 1
 title: "Unit Testing with Vitest"
+description: "How unit tests are set up, written and run with Vitest in the Bike4Mind codebase."
 content_type: ["how-to", "reference"]
 feature_status: stable
 audience: ["developers"]

@@ -1,5 +1,6 @@
 ---
 sidebar_position: 4
+description: "Review of the WebSocket infrastructure behind real-time updates and how real-time voice integrates with it."
 ---
 
 # WebSocket Architecture Review & Real-time Voice Integration
@@ -62,7 +63,7 @@ The initial real-time voice implementation created a separate Socket.IO-based sy
 
 ### Recommended Integration Approach
 
-#### Option 1: Extend Existing WebSocket API (Recommended) ✅
+#### Option 1: Extend Existing WebSocket API (Recommended)
 Integrate voice capabilities into the existing AWS WebSocket infrastructure:
 
 **Advantages**:
