@@ -312,9 +312,8 @@ function fold(path: string): string {
   return guardForm(path).toLowerCase();
 }
 
-/** Whether a shell command can be confined on this machine: Seatbelt on macOS, bubblewrap on Linux. */
-export function sandboxAvailable(): boolean {
-  if (platform() === 'linux') return bubblewrapPath() !== null;
+/** Whether this machine has Seatbelt (macOS `sandbox-exec`), which the profile-based launcher and its exec tests need. */
+export function seatbeltAvailable(): boolean {
   if (platform() !== 'darwin') return false;
   try {
     accessSync(SANDBOX_EXEC, constants.X_OK);
@@ -322,6 +321,12 @@ export function sandboxAvailable(): boolean {
   } catch {
     return false;
   }
+}
+
+/** Whether a shell command can be confined on this machine: Seatbelt on macOS, bubblewrap on Linux. */
+export function sandboxAvailable(): boolean {
+  if (platform() === 'linux') return bubblewrapPath() !== null;
+  return seatbeltAvailable();
 }
 
 /**
