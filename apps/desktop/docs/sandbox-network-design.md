@@ -580,7 +580,8 @@ back, or ask instead, is a later decision on that data, as for the rest of 4.9.
   - The whole file system is mounted read-only, the granted folders are bound writable, and the
     protected places are mounted read-only or hidden behind an empty folder or file. A call runs in
     its own network, pid, ipc and uts namespaces with a private `/tmp`, and the sockets that start a
-    program outside it (container engines, D-Bus, the systemd manager) are hidden.
+    program outside it (container engines, D-Bus, the systemd manager, terminal multiplexers, LXD and Incus)
+    are hidden.
   - `--unshare-net` leaves the call a loopback of its own and nothing else. A proxied call gets a Unix
     socket bound into the namespace at `/tmp/b4m-proxy.sock`; `socat` listens on the sandbox's loopback
     at the proxy's own port and forwards to it, so the proxy variables of 4.2 are the same. On the host
@@ -597,7 +598,12 @@ back, or ask instead, is a later decision on that data, as for the rest of 4.9.
     inside the sandbox (`bwrap` sets no_new_privs), including under the protected-paths profile.
   - Protected places are mounted by path, so each Claude config folder is mounted whole (its
     `orchestrations` and `todos` folders stay writable), a project's `.claude` folders are mounted read-only
-    whole, and each `.git` is bound onto itself so it cannot be moved aside. `bwrap` mounts only paths that
+    whole, and each `.git` is bound onto itself so it cannot be moved aside. The folders above each protected
+    place that a command could rename are bound onto themselves too, so a place cannot be carried off by
+    renaming its parent and recreated empty. The repositories and `.claude` folders under a granted folder
+    are found by a bounded scan (depth 4 and 3000 folders per granted folder, skipping `node_modules`); ones
+    below those limits are not covered, and the first scan of a granted folder that stops early is logged. The
+    Linux secret stores (`~/.local/share/keyrings`, `~/.password-store`) are hidden with the others. `bwrap` mounts only paths that
     exist when the command starts, so on Linux a call that may write through code the shell check did not read
     asks first (`containsUnreadWrites`), as it did before the sandbox was offered there.
   - The protected-paths profile that runs when the sandbox setting is off (`guard`) uses `bwrap` on Linux too:
