@@ -17,16 +17,22 @@ import { oauthClientRepository } from '@bike4mind/database/models/auth/OAuthClie
 
 const DEFAULT_CLIENT_NAME = 'MCP client';
 
-type RegistrationResult = { status: number; body: Record<string, unknown> };
+export type RegistrationResult = { status: number; body: Record<string, unknown> };
+export type ValidRegistration = { name: string; redirectUris: string[]; verified: boolean };
 
-export async function registerConnector(body: unknown, now = new Date()): Promise<RegistrationResult> {
+/** Validates a registration request without storing anything, so a refused one costs no shared rate-limit budget. */
+export function parseRegistration(
+  body: unknown
+): { registration: ValidRegistration } | { refusal: RegistrationResult } {
   const parsed = mcpClientRegistrationRequestSchema.safeParse(body);
   if (!parsed.success) {
     return {
-      status: 400,
-      body: {
-        error: 'invalid_client_metadata',
-        error_description: parsed.error.issues[0]?.message ?? 'Invalid request',
+      refusal: {
+        status: 400,
+        body: {
+          error: 'invalid_client_metadata',
+          error_description: parsed.error.issues[0]?.message ?? 'Invalid request',
+        },
       },
     };
   }
@@ -35,18 +41,30 @@ export async function registerConnector(body: unknown, now = new Date()): Promis
   const classes = redirect_uris.map(classifyDcrRedirectUri);
   if (classes.includes('invalid')) {
     return {
-      status: 400,
-      body: {
-        error: 'invalid_redirect_uri',
-        error_description: 'Redirect URIs must be https, http on a loopback host, or an allowed app scheme',
+      refusal: {
+        status: 400,
+        body: {
+          error: 'invalid_redirect_uri',
+          error_description: 'Redirect URIs must be https, http on a loopback host, or an allowed app scheme',
+        },
       },
     };
   }
+  return {
+    registration: {
+      name: client_name ?? DEFAULT_CLIENT_NAME,
+      redirectUris: redirect_uris,
+      verified: classes.every(c => c === 'verified'),
+    },
+  };
+}
 
+export async function storeRegistration(
+  registration: ValidRegistration,
+  now = new Date()
+): Promise<RegistrationResult> {
   const client = await oauthClientRepository.createDynamicConnector({
-    name: client_name ?? DEFAULT_CLIENT_NAME,
-    redirectUris: redirect_uris,
-    verified: classes.every(c => c === 'verified'),
+    ...registration,
     expiresAt: new Date(now.getTime() + MCP_DCR_UNUSED_TTL_SECONDS * 1000),
   });
 

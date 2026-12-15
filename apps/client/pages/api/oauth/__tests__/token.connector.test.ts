@@ -220,14 +220,15 @@ describe('POST /api/oauth/token for an MCP connector', () => {
     expect(h.markRegistrationUsed).toHaveBeenCalledWith('b4m_conn_1');
   });
 
-  it('marks the registration used before minting, and mints nothing when that write fails', async () => {
+  it('marks the registration used before spending the code, which a failed write leaves usable', async () => {
     (h.markRegistrationUsed as Mock).mockRejectedValueOnce(new Error('write failed'));
     await expect(call(codeBody)).rejects.toThrow('write failed');
+    expect(h.consumeValidCode).not.toHaveBeenCalled();
     expect(h.create).not.toHaveBeenCalled();
   });
 
-  it('does not mark a registration used when the exchange is refused', async () => {
-    (h.findGrant as Mock).mockResolvedValue(null);
+  it('does not mark a registration used when PKCE fails', async () => {
+    (h.verifyPkce as Mock).mockReturnValue(false);
     await call(codeBody);
     expect(h.markRegistrationUsed).not.toHaveBeenCalled();
   });

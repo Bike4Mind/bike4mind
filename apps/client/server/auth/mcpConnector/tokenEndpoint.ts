@@ -97,6 +97,11 @@ export async function exchangeConnectorCode(
       .json({ error: 'invalid_grant', error_description: 'code_verifier does not match code_challenge' });
   }
 
+  // An unused dynamic registration is deleted when its TTL passes, which would orphan these tokens. Clearing the expiry
+  // before the code is spent means a failed write fails the exchange with the code still usable. A row the TTL reaped
+  // after the client lookup matches nothing and is not detected here. A no-op for any other client.
+  await oauthClientRepository.markRegistrationUsed(client_id);
+
   const consumed = await oauthAuthorizationCodeRepository.consumeValidCode(code);
   if (!consumed) {
     logError('invalid_grant', 400);
@@ -118,10 +123,6 @@ export async function exchangeConnectorCode(
     logError('access_denied', 400);
     return res.status(400).json({ error: 'access_denied', error_description: 'User consent required' });
   }
-
-  // A dynamic registration is deleted once its TTL passes unused, which would orphan these tokens, so a failed write
-  // fails the exchange rather than being skipped. A no-op for a metadata-document client or an admin-made row.
-  await oauthClientRepository.markRegistrationUsed(client_id);
 
   const tokens = await mintConnectorTokens({
     userId: user.id,

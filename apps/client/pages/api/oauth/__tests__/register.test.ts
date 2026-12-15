@@ -16,7 +16,7 @@ type Req = { body: unknown; logger: { warn: () => void } };
 type Res = { statusCode: number; body: unknown; headers: Record<string, unknown> };
 type Middleware = (req: Req, res: Res, next: (err?: unknown) => void) => unknown;
 
-// Runs the route's middlewares in order and answers an error the way baseApi's handler does: its HTTP status.
+// Runs the route's middlewares in order, as next-connect does, and answers an error the way baseApi's handler does.
 vi.mock('@server/middlewares/baseApi', () => ({
   baseApi: () => {
     const middlewares: Middleware[] = [];
@@ -25,9 +25,11 @@ vi.mock('@server/middlewares/baseApi', () => ({
       post: (fn: (req: Req, res: Res) => unknown) => async (req: Req, res: Res) => {
         for (const mw of middlewares) {
           let error: unknown;
-          let passed = false;
-          await mw(req, res, err => ((error = err), (passed = !err)));
-          if (!passed) {
+          let called = false;
+          await mw(req, res, err => ((error = err), (called = true)));
+          // A middleware that answered itself never calls next, and the chain stops there.
+          if (!called) return;
+          if (error) {
             res.statusCode = (error as { statusCode?: number }).statusCode ?? 500;
             res.body = { error: (error as Error).message };
             return;
@@ -116,6 +118,7 @@ describe('POST /api/oauth/register', () => {
     const params = h.createDynamicConnector.mock.calls[0][0];
     expect(params).toMatchObject({ name: client_name, redirectUris: redirect_uris, verified: true });
     expect(params.expiresAt.getTime()).toBeGreaterThanOrEqual(before + MCP_DCR_UNUSED_TTL_SECONDS * 1000);
+    expect(params.expiresAt.getTime()).toBeLessThanOrEqual(Date.now() + MCP_DCR_UNUSED_TTL_SECONDS * 1000);
   });
 
   it('registers a client with any off-allowlist https redirect as unverified', async () => {
@@ -160,5 +163,13 @@ describe('POST /api/oauth/register', () => {
     h.ip = '192.0.2.1';
     expect((await call({ redirect_uris: ['cursor://a/cb'] })).statusCode).toBe(429);
     expect(h.createDynamicConnector).toHaveBeenCalledTimes(MCP_DCR_GLOBAL_PER_HOUR);
+  });
+
+  it('does not charge the global limit for a refused registration', async () => {
+    h.ip = '192.0.2.50';
+    expect((await call({})).statusCode).toBe(400);
+    expect((await call({ redirect_uris: ['claude://cb'] })).statusCode).toBe(400);
+    expect([...h.counters.entries()].filter(([key]) => key.includes('global'))).toEqual([]);
+    expect([...h.counters.values()]).toEqual([2]);
   });
 });
