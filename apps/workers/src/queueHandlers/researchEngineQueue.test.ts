@@ -208,7 +208,7 @@ describe('researchEngineQueue metering', () => {
       Object.assign(new Error('gone'), { status: 410, code: 'ENDPOINT_REMOVED', details: { hint: 'use v2' } })
     );
 
-    await expect(dispatch(makeEvent('processDiscoveredLinks'), {} as never, logger as never)).rejects.toThrow('gone');
+    await expect(dispatch(makeEvent('process'), {} as never, logger as never)).resolves.toBeUndefined();
     expect(logger.error).toHaveBeenCalledWith(
       expect.stringContaining('rt1'),
       expect.objectContaining({ statusCode: 410, errorCode: 'ENDPOINT_REMOVED', errorDetails: { hint: 'use v2' } })
