@@ -464,11 +464,11 @@ describe.each(CASES)('the $view scene with $skin', ({ view, summary }) => {
   });
 
   describe('empty stage', () => {
-    it('draws the scene with its own empty line and nobody in it', async () => {
+    it('draws the empty scene without a prompt below it', async () => {
       await renderStage([]);
       const empty = el('orchestrator-empty-state');
       expect(empty.contains(el(id))).toBe(true);
-      expect(empty.textContent).toContain(copy.stage.empty);
+      expect(empty.textContent).not.toContain(copy.stage.empty);
       expect(query('orchestrator-archived-agents')).toBeNull();
     });
 

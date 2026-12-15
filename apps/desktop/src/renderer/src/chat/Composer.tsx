@@ -100,6 +100,7 @@ export function Composer({
   streaming,
   attachments,
   canAttach = true,
+  sendError,
   blockedReason,
   blockedAction,
   blockedNotice,
@@ -144,6 +145,7 @@ export function Composer({
    * that takes no uploads. Files already staged and uploads in flight stay.
    */
   canAttach?: boolean;
+  sendError?: string | null;
   /** Prompt for an empty composer. A Code session asks for a task, a Chat session for a message. */
   placeholder?: string;
   /**
@@ -861,6 +863,11 @@ export function Composer({
               ? '\u2318Enter to send \u00b7 Esc then Tab to leave'
               : 'Ctrl+Enter to send \u00b7 Esc then Tab to leave'}
           </Typography>
+        )}
+        {sendError && (
+          <Alert size="sm" color="danger" variant="soft" role="alert" sx={{ mb: 1.5 }} data-testid="chat-send-error">
+            {sendError}
+          </Alert>
         )}
         {/* The button rides INSIDE the input rather than beside it. As a sibling in a row it
             took its own width out of the column, so the input's right edge stopped ~74px short

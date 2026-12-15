@@ -807,7 +807,7 @@ export function OrchestratorStage({
           {agents.length === 0 ? (
             <EmptyStage
               scene={parentScene && renderView ? renderView(view, viewProps) : null}
-              prompt={archivedAgents.length > 0 ? stageCopy.emptyArchived : stageCopy.empty}
+              archivedPrompt={stageCopy.emptyArchived}
               archived={archivedAgents}
               canStart={canStartAgents}
               presenting={presenting}
@@ -905,8 +905,7 @@ const NO_ARCHIVED: readonly ArchivedAgent[] = [];
 
 interface EmptyStageProps {
   scene: ReactNode;
-  /** The scene's own line under it (its copy.stage.empty, or emptyArchived once agents were archived). */
-  prompt: string;
+  archivedPrompt: string;
   archived: readonly ArchivedAgent[];
   canStart: boolean;
   presenting: boolean;
@@ -916,14 +915,14 @@ interface EmptyStageProps {
 const CANNOT_START_HINT =
   'This session cannot start agents. That needs a project folder, a model that supports tools, and room below the sub-session depth limit.';
 
-/** The wording for a stage with no scene, which has no host to name. */
-function plainEmptyHint(archivedCount: number): string {
-  return archivedCount > 0
-    ? 'Every agent has finished and been archived. Describe more work to start new ones.'
-    : 'No agents yet. Describe the work and it will be split across agents.';
-}
-
-function EmptyStage({ scene, prompt, archived, canStart, presenting, onOpen }: EmptyStageProps) {
+function EmptyStage({ scene, archivedPrompt, archived, canStart, presenting, onOpen }: EmptyStageProps) {
+  const hint = !canStart
+    ? CANNOT_START_HINT
+    : archived.length > 0
+      ? scene
+        ? archivedPrompt
+        : 'Every agent has finished and been archived. Describe more work to start new ones.'
+      : null;
   const archivedList = archived.length > 0 && (
     <ArchivedAgentList archived={archived} presenting={presenting} onOpen={onOpen} />
   );
@@ -934,12 +933,16 @@ function EmptyStage({ scene, prompt, archived, canStart, presenting, onOpen }: E
         sx={{ flex: 1, display: 'flex', flexDirection: 'column', minHeight: 0 }}
       >
         {scene}
-        <Box sx={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 1.25, p: 2 }}>
-          <Typography level="body-sm" textColor="text.secondary" textAlign="center">
-            {canStart ? prompt : CANNOT_START_HINT}
-          </Typography>
-          {archivedList}
-        </Box>
+        {(hint || archivedList) && (
+          <Box sx={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 1.25, p: 2 }}>
+            {hint && (
+              <Typography level="body-sm" textColor="text.secondary" textAlign="center">
+                {hint}
+              </Typography>
+            )}
+            {archivedList}
+          </Box>
+        )}
       </Box>
     );
   }
@@ -956,9 +959,11 @@ function EmptyStage({ scene, prompt, archived, canStart, presenting, onOpen }: E
         p: 3,
       }}
     >
-      <Typography level="body-sm" textColor="text.tertiary" textAlign="center">
-        {canStart ? plainEmptyHint(archived.length) : CANNOT_START_HINT}
-      </Typography>
+      {hint && (
+        <Typography level="body-sm" textColor="text.tertiary" textAlign="center">
+          {hint}
+        </Typography>
+      )}
       {archivedList}
     </Box>
   );

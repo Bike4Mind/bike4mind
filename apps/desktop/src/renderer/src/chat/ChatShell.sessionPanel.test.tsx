@@ -411,6 +411,7 @@ describe('the session panel in the shell', () => {
     await act(async () => resolveSend({ ok: false, error: 'Could not start the turn' }));
 
     expect(get('chat-send-error').textContent).toBe('Could not start the turn');
+    expect(get('chat-send-error').nextElementSibling?.contains(get('chat-composer-input'))).toBe(true);
     expect(find('chat-message-user')).toBeNull();
     expect(document.body.querySelectorAll('[data-testid="chat-code-workspace-setup"]')).toHaveLength(1);
     expect(document.body.querySelectorAll('[data-testid="session-chips-embedded"]')).toHaveLength(1);

@@ -1327,14 +1327,21 @@ describe('orchestrate mode in the chat shell', () => {
     expect(el('composer-orchestrate-toggle').getAttribute('aria-pressed')).toBe('false');
   });
 
-  it('restores the agents surface for an enabled agentless session', async () => {
+  it('restores the agents surface and shows its empty guidance in the composer', async () => {
     window.localStorage.setItem(INTRO_SEEN_KEY, '1');
     window.localStorage.setItem(`b4m.orchestrator.surface.${CODE.id}`, 'orchestrate');
+    window.localStorage.setItem(`b4m.orchestrator.view.${CODE.id}`, 'office');
     listed = [...SESSIONS, { ...CODE, orchestrate: true } as ChatSessionSummary];
     await openParent(CODE.title, 'code');
     expect(query('orchestrator-stage')).not.toBeNull();
     expect(query('orchestrate-scene-picker')).toBeNull();
     expect(window.localStorage.getItem(`b4m.orchestrator.surface.${CODE.id}`)).toBe('orchestrate');
+    const guidance = 'No tasks yet. Describe the work and the Manager will split it across the team.';
+    expect(el('chat-composer-input').getAttribute('placeholder')).toBe(guidance);
+    expect(el('orchestrator-empty-state').textContent).not.toContain(guidance);
+
+    await act(async () => el('chat-surface-toggle-chat').click());
+    expect(el('chat-composer-input').getAttribute('placeholder')).toBe('Describe a task or ask a question');
   });
 
   it('offers orchestrate controls below the spawn depth cap, but not at it or on a model with no tools, even with the flag on', async () => {
