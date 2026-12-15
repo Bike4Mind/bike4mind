@@ -7,6 +7,7 @@ import {
   type PermissionRuleView,
   type PermissionScope,
   type PermissionsState,
+  type RememberedLaunch,
 } from '@shared/permissions';
 import type { ClaudeCodeFile, ClaudeCodeSettings } from './ClaudeCodeSettings';
 import type { PermissionRuleStore } from './PermissionRuleStore';
@@ -126,6 +127,7 @@ export class PermissionService {
     }
     return {
       shareClaudeCode: stored.shareClaudeCode,
+      launches: stored.launches.map(({ directory, command }) => ({ directory, command })),
       user: views(stored.user, true),
       projects: Object.entries(stored.projects).map(([directory, lists]) => ({ directory, rules: views(lists, true) })),
       claudeCode,
@@ -170,6 +172,28 @@ export class PermissionService {
     if (valid.length === 0) return;
     await this.options.store.addProjectAllows(await this.projectRoot(project), valid);
     this.invalidate();
+  }
+
+  /** The card's "Allow in this project" on an app launch; the folder, command and script come from main, never the renderer. */
+  async rememberLaunch(launch: RememberedLaunch & { script?: string }): Promise<void> {
+    await this.options.store.addLaunch(launch);
+  }
+
+  /** Whether this exact launch was approved for its project, with the script it ran then. */
+  async isLaunchRemembered(launch: RememberedLaunch & { script?: string }): Promise<boolean> {
+    const directory = resolve(launch.directory);
+    const stored = await this.options.store.read();
+    return stored.launches.some(
+      entry =>
+        entry.directory === directory &&
+        entry.command === launch.command &&
+        entry.script === (launch.script ?? undefined)
+    );
+  }
+
+  async forgetLaunch(launch: RememberedLaunch): Promise<PermissionsState> {
+    await this.options.store.removeLaunch(launch);
+    return this.state();
   }
 
   /** Where a project's allowances are kept: its main checkout when the folder is a git worktree. */

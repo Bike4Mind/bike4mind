@@ -25,6 +25,7 @@ import type {
   ChatToolNotice,
   ChatToolStatus,
 } from '@shared/chat';
+import type { RememberedLaunch } from '@shared/permissions';
 import { REQUEST_DIRECTORY_TOOL_NAME } from '@shared/directoryRequest';
 import { isMcpConfigToolName, MCP_UPDATE_SERVER_TOOL_NAME, parseMcpServerRequest } from '@shared/mcp';
 import { ASK_USER_TOOL_NAME, parseOutcome, parseQuestions } from '@shared/questions';
@@ -521,6 +522,18 @@ function ApprovalPrompt({
                 </Dropdown>
               )}
             </ButtonGroup>
+            {call.approvalLaunch && (
+              <Button
+                size="sm"
+                variant="outlined"
+                color="primary"
+                aria-label="Allow in this project"
+                onClick={() => onRespond(approvalId, { decision: 'once', rememberLaunch: true })}
+                data-testid="chat-tool-approve-launch"
+              >
+                Allow in this project
+              </Button>
+            )}
             <Button
               size="sm"
               variant="outlined"
@@ -540,6 +553,17 @@ function ApprovalPrompt({
             </Button>
           </Stack>
           {!noAlways && <AlwaysScopeLine call={call} />}
+          {call.approvalLaunch && (
+            <Typography
+              level="body-xs"
+              textColor="text.tertiary"
+              sx={{ mt: 0.5 }}
+              data-testid="chat-tool-approve-launch-hint"
+            >
+              Remembers this exact command for this project only. A different command or project asks again. The agent
+              can still change the project's code that this command starts.
+            </Typography>
+          )}
         </>
       )}
       <Box sx={{ display: 'flex', justifyContent: 'flex-end', mt: 0.5 }}>
@@ -1120,20 +1144,71 @@ function ToolGroupRow({ group, onMove }: { group: ToolCallGroup; onMove?: MoveCa
   );
 }
 
+/** The launch an allowed call left remembered for its project, whether just now or on an earlier run. */
+function rememberedLaunchOf(approval: ChatToolApproval): RememberedLaunch | null {
+  if (approval.outcome !== 'allowed') return null;
+  const { decidedBy } = approval;
+  if (decidedBy.kind === 'remembered-launch') return { directory: decidedBy.directory, command: decidedBy.command };
+  return decidedBy.kind === 'user' ? (decidedBy.launch ?? null) : null;
+}
+
+/** Says a launch no longer asks in its project, and lets the user make it ask again. */
+function RememberedLaunchChip({ launch }: { launch: RememberedLaunch }) {
+  const [forgotten, setForgotten] = useState(false);
+  const [failed, setFailed] = useState(false);
+  return (
+    <Stack direction="row" spacing={1} alignItems="center" data-testid="tool-call-launch-remembered">
+      <Chip size="sm" variant="soft" color={forgotten ? 'neutral' : 'primary'}>
+        {forgotten ? 'Will ask again' : 'Remembered for this project'}
+      </Chip>
+      {!forgotten && (
+        <Link
+          component="button"
+          type="button"
+          level="body-xs"
+          color="neutral"
+          underline="hover"
+          onClick={() => {
+            setFailed(false);
+            window.b4m.permissions.forgetLaunch(launch).then(
+              () => setForgotten(true),
+              () => setFailed(true)
+            );
+          }}
+          data-testid="tool-call-launch-ask-again"
+        >
+          Ask again
+        </Link>
+      )}
+      {failed && (
+        <Typography level="body-xs" color="danger" role="alert">
+          Could not change this. Try Settings, Permissions.
+        </Typography>
+      )}
+    </Stack>
+  );
+}
+
 /**
  * Why the group's calls did not run, one muted line per distinct reason. A group of seven
  * commands a reply stop closed reads as one line, not seven of the same.
  */
 function ApprovalAttribution({ calls }: { calls: readonly ChatToolCall[] }) {
   const lines = new Map<string, ChatToolApproval>();
+  const launches = new Map<string, RememberedLaunch>();
   for (const call of calls) {
     if (!call.approval || call.status === 'awaiting-approval') continue;
     const text = describeApproval(call.approval);
     if (text !== null) lines.set(text, call.approval);
+    const launch = rememberedLaunchOf(call.approval);
+    if (launch) launches.set(`${launch.directory} ${launch.command}`, launch);
   }
-  if (lines.size === 0) return null;
+  if (lines.size === 0 && launches.size === 0) return null;
   return (
     <>
+      {[...launches].map(([key, launch]) => (
+        <RememberedLaunchChip key={key} launch={launch} />
+      ))}
       {[...lines].map(([text, approval]) => (
         <Typography
           key={text}

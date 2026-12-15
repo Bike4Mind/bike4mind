@@ -364,6 +364,7 @@ export function createAppTools(deps: AppDriverDeps = DEFAULT_DEPS): ToolDefiniti
         ].join('\n'),
         ...(described ? { summary: described } : {}),
         key: launchKey(cwd, command, plan.script),
+        launch: { directory: cwd, command, ...(plan.script ? { script: plan.script } : {}) },
         // As an unsandboxed bash_background: leaving the sandbox stops Full access too, and the
         // 'sandbox-escape' code keeps an allow rule from covering it (ChatService's rule check).
         reasons: [LAUNCH_ESCAPE_REASON],
