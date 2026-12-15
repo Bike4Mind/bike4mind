@@ -7,6 +7,7 @@ import {
 import { hasReportedUsage } from '@bike4mind/services/billing/completionMeter';
 import type { IncomingHttpHeaders } from 'http';
 import {
+  CreditHolderType,
   getTextModelCost,
   getTurnsCost,
   insufficientCreditsError,
@@ -290,6 +291,11 @@ type CompletionMeterOptions = {
    * every key.
    */
   apiKeyBillingOwnerType?: ApiKeyBillingOwnerType;
+  /**
+   * Record a UsageEvent under `user` with this lake and place no credit hold, debit or spend-freeze
+   * check. For work the platform pays for on a platform lake.
+   */
+  recordOnly?: { dataLakeId: string };
 };
 
 /**
@@ -319,6 +325,7 @@ export function createRequestCompletionMeter(
   opts: CompletionMeterOptions = {}
 ): CompletionMeter {
   return async (modelInfo, messages, maxTokens, models, turns = 1, tools = []) => {
+    if (opts.recordOnly) return recordOnlyMeterEntry(req, opts.recordOnly.dataLakeId, opts, modelInfo, models);
     const organizationId = opts.systemModel ? null : resolveRequestBillingOrgId(req, opts.organizationId);
     await (
       await createModelAdmission(req.user!, models ?? [modelInfo], opts.systemModel, {
@@ -349,6 +356,48 @@ export function createRequestCompletionMeter(
           operation: opts.operation,
         }),
     };
+  };
+}
+
+async function recordOnlyMeterEntry(
+  req: MeteredRequest,
+  dataLakeId: string,
+  opts: CompletionMeterOptions,
+  modelInfo: ModelInfo,
+  models: ModelInfo[] | undefined
+): Promise<Awaited<ReturnType<CompletionMeter>>> {
+  const user = req.user!;
+  await (
+    await createModelAdmission(user, models ?? [modelInfo], opts.systemModel, { organizationId: null })
+  ).assert(modelInfo.id);
+  return {
+    refund: async () => {},
+    settle: async usage => {
+      await usageEventRepository
+        .record({
+          requestId: randomUUID(),
+          userId: user.id,
+          ownerId: user.id,
+          ownerType: CreditHolderType.User,
+          sessionId: opts.sessionId,
+          dataLakeId,
+          feature: 'completion_api',
+          provider: modelInfo.backend,
+          model: modelInfo.id,
+          inputTokens: usage.inputTokens ?? 0,
+          outputTokens: usage.outputTokens ?? 0,
+          cachedInputTokens: usage.cacheReadInputTokens ?? 0,
+          cacheWriteTokens: usage.cacheCreationInputTokens ?? 0,
+          settledBasis: 'local',
+          costUsd: hasReportedUsage(usage) ? completionUsd(modelInfo, usage) : 0,
+          creditsCharged: 0,
+          status: 'ok',
+          source: 'system',
+          ...(opts.operation ? { requestMeta: { operation: opts.operation } } : {}),
+        })
+        .catch(err => req.logger.warn('[meterPlatformCompletion] usage event failed', err));
+      return 0;
+    },
   };
 }
 

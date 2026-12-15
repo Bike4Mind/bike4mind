@@ -21,6 +21,7 @@ import {
 } from '@bike4mind/common';
 import { Logger } from '@bike4mind/observability';
 import { resolveLakeMembershipScope } from './lakeMembershipScope';
+import { lakeMemoryOwnerId } from './lakeMemoryOwnerId';
 import { resolveScopedSetting, scopeForLake } from '../settings/resolveScopedSetting';
 
 /**
@@ -237,6 +238,7 @@ export async function computeLakeMemoryHealth(
     IDataLakeDocument,
     | 'datalakeTag'
     | 'createdByUserId'
+    | 'ownerKind'
     | 'lakeMemoryEnabled'
     | 'lakeMemoryExtractionAt'
     | 'lakeMemoryCursor'
@@ -254,7 +256,7 @@ export async function computeLakeMemoryHealth(
 
   const coverage =
     lake.datalakeTag && lake.createdByUserId
-      ? await db.memoryLedger.aggregateLakeMemoryCoverage('lake', lake.datalakeTag, lake.createdByUserId)
+      ? await db.memoryLedger.aggregateLakeMemoryCoverage('lake', lake.datalakeTag, lakeMemoryOwnerId(lake))
       : { lastBuiltAt: null, factCount: 0, sourceDocumentCount: 0 };
 
   const everBuilt = coverage.factCount > 0;

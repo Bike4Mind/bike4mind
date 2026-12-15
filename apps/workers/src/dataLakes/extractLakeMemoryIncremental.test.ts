@@ -109,7 +109,13 @@ vi.mock('@bike4mind/database', () => ({
 }));
 vi.mock('@bike4mind/services', () => ({
   apiKeyService: { getEffectiveLLMApiKeys: (...args: unknown[]) => h.keys(...args) },
-  dataLakeService: { lakeMembershipScope: () => ({}), lakeMembershipSignals: () => ({ inLake: true }) },
+  dataLakeService: {
+    lakeMembershipScope: () => ({}),
+    lakeMembershipSignals: () => ({ inLake: true }),
+    lakeMemoryOwnerId: (lake: { createdByUserId: string; ownerKind?: string }) =>
+      lake.ownerKind === 'platform' ? 'platform-principal' : lake.createdByUserId,
+    isPlatformLake: (lake: { ownerKind?: string }) => lake.ownerKind === 'platform',
+  },
 }));
 vi.mock('@bike4mind/services/llm', () => import('../../../../b4m-core/services/src/llm/LakeMemoryExtractionService'));
 vi.mock('@bike4mind/llm-adapters', async importOriginal => ({
@@ -187,6 +193,30 @@ beforeEach(() => {
 });
 
 describe('incremental lake memory coverage', () => {
+  it('extracts a platform lake on platform keys with a record-only meter, never the creator', async () => {
+    h.lake = { ...h.lake, ownerKind: 'platform' } as IDataLakeDocument;
+    add(1);
+
+    await run();
+
+    expect(h.keys).toHaveBeenCalledWith(null, expect.anything(), expect.anything());
+    expect(h.factory).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.anything(),
+      'data lake memory extraction',
+      expect.objectContaining({ recordOnly: { dataLakeId: 'lake' } })
+    );
+  });
+
+  it('keeps a person-owned lake on its creator keys and a held credit', async () => {
+    add(1);
+
+    await run();
+
+    expect(h.keys).toHaveBeenCalledWith('owner', expect.anything(), expect.anything());
+    expect(h.factory.mock.calls[0][3]).not.toHaveProperty('recordOnly');
+  });
+
   it('walks again without creating a meter, reservation or provider work for identical input', async () => {
     add(1);
     await run();

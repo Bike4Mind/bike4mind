@@ -15,6 +15,7 @@ import {
 import {
   isTerminalCreditRefusal,
   MODEL_INCONSISTENCY_RUN_LEASE_MS,
+  PLATFORM_LAKES_SYSTEM_USER_ID,
   type IDataLakeDocument,
   type IUserDocument,
 } from '@bike4mind/common';
@@ -37,6 +38,7 @@ const LakeInconsistencyModelPayload = z.object({
  * lake was transferred, so the only safe payer is none, and SQS retries the message.
  */
 async function resolveSpendOwnerId(lake: IDataLakeDocument): Promise<string> {
+  if (dataLakeService.isPlatformLake(lake)) return PLATFORM_LAKES_SYSTEM_USER_ID;
   const grants = (await dataLakeAccessGrantRepository.listByLake(lake.id, { activeAsOf: new Date() })).map(g => ({
     principalType: g.principalType,
     principalId: g.principalId,
@@ -123,8 +125,9 @@ export const dispatch = dispatchWithLogger(async (event, context, logger) => {
 
       // The LAKE OWNER's keys, not the caller's - the cost belongs to the lake's resource, matching
       // extractLakeMemoryForBatch's attribution. `endUserId` carries the same owner to the provider.
+      const platformLake = dataLakeService.isPlatformLake(lake);
       const apiKeyTable = await apiKeyService.getEffectiveLLMApiKeys(
-        ownerUserId,
+        platformLake ? null : ownerUserId,
         { db: { apiKeys: apiKeyRepository, adminSettings: adminSettingsRepository }, getSettingsByNames },
         { logger }
       );
@@ -141,6 +144,7 @@ export const dispatch = dispatchWithLogger(async (event, context, logger) => {
         meter: createCompletionMeter(owner, logger, 'data lake inconsistency detection', {
           systemModel: true,
           operation: 'lake_inconsistency_detection',
+          ...(platformLake ? { recordOnly: { dataLakeId: lake.id } } : {}),
         }),
         // Persist each batch as it lands rather than once at the end, so a run killed part-way keeps
         // what it already paid for. The detector absorbs a throw here into `batchesUnpersisted`.

@@ -1,4 +1,9 @@
+import { buildDataLakeAccessContext, type AccessContext, type IDataLakeDocument } from '@bike4mind/common';
+import { dataLakeService } from '@bike4mind/services';
+import { dataLakeAccessGrantRepository } from '@bike4mind/database/models/ai/DataLakeAccessGrantModel';
 import { dataLakeRepository } from '@bike4mind/database/models/ai/DataLakeModel';
+import { userRepository } from '@bike4mind/database/models/auth/UserModel';
+import { getUserEntitlements, toEntitlementUser } from '../entitlements/index';
 import { fabFileRepository } from '@bike4mind/database/models/content/FabFileModel';
 import { organizationRepository } from '@bike4mind/database/models/infra/admin/OrganizationModel';
 import type { RetrievalExclusionOptions } from '@bike4mind/utils/retrievalExclusion';
@@ -10,7 +15,7 @@ import { createReachableSourcesResolver, createLakeMemberSourcesResolver } from 
  * App-layer wiring for the `recallLakeMemory` the chat service injects (#1440). Adapts the core
  * feature's high-level call - the user's entitled `datalake:` tags plus the session retrieval filter -
  * into the principal-generic core read:
- *  1. resolve each tag to its lake's DEK owner (`createdByUserId`);
+ *  1. resolve each tag to its lake's DEK owner (`lakeMemoryOwnerId`);
  *  2. build the FabFile-backed source-reachability resolver, scoped to the FAB chunk vector space
  *     the corpus was ACTUALLY written in (`defaultEmbeddingModel` resolved through the credential
  *     table, which is not the same string on a stage that fell back to the keyless embedder) and the
@@ -40,6 +45,16 @@ export async function recallLakeMemoryForSession(input: {
     String(lake.createdByUserId) === input.userId ||
     (lake.organizationId != null && !!memberOrgIds?.has(String(lake.organizationId)));
 
+  let accessContext: Promise<AccessContext> | undefined;
+  const readAccessContext = () => (accessContext ??= loadAccessContext(input.userId));
+  const canReadPlatformLake = async (lake: IDataLakeDocument) => {
+    const [ctx, grants] = await Promise.all([
+      readAccessContext(),
+      dataLakeService.loadActiveLakeGrants(lake, { db: { dataLakeAccessGrants: dataLakeAccessGrantRepository } }),
+    ]);
+    return dataLakeService.classifyLakeAccess(lake, ctx, grants).allowed;
+  };
+
   const lakes = (
     await Promise.all(
       input.dataLakeTags.map(async (datalakeTag): Promise<AccessibleLake | null> => {
@@ -54,8 +69,11 @@ export async function recallLakeMemoryForSession(input: {
         // otherwise fail this check CLOSED for every lake and silently disable the feature outright.
         const lake = await dataLakeRepository.findByDatalakeTag(datalakeTag);
         if (!lake?.createdByUserId || lake.status !== 'active' || lake.lakeMemoryEnabled !== true) return null;
-        if (memberOrgIds && !isTrusted(lake)) return null;
-        return { datalakeTag, ownerUserId: lake.createdByUserId };
+        if (dataLakeService.isPlatformLake(lake)) {
+          // Never ambient: a platform lake's memory recalls only when the session named it.
+          if (input.trustedLakesOnly || !(await canReadPlatformLake(lake))) return null;
+        } else if (memberOrgIds && !isTrusted(lake)) return null;
+        return { datalakeTag, ownerUserId: dataLakeService.lakeMemoryOwnerId(lake) };
       })
     )
   ).filter((lake): lake is AccessibleLake => lake !== null);
@@ -86,5 +104,15 @@ export async function recallLakeMemoryForSession(input: {
       dataLakes: dataLakeRepository,
     }),
     k: input.k,
+  });
+}
+
+async function loadAccessContext(userId: string): Promise<AccessContext> {
+  const user = await userRepository.findById(userId);
+  if (!user) throw new Error('Lake memory recall user is missing');
+  return buildDataLakeAccessContext(user, {
+    membershipOrgIds: () => organizationRepository.findMembershipOrgIds(userId),
+    entitlementKeys: () => getUserEntitlements(toEntitlementUser(user)),
+    administeredOrgIds: () => organizationRepository.findIdsWithAdminRights(userId),
   });
 }

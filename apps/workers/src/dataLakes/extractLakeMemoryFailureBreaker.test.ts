@@ -96,7 +96,13 @@ vi.mock('@bike4mind/server-utils/billing/meterPlatformCompletion', () => ({
 }));
 vi.mock('@bike4mind/services', () => ({
   apiKeyService: { getEffectiveLLMApiKeys: vi.fn().mockResolvedValue({}) },
-  dataLakeService: { lakeMembershipScope: () => 'datalake:test', lakeMembershipSignals: () => ({ inLake: true }) },
+  dataLakeService: {
+    lakeMembershipScope: () => 'datalake:test',
+    lakeMembershipSignals: () => ({ inLake: true }),
+    lakeMemoryOwnerId: (lake: { createdByUserId: string; ownerKind?: string }) =>
+      lake.ownerKind === 'platform' ? 'platform-principal' : lake.createdByUserId,
+    isPlatformLake: (lake: { ownerKind?: string }) => lake.ownerKind === 'platform',
+  },
 }));
 vi.mock('@bike4mind/services/llm', () => ({
   lakeMemoryExtractionInput: (title: string, text: string) => ({ title, text }),
