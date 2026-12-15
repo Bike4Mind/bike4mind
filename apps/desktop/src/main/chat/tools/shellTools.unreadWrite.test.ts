@@ -14,10 +14,11 @@ import { containsUnreadWrites, takeSandboxPlan } from './sandboxRouting';
 import type { ToolContext } from './types';
 
 // The approval decision never runs sandbox-exec, so each profile is reached on every platform with the check faked.
-const host = vi.hoisted(() => ({ sandboxAvailable: true }));
+const host = vi.hoisted(() => ({ sandboxAvailable: true, protectedPlacesCreatable: false }));
 vi.mock('./sandbox', async importOriginal => ({
   ...(await importOriginal<typeof import('./sandbox')>()),
   sandboxAvailable: () => host.sandboxAvailable,
+  protectedPlacesCreatable: () => host.protectedPlacesCreatable,
 }));
 vi.mock('./userPath', async importOriginal => ({
   ...(await importOriginal<typeof import('./userPath')>()),
@@ -50,6 +51,7 @@ afterAll(async () => {
 });
 afterEach(() => {
   host.sandboxAvailable = true;
+  host.protectedPlacesCreatable = false;
 });
 
 const contextFor = (profile: Profile): ToolContext => {
@@ -283,6 +285,25 @@ describe('a write the scan did not read, outside a profile that contains it', ()
     expect(containsUnreadWrites('none')).toBe(false);
     expect(containsUnreadWrites('guard-engine')).toBe(false);
   });
+
+  it('counts neither profile as containing it where a protected place missing at launch can still be created', () => {
+    host.protectedPlacesCreatable = true;
+    expect(containsUnreadWrites('full')).toBe(false);
+    expect(containsUnreadWrites('guard')).toBe(false);
+    expect(containsUnreadWrites('none')).toBe(false);
+    expect(containsUnreadWrites('guard-engine')).toBe(false);
+  });
+
+  it.each(['full', 'guard'] as const)(
+    'asks for an unread write under the %s profile where a protected place can still be created',
+    async profile => {
+      host.protectedPlacesCreatable = true;
+      for (const mode of ['auto', 'full'] as const) {
+        const { codes } = await decided("python3 -c 'print(1)'", profile, mode);
+        expect(codes, `${profile} ${mode}`).toContain('unread-write');
+      }
+    }
+  );
 
   it.each(UNREAD_WRITES)('asks in Approve for me and Full access with no profile: %j', async command => {
     for (const mode of ['auto', 'full'] as const) {
