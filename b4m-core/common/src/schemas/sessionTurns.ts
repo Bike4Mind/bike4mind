@@ -3,7 +3,8 @@ import { ModelIdSchema } from './modelId';
 import { PUBLIC_LAKES_RETRIEVAL_DESCRIPTION, PublicLakeScopeSchema } from './publicLakes';
 import { CompletionSseErrorEventSchema } from './cliCompletions';
 import { MAX_THINKING_BUDGET_TOKENS } from '../constants/llmLimits';
-import { CLIENT_UNLIMITED_HISTORY_VALUE } from '../llm';
+import { CLIENT_UNLIMITED_HISTORY_VALUE, ChatCompletionInvokeParamsSchema } from '../llm';
+import { ChatCompletionCreateInputSchema } from './openai';
 // Specific file, not the `../types` barrel - see the note in cliCompletions.ts.
 import { QUEST_OUTCOME_ERROR_CODES } from '../types/entities/SessionTypes';
 
@@ -12,7 +13,8 @@ import { QUEST_OUTCOME_ERROR_CODES } from '../types/entities/SessionTypes';
  * session and stream it back as SSE. Served by the ChatCompletion service
  * (apps/client/server/chatCompletion/external/turnsRoute.ts), which validates with these exact
  * objects. Deliberately narrower than the web composer's LLMApiRequestBody (llm.ts): the fields a
- * caller needs to pick a model and attach files, nothing else yet. Wire fields are snake_case
+ * caller needs to pick a model and attach files, nothing else yet. The composer's own extras live in
+ * SessionTurnComposerOptionsSchema below. Wire fields are snake_case
  * (api-contract/CONVENTIONS.md section 2); the route maps them onto the camelCase invoke params.
  */
 
@@ -101,6 +103,47 @@ export const SessionTurnRequestSchema = z.object({
   desktop_directory: z.literal(true).optional().describe('The sending desktop can show folder access requests.'),
 });
 export type SessionTurnRequest = z.infer<typeof SessionTurnRequestSchema>;
+
+/**
+ * What the web composer sends beyond the public request: its own camelCase invoke params, under a
+ * `composer` key that the route accepts only from a signed-in session, never an API key. Kept out
+ * of SessionTurnRequestSchema so the public contract and its OpenAPI spec do not grow with web-only
+ * switches. `historyCount` here may carry the web "unlimited" mark that `history_count` refuses, and
+ * `fabFileIds` / `messageFileIds` are not capped at MAX_TURN_FILE_IDS because the composer sends its
+ * whole workbench.
+ */
+export const SessionTurnComposerOptionsSchema = ChatCompletionInvokeParamsSchema.pick({
+  questId: true,
+  correctsQuestId: true,
+  extraContextMessages: true,
+  dashboardParams: true,
+  skipAutoOffers: true,
+  enableMementos: true,
+  enableArtifacts: true,
+  enableAgents: true,
+  enableLattice: true,
+  tools: true,
+  mcpServers: true,
+  disabledMcpConnections: true,
+  enabledPlatformMcpConnections: true,
+  projectId: true,
+  researchMode: true,
+  timezone: true,
+  agentMode: true,
+  imageConfig: true,
+  audioConfig: true,
+  deepResearchConfig: true,
+  historyCount: true,
+  fabFileIds: true,
+  messageFileIds: true,
+})
+  .partial()
+  .extend({
+    messageOnlyFileIds: z.array(z.string()).optional(),
+    // The model stays the request's `model`; these are the rest of the composer's LLM params.
+    params: ChatCompletionCreateInputSchema.omit({ model: true }).partial().optional(),
+  });
+export type SessionTurnComposerOptions = z.infer<typeof SessionTurnComposerOptionsSchema>;
 
 /**
  * Event fields are snake_case (CONVENTIONS.md section 2), except in `meta` and `error`: those are the
