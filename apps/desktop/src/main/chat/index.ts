@@ -898,6 +898,14 @@ export function registerChat(
   ipcMain.handle(IPC_CHANNELS.permissionsSetSharing, (_event, share: unknown) =>
     permissions.setShareClaudeCode(share === true)
   );
+  // Forgetting only narrows what runs unasked, so the renderer may ask for it; remembering is main-only (the card).
+  ipcMain.handle(IPC_CHANNELS.permissionsForgetLaunch, async (_event, launch: unknown) => {
+    const { directory, command } = (launch ?? {}) as { directory?: unknown; command?: unknown };
+    if (typeof directory !== 'string' || !isAbsolute(directory) || typeof command !== 'string') {
+      return permissions.state();
+    }
+    return permissions.forgetLaunch({ directory, command });
+  });
   // Written only where the user picks in the save dialog: the digest never leaves the machine otherwise.
   ipcMain.handle(IPC_CHANNELS.permissionsExportApprovalSummary, async event => {
     const options = {
