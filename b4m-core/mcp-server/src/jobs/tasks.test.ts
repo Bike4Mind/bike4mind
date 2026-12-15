@@ -1,4 +1,8 @@
-import { TASKS_EXTENSION_ID_V2 } from '@modelcontextprotocol/ext-tasks/core/v2';
+import {
+  CallToolResultV2Schema,
+  GetTaskResultV2Schema,
+  TASKS_EXTENSION_ID_V2,
+} from '@modelcontextprotocol/ext-tasks/core/v2';
 import {
   CLIENT_CAPABILITIES_META_KEY,
   CLIENT_INFO_META_KEY,
@@ -10,7 +14,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import type { ToolContext } from '../context';
 import { registerBike4MindTools } from '../register';
-import { needsConfirmation } from '../results';
+import { needsConfirmation, pending } from '../results';
 import { json, makeCtx, mockTransport } from '../testUtils';
 import { JOB_KINDS } from './registry';
 import { createJobTasksExtension, TASK_POLL_INTERVAL_MS } from './tasks';
@@ -34,11 +38,23 @@ function handlerFor(ctx: ToolContext) {
     server.registerTool('ask_first', { inputSchema: z.object({}) }, async () =>
       needsConfirmation(`confirmation:${CONFIRMATION_ID}`, CONFIRM_URL)
     );
+    server.registerTool('pending_error', { inputSchema: z.object({}) }, async () => ({
+      ...pending(IMAGE_JOB),
+      isError: true,
+    }));
     return server;
   });
 }
 
 type Rpc = { result?: Record<string, unknown>; error?: { code: number; message: string } };
+
+/** What an ext-tasks client does with a completed tasks/get: decode the task, then its result as a tool result. */
+function decodeCompleted(result: Record<string, unknown> | undefined) {
+  expect(GetTaskResultV2Schema.safeParse(result).success).toBe(true);
+  const inner = CallToolResultV2Schema.safeParse(result?.result);
+  expect(inner.error).toBeUndefined();
+  return inner.data;
+}
 
 /** One 2026-07-28 request, with the headers the per-request envelope requires. */
 async function modern(
@@ -151,6 +167,14 @@ describe('Tasks extension', () => {
       status: 'completed',
       result: { structuredContent: { status: 'done', result: { url: 'https://storage.example.com/i.png' } } },
     });
+    expect(decodeCompleted(done.result)).toMatchObject({ resultType: 'complete' });
+    // The same links the inline result carries.
+    expect((done.result?.result as { content: unknown[] }).content).toContainEqual({
+      type: 'resource_link',
+      uri: 'https://storage.example.com/i.png',
+      name: 'image',
+      mimeType: 'image/png',
+    });
     // One upstream read per tasks/get: the client paces with pollIntervalMs.
     expect(transport.call.mock.calls.filter(([op]) => op === 'getImageJob')).toHaveLength(2);
   });
@@ -160,6 +184,7 @@ describe('Tasks extension', () => {
     const res = await getTask(ctx, IMAGE_JOB);
     expect(res.result).toMatchObject({ status: 'completed', result: { isError: true } });
     expect(JSON.stringify(res.result)).toContain('Model refused.');
+    expect(decodeCompleted(res.result)).toMatchObject({ resultType: 'complete', isError: true });
   });
 
   it('keeps a task working when a poll fails transiently, and says so', async () => {
@@ -169,14 +194,20 @@ describe('Tasks extension', () => {
     expect(res.result?.statusMessage).toContain('HTTP 503');
   });
 
-  it('cancels an image job through the job kind', async () => {
-    const transport = imageTransport([]);
-    const res = await cancelTask(httpCtx(transport), IMAGE_JOB);
+  it('cancels an image job through the job kind, then reports it cancelled', async () => {
+    const transport = imageTransport([{ id: IMAGE_ID, state: 'cancelled' }]);
+    const ctx = httpCtx(transport);
+    const res = await cancelTask(ctx, IMAGE_JOB);
     expect(res.result).toMatchObject({ resultType: 'complete' });
     expect(transport.call).toHaveBeenCalledWith(
       'cancelImageJob',
       expect.objectContaining({ params: { id: IMAGE_ID } })
     );
+    expect((await getTask(ctx, IMAGE_JOB)).result).toMatchObject({
+      resultType: 'complete',
+      taskId: IMAGE_JOB,
+      status: 'cancelled',
+    });
   });
 
   it('answers an image job already rendering with an error, not an acknowledgement', async () => {
@@ -185,6 +216,22 @@ describe('Tasks extension', () => {
     expect(res.result).toBeUndefined();
     expect(res.error?.code).toBe(-32602);
     expect(res.error?.message).toContain('already rendering');
+  });
+
+  it('answers a stop the upstream fails as an internal error', async () => {
+    const res = await cancelTask(httpCtx(mockTransport(async () => json(500, {}))), IMAGE_JOB);
+    expect(res.result).toBeUndefined();
+    expect(res.error?.code).toBe(-32603);
+    expect(res.error?.message).toContain('HTTP 500');
+  });
+
+  it('answers a research run, which cannot be stopped, as invalid params', async () => {
+    const res = await cancelTask(
+      httpCtx(mockTransport()),
+      'research_run:64b7f0c2a1b2c3d4e5f60719.64b7f0c2a1b2c3d4e5f6071a'
+    );
+    expect(res.error?.code).toBe(-32602);
+    expect(res.error?.message).toContain('cannot be stopped');
   });
 
   it.each(['nope:1', 'image_job:not-an-id', 'image_job:'])(
@@ -229,14 +276,21 @@ describe('Tasks extension', () => {
     }
   });
 
-  it('maps a confirmation to a working task that names where to approve', async () => {
+  it('leaves a confirmation as the envelope, so the model sees confirm_url', async () => {
     const res = await callTool(httpCtx(mockTransport()), 'ask_first', {});
-    expect(res.result).toMatchObject({
-      resultType: 'task',
-      taskId: `confirmation:${CONFIRMATION_ID}`,
-      status: 'working',
+    expect(res.result).toMatchObject({ resultType: 'complete' });
+    expect(res.result).not.toHaveProperty('taskId');
+    expect(res.result?.structuredContent).toEqual({
+      status: 'needs_confirmation',
+      job: `confirmation:${CONFIRMATION_ID}`,
+      confirm_url: CONFIRM_URL,
     });
-    expect(res.result?.statusMessage).toContain(CONFIRM_URL);
+  });
+
+  it('leaves a tool error alone even when its body looks pending', async () => {
+    const res = await callTool(httpCtx(mockTransport()), 'pending_error', {});
+    expect(res.result).toMatchObject({ resultType: 'complete', isError: true });
+    expect(res.result).not.toHaveProperty('taskId');
   });
 
   it('leaves a result that settled inline as a plain tool result', async () => {
@@ -251,7 +305,8 @@ describe('Tasks extension', () => {
 
     it('a 2026-07-28 client without the extension gets the job envelope', async () => {
       const res = await callTool(httpCtx(imageTransport([])), 'generate_image', startImage, {});
-      expect(res.result).toMatchObject({ resultType: 'complete', structuredContent: envelope });
+      expect(res.result?.resultType).toBe('complete');
+      expect(res.result?.structuredContent).toEqual(envelope);
       expect(res.result).not.toHaveProperty('taskId');
     });
 

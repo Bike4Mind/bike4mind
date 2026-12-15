@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { toRun } from '../toolsets/research/shared';
-import { isTransientStatus, type JobKind, type JobStatus } from './types';
+import { isTransientStatus, StopRefusedError, type JobKind, type JobStatus } from './types';
 
 /** `<lakeId>.<runId>`: a run is read under its lake (GET /api/v1/data-lakes/{id}/research/runs/{run_id}). */
 const ID_RE = /^([0-9a-f]{24})\.([0-9a-f]{24})$/i;
@@ -31,6 +31,8 @@ export const researchRunJob: JobKind = {
 
   // There is no cancel route: a run ends on its own at its result, proposal or spend limits.
   async stop() {
-    throw new Error('a research run cannot be stopped; it ends at its own limits (cost_ceiling_micro_usd caps spend)');
+    throw new StopRefusedError(
+      'a research run cannot be stopped; it ends at its own limits (cost_ceiling_micro_usd caps spend)'
+    );
   },
 };

@@ -5,7 +5,7 @@ import type { ToolContext } from '../context';
 import { fail, ok } from '../results';
 import { parseJob, type ParsedJob } from './registry';
 import { pollOnce, stopWithBudget } from './tools';
-import type { JobStatus } from './types';
+import { StopRefusedError, type JobStatus } from './types';
 
 /** How long a Tasks client should wait between tasks/get calls, in ms. */
 export const TASK_POLL_INTERVAL_MS = 2000;
@@ -34,14 +34,19 @@ const taskBase = (taskId: string, statusMessage?: string) => {
 
 /**
  * A job's state as a Tasks V2 task. A failed job is a tool error, so it is `completed` with an isError result:
- * the spec keeps `failed` for JSON-RPC errors.
+ * the spec keeps `failed` for JSON-RPC errors. The nested result is decoded by clients as a CallToolResult of
+ * 2026-07-28, which needs its own `resultType`; the SDK stamps only the top-level response.
  */
-function taskFromStatus(taskId: string, status: JobStatus) {
+function taskFromStatus(taskId: string, job: ParsedJob, status: JobStatus) {
   switch (status.state) {
-    case 'done':
-      return { ...taskBase(taskId), status: 'completed', result: ok(status.result) };
-    case 'failed':
-      return { ...taskBase(taskId), status: 'completed', result: fail(status.error ?? 'The job failed.') };
+    case 'done': {
+      const result = ok(status.result, job.kind.links?.(status.result));
+      return { ...taskBase(taskId), status: 'completed', result: { ...result, resultType: 'complete' } };
+    }
+    case 'failed': {
+      const result = fail(status.error ?? 'The job failed.');
+      return { ...taskBase(taskId), status: 'completed', result: { ...result, resultType: 'complete' } };
+    }
     case 'cancelled':
       return { ...taskBase(taskId), status: 'cancelled' };
     default:
@@ -52,15 +57,17 @@ function taskFromStatus(taskId: string, status: JobStatus) {
   }
 }
 
-/** The task a start tool's `{ status, job }` envelope stands for, or undefined when the result is not one. */
+/**
+ * The task a start tool's pending `{ status, job }` envelope stands for, or undefined when the result is not one.
+ * A `needs_confirmation` envelope stays as it is: the model must relay its confirm_url to the user, and a task
+ * would hand that only to status callbacks.
+ */
 function taskFromEnvelope(result: Record<string, unknown>) {
   if (result.isError) return undefined;
-  const body = result.structuredContent as { status?: unknown; job?: unknown; confirm_url?: unknown } | undefined;
-  if (typeof body?.job !== 'string' || typeof parseJob(body.job) === 'string') return undefined;
-  if (body.status === 'pending') return { ...taskBase(body.job), status: 'working' };
-  if (body.status === 'needs_confirmation' && typeof body.confirm_url === 'string')
-    return { ...taskBase(body.job, `Waiting for the user to approve at ${body.confirm_url}`), status: 'working' };
-  return undefined;
+  const body = result.structuredContent as { status?: unknown; job?: unknown } | undefined;
+  if (body?.status !== 'pending' || typeof body.job !== 'string' || typeof parseJob(body.job) === 'string')
+    return undefined;
+  return { ...taskBase(body.job), status: 'working' };
 }
 
 /**
@@ -81,10 +88,10 @@ export function createJobTasksExtension(ctx: ToolContext): ServerExtension {
         return task ? { ...task, resultType: 'task' } : result;
       });
 
-      ext.setRequestHandler('tasks/get', { params: taskIdParams }, async ({ taskId }) => ({
-        ...taskFromStatus(taskId, await pollOnce(parseTask(taskId), ctx)),
-        resultType: 'complete',
-      }));
+      ext.setRequestHandler('tasks/get', { params: taskIdParams }, async ({ taskId }) => {
+        const job = parseTask(taskId);
+        return { ...taskFromStatus(taskId, job, await pollOnce(job, ctx)), resultType: 'complete' };
+      });
 
       // Cancellation is eventually consistent: a stop that finds the job already finished is still acknowledged.
       ext.setRequestHandler('tasks/cancel', { params: taskIdParams }, async ({ taskId }) => {
@@ -92,7 +99,10 @@ export function createJobTasksExtension(ctx: ToolContext): ServerExtension {
         try {
           await stopWithBudget(job, ctx);
         } catch (error) {
-          throw new ProtocolError(ProtocolErrorCode.InvalidParams, `Could not cancel the task: ${errorText(error)}`);
+          // A kind's refusal is the caller's to act on; a budget timeout or upstream error is the server's.
+          const code =
+            error instanceof StopRefusedError ? ProtocolErrorCode.InvalidParams : ProtocolErrorCode.InternalError;
+          throw new ProtocolError(code, `Could not cancel the task: ${errorText(error)}`);
         }
         return { resultType: 'complete' };
       });

@@ -119,10 +119,13 @@ stays pending.
 
 `createJobTasksExtension(ctx)` (`src/jobs/tasks.ts`) serves the same jobs through the
 [`io.modelcontextprotocol/tasks`](https://modelcontextprotocol.github.io/ext-tasks/) extension. When a 2026-07-28
-client declares the extension on a `tools/call`, a pending job (or a `needs_confirmation`) comes back as a task whose
-`taskId` is the job string. `tasks/get` polls it once and `tasks/cancel` runs the kind's `stop`. Nothing is stored:
-the task id is the whole state, and every other call returns the tool's usual envelope. A settled job is `completed`
-with the tool's own result (`isError` when the job failed); `failed` is left for protocol errors. The hosted route
+client declares the extension on a `tools/call`, a pending job comes back as a task whose `taskId` is the job
+string. A `needs_confirmation` stays the usual envelope, so the model still sees the `confirm_url` to show the user.
+`tasks/get` polls it once and `tasks/cancel` runs the kind's `stop`. A cancel is acknowledged even when the job had
+already finished; a stop the kind refuses is `-32602`, and a stop that times out or fails upstream is `-32603`.
+Nothing is stored: the task id is the whole state, and every other call returns the tool's usual envelope. A settled
+job is `completed` with the tool's own result and the kind's `links` (`isError` when the job failed); `failed` is
+left for protocol errors. The hosted route
 (`apps/client/pages/api/mcp/index.ts`) installs it for 2026-07-28 requests only.
 
 The `generate` and `chat` toolsets are on by default but listed only to keys holding `ai:generate` or `ai:chat`,

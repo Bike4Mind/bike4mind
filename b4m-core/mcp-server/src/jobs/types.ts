@@ -1,5 +1,6 @@
 import type { z } from 'zod';
 import type { ToolContext } from '../context';
+import type { ResourceLink } from '../results';
 
 export type JobState = 'pending' | 'done' | 'failed' | 'cancelled';
 
@@ -22,7 +23,12 @@ export interface JobKind {
   stop(id: string, ctx: ToolContext, signal: AbortSignal): Promise<boolean>;
   /** Shown with a `cancelled` stop when the cancel is only requested and the work may still finish. */
   stopNote?: string;
+  /** Content links for a `done` result, so a result read later carries what the inline one did. */
+  links?(result: unknown): ResourceLink[];
 }
+
+/** Thrown by `stop` when the kind refuses to stop the job, as opposed to failing to reach the upstream. */
+export class StopRefusedError extends Error {}
 
 // Retryable by definition: request timeout, too early, rate limited, server error.
 export const isTransientStatus = (status: number) =>
