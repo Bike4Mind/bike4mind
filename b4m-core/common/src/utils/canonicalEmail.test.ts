@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { canonicalizeEmail, isRandomLookingTag, plusAddressTagOf, mailboxAliasesOf } from './canonicalEmail';
+import {
+  canonicalizeEmail,
+  isRandomLookingTag,
+  linkMailboxOf,
+  plusAddressTagOf,
+  mailboxAliasesOf,
+} from './canonicalEmail';
 
 describe('canonicalizeEmail', () => {
   it.each([
@@ -48,6 +54,37 @@ describe('canonicalizeEmail', () => {
     'returns null for the unusable address %j',
     input => {
       expect(canonicalizeEmail(input)).toBeNull();
+    }
+  );
+});
+
+describe('linkMailboxOf', () => {
+  it.each([
+    ['alex+one@gmail.com', 'alex@gmail.com'],
+    ['a.l.e.x@gmail.com', 'alex@gmail.com'],
+    ['Alex.Doe+Promo@GoogleMail.com', 'alexdoe@gmail.com'],
+    ['ALEX@GMAIL.COM', 'alex@gmail.com'],
+  ])('folds the Gmail alias %s to %s', (input, expected) => {
+    expect(linkMailboxOf(input)).toBe(expected);
+  });
+
+  it.each([
+    ['First.Last+tag@Example.com', 'first.last@example.com'],
+    ['pat+a+b@example.com', 'pat@example.com'],
+    ['me+news@outlook.com', 'me@outlook.com'],
+    ['me@mac.com', 'me@icloud.com'],
+  ])('drops only the plus tag and case at %s, keeping dots', (input, expected) => {
+    expect(linkMailboxOf(input)).toBe(expected);
+  });
+
+  it('keeps dotted local parts distinct outside Gmail', () => {
+    expect(linkMailboxOf('a.b@example.com')).not.toBe(linkMailboxOf('ab@example.com'));
+  });
+
+  it.each(['', 'no-at-sign', '@example.com', 'x@', '+tag@example.com', '+tag@gmail.com', '...@gmail.com'])(
+    'returns null for the unusable address %j',
+    input => {
+      expect(linkMailboxOf(input)).toBeNull();
     }
   );
 });

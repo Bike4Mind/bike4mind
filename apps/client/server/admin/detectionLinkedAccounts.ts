@@ -24,6 +24,8 @@ export type DetectionLinkDeps = {
   ) => Promise<{ data: ShadowDetectionItem[]; truncated: boolean }>;
   /** The accounts a signupNetworkBurst detection names by IP and window (it stores only the signup that tripped it). */
   findBurstPeers: (detections: ShadowDetectionItem[]) => Promise<ShadowDetectionBurstPeers[]>;
+  /** The other accounts whose email reaches the same inbox as this user's (UserRepository.findSameMailboxPeers). */
+  findSameMailboxPeers: (userId: string) => Promise<{ ids: string[]; truncated: boolean }>;
   findLinkStates: (ids: string[]) => Promise<UserLinkState[]>;
   aiSpendSince: (ownerIds: string[], ownerType: CreditHolderType, since: Date) => Promise<Record<string, number>>;
   countActiveApiKeys: (userIds: string[]) => Promise<Record<string, number>>;
@@ -35,8 +37,10 @@ const isCohortDetector = (detector: string): detector is CohortShadowDetector =>
 
 /**
  * The other accounts that cohort shadow detections (account campaign, signup network burst, signup IP
- * linked to a blocked account) name together with this user, with their spend, balance and live API keys.
- * Read-only: acting on them goes through the admin suspend path, one account at a time.
+ * linked to a blocked account) name together with this user, or whose email reaches the same inbox, with
+ * their spend, balance and live API keys. An account that shares the mailbox carries no email, so the
+ * shared address is never shown. Read-only: acting on them goes through the admin suspend path, one
+ * account at a time.
  */
 export async function findDetectionLinkedAccounts(
   userId: string,
@@ -49,7 +53,10 @@ export async function findDetectionLinkedAccounts(
   const detections = listed.data.flatMap(item =>
     isCohortDetector(item.detector) ? [{ ...item, detector: item.detector }] : []
   );
-  const burstPeers = await deps.findBurstPeers(detections);
+  const [burstPeers, mailboxPeers] = await Promise.all([
+    deps.findBurstPeers(detections),
+    deps.findSameMailboxPeers(userId),
+  ]);
   const namedIdsOf = (detection: ShadowDetectionItem): string[] => [
     ...new Set([
       ...detection.userIds,
@@ -68,7 +75,9 @@ export async function findDetectionLinkedAccounts(
     }
   }
   const peersTruncated = burstPeers.some(peers => peers.truncated);
-  const linkedIds = [...detectionIdsByAccount.keys()];
+  const sameMailbox = new Set(mailboxPeers.ids.filter(id => id !== userId));
+  // Mailbox peers first: the strongest link should survive the account limit.
+  const linkedIds = [...new Set([...sameMailbox, ...detectionIdsByAccount.keys()])];
   const shownIds = linkedIds.slice(0, DETECTION_LINK_ACCOUNT_LIMIT);
 
   const since = new Date(deps.now().getTime() - DETECTION_LINK_SPEND_DAYS * DAY_MS);
@@ -83,7 +92,8 @@ export async function findDetectionLinkedAccounts(
     .map(state => ({
       id: state.id,
       name: state.name,
-      email: state.email,
+      // A mailbox peer's address is an alias of this user's, so it is withheld even when a detection names it.
+      email: detectionIdsByAccount.has(state.id) && !sameMailbox.has(state.id) ? state.email : null,
       signedUpAt: state.createdAt,
       blocked: userService.accountBlockReasons(state).length > 0,
       isBanned: state.isBanned,
@@ -91,6 +101,7 @@ export async function findDetectionLinkedAccounts(
       spent: spend[state.id] ?? 0,
       activeApiKeys: apiKeys[state.id] ?? 0,
       detectionIds: detectionIdsByAccount.get(state.id) ?? [],
+      sameMailbox: sameMailbox.has(state.id),
     }))
     .sort((a, b) => b.spent - a.spent || a.id.localeCompare(b.id));
 
@@ -104,6 +115,6 @@ export async function findDetectionLinkedAccounts(
       accountCount: accountCountByDetection.get(detection.id) ?? detection.userIds.length,
     })),
     accounts,
-    truncated: listed.truncated || peersTruncated || linkedIds.length > shownIds.length,
+    truncated: listed.truncated || peersTruncated || mailboxPeers.truncated || linkedIds.length > shownIds.length,
   };
 }

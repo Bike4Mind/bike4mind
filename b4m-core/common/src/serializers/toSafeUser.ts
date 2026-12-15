@@ -61,6 +61,8 @@ export const USER_SECRET_FIELDS = [
   // Automated holds carry the abuse evidence in `reason`; the user sees the accountState message instead.
   'interventionHolds',
   'freeCreditClaimEmail',
+  // Links accounts on one inbox for abuse review; the hash of an address is still the address.
+  'mailboxKey',
   'freeQuestStartId',
   'grantPackageId',
   'signupGrantAssessment',
