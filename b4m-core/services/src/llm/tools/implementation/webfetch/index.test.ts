@@ -480,7 +480,7 @@ describe('firecrawlFetch scrape failure reported by Firecrawl with a SCRAPE_* co
   });
 
   it('matches on the code, not the message text', async () => {
-    scrapeUrl.mockRejectedValueOnce(new SdkError('something unrelated', 200, 'SCRAPE_TIMEOUT'));
+    scrapeUrl.mockRejectedValueOnce(new SdkError('something unrelated', 200, 'SCRAPE_ALL_ENGINES_FAILED'));
 
     const error = await firecrawlFetch(adapters, 'https://example.com/page').catch((e: unknown) => e);
 
@@ -507,6 +507,30 @@ describe('firecrawlFetch scrape failure reported by Firecrawl with a SCRAPE_* co
     expect(result).toContain('The page could not be reached');
     expect(context.logger.warn).toHaveBeenCalledTimes(1);
     expect(context.logger.error).not.toHaveBeenCalled();
+  });
+});
+
+describe('web_fetch Firecrawl scrape timeout', () => {
+  it('tells the agent the page timed out, not that the site is down or blocks bots', async () => {
+    scrapeUrl.mockRejectedValueOnce(new SdkError('Scrape timed out', 408, 'SCRAPE_TIMEOUT'));
+    const context = makeContext(vi.fn(async () => {}));
+
+    const result = (await webFetchTool
+      .implementation(context, {})
+      .toolFn({ url: 'https://example.com/page' })) as string;
+
+    expect(result).toContain('timed out before loading');
+    expect(result).not.toContain('could not be reached');
+    expect(result).not.toContain('block automated access');
+  });
+
+  it('firecrawlFetch rethrows the timeout unchanged instead of as an unreachable-target error', async () => {
+    const timeout = new SdkError('Scrape timed out', 408, 'SCRAPE_TIMEOUT');
+    scrapeUrl.mockRejectedValueOnce(timeout);
+
+    const error = await firecrawlFetch(adapters, 'https://example.com/page').catch((e: unknown) => e);
+
+    expect(error).toBe(timeout);
   });
 });
 
