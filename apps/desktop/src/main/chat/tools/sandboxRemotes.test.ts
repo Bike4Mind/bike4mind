@@ -244,6 +244,29 @@ describe('git remote names resolved for the proxy route', () => {
     }
   });
 
+  it('leaves a later remote unresolved after an earlier git part whose words bash may expand', async () => {
+    const resolvedCounts: number[] = [];
+    for (const command of [
+      'git stash {branch,other2} && git fetch',
+      'git stash b[r]anch other2; git pull',
+      'git {checkout,x} other2 && git fetch',
+      'git status "$X" && git fetch',
+    ]) {
+      const scan = await scanShell(command, app(), [root]);
+      if (!scan) throw new Error('scan failed');
+      resolvedCounts.push((await gitRemoteUrlsFor(scan, ALLOWED)).size);
+    }
+    expect(resolvedCounts).toEqual([0, 0, 0, 0]);
+  });
+
+  it('still resolves a remote after an earlier plain read-only git part', async () => {
+    for (const command of ['git status && git fetch origin', 'git log --oneline -5 && git fetch origin']) {
+      const scan = await scanShell(command, app(), [root]);
+      if (!scan) throw new Error('scan failed');
+      expect((await gitRemoteUrlsFor(scan, ALLOWED)).size, command).toBe(1);
+    }
+  });
+
   it('treats git stash branch as a branch change', async () => {
     expect((await classify('git stash list && git fetch', app())).need).toBe('proxyable');
     expect((await classify('git stash branch other2 && git fetch', app())).need).toBe('not-proxyable');

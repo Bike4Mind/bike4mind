@@ -1,6 +1,6 @@
 import { readGitRemoteUrls, urlOnAllowlist, type GitRemoteUrlReader } from './sandboxHosts';
 import type { AllowedHost } from './sandboxProxy';
-import { namedGitRemote, programOf, subcommandOf, type GitRemoteUrls } from './sandboxRouting';
+import { namedGitRemote, PLAIN_GIT_WORD, programOf, subcommandOf, type GitRemoteUrls } from './sandboxRouting';
 import { wordValue, type ShellCommand, type ShellScan } from './shellScan';
 
 /**
@@ -49,7 +49,11 @@ export async function gitRemoteUrlsFor(
       if (urls && urls.every(url => urlOnAllowlist(allowlist, url))) resolved.set(entry, urls);
     }
     if (parsed.program === 'git') {
-      const inert = INERT_GIT.has(sub) && !(sub === 'stash' && parsed.args.some(arg => wordValue(arg) === 'branch'));
+      // Words bash may expand (braces, globs, quotes) can run a different subcommand than the one compared.
+      const inert =
+        INERT_GIT.has(sub) &&
+        parsed.args.every(arg => PLAIN_GIT_WORD.test(arg)) &&
+        !(sub === 'stash' && parsed.args.some(arg => wordValue(arg) === 'branch'));
       if (!inert) remoteMayChange = branchMayChange = true;
     } else if (!INERT_PROGRAMS.has(parsed.program)) {
       remoteMayChange = branchMayChange = true;

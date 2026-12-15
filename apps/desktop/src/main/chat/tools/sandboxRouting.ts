@@ -312,7 +312,7 @@ const GIT_FLAG_ONLY_OPTIONS = new Set([
 ]);
 const GIT_REMOTE_NAME_COMMANDS = new Set(['fetch', 'pull', 'ls-remote']);
 /** Characters that bash passes through unchanged; a word with any other may expand to something else. */
-const PLAIN_GIT_WORD = /^[A-Za-z0-9_.:/+@=^-]*$/;
+export const PLAIN_GIT_WORD = /^[A-Za-z0-9_.:/+@=^-]*$/;
 const GIT_REMOTE_NAME = /^[A-Za-z0-9_][\w.-]*$/;
 
 /**
