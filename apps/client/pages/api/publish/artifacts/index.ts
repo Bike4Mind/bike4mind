@@ -1,11 +1,6 @@
 import { ApiKeyScope } from '@bike4mind/common';
 import { baseApi } from '@server/middlewares/baseApi';
 import { listPublishedPages } from '@server/services/publish/listPublishedPages';
-import {
-  isManagePublishedPageError,
-  toLegacyErrorBody,
-  unpublishArtifactPages,
-} from '@server/services/publish/managePublishedPages';
 import { publicationCredential } from '@server/publish/publicationCredential';
 
 /**
@@ -90,8 +85,10 @@ const handler = baseApi({
     if (!sourceArtifactId) {
       return res.status(400).json({ error: 'sourceArtifactId is required' });
     }
+    // Loaded on DELETE only: it reaches the database root barrel, which the list GET must not load.
+    const managePages = await import('@server/services/publish/managePublishedPages');
     try {
-      const unpublished = await unpublishArtifactPages({
+      const unpublished = await managePages.unpublishArtifactPages({
         user: req.user,
         logger: req.logger,
         artifactId: sourceArtifactId,
@@ -99,7 +96,9 @@ const handler = baseApi({
       });
       return res.status(200).json({ unpublished });
     } catch (error) {
-      if (isManagePublishedPageError(error)) return res.status(error.statusCode).json(toLegacyErrorBody(error));
+      if (managePages.isManagePublishedPageError(error)) {
+        return res.status(error.statusCode).json(managePages.toLegacyErrorBody(error));
+      }
       throw error;
     }
   });
