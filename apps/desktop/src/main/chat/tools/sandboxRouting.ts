@@ -2,7 +2,7 @@ import { homedir, tmpdir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
 import { wslLocation } from '../../wsl/wslPath';
 import { isWithin } from './paths';
-import { sandboxAvailable } from './sandbox';
+import { protectedPlacesCreatable, sandboxAvailable } from './sandbox';
 import type { SandboxDenial } from './sandboxDenials';
 import {
   placeSpellings,
@@ -860,7 +860,8 @@ export function agentCliOnly(scan: ShellScan, script: string): boolean {
 
 /**
  * Whether a call run under `plan` is contained whatever it runs: a sandbox profile limits what it can write. `full`
- * and `guard` count; `guard` denies every protected place in the shell check's table. A call that may write through
+ * and `guard` count where the profile denies every protected place in the shell check's table by name (Seatbelt); on
+ * Linux they do not, because bubblewrap cannot cover a place that is missing at launch. A call that may write through
  * what the scan did not read (shellScan.ts `scanWritesUnread`) asks in every mode when this is false (shellTools.ts
  * `unread-write`).
  */
@@ -868,7 +869,7 @@ export function containsUnreadWrites(plan: SandboxPlan): boolean {
   switch (plan) {
     case 'full':
     case 'guard':
-      return true;
+      return !protectedPlacesCreatable();
     // Left out on purpose: it leaves the agent CLIs' memory and config writable and is chosen only for a fully read
     // call (`agentCliOnly`); were an unread call ever given it, this keeps that call asking.
     case 'guard-engine':
