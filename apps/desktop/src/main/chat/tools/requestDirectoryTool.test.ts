@@ -75,6 +75,57 @@ describe('inspectDirectoryRequest', () => {
     await expect(inspect(wanted, { roots: [home] })).resolves.toEqual({ kind: 'inside', path: wanted });
   });
 
+  describe('a folder inside a read-only root (an installed skill folder or a link target)', () => {
+    const inspectRead = (path: string, readOnlyRoots: string[], extra: Record<string, unknown> = {}) =>
+      inspectDirectoryRequest(
+        { path, reason: 'Read the skill.', ...extra },
+        { roots: [], declined: [], home, protectedPaths: [], readOnlyRoots }
+      );
+
+    it('is readable at once, without a card, for the folder and anything beneath it', async () => {
+      await mkdir(join(wanted, 'nested'));
+      await expect(inspectRead(wanted, [wanted])).resolves.toEqual({ kind: 'readable', path: wanted });
+      await expect(inspectRead(join(wanted, 'nested'), [wanted])).resolves.toEqual({
+        kind: 'readable',
+        path: join(wanted, 'nested'),
+      });
+    });
+
+    it('compares real paths, so a skill folder linked elsewhere matches either spelling', async () => {
+      const store = join(base, 'store', 'skill');
+      await mkdir(store, { recursive: true });
+      const linked = join(home, 'linked-skill');
+      await symlink(store, linked);
+      await expect(inspectRead(linked, [store])).resolves.toEqual({ kind: 'readable', path: store });
+      await expect(inspectRead(store, [linked])).resolves.toEqual({ kind: 'readable', path: store });
+    });
+
+    it('still asks when the model says it needs to write there', async () => {
+      await expect(inspectRead(wanted, [wanted], { write: true })).resolves.toEqual({
+        kind: 'ask',
+        path: wanted,
+        reason: 'Read the skill.',
+      });
+    });
+
+    it('does not widen to the folder holding a read-only root or a linked file', async () => {
+      const skillFile = join(wanted, 'SKILL.md');
+      await writeFile(skillFile, 'x');
+      await mkdir(join(wanted, 'skill'));
+      await expect(inspectRead(wanted, [join(wanted, 'skill')])).resolves.toMatchObject({ kind: 'ask' });
+      await expect(inspectRead(wanted, [skillFile])).resolves.toMatchObject({ kind: 'ask' });
+    });
+
+    it('leaves a folder already shared as already shared', async () => {
+      await expect(
+        inspectDirectoryRequest(
+          { path: wanted, reason: 'r' },
+          { roots: [home], declined: [], home, readOnlyRoots: [wanted] }
+        )
+      ).resolves.toEqual({ kind: 'inside', path: wanted });
+    });
+  });
+
   it('refuses a folder declined earlier in the turn, and anything beneath it', async () => {
     await mkdir(join(wanted, 'deeper'));
     const result = await inspect(join(wanted, 'deeper'), { declined: [wanted] });
@@ -173,6 +224,15 @@ describe('requestDirectory.run', () => {
     await expect(
       requestDirectory.run({ path: '/x', reason: 'r' }, { roots: [], signal: new AbortController().signal })
     ).rejects.toThrow(/could not be asked/);
+  });
+
+  it('tells the model a read-only folder is readable but not writable', async () => {
+    const text = await requestDirectory.run(
+      { path: '/skills/review', reason: 'r', outcome: { status: 'readable' } },
+      { roots: [], signal: new AbortController().signal }
+    );
+    expect(text).toMatch(/can already READ/);
+    expect(text).toMatch(/write: true/);
   });
 
   it('reports a decline as a refusal the model must not retry this turn', async () => {

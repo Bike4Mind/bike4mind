@@ -41,6 +41,8 @@ export type DirectoryInspection =
   | { kind: 'refused'; message: string }
   /** Already inside a root; nothing to ask. */
   | { kind: 'inside'; path: string }
+  /** Inside a read-only root (an installed skill folder or a link target): readable now, never writable. */
+  | { kind: 'readable'; path: string }
   | (DirectoryShare & { reason: string });
 
 /** A folder that may be shared once the user says so, by its real path. */
@@ -60,6 +62,11 @@ export interface DirectoryInspectionContext {
   declined: readonly string[];
   /** Injected so tests do not depend on the machine's own home folder. */
   home?: string;
+  /**
+   * Folders the session reads without asking and never writes (ToolContext.readOnlyRoots). Only the
+   * model's request consults them, and only for a read; `/add-dir` and the chip share them as usual.
+   */
+  readOnlyRoots?: readonly string[];
 }
 
 /**
@@ -86,7 +93,17 @@ export async function inspectDirectoryRequest(
     return { kind: 'refused', message: `Keep "reason" to ${MAX_REASON_CHARS} characters or fewer.` };
   }
   const inspection = await inspectDirectory(requested, context);
-  return inspection.kind === 'ask' ? { ...inspection, reason } : inspection;
+  if (inspection.kind !== 'ask') return inspection;
+  if (input.write !== true && (await isWithinReadOnlyRoot(inspection.path, context.readOnlyRoots ?? []))) {
+    return { kind: 'readable', path: inspection.path };
+  }
+  return { ...inspection, reason };
+}
+
+/** Whether a real path lies inside a read-only root, compared by real path so a link spelling matches either way. */
+async function isWithinReadOnlyRoot(real: string, readOnlyRoots: readonly string[]): Promise<boolean> {
+  const realRoots = await Promise.all(readOnlyRoots.map(root => realpath(root).catch(() => null)));
+  return realRoots.some(root => root !== null && isWithin(root, real));
 }
 
 /**
@@ -186,8 +203,9 @@ export const requestDirectory: ToolDefinition = {
       'instead of telling the user you have no access or asking them to share it themselves.',
       'Ask for the narrowest folder that holds what you need: the project or the specific',
       'directory, never the home folder or a system folder unless the task truly needs it. A',
-      'folder already shared returns at once. If the user declines, do not ask for it again in',
-      'this turn: continue without it or explain what you needed it for.',
+      'folder already shared returns at once, and so does a folder you can already read, such as',
+      "an installed skill's folder, unless you set write. If the user declines, do not ask for it",
+      'again in this turn: continue without it or explain what you needed it for.',
     ].join('\n'),
     parameters: {
       type: 'object',
@@ -200,6 +218,11 @@ export const requestDirectory: ToolDefinition = {
           type: 'string',
           description: 'One sentence the user reads on the card: what you need from this folder and why.',
         },
+        write: {
+          type: 'boolean',
+          description:
+            'Set true only when you must change files in the folder. A folder you can already read returns at once without it.',
+        },
       },
       required: ['path', 'reason'],
     },
@@ -211,6 +234,13 @@ export const requestDirectory: ToolDefinition = {
     if (!outcome) throw new Error('The user could not be asked in this context; the folder was not shared.');
     if (outcome.status === 'already') {
       return `${path} is already shared with you in this conversation. Use your file tools on it directly.`;
+    }
+    if (outcome.status === 'readable') {
+      return (
+        `You can already READ ${path} (an installed skill folder or a place one links to): use your file ` +
+        'tools on it directly. It is not writable; if you must change files there, call request_directory ' +
+        'again with write: true.'
+      );
     }
     if (outcome.status === 'granted') return grantedResultText(path, outcome.linked);
     if (outcome.status === 'declined') {
