@@ -203,7 +203,7 @@ describe('bubblewrapArgs', () => {
 
       const args = bubblewrapArgs(plan({ base: 'writable', isolated: false, readOnly: [settings] }));
 
-      expect(args.slice(0, 4)).toEqual(['--die-with-parent', '--bind', '/', '/']);
+      expect(args.slice(0, 4)).toEqual(['--die-with-parent', '--dev-bind', '/', '/']);
       expect(args).not.toContain('--unshare-net');
       expect(args).not.toContain('--tmpfs');
       expect(at(args, '--ro-bind', settings, settings)).toBeGreaterThan(-1);
