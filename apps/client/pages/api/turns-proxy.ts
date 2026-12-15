@@ -3,11 +3,12 @@ import type { NextApiRequest, NextApiResponse } from 'next';
 import { chatCompletionBaseUrl } from '@server/utils/chatCompletionBaseUrl';
 
 /**
- * POST /api/v1/turns - same-origin passthrough to the ChatCompletion service's turns route, for
+ * POST /api/turns-proxy (served as /api/v1/turns by a next.config rewrite) - same-origin passthrough to the ChatCompletion service's turns route, for
  * deployments where that service is on another origin (local dev, self-host). Hosted never reaches
  * this: CloudFront routes /api/v1/turns to the service before the app. The service authenticates and
  * authorizes the caller; this hop only forwards the request and streams the SSE reply back unbuffered.
  *
+ * Lives outside pages/api/v1 because that tree is contract-only (scripts/check-contract-gate.sh).
  * The target is fixed (chatCompletionBaseUrl + the turns path), never derived from the request.
  */
 export const config = { api: { bodyParser: false, responseLimit: false } };
