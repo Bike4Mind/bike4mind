@@ -10544,7 +10544,13 @@ export class ChatService {
 
     // Only what main derived from the call is saved; the renderer only said yes to it.
     let rememberedLaunch: RememberedLaunch | undefined;
-    if (answer.settledBy === 'user' && answer.decision === 'once' && answer.rememberLaunch && prompt.launch) {
+    if (
+      answer.settledBy === 'user' &&
+      answer.decision === 'once' &&
+      answer.rememberLaunch &&
+      prompt.launch &&
+      launchRememberable
+    ) {
       const launch = prompt.launch;
       const saved = await this.deps.permissions?.rememberLaunch?.(launch).then(
         () => true,
