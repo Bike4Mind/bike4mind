@@ -18,6 +18,7 @@ import {
   Tool,
   RegistrationInvite,
   PackageInviterAssignment,
+  Invite,
   FabFile,
   Agent,
   Project,
@@ -259,6 +260,8 @@ const handler = baseApi({ auth: false }).delete(
         })
       ),
 
+      deleteFrom('shareInvites', Invite.collection.deleteMany({ inviterId: { $in: userIdStrings } })),
+
       deleteFrom(
         'packageInviterAssignments',
         PackageInviterAssignment.collection.deleteMany({
@@ -328,6 +331,7 @@ const handler = baseApi({ auth: false }).delete(
         quests: counts.quests || 0,
         artifacts: counts.artifacts || 0,
         registrationInvites: counts.registrationInvites || 0,
+        shareInvites: counts.shareInvites || 0,
         dataLakes: counts.dataLakes || 0,
         publishedArtifacts: counts.publishedArtifacts || 0,
         totalDeleted,
