@@ -224,9 +224,10 @@ function claudeFolderRules(): string[] {
   const claude = caselessRegexLiteral(CLAUDE_FOLDER_NAME);
   return [
     `(deny file-write* (regex #"/${claude}/${caselessRegexLiteral(projectSettingsNamePrefix())}[^/]*$"))`,
-    // A `.claude` symlink, or a project config folder renamed away and back, would carry settings past the
-    // regex above, which only ever sees the resolved path.
-    `(deny file-write-create (require-all (regex #"/${claude}$") (vnode-type SYMLINK)))`,
+    // Nothing may create a `.claude` entry (mkdir, rename or move, link, symlink, copy): a folder built under
+    // another name and moved into place, or a symlink, would carry settings past the regex above, which only
+    // ever sees the resolved path. A rename is checked as a create on its destination name.
+    `(deny file-write-create (regex #"/${claude}$"))`,
     `(deny file-write-unlink (regex #"/${claude}$"))`,
   ];
 }

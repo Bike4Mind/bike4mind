@@ -1,7 +1,10 @@
 import type { Arm, Temperature } from './runner';
+import { z } from 'zod';
 import {
   ORCHESTRATION_SUITE_V1,
   ORCHESTRATION_TASK_TYPES,
+  markIncompleteRun,
+  orchestrationResultSchema,
   WORKER_DISPATCH_PREFIX,
   type OrchestrationAttempt,
   type OrchestrationResult,
@@ -265,27 +268,87 @@ function gates(results: readonly OrchestrationResult[]) {
     return ofArm.length ? summarize(ofArm) : null;
   };
   const [a, b, c] = ARMS.map(arm);
+  const aCells = taskCells(gated, 'A');
   const bCells = taskCells(gated, 'B');
   const cCells = taskCells(gated, 'C');
+  const cellsByArm = { A: aCells, B: bCells, C: cCells };
+  const incompleteArms = new Set(
+    gated
+      .filter(
+        ({ run, attempts }) =>
+          run.incomplete ||
+          attempts.some(attempt => !cellsByArm[run.arm].has(pairKey(attempt.task, run.temperature, run.repeat)))
+      )
+      .map(result => result.run.arm)
+  );
+  const comparable = (left: Arm, right: Arm) =>
+    !incompleteArms.has(left) &&
+    !incompleteArms.has(right) &&
+    cellsByArm[left].size > 0 &&
+    cellsByArm[left].size === cellsByArm[right].size &&
+    [...cellsByArm[left].keys()].every(key => cellsByArm[right].has(key));
+  const canCompareB = b !== null && c !== null && comparable('C', 'B');
   const shared = [...cCells.keys()].filter(key => bCells.has(key));
   const newFailures = shared.filter(key => bCells.get(key)!.accepted && !cCells.get(key)!.accepted);
-  const vsB = reduction(c?.costPerAcceptedUsd ?? null, b?.costPerAcceptedUsd ?? null);
+  const vsB = canCompareB ? reduction(c?.costPerAcceptedUsd ?? null, b?.costPerAcceptedUsd ?? null) : null;
   return {
-    acceptedAtLeastB: shared.length
-      ? shared.filter(key => cCells.get(key)!.accepted).length >= shared.filter(key => bCells.get(key)!.accepted).length
-      : null,
-    noNewFailuresVsB: shared.length ? newFailures.length === 0 : null,
+    acceptedAtLeastB: canCompareB ? c.accepted >= b.accepted : null,
+    noNewFailuresVsB: canCompareB ? newFailures.length === 0 : null,
     newFailuresVsB: newFailures,
     excludedForHarnessLimit: [...limited].sort(),
     costPerAcceptedReductionVsB: vsB,
     costPerAcceptedReductionVsBPasses: vsB === null ? null : vsB >= COST_REDUCTION_GATE - EPSILON,
-    costPerAcceptedReductionVsA: reduction(c?.costPerAcceptedUsd ?? null, a?.costPerAcceptedUsd ?? null),
-    note: 'Small samples do not establish equivalence; a passing gate is evidence, not proof.',
+    costPerAcceptedReductionVsA: comparable('C', 'A')
+      ? reduction(c?.costPerAcceptedUsd ?? null, a?.costPerAcceptedUsd ?? null)
+      : null,
+    note: 'Gates require complete arms with matching scored cells. A passing gate is evidence, not proof.',
   };
+}
+
+/**
+ * Results pair only when they ran the same task suite on the same models, and each arm/temperature/repeat
+ * cell comes from one run; anything else would pair attempts that are not comparable.
+ */
+function assertComparable(results: readonly OrchestrationResult[]): void {
+  const distinct = (values: Array<string | undefined>) => new Set(values.filter(value => value !== undefined));
+  if (distinct(results.map(result => result.run.suiteRevision)).size > 1)
+    throw new Error('The results ran different task suites and cannot be paired.');
+  for (const role of ['parent', 'implementation'] as const)
+    if (distinct(results.map(result => result.models.find(model => model.role === role)?.id)).size > 1)
+      throw new Error(`The results used different ${role} models and cannot be paired.`);
+  const keys = results.map(result => `${result.run.arm}/${result.run.temperature}/${result.run.repeat}`);
+  if (new Set(keys).size !== keys.length) throw new Error('Two results cover the same arm, temperature and repeat.');
+}
+
+const savedRunSchema = z.object({
+  kind: z.literal('desktop-orchestration-evaluation-v1'),
+  status: z.string(),
+  suiteRevision: z.string(),
+  config: z.object({
+    orchestration: z.object({ premiumModelId: z.string(), workerModelId: z.string() }).passthrough(),
+  }),
+  results: z.array(orchestrationResultSchema),
+});
+
+/**
+ * Merges saved results files (one per arm run) into one result list for buildOrchestrationReport.
+ * The configured worker model is compared too, since arm B's results never name it.
+ */
+export function combineOrchestrationRuns(runs: readonly unknown[]) {
+  const parsed = runs.map(run => savedRunSchema.parse(run));
+  if (new Set(parsed.map(run => run.suiteRevision)).size > 1)
+    throw new Error('The runs used different task suites and cannot be paired.');
+  for (const field of ['premiumModelId', 'workerModelId'] as const)
+    if (new Set(parsed.map(run => run.config.orchestration[field])).size > 1)
+      throw new Error(`The runs used different ${field} values and cannot be paired.`);
+  const results = parsed.flatMap(run => (run.status === 'complete' ? run.results : markIncompleteRun(run.results)));
+  assertComparable(results);
+  return { results, statuses: parsed.map(run => run.status) };
 }
 
 /** Pure: everything is recomputed from `results`, which the report embeds as `raw`. */
 export function buildOrchestrationReport(results: readonly OrchestrationResult[], meta: ReportMeta | null = null) {
+  assertComparable(results);
   const cells = ARMS.flatMap(arm =>
     (['cold', 'warm'] as const).flatMap(temperature => {
       const matching = results.filter(r => r.run.arm === arm && r.run.temperature === temperature);

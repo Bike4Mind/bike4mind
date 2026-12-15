@@ -139,6 +139,22 @@ describe('ConfirmAgentActionPage', () => {
     expect(screen.getByTestId('confirm-agent-action-audience').textContent).toBe('Team');
   });
 
+  it('explains a notebook delete as irreversible, naming the notebook and showing no audience', () => {
+    m.query = {
+      isPending: false,
+      isError: false,
+      data: action({ operation: 'deleteSession', public_id: null, summary: { title: 'Plans', to: 'private' } }),
+    };
+    renderPage();
+    expect(screen.getByTestId('confirm-agent-action-title').textContent).toBe('Plans');
+    expect(screen.getByText('Notebook')).toBeTruthy();
+    expect(screen.getByTestId('confirm-agent-action-operation').textContent).toBe(
+      'Delete the notebook, with the files you uploaded to it'
+    );
+    expect(screen.queryByTestId('confirm-agent-action-audience')).toBeNull();
+    expect(screen.getByText(/Deleting a notebook always needs your approval, and it cannot be undone/)).toBeTruthy();
+  });
+
   it('shows no arrow when the audience does not change', () => {
     m.query = {
       isPending: false,

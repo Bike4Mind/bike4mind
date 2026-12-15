@@ -27,6 +27,12 @@ A new MCP key holds `me:read`, `notebooks:read`, `files:read`, `datalake:read` a
 - **Also use AI generation (images, video, music and audio; uses credits)** (`ai:generate`), for `generate_image`.
 - **Also read and update your skills, and submit new Skill Market versions** (`skills:write`), for the four skill tools.
 - **Also call your functions** and **Also author your functions** (`functions:invoke`, `functions:author`), where callable functions are enabled for your organization.
+- **Also create, rename, clone, share and delete your notebooks (one at a time, each delete waiting for your approval; a connector cannot delete notebooks), and create, edit and delete your artifacts** (`notebooks:write`).
+- **Also upload, change and delete files in your library** (`files:write`).
+- **Also read your projects, with their members and invites** (`projects:read`), and **Also create, change, share and delete your projects** (`projects:write`).
+- **Also create, change and delete data lakes you can edit and their files, connect and sync GitHub repos and Google Drive folders into them, and manage their research** (`datalake:write`).
+
+Sharing with these scopes, such as an invite or an artifact's visibility, is limited by the exposure ceiling.
 
 The key expires: the default lifetime is 180 days.
 
@@ -195,7 +201,23 @@ https://app.bike4mind.com/mcp?toolsets=about,account,live_artifacts
 | `notebooks`      | `search_notebooks`, `read_notebook`, `list_artifacts`, `get_artifact` |
 | `skills`         | `list_skills`, `get_skill`, `update_skill`, `submit_skill_version`    |
 
-Separate ids with commas or spaces. `default` enables the default set and `all` enables every toolset. The default set is all nine toolsets. `generate`, `chat` and `skills` are in it, but a key lists their tools only when it holds `ai:generate`, `ai:chat` or `skills:write`. A request without a key lists every tool. An unknown id answers `400` and names the valid ids.
+Separate ids with commas or spaces. `default` enables the default set and `all` enables every toolset. The default set is the nine toolsets above; the seven opt-in toolsets below are never in it. `generate`, `chat` and `skills` are in it, but a key lists their tools only when it holds `ai:generate`, `ai:chat` or `skills:write`. A request without a key lists every tool. An unknown id answers `400` and names the valid ids.
+
+### Opt-in toolsets
+
+These toolsets are never in the default set. Name them, or use `all`, to enable them, for example `?toolsets=default,files,projects`. Each tool is still listed only when your key holds its scope. `whoami` lists the opt-in toolsets your connection has not enabled under `available_toolsets`.
+
+| Toolset           | Contains                                                                                                                                                                                                                                                        | Scope                                             |
+| ----------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------- |
+| `create`          | `edit_image`, `text_to_speech`, `generate_sound_effect`. These spend credits.                                                                                                                                                                                   | `ai:generate`                                     |
+| `artifacts_write` | `create_artifact`, `update_artifact`                                                                                                                                                                                                                            | `notebooks:write`                                 |
+| `notebook_admin`  | `get_notebook`, `create_notebook`, `rename_notebook`, `clone_notebook`, `delete_notebook` (MCP key: asks the owner first; connector: refused) | `notebooks:read` for `get_notebook`; `notebooks:write` for the rest |
+| `files`           | `list_files`, `get_file`, `read_file`, `upload_file` | `files:read`; `files:write` to upload |
+| `projects`        | `list_projects`, `get_project`, `create_project`                                                                                                                                                                                                                | `projects:read`; `projects:write` to create       |
+| `functions`       | `list_functions`, `get_function`, `call_function`                                                                                                                                                                                                               | `functions:invoke`                                |
+| `research`        | `list_research_configs`, `create_research_config`, `update_research_config`, `move_research_site`, `delete_research_config`, `run_research`, `get_research_run`, `list_research_runs`, `list_research_proposals`, `decide_research_proposal`, `get_lake_config_history`, `undo_lake_change`. Runs spend credits. | `datalake:read`, `datalake:write` or `datalake:query` to read; `datalake:write` to change or run |
+
+`upload_file` returns a presigned URL: your client uploads the bytes to it directly. `get_file` returns a short-lived download URL the same way. `read_file` fetches a text file (plain text, markdown, CSV, JSON, XML, YAML, source code) for you and returns up to its first 256 KB as text, with `truncated` set when the file is longer. `get_notebook` returns a notebook's details without its turns; `read_notebook` reads the turns. `delete_notebook` never deletes on its own: from an MCP key it returns `needs_confirmation` with a `confirm_url` where you approve the delete, and `wait_for_job` reports the outcome; a connector cannot delete notebooks. `call_function` and `run_research` wait up to `wait_seconds`, then return a job for `wait_for_job`. `stop_job` cancels a function call; a research run cannot be stopped and ends at its own spend ceiling.
 
 ## Scopes
 
@@ -206,8 +228,9 @@ A tool is listed only when your key holds the scope it needs. The `about`, `acco
 - `datalake:read` for `list_lakes`, and `datalake:query` for `search_lakes`.
 - `ai:generate` for `generate_image`, and `ai:chat` for `send_message`.
 - `skills:write` for the four skill tools.
+- For the opt-in toolsets, the scopes in the table under [Opt-in toolsets](#opt-in-toolsets).
 
-An MCP key can hold only these scopes: `me:read`, `notebooks:read`, `files:read`, `datalake:read`, `datalake:query`, `artifacts:publish`, `functions:invoke`, `functions:author`, `ai:chat`, `ai:generate` and `skills:write`. Beyond the scopes a new key starts with, each is held only when you tick it, as listed in [Before you connect](#before-you-connect). It never holds an admin scope or the ability to manage API keys.
+An MCP key can hold only these scopes: `me:read`, `notebooks:read`, `files:read`, `datalake:read`, `datalake:query`, `artifacts:publish`, `functions:invoke`, `functions:author`, `ai:chat`, `ai:generate`, `skills:write`, `notebooks:write`, `files:write`, `projects:read`, `projects:write` and `datalake:write`. Beyond the scopes a new key starts with, each is held only when you tick it, as listed in [Before you connect](#before-you-connect). It never holds an admin scope or the ability to manage API keys.
 
 ## Exposure ceiling and confirmation
 
@@ -226,7 +249,9 @@ A tool never decides exposure itself. When a client asks for a page to be visibl
 3. You approve or decline. An approved action runs as your key.
 4. The client calls `wait_for_job` with the job id to read the outcome. It calls `stop_job` to withdraw a confirmation you no longer want.
 
-`unpublish_live_artifact` always asks for confirmation, whatever the ceiling.
+`unpublish_live_artifact` always asks for confirmation, whatever the ceiling, and so does `delete_notebook` from an MCP key: the page then shows which notebook would be deleted. A key with a ceiling deletes notebooks only one at a time this way; it cannot delete several at once or all of them. A connector cannot delete notebooks at all.
+
+Inviting people to a notebook or project, and sharing an artifact, are refused rather than held when they reach past the ceiling: the call answers `403` with `errorCode: exposure_ceiling_exceeded`, and nothing changes.
 
 ### Skills and the Skill Market
 
@@ -244,7 +269,7 @@ A key with a ceiling never withdraws a listing, or deletes a skill that has one:
 ## Jobs and limits
 
 - `wait_for_job` waits up to `max_wait_seconds` and returns each job as `pending`, `done`, `failed` or `cancelled`. A job still running comes back as `pending`: call again with the same ids to keep waiting. The server caps one wait at 25 seconds.
-- A job id names its kind: `confirmation:<id>` for a held action, `image_job:<id>` from `generate_image`, and `chat_reply:<id>` from `send_message`.
+- A job id names its kind: `confirmation:<id>` for a held action, `image_job:<id>` from `generate_image` or `edit_image`, `chat_reply:<id>` from `send_message`, `function_call:<id>` from `call_function`, and `research_run:<id>` from `run_research`.
 - A request body can be at most 6 MiB.
 - A key can have at most four tool calls in flight at once.
 - Requests without a key are limited to 120 per minute for each client IP address.

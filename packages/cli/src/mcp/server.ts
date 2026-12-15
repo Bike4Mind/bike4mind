@@ -1,5 +1,6 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import {
+  ALL_TOOLS,
   ALWAYS_ON_TOOLSETS,
   DEFAULT_TOOLSETS,
   WAIT_BUDGET_SECONDS,
@@ -16,7 +17,7 @@ import {
   type ToolsetId,
 } from '@bike4mind/mcp-server';
 import { B4mApiClient } from './b4mApiClient.js';
-import { registerTools, restrictToolsToKeyScopes } from './tools.js';
+import { registerTools, restrictToolsToKeyScopes, TOOL_NAMES } from './tools.js';
 import { discoverManifestTools, registerManifestEntries } from './manifestTools.js';
 import { registerSolverTools } from './solverTools.js';
 import { localModelToolsDeps, registerModelTools, type ModelToolsDeps } from './modelTools.js';
@@ -51,6 +52,7 @@ export interface Surface {
 }
 
 const CALLER_TIMEOUT_MS = 5 * 1000;
+const CLI_TOOL_NAMES = new Set(TOOL_NAMES);
 
 /** The caller, or undefined after `timeoutMs` (ms) or on any failure. */
 export async function readCallerWithin(
@@ -127,8 +129,13 @@ export function buildMcpServer(
     { capabilities: { tools: {}, resources: {}, prompts: {} } }
   );
 
-  registerBike4MindTools(server, surface.ctx);
-  if (!surface.readOnly && surface.cliTools) registerTools(server, client);
+  const includeCliTools = !surface.readOnly && surface.cliTools;
+  // Keep legacy argument shapes when the legacy CLI and shared opt-in toolsets are both enabled.
+  const packageTools = includeCliTools
+    ? ALL_TOOLS.filter(tool => DEFAULT_TOOLSETS.includes(tool.toolset) || !CLI_TOOL_NAMES.has(tool.name))
+    : ALL_TOOLS;
+  registerBike4MindTools(server, surface.ctx, packageTools);
+  if (includeCliTools) registerTools(server, client);
   registerBike4MindResources(server, surface.ctx);
   registerResources(server, client);
   registerBike4MindPrompts(server, surface.ctx, { upstream: briefcasePrompts(client) });

@@ -52,7 +52,7 @@ const HAND_WRITTEN_USER_API_KEY_SCOPES: ApiKeyScopeOption[] = [
     value: ApiKeyScope.WRITE_NOTEBOOKS,
     label: 'Write Notebooks',
     description: 'Create and modify notebooks',
-    endpoints: [],
+    endpoints: [MCP_ENDPOINT],
   },
   {
     value: ApiKeyScope.ARTIFACTS_PUBLISH,
@@ -71,7 +71,7 @@ const HAND_WRITTEN_USER_API_KEY_SCOPES: ApiKeyScopeOption[] = [
     value: ApiKeyScope.WRITE_FILES,
     label: 'Write Files',
     description: 'Upload and modify files',
-    endpoints: ['POST /api/files/createFabFile (datalake:write to tag into a lake)'],
+    endpoints: ['POST /api/files/createFabFile (datalake:write to tag into a lake)', MCP_ENDPOINT],
   },
   {
     value: ApiKeyScope.AI_GENERATE,
@@ -95,13 +95,13 @@ const HAND_WRITTEN_USER_API_KEY_SCOPES: ApiKeyScopeOption[] = [
     value: ApiKeyScope.READ_PROJECTS,
     label: 'Read Projects',
     description: 'View projects',
-    endpoints: [],
+    endpoints: [MCP_ENDPOINT],
   },
   {
     value: ApiKeyScope.WRITE_PROJECTS,
     label: 'Write Projects',
     description: 'Create, modify, share and delete projects',
-    endpoints: [],
+    endpoints: [MCP_ENDPOINT],
   },
   {
     value: ApiKeyScope.READ_AGENTS,
@@ -197,7 +197,7 @@ const HAND_WRITTEN_USER_API_KEY_SCOPES: ApiKeyScopeOption[] = [
     value: ApiKeyScope.DATALAKE_WRITE,
     label: 'Data Lakes: Write',
     description: 'Create and update lakes, and attach, retag, or remove their files',
-    endpoints: [],
+    endpoints: [MCP_ENDPOINT],
   },
   {
     value: ApiKeyScope.DATALAKE_SHARE,

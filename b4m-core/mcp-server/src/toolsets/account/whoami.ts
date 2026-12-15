@@ -4,6 +4,7 @@ import type { ToolContext } from '../../context';
 import { hiddenTools } from '../../register';
 import { envelope, ok, UNTRUSTED_NOTE } from '../../results';
 import { defineTool } from '../../tool';
+import { OPT_IN_TOOLSETS, TOOLSETS } from '../../toolsets';
 
 const credentialSchema = z.object({
   kind: z.enum(['stdio', 'http']),
@@ -20,6 +21,12 @@ const credentialSchema = z.object({
   hidden_tools: z
     .array(z.object({ name: z.string(), toolset: z.string(), scope: z.string() }))
     .describe('Tools in the enabled toolsets this key cannot see, with the scope each needs.'),
+  available_toolsets: z
+    .array(z.object({ id: z.string(), description: z.string() }))
+    .describe(
+      'Opt-in toolsets not enabled on this connection. Hosted: add them to the endpoint URL, e.g. ' +
+        '?toolsets=default,files. Stdio: pass --toolsets.'
+    ),
 });
 
 const accountSchema = z.object({
@@ -44,6 +51,10 @@ function credential(ctx: ToolContext): z.infer<typeof credentialSchema> {
     exposure_ceiling: ctx.exposureCeiling ?? null,
     ...(ctx.credentialExpiresAt === undefined ? {} : { expires_at: ctx.credentialExpiresAt }),
     hidden_tools: hiddenTools(ctx).map(t => ({ name: t.name, toolset: t.toolset, scope: t.scope ?? '' })),
+    available_toolsets: OPT_IN_TOOLSETS.filter(id => !ctx.toolsets.has(id)).map(id => ({
+      id,
+      description: TOOLSETS[id].description,
+    })),
   };
 }
 
@@ -99,8 +110,8 @@ export const whoami = defineTool({
   name: 'whoami',
   title: 'Who am I',
   description:
-    "Shows this credential's scopes, exposure ceiling and expiry, and lists the tools hidden from it with the scope " +
-    `each needs. With ${ApiKeyScope.ME_READ} it also returns the account, plan and credit balance. ${UNTRUSTED_NOTE}`,
+    "Shows this credential's scopes, exposure ceiling and expiry, lists the tools hidden from it with the scope " +
+    `each needs, and names the opt-in toolsets this connection has not enabled. With ${ApiKeyScope.ME_READ} it also returns the account, plan and credit balance. ${UNTRUSTED_NOTE}`,
   toolset: 'account',
   // Listed for every key: the handler checks me:read itself so a key without it still learns what it is missing.
   scope: null,

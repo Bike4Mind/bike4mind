@@ -562,6 +562,23 @@ describe('POST /api/sessions/bulk - tags', () => {
     expect(mockDeleteSession).toHaveBeenCalledTimes(1);
   });
 
+  it('refuses the bulk delete to a key with an exposure ceiling, which deletes one notebook at a time', async () => {
+    mockValidate.mockResolvedValue({
+      isValid: true,
+      keyId: 'k1',
+      userId: 'user-1',
+      scopes: ['notebooks:write'],
+      exposureCeiling: 'private',
+      rateLimit: { requestsPerMinute: 60, requestsPerDay: 1000 },
+    });
+    const { req, res } = fire([id(1)]);
+    await handler(req, res);
+
+    expect(res._getStatusCode()).toBe(403);
+    expect(JSON.stringify(res._getData())).toContain('one at a time');
+    expect(mockDeleteSession).not.toHaveBeenCalled();
+  });
+
   it('checks credits once for every accessible session before queueing any', async () => {
     mockTag.findTaggable.mockResolvedValue([{ id: id(1) }, { id: id(2) }, { id: id(3) }]);
 

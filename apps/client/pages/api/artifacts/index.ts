@@ -19,6 +19,7 @@ import { asyncHandler } from '@server/middlewares/asyncHandler';
 import { artifactLiveStateReader, artifactSourceReader } from '@server/services/artifacts/artifactListReaders';
 import { baseApi } from '@server/middlewares/baseApi';
 import { respond } from '@server/utils/respond';
+import { artifactShareAudience, enforceExposureCeiling, requestExposureCeiling } from '@server/sharing/exposureCeiling';
 import { assertApiKeyScope } from '@bike4mind/server-utils/middlewares/apiKeyScopeGate';
 import { resolveUserArtifactGate } from '@bike4mind/server-utils/utils/artifactGate';
 import { createArtifactSourceRefsGuard } from '@bike4mind/server-utils/utils/artifactSourceRefsGuards';
@@ -173,6 +174,11 @@ const handler = baseApi({
       }
 
       const validatedData = CreateArtifactSchema.parse(req.body);
+      await enforceExposureCeiling(
+        requestExposureCeiling(req),
+        'Sharing this artifact',
+        artifactShareAudience(userId, validatedData)
+      );
 
       validatedData.organizationId = await resolveActiveOrg(req as Request, validatedData.organizationId);
 

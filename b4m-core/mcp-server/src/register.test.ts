@@ -122,7 +122,7 @@ describe('readOnlyToolsets', () => {
 describe('stdio alternate scopes', () => {
   /** Scoped tools a key holding only `scope` sees; the scope-free tools are listed for every key. */
   const scoped = (scope: string, kind: 'stdio' | 'http') =>
-    selectTools({ kind, scopes: [scope], toolsets: parseToolsets('all') })
+    selectTools({ kind, scopes: [scope], toolsets: parseToolsets('chat,generate,lakes,notebooks') })
       .filter(t => t.scope !== null)
       .map(t => t.name);
 
@@ -138,7 +138,38 @@ describe('stdio alternate scopes', () => {
     ['ai:generate', ['generate_image']],
     ['notebooks:write', []],
     ['datalake:query', ['search_lakes']],
-  ])('keeps hosted to the one scope per tool for %s', (scope, names) => {
+  ])('does not include stdio-only scope matches on hosted for %s', (scope, names) => {
     expect(scoped(scope, 'http')).toEqual(names);
+  });
+});
+
+describe('registration with shared and stdio-only alternate scopes', () => {
+  const sharedTool = {
+    ...renamed,
+    scope: 'files:read',
+    alsoScopes: ['files:write'],
+    stdioAlternateScopes: ['notebooks:write'],
+  };
+  const localTool = {
+    ...stdioOnly,
+    alsoScopes: sharedTool.alsoScopes,
+    stdioAlternateScopes: sharedTool.stdioAlternateScopes,
+  };
+  const tools = [sharedTool, localTool];
+
+  it.each([
+    ['http', 'files:write', ['read_thing']],
+    ['http', 'notebooks:write', []],
+    ['stdio', 'files:write', ['local_thing', 'read_thing']],
+    ['stdio', 'notebooks:write', ['local_thing', 'read_thing']],
+  ] as const)('lists the allowed tools on %s for %s', (kind, scope, names) => {
+    const ctx = makeCtx({ kind, scopes: [scope] });
+    expect(selectTools(ctx, tools).map(t => t.name)).toEqual(names);
+  });
+
+  it('treats an unspecified transport as hosted when checking alternate scopes', () => {
+    const { toolsets } = makeCtx();
+    expect(selectTools({ toolsets, scopes: ['files:write'] }, tools)).toEqual([sharedTool]);
+    expect(selectTools({ toolsets, scopes: ['notebooks:write'] }, tools)).toEqual([]);
   });
 });

@@ -61,6 +61,20 @@ describe('orchestration suite config', () => {
     expect(parsed.orchestration).toMatchObject({ orchestrationArms: ['A', 'B', 'C'], repeats: 1, maxWorkers: 2 });
   });
 
+  it('accepts one arm over a task subset, sizing the cell count from the tasks it runs', () => {
+    const parsed = evaluationConfigSchema.parse({
+      version: 1,
+      suite: 'orchestration',
+      orchestration: { ...orchestration, orchestrationArms: ['A'], tasks: ['fix-greeting'] },
+    });
+    expect(parsed.orchestration).toMatchObject({ orchestrationArms: ['A'], tasks: ['fix-greeting'] });
+    // 3 arms x 2 temperatures x 5 repeats is over the request cap for the whole suite, not for two tasks.
+    const fewTasks = { ...orchestration, repeats: 5, tasks: ['fix-greeting', 'word-counts'] };
+    expect(
+      evaluationConfigSchema.safeParse({ version: 1, suite: 'orchestration', orchestration: fewTasks }).success
+    ).toBe(true);
+  });
+
   it.each([
     ['no spend cap', { spendCapUsd: undefined }],
     ['a zero cap', { spendCapUsd: 0 }],
@@ -71,6 +85,9 @@ describe('orchestration suite config', () => {
     ['too many escalations', { maxEscalationsPerTask: 3 }],
     ['an unknown arm', { orchestrationArms: ['D'] }],
     ['a repeated arm', { orchestrationArms: ['A', 'A'] }],
+    ['an unknown task', { tasks: ['no-such-task'] }],
+    ['a repeated task', { tasks: ['fix-greeting', 'fix-greeting'] }],
+    ['an empty task list', { tasks: [] }],
     ['an unknown key', { extra: true }],
   ])('refuses %s', (_, override) => {
     expect(

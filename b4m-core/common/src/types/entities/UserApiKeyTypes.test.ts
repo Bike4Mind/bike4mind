@@ -224,8 +224,17 @@ describe('MCP key scopes', () => {
     expect(MCP_FORBIDDEN_API_KEY_SCOPES.filter(scope => allowed.includes(scope))).toEqual([]);
   });
 
-  it('allows the opt-in AI and skill-authoring scopes', () => {
-    expect(MCP_OPT_IN_API_KEY_SCOPES).toEqual([ApiKeyScope.AI_CHAT, ApiKeyScope.AI_GENERATE, ApiKeyScope.SKILLS_WRITE]);
+  it('allows the opt-in AI, skill-authoring and toolset scopes', () => {
+    expect(MCP_OPT_IN_API_KEY_SCOPES).toEqual([
+      ApiKeyScope.AI_CHAT,
+      ApiKeyScope.AI_GENERATE,
+      ApiKeyScope.SKILLS_WRITE,
+      ApiKeyScope.WRITE_NOTEBOOKS,
+      ApiKeyScope.WRITE_FILES,
+      ApiKeyScope.READ_PROJECTS,
+      ApiKeyScope.WRITE_PROJECTS,
+      ApiKeyScope.DATALAKE_WRITE,
+    ]);
     expect(MCP_OPT_IN_API_KEY_SCOPES.every(scope => MCP_API_KEY_SCOPES.includes(scope))).toBe(true);
   });
 

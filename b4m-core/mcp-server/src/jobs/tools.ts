@@ -116,11 +116,11 @@ export const stopJob = defineTool({
   name: 'stop_job',
   title: 'Stop a job',
   description:
-    'Cancels a running job. For a confirmation, this withdraws it; for a chat reply, it stops the turn. For an ' +
-    'image job, a cancel is requested: on an asynchronous model (such as FLUX) while it renders, on any other model ' +
-    'only before it starts rendering. A render already finishing can still complete and be charged, and a repeated ' +
-    'stop before the cancel takes effect reports cancelled again; the result carries a note saying so. Stopping a ' +
-    'finished, already stopped or unknown job changes nothing and reports not_found.',
+    'Cancels a running job: withdraws a confirmation, stops a chat reply or a function call. For an image job a ' +
+    'cancel is requested: on an asynchronous model (such as FLUX) while it renders, else only before it renders; ' +
+    'a render already finishing can still complete and be charged, and the result carries a note saying so. A ' +
+    'research run cannot be stopped. Stopping a finished, already stopped or unknown job changes nothing and ' +
+    'reports not_found.',
   toolset: 'jobs',
   scope: null,
   annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },

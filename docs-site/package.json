@@ -9,6 +9,7 @@
     "build": "node scripts/check-docs-content.mjs && docusaurus build",
     "check:content": "node scripts/check-docs-content.mjs",
     "test:content": "node --test scripts/*.test.mjs",
+    "report:freshness": "node scripts/docs-freshness-report.mjs",
     "swizzle": "docusaurus swizzle",
     "deploy": "docusaurus deploy",
     "clear": "docusaurus clear",

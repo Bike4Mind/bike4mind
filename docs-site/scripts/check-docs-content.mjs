@@ -23,6 +23,7 @@ export const KNOWN_TOP_LEVEL = [
   'security',
   'self-host',
   'testing',
+  'tutorials',
 ];
 
 const IGNORE_MARKER = '<!-- docs-guard-ignore-next-line -->';

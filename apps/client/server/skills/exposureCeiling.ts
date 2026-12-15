@@ -2,62 +2,27 @@
  * An API key's exposure ceiling (`IUserApiKey.exposureCeiling`) applied to skills and the Skill Market. A write
  * that would let a skill reach people beyond the ceiling is refused with a 403 `exposure_ceiling_exceeded`;
  * nothing is held for confirmation. Live Artifacts apply the same ceiling in
- * server/services/publish/exposureCeiling.ts. Sessions and keys without a ceiling pass.
+ * server/services/publish/exposureCeiling.ts. Sessions and keys without a ceiling pass. The generic helpers live in
+ * server/sharing/exposureCeiling.ts.
  */
 import { CLOSED_LISTING_STATUSES, SkillListing } from '@bike4mind/database/models/ai/SkillListingModel';
-import {
-  EXPOSURE_CEILING_EXCEEDED_ERROR_CODE,
-  ForbiddenError,
-  VISIBILITY_ORDER,
-  type ApiKeyExposureCeiling,
-  type IUserShare,
-  type SkillListingVisibility,
-} from '@bike4mind/common';
+import type { ApiKeyExposureCeiling, IUserShare, SkillListingVisibility } from '@bike4mind/common';
 import type { ShareableSkill } from '@server/utils/skillAccess';
+import {
+  enforceExposureCeiling,
+  ExposureCeilingError,
+  widestAudience,
+  type ExposureAudience,
+} from '@server/sharing/exposureCeiling';
 
-export type SkillAudience = ApiKeyExposureCeiling;
+export {
+  exceedsCeiling,
+  ExposureCeilingError,
+  requestExposureCeiling,
+  widestAudience,
+} from '@server/sharing/exposureCeiling';
 
-const AUDIENCE_WORDS: Record<SkillAudience, string> = {
-  private: 'only you',
-  organization: 'other people in an organization, a Space or a share list',
-  public: 'anyone',
-};
-
-/** The ceiling of the API key on this request; undefined for a session or a key minted without one. */
-export function requestExposureCeiling(req: {
-  apiKeyInfo?: { exposureCeiling?: ApiKeyExposureCeiling };
-}): ApiKeyExposureCeiling | undefined {
-  return req.apiKeyInfo?.exposureCeiling;
-}
-
-export class ExposureCeilingError extends ForbiddenError {
-  constructor(ceiling: ApiKeyExposureCeiling, action: string, audience?: SkillAudience) {
-    super(
-      audience
-        ? `${action} would reach ${AUDIENCE_WORDS[audience]} (${audience}), beyond this API key's exposure ceiling ` +
-            `(${ceiling}). Do this in Bike4Mind in the browser, or with a key whose exposure ceiling is ${audience}` +
-            `${audience === 'public' ? '' : ' or wider'}.`
-        : `${action} is not available to an API key with an exposure ceiling (${ceiling}). Do this in Bike4Mind ` +
-            'in the browser.',
-      {
-        errorCode: EXPOSURE_CEILING_EXCEEDED_ERROR_CODE,
-        exposure_ceiling: ceiling,
-        ...(audience && { audience }),
-      }
-    );
-    this.name = 'ExposureCeilingError';
-  }
-}
-
-const rank = (audience: SkillAudience) => VISIBILITY_ORDER.indexOf(audience);
-
-export function exceedsCeiling(audience: SkillAudience, ceiling: ApiKeyExposureCeiling): boolean {
-  return rank(audience) > rank(ceiling);
-}
-
-export function widestAudience(audiences: SkillAudience[]): SkillAudience {
-  return audiences.reduce<SkillAudience>((widest, a) => (rank(a) > rank(widest) ? a : widest), 'private');
-}
+export type SkillAudience = ExposureAudience;
 
 /** An unlisted listing counts as public: its share link reaches anyone who holds it. */
 export function listingAudience(visibility: SkillListingVisibility): SkillAudience {
@@ -93,19 +58,7 @@ export async function skillAudience(skill: SkillShareState & { id: string }): Pr
   return widestAudience([skillShareAudience(skill), ...(await liveListingAudiences(skill.id))]);
 }
 
-/**
- * Refuses the write when its audience exceeds the ceiling. A function audience is evaluated only for a key with
- * a ceiling, so sessions and uncapped keys do no extra work; undefined means the write widens nothing.
- */
-export async function enforceSkillExposureCeiling(
-  ceiling: ApiKeyExposureCeiling | undefined,
-  action: string,
-  audience: SkillAudience | undefined | (() => SkillAudience | undefined | Promise<SkillAudience | undefined>)
-): Promise<void> {
-  if (!ceiling) return;
-  const to = typeof audience === 'function' ? await audience() : audience;
-  if (to !== undefined && exceedsCeiling(to, ceiling)) throw new ExposureCeilingError(ceiling, action, to);
-}
+export const enforceSkillExposureCeiling = enforceExposureCeiling;
 
 /**
  * Withdrawing a listing takes it away from its audience, so a key with a ceiling never does it, as Live

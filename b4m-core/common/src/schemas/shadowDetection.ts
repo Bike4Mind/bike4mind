@@ -262,6 +262,8 @@ export const shadowDetectionAccountSchema = z.object({
   signupMethod: z.string().nullable(),
   currentCredits: z.number().nullable(),
   activeApiKeys: z.number().int().min(0),
+  /** Other accounts whose email reaches the same inbox. A count only: the address is never returned. */
+  sameMailboxAccounts: z.number().int().min(0),
 });
 export type ShadowDetectionAccount = z.infer<typeof shadowDetectionAccountSchema>;
 

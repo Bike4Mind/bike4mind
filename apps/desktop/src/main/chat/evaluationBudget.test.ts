@@ -17,6 +17,7 @@ import {
   releaseEvaluationWorker,
 } from './evaluationBudget';
 import { runLiveEvaluation } from './liveEvaluation';
+import { EvaluationBudgetExhaustedError } from './evaluationAdmission';
 import { bindEvaluationModel, streamCompletion } from './completions';
 
 const model: ChatModelOption = {
@@ -370,6 +371,59 @@ describe('durable evaluation admission', () => {
     ]);
     expect(JSON.stringify(budget.report())).not.toContain('session-fixture');
     expect(budget.committedUsd()).toBeGreaterThan(0);
+  });
+
+  describe('session attempt usage from the receipt', () => {
+    async function settled(receiptOverride: Record<string, unknown>) {
+      const { budget } = await setup();
+      const server = remote();
+      await budget.connect(server as unknown as AxiosInstance, [model.id]);
+      const id = randomUUID();
+      budget.reserve(id, request(), model)();
+      budget.record(
+        id,
+        [
+          { type: 'content', usage: { inputTokens: 999, outputTokens: 999 } },
+          { type: 'settled', requestId: id, usdCost: 4, creditsCharged: 7 },
+        ],
+        false
+      );
+      server.get.mockResolvedValue({ data: snapshot([{ ...receipt(id), ...receiptOverride }]) });
+      await budget.reconcile();
+      return budget.sessionAttempts()[0];
+    }
+
+    it('prefers the receipt over the stream and subtracts cached input from inputTokens', async () => {
+      const row = await settled({
+        inputTokens: 100,
+        cacheReadTokens: 50,
+        cacheWrite5mTokens: 6,
+        cacheWrite1hTokens: 4,
+      });
+      expect(row.usage).toEqual({
+        inputTokens: 40,
+        outputTokens: 4,
+        cacheReadInputTokens: 50,
+        cacheCreationInputTokens: 10,
+        reasoningTokens: 1,
+      });
+    });
+
+    it('keeps the stream usage when the receipt is not a complete provider-reported one', async () => {
+      const row = await settled({ status: 'unknown', providerUsd: undefined });
+      expect(row.usage).toEqual({ inputTokens: 999, outputTokens: 999 });
+    });
+  });
+
+  it('stops the transport with the first budget refusal and keeps it', async () => {
+    const { budget } = await setup();
+    const exhausted = new EvaluationBudgetExhaustedError();
+    expect(() => budget.assertTransportOpen()).not.toThrow();
+    budget.refuseBudget(exhausted);
+    expect(budget.budgetRefusals).toBe(1);
+    expect(() => budget.assertTransportOpen()).toThrow(exhausted);
+    budget.refuseBudget(new EvaluationBudgetExhaustedError('second'));
+    expect(budget.budgetExhaustion).toBe(exhausted);
   });
 
   it('does nothing without opt-in and records missing signed-in authorization without paid dispatch', async () => {
