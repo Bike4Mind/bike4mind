@@ -121,24 +121,33 @@ export const artifactLiveStateReader: ArtifactLiveStateReader = {
   },
 };
 
-type SourceRow = { _id: unknown; name?: string; userId?: unknown; users?: { userId?: unknown }[] };
+type SourceMember = { userId?: unknown; permissions?: string[] };
+type SourceRow = { _id: unknown; name?: string; userId?: unknown; users?: SourceMember[] };
 
-/** Owner of a notebook; owner or member of a project. Anyone else learns only that the source exists. */
-function canOpenSource(row: SourceRow, userId: string): boolean {
+const anyProjectMember = () => true;
+// The direct-share arm of readAccessArms (SharableDocumentModel.ts); group shares are not checked here.
+const canReadSharedNotebook = (member: SourceMember) =>
+  (member.permissions ?? []).some(permission => permission === 'read' || permission === 'write');
+
+/** The owner, or a member `canReadAsMember` admits. Anyone else learns only that the source exists. */
+function canOpenSource(row: SourceRow, userId: string, canReadAsMember: (member: SourceMember) => boolean): boolean {
   if (String(row.userId) === userId) return true;
-  return (row.users ?? []).some(member => String(member.userId) === userId);
+  return (row.users ?? []).some(member => String(member.userId) === userId && canReadAsMember(member));
 }
 
 async function existingNames(
   userId: string,
   ids: string[],
   label: string,
-  findByIds: (objectIds: string[]) => Promise<SourceRow[]>
+  findByIds: (objectIds: string[]) => Promise<SourceRow[]>,
+  canReadAsMember: (member: SourceMember) => boolean
 ): Promise<Map<string, string | null>> {
   const objectIds = usableObjectIds(ids, label);
   if (objectIds.length === 0) return new Map();
   const rows = await findByIds(objectIds);
-  return new Map(rows.map(row => [String(row._id), canOpenSource(row, userId) ? (row.name ?? '') : null]));
+  return new Map(
+    rows.map(row => [String(row._id), canOpenSource(row, userId, canReadAsMember) ? (row.name ?? '') : null])
+  );
 }
 
 /**
@@ -162,15 +171,25 @@ export async function resolveArtifactSource(
 // Both models carry softDeletePlugin, whose find hook already leaves deleted rows out.
 export const artifactSourceReader: ArtifactSourceReader = {
   findSessionNames: (userId, ids) =>
-    existingNames(userId, ids, 'artifact source sessionId', objectIds =>
-      Session.find({ _id: { $in: objectIds } })
-        .select('_id name userId')
-        .lean<SourceRow[]>()
+    existingNames(
+      userId,
+      ids,
+      'artifact source sessionId',
+      objectIds =>
+        Session.find({ _id: { $in: objectIds } })
+          .select('_id name userId users.userId users.permissions')
+          .lean<SourceRow[]>(),
+      canReadSharedNotebook
     ),
   findProjectNames: (userId, ids) =>
-    existingNames(userId, ids, 'artifact source projectId', objectIds =>
-      Project.find({ _id: { $in: objectIds } })
-        .select('_id name userId users.userId')
-        .lean<SourceRow[]>()
+    existingNames(
+      userId,
+      ids,
+      'artifact source projectId',
+      objectIds =>
+        Project.find({ _id: { $in: objectIds } })
+          .select('_id name userId users.userId')
+          .lean<SourceRow[]>(),
+      anyProjectMember
     ),
 };
