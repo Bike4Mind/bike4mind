@@ -18,10 +18,10 @@ export interface TreeDecisions {
   byId: ReadonlyMap<string, PendingDecision[]>;
   loadError: string | null;
   /**
-   * Waiting agents whose transcript is still being read under their current state, so a decision missing
-   * from `byId` for one of them may only be unread yet, not resolved (see useAnsweredElsewhere).
+   * Waiting agents with no successful read under their current state yet (still reading, or the read
+   * failed), so a decision missing from `byId` for one of them is unknown, not resolved (see useAnsweredElsewhere).
    */
-  loading: ReadonlySet<string>;
+  unsettled: ReadonlySet<string>;
   /** Read again now, after a resolve that may have left nothing to refetch on. */
   refresh(): void;
 }
@@ -72,14 +72,20 @@ export function useTreeDecisions(agents: readonly AgentView[], enabled = true): 
     const load = async () => {
       const results = await Promise.allSettled(waiting.map(([id, key]) => loadSource(id, key)));
       if (stale) return;
-      const nextLoaded = new Map<string, LoadedSource>();
       const nextErrors = new Map<string, string>();
       results.forEach((result, index) => {
-        const id = waiting[index][0];
-        if (result.status === 'fulfilled') nextLoaded.set(id, result.value);
-        else nextErrors.set(id, errorText(result.reason));
+        if (result.status === 'rejected') nextErrors.set(waiting[index][0], errorText(result.reason));
       });
-      setLoaded(nextLoaded);
+      // A failed read keeps the agent's last known source: its decisions stay open until a read says otherwise.
+      setLoaded(current => {
+        const next = new Map<string, LoadedSource>();
+        results.forEach((result, index) => {
+          const id = waiting[index][0];
+          const source = result.status === 'fulfilled' ? result.value : current.get(id);
+          if (source) next.set(id, source);
+        });
+        return next;
+      });
       setErrors(nextErrors);
     };
     void load();
@@ -120,8 +126,9 @@ export function useTreeDecisions(agents: readonly AgentView[], enabled = true): 
     for (const agent of agents) {
       if (agent.redacted) continue;
       const read = WAITING_STATES.has(agent.state) ? loaded.get(agent.id) : undefined;
-      // Read under an older state: wait for the refetch rather than show what may already be resolved.
-      const source = read?.key === refreshKeyOf(agent) ? read : undefined;
+      // Read under an older state: wait for the refetch rather than show what may already be resolved,
+      // unless that refetch failed, when the last known decisions are the best answer there is.
+      const source = read && (read.key === refreshKeyOf(agent) || errors.has(agent.id)) ? read : undefined;
       const decisions = pendingDecisionsOf({
         session: agent,
         ...(source && { messages: source.messages, held: source.held }),
@@ -130,17 +137,14 @@ export function useTreeDecisions(agents: readonly AgentView[], enabled = true): 
       if (decisions.length > 0) tree.set(agent.id, decisions);
     }
     return tree;
-  }, [enabled, agents, loaded]);
+  }, [enabled, agents, loaded, errors]);
 
-  const loading = useMemo(
-    () =>
-      new Set(
-        enabled ? waiting.filter(([id, key]) => loaded.get(id)?.key !== key && !errors.has(id)).map(([id]) => id) : []
-      ),
-    [enabled, waiting, loaded, errors]
+  const unsettled = useMemo(
+    () => new Set(enabled ? waiting.filter(([id, key]) => loaded.get(id)?.key !== key).map(([id]) => id) : []),
+    [enabled, waiting, loaded]
   );
   const loadError = waiting.map(([id]) => errors.get(id)).find(error => error !== undefined) ?? null;
-  return { byId, loadError, loading, refresh };
+  return { byId, loadError, unsettled, refresh };
 }
 
 function withoutKey<T>(map: ReadonlyMap<string, T>, key: string): ReadonlyMap<string, T> {

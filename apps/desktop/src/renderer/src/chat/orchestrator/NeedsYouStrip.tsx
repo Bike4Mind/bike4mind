@@ -32,10 +32,10 @@ export function askerOf(
  * a moment and flagged (useAnsweredElsewhere).
  */
 function useShownTreeDecisions(agents: readonly AgentView[]) {
-  const { byId, loadError, loading, refresh } = useTreeDecisions(agents);
+  const { byId, loadError, unsettled, refresh } = useTreeDecisions(agents);
   const decisions = useMemo(() => [...byId.values()].flat(), [byId]);
   const present = useMemo(() => new Set(agents.map(agent => agent.id)), [agents]);
-  const { shown, markActed, markStale } = useAnsweredElsewhere(decisions, loading, present);
+  const { shown, markActed, markStale } = useAnsweredElsewhere(decisions, unsettled, present);
   const rankOf = rosterRankOf(agents);
   const ordered = byUrgency(shown, (item: ShownDecision) => rankOf(item.decision.sessionId));
   return { shown: ordered, loadError, refresh, markActed, markStale };

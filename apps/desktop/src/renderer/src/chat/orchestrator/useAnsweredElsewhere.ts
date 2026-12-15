@@ -19,12 +19,12 @@ export interface AnsweredElsewhere {
 /**
  * Keeps a decision that leaves `decisions` without the user acting on it in this window up for
  * ANSWERED_ELSEWHERE_MS, flagged, so a card does not vanish under the cursor. A decision whose session is
- * still `loading` has not settled yet and is held back until it does; one whose session left `present`
- * (archived, say) just goes.
+ * `unsettled` (not read yet, or its read failed) is held back until it settles; one whose session left
+ * `present` (archived, say) just goes. A flagged decision that comes back is open again and drops its flag.
  */
 export function useAnsweredElsewhere(
   decisions: readonly PendingDecision[],
-  loading: ReadonlySet<string>,
+  unsettled: ReadonlySet<string>,
   present: ReadonlySet<string>
 ): AnsweredElsewhere {
   const [ghosts, setGhosts] = useState<ReadonlyMap<string, PendingDecision>>(() => new Map());
@@ -60,15 +60,26 @@ export function useAnsweredElsewhere(
   // Layout, not passive: the vanished card turns into its ghost before the browser paints the gap.
   useLayoutEffect(() => {
     const current = new Map(decisions.map(decision => [decisionKey(decision), decision]));
+    for (const key of current.keys()) {
+      const timer = timers.current.get(key);
+      if (known.current.has(key) || timer === undefined) continue;
+      clearTimeout(timer);
+      timers.current.delete(key);
+      setGhosts(shown => {
+        const next = new Map(shown);
+        next.delete(key);
+        return next;
+      });
+    }
     const next = new Map(current);
     for (const [key, decision] of known.current) {
       if (current.has(key)) continue;
-      if (loading.has(decision.sessionId)) next.set(key, decision);
+      if (unsettled.has(decision.sessionId)) next.set(key, decision);
       else if (acted.current.delete(key)) continue;
       else if (present.has(decision.sessionId)) addGhost(decision);
     }
     known.current = next;
-  }, [decisions, loading, present, addGhost]);
+  }, [decisions, unsettled, present, addGhost]);
 
   const markActed = useCallback((decision: PendingDecision) => {
     acted.current.add(decisionKey(decision));

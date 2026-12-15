@@ -145,6 +145,41 @@ describe('NeedsYouStrip', () => {
   });
 
   describe('answered elsewhere', () => {
+    it('keeps a decision open while its re-read fails, and after the next read succeeds', async () => {
+      await render([failed]);
+      await flush();
+      chat.getSession.mockRejectedValueOnce(new Error('read failed'));
+      const reread = { ...failed, updatedAt: '2026-10-02T00:00:00.000Z' };
+      await render([reread]);
+      await flush();
+      expect(el('orchestrator-needs-you-strip-error').textContent).toBe('read failed');
+      expect(query('decision-card-answered-elsewhere')).toBeNull();
+      expect(el('decision-card-retry-btn')).toBeTruthy();
+
+      await render([{ ...reread, updatedAt: '2026-10-03T00:00:00.000Z' }]);
+      await flush();
+      expect(query('orchestrator-needs-you-strip-error')).toBeNull();
+      expect(query('decision-card-answered-elsewhere')).toBeNull();
+      expect(el('decision-card-retry-btn')).toBeTruthy();
+    });
+
+    it('opens a decision flagged as answered elsewhere again when it comes back', async () => {
+      await render([failed]);
+      await flush();
+      vi.useFakeTimers();
+      chat.getSession.mockResolvedValueOnce({ messages: [] });
+      await render([{ ...failed, updatedAt: '2026-10-02T00:00:00.000Z' }]);
+      await flush();
+      expect(el('decision-card-answered-elsewhere')).toBeTruthy();
+
+      await render([{ ...failed, updatedAt: '2026-10-03T00:00:00.000Z' }]);
+      await flush();
+      expect(query('decision-card-answered-elsewhere')).toBeNull();
+      expect(el('decision-card-retry-btn')).toBeTruthy();
+      await act(async () => vi.advanceTimersByTime(4000));
+      expect(el('decision-card-retry-btn')).toBeTruthy();
+    });
+
     afterEach(() => vi.useRealTimers());
 
     it('keeps a decision answered elsewhere up for 4 seconds, saying so, then drops it', async () => {
