@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { scanText, checkTopLevel, KNOWN_TOP_LEVEL } from './check-docs-content.mjs';
+import { scanText, checkTopLevel, checkPageStructure, KNOWN_TOP_LEVEL } from './check-docs-content.mjs';
 
 const rulesFor = (text) => scanText(text).map((f) => f.rule);
 
@@ -91,4 +91,32 @@ test('ignore marker skips only the next line', () => {
 test('unknown top-level directory is reported', () => {
   assert.deepEqual(checkTopLevel([...KNOWN_TOP_LEVEL, 'brand-new']), ['brand-new']);
   assert.deepEqual(checkTopLevel(KNOWN_TOP_LEVEL), []);
+});
+
+const structureRules = (text) => checkPageStructure(text).map((f) => f.rule);
+const page = (body, frontMatter = 'title: T\ndescription: D') => `---\n${frontMatter}\n---\n\n${body}`;
+
+test('missing-description: flags a page without one', () => {
+  assert.ok(structureRules(page('# T', 'title: T')).includes('missing-description'));
+  assert.ok(structureRules(page('# T', 'title: T\ndescription:')).includes('missing-description'));
+  assert.ok(structureRules('# T\n\ndescription: not front matter').includes('missing-description'));
+  assert.deepEqual(structureRules(page('# T')), []);
+});
+
+test('coming-soon: flags the phrase in any case', () => {
+  assert.ok(structureRules(page('Exports are Coming Soon.')).includes('coming-soon'));
+  assert.ok(structureRules(page('- COMING SOON')).includes('coming-soon'));
+  assert.deepEqual(structureRules(page('Exports are coming in a later release notes page.')), []);
+});
+
+test('heading-emoji: flags emoji in headings only, outside code fences', () => {
+  assert.ok(structureRules(page('## \u{1F680} Launch')).includes('heading-emoji'));
+  assert.ok(structureRules(page('### Done \u2705')).includes('heading-emoji'));
+  assert.ok(structureRules(page('# Warning \u26A0\uFE0F')).includes('heading-emoji'));
+  assert.deepEqual(structureRules(page('## Launch\n\n\u{1F680} in body text')), []);
+  assert.deepEqual(structureRules(page('```bash\n# \u{1F680} shell comment\n```')), []);
+});
+
+test('page-shape rules honor the ignore marker', () => {
+  assert.deepEqual(structureRules(page('<!-- docs-guard-ignore-next-line -->\nquoted: "coming soon"')), []);
 });

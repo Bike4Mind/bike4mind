@@ -293,152 +293,64 @@ feature/user-auth
 
 ## Session Management
 
-### Saving Sessions
+### Saving sessions
 
-Preserve conversations for later:
+`/save [name]` saves the current conversation. Without a name it keeps the session's current name. A session with no messages is not saved (`Cannot save session with no messages`). On success the CLI prints `Session saved as "<name>"`; for longer sessions it also writes a handoff for the next session and prints its file path.
 
-```bash
-# Save current session
-/save typescript-migration
+`/resume` (alias `/sessions`) opens a selector of your 20 most recent saved sessions. `/clear` (alias `/new`) starts a new session. See [Commands](./commands.md#session-management-commands).
 
-✓ Session saved: typescript-migration
-Location: ~/.bike4mind/sessions/typescript-migration.json
-```
+### Session storage
 
-**What's saved:**
-- Full conversation history
-- All messages (user and agent)
-- Tool execution results
-- Agent reasoning steps
-- Tokens used
-- Timestamp and metadata
-
-### Listing Sessions
-
-View all saved sessions:
-
-```bash
-/sessions
-
-Saved Sessions:
-  1. typescript-migration (2 hours ago, 38 messages, 12.5K tokens)
-  2. bug-investigation (1 day ago, 15 messages, 4.2K tokens)
-  3. api-design (3 days ago, 52 messages, 18.9K tokens)
-```
-
-### Session Files
-
-Sessions are stored as JSON:
-
-```json
-{
-  "id": "sess_abc123",
-  "name": "typescript-migration",
-  "messages": [
-    {
-      "role": "user",
-      "content": "Help me migrate to TypeScript"
-    },
-    {
-      "role": "assistant",
-      "content": "I'll help you migrate...",
-      "reasoning": "...",
-      "toolCalls": [...]
-    }
-  ],
-  "metadata": {
-    "createdAt": "2025-01-14T10:00:00Z",
-    "updatedAt": "2025-01-14T12:30:00Z",
-    "tokenCount": 12500,
-    "model": "claude-3-opus"
-  }
-}
-```
-
-**Location:** `~/.bike4mind/sessions/`
+Sessions are saved to `~/.bike4mind/sessions/` as one JSON file per session, named by session id (`<id>.json`). Saved sessions with no messages are deleted when the list is read. Each file holds the full conversation history, token usage, agent reasoning steps and session metadata.
 
 ---
 
 ## Context Files
 
-### Project Instructions
+The CLI loads project-specific instructions from context files and includes them in the agent's system prompt.
 
-Load project-specific instructions automatically:
+### Supported files
 
-**Create `CLAUDE.md` in your project:**
+Project files, in your project directory, checked in this order (the first one found is used):
 
-```markdown
-# Project Guidelines
+1. `CLAUDE.local.md` - personal instructions, intended to be gitignored (highest priority)
+2. `CLAUDE.md` - project instructions
+3. `AGENTS.md` - cross-tool standard
+4. `AI.local.md` - personal instructions, intended to be gitignored
+5. `AI.md` - project instructions
+6. `INSTRUCTIONS.md` - project instructions (lowest priority)
 
-## Architecture
-- This is a Next.js 13 app with App Router
-- Use Server Components by default
-- Client Components only when needed
+Global files, in `~/.bike4mind/`, checked in this order:
 
-## Code Style
-- TypeScript strict mode required
-- Prefer composition over inheritance
-- Use Zod for validation
+1. `AI.local.md` - personal global instructions
+2. `AI.md` - global instructions
 
-## Testing
-- Jest for unit tests
-- Cypress for E2E tests
-- Minimum 80% coverage
-```
+### How it works
 
-**CLI loads it automatically:**
+- The CLI loads the first matching file from each layer, global and project, and joins them with the global content first and a `---` separator between them.
+- A file must be 100KB or smaller. A symlink is rejected. In either case, or if the file cannot be read, the CLI shows a `Context file error` at startup and does not try the next file in that layer.
+- The project layer is skipped when the project folder is not trusted. See [`/trust folder`](./commands.md#trust).
+- A section headed `# Compact Instructions` or `## Compact Instructions` in a context file is used as guidance when the conversation is compacted.
 
-```bash
-cd /path/to/project
-b4m
+### Example
 
-📄 Project context: CLAUDE.md
-
-> [Agent now follows project guidelines]
-```
-
-### Global Instructions
-
-Set personal preferences for all projects:
-
-**Create `~/.bike4mind/AI.md`:**
+Create a `CLAUDE.md` in your project:
 
 ```markdown
-# My Preferences
+# Project Instructions
 
-- I prefer async/await over .then()
-- Always explain complex code
-- Suggest optimizations when relevant
-- Use concrete examples
+- Always use TypeScript strict mode
+- Prefer functional components with hooks
+- Run tests before committing
 ```
 
-**Loaded for every session:**
+On startup the CLI prints the file it loaded:
 
-```bash
-b4m
-
-📄 Global context: ~/.bike4mind/AI.md
-
-> [Agent follows your preferences everywhere]
+```text
+Project context: CLAUDE.md
 ```
 
-### Priority Order
-
-When multiple context files exist:
-
-1. **Project files** (highest priority):
-   - `CLAUDE.local.md` (gitignored, personal)
-   - `CLAUDE.md` (committed, shared)
-   - `AGENTS.md`
-   - `AI.local.md`
-   - `AI.md`
-   - `INSTRUCTIONS.md`
-
-2. **Global files** (lower priority):
-   - `~/.bike4mind/AI.local.md`
-   - `~/.bike4mind/AI.md`
-
-The first matching file from each layer is loaded.
+For a global file it prints `Global context: AI.md` (or `AI.local.md`). The agent follows these instructions for the whole session.
 
 ---
 
@@ -446,50 +358,24 @@ The first matching file from each layer is loaded.
 
 ### Permission System
 
-Control which tools can execute automatically:
+Before a tool that needs permission runs, the CLI shows a `Permission Required` prompt with the tool name, its arguments and these choices:
 
-```
-First time tool runs:
-┏━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
-┃ ⚠️ Permission Required                      ┃
-┃                                            ┃
-┃ Tool: bash_execute                         ┃
-┃                                            ┃
-┃ Arguments:                                 ┃
-┃   { "command": "npm install react" }       ┃
-┃                                            ┃
-┃ ❯ ✓ Allow once                             ┃
-┃   ✓ Always allow (trust this tool)         ┃
-┃   ✗ Deny                                   ┃
-┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
+- **Allow once** - permit this execution only
+- **Allow for this session** - stop asking for the rest of the session
+- **Always allow (trust this tool)** - trust the tool; some prompts do not offer this choice
+- **Deny** - block this execution
 
-Options:
-  Allow once       - Permit this execution only
-  Always allow     - Trust this tool (won't ask again)
-  Deny             - Block this execution
-```
+Press `y` to allow once or `n` to deny. When a command is blocked by the [sandbox](./sandbox/index.md), the prompt is titled `Sandbox Blocked` and offers a retry without the sandbox.
 
-### Trusted Tools
+### Trusted tools
 
-Manage automatic execution:
+Manage automatic execution with slash commands:
 
-```bash
-# View trusted tools
-/trusted
+- `/trusted` shows the folder-trust status for the project and lists every trusted tool.
+- `/trust <tool-name>` trusts a tool and asks where to save that choice: this project only, the whole team, or globally. A tool that always prompts, or that your project config denies, cannot be trusted.
+- `/untrust <tool-name>` removes a tool from the trusted list and prints `Tool '<tool-name>' removed from trusted list`.
 
-Trusted Tools:
-  ✓ bash_execute
-  ✓ web_search
-  ✓ weather_info
-
-# Trust a tool
-/trust math_evaluate
-✓ Tool trusted: math_evaluate
-
-# Untrust a tool
-/untrust bash_execute
-✓ Tool untrusted: bash_execute
-```
+See [Commands](./commands.md#tool-permission-commands) for the full behavior.
 
 ### Security Considerations
 
@@ -517,177 +403,57 @@ Trusted Tools:
 
 ## Debug Logging
 
-### Automatic Logs
+### Automatic logs
 
-Every session automatically logs to `~/.bike4mind/debug/[session-id].txt`.
-
-**What's logged:**
-- Session start/end
-- HTTP requests/responses
-- SSE streaming events
-- Tool executions with parameters
-- Errors and stack traces
-- Authentication events
-
-**Example log:**
-
-```
-[2025-01-14 10:30:00] SESSION_START
-  Model: claude-3-opus
-  API: https://app.bike4mind.com/api
-  User: john@example.com
-
-[2025-01-14 10:30:15] HTTP_REQUEST
-  POST /v1/chat/completions
-  Size: 2.4 KB
-  Headers: [...]
-
-[2025-01-14 10:30:16] SSE_EVENT
-  type: content_block_start
-  model: claude-3-opus
-
-[2025-01-14 10:30:18] TOOL_CALL
-  tool: bash_execute
-  args: {"command": "ls -la"}
-  result: [success] 42 files
-
-[2025-01-14 10:35:00] SESSION_END
-  Duration: 5m 0s
-  Messages: 12
-  Tokens: 8,432
-```
-
-### Verbose Mode
-
-Show logs in console during session:
+Every session writes a log to `~/.bike4mind/debug/<session-id>.txt`, whether or not you pass `--verbose`. The directory is created with mode 0700 and each file with mode 0600. Each line is `[timestamp] [LEVEL] message`, with the levels DEBUG, INFO, WARN and ERROR, and an error entry also records the error's details.
 
 ```bash
-b4m --verbose
-
-[DEBUG] Loading config from ~/.bike4mind/config.json
-[DEBUG] Auth token valid (expires in 89 days)
-[DEBUG] Connecting to https://app.bike4mind.com/api
-[DEBUG] HTTP POST /v1/chat/completions
-[DEBUG] SSE: content_block_start
-[DEBUG] SSE: content_block_delta (42 bytes)
-[DEBUG] Tool call: bash_execute
-[DEBUG] Tool result: success (1.2s)
-```
-
-### View Logs
-
-```bash
-# List all logs
+# List all debug logs
 ls -lh ~/.bike4mind/debug/
 
-# View latest log
-tail -100 ~/.bike4mind/debug/*.txt
-
-# Follow logs in real-time
-tail -f ~/.bike4mind/debug/[session-id].txt
-
-# Search logs for errors
-grep ERROR ~/.bike4mind/debug/*.txt
+# Follow a session's log while it runs
+tail -f ~/.bike4mind/debug/<session-id>.txt
 ```
 
-### Log Retention
+### Verbose mode
 
-- Logs older than **30 days** are auto-deleted on CLI startup
-- Manual cleanup anytime: `rm ~/.bike4mind/debug/*.txt`
+Without `--verbose`, DEBUG messages go only to the log file and the console stays clean. With `--verbose` (alias `-v`), they are also shown in the console. `--debug-stream` adds every streaming event and implies `--verbose`.
+
+### Log retention
+
+On startup the CLI deletes files in `~/.bike4mind/debug/` that were last modified more than 30 days ago.
 
 ---
 
-## Interactive UI
+## Typing while the agent works
 
-### Status Bar
+You can keep typing while a turn is running. Nothing you send is dropped, and a second turn never starts in parallel with the first.
 
-Shows session info at top of terminal:
+- **Enter** steers the running turn. The message is added to the agent's next model request, which is sent after the current batch of tool calls finishes. If the agent has just answered and has iterations left, it reopens to take the message into account. A message the turn never reaches runs as the next turn.
+- **Tab** queues the message as a follow-up. It runs as a new turn once the current one ends. Everything still queued at that point runs together as a single turn, in the order you sent it.
+- **Esc** cancels the turn and moves any queued messages back into the input, where you can edit and resend them or clear them with Ctrl+C.
 
-```
-┌─────────────────────────────────────────────────────────┐
-│ 🤖 B4M CLI v0.2.10  |  john@example.com  |  12 messages │
-└─────────────────────────────────────────────────────────┘
-```
+Queued messages appear above the input. Follow-ups are labelled `[next turn]`.
 
-**Information displayed:**
-- CLI version
-- Current user
-- Message count
-- Token usage (if available)
+## Optional fullscreen mode
 
-### Message Display
+Run `b4m --fullscreen` to use the terminal's alternate screen. It needs an interactive terminal on both stdin and stdout; otherwise the CLI keeps its normal output. The default normal-screen mode is unchanged.
 
-**User messages:**
-```
-> Your message here
-```
+The alternate screen has no native scrollback, so press Ctrl+O to browse completed messages:
 
-**Agent messages:**
-```
-Agent response text with formatting:
-- Bullet points
-- **Bold text**
-- `Code snippets`
-```
+- Left and Right change the message.
+- Up, Down, PageUp and PageDown scroll the message text.
+- Ctrl+O again returns to the input.
 
-**Tool calls:**
-```
-[tool: bash_execute]
-Running command: ls -la
-
-[tool output displayed]
-```
-
-**Thinking process:**
-```
-💭 Thinking...
-Step 1: Analysis
-Step 2: Planning
-Step 3: Execution
-```
-
-### Rich Formatting
-
-Supports GitHub-flavored Markdown:
-
-```bash
-> Explain Promise.all with an example
-
-**Promise.all** runs multiple promises concurrently:
-
-\`\`\`typescript
-const results = await Promise.all([
-  fetch('/api/users'),
-  fetch('/api/posts'),
-  fetch('/api/comments')
-]);
-\`\`\`
-
-Key points:
-- Fails fast if any promise rejects
-- Returns array of results
-- Order matches input order
-```
-
-### Image Rendering
-
-Images are rendered in terminals that support it:
-
-```bash
-> Show me the project logo
-
-[Renders image inline in terminal]
-
-# Or provides path if rendering not supported
-Image saved to: ~/.bike4mind/images/logo-abc123.png
-```
+A message's agent steps are shown as plain JSON text below its body. Command help and diagnostics are kept separately (the most recent 64K characters) and do not become conversation messages. Retained diagnostics are printed after the original screen is restored on exit. While a permission prompt is open, PageUp and PageDown scroll its pending arguments and preview without approving or denying.
 
 ---
 
-## See Also
+## Next steps
 
-- [Getting Started →](/cli/getting-started) - Initial setup
-- [Configuration →](/cli/configuration) - Customize settings
-- [Self-hosted Ollama →](/cli/local-models) - Connect to a self-hosted Ollama endpoint
-- [MCP Integration →](/cli/mcp-integration) - Add more tools
-- [Examples →](/cli/examples) - Real-world use cases
+- [Getting started](./getting-started.md)
+- [Configuration](./configuration.md)
+- [Commands](./commands.md)
+- [Self-hosted Ollama](./local-models.md)
+- [MCP integration](./mcp-integration.md)
+- [Examples](./examples.md)

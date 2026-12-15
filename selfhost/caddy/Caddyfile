@@ -2,7 +2,7 @@
 #
 # Mounted read-only at /etc/caddy/Caddyfile by compose.caddy.yaml. Fronts the
 # stack with automatic HTTPS on your public domain. Full walkthrough:
-# SELF_HOST.md, "Share your instance with friends (secure internet exposure)".
+# https://docs.bike4mind.com/self-host/security#share-your-instance-with-friends-secure-internet-exposure
 #
 # {$B4M_DOMAIN} is read from the container environment (compose.caddy.yaml sets
 # it from B4M_DOMAIN in .env.selfhost). Caddy provisions and renews a TLS

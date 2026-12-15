@@ -114,7 +114,7 @@ and use only the dedicated email audit webhook.
 
 ## Backfill plaintext credentials on Compose
 
-Use this procedure for a legacy install that stored credentials without a valid `SECRET_ENCRYPTION_KEY`. Take a [backup](../../SELF_HOST.md#backup-and-restore), then update the app image and checkout together. Generate and back up independent `SECRET_ENCRYPTION_KEY` and `MEMORY_KEY_SECRET` values with `openssl rand -hex 32` if you have yet to set them. Fill in the existing entries in `.env.selfhost`. Preserve any working keys.
+Use this procedure for a legacy install that stored credentials without a valid `SECRET_ENCRYPTION_KEY`. Take a [backup](https://docs.bike4mind.com/self-host/operations#backup-and-restore), then update the app image and checkout together. Generate and back up independent `SECRET_ENCRYPTION_KEY` and `MEMORY_KEY_SECRET` values with `openssl rand -hex 32` if you have yet to set them. Fill in the existing entries in `.env.selfhost`. Preserve any working keys.
 
 Use a maintenance window. Stop traffic and drain the app, worker, and any optional services that write credentials or memory. Keep MongoDB running and stop the writers before the backfill. Use your usual Compose files, project, and profiles for each operation.
 
@@ -133,7 +133,7 @@ Run the three commands again to check convergence, then bring the stack up with 
 
 ## Rotate the Compose encryption key
 
-1. Take a [backup](../../SELF_HOST.md#backup-and-restore). In `.env.selfhost`, copy the outgoing 64-character hex key to `SECRET_ENCRYPTION_KEY_PREVIOUS` and set `SECRET_ENCRYPTION_KEY` to a fresh value from `openssl rand -hex 32`. If `HMAC_SIGNING_SECRET` is empty, also set `HMAC_SIGNING_SECRET_PREVIOUS` to the outgoing key and generate a separate `HMAC_SIGNING_SECRET` to preserve existing signed links and identifiers.
+1. Take a [backup](https://docs.bike4mind.com/self-host/operations#backup-and-restore). In `.env.selfhost`, copy the outgoing 64-character hex key to `SECRET_ENCRYPTION_KEY_PREVIOUS` and set `SECRET_ENCRYPTION_KEY` to a fresh value from `openssl rand -hex 32`. If `HMAC_SIGNING_SECRET` is empty, also set `HMAC_SIGNING_SECRET_PREVIOUS` to the outgoing key and generate a separate `HMAC_SIGNING_SECRET` to preserve existing signed links and identifiers.
 2. Recreate services with `docker compose -f compose.selfhost.yaml --env-file .env.selfhost up -d`. Include your usual override files and profiles.
 3. Prepare the checkout and host-reachable `MONGODB_URI` as for [the Compose backfill](#backfill-plaintext-credentials-on-compose). Export both keys, then dry-run, apply and verify the rewrite:
 

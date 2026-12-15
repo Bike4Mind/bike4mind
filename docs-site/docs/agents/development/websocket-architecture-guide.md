@@ -32,7 +32,7 @@ sidebar_position: 7
 
 ## Common Confusion Points
 
-### ❓ "Why can't I reuse WebsocketContext.tsx?"
+### "Why can't I reuse WebsocketContext.tsx?"
 
 **WebsocketContext.tsx is**:
 - A React Context (browser-only)
@@ -44,7 +44,7 @@ sidebar_position: 7
 - Connecting to OpenAI's API
 - Server-side WebSocket support
 
-### ❓ "Why not connect directly to OpenAI from browser?"
+### "Why not connect directly to OpenAI from browser?"
 
 ```javascript
 // ❌ BAD: Exposes API key to users
@@ -57,7 +57,7 @@ const ws = useWebsocket(); // Uses existing WebsocketContext
 ws.send({ action: 'voice.session.start' }); // Your backend handles OpenAI
 ```
 
-### ❓ "Do I need to modify WebsocketContext.tsx?"
+### "Do I need to modify WebsocketContext.tsx?"
 
 **No!** It already handles:
 - Authentication
@@ -77,12 +77,12 @@ ws.sendJsonMessage({
 
 ## Implementation Checklist
 
-### ✅ Client Side (No changes needed!)
+### Client Side (No changes needed!)
 - [ ] Use existing `useWebsocket()` hook
 - [ ] Send voice-specific actions
 - [ ] Handle voice-specific responses
 
-### ✅ Server Side (Add these)
+### Server Side (Add these)
 - [ ] Install `ws` package in Lambda layer
 - [ ] Create OpenAI WebSocket connection
 - [ ] Proxy messages between client and OpenAI

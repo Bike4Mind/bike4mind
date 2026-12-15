@@ -150,6 +150,36 @@ export function scanText(text, path = '') {
   return findings;
 }
 
+// Page-shape rules from STYLE.md. They need file context (front matter, code fences), so they live
+// outside the line-based `rules` above. Markdown pages only.
+const COMING_SOON = /coming soon/i;
+const HEADING = /^#{1,6}\s/;
+const FENCE = /^\s*(```|~~~)/;
+const EMOJI = /[\p{Extended_Pictographic}\u{1F1E6}-\u{1F1FF}\u{FE0F}]/u;
+
+function frontMatterLines(lines) {
+  if (lines[0]?.trim() !== '---') return null;
+  const end = lines.findIndex((l, i) => i > 0 && l.trim() === '---');
+  return end === -1 ? null : lines.slice(1, end);
+}
+
+export function checkPageStructure(text) {
+  const findings = [];
+  const lines = text.split('\n');
+  const frontMatter = frontMatterLines(lines);
+  if (!frontMatter?.some((l) => /^description:\s*\S/.test(l))) {
+    findings.push({ line: 1, rule: 'missing-description' });
+  }
+  let inFence = false;
+  lines.forEach((line, i) => {
+    if (FENCE.test(line)) inFence = !inFence;
+    if (i > 0 && lines[i - 1].trim() === IGNORE_MARKER) return;
+    if (COMING_SOON.test(line)) findings.push({ line: i + 1, rule: 'coming-soon' });
+    if (!inFence && HEADING.test(line) && EMOJI.test(line)) findings.push({ line: i + 1, rule: 'heading-emoji' });
+  });
+  return findings;
+}
+
 export function checkTopLevel(dirs) {
   return dirs.filter((d) => !KNOWN_TOP_LEVEL.includes(d));
 }
@@ -179,11 +209,17 @@ function main() {
     }
   }
 
+  for (const file of walk(docsDir).filter((f) => /\.mdx?$/.test(f))) {
+    for (const f of checkPageStructure(readFileSync(file, 'utf8'))) {
+      failures.push(`${relative(root, file)}:${f.line} (rule: ${f.rule}, see STYLE.md)`);
+    }
+  }
+
   if (failures.length > 0) {
     console.error(`Docs content guard failed (${failures.length}):\n`);
     for (const f of failures) console.error(`  ${f}`);
     console.error(
-      `\nThese pages are published publicly. Remove or replace the content with a placeholder. For a verified false positive, put ${IGNORE_MARKER} on the line directly above it.`
+      `\nThese pages are published publicly. Remove or replace the content with a placeholder, and fix page-shape findings per STYLE.md. For a verified false positive, put ${IGNORE_MARKER} on the line directly above it.`
     );
     process.exit(1);
   }

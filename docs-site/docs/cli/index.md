@@ -16,25 +16,25 @@ B4M CLI is a terminal-based AI assistant that helps you accomplish tasks through
 
 ## Key Features
 
-### 🤖 ReAct Agent with Tool Use
+### ReAct Agent with Tool Use
 - Intelligent reasoning and planning
 - Automatic tool selection and execution
 - Context-aware decision making
 - Multi-step task completion
 
-### 💬 Interactive Chat Interface
+### Interactive Chat Interface
 - Natural conversation with AI
 - Real-time streaming responses
 - Rich terminal UI with colors and formatting
 - Thought process visualization
 
-### 💾 Session Management
+### Session Management
 - Save and resume conversations
 - Full history preservation
 - Token usage tracking
 - Session organization
 
-### 🛠️ Extensive Tool Suite
+### Extensive Tool Suite
 Built-in tools for common tasks:
 - **File Operations**: Read, create, edit, search, and manage files
 - **Web**: Search the web for information
@@ -43,38 +43,38 @@ Built-in tools for common tasks:
 - **Date/Time**: Current datetime information
 - **Shell**: Execute bash commands
 
-### 🔌 MCP Integration
+### MCP Integration
 - Model Context Protocol support
 - GitHub, LinkedIn, Atlassian integrations
 - Custom MCP server support
 - Docker and Node.js execution options
 
-### 🎨 Rich Terminal Experience
+### Rich Terminal Experience
 - Built with React (via Ink framework)
 - Syntax highlighting for code
 - Diff previews for file changes
 - Image rendering in terminal
 - Status indicators and spinners
 
-### 📄 Context File Support
+### Context File Support
 - Automatic loading of project instructions
 - Support for `CLAUDE.md`, `AGENTS.md`, `AI.md`
 - Global and project-level configurations
 - Compatible with Claude Code standards
 
-### 🔒 Security & Permissions
+### Security & Permissions
 - OAuth authentication
 - Tool permission management
 - Trusted tool lists
 - API key isolation
 
-### 🛡️ Sandbox Isolation
+### Sandbox Isolation
 - OS-level filesystem and network isolation for bash commands
 - macOS Seatbelt and Linux Bubblewrap runtimes
 - Network domain filtering via HTTP proxy
 - Violation logging and monitoring
 
-### 🐛 Debug & Logging
+### Debug & Logging
 - Automatic debug logs to file
 - Optional verbose console output
 - Session replay capability
@@ -127,7 +127,17 @@ b4m
 npx @bike4mind/cli
 ```
 
-On first run, you'll authenticate with your Bike4Mind account via OAuth, and you're ready to go!
+If you start signed out and no local model is available, the CLI starts sign-in for you. Otherwise run `/login` in the session. See [First Run](./getting-started.md#first-run).
+
+## More guides
+
+- [Flags and Subcommands](./flags.md): launch flags, subcommands and headless mode
+- [Configuration](./configuration.md#choose-a-backend): choose the hosted service, a local dev server or your own instance
+- [Serve Bike4Mind as an MCP server](./mcp-server.md)
+- [Plugins](./plugins.md)
+- [Local session messaging](./peer-messaging.md)
+- [Run b4m inside a host app](./host-integration.md)
+- [Develop the CLI from Source](./development.md)
 
 ## Example Interactions
 

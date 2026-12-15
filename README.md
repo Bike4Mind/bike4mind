@@ -34,7 +34,7 @@ An open-core AI knowledge platform - a multi-model workspace where notebooks, au
 | **Desktop** | Chat with AI, run coding agents, and generate images and video from your desktop. Use cloud models, models on your computer, or inference servers you manage. [Desktop guide](https://docs.bike4mind.com/desktop) |
 | **CLI** | An AI agent in your terminal: `npm install -g @bike4mind/cli`. [CLI docs](https://docs.bike4mind.com/cli) |
 | **API** | Call Bike4Mind from your own code with an API key. [API docs](https://docs.bike4mind.com/api), or see [building an app on Bike4Mind](https://docs.bike4mind.com/developers/building-on-b4m). |
-| **Self-host** | Run the open core with Docker Compose. [Self-host docs](https://docs.bike4mind.com/self-host) or [SELF_HOST.md](./SELF_HOST.md). |
+| **Self-host** | Run the open core with Docker Compose. [Self-host docs](https://docs.bike4mind.com/self-host) |
 
 Everything else lives in the [documentation](https://docs.bike4mind.com).
 
