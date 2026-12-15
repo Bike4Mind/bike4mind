@@ -201,6 +201,28 @@ describe('embed loader (executed in jsdom) - page context', () => {
     expect(spy.mock.calls[2][0].context).toEqual({ url: location.href, title: 'Auto', text: 'Auto body' });
   });
 
+  it('never sends the URL fragment', () => {
+    location.hash = 'access_token=secret';
+    try {
+      const spy = openAndLoad();
+      expect(spy.mock.calls[0][0].context.url).toBe(location.href.split('#')[0]);
+      expect(spy.mock.calls[0][0].context.url).not.toContain('secret');
+    } finally {
+      history.replaceState(null, '', location.pathname + location.search);
+    }
+  });
+
+  it('copies the host object, and ignores a non-object context', () => {
+    const host = { title: 'First', text: 'One' };
+    api().setContext(host);
+    host.title = 'Changed';
+    const spy = openAndLoad();
+    expect(spy.mock.calls[0][0].context.title).toBe('First');
+
+    api().setContext('not an object');
+    expect(spy.mock.calls[1][0].context).toEqual({ url: location.href, title: 'Doc Title', text: undefined });
+  });
+
   it('trims text, title and url to the caps and drops non-string fields', () => {
     api().setContext({
       url: 'https://x.example/' + 'u'.repeat(5000),

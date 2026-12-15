@@ -343,8 +343,8 @@ export const EMBED_WIDGET_JS = `(function () {
     if (!d || typeof d !== 'object' || d.type !== '${EMBED_PAGE_CONTEXT_MESSAGE_TYPE}') return;
     var c = d.context;
     if (!c || typeof c !== 'object' || typeof c.url !== 'string' || !c.url) return;
-    if (c.title !== undefined && typeof c.title !== 'string') return;
-    if (c.text !== undefined && typeof c.text !== 'string') return;
+    if (c.title != null && typeof c.title !== 'string') return;
+    if (c.text != null && typeof c.text !== 'string') return;
     pageContext = { url: c.url.slice(0, ${EMBED_PAGE_CONTEXT_URL_MAX}) };
     if (c.title) pageContext.title = c.title.slice(0, ${EMBED_PAGE_CONTEXT_TITLE_MAX});
     if (c.text) pageContext.text = c.text.slice(0, ${EMBED_PAGE_CONTEXT_MAX_CHARS});

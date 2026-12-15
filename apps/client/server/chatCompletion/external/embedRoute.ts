@@ -177,9 +177,10 @@ export function resolvePageContext(pageContext: PageContext, allowedOrigins?: st
 
 /** The block appended to the persona. The page text is fenced as untrusted. A closing tag in the
  *  text has its `<` swapped for `&lt;` (no `<` added, nothing deleted, so none can re-form), and
- *  the attributes lose every quote and angle bracket, so the page cannot end the fence early. */
+ *  the attributes lose every quote and angle bracket (and fold whitespace to one line), so the page
+ *  cannot end the fence early. */
 export function buildPageContextBlock(pageContext: PageContext): string {
-  const attr = (v: string) => v.replace(/["<>]/g, '');
+  const attr = (v: string) => v.replace(/["<>]/g, '').replace(/\s+/g, ' ');
   const title = pageContext.title ? ` title="${attr(pageContext.title)}"` : '';
   const text = (pageContext.text ?? '').replace(/<(\s*\/\s*untrusted_page_content)/gi, '&lt;$1');
   return [
@@ -756,14 +757,15 @@ export function registerEmbedRoutes(app: Express, track: (p: Promise<void>) => v
         logger.warn('[EMBED_CHAT] Dropped page context: origin not allowed', { keyId: ctx.keyId });
       }
       const messages: IMessage[] = [
-        {
-          role: 'system',
-          content: pageCtx ? `${hydrated.systemPrompt}\n\n${buildPageContextBlock(pageCtx)}` : hydrated.systemPrompt,
-        },
+        { role: 'system', content: hydrated.systemPrompt },
         ...priorTurns,
         latestUserTurn as IMessage,
       ];
+      // Seeded before the page block is added: page text is untrusted, so its URLs (and the page
+      // URL itself) must not become fetchable by a URL tool.
       urlProvenance.recordMessages(messages);
+      if (pageCtx)
+        messages[0] = { role: 'system', content: `${hydrated.systemPrompt}\n\n${buildPageContextBlock(pageCtx)}` };
       let replyText = '';
 
       try {

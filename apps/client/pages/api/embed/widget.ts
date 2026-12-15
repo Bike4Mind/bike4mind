@@ -116,7 +116,8 @@ const WIDGET_JS = String.raw`(function () {
   function buildContext() {
     var c = hostContext || readJsonLd() || {};
     return {
-      url: cap(c.url, ${EMBED_PAGE_CONTEXT_URL_MAX}) || location.href.slice(0, ${EMBED_PAGE_CONTEXT_URL_MAX}),
+      // The fragment never leaves the page: it can carry tokens (for example #access_token=).
+      url: cap(c.url, ${EMBED_PAGE_CONTEXT_URL_MAX}) || location.href.split('#')[0].slice(0, ${EMBED_PAGE_CONTEXT_URL_MAX}),
       title: cap(c.title, ${EMBED_PAGE_CONTEXT_TITLE_MAX}) || cap(document.title, ${EMBED_PAGE_CONTEXT_TITLE_MAX}),
       text: cap(c.text, ${EMBED_PAGE_CONTEXT_MAX_CHARS})
     };
@@ -158,7 +159,8 @@ const WIDGET_JS = String.raw`(function () {
 
   window.B4MChat = {
     setContext: function (c) {
-      hostContext = c && typeof c === 'object' ? c : null;
+      // Copied, so a later change to the host's object is not sent without a call.
+      hostContext = c && typeof c === 'object' ? { url: c.url, title: c.title, text: c.text } : null;
       sendContext();
     },
     open: openPanel,

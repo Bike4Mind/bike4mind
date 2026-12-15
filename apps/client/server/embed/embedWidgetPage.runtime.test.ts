@@ -218,11 +218,19 @@ describe('embed widget runtime - page context from the host page', () => {
     ['a wrong type', () => post({ type: 'other', context: CTX })],
     ['a missing url', () => post({ type: 'b4m:page-context', context: { title: 'x' } })],
     ['a non-string text', () => post({ type: 'b4m:page-context', context: { url: HOST, text: 5 } })],
+    ['a non-string title', () => post({ type: 'b4m:page-context', context: { url: HOST, title: 5 } })],
+    ['an empty url', () => post({ type: 'b4m:page-context', context: { url: '' } })],
     ['a non-object payload', () => post('b4m:page-context')],
   ])('ignores a message from %s', async (_label, send) => {
     const fetchMock = setup();
     send();
     expect((await sendAndGetBody(fetchMock, 'q')).pageContext).toBeUndefined();
+  });
+
+  it('treats a null title or text as absent', async () => {
+    const fetchMock = setup();
+    post({ type: 'b4m:page-context', context: { url: HOST + '/n', title: null, text: null } });
+    expect((await sendAndGetBody(fetchMock, 'q')).pageContext).toEqual({ url: HOST + '/n' });
   });
 
   it('trims oversized fields to the caps', async () => {
