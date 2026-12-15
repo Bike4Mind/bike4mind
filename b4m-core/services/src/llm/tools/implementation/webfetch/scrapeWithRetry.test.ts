@@ -34,6 +34,21 @@ describe('scrapeWithRetry', () => {
     expect(mockScrapeUrl).toHaveBeenCalledTimes(1);
   });
 
+  it('sends the default v2 scrape params: markdown and html with wait, scroll and wait actions', async () => {
+    const mockScrapeUrl = vi.fn().mockResolvedValue(VALID_SCRAPE_RESULT);
+
+    await scrapeWithRetry(createMockApp(mockScrapeUrl), 'https://example.com', mockLogger);
+
+    expect(mockScrapeUrl).toHaveBeenCalledWith('https://example.com', {
+      formats: ['markdown', 'html'],
+      actions: [
+        { type: 'wait', milliseconds: 1000 },
+        { type: 'scroll', direction: 'down' },
+        { type: 'wait', milliseconds: 2000 },
+      ],
+    });
+  });
+
   it('returns scraped content on first successful attempt', async () => {
     const mockScrapeUrl = vi.fn().mockResolvedValue(VALID_SCRAPE_RESULT);
     const app = createMockApp(mockScrapeUrl);
