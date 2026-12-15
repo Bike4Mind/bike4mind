@@ -6,13 +6,13 @@ import { promisify } from 'node:util';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { hardFloor } from '../permissions/hardFloor';
 import { launchCommand } from './commandLaunch';
-import { sandboxAvailable } from './sandbox';
+import { seatbeltAvailable } from './sandbox';
 import { rememberSandboxPlan, takeSandboxPlan, type SandboxPlan } from './sandboxRouting';
 import { shellApproval } from './shellTools';
 import type { ToolContext } from './types';
 
 // Real sandbox-exec: a protected-location write the user approved runs with no profile, and fails under the guard.
-describe.skipIf(!sandboxAvailable())('a protected write approved on its floor card', () => {
+describe.skipIf(!seatbeltAvailable())('a protected write approved on its floor card', () => {
   let project: string;
   let data: string;
   let context: ToolContext;

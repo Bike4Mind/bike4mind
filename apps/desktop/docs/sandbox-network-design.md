@@ -575,9 +575,40 @@ back, or ask instead, is a later decision on that data, as for the rest of 4.9.
 ## 8. Platforms
 
 - **macOS:** this design.
-- **Linux (follow-up):** bubblewrap with `--unshare-net`, plus a Unix socket bound into the
-  namespace and bridged to the same proxy, the approach other agent CLIs use. The proxy module and
-  allowlist are shared. Only the launcher differs.
+- **Linux:** bubblewrap, with the same proxy and allowlist; only the launcher differs
+  (`tools/sandboxBubblewrap.ts`, `tools/sandboxBridge.ts`).
+  - The whole file system is mounted read-only, the granted folders are bound writable, and the
+    protected places are mounted read-only or hidden behind an empty folder or file. A call runs in
+    its own network, pid, ipc and uts namespaces with a private `/tmp`, and the sockets that start a
+    program outside it (container engines, D-Bus, the systemd manager, terminal multiplexers, LXD and Incus)
+    are hidden.
+  - `--unshare-net` leaves the call a loopback of its own and nothing else. A proxied call gets a Unix
+    socket bound into the namespace at `/tmp/b4m-proxy.sock`; `socat` listens on the sandbox's loopback
+    at the proxy's own port and forwards to it, so the proxy variables of 4.2 are the same. On the host
+    the socket is a private-folder bridge to the proxy's loopback port, so the per-call login, the
+    allowlist and the log are unchanged.
+  - Offered only where `bwrap` runs with those namespaces (probed once; a missing or refused `bwrap` is remembered for the life of
+    the process, so installing it takes effect after a restart, while a probe that timed out is retried after 30 seconds). A proxied route also needs
+    `socat`; without it the proxy is reported unavailable and network calls route outside, as when the
+    proxy fails to start.
+  - Differences from macOS: the host's loopback is out of reach (a dev server or database on this
+    computer, not one the command starts itself); there is no denial log, so a failed proxied run is
+    judged from its output (`looksLikeSandboxFailure`); a background process does not outlive the
+    command; Nix daemon access is not granted; setuid helpers such as `sudo`, `su` and `pkexec` do not work
+    inside the sandbox (`bwrap` sets no_new_privs), including under the protected-paths profile.
+  - Protected places are mounted by path, so each Claude config folder is mounted whole (its
+    `orchestrations` and `todos` folders stay writable), a project's `.claude` folders are mounted read-only
+    whole, and each `.git` is bound onto itself so it cannot be moved aside. The folders above each protected
+    place that a command could rename are bound onto themselves too, so a place cannot be carried off by
+    renaming its parent and recreated empty. The repositories and `.claude` folders under a granted folder
+    are found by a bounded scan (depth 4 and 3000 folders per granted folder, skipping `node_modules`); the scan is
+    bounded, and the first scan of a granted folder that stops early is logged. The
+    Linux secret stores (`~/.local/share/keyrings`, `~/.password-store`) are hidden with the others. `bwrap` mounts only paths that
+    exist when the command starts, so on Linux a call that may write through code the shell check did not read
+    asks first (`containsUnreadWrites`), as it did before the sandbox was offered there.
+  - The protected-paths profile that runs when the sandbox setting is off (`guard`) uses `bwrap` on Linux too:
+    the host's file system (writable, with device nodes usable through `--dev-bind`) and network, with the
+    protected places mounted read-only.
 - **Windows:** no sandbox today. Setting proxy variables alone enforces nothing, so Windows keeps
   today's behaviour until it has a sandbox.
 
@@ -616,7 +647,8 @@ Each step is its own PR. Steps 1 to 3 change nothing a user sees.
      numbers.
 8. **Agent-socket route (only if needed):** shipped only if step 7 shows ssh remotes the rewrite
    cannot cover (4.5).
-9. **Linux launcher (separate issue):** bubblewrap and the socket bridge (section 8).
+9. **Linux launcher (#10076):** bubblewrap and the socket bridge (section 8). Linux exec tests (`*.linux.test.ts`): a
+    listed host via `curl` works, an unlisted host is refused, and a raw connection fails.
 10. **Package installs inside (#10330):** pnpm, npm and npx run under the full profile with the
     proxy, the pnpm store and Desktop's own npm and pnpm caches writable (4.10). Darwin exec tests:
     a store write works, a lifecycle-script write outside the roots and those folders is refused.

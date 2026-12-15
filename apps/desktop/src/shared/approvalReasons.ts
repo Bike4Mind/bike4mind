@@ -29,7 +29,7 @@ export const APPROVAL_REASON_CODES = [
   'wsl-management',
   'unreadable',
   'unreadable-wsl',
-  // A run outside the macOS sandbox the model asked for (sandboxRouting.ts).
+  // A run outside the sandbox the model asked for (sandboxRouting.ts).
   'sandbox-escape',
   // Opening, reading or acting on a site the user is signed in to with imported cookies (browserTools.ts).
   'signed-in-site',

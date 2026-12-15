@@ -41,6 +41,7 @@ vi.mock('node:child_process', async original =>
 vi.mock('../tools/sandbox', async importOriginal => ({
   ...(await importOriginal<typeof import('../tools/sandbox')>()),
   sandboxAvailable: () => true,
+  protectedPlacesCreatable: () => false,
 }));
 vi.mock('../tools/userPath', async importOriginal => ({
   ...(await importOriginal<typeof import('../tools/userPath')>()),

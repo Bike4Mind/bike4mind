@@ -23,7 +23,7 @@ import {
   caselessRegexLiteral,
   gitDirectories,
   protectionFor,
-  sandboxAvailable,
+  seatbeltAvailable,
   sandboxCommand,
   secretPaths,
 } from './sandbox';
@@ -126,7 +126,7 @@ describe('the Claude Code folder', () => {
     expect(profile).not.toContain(`(allow file-write* (subpath "${claude}"))`);
   });
 
-  describe.skipIf(!sandboxAvailable())('under sandbox-exec', () => {
+  describe.skipIf(!seatbeltAvailable())('under sandbox-exec', () => {
     async function run(command: string, roots: string[]): Promise<{ ok: boolean; output: string }> {
       const sandboxed = await sandboxCommand(command, roots, []);
       try {
@@ -335,7 +335,7 @@ describe('gitDirectories', () => {
     expect(git.protected).toContain(join(main, '.git', 'hooks'));
   });
 
-  describe.skipIf(!sandboxAvailable())('under sandbox-exec', () => {
+  describe.skipIf(!seatbeltAvailable())('under sandbox-exec', () => {
     async function run(command: string, roots: string[], cwd: string): Promise<{ ok: boolean; output: string }> {
       const sandboxed = await sandboxCommand(command, roots, []);
       try {
@@ -554,7 +554,7 @@ describe('gitDirectories', () => {
   });
 });
 
-describe.skipIf(!sandboxAvailable())('launchCommand with the protected-locations profile', () => {
+describe.skipIf(!seatbeltAvailable())('launchCommand with the protected-locations profile', () => {
   const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'b4m-guard-')));
   const data = join(scratch, 'data');
   const project = join(scratch, 'project');
