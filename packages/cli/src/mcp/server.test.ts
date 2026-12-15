@@ -92,6 +92,7 @@ describe('buildMcpServer', () => {
     expect(names.filter(n => !TOOL_NAMES.includes(n)).sort()).toMatchInlineSnapshot(`
       [
         "about_bike4mind",
+        "fetch",
         "generate_image",
         "get_artifact",
         "get_live_artifact",
@@ -108,6 +109,7 @@ describe('buildMcpServer', () => {
         "publish_live_artifact",
         "read_notebook",
         "reply_to_live_artifact_comment",
+        "search",
         "search_knowledge_base",
         "search_lakes",
         "search_notebooks",
@@ -215,7 +217,14 @@ describe('resolveSurface', () => {
     const surface = await resolveSurface({ ...STORED_LOGIN, toolsets: 'all' }, new B4mApiClient(BASE));
 
     expect(surface.readOnly).toBe(true);
-    expect([...surface.ctx.toolsets].sort()).toEqual(['about', 'account', 'jobs', 'lakes', 'notebooks']);
+    expect([...surface.ctx.toolsets].sort()).toEqual([
+      'about',
+      'account',
+      'jobs',
+      'lakes',
+      'notebooks',
+      'search_fetch',
+    ]);
     expect(surface.withheld).toEqual(expect.arrayContaining(['chat', 'generate', 'live_artifacts', 'skills']));
   });
 });
