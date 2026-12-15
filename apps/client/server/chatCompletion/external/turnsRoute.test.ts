@@ -431,11 +431,53 @@ describe('POST /api/v1/turns', () => {
       expect(invoke.fn).not.toHaveBeenCalled();
     });
 
-    it('answers a malformed composer object with 422 before authenticating', async () => {
+    it('does not record a chat attempt for the refused API key', async () => {
+      db.findUser.mockResolvedValue({ id: USER.id });
+      resolveContractAuth.mockResolvedValue(apiKeyAuth([ApiKeyScope.AI_CHAT]));
+
+      await post({ ...VALID_BODY, composer: COMPOSER });
+
+      expect(recordRequestFeatureAttempt).not.toHaveBeenCalled();
+    });
+
+    it('refuses an API key with 403 even when its composer object is malformed', async () => {
+      db.findUser.mockResolvedValue({ id: USER.id });
+      resolveContractAuth.mockResolvedValue(apiKeyAuth([ApiKeyScope.AI_CHAT]));
+
+      const res = await post({ ...VALID_BODY, composer: { enableMementos: 'yes' } });
+
+      expect(res.status).toBe(403);
+      expect(getOrCreateSession).not.toHaveBeenCalled();
+    });
+
+    it('answers a malformed composer object from a signed-in caller with 422 before any session lookup', async () => {
       const res = await post({ ...VALID_BODY, composer: { enableMementos: 'yes' } });
 
       expect(res.status).toBe(422);
-      expect(resolveContractAuth).not.toHaveBeenCalled();
+      expect(getOrCreateSession).not.toHaveBeenCalled();
+      expect(invoke.fn).not.toHaveBeenCalled();
+    });
+
+    it.each([null, [], 'text'])('answers a non-object composer (%j) with 422', async composer => {
+      const res = await post({ ...VALID_BODY, composer });
+
+      expect(res.status).toBe(422);
+      expect(invoke.fn).not.toHaveBeenCalled();
+    });
+
+    it('uses the composer messageFileIds over the public message_file_ids for the lookup', async () => {
+      processQuest.mockResolvedValueOnce(undefined);
+
+      const res = await post({
+        ...VALID_BODY,
+        message_file_ids: ['public-1'],
+        composer: { messageFileIds: ['composer-1', 'composer-2'] },
+      });
+      await res.text();
+
+      expect(getOrCreateSession).toHaveBeenCalledWith(
+        expect.objectContaining({ messageFileIds: ['composer-1', 'composer-2'] })
+      );
     });
 
     it('still refuses the reserved unlimited mark on the public history_count', async () => {

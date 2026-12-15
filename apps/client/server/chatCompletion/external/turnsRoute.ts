@@ -185,14 +185,6 @@ export function registerTurnsRoutes(app: Express, track: (p: Promise<void>) => v
       if (!parsed.success) throw new UnprocessableEntityError(formatZodError(parsed.error));
       const body = parsed.data;
 
-      let composer: SessionTurnComposerOptions | undefined;
-      const rawComposer: unknown = req.body?.composer;
-      if (rawComposer !== undefined) {
-        const parsedComposer = SessionTurnComposerOptionsSchema.safeParse(rawComposer);
-        if (!parsedComposer.success) throw new UnprocessableEntityError(formatZodError(parsedComposer.error));
-        composer = parsedComposer.data;
-      }
-
       let authResult;
       try {
         authResult = await resolveContractAuth(headers, createSessionTurnContract);
@@ -227,8 +219,15 @@ export function registerTurnsRoutes(app: Express, track: (p: Promise<void>) => v
         caller = { user: authResult.user.user, logger };
       }
       const { user, apiKeyInfo } = caller;
-      if (composer && apiKeyInfo)
+      const rawComposer: unknown = req.body?.composer;
+      if (rawComposer !== undefined && apiKeyInfo)
         throw new ForbiddenError('composer options are only available to signed-in sessions.');
+      let composer: SessionTurnComposerOptions | undefined;
+      if (rawComposer !== undefined) {
+        const parsedComposer = SessionTurnComposerOptionsSchema.safeParse(rawComposer);
+        if (!parsedComposer.success) throw new UnprocessableEntityError(formatZodError(parsedComposer.error));
+        composer = parsedComposer.data;
+      }
       logger.updateMetadata({ userId: user.id, model: body.model, apiKeyId: apiKeyInfo?.keyId });
       await applyUserTierRateLimit(req, res, user);
 
