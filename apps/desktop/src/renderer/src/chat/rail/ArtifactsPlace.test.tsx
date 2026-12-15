@@ -486,14 +486,15 @@ describe('ArtifactsSidebar status, access and type counts', () => {
 
 describe('live status in the place', () => {
   it('asks for the status and access filters and for facets on the first page only', async () => {
-    const api = fakeApi([page(['a']), page(['b'], { total: 80, hasMore: true }), page(['c'])]);
+    const api = fakeApi([page(['a'], { total: 80, hasMore: true }), page(['b'])]);
     await mount(main(api, { filter: { ...ALL, status: 'live', access: 'public' } }));
 
     expect(api.listArtifacts).toHaveBeenLastCalledWith(
       expect.objectContaining({ liveStatus: 'live', access: 'public', facets: true, offset: 0 })
     );
 
-    await act(async () => byTestId('artifacts-place-load-more-btn')?.click());
+    await act(async () => byTestId('artifacts-place-load-more-btn')!.click());
+    expect(api.listArtifacts).toHaveBeenCalledTimes(2);
     expect(api.listArtifacts.mock.calls[1][0]).not.toHaveProperty('facets');
   });
 
