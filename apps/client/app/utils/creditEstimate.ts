@@ -70,8 +70,8 @@ export const APP_PROMPT_TOKENS = Math.ceil(
   (APP_PROMPT_BASE_CHARS + CONTRIBUTED_VIEW_SUMMARY_ALLOWANCE_CHARS) / CHARS_PER_TOKEN
 );
 
-// Prices the typical answer only, so the contributed views count at today's size (28 views, ~2,900
-// chars) rather than the admission bound.
+// Prices the typical answer only, so the contributed views count at today's size (~2,900 chars)
+// rather than the admission bound.
 const TYPICAL_CONTRIBUTED_VIEW_SUMMARY_CHARS = 3_200;
 const TYPICAL_APP_PROMPT_TOKENS = Math.ceil(
   (APP_PROMPT_BASE_CHARS + TYPICAL_CONTRIBUTED_VIEW_SUMMARY_CHARS) / CHARS_PER_TOKEN
