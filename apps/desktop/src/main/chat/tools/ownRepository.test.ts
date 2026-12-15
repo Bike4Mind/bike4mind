@@ -326,6 +326,18 @@ describe('ghFileOperands', () => {
     expect(writes('gh release list -D /tmp/out')).toEqual([]);
   });
 
+  it('finds the group and action past options, the cs alias, and clustered short flags', () => {
+    expect(reads('gh release -R o/r upload v1 /tmp/f')).toContain('/tmp/f');
+    expect(reads('gh -R o/r release upload v1 /tmp/f')).toContain('/tmp/f');
+    expect(reads('gh --repo o/r gist create /tmp/f')).toContain('/tmp/f');
+    expect(writes('gh cs cp remote:/x /tmp/f')).toEqual(['/tmp/f']);
+    expect(reads('gh pr create -T /tmp/t --recover /tmp/r --template /tmp/u')).toEqual(['/tmp/t', '/tmp/r', '/tmp/u']);
+    expect(reads('gh pr create -dF /tmp/f')).toEqual(['/tmp/f']);
+    expect(reads('gh issue create -wF/tmp/f')).toEqual(['/tmp/f']);
+    expect(writes('gh release download v1 -pD /tmp/out')).toEqual(['/tmp/out']);
+    expect(reads('gh api -F k=@/tmp/f repos/o/r/issues')).toEqual(['/tmp/f']);
+  });
+
   it('adds no path outside the command for ordinary calls', () => {
     for (const command of [
       'gh release create v1.2.3 -t Release -n notes',

@@ -209,8 +209,16 @@ function ghOptionValues(args: readonly string[], shorts: readonly string[], long
     }
     const long = longs.find(flag => word.startsWith(`${flag}=`));
     if (long) return void values.push(word.slice(long.length + 1));
-    const short = word.startsWith('--') ? undefined : shorts.find(flag => word.startsWith(flag) && word.length > 2);
-    if (short) values.push(word.slice(short.length));
+    if (word.startsWith('--') || !/^-[A-Za-z]/.test(word)) return;
+    // A single-dash cluster (`-dF file`, `-Dout`): the first listed letter takes the rest of the word, or the next word.
+    const letters = /^-[A-Za-z]+/.exec(word)?.[0].length ?? 0;
+    for (let at = 1; at < letters; at += 1) {
+      if (!shorts.includes(`-${word[at]}`)) continue;
+      const attached = word.slice(at + 1);
+      const value = attached || args[index + 1];
+      if (value !== undefined) values.push(value);
+      break;
+    }
   });
   return values;
 }
@@ -222,6 +230,26 @@ function ghOptionValues(args: readonly string[], shorts: readonly string[], long
  */
 function ghWords(args: readonly string[]): string[] {
   return args.filter(word => word !== '-' && !word.startsWith('-'));
+}
+
+/**
+ * The command group and action of a gh call: the first two words that are not options or the value of `-R` /
+ * `--repo`, which may come before either (`gh -R o/r release upload`). `rest` is every other word, in order.
+ */
+function ghGroupAndAction(tokens: readonly string[]): { sub: string; action: string; rest: string[] } {
+  const found: number[] = [];
+  for (let index = 0; index < tokens.length && found.length < 2; index += 1) {
+    const word = tokens[index] as string;
+    if (word === '-R' || word === '--repo') index += 1;
+    else if (!word.startsWith('-')) found.push(index);
+    // `gh api` has no action: its next word is an endpoint, and an option may come before it.
+    if (found.length === 1 && tokens[found[0] as number] === 'api') break;
+  }
+  return {
+    sub: tokens[found[0] ?? -1] ?? '',
+    action: tokens[found[1] ?? -1] ?? '',
+    rest: tokens.filter((_, index) => !found.includes(index)),
+  };
 }
 
 const withoutLabel = (file: string): string => file.replace(/#.*$/, '');
@@ -240,10 +268,11 @@ const fieldFile = (value: string): string => (value.includes('=@') ? value.slice
  * Not covered: the target folder of `repo clone` and `gist clone`, and `extension install` of a local folder.
  */
 export function ghFileOperands(tokens: readonly string[]): { reads: string[]; writes: string[] } {
-  const [program, sub, action = '', ...rest] = tokens;
+  const [program, ...afterProgram] = tokens;
   if (program !== 'gh') return { reads: [], writes: [] };
+  const { sub, action, rest } = ghGroupAndAction(afterProgram);
   const isApi = sub === 'api';
-  const args = isApi ? [action, ...rest] : rest;
+  const args = rest;
   const reads: string[] = [];
   const writes: string[] = [];
   const bodyFiles = ghOptionValues(args, ['-F'], ['--field', '--body-file', '--notes-file']);
@@ -258,6 +287,7 @@ export function ghFileOperands(tokens: readonly string[]): { reads: string[]; wr
     reads.push(...bodyFiles.map(fieldFile));
   }
   const creates = action === 'create' || action === 'new';
+  if (!isApi) reads.push(...ghOptionValues(args, ['-T'], ['--template', '--recover']));
   if (sub === 'gist' && (creates || action === 'edit')) {
     reads.push(...ghWords(args), ...ghOptionValues(args, ['-a'], ['--add']));
   }
@@ -266,10 +296,10 @@ export function ghFileOperands(tokens: readonly string[]): { reads: string[]; wr
     reads.push(...ghOptionValues(args, ['-f'], ['--env-file']));
   }
   const keyAdd = (sub === 'ssh-key' || sub === 'gpg-key') && action === 'add';
-  if (keyAdd || (sub === 'repo' && action === 'deploy-key' && rest[0] === 'add')) reads.push(...ghWords(args));
+  if (keyAdd || (sub === 'repo' && action === 'deploy-key' && rest.includes('add'))) reads.push(...ghWords(args));
   if (sub === 'alias' && action === 'import') reads.push(...ghWords(args));
   if (sub === 'repo' && creates) reads.push(...ghOptionValues(args, ['-s'], ['--source']));
-  if (sub === 'codespace' && action === 'cp') {
+  if ((sub === 'codespace' || sub === 'cs') && action === 'cp') {
     const local = ghWords(args).filter(word => !word.startsWith('remote:'));
     reads.push(...local);
     if (local.length > 0 && !(ghWords(args).at(-1) ?? '').startsWith('remote:')) writes.push(local.at(-1) as string);

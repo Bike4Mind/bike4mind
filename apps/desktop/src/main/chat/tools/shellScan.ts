@@ -10120,7 +10120,10 @@ export async function scanShell(
           if (distro === undefined || inUngrantedDistro(root, allowed)) ungranted.add(root);
         }
       }
-      const ghFiles = ghFileOperands(tokens.map(unquote));
+      // The program may be written with a path or behind a wrapper (`/opt/homebrew/bin/gh`, `command gh`).
+      const ghTokens = withoutWrappers(tokens.map(unquote));
+      if (ghTokens[0] !== undefined) ghTokens[0] = basename(ghTokens[0]);
+      const ghFiles = ghFileOperands(ghTokens);
       for (const file of ghFiles.reads) await check(file, state.cwd);
       for (const file of ghFiles.writes) {
         noteWrite(file);
