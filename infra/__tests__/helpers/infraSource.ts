@@ -1,3 +1,7 @@
+import { readdirSync } from 'fs';
+import path from 'path';
+import { fileURLToPath } from 'url';
+
 /**
  * Text-level readers for infra/ declarations. infra/ is an SST program and does not load outside
  * `sst`, so guards over it match the literals it evaluates. The scanner is pinned in
@@ -141,4 +145,17 @@ export function copiedFrom(copyFilesList: string): string[] {
     throw new Error(`copyFiles has ${keys} \`from:\` keys but ${values.length} parse as string literals.`);
   }
   return values;
+}
+
+const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
+
+export const isInfraCorpusFile = (rel: string) =>
+  /\.[cm]?[jt]s$/.test(rel) && !rel.split(path.sep).includes('__tests__');
+
+/** sst.config.ts plus every infra/ source file outside __tests__, repo-relative and sorted. */
+export function infraCorpusFiles(): string[] {
+  const infra = readdirSync(path.join(REPO_ROOT, 'infra'), { recursive: true, encoding: 'utf8' })
+    .filter(isInfraCorpusFile)
+    .map(rel => path.join('infra', rel));
+  return ['sst.config.ts', ...infra].sort();
 }

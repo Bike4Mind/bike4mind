@@ -10,6 +10,7 @@ import {
   callableFunctionDataEndpointPolicy,
   callableFunctionRolePolicy,
   DEDICATED_SUBNET_CIDRS,
+  DEDICATED_VPC_CIDR,
   distinctZones,
   namedSubnetIdsOf,
   otherPrefixListFilters,
@@ -56,11 +57,12 @@ const S3_SERVICE_NAME = $interpolate`com.amazonaws.${aws.getRegionOutput().regio
 
 /**
  * A VPC with no gateway, IPv6, or DNS; two subnets in two zones share one table holding the local route and the
- * function-data endpoint's route, whose policy allows GetObject on that bucket's `data/` objects only.
+ * function-data endpoint's route, whose policy allows GetObject on that bucket's `data/` objects only. The VPC's
+ * default network ACL is managed to admit only VPC traffic and the TCP ephemeral range for S3 replies.
  */
 function dedicatedNetwork(dataBucket: aws.s3.Bucket) {
   const vpc = new aws.ec2.Vpc('CallableFunctionRuntimeVpc', {
-    cidrBlock: '10.0.0.0/16',
+    cidrBlock: DEDICATED_VPC_CIDR,
     enableDnsSupport: false,
     enableDnsHostnames: false,
     assignGeneratedIpv6CidrBlock: false,
@@ -80,6 +82,21 @@ function dedicatedNetwork(dataBucket: aws.s3.Bucket) {
         tags: { Name: NETWORK_NAME },
       })
   );
+  // NACLs are stateless and take no prefix list, so S3 replies (from S3's public addresses) need the world ephemeral
+  // range; nothing listens there. Omitting egress would delete the default NACL's egress rules.
+  new aws.ec2.DefaultNetworkAcl('CallableFunctionRuntimeNetworkAcl', {
+    defaultNetworkAclId: vpc.defaultNetworkAclId,
+    subnetIds: subnets.map(subnet => subnet.id),
+    ingress: [
+      { ruleNo: 100, action: 'allow', protocol: '-1', fromPort: 0, toPort: 0, cidrBlock: DEDICATED_VPC_CIDR },
+      { ruleNo: 110, action: 'allow', protocol: 'tcp', fromPort: 1024, toPort: 65535, cidrBlock: '0.0.0.0/0' },
+    ],
+    egress: [
+      { ruleNo: 100, action: 'allow', protocol: '-1', fromPort: 0, toPort: 0, cidrBlock: DEDICATED_VPC_CIDR },
+      { ruleNo: 110, action: 'allow', protocol: 'tcp', fromPort: 443, toPort: 443, cidrBlock: '0.0.0.0/0' },
+    ],
+    tags: { Name: NETWORK_NAME },
+  });
   const routeTable = new aws.ec2.RouteTable('CallableFunctionRuntimeRouteTable', {
     vpcId: vpc.id,
     routes: [],

@@ -185,6 +185,7 @@ export const NOT_COVERED: readonly { shape: string; reason: string }[] = [
   { shape: 'aws.ec2.Subnet', reason: 'Network plumbing.' },
   { shape: 'aws.ec2.RouteTable', reason: 'Network plumbing.' },
   { shape: 'aws.ec2.RouteTableAssociation', reason: 'Network plumbing.' },
+  { shape: 'aws.ec2.DefaultNetworkAcl', reason: 'Network plumbing.' },
   { shape: 'aws.ec2.SecurityGroupRule', reason: 'Network plumbing.' },
   {
     shape: 'aws.ec2.VpcEndpoint',
