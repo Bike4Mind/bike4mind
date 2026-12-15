@@ -7,6 +7,8 @@ import { formatRelativeDate } from './artifactLibraryFormat';
 export type ArtifactVersionsPanelProps = {
   artifactId: string;
   currentVersion: number;
+  /** Dates the current version when no history is stored for the artifact. */
+  updatedAt: Date | string;
   /** The version on screen. */
   selectedVersion: number;
   onSelect: (version: number) => void;
@@ -16,12 +18,15 @@ export type ArtifactVersionsPanelProps = {
 export function ArtifactVersionsPanel({
   artifactId,
   currentVersion,
+  updatedAt,
   selectedVersion,
   onSelect,
 }: ArtifactVersionsPanelProps) {
   const { data: versions, isPending, error } = useArtifactVersions(artifactId);
   useSubscribeToArtifactVersions(artifactId);
-  const sorted = [...(versions ?? [])].sort((a, b) => b.version - a.version);
+  const history: Array<{ version: number; createdAt: Date | string }> =
+    versions?.length === 0 ? [{ version: currentVersion, createdAt: updatedAt }] : (versions ?? []);
+  const sorted = [...history].sort((a, b) => b.version - a.version);
   return (
     <Box component="section" aria-label="Versions" data-testid="artifact-versions-panel">
       <PanelHeading>Versions</PanelHeading>
@@ -35,7 +40,7 @@ export function ArtifactVersionsPanel({
         {sorted.map(version => {
           const selected = version.version === selectedVersion;
           return (
-            <li key={version._id || `v${version.version}`}>
+            <li key={version.version}>
               <Box
                 component="button"
                 type="button"

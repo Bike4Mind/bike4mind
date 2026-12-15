@@ -76,7 +76,7 @@ function LiveUrlPill({ url, onCopy }: { url: string; onCopy: () => void }) {
         py: 0.25,
         borderRadius: 'md',
         minWidth: 0,
-        maxWidth: { xs: '100%', md: 460 },
+        maxWidth: { xs: '100%', md: 340 },
         bgcolor: 'background.level1',
       }}
     >
@@ -297,7 +297,12 @@ const ArtifactPage: React.FC = () => {
   const renderViewer = () => {
     if (!artifact || content === undefined) return null;
     return (
-      <ArtifactContentView key={`${artifact.id}:${pinnedVersion ?? 'current'}`} artifact={artifact} content={content} />
+      <ArtifactContentView
+        key={`${artifact.id}:${pinnedVersion ?? 'current'}`}
+        artifact={artifact}
+        content={content}
+        chromeless
+      />
     );
   };
 
@@ -390,15 +395,17 @@ const ArtifactPage: React.FC = () => {
       </Box>
 
       <Box sx={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', columnGap: 2, rowGap: 1.25, minWidth: 0 }}>
-        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.25, minWidth: 0, flex: '1 1 240px' }}>
+        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.25, minWidth: 0, flex: '1 1 auto' }}>
           <Typography level="h3" noWrap data-testid="artifact-page-title" sx={{ minWidth: 0 }}>
             {title}
           </Typography>
           {isOwner && livePages && (
-            <ArtifactStatusBadge
-              live={livePage ? { visibility: livePage.visibility, gateKind: livePage.gateKind ?? null } : null}
-              data-testid="artifact-page-status"
-            />
+            <Box sx={{ flex: 'none' }}>
+              <ArtifactStatusBadge
+                live={livePage ? { visibility: livePage.visibility, gateKind: livePage.gateKind ?? null } : null}
+                data-testid="artifact-page-status"
+              />
+            </Box>
           )}
         </Box>
         {target && (
@@ -517,6 +524,7 @@ const ArtifactPage: React.FC = () => {
               <ArtifactVersionsPanel
                 artifactId={artifact.id}
                 currentVersion={artifact.version}
+                updatedAt={artifact.updatedAt}
                 selectedVersion={pinnedVersion ?? artifact.version}
                 onSelect={setPinnedVersion}
               />
