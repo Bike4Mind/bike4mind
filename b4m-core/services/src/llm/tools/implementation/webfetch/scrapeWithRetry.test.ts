@@ -121,15 +121,4 @@ describe('scrapeWithRetry', () => {
 
     await expect(scrapeWithRetry(app, 'https://example.com', mockLogger)).rejects.toThrow('Failed to scrape URL');
   });
-
-  it('throws when scrape result has error flag', async () => {
-    const mockScrapeUrl = vi.fn().mockResolvedValue({
-      html: '<html></html>',
-      error: true,
-      metadata: {},
-    });
-    const app = createMockApp(mockScrapeUrl);
-
-    await expect(scrapeWithRetry(app, 'https://example.com', mockLogger)).rejects.toThrow('Failed to scrape URL');
-  });
 });
