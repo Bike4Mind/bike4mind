@@ -21,6 +21,7 @@ const host = vi.hoisted(() => ({ shellSandbox: false as boolean | undefined, san
 vi.mock('./tools/sandbox', async importOriginal => ({
   ...(await importOriginal<typeof import('./tools/sandbox')>()),
   sandboxAvailable: () => host.sandboxAvailable,
+  protectedPlacesCreatable: () => false,
 }));
 
 vi.mock('../git/hostGitArgs', async importOriginal =>
