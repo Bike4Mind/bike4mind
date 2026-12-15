@@ -301,8 +301,28 @@ async function linkFactsFor(
   }
 }
 
-/** Decides, and in enforce mode acts on, one assessment. Throws only on a database failure. */
+/**
+ * Decides, and in enforce mode acts on, one assessment. Throws only on a database failure. Every skip is
+ * logged with its reason, since a skip writes no AutoContainmentDecision row and would otherwise leave no trace.
+ */
 export async function applyAutoContainment(
+  assessment: AbuseAssessmentItem,
+  deps: AutoContainmentDeps
+): Promise<AutoContainmentRunResult> {
+  const run = await decideAndApply(assessment, deps);
+  if (run.status === 'skipped') {
+    deps.logger.info('[AUTO_CONTAINMENT] decision skipped', {
+      detectionId: assessment.detectionId,
+      assessmentId: assessment.id,
+      result: assessment.result,
+      confidence: assessment.confidence,
+      reason: run.reason,
+    });
+  }
+  return run;
+}
+
+async function decideAndApply(
   assessment: AbuseAssessmentItem,
   deps: AutoContainmentDeps
 ): Promise<AutoContainmentRunResult> {

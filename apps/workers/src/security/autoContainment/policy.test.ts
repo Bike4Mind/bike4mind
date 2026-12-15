@@ -363,7 +363,7 @@ describe('decideIntervention link rules', () => {
       expiresAt: new Date(NOW.getTime() + 72 * HOUR_MS),
     });
     expect(decision.kind === 'act' && decision.reason).toMatch(
-      /^Automated limit by link rule sharedOwnedDomain \(policy v2\) on youngAccountSpend detection d1: 3 accounts on example\.com, 2 spent credits$/
+      /^Automated limit by link rule sharedOwnedDomain \(policy v3\) on youngAccountSpend detection d1: 3 accounts on example\.com, 2 spent credits$/
     );
   });
 

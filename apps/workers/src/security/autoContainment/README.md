@@ -62,7 +62,7 @@ signup grant is never limited because another account on the detection was.
 
 | Rule                | Fires when                                                                                                                      | Tier                              |
 | ------------------- | ------------------------------------------------------------------------------------------------------------------------------- | --------------------------------- |
-| `bannedSameDevice`  | Same uncommon device as a banned account, and credits spent in the last 30 days.                                                | limit                             |
+| `bannedSameDevice`  | Same uncommon device as a banned account.                                                                                       | limit if it spent, else holdGrant |
 | `sharedOwnedDomain` | 3+ accounts on one owned mail domain within the strong-link window, 2+ of them spent credits, and no spending member is paying. | limit if it spent, else holdGrant |
 | `heldSignupDomain`  | The address's domain (or a parent) was confirmed blocked by an admin, not by automation.                                        | holdGrant                         |
 
