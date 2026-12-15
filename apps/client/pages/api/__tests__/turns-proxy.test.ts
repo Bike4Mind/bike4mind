@@ -6,14 +6,14 @@ import type { NextApiRequest, NextApiResponse } from 'next';
 const base = vi.hoisted(() => ({ url: '' }));
 vi.mock('@server/utils/chatCompletionBaseUrl', () => ({ chatCompletionBaseUrl: () => base.url }));
 
-import handler from '../turns';
+import handler from '../turns-proxy';
 
 const listen = (server: http.Server) =>
   new Promise<string>(resolve =>
     server.listen(0, '127.0.0.1', () => resolve(`http://127.0.0.1:${(server.address() as AddressInfo).port}`))
   );
 
-describe('POST /api/v1/turns proxy', () => {
+describe('POST /api/turns-proxy (served as /api/v1/turns)', () => {
   let upstream: http.Server;
   let proxy: http.Server;
   let proxyUrl: string;
