@@ -10,6 +10,7 @@ import { hostClient } from '../host/HostClient';
 import { hostChat } from '../host/hostChat';
 import { useSessionHost } from '../host/sessionHost';
 import { useSessionEvents } from '../host/useSessionEvents';
+import { VISUALLY_HIDDEN } from '../visuallyHidden';
 import { useSecondTick } from './backgroundTasks';
 import { CloseIcon, LoopIcon, StopIcon } from './icons';
 import { formatElapsed } from './statusLine';
@@ -85,35 +86,41 @@ export function LoopHeaderControls({ state, onOpen }: { state: LoopState; onOpen
   const stopLabel = ended ? 'Dismiss loop' : 'Stop loop';
 
   return (
-    <ButtonGroup
-      size="sm"
-      variant="soft"
-      color={state.phase === 'paused' ? 'warning' : 'neutral'}
-      role="group"
-      aria-label="Loop controls"
-      sx={{ flexShrink: 0 }}
-      data-testid="loop-header-status"
-    >
-      <Button
-        startDecorator={<LoopIcon size={14} />}
-        aria-label={`Open loop details. ${meta}`}
-        title="Open loop details"
-        onClick={onOpen}
-        sx={{ minHeight: 28, px: 1, fontSize: 'xs', fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}
-        data-testid="loop-header-open-btn"
+    <>
+      {/* Announce phase changes without reading out each countdown tick. */}
+      <Box component="span" role="status" sx={VISUALLY_HIDDEN}>
+        Loop {state.phase}
+      </Box>
+      <ButtonGroup
+        size="sm"
+        variant="soft"
+        color={state.phase === 'paused' ? 'warning' : 'neutral'}
+        role="group"
+        aria-label="Loop controls"
+        sx={{ flexShrink: 0 }}
+        data-testid="loop-header-status"
       >
-        {meta}
-      </Button>
-      <IconButton
-        aria-label={stopLabel}
-        title={stopLabel}
-        onClick={() => void hostChat.loopCommand(state.sessionId, 'stop')}
-        sx={{ '--IconButton-size': '28px' }}
-        data-testid="loop-header-stop-btn"
-      >
-        {ended ? <CloseIcon /> : <StopIcon />}
-      </IconButton>
-    </ButtonGroup>
+        <Button
+          startDecorator={<LoopIcon size={14} />}
+          aria-label={`Open loop details. ${meta}`}
+          title="Open loop details"
+          onClick={onOpen}
+          sx={{ minHeight: 28, px: 1, fontSize: 'xs', fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}
+          data-testid="loop-header-open-btn"
+        >
+          {meta}
+        </Button>
+        <IconButton
+          aria-label={stopLabel}
+          title={stopLabel}
+          onClick={() => void hostChat.loopCommand(state.sessionId, 'stop')}
+          sx={{ '--IconButton-size': '28px' }}
+          data-testid="loop-header-stop-btn"
+        >
+          {ended ? <CloseIcon /> : <StopIcon />}
+        </IconButton>
+      </ButtonGroup>
+    </>
   );
 }
 
