@@ -243,6 +243,12 @@ const OAuthClientSchema = new Schema<IOAuthClientDocument>(
   }
 );
 
+/**
+ * Matches every client except dynamic registrations (createDynamicConnector always sets registrationVerified), whose
+ * names are self-chosen and unauthenticated, so they must not occupy the admin name namespace.
+ */
+export const NOT_DYNAMICALLY_REGISTERED = { registrationVerified: { $exists: false } } as const;
+
 OAuthClientSchema.index({ clientId: 1, isActive: 1 });
 // Reaps unused dynamic registrations; rows without the field (every admin-created client) are never touched.
 OAuthClientSchema.index({ registrationExpiresAt: 1 }, { expireAfterSeconds: 0 });
