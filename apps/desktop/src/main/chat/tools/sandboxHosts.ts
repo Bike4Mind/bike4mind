@@ -138,6 +138,8 @@ async function namesRemoteGroup(folder: string, name: string): Promise<boolean> 
 export const readGitRemoteUrls: GitRemoteUrlReader = async (folder, name) => {
   let remote = name;
   if (remote === null) {
+    // `fetch.all` makes a bare fetch contact every remote, not only the one resolved below.
+    if ((await gitLines(folder, ['config', '--type=bool', '--get', 'fetch.all']))?.[0] === 'true') return null;
     // The remote a bare fetch or pull uses: the branch's upstream remote, else origin.
     const branch = (await gitLines(folder, ['symbolic-ref', '--short', '-q', 'HEAD']))?.[0];
     const upstream = branch ? await gitLines(folder, ['config', '--get', '--', `branch.${branch}.remote`]) : null;

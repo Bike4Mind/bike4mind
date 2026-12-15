@@ -9,6 +9,10 @@ import { scanShell } from './shellScan';
 
 const ALLOWED = [{ host: 'github.com' }];
 let root = '';
+// The scan reads any GIT_CONFIG* or GIT_DIR-style variable as config it cannot read (shellScan.ts aliasEnvironment),
+// which leaves every part unresolved, so the fixtures run without the ones the test runner's own shell may set.
+const AMBIENT_GIT = /^GIT_(CONFIG|DIR$|WORK_TREE$|INDEX_FILE$|COMMON_DIR$)/i;
+const hiddenEnv: Record<string, string | undefined> = {};
 
 const git = (cwd: string, ...args: string[]) =>
   execFileSync('git', args, { cwd, env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' } });
@@ -35,6 +39,10 @@ async function classify(command: string, cwd: string, allowed = ALLOWED) {
 }
 
 beforeAll(() => {
+  for (const name of Object.keys(process.env).filter(key => AMBIENT_GIT.test(key))) {
+    hiddenEnv[name] = process.env[name];
+    delete process.env[name];
+  }
   root = realpathSync(mkdtempSync(join(tmpdir(), 'remotes-')));
   repository('app', {
     origin: 'https://github.com/o/r.git',
@@ -54,9 +62,17 @@ beforeAll(() => {
   const upstream = repository('upstream', { origin: 'https://github.com/o/r.git', fork: 'git@github.com:me/r.git' });
   const branch = git(upstream, 'symbolic-ref', '--short', '-q', 'HEAD').toString().trim();
   git(upstream, 'config', `branch.${branch}.remote`, 'fork');
+  const fetchAll = repository('fetchall', {
+    origin: 'https://github.com/o/r.git',
+    other: 'https://example.org/o/r.git',
+  });
+  git(fetchAll, 'config', 'fetch.all', 'true');
 });
 
-afterAll(() => rmSync(root, { recursive: true, force: true }));
+afterAll(() => {
+  rmSync(root, { recursive: true, force: true });
+  Object.assign(process.env, hiddenEnv);
+});
 
 describe('git remote names resolved for the proxy route', () => {
   const app = () => join(root, 'app');
@@ -208,6 +224,12 @@ describe('git remote names resolved for the proxy route', () => {
     expect((await classify('git fetch origin', folder)).need).toBe('not-proxyable');
     expect((await classify('git fetch', folder)).need).toBe('not-proxyable');
     expect((await classify('git fetch up', folder)).need).toBe('proxyable');
+  });
+
+  it("keeps a bare fetch on today's route when fetch.all makes it contact every remote", async () => {
+    const folder = join(root, 'fetchall');
+    expect((await classify('git fetch', folder)).need).toBe('not-proxyable');
+    expect((await classify('git fetch origin', folder)).need).toBe('proxyable');
   });
 
   it('gives no folder to a git part in a repeated body that may change folder', async () => {
