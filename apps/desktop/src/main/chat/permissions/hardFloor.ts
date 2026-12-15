@@ -484,9 +484,9 @@ const JQ_ENVIRONMENT = /(?<![\w.$"'])(?:\$ENV|env)(?![\w:"'(])/;
 /** A program file read from stdin cannot be inspected here, so `-f /dev/stdin` is held like an env read. */
 const JQ_STDIN_PROGRAM = /^(?:-|\/dev\/stdin|\/dev\/fd\/\d+)$/;
 
-/** A filter written as an ANSI-C string (`$'env'`) is decoded by the shell, so any such filter is held. */
+/** A filter with an ANSI-C string (`$'env'`) anywhere in it is decoded by the shell, so any such filter is held. */
 function readsEnvironment(filter: string): boolean {
-  return JQ_ENVIRONMENT.test(withoutJqStrings(filter)) || /^\$['"]/.test(filter) || JQ_STDIN_PROGRAM.test(filter);
+  return JQ_ENVIRONMENT.test(withoutJqStrings(filter)) || /\$'|^\$"/.test(filter) || JQ_STDIN_PROGRAM.test(filter);
 }
 
 /**

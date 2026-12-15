@@ -240,8 +240,9 @@ describe('shellFloorReasons', () => {
     'jq -nf /dev/stdin',
     'jq --from-file /dev/fd/0',
     'jq --debug-trace -n env',
-    'jq -n \'"abc | env\'',
-    "jq '. # \"\n| env # \"' f.json",
+    "jq -n '\"abc | env'",
+    'jq \'. # "\n| env # "\' f.json',
+    "jq -n '.|'$'\\x65nv'",
   ])('holds a jq filter that reads the environment: %s', words => {
     expect(codes(facts({ words: [words] })), words).toEqual(['environment-dump']);
   });
