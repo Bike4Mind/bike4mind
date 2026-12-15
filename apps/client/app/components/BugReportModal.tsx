@@ -99,6 +99,18 @@ const BugReportModal: React.FC<BugReportModalProps> = ({
   const isBug = feedbackType === FeedbackType.BUG;
   const needsDetail = isBug && !hasBugReportDetail({ reason: bugReason, content: bugReport });
 
+  const resetDraft = () => {
+    setBugReport('');
+    setBugReason(undefined);
+    setFeedbackType(FeedbackType.BUG);
+  };
+
+  const handleDismiss = () => {
+    if (isSubmitting) return;
+    resetDraft();
+    onClose();
+  };
+
   const handleSubmit = async () => {
     if (isSubmitting || needsDetail) return;
     setIsSubmitting(true);
@@ -133,8 +145,7 @@ const BugReportModal: React.FC<BugReportModalProps> = ({
       } else {
         toast.warning('Saved your report, but we could not notify the team - please ping support if it is urgent.');
       }
-      setBugReport('');
-      setBugReason(undefined);
+      resetDraft();
     } catch (error) {
       console.error('Failed to submit bug report:', error);
       toast.error('Could not submit your report. Please try again.');
@@ -144,7 +155,7 @@ const BugReportModal: React.FC<BugReportModalProps> = ({
   };
 
   return (
-    <Modal open={open} onClose={onClose}>
+    <Modal open={open} onClose={handleDismiss}>
       <ModalDialog>
         <Stack direction="row" justifyContent="space-between">
           <Typography level="h1">Submit Bug & Feedback Report</Typography>
@@ -251,7 +262,7 @@ const BugReportModal: React.FC<BugReportModalProps> = ({
         <Box sx={{ display: 'flex', gap: 1, justifyContent: 'flex-end', mt: 2, flex: 'none' }}>
           <Button
             data-testid="bug-report-modal-cancel-btn"
-            onClick={onClose}
+            onClick={handleDismiss}
             variant="outlined"
             disabled={isSubmitting}
           >
