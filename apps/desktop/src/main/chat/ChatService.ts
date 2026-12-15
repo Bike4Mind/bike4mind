@@ -900,7 +900,7 @@ export interface ChatServiceDeps {
    * @shared/turnExtensionSetting. Absent in tests, where a budget stop ends the turn as before.
    */
   turnExtensions?: () => Promise<number>;
-  /** The Settings switch that runs shell commands in the macOS sandbox (tools/sandboxRouting.ts): the user's explicit choice, or undefined when none (Approve for me then turns it on). Absent means off. */
+  /** The Settings switch that runs shell commands in the sandbox (tools/sandboxRouting.ts): the user's explicit choice, or undefined when none (Approve for me then turns it on). Absent means off. */
   shellSandbox?: () => Promise<boolean | undefined>;
   /** Network inside the shell sandbox through the app's proxy (tools/sandboxNetwork.ts). Absent: network calls run outside. */
   sandboxNetwork?: SandboxNetworkAccess;
