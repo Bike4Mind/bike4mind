@@ -22,7 +22,7 @@ export const researchRunJob: JobKind = {
   async poll(id, ctx, signal) {
     const [, lakeId, runId] = ID_RE.exec(id)!;
     const res = await ctx.transport.call('getDataLakeResearchRun', { params: { id: lakeId, run_id: runId }, signal });
-    if (res.status === 404) return { state: 'failed', error: 'Research run not found.' };
+    if (res.status === 404) return { state: 'failed', error: 'Research run not found.', missing: true };
     if (isTransientStatus(res.status)) throw new Error(`research run lookup returned HTTP ${res.status}`);
     if (res.status !== 200)
       return { state: 'failed', error: `Research run lookup was refused with HTTP ${res.status}.` };

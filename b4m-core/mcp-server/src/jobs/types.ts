@@ -8,6 +8,8 @@ export interface JobStatus {
   state: JobState;
   result?: unknown;
   error?: string;
+  /** With `failed`: the upstream has no such job (404), as opposed to a job that ran and failed. */
+  missing?: true;
 }
 
 /** One kind of long-running work. A job is the opaque string `<kind>:<id>`. */

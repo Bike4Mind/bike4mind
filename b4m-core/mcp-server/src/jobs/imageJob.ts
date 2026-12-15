@@ -73,7 +73,7 @@ export const imageJob: JobKind = {
 
   async poll(id, ctx, signal) {
     const res = await ctx.transport.call('getImageJob', { params: { id }, signal });
-    if (res.status === 404) return { state: 'failed', error: 'Image job not found.' };
+    if (res.status === 404) return { state: 'failed', error: 'Image job not found.', missing: true };
     if (isTransientStatus(res.status)) throw new Error(`image job lookup returned HTTP ${res.status}`);
     if (res.status < 200 || res.status >= 300)
       return { state: 'failed', error: `Image job lookup was refused with HTTP ${res.status}.` };

@@ -33,7 +33,8 @@ export const functionCallJob: JobKind = {
 
   async poll(id, ctx, signal) {
     const res = await ctx.transport.call('getFunctionCall', { params: { call_id: id }, signal });
-    if (res.status === 404) return { state: 'failed', error: 'Function call not found; results are kept 24 hours.' };
+    if (res.status === 404)
+      return { state: 'failed', error: 'Function call not found; results are kept 24 hours.', missing: true };
     if (isTransientStatus(res.status)) throw new Error(`function call lookup returned HTTP ${res.status}`);
     if (res.status !== 200)
       return { state: 'failed', error: `Function call lookup was refused with HTTP ${res.status}.` };

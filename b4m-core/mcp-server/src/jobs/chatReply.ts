@@ -49,7 +49,8 @@ export const chatReplyJob: JobKind = {
 
   async poll(id, ctx, signal) {
     const res = await ctx.transport.call('getQuest', { params: { id }, signal });
-    if (res.status === 404) return { state: 'failed', error: 'Chat reply not found; its notebook may be deleted.' };
+    if (res.status === 404)
+      return { state: 'failed', error: 'Chat reply not found; its notebook may be deleted.', missing: true };
     if (isTransientStatus(res.status)) throw new Error(`chat reply lookup returned HTTP ${res.status}`);
     if (res.status < 200 || res.status >= 300)
       return { state: 'failed', error: `Chat reply lookup was refused with HTTP ${res.status}.` };

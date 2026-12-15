@@ -187,6 +187,12 @@ describe('Tasks extension', () => {
     expect(decodeCompleted(res.result)).toMatchObject({ resultType: 'complete', isError: true });
   });
 
+  it('answers Invalid params for a well-formed task whose job does not exist', async () => {
+    const res = await getTask(httpCtx(mockTransport(async () => json(404, {}))), IMAGE_JOB);
+    expect(res.error?.code).toBe(-32602);
+    expect(res.result).toBeUndefined();
+  });
+
   it('keeps a task working when a poll fails transiently, and says so', async () => {
     const ctx = httpCtx(mockTransport(async () => json(503, {})));
     const res = await getTask(ctx, IMAGE_JOB);

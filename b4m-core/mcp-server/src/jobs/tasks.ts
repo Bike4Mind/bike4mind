@@ -90,7 +90,10 @@ export function createJobTasksExtension(ctx: ToolContext): ServerExtension {
 
       ext.setRequestHandler('tasks/get', { params: taskIdParams }, async ({ taskId }) => {
         const job = parseTask(taskId);
-        return { ...taskFromStatus(taskId, job, await pollOnce(job, ctx)), resultType: 'complete' };
+        const status = await pollOnce(job, ctx);
+        // The spec reserves Invalid params for a task that does not exist; a job that ran and failed stays a tool error.
+        if (status.missing) throw new ProtocolError(ProtocolErrorCode.InvalidParams, status.error ?? 'Task not found.');
+        return { ...taskFromStatus(taskId, job, status), resultType: 'complete' };
       });
 
       // Cancellation is eventually consistent: a stop that finds the job already finished is still acknowledged.

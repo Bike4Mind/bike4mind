@@ -18,7 +18,8 @@ export const confirmationJob: JobKind = {
 
   async poll(id, ctx, signal) {
     const res = await ctx.transport.call('getMcpConfirmation', { params: { id }, signal });
-    if (res.status === 404) return { state: 'failed', error: 'Confirmation not found or already expired.' };
+    if (res.status === 404)
+      return { state: 'failed', error: 'Confirmation not found or already expired.', missing: true };
     if (isTransientStatus(res.status)) throw new Error(`confirmation lookup returned HTTP ${res.status}`);
     if (res.status < 200 || res.status >= 300) {
       return { state: 'failed', error: `Confirmation lookup was refused with HTTP ${res.status}.` };
