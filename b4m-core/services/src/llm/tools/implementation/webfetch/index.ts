@@ -239,6 +239,7 @@ function isAllEnginesFailedError(error: unknown): error is SdkError {
 // v2 reports a scrape that failed for the page's own reasons (DNS failure, no engine could load it,
 // ...) as success:false with a SCRAPE_* `code`; the SDK throws it as an SdkError whose status is
 // Firecrawl's HTTP 200. The code is the signal there, since neither the status nor the wording is.
+// Any other code, such as a credit or key problem, is deliberately left to surface as a server error.
 const FIRECRAWL_SCRAPE_FAILURE_CODE_PREFIX = 'SCRAPE_';
 
 function isScrapeFailureError(error: unknown): error is SdkError {
@@ -394,6 +395,7 @@ export async function firecrawlFetch(
     throw new Error('Failed to fetch content from URL: Unknown error');
   }
 
+  // Rejected even when the page rendered content: an error page's body is not what the caller asked for.
   const targetStatus = result.metadata?.statusCode;
   if (isTargetClientStatus(targetStatus)) throw new TargetPageUnavailableError(targetStatus);
 
