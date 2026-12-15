@@ -7,6 +7,7 @@ import { Config } from '@bike4mind/server-utils/utils/config';
 import { sweepAbuseAssessments } from '@bike4mind/server-utils/security/abuseAssessment/abuseAssessment';
 import { linkedAccountGroupEvidence } from '@bike4mind/server-utils/security/abuseAssessment/linkedAccountEvidence';
 import { applyAutoContainment, liveAutoContainmentDeps } from '@workers/security/autoContainment/executor';
+import { ContainmentTally } from '@workers/security/autoContainment/tally';
 import { expireInterventionHolds } from '@workers/security/autoContainment/expiry';
 
 /** Stop starting new assessments this long before the Lambda timeout. */
@@ -31,14 +32,16 @@ export async function handler(_event: never, context: Context) {
   } catch (error) {
     logger.error('Expiring automated intervention holds failed', error);
   }
+  const containment = new ContainmentTally();
   const result = await sweepAbuseAssessments({
     logger,
     shouldStop: () => context.getRemainingTimeInMillis() < STOP_MARGIN_MS,
     deps: {
       groupEvidence: linkedAccountGroupEvidence,
-      afterAssessment: item => applyAutoContainment(item, liveAutoContainmentDeps(logger)),
+      afterAssessment: async item => containment.add(await applyAutoContainment(item, liveAutoContainmentDeps(logger))),
     },
   });
-  logger.info('Abuse assessment sweep finished', result);
-  return result;
+  const summary = { ...result, containment: containment.counts };
+  logger.info('Abuse assessment sweep finished', summary);
+  return summary;
 }
