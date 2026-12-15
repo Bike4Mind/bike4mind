@@ -1,6 +1,6 @@
 import { cloneElement, type ReactElement } from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { QaTestWrapper } from '@client/app/components/QaStatus/testTheme';
 import type { QaStatusSearch } from '@client/app/hooks/data/qaStatus';
 
@@ -9,7 +9,8 @@ vi.mock('@client/app/router', () => ({
   qaStatusRoute: { useSearch: () => search },
 }));
 vi.mock('@client/app/hooks/useDocumentTitle', () => ({ useDocumentTitle: vi.fn() }));
-vi.mock('@tanstack/react-router', () => ({ useNavigate: () => vi.fn() }));
+const navigate = vi.fn();
+vi.mock('@tanstack/react-router', () => ({ useNavigate: () => navigate }));
 // ResponsiveContainer measures 0x0 in jsdom and renders no children; give the chart a fixed size.
 vi.mock('recharts', async importOriginal => ({
   ...(await importOriginal<typeof import('recharts')>()),
@@ -53,6 +54,7 @@ const failingDots = () => [
 
 beforeEach(() => {
   search = {};
+  navigate.mockReset();
   useQaFacets.mockReset().mockReturnValue({
     data: { products: ['product-a'], tenants: [], envs: [], branches: ['main'] },
   });
@@ -102,5 +104,22 @@ describe('QaStatusPage', () => {
   it('plots one point per run when no range is chosen', () => {
     render(<QaStatusPage />, { wrapper: QaTestWrapper });
     expect(failingDots()).toHaveLength(4);
+  });
+
+  it('opens a run with the current filters so Back to status can restore them', () => {
+    search = { product: 'product-a', env: 'staging', from: '2026-12-10', to: '2026-12-13' };
+    const tile = {
+      suite: 'Core',
+      env: 'staging',
+      status: 'failed' as const,
+      latestRunId: 'r9',
+      startedAt: local(28, 9),
+      nonPassingRuns: 1,
+      failedCount: 1,
+    };
+    useQaOverview.mockReturnValue({ data: { tiles: [tile], series, flaky: [] }, isError: false });
+    render(<QaStatusPage />, { wrapper: QaTestWrapper });
+    fireEvent.click(screen.getByTestId('qa-tile'));
+    expect(navigate).toHaveBeenCalledWith({ to: '/admin/qa/runs/$id', params: { id: 'r9' }, search });
   });
 });
