@@ -702,3 +702,182 @@ describe('POST /api/admin/model-deprecation-status admin audit', () => {
     expect(mockAudit).not.toHaveBeenCalled();
   });
 });
+
+describe('POST /api/admin/model-deprecation-status edit', () => {
+  const edit = (body: object, extra: { isAdmin?: boolean; adminPermissions?: string[] } = {}) =>
+    call({ method: 'POST', ...extra, body: { modelId: 'gpt-sunset', action: 'edit', note: 'vendor page', ...body } });
+
+  it('adds a successor after an accept, keeping status and dates, without touching the suggestion', async () => {
+    const { res, run } = edit({ status: 'deprecated', deprecationDate: '2026-01-01', replacedBy: 'gpt-live' });
+    await run();
+
+    expect(res._getStatusCode()).toBe(200);
+    expect(mockAppend).toHaveBeenCalledTimes(1);
+    expect(mockAppend.mock.calls[0][0]).toMatchObject({
+      modelId: 'gpt-sunset',
+      source: 'operator',
+      ownedGroups: ['lifecycle'],
+      note: 'vendor page',
+      contributors: [{ group: 'lifecycle', source: 'admin-1' }],
+    });
+    expect(mockAppend.mock.calls[0][0].patch.lifecycle).toEqual({
+      status: 'deprecated',
+      deprecationDate: '2026-01-01',
+      replacedBy: 'gpt-live',
+    });
+    // The pending suggestion in beforeEach stays pending.
+    expect(mockFindByModelId).not.toHaveBeenCalled();
+    expect(mockResolveSuggestion).not.toHaveBeenCalled();
+  });
+
+  it('adds a deprecation date to a model that has none', async () => {
+    mockRowsInForce.mockResolvedValue([
+      catalogRow('gpt-live', { status: 'active' }),
+      catalogRow('gpt-sunset', { status: 'deprecated' }),
+    ]);
+    await edit({ status: 'deprecated', deprecationDate: '2026-12-16', retirementDate: null, replacedBy: null }).run();
+
+    expect(mockAppend.mock.calls[0][0].patch.lifecycle).toEqual({
+      status: 'deprecated',
+      deprecationDate: '2026-12-16',
+    });
+  });
+
+  it('clears a deprecation: active, no dates, no successor', async () => {
+    mockRowsInForce.mockResolvedValue([
+      catalogRow('gpt-live', { status: 'active' }),
+      catalogRow('gpt-sunset', { status: 'deprecated', deprecationDate: '2026-01-01', replacedBy: 'gpt-live' }),
+    ]);
+    await edit({ status: 'active', deprecationDate: null, retirementDate: '', replacedBy: '  ' }).run();
+
+    expect(mockAppend.mock.calls[0][0].patch.lifecycle).toEqual({ status: 'active' });
+  });
+
+  it('refuses a delegate holding settings:manage', async () => {
+    const { run } = edit({ status: 'active' }, { isAdmin: false, adminPermissions: ['settings:manage'] });
+    await expect(run()).rejects.toMatchObject({ statusCode: 403 });
+    expect(mockAppend).not.toHaveBeenCalled();
+  });
+
+  it('rejects an edit without a note', async () => {
+    await expect(edit({ status: 'active', note: '  ' }).run()).rejects.toThrow(/note is required/);
+    expect(mockAppend).not.toHaveBeenCalled();
+  });
+
+  it('rejects a status that is not a lifecycle status', async () => {
+    await expect(edit({ status: 'gone' }).run()).rejects.toMatchObject({ statusCode: 400 });
+    expect(mockAppend).not.toHaveBeenCalled();
+  });
+
+  it('rejects a date that is not YYYY-MM-DD', async () => {
+    await expect(edit({ status: 'deprecated', deprecationDate: '12/16/2026' }).run()).rejects.toThrow(
+      /not a YYYY-MM-DD calendar date/
+    );
+    expect(mockAppend).not.toHaveBeenCalled();
+  });
+
+  it('rejects a model nothing knows, so a typo cannot invent one', async () => {
+    await expect(edit({ modelId: 'gpt-typo', status: 'deprecated' }).run()).rejects.toThrow(
+      /gpt-typo is unknown to the merged model list/
+    );
+    expect(mockAppend).not.toHaveBeenCalled();
+  });
+
+  it('rejects an unknown successor', async () => {
+    await expect(edit({ status: 'deprecated', replacedBy: 'gpt-typo' }).run()).rejects.toThrow(
+      /replacedBy gpt-typo is unknown/
+    );
+    expect(mockAppend).not.toHaveBeenCalled();
+  });
+
+  it('rejects a successor that is itself sunsetting', async () => {
+    mockGetAvailableModels.mockResolvedValue([LIVE_MODEL, { id: 'gpt-sunset' }]);
+    await expect(edit({ modelId: 'gpt-live', status: 'deprecated', replacedBy: 'gpt-sunset' }).run()).rejects.toThrow(
+      /is deprecated and cannot replace/
+    );
+    expect(mockAppend).not.toHaveBeenCalled();
+  });
+
+  it('accepts a successor the catalog holds even when no API key lists it', async () => {
+    mockGetAvailableModels.mockResolvedValue([]);
+    const { res, run } = edit({ status: 'deprecated', replacedBy: 'gpt-live' });
+    await run();
+
+    expect(res._getStatusCode()).toBe(200);
+    expect(mockAppend.mock.calls[0][0].patch.lifecycle.replacedBy).toBe('gpt-live');
+  });
+
+  it('answers 409 for a new successor the automation would refuse, writing and bumping nothing', async () => {
+    mockPriceRowsInForce.mockResolvedValue([priceRow('gpt-sunset', 1e-6, 4e-6), priceRow('gpt-live', 9e-6, 9e-6)]);
+    const { res, run } = edit({ status: 'deprecated', replacedBy: 'gpt-live' });
+    await run();
+
+    expect(res._getStatusCode()).toBe(409);
+    expect(res._getJSONData()).toMatchObject({
+      code: 'replacement-blocked',
+      modelId: 'gpt-sunset',
+      replacedBy: 'gpt-live',
+      blockers: ['cost-not-lower'],
+    });
+    expect(mockAppend).not.toHaveBeenCalled();
+    expect(mockBumpModelListRevision).not.toHaveBeenCalled();
+    expect(mockAudit).not.toHaveBeenCalled();
+  });
+
+  it('saves once the blockers are acknowledged, recording them in the note', async () => {
+    mockPriceRowsInForce.mockResolvedValue([priceRow('gpt-sunset', 1e-6, 4e-6), priceRow('gpt-live', 9e-6, 9e-6)]);
+    const { res, run } = edit({ status: 'deprecated', replacedBy: 'gpt-live', acknowledgeBlockers: true });
+    await run();
+
+    expect(res._getStatusCode()).toBe(200);
+    expect(mockAppend.mock.calls[0][0].note).toBe('vendor page [override; acknowledged blockers: cost-not-lower]');
+  });
+
+  it('does not re-check blockers on the successor already in force', async () => {
+    // Same prices that 409 a new successor: a date fix must not re-litigate it.
+    mockPriceRowsInForce.mockResolvedValue([priceRow('gpt-sunset', 1e-6, 4e-6), priceRow('gpt-live', 9e-6, 9e-6)]);
+    mockRowsInForce.mockResolvedValue([
+      catalogRow('gpt-live', { status: 'active' }),
+      catalogRow('gpt-sunset', { status: 'deprecated', replacedBy: 'gpt-live' }),
+    ]);
+    const { res, run } = edit({ status: 'deprecated', deprecationDate: '2026-12-16', replacedBy: 'gpt-live' });
+    await run();
+
+    expect(res._getStatusCode()).toBe(200);
+    expect(mockAppend.mock.calls[0][0].note).toBe('vendor page');
+  });
+
+  it('refreshes model lists after the row is in force', async () => {
+    await edit({ status: 'deprecated', deprecationDate: '2026-01-01' }).run();
+
+    expect(mockBumpModelListRevision).toHaveBeenCalledTimes(1);
+    expect(mockAppend.mock.invocationCallOrder[0]).toBeLessThan(mockBumpModelListRevision.mock.invocationCallOrder[0]);
+  });
+
+  it('still saves when the model-list refresh fails', async () => {
+    mockBumpModelListRevision.mockRejectedValueOnce(new Error('cache unreachable'));
+    const { req, res, run } = edit({ status: 'deprecated', deprecationDate: '2026-01-01' });
+    (req as unknown as { logger: { warn: () => void } }).logger = { warn: vi.fn() };
+    await run();
+
+    expect(res._getStatusCode()).toBe(200);
+    expect(mockAudit).toHaveBeenCalledTimes(1);
+  });
+
+  it('records the edit with the lifecycle before and after', async () => {
+    await edit({ status: 'deprecated', deprecationDate: '2026-01-01', replacedBy: 'gpt-live' }).run();
+
+    expect(mockAudit).toHaveBeenCalledTimes(1);
+    expect(mockAudit.mock.calls[0][1]).toMatchObject({
+      action: 'settings.model_lifecycle.edited',
+      target: { kind: 'settings', id: 'gpt-sunset' },
+      details: {
+        modelId: 'gpt-sunset',
+        before: { status: 'deprecated', deprecationDate: '2026-01-01' },
+        after: { status: 'deprecated', deprecationDate: '2026-01-01', replacedBy: 'gpt-live' },
+        note: 'vendor page',
+        acknowledgedBlockers: [],
+      },
+    });
+  });
+});
