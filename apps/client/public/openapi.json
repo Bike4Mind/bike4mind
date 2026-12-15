@@ -25341,6 +25341,7 @@
                         "lake_inactive",
                         "spend_frozen",
                         "schedule_paused",
+                        "platform_budget_exhausted",
                         null
                       ],
                       "description": "Set when the outcome is `skipped`."
@@ -25665,6 +25666,7 @@
                       "lake_inactive",
                       "spend_frozen",
                       "schedule_paused",
+                      "platform_budget_exhausted",
                       null
                     ],
                     "description": "Set when the outcome is `skipped`."
@@ -26148,6 +26150,7 @@
                       "lake_inactive",
                       "spend_frozen",
                       "schedule_paused",
+                      "platform_budget_exhausted",
                       null
                     ],
                     "description": "Set when the outcome is `skipped`."
@@ -26464,6 +26467,7 @@
                       "lake_inactive",
                       "spend_frozen",
                       "schedule_paused",
+                      "platform_budget_exhausted",
                       null
                     ],
                     "description": "Set when the outcome is `skipped`."
@@ -26934,6 +26938,7 @@
                       "lake_inactive",
                       "spend_frozen",
                       "schedule_paused",
+                      "platform_budget_exhausted",
                       null
                     ],
                     "description": "Set when the outcome is `skipped`."
