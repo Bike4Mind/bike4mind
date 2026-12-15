@@ -9,7 +9,8 @@ import {
 /**
  * The tags that would satisfy a data lake gate: equal to some lake's requiredUserTag, or granting
  * (through entitlementsForTags plus the implied-entitlement rows getUserEntitlements applies) a key
- * equal to its requiredEntitlement. Covers stored and registry lakes. Compared trimmed and case-folded, wider than the gates themselves match.
+ * equal to its requiredEntitlement. Covers stored and registry lakes. Compared trimmed and case-folded,
+ * wider than the gates themselves match.
  */
 export async function lakeGateTagsIn(tags: readonly string[]): Promise<string[]> {
   if (tags.length === 0) return [];
