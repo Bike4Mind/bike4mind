@@ -1,7 +1,7 @@
 import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { IPC_CHANNELS } from '@shared/ipc';
 import { SessionStore } from '../chat/SessionStore';
 import { sessionScopeKey, type SessionScope } from '../chat/sessionScope';
@@ -192,13 +192,23 @@ describe('ClaudeImportService live updates', () => {
   });
 
   it('applies a sync import and a live refresh of one notebook in order, so a stale read never lands last', async () => {
+    // Await the live refreshes themselves, not a fixed delay: the catch-up refresh that opening the
+    // socket starts must be over before the frame below, or WebLiveUpdates folds the frame into it.
+    const refreshes = vi.spyOn(
+      ClaudeImportService.prototype as unknown as {
+        refreshWebNotebook: (notebookId: string, sessionId: string) => Promise<void>;
+      },
+      'refreshWebNotebook'
+    );
+    onTestFinished(() => refreshes.mockRestore());
+    const refreshesSettled = () => Promise.allSettled(refreshes.mock.results.map(result => result.value));
     const web = fakeWeb([{ id: 'q1', prompt: 'Where to?', reply: 'Lisbon', status: 'done' }]);
     const { store, service, sockets } = await setup(web);
     await service.watchWebChat(SESSION_ID);
     await vi.waitFor(() => expect(sockets).toHaveLength(1));
     sockets[0].open();
-    await vi.waitFor(() => expect(web.get.mock.calls.length).toBeGreaterThan(0));
-    await new Promise(resolve => setTimeout(resolve, 50));
+    await vi.waitFor(() => expect(refreshes).toHaveBeenCalledTimes(1));
+    await refreshesSettled();
 
     web.quests.push({ id: 'q2', prompt: 'And food?', reply: 'old', status: 'done' });
     web.touch();
@@ -218,7 +228,8 @@ describe('ClaudeImportService live updates', () => {
     await new Promise(resolve => setTimeout(resolve, 100));
     release();
     await sync;
-    await new Promise(resolve => setTimeout(resolve, 100));
+    await refreshesSettled();
+    expect(refreshes).toHaveBeenCalledTimes(2);
 
     expect(await contents(store)).toEqual(['p:Where to?', 'r:Lisbon', 'p:And food?', 'r:new']);
   });
