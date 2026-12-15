@@ -234,6 +234,19 @@ describe('createSessionTurn', () => {
       expect(invokedBody().extraContextMessages).toEqual(IDENTITY);
     });
 
+    it("puts the base identity ahead of the caller's own context messages instead of replacing them", async () => {
+      const viewContext = { role: 'system' as const, content: 'viewing /notebooks', perTurn: true };
+      await run(true, { ...BODY, extraContextMessages: [viewContext] });
+      expect(invokedBody().extraContextMessages).toEqual([...IDENTITY, viewContext]);
+    });
+
+    it("keeps the caller's context messages when the session authors its own prompt", async () => {
+      m.sessionWillInjectAuthoredPrompt.mockResolvedValue(true);
+      const viewContext = { role: 'system' as const, content: 'viewing /notebooks', perTurn: true };
+      await run(true, { ...BODY, extraContextMessages: [viewContext] });
+      expect(invokedBody().extraContextMessages).toEqual([viewContext]);
+    });
+
     it('keeps an authored prompt session free of the base identity', async () => {
       m.sessionWillInjectAuthoredPrompt.mockResolvedValue(true);
       await run(true);
