@@ -15,6 +15,7 @@ import {
   getExpiredCatalogModels,
   getExpiringModels,
   resolveCatalogRecords,
+  seededModelIds,
 } from '@bike4mind/llm-adapters';
 import { modelDiscoveryService } from '@bike4mind/services';
 import { modelReferenceReport } from '@bike4mind/server-utils/modelDiscovery/modelReferenceReport';
@@ -265,7 +266,12 @@ async function editLifecycle(req: Request, res: Response) {
 
   const { live, rows, priceRows } = await lifecycleInputs();
   // An operator row for an id nothing knows would invent a model.
-  if (!live.some(model => model.id === modelId) && !resolveCatalogRecords(rows).has(modelId)) {
+  // Adapter literals too: the admin list shows a hidden hardcoded model (past its date, no key here) with Edit enabled.
+  if (
+    !live.some(model => model.id === modelId) &&
+    !resolveCatalogRecords(rows).has(modelId) &&
+    !(await seededModelIds()).has(modelId)
+  ) {
     throw new BadRequestError(`${modelId} is unknown to the merged model list`);
   }
   const current = catalogLifecycles(rows).get(modelId);
@@ -283,7 +289,7 @@ async function editLifecycle(req: Request, res: Response) {
     note,
     acknowledgeBlockers: parsed.data.acknowledgeBlockers,
     // A successor already in force was settled when it was set; re-checking it would 409 every date fix.
-    checkBlockers: replacedBy !== undefined && replacedBy !== current?.replacedBy,
+    checkBlockers: replacedBy !== current?.replacedBy,
     current,
     live,
     rows,
@@ -295,6 +301,13 @@ async function editLifecycle(req: Request, res: Response) {
     action: 'settings.model_lifecycle.edited',
     target: { kind: 'settings', id: modelId, displayName: `${modelId} lifecycle` },
     summary: `edited lifecycle for ${modelId}`,
+    changes: (['status', 'deprecationDate', 'retirementDate', 'replacedBy'] as const)
+      .filter(field => current?.[field] !== written.lifecycle[field])
+      .map(field => ({
+        field: `lifecycle.${field}`,
+        before: current?.[field] ?? null,
+        after: written.lifecycle[field] ?? null,
+      })),
     details: {
       modelId,
       before: current ?? null,

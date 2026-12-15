@@ -6,9 +6,21 @@ import { LIFECYCLE_STATUSES, type AdminModelRow } from '@bike4mind/common';
 import { api } from '@client/app/contexts/ApiContext';
 import { ADMIN_MODELS_QUERY_KEY } from '@client/app/hooks/data/adminModels';
 import { ADMIN_REASON_PRESETS, ActionDialog, ChangePreview } from '../../../shared';
-import { LIFECYCLE_QUEUE_QUERY_KEY, LIFECYCLE_STATUS_PATH, apiErrorMessage } from '../../Discovery/discoveryApi';
+import {
+  LIFECYCLE_STATUS_PATH,
+  STALE_REFERENCES_OUTDATED_QUERY_KEY,
+  STALE_REFERENCES_QUERY_KEY,
+  apiErrorMessage,
+} from '../../Discovery/discoveryApi';
 import { lifecycleWord } from '../../Discovery/discoveryCopy';
 import { replacementBlockers } from '../../Discovery/modelLifecycleBulk';
+
+const FIELDS = [
+  ['status', 'Status'],
+  ['deprecationDate', 'Deprecation date'],
+  ['retirementDate', 'Retirement date'],
+  ['replacedBy', 'Successor'],
+] as const;
 
 /**
  * Edits the lifecycle in force through the 'edit' action of the lifecycle route. The server writes the whole
@@ -16,7 +28,7 @@ import { replacementBlockers } from '../../Discovery/modelLifecycleBulk';
  */
 export function EditLifecycleDialog({ model, onClose }: { model: AdminModelRow; onClose: () => void }) {
   const { lifecycle } = model;
-  const [status, setStatus] = useState(lifecycle.status ?? 'active');
+  const [status, setStatus] = useState<string>(lifecycle.status ?? '');
   const [deprecationDate, setDeprecationDate] = useState(lifecycle.deprecationDate ?? '');
   const [retirementDate, setRetirementDate] = useState(lifecycle.retirementDate ?? '');
   const [replacedBy, setReplacedBy] = useState(lifecycle.replacedBy ?? '');
@@ -25,10 +37,14 @@ export function EditLifecycleDialog({ model, onClose }: { model: AdminModelRow; 
   const [failure, setFailure] = useState<string | null>(null);
   const queryClient = useQueryClient();
   const successor = replacedBy.trim();
-  // A status outside this build's list still shows, so the admin sees what is saved.
-  const statuses: readonly string[] = LIFECYCLE_STATUSES.includes(status as (typeof LIFECYCLE_STATUSES)[number])
-    ? LIFECYCLE_STATUSES
-    : [status, ...LIFECYCLE_STATUSES];
+  const knownStatus = LIFECYCLE_STATUSES.includes(status as (typeof LIFECYCLE_STATUSES)[number]);
+  // A status outside this build's list still shows, so the admin sees what is saved, but it cannot be saved.
+  const statuses: readonly string[] = status && !knownStatus ? [status, ...LIFECYCLE_STATUSES] : LIFECYCLE_STATUSES;
+  const draft = { status, deprecationDate, retirementDate, replacedBy: successor };
+  // An unchanged save would still write an operator row, which outranks every later discovery row.
+  const changed = FIELDS.filter(([field]) => (lifecycle[field] ?? '') !== draft[field]);
+  const shown = (field: (typeof FIELDS)[number][0], value: string | undefined) =>
+    value ? (field === 'status' ? lifecycleWord(value) : value) : 'None';
 
   const save = async (reason: string) => {
     setFailure(null);
@@ -51,7 +67,10 @@ export function EditLifecycleDialog({ model, onClose }: { model: AdminModelRow; 
     }
     toast.success(`Lifecycle saved for ${model.name}`);
     void queryClient.invalidateQueries({ queryKey: ADMIN_MODELS_QUERY_KEY });
-    void queryClient.invalidateQueries({ queryKey: LIFECYCLE_QUEUE_QUERY_KEY });
+    // Same as an accept: a loaded report is only marked, since re-running it asks every provider.
+    if (queryClient.getQueryData(STALE_REFERENCES_QUERY_KEY) !== undefined) {
+      queryClient.setQueryData(STALE_REFERENCES_OUTDATED_QUERY_KEY, true);
+    }
     onClose();
   };
 
@@ -74,18 +93,22 @@ export function EditLifecycleDialog({ model, onClose }: { model: AdminModelRow; 
       open
       onClose={onClose}
       title="Edit lifecycle"
-      description={`Records the lifecycle of ${model.name}, effective now. Fields you empty are cleared.`}
+      description={`Records the lifecycle of ${model.name}, effective now. Fields you empty are cleared. From then on, discovery can only suggest changes to it.`}
+      blockedReason={!knownStatus ? 'Pick a status.' : changed.length === 0 ? 'Nothing changed.' : null}
       reasonPresets={ADMIN_REASON_PRESETS.modelLifecycleEdit}
       confirmLabel={blockers ? 'Save anyway' : 'Save'}
       onConfirm={save}
       data-testid="model-lifecycle-edit-dialog"
     >
       <Stack gap={1.5}>
-        <ChangePreview
-          before={lifecycleWord(lifecycle.status ?? 'active')}
-          after={lifecycleWord(status)}
-          data-testid="model-lifecycle-edit-preview"
-        />
+        {changed.map(([field, label]) => (
+          <ChangePreview
+            key={field}
+            before={`${label}: ${shown(field, lifecycle[field])}`}
+            after={shown(field, draft[field])}
+            data-testid={`model-lifecycle-edit-preview-${field}`}
+          />
+        ))}
         {failure && (
           <Alert color="danger" size="sm" data-testid="model-lifecycle-edit-error">
             {failure}
@@ -110,7 +133,8 @@ export function EditLifecycleDialog({ model, onClose }: { model: AdminModelRow; 
           <FormLabel>Status</FormLabel>
           <Select
             size="sm"
-            value={status}
+            value={status || null}
+            placeholder="Pick a status"
             onChange={(_, value) => value && setStatus(value)}
             data-testid="model-lifecycle-edit-status"
           >

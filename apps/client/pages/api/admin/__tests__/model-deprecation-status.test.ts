@@ -3,7 +3,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { createMocks } from 'node-mocks-http';
 import { CATALOG_SCHEMA_VERSION, ModelCatalogRowInput } from '@bike4mind/common';
 import type { IModelCatalogRow } from '@bike4mind/common';
-import { resolveCatalogRecords } from '@bike4mind/llm-adapters';
+import { resolveCatalogRecords, seededModelIds } from '@bike4mind/llm-adapters';
 
 // Middleware stripped so the handler body runs directly (same pattern as
 // __tests__/model-prices.test.ts). The chain object doubles as the exported
@@ -783,6 +783,15 @@ describe('POST /api/admin/model-deprecation-status edit', () => {
     expect(mockAppend).not.toHaveBeenCalled();
   });
 
+  it('accepts a hardcoded adapter model that neither a key nor the catalog lists', async () => {
+    const [adapterId] = await seededModelIds();
+    const { res, run } = edit({ modelId: adapterId, status: 'deprecated', deprecationDate: '2026-12-16' });
+    await run();
+
+    expect(res._getStatusCode()).toBe(200);
+    expect(mockAppend.mock.calls[0][0]).toMatchObject({ modelId: adapterId });
+  });
+
   it('rejects an unknown successor', async () => {
     await expect(edit({ status: 'deprecated', replacedBy: 'gpt-typo' }).run()).rejects.toThrow(
       /replacedBy gpt-typo is unknown/
@@ -878,6 +887,8 @@ describe('POST /api/admin/model-deprecation-status edit', () => {
         note: 'vendor page',
         acknowledgedBlockers: [],
       },
+      // Only the fields that changed, which the model's Admin log tab lists.
+      changes: [{ field: 'lifecycle.replacedBy', before: null, after: 'gpt-live' }],
     });
   });
 });

@@ -691,6 +691,45 @@ describe('editing the lifecycle from the Overview tab', () => {
     expect(screen.getByTestId('model-lifecycle-edit-dialog-confirm-btn')).toBeDisabled();
   });
 
+  it('will not save an unchanged lifecycle, and previews only the fields that change', async () => {
+    await openEditor();
+    fireEvent.click(screen.getByTestId('model-lifecycle-edit-dialog-reason-input-preset-0'));
+
+    expect(screen.getByTestId('model-lifecycle-edit-dialog-confirm-btn')).toBeDisabled();
+    expect(screen.getByTestId('model-lifecycle-edit-dialog-hint')).toHaveTextContent('Nothing changed.');
+
+    fireEvent.change(screen.getByTestId('model-lifecycle-edit-deprecation-date'), { target: { value: '' } });
+    expect(screen.getByTestId('model-lifecycle-edit-preview-deprecationDate')).toHaveTextContent(
+      /Deprecation date: 2026-12-20.*None/
+    );
+    expect(screen.queryByTestId('model-lifecycle-edit-preview-status')).not.toBeInTheDocument();
+    expect(screen.getByTestId('model-lifecycle-edit-dialog-confirm-btn')).toBeEnabled();
+  });
+
+  it('asks for a status when the model has none, instead of saving active unseen', async () => {
+    serve([modelRow({ id: BEDROCK_ID, lifecycle: {} })]);
+    await renderModelsRoute(`/admin/models/${BEDROCK_ID}`, () => null, { Detail: DetailRoute });
+    fireEvent.click(await screen.findByTestId('model-lifecycle-edit-btn'));
+    await screen.findByTestId('model-lifecycle-edit-dialog');
+    fireEvent.change(screen.getByTestId('model-lifecycle-edit-retirement-date'), { target: { value: '2027-03-01' } });
+    fireEvent.click(screen.getByTestId('model-lifecycle-edit-dialog-reason-input-preset-0'));
+
+    expect(screen.getByTestId('model-lifecycle-edit-dialog-confirm-btn')).toBeDisabled();
+    expect(screen.getByTestId('model-lifecycle-edit-dialog-hint')).toHaveTextContent('Pick a status.');
+  });
+
+  it('keeps the dialog open and shows the error when the save fails', async () => {
+    post.mockRejectedValueOnce({ response: { status: 500, data: { message: 'catalog write failed' } } });
+    await openEditor();
+
+    fireEvent.change(screen.getByTestId('model-lifecycle-edit-retirement-date'), { target: { value: '2027-03-01' } });
+    fireEvent.click(screen.getByTestId('model-lifecycle-edit-dialog-reason-input-preset-0'));
+    fireEvent.click(screen.getByTestId('model-lifecycle-edit-dialog-confirm-btn'));
+
+    expect(await screen.findByTestId('model-lifecycle-edit-error')).toBeInTheDocument();
+    expect(screen.getByTestId('model-lifecycle-edit-dialog')).toBeInTheDocument();
+  });
+
   it('sends the whole lifecycle, with null for an emptied field, and closes on success', async () => {
     post.mockResolvedValue({ data: { row: {} } });
     await openEditor();
