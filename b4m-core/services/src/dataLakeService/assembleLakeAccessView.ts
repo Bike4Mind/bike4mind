@@ -243,7 +243,14 @@ export const userDisplayName = (u: { name?: string; username?: string } | undefi
 export async function assembleLakeAccessView(
   lake: Pick<
     IDataLakeDocument,
-    'id' | 'name' | 'organizationId' | 'requiredUserTag' | 'requiredEntitlement' | 'isPublic'
+    | 'id'
+    | 'name'
+    | 'organizationId'
+    | 'requiredUserTag'
+    | 'requiredEntitlement'
+    | 'isPublic'
+    | 'ownerKind'
+    | 'releasedAt'
   >,
   { db, historyLimit = LAKE_ACCESS_VIEW_HISTORY_LIMIT, now = new Date() }: AssembleLakeAccessViewAdapters
 ): Promise<LakeAccessViewWithAdminBypass> {
