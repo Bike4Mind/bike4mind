@@ -24,6 +24,9 @@ const IMAGE_ID = '64b7f0c2a1b2c3d4e5f60718';
 const IMAGE_JOB = `image_job:${IMAGE_ID}`;
 const CONFIRMATION_ID = '6f1c2a9e-3b7d-4c1e-9a0f-2d5b8e7c4a11';
 const CONFIRM_URL = 'https://app.example.com/mcp/confirm/abc';
+const CREATED_AT = '2026-11-06T11:30:00.000Z';
+const STARTED_AT = '2026-11-06T11:30:01.000Z';
+const FINISHED_AT = '2026-11-06T11:30:09.000Z';
 const MODERN = '2026-07-28';
 const TASKS = { extensions: { [TASKS_EXTENSION_ID_V2]: {} } };
 
@@ -120,7 +123,14 @@ const startImage = { prompt: 'a red bicycle', model: 'gpt-image-1', wait_seconds
 function imageTransport(states: Record<string, unknown>[]) {
   return mockTransport(async op => {
     if (op === 'createImageJob') return json(202, { data: [{ id: IMAGE_ID, state: 'pending' }] });
-    if (op === 'getImageJob') return json(200, states.shift() ?? { id: IMAGE_ID, state: 'running' });
+    if (op === 'getImageJob')
+      return json(200, {
+        id: IMAGE_ID,
+        state: 'running',
+        created_at: CREATED_AT,
+        updated_at: STARTED_AT,
+        ...states.shift(),
+      });
     if (op === 'cancelImageJob') return json(200, { id: IMAGE_ID, state: 'running' });
     return json(404, {});
   });
@@ -130,6 +140,17 @@ const httpCtx = (transport: ReturnType<typeof mockTransport>) =>
   makeCtx({ transport, kind: 'http', waitBudgetSeconds: 25 });
 
 describe('Tasks extension', () => {
+  it.each(['tasks/get', 'tasks/cancel'])('requires the Tasks capability on %s', async method => {
+    const transport = mockTransport();
+    const res = await modern(httpCtx(transport), method, { taskId: IMAGE_JOB }, { caps: {}, name: IMAGE_JOB });
+
+    expect(res.error).toMatchObject({
+      code: -32021,
+      data: { requiredCapabilities: TASKS },
+    });
+    expect(transport.call).not.toHaveBeenCalled();
+  });
+
   it('advertises the extension on server/discover', async () => {
     const res = await modern(httpCtx(mockTransport()), 'server/discover', {});
     expect(res.result?.capabilities).toMatchObject({ extensions: { [TASKS_EXTENSION_ID_V2]: {} } });
@@ -137,10 +158,12 @@ describe('Tasks extension', () => {
 
   it('starts, polls and completes an image job as a task', async () => {
     const transport = imageTransport([
-      { id: IMAGE_ID, state: 'running' },
+      { state: 'pending', updated_at: CREATED_AT },
+      { state: 'running' },
+      { state: 'running' },
       {
-        id: IMAGE_ID,
         state: 'succeeded',
+        updated_at: FINISHED_AT,
         output: { availability: 'ready', url: 'https://storage.example.com/i.png', content_type: 'image/png' },
       },
     ]);
@@ -153,18 +176,26 @@ describe('Tasks extension', () => {
       status: 'working',
       ttlMs: null,
       pollIntervalMs: TASK_POLL_INTERVAL_MS,
+      createdAt: CREATED_AT,
+      lastUpdatedAt: CREATED_AT,
     });
 
-    expect((await getTask(ctx, IMAGE_JOB)).result).toMatchObject({
-      resultType: 'complete',
-      taskId: IMAGE_JOB,
-      status: 'working',
-    });
+    for (let poll = 0; poll < 2; poll++) {
+      expect((await getTask(ctx, IMAGE_JOB)).result).toMatchObject({
+        resultType: 'complete',
+        taskId: IMAGE_JOB,
+        status: 'working',
+        createdAt: CREATED_AT,
+        lastUpdatedAt: STARTED_AT,
+      });
+    }
 
     const done = await getTask(ctx, IMAGE_JOB);
     expect(done.result).toMatchObject({
       resultType: 'complete',
       status: 'completed',
+      createdAt: CREATED_AT,
+      lastUpdatedAt: FINISHED_AT,
       result: { structuredContent: { status: 'done', result: { url: 'https://storage.example.com/i.png' } } },
     });
     expect(decodeCompleted(done.result)).toMatchObject({ resultType: 'complete' });
@@ -175,9 +206,27 @@ describe('Tasks extension', () => {
       name: 'image',
       mimeType: 'image/png',
     });
-    // One upstream read per tasks/get: the client paces with pollIntervalMs.
-    expect(transport.call.mock.calls.filter(([op]) => op === 'getImageJob')).toHaveLength(2);
+    // A bounded initial read, then one upstream read per tasks/get.
+    expect(transport.call.mock.calls.filter(([op]) => op === 'getImageJob')).toHaveLength(4);
   });
+
+  it.each([404, 503, 200])(
+    'keeps the legacy job envelope if the first status read cannot confirm timestamps (%i)',
+    async status => {
+      const transport = mockTransport(async op =>
+        op === 'createImageJob'
+          ? json(202, { data: [{ id: IMAGE_ID, state: 'pending' }] })
+          : json(status, { id: IMAGE_ID, state: 'running' })
+      );
+      const res = await callTool(httpCtx(transport), 'generate_image', startImage);
+      expect(res.result).toMatchObject({
+        resultType: 'complete',
+        structuredContent: { status: 'pending', job: IMAGE_JOB, result: { image_job_id: IMAGE_ID } },
+      });
+      expect(res.result).not.toHaveProperty('taskId');
+      expect(transport.call.mock.calls.map(([op]) => op)).toEqual(['createImageJob', 'getImageJob']);
+    }
+  );
 
   it('reports a failed job as a completed task with a tool error', async () => {
     const ctx = httpCtx(imageTransport([{ id: IMAGE_ID, state: 'failed', error: { message: 'Model refused.' } }]));
@@ -193,11 +242,24 @@ describe('Tasks extension', () => {
     expect(res.result).toBeUndefined();
   });
 
-  it('keeps a task working when a poll fails transiently, and says so', async () => {
+  it('reports a transient upstream error without publishing invented timestamps', async () => {
     const ctx = httpCtx(mockTransport(async () => json(503, {})));
     const res = await getTask(ctx, IMAGE_JOB);
-    expect(res.result).toMatchObject({ status: 'working' });
-    expect(res.result?.statusMessage).toContain('HTTP 503');
+    expect(res.result).toBeUndefined();
+    expect(res.error).toMatchObject({ code: -32603, message: expect.stringContaining('HTTP 503') });
+  });
+
+  it('retries one transient poll failure and returns the stored timestamps', async () => {
+    const transport = mockTransport(async () => json(503, {}));
+    transport.call
+      .mockResolvedValueOnce(json(503, {}))
+      .mockResolvedValueOnce(
+        json(200, { id: IMAGE_ID, state: 'running', created_at: CREATED_AT, updated_at: STARTED_AT })
+      );
+
+    const res = await getTask(httpCtx(transport), IMAGE_JOB);
+    expect(res.result).toMatchObject({ status: 'working', createdAt: CREATED_AT, lastUpdatedAt: STARTED_AT });
+    expect(transport.call).toHaveBeenCalledTimes(2);
   });
 
   it('cancels an image job through the job kind, then reports it cancelled', async () => {
@@ -213,6 +275,66 @@ describe('Tasks extension', () => {
       resultType: 'complete',
       taskId: IMAGE_JOB,
       status: 'cancelled',
+    });
+  });
+
+  it('reports a stopped chat as a cancelled task and keeps its legacy wait result', async () => {
+    const job = `chat_reply:${IMAGE_ID}`;
+    let stopped = false;
+    const ctx = httpCtx(
+      mockTransport(async op => {
+        if (op === 'sendChatMessage') return json(200, { id: IMAGE_ID, status: 'queued' });
+        if (op === 'stopQuest') {
+          stopped = true;
+          return json(200, { status: 'stopped' });
+        }
+        return json(200, {
+          id: IMAGE_ID,
+          status: stopped ? 'stopped' : 'running',
+          createdAt: CREATED_AT,
+          updatedAt: stopped ? FINISHED_AT : STARTED_AT,
+        });
+      })
+    );
+    const started = await callTool(ctx, 'send_message', { message: 'Hello', wait_seconds: 0 });
+    expect(started.result).toMatchObject({ resultType: 'task', taskId: job, status: 'working' });
+    expect((await cancelTask(ctx, job)).result?.resultType).toBe('complete');
+    const cancelled = (await getTask(ctx, job)).result;
+    expect(cancelled).toMatchObject({
+      status: 'cancelled',
+      createdAt: CREATED_AT,
+      lastUpdatedAt: FINISHED_AT,
+    });
+    expect(GetTaskResultV2Schema.safeParse(cancelled).success).toBe(true);
+    expect(cancelled).not.toHaveProperty('result');
+    const waited = await legacyCall(ctx, 'wait_for_job', { jobs: [job] });
+    expect(waited.result?.structuredContent).toEqual({
+      status: 'done',
+      result: { jobs: [{ job, state: 'failed', error: 'The reply was stopped.' }] },
+    });
+  });
+
+  it('starts a function task from the timestamps on its polling resource', async () => {
+    const ctx = httpCtx(
+      mockTransport(async op =>
+        op === 'invokeFunction'
+          ? json(202, { call_id: IMAGE_ID, status: 'queued' })
+          : json(200, {
+              call_id: IMAGE_ID,
+              status: 'running',
+              created_at: CREATED_AT,
+              updated_at: STARTED_AT,
+            })
+      )
+    );
+    const res = await callTool(ctx, 'call_function', { function_id: IMAGE_ID, input: {}, wait_seconds: 0 });
+    expect(res.result).toMatchObject({
+      resultType: 'task',
+      taskId: `function_call:${IMAGE_ID}`,
+      status: 'working',
+      ttlMs: 86_400_000,
+      createdAt: CREATED_AT,
+      lastUpdatedAt: STARTED_AT,
     });
   });
 
@@ -252,15 +374,22 @@ describe('Tasks extension', () => {
     }
   );
 
-  it('dispatches each job kind through the registry', async () => {
-    const quest = '64b7f0c2a1b2c3d4e5f60719';
-    const transport = mockTransport(async op =>
-      op === 'getMcpConfirmation' ? json(200, { status: 'approved' }) : json(200, { id: quest, status: 'running' })
-    );
-    const ctx = httpCtx(transport);
-    expect((await getTask(ctx, `confirmation:${CONFIRMATION_ID}`)).result).toMatchObject({ status: 'completed' });
-    expect((await getTask(ctx, `chat_reply:${quest}`)).result).toMatchObject({ status: 'working' });
-    expect(transport.call.mock.calls.map(([op]) => op)).toEqual(['getMcpConfirmation', 'getQuest']);
+  it('uses the durable research run transition times exposed by the registry', async () => {
+    const run = {
+      id: IMAGE_ID,
+      status: 'running',
+      created_at: CREATED_AT,
+      started_at: STARTED_AT,
+      completed_at: null,
+    };
+    const transport = mockTransport(async () => json(200, { data: run }));
+    const job = `research_run:${IMAGE_ID}.${IMAGE_ID}`;
+    expect((await getTask(httpCtx(transport), job)).result).toMatchObject({
+      status: 'working',
+      createdAt: CREATED_AT,
+      lastUpdatedAt: STARTED_AT,
+    });
+    expect(transport.call.mock.calls.map(([op]) => op)).toEqual(['getDataLakeResearchRun']);
   });
 
   it('serves a job kind added to the registry with no other change', async () => {
@@ -268,7 +397,11 @@ describe('Tasks extension', () => {
     kinds.test_kind = {
       kind: 'test_kind',
       idSchema: z.string().regex(/^\d+$/),
-      poll: async () => ({ state: 'done', result: { answer: 42 } }),
+      poll: async () => ({
+        state: 'done',
+        result: { answer: 42 },
+        timestamps: { createdAt: CREATED_AT, lastUpdatedAt: FINISHED_AT },
+      }),
       stop: async () => true,
     };
     try {

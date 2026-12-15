@@ -117,16 +117,17 @@ stays pending.
 
 ### MCP Tasks (protocol 2026-07-28)
 
-`createJobTasksExtension(ctx)` (`src/jobs/tasks.ts`) serves the same jobs through the
-[`io.modelcontextprotocol/tasks`](https://modelcontextprotocol.github.io/ext-tasks/) extension. When a 2026-07-28
-client declares the extension on a `tools/call`, a pending job comes back as a task whose `taskId` is the job
-string. A `needs_confirmation` stays the usual envelope, so the model still sees the `confirm_url` to show the user.
-`tasks/get` polls it once and `tasks/cancel` runs the kind's `stop`. A cancel is acknowledged even when the job had
-already finished; a stop the kind refuses is `-32602`, and a stop that times out or fails upstream is `-32603`.
-Nothing is stored: the task id is the whole state, and every other call returns the tool's usual envelope. A settled
-job is `completed` with the tool's own result and the kind's `links` (`isError` when the job failed); `failed` is
-left for protocol errors. The hosted route
-(`apps/client/pages/api/mcp/index.ts`) installs it for 2026-07-28 requests only.
+`createJobTasksExtension(ctx)` (`src/jobs/tasks.ts`) serves jobs through the
+[`io.modelcontextprotocol/tasks`](https://modelcontextprotocol.github.io/ext-tasks/) extension on the hosted
+2026-07-28 endpoint. When a client declares the extension and a tool returns a pending job, one bounded status
+read confirms the job and its timestamps. The task id is the existing job string. If the read cannot confirm them,
+the tool returns its ordinary job envelope. A `needs_confirmation` result keeps its envelope so the model can
+relay the `confirm_url`.
+
+Clients declare the extension on `tasks/get` and `tasks/cancel` as well. Polling reads the job's stored lifecycle
+timestamps. A cancelled job reports `cancelled`; other settled jobs carry the tool's own result as `completed`,
+including tool errors. A successful cancellation request is acknowledged even when the job had already finished.
+A refusal from the job is `-32602`; a timeout or upstream failure during cancellation is `-32603`.
 
 The `generate` and `chat` toolsets are on by default but listed only to keys holding `ai:generate` or `ai:chat`,
 scopes an MCP key gets only when its minter opts in. On either transport, a `send_message` turn may name only a

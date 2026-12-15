@@ -1,10 +1,12 @@
 import { objectIdSchema } from '../ids';
 import { resourceLink } from '../results';
-import { isTransientStatus, StopRefusedError, type JobKind, type JobStatus } from './types';
+import { isTransientStatus, readJobTimestamps, StopRefusedError, type JobKind, type JobStatus } from './types';
 
 interface UpstreamImageJob {
   id?: unknown;
   state?: unknown;
+  created_at?: unknown;
+  updated_at?: unknown;
   error?: { code?: unknown; message?: unknown } | null;
   output?: {
     availability?: unknown;
@@ -77,7 +79,8 @@ export const imageJob: JobKind = {
     if (isTransientStatus(res.status)) throw new Error(`image job lookup returned HTTP ${res.status}`);
     if (res.status < 200 || res.status >= 300)
       return { state: 'failed', error: `Image job lookup was refused with HTTP ${res.status}.` };
-    return imageJobStatus(res.json);
+    const job = (res.json ?? {}) as UpstreamImageJob;
+    return { ...imageJobStatus(job), ...readJobTimestamps(job.created_at, job.updated_at) };
   },
 
   async stop(id, ctx, signal) {

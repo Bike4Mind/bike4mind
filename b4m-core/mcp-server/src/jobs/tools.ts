@@ -44,7 +44,7 @@ export async function pollJobs(
   jobs: readonly ParsedJob[],
   budgetMs: number,
   ctx: ToolContext,
-  { once = false }: { once?: boolean } = {}
+  { once = false, retryTransient = false }: { once?: boolean; retryTransient?: boolean } = {}
 ): Promise<JobStatus[]> {
   const statuses: JobStatus[] = jobs.map(() => ({ state: 'pending' }));
   if (budgetMs <= 0) return statuses;
@@ -52,6 +52,7 @@ export async function pollJobs(
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), budgetMs);
   let delay = POLL_START_MS;
+  let canRetry = retryTransient;
   try {
     for (;;) {
       await Promise.all(
@@ -67,7 +68,15 @@ export async function pollJobs(
         })
       );
       const left = deadline - Date.now();
-      if (once || !statuses.some(s => s.state === 'pending') || left <= 0 || controller.signal.aborted) break;
+      const retry = canRetry && statuses.some(status => status.state === 'pending' && status.error !== undefined);
+      if (
+        (once && !retry) ||
+        !statuses.some(status => status.state === 'pending') ||
+        left <= 0 ||
+        controller.signal.aborted
+      )
+        break;
+      canRetry = false;
       await sleep(Math.min(delay, left));
       if (controller.signal.aborted || deadline - Date.now() <= 0) break;
       delay = Math.min(delay * 1.5, POLL_MAX_MS);
@@ -78,10 +87,21 @@ export async function pollJobs(
   return statuses;
 }
 
-/** One poll of `job` inside the call's wait budget, never waiting for it to settle. A throw is transient: pending. */
-export async function pollOnce(job: ParsedJob, ctx: ToolContext): Promise<JobStatus> {
-  const [status] = await pollJobs([job], budgetSeconds(WAIT_BUDGET_SECONDS[ctx.kind], ctx) * 1000, ctx, {
+/** One status read within the call budget, optionally retrying a transient failure once. */
+export async function pollOnce(
+  job: ParsedJob,
+  ctx: ToolContext,
+  {
+    maxWaitSeconds = WAIT_BUDGET_SECONDS[ctx.kind],
+    retryTransient = false,
+  }: {
+    maxWaitSeconds?: number;
+    retryTransient?: boolean;
+  } = {}
+): Promise<JobStatus> {
+  const [status] = await pollJobs([job], budgetSeconds(maxWaitSeconds, ctx) * 1000, ctx, {
     once: true,
+    retryTransient,
   });
   return status;
 }
@@ -131,7 +151,15 @@ export const waitForJob = defineTool({
       budgetSeconds(max_wait_seconds, ctx) * 1000,
       ctx
     );
-    const list = parsed.map((p, i) => ({ job: p.job, ...statuses[i] }));
+    const list = parsed.map(({ job }, i) => {
+      const { state, result, error } = statuses[i];
+      return {
+        job,
+        state,
+        ...(result !== undefined ? { result } : {}),
+        ...(error !== undefined ? { error } : {}),
+      };
+    });
     const settled = list.every(j => j.state !== 'pending');
     return withStatus(settled ? 'done' : 'pending', { jobs: list });
   },

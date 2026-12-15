@@ -7,6 +7,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { EventEmitter } from 'events';
 import { createMocks } from 'node-mocks-http';
 
+const IMAGE_JOB_DATES = {
+  created_at: '2026-12-10T01:00:00.000Z',
+  updated_at: '2026-12-10T01:02:00.000Z',
+};
+
 const {
   mockValidate,
   mockExpiredKey,
@@ -221,7 +226,7 @@ vi.mock('@server/mcp/hosted/operationHandlers', async orig => {
     return {
       default: baseApi({ requiredScopes: ['ai:generate'] as never }).get(async (req, res) => {
         await innerRoute(req);
-        res.status(200).json({ id: '65a0000000000000000000aa', state: 'running' });
+        res.status(200).json({ id: '65a0000000000000000000aa', state: 'running', ...IMAGE_JOB_DATES });
       }),
     };
   };
@@ -802,6 +807,11 @@ describe('protocol 2026-07-28', () => {
   const toolNames = (r: Awaited<ReturnType<typeof post>>) =>
     (r.json.result.tools as { name: string }[]).map(t => t.name).sort();
   const IMAGE_JOB = 'image_job:65a0000000000000000000aa';
+  const listCapabilities = {
+    tools: { listChanged: false },
+    prompts: { listChanged: false },
+    resources: { listChanged: false, subscribe: false },
+  };
 
   it('answers server/discover with server info and the Tasks extension, uncharged', async () => {
     const warn = vi.spyOn(console, 'warn');
@@ -812,7 +822,7 @@ describe('protocol 2026-07-28', () => {
     expect(res.status, JSON.stringify(res.json)).toBe(200);
     expect(res.json.result).toMatchObject({
       supportedVersions: [MODERN],
-      capabilities: { tools: {}, extensions: { [TASKS_EXT]: {} } },
+      capabilities: { ...listCapabilities, extensions: { [TASKS_EXT]: {} } },
       _meta: { 'io.modelcontextprotocol/serverInfo': { name: 'bike4mind' } },
     });
     expect(mockCheckRateLimit).not.toHaveBeenCalled();
@@ -823,6 +833,9 @@ describe('protocol 2026-07-28', () => {
     const res = await modern('server/discover', {}, { headers: { authorization: undefined } });
     expect(res.status, JSON.stringify(res.json)).toBe(200);
     expect(res.json.result.supportedVersions).toEqual([MODERN]);
+    expect(res.json.result.capabilities).toMatchObject({ tools: listCapabilities.tools });
+    expect(res.json.result.capabilities).not.toHaveProperty('prompts');
+    expect(res.json.result.capabilities).not.toHaveProperty('resources');
     expect(mockValidate).not.toHaveBeenCalled();
   }, 60_000);
 
@@ -830,7 +843,7 @@ describe('protocol 2026-07-28', () => {
     'lists the same tools as a client initialized at %s',
     async version => {
       const init = await post(initialize(version));
-      expect(init.json).toMatchObject({ result: { protocolVersion: version } });
+      expect(init.json).toMatchObject({ result: { protocolVersion: version, capabilities: listCapabilities } });
       const legacy = await post(rpc('tools/list'), { headers: { 'mcp-protocol-version': version } });
       const current = await modern('tools/list');
       expect(current.status).toBe(200);
@@ -850,10 +863,17 @@ describe('protocol 2026-07-28', () => {
     const args = { name: 'generate_image', arguments: { prompt: 'a bicycle', model: 'gpt-image-1', wait_seconds: 0 } };
     const task = await modern('tools/call', args, { name: 'generate_image' });
     expect(task.status, JSON.stringify(task.json)).toBe(200);
-    expect(task.json.result).toMatchObject({ resultType: 'task', taskId: IMAGE_JOB, status: 'working' });
+    expect(task.json.result).toMatchObject({
+      resultType: 'task',
+      taskId: IMAGE_JOB,
+      status: 'working',
+      createdAt: IMAGE_JOB_DATES.created_at,
+      lastUpdatedAt: IMAGE_JOB_DATES.updated_at,
+    });
 
     const plain = await modern('tools/call', args, { name: 'generate_image', tasks: false });
     expect(plain.json.result).toMatchObject({ structuredContent: { status: 'pending', job: IMAGE_JOB } });
+    expect(innerRoute.mock.calls.map(([request]) => request.method)).toEqual(['POST', 'GET', 'POST']);
   }, 60_000);
 
   it('refuses a keyless tasks/get with the Bearer challenge', async () => {
@@ -891,7 +911,13 @@ describe('protocol 2026-07-28', () => {
     });
     const res = await modern('tasks/get', { taskId: IMAGE_JOB }, { name: IMAGE_JOB });
     expect(res.status, JSON.stringify(res.json)).toBe(200);
-    expect(res.json.result).toMatchObject({ resultType: 'complete', taskId: IMAGE_JOB, status: 'working' });
+    expect(res.json.result).toMatchObject({
+      resultType: 'complete',
+      taskId: IMAGE_JOB,
+      status: 'working',
+      createdAt: IMAGE_JOB_DATES.created_at,
+      lastUpdatedAt: IMAGE_JOB_DATES.updated_at,
+    });
     expect(innerRoute).toHaveBeenCalledTimes(1);
     expect(innerRoute.mock.calls[0][0].headers.authorization).toBe(KEY);
     expect(mockAcquire).toHaveBeenCalledTimes(1);

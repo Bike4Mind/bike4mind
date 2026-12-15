@@ -1,5 +1,6 @@
+import { CALLABLE_FUNCTION_RESULT_TTL_SECONDS } from '@bike4mind/common';
 import { objectIdSchema } from '../ids';
-import { isTransientStatus, type JobKind, type JobStatus } from './types';
+import { isTransientStatus, readJobTimestamps, type JobKind, type JobStatus } from './types';
 
 interface UpstreamCall {
   call_id?: unknown;
@@ -8,6 +9,8 @@ interface UpstreamCall {
   output?: unknown;
   error?: unknown;
   problems?: unknown;
+  created_at?: unknown;
+  updated_at?: unknown;
 }
 
 /**
@@ -29,6 +32,7 @@ export function functionCallStatus(body: unknown): JobStatus {
 export const functionCallJob: JobKind = {
   kind: 'function_call',
   idSchema: objectIdSchema,
+  taskTtlMs: CALLABLE_FUNCTION_RESULT_TTL_SECONDS * 1000,
   stopNote: 'Cancel requested. A call already finishing keeps its result; wait_for_job shows how it ended.',
 
   async poll(id, ctx, signal) {
@@ -38,7 +42,8 @@ export const functionCallJob: JobKind = {
     if (isTransientStatus(res.status)) throw new Error(`function call lookup returned HTTP ${res.status}`);
     if (res.status !== 200)
       return { state: 'failed', error: `Function call lookup was refused with HTTP ${res.status}.` };
-    return functionCallStatus(res.json);
+    const call = (res.json ?? {}) as UpstreamCall;
+    return { ...functionCallStatus(call), ...readJobTimestamps(call.created_at, call.updated_at) };
   },
 
   async stop(id, ctx, signal) {

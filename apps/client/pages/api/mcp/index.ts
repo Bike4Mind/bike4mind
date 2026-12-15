@@ -222,6 +222,13 @@ async function serve(
         registerBike4MindResources(server, ctx);
         registerBike4MindPrompts(server, ctx);
       }
+      // Both hosted transports close after each request, so advertise only the registered list operations.
+      const { tools, prompts, resources } = server.server.getCapabilities();
+      server.server.registerCapabilities({
+        ...(tools && { tools: { listChanged: false } }),
+        ...(prompts && { prompts: { listChanged: false } }),
+        ...(resources && { resources: { listChanged: false, subscribe: false } }),
+      });
       return server;
     };
 

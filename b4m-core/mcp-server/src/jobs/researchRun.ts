@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { toRun } from '../toolsets/research/shared';
-import { isTransientStatus, StopRefusedError, type JobKind, type JobStatus } from './types';
+import { isTransientStatus, readJobTimestamps, StopRefusedError, type JobKind, type JobStatus } from './types';
 
 /** `<lakeId>.<runId>`: a run is read under its lake (GET /api/v1/data-lakes/{id}/research/runs/{run_id}). */
 const ID_RE = /^([0-9a-f]{24})\.([0-9a-f]{24})$/i;
@@ -26,7 +26,11 @@ export const researchRunJob: JobKind = {
     if (isTransientStatus(res.status)) throw new Error(`research run lookup returned HTTP ${res.status}`);
     if (res.status !== 200)
       return { state: 'failed', error: `Research run lookup was refused with HTTP ${res.status}.` };
-    return researchRunStatus(res.json);
+    const run = (res.json as { data?: Record<string, unknown> } | undefined)?.data;
+    return {
+      ...researchRunStatus(res.json),
+      ...readJobTimestamps(run?.created_at, run?.completed_at ?? run?.started_at ?? run?.created_at),
+    };
   },
 
   // There is no cancel route: a run ends on its own at its result, proposal or spend limits.
