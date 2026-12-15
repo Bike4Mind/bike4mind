@@ -45,15 +45,55 @@ describe('search_fetch toolset', () => {
     });
   });
 
+  const noArtifacts = json(200, { data: [], next_cursor: null });
+
   it.each([
     [json(422, { errorCode: 'insufficient_credits' }), /Not enough credits for a notebook search/],
+    [
+      json(422, { errorCode: 'spend_cap_exceeded', error: 'Monthly spend cap reached.' }),
+      /^Monthly spend cap reached\.$/,
+    ],
     [json(429, {}), /Too many requests/],
-    [json(503, {}), /HTTP 503/],
-  ])('search reports a notebook failure other than 403 instead of dropping notebooks', async (notebooks, message) => {
-    const res = await call(routed({ ...searchRoutes, searchSessions: notebooks }), 'search', { query: 'trip' });
+  ])('search reports a credits or rate-limit notebook failure when no artifact matches', async (notebooks, message) => {
+    const res = await call(routed({ searchSessions: notebooks, searchArtifacts: noArtifacts }), 'search', {
+      query: 'trip',
+    });
     expect(res.isError).toBe(true);
     expect(resultText(res)).toMatch(message);
     expect(resultText(res)).not.toMatch(/omit query/);
+  });
+
+  it.each([
+    [json(400, { error: 'no embedding credential' }), /Notebooks are missing.*HTTP 400/],
+    [json(422, { errorCode: 'insufficient_credits' }), /Notebooks are missing.*Not enough credits/],
+    [json(429, {}), /Notebooks are missing.*Too many requests/],
+    [json(500, {}), /Notebooks are missing.*HTTP 500/],
+  ])('search keeps artifact matches and notes a failed notebook half', async (notebooks, note) => {
+    const res = await call(routed({ ...searchRoutes, searchSessions: notebooks }), 'search', { query: 'trip' });
+    expect(res.isError).toBeFalsy();
+    expect(res.structuredContent).toEqual({
+      results: [{ id: 'artifact:art1', title: 'Packing list', url: `${BASE}/artifacts/art1` }],
+    });
+    expect(res.content).toHaveLength(2);
+    expect((res.content as { text: string }[])[1].text).toMatch(note);
+  });
+
+  it('search answers an empty list with a note when a notebook config error meets no artifact match', async () => {
+    const res = await call(routed({ searchSessions: json(400, {}), searchArtifacts: noArtifacts }), 'search', {
+      query: 'trip',
+    });
+    expect(res.isError).toBeFalsy();
+    expect(res.structuredContent).toEqual({ results: [] });
+    expect((res.content as { text: string }[])[1].text).toMatch(/HTTP 400/);
+  });
+
+  it('search keeps notebook matches and notes a failed artifact half', async () => {
+    const res = await call(routed({ ...searchRoutes, searchArtifacts: json(500, {}) }), 'search', { query: 'trip' });
+    expect(res.isError).toBeFalsy();
+    expect(res.structuredContent).toEqual({
+      results: [{ id: `notebook:${NB}`, title: 'Trip plan', url: `${BASE}/notebooks/${NB}` }],
+    });
+    expect((res.content as { text: string }[])[1].text).toMatch(/Artifacts are missing.*HTTP 500/);
   });
 
   it('search reports the notebook rate limit when both sources fail', async () => {
@@ -113,6 +153,8 @@ describe('search_fetch toolset', () => {
 
   it.each([
     ['notebook', { getSessionById: json(403, {}), listSessionQuests: json(403, {}) }, `notebook:${NB}`],
+    ['notebook', { getSessionById: json(200, { name: 'x' }), listSessionQuests: json(403, {}) }, `notebook:${NB}`],
+    ['notebook', { getSessionById: json(403, {}), listSessionQuests: json(200, { data: [] }) }, `notebook:${NB}`],
     ['artifact', { getArtifact: json(403, {}) }, 'artifact:art1'],
   ])('fetch reports a %s this user cannot read as not found', async (_kind, routes, id) => {
     const res = await call(routed(routes), 'fetch', { id });

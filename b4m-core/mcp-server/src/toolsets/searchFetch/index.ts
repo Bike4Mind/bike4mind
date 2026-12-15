@@ -52,13 +52,16 @@ export const searchTool = defineTool({
         query: { q: query.slice(0, ARTIFACT_QUERY_MAX), limit: RESULTS_PER_KIND },
       }),
     ]);
-    // A 403 means the account or app may not spend, so fall back to artifacts; any other notebook failure (credits,
-    // spend cap, rate limit) is reported, since a silent artifacts-only answer would read as "no notebook matches".
-    if (notebooks.status !== 200 && notebooks.status !== 403) {
-      return fail(searchFailure(notebooks.status, (notebooks.json ?? {}) as { errorCode?: unknown; error?: unknown }));
-    }
-    if (notebooks.status !== 200 && artifacts.status !== 200) {
-      return fail(`Search failed with HTTP ${artifacts.status}. Try again shortly.`);
+    // A 403 means the account or app may not spend, so artifacts alone answer without comment. Any other failure of
+    // one half is named in a note beside the other half's results, since a silent half reads as "no matches"; credits
+    // and rate-limit refusals fail the call when nothing else matched, so the caller sees what to fix.
+    const nbFailed = notebooks.status !== 200 && notebooks.status !== 403;
+    const nbReason = nbFailed
+      ? searchFailure(notebooks.status, (notebooks.json ?? {}) as { errorCode?: unknown; error?: unknown })
+      : '';
+    if (artifacts.status !== 200) {
+      if (nbFailed) return fail(nbReason);
+      if (notebooks.status !== 200) return fail(`Search failed with HTTP ${artifacts.status}. Try again shortly.`);
     }
     const results: z.infer<typeof resultSchema>[] = [];
     if (notebooks.status === 200) {
@@ -86,7 +89,16 @@ export const searchTool = defineTool({
         });
       }
     }
-    return bare({ results });
+    if (nbFailed && results.length === 0 && [422, 429].includes(notebooks.status)) return fail(nbReason);
+    const answer = bare({ results });
+    if (nbFailed) answer.content.push({ type: 'text', text: `Notebooks are missing from these results. ${nbReason}` });
+    if (artifacts.status !== 200) {
+      answer.content.push({
+        type: 'text',
+        text: `Artifacts are missing from these results: searching them failed with HTTP ${artifacts.status}.`,
+      });
+    }
+    return answer;
   },
 });
 
@@ -97,7 +109,8 @@ async function fetchNotebook(id: string, ctx: ToolContext): Promise<CallToolResu
     ctx.transport.call('getSessionById', { params: { id } }),
     ctx.transport.call('listSessionQuests', { params: { id }, query: { limit: NOTEBOOK_TURNS, order: 'desc' } }),
   ]);
-  // One this user cannot read answers 403 rather than 404; to the caller both mean no such id.
+  // An invisible notebook answers 404; a 403 is a scope or standing refusal on it. Either way the caller cannot read
+  // this id, so both answer not found.
   if ([403, 404].includes(session.status) || [403, 404].includes(quests.status)) return fail(NOT_FOUND);
   if (session.status !== 200 || quests.status !== 200) {
     return fail(`Reading the notebook failed with HTTP ${session.status === 200 ? quests.status : session.status}.`);
