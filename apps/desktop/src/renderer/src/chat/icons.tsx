@@ -655,6 +655,14 @@ export function ReloadIcon() {
   );
 }
 
+export function LoopIcon({ size }: { size?: number } = {}) {
+  return (
+    <Glyph size={size}>
+      <path d="M2.5 7V5.5a2 2 0 0 1 2-2h8m-2.5-2.25 2.5 2.25L10 5.75M13.5 9v1.5a2 2 0 0 1-2 2h-8M6 10.25l-2.5 2.25L6 14.75" />
+    </Glyph>
+  );
+}
+
 /** The account itself, for the menu row that opens the profile. */
 export function UserIcon() {
   return (

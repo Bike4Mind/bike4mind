@@ -78,7 +78,7 @@ import {
 } from './paneSessions';
 import { ApprovalModePill } from './ApprovalModePill';
 import { Composer } from './Composer';
-import { useLoop } from './LoopBar';
+import { LoopHeaderControls, useLoop } from './LoopBar';
 import { CustomizeScreen, useCustomizeAttention } from './CustomizePanel';
 import { AgentsPlace } from './rail/AgentsPlace';
 import { agentsBoard } from './rail/agentsBoard';
@@ -2726,34 +2726,13 @@ export function ChatShell({
                   }}
                 >
                   {loop && (!panelShown || panelPrefs.collapsed.has('background')) && (
-                    <Box
-                      role="status"
-                      data-testid="loop-header-status"
-                      sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}
-                    >
-                      <Button
-                        size="sm"
-                        variant="soft"
-                        color={loop.phase === 'paused' ? 'warning' : 'neutral'}
-                        onClick={() => {
-                          if (!panelShown) togglePanel();
-                          if (panelPrefs.collapsed.has('background')) panelPrefs.toggleSection('background');
-                        }}
-                        data-testid="loop-header-open-btn"
-                      >
-                        Loop {loop.phase}
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="plain"
-                        color="neutral"
-                        aria-label="Stop loop"
-                        data-testid="loop-header-stop-btn"
-                        onClick={() => void hostChat.loopCommand(loop.sessionId, 'stop')}
-                      >
-                        Stop
-                      </Button>
-                    </Box>
+                    <LoopHeaderControls
+                      state={loop}
+                      onOpen={() => {
+                        if (!panelShown) togglePanel();
+                        if (panelPrefs.collapsed.has('background')) panelPrefs.toggleSection('background');
+                      }}
+                    />
                   )}
                   {panelAvailable && (
                     <Tooltip
