@@ -86,7 +86,12 @@ vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', () => ({ admi
 vi.mock('@bike4mind/server-utils/billing/keySpendMeter', () => ({
   keySpendMeterDb: {
     userApiKeys: { findSpendState: m.findKeySpendState, incrementSpend: async () => undefined },
-    oauthGrants: { findSpendState: async () => null, incrementMonthlySpend: async () => undefined },
+    oauthGrants: {
+      findSpendState: async () => null,
+      findSpendStateById: async () => null,
+      incrementMonthlySpend: async () => undefined,
+      incrementMonthlySpendById: async () => undefined,
+    },
   },
 }));
 vi.mock('@bike4mind/services/organizationService/orgAuthority', () => ({ isCurrentOrgMember: () => true }));

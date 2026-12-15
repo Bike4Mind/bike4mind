@@ -16,11 +16,21 @@ import type { ILogger } from '@bike4mind/observability';
  *
  * An OAuth exchange key is re-minted on every token exchange, so its spend also counts against the
  * (user, client) grant, where a cap set on the grant survives the re-mint.
+ *
+ * An MCP connector request has no key at all: connectorGrantAuth (apps/client/server/middlewares) puts its
+ * OAuthGrant's id where a key's id goes (`req.apiKeyInfo.keyId`), and every site passes that id on unchanged.
+ * So an id that names no key is looked up as a grant, and the grant's own cap and meter apply.
  */
 export type KeySpendMeterDb = {
   userApiKeys: Pick<IUserApiKeyRepository, 'findSpendState' | 'incrementSpend'>;
-  oauthGrants: Pick<IOAuthGrantSpendRepository, 'findSpendState' | 'incrementMonthlySpend'>;
+  oauthGrants: Pick<
+    IOAuthGrantSpendRepository,
+    'findSpendState' | 'findSpendStateById' | 'incrementMonthlySpend' | 'incrementMonthlySpendById'
+  >;
 };
+
+const CONNECTED_APP_SUBJECT = 'This connected app';
+const CONNECTED_APP_SETTINGS = 'Security > Approved apps';
 
 const assertUnderCap = (
   cap: number | undefined,
@@ -37,9 +47,9 @@ const assertUnderCap = (
 };
 
 /**
- * Pre-flight: throws the 422 `spend_cap_exceeded` error naming the cap when the key, or the OAuth grant an
- * exchange key spends under, has already settled its monthly cap. A key without either cap passes untouched,
- * and so does a request with no key. A backstop, not exact: concurrent requests can each pass and settle past
+ * Pre-flight: throws the 422 `spend_cap_exceeded` error naming the cap when the key, the OAuth grant an
+ * exchange key spends under, or the MCP connector grant the id names has already settled its monthly cap. A
+ * key or grant without a cap passes untouched, and so does a request with no key. A backstop, not exact: concurrent requests can each pass and settle past
  * the cap, bounded by the key's rate limit. A failed read propagates (fails closed), like the spend-freeze
  * read beside it: every caller already depends on the same database for the work itself.
  */
@@ -49,14 +59,25 @@ export async function assertKeyMonthlySpendWithinCap(
   now: Date = new Date()
 ): Promise<void> {
   if (!apiKeyId) return;
-  const key = await db.userApiKeys.findSpendState(apiKeyId);
-  if (!key) return;
   const period = monthlySpendPeriod(now);
+  const key = await db.userApiKeys.findSpendState(apiKeyId);
+  if (!key) {
+    const connectorGrant = await db.oauthGrants.findSpendStateById(apiKeyId);
+    if (connectorGrant)
+      assertUnderCap(
+        connectorGrant.monthlySpendCap,
+        connectorGrant.monthSpend,
+        period,
+        CONNECTED_APP_SUBJECT,
+        CONNECTED_APP_SETTINGS
+      );
+    return;
+  }
   assertUnderCap(key.monthlySpendCap, key.monthSpend, period, `API key "${key.name}"`, 'API key settings');
   if (!key.oauthClientId) return;
   const grant = await db.oauthGrants.findSpendState(key.userId, key.oauthClientId);
   if (grant)
-    assertUnderCap(grant.monthlySpendCap, grant.monthSpend, period, 'This connected app', 'Security > Approved apps');
+    assertUnderCap(grant.monthlySpendCap, grant.monthSpend, period, CONNECTED_APP_SUBJECT, CONNECTED_APP_SETTINGS);
 }
 
 const requestsPastKeyCapCheck = new WeakSet<object>();
@@ -78,7 +99,7 @@ export async function assertKeyMonthlySpendWithinCapOnce(
 
 /**
  * Adds settled credits to the key's meters (lifetime and this month), and to the grant's monthly meter for an
- * exchange key. Call with the same credits the site wrote to its ledger row, after that row is written.
+ * exchange key. An id that names no key meters the MCP connector grant it names, if any. Call with the same credits the site wrote to its ledger row, after that row is written.
  */
 export async function recordKeySpend(
   apiKeyId: string | null | undefined,
@@ -90,7 +111,11 @@ export async function recordKeySpend(
   const period = monthlySpendPeriod(now);
   await db.userApiKeys.incrementSpend(apiKeyId, credits, period);
   const key = await db.userApiKeys.findSpendState(apiKeyId);
-  if (key?.oauthClientId) await db.oauthGrants.incrementMonthlySpend(key.userId, key.oauthClientId, credits, period);
+  if (!key) {
+    await db.oauthGrants.incrementMonthlySpendById(apiKeyId, credits, period);
+    return;
+  }
+  if (key.oauthClientId) await db.oauthGrants.incrementMonthlySpend(key.userId, key.oauthClientId, credits, period);
 }
 
 /**
