@@ -325,7 +325,8 @@ export function createRequestCompletionMeter(
   opts: CompletionMeterOptions = {}
 ): CompletionMeter {
   return async (modelInfo, messages, maxTokens, models, turns = 1, tools = []) => {
-    if (opts.recordOnly) return recordOnlyMeterEntry(req, opts.recordOnly.dataLakeId, opts, modelInfo, models);
+    if (opts.recordOnly)
+      return recordOnlyMeterEntry(req, opts.recordOnly.dataLakeId, opts, modelInfo, messages, maxTokens, models, tools);
     const organizationId = opts.systemModel ? null : resolveRequestBillingOrgId(req, opts.organizationId);
     await (
       await createModelAdmission(req.user!, models ?? [modelInfo], opts.systemModel, {
@@ -364,12 +365,16 @@ async function recordOnlyMeterEntry(
   dataLakeId: string,
   opts: CompletionMeterOptions,
   modelInfo: ModelInfo,
-  models: ModelInfo[] | undefined
+  messages: Parameters<CompletionMeter>[1],
+  maxTokens: number,
+  models: ModelInfo[] | undefined,
+  tools: Parameters<CompletionMeter>[5]
 ): Promise<Awaited<ReturnType<CompletionMeter>>> {
   const user = req.user!;
   await (
     await createModelAdmission(user, models ?? [modelInfo], opts.systemModel, { organizationId: null })
   ).assert(modelInfo.id);
+  const ceilingUsd = completionCeilingUsd(modelInfo, messages, maxTokens, false, tools);
   return {
     refund: async () => {},
     settle: async usage => {
@@ -389,7 +394,7 @@ async function recordOnlyMeterEntry(
           cachedInputTokens: usage.cacheReadInputTokens ?? 0,
           cacheWriteTokens: usage.cacheCreationInputTokens ?? 0,
           settledBasis: 'local',
-          costUsd: hasReportedUsage(usage) ? completionUsd(modelInfo, usage) : 0,
+          costUsd: hasReportedUsage(usage) ? completionUsd(modelInfo, usage) : ceilingUsd,
           creditsCharged: 0,
           status: 'ok',
           source: 'system',

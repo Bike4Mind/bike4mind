@@ -328,6 +328,29 @@ describe('extractLakeMemoryForBatch consecutive-failure breaker', () => {
     expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('owner is refused'));
   });
 
+  it('does not stop a platform lake on an AI-access refusal of the principal', async () => {
+    seedLake(20);
+    findByIdMock.mockResolvedValue({
+      id: 'lake-1',
+      createdByUserId: 'owner-1',
+      datalakeTag: 'datalake:test',
+      ownerKind: 'platform',
+    });
+    seedChunks(() => READABLE);
+    evaluateMock.mockRejectedValue(
+      Object.assign(new Error('This account has been suspended. Please contact support.'), { statusCode: 403 })
+    );
+    const logger = makeLogger();
+
+    await extractLakeMemoryForBatch(
+      { dataLakeId: 'lake-1', getRemainingTimeInMillis: () => 10 * 60_000 },
+      logger as never
+    );
+
+    expect(logger.warn).not.toHaveBeenCalledWith(expect.stringContaining('owner is refused'));
+    expect(evaluateMock.mock.calls.length).toBeGreaterThan(2);
+  });
+
   it('keeps counting an unrelated 403 as a failed document', async () => {
     seedLake(20);
     seedChunks(() => READABLE);

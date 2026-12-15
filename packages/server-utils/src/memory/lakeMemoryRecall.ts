@@ -1,5 +1,8 @@
 import { buildDataLakeAccessContext, type AccessContext, type IDataLakeDocument } from '@bike4mind/common';
-import { dataLakeService } from '@bike4mind/services';
+import { isPlatformLake } from '@bike4mind/services/dataLakeService/assertLakeAccess';
+import { loadActiveLakeGrants } from '@bike4mind/services/dataLakeService/authorizeLakeManage';
+import { classifyLakeAccess } from '@bike4mind/services/dataLakeService/classifyLakeAccess';
+import { lakeMemoryOwnerId } from '@bike4mind/services/dataLakeService/lakeMemoryOwnerId';
 import { dataLakeAccessGrantRepository } from '@bike4mind/database/models/ai/DataLakeAccessGrantModel';
 import { dataLakeRepository } from '@bike4mind/database/models/ai/DataLakeModel';
 import { userRepository } from '@bike4mind/database/models/auth/UserModel';
@@ -48,11 +51,16 @@ export async function recallLakeMemoryForSession(input: {
   let accessContext: Promise<AccessContext> | undefined;
   const readAccessContext = () => (accessContext ??= loadAccessContext(input.userId));
   const canReadPlatformLake = async (lake: IDataLakeDocument) => {
-    const [ctx, grants] = await Promise.all([
-      readAccessContext(),
-      dataLakeService.loadActiveLakeGrants(lake, { db: { dataLakeAccessGrants: dataLakeAccessGrantRepository } }),
-    ]);
-    return dataLakeService.classifyLakeAccess(lake, ctx, grants).allowed;
+    try {
+      const [ctx, grants] = await Promise.all([
+        readAccessContext(),
+        loadActiveLakeGrants(lake, { db: { dataLakeAccessGrants: dataLakeAccessGrantRepository } }),
+      ]);
+      return classifyLakeAccess(lake, ctx, grants).allowed;
+    } catch {
+      // Fail closed per lake so one unreadable platform lake does not drop recall for the others.
+      return false;
+    }
   };
 
   const lakes = (
@@ -69,11 +77,11 @@ export async function recallLakeMemoryForSession(input: {
         // otherwise fail this check CLOSED for every lake and silently disable the feature outright.
         const lake = await dataLakeRepository.findByDatalakeTag(datalakeTag);
         if (!lake?.createdByUserId || lake.status !== 'active' || lake.lakeMemoryEnabled !== true) return null;
-        if (dataLakeService.isPlatformLake(lake)) {
+        if (isPlatformLake(lake)) {
           // Never ambient: a platform lake's memory recalls only when the session named it.
           if (input.trustedLakesOnly || !(await canReadPlatformLake(lake))) return null;
         } else if (memberOrgIds && !isTrusted(lake)) return null;
-        return { datalakeTag, ownerUserId: dataLakeService.lakeMemoryOwnerId(lake) };
+        return { datalakeTag, ownerUserId: lakeMemoryOwnerId(lake) };
       })
     )
   ).filter((lake): lake is AccessibleLake => lake !== null);

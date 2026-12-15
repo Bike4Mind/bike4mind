@@ -28,7 +28,7 @@ const h = vi.hoisted(() => ({
 vi.mock('@bike4mind/database', () => ({
   apiKeyRepository: {},
   adminSettingsRepository: {},
-  userRepository: { findById: async () => ({ id: 'owner' }) },
+  userRepository: { findById: async (id: string) => ({ id }) },
   dataLakeRepository: {
     findById: async () => h.lake,
     claimLakeMemoryExtraction: async (_id: string, at: Date) => {
@@ -201,7 +201,7 @@ describe('incremental lake memory coverage', () => {
 
     expect(h.keys).toHaveBeenCalledWith(null, expect.anything(), expect.anything());
     expect(h.factory).toHaveBeenCalledWith(
-      expect.anything(),
+      expect.objectContaining({ id: 'platform-principal' }),
       expect.anything(),
       'data lake memory extraction',
       expect.objectContaining({ recordOnly: { dataLakeId: 'lake' } })

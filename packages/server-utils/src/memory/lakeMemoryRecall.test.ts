@@ -154,6 +154,21 @@ describe('recallLakeMemoryForSession', () => {
       expect(recallLakeMemoryMock).not.toHaveBeenCalled();
     });
 
+    it('skips a platform lake whose access check throws and still recalls the others', async () => {
+      findUser.mockRejectedValue(new Error('db down'));
+      findByDatalakeTag.mockImplementation(async (tag: string) =>
+        tag === 'datalake:p' ? platformLake : { createdByUserId: 'u1', status: 'active', lakeMemoryEnabled: true }
+      );
+      await recallLakeMemoryForSession({
+        userId: 'u1',
+        query: 'q',
+        dataLakeTags: ['datalake:p', 'datalake:own'],
+        trustedLakesOnly: false,
+        k: 5,
+      });
+      expect(recalled()).toEqual([{ datalakeTag: 'datalake:own', ownerUserId: 'u1' }]);
+    });
+
     it('drops a lake the user cannot read, whoever created it', async () => {
       findUser.mockResolvedValue({ id: 'creator-1', tags: [], isAdmin: false });
       await recallLakeMemoryForSession({
