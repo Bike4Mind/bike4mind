@@ -236,6 +236,15 @@ function isAllEnginesFailedError(error: unknown): error is SdkError {
   return error instanceof SdkError && error.message.toLowerCase().includes(FIRECRAWL_ALL_ENGINES_FAILED);
 }
 
+// v2 reports a scrape that failed for the page's own reasons (DNS failure, no engine could load it,
+// ...) as success:false with a SCRAPE_* `code`; the SDK throws it as an SdkError whose status is
+// Firecrawl's HTTP 200. The code is the signal there, since neither the status nor the wording is.
+const FIRECRAWL_SCRAPE_FAILURE_CODE_PREFIX = 'SCRAPE_';
+
+function isScrapeFailureError(error: unknown): error is SdkError {
+  return error instanceof SdkError && !!error.code?.startsWith(FIRECRAWL_SCRAPE_FAILURE_CODE_PREFIX);
+}
+
 /**
  * No scraping engine could load the page. A property of the URL the model picked rather than a
  * fault of ours: a 422 that /api/tools/web-fetch logs at warn, and a hint from the web_fetch tool.
@@ -372,7 +381,9 @@ export async function firecrawlFetch(
       throw new UnsupportedScrapeTargetError(url, scrapeError);
     }
     if (isUnsupportedFileTypeError(scrapeError)) throw new UnsupportedContentTypeError(scrapeError);
-    if (isAllEnginesFailedError(scrapeError)) throw new UnreachableScrapeTargetError(scrapeError);
+    if (isAllEnginesFailedError(scrapeError) || isScrapeFailureError(scrapeError)) {
+      throw new UnreachableScrapeTargetError(scrapeError);
+    }
     if (isNoResponseError(scrapeError)) throw new ScrapeProviderUnreachableError(scrapeError);
     throw scrapeError;
   }
@@ -458,8 +469,8 @@ async function buildWebFetchResult(
 // Firecrawl rethrows its 403 as UnsupportedScrapeTargetError.
 const FIRECRAWL_FAILURE_MESSAGES: Record<number, { userMessage: string; statusLabel: string }> = {
   400: {
-    userMessage: `This site requires advanced browser features that are not available. Try using web_search to find the information instead.`,
-    statusLabel: 'actions not supported',
+    userMessage: `This URL could not be fetched: the web scraper rejected it as invalid or unsupported. Check the URL, or try using web_search to find the information instead.`,
+    statusLabel: 'url rejected',
   },
   403: {
     userMessage: `This site cannot be accessed by the web scraper \u2014 it blocks automated access or is not supported. Try using web_search to find the information instead.`,
