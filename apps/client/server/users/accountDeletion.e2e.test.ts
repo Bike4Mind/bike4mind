@@ -25,6 +25,7 @@ import {
   ACCOUNT_DELETION_GRACE_DAYS,
   ACCOUNT_DELETION_ORG_OWNER_CODE,
   ApiKeyStatus,
+  PLATFORM_LAKES_SYSTEM_USER_ID,
   PLATFORM_MCP_OWNER,
 } from '@bike4mind/common';
 
@@ -609,6 +610,16 @@ describe('support-scheduled deletion', () => {
       statusCode: 409,
       message: 'Transfer ownership of the organizations this user shares with other people before scheduling deletion.',
     });
+  });
+
+  it('refuses to schedule the platform lakes system user, even for support', async () => {
+    await expect(
+      scheduleAccountDeletion(requestFor('admin-1'), {
+        userId: PLATFORM_LAKES_SYSTEM_USER_ID,
+        source: 'support',
+        requestedAt: received,
+      })
+    ).rejects.toMatchObject({ statusCode: 403 });
   });
 
   it('stamps nothing when the in-transaction admin audit write fails', async () => {

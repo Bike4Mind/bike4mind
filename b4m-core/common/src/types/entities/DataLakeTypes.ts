@@ -521,6 +521,16 @@ export interface IDataLake {
   /** Organization scope (optional - if set, only org members can manage) */
   organizationId?: string;
   /**
+   * Third owner kind beside user and organization. A platform lake is owned by the platform system
+   * principal, never by a person; `createdByUserId` stays as provenance only. Absent on every
+   * personal and organization lake.
+   */
+  ownerKind?: 'platform';
+  /** When a platform lake was released to its readers. Absent while it is still private. */
+  releasedAt?: Date;
+  /** Monthly research spend cap in USD for a platform lake. Absent falls back to the admin default. */
+  researchBudgetMonthlyUsd?: number;
+  /**
    * Public opt-in (default false): when true the lake is directory-listed and readable by
    * ANY authenticated user, across all orgs - it bypasses the org prerequisite and the
    * Private-by-default rule. The entitlement/tag gate is STILL respected (defense in depth),
@@ -686,7 +696,13 @@ export interface IDataLake {
   modelInconsistencyRunAt?: Date | null;
 }
 
-export interface IDataLakeDocument extends IDataLake, IMongoDocument {}
+export interface IDataLakeDocument extends IDataLake, IMongoDocument {
+  /**
+   * Required-but-undefinable on a stored lake, unlike the optional field on `IDataLake`, so that
+   * owner resolution can demand the key and a projection that dropped it fails to compile.
+   */
+  ownerKind: 'platform' | undefined;
+}
 
 export interface IDataLakeRepository extends IBaseRepository<IDataLakeDocument> {
   findByIds(ids: string[]): Promise<IDataLakeDocument[]>;
@@ -852,7 +868,7 @@ export interface IDataLakeRepository extends IBaseRepository<IDataLakeDocument> 
    * joins against the grant collection to decide which of them ownership has moved off; creator
    * provenance alone answers nothing about ownership, which is why this returns bare ids.
    */
-  findIdsCreatedBy(userId: string): Promise<string[]>;
+  findIdsCreatedBy(userId: string): Promise<Array<{ id: string; ownerKind?: 'platform' }>>;
   /**
    * How many lakes the given user created that still count toward the per-user lake cap: every
    * status except {@link LAKE_UNCOUNTED_STATUSES}. 0 for a blank id.

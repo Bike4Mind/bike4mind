@@ -5,6 +5,7 @@ import {
   ConflictError,
   ForbiddenError,
   NotFoundError,
+  PLATFORM_LAKES_SYSTEM_USER_ID,
   type AccountDeletionSource,
   type IUserDeletion,
 } from '@bike4mind/common';
@@ -94,6 +95,9 @@ export async function scheduleAccountDeletion(
   { userId, source, requestedAt, actorUserId, recordInTransaction }: ScheduleAccountDeletionInput,
   now = new Date()
 ): Promise<AccountDeletionLockdown> {
+  if (userId === PLATFORM_LAKES_SYSTEM_USER_ID) {
+    throw new ForbiddenError('The platform lakes system user cannot be deleted.');
+  }
   const ownedOrganizations = await findOwnedOrganizations(userId);
   if (ownedOrganizations.length > 0) {
     throw new ConflictError(

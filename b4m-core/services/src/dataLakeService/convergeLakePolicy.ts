@@ -134,7 +134,14 @@ export function redactCrossLakeIdentities(report: LakeConvergencePlanReport): La
 
 export type ConvergenceLake = Pick<
   IDataLakeDocument,
-  'id' | 'name' | 'datalakeTag' | 'fileTagPrefix' | 'createdByUserId' | 'organizationId' | 'requiredPassageTokenTarget'
+  | 'id'
+  | 'name'
+  | 'datalakeTag'
+  | 'fileTagPrefix'
+  | 'createdByUserId'
+  | 'ownerKind'
+  | 'organizationId'
+  | 'requiredPassageTokenTarget'
 >;
 
 export interface ConvergenceAdapters {

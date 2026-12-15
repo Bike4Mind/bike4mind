@@ -113,6 +113,7 @@ export async function computeLakeHealth(
     | 'datalakeTag'
     | 'fileTagPrefix'
     | 'createdByUserId'
+    | 'ownerKind'
     | 'organizationId'
     | 'requiredPassageTokenTarget'
     | 'inconsistencyReport'

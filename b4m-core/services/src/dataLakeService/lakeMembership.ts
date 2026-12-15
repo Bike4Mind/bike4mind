@@ -68,7 +68,14 @@ export type MembershipLake = Pick<
   IDataLakeDocument,
   // `name` and `requiredPassageTokenTarget` are carried for the admission contract (#1680), which
   // the join path consults before a file becomes a member - not used by the writes themselves.
-  'id' | 'name' | 'datalakeTag' | 'fileTagPrefix' | 'createdByUserId' | 'organizationId' | 'requiredPassageTokenTarget'
+  | 'id'
+  | 'name'
+  | 'datalakeTag'
+  | 'fileTagPrefix'
+  | 'createdByUserId'
+  | 'ownerKind'
+  | 'organizationId'
+  | 'requiredPassageTokenTarget'
 >;
 
 // Membership decides who a file's bytes are billed to (reassignStorageOwner), so both doors take the

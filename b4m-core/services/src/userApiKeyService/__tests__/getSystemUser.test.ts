@@ -1,6 +1,15 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { getOrCreateOverwatchSystemUser, _resetSystemUserCache } from '../getSystemUser';
-import { OVERWATCH_SYSTEM_USER_EMAIL } from '@bike4mind/common';
+import {
+  getOrCreateOverwatchSystemUser,
+  getOrCreatePlatformLakesSystemUser,
+  PlatformLakesPrincipalMissingError,
+  _resetSystemUserCache,
+} from '../getSystemUser';
+import {
+  OVERWATCH_SYSTEM_USER_EMAIL,
+  PLATFORM_LAKES_SYSTEM_USER_EMAIL,
+  PLATFORM_LAKES_SYSTEM_USER_ID,
+} from '@bike4mind/common';
 
 function makeAdapters(
   overrides: Partial<{
@@ -81,5 +90,44 @@ describe('getOrCreateOverwatchSystemUser', () => {
     const result = await getOrCreateOverwatchSystemUser(adapters);
     expect(result).toBe(existingDoc);
     expect(result.isSystem).toBe(true);
+  });
+});
+
+type PlatformAdapters = Parameters<typeof getOrCreatePlatformLakesSystemUser>[0];
+
+describe('getOrCreatePlatformLakesSystemUser', () => {
+  const makeDb = (over: { existing?: unknown; lake?: unknown } = {}) => ({
+    users: {
+      findByEmail: vi.fn(),
+      findById: vi.fn().mockResolvedValue(over.existing ?? null),
+      findOrCreateByEmail: vi.fn().mockResolvedValue({ id: PLATFORM_LAKES_SYSTEM_USER_ID, isSystem: true }),
+    },
+    dataLakes: { findOne: vi.fn().mockResolvedValue(over.lake ?? null) },
+  });
+
+  it('mints the principal with the fixed id, isSystem and not isAdmin, when nothing exists yet', async () => {
+    const db = makeDb();
+    await getOrCreatePlatformLakesSystemUser({ db: db as unknown as PlatformAdapters['db'] });
+    expect(db.users.findOrCreateByEmail).toHaveBeenCalledWith(
+      PLATFORM_LAKES_SYSTEM_USER_EMAIL,
+      expect.objectContaining({ _id: PLATFORM_LAKES_SYSTEM_USER_ID, isSystem: true, isAdmin: false })
+    );
+  });
+
+  it('returns the existing principal without creating', async () => {
+    const existing = { id: PLATFORM_LAKES_SYSTEM_USER_ID, isSystem: true };
+    const db = makeDb({ existing });
+    expect(await getOrCreatePlatformLakesSystemUser({ db: db as unknown as PlatformAdapters['db'] })).toBe(existing);
+    expect(db.users.findOrCreateByEmail).not.toHaveBeenCalled();
+  });
+
+  it('fails closed and logs, never re-minting, when platform lakes exist but the principal is gone', async () => {
+    const db = makeDb({ lake: { id: 'lake-1' } });
+    const logger = { error: vi.fn() };
+    await expect(
+      getOrCreatePlatformLakesSystemUser({ db: db as unknown as PlatformAdapters['db'], logger })
+    ).rejects.toBeInstanceOf(PlatformLakesPrincipalMissingError);
+    expect(logger.error).toHaveBeenCalled();
+    expect(db.users.findOrCreateByEmail).not.toHaveBeenCalled();
   });
 });

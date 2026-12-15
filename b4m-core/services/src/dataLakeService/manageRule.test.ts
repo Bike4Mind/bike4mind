@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import type { IDataLakeDocument } from '@bike4mind/common';
+import { PLATFORM_LAKES_SYSTEM_USER_ID, type IDataLakeDocument } from '@bike4mind/common';
 import {
   canColdAddFileToLake,
   canManageLake,
@@ -14,7 +14,15 @@ import {
 
 // The manage decision only reads createdByUserId + organizationId off the lake.
 const lake = (createdByUserId = 'creator', organizationId?: string) =>
-  ({ createdByUserId, organizationId }) as Pick<IDataLakeDocument, 'createdByUserId' | 'organizationId'>;
+  ({ createdByUserId, organizationId, ownerKind: undefined }) as Pick<
+    IDataLakeDocument,
+    'createdByUserId' | 'organizationId' | 'ownerKind'
+  >;
+const platformLake = () =>
+  ({ createdByUserId: 'someone', organizationId: undefined, ownerKind: 'platform' }) as Pick<
+    IDataLakeDocument,
+    'createdByUserId' | 'organizationId' | 'ownerKind'
+  >;
 
 const actor = (over: Partial<ManageActor> = {}): ManageActor => ({ userId: 'u', isAdmin: false, ...over });
 
@@ -338,5 +346,25 @@ describe('canShredLakeMemory', () => {
     // `''  === ''` would otherwise make an anonymous actor the "creator" of the fallback document.
     expect(canShredLakeMemory(lake(''), actor({ userId: '' }), [])).toBe(false);
     expect(canShredLakeMemory(lake(''), actor({ userId: 'someone' }), [])).toBe(false);
+  });
+});
+
+describe('platform-owned lakes', () => {
+  it('resolves the system principal only when it holds an owner grant', () => {
+    const grants = [grant('user', PLATFORM_LAKES_SYSTEM_USER_ID, 'owner')];
+    expect(resolveEffectiveOwnerIds(platformLake(), grants)).toEqual([PLATFORM_LAKES_SYSTEM_USER_ID]);
+  });
+
+  it('never falls back to the creator, so a missing grant leaves no owner', () => {
+    expect(resolveEffectiveOwnerIds(platformLake(), [])).toEqual([]);
+    expect(resolveEffectiveOwnerIds(platformLake(), [grant('user', 'someone', 'owner')])).toEqual([]);
+  });
+
+  it('does not make the creator an effective owner', () => {
+    expect(isEffectiveOwner(platformLake(), actor({ userId: 'someone' }), [])).toBe(false);
+  });
+
+  it('leaves a non-platform lake resolving exactly as before', () => {
+    expect(resolveEffectiveOwnerIds(lake('creator'), [])).toEqual(['creator']);
   });
 });

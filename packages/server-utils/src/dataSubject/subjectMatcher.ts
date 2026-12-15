@@ -120,14 +120,21 @@ export class SubjectMatcher {
       });
       const parsed = grants.map(grant => grantSchema.parse(grant));
       const ownedIds = new Set<string>();
-      const lakeSchema = z.object({ createdByUserId: z.string(), organizationId: z.string().nullish() });
+      const lakeSchema = z.object({
+        createdByUserId: z.string(),
+        organizationId: z.string().nullish(),
+        ownerKind: z
+          .literal('platform')
+          .nullish()
+          .transform(kind => kind ?? undefined),
+      });
       for (const document of documents) {
         const lake = lakeSchema.parse(document);
         const owners = dataLakeService.resolveEffectiveOwnerIds(
           lake,
           parsed.filter(grant => grant.dataLakeId === String(document._id))
         );
-        if (isSubjectOwnedPersonalLake(userId, lake.organizationId, owners, personal))
+        if (isSubjectOwnedPersonalLake(userId, lake.organizationId, owners, personal, lake.ownerKind))
           ownedIds.add(String(document._id));
       }
       return { documents, ownedIds };

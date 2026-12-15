@@ -133,7 +133,7 @@ export interface LakeReadAccessDecision {
 export function resolveLakeReadAccess(
   lake: Pick<
     IDataLakeDocument,
-    'createdByUserId' | 'organizationId' | 'requiredUserTag' | 'requiredEntitlement' | 'isPublic'
+    'createdByUserId' | 'ownerKind' | 'organizationId' | 'requiredUserTag' | 'requiredEntitlement' | 'isPublic'
   >,
   ctx: AccessContext,
   grants: readonly LakeGrant[] = [],
@@ -426,8 +426,9 @@ type LakeGrantLookup = Pick<IDataLakeAccessGrantRepository, 'listActiveByLakes'>
  * and zero round trips for a caller who has created none.
  *
  * The verdict itself is delegated to `resolveEffectiveOwnerIds` rather than re-derived, so "who owns
- * this lake" keeps exactly one definition. Passing `{ createdByUserId: userId }` is exact, not a
- * stand-in: every id here came from `findIdsCreatedBy(userId)`, so that IS each lake's creator field.
+ * this lake" keeps exactly one definition. Passing `{ createdByUserId: userId, ownerKind }` is exact, not a
+ * stand-in: every row here came from `findIdsCreatedBy(userId)`, so that IS each lake's creator field.
+ * A platform lake is never owned by a person, so its creator always lands in this set.
  *
  * DEGRADES OPEN, deliberately and in step with its neighbours: with no grant repo wired there are no
  * grants to supersede anyone with, so the caller ALSO loses the grant arm and every `canManage`/`isOwn`
@@ -447,10 +448,13 @@ export const supersededOwnLakeIdsFor = async (
 ): Promise<string[]> => {
   const { userId, isAdmin } = actor;
   if (isAdmin || !userId || !grants) return [];
-  const createdLakeIds = await dataLakes.findIdsCreatedBy(userId);
-  if (createdLakeIds.length === 0) return [];
+  const createdLakes = await dataLakes.findIdsCreatedBy(userId);
+  if (createdLakes.length === 0) return [];
 
-  const rows = await grants.listActiveByLakes(createdLakeIds, { activeAsOf: new Date() });
+  const rows = await grants.listActiveByLakes(
+    createdLakes.map(created => created.id),
+    { activeAsOf: new Date() }
+  );
   const grantsByLakeId = new Map<string, LakeGrant[]>();
   for (const row of rows) {
     const list = grantsByLakeId.get(row.dataLakeId) ?? [];
@@ -458,9 +462,12 @@ export const supersededOwnLakeIdsFor = async (
     grantsByLakeId.set(row.dataLakeId, list);
   }
 
-  return createdLakeIds.filter(
-    lakeId => !resolveEffectiveOwnerIds({ createdByUserId: userId }, grantsByLakeId.get(lakeId) ?? []).includes(userId)
-  );
+  return createdLakes
+    .filter(
+      ({ id, ownerKind }) =>
+        !resolveEffectiveOwnerIds({ createdByUserId: userId, ownerKind }, grantsByLakeId.get(id) ?? []).includes(userId)
+    )
+    .map(({ id }) => id);
 };
 
 /** Backing store for `supersededOwnLakeIdsForTurn` - see its doc for what the key has to cover. */

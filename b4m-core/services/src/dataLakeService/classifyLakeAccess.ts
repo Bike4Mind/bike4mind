@@ -37,7 +37,7 @@ export interface LakeAccessClassification {
 export function classifyLakeAccess(
   lake: Pick<
     IDataLakeDocument,
-    'createdByUserId' | 'organizationId' | 'requiredUserTag' | 'requiredEntitlement' | 'isPublic'
+    'createdByUserId' | 'ownerKind' | 'organizationId' | 'requiredUserTag' | 'requiredEntitlement' | 'isPublic'
   >,
   ctx: AccessContext,
   grants: readonly LakeGrant[] = []

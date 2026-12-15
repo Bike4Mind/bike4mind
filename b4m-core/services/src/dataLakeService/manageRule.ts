@@ -5,6 +5,7 @@ import type {
   LakeAuditPrincipal,
   LakeManageRung,
 } from '@bike4mind/common';
+import { PLATFORM_LAKES_SYSTEM_USER_ID } from '@bike4mind/common';
 import { normalizeId } from '@bike4mind/utils/normalizeId';
 
 /**
@@ -36,6 +37,13 @@ export type ManageActor = Pick<AccessContext, 'userId' | 'isAdmin' | 'administer
  * same seam as pre-resolved `entitlementKeys`.
  */
 export type LakeGrant = Pick<IDataLakeAccessGrant, 'principalType' | 'principalId' | 'role'>;
+
+/**
+ * What owner resolution needs from a lake. `ownerKind` is required (not optional) so a caller that
+ * holds a projection which dropped it fails to compile instead of silently resolving a platform lake
+ * as a personal one.
+ */
+export type LakeOwnerShape = Pick<IDataLakeDocument, 'createdByUserId'> & { ownerKind: 'platform' | undefined };
 
 /**
  * Truthy-guarded CREATOR match - the immutable provenance identity, NOT necessarily the current
@@ -72,7 +80,7 @@ export function isLakeCreator(
  * transfer state a compile error instead of silently restoring the immutable creator's authority.
  */
 export function canShredLakeMemory(
-  lake: Pick<IDataLakeDocument, 'createdByUserId'>,
+  lake: LakeOwnerShape,
   actor: Pick<ManageActor, 'userId' | 'isAdmin'>,
   grants: readonly LakeGrant[]
 ): boolean {
@@ -96,10 +104,16 @@ export function canShredLakeMemory(
  * demotes rather than expires. Accepted, not solved, for the transferred-away case: the departing
  * owner's lapse can still resolve back to the original creator.
  */
-export function resolveEffectiveOwnerIds(
-  lake: Pick<IDataLakeDocument, 'createdByUserId'>,
-  grants: readonly LakeGrant[] = []
-): string[] {
+export function resolveEffectiveOwnerIds(lake: LakeOwnerShape, grants: readonly LakeGrant[] = []): string[] {
+  // A platform lake is owned by the platform principal alone: a person's owner grant never counts
+  // and there is no creator fallback, so a missing principal grant leaves it ownerless (fail closed).
+  if (lake.ownerKind === 'platform') {
+    return grants.some(
+      g => g.principalType === 'user' && g.role === 'owner' && g.principalId === PLATFORM_LAKES_SYSTEM_USER_ID
+    )
+      ? [PLATFORM_LAKES_SYSTEM_USER_ID]
+      : [];
+  }
   const ownerUserIds = grants
     .filter(g => g.principalType === 'user' && g.role === 'owner' && !!g.principalId)
     .map(g => g.principalId);
@@ -113,7 +127,7 @@ export function resolveEffectiveOwnerIds(
  * predicate used at owner-only gates (the visibility expose gate, the `isOwn` display label).
  */
 export function isEffectiveOwner(
-  lake: Pick<IDataLakeDocument, 'createdByUserId'>,
+  lake: LakeOwnerShape,
   actor: Pick<ManageActor, 'userId'>,
   grants: readonly LakeGrant[] = []
 ): boolean {
@@ -134,7 +148,7 @@ export function isEffectiveOwner(
  * reconcileLakeTags for this rule.
  */
 export function canColdAddFileToLake(
-  lake: Pick<IDataLakeDocument, 'createdByUserId'>,
+  lake: LakeOwnerShape,
   actor: Pick<ManageActor, 'userId' | 'isAdmin'>,
   grants: readonly LakeGrant[],
   fileOwnerUserId: string | undefined
@@ -220,7 +234,7 @@ function isGrantOrgContained(grant: LakeGrant, lakeOrg: string | undefined): boo
  * org rungs is a separate, known gap (the snapshot is built in `toAccessContext.ts`).
  */
 export function canManageLake(
-  lake: Pick<IDataLakeDocument, 'createdByUserId' | 'organizationId'>,
+  lake: LakeOwnerShape & Pick<IDataLakeDocument, 'organizationId'>,
   actor: ManageActor,
   grants: readonly LakeGrant[] = []
 ): boolean {
@@ -274,7 +288,7 @@ export type SerializeLakeClaim = <T extends { lake: { id: string } }>(claim: () 
  * for that agreement precisely because it only changes WHICH of several granting rungs is named.
  */
 export function resolveLakeManageRung(
-  lake: Pick<IDataLakeDocument, 'createdByUserId' | 'organizationId'>,
+  lake: LakeOwnerShape & Pick<IDataLakeDocument, 'organizationId'>,
   actor: ManageActor,
   grants: readonly LakeGrant[] = []
 ): LakeManageRung | null {
