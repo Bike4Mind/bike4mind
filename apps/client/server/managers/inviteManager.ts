@@ -133,7 +133,7 @@ export async function canViewInvite(user: IUserDocument, invite: IInviteDocument
     // Ahead of the exhaustion check: revoking also zeroes `remaining`, and the holder of the link
     // should be told it was revoked rather than shown a generic not-found.
     if (invite.revokedAt) return 'revoked';
-    if (invite.remaining <= 0) return 'exhausted';
+    if (invite.remaining <= 0) return invite.isLinkOnly === true ? 'exhausted' : 'denied';
     return expired ? 'expired' : 'allowed';
   }
 

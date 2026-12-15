@@ -403,7 +403,13 @@ describe('org verify releases Space claims', () => {
 
 describe('inheritedDomainJoinOrganizationName', () => {
   const childSpace = { id: SPACE, ownerUserId: 'owner1', parentOrganizationId: ORG } as never;
-  const verified = (policy: string) => ({ id: 'c1', organizationId: ORG, status: 'verified', policy });
+  const verified = (policy: string) => ({
+    id: 'c1',
+    domain: 'acme.com',
+    organizationId: ORG,
+    status: 'verified',
+    policy,
+  });
 
   beforeEach(() => {
     claims.listByOrganization = vi.fn().mockResolvedValue([verified('suggest')]);
@@ -425,6 +431,16 @@ describe('inheritedDomainJoinOrganizationName', () => {
   it('is null when every parent claim is off or unverified', async () => {
     claims.listByOrganization.mockResolvedValue([verified('off'), { ...verified('suggest'), status: 'pending' }]);
     await expect(inheritedDomainJoinOrganizationName(childSpace)).resolves.toBeNull();
+  });
+
+  it('is null when a partner rule routes every joinable domain to another org', async () => {
+    partnerRules.findByDomain.mockResolvedValueOnce({ enabled: true, organizationId: 'other-org' });
+    await expect(inheritedDomainJoinOrganizationName(childSpace)).resolves.toBeNull();
+  });
+
+  it('returns the org name when the partner rule routes the domain to the parent', async () => {
+    partnerRules.findByDomain.mockResolvedValueOnce({ enabled: true, organizationId: ORG });
+    await expect(inheritedDomainJoinOrganizationName(childSpace)).resolves.toBe('Acme Org');
   });
 
   it('returns the org name when a verified claim is joinable', async () => {

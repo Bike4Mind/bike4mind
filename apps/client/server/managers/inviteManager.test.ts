@@ -207,7 +207,11 @@ describe('canViewInvite', () => {
   });
 
   it('reports an exhausted link invite as exhausted', async () => {
-    await expect(canViewInvite(user, linkInvite({ remaining: 0 }))).resolves.toBe('exhausted');
+    await expect(canViewInvite(user, linkInvite({ remaining: 0, isLinkOnly: true }))).resolves.toBe('exhausted');
+  });
+
+  it('denies a used-up invite that only reads as link-only because its flag predates isLinkOnly', async () => {
+    await expect(canViewInvite(user, linkInvite({ remaining: 0 }))).resolves.toBe('denied');
   });
 
   it('reports an expired link invite with redemptions left as expired', async () => {

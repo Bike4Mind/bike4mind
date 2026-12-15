@@ -543,7 +543,12 @@ export async function inheritedDomainJoinOrganizationName(space: ISpaceDocument)
   const organizationId = space.parentOrganizationId;
   if (!organizationId || !(await ownerAdministersParent(space, organizationId))) return null;
   const claims = await orgDomainClaimRepository.listByOrganization(organizationId);
-  if (!claims.some(claim => claim.status === 'verified' && claim.policy !== 'off')) return null;
+  const joinable = claims.filter(claim => claim.status === 'verified' && claim.policy !== 'off');
+  const routed = await Promise.all(joinable.map(claim => enabledPartnerRule(claim.domain)));
+  const reachable = routed.some(
+    rule => !rule?.organizationId || sameOrganizationId(rule.organizationId, organizationId)
+  );
+  if (!reachable) return null;
   const organization = await organizationRepository.findById(organizationId);
   return organization?.name ?? null;
 }

@@ -281,6 +281,7 @@ describe('domain join rules', () => {
     expect(await membersOf(space.id)).toEqual([dee.id]);
 
     const other = await makeUser(`other@${DOMAIN}`);
+    await Organization.updateOne({ _id: org.id }, { $push: { users: { userId: other.id, permissions: ['read'] } } });
     await Space.updateOne({ _id: space.id }, { ownerUserId: 'someone-who-left' });
     expect(await joinableSpaceIdsForEmail(`other@${DOMAIN}`, other.id)).toEqual([]);
     await expect(join(other.id, space.id)).rejects.toMatchObject({ statusCode: 403 });
