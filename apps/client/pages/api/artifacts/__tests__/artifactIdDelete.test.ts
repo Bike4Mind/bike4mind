@@ -46,6 +46,8 @@ vi.mock('@server/services/publish/managePublishedPages', () => ({
 }));
 
 const { default: handler } = await import('@pages/api/artifacts/[id]/index');
+const { default: errorHandler } = await import('@server/middlewares/errorHandler');
+const { ConfirmationRequiredError } = await import('@server/services/publish/exposureCeiling');
 
 const ARTIFACT_ID = 'artifact-1';
 
@@ -129,5 +131,32 @@ describe('DELETE /api/artifacts/[id]', () => {
     );
 
     expect(mockUnpublishPages).toHaveBeenCalledTimes(1);
+  });
+
+  it('answers 202 needs_confirmation and deletes nothing when a ceilinged key must confirm a page', async () => {
+    vi.stubEnv('APP_URL', 'https://app.test');
+    const softDelete = vi.fn();
+    mockDelete.mockImplementation(async (_userId, _params, adapters) => {
+      await adapters.livePages.unpublish(ARTIFACT_ID);
+      softDelete();
+      return { success: true };
+    });
+    mockUnpublishPages.mockRejectedValue(
+      new ConfirmationRequiredError({ _id: 'conf-1', expiresAt: new Date('2026-10-02T10:30:00.000Z') })
+    );
+    const request = deleteRequest({
+      query: { unpublish: 'true' },
+      scopes: [ApiKeyScope.WRITE_NOTEBOOKS, ApiKeyScope.ARTIFACTS_PUBLISH],
+    });
+
+    // @ts-expect-error node-mocks-http request/response vs the Next handler types
+    const error = await handler(request.req, request.res).catch((e: unknown) => e);
+    // @ts-expect-error node-mocks-http request/response vs the express handler types
+    errorHandler(error, request.req, request.res, () => undefined);
+
+    expect(request.res._getStatusCode()).toBe(202);
+    expect(request.res._getJSONData()).toMatchObject({ status: 'needs_confirmation', confirmation_id: 'conf-1' });
+    expect(softDelete).not.toHaveBeenCalled();
+    vi.unstubAllEnvs();
   });
 });

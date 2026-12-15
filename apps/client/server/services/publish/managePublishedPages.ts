@@ -474,6 +474,8 @@ export async function deletePublishedPage(input: DeletePublishedPageInput): Prom
   await deletePublishThumbnails([publicId], logger);
 }
 
+const UNPUBLISH_CONCURRENCY = 5;
+
 export interface UnpublishArtifactPagesInput {
   user: PublishUser;
   logger: ManageLogger;
@@ -495,8 +497,14 @@ export async function unpublishArtifactPages(input: UnpublishArtifactPagesInput)
   })
     .select('publicId')
     .lean<Array<{ publicId: string }>>();
-  for (const { publicId } of pages) {
-    await deletePublishedPage({ user, logger, publicId, credential });
+  // A ceilinged key confirms every unpublish, so it goes one page at a time to freeze one confirmation per call.
+  const batchSize = credential?.exposureCeiling ? 1 : UNPUBLISH_CONCURRENCY;
+  for (let start = 0; start < pages.length; start += batchSize) {
+    await Promise.all(
+      pages
+        .slice(start, start + batchSize)
+        .map(({ publicId }) => deletePublishedPage({ user, logger, publicId, credential }))
+    );
   }
   return pages.length;
 }

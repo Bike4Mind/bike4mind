@@ -7,7 +7,7 @@ import {
   createMongoServer,
   MONGO_TEST_TIMEOUT_MS,
 } from '../../../../../packages/database/src/__test__/createMongoServer';
-import { Artifact, artifactRepository, PublishedArtifact } from '@bike4mind/database';
+import { Artifact, artifactRepository, mcpConfirmationRepository, PublishedArtifact } from '@bike4mind/database';
 import { artifactService } from '@bike4mind/services';
 
 vi.mock('@bike4mind/server-utils/services/publish/invalidatePublishCdn', async importOriginal => ({
@@ -174,5 +174,25 @@ describe('unpublishing an artifact without deleting it', () => {
     expect(await PublishedArtifact.countDocuments({ 'source.artifactId': ARTIFACT_ID, deletedAt: null })).toBe(0);
     expect(await resolvesOnViewer(pages[pageCount - 1])).toBe(false);
     expect(await resolvesOnViewer(unrelated)).toBe(true);
+  });
+
+  it('freezes one confirmation per call for a key with an exposure ceiling, taking nothing down', async () => {
+    vi.stubEnv('APP_URL', 'https://app.test');
+    const pages = [await publish(ARTIFACT_ID), await publish(ARTIFACT_ID), await publish(ARTIFACT_ID)];
+    const credential = { billingOrganizationId: null, keyId: 'key-1', exposureCeiling: 'private' as const };
+    const freeze = vi
+      .spyOn(mcpConfirmationRepository, 'create')
+      .mockResolvedValue({ _id: 'conf-1', expiresAt: new Date() } as never);
+
+    await expect(
+      unpublishArtifactPages({ user: { id: OWNER } as never, logger, artifactId: ARTIFACT_ID, credential })
+    ).rejects.toMatchObject({ statusCode: 202 });
+
+    for (const page of pages) expect(await resolvesOnViewer(page)).toBe(true);
+    // Gives any takedown still in flight time to reach the ceiling check before counting.
+    await new Promise(resolve => setTimeout(resolve, 100));
+    expect(freeze).toHaveBeenCalledTimes(1);
+    freeze.mockRestore();
+    vi.unstubAllEnvs();
   });
 });

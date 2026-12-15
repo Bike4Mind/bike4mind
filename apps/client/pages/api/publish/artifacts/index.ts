@@ -36,6 +36,8 @@ import { publicationCredential } from '@server/publish/publicationCredential';
  * that was published from one library artifact, however many there are (unpublishArtifactPages, the
  * same path DELETE /api/artifacts/[id]?unpublish=true takes). `sourceArtifactId` is required, so
  * the verb never reaches past one artifact. Returns `{ unpublished }`, the number of pages taken down.
+ * A key with an exposure ceiling gets 202 needs_confirmation for one page per call: retry after each
+ * approval until it answers 200.
  */
 
 const optionalInt = (value: unknown): number | undefined => {

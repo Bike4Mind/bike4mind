@@ -148,7 +148,8 @@ const handler = baseApi({ requiredScopes: [ApiKeyScope.READ_NOTEBOOKS, ApiKeySco
   )
   /**
    * DELETE /api/artifacts/[id]
-   * Soft delete artifact
+   * Soft delete artifact. With `unpublish`, a key with an exposure ceiling gets 202 needs_confirmation for
+   * one page at a time; nothing is deleted, so retry after each approval until it answers 200.
    */
   .delete(
     asyncHandler<{}, unknown, unknown, { id: string; unpublish?: string }>(async (req, res) => {
