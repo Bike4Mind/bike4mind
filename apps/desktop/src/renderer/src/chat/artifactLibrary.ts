@@ -9,20 +9,7 @@ export const ARTIFACT_ORIGINS: readonly { value: ArtifactOriginFilter; label: st
   { value: 'web', label: 'Web' },
 ];
 
-/**
- * The types the place's sidebar offers. The server's `types` route lists its registry but no
- * per-type counts, so this is the short list people actually make rather than every registry
- * entry; a type not listed still shows under "All types".
- */
-export const ARTIFACT_FILTER_TYPES: readonly string[] = [
-  'html',
-  'react',
-  'svg',
-  'mermaid',
-  'code',
-  'python',
-  'recharts',
-];
+export { ARTIFACT_FILTER_TYPES } from '@shared/chat';
 
 export const ARTIFACT_SORTS: readonly { value: ChatArtifactSortBy; label: string }[] = [
   { value: 'updatedAt', label: 'Recently updated' },

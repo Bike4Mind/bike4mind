@@ -41,6 +41,8 @@ const VISIBILITY: ReadonlyArray<{
 
 /** The state of a live page, as Manage access opens it. */
 export interface ManageAccess {
+  /** The live page to change in place. */
+  publicId: string;
   /** The page's current rung, when it is one Desktop offers. Ignored when `gate` is set. */
   visibility: ChatArtifactPublishVisibility;
   /** A restriction Desktop cannot edit (a passphrase, a domain list, a project). Nothing is preselected then. */
@@ -196,6 +198,7 @@ export function ArtifactPublishControl({
   defaultOpen = false,
   onClose,
   manage,
+  onAccessChanged,
   onPublished,
 }: {
   artifact: ChatArtifactView;
@@ -205,9 +208,12 @@ export function ArtifactPublishControl({
   onClose?: () => void;
   /**
    * Manage access for an artifact that is already live: the same three rungs, prefilled with the
-   * page's current one, and saved by publishing again (the same slug, so the page is replaced).
+   * page's current one, and saved by changing that page in place, so its link stays the same
+   * whatever the artifact has since been renamed.
    */
   manage?: ManageAccess;
+  /** Called after Manage access saved, with the rung the page now has. */
+  onAccessChanged?: (visibility: ChatArtifactPublishVisibility) => void;
   /** Called with every settled publish, so the place can show the new state without a reload. */
   onPublished?: (result: ChatArtifactPublish) => void;
 }) {
@@ -246,8 +252,31 @@ export function ArtifactPublishControl({
     });
   }, [open, artifact.id]);
 
+  const [accessError, setAccessError] = useState<string | null>(null);
+
+  const saveAccess = useCallback(
+    (publicId: string, rung: ChatArtifactPublishVisibility, clearGate: boolean) => {
+      setStep('finalizing');
+      setAccessError(null);
+      void window.b4m.chat
+        .setArtifactAccess({ publicId, visibility: rung, clearGate })
+        .then(
+          result => {
+            if (!result.ok) return setAccessError(result.error);
+            onAccessChanged?.(rung);
+            setOpen(false);
+            onClose?.();
+          },
+          () => setAccessError('The app lost track of this change, so it may or may not have been saved.')
+        )
+        .finally(() => setStep(null));
+    },
+    [onAccessChanged, onClose]
+  );
+
   const publish = useCallback(() => {
     if (!visibility) return;
+    if (manage) return saveAccess(manage.publicId, visibility, !!manage.gate);
     setStep('requesting');
     setState(null);
     void window.b4m.chat
@@ -270,7 +299,7 @@ export function ArtifactPublishControl({
           })
       )
       .finally(() => setStep(null));
-  }, [artifact.id, artifact.type, artifact.title, artifact.content, visibility, onPublished]);
+  }, [artifact.id, artifact.type, artifact.title, artifact.content, visibility, onPublished, manage, saveAccess]);
 
   const busy = step !== null;
   const isPublic = visibility === 'public';
@@ -396,6 +425,11 @@ export function ArtifactPublishControl({
           )}
         </Stack>
 
+        {accessError && !busy && (
+          <Alert size="sm" variant="soft" color="danger" data-testid="artifact-publish-access-error">
+            <Typography level="body-xs">{accessError}</Typography>
+          </Alert>
+        )}
         {state && !busy && <Outcome state={state} />}
       </Stack>
     </Sheet>

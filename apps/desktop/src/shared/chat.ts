@@ -683,6 +683,8 @@ export type ChatArtifactLiveStatus = 'live' | 'notPublished';
 
 /** The newest live page of an artifact. Mirrors `ArtifactLiveState`, with an absolute `url`. */
 export interface ChatArtifactLive {
+  /** The page's id on the publish routes, which change a live page in place. */
+  publicId: string;
   /** Absolute, shareable. */
   url: string;
   visibility: ChatArtifactAccessLevel;
@@ -693,6 +695,28 @@ export interface ChatArtifactLive {
   /** How many live pages link back to the artifact (one may be published under several slugs). */
   liveCount: number;
   publishedAt?: string;
+}
+
+/**
+ * The types the Artifacts place offers as filters, and the ones its sidebar counts. The server's
+ * `types` route lists its registry but no per-type counts, so this is the short list people
+ * actually make; a type not listed still shows under "All types".
+ */
+export const ARTIFACT_FILTER_TYPES: readonly string[] = [
+  'html',
+  'react',
+  'svg',
+  'mermaid',
+  'code',
+  'python',
+  'recharts',
+];
+
+/** Change who can open a live page in place, keeping its link. `clearGate` drops a passphrase or domain gate. */
+export interface ChatArtifactAccessChange {
+  publicId: string;
+  visibility: ChatArtifactPublishVisibility;
+  clearGate: boolean;
 }
 
 /** Counts for the sidebar's Status and Access rows. Mirrors `ArtifactListFacets`. */

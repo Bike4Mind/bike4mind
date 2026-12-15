@@ -120,6 +120,7 @@ function fakeApi(pages: ChatArtifactLibrary[] = [page(['a', 'b'])]): ArtifactsAp
     publishArtifact: vi.fn(),
     readArtifactPublishState: vi.fn(async () => null),
     renameArtifact: vi.fn(async () => ({ ok: true as const })),
+    setArtifactAccess: vi.fn(async () => ({ ok: true as const })),
     deleteArtifact: vi.fn(async () => ({ ok: true as const })),
     unpublishArtifact: vi.fn(async () => ({ ok: true as const, unpublished: 1 })),
     downloadArtifact: vi.fn(async () => ({ status: 'saved' as const, path: '/tmp/x.html' })),
@@ -130,6 +131,7 @@ function fakeApi(pages: ChatArtifactLibrary[] = [page(['a', 'b'])]): ArtifactsAp
 const ALL: ArtifactsFilter = DEFAULT_ARTIFACTS_FILTER;
 
 const live = (access: ChatArtifactAccessLevel = 'public', extra: Partial<ChatArtifactLive> = {}): ChatArtifactLive => ({
+  publicId: 'page-1',
   url: 'https://app.example.test/p/u/user1/a-page',
   visibility: access === 'passphrase' || access === 'domain' ? 'public' : access,
   gateKind: access === 'passphrase' || access === 'domain' ? access : null,
@@ -744,6 +746,42 @@ describe('delete, unpublish and rename', () => {
     expect(byTestId('artifacts-place-live-bar')).toBeNull();
   });
 
+  it('keeps the unpublish dialog open with the reason, and the row live, when unpublishing fails', async () => {
+    const api = fakeApi([rows(liveRow('a'))]);
+    vi.mocked(api.unpublishArtifact).mockResolvedValueOnce({ ok: false, error: 'The server answered 403.' });
+    await mount(main(api));
+    await clickCard(0);
+
+    await chooseFromMenu('unpublish');
+    await act(async () => byTestId('artifacts-place-unpublish-confirm-btn')?.click());
+    await flush();
+
+    expect(byTestId('artifacts-place-dialog-error')?.textContent).toBe('The server answered 403.');
+    expect(byTestId('artifacts-place-unpublish-dialog')).not.toBeNull();
+    expect(byTestId('artifacts-place-live-bar')).not.toBeNull();
+  });
+
+  it('keeps the rename dialog open with the reason, and the title unchanged, when renaming fails', async () => {
+    const api = fakeApi([rows(summary('a'))]);
+    vi.mocked(api.renameArtifact).mockResolvedValueOnce({ ok: false, error: 'The server answered 500.' });
+    await mount(main(api));
+    await clickCard(0);
+
+    await chooseFromMenu('rename');
+    const input = byTestId('artifacts-place-rename-input') as HTMLInputElement;
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+      setter?.call(input, 'Better name');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await act(async () => byTestId('artifacts-place-rename-save-btn')?.click());
+    await flush();
+
+    expect(byTestId('artifacts-place-dialog-error')?.textContent).toBe('The server answered 500.');
+    expect(byTestId('artifacts-place-rename-dialog')).not.toBeNull();
+    expect(byTestId('artifacts-place-detail-title')?.textContent).toBe('Artifact a');
+  });
+
   it('renames with Save disabled until the title is new, and patches the pane', async () => {
     const api = fakeApi([rows(summary('a'))]);
     const onRefresh = vi.fn();
@@ -773,13 +811,8 @@ describe('delete, unpublish and rename', () => {
 });
 
 describe('Manage access', () => {
-  it('prefills the current rung and saves by publishing again', async () => {
+  it('prefills the current rung and changes the live page in place, never publishing again', async () => {
     const api = fakeApi([rows(liveRow('a', 'organization'))]);
-    vi.mocked(api.publishArtifact).mockResolvedValue({
-      status: 'published',
-      url: 'https://app.example.test/p/u/user1/a-page',
-      visibility: 'public',
-    });
     bridgeChat(api);
     await mount(main(api));
     await clickCard(0);
@@ -795,10 +828,28 @@ describe('Manage access', () => {
     await act(async () => byTestId('artifact-publish-confirm-btn')?.click());
     await flush();
 
-    expect(api.publishArtifact).toHaveBeenCalledWith(
-      expect.objectContaining({ artifactId: 'a', visibility: 'public' })
-    );
+    expect(api.setArtifactAccess).toHaveBeenCalledWith({ publicId: 'page-1', visibility: 'public', clearGate: false });
+    expect(api.publishArtifact).not.toHaveBeenCalled();
     expect(byTestId('artifacts-place-detail-status')?.textContent).toBe('Public');
+  });
+
+  it('keeps the panel open with the reason, and the page unchanged, when the change fails', async () => {
+    const api = fakeApi([rows(liveRow('a', 'organization'))]);
+    vi.mocked(api.setArtifactAccess).mockResolvedValueOnce({ ok: false, error: 'The server answered 500.' });
+    bridgeChat(api);
+    await mount(main(api));
+    await clickCard(0);
+
+    await act(async () => byTestId('artifacts-place-publish-btn')?.click());
+    await flush();
+    const group = byTestId('artifact-publish-visibility-group');
+    await act(async () => (group?.querySelector('input[value="public"]') as HTMLInputElement).click());
+    await act(async () => byTestId('artifact-publish-confirm-btn')?.click());
+    await flush();
+
+    expect(byTestId('artifact-publish-access-error')?.textContent).toBe('The server answered 500.');
+    expect(byTestId('artifact-publish-panel')).not.toBeNull();
+    expect(byTestId('artifacts-place-detail-status')?.textContent).toBe('Team');
   });
 
   it('for a passphrase page, selects nothing, keeps Save disabled until one is picked, and offers Change on web', async () => {
@@ -824,6 +875,11 @@ describe('Manage access', () => {
 
     await act(async () => byTestId('artifact-publish-change-on-web-btn')?.click());
     expect(openExternal).toHaveBeenCalledWith('https://app.example.test/artifacts/a');
+
+    await act(async () => byTestId('artifact-publish-confirm-btn')?.click());
+    await flush();
+    expect(api.setArtifactAccess).toHaveBeenCalledWith({ publicId: 'page-1', visibility: 'private', clearGate: true });
+    expect(byTestId('artifacts-place-detail-status')?.textContent).toBe('Private');
   });
 
   it('keeps Publish, Delete and Unpublish disabled while the list is re-reading the live state', async () => {

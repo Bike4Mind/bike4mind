@@ -1147,6 +1147,7 @@ export function registerChat(
   ipcMain.handle(IPC_CHANNELS.chatRenameArtifact, (_event, artifactId: unknown, title: unknown) =>
     artifactLibrary.rename(artifactId, title)
   );
+  ipcMain.handle(IPC_CHANNELS.chatSetArtifactAccess, (_event, change: unknown) => artifactLibrary.setAccess(change));
   ipcMain.handle(IPC_CHANNELS.chatDeleteArtifact, (_event, artifactId: unknown, unpublish: unknown) =>
     artifactLibrary.delete(artifactId, unpublish)
   );

@@ -450,6 +450,7 @@ const api: DesktopApi = {
       ipcRenderer.invoke(IPC_CHANNELS.chatReadArtifactPublishState, artifactId),
     renameArtifact: (artifactId: string, title: string) =>
       ipcRenderer.invoke(IPC_CHANNELS.chatRenameArtifact, artifactId, title),
+    setArtifactAccess: change => ipcRenderer.invoke(IPC_CHANNELS.chatSetArtifactAccess, change),
     deleteArtifact: (artifactId: string, unpublish: boolean) =>
       ipcRenderer.invoke(IPC_CHANNELS.chatDeleteArtifact, artifactId, unpublish),
     unpublishArtifact: (artifactId: string) => ipcRenderer.invoke(IPC_CHANNELS.chatUnpublishArtifact, artifactId),

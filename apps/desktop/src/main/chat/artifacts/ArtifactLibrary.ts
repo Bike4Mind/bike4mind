@@ -1,6 +1,7 @@
 import { isAxiosError } from 'axios';
 import { z } from 'zod';
 import type { AuthenticatedApiClient } from '@bike4mind/client-auth';
+import { ARTIFACT_FILTER_TYPES } from '@shared/chat';
 import type {
   ChatArtifactAccessLevel,
   ChatArtifactActionResult,
@@ -22,11 +23,8 @@ import type {
 const ARTIFACTS_ENDPOINT = '/api/artifacts';
 const PUBLISHED_ARTIFACTS_ENDPOINT = '/api/publish/artifacts';
 
-/**
- * The server's artifact types the sidebar counts, which are the ones it offers as filters.
- * MUST STAY IN STEP with ARTIFACT_FILTER_TYPES in the renderer's artifactLibrary.ts.
- */
-const COUNTED_TYPES = ['html', 'react', 'svg', 'mermaid', 'code', 'python', 'recharts'] as const;
+/** The server's artifact types the sidebar counts, which are the ones it offers as filters. */
+const COUNTED_TYPES = ARTIFACT_FILTER_TYPES;
 
 /**
  * File extension per type, so a download opens in the right tool. Mirrors the web library's
@@ -78,6 +76,11 @@ const countsQuerySchema = z.object({ origin: z.enum(['desktop', 'web']).optional
 
 /** An artifact id goes into a URL path, so it is checked rather than trusted from IPC. */
 const idSchema = z.string().min(1).max(200);
+const accessChangeSchema = z.object({
+  publicId: idSchema,
+  visibility: z.enum(['private', 'organization', 'public']),
+  clearGate: z.boolean(),
+});
 const titleSchema = z.string().trim().min(1).max(255);
 
 /** Where `download` writes, injected so main supplies the dialog and the file system. */
@@ -174,6 +177,32 @@ export class ArtifactLibrary {
     } catch (err) {
       const error = describe(err);
       this.logger.debug(`ARTIFACTS: renaming ${id.data} failed: ${error}`);
+      return { ok: false, error };
+    }
+  }
+
+  /**
+   * Changes the live page itself rather than publishing again: a re-publish picks its page by a
+   * slug built from the CURRENT title, so after a rename it would leave the old page, and its old
+   * access, up. `clearGate` also removes a passphrase or domain gate, which a visibility change
+   * alone keeps.
+   */
+  async setAccess(rawChange: unknown): Promise<ChatArtifactActionResult> {
+    const change = accessChangeSchema.safeParse(rawChange);
+    if (!change.success) return { ok: false, error: 'That page could not be found.' };
+    const api = this.getApiClient();
+    if (!api) return { ok: false, error: SIGNED_OUT };
+
+    const { publicId, visibility, clearGate } = change.data;
+    try {
+      await api.getAxiosInstance().patch(`${PUBLISHED_ARTIFACTS_ENDPOINT}/${encodeURIComponent(publicId)}`, {
+        visibility,
+        ...(clearGate ? { accessGate: null } : {}),
+      });
+      return { ok: true };
+    } catch (err) {
+      const error = describe(err);
+      this.logger.debug(`ARTIFACTS: changing access of ${publicId} failed: ${error}`);
       return { ok: false, error };
     }
   }
@@ -355,6 +384,7 @@ const summarySchema = z.object({
   metadata: z.record(z.string(), z.unknown()).optional().catch(undefined),
   live: z
     .object({
+      publicId: z.string().catch(''),
       url: z.string(),
       visibility: z.enum(ACCESS_LEVELS).catch('private'),
       gateKind: z.enum(['passphrase', 'domain']).nullable().catch(null),
@@ -426,6 +456,7 @@ function toLive(
 ): ChatArtifactLive | null | undefined {
   if (!live) return live === null ? null : undefined;
   return {
+    publicId: live.publicId,
     url: toAbsoluteUrl(baseUrl, live.url),
     visibility: live.visibility,
     gateKind: live.gateKind,

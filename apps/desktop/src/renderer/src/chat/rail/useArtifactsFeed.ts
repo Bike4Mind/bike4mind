@@ -25,6 +25,7 @@ export type ArtifactsApi = Pick<
   | 'publishArtifact'
   | 'readArtifactPublishState'
   | 'renameArtifact'
+  | 'setArtifactAccess'
   | 'deleteArtifact'
   | 'unpublishArtifact'
   | 'downloadArtifact'

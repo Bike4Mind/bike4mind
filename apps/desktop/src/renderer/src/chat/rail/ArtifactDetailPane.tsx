@@ -16,6 +16,7 @@ import Typography from '@mui/joy/Typography';
 import type {
   ChatArtifactLive,
   ChatArtifactPublish,
+  ChatArtifactPublishVisibility,
   ChatArtifactSummary,
   ChatArtifactVersionSummary,
   ChatArtifactView,
@@ -126,7 +127,12 @@ function Meta({ summary }: { summary: ChatArtifactSummary }) {
 export function toManageAccess(live: ChatArtifactLive, onChangeOnWeb: (() => void) | undefined): ManageAccess {
   const gate = live.gateKind ?? (live.visibility === 'project' ? 'project' : undefined);
   const visibility = live.visibility === 'public' || live.visibility === 'organization' ? live.visibility : 'private';
-  return { visibility, ...(gate ? { gate } : {}), ...(onChangeOnWeb ? { onChangeOnWeb } : {}) };
+  return {
+    publicId: live.publicId,
+    visibility,
+    ...(gate ? { gate } : {}),
+    ...(onChangeOnWeb ? { onChangeOnWeb } : {}),
+  };
 }
 
 /** The live link under the header: shown only when live, with who can open it and how often it was. */
@@ -289,6 +295,7 @@ export function ArtifactDetailPane({
   settling,
   publishRequest,
   onPublished,
+  onAccessChanged,
 }: {
   summary: ChatArtifactSummary;
   /** The current body, from the shared card-body cache. */
@@ -311,6 +318,7 @@ export function ArtifactDetailPane({
   /** Asks for the publish form (Publish... or Manage access...) from outside the pane, once per `nonce`. */
   publishRequest: { id: string; nonce: number } | null;
   onPublished: (result: ChatArtifactPublish) => void;
+  onAccessChanged: (visibility: ChatArtifactPublishVisibility) => void;
 }) {
   const [selectedVersion, setSelectedVersion] = useState<number | null>(null);
   const [publishOpen, setPublishOpen] = useState(false);
@@ -576,6 +584,7 @@ export function ArtifactDetailPane({
           : undefined
       }
       onPublished={onPublished}
+      onAccessChanged={onAccessChanged}
       onClose={() => setPublishOpen(false)}
     />
   );

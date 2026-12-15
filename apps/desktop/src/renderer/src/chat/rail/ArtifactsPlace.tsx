@@ -18,6 +18,7 @@ import type {
   ChatArtifactLive,
   ChatArtifactLiveStatus,
   ChatArtifactPublish,
+  ChatArtifactPublishVisibility,
   ChatArtifactSortBy,
   ChatArtifactSummary,
   ChatArtifactView,
@@ -590,6 +591,8 @@ export function ArtifactsMain({
       if (!selectedId) return;
       const previous = selectedLive;
       const live: ChatArtifactLive = {
+        // The refresh below carries the real id; a page only just published has none yet.
+        publicId: previous?.publicId ?? '',
         url,
         visibility,
         access: visibility,
@@ -599,6 +602,15 @@ export function ArtifactsMain({
         ...(result.publishedAt ? { publishedAt: result.publishedAt } : {}),
       };
       patchSummary(selectedId, { live });
+      onRefresh();
+    },
+    [onRefresh, patchSummary, selectedId, selectedLive]
+  );
+
+  const onAccessChanged = useCallback(
+    (visibility: ChatArtifactPublishVisibility) => {
+      if (!selectedId || !selectedLive) return;
+      patchSummary(selectedId, { live: { ...selectedLive, visibility, access: visibility, gateKind: null } });
       onRefresh();
     },
     [onRefresh, patchSummary, selectedId, selectedLive]
@@ -665,6 +677,7 @@ export function ArtifactsMain({
       settling={feed.initial || feed.loading}
       publishRequest={publishRequest}
       onPublished={onPublished}
+      onAccessChanged={onAccessChanged}
       body={bodies[selection.summary.id]}
       expanded={selection.expanded}
       api={api}

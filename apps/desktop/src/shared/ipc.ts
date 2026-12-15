@@ -47,6 +47,7 @@ import type {
   AttachmentUploadProgress,
   AttachmentUploadResult,
   ChatArtifactContent,
+  ChatArtifactAccessChange,
   ChatArtifactActionResult,
   ChatArtifactCounts,
   ChatArtifactCountsQuery,
@@ -361,6 +362,7 @@ export const IPC_CHANNELS = {
   chatPublishArtifact: 'chat:publish-artifact',
   chatReadArtifactPublishState: 'chat:read-artifact-publish-state',
   chatRenameArtifact: 'chat:rename-artifact',
+  chatSetArtifactAccess: 'chat:set-artifact-access',
   chatDeleteArtifact: 'chat:delete-artifact',
   chatUnpublishArtifact: 'chat:unpublish-artifact',
   chatDownloadArtifact: 'chat:download-artifact',
@@ -1277,6 +1279,11 @@ export interface DesktopApi {
     readArtifactPublishState(artifactId: string): Promise<ChatArtifactPublish | null>;
     /** Retitle a library artifact (`PUT /api/artifacts/:id`). Never rejects. */
     renameArtifact(artifactId: string, title: string): Promise<ChatArtifactActionResult>;
+    /**
+     * Change who can open a live page in place (`PATCH /api/publish/artifacts/:publicId`), so its
+     * link and any older page stay consistent. Never rejects.
+     */
+    setArtifactAccess(change: ChatArtifactAccessChange): Promise<ChatArtifactActionResult>;
     /**
      * Soft-delete a library artifact. With `unpublish`, the server also takes down its live pages.
      * Never rejects.

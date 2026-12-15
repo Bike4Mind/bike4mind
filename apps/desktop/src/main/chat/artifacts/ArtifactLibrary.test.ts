@@ -18,6 +18,7 @@ describe('ArtifactLibrary', () => {
   let get: ReturnType<typeof vi.fn>;
   let put: ReturnType<typeof vi.fn>;
   let del: ReturnType<typeof vi.fn>;
+  let patch: ReturnType<typeof vi.fn>;
   let writeFile: ReturnType<typeof vi.fn<(path: string, content: string) => Promise<void>>>;
   let apiClient: AuthenticatedApiClient | null;
   let library: ArtifactLibrary;
@@ -26,9 +27,10 @@ describe('ArtifactLibrary', () => {
     get = vi.fn();
     put = vi.fn();
     del = vi.fn();
+    patch = vi.fn();
     writeFile = vi.fn(async (_path: string, _content: string) => undefined);
     apiClient = {
-      getAxiosInstance: () => ({ get, put, delete: del, defaults: { baseURL: 'https://app.example.test' } }),
+      getAxiosInstance: () => ({ get, put, patch, delete: del, defaults: { baseURL: 'https://app.example.test' } }),
     } as unknown as AuthenticatedApiClient;
     library = new ArtifactLibrary(() => apiClient, { debug: vi.fn() }, { writeFile });
   });
@@ -191,6 +193,7 @@ describe('ArtifactLibrary', () => {
       const { artifacts } = await library.list();
 
       expect(artifacts[0].live).toEqual({
+        publicId: 'p1',
         url: 'https://app.example.test/p/u/user1/q3-launch-plan',
         visibility: 'public',
         gateKind: 'passphrase',
@@ -314,6 +317,40 @@ describe('ArtifactLibrary', () => {
       del.mockRejectedValue(httpError(500));
 
       expect(await library.delete('a', true)).toEqual({ ok: false, error: 'The server answered 500.' });
+    });
+  });
+
+  describe('setAccess', () => {
+    it('patches the live page by its id, and clears the gate only when asked', async () => {
+      patch.mockResolvedValue({ data: {} });
+
+      expect(await library.setAccess({ publicId: 'p1', visibility: 'private', clearGate: false })).toEqual({
+        ok: true,
+      });
+      expect(patch).toHaveBeenLastCalledWith('/api/publish/artifacts/p1', { visibility: 'private' });
+
+      await library.setAccess({ publicId: 'p1', visibility: 'public', clearGate: true });
+      expect(patch).toHaveBeenLastCalledWith('/api/publish/artifacts/p1', { visibility: 'public', accessGate: null });
+    });
+
+    it('refuses a malformed change without calling the server', async () => {
+      expect(await library.setAccess({ publicId: '', visibility: 'private', clearGate: false })).toEqual({
+        ok: false,
+        error: 'That page could not be found.',
+      });
+      expect(await library.setAccess({ publicId: 'p1', visibility: 'project', clearGate: false })).toMatchObject({
+        ok: false,
+      });
+      expect(patch).not.toHaveBeenCalled();
+    });
+
+    it('returns a failure as a value', async () => {
+      patch.mockRejectedValue(httpError(403));
+
+      expect(await library.setAccess({ publicId: 'p1', visibility: 'private', clearGate: false })).toEqual({
+        ok: false,
+        error: 'The server answered 403.',
+      });
     });
   });
 
