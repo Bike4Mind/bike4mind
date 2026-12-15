@@ -279,6 +279,17 @@ async function editLifecycle(req: Request, res: Response) {
   const deprecationDate = cleared(parsed.data.deprecationDate);
   const retirementDate = cleared(parsed.data.retirementDate);
   const replacedBy = cleared(parsed.data.replacedBy);
+  // What the dialog showed: the admin list prefers the served model's date and successor, which can come from
+  // adapter code with no catalog row (adminModelList.ts). Blockers and the audit diff read the same view.
+  const served = live.find(model => model.id === modelId);
+  const shown =
+    current || served
+      ? {
+          ...current,
+          ...(served?.deprecationDate ? { deprecationDate: served.deprecationDate } : {}),
+          ...(served?.replacedBy ? { replacedBy: served.replacedBy } : {}),
+        }
+      : undefined;
 
   const written = await writeOperatorLifecycle(req, res, {
     modelId,
@@ -289,7 +300,7 @@ async function editLifecycle(req: Request, res: Response) {
     note,
     acknowledgeBlockers: parsed.data.acknowledgeBlockers,
     // A successor already in force was settled when it was set; re-checking it would 409 every date fix.
-    checkBlockers: replacedBy !== current?.replacedBy,
+    checkBlockers: replacedBy !== shown?.replacedBy,
     current,
     live,
     rows,
@@ -302,15 +313,15 @@ async function editLifecycle(req: Request, res: Response) {
     target: { kind: 'settings', id: modelId, displayName: `${modelId} lifecycle` },
     summary: `edited lifecycle for ${modelId}`,
     changes: (['status', 'deprecationDate', 'retirementDate', 'replacedBy'] as const)
-      .filter(field => current?.[field] !== written.lifecycle[field])
+      .filter(field => shown?.[field] !== written.lifecycle[field])
       .map(field => ({
         field: `lifecycle.${field}`,
-        before: current?.[field] ?? null,
+        before: shown?.[field] ?? null,
         after: written.lifecycle[field] ?? null,
       })),
     details: {
       modelId,
-      before: current ?? null,
+      before: shown ?? null,
       after: written.lifecycle,
       note,
       acknowledgedBlockers: written.blockers,

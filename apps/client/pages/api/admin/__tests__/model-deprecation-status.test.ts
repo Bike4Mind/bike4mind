@@ -816,6 +816,45 @@ describe('POST /api/admin/model-deprecation-status edit', () => {
     expect(mockAppend.mock.calls[0][0].patch.lifecycle.replacedBy).toBe('gpt-live');
   });
 
+  it('rejects a retirement date that is not YYYY-MM-DD', async () => {
+    await expect(edit({ status: 'deprecated', retirementDate: '2027-3-1' }).run()).rejects.toThrow(
+      /retirementDate '2027-3-1' is not a YYYY-MM-DD calendar date/
+    );
+    expect(mockAppend).not.toHaveBeenCalled();
+  });
+
+  it('keeps isSuperseded from the lifecycle in force', async () => {
+    mockRowsInForce.mockResolvedValue([
+      catalogRow('gpt-live', { status: 'active' }),
+      catalogRow('gpt-sunset', { status: 'deprecated', isSuperseded: true }),
+    ]);
+    await edit({ status: 'deprecated', deprecationDate: '2026-12-16' }).run();
+
+    expect(mockAppend.mock.calls[0][0].patch.lifecycle).toEqual({
+      status: 'deprecated',
+      isSuperseded: true,
+      deprecationDate: '2026-12-16',
+    });
+  });
+
+  it('treats a successor from adapter code as in force: no blocker re-check, audited as unchanged', async () => {
+    // The admin list (and so the dialog) shows the served successor even with no catalog row for it.
+    mockGetAvailableModels.mockResolvedValue([
+      LIVE_MODEL,
+      { id: 'gpt-sunset', name: 'Sunset', replacedBy: 'gpt-live' },
+    ]);
+    mockPriceRowsInForce.mockResolvedValue([priceRow('gpt-sunset', 1e-6, 4e-6), priceRow('gpt-live', 9e-6, 9e-6)]);
+    const { res, run } = edit({ status: 'deprecated', deprecationDate: '2026-12-16', replacedBy: 'gpt-live' });
+    await run();
+
+    expect(res._getStatusCode()).toBe(200);
+    expect(mockAppend.mock.calls[0][0].note).toBe('vendor page');
+    expect(mockAudit.mock.calls[0][1]).toMatchObject({
+      details: { before: { status: 'deprecated', deprecationDate: '2026-01-01', replacedBy: 'gpt-live' } },
+      changes: [{ field: 'lifecycle.deprecationDate', before: '2026-01-01', after: '2026-12-16' }],
+    });
+  });
+
   it('answers 409 for a new successor the automation would refuse, writing and bumping nothing', async () => {
     mockPriceRowsInForce.mockResolvedValue([priceRow('gpt-sunset', 1e-6, 4e-6), priceRow('gpt-live', 9e-6, 9e-6)]);
     const { res, run } = edit({ status: 'deprecated', replacedBy: 'gpt-live' });

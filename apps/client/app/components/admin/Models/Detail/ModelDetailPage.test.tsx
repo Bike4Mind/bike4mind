@@ -730,6 +730,24 @@ describe('editing the lifecycle from the Overview tab', () => {
     expect(screen.getByTestId('model-lifecycle-edit-dialog')).toBeInTheDocument();
   });
 
+  it('saves a status picked from the list', async () => {
+    post.mockResolvedValue({ data: {} });
+    await openEditor();
+
+    fireEvent.click(within(screen.getByTestId('model-lifecycle-edit-status')).getByRole('combobox'));
+    fireEvent.click(screen.getByRole('option', { name: 'Active' }));
+    expect(screen.getByTestId('model-lifecycle-edit-preview-status')).toHaveTextContent(/Status: Deprecated.*Active/);
+    fireEvent.click(screen.getByTestId('model-lifecycle-edit-dialog-reason-input-preset-0'));
+    fireEvent.click(screen.getByTestId('model-lifecycle-edit-dialog-confirm-btn'));
+
+    await waitFor(() =>
+      expect(post).toHaveBeenCalledWith(
+        '/api/admin/model-deprecation-status',
+        expect.objectContaining({ status: 'active' })
+      )
+    );
+  });
+
   it('sends the whole lifecycle, with null for an emptied field, and closes on success', async () => {
     post.mockResolvedValue({ data: { row: {} } });
     await openEditor();
