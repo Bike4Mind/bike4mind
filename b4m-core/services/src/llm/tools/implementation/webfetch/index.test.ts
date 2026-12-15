@@ -454,6 +454,16 @@ describe('firecrawlFetch page no engine could reach', () => {
   });
 });
 
+describe('firecrawlFetch with no scrape result', () => {
+  it('fails with the generic fetch error when the client resolves nothing', async () => {
+    scrapeUrl.mockResolvedValueOnce(undefined as never);
+
+    await expect(firecrawlFetch(adapters, 'https://example.com/page')).rejects.toThrow(
+      'Failed to fetch content from URL: Unknown error'
+    );
+  });
+});
+
 describe('firecrawlFetch scrape failure reported by Firecrawl with a SCRAPE_* code', () => {
   // v2 answers HTTP 200 with success:false and a code; firecrawl-js throws it as an SdkError with status 200.
   const dnsFailure = () =>
