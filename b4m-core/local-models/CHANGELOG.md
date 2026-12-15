@@ -1,5 +1,12 @@
 # @bike4mind/local-models
 
+## 0.1.30
+
+### Patch Changes
+
+- Updated dependencies [[`f1648d3`](https://github.com/Bike4Mind/bike4mind/commit/f1648d337f853b511286573d2b228b413a70b9ce)]:
+  - @bike4mind/common@35.6.1
+
 ## 0.1.29
 
 ### Patch Changes

@@ -118,6 +118,14 @@ describe('parseResults', () => {
     expect(p.endMs - p.startMs).toBe(252000);
   });
 
+  it('leaves timing unknown when the report has no parseable start time', () => {
+    for (const stats of [undefined, { duration: 252000 }, { startTime: 'not a date', duration: 252000 }]) {
+      const p = parseResults({ ...fixture(), stats });
+      expect(p.startMs).toBeUndefined();
+      expect(p.endMs).toBeUndefined();
+    }
+  });
+
   it('returns zero counts for an empty report', () => {
     expect(parseResults({}).counts).toEqual({ passed: 0, failed: 0, skipped: 0, notStarted: 0, ran: 0, total: 0 });
   });
@@ -164,6 +172,22 @@ describe('mergeParsed', () => {
     expect(merged.counts).toEqual({ passed: 4, failed: 2, skipped: 2, notStarted: 2, ran: 6, total: 10 });
     expect(merged.tests[0].testKey).toBe('cell-a::core.setup.ts > create admin');
     expect(merged.suiteSummary[2].name).toBe('cell-b Notebook');
+  });
+
+  it('spans only the parts with a start time', () => {
+    const late = fixture();
+    late.stats = { startTime: '2026-09-28T09:10:00.000Z', duration: 60000 };
+    const untimed = { ...fixture(), stats: { duration: 999999 } };
+    const merged = mergeParsed([parseResults(fixture()), parseResults(untimed), parseResults(late)]);
+    expect(new Date(merged.startMs).toISOString()).toBe('2026-09-28T09:00:00.000Z');
+    expect(new Date(merged.endMs).toISOString()).toBe('2026-09-28T09:11:00.000Z');
+    expect(merged.counts.total).toBe(15);
+  });
+
+  it('leaves timing unknown when no part has a start time', () => {
+    const merged = mergeParsed([parseResults({ ...fixture(), stats: {} }), parseResults({})]);
+    expect(merged.startMs).toBeUndefined();
+    expect(merged.endMs).toBeUndefined();
   });
 });
 
