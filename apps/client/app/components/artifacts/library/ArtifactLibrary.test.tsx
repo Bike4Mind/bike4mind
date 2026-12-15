@@ -83,9 +83,14 @@ const page = (artifacts: unknown[], offset: number, hasMore: boolean, facets: un
 
 // Holds the filters the way the route does, and exposes the latest so tests can assert on the URL state.
 let latestSearch: ArtifactLibrarySearch = {};
+// Navigates the way the route does, so a test can change the search while the library stays mounted.
+let navigate: (next: ArtifactLibrarySearch) => void = () => undefined;
 
 const LibraryHarness = ({ initialSearch }: { initialSearch: ArtifactLibrarySearch }) => {
   const [search, setSearch] = useState<ArtifactLibrarySearch>(initialSearch);
+  useEffect(() => {
+    navigate = setSearch;
+  }, []);
   useEffect(() => {
     latestSearch = search;
   }, [search]);
@@ -269,6 +274,48 @@ describe('ArtifactLibrary', () => {
       await waitFor(() => expect(listCalls()).toHaveLength(2));
       expect(requestedParams(1).get('search')).toBe('mods');
       expect(await screen.findByTestId('artifact-library-no-matches')).toHaveTextContent('No artifacts match "mods"');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('follows a search the route changes while the library stays mounted', async () => {
+    h.get.mockResolvedValue(page([], 0, false));
+    renderLibrary({ show: 'all', q: 'first' });
+    await screen.findByTestId('artifact-library-no-matches');
+    expect(requestedParams(0).get('search')).toBe('first');
+
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      act(() => navigate({ show: 'all', q: 'second' }));
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(300);
+      });
+
+      expect(screen.getByTestId('artifact-library-search-input')).toHaveValue('second');
+      expect(latestSearch.q).toBe('second');
+      await waitFor(() => expect(requestedParams(listCalls().length - 1).get('search')).toBe('second'));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('drops a pending edit when the route changes the search', async () => {
+    h.get.mockResolvedValue(page([], 0, false));
+    renderLibrary({ show: 'all', q: 'first' });
+    await screen.findByTestId('artifact-library-no-matches');
+
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      fireEvent.change(screen.getByTestId('artifact-library-search-input'), { target: { value: 'typed' } });
+      act(() => navigate({ show: 'all', q: 'second' }));
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(300);
+      });
+
+      expect(screen.getByTestId('artifact-library-search-input')).toHaveValue('second');
+      expect(latestSearch.q).toBe('second');
+      expect(listCalls().some((_, index) => requestedParams(index).get('search') === 'typed')).toBe(false);
     } finally {
       vi.useRealTimers();
     }

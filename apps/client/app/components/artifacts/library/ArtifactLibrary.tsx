@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Link as RouterLink } from '@tanstack/react-router';
 import {
   Alert,
@@ -101,6 +101,7 @@ export const ArtifactLibrary: React.FC<ArtifactLibraryProps> = ({ search: filter
     value: search,
     debouncedValue: debouncedSearch,
     setValue: setSearch,
+    setValueImmediately: resetSearch,
   } = useDebounceValue(filters.q ?? '', 300);
   const sortKey: ArtifactLibrarySortKey = filters.sortKey ?? DEFAULT_ARTIFACT_LIBRARY_SORT;
   const access = filters.access ?? [];
@@ -111,12 +112,26 @@ export const ArtifactLibrary: React.FC<ArtifactLibraryProps> = ({ search: filter
 
   const update = (patch: Partial<ArtifactLibrarySearch>) => onSearchChange({ ...filters, ...patch });
 
-  // The URL takes the search once it settles; a chip clicked meanwhile keeps it, since the write
-  // spreads the current filters and runs only while the two differ.
+  // Two-way sync between the input and the URL's `q`. Each side acts only when its own value
+  // changes, so a route change is never mistaken for an edit and written back over itself.
   const query = debouncedSearch.trim();
+  const routeQ = filters.q ?? '';
+  const seenRouteQ = useRef(routeQ);
   useEffect(() => {
-    if ((filters.q ?? '') !== query) onSearchChange({ ...filters, q: query || undefined });
-  }, [query, filters, onSearchChange]);
+    if (routeQ === seenRouteQ.current) return;
+    seenRouteQ.current = routeQ;
+    // Our own write echoing back is a no-op; anything else is a navigation, and drops a pending edit.
+    if (routeQ !== query) resetSearch(routeQ);
+  }, [routeQ, query, resetSearch]);
+
+  // The URL takes the search once it settles; a chip clicked meanwhile keeps it, since the write
+  // spreads the current filters.
+  const seenQuery = useRef<string | null>(null);
+  useEffect(() => {
+    if (query === seenQuery.current) return;
+    seenQuery.current = query;
+    if (routeQ !== query) onSearchChange({ ...filters, q: query || undefined });
+  }, [query, routeQ, filters, onSearchChange]);
 
   const [liveFacet, setLiveFacet] = useState<number | undefined>(undefined);
   const { status, resolving, fellBackToAll } = useDefaultStatus(filters.show, liveFacet);
