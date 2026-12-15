@@ -82,7 +82,7 @@ describe('ToolCallList remembered app launches', () => {
       expect(order).toEqual(['chat-tool-approve-once', 'chat-tool-approve-launch', 'chat-tool-deny']);
       expect(find('chat-tool-approve-launch')?.getAttribute('aria-label')).toBe('Allow in this project');
       expect(find('chat-tool-approve-launch-hint')?.textContent).toBe(
-        'Remembers this exact command for this project only. A different command or project asks again.'
+        "Remembers this exact command for this project only. A different command or project asks again. The agent can still change the project's code that this command starts."
       );
     });
 
