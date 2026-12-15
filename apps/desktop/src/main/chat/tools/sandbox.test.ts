@@ -615,6 +615,30 @@ describe.skipIf(!sandboxAvailable())('launchCommand with the protected-locations
     expect(readdirSync(project).filter(name => name.toLowerCase() === '.claude')).toEqual([]);
   });
 
+  it('fails a git checkout that would bring a .claude folder in, leaving the tree unchanged', async () => {
+    const repo = join(project, 'repo');
+    mkdirSync(repo);
+    const git = (...args: string[]) =>
+      execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], { cwd: repo }).toString();
+    git('init', '-q', '-b', 'main');
+    writeFileSync(join(repo, 'a.txt'), 'a\n');
+    git('add', '.');
+    git('commit', '-q', '-m', 'base');
+    git('checkout', '-q', '-b', 'other');
+    mkdirSync(join(repo, '.claude'));
+    writeFileSync(join(repo, '.claude', 'tool.txt'), 'x\n');
+    git('add', '.');
+    git('commit', '-q', '-m', 'adds .claude');
+    git('checkout', '-q', 'main');
+
+    const result = await run(`cd ${repo} && git checkout other`);
+
+    expect(result.ok).toBe(false);
+    expect(existsSync(join(repo, '.claude'))).toBe(false);
+    expect(git('rev-parse', '--abbrev-ref', 'HEAD').trim()).toBe('main');
+    expect(git('status', '--porcelain')).toBe('');
+  });
+
   it('refuses a write to a protected path built at run time', async () => {
     // The control write in the same command shows the launch worked and only the protected write was refused.
     const denied = async (command: string) => {
