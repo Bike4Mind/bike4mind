@@ -86,7 +86,10 @@ const WIDGET_JS = String.raw`(function () {
 
   var hostContext = null;
 
+  // Only a page with exactly one article counts: a front page listing several is
+  // not "the page", so it falls back to URL + title.
   function readJsonLd() {
+    var found = null;
     var tags = document.querySelectorAll('script[type="application/ld+json"]');
     for (var i = 0; i < tags.length; i++) {
       var data;
@@ -102,10 +105,11 @@ const WIDGET_JS = String.raw`(function () {
         if (!it || typeof it !== 'object') continue;
         var types = [].concat(it['@type']);
         if (types.indexOf('NewsArticle') === -1 && types.indexOf('Article') === -1) continue;
-        return { title: it.headline, text: it.articleBody || it.description };
+        if (found) return null;
+        found = { title: it.headline, text: it.articleBody || it.description };
       }
     }
-    return null;
+    return found;
   }
 
   function cap(v, max) {

@@ -181,6 +181,13 @@ describe('embed loader (executed in jsdom) - page context', () => {
     });
   });
 
+  it('sends no article text when the page lists more than one article', () => {
+    addJsonLd(JSON.stringify({ '@type': 'NewsArticle', headline: 'One', articleBody: 'Body one' }));
+    addJsonLd(JSON.stringify({ '@graph': [{ '@type': 'NewsArticle', headline: 'Two', articleBody: 'Body two' }] }));
+    const spy = openAndLoad();
+    expect(spy.mock.calls[0][0].context).toEqual({ url: location.href, title: 'Doc Title', text: undefined });
+  });
+
   it('falls back to description when articleBody is absent', () => {
     addJsonLd(JSON.stringify({ '@type': 'NewsArticle', description: 'Short summary' }));
     const spy = openAndLoad();

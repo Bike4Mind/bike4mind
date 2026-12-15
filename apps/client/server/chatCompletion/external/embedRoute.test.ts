@@ -1477,9 +1477,9 @@ describe('POST /api/embed/chat - page context', () => {
 describe('resolvePageContext', () => {
   const ALLOWED = ['https://news.example.com'];
 
-  it('keeps an allowed URL and normalizes it to the parsed href', () => {
-    expect(resolvePageContext({ url: 'HTTPS://News.Example.com/a b', text: 't' }, ALLOWED)).toEqual({
-      url: 'https://news.example.com/a%20b',
+  it('keeps an allowed URL and normalizes it to the parsed href without its fragment', () => {
+    expect(resolvePageContext({ url: 'HTTPS://News.Example.com/a b?q=1#access_token=x', text: 't' }, ALLOWED)).toEqual({
+      url: 'https://news.example.com/a%20b?q=1',
       text: 't',
     });
   });

@@ -252,4 +252,14 @@ describe('embed widget runtime - page context from the host page', () => {
     expect(body.pageContext).toBeDefined();
     expect(new TextEncoder().encode(JSON.stringify(body)).length).toBeLessThan(1_000_000);
   });
+
+  it('drops an old turn that only fits the history budget without the context', async () => {
+    const fetchMock = setup();
+    post({ type: 'b4m:page-context', context: { url: HOST, text: '\u4e2d'.repeat(20_000) } });
+    // ~60KB of context leaves ~840KB for history. Turn 1 (~825KB) fits; with turn 2 (~60KB) the
+    // history is ~885KB: under the 900KB cap alone, over the budget, so turn 1 must go.
+    await sendAndGetBody(fetchMock, '\u4e2d'.repeat(275_000));
+    const body = await sendAndGetBody(fetchMock, '\u4e2d'.repeat(20_000));
+    expect(new TextEncoder().encode(JSON.stringify(body.messages)).length).toBeLessThan(100_000);
+  });
 });

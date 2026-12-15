@@ -50,7 +50,7 @@ With the script tag, the widget sends the current page to the chat each time the
 
 - `url`: the page URL.
 - `title`: the page title.
-- `text`: the article text, read from a JSON-LD block of `@type` `NewsArticle` or `Article` (its `articleBody`, or `description` if there is no `articleBody`). The `headline` is used as the title. The widget looks at the top-level object, each item of a top-level array, and each item of `@graph`.
+- `text`: the article text, read from a JSON-LD block of `@type` `NewsArticle` or `Article` (its `articleBody`, or `description` if there is no `articleBody`). The `headline` is used as the title. The widget looks at the top-level object, each item of a top-level array, and each item of `@graph`. If the page has more than one such article, no text is sent (only the URL and title).
 
 A page with no such JSON-LD block sends only its URL and title. The widget never reads the rest of the page.
 
@@ -98,7 +98,7 @@ The chat keeps only the latest context it received.
 
 The widget trims longer values before sending. `title` and `text` may be left out or `null`; any other non-string value makes the chat ignore the whole message.
 
-When you do not set `url`, the widget sends the page URL without its `#fragment`. The query string is sent, so keep secrets out of it.
+The `#fragment` of the URL is never used: the widget leaves it off the page URL, and the server drops it from a `url` you set. The query string is sent, so keep secrets out of it.
 
 ## How the context is checked
 

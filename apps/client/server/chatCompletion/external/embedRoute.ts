@@ -163,12 +163,14 @@ const EmbedChatRequestSchema = z.object({
 type PageContext = NonNullable<z.infer<typeof EmbedChatRequestSchema>['pageContext']>;
 
 /**
- * The page context, only if its URL is on the key's allowed origins (with the parsed href
- * as the url); null otherwise. Never fetched: the text the host sent is all the model sees.
+ * The page context, only if its URL is on the key's allowed origins (with the parsed href,
+ * minus any #fragment, as the url); null otherwise. Never fetched: the text the host sent is all the model sees.
  */
 export function resolvePageContext(pageContext: PageContext, allowedOrigins?: string[]): PageContext | null {
   try {
     const url = new URL(pageContext.url);
+    // A fragment can carry tokens (#access_token=); the loader drops it, a host's setContext may not.
+    url.hash = '';
     return isOriginPermitted(url.origin, allowedOrigins) ? { ...pageContext, url: url.href } : null;
   } catch {
     return null;
