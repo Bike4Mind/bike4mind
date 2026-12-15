@@ -77,6 +77,8 @@ export const API_ERROR_CODES = [
   'spend_cap_exceeded',
   /** A platform-paid admin assistant turn hit an admin AI budget limit; remediation is waiting for it to reset. */
   'admin_ai_budget_exhausted',
+  /** A platform-owned data lake used up its monthly research budget; nothing is debited from anyone. A scheduled tick skips and retries later. */
+  'platform_budget_exhausted',
   /** A free-tier user spent their daily credit allowance; remediation is waiting for UTC midnight or upgrading. */
   DAILY_FREE_LIMIT_REACHED_ERROR_CODE,
   /** WE have no usable key for the provider. Do not confuse with the next one. */

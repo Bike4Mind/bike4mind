@@ -37,6 +37,11 @@ export const updateDataLake = async (
   parameters: UpdateDataLakeParams,
   { db, logger }: UpdateDataLakeAdapters
 ): Promise<IDataLakeDocument> => {
+  // Checked on the raw input: the request schema strips unknown keys, so a parsed copy could never show it.
+  // Only the platform endpoints set a lake's research budget.
+  if ((parameters as Record<string, unknown>).researchBudgetMonthlyUsd !== undefined) {
+    throw new BadRequestError('The research budget of a data lake cannot be changed here');
+  }
   const params = secureParameters(parameters, UpdateDataLakeRequestInput);
 
   const existing = await db.dataLakes.findById(dataLakeId);
