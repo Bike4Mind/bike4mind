@@ -323,6 +323,15 @@ export function seatbeltAvailable(): boolean {
   }
 }
 
+/**
+ * Whether a protected place that does not exist when a command starts can still be created by it. Seatbelt denies the
+ * place by name; bubblewrap mounts only paths that exist at launch, so on Linux a call that writes through what the
+ * shell scan did not read must still ask (sandboxRouting.ts `containsUnreadWrites`).
+ */
+export function protectedPlacesCreatable(): boolean {
+  return platform() === 'linux';
+}
+
 /** Whether a shell command can be confined on this machine: Seatbelt on macOS, bubblewrap on Linux. */
 export function sandboxAvailable(): boolean {
   if (platform() === 'linux') return bubblewrapPath() !== null;
