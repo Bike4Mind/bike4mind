@@ -54,6 +54,8 @@ const SECRET_GUARDS: readonly Guard[] = [
   { path: '~/.config/gcloud', readable: false, reason: CREDENTIALS },
   { path: '~/.bike4mind', readable: false, reason: CREDENTIALS },
   { path: '~/Library/Keychains', readable: false, reason: CREDENTIALS },
+  { path: '~/.local/share/keyrings', readable: false, reason: CREDENTIALS },
+  { path: '~/.password-store', readable: false, reason: CREDENTIALS },
   { path: '/etc/shadow', readable: false, reason: CREDENTIALS },
 ];
 
@@ -659,26 +661,44 @@ function guardPaths(guard: Guard): string[] {
 const SCAN_MAX_DEPTH = 4;
 const SCAN_MAX_FOLDERS = 3_000;
 const SCAN_SKIPPED = new Set(['node_modules', '.git', CLAUDE_FOLDER_NAME]);
+/** Roots whose scan already logged that it stopped early, so a busy session does not repeat the line on every call. */
+const truncatedScans = new Set<string>();
 
 /**
  * The `.git` entries (a folder, or the pointer file of a linked worktree or submodule) and `.claude` folders in and
  * under `roots`, found by a bounded walk that skips `node_modules`, does not follow links and stops at a fixed depth
- * and count. They are what makes git or Claude Code run a program, in every repository a command can reach.
+ * and count. They are what makes git or Claude Code run a program, in every repository a command can reach. A repository
+ * below the bounds is not found, so the first scan of a root that stops early is logged.
  */
 function projectFolders(roots: readonly string[]): { git: string[]; claude: string[] } {
   const found = { git: [] as string[], claude: [] as string[] };
   let visited = 0;
+  let stoppedBy: 'depth' | 'count' | null = null;
   const walk = (folder: string, depth: number): void => {
-    if (visited++ >= SCAN_MAX_FOLDERS) return;
+    if (visited++ >= SCAN_MAX_FOLDERS) {
+      stoppedBy = 'count';
+      return;
+    }
     for (const entry of entriesOf(folder)) {
       if (entry.name === '.git') found.git.push(join(folder, entry.name));
       else if (entry.name === CLAUDE_FOLDER_NAME && entry.directory) found.claude.push(join(folder, entry.name));
-      else if (entry.directory && depth < SCAN_MAX_DEPTH && !SCAN_SKIPPED.has(entry.name)) {
-        walk(join(folder, entry.name), depth + 1);
+      else if (entry.directory && !SCAN_SKIPPED.has(entry.name)) {
+        if (depth < SCAN_MAX_DEPTH) walk(join(folder, entry.name), depth + 1);
+        else stoppedBy ??= 'depth';
       }
     }
   };
-  for (const root of roots.flatMap(withRealPath)) walk(root, 0);
+  for (const root of roots.flatMap(withRealPath)) {
+    visited = 0;
+    stoppedBy = null;
+    walk(root, 0);
+    if (stoppedBy !== null && !truncatedScans.has(root)) {
+      truncatedScans.add(root);
+      console.warn(
+        `SANDBOX: the scan of ${root} for repositories and .claude folders stopped at its ${stoppedBy === 'depth' ? `depth limit (${SCAN_MAX_DEPTH})` : `folder limit (${SCAN_MAX_FOLDERS})`}; ones below it are not protected`
+      );
+    }
+  }
   return { git: [...new Set(found.git)], claude: [...new Set(found.claude)] };
 }
 
