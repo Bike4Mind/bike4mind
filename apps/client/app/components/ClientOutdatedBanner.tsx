@@ -6,7 +6,14 @@ import RefreshRounded from '@mui/icons-material/RefreshRounded';
 import { reloadKeepingTemporaryChat } from '@client/app/utils/reloadKeepingTemporaryChat';
 import { useClientOutdatedStore } from '@client/app/stores/useClientOutdatedStore';
 import { useTemporaryChatPillAnchor } from '@client/app/stores/useTemporaryChatPillAnchor';
+import { useIsTablet } from '@client/app/hooks/useIsMobile';
+import { useNotebookLayout } from '@client/app/components/layouts/Notebook';
 import { PRIMARY_GLASS_BORDER, primaryGlassFill } from '@client/app/components/common/primaryGlass';
+
+// Height of the side menu header (Sidenav/Header.tsx, `height: '56px'`); keep in sync. Below `md`
+// the open menu is a fixed overlay, so the pill sits under that header to leave its buttons clickable.
+const SIDENAV_HEADER_HEIGHT = 56;
+const PILL_GAP = 8;
 
 /**
  * Shown once an API response reports a deploy this page load predates. Deliberately persistent and
@@ -18,7 +25,16 @@ export const ClientOutdatedBanner = () => {
   // A started temporary chat holds the top bar's centre with its pill; drop below it instead of covering it.
   const pillAnchor = useTemporaryChatPillAnchor(state => state.anchor);
 
+  const sideNavOpen = useNotebookLayout(state => state.openSideNav);
+  const isTablet = useIsTablet();
+  const phoneMenuOpen = sideNavOpen && isTablet;
+
   if (!outdated) return null;
+
+  const top = Math.max(
+    pillAnchor ? pillAnchor.bottom + PILL_GAP : 12,
+    phoneMenuOpen ? SIDENAV_HEADER_HEIGHT + PILL_GAP : 0
+  );
 
   // A Box, not Alert: spacing and glass styling are pinned to the marketing-site announcement pill.
   return (
@@ -29,7 +45,7 @@ export const ClientOutdatedBanner = () => {
       data-testid="client-outdated-banner"
       sx={theme => ({
         position: 'fixed',
-        top: pillAnchor ? pillAnchor.bottom + 8 : 12,
+        top,
         left: pillAnchor ? pillAnchor.centerX : '50%',
         transform: 'translateX(-50%)',
         zIndex: 10000,

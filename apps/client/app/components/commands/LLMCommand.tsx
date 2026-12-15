@@ -26,6 +26,7 @@ import {
 } from '@bike4mind/common';
 import { createOptimisticSessionId } from '@client/app/utils/llm';
 import { SEND_REQUEST_TIMEOUT_MS } from '@client/app/utils/requestTimeouts';
+import { isComposerViaTurnsEnabled, sendComposerTurn } from '@client/app/utils/composerTurns';
 import { blankRapidReplies, terminalQuests } from '@client/app/hooks/chatCompletionState';
 import { getSurfaceChatContext } from '@client/app/utils/surfaceChatContext';
 import { MODEL_CONFIGURATIONS_QUERY_KEY } from '@client/app/hooks/data/modelAccessRevision';
@@ -391,18 +392,22 @@ export async function handleLLMCommand(
         );
       }
 
-      const { data } = await api.post<
-        IChatHistoryItem,
-        AxiosResponse<{
-          session: ISessionDocument;
-          quest: IChatHistoryItemDocument;
-        }>,
-        LLMApiRequestBody
-      >('/api/ai/llm', requestPayload, {
-        // The route only creates the quest and enqueues it (the answer streams over the
-        // websocket), so a request this slow has stalled and must release the composer.
-        timeout: SEND_REQUEST_TIMEOUT_MS,
-      });
+      const data = isComposerViaTurnsEnabled()
+        ? await sendComposerTurn(requestPayload, currentSession, SEND_REQUEST_TIMEOUT_MS)
+        : (
+            await api.post<
+              IChatHistoryItem,
+              AxiosResponse<{
+                session: ISessionDocument;
+                quest: IChatHistoryItemDocument;
+              }>,
+              LLMApiRequestBody
+            >('/api/ai/llm', requestPayload, {
+              // The route only creates the quest and enqueues it (the answer streams over the
+              // websocket), so a request this slow has stalled and must release the composer.
+              timeout: SEND_REQUEST_TIMEOUT_MS,
+            })
+          ).data;
 
       // Store the sent time in the quest data for later calculation
       if (data && data.quest.id) {

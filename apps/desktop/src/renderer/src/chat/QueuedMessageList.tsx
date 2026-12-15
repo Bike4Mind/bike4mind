@@ -75,6 +75,7 @@ export function QueuedMessageList({
               flex: 1,
               minWidth: 0,
               whiteSpace: 'pre-wrap',
+              overflowWrap: 'anywhere',
               // A message that grew by appending stays readable, without letting a long one
               // take over the view.
               display: '-webkit-box',

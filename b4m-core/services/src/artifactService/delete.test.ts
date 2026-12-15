@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi, Mock } from 'vitest';
-import { NotFoundError, UnauthorizedError } from '@bike4mind/utils';
+import { ForbiddenError, NotFoundError, UnauthorizedError } from '@bike4mind/utils';
 import { retireArtifactInstalls } from '../installedAppService/retireArtifactInstalls';
 import { deleteArtifact } from './delete';
 
@@ -32,6 +32,62 @@ describe('deleteArtifact (narrowed soft-delete write)', () => {
       { id: 'art-1', deletedAt: NOW, status: 'deleted', updatedAt: NOW },
     ]);
     expect(retireArtifactInstalls).toHaveBeenCalledExactlyOnceWith(['art-1'], installedApps);
+  });
+
+  describe('livePages (delete with unpublish)', () => {
+    type Adapters = Parameters<typeof deleteArtifact>[2];
+    const withLivePages = (unpublish: Mock) => ({ db, installedApps, livePages: { unpublish } }) as unknown as Adapters;
+
+    it('takes the live pages down before the soft delete', async () => {
+      db.artifacts.findOne.mockResolvedValue({ id: 'art-1', userId: 'owner-1' });
+      const order: string[] = [];
+      const unpublish = vi.fn(async () => order.push('unpublish'));
+      db.artifacts.update.mockImplementation(async () => order.push('update'));
+
+      await deleteArtifact('owner-1', { id: 'art-1' }, withLivePages(unpublish));
+
+      expect(unpublish).toHaveBeenCalledExactlyOnceWith('art-1');
+      expect(order).toEqual(['unpublish', 'update']);
+    });
+
+    it('leaves the artifact in place when taking the pages down fails', async () => {
+      db.artifacts.findOne.mockResolvedValue({ id: 'art-1', userId: 'owner-1' });
+      const unpublish = vi.fn().mockRejectedValue(new Error('cdn down'));
+
+      await expect(deleteArtifact('owner-1', { id: 'art-1' }, withLivePages(unpublish))).rejects.toThrow('cdn down');
+      expect(db.artifacts.update).not.toHaveBeenCalled();
+    });
+
+    it('never unpublishes for a caller who may not delete the artifact', async () => {
+      db.artifacts.findOne.mockResolvedValue({ id: 'art-1', userId: 'owner-1' });
+      const unpublish = vi.fn();
+
+      await expect(deleteArtifact('stranger', { id: 'art-1' }, withLivePages(unpublish))).rejects.toThrow(
+        UnauthorizedError
+      );
+      expect(unpublish).not.toHaveBeenCalled();
+    });
+
+    it('refuses unpublish from a delete-permitted caller who does not own the artifact, deleting nothing', async () => {
+      db.artifacts.findOne.mockResolvedValue({
+        id: 'art-1',
+        userId: 'owner-1',
+        permissions: { canDelete: ['editor'] },
+      });
+      const unpublish = vi.fn();
+
+      await expect(deleteArtifact('editor', { id: 'art-1' }, withLivePages(unpublish))).rejects.toThrow(ForbiddenError);
+      expect(unpublish).not.toHaveBeenCalled();
+      expect(db.artifacts.update).not.toHaveBeenCalled();
+    });
+
+    it('does not unpublish an already-deleted artifact', async () => {
+      db.artifacts.findOne.mockResolvedValue({ id: 'art-1', userId: 'owner-1', deletedAt: NOW });
+      const unpublish = vi.fn();
+
+      await expect(deleteArtifact('owner-1', { id: 'art-1' }, withLivePages(unpublish))).rejects.toThrow(NotFoundError);
+      expect(unpublish).not.toHaveBeenCalled();
+    });
   });
 
   it('keeps the delete and throws when retiring installs fails', async () => {

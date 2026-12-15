@@ -5,8 +5,8 @@ import { ToolDefinition, ToolContext } from '../../base/types';
 import { FAILED_RESULT_SCORE } from '../../base/resultValidators';
 import { GetEffectiveApiKeyAdapters, getFirecrawlConfig } from '../../../../apiKeyService';
 import { BadGatewayError, CitableSource, ExpectedToolError, UnprocessableEntityError } from '@bike4mind/common';
-import { FirecrawlError } from '@mendable/firecrawl-js';
-import { createFirecrawlApp, type FirecrawlClient, type FirecrawlScrapeParams } from './firecrawlApp';
+import { SdkError } from '@mendable/firecrawl-js';
+import { createFirecrawlApp, type FirecrawlScrapeParams } from './firecrawlApp';
 import { NoExtractableContentError, plainFetchScrape } from './plainFetch';
 import { refuseFetch, resolveAndVetUrl, unsafeFetchUrlReason } from './ssrfGuard';
 import { URL_NOT_IN_CONVERSATION_MESSAGE } from '../../base/urlProvenance';
@@ -197,7 +197,7 @@ type FirecrawlFetchOptions = {
  * 401/402/429 are our key, credits or rate limit and must keep surfacing as server errors.
  */
 export class UnsupportedScrapeTargetError extends UnprocessableEntityError {
-  // `cause` is the FirecrawlError, typed as Error so the published .d.ts never references
+  // `cause` is the SdkError, typed as Error so the published .d.ts never references
   // firecrawl-js: its types pull in DOM-only names a non-DOM consumer can't resolve.
   constructor(url: string, cause: Error) {
     super(`This site can't be fetched: the web scraper does not support ${new URL(url).hostname}.`);
@@ -207,11 +207,11 @@ export class UnsupportedScrapeTargetError extends UnprocessableEntityError {
 }
 
 // Firecrawl's wording for a URL that serves a file type it cannot parse (an image, a favicon, ...).
-// firecrawl-js keeps no error code, only the message; the status has been 500, so the text is the signal.
+// The message is the signal: the code and status Firecrawl pairs with it have varied.
 const FIRECRAWL_UNSUPPORTED_FILE_TYPE = 'file type that firecrawl cannot process';
 
-function isUnsupportedFileTypeError(error: unknown): error is FirecrawlError {
-  return error instanceof FirecrawlError && error.message.toLowerCase().includes(FIRECRAWL_UNSUPPORTED_FILE_TYPE);
+function isUnsupportedFileTypeError(error: unknown): error is SdkError {
+  return error instanceof SdkError && error.message.toLowerCase().includes(FIRECRAWL_UNSUPPORTED_FILE_TYPE);
 }
 
 /**
@@ -220,7 +220,7 @@ function isUnsupportedFileTypeError(error: unknown): error is FirecrawlError {
  * from the web_fetch tool.
  */
 export class UnsupportedContentTypeError extends UnprocessableEntityError {
-  // `cause` is the FirecrawlError, typed as Error for the same reason as UnsupportedScrapeTargetError.
+  // `cause` is the SdkError, typed as Error for the same reason as UnsupportedScrapeTargetError.
   constructor(cause: Error) {
     super("This URL can't be fetched: it serves a file type the web scraper cannot read, such as an image.");
     this.name = 'UnsupportedContentTypeError';
@@ -229,11 +229,21 @@ export class UnsupportedContentTypeError extends UnprocessableEntityError {
 }
 
 // Firecrawl's wording when every engine it tried (browser and retry) failed to load the page: the
-// site is down, blocks bots or the URL is wrong. Like the file-type case it comes as a 500 with no code.
+// site is down, blocks bots or the URL is wrong. Like the file-type case, the message is the signal.
 const FIRECRAWL_ALL_ENGINES_FAILED = 'all scraping engines failed';
 
-function isAllEnginesFailedError(error: unknown): error is FirecrawlError {
-  return error instanceof FirecrawlError && error.message.toLowerCase().includes(FIRECRAWL_ALL_ENGINES_FAILED);
+function isAllEnginesFailedError(error: unknown): error is SdkError {
+  return error instanceof SdkError && error.message.toLowerCase().includes(FIRECRAWL_ALL_ENGINES_FAILED);
+}
+
+// v2 reports a scrape that failed for the page's own reasons (DNS failure, no engine could load it,
+// ...) as success:false with a SCRAPE_* `code`; the SDK throws it as an SdkError whose status is
+// Firecrawl's HTTP 200. The code is the signal there, since neither the status nor the wording is.
+// Any other code, such as a credit or key problem, is deliberately left to surface as a server error.
+const FIRECRAWL_SCRAPE_FAILURE_CODE_PREFIX = 'SCRAPE_';
+
+function isScrapeFailureError(error: unknown): error is SdkError {
+  return error instanceof SdkError && !!error.code?.startsWith(FIRECRAWL_SCRAPE_FAILURE_CODE_PREFIX);
 }
 
 /**
@@ -241,7 +251,7 @@ function isAllEnginesFailedError(error: unknown): error is FirecrawlError {
  * fault of ours: a 422 that /api/tools/web-fetch logs at warn, and a hint from the web_fetch tool.
  */
 export class UnreachableScrapeTargetError extends UnprocessableEntityError {
-  // `cause` is the FirecrawlError, typed as Error for the same reason as UnsupportedScrapeTargetError.
+  // `cause` is the SdkError, typed as Error for the same reason as UnsupportedScrapeTargetError.
   constructor(cause: Error) {
     super(
       "This page can't be fetched: the web scraper could not load it. The site may be down or block automated access."
@@ -252,11 +262,10 @@ export class UnreachableScrapeTargetError extends UnprocessableEntityError {
 }
 
 // firecrawl-js reports a request that got no response (network failure, provider down, axios timeout)
-// as a FirecrawlError with statusCode 0. Its scrapeUrl also funnels anything thrown inside its try
-// block, such as a 200 body with success:false, through the same path (no `.response`), so status 0
-// means "no usable provider response", not proof the provider was down. All are upstream failures.
-function isNoResponseError(error: unknown): error is FirecrawlError {
-  return error instanceof FirecrawlError && error.statusCode === 0;
+// as an SdkError with no HTTP status (its `code` is then the axios error code). Any SdkError that does
+// carry a status, even a 200 with success:false, is an answer from Firecrawl and is not matched here.
+function isNoResponseError(error: unknown): error is SdkError {
+  return error instanceof SdkError && error.status === undefined;
 }
 
 /**
@@ -265,7 +274,7 @@ function isNoResponseError(error: unknown): error is FirecrawlError {
  * that names no provider.
  */
 export class ScrapeProviderUnreachableError extends BadGatewayError {
-  // `cause` is the FirecrawlError, typed as Error for the same reason as UnsupportedScrapeTargetError.
+  // `cause` is the SdkError, typed as Error for the same reason as UnsupportedScrapeTargetError.
   constructor(cause: Error) {
     super('The page could not be fetched right now: the web scraping service is unreachable. Try again later.');
     this.name = 'ScrapeProviderUnreachableError';
@@ -274,18 +283,14 @@ export class ScrapeProviderUnreachableError extends BadGatewayError {
   }
 }
 
-// 4xx the provider passes through are a verdict on the target page (404, 410, 451, ...). The ones that
-// are ours stay server errors: 401/402/429 are our key, credits or rate limit, 400 and 403/408 have
-// their own handling. Keyed on the SDK's statusCode, never the message text.
+// The target page's own answer is reported by Firecrawl as `metadata.statusCode` on a successful scrape;
+// a thrown SdkError is always Firecrawl's own failure (410 ENDPOINT_REMOVED, 401, 402, ...), whatever
+// its status, and must never be read as the site's. A 4xx here is a verdict on the page (404, 410,
+// 451, ...) except the statuses that have their own handling or read as access rather than absence.
 const NON_TARGET_CLIENT_STATUSES = new Set([400, 401, 402, 403, 408, 429]);
 
-function isTargetClientError(error: unknown): error is FirecrawlError {
-  return (
-    error instanceof FirecrawlError &&
-    error.statusCode >= 400 &&
-    error.statusCode < 500 &&
-    !NON_TARGET_CLIENT_STATUSES.has(error.statusCode)
-  );
+function isTargetClientStatus(status: number | undefined): status is number {
+  return status !== undefined && status >= 400 && status < 500 && !NON_TARGET_CLIENT_STATUSES.has(status);
 }
 
 /**
@@ -296,25 +301,11 @@ function isTargetClientError(error: unknown): error is FirecrawlError {
 export class TargetPageUnavailableError extends UnprocessableEntityError {
   readonly targetStatusCode: number;
 
-  // `cause` is the FirecrawlError, typed as Error for the same reason as UnsupportedScrapeTargetError.
-  constructor(targetStatusCode: number, cause: Error) {
+  constructor(targetStatusCode: number) {
     super(`The page can't be fetched: the site answered with HTTP ${targetStatusCode}. It may no longer exist.`);
     this.name = 'TargetPageUnavailableError';
     this.targetStatusCode = targetStatusCode;
     this.expected = true;
-    this.cause = cause;
-  }
-}
-
-/** Scrape after a 1s wait for client-side rendering, retrying without the action where Firecrawl rejects actions. */
-async function scrapeAfterRenderWait(app: FirecrawlClient, url: string, params: FirecrawlScrapeParams) {
-  try {
-    return await app.scrapeUrl(url, { ...params, actions: [{ type: 'wait' as const, milliseconds: 1000 }] });
-  } catch (scrapeError) {
-    const msg = scrapeError instanceof Error ? scrapeError.message : '';
-    if (!msg.includes('Actions are not supported')) throw scrapeError;
-    Logger.globalInstance.log('📥 WebFetch Tool: Actions not supported, retrying without actions...');
-    return app.scrapeUrl(url, params);
   }
 }
 
@@ -372,10 +363,11 @@ export async function firecrawlFetch(
   // PDFs get no screenshot: Firecrawl parses them directly, there is no page to render.
   const wantScreenshot = !!options?.screenshot && !isPdf;
 
-  // PDF URLs skip the JS wait action - Firecrawl parses them directly
+  // PDF URLs skip the 1s client-side rendering wait - Firecrawl parses them directly
   const baseParams: FirecrawlScrapeParams = {
     formats: wantScreenshot ? ['markdown', 'screenshot'] : ['markdown'],
     timeout: timeoutMs,
+    ...(!isPdf && { waitFor: 1000 }),
     ...(options?.onlyMainContent !== undefined && { onlyMainContent: options.onlyMainContent }),
     ...(options?.fresh && { maxAge: 0, storeInCache: false }),
     ...(wantScreenshot && options?.mobile && { mobile: true }),
@@ -384,24 +376,28 @@ export async function firecrawlFetch(
   const startedAt = Date.now();
   let result;
   try {
-    result = isPdf ? await app.scrapeUrl(url, baseParams) : await scrapeAfterRenderWait(app, url, baseParams);
+    result = await app.scrapeUrl(url, baseParams);
   } catch (scrapeError) {
-    if (scrapeError instanceof FirecrawlError && scrapeError.statusCode === 403) {
+    if (scrapeError instanceof SdkError && scrapeError.status === 403) {
       throw new UnsupportedScrapeTargetError(url, scrapeError);
     }
     if (isUnsupportedFileTypeError(scrapeError)) throw new UnsupportedContentTypeError(scrapeError);
-    if (isAllEnginesFailedError(scrapeError)) throw new UnreachableScrapeTargetError(scrapeError);
+    if (isAllEnginesFailedError(scrapeError) || isScrapeFailureError(scrapeError)) {
+      throw new UnreachableScrapeTargetError(scrapeError);
+    }
     if (isNoResponseError(scrapeError)) throw new ScrapeProviderUnreachableError(scrapeError);
-    if (isTargetClientError(scrapeError)) throw new TargetPageUnavailableError(scrapeError.statusCode, scrapeError);
     throw scrapeError;
   }
   const durationMs = Date.now() - startedAt;
 
-  if (!result || result.error) {
-    const errorMessage = result?.error || 'Unknown error';
-    Logger.globalInstance.error('❌ WebFetch Tool: Firecrawl error:', errorMessage);
-    throw new Error(`Failed to fetch content from URL: ${errorMessage}`);
+  if (!result) {
+    Logger.globalInstance.error('❌ WebFetch Tool: Firecrawl returned no result');
+    throw new Error('Failed to fetch content from URL: Unknown error');
   }
+
+  // Rejected even when the page rendered content: an error page's body is not what the caller asked for.
+  const targetStatus = result.metadata?.statusCode;
+  if (isTargetClientStatus(targetStatus)) throw new TargetPageUnavailableError(targetStatus);
 
   if (!('markdown' in result) || !result.markdown) {
     throw new NoExtractableContentError();
@@ -475,8 +471,8 @@ async function buildWebFetchResult(
 // Firecrawl rethrows its 403 as UnsupportedScrapeTargetError.
 const FIRECRAWL_FAILURE_MESSAGES: Record<number, { userMessage: string; statusLabel: string }> = {
   400: {
-    userMessage: `This site requires advanced browser features that are not available. Try using web_search to find the information instead.`,
-    statusLabel: 'actions not supported',
+    userMessage: `This URL could not be fetched: the web scraper rejected it as invalid or unsupported. Check the URL, or try using web_search to find the information instead.`,
+    statusLabel: 'url rejected',
   },
   403: {
     userMessage: `This site cannot be accessed by the web scraper \u2014 it blocks automated access or is not supported. Try using web_search to find the information instead.`,
@@ -596,11 +592,7 @@ export const webFetchTool: ToolDefinition = {
         // so the agent can continue rather than treating this as a hard failure.
         // firecrawlFetch rethrows Firecrawl's 403 as UnsupportedScrapeTargetError.
         const firecrawlStatus =
-          error instanceof UnsupportedScrapeTargetError
-            ? 403
-            : error instanceof FirecrawlError
-              ? error.statusCode
-              : undefined;
+          error instanceof UnsupportedScrapeTargetError ? 403 : error instanceof SdkError ? error.status : undefined;
         if (firecrawlStatus !== undefined && firecrawlStatus in FIRECRAWL_FAILURE_MESSAGES) {
           const { userMessage, statusLabel } = FIRECRAWL_FAILURE_MESSAGES[firecrawlStatus];
           context.logger.warn('WebFetch expected Firecrawl failure', {
@@ -656,7 +648,7 @@ export const webFetchTool: ToolDefinition = {
         }
 
         // Firecrawl 500 with PDF page-count timeout hint - the PDF is too large to process
-        if (error instanceof FirecrawlError && error.statusCode === 500 && errorMessage.includes('PDF')) {
+        if (error instanceof SdkError && error.status === 500 && errorMessage.includes('PDF')) {
           context.logger.warn('WebFetch PDF too large for Firecrawl', {
             url: params.url,
             error: errorMessage,
@@ -668,7 +660,7 @@ export const webFetchTool: ToolDefinition = {
         // Network-level errors (no response, connection reset, blocked redirect, ...) - return a
         // user-friendly message so the agent can continue. The keyless plain-fetch path uses native
         // fetch, which puts the real reason on error.cause and only 'fetch failed' on error.message,
-        // so match against both. Hosted Firecrawl throws FirecrawlError with no Error cause, making
+        // so match against both. Hosted Firecrawl throws SdkError with no Error cause, making
         // the cause match a no-op there. 'redirect' covers plainFetchScrape's redirect:'error' policy,
         // which hard-fails the apex->www / http->https 301s that Firecrawl follows server-side.
         const causeMessage = error instanceof Error && error.cause instanceof Error ? error.cause.message : '';

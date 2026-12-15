@@ -205,6 +205,8 @@ export interface ShellScan {
   setsEnvironment?: true;
   /** A `git config` key the script sets that makes git run a program, such as `core.fsmonitor`. */
   gitProgram?: string;
+  /** Set when a git part uses a variable the script sets that names a program for it, such as `GIT_SSH_COMMAND`. */
+  gitProgramEnvironment?: true;
   /** Set when git looks for a git-<name> program on a PATH entry the script sets that the scan cannot place. */
   gitPathUnplaced?: true;
   /** Set when a command checks out a tree from another computer, whose files no scan can list beforehand. */
@@ -2294,10 +2296,14 @@ function xargsReplace(tokens: readonly string[]): string | null {
 
 /** `git config` keys whose value is a program git runs, or a file of more config. Case is ignored, as git does. */
 const GIT_PROGRAM_CONFIG =
-  /^(core\.(fsmonitor|sshcommand|pager|editor|hookspath|gitproxy|askpass|alternaterefscommand)|alias\..+|.+\.textconv|diff\.external|.+(cmd|command)|(man|browser|difftool|mergetool)\..+\.path|credential\..+|filter\..+|sequence\.editor|gpg(\..+)?\.program|merge\..+\.driver|pager\..+|uploadpack\.packobjectshook|gc\.recentobjectshook|remote\..+\.(uploadpack|receivepack)|include(if\..+)?\.path|protocol\.(.+\.)?allow|help\.autocorrect|submodule\..+\.update|interactive\.difffilter|imap\.tunnel|sendemail\.(.+\.)?smtpserver|instaweb\.httpd)$/i;
+  /^(core\.(fsmonitor|sshcommand|pager|editor|hookspath|gitproxy|askpass|alternaterefscommand)|alias\..+|.+\.textconv|diff\.external|.+(cmd|command)|(man|browser|difftool|mergetool)\..+\.path|credential\..+|filter\..+|sequence\.editor|gpg(\..+)?\.program|merge\..+\.driver|pager\..+|uploadpack\.packobjectshook|gc\.recentobjectshook|remote\..+\.(uploadpack|receivepack)|include(if\..+)?\.path|protocol\.(.+\.)?allow|help\.autocorrect|submodule\..+\.update|interactive\.difffilter|imap\.tunnel|sendemail\.(.+\.)?smtpserver|instaweb\.httpd|url\..+\.(insteadof|pushinsteadof))$/i;
 
-/** Whether git config setting `key` to `value` (undefined when unknown) has git run a program it names. */
-function configRunsProgram(key: string, value: string | undefined): boolean {
+/**
+ * Whether git config setting `key` to `value` (undefined when unknown) has git run a program it names, or, for
+ * `url.*.insteadOf` and an include, decides which config or URL does. The one key list for the scan, `git-program`
+ * and the session git-program check (gitSessionProgram.ts).
+ */
+export function configRunsProgram(key: string, value: string | undefined): boolean {
   // A tool name, or the `<vcs>` of the `git-remote-<vcs>` git runs, is a path to a program when it holds a slash.
   if (/^((diff|merge)\.(gui)?tool|remote\..+\.vcs)$/i.test(key)) return value === undefined || TOOL_PATH.test(value);
   return GIT_PROGRAM_CONFIG.test(key);
@@ -7855,6 +7861,7 @@ export async function scanShell(
     // Directory changes seen so far, so a function body that changes directory loses the folder wherever it runs.
     let directoryChanges = 0;
     let gitProgram: string | null = null;
+    let gitProgramEnvironment = false;
     // Set when git may run a git-<name> program from a PATH entry the scan cannot place; auto mode asks.
     let pathUnplaced = false;
     // A sourced file may have changed PATH, the folder or the config git reads, which the scan does not read out of it.
@@ -9748,8 +9755,9 @@ export async function scanShell(
       for (const launched of launches.runs) {
         const launchedExpansion = await gitAliasExpansion(node, launched);
         const checked = launchedExpansion ?? launched;
-        if (launchedExpansion === null || untrackableCommand(checked) || programEnvironment(node, checked))
-          unreadOperands++;
+        const launchedProgram = programEnvironment(node, checked);
+        if (launchedProgram) gitProgramEnvironment = true;
+        if (launchedExpansion === null || untrackableCommand(checked) || launchedProgram) unreadOperands++;
         if (launchedExpansion !== null)
           noteUnlisted(await gitUnlistedReason(node, written, withoutWrappers(launchedExpansion).slice(1)));
         const git = gitSubcommand(withoutWrappers(checked).slice(1).map(unquote), state.cwd);
@@ -9776,11 +9784,13 @@ export async function scanShell(
       // A shell given a string inherits the variable, and may run git with it.
       const runsString =
         run === 'eval' || (XARGS_SHELLS.has(run) && runArgs.some(arg => /^-[A-Za-z]*c/.test(unquote(arg))));
+      const environmentProgram = (inner === 'git' || runsString) && programEnvironment(node, tokens, runsString);
+      if (environmentProgram) gitProgramEnvironment = true;
       if (
         effects.unread ||
         untrackableCommand(tokens) ||
         RESERVED_WORDS.has(wrapped ?? '') ||
-        ((inner === 'git' || runsString) && programEnvironment(node, tokens, runsString)) ||
+        environmentProgram ||
         // A shell reading its script from standard input runs commands the scan does not read.
         shellReadsStdinScript(run, runArgs.map(unquote), node)
       ) {
@@ -11543,6 +11553,7 @@ export async function scanShell(
       ...(unplacedWrite ? { unplacedWrite: true as const } : {}),
       ...(setsEnvironment ? { setsEnvironment: true as const } : {}),
       ...(gitProgram ? { gitProgram } : {}),
+      ...(gitProgramEnvironment ? { gitProgramEnvironment: true as const } : {}),
       ...(pathUnplaced ? { gitPathUnplaced: true as const } : {}),
       ...(remoteTree ? { remoteTree: true as const } : {}),
     };

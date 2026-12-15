@@ -188,7 +188,8 @@ const ROWS: [string, string, string][] = [
   ['git worktree remove ../wt', '', 'rrrr'],
   ['git init newrepo', '', 'rrrr'],
   ['git config user.email t@example.com', '', 'rrrr'],
-  ['git apply changes.patch', '', 'rrrr'],
+  // A patch may rewrite a hooks folder, so with a session git asks outside the full sandbox.
+  ['git apply changes.patch', '', 'rrar'],
   ['git format-patch -1 HEAD', '', 'rrrr'],
   ['git fetch', '', 'rrrr'],
   ['git fetch origin', '', 'rrrr'],

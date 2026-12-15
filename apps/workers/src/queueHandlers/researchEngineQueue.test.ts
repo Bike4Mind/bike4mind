@@ -203,6 +203,18 @@ describe('researchEngineQueue metering', () => {
     );
   });
 
+  it('logs a Firecrawl failure with its status, code and details', async () => {
+    h.meter.mockRejectedValue(
+      Object.assign(new Error('gone'), { status: 410, code: 'ENDPOINT_REMOVED', details: { hint: 'use v2' } })
+    );
+
+    await expect(dispatch(makeEvent('process'), {} as never, logger as never)).resolves.toBeUndefined();
+    expect(logger.error).toHaveBeenCalledWith(
+      expect.stringContaining('rt1'),
+      expect.objectContaining({ statusCode: 410, errorCode: 'ENDPOINT_REMOVED', errorDetails: { hint: 'use v2' } })
+    );
+  });
+
   it('still rethrows an unrelated forbidden error from a discovered-links run', async () => {
     h.meter.mockRejectedValue(new ForbiddenError('Unauthorized. Admin access required.'));
 

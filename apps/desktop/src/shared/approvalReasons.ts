@@ -12,6 +12,7 @@ export const APPROVAL_REASON_CODES = [
   'recursive-delete',
   'session-code',
   'git-hooks-changed',
+  'session-code-outside',
   'git-program',
   'git-path-unplaced',
   'git-signing',

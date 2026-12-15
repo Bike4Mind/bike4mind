@@ -1173,6 +1173,7 @@ export function MessageThread({
   sessionId,
   noSession,
   emptySession,
+  sendError,
   streaming,
   onRespond,
   onMove,
@@ -1205,6 +1206,7 @@ export function MessageThread({
   noSession?: ReactNode;
   /** Replaces the ordinary invitation for an existing session whose transcript is still empty. */
   emptySession?: ReactNode;
+  sendError?: string | null;
   /**
    * A reply is in flight for this conversation, however this window came to know it - so there
    * is nothing to resume, and the live line belongs at the foot of the last turn.
@@ -1419,10 +1421,24 @@ export function MessageThread({
     },
   });
 
+  const sendAlert = sendError && (
+    <Alert size="sm" color="danger" variant="soft" role="alert" data-testid="chat-send-error">
+      {sendError}
+    </Alert>
+  );
+
   if (empty) {
     return (
       <Box
-        sx={{ flex: 1, minHeight: 0, display: 'grid', placeItems: 'safe center', p: 3, ...scrollingColumnHostSx }}
+        sx={{
+          flex: 1,
+          minHeight: 0,
+          display: 'grid',
+          placeItems: 'safe center',
+          p: 3,
+          ...scrollingColumnHostSx,
+          ...(sendAlert && { gridTemplateRows: '1fr auto', rowGap: 2 }),
+        }}
         data-testid="chat-thread-empty-host"
       >
         {sessionId && emptySession ? (
@@ -1433,6 +1449,11 @@ export function MessageThread({
           </Typography>
         ) : (
           noSession
+        )}
+        {sendAlert && (
+          <Box sx={contentColumnSx} ref={bottom}>
+            {sendAlert}
+          </Box>
         )}
       </Box>
     );
@@ -1479,6 +1500,7 @@ export function MessageThread({
             <OrphanVideoJobs messages={messages} />
             {footer}
             {queuedMessages}
+            {sendAlert}
             {/* Stays the LAST child: the auto-scroll targets it, so anything below it would be
             scrolled past rather than brought into view. */}
             <div ref={bottom} />

@@ -1,7 +1,7 @@
 import { FC } from 'react';
 import { Box, Button, Card, Chip, Link, Stack, Typography } from '@mui/joy';
 import type { QaMediaView, QaRunDetail, QaTestView } from '@client/app/hooks/data/qaStatus';
-import { commitUrl, formatDelta, formatDuration, formatTime, stateLabel } from './format';
+import { commitUrl, formatDelta, formatDuration, formatRunDuration, formatTime, stateLabel } from './format';
 import RunDiff from './RunDiff';
 import RunTests from './RunTests';
 
@@ -124,7 +124,7 @@ const RunDetail: FC<Props> = ({ detail, onOpenTest, onOpenRun, compact = false }
           <Typography level="body-sm">
             {formatTime(run.startedAt)} . {run.branch} . {run.counts.passed}/{run.counts.ran} .{' '}
             <span data-testid="qa-run-duration">
-              {formatDuration(run.durationMs)}
+              {formatRunDuration(run.durationMs)}
               {medianDurationMs !== null && run.durationMs > 0
                 ? ` (${formatDelta(run.durationMs - medianDurationMs, formatDuration)} vs 7d median)`
                 : ''}

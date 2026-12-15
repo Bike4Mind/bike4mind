@@ -546,7 +546,7 @@ export const DERIVED_API_KEY_SCOPE_ENDPOINTS: Readonly<Partial<Record<ApiKeyScop
     'GET|POST|DELETE /api/publish/:publicId/share-token',
     'POST /api/publish/artifact/finalize',
     'POST /api/publish/artifact/upload-url',
-    'GET /api/publish/artifacts',
+    'GET|DELETE /api/publish/artifacts',
     'GET|PATCH|DELETE /api/publish/artifacts/:id',
     'POST|DELETE /api/v1/artifacts/:id/publish',
     'POST /api/v1/artifacts/:id/republish',

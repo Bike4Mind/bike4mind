@@ -41,6 +41,7 @@ import { UploadChips } from '../UploadChips';
 import { useAttachmentDraft } from '../useAttachments';
 import { ToolCallList } from '../ToolCallList';
 import { MessageThread } from '../MessageThread';
+import { QueuedMessageList } from '../QueuedMessageList';
 import { HeldRelayRow } from '../HeldRelayCard';
 import { useHeldRelays } from '../useHeldRelays';
 import { TaskDecisionPanel } from './TaskDecisionPanel';
@@ -254,17 +255,22 @@ export function ReplyBox({
   canAttach,
   actionButton,
   onSent,
+  renderHistory,
+  canSendQueuedNow = false,
 }: {
   agentId: string;
   hostId: string;
   canAttach: boolean;
   actionButton: ReactNode;
   onSent(): void;
+  renderHistory?: (queuedMessages: ReactNode) => ReactNode;
+  canSendQueuedNow?: boolean;
 }) {
   const draft = useAttachmentDraft(agentId, hostId);
   const [text, setText] = useState('');
   const [error, setError] = useState<string | null>(null);
-  const [queued, setQueued] = useState<ChatQueuedMessage | null>(null);
+  const [queue, setQueue] = useState<readonly ChatQueuedMessage[]>([]);
+  const showQueueInHistory = renderHistory !== undefined;
   const [sending, setSending] = useState(false);
   // A ref as well as state: two keystrokes can land before React re-renders with `sending` set.
   const sendingRef = useRef(false);
@@ -286,11 +292,11 @@ export function ReplyBox({
     [restore]
   );
 
-  // Main flushes, merges or returns queued messages on its own; the note goes once ours leaves the queue.
   // Subscribed for the box's whole life, not just while a note shows: main can announce the enqueue
   // and the flush before `sendMessage` resolves, and a listener added after that would never hear it.
   useEffect(() => {
-    return hostClient.onNotification('session/queueChanged', ({ event }, from) => {
+    let active = true;
+    const unsubscribe = hostClient.onNotification('session/queueChanged', ({ event }, from) => {
       if (from !== hostId || event.sessionId !== agentId) return;
       const ids = new Set(event.queued.map(message => message.id));
       latestQueue.current = { version: latestQueue.current.version + 1, ids };
@@ -300,11 +306,23 @@ export function ReplyBox({
       const id = queuedId.current;
       if (id && !ids.has(id)) {
         queuedId.current = null;
-        setQueued(null);
         if (event.returned && !sendingRef.current) restoreQueued(id, event.returned);
       }
+      setQueue(event.queued);
     });
-  }, [agentId, hostId, restoreQueued]);
+    if (showQueueInHistory) {
+      void hostChat.getQueuedMessages(agentId).then(
+        messages => {
+          if (active && latestQueue.current.version === 0 && !sendingRef.current) setQueue(messages);
+        },
+        () => undefined
+      );
+    }
+    return () => {
+      active = false;
+      unsubscribe();
+    };
+  }, [agentId, hostId, restoreQueued, showQueueInHistory]);
 
   const canSend = (text.trim().length > 0 || draft.attachments.length > 0) && !draft.busy && !sending;
   const send = async () => {
@@ -330,10 +348,17 @@ export function ReplyBox({
       draft.clear();
       onSent();
       const seen = latestQueue.current;
-      const stillQueued = result.queued && (seen.version === versionBefore || seen.ids.has(result.message.id));
-      queuedId.current = stillQueued ? result.message.id : null;
-      setQueued(stillQueued ? result.message : null);
-      if (result.queued) acceptedQueueId = result.message.id;
+      if (result.queued) {
+        const { message } = result;
+        acceptedQueueId = message.id;
+        if (seen.version === versionBefore) {
+          queuedId.current = message.id;
+          latestQueue.current = { version: seen.version + 1, ids: new Set([...seen.ids, message.id]) };
+          setQueue(current => [...current.filter(item => item.id !== message.id), message]);
+        } else if (seen.ids.has(message.id)) {
+          queuedId.current = message.id;
+        }
+      }
     } catch (caught) {
       setError(errorText(caught));
     } finally {
@@ -348,11 +373,12 @@ export function ReplyBox({
     }
   };
 
-  const settleQueued = async (action: 'cancelQueuedMessage' | 'sendQueuedMessageNow') => {
-    if (!queued) return;
+  const settleQueued = async (action: 'cancelQueuedMessage' | 'sendQueuedMessageNow', id: string) => {
     try {
-      await hostChat[action](agentId, queued.id);
-      setQueued(null);
+      await hostChat[action](agentId, id);
+      const { version, ids } = latestQueue.current;
+      latestQueue.current = { version: version + 1, ids: new Set([...ids].filter(queued => queued !== id)) };
+      setQueue(current => current.filter(message => message.id !== id));
     } catch (caught) {
       setError(errorText(caught));
     }
@@ -364,7 +390,8 @@ export function ReplyBox({
     void send();
   };
 
-  return (
+  const queued = showQueueInHistory ? null : queue.find(message => message.id === queuedId.current);
+  const composer = (
     <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
       {(draft.attachments.length > 0 || draft.uploads.length > 0 || draft.failed.length > 0) && (
         <Box sx={{ display: 'flex', flexDirection: 'column', gap: 0.5, maxHeight: 112, overflowY: 'auto' }}>
@@ -416,7 +443,7 @@ export function ReplyBox({
               variant="outlined"
               color="neutral"
               data-testid="orchestrator-peek-queued-cancel-btn"
-              onClick={() => void settleQueued('cancelQueuedMessage')}
+              onClick={() => void settleQueued('cancelQueuedMessage', queued.id)}
             >
               Cancel
             </Button>
@@ -425,7 +452,7 @@ export function ReplyBox({
               variant="outlined"
               color="neutral"
               data-testid="orchestrator-peek-queued-send-now-btn"
-              onClick={() => void settleQueued('sendQueuedMessageNow')}
+              onClick={() => void settleQueued('sendQueuedMessageNow', queued.id)}
             >
               Send now
             </Button>
@@ -458,6 +485,24 @@ export function ReplyBox({
       </Box>
     </Box>
   );
+
+  if (!renderHistory) return composer;
+
+  return (
+    <>
+      {renderHistory(
+        queue.length > 0 ? (
+          <QueuedMessageList
+            messages={queue}
+            canSendNow={canSendQueuedNow}
+            onCancel={id => void settleQueued('cancelQueuedMessage', id)}
+            onSendNow={id => void settleQueued('sendQueuedMessageNow', id)}
+          />
+        ) : null
+      )}
+      {composer}
+    </>
+  );
 }
 
 export function AgentPeekDrawer({
@@ -485,7 +530,11 @@ export function AgentPeekDrawer({
   }, [visible]);
   const [revision, setRevision] = useState(0);
   const [actionError, setActionError] = useState<string | null>(null);
-  const { messages, loadError } = useSessionMessages(agent.id, `${refreshKeyOf(agent)}\n${revision}`, visible);
+  const { messages, loadError, inFlight } = useSessionMessages(
+    agent.id,
+    `${refreshKeyOf(agent)}\n${revision}`,
+    visible
+  );
   const refresh = () => setRevision(value => value + 1);
   const canStop = isStoppableState(agent.state);
   const heldRelays = useHeldRelays(visible ? agent.id : null);
@@ -692,53 +741,56 @@ export function AgentPeekDrawer({
           ))}
         </Box>
       )}
-      <Box
-        ref={conversationRef}
-        data-testid="orchestrator-peek-conversation"
-        sx={{
-          display: 'flex',
-          flex: '1 1 0 !important',
-          minHeight: 0,
-          overflow: 'hidden',
-          // A denser type scale for a 320px panel; the main thread keeps the theme's.
-          '--joy-fontSize-md': '0.875rem',
-          '--joy-fontSize-sm': '0.8125rem',
-          '& > *': { minWidth: 0 },
-          '& [data-testid="chat-thread"] > *': { px: 0.5, py: 1, rowGap: 1.5 },
-          '& [data-testid="chat-message-user"]': { px: 1.25, py: 0.75, maxWidth: '92%', borderRadius: 'md' },
-        }}
-      >
-        <MessageThread
-          compact
-          messages={messages}
-          seedPrompt={agent.seedPrompt}
-          sessionId={agent.id}
-          streaming={agent.state === 'working'}
-          status={
-            agent.activity ? (
-              <Typography level="body-xs" color="primary">
-                {activityLabel(agent.activity)}
-              </Typography>
-            ) : undefined
-          }
-          onRespond={(approvalId, answer) => {
-            setActionError(null);
-            void hostChat
-              .respondToApproval(agent.id, approvalId, answer)
-              .then(refresh, error => setActionError(errorText(error)));
-          }}
-          onContinue={() => rerun(id => hostChat.continueTurn(id))}
-          // Only on a failed turn: regenerating a finished worker would set its task running again.
-          {...(agent.state === 'failed' && { onRegenerate: () => rerun(id => hostChat.regenerateTurn(id)) })}
-        />
-      </Box>
-
       <ReplyBox
         key={JSON.stringify([hostId, agent.id])}
         agentId={agent.id}
         hostId={hostId}
         canAttach={capabilities.attachments}
+        canSendQueuedNow={inFlight || agent.state === 'working'}
         onSent={refresh}
+        renderHistory={queuedMessages => (
+          <Box
+            ref={conversationRef}
+            data-testid="orchestrator-peek-conversation"
+            sx={{
+              display: 'flex',
+              flex: '1 1 0 !important',
+              minHeight: 0,
+              overflow: 'hidden',
+              // A denser type scale for a 320px panel; the main thread keeps the theme's.
+              '--joy-fontSize-md': '0.875rem',
+              '--joy-fontSize-sm': '0.8125rem',
+              '& > *': { minWidth: 0 },
+              '& [data-testid="chat-thread"] > *': { px: 0.5, py: 1, rowGap: 1.5 },
+              '& [data-testid="chat-message-user"]': { px: 1.25, py: 0.75, maxWidth: '92%', borderRadius: 'md' },
+            }}
+          >
+            <MessageThread
+              compact
+              messages={messages}
+              queuedMessages={queuedMessages}
+              seedPrompt={agent.seedPrompt}
+              sessionId={agent.id}
+              streaming={agent.state === 'working'}
+              status={
+                agent.activity ? (
+                  <Typography level="body-xs" color="primary">
+                    {activityLabel(agent.activity)}
+                  </Typography>
+                ) : undefined
+              }
+              onRespond={(approvalId, answer) => {
+                setActionError(null);
+                void hostChat
+                  .respondToApproval(agent.id, approvalId, answer)
+                  .then(refresh, error => setActionError(errorText(error)));
+              }}
+              onContinue={() => rerun(id => hostChat.continueTurn(id))}
+              // Only on a failed turn: regenerating a finished worker would set its task running again.
+              {...(agent.state === 'failed' && { onRegenerate: () => rerun(id => hostChat.regenerateTurn(id)) })}
+            />
+          </Box>
+        )}
         actionButton={
           <Dropdown open={visible && actionsOpen} onOpenChange={(_event, open) => setActionsOpen(visible && open)}>
             <ButtonGroup size="sm" variant="outlined" color="neutral" data-testid="orchestrator-peek-actions">

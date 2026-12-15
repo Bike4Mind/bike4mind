@@ -175,7 +175,7 @@ export const sceneDefinitionSchema = z
         host: text,
         quiet: text,
         talk: text,
-        /** Under the empty scene, before any agent has started. */
+        /** Composer placeholder before any agent has started. */
         empty: text,
         /** Under the empty scene once every agent of the run has been archived. */
         emptyArchived: text,

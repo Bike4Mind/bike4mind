@@ -1,4 +1,4 @@
-import { useQuery, useQueryClient, useMutation, useInfiniteQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient, useMutation, useInfiniteQuery, keepPreviousData } from '@tanstack/react-query';
 import { useCallback, useMemo } from 'react';
 import { api } from '@/app/contexts/ApiContext';
 import { useSubscribeCollection, updateAllQueryData } from '@/app/utils/react-query';
@@ -158,13 +158,21 @@ type ArtifactDetailContent = { content: string; version: number };
  * read, or it is public; a public-only reader gets the trimmed viewer view (no owner, session,
  * project or permission fields).
  */
+/** Where the artifact was filed, when asked for with `includeSource`: always for the owner, for a shared reader only when they can open it. */
+export type ArtifactDetailSource = { exists: boolean | null; name: string | null };
+
 export type ArtifactDetailResponse =
-  | { access: 'owner' | 'shared'; artifact: IArtifactDocument; content?: ArtifactDetailContent }
+  | {
+      access: 'owner' | 'shared';
+      artifact: IArtifactDocument;
+      content?: ArtifactDetailContent;
+      source?: ArtifactDetailSource;
+    }
   | { access: 'public'; artifact: ArtifactViewerView; content?: ArtifactDetailContent };
 
 export const useArtifact = (
   artifactId: string | null,
-  options?: { includeContent?: boolean; includeVersions?: boolean }
+  options?: { includeContent?: boolean; includeVersions?: boolean; includeSource?: boolean }
 ) => {
   return useQuery({
     queryKey: ['artifact', artifactId, options],
@@ -174,6 +182,7 @@ export const useArtifact = (
       const params = new URLSearchParams();
       if (options?.includeContent) params.append('includeContent', 'true');
       if (options?.includeVersions) params.append('includeVersions', 'true');
+      if (options?.includeSource) params.append('includeSource', 'true');
 
       const response = await api.get<ArtifactDetailResponse>(`/api/artifacts/${artifactId}?${params.toString()}`);
       return response.data;
@@ -284,8 +293,10 @@ export type ArtifactLibraryQuery = {
   sortBy?: ArtifactListSortBy;
   sortOrder?: 'asc' | 'desc';
   liveStatus?: ArtifactLiveStatusFilter;
-  access?: ArtifactAccessLevel;
-  type?: string;
+  /** Any of these access levels; empty means no access filter. */
+  access?: ArtifactAccessLevel[];
+  /** Any of these types; empty means every type. */
+  type?: string[];
   projectId?: string;
   sessionId?: string;
   /** Ask for filter-chip counts. Only the first page (offset 0) requests them, so later pages have no `facets`. */
@@ -312,8 +323,8 @@ export function buildArtifactLibraryParams(query: ArtifactLibraryQuery, offset: 
   });
   if (search) params.append('search', search);
   if (liveStatus) params.append('liveStatus', liveStatus);
-  if (access) params.append('access', access);
-  if (type) params.append('type', type);
+  access?.forEach(level => params.append('access', level));
+  type?.forEach(value => params.append('type', value));
   if (projectId) params.append('projectId', projectId);
   if (sessionId) params.append('sessionId', sessionId);
   // Only the first page pays for the counts.
@@ -342,5 +353,7 @@ export function useArtifactLibrary(query: ArtifactLibraryQuery) {
     },
     getNextPageParam: (lastPage, allPages) =>
       lastPage.pagination.hasMore ? allPages.reduce((count, page) => count + page.artifacts.length, 0) : undefined,
+    // A filter or sort change keeps the current rows and chip counts on screen until the new page lands.
+    placeholderData: keepPreviousData,
   });
 }
