@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi, Mock } from 'vitest';
-import { NotFoundError, UnauthorizedError } from '@bike4mind/utils';
+import { ForbiddenError, NotFoundError, UnauthorizedError } from '@bike4mind/utils';
 import { retireArtifactInstalls } from '../installedAppService/retireArtifactInstalls';
 import { deleteArtifact } from './delete';
 
@@ -66,6 +66,19 @@ describe('deleteArtifact (narrowed soft-delete write)', () => {
         UnauthorizedError
       );
       expect(unpublish).not.toHaveBeenCalled();
+    });
+
+    it('refuses unpublish from a delete-permitted caller who does not own the artifact, deleting nothing', async () => {
+      db.artifacts.findOne.mockResolvedValue({
+        id: 'art-1',
+        userId: 'owner-1',
+        permissions: { canDelete: ['editor'] },
+      });
+      const unpublish = vi.fn();
+
+      await expect(deleteArtifact('editor', { id: 'art-1' }, withLivePages(unpublish))).rejects.toThrow(ForbiddenError);
+      expect(unpublish).not.toHaveBeenCalled();
+      expect(db.artifacts.update).not.toHaveBeenCalled();
     });
 
     it('does not unpublish an already-deleted artifact', async () => {
