@@ -1,7 +1,7 @@
 import { spawnSync } from 'node:child_process';
 import { accessSync, constants, readdirSync, realpathSync, statSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
-import { delimiter, join, sep } from 'node:path';
+import { delimiter, dirname, join, sep } from 'node:path';
 
 /**
  * The Linux launcher of the shell sandbox (docs/sandbox-network-design.md section 8): bubblewrap mounts the whole
@@ -30,6 +30,10 @@ const ESCAPE_SOCKET_PLACES = [
   '/run/snapd.socket',
   '/run/snapd-snap.socket',
   '/run/libvirt',
+  '/run/screen',
+  '/var/snap/lxd',
+  '/var/lib/lxd',
+  '/var/lib/incus',
   '/nix/var/nix/daemon-socket',
   '~/.docker/run',
   '~/.docker/desktop',
@@ -38,7 +42,7 @@ const ESCAPE_SOCKET_PLACES = [
 ];
 
 /** `ESCAPE_SOCKET_PLACES` with `~` expanded, and the varlink sockets systemd services listen on. */
-function escapeSocketPlaces(): string[] {
+export function escapeSocketPlaces(): string[] {
   const home = homedir();
   const varlink = (() => {
     try {
@@ -71,6 +75,10 @@ export function findExecutable(name: string, directories: readonly string[]): st
 }
 
 let probed: { path: string | null } | undefined;
+/** After a probe that timed out: no new probe before this time, so a loaded machine is not stalled on every call. */
+let retryProbeAfter = 0;
+const PROBE_TIMEOUT_MS = 5_000;
+const PROBE_RETRY_MS = 30_000;
 
 /** What any shell command needs of the device nodes: a readable and a writable one. */
 const PROBE_COMMAND = [
@@ -106,22 +114,44 @@ const PROBE_ROUTES: readonly (readonly string[])[] = [
   ['--die-with-parent', '--dev-bind', '/', '/'],
 ];
 
-/** bwrap, when it is installed and a command can run under both routes (see `PROBE_ROUTES`). */
+/**
+ * bwrap, when it is installed and a command can run under both routes (see `PROBE_ROUTES`). A missing or refused
+ * bwrap is remembered for the life of the process; a probe that timed out is not, and is tried again after a pause.
+ */
 export function bubblewrapPath(): string | null {
   if (probed) return probed.path;
+  if (Date.now() < retryProbeAfter) return null;
   const path = findExecutable('bwrap', SYSTEM_DIRECTORIES);
-  const usable =
-    path !== null &&
-    PROBE_ROUTES.every(
-      route => spawnSync(path, [...route, ...PROBE_COMMAND], { stdio: 'ignore', timeout: 5_000 }).status === 0
+  if (path === null) {
+    probed = { path: null };
+    return null;
+  }
+  for (const route of PROBE_ROUTES) {
+    const result = spawnSync(path, [...route, ...PROBE_COMMAND], {
+      stdio: ['ignore', 'ignore', 'pipe'],
+      encoding: 'utf8',
+      timeout: PROBE_TIMEOUT_MS,
+    });
+    if (result.status === 0) continue;
+    const timedOut = result.error !== undefined && 'code' in result.error && result.error.code === 'ETIMEDOUT';
+    const detail = timedOut
+      ? 'timed out'
+      : (result.stderr ?? '').trim().split('\n')[0] || `exit status ${String(result.status)}`;
+    console.warn(
+      `SANDBOX: bubblewrap did not run a test command under the ${route.includes('--unshare-net') ? 'isolated' : 'protected-paths'} flags (${detail}), so the Linux sandbox is off${timedOut ? ' for now' : ' until Desktop restarts'}`
     );
-  probed = { path: usable ? path : null };
-  return probed.path;
+    if (timedOut) retryProbeAfter = Date.now() + PROBE_RETRY_MS;
+    else probed = { path: null };
+    return null;
+  }
+  probed = { path };
+  return path;
 }
 
 /** Forgets the probe, for tests. */
 export function resetBubblewrapProbe(): void {
   probed = undefined;
+  retryProbeAfter = 0;
 }
 
 /** The program that relays the sandbox's loopback to the bridge socket; without it a command cannot reach the proxy. */
@@ -142,7 +172,8 @@ export type BubblewrapPlan = {
   /**
    * Files and folders inside a writable folder that are bound onto themselves. Renaming or removing a mount point
    * fails with EBUSY, so a folder whose contents are protected cannot be moved aside and recreated empty. Renaming
-   * its parent does not fail, which is why the folder itself must be a mount point.
+   * its parent does not fail, which is why the folder itself must be a mount point. The builder also pins the
+   * folders above every protected place for the same reason (`renamableAncestors`).
    */
   pinned?: readonly string[];
   /** Files and folders bound read-only, whatever is writable around them. */
@@ -184,6 +215,41 @@ function mountable(path: string): Mounted | null {
 
 const depth = (path: string): number => path.split(sep).length;
 
+/** Whether this process may rename or remove `folder`: it needs write access to the folder that holds it. */
+function renamable(folder: string): boolean {
+  try {
+    accessSync(dirname(folder), constants.W_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The folders above each of `places` that a command could rename, so the place travels with it and a fresh, unprotected
+ * one is made where it was. A rename of a mount point fails, so each such folder is bound onto itself. On a read-only
+ * base only the folders inside a writable one can be renamed; the writable folder itself is a mount point already.
+ */
+function renamableAncestors(
+  places: readonly string[],
+  writable: readonly Mounted[],
+  base: BubblewrapPlan['base']
+): string[] {
+  const found = new Set<string>();
+  const protectedPlaces = new Set(places);
+  for (const place of places) {
+    for (let folder = dirname(place); folder !== dirname(folder); folder = dirname(folder)) {
+      if (base === 'read-only') {
+        const root = writable.find(candidate => within(candidate.path, folder));
+        if (!root || root.path === folder) break;
+      }
+      if (found.has(folder)) break;
+      if (!protectedPlaces.has(folder) && renamable(folder)) found.add(folder);
+    }
+  }
+  return [...found];
+}
+
 const within = (parent: string, child: string): boolean =>
   child === parent || child.startsWith(parent.endsWith(sep) ? parent : `${parent}${sep}`);
 
@@ -220,14 +286,21 @@ export function bubblewrapArgs(plan: BubblewrapPlan): string[] {
   const writable =
     plan.base === 'read-only' ? unique(plan.writable.map(mountable)).filter(mount => mount.directory) : [];
   for (const { path } of writable) args.push('--bind', path, path);
-  for (const { path } of unique((plan.pinned ?? []).map(mountable))) {
+  const hidden = unique(plan.hidden.map(mountable));
+  const readOnlyPlaces = unique(plan.readOnly.map(mountable));
+  const pinnedPlaces = unique((plan.pinned ?? []).map(mountable));
+  const ancestors = renamableAncestors(
+    [...pinnedPlaces, ...readOnlyPlaces, ...hidden].map(mount => mount.path),
+    writable,
+    plan.base
+  );
+  for (const { path } of unique([...pinnedPlaces, ...ancestors.map(mountable)])) {
     if (plan.base === 'read-only' && !writable.some(root => within(root.path, path))) continue;
     args.push('--bind', path, path);
   }
 
-  const hidden = unique(plan.hidden.map(mountable));
   const hiddenFolders = hidden.filter(mount => mount.directory).map(mount => mount.path);
-  for (const { path } of unique(plan.readOnly.map(mountable))) {
+  for (const { path } of readOnlyPlaces) {
     // On a read-only base a place outside the writable folders is already read-only.
     if (plan.base === 'read-only' && !writable.some(root => within(root.path, path))) continue;
     if (hidden.some(mount => mount.path === path) || hiddenFolders.some(folder => within(folder, path))) continue;
