@@ -45,7 +45,8 @@ describe('VIEW_REGISTRY descriptions', () => {
   // getViewSummaryForLLM, so a stale one misinforms the model with nothing to catch it.
   // Counts of things this repo cannot count are the drift-prone case: the catalogues they
   // quantify live in packages this one does not import, so no build error ever fires.
-  // opti.root carried such a count until it had gone badly stale. Describe, do not tally.
+  // A workspace landing view once carried such a count until it had gone badly stale. Describe, do
+  // not tally.
   const INVENTORY_COUNT = /\b\d+\b[^.]*\b(famil|pattern|solver|card)/i;
 
   it('quantify no catalogue this package cannot count', () => {
@@ -62,47 +63,15 @@ describe('VIEW_REGISTRY admin waitlist', () => {
   });
 });
 
-describe('VIEW_REGISTRY opti family consoles', () => {
-  const optiActions = VIEW_REGISTRY.filter(v => v.section === 'opti' && v.navigationType === 'action');
-  // Derived from the registry so a new family console cannot be added without its sub-tabs.
-  const families = optiActions.filter(v => v.id.split('.').length === 2).map(v => v.id.slice('opti.'.length));
-
-  it('names its workspace surface on every action view, and only on views that lead into one', () => {
-    expect(optiActions.filter(v => !v.surface)).toEqual([]);
-    const adminOrGlobal = VIEW_REGISTRY.filter(v => v.section !== 'opti');
-    expect(adminOrGlobal.filter(v => v.surface)).toEqual([]);
-  });
-
+describe('VIEW_REGISTRY static rows', () => {
   it('has unique view ids', () => {
     const ids = VIEW_REGISTRY.map(v => v.id);
     expect(new Set(ids).size).toBe(ids.length);
   });
 
-  it('registers Problem and Solvers sub-tabs for every family console', () => {
-    expect(families.length).toBeGreaterThan(1);
-    const missing = families.flatMap(f =>
-      ['problem', 'solvers'].map(tab => `opti.${f}.${tab}`).filter(id => !getViewById(id))
-    );
-    expect(missing).toEqual([]);
-  });
-
-  it('registers gantt and qwork sub-tabs only for scheduling', () => {
-    const offenders = optiActions
-      .filter(v => /\.(gantt|qwork)$/.test(v.id) && !v.id.startsWith('opti.scheduling.'))
-      .map(v => v.id);
-    expect(offenders).toEqual([]);
-  });
-
-  // useNavigationExecutor splits an action target on its first '.' into family and sub-tab.
-  it('targets each action by its id minus the opti. prefix', () => {
-    const offenders = optiActions.filter(v => v.target !== v.id.slice('opti.'.length)).map(v => v.id);
-    expect(offenders).toEqual([]);
-  });
-
-  it('resolves a non-scheduling family sub-tab to an action intent', () => {
-    expect(resolveNavigationIntents([{ viewId: 'opti.routing.problem', reason: 'edit the routes' }])).toEqual([
-      expect.objectContaining({ viewId: 'opti.routing.problem', navigationType: 'action', target: 'routing.problem' }),
-    ]);
+  // Workspace views are contributed at startup (registerContributedViews), never declared here.
+  it('declares no workspace view', () => {
+    expect(VIEW_REGISTRY.filter(v => v.surface || v.section === 'opti' || v.id.startsWith('opti.'))).toEqual([]);
   });
 });
 
@@ -117,7 +86,7 @@ describe('getCurrentPathFromContext', () => {
   });
 
   it('extracts the path from the canonical client-injected format', () => {
-    const ctx = [{ content: '[Current View Context] OptiHashi Optimizer Path: /opti' }];
+    const ctx = [{ content: '[Current View Context] Workspace Path: /opti' }];
     expect(getCurrentPathFromContext(ctx)).toBe('/opti');
   });
 
@@ -139,7 +108,6 @@ describe('isNavigableFeaturePath', () => {
   });
 
   it('matches registered top-level routes exactly', () => {
-    expect(isNavigableFeaturePath('/opti')).toBe(true);
     expect(isNavigableFeaturePath('/admin')).toBe(true);
     expect(isNavigableFeaturePath('/profile')).toBe(true);
   });
@@ -575,7 +543,6 @@ describe('contributed workspace views', () => {
     ['an id under another surface', { id: 'opti.bench' }],
     ['an id that is only the surface', { id: 'lab' }],
     ['an id in the admin extension namespace', { id: 'admin.ext.bench' }],
-    ['a static view id', { id: 'opti.scheduling', section: 'opti', surface: 'opti', target: '/opti/x' }],
     ['keywords past the workspace limit', { keywords: Array.from({ length: 9 }, (_, i) => `k${i}`) }],
   ])('rejects %s', (_, overrides) => {
     const view = workspaceView(overrides);
@@ -656,17 +623,40 @@ describe('contributed workspace views', () => {
       ]);
     });
 
-    it('reaches the summary and feature paths for every moved static workspace row', () => {
-      const moved = VIEW_REGISTRY.filter(v => v.surface).map(v => ({
-        ...v,
-        id: v.id.replace(/^(\w+)\./, '$1.moved.'),
-      }));
-      registerContributedViews(moved, surfaces);
+    it('registers workspace views under ids core once declared statically', () => {
+      const contributed = [
+        workspaceView({ id: 'opti.root', section: 'opti', surface: 'opti', target: '/opti' }),
+        workspaceView({
+          id: 'opti.scheduling',
+          section: 'opti',
+          surface: 'opti',
+          navigationType: 'action',
+          target: 'scheduling',
+        }),
+        workspaceView({
+          id: 'opti.scheduling.solvers',
+          section: 'opti',
+          surface: 'opti',
+          navigationType: 'action',
+          target: 'scheduling.solvers',
+        }),
+      ];
+      const ids = contributed.map(v => v.id);
+      expect(isNavigableFeaturePath('/opti')).toBe(false);
+      expect(ids.filter(id => getViewById(id))).toEqual([]);
+
+      expect(registerContributedViews(contributed, surfaces)).toEqual({
+        registered: ids,
+        duplicates: [],
+        rejected: [],
+      });
+      expect(ids.filter(id => !getViewById(id))).toEqual([]);
+      expect(isNavigableFeaturePath('/opti')).toBe(true);
       const summary = getViewSummaryForLLM({ isAdmin: false });
-      for (const view of moved) {
-        expect(summary).toContain(`- ${view.id}: ${view.label}`);
-        if (view.navigationType === 'route') expect(isNavigableFeaturePath(view.target)).toBe(true);
-      }
+      for (const view of contributed) expect(summary).toContain(`- ${view.id}: ${view.label}`);
+      expect(resolveNavigationIntents([{ viewId: 'opti.scheduling.solvers', reason: 'Pick solvers' }], false)).toEqual([
+        expect.objectContaining({ navigationType: 'action', target: 'scheduling.solvers', surface: 'opti' }),
+      ]);
     });
   });
 

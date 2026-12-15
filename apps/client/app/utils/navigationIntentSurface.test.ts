@@ -4,7 +4,7 @@ import { fixtureWorkspaceRow } from '@client/__tests__/fixtures/workspaceSurface
 
 import { buildActionTargetSurfaces, intentSurface, leadsIntoHiddenSurface } from './navigationIntentSurface';
 
-// The view registry still files its family actions under OPTI_SURFACE, so the contributed workspace
+// Family actions are contributed views whose intents carry OPTI_SURFACE, so the contributed workspace
 // here carries that id for the action cases to reach it.
 vi.mock('@bike4mind/server-utils/premium-generated/premiumWorkspaceSurfaces.generated', async () => {
   const { OPTI_SURFACE } = await import('@bike4mind/common');
@@ -35,11 +35,16 @@ const intent = (navigationType: string, target: string, surface?: string) =>
 const outside = { hiddenSurfaces: ['opti'], pathname: '/notebooks/abc', hostHandlesFamilyInPlace: false };
 
 describe('intentSurface', () => {
-  it('maps workspace routes and known family actions to the workspace', () => {
+  it('maps workspace routes and family actions carrying the surface to the workspace', () => {
     expect(intentSurface(intent('route', '/opti?mode=canvas'))).toBe('opti');
     expect(intentSurface(intent('route', '/opti/session/1'))).toBe('opti');
-    expect(intentSurface(intent('action', 'scheduling'))).toBe('opti');
-    expect(intentSurface(intent('action', 'scheduling.solvers'))).toBe('opti');
+    expect(intentSurface(intent('action', 'scheduling', 'opti'))).toBe('opti');
+    expect(intentSurface(intent('action', 'scheduling.solvers', 'opti'))).toBe('opti');
+  });
+
+  // Intents stored before they carried a surface have no static action left to map them.
+  it('maps a family action without a surface to the main app', () => {
+    expect(intentSurface(intent('action', 'scheduling'))).toBeNull();
   });
 
   it('maps everything else, including unknown actions, to the main app', () => {
@@ -71,7 +76,7 @@ describe('buildActionTargetSurfaces', () => {
 describe('leadsIntoHiddenSurface', () => {
   it('flags a suggestion into a hidden workspace from outside it', () => {
     expect(leadsIntoHiddenSurface(intent('route', '/opti'), outside)).toBe(true);
-    expect(leadsIntoHiddenSurface(intent('action', 'scheduling'), outside)).toBe(true);
+    expect(leadsIntoHiddenSurface(intent('action', 'scheduling', 'opti'), outside)).toBe(true);
   });
 
   it('flags a contributed action by the surface it carries', () => {
@@ -89,7 +94,9 @@ describe('leadsIntoHiddenSurface', () => {
   });
 
   it('does not flag it anywhere under the workspace route prefix', () => {
-    expect(leadsIntoHiddenSurface(intent('action', 'scheduling'), { ...outside, pathname: '/opti' })).toBe(false);
+    expect(leadsIntoHiddenSurface(intent('action', 'scheduling', 'opti'), { ...outside, pathname: '/opti' })).toBe(
+      false
+    );
     expect(leadsIntoHiddenSurface(intent('route', '/opti'), { ...outside, pathname: '/opti/session/1' })).toBe(false);
   });
 
@@ -98,9 +105,9 @@ describe('leadsIntoHiddenSurface', () => {
   });
 
   it('does not flag a family action while a host draws the console in place', () => {
-    expect(leadsIntoHiddenSurface(intent('action', 'scheduling'), { ...outside, hostHandlesFamilyInPlace: true })).toBe(
-      false
-    );
+    expect(
+      leadsIntoHiddenSurface(intent('action', 'scheduling', 'opti'), { ...outside, hostHandlesFamilyInPlace: true })
+    ).toBe(false);
   });
 
   it('does not flag anything when the workspace is not hidden', () => {

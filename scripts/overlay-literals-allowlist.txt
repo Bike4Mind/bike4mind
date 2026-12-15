@@ -9,8 +9,6 @@ apps/client/scripts/copy-highs-wasm.mjs
 apps/client/scripts/resolve-highs-wasm.mjs
 apps/client/server/skillMarket/scanRules.ts
 b4m-core/agents/src/deepAgent/runtime/toolbelts.ts
-b4m-core/common/src/navigation/viewRegistry.test.ts
-b4m-core/common/src/navigation/viewRegistry.ts
 b4m-core/common/src/schemas/actions.ts
 b4m-core/common/src/schemas/settings.ts
 b4m-core/common/src/types/entities/SystemPromptTypes.ts
