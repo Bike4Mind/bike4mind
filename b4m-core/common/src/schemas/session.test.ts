@@ -183,4 +183,9 @@ describe('kbMaxSearches / kbMaxRetrieves', () => {
   it('update does not accept them (create-only, like maxToolCalls)', () => {
     expect(SessionUpdateRequestSchema.parse({ name: 'x', kbMaxSearches: 5, kbMaxRetrieves: 5 })).toEqual({ name: 'x' });
   });
+
+  it('the response schema does not publish them', () => {
+    expect(SessionResponseSchema.shape).not.toHaveProperty('kbMaxSearches');
+    expect(SessionResponseSchema.shape).not.toHaveProperty('kbMaxRetrieves');
+  });
 });

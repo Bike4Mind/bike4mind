@@ -155,10 +155,6 @@ export const SessionResponseSchema = z.object({
     .enum(['5m', '1h'])
     .optional()
     .describe("The chat's prompt-cache lifetime. Absent when never set, which follows your default."),
-  kbMaxSearches: kbToolLimit.describe('Knowledge-base searches allowed per completion. Absent uses the default of 3.'),
-  kbMaxRetrieves: kbToolLimit.describe(
-    'Knowledge-base retrieves allowed per completion. Absent uses the default of 2.'
-  ),
   lastUsedModel: z.string().nullish(),
   retentionMode: z
     .enum(SESSION_RETENTION_MODES)
