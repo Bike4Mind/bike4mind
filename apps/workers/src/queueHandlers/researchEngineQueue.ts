@@ -188,6 +188,7 @@ const process = async (parameters: { id: string; userId: string }, logger: Logge
             }
           : {}),
         ...(err?.code ? { errorCode: err.code } : {}),
+        ...(err?.details ? { errorDetails: err.details } : {}),
       });
 
       // Reset task status to FAILED to prevent it from getting stuck in PROCESSING

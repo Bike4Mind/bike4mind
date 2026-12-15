@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { ForbiddenError, insufficientCreditsError, ResearchTaskStatus, TooManyRequestsError } from '@bike4mind/common';
+import { SdkError } from '@mendable/firecrawl-js';
 import { ACCOUNT_BANNED_MESSAGE } from '@bike4mind/services/userService/accountState';
 
 vi.mock('@bike4mind/server-utils/queueHandlers/utils', () => ({
@@ -200,6 +201,16 @@ describe('researchEngineQueue metering', () => {
         status: ResearchTaskStatus.FAILED,
         statusFailedMessage: ACCOUNT_BANNED_MESSAGE,
       })
+    );
+  });
+
+  it('logs a Firecrawl failure with its status, code and details', async () => {
+    h.meter.mockRejectedValue(new SdkError('gone', 410, 'ENDPOINT_REMOVED', { hint: 'use v2' }));
+
+    await expect(dispatch(makeEvent('processDiscoveredLinks'), {} as never, logger as never)).rejects.toThrow('gone');
+    expect(logger.error).toHaveBeenCalledWith(
+      expect.stringContaining('rt1'),
+      expect.objectContaining({ statusCode: 410, errorCode: 'ENDPOINT_REMOVED', errorDetails: { hint: 'use v2' } })
     );
   });
 
