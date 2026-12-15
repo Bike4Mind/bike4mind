@@ -42,7 +42,7 @@ You can also add library files from the message box: select the **+** button (**
 
 Type a question that needs the documents, for example "Summarize each document in two sentences, then list anything they disagree on", and send it.
 
-The model answers using the files. When it searches your files to answer, the reply also shows **Sources** with one chip per file it used, labelled **Personal library**. Select a chip to open that file beside the chat. Whether a reply shows sources depends on whether the model searched, so not every answer has them.
+The model answers using the files. When it searches your files to answer, the reply also shows **Sources (N)** with one chip per file it used, labelled **Personal library**. Select a chip to open that source. Whether a reply shows sources depends on whether the model searched, so not every answer has them.
 
 Ask a follow-up, such as "Which document is the most recent, and how can you tell?". The files stay with the chat, so you do not add them again.
 

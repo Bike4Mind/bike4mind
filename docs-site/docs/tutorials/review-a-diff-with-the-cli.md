@@ -96,7 +96,8 @@ if [ -z "$diff" ]; then
 fi
 
 if ! output=$(printf '%s\n' "$diff" | b4m -p "Review this diff for bugs and unclear names. Reply with a short bulleted list." --output-format json); then
-  echo "Review failed: $(printf '%s' "$output" | jq -r '.error // "unknown error"')" >&2
+  message=$(printf '%s' "$output" | jq -r '.error // empty' 2>/dev/null || true)
+  echo "Review failed: ${message:-see the error above}" >&2
   exit 1
 fi
 

@@ -62,7 +62,7 @@ curl -sS -H "Authorization: Bearer $B4M_API_KEY" "https://app.bike4mind.com/api/
   | jq -r '.data[] | select(.type == "text") | "\(.id)\t\(.name)"'
 ```
 
-Each line shows a model `id` and its display name. The list depends on your account, so yours may differ from someone else's. Pick an `id`; this tutorial uses `claude-haiku-5-5`. If the response has a non-null `next_cursor`, there are more models: pass it back as `&cursor=<value>` to get the next page.
+Each line shows a model `id` and its display name. The list depends on your account, so yours may differ from someone else's. Pick any `id` from your list. The examples below use `claude-haiku-5-5`; if it is not in your list, use an `id` that is (the script in step 4 reads it from `B4M_MODEL`). If the response has a non-null `next_cursor`, there are more models: pass it back as `&cursor=<value>` to get the next page.
 
 ## 4. Write the script
 
