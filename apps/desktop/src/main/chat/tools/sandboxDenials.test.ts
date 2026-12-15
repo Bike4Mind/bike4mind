@@ -39,7 +39,7 @@ describe('tagDenyRules', () => {
       '(allow default)',
       '(deny file-write*)',
       '(allow file-write* (subpath "/work"))',
-      '(deny file-write-create (require-all (regex #"/\\.claude$") (vnode-type SYMLINK)))',
+      '(deny file-write-create (regex #"/\\.claude$"))',
     ].join('\n');
 
     expect(tagDenyRules(profile, 'b4m-sandbox-run-t').split('\n')).toEqual([
@@ -47,7 +47,7 @@ describe('tagDenyRules', () => {
       '(allow default)',
       '(deny file-write* (with message "b4m-sandbox-run-t"))',
       '(allow file-write* (subpath "/work"))',
-      '(deny file-write-create (require-all (regex #"/\\.claude$") (vnode-type SYMLINK)) (with message "b4m-sandbox-run-t"))',
+      '(deny file-write-create (regex #"/\\.claude$") (with message "b4m-sandbox-run-t"))',
     ]);
   });
 });
