@@ -30,6 +30,7 @@ const config: Config = {
         docs: {
           sidebarPath: './sidebars.ts',
           routeBasePath: '/', // Serve docs at the root
+          editUrl: 'https://github.com/Bike4Mind/bike4mind/tree/main/docs-site/',
           // Pages that live in the in-app help corpus but are not reviewed for the public site yet.
           // Default-excluded globs are repeated because setting `exclude` replaces them.
           exclude: [
@@ -100,6 +101,11 @@ const config: Config = {
           to: '/',
         },
         {
+          to: '/getting-started',
+          label: 'Get started',
+          position: 'left',
+        },
+        {
           to: '/features/overview',
           label: 'Features',
           position: 'left',
@@ -107,6 +113,16 @@ const config: Config = {
         {
           to: '/desktop',
           label: 'Desktop',
+          position: 'left',
+        },
+        {
+          to: '/cli',
+          label: 'CLI',
+          position: 'left',
+        },
+        {
+          href: 'https://app.bike4mind.com/api/v1/docs',
+          label: 'API reference',
           position: 'left',
         },
         {
