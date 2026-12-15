@@ -250,4 +250,22 @@ describe('git remote names resolved for the proxy route', () => {
     }
     expect(namedGitRemote(['fetch', 'origin'])).toEqual({ name: 'origin' });
   });
+
+  it('never resolves a remote from words bash expands (braces, globs)', () => {
+    for (const args of [
+      ['fetch', 'origin', '{--multiple,upstream}'],
+      ['fetch', 'origin', '[-]-multiple'],
+      ['fetch', 'origin', '?-multiple'],
+      ['fetch', '{origin,upstream}'],
+      ['fetch', 'orig*'],
+      ['{fetch,pull}', 'origin'],
+    ]) {
+      expect(namedGitRemote(args), args.join(' ')).toBeNull();
+    }
+  });
+
+  it('still resolves plain remote and refspec words', () => {
+    expect(namedGitRemote(['fetch', 'origin'])).toEqual({ name: 'origin' });
+    expect(namedGitRemote(['fetch', 'origin', 'main:refs/remotes/origin/main'])).toEqual({ name: 'origin' });
+  });
 });

@@ -311,6 +311,8 @@ const GIT_FLAG_ONLY_OPTIONS = new Set([
   '--unshallow',
 ]);
 const GIT_REMOTE_NAME_COMMANDS = new Set(['fetch', 'pull', 'ls-remote']);
+/** Characters that bash passes through unchanged; a word with any other may expand to something else. */
+const PLAIN_GIT_WORD = /^[A-Za-z0-9_.:/+@=^-]*$/;
 const GIT_REMOTE_NAME = /^[A-Za-z0-9_][\w.-]*$/;
 
 /**
@@ -320,8 +322,8 @@ const GIT_REMOTE_NAME = /^[A-Za-z0-9_][\w.-]*$/;
  */
 export function namedGitRemote(args: readonly string[]): { name: string | null } | null {
   if (args.some(arg => GIT_REFUSED_OPTION.test(arg))) return null;
-  // Words are compared as written; a quoted or escaped one may spell something else to bash, so it never resolves.
-  if (args.some(arg => /['"\\$`]/.test(arg))) return null;
+  // Only plain words resolve: quotes, escapes, braces and globs can hand git a different word than the one compared.
+  if (!args.every(arg => PLAIN_GIT_WORD.test(arg))) return null;
   const at = leadingSubcommandIndex(args, new Set(), GIT_LEADING_FLAGS);
   const sub = at === undefined ? undefined : args[at];
   if (at === undefined || sub === undefined || !GIT_REMOTE_NAME_COMMANDS.has(sub)) return null;
