@@ -1,47 +1,57 @@
 import { spawnSync } from 'node:child_process';
+import { mkdtemp, realpath } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, it } from 'vitest';
-import { findExecutable } from './sandboxBubblewrap';
+import { sandboxAvailable, sandboxCommand } from './sandbox';
 
-// Temporary: prints what a CI runner does with bwrap and device nodes. Not meant to be merged.
-const bwrap = findExecutable('bwrap', ['/usr/bin', '/usr/local/bin']);
+// Temporary: bisects which mount of a real Linux sandbox launch breaks `/dev/zero`. Not meant to be merged.
+const ARITY: Record<string, number> = { '--ro-bind': 2, '--bind': 2, '--tmpfs': 1, '--dev': 1, '--proc': 1 };
+const PROBE = 'head -c 5 /dev/zero | od -An -c';
 
-describe.skipIf(process.platform !== 'linux' || bwrap === null)('DIAG bwrap on this runner', () => {
-  it('prints diagnostics', () => {
-    const out: string[] = [];
-    const sh = (label: string, command: string): void => {
-      const result = spawnSync('bash', ['-c', command], { encoding: 'utf8', timeout: 20_000 });
-      out.push(`### ${label}\n${result.stdout}${result.stderr}`);
-    };
-    sh(
-      'host',
-      'uname -r; grep -E "^(PRETTY_NAME)=" /etc/os-release; bwrap --version; id; ' +
-        'echo "apparmor label: $(cat /proc/self/attr/current 2>&1)"; ' +
-        'echo "restrict_userns: $(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>&1)"; ' +
-        'grep -E " /dev " /proc/self/mountinfo; ls -ln /dev/zero /dev/null'
-    );
-    const flags: Record<string, string> = {
-      basic: '--die-with-parent --ro-bind / / --unshare-pid --unshare-net --dev /dev --proc /proc',
-      full: '--die-with-parent --ro-bind / / --unshare-pid --unshare-ipc --unshare-uts --unshare-cgroup-try --unshare-net --dev /dev --proc /proc --tmpfs /tmp',
-      'no-proc': '--die-with-parent --ro-bind / / --unshare-net --dev /dev',
-      'no-pid': '--die-with-parent --ro-bind / / --unshare-net --dev /dev --proc /proc',
-      'dev-bind': '--die-with-parent --ro-bind / / --unshare-pid --unshare-net --dev-bind /dev /dev --proc /proc',
-      'no-dev': '--die-with-parent --ro-bind / / --unshare-pid --unshare-net --proc /proc',
-    };
-    const commands: Record<string, string> = {
-      'head zero': 'head -c 5 /dev/zero | od -An -c; echo exit=$?',
-      'dd zero': 'dd if=/dev/zero bs=1 count=2 2>&1 | od -An -c',
-      urandom: 'head -c 2 /dev/urandom | od -An -tx1',
-      'null write': 'echo x > /dev/null; echo exit=$?',
-      'dev mount lines': 'grep -E " /dev" /proc/self/mountinfo | head -12',
-      'ls dev': 'ls -ln /dev | head -14',
-      label: 'cat /proc/self/attr/current 2>&1',
-    };
-    for (const [flagName, flagSet] of Object.entries(flags)) {
-      for (const [commandName, command] of Object.entries(commands)) {
-        sh(`${flagName} / ${commandName}`, `bwrap ${flagSet} bash -c '${command}' 2>&1`);
-      }
-    }
+type Group = string[];
 
-    console.log(`\n=====DIAG-START=====\n${out.join('\n')}\n=====DIAG-END=====\n`);
+function groups(prefix: readonly string[]): Group[] {
+  const out: Group[] = [];
+  for (let i = 0; i < prefix.length;) {
+    const take = 1 + (ARITY[prefix[i] as string] ?? 0);
+    out.push(prefix.slice(i, i + take));
+    i += take;
+  }
+  return out;
+}
+
+function run(executable: string, args: readonly string[]): { ok: boolean; text: string } {
+  const result = spawnSync(executable, [...args], { encoding: 'utf8', timeout: 20_000 });
+  return {
+    ok: result.status === 0 && !/denied|cannot/i.test(result.stderr),
+    text: `${result.stdout}${result.stderr}`.trim(),
+  };
+}
+
+describe.skipIf(process.platform !== 'linux' || !sandboxAvailable())('DIAG real launch bisect', () => {
+  it('prints which mount breaks /dev/zero', async () => {
+    const root = await realpath(await mkdtemp(join(tmpdir(), 'b4m-diag-')));
+    const launch = await sandboxCommand(PROBE, [root], []);
+    const prefix = launch.args.slice(0, -3);
+    const tail = launch.args.slice(-3);
+    const all = groups(prefix);
+    const lines: string[] = [`args (${all.length} groups): ${launch.args.join(' ')}`];
+    const baseline = run(launch.executable, launch.args);
+    lines.push(`BASELINE ok=${baseline.ok} :: ${baseline.text.slice(0, 200)}`);
+    all.forEach((group, index) => {
+      const kept = all.filter((_, i) => i !== index).flat();
+      const result = run(launch.executable, [...kept, ...tail]);
+      lines.push(`drop[${index}] ${group.join(' ')} -> ok=${result.ok} :: ${result.text.slice(0, 120)}`);
+    });
+    const only = run(launch.executable, [
+      ...all
+        .filter(group => ['--die-with-parent', '--ro-bind', '--dev', '--proc', '--tmpfs'].includes(group[0] as string))
+        .slice(0, 6)
+        .flat(),
+      ...tail,
+    ]);
+    lines.push(`FIRST-6-GROUPS ok=${only.ok} :: ${only.text.slice(0, 120)}`);
+    throw new Error(`\n=====DIAG-START=====\n${lines.join('\n')}\n=====DIAG-END=====`);
   });
 });
