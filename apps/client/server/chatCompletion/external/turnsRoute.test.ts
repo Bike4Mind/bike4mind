@@ -109,11 +109,14 @@ vi.mock('@server/queueHandlers/questProcessor', () => ({
 }));
 const handleQuestProcessingFailure = vi.hoisted(() => vi.fn().mockResolvedValue(undefined));
 vi.mock('../internal/route', () => ({ handleQuestProcessingFailure }));
+const recordRequestFeatureAttempt = vi.hoisted(() => vi.fn().mockResolvedValue(undefined));
+vi.mock('@server/analytics/featureOperationAttempt', () => ({ recordRequestFeatureAttempt }));
 vi.mock('./apiKeyUsageLog', () => ({ logApiKeyUsageOnResponse: vi.fn().mockResolvedValue(undefined) }));
 
 import {
   ApiKeyScope,
   DAILY_FREE_LIMIT_REACHED_ERROR_CODE,
+  CLIENT_UNLIMITED_HISTORY_VALUE,
   FILE_READ_TOOL_NAMES,
   NotFoundError,
   SessionTurnStreamEventSchema,
@@ -333,6 +336,114 @@ describe('POST /api/v1/turns', () => {
       expect(desktopTools.map(create => create(() => undefined).toolSchema.name)).toEqual(tools);
     }
   );
+
+  describe('composer options', () => {
+    const COMPOSER = {
+      questId: QUEST_ID,
+      historyCount: CLIENT_UNLIMITED_HISTORY_VALUE,
+      messageOnlyFileIds: ['file-9'],
+      enableMementos: true,
+      tools: ['web_search'],
+      timezone: 'Asia/Manila',
+      projectId: 'project-1',
+      params: { temperature: 0.4 },
+    };
+
+    it('carries the web composer fields into the invoke body and the session lookup for a signed-in caller', async () => {
+      processQuest.mockResolvedValueOnce(undefined);
+
+      const res = await post({ ...VALID_BODY, composer: COMPOSER });
+      await res.text();
+
+      expect(res.status).toBe(200);
+      const { body } = invoke.fn.mock.calls[0][0] as InvokeArgs;
+      expect(body).toMatchObject({
+        questId: QUEST_ID,
+        historyCount: CLIENT_UNLIMITED_HISTORY_VALUE,
+        enableMementos: true,
+        tools: ['web_search'],
+        timezone: 'Asia/Manila',
+        projectId: 'project-1',
+        params: { model: 'claude-opus-4-8', temperature: 0.4 },
+      });
+      expect(body).not.toHaveProperty('messageOnlyFileIds');
+      expect(getOrCreateSession).toHaveBeenCalledWith(expect.objectContaining({ messageOnlyFileIds: ['file-9'] }));
+    });
+
+    it('accepts a workbench over the public 100-file cap and uses it for the invoke body and the lookup', async () => {
+      processQuest.mockResolvedValueOnce(undefined);
+      const fabFileIds = Array.from({ length: 150 }, (_, index) => `fab-${index}`);
+
+      const res = await post({ ...VALID_BODY, fab_file_ids: ['ignored'], composer: { fabFileIds } });
+      await res.text();
+
+      expect(res.status).toBe(200);
+      expect((invoke.fn.mock.calls[0][0] as InvokeArgs).body.fabFileIds).toEqual(fabFileIds);
+      expect(getOrCreateSession).toHaveBeenCalledWith(expect.objectContaining({ fabFileIds }));
+    });
+
+    it('still caps the public fab_file_ids at 100', async () => {
+      const res = await post({
+        ...VALID_BODY,
+        fab_file_ids: Array.from({ length: 101 }, (_, index) => `fab-${index}`),
+      });
+
+      expect(res.status).toBe(422);
+    });
+
+    it('keeps the request model and top-level params over the composer params', async () => {
+      processQuest.mockResolvedValueOnce(undefined);
+
+      const res = await post({
+        ...VALID_BODY,
+        temperature: 1,
+        composer: { params: { temperature: 0.4, model: 'other-model', top_p: 0.5 } },
+      });
+      await res.text();
+
+      const { body } = invoke.fn.mock.calls[0][0] as InvokeArgs;
+      expect(body.params).toEqual({ model: 'claude-opus-4-8', temperature: 1, top_p: 0.5 });
+    });
+
+    it('records the chat attempt for a composer turn only', async () => {
+      processQuest.mockResolvedValue(undefined);
+
+      await (await post(VALID_BODY)).text();
+      expect(recordRequestFeatureAttempt).not.toHaveBeenCalled();
+
+      await (await post({ ...VALID_BODY, composer: {} })).text();
+      expect(recordRequestFeatureAttempt).toHaveBeenCalledWith(expect.objectContaining({ user: USER }), {
+        feature: 'chat',
+        operationId: QUEST_ID,
+        outcomeSource: 'quest',
+      });
+    });
+
+    it('refuses an API key that sends composer options with a JSON 403 before anything runs', async () => {
+      db.findUser.mockResolvedValue({ id: USER.id });
+      resolveContractAuth.mockResolvedValue(apiKeyAuth([ApiKeyScope.AI_CHAT]));
+
+      const res = await post({ ...VALID_BODY, composer: COMPOSER });
+
+      expect(res.status).toBe(403);
+      expect(res.headers.get('content-type')).toContain('application/json');
+      expect(getOrCreateSession).not.toHaveBeenCalled();
+      expect(invoke.fn).not.toHaveBeenCalled();
+    });
+
+    it('answers a malformed composer object with 422 before authenticating', async () => {
+      const res = await post({ ...VALID_BODY, composer: { enableMementos: 'yes' } });
+
+      expect(res.status).toBe(422);
+      expect(resolveContractAuth).not.toHaveBeenCalled();
+    });
+
+    it('still refuses the reserved unlimited mark on the public history_count', async () => {
+      const res = await post({ ...VALID_BODY, history_count: CLIENT_UNLIMITED_HISTORY_VALUE });
+
+      expect(res.status).toBe(422);
+    });
+  });
 
   it('keeps the turn running when the client disconnects', async () => {
     let finish: () => void = () => {};
