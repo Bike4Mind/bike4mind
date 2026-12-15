@@ -695,7 +695,7 @@ function projectFolders(roots: readonly string[]): { git: string[]; claude: stri
     if (stoppedBy !== null && !truncatedScans.has(root)) {
       truncatedScans.add(root);
       console.warn(
-        `SANDBOX: the scan of ${root} for repositories and .claude folders stopped at its ${stoppedBy === 'depth' ? `depth limit (${SCAN_MAX_DEPTH})` : `folder limit (${SCAN_MAX_FOLDERS})`}; ones below it are not protected`
+        `SANDBOX: the scan of ${root} for repositories and .claude folders stopped at its ${stoppedBy === 'depth' ? `depth limit (${SCAN_MAX_DEPTH})` : `folder limit (${SCAN_MAX_FOLDERS})`}; the scan stopped at its limit`
       );
     }
   }
