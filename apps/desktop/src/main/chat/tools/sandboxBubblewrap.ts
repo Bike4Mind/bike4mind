@@ -72,38 +72,49 @@ export function findExecutable(name: string, directories: readonly string[]): st
 
 let probed: { path: string | null } | undefined;
 
-/**
- * The flags a call runs with and a command that needs what any shell command does: a readable and a writable device. A
- * kernel or policy that refuses unprivileged user namespaces installs the program all the same, and one that
- * refuses to hand out device nodes starts it but fails ordinary commands (`head -c 5 /dev/zero`), so the probe
- * runs both rather than just starting it.
- */
-const PROBE_ARGS = [
-  '--die-with-parent',
-  '--ro-bind',
-  '/',
-  '/',
-  '--unshare-pid',
-  '--unshare-ipc',
-  '--unshare-uts',
-  '--unshare-cgroup-try',
-  '--unshare-net',
-  '--dev',
-  '/dev',
-  '--proc',
-  '/proc',
-  '--tmpfs',
-  '/tmp',
+/** What any shell command needs of the device nodes: a readable and a writable one. */
+const PROBE_COMMAND = [
   'bash',
   '-c',
   'head -c 1 /dev/zero >/dev/null && head -c 1 /dev/urandom >/dev/null && : >/dev/null',
 ];
 
-/** bwrap, when it is installed and a call under it can run an ordinary command (see `PROBE_ARGS`). */
+/**
+ * The flags each route runs with: the isolated one (full sandbox) and the host one (protected-paths guard). A kernel
+ * or policy that refuses unprivileged user namespaces installs the program all the same, and one that refuses to hand
+ * out device nodes starts it but fails ordinary commands (`head -c 5 /dev/zero`), so the probe runs a command under each
+ * route rather than just starting bwrap.
+ */
+const PROBE_ROUTES: readonly (readonly string[])[] = [
+  [
+    '--die-with-parent',
+    '--ro-bind',
+    '/',
+    '/',
+    '--unshare-pid',
+    '--unshare-ipc',
+    '--unshare-uts',
+    '--unshare-cgroup-try',
+    '--unshare-net',
+    '--dev',
+    '/dev',
+    '--proc',
+    '/proc',
+    '--tmpfs',
+    '/tmp',
+  ],
+  ['--die-with-parent', '--dev-bind', '/', '/'],
+];
+
+/** bwrap, when it is installed and a command can run under both routes (see `PROBE_ROUTES`). */
 export function bubblewrapPath(): string | null {
   if (probed) return probed.path;
   const path = findExecutable('bwrap', SYSTEM_DIRECTORIES);
-  const usable = path !== null && spawnSync(path, PROBE_ARGS, { stdio: 'ignore', timeout: 5_000 }).status === 0;
+  const usable =
+    path !== null &&
+    PROBE_ROUTES.every(
+      route => spawnSync(path, [...route, ...PROBE_COMMAND], { stdio: 'ignore', timeout: 5_000 }).status === 0
+    );
   probed = { path: usable ? path : null };
   return probed.path;
 }
@@ -187,7 +198,8 @@ function unique(mounts: readonly (Mounted | null)[]): Mounted[] {
  * the base, the private `/tmp`, the writable folders, then the read-only and hidden places, each shallowest first.
  */
 export function bubblewrapArgs(plan: BubblewrapPlan): string[] {
-  const args = ['--die-with-parent', plan.base === 'writable' ? '--bind' : '--ro-bind', '/', '/'];
+  // `--bind` mounts every device node `nodev`, so a command could not open /dev/zero; `--dev-bind` keeps them usable.
+  const args = ['--die-with-parent', plan.base === 'writable' ? '--dev-bind' : '--ro-bind', '/', '/'];
   if (plan.isolated) {
     args.push(
       '--unshare-pid',
