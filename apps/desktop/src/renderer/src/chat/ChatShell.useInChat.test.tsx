@@ -28,8 +28,21 @@ vi.mock('./model3d/modelEngineFrame', async importOriginal => ({
   },
 }));
 vi.mock('./Composer', () => ({
-  Composer: ({ onSend, footer }: { onSend: (text: string) => void; footer: (node: null) => React.ReactNode }) => (
+  Composer: ({
+    onSend,
+    footer,
+    sendError,
+  }: {
+    onSend: (text: string) => void;
+    footer: (node: null) => React.ReactNode;
+    sendError?: string | null;
+  }) => (
     <>
+      {sendError && (
+        <div role="alert" data-testid="chat-send-error">
+          {sendError}
+        </div>
+      )}
       <button data-testid="test-send" onClick={() => onSend('Hello')}>
         Send
       </button>
