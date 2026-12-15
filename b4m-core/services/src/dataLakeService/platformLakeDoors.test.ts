@@ -5,6 +5,13 @@ import { demoteDataLake } from './demoteDataLake';
 import { deleteDataLake } from './deleteDataLake';
 import { authorizeLakeTransfer } from './transferLakeOwnership';
 import { offerLakeOwnership } from './lakeOwnershipOffer';
+import { setLakeVisibility } from './setLakeVisibility';
+import { acceptDataLakePurge } from './acceptDataLakePurge';
+import { unarchiveDataLake } from './unarchiveDataLake';
+import { restoreDeletedDataLake } from './restoreDeletedDataLake';
+import { promoteDataLake } from './promoteDataLake';
+import { updateDataLake } from './updateDataLake';
+import { grantLakeAccess, revokeLakeAccess } from './manageLakeGrant';
 
 const lake = (over: Partial<IDataLakeDocument> = {}): IDataLakeDocument =>
   ({
@@ -82,5 +89,62 @@ describe('transfer doors on a platform lake', () => {
     await expect(authorizeLakeTransfer(admin, org, [...grants], 'newOwner', adapters(org))).rejects.not.toThrow(
       REFUSAL
     );
+  });
+});
+
+const caught = async (run: () => Promise<unknown>) =>
+  run().then(
+    () => null,
+    (e: Error) => e
+  );
+
+describe.each([
+  ['setLakeVisibility', (a: typeof curator, db: never) => setLakeVisibility(a, 'lake1', 'private', db)],
+  ['acceptDataLakePurge', (a: typeof curator, db: never) => acceptDataLakePurge(a, 'lake1', 'claim1', db)],
+  ['unarchiveDataLake', (a: typeof curator, db: never) => unarchiveDataLake(a, 'lake1', db)],
+  ['restoreDeletedDataLake', (a: typeof curator, db: never) => restoreDeletedDataLake(a, 'lake1', db)],
+  ['promoteDataLake', (a: typeof curator, db: never) => promoteDataLake(a, 'lake1', db)],
+  [
+    'updateDataLake gate edit',
+    (a: typeof curator, db: never) => updateDataLake(a, 'lake1', { requiredUserTag: 'vip' }, db),
+  ],
+] as const)('%s on a platform lake', (_name, door) => {
+  const platform = lake({ ownerKind: 'platform' });
+
+  it('refuses a curator who manages it through a grant', async () => {
+    expect((await caught(() => door(curator, adapters(platform))))?.message).toMatch(PERMISSION);
+  });
+
+  it('passes the gate for a platform admin', async () => {
+    expect((await caught(() => door(admin, adapters(platform))))?.message ?? '').not.toMatch(PERMISSION);
+  });
+
+  it('still admits a curator on a personal lake', async () => {
+    expect((await caught(() => door(curator, adapters(lake()))))?.message ?? '').not.toMatch(PERMISSION);
+  });
+});
+
+describe('grant doors on a platform lake', () => {
+  const platform = lake({ ownerKind: 'platform' });
+  const held = [curatorGrant] as never;
+  const input = { principalType: 'user', principalId: 'someone', role: 'reader' } as const;
+
+  it('grantLakeAccess refuses a curator and passes the gate for an admin', async () => {
+    expect((await caught(() => grantLakeAccess(curator, platform, held, input, adapters(platform))))?.message).toMatch(
+      PERMISSION
+    );
+    expect(
+      (await caught(() => grantLakeAccess(admin, platform, held, input, adapters(platform))))?.message ?? ''
+    ).not.toMatch(PERMISSION);
+  });
+
+  it('revokeLakeAccess refuses a curator and passes the gate for an admin', async () => {
+    const revoke = { principalType: 'user', principalId: 'someone' } as const;
+    expect(
+      (await caught(() => revokeLakeAccess(curator, platform, held, revoke, adapters(platform))))?.message
+    ).toMatch(PERMISSION);
+    expect(
+      (await caught(() => revokeLakeAccess(admin, platform, held, revoke, adapters(platform))))?.message ?? ''
+    ).not.toMatch(PERMISSION);
   });
 });

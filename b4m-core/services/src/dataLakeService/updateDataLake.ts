@@ -3,6 +3,7 @@ import { UpdateDataLakeRequestInput, normalizeEntitlementKey } from '@bike4mind/
 import { secureParameters, BadRequestError, NotFoundError } from '@bike4mind/utils';
 import { canManageLake, isEffectiveOwner, type ManageActor } from './manageRule';
 import { loadActiveLakeGrants } from './authorizeLakeManage';
+import { isPlatformLake } from './assertLakeAccess';
 import { gateWriteWidensReadership } from './lakeGateWideningRule';
 import { lakeConfigWriteStamp } from './lakeConfigWriteStamp';
 import { diffLakeConfig } from './diffLakeConfig';
@@ -51,6 +52,15 @@ export const updateDataLake = async (
   const grants = await loadActiveLakeGrants(existing, { db });
   if (!canManageLake(existing, actor, grants)) {
     throw new BadRequestError('You do not have permission to update this data lake');
+  }
+
+  // A platform lake's gates are the platform's to set: a curator manages content, not who may read it.
+  if (
+    isPlatformLake(existing) &&
+    !actor.isAdmin &&
+    (params.requiredUserTag != null || params.requiredEntitlement != null)
+  ) {
+    throw new BadRequestError('You do not have permission to change who can read this data lake');
   }
 
   // Mirror the setLakeVisibility guardrail from the other side so the "public => no gate"

@@ -13,6 +13,7 @@ import {
 import { BadRequestError, NotFoundError, normalizeId } from '@bike4mind/utils';
 import { canManageLake, isEffectiveOwner, type ManageActor } from './manageRule';
 import { loadActiveLakeGrants } from './authorizeLakeManage';
+import { isPlatformLake } from './assertLakeAccess';
 import { findCollidingPrefixLakes } from './tagPrefixCollision';
 import { lakeConfigWriteStamp } from './lakeConfigWriteStamp';
 import { diffLakeConfig } from './diffLakeConfig';
@@ -72,7 +73,7 @@ export const setLakeVisibility = async (
     throw new NotFoundError('Data lake not found');
   }
   const grants = await loadActiveLakeGrants(existing, { db });
-  if (!canManageLake(existing, actor, grants)) {
+  if (!canManageLake(existing, actor, grants) || (isPlatformLake(existing) && !actor.isAdmin)) {
     throw new BadRequestError('You do not have permission to change the visibility of this data lake');
   }
   const exposes = visibility === 'organization' || visibility === 'public';

@@ -56,7 +56,7 @@ describe('authorizeLakeConnectorAccess', () => {
 });
 
 describe('authorizeLakeConnectorAccess - platform lakes', () => {
-  const platformLake = { organizationId: null, createdByUserId: 'u1', ownerKind: 'platform' as const };
+  const platformLake = { organizationId: 'org1', createdByUserId: 'u1', ownerKind: 'platform' as const };
 
   it('refuses everyone as a 404 - the creator and a platform admin included', async () => {
     await expect(authorizeLakeConnectorAccess(member, platformLake)).rejects.toBeInstanceOf(NotFoundError);

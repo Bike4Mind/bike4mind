@@ -10,7 +10,7 @@ import type {
 } from '@bike4mind/common';
 import { BadRequestError, ForbiddenError } from '@bike4mind/utils';
 import { canManageLake, type LakeGrant, type ManageActor } from './manageRule';
-import { assertLakeGrantable } from './assertLakeAccess';
+import { assertLakeGrantable, isPlatformLake } from './assertLakeAccess';
 import { grantChange } from './diffLakeConfig';
 import { lakeConfigWriteStamp } from './lakeConfigWriteStamp';
 import { refuseGrantWrite, refuseOwnerGrantChange } from './lakeGrantWriteRule';
@@ -87,7 +87,7 @@ function assertManageableLake(lake: IDataLakeDocument, actor: ManageActor, grant
   // A hardcoded registry lake has no document to hang a grant row on.
   assertLakeGrantable(lake);
 
-  if (!canManageLake(lake, actor, grants)) {
+  if (!canManageLake(lake, actor, grants) || (isPlatformLake(lake) && !actor.isAdmin)) {
     // Forbidden, not BadRequest: the route access-gates first, so a caller reaching here can already
     // see the lake and nothing is disclosed by saying they may not manage it. Same call the access
     // view's own manage gate makes.
