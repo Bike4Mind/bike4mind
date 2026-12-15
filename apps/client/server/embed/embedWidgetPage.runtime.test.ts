@@ -158,3 +158,90 @@ describe('embed widget runtime (real IIFE in jsdom)', () => {
     expect(document.getElementById('b4m-footer')?.textContent).toBe('');
   });
 });
+
+describe('embed widget runtime - page context from the host page', () => {
+  const HOST = 'https://news.example.com';
+  const CTX = { url: HOST + '/a', title: 'Story A', text: 'Article body A' };
+  let hostWindow: Window;
+
+  function chatBodies(fetchMock: ReturnType<typeof vi.fn>): Array<Record<string, unknown>> {
+    return fetchMock.mock.calls
+      .filter(c => c[0] === '/api/embed/chat')
+      .map(c => JSON.parse((c[1] as { body: string }).body));
+  }
+
+  function setup() {
+    const fetchMock = vi.fn(async (url: string) => {
+      if (url === '/api/embed/session') return { ok: true, status: 200, json: async () => ({ session_token: 'tok' }) };
+      return sseResponse('ok');
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    // jsdom's top window is its own parent; stand in a real second Window as the host.
+    const hostFrame = document.createElement('iframe');
+    document.documentElement.appendChild(hostFrame);
+    hostWindow = hostFrame.contentWindow as Window;
+    Object.defineProperty(window, 'parent', { value: hostWindow, configurable: true });
+    mountWidget({ ...CONFIG, allowedOrigins: [HOST] });
+    return fetchMock;
+  }
+
+  function post(data: unknown, origin = HOST, source: Window = hostWindow): void {
+    window.dispatchEvent(new MessageEvent('message', { data, origin, source }));
+  }
+
+  async function sendAndGetBody(fetchMock: ReturnType<typeof vi.fn>, text: string) {
+    const before = chatBodies(fetchMock).length;
+    type(text);
+    await vi.waitFor(() => expect(chatBodies(fetchMock).length).toBe(before + 1));
+    await vi.waitFor(() => expect((document.getElementById('b4m-input') as HTMLTextAreaElement).disabled).toBe(false));
+    return chatBodies(fetchMock)[before];
+  }
+
+  afterEach(() => {
+    // Drop the own-property override so the prototype getter comes back.
+    delete (window as unknown as { parent?: Window }).parent;
+    document.querySelectorAll('html > iframe').forEach(f => f.remove());
+  });
+
+  it('accepts context from the parent on an allowed origin and sends the latest one in the chat body', async () => {
+    const fetchMock = setup();
+    post({ type: 'b4m:page-context', context: CTX });
+    expect((await sendAndGetBody(fetchMock, 'q1')).pageContext).toEqual(CTX);
+
+    post({ type: 'b4m:page-context', context: { url: HOST + '/b' } });
+    expect((await sendAndGetBody(fetchMock, 'q2')).pageContext).toEqual({ url: HOST + '/b' });
+  });
+
+  it.each([
+    ['a wrong origin', () => post({ type: 'b4m:page-context', context: CTX }, 'https://evil.example')],
+    ['a window that is not the parent', () => post({ type: 'b4m:page-context', context: CTX }, HOST, window)],
+    ['a wrong type', () => post({ type: 'other', context: CTX })],
+    ['a missing url', () => post({ type: 'b4m:page-context', context: { title: 'x' } })],
+    ['a non-string text', () => post({ type: 'b4m:page-context', context: { url: HOST, text: 5 } })],
+    ['a non-object payload', () => post('b4m:page-context')],
+  ])('ignores a message from %s', async (_label, send) => {
+    const fetchMock = setup();
+    send();
+    expect((await sendAndGetBody(fetchMock, 'q')).pageContext).toBeUndefined();
+  });
+
+  it('trims oversized fields to the caps', async () => {
+    const fetchMock = setup();
+    post({
+      type: 'b4m:page-context',
+      context: { url: HOST + '/' + 'u'.repeat(3000), title: 't'.repeat(500), text: 'x'.repeat(25_000) },
+    });
+    const ctx = (await sendAndGetBody(fetchMock, 'q')).pageContext as Record<string, string>;
+    expect(ctx.url).toHaveLength(2048);
+    expect(ctx.title).toHaveLength(300);
+    expect(ctx.text).toHaveLength(20_000);
+  });
+
+  it('keeps history + context under the body cap', async () => {
+    const fetchMock = setup();
+    post({ type: 'b4m:page-context', context: { url: HOST, text: '\u4e2d'.repeat(20_000) } });
+    const body = await sendAndGetBody(fetchMock, '\u4e2d'.repeat(890_000));
+    expect(body.pageContext).toBeDefined();
+    expect(new TextEncoder().encode(JSON.stringify(body)).length).toBeLessThan(1_000_000);
+  });
+});

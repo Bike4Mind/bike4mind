@@ -1,4 +1,10 @@
 import { parseBrandingColor } from '@bike4mind/common';
+import {
+  EMBED_PAGE_CONTEXT_MAX_CHARS,
+  EMBED_PAGE_CONTEXT_MESSAGE_TYPE,
+  EMBED_PAGE_CONTEXT_TITLE_MAX,
+  EMBED_PAGE_CONTEXT_URL_MAX,
+} from '@client/app/utils/embedSnippet';
 import { EMBED_SSE_PARSER_SRC } from './embedSseParser';
 
 /**
@@ -32,6 +38,8 @@ export interface EmbedWidgetConfig {
    * script has no color-shaped injection surface.
    */
   primaryColor?: string;
+  /** The key's filtered allowedOrigins; only these may post page context into the frame. */
+  allowedOrigins?: string[];
 }
 
 /**
@@ -96,6 +104,7 @@ export const EMBED_WIDGET_JS = `(function () {
   var history = [];
   var sessionToken = null;
   var busy = false;
+  var pageContext = null;
 
   var HISTORY_MAX_TURNS = 40;
   var HISTORY_MAX_BYTES = 900000;
@@ -182,17 +191,19 @@ export const EMBED_WIDGET_JS = `(function () {
   // The server resends nothing (stateless), so the full history goes up each
   // turn; keep it bounded under the route's 1mb body cap with headroom.
   function trimHistory() {
+    // The page context rides the same body, so it comes out of the history budget.
+    var maxBytes = HISTORY_MAX_BYTES - (pageContext ? byteLen(JSON.stringify(pageContext)) : 0);
     while (history.length > HISTORY_MAX_TURNS) history.shift();
-    while (history.length > 1 && byteLen(JSON.stringify(history)) > HISTORY_MAX_BYTES) history.shift();
+    while (history.length > 1 && byteLen(JSON.stringify(history)) > maxBytes) history.shift();
     // A single turn that alone exceeds the cap can't be trimmed away by
     // shifting; hard-truncate its content (by bytes) so the request still fits
     // rather than failing as a generic 413.
-    if (history.length === 1 && byteLen(JSON.stringify(history)) > HISTORY_MAX_BYTES) {
+    if (history.length === 1 && byteLen(JSON.stringify(history)) > maxBytes) {
       var only = history[0];
       var enc = new TextEncoder();
       var dec = new TextDecoder();
       // Leave headroom for the JSON envelope around the content string.
-      var budget = HISTORY_MAX_BYTES - 200;
+      var budget = maxBytes - 200;
       var bytes = enc.encode(only.content).slice(0, budget);
       // stream:false drops a trailing partial multibyte char instead of U+FFFD.
       only.content = dec.decode(bytes);
@@ -212,6 +223,7 @@ export const EMBED_WIDGET_JS = `(function () {
     return ensure.then(function () {
       var body = { messages: history };
       if (cfg.agentId) body.agentId = cfg.agentId;
+      if (pageContext) body.pageContext = pageContext;
       return fetch(cfg.chatPath, {
         method: 'POST',
         headers: {
@@ -320,6 +332,23 @@ export const EMBED_WIDGET_JS = `(function () {
     }
   });
   inputEl.focus();
+
+  // Page context from the host (see the loader in pages/api/embed/widget.ts).
+  // Only the direct parent on an allow-listed origin is heard; anything else is
+  // dropped silently. The chat route re-checks the URL against the same origins.
+  window.addEventListener('message', function (e) {
+    if (window.parent === window || e.source !== window.parent) return;
+    if (!Array.isArray(cfg.allowedOrigins) || cfg.allowedOrigins.indexOf(e.origin) === -1) return;
+    var d = e.data;
+    if (!d || typeof d !== 'object' || d.type !== '${EMBED_PAGE_CONTEXT_MESSAGE_TYPE}') return;
+    var c = d.context;
+    if (!c || typeof c !== 'object' || typeof c.url !== 'string' || !c.url) return;
+    if (c.title !== undefined && typeof c.title !== 'string') return;
+    if (c.text !== undefined && typeof c.text !== 'string') return;
+    pageContext = { url: c.url.slice(0, ${EMBED_PAGE_CONTEXT_URL_MAX}) };
+    if (c.title) pageContext.title = c.title.slice(0, ${EMBED_PAGE_CONTEXT_TITLE_MAX});
+    if (c.text) pageContext.text = c.text.slice(0, ${EMBED_PAGE_CONTEXT_MAX_CHARS});
+  });
 })();`;
 
 export function renderEmbedWidgetHtml(config: EmbedWidgetConfig): string {

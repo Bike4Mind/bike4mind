@@ -257,6 +257,17 @@ describe('GET /api/embed/serve - public widget page', () => {
     expect(fa).toBe("frame-ancestors 'self' https://ok.example");
   });
 
+  it('hands the widget page the same filtered origins that gate page-context messages', async () => {
+    mockVerifyEmbedApiKey.mockResolvedValue({
+      ...VALID_INFO,
+      allowedOrigins: ['https://ok.example', 'not-a-valid-origin', 'http://insecure.example'],
+    });
+    const res = await run({ k: 'b4m_live_mixed' });
+    const body: string = res._getData();
+    const cfg = JSON.parse(body.slice(body.indexOf('__B4M_EMBED__ = ') + 16, body.indexOf(';</script>')));
+    expect(cfg.allowedOrigins).toEqual(['https://ok.example']);
+  });
+
   it('never reflects the key into the page body', async () => {
     const res = await run({ k: 'b4m_live_secret_sauce' });
     const body = res._getData();

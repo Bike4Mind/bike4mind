@@ -149,6 +149,7 @@ const handler = baseApi({ auth: false })
     return res.status(200).send(
       renderEmbedWidgetHtml({
         embedKey: k,
+        allowedOrigins: origins,
         agentId: info.agentId,
         displayName,
         primaryColor,
