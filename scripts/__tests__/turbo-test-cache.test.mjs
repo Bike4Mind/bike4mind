@@ -572,8 +572,22 @@ describe('ci.yml test-shards turbo commands', () => {
     for (const save of saves) {
       const gate = save.match(/if: \$\{\{.*steps\.([\w-]+)\.outcome == 'success'/)?.[1];
       expect(gate, save.split('\n')[0]).toBeDefined();
+      expect(save.match(/\n\s+if: .*/)?.[0], save.split('\n')[0]).not.toContain('||');
       const gateStep = steps.find(step => new RegExp(`\\n\\s+id: ${gate}\\n`).test(step));
       expect(gateStep, gate).toMatch(/if: \$\{\{[^\n]*github\.event_name == 'push'/);
+      expect(gateStep.match(/\n\s+if: .*/)?.[0], gate).not.toContain('||');
     }
+  });
+
+  // A silent drift in any of these turns the core-build cache into a permanent miss.
+  it('keeps the core-build cache restore, build and save on one directory and key prefix', () => {
+    const build = ci.match(/run: pnpm turbo:core:build .*/)?.[0] ?? '';
+    expect(build).toContain('--cache-dir=.turbo/core-cache');
+    expect(build).toContain('--summarize');
+    expect(ci).toContain('node scripts/turbo-test-cache.mjs prune .turbo/runs .turbo/core-cache');
+    const keys = ci.split('\n').filter(line => line.includes('turbo-core-build-v1-${{ runner.os }}-'));
+    expect(keys, 'restore key, restore-keys prefix and save key').toHaveLength(3);
+    const paths = ci.split('\n').filter(line => line.includes('path: .turbo/core-cache'));
+    expect(paths, 'restore and save path').toHaveLength(2);
   });
 });
