@@ -594,6 +594,14 @@ describe('MessageContent report action - persistent affordance (#1869)', () => {
 
       expect(document.querySelector('.action-buttons-mobile')).not.toBeNull();
       expect(screen.getByTestId('bug-report-modal-mock-draft')).toHaveValue('wrong answer');
+
+      Object.defineProperty(window, 'innerWidth', { value: desktopWidth, configurable: true, writable: true });
+      act(() => {
+        window.dispatchEvent(new Event('resize'));
+      });
+
+      expect(document.querySelector('.action-buttons-web')).not.toBeNull();
+      expect(screen.getByTestId('bug-report-modal-mock-draft')).toHaveValue('wrong answer');
     } finally {
       Object.defineProperty(window, 'innerWidth', { value: desktopWidth, configurable: true, writable: true });
     }
