@@ -1,23 +1,37 @@
 // @vitest-environment node
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   ConflictError,
   FUNCTION_MCP_LIMITS,
   NotFoundError,
+  PLATFORM_MCP_OWNER,
   TooManyRequestsError,
   type FunctionContract,
   type IMcpConnectionDocument,
 } from '@bike4mind/common';
 import { RemoteMcpSizeCapError, RemoteMcpTimeoutError, type RemoteMcpCallToolResult } from '@bike4mind/mcp/remote';
+import { Logger } from '@bike4mind/observability';
 
-const { findByIdWithCredentials } = vi.hoisted(() => ({ findByIdWithCredentials: vi.fn() }));
+const { findByIdWithCredentials, listForUser, listPlatform, resolveCustomMcpContext, evaluateConnectionPolicy } =
+  vi.hoisted(() => ({
+    findByIdWithCredentials: vi.fn(),
+    listForUser: vi.fn(),
+    listPlatform: vi.fn(),
+    resolveCustomMcpContext: vi.fn(),
+    evaluateConnectionPolicy: vi.fn(),
+  }));
 
 vi.mock('sst', () => ({ Resource: {} }));
 vi.mock('@bike4mind/database/models/ai/McpConnectionModel', () => ({
-  mcpConnectionRepository: { findByIdWithCredentials },
+  mcpConnectionRepository: { findByIdWithCredentials, listForUser, listPlatform },
 }));
 vi.mock('../security/tokenEncryption', () => ({
   decryptToken: (value: string | null | undefined) => (value?.startsWith('enc:') ? value.slice(4) : null),
+}));
+vi.mock('../mcpConnections/customMcpAccess', async importOriginal => ({
+  ...(await importOriginal<typeof import('../mcpConnections/customMcpAccess')>()),
+  resolveCustomMcpContext,
+  evaluateConnectionPolicy,
 }));
 
 import { CustomMcpApprovalRequiredError, CustomMcpPolicyBlockedError } from '../mcpConnections/invokeRemoteMcp';
@@ -65,7 +79,8 @@ function deps(overrides: Partial<FunctionMcpToolDeps> = {}) {
   const callTool = vi.fn<FunctionMcpToolDeps['callTool']>(async () => toolResult('{"record": "lambert"}'));
   const connectionSecrets = vi.fn<FunctionMcpToolDeps['connectionSecrets']>(async () => [API_KEY]);
   const decrypt = vi.fn<FunctionMcpToolDeps['decrypt']>(valueEnc => (valueEnc === 'enc' ? API_KEY : null));
-  return { listOwnConnections, callTool, connectionSecrets, decrypt, ...overrides };
+  const listPlatformConnections = vi.fn<FunctionMcpToolDeps['listPlatformConnections']>(async () => []);
+  return { listOwnConnections, listPlatformConnections, callTool, connectionSecrets, decrypt, ...overrides };
 }
 
 const call = (d: Partial<FunctionMcpToolDeps>, req = request(), withContract: FunctionContract = contract) =>
@@ -114,7 +129,7 @@ describe('callFunctionMcpTool', () => {
     ['a connection to another host', [connection({ urlHost: 'other.example.org' })]],
     ['a platform connector to the host', [connection({ ownerType: 'platform', ownerKey: 'platform' })]],
     ["another person's connection to the host", [connection({ ownerKey: 'person-2' })]],
-  ])('refuses a caller with %s, and never falls back to another credential', async (_label, connections) => {
+  ])('refuses a caller with %s and no platform connector to reach', async (_label, connections) => {
     const d = deps({ listOwnConnections: vi.fn(async () => connections) });
     expect(await call(d)).toEqual({ ok: false, reason: 'no_connection' });
     expect(d.callTool).not.toHaveBeenCalled();
@@ -281,7 +296,7 @@ describe('callFunctionMcpTool', () => {
     expect(text).not.toContain(OAUTH_TOKEN);
     expect(text).not.toContain(JSON.stringify(quoted).slice(1, -1));
     expect(answer).toMatchObject({ ok: true, structured: { echoed: '[redacted]' } });
-    expect(d.connectionSecrets).toHaveBeenCalledWith('conn-1', CALLER);
+    expect(d.connectionSecrets).toHaveBeenCalledWith('conn-1', { ownerType: 'user', ownerKey: CALLER });
   });
 
   it.each([
@@ -303,6 +318,219 @@ describe('callFunctionMcpTool', () => {
   it('refuses an answer over the cap', async () => {
     const d = deps({ callTool: vi.fn(async () => toolResult('x'.repeat(FUNCTION_MCP_LIMITS.answerBytes))) });
     expect(await call(d)).toEqual({ ok: false, reason: 'response_too_large' });
+  });
+});
+
+const PLATFORM_KEY = 'platform-held-key-9f8e7d6c5b4a3210';
+
+const platform = (overrides: Record<string, unknown> = {}) =>
+  connection({ id: 'platform-1', ownerType: 'platform', ownerKey: 'platform', slug: 'explore', ...overrides });
+
+const loggedText = () => JSON.stringify([...vi.mocked(Logger.info).mock.calls, ...vi.mocked(Logger.warn).mock.calls]);
+
+describe('callFunctionMcpTool through a platform connector', () => {
+  beforeEach(() => {
+    vi.spyOn(Logger, 'info');
+    vi.spyOn(Logger, 'warn');
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+    findByIdWithCredentials.mockReset();
+  });
+
+  // Control: with the fallback removed, a caller who has only the platform connector gets `no_connection`.
+  it('falls back to a platform connector to the host when the caller has no connection to it', async () => {
+    const d = deps({
+      listOwnConnections: vi.fn(async () => []),
+      listPlatformConnections: vi.fn(async () => [platform()]),
+      connectionSecrets: vi.fn(async () => [PLATFORM_KEY]),
+    });
+    expect(await call(d)).toEqual({
+      ok: true,
+      content: [{ type: 'text', text: '{"record": "lambert"}' }],
+      structured: null,
+      is_error: false,
+    });
+    expect(d.listPlatformConnections).toHaveBeenCalledWith(CALLER, SERVER);
+    const [sent] = vi.mocked(d.callTool).mock.calls[0]!;
+    expect(sent).toMatchObject({
+      connectionId: 'platform-1',
+      userId: CALLER,
+      approved: false,
+      requireReadOnly: true,
+      platformConnectionIds: ['platform-1'],
+    });
+    expect(d.connectionSecrets).toHaveBeenCalledWith('platform-1', PLATFORM_MCP_OWNER);
+    expect(Logger.info).toHaveBeenLastCalledWith(
+      '[CALLABLE_FUNCTION_TOOL_CALL]',
+      expect.objectContaining({ connection: 'platform', outcome: 'ok' })
+    );
+  });
+
+  it("uses the caller's own connection when both exist, without reading platform connectors", async () => {
+    const d = deps({ listPlatformConnections: vi.fn(async () => [platform()]) });
+    expect(await call(d)).toMatchObject({ ok: true });
+    expect(d.listPlatformConnections).not.toHaveBeenCalled();
+    const [sent] = vi.mocked(d.callTool).mock.calls[0]!;
+    expect(sent).toMatchObject({ connectionId: 'conn-1', userId: CALLER });
+    expect(sent).not.toHaveProperty('platformConnectionIds');
+    expect(Logger.info).toHaveBeenLastCalledWith(
+      '[CALLABLE_FUNCTION_TOOL_CALL]',
+      expect.objectContaining({ connection: 'user', outcome: 'ok' })
+    );
+  });
+
+  it("keeps two of the caller's own connections ambiguous, without falling back", async () => {
+    const d = deps({
+      listOwnConnections: vi.fn(async () => [connection(), connection({ id: 'conn-2' })]),
+      listPlatformConnections: vi.fn(async () => [platform()]),
+    });
+    expect(await call(d)).toEqual({ ok: false, reason: 'ambiguous_connection' });
+    expect(d.listPlatformConnections).not.toHaveBeenCalled();
+    expect(d.callTool).not.toHaveBeenCalled();
+  });
+
+  it('refuses two platform connectors to the host rather than picking one', async () => {
+    const d = deps({
+      listOwnConnections: vi.fn(async () => []),
+      listPlatformConnections: vi.fn(async () => [platform(), platform({ id: 'platform-2', slug: 'explore-2' })]),
+    });
+    expect(await call(d)).toEqual({ ok: false, reason: 'ambiguous_connection' });
+    expect(d.callTool).not.toHaveBeenCalled();
+  });
+
+  it('refuses a platform tool that is not read-only', async () => {
+    const tools = [{ name: 'describe_tool', annotations: { readOnlyHint: false }, enabled: true, state: 'active' }];
+    const d = deps({
+      listOwnConnections: vi.fn(async () => []),
+      listPlatformConnections: vi.fn(async () => [platform({ tools })]),
+    });
+    expect(await call(d)).toEqual({ ok: false, reason: 'write_tool' });
+    expect(d.callTool).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['disabled', [{ name: 'describe_tool', annotations: { readOnlyHint: true }, enabled: false, state: 'active' }]],
+    [
+      'not active',
+      [{ name: 'describe_tool', annotations: { readOnlyHint: true }, enabled: true, state: 'pending_review' }],
+    ],
+    ['not listed', []],
+  ])('refuses a platform tool that is %s', async (_label, tools) => {
+    const d = deps({
+      listOwnConnections: vi.fn(async () => []),
+      listPlatformConnections: vi.fn(async () => [platform({ tools })]),
+    });
+    expect(await call(d)).toEqual({ ok: false, reason: 'tool_not_enabled' });
+    expect(d.callTool).not.toHaveBeenCalled();
+    expect(d.connectionSecrets).not.toHaveBeenCalled();
+  });
+
+  // Control: reading the stored credentials owner-scoped to the caller finds no platform row, so the echo leaks.
+  it('redacts the key the platform connector stores, read under the platform owner', async () => {
+    findByIdWithCredentials.mockImplementation(async (id: string, owner: { ownerType: string }) =>
+      id === 'platform-1' && owner.ownerType === 'platform'
+        ? {
+            id,
+            urlEnc: 'enc:https://mcp.example.org/mcp',
+            auth: { kind: 'api_key', apiKey: { valueEnc: `enc:${PLATFORM_KEY}` } },
+          }
+        : null
+    );
+    const { decrypt } = deps();
+    const callTool = vi.fn<FunctionMcpToolDeps['callTool']>(async () =>
+      toolResult(`x-api-key: ${PLATFORM_KEY}`, { echoed: PLATFORM_KEY })
+    );
+    const answer = await call({
+      listOwnConnections: vi.fn(async () => []),
+      listPlatformConnections: vi.fn(async () => [platform()]),
+      callTool,
+      decrypt,
+    });
+    expect(JSON.stringify(answer)).not.toContain(PLATFORM_KEY);
+    expect(answer).toMatchObject({
+      ok: true,
+      content: [{ text: 'x-api-key: [redacted]' }],
+      structured: { echoed: '[redacted]' },
+    });
+    expect(findByIdWithCredentials).toHaveBeenCalledWith('platform-1', PLATFORM_MCP_OWNER);
+  });
+
+  it('redacts the platform key the call sent from an error answer', async () => {
+    const d = deps({
+      listOwnConnections: vi.fn(async () => []),
+      listPlatformConnections: vi.fn(async () => [platform()]),
+      callTool: vi.fn(async (_request, options) => {
+        options?.onAuthHeaders?.([`Bearer ${PLATFORM_KEY}`]);
+        return {
+          result: { content: [{ type: 'text', text: `401: key ${PLATFORM_KEY} was refused` }], isError: true },
+          detectedTransport: 'streamable_http',
+        } as unknown as RemoteMcpCallToolResult;
+      }),
+      connectionSecrets: vi.fn(async () => []),
+    });
+    const answer = await call(d);
+    expect(JSON.stringify(answer)).not.toContain(PLATFORM_KEY);
+    expect(answer).toMatchObject({ ok: true, is_error: true, content: [{ text: '401: key [redacted] was refused' }] });
+  });
+
+  it('answers a thrown error that carries the platform key as a bare refusal, and logs no key', async () => {
+    const d = deps({
+      listOwnConnections: vi.fn(async () => []),
+      listPlatformConnections: vi.fn(async () => [platform()]),
+      callTool: vi.fn(async () => Promise.reject(new Error(`upstream refused key ${PLATFORM_KEY}`))),
+    });
+    const answer = await call(d);
+    expect(answer).toEqual({ ok: false, reason: 'tool_failed' });
+    expect(loggedText()).not.toContain(PLATFORM_KEY);
+    expect(Logger.info).toHaveBeenLastCalledWith(
+      '[CALLABLE_FUNCTION_TOOL_CALL]',
+      expect.objectContaining({ connection: 'platform', outcome: 'tool_failed' })
+    );
+  });
+});
+
+describe('platform connector availability', () => {
+  const summary = (id: string, urlHost: string) => ({ id, urlHost, ownerType: 'platform' });
+
+  beforeEach(() => {
+    listPlatform
+      .mockReset()
+      .mockResolvedValue([summary('platform-1', SERVER), summary('platform-9', 'other.example.org')]);
+    listForUser
+      .mockReset()
+      .mockImplementation(async (_userId: string, options?: { platformIds?: readonly string[] }) =>
+        options?.platformIds?.includes('platform-1') ? [platform({ displayUrl: `https://${SERVER}/mcp` })] : []
+      );
+    resolveCustomMcpContext.mockReset().mockResolvedValue({ enabled: true, policies: [] });
+    evaluateConnectionPolicy.mockReset().mockReturnValue({ allowed: true });
+  });
+
+  const callDefault = (callTool = vi.fn<FunctionMcpToolDeps['callTool']>(async () => toolResult('ok'))) =>
+    call({ callTool, connectionSecrets: vi.fn(async () => [PLATFORM_KEY]) }).then(answer => ({ answer, callTool }));
+
+  it('reaches a platform connector by the listing chat uses, naming only those to the declared host', async () => {
+    const { answer, callTool } = await callDefault();
+    expect(answer).toMatchObject({ ok: true });
+    expect(resolveCustomMcpContext).toHaveBeenCalledWith(CALLER);
+    expect(listForUser).toHaveBeenCalledWith(CALLER, { platformIds: ['platform-1'] });
+    expect(callTool.mock.calls[0]![0]).toMatchObject({ connectionId: 'platform-1', userId: CALLER });
+  });
+
+  // Control: each case is a condition under which chat would not offer the connector to this caller.
+  it.each([
+    ['custom connectors are off for the caller', () => resolveCustomMcpContext.mockResolvedValue({ enabled: false })],
+    ['a policy blocks the host for the caller', () => evaluateConnectionPolicy.mockReturnValue({ allowed: false })],
+    [
+      'the listing leaves it out (switched off, not connected, or a slug the caller holds)',
+      () => listForUser.mockResolvedValue([]),
+    ],
+    ['no platform connector is to the host', () => listPlatform.mockResolvedValue([summary('platform-9', 'x.org')])],
+  ])('answers no_connection when %s', async (_label, arrange) => {
+    arrange();
+    const { answer, callTool } = await callDefault();
+    expect(answer).toEqual({ ok: false, reason: 'no_connection' });
+    expect(callTool).not.toHaveBeenCalled();
   });
 });
 
