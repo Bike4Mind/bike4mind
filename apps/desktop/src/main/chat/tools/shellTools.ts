@@ -87,6 +87,7 @@ import {
   UNSANDBOXED_PROPERTIES,
   UNSANDBOXED_REASON_INPUT,
   withTilde,
+  type GitRemoteUrls,
 } from './sandboxRouting';
 import { installDecision, installLaunch } from './sandboxInstalls';
 import { watchDenials, type DenialWatch } from './sandboxDenials';
@@ -101,6 +102,7 @@ import {
   type SandboxNetworkAccess,
   type SandboxNetworkReport,
 } from './sandboxNetwork';
+import { gitRemoteUrlsFor } from './sandboxRemotes';
 import { shownPath, wslLocation } from '../../wsl/wslPath';
 import {
   MAX_TOOL_OUTPUT_CHARS,
@@ -764,7 +766,12 @@ export async function shellApproval(
     nesting !== null ? 'nesting' : needsNetwork ? (signingRisk ? 'signing' : 'network') : undefined;
   // Design 4.6 step 5. Changes no decision: approval below treats the call as routed outside, which is where it runs
   // whenever the proxy route is off, unavailable or fails.
-  const networkProxyable = needsNetwork && !signingRisk && nesting === null && networkNeed(scan) === 'proxyable';
+  const remoteConfig =
+    needsNetwork && !signingRisk && nesting === null && scan.commands.some(entry => entry.gitFolder !== undefined)
+      ? await remoteUrlsForCall(scan, context)
+      : undefined;
+  const networkProxyable =
+    needsNetwork && !signingRisk && nesting === null && networkNeed(scan, remoteConfig) === 'proxyable';
   const planned = {
     offered,
     guardable,
@@ -847,14 +854,16 @@ export async function shellApproval(
     : null;
   const githubLogin =
     routable &&
-    githubLoginUse(scan) !== 'none' &&
+    githubLoginUse(scan, remoteConfig) !== 'none' &&
     githubLoginAllowed(scan, command) &&
     // No login for a call that runs code this session set up, nor for one that could not be checked.
     !sessionHooks &&
     !sessionCode &&
-    proxyDeferral(scan, context.roots, { github: true, installs }) === null &&
+    proxyDeferral(scan, context.roots, { github: true, installs }, undefined, undefined, remoteConfig) === null &&
     (await context.sandboxNetwork?.githubCredentials?.(context.roots).catch(() => false)) === true;
-  const proxyDeferred = proxyCandidate ? proxyDeferral(scan, context.roots, { github: githubLogin, installs }) : null;
+  const proxyDeferred = proxyCandidate
+    ? proxyDeferral(scan, context.roots, { github: githubLogin, installs }, undefined, undefined, remoteConfig)
+    : null;
   const proxied = routable && proxyDeferred === null;
   if (proxied) {
     rememberProxyRoute(planKey, {
@@ -1758,4 +1767,13 @@ export async function mainCheckoutOf(directory: string): Promise<string | null> 
     realpathNearest(join(directory, '.git')),
   ]);
   return named === own ? dirname(commonDirectory) : null;
+}
+
+/**
+ * The URLs git will use for the remotes a call's git parts name (design 4.5); undefined when the allowlist cannot be
+ * read, so those parts keep their route.
+ */
+async function remoteUrlsForCall(scan: ShellScan, context: ToolContext): Promise<GitRemoteUrls | undefined> {
+  const allowed = await context.sandboxNetwork?.allowedHosts?.(context.projectDirectory ?? context.roots[0] ?? '');
+  return allowed ? gitRemoteUrlsFor(scan, allowed) : undefined;
 }

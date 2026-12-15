@@ -123,6 +123,11 @@ export interface ShellCommand {
    * sets turns it on. Auto and Full require fresh consent (shellTools.ts `signingRisk`).
    */
   gitSigningRisk?: true;
+  /**
+   * For a plain `git` part: the folder it runs in after the script's directory changes and any `-C`. Absent when the
+   * scan cannot place it (a lost directory change, `--git-dir`, a variable) or the part has a wrapper or assignment.
+   */
+  gitFolder?: string;
   /** This part deletes recursively or forcefully (`rm -r`/`-f`, `find -delete`, `find -exec rm {}`). */
   deletes?: true;
   /** For a deleting part: the paths it names and the folder it runs in, so a delete is placed on its own. */
@@ -566,6 +571,12 @@ const BRANCHES = new Set([
 
 /** Nodes whose body can run more than once, or later than where the scan reads it. */
 const REPEATS = new Set(['while_statement', 'for_statement', 'c_style_for_statement', 'function_definition']);
+
+/** Whether `node` sits in a repeated body, where a folder change from one pass moves the next pass's git. */
+function insideRepeat(node: Node): boolean {
+  for (let at = node.parent; at; at = at.parent) if (REPEATS.has(at.type)) return true;
+  return false;
+}
 
 const HARMLESS_REDIRECT_TARGETS = new Set(['/dev/null', '/dev/stdin', '/dev/stdout', '/dev/stderr', '/dev/tty']);
 
@@ -10085,6 +10096,15 @@ export async function scanShell(
           ? { opaqueRead: true as const }
           : {}),
         ...(trailing ? { unread: true as const } : {}),
+        ...(() => {
+          // A backgrounded cd already moved `state.cwd`, but the shell runs this part in the folder it started in; a
+          // repeated body may change folder after this part, which the next pass then runs in.
+          if (name !== 'git' || wrapperWords.length > 0 || assignments.length > 0 || backgrounded || insideRepeat(node))
+            return {};
+          const calls = gitCalls(wrappedRest, scope());
+          const folder = calls.length === 1 ? gitFolder(calls[0] as GitWord[]) : null;
+          return folder === null ? {} : { gitFolder: folder };
+        })(),
       };
       commands.push(entry);
       if (runsOpaqueScript(name, wrappedRest)) actingScripts.add(entry);
