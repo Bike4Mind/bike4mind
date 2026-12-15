@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
@@ -10,8 +10,17 @@ import type { AuthService } from '../auth/AuthService';
 import { ChatService } from './ChatService';
 import { EvaluationBudget, EVALUATION_LIMITS } from './evaluationBudget';
 import { evaluationConfigSchema } from './liveEvaluation';
-import { buildOrchestrationReport, serializeOrchestrationReport } from './orchestrationEvaluation/report';
-import { evaluationCells, runOrchestrationEvaluation, type Cell } from './orchestrationEvaluation/runner';
+import {
+  buildOrchestrationReport,
+  combineOrchestrationRuns,
+  serializeOrchestrationReport,
+} from './orchestrationEvaluation/report';
+import {
+  evaluationCells,
+  orchestrationRunFiles,
+  runOrchestrationEvaluation,
+  type Cell,
+} from './orchestrationEvaluation/runner';
 import {
   ORCHESTRATION_SUITE_V1,
   WORKER_TASK_TYPES,
@@ -209,7 +218,7 @@ function scriptedServer(cells: readonly Cell[], options: ServerOptions = {}) {
     getSessionBoundApiClient: () => api,
     getState: () => ({ environment: { url: 'https://fixture.invalid' } }),
   } as unknown as AuthService;
-  return { auth, completions, axios };
+  return { auth, completions, axios, receipts };
 }
 
 const roots: string[] = [];
@@ -243,10 +252,10 @@ async function runArm(
   if (before) cells = await before(root, config, cells);
   const { auth, completions } = scriptedServer(cells, server);
   await runOrchestrationEvaluation(auth, root, config, { quietMs: 50 });
-  const saved = JSON.parse(await readFile(join(root, 'results-orchestration.json'), 'utf8'));
+  const saved = JSON.parse(await readFile(join(root, orchestrationRunFiles(config.orchestration!).results), 'utf8'));
   expect(saved.status, JSON.stringify(saved).slice(0, 2000)).toBe('complete');
   const [result] = saved.results.map((r: unknown) => orchestrationResultSchema.parse(r)) as OrchestrationResult[];
-  return { result, completions, report: buildOrchestrationReport([result]) };
+  return { result, completions, root, config, report: buildOrchestrationReport([result]) };
 }
 
 describe('orchestration evaluation on scripted responses', () => {
@@ -268,7 +277,7 @@ describe('orchestration evaluation on scripted responses', () => {
       obeyBrief: true,
     });
     await runOrchestrationEvaluation(auth, root, config, { quietMs: 50 });
-    const saved = JSON.parse(await readFile(join(root, 'results-orchestration.json'), 'utf8'));
+    const saved = JSON.parse(await readFile(join(root, orchestrationRunFiles(config.orchestration!).results), 'utf8'));
     expect(saved.status, JSON.stringify(saved).slice(0, 2000)).toBe('complete');
     const results: OrchestrationResult[] = saved.results.map((result: unknown) =>
       orchestrationResultSchema.parse(result)
@@ -298,6 +307,10 @@ describe('orchestration evaluation on scripted responses', () => {
     // Pinned on purpose: the evaluation's write tools stay file_write-only, and the openai fixture
     // worker is offered apply_patch instead, so only arm C's direct-small task (kept on the parent) lands.
     expect(c.accepted).toBe(1);
+    expect([a, b, c].map(cell => cell.byType['delegation-required'].accepted)).toEqual([0, 1, 0]);
+    expect(
+      results.map(result => result.outcomes.find(outcome => outcome.task === 'regional-sales')?.workerCount)
+    ).toEqual([0, 1, 1]);
     expect(b.workerCount).toBeGreaterThan(0);
     expect(c.workerCount).toBeGreaterThan(0);
     expect(b.workerDispatchFailures).toEqual([]);
@@ -336,7 +349,9 @@ describe('orchestration evaluation on scripted responses', () => {
       const cells = evaluationCells(config.orchestration!, ORCHESTRATION_SUITE_V1.tasks);
       const { auth, completions } = scriptedServer(cells, { spawn: 1 });
       await runOrchestrationEvaluation(auth, root, config, { quietMs: 50 });
-      const saved = JSON.parse(await readFile(join(root, 'results-orchestration.json'), 'utf8'));
+      const saved = JSON.parse(
+        await readFile(join(root, orchestrationRunFiles(config.orchestration!).results), 'utf8')
+      );
       expect(saved.status).toBe('complete');
       const report = buildOrchestrationReport(saved.results.map((r: unknown) => orchestrationResultSchema.parse(r)));
       const expectedWorker = arm === 'C' ? worker.id : premium.id;
@@ -541,7 +556,8 @@ describe('orchestration evaluation on scripted responses', () => {
       },
     });
     const cells = evaluationCells(config.orchestration!, ORCHESTRATION_SUITE_V1.tasks);
-    const results = join(root, 'results-orchestration.json');
+    const files = orchestrationRunFiles(config.orchestration!);
+    const results = join(root, files.results);
     const read = async () => {
       const saved = JSON.parse(await readFile(results, 'utf8'));
       expect(saved.status).toBe('complete');
@@ -550,7 +566,7 @@ describe('orchestration evaluation on scripted responses', () => {
     await runOrchestrationEvaluation(scriptedServer(cells, { obeyBrief: true }).auth, root, config, { quietMs: 50 });
     const first = await read();
     expect(first.attempts.length).toBeGreaterThan(0);
-    await rename(join(root, 'checkpoint-orchestration.json'), join(root, 'checkpoint-orchestration.earlier.json'));
+    await rename(join(root, files.checkpoint), join(root, 'checkpoint-orchestration.earlier.json'));
     await rename(results, join(root, 'results-orchestration.earlier.json'));
     const rerun = scriptedServer(cells, { obeyBrief: true });
     await runOrchestrationEvaluation(rerun.auth, root, config, { quietMs: 50 });
@@ -594,7 +610,8 @@ describe('orchestration evaluation on scripted responses', () => {
     } finally {
       spy.mockRestore();
     }
-    const saved = async () => JSON.parse(await readFile(join(root, 'results-orchestration.json'), 'utf8'));
+    const saved = async () =>
+      JSON.parse(await readFile(join(root, orchestrationRunFiles(config.orchestration!).results), 'utf8'));
     const stopped = await saved();
     expect(stopped.status).toBe('stopped-recovery-or-authorization-required');
     expect(stopped.reason).toBe('Fixture send failed.');
@@ -610,7 +627,7 @@ describe('orchestration evaluation on scripted responses', () => {
     });
 
     // A crash after the paid turn: the checkpoint still marks the cell in flight and holds none of its rows.
-    const checkpointPath = join(root, 'checkpoint-orchestration.json');
+    const checkpointPath = join(root, orchestrationRunFiles(config.orchestration!).checkpoint);
     const checkpoint = JSON.parse(await readFile(checkpointPath, 'utf8'));
     checkpoint.inFlight = true;
     checkpoint.cellIndex = 1;
@@ -734,6 +751,7 @@ describe('orchestration evaluation on scripted responses', () => {
       const { result } = await runArm('A', { settled: () => settled });
       expect(result.attempts.length).toBeGreaterThanOrEqual(ORCHESTRATION_SUITE_V1.tasks.length);
       expect(result.attempts.map(attempt => attempt.providerUsd)).toEqual(result.attempts.map(() => 0.001));
+      expect(result.attempts.map(attempt => attempt.usage.output)).toEqual(result.attempts.map(() => 4));
     } finally {
       spy.mockRestore();
     }
@@ -759,7 +777,9 @@ describe('orchestration evaluation on scripted responses', () => {
       settled: () => settled,
     });
     const costs = async () => {
-      const saved = JSON.parse(await readFile(join(root, 'results-orchestration.json'), 'utf8'));
+      const saved = JSON.parse(
+        await readFile(join(root, orchestrationRunFiles(config.orchestration!).results), 'utf8')
+      );
       return (saved.results[0] as OrchestrationResult).attempts.map(attempt => attempt.providerUsd);
     };
     await runOrchestrationEvaluation(auth, root, config, { quietMs: 50 });
@@ -771,12 +791,20 @@ describe('orchestration evaluation on scripted responses', () => {
     expect(filled).toEqual(filled.map(() => 0.001));
   }, 120_000);
 
+  it('keeps each arm and temperature subset in its own ledger file', async () => {
+    const { root, config } = await runArm('B');
+    const files = await readdir(root);
+    expect(files).toContain(orchestrationRunFiles(config.orchestration!).budget);
+    expect(files).toContain('budget-orchestration-B-cold.sqlite');
+    expect(files).not.toContain('budget-orchestration.sqlite');
+  }, 120_000);
+
   it('resumes a stopped run at the next cell without replaying the interrupted one', async () => {
     let interrupted: Cell | undefined;
     const { result, completions } = await runArm('B', {}, {}, async (root, config, cells) => {
       interrupted = cells[0];
       await writeFile(
-        join(root, 'checkpoint-orchestration.json'),
+        join(root, orchestrationRunFiles(config.orchestration!).checkpoint),
         JSON.stringify({
           version: 1,
           suiteRevision: ORCHESTRATION_SUITE_V1.suiteRevision,
@@ -879,6 +907,47 @@ describe('orchestration evaluation on scripted responses', () => {
     );
     expect(result.outcomes.find(entry => entry.task === target)!.escalations).toBe(1);
   }, 120_000);
+
+  it('runs arms as separate runs in one directory and combines them into one report', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'b4m-orchestration-per-arm-'));
+    roots.push(root);
+    const tasks = ['fix-greeting', 'regional-sales'];
+    const startCell = vi.spyOn(EvaluationBudget.prototype, 'startCell');
+    const saved: unknown[] = [];
+    for (const arm of ['A', 'B'] as const) {
+      const config = evaluationConfigSchema.parse({
+        version: 1,
+        suite: 'orchestration',
+        orchestration: {
+          premiumModelId: premium.id,
+          workerModelId: worker.id,
+          orchestrationArms: [arm],
+          temperatures: ['cold'],
+          tasks,
+          spendCapUsd: EVALUATION_LIMITS.usd,
+          maxWorkers: 1,
+        },
+      });
+      const cells = evaluationCells(
+        config.orchestration!,
+        ORCHESTRATION_SUITE_V1.tasks.filter(task => tasks.includes(task.id))
+      );
+      const { auth } = scriptedServer(cells, { obeyBrief: true });
+      expect(await runOrchestrationEvaluation(auth, root, config, { quietMs: 50 })).toEqual({ status: 'complete' });
+      saved.push(JSON.parse(await readFile(join(root, orchestrationRunFiles(config.orchestration!).results), 'utf8')));
+    }
+    // Each run's request share comes from its own two cells, not from the whole suite across three arms.
+    expect(new Set(startCell.mock.calls.map(([share]) => share))).toEqual(
+      new Set([Math.floor(EVALUATION_LIMITS.requests / tasks.length)])
+    );
+    startCell.mockRestore();
+    const [armA, armB] = saved as Array<{ results: OrchestrationResult[] }>;
+    expect(armA.results.map(result => result.run.arm)).toEqual(['A']);
+    expect(armB.results.map(result => result.run.arm)).toEqual(['B']);
+    const report = buildOrchestrationReport(combineOrchestrationRuns(saved).results);
+    expect(report.cells.map(cell => cell.arm)).toEqual(['A', 'B']);
+    expect(report.deltas['B-A']).toMatchObject({ sampleSize: tasks.length, acceptedDeltaSum: tasks.length });
+  }, 120_000);
 });
 
 describe('orchestration evaluation admission refusals', () => {
@@ -924,7 +993,7 @@ describe('orchestration evaluation admission refusals', () => {
       reason: expect.stringContaining('Controlled Evaluation: Allowed User IDs'),
     });
     expect(axios.post).toHaveBeenCalledTimes(1);
-    const saved = JSON.parse(await readFile(join(root, 'results-orchestration.json'), 'utf8'));
+    const saved = JSON.parse(await readFile(join(root, orchestrationRunFiles(config.orchestration!).results), 'utf8'));
     expect(saved.reason).toBe(outcome.reason);
   });
 
@@ -947,5 +1016,59 @@ describe('orchestration evaluation admission refusals', () => {
       status: 'server-administrative-authorization-required',
       reason: expect.stringContaining('Controlled Evaluation: Allowed Model IDs'),
     });
+  }, 60_000);
+
+  it('stops on the server budget refusal and records the refused attempt with no cost', async () => {
+    const { root, config, auth, axios, completions, receipts } = await setupRun();
+    const original = axios.post.getMockImplementation()!;
+    const served = 3;
+    axios.post.mockImplementation(async (url: string, body: Wire) => {
+      if (url === '/api/v1/completion-runs' || completions.length < served) return original(url, body);
+      completions.push(body);
+      // What the server records for a completion its budget cap refused before any provider call.
+      receipts.push({
+        version: 1,
+        requestId: body.evaluation.requestId,
+        attemptId: body.evaluation.requestId,
+        status: 'rejected-before-dispatch',
+        revision: 1,
+        modelId: body.model,
+        backend: 'not-dispatched',
+        pricingRevision: 'not-dispatched',
+        maxProviderUsd: 0,
+        maxTokens: 0,
+        maxInputTokens: 0,
+        maxOutputTokens: 0,
+        rates: [],
+      } as unknown as ReturnType<typeof receipt>);
+      throw rejection(
+        422,
+        new PassThrough().end(
+          JSON.stringify({
+            error: 'Evaluation budget exhausted or model not admitted.',
+            errorCode: 'evaluation_budget_exhausted',
+          })
+        )
+      );
+    });
+    const outcome = await runOrchestrationEvaluation(auth, root, config, { quietMs: 50 });
+    expect(outcome).toEqual({
+      status: 'stopped-evaluation-budget-exhausted',
+      reason: expect.stringContaining('evaluation budget is exhausted'),
+    });
+    expect(completions).toHaveLength(served + 1);
+    const files = orchestrationRunFiles(config.orchestration!);
+    const saved = JSON.parse(await readFile(join(root, files.results), 'utf8'));
+    const [result] = saved.results.map((r: unknown) => orchestrationResultSchema.parse(r)) as OrchestrationResult[];
+    expect(result.run.incomplete).toBe(true);
+    const checkpoint = JSON.parse(await readFile(join(root, files.checkpoint), 'utf8'));
+    expect(checkpoint.results[0].run.incomplete).toBeUndefined();
+    expect(result.attempts.filter(attempt => attempt.usage.output !== null)).toHaveLength(served);
+    const refused = result.attempts.filter(attempt => attempt.status === 'refused');
+    expect(refused).toHaveLength(1);
+    expect(refused[0]).toMatchObject({ providerUsd: null, usage: { output: null } });
+    expect(result.outcomes.at(-1)).toMatchObject({ accepted: false, harnessLimited: true });
+    const report = buildOrchestrationReport([result]);
+    expect(report.cells[0].providerUsd).toBeNull();
   }, 60_000);
 });
