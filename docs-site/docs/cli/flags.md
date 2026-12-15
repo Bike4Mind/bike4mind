@@ -97,7 +97,7 @@ The output formats:
 
 - `text` prints the final answer.
 - `json` prints one JSON object with the answer (`result`), the agent's `steps`, `tokenUsage`, `iterations` and `toolCalls`.
-- `stream-json` prints one JSON line per event as it happens (`thought`, `action`, `observation`), then a `result` line. A failure prints an `error` line.
+- `stream-json` prints one JSON line per event as it happens (`thought`, `action`, `observation`), then a `result` line. A failure prints an `error` line. Every tool call that needs permission prints a `permission_request` line (`toolName`, `risk`, `kind`), then a `permission_decision` line (`toolName`, `action`, `reason`, `risk`, `kind`) with the decision headless mode made.
 
 ### Permissions in headless mode
 

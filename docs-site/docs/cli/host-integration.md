@@ -48,7 +48,7 @@ An id passed to `--session-id` or `--resume` may contain only letters, digits, `
 
 If you pass `--resume` with an id that has no saved session, `b4m` prints `No conversation found with session ID <id>` to stderr and exits with status 1. A host can match that string to start a new session instead.
 
-When you pin a session with either flag, `/clear` keeps the same session id.
+When you pin a session with either flag, `/clear` and `/compact` keep the same session id.
 
 ## Lifecycle hooks
 

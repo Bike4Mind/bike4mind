@@ -41,7 +41,7 @@ Listing the regular tools needs no credentials. Tool calls reach the API and aut
 - **Auth:** `--api-key`, then the `B4M_API_KEY` environment variable, then the stored login from `/login`.
 - **Endpoint:** the `B4M_API_URL` environment variable, then `--api-url`, then the CLI's configured backend. With none of these, the server exits with `No API endpoint configured`.
 
-Prefer `B4M_API_KEY` over `--api-key`: a flag value shows up in process listings, an environment variable does not. Create a key in the app under **Settings > API Keys** with the scopes for the tools you plan to use.
+Prefer `B4M_API_KEY` over `--api-key`: a flag value shows up in process listings, an environment variable does not. Create a key with the scopes for the tools you plan to use: in the app, open the profile menu, then select **More > API Keys**.
 
 A stored login that belongs to an administrator, or whose role the server cannot read, gets read-only toolsets only, and none of the CLI's own tools below. The server says so on stderr:
 

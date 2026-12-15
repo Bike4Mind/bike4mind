@@ -103,6 +103,18 @@ test('missing-description: flags a page without one', () => {
   assert.deepEqual(structureRules(page('# T')), []);
 });
 
+test('missing-description: flags a blank description', () => {
+  for (const blank of ['description: ""', "description: ''", 'description: >', 'description: |', 'description: >-\nsidebar_position: 1']) {
+    assert.ok(structureRules(page('# T', `title: T\n${blank}`)).includes('missing-description'), blank);
+  }
+  assert.deepEqual(structureRules(page('# T', 'title: T\ndescription: >\n  Folded text.')), []);
+  assert.deepEqual(structureRules(page('# T', 'title: T\ndescription: "Quoted text."')), []);
+});
+
+test('heading-emoji: allows the copyright, registered and trademark signs', () => {
+  assert.deepEqual(structureRules(page('## Acme\u00AE and Widget\u2122 \u00A9 2026')), []);
+});
+
 test('coming-soon: flags the phrase in any case', () => {
   assert.ok(structureRules(page('Exports are Coming Soon.')).includes('coming-soon'));
   assert.ok(structureRules(page('- COMING SOON')).includes('coming-soon'));

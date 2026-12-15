@@ -252,7 +252,7 @@ chmod 600 ~/.bike4mind/config.json
 
 ### decide is missing or unavailable
 
-The CLI hides `decide` when the decision-model lookup fails or your account has no callable model. Activate an OpenAI or TypeSafe key in Profile > API Keys, or ask your administrator to configure one on the server. Local chat model availability alone does not enable this tool.
+The CLI hides `decide` when the decision-model lookup fails or your account has no callable model. Activate an OpenAI or TypeSafe key under the profile menu's **More > API Keys**, or ask your administrator to configure one on the server. Local chat model availability alone does not enable this tool.
 
 Check that your agent's tool allowlist includes `decide` and its denylist does not exclude it. CLI eval runs exclude it deliberately. After correcting the configuration or connection, restart the CLI to rebuild its tools. Use `b4m --verbose` to check for a decision-model availability lookup failure.
 

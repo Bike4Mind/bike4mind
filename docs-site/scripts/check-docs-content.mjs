@@ -155,7 +155,8 @@ export function scanText(text, path = '') {
 const COMING_SOON = /coming soon/i;
 const HEADING = /^#{1,6}\s/;
 const FENCE = /^\s*(```|~~~)/;
-const EMOJI = /[\p{Extended_Pictographic}\u{1F1E6}-\u{1F1FF}\u{FE0F}]/u;
+// Extended_Pictographic includes the copyright, registered and trademark signs, which are not emoji.
+const EMOJI = /(?![\u00A9\u00AE\u2122])[\p{Extended_Pictographic}\u{1F1E6}-\u{1F1FF}\u{FE0F}]/u;
 
 function frontMatterLines(lines) {
   if (lines[0]?.trim() !== '---') return null;
@@ -163,11 +164,21 @@ function frontMatterLines(lines) {
   return end === -1 ? null : lines.slice(1, end);
 }
 
+// True when front matter has a non-blank `description`: an inline value other than empty quotes,
+// or a `>`/`|` block scalar followed by at least one indented line of text.
+function hasDescription(frontMatter) {
+  const i = frontMatter.findIndex((l) => /^description:/.test(l));
+  if (i === -1) return false;
+  const value = frontMatter[i].replace(/^description:/, '').trim();
+  if (/^[>|][+-]?$/.test(value)) return /^\s+\S/.test(frontMatter[i + 1] ?? '');
+  return value !== '' && !/^(""|'')$/.test(value);
+}
+
 export function checkPageStructure(text) {
   const findings = [];
   const lines = text.split('\n');
   const frontMatter = frontMatterLines(lines);
-  if (!frontMatter?.some((l) => /^description:\s*\S/.test(l))) {
+  if (!frontMatter || !hasDescription(frontMatter)) {
     findings.push({ line: 1, rule: 'missing-description' });
   }
   let inFence = false;

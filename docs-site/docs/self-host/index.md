@@ -92,4 +92,4 @@ The standalone [streaming completions API](../api/completions/index.md) listens 
 - [Operations](./operations.md) - updates, MongoDB upgrades, backups, and key rotation.
 - [Security and remote access](./security.md) - harden the stack and share it over Tailscale or a public domain.
 - [Troubleshooting](./troubleshooting.md) - diagnose common problems and see what the open core includes.
-- [CLI](../cli/index.md) - use the `b4m` terminal agent.
+- [Use the CLI with your instance](../cli/configuration.md#use-your-self-hosted-instance) - point the `b4m` terminal agent at your stack and sign in.

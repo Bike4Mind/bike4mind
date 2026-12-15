@@ -14,12 +14,13 @@ Start with [`.env.selfhost.example`](https://github.com/bike4mind/bike4mind/blob
 
 | Variable | Purpose |
 | --- | --- |
-| `B4M_SELF_HOST` | Enables the self-host runtime. The template sets it to `true`. |
+| `B4M_SELF_HOST` | Enables the self-host runtime. The template sets it to `true`. It also defaults the **Enforce Credits** admin setting to off, so usage is not metered and you need no credits. |
 | `MONGODB_URI` | MongoDB connection string. The app requires a replica set for transactions. |
 | `JWT_SECRET`, `SESSION_SECRET` | Signing keys. Generate each separately with `openssl rand -hex 32`. |
 | `SECRET_ENCRYPTION_KEY` | Encrypts secrets stored in the database. Must be 64 hex characters, or the stack does not start. Keep a protected copy with your backups. |
 | `CHAT_COMPLETION_INTERNAL_SECRET`, `INTERNAL_WS_SECRET`, `INTERNAL_S3_WEBHOOK_SECRET` | Shared secrets for internal service calls. Generate each separately. |
 | `APP_URL` | Exact browser origin: scheme, host, and optional port. Leave out the path and trailing slash. |
+| `APP_HOST_PORT` | Optional. Serves the app on a different host port (default `3000`). Services still reach each other on their internal ports. If you change it, update `APP_URL` to match. |
 | `B4M_BOOTSTRAP_ADMIN_EMAIL` | Email for the first admin. Use the email-code sign-in flow. An unset value lets the first email-code registration become admin. |
 | `MEMORY_KEY_SECRET` | Optional persistent key for durable user memory. Generate a separate key and back it up. |
 

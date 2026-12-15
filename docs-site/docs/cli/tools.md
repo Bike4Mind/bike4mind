@@ -48,7 +48,7 @@ These tools always require permission due to their destructive potential:
 | Tool            | Description               |
 | --------------- | ------------------------- |
 | `create_file`   | Create or overwrite files |
-| `edit_file`     | Edit existing files       |
+| `edit_local_file` | Edit existing files     |
 | `delete_file`   | Delete files              |
 | `bash_execute`  | Execute shell commands    |
 | `shell_execute` | Execute shell commands    |
@@ -96,15 +96,15 @@ Shows the file path and diff (for overwrites).
 Create a new file utils/helpers.ts with a sum function
 ```
 
-### edit_file
+### edit_local_file
 
-Edit an existing file using search/replace.
+Edit an existing file by replacing one exact string with new content. `old_string` must match exactly one location in the file, including whitespace.
 
 **Parameters**:
 
-- `path` (string): File to edit
-- `search` (string): Text to find
-- `replace` (string): Replacement text
+- `path` (string): File to edit, relative to the current working directory
+- `old_string` (string): The exact text to replace
+- `new_string` (string): The replacement text; empty deletes `old_string`
 
 **Example prompt**:
 
@@ -287,7 +287,7 @@ Use the decide tool to classify this feedback as a bug report, feature request, 
 
 You receive answers in question order; a refused question returns a refusal. The tool runs on your Bike4Mind server and uses the same credit billing as decision API calls. It prompts for permission by default and is available in plan mode, but is excluded from CLI eval runs.
 
-The CLI offers `decide` only when your deployment reports a callable decision model for your account. Activate an OpenAI or TypeSafe key in Profile > API Keys, or ask your administrator to configure one. Explicit tool allowlists and denylists still apply. See [decision tool troubleshooting](./troubleshooting.md#decide-is-missing-or-unavailable) if it does not appear.
+The CLI offers `decide` only when your deployment reports a callable decision model for your account. Activate an OpenAI or TypeSafe key under the profile menu's **More > API Keys**, or ask your administrator to configure one. Explicit tool allowlists and denylists still apply. See [decision tool troubleshooting](./troubleshooting.md#decide-is-missing-or-unavailable) if it does not appear.
 
 ## Git Tools
 
