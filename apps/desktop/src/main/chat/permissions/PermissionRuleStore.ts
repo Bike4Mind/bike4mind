@@ -1,13 +1,19 @@
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import { z } from 'zod';
-import { PERMISSION_LISTS, type PermissionRuleLists } from '@shared/permissions';
+import { PERMISSION_LISTS, type PermissionRuleLists, type RememberedLaunch } from '@shared/permissions';
+
+/** A remembered launch also pins the package.json script it ran, so an edited script asks again. */
+export interface StoredLaunch extends RememberedLaunch {
+  script?: string;
+}
 
 export interface StoredPermissions {
   shareClaudeCode: boolean;
   user: PermissionRuleLists;
   /** Keyed by the absolute project folder the user picked, so a rule follows the project into its worktrees. */
   projects: Record<string, PermissionRuleLists>;
+  launches: StoredLaunch[];
 }
 
 export function emptyLists(): PermissionRuleLists {
@@ -37,6 +43,9 @@ const storedPermissionsSchema = z.object({
   shareClaudeCode: z.boolean().default(true),
   user: ruleListsSchema.default({ allow: [], ask: [], deny: [] }),
   projects: z.record(z.string(), ruleListsSchema).default({}),
+  launches: z
+    .array(z.object({ directory: z.string().min(1), command: z.string().min(1), script: z.string().optional() }))
+    .default([]),
 });
 
 /** Persist consent atomically; only a missing file represents a fresh installation. */
@@ -109,6 +118,26 @@ export class PermissionRuleStore {
       for (const rule of rules) if (!allow.includes(rule)) allow.push(rule);
       return { ...current, projects: { ...current.projects, [key]: { ...lists, allow } } };
     });
+  }
+
+  /** The card's "Allow in this project" on an app launch. One entry per folder and command: a new script replaces the old. */
+  async addLaunch(launch: StoredLaunch): Promise<StoredPermissions> {
+    const directory = resolve(launch.directory);
+    return this.update(current => ({
+      ...current,
+      launches: [
+        ...current.launches.filter(entry => !(entry.directory === directory && entry.command === launch.command)),
+        { ...launch, directory },
+      ],
+    }));
+  }
+
+  async removeLaunch(launch: RememberedLaunch): Promise<StoredPermissions> {
+    const directory = resolve(launch.directory);
+    return this.update(current => ({
+      ...current,
+      launches: current.launches.filter(entry => !(entry.directory === directory && entry.command === launch.command)),
+    }));
   }
 
   // Serialised: two writes sharing one temp file must not interleave.
