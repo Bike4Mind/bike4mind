@@ -194,6 +194,32 @@ describe('sendComposerTurn', () => {
     expect(fetchMock.mock.calls[1][1].headers.Authorization).toBe('Bearer jwt-2');
   });
 
+  it('ties the 401 refresh call to the turn deadline', async () => {
+    vi.useFakeTimers();
+    try {
+      fetchMock.mockImplementation(async (_url: string, init: RequestInit) => {
+        if (init.signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+        return new Response('{}', { status: 401 });
+      });
+      const probe = new Promise<{ signal?: AbortSignal }>(resolve => {
+        get.mockImplementation((_url: string, config: { signal?: AbortSignal }) => {
+          resolve(config);
+          return new Promise((_ok, fail) => config.signal?.addEventListener('abort', () => fail(new Error('aborted'))));
+        });
+      });
+
+      const result = sendComposerTurn(payload, { id: 's-1' } as never, 1000).catch(e => e);
+      const config = await probe;
+      expect(config.signal).toBeInstanceOf(AbortSignal);
+      await vi.advanceTimersByTimeAsync(1000);
+      const error = await result;
+
+      expect(error.code).toBe(AxiosError.ECONNABORTED);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('surfaces a second 401 without retrying again', async () => {
     fetchMock.mockImplementation(async () => new Response('{}', { status: 401 }));
 

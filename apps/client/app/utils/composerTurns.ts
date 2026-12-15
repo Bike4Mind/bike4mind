@@ -101,7 +101,7 @@ async function postTurn(body: ComposerTurnBody, timeoutMs: number): Promise<Turn
   try {
     let response = await requestTurn();
     if (response.status === 401) {
-      await api.get(TOKEN_REFRESH_PROBE_PATH, { timeout: timeoutMs }).catch(() => undefined);
+      await api.get(TOKEN_REFRESH_PROBE_PATH, { signal: controller.signal }).catch(() => undefined);
       response = await requestTurn();
     }
 
