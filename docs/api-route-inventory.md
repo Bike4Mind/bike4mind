@@ -2018,6 +2018,7 @@ are left out of this file so that branches adding different routes do not confli
 | `/api/v1/tools/web-search` | POST | jwt+key | `ai:chat`, `ai:generate` | - | yes | - | 0 |
 | `/api/v1/transcriptions` | POST | jwt+key | `ai:generate` | - | yes | - | 0 |
 | `/api/v1/transcriptions/uploads` | POST | jwt+key | `ai:generate` | - | yes | - | 0 |
+| `/api/v1/turns` | POST | handler | - | - | no | - | 1: `utils/composerTurns.ts` |
 | `/api/v1/video-generations` | GET, POST | jwt+key | `ai:generate` | - | yes | - | 2: `hooks/data/generationJobs.ts`, `hooks/data/videoGenerations.ts` |
 | `/api/v1/video-generations/[id]` | GET | jwt+key | `ai:generate` | - | yes | - | 0 |
 | `/api/v1/video-generations/[id]/cancel` | POST | jwt+key | `ai:generate` | - | yes | - | 1: `hooks/data/videoGenerations.ts` |
@@ -2096,7 +2097,6 @@ a path built in a way the generator misreads, or a string that is not an API cal
 | `/api/status` | `components/status/statusData.ts` |
 | `/api/tutorials` | `components/tutorial/hostBase.ts` |
 | `/api/v1/mcp-confirmations/:param/:param` | `hooks/data/mcpConfirmations.ts` |
-| `/api/v1/turns` | `utils/composerTurns.ts` |
 | `/api/webhooks/deliveries/:param` | `hooks/data/useWebhookDeliveries.ts` |
 | `/api/webhooks/deliveries/stats` | `hooks/data/useWebhookDeliveries.ts` |
 | `/api/webhooks/github/subscriptions/:param/re-enable` | `hooks/data/useWebhookSubscriptions.ts` |
