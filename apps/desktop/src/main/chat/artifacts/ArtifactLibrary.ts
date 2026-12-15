@@ -64,7 +64,7 @@ const listQuerySchema = z
     search: z.string().max(200).optional(),
     type: z.string().max(50).optional(),
     origin: z.enum(['desktop', 'web']).optional(),
-    sortBy: z.enum(['updatedAt', 'createdAt', 'title']).optional(),
+    sortBy: z.enum(['updatedAt', 'createdAt', 'title', 'type']).optional(),
     sortOrder: z.enum(['asc', 'desc']).optional(),
     liveStatus: z.enum(['live', 'notPublished']).optional(),
     access: z.enum(ACCESS_LEVELS).optional(),
@@ -334,7 +334,7 @@ function toListParams(query: ChatArtifactListQuery): Record<string, unknown> {
     limit: query.limit ?? DEFAULT_PAGE_SIZE,
     offset: query.offset ?? 0,
     sortBy: query.sortBy ?? 'updatedAt',
-    sortOrder: query.sortOrder ?? (query.sortBy === 'title' ? 'asc' : 'desc'),
+    sortOrder: query.sortOrder ?? (query.sortBy === 'title' || query.sortBy === 'type' ? 'asc' : 'desc'),
     ...(search ? { search } : {}),
     ...(query.type ? { type: query.type } : {}),
     ...originFilterParams(query.origin),
@@ -382,6 +382,10 @@ const summarySchema = z.object({
   version: z.number().optional().catch(undefined),
   tags: z.array(z.unknown()).optional().catch(undefined),
   metadata: z.record(z.string(), z.unknown()).optional().catch(undefined),
+  sessionId: z.string().nullable().optional().catch(undefined),
+  projectId: z.string().nullable().optional().catch(undefined),
+  sourceExists: z.boolean().nullable().optional().catch(undefined),
+  sourceName: z.string().nullable().optional().catch(undefined),
   live: z
     .object({
       publicId: z.string().catch(''),
@@ -494,7 +498,16 @@ function toSummary(row: unknown, baseUrl?: string): ChatArtifactSummary | null {
     ...(artifact.version !== undefined ? { currentVersion: artifact.version } : {}),
     ...(typeof desktopSessionId === 'string' && desktopSessionId ? { desktopSessionId } : {}),
     ...(artifact.live !== undefined ? { live: toLive(artifact.live, baseUrl) } : {}),
+    ...toSource(artifact),
   };
+}
+
+/** A standalone artifact (neither a notebook nor a project) is `null`; a row that predates the fields has none. */
+function toSource(artifact: z.output<typeof summarySchema>): Pick<ChatArtifactSummary, 'source'> {
+  if (artifact.sourceExists === undefined) return {};
+  const kind = artifact.sessionId ? 'notebook' : artifact.projectId ? 'project' : null;
+  if (!kind || artifact.sourceExists === null) return { source: null };
+  return { source: { kind, exists: artifact.sourceExists, name: artifact.sourceName ?? null } };
 }
 
 /** `GET /api/artifacts/{id}?includeContent=true` answers `{ artifact, content }`, the body on `content.content`. */

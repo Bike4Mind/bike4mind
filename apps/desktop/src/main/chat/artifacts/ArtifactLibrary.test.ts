@@ -320,6 +320,41 @@ describe('ArtifactLibrary', () => {
     });
   });
 
+  describe('source', () => {
+    it('reads where a row came from: a notebook wins over a project, none is the API', async () => {
+      get.mockResolvedValue({
+        data: {
+          artifacts: [
+            row({ id: 'a', sessionId: 's1', projectId: 'p1', sourceExists: true, sourceName: 'Q3 plan' }),
+            row({ id: 'b', projectId: 'p1', sourceExists: false, sourceName: null }),
+            row({ id: 'c', sessionId: null, projectId: null, sourceExists: null, sourceName: null }),
+            row({ id: 'd', sessionId: 's2', sourceExists: true, sourceName: null }),
+            row({ id: 'e' }),
+          ],
+        },
+      });
+
+      const { artifacts } = await library.list();
+
+      expect(artifacts[0].source).toEqual({ kind: 'notebook', exists: true, name: 'Q3 plan' });
+      expect(artifacts[1].source).toEqual({ kind: 'project', exists: false, name: null });
+      expect(artifacts[2].source).toBeNull();
+      expect(artifacts[3].source).toEqual({ kind: 'notebook', exists: true, name: null });
+      expect(artifacts[4]).not.toHaveProperty('source');
+    });
+
+    it('sorts by type ascending', async () => {
+      get.mockResolvedValue({ data: { artifacts: [] } });
+
+      await library.list({ sortBy: 'type' });
+
+      expect(get).toHaveBeenLastCalledWith(
+        '/api/artifacts',
+        expect.objectContaining({ params: expect.objectContaining({ sortBy: 'type', sortOrder: 'asc' }) })
+      );
+    });
+  });
+
   describe('setAccess', () => {
     it('patches the live page by its id, and clears the gate only when asked', async () => {
       patch.mockResolvedValue({ data: {} });

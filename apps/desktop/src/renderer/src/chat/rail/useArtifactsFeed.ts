@@ -65,7 +65,7 @@ function toListQuery(query: ArtifactsQuery, offset: number): ChatArtifactListQue
     offset,
     limit: ARTIFACTS_PAGE_SIZE,
     sortBy: query.sortBy,
-    sortOrder: query.sortBy === 'title' ? 'asc' : 'desc',
+    sortOrder: query.sortBy === 'title' || query.sortBy === 'type' ? 'asc' : 'desc',
     ...(search ? { search } : {}),
     ...(query.type ? { type: query.type } : {}),
     ...(query.origin !== 'all' ? { origin: query.origin } : {}),

@@ -23,7 +23,7 @@ import type {
 } from '@shared/chat';
 import { ArtifactCard } from '../ArtifactCard';
 import { ArtifactPublishControl, type ManageAccess } from '../ArtifactPublishControl';
-import { originLabel, relativeDate, typeLabel } from '../artifactLibrary';
+import { relativeDate, sourceLine, typeLabel } from '../artifactLibrary';
 import {
   CloseIcon,
   CopyIcon,
@@ -103,21 +103,15 @@ function Meta({ summary }: { summary: ChatArtifactSummary }) {
       <Chip size="sm" variant="soft" color="neutral" data-testid="artifacts-place-detail-type">
         {typeLabel(summary.type)}
       </Chip>
-      <Chip
-        size="sm"
-        variant="soft"
-        color={summary.origin === 'desktop' ? 'primary' : 'success'}
-        data-testid="artifacts-place-detail-origin"
-      >
-        {originLabel(summary.origin)}
-      </Chip>
       <Typography level="body-xs" textColor="text.tertiary" noWrap data-testid="artifacts-place-detail-meta">
         {[
+          `v${summary.currentVersion ?? 1}`,
+          summary.live &&
+            `${summary.live.viewCount.toLocaleString()} ${summary.live.viewCount === 1 ? 'view' : 'views'}`,
           updated && `Updated ${updated === 'now' ? 'just now' : `${updated} ago`}`,
-          summary.currentVersion && `v${summary.currentVersion}`,
         ]
           .filter(Boolean)
-          .join(' - ')}
+          .join(' \u00b7 ')}
       </Typography>
     </Stack>
   );
@@ -602,6 +596,9 @@ export function ArtifactDetailPane({
     <Box sx={{ flex: 1, minWidth: 0 }}>
       <Typography level="title-md" noWrap title={summary.title} data-testid="artifacts-place-detail-title">
         {summary.title}
+      </Typography>
+      <Typography level="body-xs" textColor="text.tertiary" noWrap data-testid="artifacts-place-detail-source">
+        {sourceLine(summary.source)}
       </Typography>
       <Meta summary={summary} />
     </Box>

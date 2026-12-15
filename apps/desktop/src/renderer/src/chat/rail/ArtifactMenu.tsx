@@ -29,6 +29,8 @@ export function ArtifactCardMenu({
   selected,
   live,
   handlers,
+  inline = false,
+  buttonSx,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -37,6 +39,10 @@ export function ArtifactCardMenu({
   selected: boolean;
   live: boolean;
   handlers: ArtifactMenuHandlers;
+  /** In a table row's actions cell, in flow; otherwise pinned to a grid card's corner. */
+  inline?: boolean;
+  /** Overrides the button's placement on a card. */
+  buttonSx?: Record<string, unknown>;
 }) {
   const onClose = () => onOpenChange(false);
   const anchor = useRef<HTMLButtonElement>(null);
@@ -70,12 +76,11 @@ export function ArtifactCardMenu({
         onKeyDown={event => event.key === 'Escape' && open && onClose()}
         data-testid="artifacts-place-card-menu-btn"
         sx={{
-          position: 'absolute',
-          top: 6,
-          right: 6,
+          ...(inline ? {} : { position: 'absolute', top: 6, right: 6 }),
           // Hidden until hover, keyboard focus or selection; kept in the tab order the whole time.
           opacity: selected || open ? 1 : 0,
           '&:focus-visible': { opacity: 1 },
+          ...buttonSx,
         }}
       >
         <MoreIcon />

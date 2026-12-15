@@ -667,6 +667,17 @@ export interface ChatArtifactSummary {
   desktopSessionId?: string;
   /** Its newest live published page, or null when nothing is published. Absent on a server that predates it. */
   live?: ChatArtifactLive | null;
+  /** The notebook or project it was made in, or null for one made through the API. Absent on a server that predates it. */
+  source?: ChatArtifactSource | null;
+}
+
+/** Where an artifact came from, as the list row reports it. A notebook wins over a project. */
+export interface ChatArtifactSource {
+  kind: 'notebook' | 'project';
+  /** False when the notebook or project has since been deleted. */
+  exists: boolean;
+  /** Null when the server withholds it (the caller cannot open the source). */
+  name: string | null;
 }
 
 export type ChatArtifactOrigin = 'desktop' | 'web';
@@ -705,11 +716,11 @@ export interface ChatArtifactLive {
 export const ARTIFACT_FILTER_TYPES: readonly string[] = [
   'html',
   'react',
-  'svg',
   'mermaid',
+  'recharts',
   'code',
   'python',
-  'recharts',
+  'svg',
 ];
 
 /** Change who can open a live page in place, keeping its link. `clearGate` drops a passphrase or domain gate. */
@@ -727,7 +738,7 @@ export interface ChatArtifactFacets {
   byAccess: Record<ChatArtifactAccessLevel, number>;
 }
 
-export type ChatArtifactSortBy = 'updatedAt' | 'createdAt' | 'title';
+export type ChatArtifactSortBy = 'updatedAt' | 'createdAt' | 'title' | 'type';
 
 /** One page of the account's artifacts; every field is optional and narrows the server query. */
 export interface ChatArtifactListQuery {

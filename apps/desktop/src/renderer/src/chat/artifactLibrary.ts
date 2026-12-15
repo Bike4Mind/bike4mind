@@ -1,4 +1,4 @@
-import type { ChatArtifactOrigin, ChatArtifactSortBy, ChatArtifactView } from '@shared/chat';
+import type { ChatArtifactOrigin, ChatArtifactSortBy, ChatArtifactSource, ChatArtifactView } from '@shared/chat';
 import { TYPE_LABEL } from './ArtifactCard';
 
 export type ArtifactOriginFilter = 'all' | ChatArtifactOrigin;
@@ -12,13 +12,34 @@ export const ARTIFACT_ORIGINS: readonly { value: ArtifactOriginFilter; label: st
 export { ARTIFACT_FILTER_TYPES } from '@shared/chat';
 
 export const ARTIFACT_SORTS: readonly { value: ChatArtifactSortBy; label: string }[] = [
-  { value: 'updatedAt', label: 'Recently updated' },
-  { value: 'createdAt', label: 'Recently created' },
-  { value: 'title', label: 'Title' },
+  { value: 'updatedAt', label: 'Last updated' },
+  { value: 'createdAt', label: 'Newest' },
+  { value: 'title', label: 'Title A-Z' },
+  { value: 'type', label: 'Type' },
 ];
 
 export function typeLabel(type: string): string {
   return TYPE_LABEL[type] ?? type;
+}
+
+/** "Dec 11" in the current year, "Dec 5, 2025" otherwise: the web library's date format. */
+export function formatArtifactDate(iso: string, now: Date = new Date()): string {
+  const time = Date.parse(iso);
+  if (Number.isNaN(time)) return '';
+  const date = new Date(time);
+  return date.toLocaleDateString('en-US', {
+    month: 'short',
+    day: 'numeric',
+    ...(date.getFullYear() === now.getFullYear() ? {} : { year: 'numeric' }),
+  });
+}
+
+/** Where the artifact was made, in the web library's words. A deleted or withheld source is not named. */
+export function sourceLine(source: ChatArtifactSource | null | undefined): string {
+  if (!source) return 'From API';
+  if (!source.exists) return `From a deleted ${source.kind}`;
+  if (source.name === null) return `From a ${source.kind}`;
+  return `From ${source.name || `Untitled ${source.kind}`} ${source.kind}`;
 }
 
 export function originLabel(origin: ChatArtifactOrigin): string {

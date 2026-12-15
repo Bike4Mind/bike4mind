@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type RefObject } from 'react';
+import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import Box from '@mui/joy/Box';
 import Typography from '@mui/joy/Typography';
 import type { ChatArtifactView } from '@shared/chat';
@@ -83,7 +83,15 @@ function cachedDiagram(key: string, content: string): string | null | undefined 
   return entry?.content === content ? entry.svg : undefined;
 }
 
-function DiagramPreview({ artifact, mode }: { artifact: ChatArtifactView; mode: 'light' | 'dark' }) {
+function DiagramPreview({
+  artifact,
+  mode,
+  fallback,
+}: {
+  artifact: ChatArtifactView;
+  mode: 'light' | 'dark';
+  fallback?: ReactNode;
+}) {
   const key = `${artifact.id}:${mode}`;
   const [svg, setSvg] = useState<string | null | undefined>(() => cachedDiagram(key, artifact.content));
 
@@ -105,7 +113,7 @@ function DiagramPreview({ artifact, mode }: { artifact: ChatArtifactView; mode: 
   }, [artifact.content, key, mode]);
 
   if (svg === undefined) return null;
-  if (svg === null) return <SourcePreview content={artifact.content} />;
+  if (svg === null) return fallback ?? <SourcePreview content={artifact.content} />;
   return <SvgArtifact content={svg} title={artifact.title} fill testId="artifact-library-thumb-image" />;
 }
 
@@ -135,11 +143,22 @@ function SourcePreview({ content }: { content: string }) {
   );
 }
 
-/** What a card's thumbnail draws once its body has arrived, by the same rules the full view uses. */
-export function ArtifactThumbnail({ artifact, mode }: { artifact: ChatArtifactView; mode: 'light' | 'dark' }) {
+/**
+ * What a card's thumbnail draws once its body has arrived, by the same rules the full view uses.
+ * A body that cannot be drawn shows `fallback` when given, never its source text over the card.
+ */
+export function ArtifactThumbnail({
+  artifact,
+  mode,
+  fallback,
+}: {
+  artifact: ChatArtifactView;
+  mode: 'light' | 'dark';
+  fallback?: ReactNode;
+}) {
   if (artifact.type === 'html') return <PagePreview artifact={artifact} />;
   if (artifact.type === 'svg')
     return <SvgArtifact content={artifact.content} title={artifact.title} fill testId="artifact-library-thumb-image" />;
-  if (artifact.type === 'mermaid') return <DiagramPreview artifact={artifact} mode={mode} />;
-  return <SourcePreview content={artifact.content} />;
+  if (artifact.type === 'mermaid') return <DiagramPreview artifact={artifact} mode={mode} fallback={fallback} />;
+  return fallback ?? <SourcePreview content={artifact.content} />;
 }

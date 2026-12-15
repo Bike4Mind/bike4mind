@@ -1,19 +1,22 @@
+import type { ReactNode } from 'react';
 import Chip from '@mui/joy/Chip';
 import type { ColorPaletteProp } from '@mui/joy/styles';
 import type { ChatArtifactAccessLevel, ChatArtifactLive, ChatArtifactLiveStatus } from '@shared/chat';
+import { FolderIcon, GlobeIcon, KeyIcon, LockIcon, ShieldIcon, UsersIcon } from '../icons';
 
 /**
  * Who can open a live page, in the words the web library uses (its `PublishAccessBadge`), so the
  * two surfaces name an artifact's reach the same way.
  */
-export const ACCESS_META: Record<ChatArtifactAccessLevel, { label: string; color: ColorPaletteProp }> = {
-  public: { label: 'Public', color: 'success' },
-  passphrase: { label: 'Passphrase', color: 'warning' },
-  domain: { label: 'Domain', color: 'warning' },
-  organization: { label: 'Team', color: 'primary' },
-  project: { label: 'Project', color: 'primary' },
-  private: { label: 'Private', color: 'neutral' },
-};
+export const ACCESS_META: Record<ChatArtifactAccessLevel, { label: string; color: ColorPaletteProp; icon: ReactNode }> =
+  {
+    public: { label: 'Public', color: 'success', icon: <GlobeIcon /> },
+    passphrase: { label: 'Passphrase', color: 'warning', icon: <KeyIcon /> },
+    domain: { label: 'Domain', color: 'warning', icon: <ShieldIcon /> },
+    organization: { label: 'Team', color: 'neutral', icon: <UsersIcon /> },
+    project: { label: 'Project', color: 'neutral', icon: <FolderIcon /> },
+    private: { label: 'Private', color: 'neutral', icon: <LockIcon /> },
+  };
 
 /**
  * The Access rows the sidebar offers. Domain and project pages count as Live but get no row of
@@ -57,9 +60,9 @@ export function ArtifactStatusBadge({
       </Chip>
     );
   }
-  const { label, color } = ACCESS_META[live.access];
+  const { label, color, icon } = ACCESS_META[live.access];
   return (
-    <Chip size="sm" variant="soft" color={color} data-testid={testId} data-access={live.access}>
+    <Chip size="sm" variant="soft" color={color} startDecorator={icon} data-testid={testId} data-access={live.access}>
       {label}
     </Chip>
   );

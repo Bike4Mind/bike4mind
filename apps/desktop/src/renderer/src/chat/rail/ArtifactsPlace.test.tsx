@@ -14,7 +14,6 @@ import type {
 } from '@shared/chat';
 import {
   ArtifactsMain,
-  ArtifactsSidebar,
   DEFAULT_ARTIFACTS_FILTER,
   isArtifactExpandShortcut,
   type ArtifactsFilter,
@@ -148,16 +147,18 @@ const rows = (...items: ChatArtifactSummary[]): ChatArtifactLibrary => ({
   hasMore: false,
 });
 
-function main(api: ArtifactsApi, overrides: Partial<React.ComponentProps<typeof ArtifactsMain>> = {}) {
+/** Starts on All unless a test says otherwise; `filter` is the filter the place starts on. */
+function main(
+  api: ArtifactsApi,
+  { filter, ...overrides }: Partial<React.ComponentProps<typeof ArtifactsMain>> & { filter?: ArtifactsFilter } = {}
+) {
   return (
     <ArtifactsMain
       auth={authState}
-      filter={ALL}
+      initialFilter={filter ?? ALL}
       accountKey="acct"
       reload={0}
       onRefresh={() => {}}
-      onClearFilters={() => {}}
-      onFacets={() => {}}
       api={api}
       onOpenInChat={() => {}}
       {...overrides}
@@ -208,12 +209,31 @@ describe('ArtifactsMain', () => {
     expect(byTestId('artifacts-place-load-more-btn')).toBeNull();
   });
 
-  it('shows each card with its type and origin tags', async () => {
-    const api = fakeApi([{ artifacts: [summary('a', { origin: 'desktop', type: 'svg' })], total: 1, hasMore: false }]);
+  it("shows each row's type, versions, views, updated date and where it came from", async () => {
+    const api = fakeApi([
+      rows(
+        summary('a', {
+          type: 'svg',
+          currentVersion: 3,
+          updatedAt: '2020-03-05T12:00:00.000Z',
+          source: { kind: 'notebook', exists: true, name: 'Q3 plan' },
+          live: live('public', { viewCount: 1280 }),
+        }),
+        summary('b', { source: null, live: null }),
+        summary('c', { source: { kind: 'project', exists: false, name: null } })
+      ),
+    ]);
     await mount(main(api));
 
-    expect(byTestId('artifacts-place-card-type')?.textContent).toBe('SVG');
-    expect(byTestId('artifacts-place-card-origin')?.textContent).toBe('Desktop');
+    expect(all('artifacts-place-card-type')[0].textContent).toBe('SVG');
+    expect(all('artifacts-place-card-versions')[0].textContent).toBe('3');
+    expect(all('artifacts-place-card-views').map(cell => cell.textContent)).toEqual(['1,280', '\u2013', '\u2013']);
+    expect(all('artifacts-place-card-updated')[0].textContent).toBe('Mar 5, 2020');
+    expect(all('artifacts-place-card-source').map(line => line.textContent)).toEqual([
+      'From Q3 plan notebook',
+      'From API',
+      'From a deleted project',
+    ]);
   });
 
   it('refetches from offset 0 with the debounced search', async () => {
@@ -233,14 +253,17 @@ describe('ArtifactsMain', () => {
     expect(all('artifacts-place-card').map(card => card.dataset.artifactId)).toEqual(['b']);
   });
 
-  it('refetches with the type and origin the sidebar picked', async () => {
+  it('refetches with the type and origin the chips picked', async () => {
     const api = fakeApi([page(['a']), page(['b']), page(['c'])]);
     await mount(main(api));
 
-    await rerender(main(api, { filter: { ...ALL, origin: 'web' } }));
+    await act(async () => byTestId('artifacts-place-origin-web-btn')?.click());
+    await flush();
     expect(api.listArtifacts).toHaveBeenLastCalledWith(expect.objectContaining({ origin: 'web', offset: 0 }));
 
-    await rerender(main(api, { filter: { ...ALL, origin: 'desktop', type: 'html' } }));
+    await act(async () => byTestId('artifacts-place-origin-desktop-btn')?.click());
+    await act(async () => byTestId('artifacts-place-type-html-btn')?.click());
+    await flush();
     expect(api.listArtifacts).toHaveBeenLastCalledWith(
       expect.objectContaining({ origin: 'desktop', type: 'html', offset: 0 })
     );
@@ -254,7 +277,7 @@ describe('ArtifactsMain', () => {
 
     expect(byTestId('artifacts-place-detail')?.dataset.expanded).toBe('false');
     expect(byTestId('artifacts-place-detail-title')?.textContent).toBe('Artifact b');
-    expect(byTestId('artifacts-place-grid')).not.toBeNull();
+    expect(byTestId('artifacts-place-table')).not.toBeNull();
     expect(byTestId('chat-artifact-source-text')?.textContent).toBe('current body of b');
 
     await press({ key: 'Escape' });
@@ -360,15 +383,15 @@ describe('ArtifactsMain', () => {
   });
 
   it('says nothing matches, with a Clear filters button, when a filtered list is empty', async () => {
-    const onClearFilters = vi.fn();
-    await mount(main(fakeApi([page([])]), { filter: { ...ALL, status: 'live' }, onClearFilters }));
+    const api = fakeApi([page([]), page(['a'])]);
+    await mount(main(api, { filter: { ...ALL, status: 'live' } }));
 
-    expect(byTestId('artifacts-place-no-matches')?.textContent).toContain('No live artifacts match these filters.');
+    expect(byTestId('artifacts-place-no-matches')?.textContent).toContain('No artifacts match these filters');
     await act(async () => byTestId('artifacts-place-clear-filters-btn')?.click());
-    expect(onClearFilters).toHaveBeenCalled();
+    await flush();
 
-    await rerender(main(fakeApi([page([])]), { filter: { ...ALL, status: 'notPublished' }, onClearFilters }));
-    expect(byTestId('artifacts-place-no-matches')?.textContent).toContain('No artifacts match these filters.');
+    expect(api.listArtifacts.mock.calls[1][0]).not.toHaveProperty('liveStatus');
+    expect(all('artifacts-place-card').map(card => card.dataset.artifactId)).toEqual(['a']);
   });
 
   it('offers Load more rather than an empty state when a page filtered to nothing has more behind it', async () => {
@@ -396,30 +419,6 @@ describe('ArtifactsMain', () => {
   });
 });
 
-describe('ArtifactsSidebar', () => {
-  it('shows origin counts and reports the picked origin and type', async () => {
-    const onChange = vi.fn();
-    await mount(
-      <ArtifactsSidebar
-        width={240}
-        filter={ALL}
-        counts={{ all: 214, desktop: 131, web: 83 }}
-        onChange={onChange}
-        onToggleCollapsed={() => {}}
-      />
-    );
-
-    expect(byTestId('artifacts-place-origin-all-btn-count')?.textContent).toBe('214');
-    expect(byTestId('artifacts-place-origin-web-btn-count')?.textContent).toBe('83');
-    expect(byTestId('artifacts-place-origin-all-btn')?.getAttribute('aria-current')).toBe('true');
-
-    await act(async () => byTestId('artifacts-place-origin-desktop-btn')?.click());
-    expect(onChange).toHaveBeenLastCalledWith({ ...ALL, origin: 'desktop' });
-    await act(async () => byTestId('artifacts-place-type-svg-btn')?.click());
-    expect(onChange).toHaveBeenLastCalledWith({ ...ALL, type: 'svg' });
-  });
-});
-
 const FACETS: ChatArtifactFacets = {
   all: 42,
   live: 16,
@@ -427,21 +426,20 @@ const FACETS: ChatArtifactFacets = {
   byAccess: { public: 7, passphrase: 5, organization: 3, private: 0, project: 2, domain: 0 },
 };
 
-describe('ArtifactsSidebar status, access and type counts', () => {
-  const sidebar = (extra: Partial<React.ComponentProps<typeof ArtifactsSidebar>> = {}) => (
-    <ArtifactsSidebar
-      width={240}
-      filter={ALL}
-      counts={{ all: 42, desktop: 18, web: 24, types: { html: 21, react: 9 } }}
-      facets={FACETS}
-      onChange={() => {}}
-      onToggleCollapsed={() => {}}
-      {...extra}
-    />
-  );
+describe('the filter row', () => {
+  const withFacets = (extra: Partial<ChatArtifactLibrary> = {}) => [
+    { ...rows(summary('a')), facets: FACETS, ...extra },
+  ];
 
-  it('shows the facet counts for Status and Access, and counts on the type rows', async () => {
-    await mount(sidebar());
+  it('lists Status, Access, Type and Origin chips with counts, in the web order', async () => {
+    const api = fakeApi(withFacets());
+    vi.mocked(api.artifactCounts).mockResolvedValue({
+      all: 42,
+      desktop: 18,
+      web: 24,
+      types: { html: 21, react: 9 },
+    });
+    await mount(main(api));
 
     expect(byTestId('artifacts-place-status-all-btn-count')?.textContent).toBe('42');
     expect(byTestId('artifacts-place-status-live-btn-count')?.textContent).toBe('16');
@@ -450,39 +448,104 @@ describe('ArtifactsSidebar status, access and type counts', () => {
     expect(byTestId('artifacts-place-access-public-btn-count')?.textContent).toBe('7');
     expect(byTestId('artifacts-place-access-organization-btn-count')?.textContent).toBe('3');
     expect(byTestId('artifacts-place-type-html-btn-count')?.textContent).toBe('21');
-    // Domain and project pages count as Live but get no row of their own.
+    expect(byTestId('artifacts-place-origin-desktop-btn-count')?.textContent).toBe('18');
+    expect(byTestId('artifacts-place-origin-web-btn-count')?.textContent).toBe('24');
+    // Domain and project pages count as Live but get no chip of their own.
     expect(byTestId('artifacts-place-access-domain-btn')).toBeNull();
     expect(byTestId('artifacts-place-access-project-btn')).toBeNull();
+    expect(byTestId('artifacts-place-filters')?.textContent).toMatch(/^Status.*Access.*Type.*Origin/);
   });
 
-  it('hides an access row with a zero count, unless it is the one applied', async () => {
-    await mount(sidebar());
-    expect(byTestId('artifacts-place-access-private-btn')).toBeNull();
+  it('hides Access while nothing is live', async () => {
+    await mount(main(fakeApi(withFacets({ facets: { ...FACETS, live: 0, byAccess: { ...FACETS.byAccess } } }))));
 
-    await rerender(sidebar({ filter: { ...ALL, access: 'private' } }));
-    expect(byTestId('artifacts-place-access-private-btn')?.getAttribute('aria-current')).toBe('true');
+    expect(byTestId('artifacts-place-access-public-btn')).toBeNull();
   });
 
   it('leaves counts off until they arrive', async () => {
-    await mount(sidebar({ facets: null, counts: null }));
+    const api = fakeApi([rows(summary('a'))]);
+    vi.mocked(api.artifactCounts).mockResolvedValue({ all: 0, desktop: 0, web: 0, error: 'down' });
+    await mount(main(api));
 
     expect(byTestId('artifacts-place-status-live-btn')).not.toBeNull();
     expect(byTestId('artifacts-place-status-live-btn-count')).toBeNull();
-    expect(byTestId('artifacts-place-access-public-btn')).not.toBeNull();
+    expect(byTestId('artifacts-place-origin-web-btn-count')).toBeNull();
   });
 
-  it('reports the status and access it picked; Not published clears an access', async () => {
-    const onChange = vi.fn();
-    await mount(sidebar({ onChange, filter: { ...ALL, access: 'public' } }));
+  it('reads status and access from the chips; All and Not published clear an access', async () => {
+    const api = fakeApi([...withFacets(), ...withFacets(), ...withFacets(), ...withFacets()]);
+    await mount(main(api));
 
-    await act(async () => byTestId('artifacts-place-status-live-btn')?.click());
-    expect(onChange).toHaveBeenLastCalledWith({ ...ALL, access: 'public', status: 'live' });
-    await act(async () => byTestId('artifacts-place-status-notPublished-btn')?.click());
-    expect(onChange).toHaveBeenLastCalledWith({ ...ALL, access: null, status: 'notPublished' });
-    await act(async () => byTestId('artifacts-place-access-passphrase-btn')?.click());
-    expect(onChange).toHaveBeenLastCalledWith({ ...ALL, access: 'passphrase' });
     await act(async () => byTestId('artifacts-place-access-public-btn')?.click());
-    expect(onChange).toHaveBeenLastCalledWith({ ...ALL, access: null });
+    await flush();
+    expect(api.listArtifacts).toHaveBeenLastCalledWith(
+      expect.objectContaining({ liveStatus: 'live', access: 'public' })
+    );
+    await act(async () => byTestId('artifacts-place-status-notPublished-btn')?.click());
+    await flush();
+    const last = api.listArtifacts.mock.calls.at(-1)?.[0];
+    expect(last).toMatchObject({ liveStatus: 'notPublished' });
+    expect(last).not.toHaveProperty('access');
+  });
+});
+
+describe('the default filter', () => {
+  it('starts on Live when something is live', async () => {
+    const api = fakeApi([{ ...rows(liveRow('a')), facets: FACETS }]);
+    await mount(main(api, { filter: undefined, initialFilter: undefined }));
+
+    expect(api.listArtifacts.mock.calls[0][0]).toMatchObject({ liveStatus: 'live' });
+    expect(api.listArtifacts).toHaveBeenCalledTimes(1);
+    expect(byTestId('artifacts-place-status-live-btn')?.getAttribute('aria-pressed')).toBe('true');
+  });
+
+  it('falls back to All when nothing is live', async () => {
+    const api = fakeApi([
+      { ...page([]), facets: { ...FACETS, live: 0, all: 3, notPublished: 3 } },
+      { ...rows(summary('a')), facets: { ...FACETS, live: 0 } },
+    ]);
+    await mount(main(api, { filter: undefined, initialFilter: undefined }));
+    await flush();
+
+    expect(api.listArtifacts).toHaveBeenCalledTimes(2);
+    expect(api.listArtifacts.mock.calls[1][0]).not.toHaveProperty('liveStatus');
+    expect(byTestId('artifacts-place-status-all-btn')?.getAttribute('aria-pressed')).toBe('true');
+  });
+});
+
+describe('the list layout', () => {
+  it('opens as a table with web columns, and the toggle switches to the card grid and is remembered', async () => {
+    window.localStorage.removeItem('artifacts-place-view');
+    const api = fakeApi([rows(liveRow('a')), rows(liveRow('a'))]);
+    await mount(main(api));
+
+    expect(byTestId('artifacts-place-title')?.textContent).toBe('Artifacts');
+    expect(byTestId('artifacts-place-table-head')?.textContent).toBe('TitleStatusTypeVersionsViewsUpdated');
+    expect(byTestId('artifacts-place-grid')).toBeNull();
+
+    await act(async () => byTestId('artifacts-place-view-grid-btn')?.click());
+    expect(byTestId('artifacts-place-grid')).not.toBeNull();
+    expect(byTestId('artifacts-place-table')).toBeNull();
+    expect(window.localStorage.getItem('artifacts-place-view')).toBe('grid');
+  });
+
+  it('draws the initial, never source text, for a thumbnail that cannot render', async () => {
+    window.localStorage.setItem('artifacts-place-view', 'grid');
+    const api = fakeApi([rows(summary('a', { type: 'react' }))]);
+    vi.mocked(api.readArtifact).mockResolvedValue({
+      artifact: {
+        id: 'a',
+        type: 'react',
+        title: 'Artifact a',
+        content: '<html><body style="margin:0">hi</body></html>',
+      },
+    });
+    await mount(main(api));
+    await flush();
+
+    expect(byTestId('artifacts-place-avatar')?.textContent).toBe('A');
+    expect(document.body.textContent).not.toContain('<html>');
+    window.localStorage.removeItem('artifacts-place-view');
   });
 });
 
@@ -498,13 +561,6 @@ describe('live status in the place', () => {
     await act(async () => byTestId('artifacts-place-load-more-btn')!.click());
     expect(api.listArtifacts).toHaveBeenCalledTimes(2);
     expect(api.listArtifacts.mock.calls[1][0]).not.toHaveProperty('facets');
-  });
-
-  it("reports the list's facets up to the sidebar", async () => {
-    const onFacets = vi.fn();
-    await mount(main(fakeApi([{ ...rows(summary('a')), facets: FACETS }]), { onFacets }));
-
-    expect(onFacets).toHaveBeenLastCalledWith(FACETS);
   });
 
   it('draws a badge for every access level, and Not published for a row with no live page', async () => {
