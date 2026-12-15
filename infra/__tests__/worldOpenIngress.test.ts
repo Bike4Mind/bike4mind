@@ -9,10 +9,10 @@
  * Text-matched, not executed: infra/ is an SST program and does not load outside `sst`.
  */
 import { describe, it, expect } from 'vitest';
-import { readFileSync, readdirSync } from 'fs';
+import { readFileSync } from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { balanced, stripComments } from './helpers/infraSource';
+import { balanced, infraCorpusFiles, isInfraCorpusFile, stripComments } from './helpers/infraSource';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 
@@ -205,18 +205,9 @@ function scanSource(raw: string, file: string): Hit[] {
   return [...worldCidrHits(source, file), ...sstDefaultHits(source, file)].sort((a, b) => a.line - b.line);
 }
 
-const isCorpusFile = (rel: string) => /\.[cm]?[jt]s$/.test(rel) && !rel.split(path.sep).includes('__tests__');
-
-function corpusFiles(): string[] {
-  const infra = readdirSync(path.join(REPO_ROOT, 'infra'), { recursive: true, encoding: 'utf8' })
-    .filter(isCorpusFile)
-    .map(rel => path.join('infra', rel));
-  return ['sst.config.ts', ...infra].sort();
-}
-
 describe('infra security groups admit no world-open all-ports ingress', () => {
   it('finds none in sst.config.ts or infra/, and sees the SST components it must check', () => {
-    const files = corpusFiles();
+    const files = infraCorpusFiles();
     const sources = files.map(file => readFileSync(path.join(REPO_ROOT, file), 'utf8'));
 
     const hits = files.flatMap((file, i) => scanSource(sources[i], file));
@@ -332,6 +323,6 @@ describe('scanSource', () => {
     ['x.json', false],
     [path.join('__tests__', 'x.ts'), false],
   ])('treats infra/%s as corpus: %s', (rel, expected) => {
-    expect(isCorpusFile(rel)).toBe(expected);
+    expect(isInfraCorpusFile(rel)).toBe(expected);
   });
 });
