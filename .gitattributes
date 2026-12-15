@@ -82,10 +82,6 @@ CLAUDE.md export-ignore
 .github/scripts/fork-sync/** export-ignore
 .github/workflows/fork-sync.yml export-ignore
 .github/workflows/sre-autofix*.yml export-ignore
-# Customer-fork-only workflow: sets SST secrets for a customer fork, gated by a
-# repository-name check so it's inert on the public repo anyway. Its only content is
-# that customer fork name — drop it from the snapshot.
-.github/workflows/set-sst-secrets.yml export-ignore
 for-env export-ignore
 get-cloudfront-id.sh export-ignore
 go-groktool.sh export-ignore

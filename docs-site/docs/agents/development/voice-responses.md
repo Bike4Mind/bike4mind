@@ -49,7 +49,6 @@ Nova intelligently adapts her voice responses based on content type:
 
 ### During Recording
 - **Stop Button**: End recording manually
-- **Auto-stop**: Coming soon - silence detection
 
 ### During Playback
 - **Volume Control**: Adjust voice volume
@@ -81,10 +80,3 @@ Nova intelligently adapts her voice responses based on content type:
 3. **Context**: Provide context in your questions
 4. **Interruption**: You can interrupt Nova's voice response
 
-## Coming Soon
-
-- Auto-stop after silence
-- Voice mode preferences
-- Custom voice settings per agent
-- Background noise reduction
-- Multi-language support 

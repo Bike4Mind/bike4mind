@@ -175,13 +175,6 @@ Research Mode uses significantly more credits:
 - Some models may not be available depending on your plan
 - Long conversations can become expensive
 
-### Coming Soon
-
-- Save and load configuration presets
-- Export comparison results
-- Automated quality scoring
-- Team-shared configurations
-
 ---
 
 ## Related Features

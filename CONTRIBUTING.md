@@ -121,7 +121,7 @@ To change a dependency for real from an overlay-hydrated tree, empty `packages/p
 
 - **Git**
 - **Node.js 24.x** (see `.nvmrc` — use `nvm use`)
-- **pnpm** (`npm install -g pnpm`)
+- **pnpm 10+** (`npm install -g pnpm`)
 - **Docker** (for running MongoDB locally via `compose.yaml`)
 - **Gitleaks** (`brew install gitleaks` / your package manager) — used by the pre-commit hook
 
