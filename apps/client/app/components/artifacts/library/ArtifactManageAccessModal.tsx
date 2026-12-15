@@ -39,6 +39,19 @@ export type ArtifactLivePages = {
   total: number;
 };
 
+/** The cached live pages with one page's gate badge updated; `total` is untouched, since a gate never changes it. */
+export function withPageGate(
+  current: ArtifactLivePages | undefined,
+  publicId: string,
+  gate: PublishAccessGateRead
+): ArtifactLivePages | undefined {
+  if (!current) return current;
+  return {
+    ...current,
+    pages: current.pages.map(row => (row.publicId === publicId ? { ...row, gateKind: gate?.kind } : row)),
+  };
+}
+
 export async function fetchArtifactLivePages(artifactId: string): Promise<ArtifactLivePages> {
   const { data } = await api.get<{ artifacts?: ManagedArtifact[]; total?: number }>(
     `/api/publish/artifacts?sourceArtifactId=${encodeURIComponent(artifactId)}`
@@ -234,8 +247,8 @@ function ManagedPageSettings({
   // A gate edit patches only what the badge reads; a full refetch here could unmount the panel while
   // it still shows a show-once passphrase, so the library and Live tab refresh without this query.
   const onGateChange = (gate: PublishAccessGateRead) => {
-    queryClient.setQueryData<ManagedArtifact[]>(artifactLivePagesQueryKey(artifactId), current =>
-      current?.map(row => (row.publicId === publicId ? { ...row, gateKind: gate?.kind } : row))
+    queryClient.setQueryData<ArtifactLivePages>(artifactLivePagesQueryKey(artifactId), current =>
+      withPageGate(current, publicId, gate)
     );
     void queryClient.invalidateQueries({ queryKey: ['artifact-library'] });
     void queryClient.invalidateQueries({ queryKey: ['published-artifacts', 'mine'] });
