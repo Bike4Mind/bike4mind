@@ -52,7 +52,7 @@ describe('unreleased platform lake read gate', () => {
 
   describe.each([
     ['tag', { requiredUserTag: 'clinician' }, ['clinician'], [] as string[]],
-    ['entitlement', { requiredEntitlement: 'optihashi:pro' }, [] as string[], ['optihashi:pro']],
+    ['entitlement', { requiredEntitlement: 'partner:pro' }, [] as string[], ['partner:pro']],
   ])('gated by %s', (_label, gate, tags, keys) => {
     it('retrieval: holder is blocked before release, allowed after', async () => {
       const created = await dataLakeRepository.create(lake('gated', { ...PLATFORM, ...gate }));

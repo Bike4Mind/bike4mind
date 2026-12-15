@@ -41,8 +41,8 @@ describe('classifyLakeAccess - platform lake Private vs Released', () => {
   });
 
   it('denies an entitlement holder while unreleased', () => {
-    const lake = platformLake({ requiredUserTag: undefined, requiredEntitlement: 'optihashi:pro' });
-    expect(classifyLakeAccess(lake, ctx({ userTags: [], entitlementKeys: ['optihashi:pro'] }))).toEqual({
+    const lake = platformLake({ requiredUserTag: undefined, requiredEntitlement: 'partner:pro' });
+    expect(classifyLakeAccess(lake, ctx({ userTags: [], entitlementKeys: ['partner:pro'] }))).toEqual({
       allowed: false,
       arm: 'platform-private',
     });
