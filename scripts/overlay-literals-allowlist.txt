@@ -7,10 +7,8 @@ apps/client/app/components/admin/SystemPromptEditor.tsx
 apps/client/next.config.mjs
 apps/client/scripts/copy-highs-wasm.mjs
 apps/client/scripts/resolve-highs-wasm.mjs
-packages/server-utils/src/files/loadAccessibleFabFile.ts
 apps/client/server/skillMarket/scanRules.ts
 b4m-core/agents/src/deepAgent/runtime/toolbelts.ts
-b4m-core/common/src/constants/dataLakes.ts
 b4m-core/common/src/navigation/viewRegistry.test.ts
 b4m-core/common/src/navigation/viewRegistry.ts
 b4m-core/common/src/schemas/actions.ts
