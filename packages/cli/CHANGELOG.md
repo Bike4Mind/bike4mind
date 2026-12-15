@@ -1,5 +1,11 @@
 # @bike4mind/cli
 
+## 5.8.2
+
+### Patch Changes
+
+- [#10443](https://github.com/Bike4Mind/bike4mind/pull/10443) [`276a806`](https://github.com/Bike4Mind/bike4mind/commit/276a8064ab137d8c9477fab1abe0f90de5e5a210) Thanks [@cleffrem-dev](https://github.com/cleffrem-dev)! - route-specific tools now come from the server tool manifest
+
 ## 5.8.1
 
 ### Patch Changes

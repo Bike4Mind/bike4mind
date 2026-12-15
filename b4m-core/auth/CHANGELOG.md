@@ -1,5 +1,12 @@
 # @bike4mind/auth
 
+## 1.5.25
+
+### Patch Changes
+
+- Updated dependencies [[`a84a287`](https://github.com/Bike4Mind/bike4mind/commit/a84a28734b15c1f820f1fcc930bcaa5de049d801)]:
+  - @bike4mind/common@35.8.1
+
 ## 1.5.24
 
 ### Patch Changes
