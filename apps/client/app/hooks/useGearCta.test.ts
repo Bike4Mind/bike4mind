@@ -60,8 +60,8 @@ beforeEach(() => {
 describe('useGearCta', () => {
   it('navigates with the query string split into search params', () => {
     const { result } = renderHook(() => useGearCta());
-    result.current({ ctaAction: 'navigate:/profile?tab=published' });
-    expect(h.navigate).toHaveBeenCalledWith({ to: '/profile', search: { tab: 'published' } });
+    result.current({ ctaAction: 'navigate:/artifacts?status=live' });
+    expect(h.navigate).toHaveBeenCalledWith({ to: '/artifacts', search: { status: 'live' } });
   });
 
   it('opens the file browser for files', () => {

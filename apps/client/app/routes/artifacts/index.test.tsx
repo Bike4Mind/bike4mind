@@ -9,6 +9,10 @@ vi.mock('@client/app/components/artifacts/library/ArtifactLibrary', () => ({
   ArtifactLibrary: () => <div data-testid="artifact-library-stub" />,
 }));
 
+vi.mock('@tanstack/react-router', () => ({
+  getRouteApi: () => ({ useSearch: () => ({}), useNavigate: () => vi.fn() }),
+}));
+
 import ArtifactsPage from './index';
 
 const appTheme = extendTheme({ ...getThemeConfig() });

@@ -569,7 +569,7 @@ describe('GET /api/publish/artifacts - non-owner row trimming', () => {
     }
   });
 
-  it('reads search terms only for the owner listing and admins', async () => {
+  it('reads search terms only for owner-scoped listings and admins', async () => {
     withRows([]);
     await run({});
     expect('searchTerms' in projectStage()).toBe(false);
@@ -578,6 +578,10 @@ describe('GET /api/publish/artifacts - non-owner row trimming', () => {
     expect(projectStage().searchTerms).toBe(1);
     aggregate.mockClear();
     await run({}, { id: USER, isAdmin: true });
+    expect(projectStage().searchTerms).toBe(1);
+    // One artifact's live pages are owner-scoped too: Page settings shows their top places.
+    aggregate.mockClear();
+    await run({ sourceArtifactId: 'artifact-1' });
     expect(projectStage().searchTerms).toBe(1);
   });
 
