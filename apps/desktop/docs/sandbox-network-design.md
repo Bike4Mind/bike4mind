@@ -488,7 +488,8 @@ without the login in its environment. The app attaches the login to each request
   options listed for it, with at least one gh part; gh and jq written by bare name first, with no
   assignment, function or alias that changes lookup; every word read after quote removal, with no
   expansion or glob (`$`, backtick, `*`, `?`, `[`, `{` outside single quotes, or a leading `~`);
-  no `GH_REPO`, `GH_HOST` or token variable; and every repository the call names (`-R`, `--repo`, a github.com URL, a `gh api repos/{owner}/{repo}`
+  no `GH_REPO`, `GH_HOST` or token variable; no code or git hooks this session set up, and no
+  session-code check that failed, as for the login route; and every repository the call names (`-R`, `--repo`, a github.com URL, a `gh api repos/{owner}/{repo}`
   path) in scope. A jq part has only options from a fixed list (`-r`, `-c`, `-e`, `-s`, `-n`, `-j`,
   `-a`, `-S`, `-M`, `-C`, `--tab` and their long forms, `--arg`, `--argjson`, `--indent`) and one
   filter that neither imports nor includes a module, so it reads only its standard input. `gh api graphql` and any other gh command, including `gh pr checks`, `gh pr status`, `gh issue status`
