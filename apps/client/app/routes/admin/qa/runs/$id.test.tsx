@@ -12,13 +12,19 @@ vi.mock('@client/app/hooks/useDocumentTitle', () => ({ useDocumentTitle: vi.fn()
 // createLink renders a plain anchor whose href shows the search it was given.
 vi.mock('@tanstack/react-router', () => ({
   useNavigate: () => vi.fn(),
-  createLink: (Component: ComponentType<AnchorHTMLAttributes<HTMLAnchorElement> & RefAttributes<HTMLAnchorElement>>) =>
-    forwardRef<HTMLAnchorElement, { to: string; search?: Record<string, string> } & Record<string, unknown>>(
-      ({ to, search: linkSearch, ...rest }, ref) => {
-        const query = new URLSearchParams(linkSearch).toString();
-        return <Component ref={ref} href={query ? `${to}?${query}` : to} {...rest} />;
-      }
-    ),
+  createLink: (
+    Component: ComponentType<AnchorHTMLAttributes<HTMLAnchorElement> & RefAttributes<HTMLAnchorElement>>
+  ) => {
+    const StubLink = forwardRef<
+      HTMLAnchorElement,
+      { to: string; search?: Record<string, string> } & Record<string, unknown>
+    >(({ to, search: linkSearch, ...rest }, ref) => {
+      const query = new URLSearchParams(linkSearch).toString();
+      return <Component ref={ref} href={query ? `${to}?${query}` : to} {...rest} />;
+    });
+    StubLink.displayName = 'StubLink';
+    return StubLink;
+  },
 }));
 vi.mock('@client/app/hooks/data/qaStatus', async importOriginal => ({
   ...(await importOriginal<typeof import('@client/app/hooks/data/qaStatus')>()),
