@@ -702,7 +702,8 @@ export async function shellApproval(
     ]);
     const escapeSentence = escape ? sandboxEscapeSentence(input) : null;
     // A command that cannot be read at all can still name a permission or hook settings file.
-    // Inside the full sandbox the profile's own denies are the check, so the name alone is not a reason to ask.
+    // Inside the full sandbox on macOS the profile's own denies are the check, so the name alone is not a reason to ask;
+    // on Linux a call it cannot read asks through `unread-write` below.
     const settingsSentence =
       !sandboxed && namesSettingsPlace(command)
         ? 'Names a permission or hook settings file in a command Desktop cannot read, so it may write there.'
