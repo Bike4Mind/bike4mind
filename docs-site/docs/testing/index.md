@@ -1,6 +1,7 @@
 ---
 sidebar_position: 1
 title: "Testing Documentation"
+description: "Overview of the testing guides and testing practices used in the Bike4Mind codebase."
 content_type: ["conceptual"]
 feature_status: stable
 audience: ["developers"]

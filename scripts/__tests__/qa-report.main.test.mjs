@@ -305,6 +305,44 @@ describe('main', () => {
     ]);
   });
 
+  it('times a matrix by its cells that report a start, not by when it was ingested', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-10-22T03:25:00.000Z'));
+    try {
+      const report = JSON.parse(await fs.readFile(path.join(here, 'fixtures/pw-results.json'), 'utf8'));
+      const cells = {
+        timed: report.stats,
+        untimed: { duration: report.stats.duration },
+      };
+      for (const [cell, stats] of Object.entries(cells)) {
+        await fs.mkdir(path.join(dir, 'dl', cell, 'playwright-report'), { recursive: true });
+        await fs.writeFile(
+          path.join(dir, 'dl', cell, 'playwright-report/spec-pw-results.json'),
+          JSON.stringify({ ...report, stats })
+        );
+      }
+      const { fetch, calls } = fakeFetch();
+      await main(['--results-dir', path.join(dir, 'dl')], ENV, { fetch, sleep: noSleep, log: makeLog() });
+      const body = runBody(calls);
+      expect(body.started_at).toBe('2026-09-28T09:00:00.000Z');
+      expect(body.duration_ms).toBe(252000);
+      expect(QaRunIngestRequestSchema.safeParse(body).success).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('posts an unknown duration as 0 when no results file reports a start', async () => {
+    const report = JSON.parse(await fs.readFile(path.join(here, 'fixtures/pw-results.json'), 'utf8'));
+    delete report.stats.startTime;
+    await fs.writeFile(path.join(dir, 'pw-results.json'), JSON.stringify(report));
+    const { fetch, calls } = fakeFetch();
+    await main(['--results', path.join(dir, 'pw-results.json')], ENV, { fetch, sleep: noSleep, log: makeLog() });
+    const body = runBody(calls);
+    expect(body.duration_ms).toBe(0);
+    expect(QaRunIngestRequestSchema.safeParse(body).success).toBe(true);
+  });
+
   it('reads a per-prompt latency list beside single-cell summaries', async () => {
     const report = JSON.parse(await fs.readFile(path.join(here, 'fixtures/pw-results.json'), 'utf8'));
     markPassing(report);

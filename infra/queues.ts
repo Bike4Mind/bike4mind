@@ -1690,52 +1690,13 @@ const agentContinuationQueue = new sst.aws.Queue('agentContinuationQueue', {
 // NOTE: The agentContinuationQueue subscription is set up in infra/agentExecutor.ts
 // where the Agent Executor Lambda is defined, since it needs a reference to that Lambda.
 
-// OptiHashi Run Completion Queue
-// Handles async follow-up work, including credit settlement, when OptiHashi reports run completion/failure
-const optihashiRunCompletionQueueDLQ = new sst.aws.Queue('optihashiRunCompletionQueueDLQ', {
-  transform: {
-    queue: {
-      kmsMasterKeyId: 'alias/aws/sqs',
-      messageRetentionSeconds: 1209600, // 14 days for forensics investigation
-    },
-  },
-});
-const optihashiRunCompletionQueue = new sst.aws.Queue('optihashiRunCompletionQueue', {
-  visibilityTimeout: '24 minutes', // ≥ 6× handler timeout (4 min) per AWS recommendation
-  dlq: {
-    queue: optihashiRunCompletionQueueDLQ.arn,
-    retry: 3,
-  },
-  transform: {
-    queue: {
-      kmsMasterKeyId: 'alias/aws/sqs',
-    },
-  },
-});
-const optihashiRunCompletionQueueSubscription = optihashiRunCompletionQueue.subscribe({
-  handler: 'apps/client/server/premium-generated/optihashiRunCompletion.dispatch',
-  runtime: 'nodejs24.x',
-  timeout: '4 minutes',
-  vpc: lambdaVpc,
-  link: [...allSecrets, websocketApi],
-  environment: {
-    ...DEFAULT_LAMBDA_ENVIRONMENT,
-  },
-  permissions: [
-    { actions: ['cloudwatch:PutMetricData'], resources: ['*'] },
-    { actions: ['execute-api:ManageConnections'], resources: ['*'] },
-    // Model calls follow the user's model choice, which can be a Bedrock provider outside the anthropic/amazon ARNs used elsewhere.
-    { actions: ['bedrock:InvokeModel', 'bedrock:InvokeModelWithResponseStream'], resources: ['*'] },
-  ],
-});
-
 // Bob Panel Run Queue (@bike4mind/premium-bob, issue #33 step B)
 // POST /api/premium-bob/bob-run creates the bob_runs doc + enqueues here, then returns
 // 202 {runId}; this worker runs the ~60s five-persona panel and finalizes the doc. The
 // handler lives in the overlay and is re-exported into the stable premium-generated path
-// via b4mContributions.serverHandlerStubs (same pattern as optihashiRunCompletion above).
+// via b4mContributions.serverHandlerStubs.
 // Bob is a paid premium AI feature whose messages carry user prompts and panel outputs, so it
-// matches the optihashi/agent-continuation sensitivity tier: KMS-at-rest on both queues, and an
+// matches the agent-continuation sensitivity tier: KMS-at-rest on both queues, and an
 // extended DLQ retention so a stuck panel run is still debuggable beyond SQS's 4-day default
 // (e.g. a weekend + on-call handoff).
 const bobRunQueueDLQ = new sst.aws.Queue('bobRunQueueDLQ', {
@@ -1894,7 +1855,6 @@ export {
   sreFixQueue,
   sreJobQueue,
   agentContinuationQueue,
-  optihashiRunCompletionQueue,
   bobRunQueue,
   libreoncologyAudioRenderQueue,
   // DLQs
@@ -1937,7 +1897,6 @@ export {
   overwatchAnalyticsQueueDLQ,
   overwatchAnalyticsEmitDLQ,
   agentContinuationQueueDLQ,
-  optihashiRunCompletionQueueDLQ,
   bobRunQueueDLQ,
   libreoncologyAudioRenderQueueDLQ,
   // Subscriptions
@@ -1976,7 +1935,6 @@ export {
   sreFixQueueSubscription,
   sreJobQueueSubscription,
   overwatchAnalyticsQueueSubscription,
-  optihashiRunCompletionQueueSubscription,
   bobRunQueueSubscription,
   libreoncologyAudioRenderQueueSubscription,
 };

@@ -1,4 +1,4 @@
-import { accessSync, constants } from 'node:fs';
+import { accessSync, constants, readdirSync, statSync } from 'node:fs';
 import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { homedir, platform, tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
@@ -11,10 +11,12 @@ import {
   isProjectSettingsPath,
   MANAGED_FOLDERS,
   projectSettingsNamePrefix,
+  protectedPlaceAt,
   type PlaceKind,
   type ProtectedPlace,
 } from '../permissions/protectedPlaces';
 import { nixDaemonAccess, type NixDaemonAccess } from './nixTrust';
+import { bubblewrapArgs, bubblewrapPath } from './sandboxBubblewrap';
 import { newDenialTag, tagDenyRules } from './sandboxDenials';
 import type { InstallLaunch } from './sandboxInstalls';
 import type { SandboxNetworkLaunch } from './sandboxNetwork';
@@ -52,6 +54,8 @@ const SECRET_GUARDS: readonly Guard[] = [
   { path: '~/.config/gcloud', readable: false, reason: CREDENTIALS },
   { path: '~/.bike4mind', readable: false, reason: CREDENTIALS },
   { path: '~/Library/Keychains', readable: false, reason: CREDENTIALS },
+  { path: '~/.local/share/keyrings', readable: false, reason: CREDENTIALS },
+  { path: '~/.password-store', readable: false, reason: CREDENTIALS },
   { path: '/etc/shadow', readable: false, reason: CREDENTIALS },
 ];
 
@@ -310,7 +314,8 @@ function fold(path: string): string {
   return guardForm(path).toLowerCase();
 }
 
-export function sandboxAvailable(): boolean {
+/** Whether this machine has Seatbelt (macOS `sandbox-exec`), which the profile-based launcher and its exec tests need. */
+export function seatbeltAvailable(): boolean {
   if (platform() !== 'darwin') return false;
   try {
     accessSync(SANDBOX_EXEC, constants.X_OK);
@@ -318,6 +323,21 @@ export function sandboxAvailable(): boolean {
   } catch {
     return false;
   }
+}
+
+/**
+ * Whether a protected place that does not exist when a command starts can still be created by it. Seatbelt denies the
+ * place by name; bubblewrap mounts only paths that exist at launch, so on Linux a call that writes through what the
+ * shell scan did not read must still ask (sandboxRouting.ts `containsUnreadWrites`).
+ */
+export function protectedPlacesCreatable(): boolean {
+  return platform() === 'linux';
+}
+
+/** Whether a shell command can be confined on this machine: Seatbelt on macOS, bubblewrap on Linux. */
+export function sandboxAvailable(): boolean {
+  if (platform() === 'linux') return bubblewrapPath() !== null;
+  return seatbeltAvailable();
 }
 
 /**
@@ -519,8 +539,11 @@ export type GuardVariant = 'default' | 'engine';
 export async function protectedOnlyCommand(
   command: string,
   alwaysDenied: readonly string[],
-  variant: GuardVariant = 'default'
+  variant: GuardVariant = 'default',
+  /** Linux only: the granted folders, whose repositories' hooks and config and whose `.claude` folders are covered too. */
+  roots: readonly string[] = []
 ): Promise<SandboxedCommand> {
+  if (platform() === 'linux') return bubblewrapGuardCommand(command, alwaysDenied, variant, roots);
   const directory = await mkdtemp(join(tmpdir(), 'b4m-desktop-guard-'));
   const profilePath = join(directory, 'profile.sb');
   await writeFile(profilePath, buildProtectedOnlyProfile(alwaysDenied, variant), { encoding: 'utf8', mode: 0o600 });
@@ -550,6 +573,9 @@ export async function sandboxCommand(
   /** Only for an npm-family install on the proxy route (sandboxInstalls.ts `installLaunch`). */
   install?: InstallLaunch
 ): Promise<SandboxedCommand> {
+  if (platform() === 'linux') {
+    return bubblewrapFullCommand(command, writableRoots, alwaysDenied, network, install);
+  }
   const directory = await mkdtemp(join(tmpdir(), 'b4m-desktop-sandbox-'));
   const profilePath = join(directory, 'profile.sb');
   const git = await gitDirectories(writableRoots);
@@ -579,6 +605,221 @@ export async function sandboxCommand(
     ...(network ? { gitConfig: network.gitConfig } : {}),
     cleanup: () => rm(directory, { recursive: true, force: true }).catch(() => undefined),
   };
+}
+
+/**
+ * What bubblewrap needs of the protected places. It mounts paths and cannot match names, so each place is resolved
+ * to the paths that exist now: a prefix to the siblings found beside it, `otherFiles` to the files in the folder.
+ * `reads` also hides the unreadable places. A place that does not exist yet cannot be mounted over; the full
+ * sandbox covers that for the Claude config folders by mounting each folder whole (`bubblewrapFullCommand`).
+ */
+function protectedPlaceMounts(reads: boolean, engine = false): { readOnly: string[]; hidden: string[] } {
+  const home = homedir();
+  const mounts = { readOnly: [] as string[], hidden: [] as string[] };
+  const add = (place: ProtectedPlace, base: string): void => {
+    if (engine && place.engineState) return;
+    const target = reads && !place.readable ? mounts.hidden : mounts.readOnly;
+    for (const folder of withRealPath(base)) {
+      if ('whole' in place.name) target.push(folder);
+      else if ('exact' in place.name) target.push(join(folder, place.name.exact));
+      else {
+        const wanted = 'prefix' in place.name ? place.name.prefix : null;
+        for (const entry of entriesOf(folder)) {
+          if (wanted === null ? !entry.directory : entry.name.startsWith(wanted)) target.push(join(folder, entry.name));
+        }
+      }
+    }
+  };
+  for (const folder of configFolders(home)) for (const place of configFolderPlaces()) add(place, folder);
+  for (const place of homePlaces()) add(place, home);
+  mounts.readOnly.push(...MANAGED_FOLDERS.flatMap(withRealPath));
+  return mounts;
+}
+
+function entriesOf(folder: string): { name: string; directory: boolean }[] {
+  try {
+    return readdirSync(folder, { withFileTypes: true }).map(entry => ({
+      name: entry.name,
+      directory: entry.isDirectory(),
+    }));
+  } catch {
+    return [];
+  }
+}
+
+/** A guard's paths on disk: the path itself, and for a prefix guard the siblings that start with its name. */
+function guardPaths(guard: Guard): string[] {
+  if (!guard.prefix) return withRealPath(guard.path);
+  const name = guard.path.slice(dirname(guard.path).length + 1);
+  return withRealPath(dirname(guard.path)).flatMap(folder =>
+    entriesOf(folder)
+      .filter(entry => entry.name.startsWith(name))
+      .map(entry => join(folder, entry.name))
+  );
+}
+
+const SCAN_MAX_DEPTH = 4;
+const SCAN_MAX_FOLDERS = 3_000;
+const SCAN_SKIPPED = new Set(['node_modules', '.git', CLAUDE_FOLDER_NAME]);
+/** Roots whose scan already logged that it stopped early, so a busy session does not repeat the line on every call. */
+const truncatedScans = new Set<string>();
+
+/**
+ * The `.git` entries (a folder, or the pointer file of a linked worktree or submodule) and `.claude` folders in and
+ * under `roots`, found by a bounded walk that skips `node_modules`, does not follow links and stops at a fixed depth
+ * and count. They are what makes git or Claude Code run a program, in every repository a command can reach. A repository
+ * below the bounds is not found, so the first scan of a root that stops early is logged.
+ */
+function projectFolders(roots: readonly string[]): { git: string[]; claude: string[] } {
+  const found = { git: [] as string[], claude: [] as string[] };
+  let visited = 0;
+  let stoppedBy: 'depth' | 'count' | null = null;
+  const walk = (folder: string, depth: number): void => {
+    if (visited++ >= SCAN_MAX_FOLDERS) {
+      stoppedBy = 'count';
+      return;
+    }
+    for (const entry of entriesOf(folder)) {
+      if (entry.name === '.git') found.git.push(join(folder, entry.name));
+      else if (entry.name === CLAUDE_FOLDER_NAME && entry.directory) found.claude.push(join(folder, entry.name));
+      else if (entry.directory && !SCAN_SKIPPED.has(entry.name)) {
+        if (depth < SCAN_MAX_DEPTH) walk(join(folder, entry.name), depth + 1);
+        else stoppedBy ??= 'depth';
+      }
+    }
+  };
+  for (const root of roots.flatMap(withRealPath)) {
+    visited = 0;
+    stoppedBy = null;
+    walk(root, 0);
+    if (stoppedBy !== null && !truncatedScans.has(root)) {
+      truncatedScans.add(root);
+      console.warn(
+        `SANDBOX: the scan of ${root} for repositories and .claude folders stopped at its ${stoppedBy === 'depth' ? `depth limit (${SCAN_MAX_DEPTH})` : `folder limit (${SCAN_MAX_FOLDERS})`}; the scan stopped at its limit`
+      );
+    }
+  }
+  return { git: [...new Set(found.git)], claude: [...new Set(found.claude)] };
+}
+
+/** What would make git run a program, in each git folder and in its submodules' and linked worktrees' folders. */
+function gitControlMounts(git: GitDirectories, nested: readonly string[]): string[] {
+  const names = ['config', 'config.worktree', 'commondir', 'hooks'];
+  const folders = new Set([...git.protected.map(path => dirname(path)), ...nested]);
+  for (const folder of [...folders]) {
+    for (const group of ['modules', 'worktrees']) {
+      for (const entry of entriesOf(join(folder, group))) {
+        if (entry.directory) folders.add(join(folder, group, entry.name));
+      }
+    }
+  }
+  return [...folders].flatMap(folder => names.map(name => join(folder, name)));
+}
+
+/**
+ * Where the protected places of the Claude config folders are mounted: each folder whole, read-only, since a
+ * protected file in it that does not exist yet cannot be mounted over. `reopened` are the folders and files inside
+ * that stay writable: the working-state folders and, for a command that only runs an agent CLI (`engine`), what the
+ * CLI keeps there in normal operation and every name the table does not protect.
+ */
+function configFolderMounts(engine: boolean): { readOnly: string[]; reopened: string[] } {
+  const home = homedir();
+  const configs = configFolders(home)
+    .filter(folder => !isInside(folder, home))
+    .flatMap(withRealPath);
+  const reopened = configs.flatMap(folder => CLAUDE_WORKING_STATE_FOLDERS.map(name => join(folder, name)));
+  if (engine) {
+    for (const folder of configs) {
+      for (const entry of entriesOf(folder)) {
+        const place = protectedPlaceAt(guardForm(folder), guardForm(join(folder, entry.name)));
+        if (!place || place.engineState) reopened.push(join(folder, entry.name));
+      }
+    }
+  }
+  return { readOnly: configs, reopened };
+}
+
+async function bubblewrapFullCommand(
+  command: string,
+  writableRoots: readonly string[],
+  alwaysDenied: readonly string[],
+  network?: SandboxNetworkLaunch,
+  install?: InstallLaunch
+): Promise<SandboxedCommand> {
+  const executable = bubblewrapPath();
+  if (!executable) throw new Error('bubblewrap is unavailable on this machine, so the command was not run.');
+  const git = await gitDirectories(writableRoots);
+  const places = protectedPlaceMounts(true);
+  const project = projectFolders(writableRoots);
+  const config = configFolderMounts(false);
+  const hidden = [...alwaysDenied.flatMap(withRealPath), ...places.hidden];
+  const readOnly = [
+    ...places.readOnly,
+    ...config.readOnly,
+    ...gitControlMounts(git, project.git.filter(isFolder)),
+    ...project.claude,
+    ...[...protectedWrites].flatMap(withRealPath),
+  ];
+  for (const guard of guards()) (guard.readable ? readOnly : hidden).push(...guardPaths(guard));
+  const args = bubblewrapArgs({
+    command,
+    base: 'read-only',
+    isolated: true,
+    writable: [...writableRoots, ...git.writable, ...(install?.folders ?? [])],
+    writableOver: config.reopened,
+    pinned: project.git,
+    readOnly,
+    hidden,
+    ...(network?.bridge ? { bridge: network.bridge } : {}),
+  });
+  return {
+    executable,
+    args,
+    sandboxed: true,
+    ...(network || install ? { env: { ...network?.env, ...install?.env } } : {}),
+    ...(network ? { gitConfig: network.gitConfig } : {}),
+    cleanup: async () => undefined,
+  };
+}
+
+async function bubblewrapGuardCommand(
+  command: string,
+  alwaysDenied: readonly string[],
+  variant: GuardVariant,
+  roots: readonly string[]
+): Promise<SandboxedCommand> {
+  const executable = bubblewrapPath();
+  if (!executable) throw new Error('bubblewrap is unavailable on this machine, so the command was not run.');
+  const places = protectedPlaceMounts(false, variant === 'engine');
+  const config = configFolderMounts(variant === 'engine');
+  const git = await gitDirectories(roots);
+  const project = projectFolders(roots);
+  const args = bubblewrapArgs({
+    command,
+    base: 'writable',
+    isolated: false,
+    writable: [],
+    writableOver: config.reopened,
+    pinned: project.git,
+    readOnly: [
+      ...places.readOnly,
+      ...config.readOnly,
+      ...gitControlMounts(git, project.git.filter(isFolder)),
+      ...project.claude,
+      ...alwaysDenied.flatMap(withRealPath),
+      ...[...protectedWrites].flatMap(withRealPath),
+    ],
+    hidden: [],
+  });
+  return { executable, args, cleanup: async () => undefined };
+}
+
+function isFolder(path: string): boolean {
+  try {
+    return statSync(path).isDirectory();
+  } catch {
+    return false;
+  }
 }
 
 /** Loopback ports that hand out a shell or the screen: Remote Login and Screen Sharing. */

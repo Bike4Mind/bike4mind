@@ -1,3 +1,7 @@
+---
+description: "How the Bike4Mind API authenticates requests with JWTs and authorizes them with CASL permissions."
+---
+
 # Authentication & Authorization
 
 The Bike4Mind API uses JWT (JSON Web Tokens) for authentication and CASL (Condition Accessible Subject List) for fine-grained authorization.

@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { commandEnv, launchCommand } from './commandLaunch';
-import { sandboxAvailable } from './sandbox';
+import { seatbeltAvailable } from './sandbox';
 
 vi.mock('./userPath', async importOriginal => ({
   ...(await importOriginal<typeof import('./userPath')>()),
@@ -18,7 +18,7 @@ vi.mock('./userPath', async importOriginal => ({
  * The profile an npm-family install gets (design 4.10), run for real. The store and the probe target sit in
  * /Users/Shared, not temp (writable in every sandboxed run) nor home (the test setup points it into temp).
  */
-describe.skipIf(!sandboxAvailable())('an install inside the macOS sandbox', () => {
+describe.skipIf(!seatbeltAvailable())('an install inside the macOS sandbox', () => {
   let root: string;
   let outside: string;
   let store: string;

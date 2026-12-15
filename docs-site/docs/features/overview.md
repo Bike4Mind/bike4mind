@@ -9,7 +9,7 @@ tags: [overview, features, getting-started]
 
 Bike4Mind is an AI-powered knowledge management platform that combines cutting-edge language models with intelligent organization and collaboration features. Below is a comprehensive list of features organized by category.
 
-## 🤖 AI & Language Models
+## AI & Language Models
 
 ### Multi-Model Support
 - **Text Models**: GPT-6, GPT-5.6, Claude Opus/Sonnet/Haiku 5.5, Gemini 3.x, Grok, DeepSeek, Kimi, Llama, and more (60+ models)
@@ -33,7 +33,7 @@ Bike4Mind is an AI-powered knowledge management platform that combines cutting-e
 - **Dice Roll**: Random number generation for games and simulations
 - **Current Date/Time**: Temporal awareness in responses
 
-## 📚 Knowledge Management
+## Knowledge Management
 
 ### Document Processing
 - **Multi-Format Support**: PDF, DOCX, XLSX, CSV, JSON, Markdown, and more
@@ -49,7 +49,7 @@ Bike4Mind is an AI-powered knowledge management platform that combines cutting-e
 - **Search & Filter**: Advanced search with multiple filter options
 - **Knowledge Artifacts**: Store and reuse code snippets, templates, and more
 
-## 🎯 Quest Master System
+## Quest Master System
 
 ### Autonomous Task Planning
 - **Multi-Step Planning**: Break complex tasks into manageable sub-tasks
@@ -69,7 +69,7 @@ Bike4Mind is an AI-powered knowledge management platform that combines cutting-e
 - **Status Tracking**: Not Started, In Progress, Completed states
 - **Quest History**: Full audit trail of all quest executions
 
-## 🧠 Memory System (Mementos)
+## Memory System (Mementos)
 
 ### Intelligent Memory Management
 - **Automatic Memory Creation**: AI automatically saves important information
@@ -83,7 +83,7 @@ Bike4Mind is an AI-powered knowledge management platform that combines cutting-e
 - **Memory Editing**: Update or delete existing memories
 - **Memory Limits**: Smart management to prevent context overflow
 
-## 📖 Notebooks (Sessions)
+## Notebooks (Sessions)
 
 ### Conversation Management
 - **Persistent Conversations**: All chats saved as notebooks
@@ -96,7 +96,7 @@ Bike4Mind is an AI-powered knowledge management platform that combines cutting-e
 - **Export Options**: Export as Markdown, PDF, or plain text
 - **Sharing**: Share notebooks with read-only links
 
-## 👥 Organizations & Teams
+## Organizations & Teams
 
 ### Team Management
 - **Multi-User Organizations**: Create teams with shared resources
@@ -109,7 +109,7 @@ Bike4Mind is an AI-powered knowledge management platform that combines cutting-e
 - **User Management**: Add/remove members, set permissions
 - **Activity Monitoring**: Track team activity and usage
 
-## 🎯 Projects
+## Projects
 
 ### Project Organization
 - **Multi-Notebook Projects**: Group related notebooks together
@@ -122,7 +122,7 @@ Bike4Mind is an AI-powered knowledge management platform that combines cutting-e
 - **Cross-Notebook Context**: AI can access all project notebooks
 - **Project Templates**: Create reusable project structures
 
-## 🔧 Developer Features
+## Developer Features
 
 ### API Integration
 - **RESTful API**: Full API access to all features
@@ -135,7 +135,7 @@ Bike4Mind is an AI-powered knowledge management platform that combines cutting-e
 - **Custom Tools**: Add custom tools via MCP
 - **Tool Management**: Enable/disable tools per session
 
-## 💳 Credits & Billing
+## Credits & Billing
 
 ### Flexible Pricing
 - **Pay-As-You-Go**: Purchase credits as needed
@@ -149,7 +149,7 @@ Bike4Mind is an AI-powered knowledge management platform that combines cutting-e
 - **Low Credit Alerts**: Notifications when credits run low
 - **Auto-Recharge**: Optional automatic credit purchases
 
-## 🛡️ Security & Privacy
+## Security & Privacy
 
 ### Data Protection
 - **End-to-End Encryption**: All data encrypted in transit and at rest
@@ -163,7 +163,7 @@ Bike4Mind is an AI-powered knowledge management platform that combines cutting-e
 - **Session Management**: Control active sessions
 - **IP Restrictions**: Limit access by IP range (Enterprise)
 
-## 📊 Analytics & Insights
+## Analytics & Insights
 
 ### Usage Analytics
 - **Model Usage**: Track which models you use most
@@ -176,7 +176,7 @@ Bike4Mind is an AI-powered knowledge management platform that combines cutting-e
 - **Audit Logs**: Complete audit trail for compliance
 - **Export Reports**: Generate usage reports
 
-## 🎨 User Experience
+## User Experience
 
 ### Customization
 - **Dark/Light Mode**: Choose your preferred theme
@@ -189,7 +189,7 @@ Bike4Mind is an AI-powered knowledge management platform that combines cutting-e
 - **Keyboard Navigation**: Complete keyboard control
 - **High Contrast Mode**: Enhanced visibility options
 
-## 🚀 Performance Features
+## Performance Features
 
 ### Optimization
 - **Progressive Loading**: Fast initial page loads

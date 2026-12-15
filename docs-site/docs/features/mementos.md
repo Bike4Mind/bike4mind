@@ -43,19 +43,19 @@ When you have conversations with Bike4Mind, the AI:
 
 Mementos are organized into three tiers based on relevance and recency:
 
-#### 🔥 Hot Tier
+#### Hot Tier
 - Most recent and frequently accessed memories
 - Automatically injected into conversation context
 - Highest priority for recall
 - Limited capacity to maintain performance
 
-#### 🌡️ Warm Tier
+#### Warm Tier
 - Important but less frequently accessed
 - Available for manual recall
 - Medium priority
 - Larger capacity than hot tier
 
-#### ❄️ Cold Tier
+#### Cold Tier
 - Archived memories for long-term storage
 - Rarely accessed but preserved
 - Lowest priority

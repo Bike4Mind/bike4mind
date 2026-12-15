@@ -9,7 +9,7 @@ import type { InstallLaunch } from './sandboxInstalls';
 import type { SandboxNetworkLaunch } from './sandboxNetwork';
 
 export const COMMAND_ENV = 'B4M_DESKTOP_COMMAND';
-// Set on every command run inside the macOS sandbox; the Desktop test guard reads it.
+// Set on every command run inside the sandbox; the Desktop test guard reads it.
 export const SANDBOX_ENV = 'B4M_DESKTOP_SANDBOX';
 
 /**
@@ -34,10 +34,10 @@ export async function launchCommand(
     install?: InstallLaunch;
   } = {}
 ): Promise<SandboxedCommand> {
-  // Decided before approval by sandboxRouting.ts, which never picks the sandbox for a WSL folder or off macOS.
+  // Decided before approval by sandboxRouting.ts, which never picks the sandbox for a WSL folder or where it is unavailable.
   if (options.sandboxed) {
     if (!sandboxAvailable()) {
-      throw new Error('This command was approved to run in the macOS sandbox, which is unavailable on this machine.');
+      throw new Error('This command was approved to run in the sandbox, which is unavailable on this machine.');
     }
     return sandboxCommand(command, roots, protectedPaths, options.network, options.nixDaemon, options.install);
   }
@@ -48,10 +48,10 @@ export async function launchCommand(
   if (options.guarded) {
     if (wsl || !sandboxAvailable()) {
       throw new Error(
-        'This command was approved to run under the macOS protected-paths profile, which is unavailable here, so it was not run.'
+        'This command was approved to run under the protected-paths profile, which is unavailable here, so it was not run.'
       );
     }
-    return protectedOnlyCommand(command, protectedPaths, options.engineState ? 'engine' : 'default');
+    return protectedOnlyCommand(command, protectedPaths, options.engineState ? 'engine' : 'default', roots);
   }
   if (wsl) {
     // The distro's own bash, so the command gets Linux git, hooks, node_modules and toolchain.

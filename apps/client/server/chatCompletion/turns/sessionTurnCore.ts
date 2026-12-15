@@ -102,7 +102,7 @@ export async function runSessionTurnGates({
   return admitRequestCompletion(caller, admit);
 }
 
-type SessionLookup = Pick<GetOrCreateSessionParams, 'fabFileIds' | 'messageFileIds' | 'origin'>;
+type SessionLookup = Pick<GetOrCreateSessionParams, 'fabFileIds' | 'messageFileIds' | 'messageOnlyFileIds' | 'origin'>;
 
 export type SessionTurnInput = {
   caller: SessionTurnCaller;
@@ -192,7 +192,9 @@ export async function createSessionTurn(input: SessionTurnInput) {
     body: {
       ...body,
       sessionId,
-      ...(extraContextMessages.length > 0 ? { extraContextMessages } : {}),
+      ...(extraContextMessages.length > 0
+        ? { extraContextMessages: [...extraContextMessages, ...(body.extraContextMessages ?? [])] }
+        : {}),
       organizationId: billingOrganizationId,
       ...(deniedTools.length > 0 ? { deniedTools } : {}),
       ...(apiKeyInfo ? { enabledPlatformMcpConnections: undefined } : {}),
@@ -244,7 +246,7 @@ async function lookUpWritableSession(
     sessionId,
     fabFileIds: fileInputsAllowed ? lookup.fabFileIds : [],
     // An API-key turn keeps its files per-run, as /api/ai/llm does.
-    ...(apiKeyInfo ? {} : { messageFileIds: lookup.messageFileIds }),
+    ...(apiKeyInfo ? {} : { messageFileIds: lookup.messageFileIds, messageOnlyFileIds: lookup.messageOnlyFileIds }),
     origin: lookup.origin,
     user,
     ability: defineAbilityFor(user),

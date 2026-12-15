@@ -31,6 +31,7 @@ import {
   PublishedArtifactViewAuditModel,
   Annotation,
   Skill,
+  Invite,
 } from '@bike4mind/database';
 
 vi.setConfig({ testTimeout: MONGO_TEST_TIMEOUT_MS, hookTimeout: MONGO_TEST_TIMEOUT_MS });
@@ -111,6 +112,7 @@ const seedChildren = async (userId: mongoose.Types.ObjectId) => {
   await Favorite.collection.insertOne({ _id: oid(), userId: uid, documentId: `d-${uid}` });
   await Artifact.collection.insertOne({ _id: oid(), userId: uid });
   await Skill.collection.insertOne({ _id: oid(), userId: uid, name: `sk-${uid}`, isGlobalRead: true });
+  await Invite.collection.insertOne({ _id: oid(), inviterId: uid });
   // The one genuinely ObjectId-typed user reference - guards against over-correcting Tool to strings.
   await Tool.collection.insertOne({ _id: oid(), userId });
   // Activity keys ownership as ownerType/ownerId (both String), not userId, so it needs its own
@@ -184,8 +186,10 @@ describe('DELETE /api/test/cleanup (real DB)', () => {
     expect(await Favorite.collection.countDocuments({ userId: uid })).toBe(0);
     expect(await Artifact.collection.countDocuments({ userId: uid })).toBe(0);
     expect(await Skill.collection.countDocuments({ userId: uid })).toBe(0);
+    expect(await Invite.collection.countDocuments({ inviterId: uid })).toBe(0);
     const { byCollection } = body.cleaned as { byCollection: Record<string, number> };
     expect(byCollection.skills).toBe(1);
+    expect((body.cleaned as Record<string, number>).shareInvites).toBe(1);
     expect(await mongoose.models.Activity.collection.countDocuments({ ownerType: 'User', ownerId: uid })).toBe(0);
   });
 
@@ -275,6 +279,7 @@ describe('DELETE /api/test/cleanup (real DB)', () => {
     expect(await Session.collection.countDocuments({ userId: cuid })).toBe(1);
     expect(await FabFile.collection.countDocuments({ userId: cuid })).toBe(1);
     expect(await Skill.collection.countDocuments({ userId: cuid })).toBe(1);
+    expect(await Invite.collection.countDocuments({ inviterId: cuid })).toBe(1);
     expect(await mongoose.models.Activity.collection.countDocuments({ ownerType: 'User', ownerId: cuid })).toBe(1);
     expect(await DataLakeModel.collection.countDocuments({ createdByUserId: cuid })).toBe(1);
     expect(await DataLakeAccessGrantModel.collection.countDocuments({ dataLakeId: controlLakeId.toString() })).toBe(1);

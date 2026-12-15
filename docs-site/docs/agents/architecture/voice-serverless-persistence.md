@@ -238,13 +238,13 @@ logger.info('[VoiceDebug] Session lookup', {
 
 ## Best Practices
 
-### DO ✅
+### DO
 - Always use `getOrCreateBackend()` instead of direct memory access
 - Include session identifiers in all voice-related messages
 - Log recreation events for debugging
 - Set appropriate timeouts for voice operations
 
-### DON'T ❌
+### DON'T
 - Don't assume sessions exist in memory
 - Don't skip the database check
 - Don't hold locks longer than necessary

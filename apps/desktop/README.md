@@ -1220,10 +1220,11 @@ with only a small write-deny guard, so these checks are not filesystem confineme
 and a site you are signed in to, and asks only for the hard floor and ask rules. Unless the sandbox setting below is on, commands
 run as the user with only a small write-deny guard, so these checks are not filesystem confinement.
 
-On macOS, Settings -> Permissions -> "Run commands in a sandbox" is Default, On or Off. Default is on in
+On macOS and Linux, Settings -> Permissions -> "Run commands in a sandbox" is Default, On or Off. Default is on in
 Approve for me and off in Ask and Full access; an explicit On or Off wins in every mode. When on, each shell
-command runs under `sandbox-exec`. The command can write only in the shared folders, their git folders and
-temp, git hooks and config stay read-only, and it reaches no other computer (loopback stays open).
+command runs under `sandbox-exec` (macOS) or `bwrap` (Linux). The command can write only in the shared folders, their git folders and
+temp, git hooks and config stay read-only, and it reaches no other computer. On macOS loopback stays open; on Linux the
+command has a network namespace of its own, so servers on this computer are out of reach.
 With the setting on, Approve for me no longer asks about commands Desktop cannot follow, except git it
 cannot read. A command that needs the network runs outside the sandbox under the rules above. The
 model can ask to run a command outside with `unsandboxed: true`; that always asks, in every mode and

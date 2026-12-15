@@ -168,19 +168,23 @@ export function parseResults(json, { label } = {}) {
   // down) and its media and report are uploaded. The Slack summary reports it separately.
   counts.failed += setupFailed;
   counts.total = counts.passed + counts.failed + counts.skipped + counts.notStarted;
-  const startMs = Date.parse(json?.stats?.startTime ?? '') || Date.now();
-  return { tests, counts, suiteSummary, startMs, endMs: startMs + (json?.stats?.duration ?? 0) };
+  // No parseable start leaves the part's timing unknown; mergeParsed skips it rather than
+  // stretching the run to the ingest time.
+  const parsedStart = Date.parse(json?.stats?.startTime ?? '');
+  if (!Number.isFinite(parsedStart)) return { tests, counts, suiteSummary, startMs: undefined, endMs: undefined };
+  return { tests, counts, suiteSummary, startMs: parsedStart, endMs: parsedStart + (json?.stats?.duration ?? 0) };
 }
 
 export function mergeParsed(parts) {
   const counts = { passed: 0, failed: 0, skipped: 0, notStarted: 0, ran: 0, total: 0 };
   for (const part of parts) for (const key of Object.keys(counts)) counts[key] += part.counts[key];
+  const timed = parts.filter(p => p.startMs !== undefined);
   return {
     tests: parts.flatMap(p => p.tests),
     counts,
     suiteSummary: parts.flatMap(p => p.suiteSummary),
-    startMs: Math.min(...parts.map(p => p.startMs)),
-    endMs: Math.max(...parts.map(p => p.endMs)),
+    startMs: timed.length > 0 ? Math.min(...timed.map(p => p.startMs)) : undefined,
+    endMs: timed.length > 0 ? Math.max(...timed.map(p => p.endMs)) : undefined,
   };
 }
 
@@ -647,8 +651,10 @@ export function buildRunPayload({ identity, parsed, metrics, reportPrefix }) {
     source: 'ci',
     ci_run_url: identity.ciRunUrl,
     sha: identity.sha,
-    started_at: new Date(parsed.startMs).toISOString(),
-    duration_ms: Math.max(0, Math.round(parsed.endMs - parsed.startMs)),
+    // started_at is required, so an unknown start falls back to the ingest time. duration_ms 0 is
+    // the stored "unknown" (chartData.ts plots it as a gap, reads.ts leaves it out of medians).
+    started_at: new Date(parsed.startMs ?? Date.now()).toISOString(),
+    duration_ms: parsed.startMs === undefined ? 0 : Math.max(0, Math.round(parsed.endMs - parsed.startMs)),
     counts: {
       passed: counts.passed,
       failed: counts.failed,

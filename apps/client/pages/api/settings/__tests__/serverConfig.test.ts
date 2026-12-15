@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
 // serverConfig.ts builds its API handler at module load, so stub the middleware and the
 // heavy DB/service deps; the two compute* helpers are thin delegations this test verifies.
@@ -189,5 +189,41 @@ describe('hiddenAdminSettingKeys', () => {
   it.each(['pr6157', 'my-personal-stage'])('hides nothing on %s', async stage => {
     mockConfig.STAGE = stage;
     expect(await callHandler()).toEqual([]);
+  });
+});
+
+describe('chat completion endpoint urls', () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it.each([
+    ['https://cc.test/', 'https://cc.test/api/ai/v1/completions', 'https://cc.test/api/v1/turns'],
+    ['https://cc.test', 'https://cc.test/api/ai/v1/completions', 'https://cc.test/api/v1/turns'],
+    ['', '', ''],
+  ])('derives both urls from CHAT_COMPLETION_PUBLIC_URL=%j', async (origin, completions, turns) => {
+    vi.stubEnv('CHAT_COMPLETION_PUBLIC_URL', origin);
+    getEffectiveLLMApiKeys.mockResolvedValue({});
+    resolveEffectiveEmbeddingModel.mockResolvedValue('m');
+    const json = vi.fn();
+
+    await (handler as unknown as (req: unknown, res: unknown) => Promise<void>)({ user: { id: 'u' } }, { json });
+
+    const payload = json.mock.calls[0][0];
+    expect(payload.sseCompletionsUrl).toBe(completions);
+    expect(payload.sseTurnsUrl).toBe(turns);
+  });
+
+  it('advertises empty urls when CHAT_COMPLETION_PUBLIC_URL is unset', async () => {
+    vi.stubEnv('CHAT_COMPLETION_PUBLIC_URL', undefined);
+    getEffectiveLLMApiKeys.mockResolvedValue({});
+    resolveEffectiveEmbeddingModel.mockResolvedValue('m');
+    const json = vi.fn();
+
+    await (handler as unknown as (req: unknown, res: unknown) => Promise<void>)({ user: { id: 'u' } }, { json });
+
+    const payload = json.mock.calls[0][0];
+    expect(payload.sseCompletionsUrl).toBe('');
+    expect(payload.sseTurnsUrl).toBe('');
   });
 });

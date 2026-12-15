@@ -11,6 +11,7 @@ const host = vi.hoisted(() => ({ sandboxAvailable: true }));
 vi.mock('./sandbox', async importOriginal => ({
   ...(await importOriginal<typeof import('./sandbox')>()),
   sandboxAvailable: () => host.sandboxAvailable,
+  protectedPlacesCreatable: () => false,
 }));
 vi.mock('./userPath', async importOriginal => ({
   ...(await importOriginal<typeof import('./userPath')>()),

@@ -64,48 +64,48 @@ Finally, Quest Master:
 
 Quest Master can handle various task types:
 
-### 📝 Text Generation
+### Text Generation
 
 - Research and analysis
 - Content creation
 - Summarization
 - Translation
 
-### 🖼️ Image Generation
+### Image Generation
 
 - Creating visuals from descriptions
 - Generating multiple variations
 - Style transformations
 
-### 🔍 Web Search
+### Web Search
 
 - Current information gathering
 - Fact checking
 - Market research
 - Competitor analysis
 
-### 🧮 Math Solving
+### Math Solving
 
 - Complex calculations
 - Statistical analysis
 - Financial modeling
 - Scientific computations
 
-### 💻 Code Writing
+### Code Writing
 
 - Algorithm implementation
 - Bug fixes
 - Code refactoring
 - Documentation generation
 
-### 👁️ Vision Review
+### Vision Review
 
 - Image analysis
 - Content extraction
 - Visual comparison
 - Quality assessment
 
-### 👤 Human Tasks
+### Human Tasks
 
 - Tasks requiring human input
 - Approval workflows

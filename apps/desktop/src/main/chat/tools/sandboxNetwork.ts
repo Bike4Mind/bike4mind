@@ -1,4 +1,7 @@
 import { randomUUID } from 'node:crypto';
+import { platform } from 'node:os';
+import { socatPath } from './sandboxBubblewrap';
+import { startProxyBridge, type ProxyBridge } from './sandboxBridge';
 import { GitHubTokenCache, type GitHubCredentialSource, type GitHubCredentials } from './githubToken';
 import type { SandboxDenial } from './sandboxDenials';
 import {
@@ -29,6 +32,8 @@ const START_RETRY_MS = 60_000;
 export type SandboxNetworkLaunch = {
   env: Readonly<Record<string, string>>;
   gitConfig: readonly (readonly [key: string, value: string])[];
+  /** Linux only: the socket the sandbox's own network reaches the proxy through, and the proxy port it answers on. */
+  bridge?: { socketPath: string; port: number };
 };
 
 /** The one host whose login proxied calls get, through `gh`'s token (design 4.7). */
@@ -222,11 +227,25 @@ type AllowlistSource = {
 
 type CallRecord = { allowlist: readonly AllowedHost[]; entries: SandboxNetworkLogEntry[] };
 
+/**
+ * Starts the bridge a Linux sandbox reaches the proxy through. It throws when this machine cannot relay to it (no
+ * socat), which leaves the proxy unavailable, so network calls route outside as they do without the proxy route.
+ */
+async function startLinuxBridge(port: number): Promise<ProxyBridge> {
+  if (!socatPath()) throw new Error('the Linux sandbox relays network through socat, which is not installed');
+  return startProxyBridge(port);
+}
+
+/** The bridge the app's gateway starts on this machine, or null where the sandbox shares the host's loopback with the proxy (macOS). */
+export const platformProxyBridge = (): ((port: number) => Promise<ProxyBridge>) | null =>
+  platform() === 'linux' ? startLinuxBridge : null;
+
 /** The app's one proxy, started on first use; each call gets its own credential and an allowlist snapshot. */
 export class SandboxNetworkGateway implements SandboxNetworkAccess {
   private proxy: Promise<SandboxProxy> | null = null;
   private failedAt: number | null = null;
   private readonly calls = new Map<string, CallRecord>();
+  private bridge: ProxyBridge | null = null;
 
   constructor(
     private readonly source: AllowlistSource,
@@ -234,7 +253,8 @@ export class SandboxNetworkGateway implements SandboxNetworkAccess {
     private readonly warn: (message: string) => void,
     private readonly start: (options: SandboxProxyOptions) => Promise<SandboxProxy> = startSandboxProxy,
     private readonly now: () => number = Date.now,
-    private readonly github: GitHubCredentialSource = new GitHubTokenCache()
+    private readonly github: GitHubCredentialSource = new GitHubTokenCache(),
+    private readonly startBridge: ((port: number) => Promise<ProxyBridge>) | null = null
   ) {}
 
   enabled(): Promise<boolean> {
@@ -280,7 +300,10 @@ export class SandboxNetworkGateway implements SandboxNetworkAccess {
       if (this.calls.get(call.callId) === record) this.calls.delete(call.callId);
     };
     return {
-      launch: proxyLaunch(url, github),
+      launch: {
+        ...proxyLaunch(url, github),
+        ...(this.bridge ? { bridge: { socketPath: this.bridge.socketPath, port: proxy.port } } : {}),
+      },
       finish: () => {
         release();
         return [...record.entries];
@@ -292,6 +315,9 @@ export class SandboxNetworkGateway implements SandboxNetworkAccess {
   async close(): Promise<void> {
     const proxy = await this.proxy?.catch(() => null);
     this.proxy = null;
+    const bridge = this.bridge;
+    this.bridge = null;
+    await bridge?.close();
     await proxy?.close();
   }
 
@@ -303,6 +329,15 @@ export class SandboxNetworkGateway implements SandboxNetworkAccess {
         warn: this.warn,
         getAllowlist: call => this.calls.get(call.callId)?.allowlist ?? [],
         onConnection: entry => this.calls.get(entry.callId)?.entries.push(entry),
+      }).then(async proxy => {
+        if (!this.startBridge) return proxy;
+        try {
+          this.bridge = await this.startBridge(proxy.port);
+        } catch (error) {
+          await proxy.close();
+          throw error;
+        }
+        return proxy;
       });
     }
     try {

@@ -8,13 +8,13 @@ sidebar_position: 4
 
 This guide will get you up and running with OpenAI's real-time API for voice agents in just 10 minutes!
 
-## ✅ What You Need
+## What You Need
 
 1. **OpenAI API Key** with access to `gpt-4o-realtime-preview`
 2. **WebSocket library** (e.g., `ws` for Node.js)
 3. **Audio handling** (Web Audio API for browser)
 
-## 🚀 Minimal Implementation
+## Minimal Implementation
 
 ### Step 1: Create the Real-time Backend
 
@@ -268,14 +268,14 @@ const handleRealtimeModel = (model: string) => {
 />
 ```
 
-## 🎯 Testing Your Implementation
+## Testing Your Implementation
 
 1. **Select a real-time model** in your UI
 2. **Click the voice button** to start streaming
 3. **Speak naturally** - the model will respond in real-time
 4. **Interrupt anytime** - just start speaking!
 
-## 🔧 Next Steps
+## Next Steps
 
 1. **Add error handling** for connection drops
 2. **Implement reconnection** logic
@@ -283,7 +283,7 @@ const handleRealtimeModel = (model: string) => {
 4. **Store conversations** in your database
 5. **Add tool calling** support
 
-## 💡 Pro Tips
+## Pro Tips
 
 1. **Use Server VAD** (Voice Activity Detection) for better UX
 2. **Buffer audio chunks** to prevent choppy playback
@@ -291,7 +291,7 @@ const handleRealtimeModel = (model: string) => {
 4. **Implement push-to-talk** as a fallback option
 5. **Monitor WebSocket health** with heartbeats
 
-## 🚨 Common Issues
+## Common Issues
 
 ### "Model not found"
 ```typescript
@@ -319,7 +319,7 @@ const reconnect = () => {
 };
 ```
 
-## 🎉 You're Ready!
+## You're Ready!
 
 With this minimal setup, you now have:
 - ✅ Real-time voice input processing

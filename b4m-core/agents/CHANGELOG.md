@@ -1,5 +1,14 @@
 # @bike4mind/agents
 
+## 1.10.3
+
+### Patch Changes
+
+- Updated dependencies [[`f1648d3`](https://github.com/Bike4Mind/bike4mind/commit/f1648d337f853b511286573d2b228b413a70b9ce)]:
+  - @bike4mind/common@35.6.1
+  - @bike4mind/utils@13.4.5
+  - @bike4mind/llm-adapters@2.14.9
+
 ## 1.10.2
 
 ### Patch Changes

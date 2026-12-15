@@ -1,5 +1,6 @@
 ---
 sidebar_position: 6
+description: "How Nova answers voice input with a spoken response in addition to text."
 ---
 
 # Voice Responses

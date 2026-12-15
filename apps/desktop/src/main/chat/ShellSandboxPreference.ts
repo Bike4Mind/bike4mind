@@ -5,7 +5,7 @@ import type { ChatApprovalMode, ShellSandboxSetting } from '@shared/chat';
 import { sandboxAvailable } from './tools/sandbox';
 
 /**
- * The Settings switch that runs agent shell commands in the macOS sandbox (tools/sandboxRouting.ts).
+ * The Settings switch that runs agent shell commands in the sandbox (tools/sandboxRouting.ts).
  * Until the user chooses, it follows the chat's approval mode (on in Approve for me, off otherwise, see
  * `effectiveShellSandbox`). A file that exists but cannot be read counts as an explicit off, so a read failure
  * never changes what commands can do.

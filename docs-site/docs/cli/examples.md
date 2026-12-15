@@ -724,14 +724,14 @@ Don't forget to save:
 /save migration-planning
 
 # Later, you can refer back or resume
-/sessions
+/resume
 ```
 
 ---
 
-## See Also
+## Next steps
 
-- [Features Guide →](/cli/features) - Detailed feature documentation
-- [Commands Reference →](/cli/commands) - All available commands
-- [Advanced Usage →](/cli/advanced-usage) - Best practices and tips
-- [Troubleshooting →](/cli/troubleshooting) - Common issues
+- [Features Guide](./features.md) - Detailed feature documentation
+- [Commands Reference](./commands.md) - All available commands
+- [Advanced Usage](./advanced-usage.md) - Best practices and tips
+- [Troubleshooting](./troubleshooting.md) - Common issues

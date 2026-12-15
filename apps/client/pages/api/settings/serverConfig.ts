@@ -34,6 +34,11 @@ export type ServerConfig = {
    * origin, e.g. http://localhost:8788) advertises the direct endpoint instead.
    */
   sseCompletionsUrl: string;
+  /**
+   * Optional direct URL for the session turns endpoint, advertised on the same terms as
+   * `sseCompletionsUrl`: empty when CloudFront serves `/api/v1/turns` on the app origin.
+   */
+  sseTurnsUrl: string;
   appfileBucketName: string;
   fabfileBucketName: string;
   googleClientId: string;
@@ -97,15 +102,16 @@ const handler = baseApi({
       computeEffectiveEmbeddingModel(req.user?.id, llmKeys),
     ]);
 
+    const chatCompletionPublicOrigin = process.env.CHAT_COMPLETION_PUBLIC_URL?.replace(/\/+$/, '');
+
     const config: ServerConfig = {
       websocketUrl: Resource.websocket.url,
       // Hosted: served by the ChatCompletion service via CloudFront at /api/ai/v1/completions,
       // so there is no direct URL to advertise (empty -> the CLI uses that same-origin path).
       // Self-host: nothing routes that path on the app origin, so advertise the service's
       // published endpoint from CHAT_COMPLETION_PUBLIC_URL (see the ServerConfig type doc).
-      sseCompletionsUrl: process.env.CHAT_COMPLETION_PUBLIC_URL
-        ? `${process.env.CHAT_COMPLETION_PUBLIC_URL.replace(/\/+$/, '')}/api/ai/v1/completions`
-        : '',
+      sseCompletionsUrl: chatCompletionPublicOrigin ? `${chatCompletionPublicOrigin}/api/ai/v1/completions` : '',
+      sseTurnsUrl: chatCompletionPublicOrigin ? `${chatCompletionPublicOrigin}/api/v1/turns` : '',
       appfileBucketName: Resource.appFilesBucket.name,
       fabfileBucketName: Resource.fabFileBucket.name,
       // Sanitize placeholder values - don't expose 'not-configured' to frontend

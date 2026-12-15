@@ -16,7 +16,7 @@ import { promisify } from 'node:util';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { configFolderPlaces, PROTECTED_PLACES, type ProtectedPlace } from '../permissions/protectedPlaces';
 import { RUN_ROOT_ENV } from '../../../../vitest.tempRoot';
-import { buildProfile, CLAUDE_WORKING_STATE_FOLDERS, sandboxAvailable, sandboxCommand } from './sandbox';
+import { buildProfile, CLAUDE_WORKING_STATE_FOLDERS, seatbeltAvailable, sandboxCommand } from './sandbox';
 
 // The profile reads the home folder through os.homedir(), which a worker thread does not let HOME redirect.
 const fixture = vi.hoisted(() => ({ home: undefined as string | undefined }));
@@ -30,7 +30,7 @@ const PACKAGE_ROOT = fileURLToPath(new URL('../../../../', import.meta.url));
 
 // The fixture HOME is a folder of the package, never under a temp folder: the profile always allows /tmp and the
 // run's temp root, which would make the config folder writable whatever its own rules say.
-describe.skipIf(!sandboxAvailable())('the full sandbox and the Claude config folder', () => {
+describe.skipIf(!seatbeltAvailable())('the full sandbox and the Claude config folder', () => {
   let home: string;
   let claude: string;
   let project: string;

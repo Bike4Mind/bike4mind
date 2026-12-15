@@ -150,6 +150,29 @@ describe('callable function runtime isolation', () => {
     );
   });
 
+  it('manages the dedicated VPC default NACL: VPC traffic plus world ephemeral-port replies in, HTTPS out', () => {
+    const acl = declaration('aws.ec2.DefaultNetworkAcl', 'CallableFunctionRuntimeNetworkAcl');
+    expect(functionBody('dedicatedNetwork')).toContain(acl);
+    expect(declaration('aws.ec2.Vpc', 'CallableFunctionRuntimeVpc')).toMatch(/cidrBlock:\s*DEDICATED_VPC_CIDR,/);
+    expect(acl).toMatch(/defaultNetworkAclId:\s*vpc\.defaultNetworkAclId,/);
+    expect(acl).toMatch(/subnetIds:\s*subnets\.map\(subnet => subnet\.id\),/);
+    const rules = (key: string) => balanced(acl, acl.search(new RegExp(`\\b${key}:\\s*\\[`)), '[', ']');
+    const ruleObjects = (list: string) => list.match(/\{[^{}]*\}/g) ?? [];
+    const vpcRule =
+      "{ ruleNo: 100, action: 'allow', protocol: '-1', fromPort: 0, toPort: 0, cidrBlock: DEDICATED_VPC_CIDR }";
+    expect(ruleObjects(rules('ingress'))).toEqual([
+      vpcRule,
+      "{ ruleNo: 110, action: 'allow', protocol: 'tcp', fromPort: 1024, toPort: 65535, cidrBlock: '0.0.0.0/0' }",
+    ]);
+    expect(ruleObjects(rules('egress'))).toEqual([
+      vpcRule,
+      "{ ruleNo: 110, action: 'allow', protocol: 'tcp', fromPort: 443, toPort: 443, cidrBlock: '0.0.0.0/0' }",
+    ]);
+    expect(acl).not.toMatch(/ipv6CidrBlock|::\/0/);
+    expect(source.match(/new aws\.ec2\.DefaultNetworkAcl\(/g)).toHaveLength(1);
+    expect(source).not.toMatch(/new aws\.ec2\.(NetworkAcl|NetworkAclRule|NetworkAclAssociation)\(/);
+  });
+
   it('routes the dedicated network to S3 through one gateway endpoint whose policy allows only data reads', () => {
     expect(source.match(/new aws\.ec2\.VpcEndpoint\(/g)).toHaveLength(1);
     const endpoint = declaration('aws.ec2.VpcEndpoint', 'CallableFunctionRuntimeDataEndpoint');
