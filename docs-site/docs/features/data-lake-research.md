@@ -2,6 +2,7 @@
 title: Data Lake Research
 description: Set up research runs that find new sources for a data lake, review what they propose, and undo changes from the lake's History.
 sidebar_position: 18
+last_reviewed: 2026-12-16
 ---
 
 # Data Lake Research
@@ -18,11 +19,11 @@ To drive research from code or from an AI assistant, see [Automate lake research
 
 Open the Data Lakes manager and select a lake. The lake info panel shows these controls to lake managers:
 
-- **Research** opens the lake's settings on the **Research** tab.
+- **Research**, in the **More** menu, opens the lake's settings on the **Research** tab.
 - **Settings** opens the same dialog on the **Settings** tab.
-- **N sources to review** appears while proposals are waiting. It opens the **Proposals** tab.
+- A button such as **3 sources to review** appears while proposals are waiting. It opens the **Proposals** tab.
 
-The settings dialog has the tabs Settings, Spend, History, Proposals and Research. The Proposals tab shows the number of waiting proposals, for example **Proposals (7)**.
+The settings dialog has the tabs Settings, Spend, History, Proposals and Research, depending on your rights. The Proposals tab shows the number of waiting proposals, for example **Proposals (7)**.
 
 ## Set up your first configuration
 
@@ -46,7 +47,7 @@ Choose **Advanced settings** to change the details.
 
 | Setting | What it does |
 | --- | --- |
-| **Relevance model** | The model that judges each result, picked from the same model list as chat. A cheaper model costs less per run and reads less carefully. |
+| **Relevance model** | The model that judges each result, chosen in the same model picker chat uses. |
 | **Search results** | How many results one run looks at, from 1 to 50. For a feed it is **Feed items per run**. |
 | **Proposals per run** | The most proposals one run adds to the queue, from 1 to 25. |
 | **Only results from the last** | A recency limit in days, up to 366. Leave it blank for any age. |
@@ -60,10 +61,10 @@ Choose **Advanced settings** to change the details.
 
 The **Which sites to use** group sits directly under **What to look for**. It holds three lists. Type or paste a site and press Enter; a pasted link becomes its site. A site entry includes its subdomains.
 
-- **Always use** (green check, "Always grab"): list only sites whose content you control or vouch for. Never list a host where anyone can publish, such as a blogging platform, a code-hosting site or a shared file host.
-- **Add trusted results automatically**: a switch under **Always use**. It stays off until the list has a site. When on, a first-time result from an **Always use** site joins the lake without your approval. While it is on, an entry that is a bare public suffix, such as `com` or `github.io`, is rejected. The error says the entry covers every site under it and asks for a specific site. Anything you declined before, and every other site, still waits for review. **Added automatically per run** caps how many a run adds, and the proposal limit applies as well.
-- **Ask me first** (amber eye, "Show me, let me decide"): results from these sites go to the review queue.
-- **Never use** (red block, "Never listen to these"): results from these sites are dropped. This list wins over every other setting.
+- **Always use** (green check): list only sites whose content you control or vouch for. Never list a host where anyone can publish, such as a blogging platform, a code-hosting site or a shared file host.
+- **Add trusted results automatically**: a switch below the three lists. It stays off until the list has a site. When on, a first-time result from an **Always use** site joins the lake without your approval. While it is on, an entry that is a bare public suffix, such as `com` or `github.io`, is rejected. The error says the entry covers every site under it and asks for a specific site. Anything you declined before, and every other site, still waits for review. **Added automatically per run** caps how many a run adds, and the proposal limit applies as well.
+- **Ask me first** (amber eye): results from these sites go to the review queue.
+- **Never use** (red block): results from these sites are dropped. This list wins over every other setting.
 - **Sites not on any list**: one sentence under the lists sets what happens to a result from any other site. Choose **Ask me first** or **Skip**. If you choose **Skip**, put at least one site on **Always use** or **Ask me first**, or the form refuses to save.
 
 The saved configuration card shows each list as a row of coloured chips.
@@ -74,7 +75,7 @@ Automatic adding works only while the person who last saved the research configu
 
 ### Item rules
 
-An item rule is a short condition, for example "the author works for a named company". Each rule either **Block**s the item or sends it to review (**Send to review**). A model checks each **Block** rule on every item. It checks each **Send to review** rule only on an item that would otherwise be added automatically, because a review-tier item goes to a person anyway. The checks use the item's feed fields and the text of its page.
+An item rule is a short condition, for example "the author works for a named company". Each rule either **Block**s the item or sends it to review (**Send to review**). A model checks each **Block** rule on every item that clears the relevance check and is fetched. It checks each **Send to review** rule only on an item that would otherwise be added automatically, because a review-tier item goes to a person anyway. The checks use the item's feed fields and the text of its page.
 
 A rule can never add anything. It never removes content that is already in the lake. A rule that cannot be checked never blocks an item and never adds one. If the item would otherwise be added automatically, it goes to review instead.
 
@@ -94,7 +95,7 @@ Changing the topic, the model, the relevance threshold, **Only results from the 
 
 A schedule runs the configuration hourly, every 4, 6 or 8 hours, daily, weekly or monthly. The card shows a line such as "Runs weekly. Next run: Tue 3 Dec. Held while 25 or more proposals are waiting." For a schedule that runs more than once a day, the next run also shows the time.
 
-A lake runs one research run at a time. If **Run now** is pressed while a scheduled run is in progress, it is refused with "A scheduled run is in progress. Run now again when it finishes." A lake can start 25 scheduled runs and 25 manual runs in any 24 hours, counted separately, so scheduled runs never use up the budget for **Run now**.
+A lake runs one research run at a time. **Run now** is disabled while a run is active. If a scheduled run starts after you opened the tab and you press **Run now**, it is refused with "A scheduled run is in progress. Run now again when it finishes." A lake can start 25 scheduled runs and 25 manual runs in any 24 hours, counted separately, so scheduled runs never use up the budget for **Run now**.
 
 - **Pause schedule** stops scheduled runs and keeps the schedule. The card reads "Paused. Runs weekly when resumed." **Resume schedule** starts it again on the same schedule. **Run now** still works while paused.
 - **Held** means the schedule is waiting for you. The card says "Held: 30 proposals are waiting. Scheduled runs resume when fewer than 25 are waiting." A **Review proposals** link opens the Proposals tab.
@@ -109,7 +110,6 @@ Each run spends credits on relevance judgments. The **Cost ceiling** field says:
 - The ceiling can be set from a fraction of a cent up to $5.00. **Quick** uses $0.05, **Standard** $0.25 and **Deep** $1.00.
 - With a schedule that runs more than once a day, the form shows "Up to $X a run, up to $Y a day for this schedule." The daily figure is the ceiling times the runs per day: 24 for hourly, 6 for every 4 hours, 4 for every 6 hours and 3 for every 8 hours. It covers one configuration. Each configuration has its own schedule, so a lake with several scheduled configurations can spend more. A feed run with nothing new spends nothing on judging.
 - With a schedule on, the form shows "Roughly up to $X a month at this schedule." It multiplies the ceiling by 744 runs for hourly, 186 for every 4 hours, 124 for every 6 hours, 93 for every 8 hours, 31 for daily, 5 for weekly and 1 for monthly. It is an upper bound.
-- Approving a proposal also costs indexing, because the page is fetched and added to the lake like any other file. Indexing is separate from the ceiling.
 - A run is refused when the lake owner's credits cannot cover its ceiling.
 
 Each run card shows what that run spent.
@@ -118,7 +118,7 @@ Each run card shows what that run spent.
 
 Recent runs are listed on the Research tab. Each shows a status chip: **Queued**, **Running**, **Finished**, **Reached limit**, **Failed** or **Did not finish**. A run that stopped at a limit reads **Reached limit**. **Did not finish** marks a run that stopped without settling.
 
-The summary line counts where the results went. It lists only the counts that are not zero. For example: "9 found . 5 proposed . 1 below the relevance floor . 2 could not be fetched". Every result the run reached lands in exactly one outcome. A run that stopped early (cost limit, time limit or proposal limit) leaves the rest uncounted, and they are checked on the next run.
+The summary line counts where the results went, separated by middle dots. It lists only the drop counts that are not zero. For example, it can read 9 found, 5 proposed, 1 below the relevance floor and 2 could not be fetched. A run that stopped at the time limit leaves the rest to be checked next run.
 
 | The run says | What happened | What changes it |
 | --- | --- | --- |
@@ -156,8 +156,8 @@ Open the **Proposals** tab. **Waiting for review** shows the queue and **Decline
 
 Each proposal shows its title, the relevance as a percent, why it was proposed, which run found it, and an excerpt. A **Previously declined** chip marks a source that came back changed. A proposal that an item rule sent to review says which rule matched, for example "Sent to review: matched" followed by the quoted rule. The excerpt comes from a page nobody has vetted, so read the source before you approve.
 
-- **Approve and add** fetches the page now and adds it to the lake. It is chunked like any other file and tagged with the lake tag only. Suggested tags are not applied.
-- **Decline** asks for an optional reason. A decline is remembered, so the same source is not proposed again unless its content changes.
+- **Add to lake** fetches the page now and adds it to the lake. It is chunked like any other file and tagged with the lake tag only. Suggested tags are not applied.
+- **Skip** declines the proposal. For a few seconds it offers an optional reason: **Not relevant**, **Too old** or **Wrong source**. A decline is remembered, so the same source is not proposed again unless its content changes.
 - **Restore to queue** (on the Declined view) puts a declined proposal back in the queue. The excerpt is not kept after a decline, so open the source to judge it again.
 
 ## History and Undo
@@ -167,8 +167,6 @@ Every change to research settings and proposals is recorded in the lake's **Hist
 File additions and removals are kept for 450 days. Older file changes are not shown. The tab says when the list is cut short.
 
 Only lake managers can see History. A member with read access cannot.
-
-There are no approval prompts. A change applies when you make it, and History is where you reverse it.
 
 An **Undo** button appears on a row when the change can be reversed. Undoing is itself recorded in History. A row you undid shows **Undone** instead of the button, and a change can be undone once.
 

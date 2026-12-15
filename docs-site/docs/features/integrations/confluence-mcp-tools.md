@@ -2,6 +2,7 @@
 title: Confluence MCP Tools Reference
 description: Complete reference for all 23 Confluence MCP tools available in Bike4Mind for AI-powered wiki management
 sidebar_position: 2
+last_reviewed: 2026-12-16
 tags: [confluence, mcp, tools, reference, api, cql]
 ---
 
@@ -9,29 +10,31 @@ tags: [confluence, mcp, tools, reference, api, cql]
 
 This reference documents all 23 Confluence MCP tools available through the Bike4Mind Atlassian integration, organized by category.
 
+Write tools (create, update, delete, comment, restriction and attachment-changing tools) show a preview first and run only after you confirm it.
+
 ## Pages (7 tools)
 
 | Tool | Description | Key Parameters |
 |---|---|---|
-| `confluence_get_page` | Retrieve a page by ID or search by title within a space | `pageId`, `title`, `spaceKey`, `includeContent` |
-| `confluence_create_page` | Create a new page in a space with optional parent and labels | `spaceId`, `title`, `content`, `parentId`, `labels[]` |
-| `confluence_update_page` | Update page title and/or content (creates a new version) | `pageId`, `currentTitle`, `newTitle`, `content` |
-| `confluence_delete_page` | Permanently delete a page | `pageId` |
-| `confluence_search` | Search content using CQL (Confluence Query Language) | `query`, `spaceKey`, `limit` |
-| `confluence_list_pages` | List pages in a space or across all spaces | `spaceId`, `usePersonalSpace`, `limit` |
-| `confluence_get_page_children` | Retrieve child pages for a given page | `pageId`, `limit` |
+| `confluence_get_page` | Retrieve a page by ID, or by title within a space (title needs `spaceKey`) | `pageId`, `title`, `spaceKey`, `includeContent` (default true) |
+| `confluence_create_page` | Create a new page; uses your personal space when `spaceId` is omitted | `spaceId`, `title`, `content`, `parentId`, `labels[]` |
+| `confluence_update_page` | Replace the page content and optionally change the title (creates a new version) | `pageId`, `content` (required), `newTitle`, `currentTitle` (display only in the preview) |
+| `confluence_delete_page` | Delete a page (plain delete, no `purge`) | `pageId` |
+| `confluence_search` | Search content using CQL (Confluence Query Language); a query that does not look like CQL is searched as a page title | `query`, `spaceKey`, `limit` (1-25, default 10) |
+| `confluence_list_pages` | List pages in a space or across all spaces | `spaceId`, `usePersonalSpace`, `limit` (1-250, default 25) |
+| `confluence_get_page_children` | Retrieve child pages for a given page | `pageId`, `limit` (1-50, default 25) |
 
 :::danger Destructive Action
-`confluence_delete_page` permanently removes a page and all its content, comments, and attachments. This cannot be undone.
+`confluence_delete_page` sends a plain delete request without `purge`. Atlassian's REST API documentation says this moves the page to the trash, where it can be restored later. The tool's own description and confirmation preview still say the deletion cannot be undone, so treat it as permanent.
 :::
 
 ## Spaces (3 tools)
 
 | Tool | Description | Key Parameters |
 |---|---|---|
-| `confluence_list_spaces` | List available Confluence spaces | `limit`, `type`, `expand` |
+| `confluence_list_spaces` | List available Confluence spaces | `limit` (1-50, default 20), `type` (`global` or `personal`), `expand` |
 | `confluence_get_space` | Fetch space details by key | `spaceKey`, `expand` |
-| `confluence_get_current_user` | Get authenticated user profile and personal space | — |
+| `confluence_get_current_user` | Get authenticated user profile and personal space | - |
 
 ## Comments (6 tools)
 
@@ -39,10 +42,10 @@ This reference documents all 23 Confluence MCP tools available through the Bike4
 |---|---|---|
 | `confluence_create_comment` | Create a page-level or inline comment | `pageId`, `content`, `inlineOriginalSelection` |
 | `confluence_reply_to_comment` | Reply to an existing comment (threaded discussion) | `pageId`, `parentCommentId`, `content` |
-| `confluence_list_comments` | List comments on a page with threaded replies | `pageId`, `limit`, `start` |
+| `confluence_list_comments` | List comments on a page with threaded replies | `pageId`, `limit` (1-50, default 25), `start` |
 | `confluence_get_comment` | Get details of a specific comment | `commentId` |
 | `confluence_update_comment` | Update an existing comment (own comments only) | `commentId`, `content` |
-| `confluence_delete_comment` | Permanently delete a comment (own comments only) | `commentId` |
+| `confluence_delete_comment` | Delete a comment (own comments only) | `commentId` |
 
 :::tip Inline Comments
 Use the `inlineOriginalSelection` parameter in `confluence_create_comment` to create inline comments that annotate specific text on a page.
@@ -75,12 +78,12 @@ Use the `inlineOriginalSelection` parameter in `confluence_create_comment` to cr
 | Tool | Description | Key Parameters |
 |---|---|---|
 | `confluence_list_attachments` | List all attachments on a page | `pageId`, `limit` |
-| `confluence_upload_attachment` | Upload a file to a page (supports Slack files, auto-embeds images) | `pageId`, `filename`, `content`, `slackFileUrl`, `mimeType`, `comment` |
+| `confluence_upload_attachment` | Upload a file to a page, up to 25 MB (supports Slack files; embeds the file in the page body) | `pageId`, `filename`, `content`, `slackFileUrl`, `mimeType`, `comment` |
 | `confluence_download_attachment` | Download an attachment by ID (returns base64-encoded content) | `attachmentId` |
-| `confluence_delete_attachment` | Delete an attachment from a page | `attachmentId`, `filename` |
+| `confluence_delete_attachment` | Delete an attachment from a page | `attachmentId` |
 
-:::tip Image Auto-Embedding
-When uploading image files, they are automatically embedded in the page content. Other file types are added as downloadable attachments.
+:::tip Embedding uploads in the page
+After an upload, the tool appends the file to the page body: images as an image, other file types with a file-viewer macro. If that step fails, the file stays attached and the tool reports the failure.
 :::
 
 ## CQL Quick Reference
@@ -101,12 +104,12 @@ field operator value [AND/OR field operator value]
 | `space = "ENG" AND type = page` | Pages in a specific space |
 | `label = "architecture"` | Content with a specific label |
 | `creator = currentUser()` | Content you created |
-| `lastModified >= "2024-01-01"` | Recently modified content |
+| `lastModified >= startOfMonth()` | Content modified since the start of this month |
 | `ancestor = 12345` | Pages under a specific parent page |
 | `title = "API Documentation"` | Exact title match |
 | `title ~ "API"` | Title contains "API" |
 | `space = "ENG" AND label in ("api", "docs")` | Multiple label filter |
-| `type = page AND lastModified >= now("-7d")` | Pages modified in the last 7 days |
+| `type = page AND lastModified >= now("-4w")` | Pages modified in the last 4 weeks |
 
 ### Operators
 
@@ -117,21 +120,21 @@ field operator value [AND/OR field operator value]
 | `~` | Contains (text search) | `text ~ "authentication"` |
 | `in` | In list | `label in ("api", "docs")` |
 | `not in` | Not in list | `space not in ("ARCHIVE")` |
-| `>=`, `<=` | Date/number comparison | `lastModified >= "2024-01-01"` |
+| `>=`, `<=` | Date/number comparison | `lastModified >= startOfMonth()` |
 
 ### Fields
 
 | Field | Description | Example |
 |---|---|---|
-| `text` | Full-text search (title + body) | `text ~ "webhook"` |
+| `text` | Full-text search across title, content body and labels | `text ~ "webhook"` |
 | `title` | Page title | `title = "Meeting Notes"` |
 | `space` | Space key | `space = "ENG"` |
-| `type` | Content type (page, blogpost, comment) | `type = page` |
+| `type` | Content type (for example page, blogpost, comment, attachment) | `type = page` |
 | `label` | Content labels | `label = "architecture"` |
 | `creator` | Content creator | `creator = currentUser()` |
-| `lastModified` | Last modification date | `lastModified >= now("-30d")` |
-| `created` | Creation date | `created >= "2024-01-01"` |
-| `ancestor` | Parent page ID (includes all descendants) | `ancestor = 12345` |
+| `lastModified` | Last modification date | `lastModified >= now("-4w")` |
+| `created` | Creation date | `created >= startOfYear()` |
+| `ancestor` | Ancestor page ID (all descendants of that page) | `ancestor = 12345` |
 | `parent` | Direct parent page ID | `parent = 12345` |
 
 ### Functions
@@ -139,40 +142,26 @@ field operator value [AND/OR field operator value]
 | Function | Description |
 |---|---|
 | `currentUser()` | The authenticated user |
-| `now()` | Current date/time |
-| `now("-7d")` | Relative date (7 days ago) |
+| `now("-4w")` | Relative date (4 weeks ago), as in Atlassian's own example |
+| `startOfMonth()`, `startOfYear()` | Start of the current month or year (Atlassian lists these for date fields) |
 
 ## Permissions Required
 
-All Confluence tools require the Atlassian OAuth connection with these scopes:
-
-| Scope | Tools That Require It |
-|---|---|
-| `read:confluence-content.all` | All read/list/search/get tools |
-| `write:confluence-content` | All create/update/delete tools |
-| `manage:confluence-configuration` | Restriction management tools |
+All Confluence tools require the Atlassian OAuth connection. The integration requests the scopes listed under Permissions and Scopes in [Confluence Integration](./confluence-integration.md#permissions-and-scopes). Your own Confluence permissions still apply.
 
 ## Rate Limits
 
-| API Type | Limit | Notes |
-|---|---|---|
-| REST API | Varies by endpoint | Typically 100-500 requests/minute |
-| Search (CQL) | Rate limited separately | Complex queries may take longer |
-| Attachment uploads | Subject to size limits | Confluence site configuration applies |
+When Atlassian answers a request with `429`, Bike4Mind retries it once after the `Retry-After` delay (capped at 10 seconds) and then returns the error. Uploads are limited to 25 MB per file.
 
 ## Error Handling
 
-| Error | Cause | Recovery |
-|---|---|---|
-| `401 Unauthorized` | Token expired or revoked | Reconnect Atlassian in Profile → Integrations |
-| `403 Forbidden` | No access to space or page | Verify your Confluence permissions |
-| `404 Not Found` | Page, space, or comment doesn't exist | Check the page ID or space key |
-| `400 Bad Request` | Invalid CQL, malformed content | Check error details for specifics |
-| `409 Conflict` | Page version conflict | Retry — will use latest version automatically |
-| `429 Too Many Requests` | Rate limit exceeded | Wait for the retry-after period |
+- A `401` or `403` response is returned as "Confluence API returned 401" (or 403) with Atlassian's message, and a note that the OAuth token may have expired and that you should confirm you can view the page or space. Reconnect Atlassian in your profile **Integrations** tab if the token expired.
+- Any other error status is returned as "Confluence API Error", the status code, and Atlassian's message.
+- Updating or deleting a comment you did not write is refused with "Permission Denied: You can only update your own comments." (or "delete").
+- A `429` response is retried once, as described under Rate Limits.
 
 ## Related Documentation
 
-- [Confluence Integration](./confluence-integration.md) — Setup and getting started
-- [Jira MCP Tools Reference](./jira-mcp-tools.md) — Jira tools (shared Atlassian connection)
-- [External Integrations Overview](./index.md) — All integrations at a glance
+- [Confluence Integration](./confluence-integration.md) - Setup and getting started
+- [Jira MCP Tools Reference](./jira-mcp-tools.md) - Jira tools (shared Atlassian connection)
+- [External Integrations Overview](./index.md) - All integrations at a glance

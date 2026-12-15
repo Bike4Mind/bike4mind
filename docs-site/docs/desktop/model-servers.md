@@ -2,6 +2,7 @@
 title: Desktop Model Servers
 description: Chat with models running on another machine from Bike4Mind Desktop, over Tailscale, an https proxy, an SSH tunnel, or your LAN
 sidebar_position: 7
+last_reviewed: 2026-12-16
 tags: [desktop, models, ollama, llama-server, self-hosted]
 ---
 
@@ -52,7 +53,7 @@ Ollama listens only on `127.0.0.1` by default. For the proxy and SSH setups belo
 OLLAMA_HOST=0.0.0.0:11434 ollama serve
 ```
 
-Never expose Ollama on a public address without a proxy that requires a token. Ollama has no authentication of its own, so anyone who finds the address can run your models and pull or delete them. Desktop warns you when a public address answers without credentials.
+Never expose Ollama on a public address without a proxy that requires a token. A public address that answers without credentials is open to anyone who finds it. Desktop warns you when a public address answers without credentials.
 
 For llama-server, start it with `--host` and `--port` the same way, and `--api-key` if you want it to check a bearer token itself.
 
@@ -66,7 +67,7 @@ Desktop trusts plain `http` with credentials only on the Tailscale IPv6 address.
 tailscale serve --bg --https=443 http://127.0.0.1:11434
 ```
 
-Then add `https://<machine>.<tailnet>.ts.net` in Settings > Models > Model servers. Check the Tailscale documentation for the current `serve` syntax and to enable HTTPS certificates for your tailnet.
+Then add `https://<machine>.<tailnet>.ts.net` in Settings > Models > Model servers. Check the Tailscale documentation for the current `serve` syntax.
 
 Ollama rejects requests whose `Host` header is not a local name, and Tailscale's documentation does not say whether `serve` rewrites that header. Before you add the server, run `curl -i https://<machine>.<tailnet>.ts.net/api/version` from another machine on the tailnet. If it returns `403`, use the Caddy setup below on the same machine instead, or connect over the Tailscale IPv6 address without `serve`.
 
@@ -74,7 +75,7 @@ Ollama rejects requests whose `Host` header is not a local name, and Tailscale's
 
 Use this when the server has a public name. Caddy gets a certificate for the name automatically. Point the DNS record for the name at the server and open ports 80 and 443.
 
-Ollama has no per-user access control, so the Chat only setting is enforced only on your device: anyone who holds the credential can still pull and delete models by calling the server directly. To enforce it on the server, give the proxy two tokens and let only the second one reach the management paths:
+The Chat only setting is enforced only on your device: a credential that the server accepts on `/api/pull` and `/api/delete` can still pull and delete models when someone calls the server directly. To enforce it on the server, give the proxy two tokens and let only the second one reach the management paths:
 
 | Token        | Allowed paths                                                    | Use it for                     |
 | ------------ | ---------------------------------------------------------------- | ------------------------------ |
@@ -120,9 +121,9 @@ Create a `Caddyfile`:
 }
 ```
 
-A request with no token or a wrong token gets `401`. A valid token on a path it may not use gets `403`. Every path that is not listed is refused for both tokens, including Ollama's account routes (`/api/me`, `/api/signout`), `/api/create`, `/api/copy`, `/api/push`, `/api/generate`, `/api/embed` and the `/v1/*` routes. Desktop does not call any of those on a saved Ollama server.
+A request with no token or a wrong token gets `401`. A valid token on a path it may not use gets `403`. Every path that is not listed is refused for both tokens, including Ollama's account routes (`/api/me`, `/api/signout`), `/api/create`, `/api/copy`, `/api/push`, `/api/generate`, `/api/embed` and the `/v1/*` routes. Desktop does not call any of those on a saved Ollama server. The one exception is Test on a new address before a kind is set: it asks `/v1/models` as well as `/api/version`, and still identifies Ollama from `/api/version` when the proxy refuses `/v1/models`.
 
-The `header_up` lines are required. Caddy passes the public name through as the `Host` header, and Ollama answers `403` to any `Host` that is not a local name.
+The `header_up` lines are required. Caddy passes the public name through as the `Host` header, and Ollama answers `403` to a `Host` that is not a local name or a local or private address.
 
 Generate the tokens and run Caddy with all three values set:
 
@@ -137,13 +138,13 @@ Keep the tokens out of the Caddyfile itself so you do not commit them by acciden
 
 ### Stop cloud models
 
-A path rule cannot stop Ollama's cloud models. Ollama picks them from the `model` field inside a chat request, so a chat token that is allowed on `/api/chat` can name a cloud model and use the cloud account signed in on the server. Start Ollama with cloud models turned off. This needs Ollama 0.16.2 or later; older versions ignore the variable without a warning.
+A path rule cannot stop Ollama's cloud models. Ollama picks them from the `model` field inside a chat request, so a chat token that is allowed on `/api/chat` can name a cloud model and use the cloud account signed in on the server. Start Ollama with cloud models turned off.
 
 ```bash
 OLLAMA_NO_CLOUD=1 ollama serve
 ```
 
-If you run Ollama as a service, set the variable in the service's environment instead, then restart the service. On a shared server, do this even when you trust the people with the token. To check it, ask for a cloud model with the chat token. A model name that does not exist locally returns `404`, while a cloud model with cloud disabled returns `403`:
+If you run Ollama as a service, set the variable in the service's environment instead, then restart the service. On a shared server, do this even when you trust the people with the token. To check it, ask for a cloud model with the chat token. With cloud disabled, a request for a cloud model returns `403`:
 
 ```bash
 curl -i -H "Authorization: Bearer $CHAT_TOKEN" https://ollama.example.com/api/chat -d '{"model":"gpt-oss:120b-cloud","stream":false,"messages":[{"role":"user","content":"hi"}]}'
@@ -180,11 +181,11 @@ curl -i -H "Authorization: Bearer $CHAT_TOKEN" https://ollama.example.com/api/pu
 curl -i -H "Authorization: Bearer $MANAGE_TOKEN" https://ollama.example.com/api/pull -d '{"model":"no-such-model"}'
 ```
 
-The first and second calls return `401`. The third returns the Ollama version. The fourth returns `403`. The fifth reaches Ollama, which answers `200` with an `error` line in the body because the model does not exist, so nothing downloads.
+The first and second calls return `401`. The third returns the Ollama version. The fourth returns `403`. The fifth reaches Ollama, so its answer comes from Ollama and not from the proxy.
 
 ### vLLM and other OpenAI-compatible servers
 
-An OpenAI-compatible server has no pull or delete calls in Desktop, so one token is enough. Desktop uses `/v1/models` for the connection test and the model list, and `/v1/chat/completions` for replies. The CLI lists models from `/v1/models` and calls `/v1/chat/completions` only for `b4m models servers --check-tools`. The connection test also reads the server version from vLLM's `/version` or llama-server's `/props`, and Desktop reads a llama-server's context size from `/props`. For LM Studio, Desktop and the CLI also list models from `/api/v0/models`, which adds each model's capabilities and quantization. If you leave any of these out of the proxy, the server still works, but that version, figure or detail is blank. The `Host` header does not matter to vLLM, so no `header_up` line is needed:
+An OpenAI-compatible server has no pull or delete calls in Desktop, so one token is enough. Desktop uses `/v1/models` for the connection test and the model list, and `/v1/chat/completions` for replies. The CLI lists models from `/v1/models` and calls `/v1/chat/completions` only for `b4m models servers --check-tools`. The connection test also reads the server version from vLLM's `/version` or llama-server's `/props`, and Desktop reads a llama-server's context size from `/props`. For LM Studio, Desktop and the CLI also list models from `/api/v0/models`, which adds each model's capabilities and quantization. If you leave any of these out of the proxy, the server still works, but that version, figure or detail is blank. This block leaves the `Host` header as it arrives. Add the `header_up` lines from the Ollama setup if your server rejects the public name:
 
 ```text
 {$SITE_ADDRESS} {
@@ -206,7 +207,7 @@ An OpenAI-compatible server has no pull or delete calls in Desktop, so one token
 }
 ```
 
-Replace `8000` with the port your server listens on. Add the server in Desktop with Kind set to OpenAI-compatible and the chat token as the bearer token. To have vLLM check the token itself too, start it with `--api-key` set to the same value as the chat token, because Caddy forwards Desktop's `Authorization` header unchanged.
+Replace `8000` with the port your server listens on. Add the server in Desktop with Kind set to OpenAI-compatible and the chat token as the bearer token.
 
 ### Already self-hosting Bike4Mind?
 
@@ -245,7 +246,7 @@ docker compose -f compose.selfhost.yaml -f compose.caddy.yaml -f compose.models.
 
 Both edits are changes to your copy of the stack, not settings: the Caddyfile is a tracked file, and the override adds the environment the stock files do not pass.
 
-The tailnet setup (Path A) has no equivalent. The tailnet sidecar publishes only the app and the realtime gateway. Tailscale Serve routes by path but cannot check a token per path, so Chat only and Chat and manage would not be enforced on the server. Publishing Ollama through it would need a new entry in `selfhost/tailscale/serve.json` for `http://ollama:11434`, and it would let every tailnet member pull and delete models. Use Path B for the two-token setup.
+The tailnet setup (Path A) has no equivalent. The tailnet sidecar publishes only the app and the realtime gateway (`selfhost/tailscale/serve.json`). Use Path B for the two-token setup.
 
 ## SSH
 
@@ -283,8 +284,8 @@ How Desktop runs `ssh`:
 - It never prompts. It runs with `BatchMode=yes`, a 15-second connect timeout, agent and X11 forwarding off, and no terminal. A `RemoteCommand` in your config, such as one that starts `tmux`, is turned off for this connection.
 - It checks host keys strictly. A server whose host key you have not trusted yet fails with "Connect once from a terminal with `ssh <destination>` to trust this server's host key." A host key that changed fails too.
 - On a `ProxyJump` host, host key checks and sign-in follow your SSH config, not the settings above. Connect once from a terminal so that host's key is trusted too.
-- It passes `ssh` a minimal environment: your user and home, `PATH`, locale settings and `SSH_AUTH_SOCK` for your agent. API keys and other variables in Desktop's environment are not passed on, so a `ProxyCommand` that needs another variable, such as `AWS_PROFILE` for `aws ssm`, does not work.
-- On macOS, Desktop opened from Finder or the Dock does not see your shell's `PATH`, so write a `ProxyCommand` helper such as `cloudflared` or `tailscale` with its absolute path.
+- It passes `ssh` a minimal environment: your user and home, `PATH`, locale settings, `SSH_AUTH_SOCK` for your agent and a few other basics. API keys and other variables in Desktop's environment are not passed on, so a `ProxyCommand` that needs another variable, such as `AWS_PROFILE` for `aws ssm`, does not work.
+- The `PATH` it passes is the one your login shell sets, as in a terminal, so a `ProxyCommand` helper that your terminal finds is found here too, even when Desktop was opened from Finder or the Dock.
 - If your key needs an approval, such as an agent prompt or a security-key touch, approve it within about 20 seconds, or the check reports the server as unreachable.
 - It shares one SSH connection between requests when your SSH config sets no `ControlPath`, through a socket in `~/.ssh/b4m` that closes two minutes after the last request. If your config sets a `ControlPath`, Desktop uses a shared connection you already have open but never opens one there itself. On Windows, and when your home folder path is too long for a socket path, each request opens its own SSH connection, which is slower but otherwise the same.
 
@@ -346,8 +347,6 @@ If Test warns that a public address answered without credentials, put a proxy wi
 3. Use Explore to choose a model and build, then select Download and confirm the destination. The download uses the server's saved connection and credentials, and stores the model on that server.
 4. Use Installed to see the server's models or remove one. Removing a model affects other users of that server too.
 
-Desktop cannot see how much free disk space a remote server has. Check the server's storage before downloading a large model.
-
 If a download connection drops or stops reporting progress, the download pauses. Restore the connection and select Resume to reuse partial data still kept by Ollama. If Ollama restarts after a download has been paused for more than an hour, it starts over. Desktop keeps your computer awake while a server download runs, but releases that request when it pauses or finishes.
 
 Removing a saved server or changing its Access to Chat only stops its downloads in Desktop and closes open download and removal dialogs. It does not remove models already stored on the server.
@@ -357,12 +356,12 @@ Removing a saved server or changing its Access to Chat only stops its downloads 
 Desktop cannot measure a remote server's memory, so by default the Models screen shows no fit badges for a saved server and its Curated picks are not chosen for it. To rate models for the server, enter its hardware:
 
 1. In Settings > Models > Model servers, select Hardware on the server.
-2. Enter its RAM and, if it has one, its GPU memory, in GB as the hardware is sold. Tick The GPU shares this RAM for a machine with unified memory, such as an Apple silicon Mac. For a machine whose GPU can use only part of that memory, enter that part as GPU memory.
+2. Enter its RAM and, if it has one, its GPU memory, in GB as the hardware is sold. Tick The GPU shares this RAM (unified memory) for a machine with unified memory, such as an Apple silicon Mac. For a machine whose GPU can use only part of that memory, enter that part as GPU memory.
 3. Select Save hardware.
 
 The Curated tab then picks models for that server and shows fit badges for it, as it does for your own computer. Explore and the download dialog use the same figures. RAM is required; without it the server stays unrated.
 
-This computer has the same Hardware fields. Desktop detects this computer's hardware itself and shows what it found next to the fields. Fill in only what it got wrong: an entered figure replaces the detected one for fit badges, Curated picks and the context size local chat uses. Select Use detected hardware to go back.
+This computer has the same Hardware fields, except the unified memory tick box. Desktop detects this computer's hardware itself and shows what it found next to the fields. Fill in only what it got wrong: an entered figure replaces the detected one for fit badges, Curated picks and the context size local chat uses. Select Use detected hardware to go back.
 
 You can also enter memory bandwidth in GB/s. It does not change ratings. A fit badge's details use it to estimate how fast replies come early in a chat, unless the model has to be split between GPU memory and system RAM. Curated picks use the same estimate to rank a model that would reply slowly, or that has to be split, after one that would not. On a machine with a discrete GPU the field is the GPU memory bandwidth, so enter the GPU's figure and not the system RAM's. On a machine with unified memory, enter the bandwidth of the memory the CPU and GPU share. Without it, Desktop shows that estimate only for hardware whose bandwidth it already knows.
 
@@ -374,6 +373,6 @@ On This computer, a Fits or Tight badge can carry a warning icon when Ollama in 
 - A download is paused: check the server and connection, then select Resume. If it pauses again behind a proxy, check whether the proxy allows long-running streaming responses.
 - Needs credentials: the server returned 401, or Desktop no longer has the saved credential. Check the token, or the header name and value. If the message says the saved credential could not be read, the secure storage lost it, for example after a keyring reset. If it says the credential was kept only until Desktop quit, it was session-only and Desktop restarted. In both cases open the server's credentials and enter the value again.
 - Unreachable: the address, port or firewall is wrong, or the SSH forward is closed.
-- Unreachable on macOS, for a server on your local network: macOS asks the first time an app connects to a LAN address and blocks it if you decline. Open System Settings > Privacy & Security > Local Network, turn on Bike4Mind, then select Check now on the server. This applies to macOS 15 and later. Servers reached over the internet or on this computer are not affected.
+- Unreachable on macOS, for a server on your local network: macOS asks the first time an app connects to a LAN address and blocks it if you decline. Open System Settings > Privacy & Security > Local Network, turn on Bike4Mind (beta builds may list it as Electron), then select Check now on the server. Servers reached over the internet or on this computer are not affected.
 - Refused: the server redirected, a proxy or Ollama answered 403, its certificate is not trusted, or the address is not allowed. Read the message under Test. A 403 with a correct token behind a proxy means Ollama saw a `Host` header that was not rewritten, or the Caddy setup above refused a path your token may not use; check the Caddy setup and test with `curl -i` against the address. If you were redirected to another address, enter the final `https` address. If the redirect stayed on the same address, check the path you entered.
-- The certificate is not trusted: Test shows this message, and the server shows Refused, when the certificate fails verification. Use a certificate from a trusted authority or a local CA your computer already trusts. Tailscale certificates also work.
+- The certificate is not trusted: Test shows this message, and the server shows Refused, when the certificate fails verification. Use a certificate from a trusted authority or a local CA your computer already trusts.

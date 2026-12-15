@@ -7,7 +7,7 @@ tags: [quests, tasks, automation, planning]
 
 # Quest Master - Autonomous Task Planning
 
-_(Experimental Feature — enable in [Profile > Settings > Experimental Features](./profile-settings.md#experimental-features))_
+_(Experimental Feature - enable in [Profile > Settings > Experimental Features](./profile-settings.md#beta-features))_
 
 > **Availability:** This feature may be enabled or disabled at the organizational level by your administrator. If the toggle is grayed out with "Disabled by administrator," contact your organization admin to request access.
 

@@ -1,24 +1,25 @@
 ---
 title: Keyboard Shortcuts
-description: Keyboard shortcuts available in Bike4Mind
+description: Keyboard shortcuts for the Help Center, the Command Palette and the chat input in Bike4Mind
 sidebar_position: 25
+last_reviewed: 2026-12-16
 tags: [keyboard, shortcuts, hotkeys, productivity]
 ---
 
 # Keyboard Shortcuts
 
-Quick reference for all keyboard shortcuts available in Bike4Mind.
+Quick reference for the keyboard shortcuts of the main signed-in screens: the Help Center, the Command Palette and the chat input.
 
 ---
 
 ## Global Shortcuts
 
-These shortcuts work from anywhere in the app, as long as you are not focused inside a text input.
+These shortcuts work on the signed-in pages that use the main sidebar layout, as long as you are not focused inside a text input.
 
 | Shortcut | Action |
 | -------- | ------ |
-| `?` | Open / close the Help Center |
-| `Cmd` + `K` / `Ctrl` + `K` | Open the Command Palette |
+| `?` | Open or close the Help Center |
+| `Cmd` + `K` / `Ctrl` + `K` | Open or close the Command Palette |
 
 ---
 
@@ -28,7 +29,7 @@ Shortcuts available while composing a message in the chat input.
 
 | Shortcut | Action |
 | -------- | ------ |
-| `Enter` | Send message |
+| `Enter` | Send message. Inside a list or a code block, or while the mentions menu is open, `Enter` does not send |
 | `Shift` + `Enter` | Insert a new line |
 
 ---
@@ -37,5 +38,5 @@ Shortcuts available while composing a message in the chat input.
 
 | Shortcut | Action |
 | -------- | ------ |
-| `Escape` | Close the current modal or panel |
+| `Escape` | Close a dialog or menu. A few dialogs ignore it on purpose, for example one that shows a new API key secret |
 

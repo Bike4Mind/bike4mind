@@ -1,11 +1,12 @@
 ---
-title: Publish & Share — Cookbook
-description: Practical recipes for getting the most out of publish-and-share — from one-click social posts to scripted bundle hosting
+title: Publish & Share - Cookbook
+description: Practical recipes for publish and share, from one-click social posts to scripted bundle hosting
 sidebar_position: 23
+last_reviewed: 2026-12-16
 tags: [publish, share, cookbook, recipes, examples, api]
 ---
 
-# Publish & Share — Cookbook
+# Publish & Share - Cookbook
 
 Practical, copy-paste recipes for [Publish & Share](./publish-and-share.md). Start with the UI recipes; the API recipes at the end are for power users and automation.
 
@@ -17,21 +18,22 @@ Practical, copy-paste recipes for [Publish & Share](./publish-and-share.md). Sta
 
 You asked Bike4Mind something and the reply is gold. Share it:
 
-1. Hover the reply → open the `⋮` menu → **Share**.
-2. The dialog shows a `…/p/r/{id}` link. Click **LinkedIn** (or **Bluesky** / **X**).
-3. Done — the public viewer page renders your reply as clean, formatted markdown.
+1. Under the reply, select **Publish & Share**.
+2. Choose **Anyone with the link**, then select **Create share link**.
+3. The dialog shows a `.../p/r/{id}` link. Click **LinkedIn** (or **Bluesky** / **Twitter / X**).
+4. The viewer page renders your reply as formatted markdown.
 
-> The page is a **snapshot** — editing the original session later won't change what you shared.
+> The page is a **snapshot** - editing the original session later won't change what you shared.
 
 ### 2. Hand a reply to another AI tool
 
-Want to continue a thought in Claude, ChatGPT, or Gemini? In the Share dialog, click **Copy Markdown** — the full reply lands on your clipboard as markdown, ready to paste into any other tool.
+Want to continue a thought in Claude, ChatGPT, or Gemini? In the Share dialog, click **Copy Markdown** - the full reply lands on your clipboard as markdown, ready to paste into any other tool.
 
 ### 3. Publish a visual artifact (HTML / SVG) as a real web page
 
-1. Open the **Artifacts** gallery.
-2. On an `html` or `svg` artifact, open `⋮` → **Share**.
-3. You get a hosted page at `…/p/u/{you}/{slug}` — a real, styled web page anyone can open.
+1. On an `html` or `svg` artifact card in a chat, select **Share**. Or open the **Artifacts** library and choose **Publish...** from the artifact's actions menu.
+2. Choose who can see it, then select **Create share link**.
+3. You get a hosted page at `.../p/u/{you}/{slug}`. For an **Anyone with the link** page, anyone can open it.
 
 Great for: one-page reports, landing snippets, dashboards built in pure HTML/CSS, diagrams, generated SVG art.
 
@@ -41,30 +43,30 @@ React artifacts also publish as interactive pages on an isolated origin. For an 
 
 ### 4. Share a file
 
-In any file list, open a file's `⋮` menu → **Publish to public link** → you get a `…/p/f/{id}` viewer. This is separate from the existing **Share** (invite-based collaboration) — "Publish to public link" creates an anonymous, link-based page.
+Files publish through the API only: `POST /api/publish/fabfile` with `{"fabFileId":"<id>"}` returns a `/p/f/{id}` viewer path. The file must be a text type, or already have extracted text; otherwise the route answers `415`.
 
 ### 5. Choose the right audience
 
 When publishing, pick the visibility that fits:
 
-| You want…                             | Use                                      |
+| You want...                           | Use                                      |
 | ------------------------------------- | ---------------------------------------- |
-| A link for the open internet / social | **public**                               |
-| Something only your company sees      | **organization**                         |
-| Something only a project team sees    | **project**                              |
-| A private draft only you can open     | **private** (the default for your space) |
+| A link for the open internet / social | **public** (**Anyone with the link**)    |
+| Something only your company sees      | **organization** (**Team**)              |
+| Something only a project team sees    | **project** (API only: publish with `tier` set to `project`) |
+| A private draft only you can open     | **private** (the default for your user space, except on the v1 publish route, which defaults to public) |
 
-Change your mind later from your published list — bump a private draft to public when it's ready, or pull a public page back to private.
+Change your mind later from your **Live Artifacts** tab - bump a private draft to public when it's ready, or pull a public page back to private.
 
 ### 6. Update or take something down
 
-From your published-artifacts list you can edit the title/description, flip visibility, or **delete** to unpublish. Deleting stops the page from serving immediately and frees the slug to reuse.
+From your **Live Artifacts** tab (in your profile) you can edit the title/description, flip visibility, or **delete** to unpublish. Deleting stops the page from serving (an ungated public page can keep serving from the edge cache until the purge completes) and frees the slug to reuse.
 
 ---
 
 ## API & automation recipes
 
-All endpoints take `x-api-key: $YOUR_KEY` (or a bearer token). Examples use `BASE=https://app.bike4mind.com` — swap for your env.
+All endpoints take `x-api-key: $YOUR_KEY` (or a bearer token). Examples use `BASE=https://app.bike4mind.com` - swap for your env.
 
 ### 7. Publish a reply via API
 
@@ -72,44 +74,44 @@ All endpoints take `x-api-key: $YOUR_KEY` (or a bearer token). Examples use `BAS
 curl -s -H "x-api-key: $KEY" -H "Content-Type: application/json" \
   -X POST "$BASE/api/publish/reply" \
   -d '{"sessionId":"<sessionId>","messageId":"<questId>"}'
-# → { "publicId": "...", "url": "/p/r/...", "visibility": "private", ... }
+# -> { "publicId": "...", "url": "/p/r/...", "visibility": "private", ... }
 ```
 
-Re-running with the same `{sessionId, messageId}` is idempotent — you get the same `publicId` back, not a duplicate.
+Re-running with the same `{sessionId, messageId}` is idempotent - you get the same `publicId` back, not a duplicate.
 
 ### 8. Publish an HTML bundle via the 3-step flow
 
-This is exactly what the gallery **Share** button does under the hood. Host any folder of static files (one `index.html` at the root, plus assets):
+The app's **Share** button uses this same flow. Host any folder of static files (one `index.html` at the root, plus assets):
 
 ```bash
 KEY=$YOUR_API_KEY              # add the artifacts:publish scope to this key
 BASE=https://app.bike4mind.com
-UID=<your-user-id>            # GET /api/v1/me (the key needs the me:read scope)
+USER_ID=<your-user-id>        # GET /api/v1/me (the key needs the me:read scope)
 SLUG=my-dashboard
 
-# Step 1 — request a presigned upload for each file
+# Step 1 - request a presigned upload for each file
 UP=$(curl -s -H "x-api-key: $KEY" -H "Content-Type: application/json" \
   -X POST "$BASE/api/publish/artifact/upload-url" \
-  -d "{\"tier\":\"user\",\"scopeId\":\"$UID\",\"slug\":\"$SLUG\",\"title\":\"My Dashboard\",
+  -d "{\"tier\":\"user\",\"scopeId\":\"$USER_ID\",\"slug\":\"$SLUG\",\"title\":\"My Dashboard\",
        \"visibility\":\"public\",
        \"files\":[{\"path\":\"index.html\",\"size\":$(wc -c < index.html),\"mimeType\":\"text/html\"}]}")
 
 DRAFT=$(echo "$UP" | jq -r .draftId)
 PUTURL=$(echo "$UP" | jq -r '.uploadUrls[0].url')
 
-# Step 2 — upload the bytes straight to storage (presigned PUT)
+# Step 2 - upload the bytes straight to storage (presigned PUT)
 curl -s -X PUT -H "Content-Type: text/html" --data-binary @index.html "$PUTURL"
 
-# Step 3 — validate + publish
+# Step 3 - validate + publish
 curl -s -H "x-api-key: $KEY" -H "Content-Type: application/json" \
   -X POST "$BASE/api/publish/artifact/finalize" \
   -d "{\"draftId\":\"$DRAFT\"}"
-# → { "url": "/p/u/<UID>/my-dashboard", ... }
+# -> { "url": "/p/u/<USER_ID>/my-dashboard", ... }
 ```
 
-Each file's `size` must equal the number of bytes you upload, and the `PUT` must use the same `Content-Type` as that file's `mimeType`. Upload URLs expire after 10 minutes. To publish a stored artifact by id instead, see recipe 11.
+Each file's `size` must equal the number of bytes you upload, and the `PUT` must use the same `Content-Type` as that file's `mimeType`. Upload URLs expire after 10 minutes. If an entry in `uploadUrls` has a `headers` object, send those headers with the `PUT` too. To publish a stored artifact by id instead, see recipe 11.
 
-Multi-file bundles: list every file in `files[]` (≤ 50 files, ≤ 10 MB each, ≤ 50 MB total), then `PUT` each returned `uploadUrls[i].url`. Reference assets with **relative** paths in your HTML (`assets/app.css`, `logo.png`) — the serve layer rewrites them to absolute gated URLs automatically.
+Multi-file bundles: list every file in `files[]` (at most 50 files, 10 MB each, 50 MB total), then `PUT` each returned `uploadUrls[i].url`. Reference assets with **relative** paths in your HTML (`assets/app.css`, `logo.png`).
 
 ### 9. Understand validation failures
 
@@ -119,19 +121,19 @@ Multi-file bundles: list every file in `files[]` (≤ 50 files, ≤ 10 MB each, 
 {
   "error": "Validation failed",
   "violations": [
-    { "type": "forbidden_iframe", "message": "Iframes are not permitted", "file": "index.html" },
-    { "type": "csp_violation", "message": "Disallowed script source: https://cdn.evil/x.js" }
+    { "type": "forbidden_iframe", "message": "Iframes are not permitted (found ...)", "file": "index.html" },
+    { "type": "csp_violation", "message": "Disallowed script source: https://cdn.example.com/x.js. Allowed: ..." }
   ]
 }
 ```
 
-Common causes: an `iframe`, a non-allowlisted external `script`/`stylesheet` host, `eval`/`new Function`/`document.write` in an inline script, a missing root `index.html`, or a relative asset not present in the bundle.
+Common causes: an `iframe`, a non-allowlisted external `script`/`stylesheet` host, `eval`/`new Function`/`document.write` in an inline script, or a relative asset not present in the bundle. A bundle without exactly one root `index.html` is refused earlier, by `upload-url`, with `400`.
 
-### 10. List, re-scope, and unpublish
+### 10. List, change visibility, and unpublish
 
 ```bash
 # Everything you can see
-curl -s -H "x-api-key: $KEY" "$BASE/api/publish/artifacts" | jq '.artifacts[] | {slug, visibility, url:("/p/"+ .source.kind)}'
+curl -s -H "x-api-key: $KEY" "$BASE/api/publish/artifacts" | jq '.artifacts[] | {publicId, slug, tier, scopeId, visibility}'
 
 # Make one public
 curl -s -H "x-api-key: $KEY" -H "Content-Type: application/json" \
@@ -177,15 +179,16 @@ Handle these answers in a script:
 | `404`  | The artifact is not yours, or it has no page to refresh. Check the id.                                                      |
 | `409`  | On publish, the artifact already has a page or the slug is taken: republish, or pick another slug. On republish, reload and retry. |
 | `422`  | Read `violations` for what the page failed on, or fix the body (for example a gate without `visibility: "public"`).         |
+| `202`  | A key minted with an exposure ceiling gets `status: "needs_confirmation"` for actions above its ceiling and for every unpublish. The owner approves it in a browser session. |
 | `429`  | Wait for `Retry-After`. The daily publish allowance is 200 actions in a rolling 24 hours, or 20 in an account's first 7 days. |
 
-After you unpublish, a page with a passphrase or domain gate returns `404` right away. A public page with no gate can serve the old content for a few seconds because of edge caching.
+After you unpublish, a page with a passphrase or domain gate returns `404` right away. A public page with no gate can keep serving the old content from the edge cache until the purge completes.
 
 ---
 
 ## Tips & gotchas
 
-- **Slugs are scoped & overwrite-in-place.** Re-publishing the same `{scope, slug}` replaces the previous version (a one-version snapshot is kept for forensics). Use a fresh slug for a distinct page.
-- **Public caching.** Public pages get edge-friendly cache headers; non-public pages are `no-store`. After flipping visibility, a public page may take a few minutes to fully propagate.
-- **Tokens & safety.** Never paste secrets into a published page — public bundles are world-readable, and even private ones are static snapshots.
-- **What renders well as a bundle:** self-contained HTML + CSS, inline SVG, Google-Fonts typography. What doesn't (yet): anything requiring inline JS to be interactive.
+- **Slugs are scoped and overwrite in place (upload flow).** Re-publishing the same `{scope, slug}` through `upload-url` and `finalize` replaces the previous page content; the v1 publish route answers `409` instead. Use a fresh slug for a distinct page.
+- **Public caching.** Anonymous views of a public page can be cached at the edge; non-public pages are `no-store`.
+- **Tokens & safety.** Never put secrets in a published page: anyone with a public link can read it, and a private page is still stored as a static copy of its content.
+- **Scripts in a bundle.** Your own inline JavaScript runs on the published page, with no `eval`, `new Function` or `document.write`, and with scripts and stylesheets limited to the allowlist (for example `fonts.googleapis.com` for stylesheets).
