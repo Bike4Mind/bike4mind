@@ -938,6 +938,42 @@ describe('Manage access', () => {
     expect(byTestId('artifacts-place-detail-status')?.textContent).toBe('Private');
   });
 
+  it('after a first publish, saves access on the page id that publish returned', async () => {
+    const api = fakeApi([rows(summary('a', { live: null }))]);
+    vi.mocked(api.publishArtifact).mockResolvedValueOnce({
+      status: 'published',
+      url: 'https://app.example.test/p/u/user1/a-new',
+      visibility: 'public',
+      publicId: 'page-new',
+    });
+    bridgeChat(api);
+    await mount(main(api));
+    await clickCard(0);
+
+    await act(async () => byTestId('artifacts-place-publish-btn')?.click());
+    await flush();
+    const publishGroup = byTestId('artifact-publish-visibility-group');
+    await act(async () => (publishGroup?.querySelector('input[value="public"]') as HTMLInputElement).click());
+    await act(async () => byTestId('artifact-publish-confirm-btn')?.click());
+    await flush();
+    expect(byTestId('artifacts-place-publish-btn')?.textContent).toBe('Manage access...');
+
+    // The first click closes the publish form; the second opens Manage access.
+    await act(async () => byTestId('artifacts-place-publish-btn')?.click());
+    await act(async () => byTestId('artifacts-place-publish-btn')?.click());
+    await flush();
+    const group = byTestId('artifact-publish-visibility-group');
+    await act(async () => (group?.querySelector('input[value="private"]') as HTMLInputElement).click());
+    await act(async () => byTestId('artifact-publish-confirm-btn')?.click());
+    await flush();
+
+    expect(api.setArtifactAccess).toHaveBeenCalledWith({
+      publicId: 'page-new',
+      visibility: 'private',
+      clearGate: false,
+    });
+  });
+
   it('keeps Publish, Delete and Unpublish disabled while the list is re-reading the live state', async () => {
     let finish: (library: ChatArtifactLibrary) => void = () => {};
     const api = fakeApi([rows(liveRow('a'))]);
