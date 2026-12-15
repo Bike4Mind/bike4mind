@@ -99,11 +99,15 @@ const BugReportModal: React.FC<BugReportModalProps> = ({
   const isBug = feedbackType === FeedbackType.BUG;
   const needsDetail = isBug && !hasBugReportDetail({ reason: bugReason, content: bugReport });
 
-  const handleDismiss = () => {
-    if (isSubmitting) return;
+  const resetDraft = () => {
     setBugReport('');
     setBugReason(undefined);
     setFeedbackType(FeedbackType.BUG);
+  };
+
+  const handleDismiss = () => {
+    if (isSubmitting) return;
+    resetDraft();
     onClose();
   };
 
@@ -141,8 +145,7 @@ const BugReportModal: React.FC<BugReportModalProps> = ({
       } else {
         toast.warning('Saved your report, but we could not notify the team - please ping support if it is urgent.');
       }
-      setBugReport('');
-      setBugReason(undefined);
+      resetDraft();
     } catch (error) {
       console.error('Failed to submit bug report:', error);
       toast.error('Could not submit your report. Please try again.');
