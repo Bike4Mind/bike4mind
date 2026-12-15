@@ -13,6 +13,8 @@ import {
 } from '../../adminTabParams';
 import { MODEL_LOGS_MODEL_PARAM } from '../../modelLogsTabSearch';
 import { MODEL_METRICS_SEARCH_KEYS } from '../../ModelMetrics/modelMetricsSearch';
+import { ADMIN_MODELS_QUERY_KEY } from '@client/app/hooks/data/adminModels';
+import { STALE_REFERENCES_OUTDATED_QUERY_KEY, STALE_REFERENCES_QUERY_KEY } from '../Discovery/discoveryApi';
 
 const { get, patch, post, user } = vi.hoisted(() => ({
   get: vi.fn(),
@@ -770,6 +772,24 @@ describe('editing the lifecycle from the Overview tab', () => {
       })
     );
     await waitFor(() => expect(screen.queryByTestId('model-lifecycle-edit-dialog')).not.toBeInTheDocument());
+  });
+
+  it('refreshes the model list and only marks a loaded stale-reference report as outdated on success', async () => {
+    post.mockResolvedValue({ data: { row: {} } });
+    serve([lifecycleRow]);
+    const { queryClient } = await renderModelsRoute(`/admin/models/${BEDROCK_ID}`, () => null, { Detail: DetailRoute });
+    queryClient.setQueryData(STALE_REFERENCES_QUERY_KEY, { loaded: true });
+    const invalidate = vi.spyOn(queryClient, 'invalidateQueries');
+    fireEvent.click(await screen.findByTestId('model-lifecycle-edit-btn'));
+    await screen.findByTestId('model-lifecycle-edit-dialog');
+
+    fireEvent.change(screen.getByTestId('model-lifecycle-edit-retirement-date'), { target: { value: '2027-03-01' } });
+    fireEvent.click(screen.getByTestId('model-lifecycle-edit-dialog-reason-input-preset-0'));
+    fireEvent.click(screen.getByTestId('model-lifecycle-edit-dialog-confirm-btn'));
+
+    await waitFor(() => expect(invalidate).toHaveBeenCalledWith({ queryKey: ADMIN_MODELS_QUERY_KEY }));
+    expect(queryClient.getQueryData(STALE_REFERENCES_OUTDATED_QUERY_KEY)).toBe(true);
+    expect(queryClient.getQueryData(STALE_REFERENCES_QUERY_KEY)).toEqual({ loaded: true });
   });
 
   it('shows the blockers of a refused successor and re-sends with them acknowledged on Save anyway', async () => {

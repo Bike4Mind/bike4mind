@@ -763,6 +763,20 @@ describe('POST /api/admin/model-deprecation-status edit', () => {
     ]);
   });
 
+  it('audits the served model date as the before when the date comes from adapter code', async () => {
+    mockGetAvailableModels.mockResolvedValue([
+      LIVE_MODEL,
+      { id: 'gpt-sunset', name: 'Sunset', deprecationDate: '2026-06-01' },
+    ]);
+    await edit({ status: 'deprecated', deprecationDate: '2026-12-16' }).run();
+
+    expect(mockAudit.mock.calls[0][1].changes).toContainEqual({
+      field: 'lifecycle.deprecationDate',
+      before: '2026-06-01',
+      after: '2026-12-16',
+    });
+  });
+
   it('clears a deprecation: active, no dates, no successor', async () => {
     mockRowsInForce.mockResolvedValue([
       catalogRow('gpt-live', { status: 'active' }),
