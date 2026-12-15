@@ -113,7 +113,13 @@ describe('orchestration suite v1', () => {
 
   it('asks the parent to delegate the delegation task and checks every region and the total', () => {
     const task = tasks.find(candidate => candidate.type === 'delegation-required')!;
-    expect(task.prompt).toMatch(/hand each region to its own worker/);
+    expect(task.prompt).toContain('delegate all three regions and the roll-up together to one implementation worker');
+    for (const maxWorkers of [1, 2]) {
+      const brief = delegationBrief(task, maxWorkers);
+      expect(brief).toContain('Start an implementation agent');
+      expect(brief).toContain(JSON.stringify(task.contract));
+      expect(brief).not.toContain('one agent per output file');
+    }
     const solved = { ...task.fixtureFiles, ...task.referenceSolution };
     for (const path of Object.keys(task.referenceSolution)) {
       const { [path]: _dropped, ...partial } = solved;

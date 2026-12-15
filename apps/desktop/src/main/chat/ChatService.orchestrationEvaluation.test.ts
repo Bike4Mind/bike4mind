@@ -307,6 +307,10 @@ describe('orchestration evaluation on scripted responses', () => {
     // Pinned on purpose: the evaluation's write tools stay file_write-only, and the openai fixture
     // worker is offered apply_patch instead, so only arm C's direct-small task (kept on the parent) lands.
     expect(c.accepted).toBe(1);
+    expect([a, b, c].map(cell => cell.byType['delegation-required'].accepted)).toEqual([0, 1, 0]);
+    expect(
+      results.map(result => result.outcomes.find(outcome => outcome.task === 'regional-sales')?.workerCount)
+    ).toEqual([0, 1, 1]);
     expect(b.workerCount).toBeGreaterThan(0);
     expect(c.workerCount).toBeGreaterThan(0);
     expect(b.workerDispatchFailures).toEqual([]);
@@ -1044,8 +1048,12 @@ describe('orchestration evaluation admission refusals', () => {
       reason: expect.stringContaining('evaluation budget is exhausted'),
     });
     expect(completions).toHaveLength(served + 1);
-    const saved = JSON.parse(await readFile(join(root, orchestrationRunFiles(config.orchestration!).results), 'utf8'));
+    const files = orchestrationRunFiles(config.orchestration!);
+    const saved = JSON.parse(await readFile(join(root, files.results), 'utf8'));
     const [result] = saved.results.map((r: unknown) => orchestrationResultSchema.parse(r)) as OrchestrationResult[];
+    expect(result.run.incomplete).toBe(true);
+    const checkpoint = JSON.parse(await readFile(join(root, files.checkpoint), 'utf8'));
+    expect(checkpoint.results[0].run.incomplete).toBeUndefined();
     expect(result.attempts.filter(attempt => attempt.usage.output !== null)).toHaveLength(served);
     const refused = result.attempts.filter(attempt => attempt.status === 'refused');
     expect(refused).toHaveLength(1);

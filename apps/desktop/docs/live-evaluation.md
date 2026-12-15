@@ -78,6 +78,11 @@ pnpm --filter @bike4mind/desktop build
 node apps/desktop/scripts/controlled-cost-evaluation.cjs --dry-run --suite=orchestration
 ```
 
+In the scripted report, the `delegation-required` row has accepted counts of
+0 for arm A, 1 for arm B, and 0 for arm C. B and C both start a worker.
+The OpenAI fixture worker in C is offered `apply_patch` and cannot use the
+script's `file_write` reply, so that task is rejected by the acceptance check.
+
 A live run uses the same authorization as above, both model IDs must be allowed,
 and it needs a config file:
 
@@ -146,9 +151,9 @@ The report refuses results that ran different task suites (suite revisions) or
 different parent or implementation models, and two results for the same arm,
 temperature and repeat.
 
-The `regional-sales` task (type `delegation-required`) splits into three
-independent regions plus a roll-up and asks the parent to hand each region to its
-own worker when it can. Arm A has no workers and does the same work itself. A
+The `regional-sales` task (type `delegation-required`) asks the parent to give
+all three region summaries and the roll-up to one implementation worker, then
+verify the outputs. Arm A has no workers and does the same work itself. A
 run's suite revision covers only the tasks it runs, so a run over the original
 seven tasks keeps the revision those tasks had before this one was added.
 
@@ -199,7 +204,10 @@ to `buildOrchestrationReport`; the paired deltas and gates are computed exactly 
 for one run over all three arms. It refuses files whose suite revision, premium
 model or worker model differ, or that cover the same arm cell twice. A run that
 still runs out stops with `stopped-evaluation-budget-exhausted`; its cut-short
-cell is marked harness-limited and left out of every arm's gate inputs.
+cell is marked harness-limited and left out of every arm's gate inputs. Partial
+results still show totals and paired deltas. A release gate has no verdict if
+either arm stopped or has attempts without a scored outcome, or when the
+scored task, temperature, or repeat keys differ between the two arms.
 
 A completed checkpoint from an earlier suite revision refuses a new run with
 "Evaluation checkpoint configuration changed." To rerun, move

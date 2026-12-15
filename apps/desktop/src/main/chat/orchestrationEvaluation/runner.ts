@@ -24,6 +24,7 @@ import {
   WORKER_DISPATCH_PREFIX,
   WORKER_TASK_TYPES,
   delegationBrief,
+  markIncompleteRun,
   normalizeUsage,
   orchestrationResultSchema,
   policyVersion,
@@ -680,7 +681,7 @@ export async function runOrchestrationEvaluation(
       ...(reason ? { reason } : {}),
       suiteRevision,
       config,
-      results: state?.results ?? [],
+      results: status === 'complete' ? (state?.results ?? []) : markIncompleteRun(state?.results ?? []),
     }).finally(async () => {
       budget.close();
       await releaseLock();

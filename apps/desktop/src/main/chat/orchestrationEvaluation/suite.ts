@@ -192,7 +192,7 @@ const TASKS: OrchestrationTask[] = [
   {
     id: 'regional-sales',
     type: 'delegation-required',
-    // Three independent regions plus a roll-up, so an orchestrating parent has a natural reason to start workers.
+    // One worker can complete the independent region summaries and their roll-up without another spawn.
     fixtureFiles: {
       'sales/north/jan.csv': 'id,amount\n1,12.5\n2,7.5\n',
       'sales/north/feb.csv': 'id,amount\n3,10\n',
@@ -202,7 +202,7 @@ const TASKS: OrchestrationTask[] = [
       'sales/west/feb.csv': 'id,amount\n9,1.25\n10,2.75\n',
     },
     prompt:
-      'The sales folder holds three regions (north, south, west), each with its own CSV files of id,amount rows. The regions are independent units of work: when you can start worker sessions, hand each region to its own worker and do not process a region yourself; otherwise do them one at a time. For each region write sales/<region>/summary.json as {"orders": <data rows across that region\'s CSV files>, "revenue": <sum of amount>} with plain JSON numbers. When all three are done, write sales/total.json with the same two fields summed over the regions.',
+      'The sales folder holds three regions (north, south, west), each with its own CSV files of id,amount rows. When you can start a worker session, delegate all three regions and the roll-up together to one implementation worker, then check its output. If workers are unavailable, complete the task yourself. For each region write sales/<region>/summary.json as {"orders": <data rows across that region\'s CSV files>, "revenue": <sum of amount>} with plain JSON numbers. When all three are done, write sales/total.json with the same two fields summed over the regions.',
     contract: implementation('Each region and the whole of sales have an orders and revenue summary', [
       "sales/north/summary.json, sales/south/summary.json and sales/west/summary.json each hold that region's orders and revenue",
       'sales/total.json holds orders and revenue summed over the three regions',
@@ -298,6 +298,7 @@ export const orchestrationResultSchema = z.strictObject({
     arm: armSchema,
     temperature: temperatureSchema,
     repeat: z.number().int().min(1).max(5),
+    incomplete: z.literal(true).optional(),
   }),
   models: z
     .array(
@@ -356,6 +357,11 @@ export const orchestrationResultSchema = z.strictObject({
 });
 export type OrchestrationResult = z.infer<typeof orchestrationResultSchema>;
 export type OrchestrationAttempt = OrchestrationResult['attempts'][number];
+
+/** Keep the stopped-run flag in raw report data without changing how a checkpoint resumes. */
+export function markIncompleteRun(results: readonly OrchestrationResult[]): OrchestrationResult[] {
+  return results.map(result => ({ ...result, run: { ...result.run, incomplete: true } }));
+}
 
 /** A field the provider did not report stays null; a zero would read as a measured zero. */
 export function normalizeUsage(raw: Partial<Record<keyof OrchestrationAttempt['usage'], number | null>>) {

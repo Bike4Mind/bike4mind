@@ -168,7 +168,7 @@ describe('buildOrchestrationReport', () => {
     });
   });
 
-  it('compares accepted counts over matched B/C cells only', () => {
+  it('keeps paired deltas but withholds gates when scored repeat coverage differs', () => {
     const report = buildOrchestrationReport([
       run('B', [{}], { [first.id]: true }, { repeat: 1 }),
       run('B', [{}], { [first.id]: true }, { repeat: 2 }),
@@ -177,7 +177,28 @@ describe('buildOrchestrationReport', () => {
       // Unmatched in B, so it cannot make up for the repeat C lost.
       run('C', [{}], { [first.id]: true }, { repeat: 3 }),
     ]);
-    expect(report.gates.acceptedAtLeastB).toBe(false);
+    expect(report.gates).toMatchObject({
+      acceptedAtLeastB: null,
+      noNewFailuresVsB: null,
+      costPerAcceptedReductionVsBPasses: null,
+    });
+    expect(report.deltas['C-B']).toMatchObject({
+      acceptedDeltaSum: -1,
+      unmatched: [{ arm: 'C', key: `${first.id}|cold|3` }],
+    });
+  });
+
+  it('withholds gates when an attempt has no scored outcome', () => {
+    const report = buildOrchestrationReport([
+      run('B', [{ usd: 10 }], { [first.id]: true }),
+      run('C', [{ usd: 1 }, { task: second.id, usd: 1 }], { [first.id]: true }),
+    ]);
+    expect(report.cells.find(cell => cell.arm === 'C')?.providerUsd).toBe(2);
+    expect(report.gates).toMatchObject({
+      acceptedAtLeastB: null,
+      noNewFailuresVsB: null,
+      costPerAcceptedReductionVsB: null,
+    });
   });
 
   it('leaves a cell the harness limit cut short out of the gates and lists it', () => {
@@ -264,6 +285,58 @@ describe('combining per-arm runs', () => {
     expect(() =>
       buildOrchestrationReport([...armA, run('B', [{}], { [first.id]: true }, { parent: 'other' })])
     ).toThrow(/parent models/);
+  });
+
+  it('withholds all release gates for a stopped arm, while preserving partial deltas and costs', () => {
+    const third = ORCHESTRATION_SUITE_V1.tasks[2];
+    const finished = run('B', [{ usd: 1 }, { task: second.id, usd: 1 }, { task: third.id, usd: 4 }], {
+      [first.id]: true,
+      [second.id]: true,
+      [third.id]: true,
+    });
+    const stopped = run(
+      'C',
+      [{ usd: 1 }, { task: second.id, usd: null }],
+      { [first.id]: true, [second.id]: false },
+      { limited: [second.id] }
+    );
+    const { results } = combineOrchestrationRuns([
+      saved([finished]),
+      { ...saved([stopped]), status: 'stopped-evaluation-budget-exhausted' },
+    ]);
+    const report = buildOrchestrationReport(results);
+    expect(report.gates).toMatchObject({
+      acceptedAtLeastB: null,
+      noNewFailuresVsB: null,
+      costPerAcceptedReductionVsB: null,
+      costPerAcceptedReductionVsBPasses: null,
+    });
+    expect(report.deltas['C-B']).toMatchObject({
+      pairs: [
+        { task: first.id, costDeltaUsd: 0 },
+        { task: second.id, costDeltaUsd: null },
+      ],
+      unmatched: [{ arm: 'B', key: `${third.id}|cold|1` }],
+    });
+    expect(report.cells.find(cell => cell.arm === 'B')?.providerUsd).toBe(6);
+    expect(buildOrchestrationReport(report.raw)).toEqual(report);
+  });
+
+  it('withholds gates even when a stopped arm has the same scored task keys', () => {
+    const { results } = combineOrchestrationRuns([
+      saved(armB),
+      {
+        ...saved([run('C', [{ usd: 0.5 }], { [first.id]: true })]),
+        status: 'stopped-evaluation-budget-exhausted',
+      },
+    ]);
+    const report = buildOrchestrationReport(results);
+    expect(report.deltas['C-B']).toMatchObject({ sampleSize: 1, pairs: [{ costDeltaUsd: -0.5 }], unmatched: [] });
+    expect(report.gates).toMatchObject({
+      acceptedAtLeastB: null,
+      noNewFailuresVsB: null,
+      costPerAcceptedReductionVsBPasses: null,
+    });
   });
 
   it('refuses two runs that both cover the same arm cell', () => {

@@ -3,6 +3,7 @@ import { z } from 'zod';
 import {
   ORCHESTRATION_SUITE_V1,
   ORCHESTRATION_TASK_TYPES,
+  markIncompleteRun,
   orchestrationResultSchema,
   WORKER_DISPATCH_PREFIX,
   type OrchestrationAttempt,
@@ -267,22 +268,40 @@ function gates(results: readonly OrchestrationResult[]) {
     return ofArm.length ? summarize(ofArm) : null;
   };
   const [a, b, c] = ARMS.map(arm);
+  const aCells = taskCells(gated, 'A');
   const bCells = taskCells(gated, 'B');
   const cCells = taskCells(gated, 'C');
+  const cellsByArm = { A: aCells, B: bCells, C: cCells };
+  const incompleteArms = new Set(
+    gated
+      .filter(
+        ({ run, attempts }) =>
+          run.incomplete ||
+          attempts.some(attempt => !cellsByArm[run.arm].has(pairKey(attempt.task, run.temperature, run.repeat)))
+      )
+      .map(result => result.run.arm)
+  );
+  const comparable = (left: Arm, right: Arm) =>
+    !incompleteArms.has(left) &&
+    !incompleteArms.has(right) &&
+    cellsByArm[left].size > 0 &&
+    cellsByArm[left].size === cellsByArm[right].size &&
+    [...cellsByArm[left].keys()].every(key => cellsByArm[right].has(key));
+  const canCompareB = b !== null && c !== null && comparable('C', 'B');
   const shared = [...cCells.keys()].filter(key => bCells.has(key));
   const newFailures = shared.filter(key => bCells.get(key)!.accepted && !cCells.get(key)!.accepted);
-  const vsB = reduction(c?.costPerAcceptedUsd ?? null, b?.costPerAcceptedUsd ?? null);
+  const vsB = canCompareB ? reduction(c?.costPerAcceptedUsd ?? null, b?.costPerAcceptedUsd ?? null) : null;
   return {
-    acceptedAtLeastB: shared.length
-      ? shared.filter(key => cCells.get(key)!.accepted).length >= shared.filter(key => bCells.get(key)!.accepted).length
-      : null,
-    noNewFailuresVsB: shared.length ? newFailures.length === 0 : null,
+    acceptedAtLeastB: canCompareB ? c.accepted >= b.accepted : null,
+    noNewFailuresVsB: canCompareB ? newFailures.length === 0 : null,
     newFailuresVsB: newFailures,
     excludedForHarnessLimit: [...limited].sort(),
     costPerAcceptedReductionVsB: vsB,
     costPerAcceptedReductionVsBPasses: vsB === null ? null : vsB >= COST_REDUCTION_GATE - EPSILON,
-    costPerAcceptedReductionVsA: reduction(c?.costPerAcceptedUsd ?? null, a?.costPerAcceptedUsd ?? null),
-    note: 'Small samples do not establish equivalence; a passing gate is evidence, not proof.',
+    costPerAcceptedReductionVsA: comparable('C', 'A')
+      ? reduction(c?.costPerAcceptedUsd ?? null, a?.costPerAcceptedUsd ?? null)
+      : null,
+    note: 'Gates require complete arms with matching scored cells. A passing gate is evidence, not proof.',
   };
 }
 
@@ -322,7 +341,7 @@ export function combineOrchestrationRuns(runs: readonly unknown[]) {
   for (const field of ['premiumModelId', 'workerModelId'] as const)
     if (new Set(parsed.map(run => run.config.orchestration[field])).size > 1)
       throw new Error(`The runs used different ${field} values and cannot be paired.`);
-  const results = parsed.flatMap(run => run.results);
+  const results = parsed.flatMap(run => (run.status === 'complete' ? run.results : markIncompleteRun(run.results)));
   assertComparable(results);
   return { results, statuses: parsed.map(run => run.status) };
 }
