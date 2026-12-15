@@ -283,6 +283,54 @@ describe('PermissionService', () => {
     const stored = await new PermissionRuleStore(join(userData, 'permission-rules.json')).read();
     expect(stored.projects[project]?.allow ?? []).toEqual([]);
   });
+
+  describe('remembered launches', () => {
+    const dev = () => ({ directory: project, command: 'pnpm dev', script: 'electron-vite dev' });
+
+    it('matches only the folder, command and script that were approved', async () => {
+      await service.start();
+      await service.rememberLaunch(dev());
+
+      expect(await service.isLaunchRemembered(dev())).toBe(true);
+      expect(await service.isLaunchRemembered({ ...dev(), command: 'pnpm start' })).toBe(false);
+      expect(await service.isLaunchRemembered({ ...dev(), directory: join(project, 'other') })).toBe(false);
+      expect(await service.isLaunchRemembered({ ...dev(), script: 'electron-vite dev --host' })).toBe(false);
+      expect(await service.isLaunchRemembered({ directory: project, command: 'pnpm dev' })).toBe(false);
+    });
+
+    it('keeps one entry per folder and command, the newest script winning', async () => {
+      await service.start();
+      await service.rememberLaunch(dev());
+      await service.rememberLaunch({ ...dev(), script: 'electron-vite dev --host' });
+
+      expect((await service.state()).launches).toEqual([{ directory: project, command: 'pnpm dev' }]);
+      expect(await service.isLaunchRemembered(dev())).toBe(false);
+      expect(await service.isLaunchRemembered({ ...dev(), script: 'electron-vite dev --host' })).toBe(true);
+    });
+
+    it('forgets a launch, so it asks again, and survives a restart until then', async () => {
+      await service.start();
+      await service.rememberLaunch(dev());
+      build();
+      await service.start();
+      expect(await service.isLaunchRemembered(dev())).toBe(true);
+
+      const state = await service.forgetLaunch({ directory: project, command: 'pnpm dev' });
+
+      expect(state.launches).toEqual([]);
+      expect(await service.isLaunchRemembered(dev())).toBe(false);
+    });
+
+    it('leaves the other launches when one is forgotten', async () => {
+      await service.start();
+      await service.rememberLaunch(dev());
+      await service.rememberLaunch({ directory: project, command: 'pnpm storybook' });
+
+      const state = await service.forgetLaunch({ directory: project, command: 'pnpm dev' });
+
+      expect(state.launches).toEqual([{ directory: project, command: 'pnpm storybook' }]);
+    });
+  });
 });
 
 describe('PermissionService in a git worktree', () => {
@@ -515,6 +563,7 @@ describe('PermissionRuleStore', () => {
       shareClaudeCode: false,
       user: { allow: ['Bash(ls:*)'], ask: ['WebSearch'], deny: [] },
       projects: { '/work/x': { allow: [], ask: [], deny: ['Bash(rm:*)'] } },
+      launches: [],
     });
     expect((await stat(path)).mode & 0o777).toBe(0o600);
     expect(JSON.parse(await readFile(path, 'utf8')).shareClaudeCode).toBe(false);
@@ -567,6 +616,7 @@ describe('PermissionRuleStore', () => {
         shareClaudeCode: true,
         user: { allow: [], ask: [], deny: [] },
         projects: {},
+        launches: [],
       });
     }
     await expect(new PermissionRuleStore(join(dir, 'bad.json')).read()).rejects.toThrow();

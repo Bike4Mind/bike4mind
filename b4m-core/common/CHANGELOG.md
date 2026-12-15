@@ -1,5 +1,27 @@
 # @bike4mind/common
 
+## 35.7.0
+
+### Minor Changes
+
+- [#10346](https://github.com/Bike4Mind/bike4mind/pull/10346) [`b2ac69b`](https://github.com/Bike4Mind/bike4mind/commit/b2ac69b5d6c77fa27ae3029c6f4c8a16c4fbdf20) Thanks [@jjmarfa](https://github.com/jjmarfa)! - opt-in toolsets on the hosted endpoint
+
+- [#10379](https://github.com/Bike4Mind/bike4mind/pull/10379) [`ee15ab2`](https://github.com/Bike4Mind/bike4mind/commit/ee15ab2e7d462ed5e413a5e15e85ca2d44b73347) Thanks [@cleffrem-dev](https://github.com/cleffrem-dev)! - gate the curated knowledge lake on a product-neutral entitlement
+
+- [#10408](https://github.com/Bike4Mind/bike4mind/pull/10408) [`1eaab93`](https://github.com/Bike4Mind/bike4mind/commit/1eaab93b430707db3c96f959c2828d27041d5c9c) Thanks [@onoya](https://github.com/onoya)! - link accounts that share a mailbox in Detections
+
+### Patch Changes
+
+- [#10380](https://github.com/Bike4Mind/bike4mind/pull/10380) [`2d4d155`](https://github.com/Bike4Mind/bike4mind/commit/2d4d155ed15c8edf18e68ac6b8e0eba1a659d47a) Thanks [@onoya](https://github.com/onoya)! - log auto-containment skip reasons and hold the grant on zero-spend device links
+
+- [#10388](https://github.com/Bike4Mind/bike4mind/pull/10388) [`e8c0fd9`](https://github.com/Bike4Mind/bike4mind/commit/e8c0fd915dec0d90c1f4a1f0a98391109a068b00) Thanks [@michaeljymsgutierrez](https://github.com/michaeljymsgutierrez)! - carry web composer options on the turns endpoint
+
+## 35.6.1
+
+### Patch Changes
+
+- [#10355](https://github.com/Bike4Mind/bike4mind/pull/10355) [`f1648d3`](https://github.com/Bike4Mind/bike4mind/commit/f1648d337f853b511286573d2b228b413a70b9ce) Thanks [@biletskiy6](https://github.com/biletskiy6)! - keep another in-flight turn out of a turn's history
+
 ## 35.6.0
 
 ### Minor Changes

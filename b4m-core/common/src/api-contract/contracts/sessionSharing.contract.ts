@@ -10,6 +10,7 @@ import {
 } from '../../schemas/sessionSharingPublic';
 import { PaginationQuerySchema } from '../../schemas/pagination';
 import { ApiErrorSchema, ScopeForbiddenErrorSchema } from '../../schemas/chat';
+import { ExposureCeilingForbiddenSchema, INVITE_EXPOSURE_403_NOTE } from './skillExposureResponses';
 
 /**
  * Share links and invites for a session (a "notebook" in the product UI), as `/api/v1` twins of the
@@ -93,8 +94,10 @@ export const createSessionInviteContract = defineEndpoint({
       schema: ApiErrorSchema,
     },
     403: {
-      description: "The API key lacks `notebooks:write`, or the caller's account may not send invitations right now.",
-      schema: ScopeForbiddenErrorSchema,
+      description:
+        "The API key lacks `notebooks:write`, or the caller's account may not send invitations right now." +
+        INVITE_EXPOSURE_403_NOTE,
+      schema: ExposureCeilingForbiddenSchema,
     },
     404: { description: NOT_SHAREABLE_404, schema: ApiErrorSchema },
     422: {

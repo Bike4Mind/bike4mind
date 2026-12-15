@@ -70,6 +70,7 @@ import BaseRepository, { withTransaction } from '@bike4mind/db-core';
 import { AutoContainmentDecisionModel } from '../infra/security/AutoContainmentDecisionModel';
 import { buildCollectionSearchPipeline } from '../../queries/collectionSearchQuery';
 import { NETWORK_META_FIELDS } from './networkMetaFields';
+import { mailboxKeyOf } from './mailboxKey';
 import { normalizeBusyBlocks, type BusyBlockInterval, type BusyBlocksState } from './busyBlocks';
 
 function escapeRegExp(input: string): string {
@@ -461,6 +462,9 @@ export const overdueDeletionRequestFilter = (requestedBefore: Date) => ({
   'deletion.scheduledFor': { $type: 'date' as const },
   'deletion.requestedAt': { $lte: requestedBefore },
 });
+
+/** Same-mailbox peers listed per account (findSameMailboxPeers), so a mailbox on many accounts cannot blow up the read. */
+export const SAME_MAILBOX_PEER_LIMIT = 500;
 
 export class UserRepository extends BaseRepository<IUserDocument> implements IUserRepository {
   constructor(model: IUserModel) {
@@ -1153,6 +1157,69 @@ export class UserRepository extends BaseRepository<IUserDocument> implements IUs
       signupJa4: d.signupMeta?.ja4 ?? null,
       currentCredits: d.currentCredits ?? 0,
     }));
+  }
+
+  /**
+   * The mailboxKey of each of `ids`: the stored key, else the key of its email (an account the backfill
+   * has not reached yet). `stored` says whether the account itself is in the mailboxKey index.
+   */
+  private async mailboxKeysOf(ids: string[]): Promise<Map<string, { key: string; stored: boolean }>> {
+    const validIds = ids.filter(id => mongoose.Types.ObjectId.isValid(id));
+    if (validIds.length === 0) return new Map();
+    const docs = await this.model
+      .find({ _id: { $in: convertIds(validIds) } })
+      .select('email mailboxKey')
+      .lean<{ _id: mongoose.Types.ObjectId; email?: string | null; mailboxKey?: string | null }[]>();
+    return new Map(
+      docs.flatMap(doc => {
+        const key = doc.mailboxKey ?? mailboxKeyOf(doc.email);
+        return key ? [[String(doc._id), { key, stored: !!doc.mailboxKey }] as const] : [];
+      })
+    );
+  }
+
+  /**
+   * For each of `ids`, how many other accounts' email reaches the same inbox (mailboxKey), counted per
+   * mailbox so one large group cannot crowd out the others. Soft-deleted accounts are counted, as on the
+   * user card (findSameMailboxPeers). Ids with no such account are absent.
+   */
+  async countSameMailboxPeers(ids: string[]): Promise<Map<string, number>> {
+    const keysById = await this.mailboxKeysOf(ids);
+    if (keysById.size === 0) return new Map();
+    const groups = await this.model
+      .aggregate<{ _id: string; count: number }>([
+        { $match: { mailboxKey: { $in: [...new Set([...keysById.values()].map(({ key }) => key))] } } },
+        { $group: { _id: '$mailboxKey', count: { $sum: 1 } } },
+      ])
+      .option({ maxTimeMS: 2000 });
+    const countByKey = new Map(groups.map(group => [group._id, group.count]));
+    const result = new Map<string, number>();
+    for (const [id, { key, stored }] of keysById) {
+      // An account whose key is not stored yet is not in its own group.
+      const others = (countByKey.get(key) ?? 0) - (stored ? 1 : 0);
+      if (others > 0) result.set(id, others);
+    }
+    return result;
+  }
+
+  /**
+   * The other accounts whose email reaches the same inbox as `id` (mailboxKey), oldest first, at most
+   * `limit`. Ids only: the address never leaves this method. Soft-deleted accounts are included.
+   */
+  async findSameMailboxPeers(
+    id: string,
+    limit = SAME_MAILBOX_PEER_LIMIT
+  ): Promise<{ ids: string[]; truncated: boolean }> {
+    const key = (await this.mailboxKeysOf([id])).get(id)?.key;
+    if (!key) return { ids: [], truncated: false };
+    const peers = await this.model
+      .find({ mailboxKey: key, _id: { $ne: new mongoose.Types.ObjectId(id) } })
+      .select('_id')
+      .sort({ _id: 1 })
+      .limit(limit + 1)
+      .maxTimeMS(2000)
+      .lean<{ _id: mongoose.Types.ObjectId }[]>();
+    return { ids: peers.slice(0, limit).map(peer => String(peer._id)), truncated: peers.length > limit };
   }
 
   /** `lastCreditsPurchasedAt` per id (the purchase half of paid standing); ids that are not users are absent. */
@@ -2440,6 +2507,8 @@ export const UserSchema = new Schema<IUserDocument, IUserModel>(
     // Canonical inbox (canonicalizeEmail) this account claimed its free-credit grant under; unset
     // until a grant is claimed. Unique, so one inbox earns one grant however many aliases sign up.
     freeCreditClaimEmail: { type: String },
+    // mailboxKeyOf(email), kept in step by the save and update hooks below; see findSameMailboxPeers.
+    mailboxKey: { type: String },
     signupGrantAssessment: { type: Schema.Types.Mixed, default: undefined },
     signupGrantHeldReason: { type: String, enum: ['budget_exhausted', 'risk_review', null], default: null },
     // When the tranche was last held for an exhausted budget; the activity drip ignores older holds.
@@ -2983,6 +3052,13 @@ UserSchema.index(
   }
 );
 
+// Same-mailbox account links (findSameMailboxPeers, countSameMailboxPeers). Partial so accounts with no usable email are not
+// indexed. Explicit name so migration 20261215031926 and autoIndex agree.
+UserSchema.index(
+  { mailboxKey: 1 },
+  { partialFilterExpression: { mailboxKey: { $type: 'string' } }, name: 'user_mailboxKey' }
+);
+
 // Case-insensitive email index for collation-based lookups (findByEmail).
 // The existing email_1 index is case-sensitive and won't be used by .collation() queries.
 UserSchema.index(
@@ -3313,6 +3389,37 @@ UserSchema.pre(['findOneAndUpdate', 'updateOne', 'updateMany'], async function (
 });
 
 UserSchema.pre(['findOneAndUpdate', 'updateOne', 'updateMany'], encryptTotpSecretInUpdate);
+
+/**
+ * Keeps mailboxKey in step with every update that writes `email` (top-level, $set, $setOnInsert or
+ * $unset). Writes that skip middleware (raw collection, insertMany) are covered by the backfill migration.
+ */
+function syncMailboxKeyInUpdate(this: Query<unknown, IUserDocument>) {
+  const update = this.getUpdate() as Record<string, unknown> | null;
+  if (!update || Array.isArray(update)) return;
+  const set = update.$set as Record<string, unknown> | undefined;
+  const unset = update.$unset as Record<string, unknown> | undefined;
+  const setOnInsert = update.$setOnInsert as Record<string, unknown> | undefined;
+  const written = 'email' in update ? update.email : set && 'email' in set ? set.email : undefined;
+  if (written !== undefined || (unset && 'email' in unset)) {
+    const key = typeof written === 'string' ? mailboxKeyOf(written) : null;
+    if (key) update.$set = { ...set, mailboxKey: key };
+    else update.$unset = { ...unset, mailboxKey: '' };
+  }
+  if (setOnInsert && typeof setOnInsert.email === 'string') {
+    const key = mailboxKeyOf(setOnInsert.email);
+    if (key) setOnInsert.mailboxKey = key;
+  }
+  this.setUpdate(update);
+}
+
+UserSchema.pre(['findOneAndUpdate', 'updateOne', 'updateMany'], syncMailboxKeyInUpdate);
+
+// The document-save counterpart of syncMailboxKeyInUpdate (User.create / doc.save()).
+UserSchema.pre('save', function (next) {
+  if (this.isNew || this.isModified('email')) this.mailboxKey = mailboxKeyOf(this.email) ?? undefined;
+  next();
+});
 
 // The document-save counterpart of encryptTotpSecretInUpdate (User.create / doc.save()).
 UserSchema.pre('save', function (next) {

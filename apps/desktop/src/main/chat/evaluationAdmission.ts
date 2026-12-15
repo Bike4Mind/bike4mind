@@ -29,6 +29,29 @@ export function evaluationAdmissionRefusal(
   return null;
 }
 
+/**
+ * The server refused a completion because the run's spend, token or request cap has no room left
+ * (evaluation_budget_exhausted in apps/client/server/completionRuns/evaluation.ts). Every later
+ * request would be refused the same way, so the run stops instead of recording empty attempts.
+ */
+export class EvaluationBudgetExhaustedError extends Error {
+  constructor(
+    message = 'The server evaluation budget is exhausted (its spend, token or request cap has no room left).'
+  ) {
+    super(message);
+    this.name = 'EvaluationBudgetExhaustedError';
+  }
+}
+
+export function evaluationBudgetExhaustion(
+  status: number | undefined,
+  body: ErrorBody | undefined
+): EvaluationBudgetExhaustedError | null {
+  return status === 422 && body?.errorCode === 'evaluation_budget_exhausted'
+    ? new EvaluationBudgetExhaustedError()
+    : null;
+}
+
 /** For a JSON (not streamed) request, whose rejected body axios has already parsed. */
 export function evaluationAdmissionRefusalOf(error: unknown): EvaluationAdmissionError | null {
   if (!isAxiosError(error)) return null;

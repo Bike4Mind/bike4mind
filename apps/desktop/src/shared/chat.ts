@@ -22,6 +22,7 @@ import type { ReasoningEffortSetting } from '@bike4mind/local-models/model-setti
 import type { ChildOutcome } from './agentOutcome';
 import type { ChatImportOrigin } from './claudeImport';
 import type { CatalogSampling, GenerationSettings, ModelControls } from './generation';
+import type { RememberedLaunch } from './permissions';
 import type { ChatQuestionAnswer } from './questions';
 import type { SkillSource } from './skills';
 import type { LocalCopyReason } from './webLinkedChat';
@@ -256,6 +257,8 @@ export interface ChatToolCall {
   approvalProjectRules?: string[];
   /** Set with `approvalProjectRules`: the project folder they are saved for. */
   approvalProject?: string;
+  /** Set on an `app_launch` card: the folder and command that "Allow in this project" would remember. */
+  approvalLaunch?: RememberedLaunch;
   /**
    * Set with `approvalId` on a shell call where only some sub-commands need a decision: those, as
    * written, each with why. The rest are already allowed, and the card's answers cover only these.
@@ -344,11 +347,15 @@ export type ChatApprovalDecidedBy =
       everywhere?: true;
       /** With answer 'always': the derived prefix rules were also saved for every session in the project. */
       project?: true;
+      /** With answer 'once': the launch was also remembered for its project. */
+      launch?: RememberedLaunch;
     }
   /** A saved permission rule; `source` names where it lives (desktop or Claude Code settings). */
   | { kind: 'rule'; rule: string; source?: string }
   /** An "Allow in this chat" given on an earlier card in this conversation. */
   | { kind: 'chat-allowance' }
+  /** An app launch the user approved earlier for this project, so no card was shown. */
+  | ({ kind: 'remembered-launch' } & RememberedLaunch)
   /** Let through unasked by the conversation's approval mode. */
   | { kind: 'mode'; mode: ChatApprovalMode }
   /** Approve for me opened a signed-in site the user's own messages name, so the usual card was not shown. */
@@ -484,6 +491,8 @@ export interface ChatApprovalAnswer {
   everywhere?: boolean;
   /** With decision 'always': also save the card's `approvalProjectRules` for its project. */
   project?: boolean;
+  /** With decision 'once' on a card that offers `approvalLaunch`: also remember that launch for its project. */
+  rememberLaunch?: true;
   /** With decision 'deny': what the user typed for the agent to do instead. Main trims and caps it. */
   note?: string;
 }
@@ -1556,7 +1565,7 @@ export type ChatApprovalWhyBy = 'floor' | 'ask-rule' | 'loop' | 'escape' | 'iden
  */
 export type ChatApprovalMode = 'ask' | 'auto' | 'full';
 
-/** The Settings switch for running shell commands in the macOS sandbox; `available` is false off macOS. */
+/** The Settings switch for running shell commands in the sandbox; `available` is false where neither Seatbelt (macOS) nor bubblewrap (Linux) works. */
 export interface ShellSandboxSetting {
   enabled: boolean;
   /** False until the user chooses; then Approve for me turns the sandbox on and other modes leave it off. */

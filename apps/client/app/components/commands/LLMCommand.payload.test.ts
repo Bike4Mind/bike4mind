@@ -7,12 +7,13 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
  * reaching the request body, or starts riding `params` instead of the top level.
  */
 
-const { post, updateOptimisticQuest } = vi.hoisted(() => ({
+const { post, get, updateOptimisticQuest } = vi.hoisted(() => ({
   post: vi.fn(),
+  get: vi.fn(),
   updateOptimisticQuest: vi.fn((_qc: unknown, _q: unknown, _s: unknown, _d: unknown, cb: () => unknown) => cb()),
 }));
 
-vi.mock('@client/app/contexts/ApiContext', () => ({ api: { post } }));
+vi.mock('@client/app/contexts/ApiContext', () => ({ api: { post, get } }));
 
 // The optimistic-cache wrappers just bracket the network call; run the callback straight through
 // so the payload assertion sees the real post.
@@ -304,5 +305,61 @@ describe('handleLLMCommand - retrying a legacy QuestMaster turn', () => {
     expect(Object.keys(updates)).toEqual(expect.arrayContaining(['questMasterPlanId', 'questMasterReply']));
     expect(updates.questMasterPlanId).toBeUndefined();
     expect(updates.questMasterReply).toBeUndefined();
+  });
+});
+
+describe('handleLLMCommand - composer fields on the turns path', () => {
+  const fetchMock = vi.fn();
+
+  beforeEach(() => {
+    post.mockReset();
+    get.mockReset();
+    fetchMock.mockReset();
+    get.mockImplementation(async (url: string) =>
+      url.includes('serverConfig') ? { data: { sseTurnsUrl: '' } } : { data: { id: 'quest-1' } }
+    );
+    fetchMock.mockImplementation(
+      async () =>
+        new Response('data: {"type":"turn","quest_id":"quest-1","session_id":"session-1"}\n\n', { status: 200 })
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    localStorage.setItem('b4m.composerViaTurns', 'true');
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    localStorage.clear();
+  });
+
+  const turnBody = () => JSON.parse(fetchMock.mock.calls[0][1].body);
+
+  it('never posts to /api/ai/llm and carries composer-only fields under composer', async () => {
+    await handleLLMCommand({ ...baseArgs(), skipAutoOffers: true, enableMementos: true });
+
+    expect(post.mock.calls.find(c => c[0] === '/api/ai/llm')).toBeUndefined();
+    const body = turnBody();
+    expect(body).toMatchObject({ session_id: 'session-1', message: 'hello world', model: 'claude-sonnet-5' });
+    expect(body.composer).toMatchObject({ skipAutoOffers: true, enableMementos: true });
+    expect(body).not.toHaveProperty('skipAutoOffers');
+  });
+
+  it('hands agents, retention mode and project to session creation on a new chat, not to the turn', async () => {
+    post.mockResolvedValue({ data: { id: 'session-1' } });
+
+    await handleLLMCommand({
+      ...baseArgs(),
+      currentSession: null,
+      agentIds: ['agent-1'],
+      retentionMode: 'temporary',
+      projectId: 'project-1',
+    });
+
+    expect(post).toHaveBeenCalledWith(
+      '/api/sessions/create',
+      expect.objectContaining({ agentIds: ['agent-1'], retentionMode: 'temporary', projectId: 'project-1' }),
+      expect.anything()
+    );
+    expect(turnBody().composer).not.toHaveProperty('agentIds');
+    expect(turnBody().composer).not.toHaveProperty('retentionMode');
   });
 });

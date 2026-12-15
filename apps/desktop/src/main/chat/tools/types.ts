@@ -875,6 +875,12 @@ export interface ApprovalPrompt {
   repeatSafe?: true;
   /** An "always" on this card allows this call only and is never recorded. */
   allowOnce?: true;
+  /**
+   * An app launch the card may remember for its project: once approved there, the same command in the
+   * same folder runs unasked in Approve for me and Full access. `script` is the package.json script it
+   * runs, so one edited since the user approved it asks again.
+   */
+  launch?: { directory: string; command: string; script?: string };
   /** A shell command that will run under the macOS sandbox, for the approval log. */
   sandboxed?: boolean;
   /** Why a shell command was routed out of the sandbox, for the approval log. */

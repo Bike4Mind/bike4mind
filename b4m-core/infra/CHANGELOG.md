@@ -1,5 +1,11 @@
 # @bike4mind/infra
 
+## 8.6.0
+
+### Minor Changes
+
+- [#10346](https://github.com/Bike4Mind/bike4mind/pull/10346) [`b2ac69b`](https://github.com/Bike4Mind/bike4mind/commit/b2ac69b5d6c77fa27ae3029c6f4c8a16c4fbdf20) Thanks [@jjmarfa](https://github.com/jjmarfa)! - opt-in toolsets on the hosted endpoint
+
 ## 8.5.0
 
 ### Minor Changes

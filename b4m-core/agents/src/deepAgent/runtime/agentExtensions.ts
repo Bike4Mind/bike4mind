@@ -18,7 +18,7 @@ import {
   type LowConfidenceCompletionMode,
 } from '@bike4mind/common';
 
-import type { ToolbeltProfile } from './toolbelts';
+import type { ToolbeltAddition, ToolbeltProfile } from './toolbelts';
 
 export {
   CONFIDENCE_GATE_MODES,
@@ -151,6 +151,8 @@ export interface AgentExtensionContribution<TTools = Record<string, unknown>, TS
   toolMapGuards?: readonly ToolMapGuardEntry<TTools, TState>[];
   /** Wake-cycle toolbelts for new roles; the host passes them to `registerToolbelts`, not to this registry. */
   toolbelts?: readonly ToolbeltProfile[];
+  /** Tool names appended to an existing role's toolbelt; the host passes them to `registerToolbeltAdditions`. */
+  toolbeltAdditions?: readonly ToolbeltAddition[];
 }
 
 export type AgentExtensionSource = 'builtin' | 'contribution';

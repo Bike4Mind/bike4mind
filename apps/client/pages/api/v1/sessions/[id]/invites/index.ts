@@ -16,6 +16,7 @@ import {
 import { inviteRepository, sessionRepository } from '@bike4mind/database';
 import { assertOutboundActionAllowed } from '@server/auth/assertOutboundActionAllowed';
 import { createDocumentInvite } from '@server/managers/createDocumentInvite';
+import { enforceExposureCeiling, inviteAudience, requestExposureCeiling } from '@server/sharing/exposureCeiling';
 import { toSharerInviteViews } from '@server/managers/inviteManager';
 import { nextRouteForContract } from '@server/middlewares/defineNextRoute';
 import { dispatchByMethod } from '@server/middlewares/dispatchByMethod';
@@ -62,6 +63,11 @@ const createRoute = nextRouteForContract(createSessionInviteContract, {
   rateLimit: perUserRateLimit('POST /api/v1/sessions/[id]/invites'),
 }).post(async (req, res) => {
   await assertOutboundActionAllowed(req.user, req);
+  await enforceExposureCeiling(
+    requestExposureCeiling(req),
+    'Inviting people to this notebook',
+    inviteAudience(req.validated.recipients)
+  );
   const { permissions, recipients, description, expires_at: expiresAt } = req.validated;
   if (expiresAt !== undefined && new Date(expiresAt) <= new Date()) {
     throw new UnprocessableEntityError('expires_at must be in the future');

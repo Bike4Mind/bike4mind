@@ -38,14 +38,16 @@ vi.mock('sonner', () => ({
 
 const appTheme = extendTheme({ ...getThemeConfig() });
 
-const renderModal = (props: Partial<ComponentProps<typeof BugReportModal>> = {}) =>
-  render(
-    <QueryClientProvider client={new QueryClient()}>
-      <CssVarsProvider theme={appTheme}>
-        <BugReportModal open onClose={vi.fn()} promptMeta={null} {...props} />
-      </CssVarsProvider>
-    </QueryClientProvider>
-  );
+const renderModal = (props: Partial<ComponentProps<typeof BugReportModal>> = {}) => {
+  const queryClient = new QueryClient();
+  return render(<BugReportModal open onClose={vi.fn()} promptMeta={null} {...props} />, {
+    wrapper: ({ children }) => (
+      <QueryClientProvider client={queryClient}>
+        <CssVarsProvider theme={appTheme}>{children}</CssVarsProvider>
+      </QueryClientProvider>
+    ),
+  });
+};
 
 const submitBug = () => {
   fireEvent.click(screen.getByTestId('bug-report-modal-reason-other'));
@@ -62,6 +64,38 @@ beforeEach(() => {
 });
 
 describe('BugReportModal', () => {
+  it.each([
+    ['Cancel', () => fireEvent.click(screen.getByTestId('bug-report-modal-cancel-btn'))],
+    ['Escape', () => fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' })],
+    [
+      'backdrop click',
+      () => {
+        const backdrop = document.querySelector('.MuiModal-backdrop');
+        if (!backdrop) throw new Error('Expected a report modal backdrop');
+        fireEvent.click(backdrop);
+      },
+    ],
+  ] as const)('opens a fresh report after dismissal by %s', (_method, dismiss) => {
+    const onClose = vi.fn();
+    const { rerender } = renderModal({ onClose });
+    fireEvent.click(screen.getByTestId('bug-report-modal-reason-slow'));
+    fireEvent.change(screen.getByTestId('bug-report-modal-content-textarea'), { target: { value: 'Testing draft' } });
+    expect(screen.getByTestId('bug-report-modal-submit-btn')).toBeEnabled();
+
+    dismiss();
+    expect(onClose).toHaveBeenCalledOnce();
+    rerender(<BugReportModal open={false} onClose={onClose} promptMeta={null} />);
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+
+    rerender(<BugReportModal open onClose={onClose} promptMeta={null} />);
+    expect(screen.getByTestId('bug-report-modal-content-textarea')).toHaveValue('');
+    expect(screen.getByTestId('bug-report-modal-reason-slow').closest('[role="radio"]')).toHaveAttribute(
+      'aria-checked',
+      'false'
+    );
+    expect(screen.getByTestId('bug-report-modal-submit-btn')).toBeDisabled();
+  });
+
   it('sends a bare thumbs-up as an empty comment that the create classifier closes', async () => {
     h.createFeedbackOnServer.mockResolvedValue({ delivery: { delivered: true, channels: {} } });
     renderModal();
@@ -120,33 +154,43 @@ describe('BugReportModal', () => {
     expect(toast.warning).not.toHaveBeenCalled();
   });
 
-  it('shows an error toast, not a success toast, when the request rejects', async () => {
+  it('shows an error toast and keeps the draft when the request rejects', async () => {
     h.createFeedbackOnServer.mockRejectedValue(new Error('network down'));
-    renderModal();
+    const onClose = vi.fn();
+    renderModal({ onClose });
 
+    fireEvent.change(screen.getByTestId('bug-report-modal-content-textarea'), { target: { value: 'Testing draft' } });
     submitBug();
 
     await waitFor(() => expect(toast.error).toHaveBeenCalled());
     expect(toast.success).not.toHaveBeenCalled();
+    expect(onClose).not.toHaveBeenCalled();
+    expect(screen.getByTestId('bug-report-modal-content-textarea')).toHaveValue('Testing draft');
+    expect(screen.getByTestId('bug-report-modal-submit-btn')).toBeEnabled();
   });
 
-  it('disables the submit button while the request is pending', async () => {
+  it('prevents another submission or dismissal while the request is pending', async () => {
     let resolveSubmit: (value: unknown) => void = () => {};
     h.createFeedbackOnServer.mockReturnValue(
       new Promise(resolve => {
         resolveSubmit = resolve;
       })
     );
-    renderModal();
+    const onClose = vi.fn();
+    renderModal({ onClose });
 
     const button = screen.getByTestId('bug-report-modal-submit-btn');
     fireEvent.click(screen.getByTestId('bug-report-modal-reason-other'));
     fireEvent.click(button);
 
     expect(button).toBeDisabled();
+    expect(screen.getByTestId('bug-report-modal-cancel-btn')).toBeDisabled();
+    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
+    expect(onClose).not.toHaveBeenCalled();
 
     resolveSubmit({ delivery: { delivered: true, channels: {} } });
     await waitFor(() => expect(toast.success).toHaveBeenCalled());
+    expect(onClose).toHaveBeenCalledOnce();
   });
 
   it('submits the sessionId/questId it was given as top-level pointers, not just via promptMeta', async () => {

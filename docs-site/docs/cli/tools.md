@@ -39,6 +39,7 @@ These tools prompt for permission by default but can be trusted:
 | `git_diff`      | Show git differences                              |
 | `git_log`       | Show commit history                               |
 | `git_branch`    | List/manage branches                              |
+| `recent_changes` | Recently changed files, from git                 |
 
 ### Prompt Always (Cannot Be Trusted)
 
@@ -47,7 +48,7 @@ These tools always require permission due to their destructive potential:
 | Tool            | Description               |
 | --------------- | ------------------------- |
 | `create_file`   | Create or overwrite files |
-| `edit_file`     | Edit existing files       |
+| `edit_local_file` | Edit existing files     |
 | `delete_file`   | Delete files              |
 | `bash_execute`  | Execute shell commands    |
 | `shell_execute` | Execute shell commands    |
@@ -95,15 +96,15 @@ Shows the file path and diff (for overwrites).
 Create a new file utils/helpers.ts with a sum function
 ```
 
-### edit_file
+### edit_local_file
 
-Edit an existing file using search/replace.
+Edit an existing file by replacing one exact string with new content. `old_string` must match exactly one location in the file, including whitespace.
 
 **Parameters**:
 
-- `path` (string): File to edit
-- `search` (string): Text to find
-- `replace` (string): Replacement text
+- `path` (string): File to edit, relative to the current working directory
+- `old_string` (string): The exact text to replace
+- `new_string` (string): The replacement text; empty deletes `old_string`
 
 **Example prompt**:
 
@@ -176,6 +177,31 @@ Get the directory structure.
 
 ```
 Show me the directory structure of src/
+```
+
+### recent_changes
+
+Find recently modified files from git history. It narrows the search to code that changed lately, which helps when you are debugging something you just changed or want to see what is being worked on. It queries git metadata only, not file contents, and needs no API key. Run it inside a git repository; otherwise it reports `Make sure you are running this command in a git repository.`
+
+**Parameters**:
+
+- `since` (string, optional): Time range, default `7 days ago`. Examples: `2 hours ago`, `3 weeks ago`, `2025-01-01`, `yesterday`
+- `path` (string, optional): Limit results to a directory or pattern, default the whole repo. Examples: `src/components`, `apps/client`, `**/*.test.ts`
+- `limit` (number, optional): Maximum files to return, default 50
+- `include_stats` (boolean, optional): Include lines added and removed for each file, default false
+
+**How it works**: the tool runs `git status` and `git log`. It returns:
+
+- Working tree changes first: staged, unstaged and untracked files
+- Committed files in the time range, sorted by number of commits (most active first), each as `<path> (<n> commits)`, with `(+added/-removed)` when `include_stats` is on
+- A `Showing <n> of <total> changed files.` line when `limit` cut the list
+
+**Example prompts**:
+
+```text
+I just broke something, can you help fix it?
+
+What changed since last release?
 ```
 
 ## Shell Commands
@@ -261,7 +287,7 @@ Use the decide tool to classify this feedback as a bug report, feature request, 
 
 You receive answers in question order; a refused question returns a refusal. The tool runs on your Bike4Mind server and uses the same credit billing as decision API calls. It prompts for permission by default and is available in plan mode, but is excluded from CLI eval runs.
 
-The CLI offers `decide` only when your deployment reports a callable decision model for your account. Activate an OpenAI or TypeSafe key in Profile > API Keys, or ask your administrator to configure one. Explicit tool allowlists and denylists still apply. See [decision tool troubleshooting](./troubleshooting.md#decide-is-missing-or-unavailable) if it does not appear.
+The CLI offers `decide` only when your deployment reports a callable decision model for your account. Activate an OpenAI or TypeSafe key under the profile menu's **More > API Keys**, or ask your administrator to configure one. Explicit tool allowlists and denylists still apply. See [decision tool troubleshooting](./troubleshooting.md#decide-is-missing-or-unavailable) if it does not appear.
 
 ## Git Tools
 
@@ -369,27 +395,12 @@ What time is it?
 
 ### How Permissions Work
 
-When a tool requires permission, you see:
+When a tool requires permission, the CLI shows a `Permission Required` prompt with the tool name, its arguments and a numbered list of choices:
 
-```
-🛡️ Permission Required
-
-Tool: create_file
-Path: src/newfile.ts
-
-Preview:
-+ export function helper() {
-+   return &quot;Hello&quot;;
-+ }
-
-[A]llow  [D]eny  [T]rust for session
-```
-
-**Options**:
-
-- **Allow (A)**: Execute this once
-- **Deny (D)**: Block this execution
-- **Trust (T)**: Allow this tool for the session. For shell commands, this option names the command scopes it remembers, such as `git status`. Approving `git status` also covers `git status -s`, but `git log` still asks separately.
+- **Allow once**: Execute this call only. Press `y`, or the option's number.
+- **Allow for this session**: Stop asking for the rest of the session. For shell commands, this option names the command scopes it remembers, such as `git status`. Approving `git status` also covers `git status -s`, but `git log` still asks separately.
+- **Always allow (trust this tool)**: Trust the tool. Some prompts do not offer this choice.
+- **Deny**: Block this execution. Press `n`, or the option's number.
 
 Shell session approval is available only for supported read-only commands and test/build runners. Each command in a pipeline or chain needs its own approved scope. Commands with unsupported options or shell expansions require approval each time, and input sent to a running shell has no session option. Other tools keep whole-tool session trust.
 
@@ -443,6 +454,8 @@ This means:
 - Usage is tracked in your credits
 - Tools work immediately after authentication
 
+The CLI config also accepts optional `toolApiKeys.openweather` and `toolApiKeys.serper` fields, in `~/.bike4mind/config.json` and in a project's `.bike4mind/local.json` (the project value wins). You do not need to set them to use `web_search` or `weather_info`. The tools that run locally, such as `math_evaluate`, `current_datetime`, `dice_roll`, `bash_execute` and `recent_changes`, need no API key.
+
 ## Tool Tips
 
 ### Efficient File Reading
@@ -473,3 +486,10 @@ Find all TODO comments, create a summary, and save it to TODO.md
 2. Trust read-only tools to speed up exploration
 3. Never trust destructive tools globally
 4. Use project config to enforce team policies
+
+## Next steps
+
+- [Commands](./commands.md)
+- [Configuration](./configuration.md)
+- [MCP integration](./mcp-integration.md)
+- [Features](./features.md)

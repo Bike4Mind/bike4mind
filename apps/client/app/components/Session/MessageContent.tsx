@@ -1286,26 +1286,6 @@ const MessageContent: React.FC<ContentProps> = memo(
                   {!readOnly && reportButton}
                   {correctAndRetryButton}
                   {!readOnly && !exportActionsDisabled && hasShareableReply && shareButton}
-
-                  {/* Keep the modals */}
-                  <BugReportModal
-                    className="session-middle-bug-report-modal"
-                    open={isBugReportModalOpen}
-                    onClose={handleCloseBugReportModal}
-                    promptMeta={messageData.promptMeta || null}
-                    sessionId={sessionId}
-                    questId={isPersistedMessage ? messageData.id : undefined}
-                    turnState={unsavedTurnState}
-                    onSubmitted={handleReportSubmitted}
-                  />
-                  <ContentPreviewModal
-                    open={showBlogPreviewModal}
-                    onClose={() => setShowBlogPreviewModal(false)}
-                    initialTitle={blogPreviewTitle}
-                    initialContent={blogPreviewContent}
-                    initialSummary={blogPreviewSummary}
-                    initialTags={blogPreviewTags}
-                  />
                 </>
               )}
             </Stack>
@@ -1399,29 +1379,33 @@ const MessageContent: React.FC<ContentProps> = memo(
                       </MenuList>
                     )}
                   </BottomSheet>
-
-                  {/* Keep the modals */}
-                  <BugReportModal
-                    className="session-middle-bug-report-modal"
-                    open={isBugReportModalOpen}
-                    onClose={handleCloseBugReportModal}
-                    promptMeta={messageData.promptMeta || null}
-                    sessionId={sessionId}
-                    questId={isPersistedMessage ? messageData.id : undefined}
-                    turnState={unsavedTurnState}
-                    onSubmitted={handleReportSubmitted}
-                  />
-                  <ContentPreviewModal
-                    open={showBlogPreviewModal}
-                    onClose={() => setShowBlogPreviewModal(false)}
-                    initialTitle={blogPreviewTitle}
-                    initialContent={blogPreviewContent}
-                    initialSummary={blogPreviewSummary}
-                    initialTags={blogPreviewTags}
-                  />
                 </>
               )}
             </Stack>
+          )}
+          {/* Outside the desktop/mobile branches: crossing the breakpoint swaps those subtrees, and a
+              modal inside one would remount and drop what was typed into it while staying open. */}
+          {!isProcessingPrompt && (
+            <>
+              <BugReportModal
+                className="session-middle-bug-report-modal"
+                open={isBugReportModalOpen}
+                onClose={handleCloseBugReportModal}
+                promptMeta={messageData.promptMeta || null}
+                sessionId={sessionId}
+                questId={isPersistedMessage ? messageData.id : undefined}
+                turnState={unsavedTurnState}
+                onSubmitted={handleReportSubmitted}
+              />
+              <ContentPreviewModal
+                open={showBlogPreviewModal}
+                onClose={() => setShowBlogPreviewModal(false)}
+                initialTitle={blogPreviewTitle}
+                initialContent={blogPreviewContent}
+                initialSummary={blogPreviewSummary}
+                initialTags={blogPreviewTags}
+              />
+            </>
           )}
 
           <Box className="message-info" sx={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>

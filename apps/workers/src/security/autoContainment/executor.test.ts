@@ -358,6 +358,7 @@ describe('applyAutoContainment', () => {
     const off = makeDeps({ mode: 'off' });
     expect(await applyAutoContainment(assessment, off.deps)).toEqual({ status: 'skipped', reason: 'mode_off' });
     expect(off.deps.findDetection).not.toHaveBeenCalled();
+    expect(off.deps.logger.info).not.toHaveBeenCalledWith('[AUTO_CONTAINMENT] decision skipped', expect.anything());
 
     const weak = makeDeps({ mode: 'enforce' });
     expect(await applyAutoContainment({ ...assessment, confidence: 0.6 }, weak.deps)).toEqual({
@@ -379,6 +380,22 @@ describe('applyAutoContainment', () => {
       reason: 'detection_not_found',
     });
     for (const { deps } of [weak, reviewed, missing]) expect(deps.contain).not.toHaveBeenCalled();
+  });
+
+  it('logs every skip with its reason, and no skip line for a decision', async () => {
+    const weak = makeDeps({ mode: 'shadow' });
+    await applyAutoContainment({ ...assessment, confidence: 0.6 }, weak.deps);
+    expect(weak.deps.logger.info).toHaveBeenCalledWith('[AUTO_CONTAINMENT] decision skipped', {
+      detectionId: assessment.detectionId,
+      assessmentId: assessment.id,
+      result: assessment.result,
+      confidence: 0.6,
+      reason: 'below_confidence',
+    });
+
+    const decided = makeDeps({ mode: 'shadow' });
+    await applyAutoContainment(assessment, decided.deps);
+    expect(decided.deps.logger.info).not.toHaveBeenCalledWith('[AUTO_CONTAINMENT] decision skipped', expect.anything());
   });
 });
 

@@ -40,8 +40,9 @@ const QaStatusPage: FC = () => {
 
   const onChange = (patch: Partial<QaStatusSearch>) =>
     navigate({ from: '/admin/qa', to: '/admin/qa', search: prev => ({ ...prev, ...patch }) });
-  const openRun = (id: string) => navigate({ to: '/admin/qa/runs/$id', params: { id } });
-  const openTest = (testKey: string) => navigate({ to: '/admin/qa/tests/$testKey', params: { testKey } });
+  // Detail pages keep the filters so their Back to status link can restore them.
+  const openRun = (id: string) => navigate({ to: '/admin/qa/runs/$id', params: { id }, search });
+  const openTest = (testKey: string) => navigate({ to: '/admin/qa/tests/$testKey', params: { testKey }, search });
 
   return (
     <Box>

@@ -69,23 +69,6 @@ describe('AdminSettingsTab grouping — render completeness', () => {
       ).toBe(true);
     }
   });
-
-  it('EnableFamilyCompute renders as a subSetting of EnableOptiHashi', () => {
-    const { inlineChildrenByParent } = simulateGrouping(experimentalKeys);
-
-    const canvasserChildren = inlineChildrenByParent.get('EnableOptiHashi') ?? [];
-    expect(
-      canvasserChildren.includes('EnableFamilyCompute'),
-      'EnableFamilyCompute should be re-parented to EnableOptiHashi for rendering'
-    ).toBe(true);
-  });
-
-  it('EnableComputeSubmission is still a direct subSetting of EnableOptiHashi', () => {
-    const { inlineChildrenByParent } = simulateGrouping(experimentalKeys);
-
-    const canvasserChildren = inlineChildrenByParent.get('EnableOptiHashi') ?? [];
-    expect(canvasserChildren.includes('EnableComputeSubmission')).toBe(true);
-  });
 });
 
 describe('AdminSettingsTab grouping - contributed settings', () => {
@@ -112,5 +95,36 @@ describe('AdminSettingsTab grouping - contributed settings', () => {
     expect(topLevelSettings).toContain('ExtensionParent');
     expect(topLevelSettings).not.toContain('ExtensionChild');
     expect(inlineChildrenByParent.get('ExtensionParent')).toEqual(['ExtensionChild']);
+  });
+
+  it('re-parents a contributed grandchild to the top-level parent and keeps the child direct', () => {
+    const group = API_SERVICE_GROUPS.EXPERIMENTAL.id;
+    registerContributedSettings([
+      makeContributedBooleanSetting({ key: 'ExtensionParent', name: 'Parent', description: 'x', group }),
+      makeContributedBooleanSetting({
+        key: 'ExtensionChild',
+        name: 'Child',
+        description: 'x',
+        group,
+        dependsOn: 'ExtensionParent',
+      }),
+      makeContributedBooleanSetting({
+        key: 'ExtensionGrandchild',
+        name: 'Grandchild',
+        description: 'x',
+        group,
+        dependsOn: 'ExtensionChild',
+      }),
+    ]);
+    const groupKeys = allSettingDefinitions()
+      .filter(s => s.group === group)
+      .map(s => s.key);
+
+    const { topLevelSettings, inlineChildrenByParent } = simulateGrouping(groupKeys);
+    expect(topLevelSettings).toContain('ExtensionParent');
+    expect(topLevelSettings).not.toContain('ExtensionChild');
+    expect(topLevelSettings).not.toContain('ExtensionGrandchild');
+    expect(inlineChildrenByParent.get('ExtensionParent')).toEqual(['ExtensionChild', 'ExtensionGrandchild']);
+    expect(inlineChildrenByParent.has('ExtensionChild')).toBe(false);
   });
 });

@@ -98,7 +98,13 @@ import type { SidebarSectionsState } from './sidebarSections';
 import type { ComposerDrafts } from './composerDrafts';
 import type { WorkspaceChanges } from './workspaceChanges';
 import type { SkillsScope, SkillsState } from './skills';
-import type { PermissionMutationResult, PermissionRuleLists, PermissionScope, PermissionsState } from './permissions';
+import type {
+  PermissionMutationResult,
+  PermissionRuleLists,
+  PermissionScope,
+  PermissionsState,
+  RememberedLaunch,
+} from './permissions';
 import type {
   ApprovalLogExportOptions,
   ApprovalLogExportPreview,
@@ -291,7 +297,7 @@ export const IPC_CHANNELS = {
   /** The Settings cap on automatic turn extensions; main validates it, see @shared/turnExtensionSetting. */
   chatGetTurnExtensions: 'chat:get-turn-extensions',
   chatSetTurnExtensions: 'chat:set-turn-extensions',
-  /** Runs agent shell commands in the macOS sandbox; see main/chat/ShellSandboxPreference. */
+  /** Runs agent shell commands in the sandbox; see main/chat/ShellSandboxPreference. */
   chatGetShellSandbox: 'chat:get-shell-sandbox',
   chatSetShellSandbox: 'chat:set-shell-sandbox',
   /** Host allowlist for network inside the sandbox; see main/chat/SandboxNetworkStore. */
@@ -411,6 +417,7 @@ export const IPC_CHANNELS = {
   permissionsGetState: 'permissions:get-state',
   permissionsSetRules: 'permissions:set-rules',
   permissionsSetSharing: 'permissions:set-sharing',
+  permissionsForgetLaunch: 'permissions:forget-launch',
   permissionsExportApprovalSummary: 'permissions:export-approval-summary',
   permissionsApprovalLogExportPreview: 'permissions:approval-log-export-preview',
   permissionsApprovalLogExportSave: 'permissions:approval-log-export-save',
@@ -1079,7 +1086,7 @@ export interface DesktopApi {
     getTurnExtensions(): Promise<number>;
     /** Answers with what was saved: anything out of range lands as the default. */
     setTurnExtensions(extensions: number): Promise<number>;
-    /** Whether shell commands run in the macOS sandbox, and whether this machine has it. */
+    /** Whether shell commands run in the sandbox, and whether this machine has it. */
     getShellSandbox(): Promise<ShellSandboxSetting>;
     /** Answers with what was saved. */
     /** `null` clears the choice, so the sandbox follows the approval mode again. */
@@ -1490,6 +1497,8 @@ export interface DesktopApi {
     /** Replaces one scope's lists. Refused, with the reason, when any rule does not parse. */
     setRules(scope: PermissionScope, lists: PermissionRuleLists): Promise<PermissionMutationResult>;
     setSharing(share: boolean): Promise<PermissionsState>;
+    /** Stops remembering one launch, so its next run asks again. */
+    forgetLaunch(launch: RememberedLaunch): Promise<PermissionsState>;
     /**
      * Saves a Markdown digest of the local approval log where the user picks (see approvalSummary.ts).
      * False when the save dialog was cancelled.

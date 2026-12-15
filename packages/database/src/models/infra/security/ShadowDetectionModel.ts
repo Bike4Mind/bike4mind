@@ -38,7 +38,7 @@ import {
   isAbuseSuspensionCategory,
   isAbuseSuspensionReason,
 } from '@bike4mind/common';
-import { User } from '../../auth/UserModel';
+import { User, userRepository } from '../../auth/UserModel';
 import { userApiKeyRepository } from '../../auth/UserApiKeyModel';
 import { AdminAuditLogModel } from '../admin/AdminAuditLogModel';
 
@@ -1061,8 +1061,8 @@ class ShadowDetectionRepository {
   /**
    * The context the Detections page shows beside listed detections: for every signupNetworkBurst
    * detection with an IP, the other accounts that signed up from that IP in its window (one user read
-   * per distinct IP, served by user_signupMeta_ip); and the current status, signup method, balance and
-   * active API key count of every account the detections and those peers name.
+   * per distinct IP, served by user_signupMeta_ip); and the current status, signup method, balance,
+   * active API key count and same-mailbox account count of every account the detections and those peers name.
    */
   async listContext(items: ShadowDetectionItem[]): Promise<{
     accounts: ShadowDetectionAccount[];
@@ -1072,20 +1072,31 @@ class ShadowDetectionRepository {
     const burstPeers = await this.findBurstPeers(items);
     const ids = [...new Set([...items.flatMap(item => item.userIds), ...burstPeers.flatMap(peers => peers.userIds)])];
     const validIds = ids.filter(id => Types.ObjectId.isValid(id));
-    const [docs, apiKeys] = await Promise.all([
+    const [docs, apiKeys, sameMailbox] = await Promise.all([
       validIds.length === 0
         ? []
         : User.find({ _id: { $in: validIds } })
             .select('isBanned deletedAt currentCredits acquisition.signupMethod authProviders.strategy')
             .lean<AccountContextDoc[]>(),
       userApiKeyRepository.countActiveByUserIds(validIds),
+      userRepository.countSameMailboxPeers(validIds),
     ]);
     const byId = new Map(docs.map(doc => [doc._id.toString(), doc]));
     const accounts = ids.map((userId): ShadowDetectionAccount => {
       const doc = byId.get(userId);
       // Counted for missing and deleted accounts too: a key that outlived its user still matters to a reviewer.
       const activeApiKeys = apiKeys[userId] ?? 0;
-      if (!doc) return { userId, status: 'missing', signupMethod: null, currentCredits: null, activeApiKeys };
+      const sameMailboxAccounts = sameMailbox.get(userId) ?? 0;
+      if (!doc) {
+        return {
+          userId,
+          status: 'missing',
+          signupMethod: null,
+          currentCredits: null,
+          activeApiKeys,
+          sameMailboxAccounts,
+        };
+      }
       return {
         userId,
         status: accountStatus(doc),
@@ -1093,6 +1104,7 @@ class ShadowDetectionRepository {
         signupMethod: doc.acquisition?.signupMethod ?? doc.authProviders?.[0]?.strategy ?? 'email',
         currentCredits: doc.currentCredits ?? null,
         activeApiKeys,
+        sameMailboxAccounts,
       };
     });
     return { accounts, burstPeers, reviewers: await this.findReviewers(items) };

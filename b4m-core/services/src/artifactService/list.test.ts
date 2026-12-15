@@ -22,8 +22,8 @@ const makeAdapters = ({
   total = rows.length,
   publications = [] as ArtifactLivePublication[],
   states = new Map<string, ArtifactLiveState>(),
-  existingSessions = new Set<string>(),
-  existingProjects = new Set<string>(),
+  existingSessions = new Map<string, string | null>(),
+  existingProjects = new Map<string, string | null>(),
   liveRowIds = [] as string[],
 } = {}) => {
   // The facet query projects `{ id: 1 }`; every other find returns the page.
@@ -34,21 +34,21 @@ const makeAdapters = ({
   const searchByText = vi.fn();
   const listLivePublications = vi.fn().mockResolvedValue(publications);
   const findLiveStates = vi.fn().mockResolvedValue(states);
-  const findExistingSessionIds = vi.fn().mockResolvedValue(existingSessions);
-  const findExistingProjectIds = vi.fn().mockResolvedValue(existingProjects);
+  const findSessionNames = vi.fn().mockResolvedValue(existingSessions);
+  const findProjectNames = vi.fn().mockResolvedValue(existingProjects);
   return {
     adapters: {
       db: { artifacts: { find, count, searchByText } as unknown as IArtifactRepository },
       liveState: { listLivePublications, findLiveStates },
-      sources: { findExistingSessionIds, findExistingProjectIds },
+      sources: { findSessionNames, findProjectNames },
     },
     find,
     count,
     searchByText,
     listLivePublications,
     findLiveStates,
-    findExistingSessionIds,
-    findExistingProjectIds,
+    findSessionNames,
+    findProjectNames,
   };
 };
 
@@ -263,6 +263,30 @@ describe('artifactService - list live status and access filters', () => {
     expect(pageFilter(find).id).toEqual({ $in: ['a'] });
   });
 
+  it('matches any of several access levels', async () => {
+    const { adapters, find } = makeAdapters({ publications });
+
+    await list('user-1', params({ access: ['passphrase', 'organization'] }), adapters);
+
+    expect(pageFilter(find).id).toEqual({ $in: ['a', 'b'] });
+  });
+
+  it('matches any of several types', async () => {
+    const { adapters, find } = makeAdapters();
+
+    await list('user-1', params({ type: ['code', 'python'] }), adapters);
+
+    expect(pageFilter(find).type).toEqual({ $in: ['code', 'python'] });
+  });
+
+  it('keeps a single type as an exact match', async () => {
+    const { adapters, find } = makeAdapters();
+
+    await list('user-1', params({ type: 'html' }), adapters);
+
+    expect(pageFilter(find).type).toBe('html');
+  });
+
   it('combines `live` with an access level', async () => {
     const { adapters, find } = makeAdapters({ publications });
 
@@ -394,14 +418,14 @@ describe('artifactService - list row state', () => {
   });
 
   it('makes no row lookups for an empty page', async () => {
-    const { adapters, findLiveStates, findExistingSessionIds, findExistingProjectIds } = makeAdapters();
+    const { adapters, findLiveStates, findSessionNames, findProjectNames } = makeAdapters();
 
     const result = await list('user-1', params(), adapters);
 
     expect(result.artifacts).toEqual([]);
     expect(findLiveStates).not.toHaveBeenCalled();
-    expect(findExistingSessionIds).not.toHaveBeenCalled();
-    expect(findExistingProjectIds).not.toHaveBeenCalled();
+    expect(findSessionNames).not.toHaveBeenCalled();
+    expect(findProjectNames).not.toHaveBeenCalled();
   });
 
   it('reports source liveness: notebook wins over project, standalone has none', async () => {
@@ -412,18 +436,18 @@ describe('artifactService - list row state', () => {
       { id: 'gone-project', projectId: 'p2' },
       { id: 'standalone' },
     ];
-    const { adapters, findExistingSessionIds, findExistingProjectIds } = makeAdapters({
+    const { adapters, findSessionNames, findProjectNames } = makeAdapters({
       rows,
-      existingSessions: new Set(['s1']),
-      existingProjects: new Set(['p1']),
+      existingSessions: new Map([['s1', 'Launch notes']]),
+      existingProjects: new Map([['p1', 'Roadmap']]),
     });
 
     const result = await list('user-1', params(), adapters);
 
-    expect(findExistingSessionIds).toHaveBeenCalledTimes(1);
-    expect(findExistingSessionIds).toHaveBeenCalledWith(['s1', 's2']);
+    expect(findSessionNames).toHaveBeenCalledTimes(1);
+    expect(findSessionNames).toHaveBeenCalledWith('user-1', ['s1', 's2']);
     // p-gone belongs to a row filed under a notebook, so it is never looked up.
-    expect(findExistingProjectIds).toHaveBeenCalledWith(['p1', 'p2']);
+    expect(findProjectNames).toHaveBeenCalledWith('user-1', ['p1', 'p2']);
     expect(Object.fromEntries(result.artifacts.map(row => [row.id, row.sourceExists]))).toEqual({
       'live-notebook': true,
       'gone-notebook': false,
@@ -431,5 +455,22 @@ describe('artifactService - list row state', () => {
       'gone-project': false,
       standalone: null,
     });
+    expect(Object.fromEntries(result.artifacts.map(row => [row.id, row.sourceName]))).toEqual({
+      'live-notebook': 'Launch notes',
+      'gone-notebook': null,
+      'live-project': 'Roadmap',
+      'gone-project': null,
+      standalone: null,
+    });
+  });
+  it('reports a source the caller cannot open as existing, without its name', async () => {
+    const { adapters } = makeAdapters({
+      rows: [{ id: 'other-project', projectId: 'p9' }],
+      existingProjects: new Map([['p9', null]]),
+    });
+
+    const result = await list('user-1', params(), adapters);
+
+    expect(result.artifacts[0]).toMatchObject({ sourceExists: true, sourceName: null });
   });
 });

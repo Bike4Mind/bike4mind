@@ -197,3 +197,9 @@ The final response includes a structured summary with results from each task, co
 - **No cross-pipeline context**: Each `coordinate_task` invocation gets a fresh shared context
 - **Coordinator overhead**: Adds one extra agent call for decomposition — not worth it for simple tasks (the system automatically skips the pipeline for single-task decompositions)
 - **Token cost**: Each subtask agent consumes its own token budget
+
+## Next steps
+
+- [Subagents](./subagents.md)
+- [Commands](./commands.md)
+- [Tools](./tools.md)

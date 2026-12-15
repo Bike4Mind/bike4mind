@@ -45,6 +45,7 @@ const host = vi.hoisted(() => ({ shellSandbox: false, sandboxAvailable: true, sa
 vi.mock('./tools/sandbox', async importOriginal => ({
   ...(await importOriginal<typeof import('./tools/sandbox')>()),
   sandboxAvailable: () => host.sandboxAvailable,
+  protectedPlacesCreatable: () => false,
 }));
 
 vi.mock('../git/hostGitArgs', async importOriginal =>
@@ -794,6 +795,12 @@ describe('ChatService approval record', () => {
       'unread-write': async () => {
         host.sandboxAvailable = false;
         await run('auto', "python3 -c 'print(1)'");
+        return 'c1';
+      },
+      'session-code-outside': async () => {
+        host.sandboxAvailable = false;
+        execFileSync('git', ['init', '-q', root]);
+        await run('auto', "mkdir -p .husky && printf 'exit 0' > .husky/pre-commit && git status");
         return 'c1';
       },
       'sandbox-escape': async () => {

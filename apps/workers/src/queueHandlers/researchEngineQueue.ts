@@ -179,7 +179,7 @@ const process = async (parameters: { id: string; userId: string }, logger: Logge
       logger.error(`Failed to process research task ${researchTaskId}`, {
         errorName: err?.name ?? 'Unknown',
         errorMessage: err?.message ?? 'No message',
-        statusCode: err?.statusCode ?? 'No status code',
+        statusCode: err?.statusCode ?? err?.status ?? 'No status code',
         stack: err?.stack ?? 'No stack',
         ...(err?.response
           ? {
@@ -187,7 +187,8 @@ const process = async (parameters: { id: string; userId: string }, logger: Logge
               responseData: (err.response as Record<string, unknown>).data,
             }
           : {}),
-        ...(err?.error ? { firecrawlError: err.error } : {}),
+        ...(err?.code ? { errorCode: err.code } : {}),
+        ...(err?.details ? { errorDetails: err.details } : {}),
       });
 
       // Reset task status to FAILED to prevent it from getting stuck in PROCESSING

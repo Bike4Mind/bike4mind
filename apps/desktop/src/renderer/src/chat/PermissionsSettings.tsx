@@ -556,6 +556,51 @@ export function PermissionsSettings({
                 Use Claude Code syntax: Bash(git status:*), Read(~/notes/**), WebFetch(domain:example.com),
                 BrowserSite(domain:example.com) (Desktop's own), or mcp__server__tool.
               </Typography>
+
+              <Typography level="title-sm" sx={{ pt: 1 }}>
+                Remembered launches
+              </Typography>
+              {state.launches.length === 0 ? (
+                <Typography level="body-sm" textColor="text.tertiary" data-testid="permissions-launches-empty">
+                  No remembered launches.
+                </Typography>
+              ) : (
+                <Stack spacing={0.75} data-testid="permissions-launches">
+                  {state.launches.map(launch => (
+                    <Stack
+                      key={`${launch.directory} ${launch.command}`}
+                      direction="row"
+                      spacing={1}
+                      alignItems="center"
+                      data-testid="permissions-launch-row"
+                    >
+                      <Box sx={{ flex: 1, minWidth: 0 }}>
+                        <Typography level="body-sm" fontFamily="monospace" sx={{ overflowWrap: 'anywhere' }}>
+                          {launch.command}
+                        </Typography>
+                        <Typography level="body-xs" textColor="text.tertiary" title={launch.directory}>
+                          {shortPath(launch.directory)}
+                        </Typography>
+                      </Box>
+                      <Button
+                        size="sm"
+                        variant="outlined"
+                        color="danger"
+                        onClick={() =>
+                          void mutate(async () => {
+                            setError(null);
+                            onState(await window.b4m.permissions.forgetLaunch(launch));
+                            return true;
+                          })
+                        }
+                        data-testid="permissions-launch-remove-btn"
+                      >
+                        Remove
+                      </Button>
+                    </Stack>
+                  ))}
+                </Stack>
+              )}
             </Stack>
           </Box>
 

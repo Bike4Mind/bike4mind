@@ -195,6 +195,17 @@ describe('loadLinkRuleFacts', () => {
     ]);
   });
 
+  it('withholds the device count when spend cannot be read', async () => {
+    const deps = makeDeps({
+      bannedDeviceLinks: vi.fn(async () => new Map([['u1', [{ blockedUserId: 'banned-1' }]]])),
+      spendProfileByUsers: vi.fn(async () => {
+        throw new Error('down');
+      }),
+    });
+    const [facts] = await loadLinkRuleFacts(['u1'], config, deps, { warn: vi.fn() });
+    expect(facts).toMatchObject({ creditsSpent: 0, bannedSameDevice: null });
+  });
+
   it('reads at most maxAccountsPerDetection accounts', async () => {
     const deps = makeDeps();
     await loadLinkRuleFacts(['a', 'b', 'c', 'd', 'e', 'f', 'a'], config, deps);

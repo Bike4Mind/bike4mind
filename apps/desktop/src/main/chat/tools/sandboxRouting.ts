@@ -2,7 +2,7 @@ import { homedir, tmpdir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
 import { wslLocation } from '../../wsl/wslPath';
 import { isWithin } from './paths';
-import { sandboxAvailable } from './sandbox';
+import { protectedPlacesCreatable, sandboxAvailable } from './sandbox';
 import type { SandboxDenial } from './sandboxDenials';
 import {
   placeSpellings,
@@ -15,7 +15,7 @@ import { scanNotFullyRead, wordValue, type ShellScan } from './shellScan';
 import type { ToolContext } from './types';
 
 /**
- * Which shell commands run under the macOS sandbox (sandbox.ts), decided once at approval and carried to the run.
+ * Which shell commands run under the sandbox (sandbox.ts), decided once at approval and carried to the run.
  *
  * The sandbox has no network beyond this computer, so a command that plainly needs it runs outside, through the
  * approval gate as before. Everything else runs inside: a program this table does not know is contained rather
@@ -789,7 +789,7 @@ export function gitUnread(scan: ShellScan): boolean {
   );
 }
 
-/** Whether the macOS profile machinery can wrap a command started in `cwd`: this machine has it and the folder is not WSL. */
+/** Whether the sandbox machinery (Seatbelt on macOS, bubblewrap on Linux) can wrap a command started in `cwd`: this machine has it and the folder is not WSL. */
 export function guardOffered(cwd: string): boolean {
   return sandboxAvailable() && wslLocation(cwd) === null;
 }
@@ -860,7 +860,8 @@ export function agentCliOnly(scan: ShellScan, script: string): boolean {
 
 /**
  * Whether a call run under `plan` is contained whatever it runs: a sandbox profile limits what it can write. `full`
- * and `guard` count; `guard` denies every protected place in the shell check's table. A call that may write through
+ * and `guard` count where the profile denies every protected place in the shell check's table by name (Seatbelt); on
+ * Linux they do not, because bubblewrap cannot cover a place that is missing at launch. A call that may write through
  * what the scan did not read (shellScan.ts `scanWritesUnread`) asks in every mode when this is false (shellTools.ts
  * `unread-write`).
  */
@@ -868,13 +869,23 @@ export function containsUnreadWrites(plan: SandboxPlan): boolean {
   switch (plan) {
     case 'full':
     case 'guard':
-      return true;
+      return !protectedPlacesCreatable();
     // Left out on purpose: it leaves the agent CLIs' memory and config writable and is chosen only for a fully read
     // call (`agentCliOnly`); were an unread call ever given it, this keeps that call asking.
     case 'guard-engine':
     case 'none':
       return false;
   }
+}
+
+/**
+ * Whether a call run under `plan` is limited in what a program it runs can reach: only `full` holds it to the project
+ * folders without the network and the user's logins. Unlike `containsUnreadWrites`, `guard` does not count: it
+ * refuses writes to protected places, not network use. A call that runs code this session set up asks outside it
+ * (shellTools.ts `session-code-outside`).
+ */
+export function containsSessionCode(plan: SandboxPlan): boolean {
+  return plan === 'full';
 }
 
 /** True when this session's commands may run under the sandbox at all: the setting is on and this machine has it. */
@@ -906,8 +917,8 @@ export const UNSANDBOXED_PROPERTIES = {
 
 export const SANDBOX_DESCRIPTION =
   'When the user has turned on the sandbox, a command that does not plainly need the network runs in a ' +
-  'macOS sandbox: it can write only inside the shared folders, their git folders and the temp folder, ' +
-  'reach nothing beyond this computer, read no credential folders, and not open apps. Such a command ' +
+  'sandbox: it can write only inside the shared folders, their git folders and the temp folder, ' +
+  'reach nothing beyond this computer (on Linux, not even servers on this computer), read no credential folders, and not open apps. Such a command ' +
   'is approved more readily. When a sandboxed command fails, its result lists what the sandbox denied, if ' +
   'anything. Only if one of those denials, or a blocked write to a protected location, is something the task ' +
   'needs, call again with `unsandboxed: true` and an `unsandboxed_reason`; the user is asked first. A failure ' +
@@ -922,7 +933,7 @@ export const RAN_SANDBOXED_FIRST_NOTE =
 
 /** The note a failed sandboxed run carries when Desktop could not observe the sandbox's denials for it. */
 export const UNKNOWN_DENIALS_NOTE =
-  'Desktop could not observe whether the macOS sandbox denied anything in this run, so the sandbox may or may not ' +
+  'Desktop could not observe whether the sandbox denied anything in this run, so the sandbox may or may not ' +
   'be why it failed. If it is, you may call again with `unsandboxed: true`; the user is asked first.';
 
 /** What the note adds by how the sandboxed run ended; nothing after exit 0. */
@@ -1097,8 +1108,9 @@ export function looksLikeSandboxFailure(outcome: { stdout: string; stderr: strin
 function guessedNote(outcome: { stdout: string; stderr: string }): string | null {
   if (!looksLikeSandboxFailure(outcome)) return null;
   return [
-    'This command ran in the macOS sandbox, which may be what stopped it: it can write only inside the',
-    'shared folders, their git folders and the temp folder, has no network beyond this computer, and',
+    'This command ran in the sandbox, which may be what stopped it: it can write only inside the',
+    'shared folders, their git folders and the temp folder, has no network beyond this computer (on Linux,',
+    'not even servers on this computer), and',
     'cannot read credential folders. If that is the cause, run it again with `unsandboxed: true` and an',
     '`unsandboxed_reason` saying what it needs; the user is asked first.',
   ].join(' ');
@@ -1120,13 +1132,13 @@ export function sandboxFailureNote(
   const blocking = denials.filter(denial => !isHarmlessDenial(denial, home));
   if (blocking.length === 0) {
     return [
-      'The macOS sandbox denied only writes to tool state or cache files, which do not stop a command:',
+      'The sandbox denied only writes to tool state or cache files, which do not stop a command:',
       listDenials(harmless),
       'The failure has another cause; running outside the sandbox will not fix it.',
     ].join('\n');
   }
   return [
-    'The macOS sandbox denied this command:',
+    'The sandbox denied this command:',
     listDenials(blocking),
     'If the task needs one of these, call again with `unsandboxed: true` and an `unsandboxed_reason` naming it; ' +
       'the user is asked first. If none of them is what failed, the failure has another cause.',

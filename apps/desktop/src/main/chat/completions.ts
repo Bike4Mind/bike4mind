@@ -16,7 +16,7 @@ import { ERRORS_TAG } from '../devlog/tags';
 import { CHAT_STREAM_TAG } from './devLogTag';
 import { parseStreamEvent, type CompletionStreamEvent } from './streamEvents';
 import { evaluationContext } from './evaluationBudget';
-import { evaluationAdmissionRefusal } from './evaluationAdmission';
+import { evaluationAdmissionRefusal, evaluationBudgetExhaustion } from './evaluationAdmission';
 import { isConnectionDrop, readErrorBody, readSseResponse, releaseRequestTimeout, type ErrorBody } from './sseResponse';
 
 /** Same-origin default; a self-host stack overrides it with `sseCompletionsUrl` from serverConfig. */
@@ -325,6 +325,11 @@ async function streamOnce(
         if (refusal) {
           evaluation.refuseAdmission(refusal);
           throw refusal;
+        }
+        const exhausted = evaluationBudgetExhaustion(isAxiosError(err) ? err.response?.status : undefined, body);
+        if (exhausted) {
+          evaluation.refuseBudget(exhausted);
+          throw exhausted;
         }
       }
       const failure = toRequestError(err, body?.message);

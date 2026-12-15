@@ -96,6 +96,14 @@ describe('RunDetail', () => {
     expect(screen.getByTestId('qa-run-slack-chip')).toHaveTextContent('from Slack');
   });
 
+  it('shows "-" and no median delta for a backfilled run with no duration', () => {
+    const d = detail({ medianDurationMs: 212_000 });
+    d.run.source = 'slack-backfill';
+    d.run.durationMs = 0;
+    render(<RunDetail detail={d} onOpenTest={vi.fn()} />, { wrapper: QaTestWrapper });
+    expect(screen.getByTestId('qa-run-duration').textContent).toBe('-');
+  });
+
   it('opens a failed test history', () => {
     const onOpenTest = vi.fn();
     render(<RunDetail detail={detail()} onOpenTest={onOpenTest} />, { wrapper: QaTestWrapper });

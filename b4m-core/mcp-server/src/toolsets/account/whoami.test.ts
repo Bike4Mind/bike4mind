@@ -8,7 +8,7 @@ import { hiddenTools, registerBike4MindTools } from '../../register';
 import { envelope, ok } from '../../results';
 import { json, makeCtx, mockTransport } from '../../testUtils';
 import { defineTool } from '../../tool';
-import { parseToolsets } from '../../toolsets';
+import { OPT_IN_TOOLSETS, parseToolsets, TOOLSETS } from '../../toolsets';
 import { whoami } from './whoami';
 
 async function connect(ctx: ToolContext) {
@@ -75,7 +75,20 @@ const HIDDEN_TOOLS = [
   { name: 'update_skill', toolset: 'skills', scope: 'skills:write' },
 ];
 
+const AVAILABLE = OPT_IN_TOOLSETS.map(id => ({ id, description: TOOLSETS[id].description }));
+
 describe('whoami over an in-memory MCP client', () => {
+  it('(AC) on ?toolsets=account,files with files:read, lists the read tools and reports upload_file hidden', async () => {
+    const ctx = makeCtx({ kind: 'http', scopes: ['files:read'], toolsets: parseToolsets('account,files') });
+    const names = (await (await connect(ctx)).listTools()).tools.map(t => t.name);
+    expect(names).toEqual(expect.arrayContaining(['list_files', 'get_file', 'whoami']));
+    expect(names).not.toContain('upload_file');
+    const { credential } = await call(ctx);
+    expect(credential.hidden_tools).toEqual([{ name: 'upload_file', toolset: 'files', scope: 'files:write' }]);
+    expect(credential.available_toolsets.map(t => t.id)).not.toContain('files');
+    expect(credential.available_toolsets.map(t => t.id)).toContain('research');
+  });
+
   it('is listed for a key with no scopes, read-only, with an output schema', async () => {
     const { tools } = await (await connect(makeCtx({ scopes: [] }))).listTools();
     const tool = tools.find(t => t.name === 'whoami');
@@ -97,6 +110,7 @@ describe('whoami over an in-memory MCP client', () => {
         scopes: ['me:read'],
         exposureCeiling: 'organization',
         credentialExpiresAt: null,
+        toolsets: parseToolsets('default'),
       })
     );
     expect(transport.call).toHaveBeenCalledTimes(1);
@@ -108,6 +122,7 @@ describe('whoami over an in-memory MCP client', () => {
         exposure_ceiling: 'organization',
         expires_at: null,
         hidden_tools: HIDDEN_TOOLS,
+        available_toolsets: AVAILABLE,
       },
       account: {
         id: 'u1',
@@ -137,7 +152,13 @@ describe('whoami over an in-memory MCP client', () => {
   it('without me:read returns the credential only and makes no call', async () => {
     const transport = mockTransport();
     const result = await call(
-      makeCtx({ transport, kind: 'http', scopes: [], credentialExpiresAt: '2027-01-01T00:00:00.000Z' })
+      makeCtx({
+        transport,
+        kind: 'http',
+        scopes: [],
+        credentialExpiresAt: '2027-01-01T00:00:00.000Z',
+        toolsets: parseToolsets('default'),
+      })
     );
     expect(transport.call).not.toHaveBeenCalled();
     expect(result.account).toBeNull();
@@ -148,6 +169,7 @@ describe('whoami over an in-memory MCP client', () => {
       exposure_ceiling: 'private',
       expires_at: '2027-01-01T00:00:00.000Z',
       hidden_tools: HIDDEN_TOOLS,
+      available_toolsets: AVAILABLE,
     });
   });
 

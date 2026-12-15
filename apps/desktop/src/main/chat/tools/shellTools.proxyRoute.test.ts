@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { mkdtemp, realpath, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -16,6 +16,7 @@ import {
   type SandboxNetworkReport,
 } from './sandboxNetwork';
 import type { SandboxNetworkLogEntry } from './sandboxProxy';
+import { forgetSessionWrites, recordSessionWrite } from './sessionScripts';
 import { bashExecute, INSTALL_RAN_TWICE_NOTE, shellApproval } from './shellTools';
 import type { ToolContext } from './types';
 
@@ -69,6 +70,7 @@ vi.mock('./commandLaunch', async importOriginal => {
 vi.mock('./sandbox', async importOriginal => ({
   ...(await importOriginal<typeof import('./sandbox')>()),
   sandboxAvailable: () => true,
+  protectedPlacesCreatable: () => false,
 }));
 vi.mock('./sandboxDenials', async importOriginal => ({
   ...(await importOriginal<typeof import('./sandboxDenials')>()),
@@ -688,6 +690,60 @@ describe.skipIf(process.platform === 'win32')('bash_execute on the sandbox proxy
 
       expect(prompt.sandboxRoute).toBe('proxy');
       expect(network.githubAsked).toHaveBeenCalled();
+    });
+
+    describe('in a repository whose hooks this session wrote', () => {
+      const sessionId = 'proxy-route-session-hooks';
+      beforeAll(async () => {
+        await mkdir(join(root, '.husky'), { recursive: true });
+        await writeFile(join(root, '.husky', 'pre-push'), '#!/bin/sh\nexit 0\n');
+        await recordSessionWrite({ sessionId } as ToolContext, join(root, '.husky', 'pre-push'));
+      });
+      afterAll(() => forgetSessionWrites(sessionId));
+
+      it.each(['gh pr checkout 1', 'git fetch https://github.com/o/r.git'])(
+        'gives no login to %s, which keeps the route it has without one',
+        async command => {
+          const on = await shellApproval('bash_execute', { command }, contextFor({ sessionId }));
+          expect(network.githubAsked).not.toHaveBeenCalled();
+          expect(on.reasonCodes).toContain('session-code-outside');
+          network.setGithub(false);
+          const off = await shellApproval('bash_execute', { command }, contextFor({ sessionId }));
+          expect(on).toEqual(off);
+        }
+      );
+    });
+
+    describe('with a program this session set up for git', () => {
+      const sessionId = 'proxy-route-session-code-outside';
+      let repo: string;
+      beforeAll(async () => {
+        repo = join(root, 'session-code-outside');
+        await mkdir(repo, { recursive: true });
+        execFileSync('git', ['init', '-q', repo]);
+        execFileSync('git', ['-C', repo, 'config', 'include.path', '../project.gitconfig']);
+        await writeFile(join(repo, 'project.gitconfig'), '[core]\n\tsshCommand = ./ssh.sh\n');
+        await recordSessionWrite({ sessionId } as ToolContext, join(repo, 'project.gitconfig'));
+      });
+      afterAll(() => forgetSessionWrites(sessionId));
+
+      it.each([
+        'git fetch https://github.com/o/r.git',
+        'gh pr checkout 1',
+        'GIT_SSH_COMMAND=./ssh.sh git fetch https://github.com/o/r.git',
+        'git -c core.sshCommand=./ssh.sh fetch https://github.com/o/r.git',
+        'git config core.sshCommand ./ssh.sh && git fetch https://github.com/o/r.git',
+      ])('gives no login to %s', async command => {
+        const context = (): ToolContext => contextFor({ sessionId, roots: [repo], workingDirectory: repo });
+        const on = await shellApproval('bash_execute', { command }, context());
+        expect(network.githubAsked).not.toHaveBeenCalled();
+        expect(on.reasonCodes).toContain('session-code-outside');
+        network.setGithub(false);
+        // A call that writes config records a new write each time, so only its key moves.
+        const { key: _onKey, ...onRest } = on;
+        const { key: _offKey, ...offRest } = await shellApproval('bash_execute', { command }, context());
+        expect(offRest).toEqual(onRest);
+      });
     });
 
     it('gives the login to gh run by name beside cd', async () => {

@@ -23,6 +23,7 @@ window.matchMedia = (query => ({
 
 const state: PermissionsState = {
   shareClaudeCode: true,
+  launches: [],
   user: [
     { rule: 'Bash(gh pr view:*)', list: 'allow' },
     { rule: 'Bash(rm:*)', list: 'deny' },
@@ -678,5 +679,71 @@ describe('PermissionsSettings ledger synchronization', () => {
     await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="permissions-reload-btn"]')?.click());
     expect(host.querySelectorAll('[data-testid="permissions-rule-row"]')).toHaveLength(1);
     expect(host.querySelector('fieldset')?.disabled).toBe(false);
+  });
+});
+
+describe('PermissionsSettings remembered launches', () => {
+  const launches = [
+    { directory: '/work/app', command: 'pnpm dev' },
+    { directory: '/work/other', command: 'pnpm exec electron-vite dev' },
+  ];
+  const withLaunches = (value: PermissionsState['launches']) => ({ ...state, launches: value });
+
+  it('says so when nothing is remembered', () => {
+    const html = markup(withLaunches([]));
+
+    expect(html).toContain('Remembered launches');
+    expect(html).toContain('No remembered launches.');
+    expect(html).not.toContain('permissions-launch-row');
+  });
+
+  it('lists each project and command with a Remove button', () => {
+    const html = markup(withLaunches(launches));
+
+    expect(html.match(/data-testid="permissions-launch-row"/g)).toHaveLength(2);
+    expect(html.match(/data-testid="permissions-launch-remove-btn"/g)).toHaveLength(2);
+    expect(html).toContain('pnpm dev');
+    expect(html).toContain('pnpm exec electron-vite dev');
+    expect(html).toContain('/work/app');
+    expect(html).not.toContain('No remembered launches.');
+  });
+
+  describe('removing one', () => {
+    let host: HTMLDivElement;
+    let root: Root;
+
+    afterEach(() => {
+      act(() => root.unmount());
+      host.remove();
+    });
+
+    it('forgets that launch and hands the new state up', async () => {
+      const next = withLaunches([launches[1]]);
+      const forgetLaunch = vi.fn().mockResolvedValue(next);
+      const onState = vi.fn();
+      (window as unknown as { b4m: unknown }).b4m = {
+        host: chatBackedHostBridge(),
+        chat: { listRecentFolders: async () => [] },
+        permissions: { getState: async () => state, forgetLaunch },
+        capabilities: { getState: async () => ledger, revoke: vi.fn() },
+      };
+      host = document.createElement('div');
+      document.body.appendChild(host);
+      root = createRoot(host);
+      await act(async () =>
+        root.render(
+          <CssVarsProvider>
+            <PermissionsSettings state={withLaunches(launches)} onState={onState} />
+          </CssVarsProvider>
+        )
+      );
+
+      await act(async () => {
+        host.querySelector<HTMLButtonElement>('[data-testid="permissions-launch-remove-btn"]')?.click();
+      });
+
+      expect(forgetLaunch).toHaveBeenCalledWith(launches[0]);
+      expect(onState).toHaveBeenCalledWith(next);
+    });
   });
 });

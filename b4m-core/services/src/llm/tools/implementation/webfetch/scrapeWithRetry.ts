@@ -1,7 +1,16 @@
+import { SdkError } from '@mendable/firecrawl-js';
 import { UnsafeScrapeTargetError } from './errors';
+import { isScrapeTimeoutError } from './scrapeTimeout';
 import type { FirecrawlClient, FirecrawlScrapeParams, FirecrawlScrapeResult } from './firecrawlApp';
 
 const DEFAULT_MAX_RETRIES = 3;
+
+// Bounds one scrape request so a slow page cannot hold a worker for the SDK's 300s default, which
+// the retries would multiply. Generous for a page that renders client-side, short enough to give up on a hang.
+const SCRAPE_TIMEOUT_MS = 60_000;
+
+const TOO_MANY_REQUESTS_STATUS = 429;
+const SERVER_ERROR_STATUS_FLOOR = 500;
 
 const NON_RETRYABLE_PATTERNS = ['do not support this site'] as const;
 
@@ -30,11 +39,25 @@ const isNonRetryableError = (message: string): boolean =>
 
 const isActionsNotSupportedError = (message: string): boolean => message.includes(ACTIONS_NOT_SUPPORTED_PATTERN);
 
+/**
+ * Whether trying the same request again can help. Decided from the SdkError status and code, never
+ * its text. Timeouts, 429 and 5xx are transient, and so is a request that got no response (no status).
+ * Everything else Firecrawl answered (400/401/402/403/404/410, a SCRAPE_* page failure) would repeat
+ * itself, and each attempt can spend credits. Errors that are not SdkErrors are unknown, so they
+ * keep the retry.
+ */
+const isTransientError = (error: unknown): boolean => {
+  if (!(error instanceof SdkError)) return true;
+  if (isScrapeTimeoutError(error) || error.status === undefined) return true;
+  return error.status === TOO_MANY_REQUESTS_STATUS || error.status >= SERVER_ERROR_STATUS_FLOOR;
+};
+
 const buildScrapeParams = (options?: ScrapeOptions) => ({
   formats: options?.formats ?? (['markdown', 'html'] as const),
+  timeout: SCRAPE_TIMEOUT_MS,
   actions: options?.actions ?? [
     { type: 'wait' as const, milliseconds: 1000 },
-    { type: 'scroll' as const, direction: 'down' as const, pixels: Math.floor(Math.random() * 200 + 11) },
+    { type: 'scroll' as const, direction: 'down' as const },
     { type: 'wait' as const, milliseconds: 2000 },
   ],
 });
@@ -63,6 +86,7 @@ export const scrapeWithRetry = async (
         try {
           result = await app.scrapeUrl(url, {
             formats: options?.formats ?? ['markdown', 'html'],
+            timeout: SCRAPE_TIMEOUT_MS,
           });
           break;
         } catch (fallbackError) {
@@ -80,6 +104,8 @@ export const scrapeWithRetry = async (
         );
       }
 
+      if (!isTransientError(e)) throw e;
+
       logger.info(`Failed to scrape URL: ${url} - ${errorMessage}, retrying...`);
       remainingRetries--;
 
@@ -95,7 +121,7 @@ export const scrapeWithRetry = async (
     }
   }
 
-  if (!result || result.error || !result.html) {
+  if (!result || !result.html) {
     throw new Error('Failed to scrape URL');
   }
 

@@ -571,11 +571,55 @@ describe('shadowDetectionRepository', () => {
       ]);
 
       expect(accounts).toEqual([
-        { userId: active, status: 'active', signupMethod: 'google', currentCredits: 120, activeApiKeys: 1 },
-        { userId: suspended, status: 'suspended', signupMethod: 'github', currentCredits: 0, activeApiKeys: 0 },
-        { userId: deleted, status: 'deleted', signupMethod: 'email', currentCredits: null, activeApiKeys: 1 },
-        { userId: missing, status: 'missing', signupMethod: null, currentCredits: null, activeApiKeys: 1 },
+        {
+          userId: active,
+          status: 'active',
+          signupMethod: 'google',
+          currentCredits: 120,
+          activeApiKeys: 1,
+          sameMailboxAccounts: 0,
+        },
+        {
+          userId: suspended,
+          status: 'suspended',
+          signupMethod: 'github',
+          currentCredits: 0,
+          activeApiKeys: 0,
+          sameMailboxAccounts: 0,
+        },
+        {
+          userId: deleted,
+          status: 'deleted',
+          signupMethod: 'email',
+          currentCredits: null,
+          activeApiKeys: 1,
+          sameMailboxAccounts: 0,
+        },
+        {
+          userId: missing,
+          status: 'missing',
+          signupMethod: null,
+          currentCredits: null,
+          activeApiKeys: 1,
+          sameMailboxAccounts: 0,
+        },
       ]);
+    });
+
+    it('counts the other accounts on a named account mailbox, and returns no address', async () => {
+      const create = async (email: string) =>
+        String((await User.create({ username: `u-${new Types.ObjectId()}`, name: 'Alias', email }))._id);
+      const actor = await create('sam.lee+one@gmail.com');
+      await create('samlee+two@googlemail.com');
+      await create('sam.lee@example.com');
+      const id = await shadowDetectionRepository.record(
+        detection({ detector: 'youngAccountSpend', network: null, userIds: [actor] })
+      );
+
+      const context = await shadowDetectionRepository.listContext([(await shadowDetectionRepository.findById(id))!]);
+
+      expect(context.accounts).toEqual([expect.objectContaining({ userId: actor, sameMailboxAccounts: 1 })]);
+      expect(JSON.stringify(context)).not.toMatch(/@|samlee/);
     });
 
     it('lists the other signups from a burst IP inside its window, with their accounts', async () => {

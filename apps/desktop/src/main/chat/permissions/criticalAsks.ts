@@ -2,13 +2,13 @@ import type { ApprovalReasonCode } from './approvalReasons';
 
 /**
  * What Approve for me does for each approval reason code. Full access follows the
- * same table except for three `asks` codes that run there: `sandbox-escape`, `signed-in-site` and `loop` (the
- * repeat-call guard), since Full access runs every call the floor, an ask rule and an irreversible step
+ * same table except for four `asks` codes that run there: `sandbox-escape`, `signed-in-site`, `loop` (the
+ * repeat-call guard) and `session-code-outside`, since Full access runs every call the floor, an ask rule and an irreversible step
  * leave alone (MODE_TABLE in decide.ts):
  * - `critical`: the hard floor (`FLOOR_CODES` in hardFloor.ts); asks every time.
  * - `asks`: the user's ask rule, the repeat-call guard, a run outside the sandbox, a command that may write and is not
- *   fully read with no profile containing it (`unread-write`, asked in every mode), and tools whose card is the
- *   interaction itself.
+ *   fully read with no profile containing it (`unread-write`, asked in every mode), a call outside the full sandbox
+ *   that runs code this session set up (`session-code-outside`), and tools whose card is the interaction itself.
  * - `refuses`: a command refused outright.
  * - `runs`: every other code; the call runs immediately.
  *
@@ -25,6 +25,7 @@ export const CRITICALITY: Readonly<Record<ApprovalReasonCode, Criticality>> = {
   'recursive-delete': 'runs', // outside the project it is 'delete-outside-folders'
   'session-code': 'runs',
   'git-hooks-changed': 'runs',
+  'session-code-outside': 'asks', // a call outside the full sandbox runs code this session set up
   'git-program': 'runs',
   'git-path-unplaced': 'runs',
   'git-signing': 'runs',
@@ -42,7 +43,7 @@ export const CRITICALITY: Readonly<Record<ApprovalReasonCode, Criticality>> = {
   'wsl-management': 'critical',
   unreadable: 'runs',
   'unreadable-wsl': 'runs',
-  // A run outside the macOS sandbox the model asked for.
+  // A run outside the sandbox the model asked for.
   'sandbox-escape': 'asks',
   // Acting as the user on a signed-in site: the card appears once per site per chat.
   'signed-in-site': 'asks',

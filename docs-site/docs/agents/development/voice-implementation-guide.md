@@ -6,13 +6,13 @@ sidebar_position: 2
 
 # Voice Agents Implementation Guide
 
-## You Already Have 80% of What You Need! 🎉
+## You Already Have 80% of What You Need!
 
 This guide maps your existing codebase to the voice agent requirements, showing exactly what you can reuse and what needs to be built.
 
-## 🟢 What You Already Have
+## What You Already Have
 
-### 1. Voice Input Infrastructure ✅ **UPDATED**
+### 1. Voice Input Infrastructure **UPDATED**
 
 **Component**: `VoiceRecordButtonHybrid` in `SessionBottom.tsx` 
 
@@ -40,7 +40,7 @@ This guide maps your existing codebase to the voice agent requirements, showing 
 
 **Status**: ✅ **FULLY UPDATED** with new state machine and hybrid mode support!
 
-### 2. Agent System with Personality ✅
+### 2. Agent System with Personality
 
 **What you have**:
 - Full personality system with 20+ dimensions
@@ -57,7 +57,7 @@ const detectAgentMentions = (text: string): string[] => {
 };
 ```
 
-### 3. Voice State Machine ✅ **NEW**
+### 3. Voice State Machine **NEW**
 
 **Clean Architecture**: New state machine replaces problematic dual-state approach
 
@@ -86,7 +86,7 @@ const {
 - ✅ Enhanced debugging with `VoiceDebugPanelV2`
 - ✅ Model preservation (no forced switching)
 
-### 4. Real-time Communication ✅
+### 4. Real-time Communication
 
 **WebSocket Infrastructure**:
 - Existing WebSocket context and connections
@@ -100,7 +100,7 @@ const {
 const { sendJsonMessage, readyState } = useWebsocket();
 ```
 
-### 4. Session Management ✅
+### 4. Session Management
 
 **What you have**:
 - Session creation and persistence
@@ -108,14 +108,14 @@ const { sendJsonMessage, readyState } = useWebsocket();
 - Context management
 - WorkBench pattern for pre-session state
 
-### 5. Queue Processing ✅
+### 5. Queue Processing
 
 **Existing queues** that can be adapted:
 - `questStartQueue` - Can handle voice processing tasks
 - WebSocket handlers for real-time audio
 - Dead letter queues for error handling
 
-### 6. Memory System (Mementos) ✅
+### 6. Memory System (Mementos)
 
 **Perfect for**:
 - Storing voice transcripts
@@ -123,7 +123,7 @@ const { sendJsonMessage, readyState } = useWebsocket();
 - Conversation summaries
 - Meeting notes
 
-## 🟡 What Needs Enhancement
+## What Needs Enhancement
 
 ### 1. VoiceRecordButton → Streaming Audio
 
@@ -186,7 +186,7 @@ const detectVoiceAgentTrigger = (transcript: string, agent: IAgent): boolean => 
 </Chip>
 ```
 
-## 🔴 What Needs to Be Built
+## What Needs to Be Built
 
 ### 1. OpenAI Realtime Client
 
@@ -252,7 +252,7 @@ interface VoiceAgentState {
 const [voiceAgentStates, setVoiceAgentStates] = useState<Map<string, VoiceAgentState>>();
 ```
 
-## 🛠️ Implementation Roadmap
+## Implementation Roadmap
 
 ### Foundation
 1. **Audit VoiceRecordButton** ✅ (2 hours)
@@ -304,7 +304,7 @@ const [voiceAgentStates, setVoiceAgentStates] = useState<Map<string, VoiceAgentS
    - End-to-end testing
    - Performance optimization
 
-## 💡 Quick Wins
+## Quick Wins
 
 ### 1. Resurrect Voice Input
 Just getting the existing VoiceRecordButton working again will excite users!
@@ -315,7 +315,7 @@ Add TTS to agent responses using OpenAI's voice models - instant "wow" factor!
 ### 3. Simple Wake Words
 Even basic "Hey [Agent Name]" functionality will feel magical.
 
-## 🔗 Code Connection Points
+## Code Connection Points
 
 ### Existing Files to Modify
 
@@ -361,14 +361,14 @@ Even basic "Hey [Agent Name]" functionality will feel magical.
    - Format conversion
    - Silence detection
 
-## 🚀 Why This Will Work
+## Why This Will Work
 
 1. **Existing Infrastructure**: Your WebSocket, session, and agent systems are perfect foundations
 2. **Proven Patterns**: You already handle real-time updates, state management, and agent interactions
 3. **Clean Architecture**: Your modular design makes adding voice features straightforward
 4. **User Familiarity**: Users already understand agents and @mentions - voice is a natural extension
 
-## 🎯 Next Steps
+## Next Steps
 
 1. **Test VoiceRecordButton** - See what works today
 2. **Get OpenAI Realtime Access** - Request API access

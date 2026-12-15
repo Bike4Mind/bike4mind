@@ -14,10 +14,11 @@ import { containsUnreadWrites, takeSandboxPlan } from './sandboxRouting';
 import type { ToolContext } from './types';
 
 // The approval decision never runs sandbox-exec, so each profile is reached on every platform with the check faked.
-const host = vi.hoisted(() => ({ sandboxAvailable: true }));
+const host = vi.hoisted(() => ({ sandboxAvailable: true, protectedPlacesCreatable: false }));
 vi.mock('./sandbox', async importOriginal => ({
   ...(await importOriginal<typeof import('./sandbox')>()),
   sandboxAvailable: () => host.sandboxAvailable,
+  protectedPlacesCreatable: () => host.protectedPlacesCreatable,
 }));
 vi.mock('./userPath', async importOriginal => ({
   ...(await importOriginal<typeof import('./userPath')>()),
@@ -50,15 +51,19 @@ afterAll(async () => {
 });
 afterEach(() => {
   host.sandboxAvailable = true;
+  host.protectedPlacesCreatable = false;
+  chat = 's1';
 });
 
+// Each test file run shares one chat, whose earlier calls may have rewritten the repository (and so its hooks folder).
+let chat = 's1';
 const contextFor = (profile: Profile): ToolContext => {
   host.sandboxAvailable = profile !== 'none';
   return {
     roots: [project],
     workingDirectory: project,
     signal: new AbortController().signal,
-    sessionId: 's1',
+    sessionId: chat,
     ...(profile === 'full' ? { shellSandbox: true } : {}),
   };
 };
@@ -284,6 +289,25 @@ describe('a write the scan did not read, outside a profile that contains it', ()
     expect(containsUnreadWrites('guard-engine')).toBe(false);
   });
 
+  it('counts neither profile as containing it where a protected place missing at launch can still be created', () => {
+    host.protectedPlacesCreatable = true;
+    expect(containsUnreadWrites('full')).toBe(false);
+    expect(containsUnreadWrites('guard')).toBe(false);
+    expect(containsUnreadWrites('none')).toBe(false);
+    expect(containsUnreadWrites('guard-engine')).toBe(false);
+  });
+
+  it.each(['full', 'guard'] as const)(
+    'asks for an unread write under the %s profile where a protected place can still be created',
+    async profile => {
+      host.protectedPlacesCreatable = true;
+      for (const mode of ['auto', 'full'] as const) {
+        const { codes } = await decided("python3 -c 'print(1)'", profile, mode);
+        expect(codes, `${profile} ${mode}`).toContain('unread-write');
+      }
+    }
+  );
+
   it.each(UNREAD_WRITES)('asks in Approve for me and Full access with no profile: %j', async command => {
     for (const mode of ['auto', 'full'] as const) {
       const { verdict, codes } = await decided(command, 'none', mode);
@@ -306,6 +330,8 @@ describe('a write the scan did not read, outside a profile that contains it', ()
   ])(
     'settles %j with a saved rule for that exact command, and not with a prefix rule for its program',
     async (command, prefix) => {
+      // A chat that wrote nothing, so no file the command reads is this session's code.
+      chat = `fresh-${command}`;
       for (const mode of ['auto', 'full'] as const) {
         expect((await decided(command, 'none', mode, { rules: [`Bash(${command})`] })).verdict, mode).toBe('allow');
         expect((await decided(command, 'none', mode, { rules: [prefix] })).verdict, mode).toBe('ask');
@@ -349,6 +375,8 @@ describe('a write the scan did not read, outside a profile that contains it', ()
     "sed 's/a/b/w out.txt' f",
     'echo x > "$F"',
   ])('runs %j under either sandbox profile without a card', async command => {
+    // A chat that wrote nothing, so no file the command reads is this session's code.
+    chat = `fresh-${command}`;
     for (const profile of CONTAINED) {
       for (const mode of ['auto', 'full'] as const) {
         const { verdict, codes } = await decided(command, profile, mode);
@@ -376,6 +404,7 @@ describe('a write the scan did not read, outside a profile that contains it', ()
   });
 
   it.each(READ_WRITES)('runs a write it reads in full on every profile: %j', async command => {
+    chat = `fresh-${command}`;
     for (const profile of PROFILES) {
       for (const mode of ['auto', 'full'] as const) {
         expect((await decided(command, profile, mode)).verdict, `${profile} ${mode}`).toBe('allow');

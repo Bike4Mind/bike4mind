@@ -37,6 +37,7 @@ Select the **+** button (**Add files and more**), then **Upload from Computer**.
 
 ## Next steps
 
+- **[Tutorials](../tutorials/index.md)** - Short end-to-end tutorials that build one small, working result each.
 - **[Bike4Mind Desktop](../desktop/index.md)** - Chat with AI, run coding agents, and generate images and video from your desktop. Use cloud models, models on your computer, or inference servers you manage.
 - **[CLI](../cli/index.md)** - Use Bike4Mind from your terminal.
 - **[API](../api/index.md)** - Call Bike4Mind from your own code. The interactive API reference is at [app.bike4mind.com/api/v1/docs](https://app.bike4mind.com/api/v1/docs).

@@ -1582,14 +1582,6 @@ export const MessageDataToServer = z.discriminatedUnion('action', [
 ]);
 export type IMessageDataToServer = z.infer<typeof MessageDataToServer>;
 
-/** Server -> Client: OptiHashi run status update (completion/failure/cancellation) */
-export const OptiHashiRunUpdatedAction = z.object({
-  action: z.literal('optihashi_run_updated'),
-  runId: z.string(),
-  status: z.string(),
-});
-export type IOptiHashiRunUpdatedAction = z.infer<typeof OptiHashiRunUpdatedAction>;
-
 /**
  * Server -> Client: a short-lived message from another person in a shared session, such as where
  * they are pointing. Relayed, never stored; `payload` is the sending feature's own shape.
@@ -1648,7 +1640,6 @@ export const MessageDataToClient = z.discriminatedUnion('action', [
   DataLakeBatchProgressAction,
   ImageModerationStatusAction,
   CcAgentCommandAction,
-  OptiHashiRunUpdatedAction,
   // Agent execution (Phase 3)
   ExecutionStartedAction,
   IterationStepAction,

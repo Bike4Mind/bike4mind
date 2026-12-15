@@ -66,7 +66,6 @@ export enum AdminSystemPromptCategory {
   ADMIN = 'admin',
   AUTOMATION = 'automation',
   VOICE = 'voice',
-  OPTIHASHI = 'optihashi',
   SALES_INTELLIGENCE = 'sales_intelligence',
 }
 

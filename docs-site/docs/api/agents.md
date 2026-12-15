@@ -1,3 +1,7 @@
+---
+description: "API reference for managing AI agents, including session integration and real-time features."
+---
+
 # Agent API Reference
 
 Complete API reference for Bike4Mind's AI agent system, including agent management, session integration, and real-time features.

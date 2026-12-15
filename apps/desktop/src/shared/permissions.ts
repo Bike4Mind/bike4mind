@@ -45,9 +45,16 @@ export interface ClaudeCodeSourceView {
   additionalDirectories: string[];
 }
 
+/** One app launch the user approved for a project: this command, run in this folder, no longer asks. */
+export interface RememberedLaunch {
+  directory: string;
+  command: string;
+}
+
 export interface PermissionsState {
   /** Whether Claude Code's own permission rules are read and applied here. */
   shareClaudeCode: boolean;
+  launches: RememberedLaunch[];
   user: PermissionRuleView[];
   projects: { directory: string; rules: PermissionRuleView[] }[];
   claudeCode: ClaudeCodeSourceView[];

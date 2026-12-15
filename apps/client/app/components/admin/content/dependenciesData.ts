@@ -187,7 +187,7 @@ export const PACKAGES: PackageInfo[] = [
       { name: '@anthropic-ai/sdk', version: '0.71.2', category: 'AI/LLM' },
       { name: 'openai', version: '6.27.0', category: 'AI/LLM' },
       { name: '@google/genai', version: '1.44.0', category: 'AI/LLM' },
-      { name: '@mendable/firecrawl-js', version: '1.29.3', category: 'AI/LLM' },
+      { name: '@mendable/firecrawl-js', version: '4.60.0', category: 'AI/LLM' },
       { name: '@opensearch-project/opensearch', version: '2.11.0', category: 'Database' },
       { name: 'mongoose', version: '8.8.3', category: 'Database' },
       { name: 'tiktoken', version: 'latest', category: 'AI/LLM' },

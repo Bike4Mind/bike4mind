@@ -308,13 +308,12 @@ describe('ChatService approvals decided per part', () => {
     const writeAndRun = () =>
       `mkdir -p ${scripts} && cat > ${scripts}/migrate.sh <<'EOF'\necho migrated\nEOF\ncd ${root} && sh ${scripts}/migrate.sh`;
 
-    it('writes and runs it in auto mode without a card', async () => {
+    it('asks in auto mode with no sandbox before it runs code it writes', async () => {
       const id = await session('auto', root);
       await runCommand(id, writeAndRun());
 
-      const ran = await settled();
-      expect(ran.status).toBe('done');
-      expect(calls('bash_execute', 'awaiting-approval')).toHaveLength(0);
+      const asked = await awaitCall('bash_execute', 'awaiting-approval');
+      expect(asked.approvalDetail).toContain('Runs code set up in this session outside the sandbox.');
     });
 
     it('still asks in ask mode', async () => {

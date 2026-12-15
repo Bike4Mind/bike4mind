@@ -1,6 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { scanText, checkTopLevel, KNOWN_TOP_LEVEL } from './check-docs-content.mjs';
+import { spawnSync } from 'node:child_process';
+import { copyFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { scanText, checkTopLevel, checkPageStructure, KNOWN_TOP_LEVEL } from './check-docs-content.mjs';
 
 const rulesFor = (text) => scanText(text).map((f) => f.rule);
 
@@ -91,4 +96,83 @@ test('ignore marker skips only the next line', () => {
 test('unknown top-level directory is reported', () => {
   assert.deepEqual(checkTopLevel([...KNOWN_TOP_LEVEL, 'brand-new']), ['brand-new']);
   assert.deepEqual(checkTopLevel(KNOWN_TOP_LEVEL), []);
+});
+
+const structureRules = (text) => checkPageStructure(text).map((f) => f.rule);
+const page = (body, frontMatter = 'title: T\ndescription: D') => `---\n${frontMatter}\n---\n\n${body}`;
+
+test('missing-description: flags a page without one', () => {
+  assert.ok(structureRules(page('# T', 'title: T')).includes('missing-description'));
+  assert.ok(structureRules(page('# T', 'title: T\ndescription:')).includes('missing-description'));
+  assert.ok(structureRules('# T\n\ndescription: not front matter').includes('missing-description'));
+  assert.deepEqual(structureRules(page('# T')), []);
+});
+
+test('missing-description: flags a blank description', () => {
+  for (const blank of ['description: ""', "description: ''", 'description: >', 'description: |', 'description: >-\nsidebar_position: 1']) {
+    assert.ok(structureRules(page('# T', `title: T\n${blank}`)).includes('missing-description'), blank);
+  }
+  assert.deepEqual(structureRules(page('# T', 'title: T\ndescription: >\n  Folded text.')), []);
+  assert.deepEqual(structureRules(page('# T', 'title: T\ndescription: "Quoted text."')), []);
+});
+
+test('heading-emoji: allows the copyright, registered and trademark signs', () => {
+  assert.deepEqual(structureRules(page('## Acme\u00AE and Widget\u2122 \u00A9 2026')), []);
+});
+
+test('coming-soon: flags the phrase in any case', () => {
+  assert.ok(structureRules(page('Exports are Coming Soon.')).includes('coming-soon'));
+  assert.ok(structureRules(page('- COMING SOON')).includes('coming-soon'));
+  assert.deepEqual(structureRules(page('Exports are coming in a later release notes page.')), []);
+});
+
+test('heading-emoji: flags emoji in headings only, outside code fences', () => {
+  assert.ok(structureRules(page('## \u{1F680} Launch')).includes('heading-emoji'));
+  assert.ok(structureRules(page('### Done \u2705')).includes('heading-emoji'));
+  assert.ok(structureRules(page('# Warning \u26A0\uFE0F')).includes('heading-emoji'));
+  assert.deepEqual(structureRules(page('## Launch\n\n\u{1F680} in body text')), []);
+  assert.deepEqual(structureRules(page('```bash\n# \u{1F680} shell comment\n```')), []);
+});
+
+test('page-shape rules honor the ignore marker', () => {
+  assert.deepEqual(structureRules(page('<!-- docs-guard-ignore-next-line -->\nquoted: "coming soon"')), []);
+});
+
+test('missing-description: trims inside quotes and ignores trailing comments', () => {
+  for (const blank of ['description: " "', "description: ' '", 'description: "" # note', 'description: # note']) {
+    assert.ok(structureRules(page('# T', `title: T\n${blank}`)).includes('missing-description'), blank);
+  }
+  assert.deepEqual(structureRules(page('# T', 'title: T\ndescription: "Text." # note')), []);
+});
+
+test('missing-description: a block scalar may start after blank lines', () => {
+  assert.deepEqual(structureRules(page('# T', 'title: T\ndescription: >\n\n  Folded text.')), []);
+});
+
+test('heading-emoji: a closed fence ends the exemption', () => {
+  assert.ok(structureRules(page('```bash\n# in fence\n```\n## \u{1F680} Launch')).includes('heading-emoji'));
+});
+
+test('heading-emoji: a shorter or different fence run does not close a fence', () => {
+  assert.deepEqual(structureRules(page('````md\n```\n## \u{1F680} inside\n```\n````')), []);
+  assert.deepEqual(structureRules(page('~~~md\n```\n## \u{1F680} inside\n~~~')), []);
+});
+
+test('guard exits 1 on a page-shape finding and 0 on a clean tree', () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'docs-guard-')));
+  try {
+    mkdirSync(join(root, 'scripts'));
+    mkdirSync(join(root, 'docs', 'cli'), { recursive: true });
+    const script = join(root, 'scripts', 'check-docs-content.mjs');
+    copyFileSync(join(dirname(fileURLToPath(import.meta.url)), 'check-docs-content.mjs'), script);
+    const pagePath = join(root, 'docs', 'cli', 'bad.mdx');
+    writeFileSync(pagePath, page('# T', 'title: T'));
+    const bad = spawnSync(process.execPath, [script], { encoding: 'utf8' });
+    assert.equal(bad.status, 1);
+    assert.match(bad.stderr, /bad\.mdx:1 \(rule: missing-description/);
+    writeFileSync(pagePath, page('# T', 'title: T\ndescription: Fine.'));
+    assert.equal(spawnSync(process.execPath, [script], { encoding: 'utf8' }).status, 0);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });

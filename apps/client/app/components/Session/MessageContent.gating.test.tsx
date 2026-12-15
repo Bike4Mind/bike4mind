@@ -1,6 +1,6 @@
 import React, { ReactNode } from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
+import { act, render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
 import { getThemeConfig } from '@client/app/utils/themes';
@@ -152,15 +152,28 @@ vi.mock('@client/app/components/BugReportModal', () => ({
     sessionId?: string;
     questId?: string;
     onSubmitted?: () => void;
-  }) =>
-    open ? (
-      <div data-testid="bug-report-modal-mock" data-session-id={sessionId} data-quest-id={questId}>
-        <button data-testid="bug-report-modal-mock-submit" onClick={onSubmitted}>
-          submit
-        </button>
-      </div>
-    ) : null,
+  }) => (open ? <BugReportModalMock sessionId={sessionId} questId={questId} onSubmitted={onSubmitted} /> : null),
 }));
+// Holds a draft in local state, as the real modal does, so a remount shows up as a lost draft.
+function BugReportModalMock({
+  sessionId,
+  questId,
+  onSubmitted,
+}: {
+  sessionId?: string;
+  questId?: string;
+  onSubmitted?: () => void;
+}) {
+  const [draft, setDraft] = React.useState('');
+  return (
+    <div data-testid="bug-report-modal-mock" data-session-id={sessionId} data-quest-id={questId}>
+      <input data-testid="bug-report-modal-mock-draft" value={draft} onChange={e => setDraft(e.target.value)} />
+      <button data-testid="bug-report-modal-mock-submit" onClick={onSubmitted}>
+        submit
+      </button>
+    </div>
+  );
+}
 vi.mock('@client/app/components/ProfileModal/ContentPreviewModal', () => ({ default: () => null }));
 vi.mock('../common/DownloadMenu', () => ({
   default: () => null,
@@ -565,6 +578,33 @@ describe('MessageContent report action - persistent affordance (#1869)', () => {
     fireEvent.click(screen.getByTestId('bug-report-modal-mock-submit'));
 
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['feedback', 'session', 'session-1', 'user-1'] });
+  });
+
+  it('keeps the open report draft when the window crosses the phone breakpoint', () => {
+    const desktopWidth = window.innerWidth;
+    try {
+      renderMessageContent();
+      fireEvent.click(screen.getByTestId('message-report-btn'));
+      fireEvent.change(screen.getByTestId('bug-report-modal-mock-draft'), { target: { value: 'wrong answer' } });
+
+      Object.defineProperty(window, 'innerWidth', { value: 500, configurable: true, writable: true });
+      act(() => {
+        window.dispatchEvent(new Event('resize'));
+      });
+
+      expect(document.querySelector('.action-buttons-mobile')).not.toBeNull();
+      expect(screen.getByTestId('bug-report-modal-mock-draft')).toHaveValue('wrong answer');
+
+      Object.defineProperty(window, 'innerWidth', { value: desktopWidth, configurable: true, writable: true });
+      act(() => {
+        window.dispatchEvent(new Event('resize'));
+      });
+
+      expect(document.querySelector('.action-buttons-web')).not.toBeNull();
+      expect(screen.getByTestId('bug-report-modal-mock-draft')).toHaveValue('wrong answer');
+    } finally {
+      Object.defineProperty(window, 'innerWidth', { value: desktopWidth, configurable: true, writable: true });
+    }
   });
 
   describe('mobile action bar', () => {

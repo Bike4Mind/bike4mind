@@ -15,7 +15,7 @@ vi.mock('@server/middlewares/baseApi', () => ({
   baseApi: () => ({
     get: (handler: ListHandler) => {
       route.handler = handler;
-      return {};
+      return { delete: () => ({}) };
     },
   }),
 }));

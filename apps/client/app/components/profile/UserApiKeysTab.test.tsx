@@ -376,6 +376,20 @@ describe('UserApiKeysTab - callback signing secret', () => {
     expect(screen.getByDisplayValue('whsec_fresh123')).toBeInTheDocument();
   });
 
+  it('lets the key created dialog scroll so its actions stay reachable on a short window', () => {
+    h.createResult = { key: 'b4m_live_newkey123', callbackSigningSecret: 'whsec_fresh123' };
+    h.keys = [activeKey];
+    renderTab();
+
+    fireEvent.click(screen.getByText('Create API Key'));
+    fireEvent.change(screen.getByTestId('api-key-name-input').querySelector('input')!, {
+      target: { value: 'New key' },
+    });
+    fireEvent.click(screen.getByTestId('api-key-create-btn'));
+
+    expect(screen.getByTestId('api-key-created-dialog')).toHaveStyle({ overflowY: 'auto' });
+  });
+
   it('shows a test snippet for an endpoint the new key can call, at this origin, without repeating the key', () => {
     h.createResult = { key: 'b4m_live_newkey123', scopes: [ApiKeyScope.READ_FILES, ApiKeyScope.ME_READ] };
     h.keys = [activeKey];
@@ -444,6 +458,15 @@ describe('UserApiKeysTab - callback signing secret', () => {
 
     fireEvent.click(screen.getByTestId('project-api-keys-signing-secret-visibility-btn'));
     expect(screen.getByDisplayValue('whsec_rotated999')).toBeInTheDocument();
+  });
+
+  it('lets the signing secret dialog scroll so its Done button stays reachable on a short window', () => {
+    h.keys = [activeKey];
+    renderTab();
+
+    fireEvent.click(screen.getByTestId('api-key-signing-secret-action-key-1'));
+
+    expect(screen.getByTestId('api-key-signing-secret-dialog')).toHaveStyle({ overflowY: 'auto' });
   });
 
   it('requires confirmation before rotating an existing signing secret', () => {
@@ -932,8 +955,6 @@ describe('UserApiKeysTab - MCP access level', () => {
     fireEvent.click(screen.getByTestId('api-key-mcp-ai-chat-checkbox').querySelector('input')!);
     fireEvent.click(screen.getByTestId('api-key-mcp-ai-generate-checkbox').querySelector('input')!);
     const summary = screen.getByTestId('api-key-mcp-summary');
-    expect(summary.textContent).toContain(ApiKeyScope.AI_CHAT);
-    expect(summary.textContent).toContain(ApiKeyScope.AI_GENERATE);
     expect(summary.textContent).toContain('Also use AI generation (images, video, music and audio; uses credits)');
     const sent = submit();
     expect(sent.scopes).toEqual(expect.arrayContaining([ApiKeyScope.AI_CHAT, ApiKeyScope.AI_GENERATE]));
@@ -946,10 +967,36 @@ describe('UserApiKeysTab - MCP access level', () => {
     const checkbox = screen.getByTestId('api-key-mcp-skills-write-checkbox');
     expect(checkbox.textContent).toContain('submit new Skill Market versions');
     fireEvent.click(checkbox.querySelector('input')!);
-    expect(screen.getByTestId('api-key-mcp-summary').textContent).toContain(ApiKeyScope.SKILLS_WRITE);
     const sent = submit();
     expect(sent.scopes).toContain(ApiKeyScope.SKILLS_WRITE);
     expect(sent.explicitScopeOnly).toBe(true);
+  });
+
+  it('describes the full reach of each opt-in write scope and keeps ticked ones out of the Holds line', () => {
+    openModal();
+    fireEvent.click(mcpChip());
+    const label = (scope: string) =>
+      screen.getByTestId(`api-key-mcp-${scope.replace(':', '-')}-checkbox`).textContent ?? '';
+    expect(label(ApiKeyScope.WRITE_PROJECTS)).toContain('create, change, share and delete your projects');
+    expect(label(ApiKeyScope.WRITE_NOTEBOOKS)).toContain('share and delete your notebooks');
+    expect(label(ApiKeyScope.WRITE_FILES)).toContain('upload, change and delete files');
+    expect(label(ApiKeyScope.READ_PROJECTS)).toContain('with their members and invites');
+    expect(label(ApiKeyScope.DATALAKE_WRITE)).toContain('create, change and delete data lakes');
+    expect(label(ApiKeyScope.DATALAKE_WRITE)).toContain('connect and sync GitHub repos and Google Drive folders');
+    for (const scope of [ApiKeyScope.WRITE_PROJECTS, ApiKeyScope.WRITE_FILES, ApiKeyScope.AI_CHAT]) {
+      fireEvent.click(screen.getByTestId(`api-key-mcp-${scope.replace(':', '-')}-checkbox`).querySelector('input')!);
+    }
+    const holds =
+      Array.from(screen.getByTestId('api-key-mcp-summary').querySelectorAll('p'))
+        .map(p => p.textContent ?? '')
+        .find(text => text.startsWith('Holds ')) ?? '';
+    expect(holds).toContain(ApiKeyScope.READ_NOTEBOOKS);
+    expect(holds).not.toContain(ApiKeyScope.WRITE_PROJECTS);
+    expect(holds).not.toContain(ApiKeyScope.WRITE_FILES);
+    expect(holds).not.toContain(ApiKeyScope.AI_CHAT);
+    expect(submit().scopes).toEqual(
+      expect.arrayContaining([ApiKeyScope.WRITE_PROJECTS, ApiKeyScope.WRITE_FILES, ApiKeyScope.AI_CHAT])
+    );
   });
 
   it('posts a non-default exposure ceiling', () => {

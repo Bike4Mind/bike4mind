@@ -356,6 +356,7 @@ export const ADMIN_AUDIT_CATALOGUE = {
   'settings.model_price.repriced': { category: 'settings', severity: 'notice', write: 'strict' },
   'settings.provider_invoice.recorded': { category: 'settings', severity: 'info', write: 'bestEffort' },
   'settings.model_lifecycle.suggestion_resolved': { category: 'settings', severity: 'notice', write: 'bestEffort' },
+  'settings.model_lifecycle.edited': { category: 'settings', severity: 'notice', write: 'bestEffort' },
   'settings.model_discovery.triggered': { category: 'settings', severity: 'info', write: 'bestEffort' },
   'settings.gear_override.updated': { category: 'settings', severity: 'notice', write: 'bestEffort' },
   'settings.gear_override.deleted': { category: 'settings', severity: 'notice', write: 'bestEffort' },

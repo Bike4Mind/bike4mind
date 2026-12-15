@@ -14,7 +14,8 @@ export interface BlobResponse {
 export interface BlobClient {
   /** The absolute URL a transfer to `url` would reach, or a BlobHostError; for URLs handed to someone else. */
   resolve(url: string): Promise<string>;
-  get(url: string, signal?: AbortSignal): Promise<BlobResponse>;
+  /** `headers` is for request headers storage honors on a signed GET, such as `Range`. */
+  get(url: string, signal?: AbortSignal, headers?: Record<string, string>): Promise<BlobResponse>;
   put(
     url: string,
     init: { headers?: Record<string, string>; body: Uint8Array },
@@ -118,9 +119,9 @@ export function createFetchBlobs({
     async resolve(url) {
       return assertBlobHost(url, baseUrl, await allowed()).toString();
     },
-    async get(url, signal) {
+    async get(url, signal, headers) {
       const target = assertBlobHost(url, baseUrl, await allowed());
-      const response = await doFetch(target, { method: 'GET', redirect: 'error', signal });
+      const response = await doFetch(target, { method: 'GET', headers, redirect: 'error', signal });
       return {
         status: response.status,
         headers: Object.fromEntries(response.headers.entries()),

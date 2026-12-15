@@ -19,6 +19,7 @@ import { asyncHandler } from '@server/middlewares/asyncHandler';
 import { artifactLiveStateReader, artifactSourceReader } from '@server/services/artifacts/artifactListReaders';
 import { baseApi } from '@server/middlewares/baseApi';
 import { respond } from '@server/utils/respond';
+import { artifactShareAudience, enforceExposureCeiling, requestExposureCeiling } from '@server/sharing/exposureCeiling';
 import { assertApiKeyScope } from '@bike4mind/server-utils/middlewares/apiKeyScopeGate';
 import { resolveUserArtifactGate } from '@bike4mind/server-utils/utils/artifactGate';
 import { createArtifactSourceRefsGuard } from '@bike4mind/server-utils/utils/artifactSourceRefsGuards';
@@ -34,7 +35,8 @@ const ListArtifactsSchema = z.object({
   sortBy: ArtifactListSortBySchema.prefault('createdAt'),
   sortOrder: z.enum(['asc', 'desc']).prefault('desc'),
   includeDeleted: queryBool,
-  type: z.string().optional(),
+  // Repeat the param to match any of several: `type=code&type=python`.
+  type: z.union([z.string(), z.array(z.string()).min(1)]).optional(),
   status: z.enum(['draft', 'review', 'published', 'archived']).optional(),
   visibility: z.enum(['private', 'project', 'organization', 'public']).optional(),
   projectId: z.string().optional(),
@@ -45,7 +47,7 @@ const ListArtifactsSchema = z.object({
   excludeTags: z.array(z.string()).prefault([]),
   search: z.string().optional(),
   liveStatus: ArtifactLiveStatusFilterSchema.optional(),
-  access: ArtifactAccessLevelSchema.optional(),
+  access: z.union([ArtifactAccessLevelSchema, z.array(ArtifactAccessLevelSchema).min(1)]).optional(),
   facets: queryBool,
 });
 
@@ -173,6 +175,11 @@ const handler = baseApi({
       }
 
       const validatedData = CreateArtifactSchema.parse(req.body);
+      await enforceExposureCeiling(
+        requestExposureCeiling(req),
+        'Sharing this artifact',
+        artifactShareAudience(userId, validatedData)
+      );
 
       validatedData.organizationId = await resolveActiveOrg(req as Request, validatedData.organizationId);
 
