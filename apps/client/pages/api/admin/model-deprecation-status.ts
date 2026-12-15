@@ -316,7 +316,7 @@ async function editLifecycle(req: Request, res: Response) {
       acknowledgedBlockers: written.blockers,
     },
   });
-  return res.json({ row: written.row });
+  return res.json({ modelId, lifecycle: written.lifecycle });
 }
 
 const handler = adminApi({
