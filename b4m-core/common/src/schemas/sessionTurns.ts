@@ -3,7 +3,7 @@ import { ModelIdSchema } from './modelId';
 import { PUBLIC_LAKES_RETRIEVAL_DESCRIPTION, PublicLakeScopeSchema } from './publicLakes';
 import { CompletionSseErrorEventSchema } from './cliCompletions';
 import { MAX_THINKING_BUDGET_TOKENS } from '../constants/llmLimits';
-import { CLIENT_UNLIMITED_HISTORY_VALUE, ChatCompletionInvokeParamsSchema } from '../llm';
+import { CLIENT_UNLIMITED_HISTORY_VALUE, ChatCompletionInvokeParamsSchema, LLMApiRequestBodySchema } from '../llm';
 import { ChatCompletionCreateInputSchema } from './openai';
 // Specific file, not the `../types` barrel - see the note in cliCompletions.ts.
 import { QUEST_OUTCOME_ERROR_CODES } from '../types/entities/SessionTypes';
@@ -139,7 +139,7 @@ export const SessionTurnComposerOptionsSchema = ChatCompletionInvokeParamsSchema
 })
   .partial()
   .extend({
-    messageOnlyFileIds: z.array(z.string()).optional(),
+    messageOnlyFileIds: LLMApiRequestBodySchema.shape.messageOnlyFileIds,
     // The model stays the request's `model`; these are the rest of the composer's LLM params.
     params: ChatCompletionCreateInputSchema.omit({ model: true }).partial().optional(),
   });
