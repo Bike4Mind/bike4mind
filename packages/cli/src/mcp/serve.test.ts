@@ -267,6 +267,12 @@ describe('HTTP handler', () => {
   it('answers a body over the cap with 413', async () => {
     const res = await post(await start(), `Bearer ${TOKEN}`, { ...initialize, pad: 'x'.repeat(MAX_BODY_BYTES) });
     expect(res.status).toBe(413);
+    // The transport also 413s at this size (with -32000), so pin the bridge's own envelope.
+    expect(await res.json()).toEqual({
+      jsonrpc: '2.0',
+      error: { code: -32600, message: 'Request body too large' },
+      id: null,
+    });
   });
 
   it('refuses a cross-origin browser post', async () => {
