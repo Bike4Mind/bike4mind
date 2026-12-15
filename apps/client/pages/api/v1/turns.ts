@@ -1,0 +1,80 @@
+import { Readable } from 'stream';
+import type { NextApiRequest, NextApiResponse } from 'next';
+import { chatCompletionBaseUrl } from '@server/utils/chatCompletionBaseUrl';
+
+/**
+ * POST /api/v1/turns - same-origin passthrough to the ChatCompletion service's turns route, for
+ * deployments where that service is on another origin (local dev, self-host). Hosted never reaches
+ * this: CloudFront routes /api/v1/turns to the service before the app. The service authenticates and
+ * authorizes the caller; this hop only forwards the request and streams the SSE reply back unbuffered.
+ *
+ * The target is fixed (chatCompletionBaseUrl + the turns path), never derived from the request.
+ */
+export const config = { api: { bodyParser: false, responseLimit: false } };
+
+const UPSTREAM_PATH = '/api/v1/turns';
+// Hop-by-hop headers, plus the ones fetch already rewrote by decoding and re-framing the body.
+const DROPPED_RESPONSE_HEADERS = new Set([
+  'connection',
+  'keep-alive',
+  'transfer-encoding',
+  'content-length',
+  'content-encoding',
+]);
+const FORWARDED_REQUEST_HEADERS = ['authorization', 'cookie', 'content-type', 'accept', 'x-client-name', 'user-agent'];
+
+export default async function handler(req: NextApiRequest, res: NextApiResponse) {
+  if (req.method !== 'POST') {
+    res.setHeader('Allow', 'POST');
+    res.status(405).json({ error: 'Method Not Allowed' });
+    return;
+  }
+
+  const headers: Record<string, string> = {};
+  for (const name of FORWARDED_REQUEST_HEADERS) {
+    const value = req.headers[name];
+    if (typeof value === 'string') headers[name] = value;
+  }
+  // Append, never replace: the service's IP block list reads the chain and the socket is this hop.
+  const remote = req.socket.remoteAddress;
+  const priorChain = typeof req.headers['x-forwarded-for'] === 'string' ? req.headers['x-forwarded-for'] : '';
+  const chain = [priorChain, remote].filter(Boolean).join(', ');
+  if (chain) headers['x-forwarded-for'] = chain;
+
+  // A client disconnect detaches the turn server-side (it still finishes), so aborting here is safe.
+  const controller = new AbortController();
+  res.on('close', () => controller.abort());
+
+  let upstream: Response;
+  try {
+    upstream = await fetch(`${chatCompletionBaseUrl()}${UPSTREAM_PATH}`, {
+      method: 'POST',
+      headers,
+      body: Readable.toWeb(req) as unknown as BodyInit,
+      // Node's fetch requires half-duplex when the body is a stream.
+      duplex: 'half',
+      signal: controller.signal,
+    } as RequestInit);
+  } catch {
+    if (!res.headersSent) res.status(502).json({ error: 'The turns service is unreachable' });
+    return;
+  }
+
+  res.status(upstream.status);
+  // Everything else rides through: X-Request-Id for support correlation, Retry-After and the other limit headers.
+  upstream.headers.forEach((value, name) => {
+    if (!DROPPED_RESPONSE_HEADERS.has(name)) res.setHeader(name, value);
+  });
+  // no-transform keeps Next's compression from buffering the event stream.
+  res.setHeader('Cache-Control', 'no-cache, no-transform');
+  res.setHeader('X-Accel-Buffering', 'no');
+  res.flushHeaders();
+
+  if (!upstream.body) {
+    res.end();
+    return;
+  }
+  const stream = Readable.fromWeb(upstream.body as Parameters<typeof Readable.fromWeb>[0]);
+  stream.on('error', () => res.end());
+  stream.pipe(res);
+}
