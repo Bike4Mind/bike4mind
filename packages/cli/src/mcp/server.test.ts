@@ -138,6 +138,30 @@ describe('buildMcpServer', () => {
     expect(names.sort()).toEqual(['about_bike4mind', 'list_public_models', 'stop_job', 'wait_for_job', 'whats_new']);
   });
 
+  it.each(['all', 'default,files'])('keeps the legacy schema once when --toolsets=%s', async toolsets => {
+    stubCaller({ scopes: ['files:read'] });
+    const surface = await resolveSurface({ ...KEYED, toolsets }, new B4mApiClient(BASE, undefined, KEYED.apiKey));
+    const client = await connect(buildMcpServer(KEYED, surface));
+    const { tools } = await client.listTools();
+
+    expect(new Set(tools.map(tool => tool.name)).size).toBe(tools.length);
+    expect(tools.find(tool => tool.name === 'get_file')?.inputSchema.properties).toHaveProperty('fileId');
+    expect(tools.find(tool => tool.name === 'read_file')?.inputSchema.properties).toHaveProperty('file_id');
+  });
+
+  it('uses the shared schema when --toolsets selects files alone', async () => {
+    stubCaller({ scopes: ['files:read'] });
+    const surface = await resolveSurface(
+      { ...KEYED, toolsets: 'files' },
+      new B4mApiClient(BASE, undefined, KEYED.apiKey)
+    );
+    const client = await connect(buildMcpServer(KEYED, surface));
+    const { tools } = await client.listTools();
+
+    expect(tools.find(tool => tool.name === 'get_file')?.inputSchema.properties).toHaveProperty('file_id');
+    expect(tools.map(tool => tool.name)).toEqual(['get_file', 'list_files', 'read_file', 'stop_job', 'wait_for_job']);
+  });
+
   it('serves the notebook resource template once, from the package', async () => {
     const client = await connect(buildMcpServer(KEYED, surfaceFor()));
 

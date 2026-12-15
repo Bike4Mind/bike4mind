@@ -40,15 +40,34 @@ characters or fewer, no `confirm` input (confirmation is a `needs_confirmation` 
 
 ## Toolsets
 
-| Toolset | Tools | Scope |
-|---|---|---|
-| `about` | `about_bike4mind`, `list_public_models`, `whats_new` | none |
-| `jobs` (always on) | `wait_for_job`, `stop_job` | none |
-| `lakes` | `list_lakes`, `search_lakes` | `datalake:read`, `datalake:query` |
-| `notebooks` | `search_notebooks`, `read_notebook`, `list_artifacts`, `get_artifact` | `notebooks:read` |
-| `skills` | `list_skills`, `get_skill`, `update_skill`, `submit_skill_version` | `skills:write` |
+| Toolset            | Tools                                                                 | Scope                             |
+| ------------------ | --------------------------------------------------------------------- | --------------------------------- |
+| `about`            | `about_bike4mind`, `list_public_models`, `whats_new`                  | none                              |
+| `jobs` (always on) | `wait_for_job`, `stop_job`                                            | none                              |
+| `lakes`            | `list_lakes`, `search_lakes`                                          | `datalake:read`, `datalake:query` |
+| `notebooks`        | `search_notebooks`, `read_notebook`, `list_artifacts`, `get_artifact` | `notebooks:read`                  |
+| `skills`           | `list_skills`, `get_skill`, `update_skill`, `submit_skill_version`    | `skills:write`                    |
 
 All five are in the default set. `search_lakes` and `search_notebooks` with a query spend credits.
+
+The opt-in toolsets (`OPT_IN_TOOLSETS`) are enabled only when named in `?toolsets=` / `--toolsets`, or with `all`;
+`default` leaves them off. `whoami` lists the ones a connection has not enabled under `available_toolsets`.
+
+| Toolset           | Tools                                                                                                                                                                                                                                                                                       | Scope                                                                                            |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
+| `create`          | `edit_image`, `text_to_speech`, `generate_sound_effect`                                                                                                                                                                                                                                     | `ai:generate`                                                                                    |
+| `artifacts_write` | `create_artifact`, `update_artifact`                                                                                                                                                                                                                                                        | `notebooks:write`                                                                                |
+| `notebook_admin`  | `get_notebook`, `create_notebook`, `rename_notebook`, `clone_notebook`, `delete_notebook` (MCP key: asks the owner first; connector: refused)                                                                                                                                               | `notebooks:read` (`get_notebook`), `notebooks:write`                                             |
+| `files`           | `list_files`, `get_file`, `read_file`, `upload_file`                                                                                                                                                                                                                                        | `files:read`, `files:write` (upload)                                                             |
+| `projects`        | `list_projects`, `get_project`, `create_project`                                                                                                                                                                                                                                            | `projects:read`, `projects:write` (create)                                                       |
+| `functions`       | `list_functions`, `get_function`, `call_function`                                                                                                                                                                                                                                           | `functions:invoke`                                                                               |
+| `research`        | `list_research_configs`, `create_research_config`, `update_research_config`, `move_research_site`, `delete_research_config`, `run_research`, `get_research_run`, `list_research_runs`, `list_research_proposals`, `decide_research_proposal`, `get_lake_config_history`, `undo_lake_change` | reads: `datalake:read`, `datalake:write` or `datalake:query`; changes and runs: `datalake:write` |
+
+`upload_file` and `get_file` hand back presigned URLs for the client to PUT to or fetch itself. `read_file` is the one
+files tool that moves bytes: for a text-like type it fetches the first 256 KB through the BlobClient and returns them as
+text, marked `truncated` when the file is longer; on hosted, `createHostedBlobs` admits the files storage's signing
+origin for it. `text_to_speech` and `generate_sound_effect` answer synchronously and return the saved copy's URL; audio
+that was not saved comes back as an MCP audio block.
 
 `skills:write` is opt-in on an MCP key (`MCP_OPT_IN_API_KEY_SCOPES`): the skill routes accept no narrower scope, and
 `submit_skill_version` sends a version to the Skill Market's scan and review, after which everyone the listing reaches
@@ -64,9 +83,9 @@ arguments; an object alias keeps its old input schema and maps old arguments ont
 to refuse one that has no safe equivalent), and its optional `handler` runs in place of the tool's where the old tool
 behaved differently (`publish_artifact` republishes an artifact's existing page). `stdioLegacyArgs` does the same for
 a tool that kept its old name: on stdio the old argument names are listed beside the new ones and mapped
-(`send_message` maps `notebookId`, refuses `systemPrompt`). `stdioAlternateScopes` lists the other scopes a tool's
-routes accept; on stdio a key holding any of them sees the tool, while hosted keeps one scope per tool. A tool marked
-`hosted: false` is listed on stdio only.
+(`send_message` maps `notebookId`, refuses `systemPrompt`). `alsoScopes` lists alternate route scopes accepted for tool
+visibility on either transport, such as the research read scopes above. `stdioAlternateScopes` adds matches for stdio
+clients only. A tool marked `hosted: false` is listed on stdio only.
 
 `readCaller(transport)` reads the caller once from `GET /api/v1/me`: the key's scopes from the `X-Api-Key-Scopes`
 header and, for a stored login, `is_admin`. `readOnlyToolsets()` lists the toolsets whose every tool is read-only.
@@ -85,11 +104,13 @@ Long-running work is an opaque `<kind>:<id>` string. `wait_for_job` and `stop_jo
 `src/jobs/registry.ts`. A tool that starts work polls it inline with `pollJobs` for up to its `wait_seconds` (capped
 by the transport's wait budget) and returns the job only if it has not settled.
 
-| Kind | Started by | Polls | Stops |
-| --- | --- | --- | --- |
-| `confirmation:<uuid>` | a publish above the key's exposure ceiling | `GET /api/v1/mcp-confirmations/{id}` | withdraws it |
-| `image_job:<id>` | `generate_image` | `GET /api/v1/image-jobs/{id}` | `POST .../cancel` requests a cancel (a render already finishing may still complete and be charged); a sync model's is refused once rendering |
-| `chat_reply:<questId>` | `send_message` | `GET /api/v1/quests/{id}` | `POST /api/v1/quests/{id}/stop` |
+| Kind                            | Started by                                                                                  | Polls                                                | Stops                                                                                                                                        |
+| ------------------------------- | ------------------------------------------------------------------------------------------- | ---------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| `confirmation:<uuid>`           | a publish above the key's exposure ceiling, an unpublish, or an MCP key's `delete_notebook` | `GET /api/v1/mcp-confirmations/{id}`                 | withdraws it                                                                                                                                 |
+| `image_job:<id>`                | `generate_image`, `edit_image`                                                              | `GET /api/v1/image-jobs/{id}`                        | `POST .../cancel` requests a cancel (a render already finishing may still complete and be charged); a sync model's is refused once rendering |
+| `chat_reply:<questId>`          | `send_message`                                                                              | `GET /api/v1/quests/{id}`                            | `POST /api/v1/quests/{id}/stop`                                                                                                              |
+| `function_call:<callId>`        | `call_function` (always invoked async)                                                      | `GET /api/v1/functions/calls/{id}`                   | `POST .../cancel`                                                                                                                            |
+| `research_run:<lakeId>.<runId>` | `run_research`                                                                              | `GET /api/v1/data-lakes/{id}/research/runs/{run_id}` | cannot be stopped; the run ends at its own limits                                                                                            |
 
 `poll` returns `failed` only for a definitive answer and throws on a transient one (408, 425, 429, 5xx), so the job
 stays pending.
@@ -107,13 +128,13 @@ CLI's Briefcase prompts) are listed first, then the package's own, deduped by na
 ctx)` serves static docs and the caller's own pages, read through `ctx.transport`. Both list only what `ctx`'s
 toolsets and scopes can use, and both must run before `server.connect()`.
 
-| Name                                      | Kind                                                 | Listed when                              |
-| ----------------------------------------- | ---------------------------------------------------- | ---------------------------------------- |
-| `publish-live-artifact`                   | prompt                                               | `publish_live_artifact` is visible       |
-| `triage-comments`                         | prompt (`page`, `since`)                             | `live_artifacts` + `artifacts:publish`   |
-| `b4m://docs/publish-rules`                | resource (text/markdown, `src/docs/publishRules.ts`) | `publish_live_artifact` is visible       |
-| `b4m://live-artifact/{publicId}`          | resource template (JSON, `get_live_artifact`)        | `live_artifacts` + `artifacts:publish`   |
-| `b4m://live-artifact/{publicId}/comments` | resource template (JSON, the page's first 100)       | `live_artifacts` + `artifacts:publish`   |
+| Name                                      | Kind                                                 | Listed when                            |
+| ----------------------------------------- | ---------------------------------------------------- | -------------------------------------- |
+| `publish-live-artifact`                   | prompt                                               | `publish_live_artifact` is visible     |
+| `triage-comments`                         | prompt (`page`, `since`)                             | `live_artifacts` + `artifacts:publish` |
+| `b4m://docs/publish-rules`                | resource (text/markdown, `src/docs/publishRules.ts`) | `publish_live_artifact` is visible     |
+| `b4m://live-artifact/{publicId}`          | resource template (JSON, `get_live_artifact`)        | `live_artifacts` + `artifacts:publish` |
+| `b4m://live-artifact/{publicId}/comments` | resource template (JSON, the page's first 100)       | `live_artifacts` + `artifacts:publish` |
 
 `resources/list` names both templates for the caller's 20 most recent pages; a failed page list lists none.
 

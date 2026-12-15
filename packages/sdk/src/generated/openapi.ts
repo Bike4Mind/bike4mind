@@ -102,7 +102,7 @@ export interface paths {
     post?: never;
     /**
      * Delete a session
-     * @description Deletes one of your sessions (called a "notebook" in the product UI). This cannot be undone through the API. Files you uploaded into the session are deleted with it; files other people uploaded into it are kept, and every access grant this session gave out on a file is revoked. A session you do not own, or one already deleted, is `404`. A `409` means a concurrent change touched one of those files mid-delete; nothing was deleted, so retry. An API key needs `notebooks:write`.
+     * @description Deletes one of your sessions (called a "notebook" in the product UI). This cannot be undone through the API. Files you uploaded into the session are deleted with it; files other people uploaded into it are kept, and every access grant this session gave out on a file is revoked. A session you do not own, or one already deleted, is `404`. A `409` means a concurrent change touched one of those files mid-delete; nothing was deleted, so retry. An API key needs `notebooks:write`. An MCP key or connector (one with an exposure ceiling) never deletes on its own: it gets `202 needs_confirmation` and the session is deleted only once its owner approves.
      */
     delete: operations['deleteSession'];
     options?: never;
@@ -4903,6 +4903,16 @@ export interface components {
       /** @description The caller's most recently updated remaining session, which the product UI opens next; null when none remains. */
       newLastNotebookId: string | null;
     };
+    deleteSessionResponse202: {
+      /** @enum {string} */
+      status: 'needs_confirmation';
+      /** @description Poll it at `GET /api/v1/mcp-confirmations/{id}`. */
+      confirmation_id: string;
+      /** @description Where the key owner approves or denies the action, signed in. */
+      confirm_url: string;
+      /** @description When the action lapses unanswered (ISO 8601). */
+      expires_at: string;
+    };
     cloneSessionResponse200: {
       id: string;
       _id?: string;
@@ -7689,10 +7699,10 @@ export interface components {
       id: string;
       /** @enum {string} */
       status: 'pending' | 'executing' | 'approved' | 'failed' | 'declined' | 'expired' | 'withdrawn';
-      /** @description The publish action that waits, e.g. `updateSettings`, `finalize`, `unpublish`. */
+      /** @description The action that waits, e.g. `updateSettings`, `finalize`, `unpublish`, or `deleteSession` (a notebook). */
       operation: string;
       public_id: string | null;
-      /** @description The page and the audience the action opens it to. */
+      /** @description The page (or notebook) and the audience the action opens it to; `private` for a delete. */
       summary: {
         title?: string;
         from?: string;
@@ -7712,10 +7722,10 @@ export interface components {
       id: string;
       /** @enum {string} */
       status: 'pending' | 'executing' | 'approved' | 'failed' | 'declined' | 'expired' | 'withdrawn';
-      /** @description The publish action that waits, e.g. `updateSettings`, `finalize`, `unpublish`. */
+      /** @description The action that waits, e.g. `updateSettings`, `finalize`, `unpublish`, or `deleteSession` (a notebook). */
       operation: string;
       public_id: string | null;
-      /** @description The page and the audience the action opens it to. */
+      /** @description The page (or notebook) and the audience the action opens it to; `private` for a delete. */
       summary: {
         title?: string;
         from?: string;
@@ -7746,10 +7756,10 @@ export interface components {
       id: string;
       /** @enum {string} */
       status: 'pending' | 'executing' | 'approved' | 'failed' | 'declined' | 'expired' | 'withdrawn';
-      /** @description The publish action that waits, e.g. `updateSettings`, `finalize`, `unpublish`. */
+      /** @description The action that waits, e.g. `updateSettings`, `finalize`, `unpublish`, or `deleteSession` (a notebook). */
       operation: string;
       public_id: string | null;
-      /** @description The page and the audience the action opens it to. */
+      /** @description The page (or notebook) and the audience the action opens it to; `private` for a delete. */
       summary: {
         title?: string;
         from?: string;
@@ -7780,10 +7790,10 @@ export interface components {
       id: string;
       /** @enum {string} */
       status: 'pending' | 'executing' | 'approved' | 'failed' | 'declined' | 'expired' | 'withdrawn';
-      /** @description The publish action that waits, e.g. `updateSettings`, `finalize`, `unpublish`. */
+      /** @description The action that waits, e.g. `updateSettings`, `finalize`, `unpublish`, or `deleteSession` (a notebook). */
       operation: string;
       public_id: string | null;
-      /** @description The page and the audience the action opens it to. */
+      /** @description The page (or notebook) and the audience the action opens it to; `private` for a delete. */
       summary: {
         title?: string;
         from?: string;
@@ -17889,6 +17899,38 @@ export interface components {
       /** @description The invitation link. Named recipients can accept while uses remain. It is returned only here, never by the list. */
       link: string;
     };
+    createProjectInviteResponse403: {
+      error: string;
+      request_id?: string;
+      /** @enum {string} */
+      errorCode?: 'account_suspended' | 'exposure_ceiling_exceeded';
+      suspension?: {
+        /**
+         * @description Which Terms of Service rule the account was suspended under. New categories may be added.
+         * @enum {string}
+         */
+        reason_category:
+          'multiple_accounts' | 'automated_misuse' | 'payment_fraud' | 'prohibited_content' | 'terms_violation';
+        /** @description The policy page for this category. Absent on self-hosted deployments. */
+        terms_url?: string;
+        /** @description Where to appeal the suspension. Absent on self-hosted deployments. */
+        appeal_url?: string;
+      };
+      /** @description API key scopes this route accepts. Holding any one of them satisfies it. */
+      required_scopes?: string[];
+      /** @description API key scopes this route also requires. Every one must be held, on top of `required_scopes`. */
+      also_required_scopes?: string[];
+      /**
+       * @description With `exposure_ceiling_exceeded`: the exposure ceiling of the API key that made the request.
+       * @enum {string}
+       */
+      exposure_ceiling?: 'private' | 'organization' | 'public';
+      /**
+       * @description With `exposure_ceiling_exceeded`: the widest audience the refused write would reach.
+       * @enum {string}
+       */
+      audience?: 'private' | 'organization' | 'public';
+    };
     /**
      * @example {
      *       "permissions": [
@@ -18014,6 +18056,38 @@ export interface components {
       created_at: string | null;
       /** @description The share link. Anyone holding a link-only invite can accept it while uses remain; named recipients can accept theirs. It is returned only here, never by the list. */
       link: string;
+    };
+    createSessionInviteResponse403: {
+      error: string;
+      request_id?: string;
+      /** @enum {string} */
+      errorCode?: 'account_suspended' | 'exposure_ceiling_exceeded';
+      suspension?: {
+        /**
+         * @description Which Terms of Service rule the account was suspended under. New categories may be added.
+         * @enum {string}
+         */
+        reason_category:
+          'multiple_accounts' | 'automated_misuse' | 'payment_fraud' | 'prohibited_content' | 'terms_violation';
+        /** @description The policy page for this category. Absent on self-hosted deployments. */
+        terms_url?: string;
+        /** @description Where to appeal the suspension. Absent on self-hosted deployments. */
+        appeal_url?: string;
+      };
+      /** @description API key scopes this route accepts. Holding any one of them satisfies it. */
+      required_scopes?: string[];
+      /** @description API key scopes this route also requires. Every one must be held, on top of `required_scopes`. */
+      also_required_scopes?: string[];
+      /**
+       * @description With `exposure_ceiling_exceeded`: the exposure ceiling of the API key that made the request.
+       * @enum {string}
+       */
+      exposure_ceiling?: 'private' | 'organization' | 'public';
+      /**
+       * @description With `exposure_ceiling_exceeded`: the widest audience the refused write would reach.
+       * @enum {string}
+       */
+      audience?: 'private' | 'organization' | 'public';
     };
     /**
      * @example {
@@ -23357,6 +23431,29 @@ export interface operations {
         };
         content: {
           'application/json': components['schemas']['deleteSessionResponse200'];
+        };
+      };
+      /** @description An MCP key or connector asked: nothing was deleted yet. The delete waits for the owner to approve it at `confirm_url`; poll `GET /api/v1/mcp-confirmations/{id}` for the outcome. */
+      202: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['deleteSessionResponse202'];
         };
       };
       /** @description Missing or invalid credentials. */
@@ -54611,7 +54708,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorResponse'];
         };
       };
-      /** @description The API key lacks `projects:write`, or the caller's account may not send invitations right now. */
+      /** @description The API key lacks `projects:write`, or the caller's account may not send invitations right now. An invite counts against the API key exposure ceiling (`errorCode: exposure_ceiling_exceeded`, with `exposure_ceiling` and `audience`): an invite to named recipients has audience `organization`, a share link with no recipients has audience `public`, since anyone holding it can join. Nothing is created: invite in the app, or with a key whose ceiling is wide enough. */
       403: {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */
@@ -54631,7 +54728,7 @@ export interface operations {
           [name: string]: unknown;
         };
         content: {
-          'application/json': components['schemas']['ScopeForbiddenResponse'];
+          'application/json': components['schemas']['createProjectInviteResponse403'];
         };
       };
       /** @description No project with that id is yours to share. A project you can read but not share, one that does not exist, a deleted project and a malformed id are all reported as 404, so project ids cannot be probed through this endpoint. */
@@ -55572,7 +55669,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorResponse'];
         };
       };
-      /** @description The API key lacks `notebooks:write`, or the caller's account may not send invitations right now. */
+      /** @description The API key lacks `notebooks:write`, or the caller's account may not send invitations right now. An invite counts against the API key exposure ceiling (`errorCode: exposure_ceiling_exceeded`, with `exposure_ceiling` and `audience`): an invite to named recipients has audience `organization`, a share link with no recipients has audience `public`, since anyone holding it can join. Nothing is created: invite in the app, or with a key whose ceiling is wide enough. */
       403: {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */
@@ -55592,7 +55689,7 @@ export interface operations {
           [name: string]: unknown;
         };
         content: {
-          'application/json': components['schemas']['ScopeForbiddenResponse'];
+          'application/json': components['schemas']['createSessionInviteResponse403'];
         };
       };
       /** @description No session with that id is yours to share. A session you can read but not share, one that does not exist, a deleted session and a malformed id are all reported as 404, so session ids cannot be probed through this endpoint. */

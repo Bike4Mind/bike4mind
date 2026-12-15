@@ -38,14 +38,45 @@ export async function publishStorageOrigins(storage: SigningStorage): Promise<st
   return [...new Set(origins.filter(Boolean))];
 }
 
+/** The slice of the files storage this needs; S3Storage (fab-pipeline) satisfies it. */
+export interface FileSigningStorage {
+  getSignedUrl(path: string, method: 'get', options: { expiresIn: number; audience: 'browser' }): Promise<string>;
+}
+
 /**
- * The hosted MCP server's BlobClient: transfers may reach `baseUrl` (the self-host upload proxy) and the
- * published-pages storage only. The storage loads on first transfer, so a request that moves no bytes never touches it.
+ * The origin of the files storage's download links: GET /api/v1/files/{id} signs `download_url` with the browser
+ * audience (signFabFileGet in server-utils/files/browserFileSigner.ts), so sign one the same way and keep its
+ * origin. Local signing, no network call; a storage that cannot sign adds nothing.
+ */
+export async function filesStorageOrigins(storage: FileSigningStorage): Promise<string[]> {
+  try {
+    return [new URL(await storage.getSignedUrl('__origin__', 'get', { expiresIn: 60, audience: 'browser' })).origin];
+  } catch {
+    return [];
+  }
+}
+
+const storageModule = () => import('@bike4mind/server-utils/utils/storage/index');
+
+/**
+ * The hosted MCP server's BlobClient: transfers may reach `baseUrl` (the self-host upload proxy), the published-pages
+ * storage and the files storage (read_file) only. The storages load on first transfer, so a request that moves no
+ * bytes never touches them.
  */
 export function createHostedBlobs(
   baseUrl: string,
-  loadStorage: () => Promise<SigningStorage> = async () =>
-    (await import('@bike4mind/server-utils/utils/storage/index')).getPublishedArtifactsStorage()
+  loadStorage: () => Promise<SigningStorage> = async () => (await storageModule()).getPublishedArtifactsStorage(),
+  loadFilesStorage: () => Promise<FileSigningStorage> = async () => (await storageModule()).getFilesStorage()
 ): BlobClient {
-  return createFetchBlobs({ baseUrl, allowedOrigins: async () => publishStorageOrigins(await loadStorage()) });
+  return createFetchBlobs({
+    baseUrl,
+    allowedOrigins: async () => {
+      const [pages, files] = await Promise.all([
+        // Each storage fails on its own, so one that cannot load leaves the other's transfers working.
+        loadStorage().then(publishStorageOrigins, () => []),
+        loadFilesStorage().then(filesStorageOrigins, () => []),
+      ]);
+      return [...new Set([...pages, ...files])];
+    },
+  });
 }

@@ -47,6 +47,13 @@ describe('createFetchBlobs', () => {
     expect((fetch.mock.calls[0] as unknown as [URL, RequestInit])[1].redirect).toBe('error');
   });
 
+  it('sends the GET request headers it is given', async () => {
+    const fetch = ok('he');
+    const blobs = createFetchBlobs({ baseUrl: BASE, allowedOrigins: [STORAGE], fetch });
+    await blobs.get(`${STORAGE}/f`, undefined, { Range: 'bytes=0-1' });
+    expect((fetch.mock.calls[0] as unknown as [URL, RequestInit])[1].headers).toEqual({ Range: 'bytes=0-1' });
+  });
+
   it('refuses a foreign host before any request', async () => {
     const fetch = ok();
     const blobs = createFetchBlobs({ baseUrl: BASE, allowedOrigins: async () => [STORAGE], fetch });

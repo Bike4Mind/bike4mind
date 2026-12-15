@@ -109,7 +109,13 @@ vi.mock('@server/auth/auth', async orig => ({
   auth: (_req: unknown, _res: unknown, next: NextFunction) => next(),
 }));
 
-import { ApiKeyScope, BadRequestError, CreatedSessionInviteSchema, SessionInviteSchema } from '@bike4mind/common';
+import {
+  ApiKeyScope,
+  BadRequestError,
+  CreatedSessionInviteSchema,
+  SessionInviteSchema,
+  type ApiKeyExposureCeiling,
+} from '@bike4mind/common';
 import invitesHandler from '../invites/index';
 import inviteHandler from '../invites/[invite_id]';
 import { decodeCursor } from '@server/utils/cursorPagination';
@@ -135,13 +141,14 @@ const invite = (id: string, overrides: Record<string, unknown> = {}) => ({
   ...overrides,
 });
 
-function withScopes(scopes: ApiKeyScope[]) {
+function withScopes(scopes: ApiKeyScope[], exposureCeiling?: ApiKeyExposureCeiling) {
   mockValidate.mockResolvedValue({
     isValid: true,
     keyId: 'k1',
     userId: ME,
     scopes,
     rateLimit: { requestsPerMinute: 60, requestsPerDay: 1000 },
+    ...(exposureCeiling && { exposureCeiling }),
   });
 }
 
@@ -238,6 +245,44 @@ describe('POST /api/v1/sessions/{id}/invites', () => {
       expect((await calls.create(body))._getStatusCode()).toBe(422);
     }
     expect(mockCreateInvite).not.toHaveBeenCalled();
+  });
+
+  const LINK_ONLY = { permissions: ['read'] };
+  const TO_RECIPIENT = { permissions: ['read'], recipients: ['teammate@example.com'] };
+
+  it.each([
+    ['private' as const, LINK_ONLY, 'public'],
+    ['private' as const, TO_RECIPIENT, 'organization'],
+    ['organization' as const, LINK_ONLY, 'public'],
+  ])(
+    'refuses an invite from a key whose exposure ceiling is %s (403) before creating anything: %j',
+    async (ceiling, body, audience) => {
+      withScopes([ApiKeyScope.WRITE_NOTEBOOKS], ceiling);
+      const res = await calls.create(body);
+      expect(res._getStatusCode()).toBe(403);
+      expect(res._getJSONData()).toMatchObject({
+        errorCode: 'exposure_ceiling_exceeded',
+        exposure_ceiling: ceiling,
+        audience,
+      });
+      expect(mockCreateInvite).not.toHaveBeenCalled();
+    }
+  );
+
+  it.each([
+    ['organization' as const, TO_RECIPIENT],
+    ['public' as const, TO_RECIPIENT],
+    ['public' as const, LINK_ONLY],
+  ])('creates an invite for a key whose exposure ceiling is %s: %j', async (ceiling, body) => {
+    withScopes([ApiKeyScope.WRITE_NOTEBOOKS], ceiling);
+    expect((await calls.create(body))._getStatusCode()).toBe(200);
+    expect(mockCreateInvite).toHaveBeenCalledTimes(1);
+  });
+
+  it('lets a private-ceiling key list and revoke invites', async () => {
+    withScopes([ApiKeyScope.WRITE_NOTEBOOKS], 'private');
+    expect((await calls.list())._getStatusCode()).toBe(200);
+    expect((await calls.revoke())._getStatusCode()).toBeLessThan(300);
   });
 
   it('answers 400 when the service refuses a permission the caller does not hold', async () => {

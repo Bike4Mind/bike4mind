@@ -24,9 +24,12 @@ const OPERATION_LABELS: Record<string, string> = {
   unpublishStored: 'Unpublish the page',
   createComment: 'Comment on the page',
   updateComment: 'Edit a comment on the page',
+  deleteSession: 'Delete the notebook, with the files you uploaded to it',
 };
 
 const REMOVALS = new Set(['unpublish', 'unpublishStored']);
+// Deletes that take something away from its owner rather than open or close a page to an audience.
+const DELETES = new Set(['deleteSession']);
 
 const audienceLabel = (visibility?: string) =>
   (visibility && PUBLISH_ACCESS_META[visibility as PublishAccess]?.label) || visibility || 'Unknown';
@@ -129,6 +132,7 @@ export default function ConfirmAgentActionPage() {
   }
 
   const action = query.data;
+  const isDelete = DELETES.has(action.operation);
   const removal = REMOVALS.has(action.operation);
   const widens = !removal && !!action.summary.from && action.summary.from !== action.summary.to;
   const answer = (choice: 'approve' | 'deny') =>
@@ -144,10 +148,10 @@ export default function ConfirmAgentActionPage() {
     <Stack spacing={1.5}>
       <Box>
         <Typography level="body-xs" sx={{ color: 'text.tertiary' }}>
-          Page
+          {isDelete ? 'Notebook' : 'Page'}
         </Typography>
         <Typography level="title-md" data-testid="confirm-agent-action-title">
-          {action.summary.title || action.public_id || 'Untitled page'}
+          {action.summary.title || action.public_id || (isDelete ? 'Untitled notebook' : 'Untitled page')}
         </Typography>
       </Box>
       <Box>
@@ -158,26 +162,28 @@ export default function ConfirmAgentActionPage() {
           {OPERATION_LABELS[action.operation] ?? action.operation}
         </Typography>
       </Box>
-      <Box>
-        <Typography level="body-xs" sx={{ color: 'text.tertiary' }}>
-          {removal ? 'Who can see it now' : 'Who can see it'}
-        </Typography>
-        <Stack direction="row" spacing={1} alignItems="center" data-testid="confirm-agent-action-audience">
-          {widens && (
-            <>
-              <Chip size="sm" variant="soft">
-                {audienceLabel(action.summary.from)}
-              </Chip>
-              <Typography level="body-sm" aria-label="becomes">
-                {'->'}
-              </Typography>
-            </>
-          )}
-          <Chip size="sm" variant="soft" color={widens ? 'warning' : 'neutral'}>
-            {audienceLabel(removal ? (action.summary.from ?? action.summary.to) : action.summary.to)}
-          </Chip>
-        </Stack>
-      </Box>
+      {!isDelete && (
+        <Box>
+          <Typography level="body-xs" sx={{ color: 'text.tertiary' }}>
+            {removal ? 'Who can see it now' : 'Who can see it'}
+          </Typography>
+          <Stack direction="row" spacing={1} alignItems="center" data-testid="confirm-agent-action-audience">
+            {widens && (
+              <>
+                <Chip size="sm" variant="soft">
+                  {audienceLabel(action.summary.from)}
+                </Chip>
+                <Typography level="body-sm" aria-label="becomes">
+                  {'->'}
+                </Typography>
+              </>
+            )}
+            <Chip size="sm" variant="soft" color={widens ? 'warning' : 'neutral'}>
+              {audienceLabel(removal ? (action.summary.from ?? action.summary.to) : action.summary.to)}
+            </Chip>
+          </Stack>
+        </Box>
+      )}
     </Stack>
   );
 
@@ -198,9 +204,11 @@ export default function ConfirmAgentActionPage() {
     <Frame testId="confirm-agent-action-pending">
       <Typography level="h3">Confirm an agent action</Typography>
       <Typography level="body-sm" sx={{ color: 'text.secondary' }}>
-        {removal
-          ? 'One of your API keys asked to do this. Taking a page down always needs your approval.'
-          : 'One of your API keys asked to do this. It needs your approval because it would show the page to more people than the key may reach on its own.'}
+        {isDelete
+          ? 'One of your API keys asked to do this. Deleting a notebook always needs your approval, and it cannot be undone.'
+          : removal
+            ? 'One of your API keys asked to do this. Taking a page down always needs your approval.'
+            : 'One of your API keys asked to do this. It needs your approval because it would show the page to more people than the key may reach on its own.'}
       </Typography>
       {details}
       <Typography level="body-xs" sx={{ color: 'text.tertiary' }}>
