@@ -169,6 +169,11 @@ describe('classifyGitHubRequest: GraphQL', () => {
     expect(reasonOf(api('GET', '/graphql?query={viewer{login}}'))).toBe('endpoint');
   });
 
+  it('withholds a REST path with a colon in any segment', () => {
+    expect(reasonOf(api('GET', '/repos/Bike4Mind/bike4mind/compare/main...other:x'))).toBe('unparseable');
+    expect(reasonOf(api('GET', '/repos/Bike4Mind/bike4mind/compare/main...other'))).toBe('read');
+  });
+
   it('withholds a GraphQL request with any query string, whatever its body', () => {
     const body = JSON.stringify({ query: '{ repository(owner: "Bike4Mind", name: "bike4mind") { id } }' });
     expect(reasonOf(api('POST', '/graphql?x=1', body))).toBe('endpoint');

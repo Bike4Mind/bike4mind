@@ -102,16 +102,29 @@ describe.skipIf(REAL_LOGIN === null)('the GitHub read grant with the real gh and
     expect(reports[0]?.github?.requests.every(request => request.attached && request.status === 200)).toBe(true);
   }, 90_000);
 
-  it('runs a for loop of gh reads inside', async () => {
+  it('runs several gh reads in one call inside, and keeps a loop of them on the route it has today', async () => {
     const reports: SandboxNetworkReport[] = [];
     const { result, prompt } = await approveAndRun(
-      'for n in 10397 10400; do gh issue view $n --json number --jq .number; done',
+      'gh issue view 10397 --json number --jq .number && gh issue view 10400 --json number --jq .number',
       reports
     );
 
     expect(prompt.githubGrant).toBe('read');
     expect(result.match(/^(10397|10400)$/gm)).toEqual(['10397', '10400']);
     expect(reports[0]?.fallback).toBeUndefined();
+
+    // Approval only: the loop is not run.
+    const loop = 'for n in 10397 10400; do gh issue view $n --json number --jq .number; done';
+    const context: ToolContext = {
+      roots: [root],
+      workingDirectory: root,
+      signal: new AbortController().signal,
+      sessionId: SESSION,
+      callId: `${SESSION}-loop`,
+      shellSandbox: true,
+      sandboxNetwork: gateway,
+    };
+    expect((await shellApproval('bash_execute', { command: loop }, context)).githubGrant).toBeUndefined();
   }, 90_000);
 
   it('answers as the signed-in user: the repository response carries its permissions', async () => {

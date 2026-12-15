@@ -481,14 +481,17 @@ without the login in its environment. The app attaches the login to each request
 - **Grant per call:** `none` or `read`, decided at approval (`githubReadGrant` in
   `sandboxRouting.ts`) and logged on the approval line as `githubGrant`. Every process in the call
   can reach its socket, so `read` needs all of: macOS; every part of the call read by the scan;
-  every part `cd`, a `for` header over literal words, a jq filter, or a recorded and fitted gh read
-  (`GH_FITTED_READS`: `pr view`, `pr list`, `pr diff`, `issue view`, `issue list`, `run view`,
-  `run list`, `repo view`, `release list`, `workflow list`, and `gh api` REST reads), with at least
-  one gh part; gh and jq written by bare name first, with no assignment, function or alias that
-  changes lookup; no `GH_REPO`, `GH_HOST` or token variable; and every repository the call names (`-R`, `--repo`, a github.com URL, a `gh api repos/{owner}/{repo}`
+  a pure read with no writes, no loop (`for`, `select`, `while`, `until`) and nothing run in the
+  background; every part `cd`, a jq filter, or a recorded and fitted gh read (`GH_READ_OPTIONS`:
+  `pr view`, `pr list`, `pr diff`, `issue view`, `issue list`, `run view`, `run list`,
+  `repo view`, `release list`, `workflow list`, and `gh api` REST reads), each with only the
+  options listed for it, with at least one gh part; gh and jq written by bare name first, with no
+  assignment, function or alias that changes lookup; every word read after quote removal, with no
+  expansion or glob (`$`, backtick, `*`, `?`, `[`, `{` outside single quotes, or a leading `~`);
+  no `GH_REPO`, `GH_HOST` or token variable; and every repository the call names (`-R`, `--repo`, a github.com URL, a `gh api repos/{owner}/{repo}`
   path) in scope. A jq part has only options from a fixed list (`-r`, `-c`, `-e`, `-s`, `-n`, `-j`,
   `-a`, `-S`, `-M`, `-C`, `--tab` and their long forms, `--arg`, `--argjson`, `--indent`) and one
-  filter, so it reads only its input. `gh api graphql` and any other gh command, including `gh pr checks`, `gh pr status`, `gh issue status`
+  filter that neither imports nor includes a module, so it reads only its standard input. `gh api graphql` and any other gh command, including `gh pr checks`, `gh pr status`, `gh issue status`
   and `gh search`, keeps the `GH_TOKEN` route of 4.7 unchanged, as does a call with a write. A gh
   version that sends a request the scope does not cover is withheld and falls back.
 - **Scope:** the GitHub repositories named by the project's git remotes, read once when a chat
@@ -502,7 +505,8 @@ without the login in its environment. The app attaches the login to each request
 - **Per request** (`githubGrant.ts`, `githubSocket.ts`): a request to `api.github.com` is
   classified and forwarded by the app to `api.github.com:443` only, from a target the app rebuilt:
   - REST: `GET` or `HEAD`, sent with no body, under `/repos/{owner}/{repo}/` for a repository in scope gets the login.
-    Any other method, a method-override header, a path that is not canonical, or another endpoint
+    Any other method, a method-override header, a path that is not canonical (a `%` escape or a
+    `:` in a segment among them), or another endpoint
     goes out without it.
   - GraphQL: a body the reference parser reads, with query operations only and every top-level
     field a `repository(owner, name)` in scope (or a schema probe), sent to `/graphql` with no query
@@ -522,8 +526,8 @@ without the login in its environment. The app attaches the login to each request
   no owner, name or number, or a GraphQL request's top-level field names), the reason, whether the login was attached, and the status.
 - **Fallback:** a request that went out without the login and failed (any status outside 2xx but
   304) makes the run fall back
-  (`login-withheld`). The call runs again outside, as 4.9, only when it writes nothing here;
-  otherwise the failure is the result and the model is told to retry with `unsandboxed: true`,
+  (`login-withheld`). The call runs again outside, as 4.9, only when it writes nothing here, which
+  every eligible call meets; otherwise the failure would be the result and the model is told to retry with `unsandboxed: true`,
   which keeps the call off the read grant. Running again outside is sound only while the scan reads
   every part of a read-grant call; a change that lets unread code take this route must stop the
   automatic re-run.

@@ -58,8 +58,11 @@ export type GitHubDecision = {
 
 export const GITHUB_API_HOST = 'api.github.com';
 
-/** Characters a path segment may hold as sent; anything else (`%` escapes included) is not read. */
-const PLAIN_SEGMENT = /^[A-Za-z0-9._~!$&'()*+,;=:@-]+$/;
+/**
+ * Characters a path segment may hold as sent; anything else (`%` escapes and `:` included) is not read, so the
+ * request goes out without the login.
+ */
+const PLAIN_SEGMENT = /^[A-Za-z0-9._~!$&'()*+,;=@-]+$/;
 
 /** Caps how much of a GraphQL document is parsed (graphql-js `maxTokens`). */
 const MAX_GRAPHQL_TOKENS = 20_000;

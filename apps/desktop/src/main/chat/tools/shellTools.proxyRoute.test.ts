@@ -870,15 +870,16 @@ describe.skipIf(process.platform === 'win32')('bash_execute on the GitHub read g
     network.setConnections([{ host: 'api.github.com', decision: 'allowed' }]);
   });
 
-  it.each(['gh pr view 12 --json title --jq .title', 'for n in 1 2; do gh pr view $n; done', 'gh pr view 1 -R o/r'])(
-    'puts a read-only gh call on the read grant: %s',
-    async command => {
-      const decision = await shellApproval('bash_execute', { command }, contextFor());
+  it.each([
+    'gh pr view 12 --json title --jq .title',
+    "gh pr view 12 --json title | jq -r '.title'",
+    'gh pr view 1 -R o/r',
+  ])('puts a read-only gh call on the read grant: %s', async command => {
+    const decision = await shellApproval('bash_execute', { command }, contextFor());
 
-      expect(decision.sandboxRoute).toBe('proxy');
-      expect(decision.githubGrant).toBe('read');
-    }
-  );
+    expect(decision.sandboxRoute).toBe('proxy');
+    expect(decision.githubGrant).toBe('read');
+  });
 
   it.each([
     ['a write', 'gh pr comment 1 --body hi'],
@@ -951,15 +952,10 @@ describe.skipIf(process.platform === 'win32')('bash_execute on the GitHub read g
     expect(result).toContain('planned-run sock=none tok=none');
   });
 
-  it('keeps the failure of a call that also writes here, and says how to run it on the login route', async () => {
-    host.proxied = 'exit 1';
-    network.setRequests([read({ reason: 'out-of-scope', attached: false, status: 404 })]);
+  it('keeps a call that also writes here off the read grant', async () => {
+    const decision = await shellApproval('bash_execute', { command: 'gh pr view 12 > pr.txt' }, contextFor());
 
-    const result = await approveAndRun('gh pr view 12 > pr.txt');
-
-    expect(launches()).toHaveLength(1);
-    expect(result).toContain(READ_GRANT_NOT_RUN_AGAIN_NOTE);
-    expect(reports).toEqual([expect.objectContaining({ fallback: 'login-withheld', fallbackHeld: true })]);
+    expect(decision.githubGrant).toBeUndefined();
   });
 
   it('keeps a failure whose requests all carried the login', async () => {
