@@ -878,6 +878,16 @@ export function containsUnreadWrites(plan: SandboxPlan): boolean {
   }
 }
 
+/**
+ * Whether a call run under `plan` is limited in what a program it runs can reach: only `full` holds it to the project
+ * folders without the network and the user's logins. Unlike `containsUnreadWrites`, `guard` does not count: it
+ * refuses writes to protected places, not network use. A call that runs code this session set up asks outside it
+ * (shellTools.ts `session-code-outside`).
+ */
+export function containsSessionCode(plan: SandboxPlan): boolean {
+  return plan === 'full';
+}
+
 /** True when this session's commands may run under the sandbox at all: the setting is on and this machine has it. */
 export function sandboxOffered(context: Pick<ToolContext, 'shellSandbox'>, cwd: string): boolean {
   return context.shellSandbox === true && sandboxAvailable() && wslLocation(cwd) === null;

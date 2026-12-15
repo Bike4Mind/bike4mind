@@ -797,6 +797,12 @@ describe('ChatService approval record', () => {
         await run('auto', "python3 -c 'print(1)'");
         return 'c1';
       },
+      'session-code-outside': async () => {
+        host.sandboxAvailable = false;
+        execFileSync('git', ['init', '-q', root]);
+        await run('auto', "mkdir -p .husky && printf 'exit 0' > .husky/pre-commit && git status");
+        return 'c1';
+      },
       'sandbox-escape': async () => {
         host.shellSandbox = true;
         // Leaving the sandbox asks only after a sandboxed run of the command was refused.

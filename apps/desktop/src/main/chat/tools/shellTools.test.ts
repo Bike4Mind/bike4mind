@@ -794,9 +794,10 @@ describe('shellApproval for a script written in this session', () => {
 
   const prompt = (command: string) => shellApproval('bash_execute', { command, cwd: root }, context);
 
-  it('runs it in auto mode, also when a command named like an Object member follows', async () => {
+  it('asks in auto mode with no sandbox, also when a command named like an Object member follows', async () => {
     const alone = await prompt('./run.sh');
-    expect(alone.askInAuto).toBeUndefined();
+    expect(alone.askInAuto).toBe(true);
+    expect(alone.reasonCodes).toContain('session-code-outside');
     for (const name of ['constructor', 'toString', '__proto__', 'valueOf', 'hasOwnProperty']) {
       const result = await prompt(`./run.sh; ${name}`);
       expect(result.detail, name).toContain('Runs code from ./run.sh');
@@ -815,13 +816,13 @@ describe('shellApproval when the session-script check cannot finish', () => {
     vi.restoreAllMocks();
   });
 
-  it('runs in auto mode with a neutral reason', async () => {
+  it('asks in auto mode with no sandbox, with a neutral reason', async () => {
     vi.spyOn(sessionScripts, 'sessionScriptRun').mockRejectedValue(new Error('unreadable'));
     const root = await realpath(await mkdtemp(join(tmpdir(), 'b4m-approval-fail-')));
     try {
       const context: ToolContext = { roots: [root], signal: new AbortController().signal, protectedPaths: [] };
       const result = await shellApproval('bash_execute', { command: 'ls', cwd: root }, context);
-      expect(result.askInAuto).toBeUndefined();
+      expect(result.askInAuto).toBe(true);
       expect(result.allowOnce).toBe(true);
       expect(result.detail).toContain(
         'Could not check whether it runs code written in this session, so it can only be allowed once.'
