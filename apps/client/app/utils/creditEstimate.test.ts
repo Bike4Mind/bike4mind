@@ -1,12 +1,17 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import {
   ARTIFACT_EMISSION_PROMPT,
+  buildWorkspaceSurfaces,
   ChatModels,
   CONTEXT_WINDOW_SAFETY_BUFFER_TOKENS,
   getTextModelCost,
   getTextModelCreditsPer1M,
+  getViewSummaryForLLM,
   isModelDeprecated,
+  type NavigableView,
+  registerContributedViews,
   reservationOutputTokens,
+  resetContributedViews,
   tokenEstimateMultiplier,
   type ModelInfo,
   usdToCredits,
@@ -56,7 +61,39 @@ describe('typical answer size', () => {
     expect(TYPICAL_ANSWER_INPUT_TOKENS).toBe(APP_PROMPT_TOKENS + TYPICAL_PROMPT_TOKENS);
   });
 
+  afterEach(() => {
+    resetContributedViews();
+  });
+
   it("covers the server's always-on prompt floor, so the composer never admits a turn the server refuses", () => {
+    // The server registers contributed workspace views at startup; stand in for today's list
+    // (28 views, ~2,900 summary chars) with a padded one at least that large.
+    const surfaces = buildWorkspaceSurfaces([
+      {
+        id: 'lab',
+        label: 'Lab',
+        iconKey: 'lab',
+        requiredEntitlement: null,
+        movable: false,
+        routePrefix: '/lab',
+        sessionHref: '/lab/{sessionId}',
+        hideable: true,
+      },
+    ]);
+    const contributed = Array.from({ length: 28 }, (_, i) => ({
+      id: `lab.view${i}`,
+      section: 'lab',
+      surface: 'lab',
+      label: 'Lab view',
+      description: `A contributed lab view ${i} `.padEnd(80, 'x'),
+      navigationType: 'route',
+      target: `/lab/view${i}`,
+      keywords: [],
+    })) as NavigableView[];
+    const staticSummary = getViewSummaryForLLM({ isAdmin: false }).length;
+    expect(registerContributedViews(contributed, surfaces).registered).toHaveLength(28);
+    expect(getViewSummaryForLLM({ isAdmin: false }).length - staticSummary).toBeGreaterThanOrEqual(2_900);
+
     // Worst case for a non-admin: the longest en-US date line and the on-an-/admin-page nudge.
     const floor = buildAlwaysOnPromptFloor({
       now: new Date('2026-09-30T12:00:00Z'),

@@ -30,11 +30,17 @@ const DATE_CONTEXT_PROMPT = `${DATE_CONTEXT_PREFIX}Wednesday, September 30, 2026
 // admins only) and admin-overridden prompt settings, which the client cannot see.
 const VIEW_CONTEXT_ALLOWANCE_CHARS = 400;
 
+// The navigate_view lines for workspace views that premium overlays contribute at server startup
+// (server-utils navigation/registerContributedViews.ts). The SPA must not import that list, so this
+// is sized to it with headroom: 28 views, ~2,900 chars today.
+const CONTRIBUTED_VIEW_SUMMARY_ALLOWANCE_CHARS = 3_200;
+
 /**
  * The prompt every in-app chat turn carries before the user types a word, sized from the same
  * defaults the server sends (see the taggedContextMessages assembly in ChatCompletionProcess): the
- * always-on system blocks, the navigate_view registry and view context, and the auto-added tool
- * schemas. Must stay in sync with that always-on floor; a new always-on block belongs here too.
+ * always-on system blocks, the navigate_view registry (static and contributed) and view context, and
+ * the auto-added tool schemas. Must stay in sync with that always-on floor; a new always-on block
+ * belongs here too.
  */
 export const APP_PROMPT_TOKENS = Math.ceil(
   ([
@@ -46,7 +52,8 @@ export const APP_PROMPT_TOKENS = Math.ceil(
     REPLY_CHOICES_GUIDANCE,
   ].join('\n\n').length +
     AUTO_ADDED_TOOL_SCHEMA_CHARS +
-    VIEW_CONTEXT_ALLOWANCE_CHARS) /
+    VIEW_CONTEXT_ALLOWANCE_CHARS +
+    CONTRIBUTED_VIEW_SUMMARY_ALLOWANCE_CHARS) /
     CHARS_PER_TOKEN
 );
 

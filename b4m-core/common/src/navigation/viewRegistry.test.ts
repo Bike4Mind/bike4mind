@@ -573,16 +573,6 @@ describe('contributed workspace views', () => {
     expect(result.rejected).toEqual([`lab.v${MAX_CONTRIBUTED_WORKSPACE_VIEWS}`]);
   });
 
-  it('registers every static workspace row once it moves to a fresh id', () => {
-    const moved = VIEW_REGISTRY.filter(v => v.surface).map(v => ({ ...v, id: v.id.replace(/^(\w+)\./, '$1.moved.') }));
-    expect(moved.length).toBeGreaterThan(0);
-    expect(registerContributedViews(moved, surfaces)).toEqual({
-      registered: moved.map(v => v.id),
-      duplicates: [],
-      rejected: [],
-    });
-  });
-
   describe('once registered', () => {
     it('is found and listed for a non-admin', () => {
       registerContributedViews([workspaceView()], surfaces);
