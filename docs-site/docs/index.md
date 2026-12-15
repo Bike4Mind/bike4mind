@@ -28,6 +28,16 @@ New to Bike4Mind? Start here for setup and basic concepts.
 
 **[→ Getting Started Guide](/getting-started)**
 
+### Tutorials
+Short end-to-end tutorials, each building one small working result: question your own files in the web app, call the API from a script, or review a git diff with the CLI.
+
+**[Tutorials](./tutorials/index.md)**
+
+### What's new
+Where to read the release notes for the web app, Desktop and CLI.
+
+**[What's new](./getting-started/whats-new.md)**
+
 ### Self-Hosting
 Run the open core on your own hardware with Docker Compose, or deploy to your own AWS account.
 

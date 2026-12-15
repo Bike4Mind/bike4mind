@@ -113,6 +113,11 @@ const config: Config = {
           position: 'left',
         },
         {
+          to: '/tutorials',
+          label: 'Tutorials',
+          position: 'left',
+        },
+        {
           to: '/features/overview',
           label: 'Features',
           position: 'left',
@@ -159,6 +164,14 @@ const config: Config = {
             {
               label: 'Getting Started',
               to: '/getting-started',
+            },
+            {
+              label: 'Tutorials',
+              to: '/tutorials',
+            },
+            {
+              label: "What's new",
+              to: '/getting-started/whats-new',
             },
             {
               label: 'Features',
