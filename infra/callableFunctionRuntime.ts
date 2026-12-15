@@ -57,7 +57,8 @@ const S3_SERVICE_NAME = $interpolate`com.amazonaws.${aws.getRegionOutput().regio
 
 /**
  * A VPC with no gateway, IPv6, or DNS; two subnets in two zones share one table holding the local route and the
- * function-data endpoint's route, whose policy allows GetObject on that bucket's `data/` objects only.
+ * function-data endpoint's route, whose policy allows GetObject on that bucket's `data/` objects only. The VPC's
+ * default network ACL is managed to admit only VPC traffic and the TCP ephemeral range for S3 replies.
  */
 function dedicatedNetwork(dataBucket: aws.s3.Bucket) {
   const vpc = new aws.ec2.Vpc('CallableFunctionRuntimeVpc', {

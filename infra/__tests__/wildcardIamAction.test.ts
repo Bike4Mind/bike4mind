@@ -12,7 +12,7 @@ import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { infraCorpusFiles, isInfraCorpusFile, stripComments } from './helpers/infraSource';
+import { infraCorpusFiles, stripComments } from './helpers/infraSource';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 
@@ -305,17 +305,6 @@ describe('scanSource', () => {
   it('does not resolve a name through a non-exported binding in another corpus file', () => {
     const source = 'function grant(list) { return { actions: list, resources: [] }; }';
     expect(flagged(source, ["const list = ['s3:GetObject'];"])).toEqual([1]);
-  });
-
-  it.each([
-    ['sst.ts', true],
-    [path.join('premium-generated', 'x.mts'), true],
-    ['x.cjs', true],
-    ['x.js', true],
-    ['x.json', false],
-    [path.join('__tests__', 'x.ts'), false],
-  ])('treats infra/%s as corpus: %s', (rel, expected) => {
-    expect(isInfraCorpusFile(rel)).toBe(expected);
   });
 
   it('reads `/` after a postfix increment as division, not a regex that flips string parity', () => {

@@ -27,10 +27,10 @@ const BINDING = /\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*(?::[^=]*)?=\s*$/;
 const WORLD = /^(['"`])\s*(0\.0\.0\.0\/0|::\/0)\s*\1$/;
 const LITERAL = /^(['"`])([^'"`]*)\1$/;
 
-/** VPCs this guard does not require a managed NACL on; their ACLs are still scanned. */
-const EXEMPT_VPCS: Record<string, string> = {
+/** VPCs exempt from the managed-NACL rule, each with the gate it must stay behind; their ACLs are still scanned. */
+const EXEMPT_VPCS: Record<string, RegExp> = {
   // Self-host only: provisioned when VPC_ID is unset, and the hosted environments set it (see infra/vpc.ts).
-  [path.join('infra', 'vpc.ts')]: 'self-host VPC',
+  [path.join('infra', 'vpc.ts')]: /\bvpcId\s*\?\s*undefined\s*:\s*new\s+sst\.aws\.Vpc\s*\(/g,
 };
 
 const lineOf = (source: string, index: number) => source.slice(0, index).split('\n').length;
@@ -130,10 +130,12 @@ describe('infra VPCs manage their default NACL and no NACL admits world all-port
     expect(count(DEFAULT_ACL)).toBeGreaterThanOrEqual(1);
   });
 
-  it.each(Object.keys(EXEMPT_VPCS))('still finds exactly one sst.aws.Vpc in exempt %s', file => {
+  it.each(Object.keys(EXEMPT_VPCS))('still finds exactly one sst.aws.Vpc in exempt %s, behind its gate', file => {
     const source = sources[files.indexOf(file)];
     expect(source, `${file} is no longer in the corpus; drop its exemption`).toBeDefined();
     expect([...source.matchAll(/\bnew\s+sst\.aws\.Vpc\s*\(/g)]).toHaveLength(1);
+    const gated = [...source.matchAll(EXEMPT_VPCS[file])];
+    expect(gated, `${file} no longer gates its VPC; drop its exemption`).toHaveLength(1);
   });
 });
 
@@ -146,11 +148,13 @@ describe('scanSource (vpcNetworkAcl)', () => {
     ["const vpc = new aws.ec2.Vpc('V', { cidrBlock: '10.0.0.0/16' });"],
     ["new aws.ec2.Vpc('V', { cidrBlock: '10.0.0.0/16' });"],
     ["const vpc = new sst.aws.Vpc('V', { az: 2 });"],
+    ["const vpc = new sst.aws.Vpc.v1('V', { az: 2 });"],
     [
       "const vpc = new sst.aws.Vpc('V', {});\nnew aws.ec2.DefaultNetworkAcl('A', { defaultNetworkAclId: vpc.defaultNetworkAclId });",
     ],
     [acl(`[${allow("protocol: '-1', fromPort: 0, toPort: 0, cidrBlock: '0.0.0.0/0'")}]`)],
     [acl(`[${allow("protocol: 'all', fromPort: 0, toPort: 0, cidrBlock: '0.0.0.0/0'")}]`)],
+    [acl(`[${allow("protocol: -1, fromPort: 0, toPort: 0, cidrBlock: '0.0.0.0/0'")}]`)],
     [acl(`[${allow("protocol: 'tcp', fromPort: 0, toPort: 65535, cidrBlock: '0.0.0.0/0'")}]`)],
     [acl(`[${allow("protocol: '6', fromPort: 1, toPort: 65535, cidrBlock: '0.0.0.0/0'")}]`)],
     [acl(`[${allow("protocol: '-1', fromPort: 0, toPort: 0, ipv6CidrBlock: '::/0'")}]`)],

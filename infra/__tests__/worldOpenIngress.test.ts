@@ -320,6 +320,7 @@ describe('scanSource', () => {
     ['sst.ts', true],
     [path.join('premium-generated', 'x.mts'), true],
     ['x.cjs', true],
+    ['x.js', true],
     ['x.json', false],
     [path.join('__tests__', 'x.ts'), false],
   ])('treats infra/%s as corpus: %s', (rel, expected) => {
