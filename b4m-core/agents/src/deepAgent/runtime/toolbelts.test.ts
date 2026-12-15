@@ -102,6 +102,15 @@ describe('registerToolbeltAdditions', () => {
     expect(mod.resolveToolbeltProfile('no-such-role')).toBe(mod.TOOLBELT_PROFILES[DEFAULT_TOOLBELT_ROLE]);
   });
 
+  it('gives an unknown role the default role additions through the fallback', () => {
+    mod.registerToolbeltAdditions([{ role: DEFAULT_TOOLBELT_ROLE, toolNames: ['extra_tool'] }]);
+
+    expect(mod.resolveToolbeltProfile('no-such-role')).toEqual({
+      ...mod.TOOLBELT_PROFILES[DEFAULT_TOOLBELT_ROLE],
+      enabledToolNames: [...mod.TOOLBELT_PROFILES[DEFAULT_TOOLBELT_ROLE].enabledToolNames, 'extra_tool'],
+    });
+  });
+
   it('counts malformed additions as invalid without applying them', () => {
     const result = mod.registerToolbeltAdditions([
       null as never,

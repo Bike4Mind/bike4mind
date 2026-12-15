@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import type { Logger } from '@bike4mind/observability';
 import type { AgentResult } from '../../types';
 import type { Charter, DriveVector } from '../schemas';
-import { agentResultToActResult, applyAgentToolPolicy, createReActRunAct } from './reactAct';
+import { agentResultToActResult, applyAgentToolPolicy, createReActRunAct, type LinkedAgentContext } from './reactAct';
 import type { ActContext } from './types';
 import {
   resolveToolbeltProfile,
@@ -321,6 +321,30 @@ describe('createReActRunAct sandbox wiring', () => {
       ctx.charter.identity.ownerUserId,
       expect.any(Array)
     );
+  });
+
+  it('applies the linked agent policy and the orphaned-link fail-closed to an added name', async () => {
+    registerToolbelts([{ ...TOOLBELT_PROFILES[DEFAULT_TOOLBELT_ROLE], role: 'additions-policy-role' }]);
+    registerToolbeltAdditions([{ role: 'additions-policy-role', toolNames: ['extra_tool'] }]);
+    const toolNamesFor = async (linked: LinkedAgentContext | null) => {
+      const ctx = actContext();
+      ctx.charter.identity.role = 'additions-policy-role';
+      ctx.charter.identity.linkedAgentId = 'linked-agent';
+      const buildTools = vi.fn(async (_names: string[]) => []);
+      await createReActRunAct({
+        llm: {} as never,
+        model: 'global.anthropic.claude-sonnet-4-6',
+        logger: logger as unknown as Logger,
+        buildTools,
+        loadLinkedAgent: async () => linked,
+      })(ctx);
+      return buildTools.mock.calls[0][0];
+    };
+
+    expect(await toolNamesFor({ deniedTools: ['web_search'] })).toContain('extra_tool');
+    expect(await toolNamesFor({ deniedTools: ['extra_tool'] })).not.toContain('extra_tool');
+    expect(await toolNamesFor({ allowedTools: ['web_search'] })).toEqual(['web_search']);
+    expect(await toolNamesFor(null)).toEqual([]);
   });
 
   it('runs guest code in an isolated-vm isolate, never a shared-realm backend', async () => {

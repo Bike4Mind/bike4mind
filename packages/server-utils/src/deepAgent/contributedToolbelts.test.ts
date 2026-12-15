@@ -1,5 +1,10 @@
 import { describe, it, expect, vi } from 'vitest';
-import { resolveToolbeltProfile, DEFAULT_TOOLBELT_ROLE, type ToolbeltProfile } from '@bike4mind/agents';
+import {
+  resolveToolbeltProfile,
+  DEFAULT_TOOLBELT_ROLE,
+  TOOLBELT_PROFILES,
+  type ToolbeltProfile,
+} from '@bike4mind/agents';
 
 const fixture = vi.hoisted(() => (role: string): ToolbeltProfile => ({
   role,
@@ -42,13 +47,15 @@ describe('contributed toolbelts', () => {
         null as never,
         { toolbelts: [fixture(''), { ...fixture('no-tools'), enabledToolNames: undefined as never }] },
         { toolbelts: 'not-a-list' as never },
+        { toolbelts: fixture('single-object-role') as never },
       ],
       logger
     );
 
     expect(logger.warn).toHaveBeenCalledTimes(1);
-    expect(logger.warn).toHaveBeenCalledWith('Dropped malformed contributed toolbelts', { count: 3 });
+    expect(logger.warn).toHaveBeenCalledWith('Dropped malformed contributed toolbelts', { count: 4 });
     expect(resolveToolbeltProfile('no-tools').role).toBe(DEFAULT_TOOLBELT_ROLE);
+    expect(resolveToolbeltProfile('single-object-role').role).toBe(DEFAULT_TOOLBELT_ROLE);
   });
 
   it('applies an addition that targets a role contributed in the same batch', () => {
@@ -61,6 +68,7 @@ describe('contributed toolbelts', () => {
       [
         { toolbeltAdditions: [{ role: 'no-such-role', toolNames: ['web_fetch'] }] },
         { toolbeltAdditions: [null as never, { role: 'fixture-role', toolNames: [] }] },
+        { toolbeltAdditions: { role: 'fixture-role', toolNames: ['single_object'] } as never },
       ],
       logger
     );
@@ -69,9 +77,10 @@ describe('contributed toolbelts', () => {
     expect(logger.warn).toHaveBeenCalledWith('Dropped toolbelt additions for unknown roles', {
       roles: ['no-such-role'],
     });
-    expect(logger.warn).toHaveBeenCalledWith('Dropped malformed toolbelt additions', { count: 2 });
+    expect(logger.warn).toHaveBeenCalledWith('Dropped malformed toolbelt additions', { count: 3 });
+    expect(resolveToolbeltProfile('fixture-role').enabledToolNames).not.toContain('single_object');
     expect(resolveToolbeltProfile('no-such-role').enabledToolNames).toEqual(
-      resolveToolbeltProfile(DEFAULT_TOOLBELT_ROLE).enabledToolNames
+      TOOLBELT_PROFILES[DEFAULT_TOOLBELT_ROLE].enabledToolNames
     );
   });
 });

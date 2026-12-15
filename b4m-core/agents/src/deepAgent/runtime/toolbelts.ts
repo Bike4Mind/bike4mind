@@ -152,7 +152,9 @@ function baseToolbelt(role: string): ToolbeltProfile | undefined {
 /**
  * Append tool names to existing roles (built-in or already contributed). Additions only widen a
  * role's list; names already present are skipped, so re-registering is a no-op. Additions for an
- * unknown role and malformed entries are dropped and returned for the host to log.
+ * unknown role and malformed entries are dropped and returned for the host to log. Names are not
+ * vetted here (same trust as registerToolbelts); the linked agent policy and the materializer
+ * still filter them. An addition to the default role also reaches every role that falls back to it.
  */
 export function registerToolbeltAdditions(additions: readonly ToolbeltAddition[]): {
   unknownRoles: string[];
