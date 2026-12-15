@@ -27,6 +27,7 @@ const fakeSandbox = vi.hoisted(() => ({ available: false }));
 vi.mock('./tools/sandbox', async importOriginal => ({
   ...(await importOriginal<typeof import('./tools/sandbox')>()),
   sandboxAvailable: () => fakeSandbox.available,
+  protectedPlacesCreatable: () => false,
 }));
 
 vi.mock('../git/hostGitArgs', async importOriginal =>

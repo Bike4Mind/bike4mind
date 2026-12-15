@@ -19,6 +19,7 @@ export * from './organizationSharingPolicy';
 export * from './validation';
 export * from './apikey';
 export * from './agentQuest';
+export * from './questLiveness';
 export * from './briefcasePromptResolution';
 export * from './models';
 export * from './offPeakPricing';
@@ -133,6 +134,7 @@ export * from './mcp/pendingAction';
 
 // Artifact system exports (schemas and helpers only, types are already exported via './types')
 export * from './schemas/artifacts';
+export * from './schemas/artifactList';
 export * from './schemas/publishedArtifact';
 export * from './schemas/embedKey';
 export * from './schemas/annotation';

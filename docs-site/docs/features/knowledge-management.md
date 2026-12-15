@@ -568,14 +568,6 @@ lists your teammates.
   effect once the platform enables read-time grant enforcement; until then they are recorded but do
   not yet open the lake. Tag/entitlement/org access appears under Access channels, not as grants.
 
-## Coming Soon
-
-- **OCR Enhancement** - Better text extraction
-- **Audio/Video** - Transcription support
-- **Real-time Sync** - Live document updates
-- **Advanced Analytics** - Usage insights
-- **Team Libraries** - Shared knowledge bases
-
 ---
 
 ## Related Features

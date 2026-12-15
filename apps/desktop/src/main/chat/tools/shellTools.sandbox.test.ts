@@ -30,6 +30,7 @@ const host = vi.hoisted(() => ({ sandboxAvailable: true, scanFails: false }));
 vi.mock('./sandbox', async importOriginal => ({
   ...(await importOriginal<typeof import('./sandbox')>()),
   sandboxAvailable: () => host.sandboxAvailable,
+  protectedPlacesCreatable: () => false,
 }));
 vi.mock('./shellScan', async importOriginal => {
   const actual = await importOriginal<typeof import('./shellScan')>();

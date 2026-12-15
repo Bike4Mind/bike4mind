@@ -1,6 +1,7 @@
 ---
 sidebar_position: 3
 title: "AI Agent Architecture"
+description: "Architecture of the Bike4Mind AI agent system: multi-LLM integration, queue-based processing and MCP tool integration."
 content_type: [architecture, conceptual]
 feature_status: beta
 audience: [developers, architects]

@@ -65,8 +65,8 @@ aws sso login --profile your-profile-name
 
 **Fix:**
 ```bash
-nvm install 20
-nvm use 20
+nvm install 24
+nvm use 24
 ```
 
 ---

@@ -1,11 +1,16 @@
 import { DATA_LAKES, ForbiddenError, isFullAdmin, normalizeEntitlementKey } from '@bike4mind/common';
 import { dataLakeRepository } from '@bike4mind/database';
-import { entitlementsForTags, normalizeTag } from '@bike4mind/server-utils/lib/entitlements/registry';
+import {
+  applyImpliedEntitlements,
+  entitlementsForTags,
+  normalizeTag,
+} from '@bike4mind/server-utils/lib/entitlements/registry';
 
 /**
  * The tags that would satisfy a data lake gate: equal to some lake's requiredUserTag, or granting
- * (through entitlementsForTags) a key equal to its requiredEntitlement. Covers stored and registry
- * lakes. Compared trimmed and case-folded, wider than the gates themselves match.
+ * (through entitlementsForTags plus the implied-entitlement rows getUserEntitlements applies) a key
+ * equal to its requiredEntitlement. Covers stored and registry lakes. Compared trimmed and case-folded,
+ * wider than the gates themselves match.
  */
 export async function lakeGateTagsIn(tags: readonly string[]): Promise<string[]> {
   if (tags.length === 0) return [];
@@ -24,7 +29,7 @@ export async function lakeGateTagsIn(tags: readonly string[]): Promise<string[]>
   return tags.filter(
     tag =>
       gateTags.has(normalizeTag(tag)) ||
-      [...entitlementsForTags([tag])].some(key => gateKeys.has(normalizeEntitlementKey(key)))
+      applyImpliedEntitlements(entitlementsForTags([tag])).some(key => gateKeys.has(normalizeEntitlementKey(key)))
   );
 }
 

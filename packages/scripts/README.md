@@ -2,7 +2,7 @@
 
 ## Prerequisites
 
-- Node.js v20 or later
+- Node.js 24 or later
 - MongoDB running locally with replica set
 - pnpm installed (`npm install -g pnpm`)
 

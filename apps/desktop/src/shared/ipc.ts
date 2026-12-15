@@ -291,7 +291,7 @@ export const IPC_CHANNELS = {
   /** The Settings cap on automatic turn extensions; main validates it, see @shared/turnExtensionSetting. */
   chatGetTurnExtensions: 'chat:get-turn-extensions',
   chatSetTurnExtensions: 'chat:set-turn-extensions',
-  /** Runs agent shell commands in the macOS sandbox; see main/chat/ShellSandboxPreference. */
+  /** Runs agent shell commands in the sandbox; see main/chat/ShellSandboxPreference. */
   chatGetShellSandbox: 'chat:get-shell-sandbox',
   chatSetShellSandbox: 'chat:set-shell-sandbox',
   /** Host allowlist for network inside the sandbox; see main/chat/SandboxNetworkStore. */
@@ -1079,7 +1079,7 @@ export interface DesktopApi {
     getTurnExtensions(): Promise<number>;
     /** Answers with what was saved: anything out of range lands as the default. */
     setTurnExtensions(extensions: number): Promise<number>;
-    /** Whether shell commands run in the macOS sandbox, and whether this machine has it. */
+    /** Whether shell commands run in the sandbox, and whether this machine has it. */
     getShellSandbox(): Promise<ShellSandboxSetting>;
     /** Answers with what was saved. */
     /** `null` clears the choice, so the sandbox follows the approval mode again. */

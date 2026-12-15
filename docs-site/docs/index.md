@@ -6,11 +6,11 @@ sidebar_position: 0
 slug: /
 ---
 
-# Welcome to Bike4Mind Documentation 🚀
+# Welcome to Bike4Mind Documentation
 
 **Your bicycle for the mind in the age of AI.** Bike4Mind is an open-core AI knowledge platform - a multi-model workspace where notebooks, autonomous agents, and a RAG knowledge engine work together to augment any cognitive task.
 
-## 🎯 What is Bike4Mind?
+## What is Bike4Mind?
 
 - **🤖 Multi-LLM by design** - swap freely between Anthropic, OpenAI, Google Gemini, xAI, and local models via Ollama, plus image models
 - **🧠 Intelligent Agents** - autonomous ReAct-style agents for complex workflows
@@ -21,19 +21,19 @@ slug: /
 
 Try the hosted service at [app.bike4mind.com](https://app.bike4mind.com), or run the open core yourself - see [Self-Hosting](/self-host).
 
-## 📖 Documentation Sections
+## Documentation Sections
 
-### 🚀 Getting Started
+### Getting Started
 New to Bike4Mind? Start here for setup and basic concepts.
 
 **[→ Getting Started Guide](/getting-started)**
 
-### 🏠 Self-Hosting
+### Self-Hosting
 Run the open core on your own hardware with Docker Compose, or deploy to your own AWS account.
 
 **[→ Self-Host Quickstart](/self-host)** · **[→ AWS Deployment Guide](/deployment)**
 
-### ✨ Features
+### Features
 Notebooks, Quest Master, knowledge management, artifacts, integrations, and more.
 
 **[→ Explore the Features](/features/overview)**
@@ -43,22 +43,22 @@ Bike4Mind Desktop: chat with AI, run coding agents, and generate images and vide
 
 **[Download Bike4Mind Desktop](https://github.com/Bike4Mind/desktop-releases/releases/latest)** | **[Desktop guide](./desktop/index.md)**
 
-### 🤖 AI Agents
+### AI Agents
 Build and run autonomous agents against your tools and knowledge.
 
 **[→ Agents Guide](/agents)**
 
-### 📡 API Documentation
+### API Documentation
 REST API reference, authentication, and integration examples.
 
 **[→ API Reference](/api)**
 
-### 💻 CLI
+### CLI
 Use Bike4Mind from your terminal, including sandboxed code execution and MCP integrations.
 
 **[→ CLI Documentation](/cli)**
 
-## 🧭 Quick Start Paths
+## Quick Start Paths
 
 1. **[Self-host the stack](/self-host)** - bring it up locally with Docker Compose
 2. **[Create your first agent](/agents/quick-start)** - build an AI agent in minutes

@@ -1,5 +1,17 @@
 # @bike4mind/common
 
+## 35.6.1
+
+### Patch Changes
+
+- [#10355](https://github.com/Bike4Mind/bike4mind/pull/10355) [`f1648d3`](https://github.com/Bike4Mind/bike4mind/commit/f1648d337f853b511286573d2b228b413a70b9ce) Thanks [@biletskiy6](https://github.com/biletskiy6)! - keep another in-flight turn out of a turn's history
+
+## 35.6.0
+
+### Minor Changes
+
+- [#10362](https://github.com/Bike4Mind/bike4mind/pull/10362) [`be6ce61`](https://github.com/Bike4Mind/bike4mind/commit/be6ce61e58f8decf4aca6f9df206aa5850482ed4) Thanks [@onoya](https://github.com/onoya)! - return live status, filters and database paging from the artifact list
+
 ## 35.5.0
 
 ### Minor Changes

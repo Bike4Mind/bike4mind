@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { NIX_DAEMON_SOCKETS, nixDaemonAccess, type NixDaemonAccess } from './nixTrust';
-import { buildProfile, sandboxAvailable, sandboxCommand } from './sandbox';
+import { buildProfile, seatbeltAvailable, sandboxCommand } from './sandbox';
 
 vi.mock('./nixTrust', async importOriginal => ({
   ...(await importOriginal<typeof import('./nixTrust')>()),
@@ -53,7 +53,7 @@ describe('the profile for a trusted user, or when Nix cannot be checked', () => 
   });
 });
 
-describe.skipIf(!sandboxAvailable())('the profile sandboxCommand writes', () => {
+describe.skipIf(!seatbeltAvailable())('the profile sandboxCommand writes', () => {
   beforeEach(() => {
     vi.mocked(nixDaemonAccess).mockClear();
   });
@@ -103,7 +103,7 @@ describe.skipIf(!sandboxAvailable())('the profile sandboxCommand writes', () => 
   });
 });
 
-describe.skipIf(!sandboxAvailable())('under sandbox-exec', () => {
+describe.skipIf(!seatbeltAvailable())('under sandbox-exec', () => {
   let folder: string;
   let granted: Server;
   let refused: Server;

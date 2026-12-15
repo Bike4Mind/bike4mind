@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { isAxiosError } from 'axios';
 import { Alert, Box, Button, Chip, CircularProgress, Stack, Tab, TabList, TabPanel, Tabs, Typography } from '@mui/joy';
 import ChatBubbleOutlineIcon from '@mui/icons-material/ChatBubbleOutline';
@@ -13,6 +13,8 @@ import { isBuiltInLake, lakeVisibilityLabel } from '@client/app/components/datal
 import DataLakeViewer from '../DataLakeViewer';
 import { DataLakeProposalsPanel } from '../DataLakeProposalsPanel';
 import LakeDigestMenu from './LakeDigestMenu';
+import LakeDigestConfirm, { LakeDigestLinkClear } from './LakeDigestConfirm';
+import { skipDiscoveryThisLoad } from '@client/lib/gears/discovery';
 import { toEditableLake } from './toEditableLake';
 import { STATUS_LABEL } from '../LakeConfigHistorySection';
 import { LAKE_PAGE_TAB_LABELS, type LakePageTab, type LakeSettingsSheetTab } from './lakePageSearch';
@@ -39,6 +41,8 @@ export default function LakePage({
   onTabChange,
   settings,
   onSettingsClose,
+  digest,
+  onDigestHandled,
 }: {
   lakeId: string;
   tab?: LakePageTab;
@@ -47,6 +51,10 @@ export default function LakePage({
   settings?: LakeSettingsSheetTab;
   /** Clears the deep link when the sheet closes. */
   onSettingsClose?: () => void;
+  /** `on` is the deep link from the digest unsubscribe page: ask, then subscribe. */
+  digest?: 'on';
+  /** Clears the `digest` deep link once it has been acted on or ruled out. */
+  onDigestHandled?: () => void;
 }) {
   const {
     isLoading: settingsLoading,
@@ -60,6 +68,11 @@ export default function LakePage({
     'EnableLakeFollow',
     'EnableLakeDigest',
   ]);
+
+  useEffect(() => {
+    // The digest prompt gets neither the gears promo nor What's New stacked after it this load.
+    if (digest === 'on') skipDiscoveryThisLoad();
+  }, [digest]);
 
   const lakeQuery = useGetDataLake(lakeId, lakesEnabled);
   const lake = lakeQuery.data;
@@ -183,6 +196,14 @@ export default function LakePage({
           )}
         </Stack>
       </Box>
+
+      {digest === 'on' &&
+        onDigestHandled &&
+        (showDigest ? (
+          <LakeDigestConfirm lakeId={lake.id} lakeName={lake.name} onDone={onDigestHandled} />
+        ) : (
+          <LakeDigestLinkClear onDone={onDigestHandled} />
+        ))}
 
       {canManage && <LakeResearchRunningBanner runs={research.researchRuns.data} />}
 

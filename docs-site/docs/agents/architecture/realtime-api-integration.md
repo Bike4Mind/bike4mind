@@ -6,11 +6,11 @@ sidebar_position: 3
 
 # Real-time API Integration Architecture
 
-## 🎯 Overview
+## Overview
 
 OpenAI's real-time API represents a paradigm shift - it's a **unified bidirectional audio/text API** that replaces the need for separate Whisper (STT) and TTS calls. This document outlines how to integrate it into Bike4Mind's existing infrastructure.
 
-## 🔄 What Makes Real-time API Different
+## What Makes Real-time API Different
 
 ### Traditional Flow (Current)
 ```mermaid
@@ -31,9 +31,9 @@ graph LR
     C <--> D[Audio/Text Response]
 ```
 
-## 🏗️ Integration Architecture
+## Integration Architecture
 
-### 1. Model Infrastructure Updates ✅
+### 1. Model Infrastructure Updates
 
 ```typescript
 // Already added to models.ts:
@@ -88,7 +88,7 @@ export class VoiceAgentFeature implements ChatCompletionFeature {
 }
 ```
 
-## 🔗 Two-Layer WebSocket Architecture
+## Two-Layer WebSocket Architecture
 
 ### Why Two WebSocket Connections?
 
@@ -233,7 +233,7 @@ export const voiceSessionStart = async (event) => {
 };
 ```
 
-## 📡 Real-time Session Management
+## Real-time Session Management
 
 ### Session Configuration
 ```typescript
@@ -273,7 +273,7 @@ interface RealtimeSessionConfig {
 'response.function_call'  // Tool use
 ```
 
-## 🔌 Integration Points
+## Integration Points
 
 ### 1. Model Selection Logic
 ```typescript
@@ -308,7 +308,7 @@ const realtimeConfig = {
 };
 ```
 
-## 💰 Pricing Considerations
+## Pricing Considerations
 
 Real-time API pricing is **usage-based**:
 - **Audio Input**: $0.06/minute
@@ -322,7 +322,7 @@ This is significantly more expensive than separate Whisper + Chat + TTS, but pro
 - Better conversation flow
 - Unified context
 
-## 🚀 Implementation Phases
+## Implementation Phases
 
 ### Phase 1: Basic Integration
 1. Add models to registry ✅
@@ -342,7 +342,7 @@ This is significantly more expensive than separate Whisper + Chat + TTS, but pro
 3. Emotion detection
 4. Background audio handling
 
-## 🔧 Code Example
+## Code Example
 
 ```typescript
 // Example usage in a voice agent
@@ -368,7 +368,7 @@ const voiceAgent = new VoiceAgent({
 await voiceAgent.startConversation();
 ```
 
-## 🎯 Key Benefits
+## Key Benefits
 
 1. **Unified Pipeline**: No more juggling Whisper → GPT → TTS
 2. **Lower Latency**: ~320ms vs 1-2s for traditional pipeline
@@ -376,7 +376,7 @@ await voiceAgent.startConversation();
 4. **Consistent Context**: Audio and text share the same context
 5. **Native Voice**: Purpose-built for voice, not text-adapted
 
-## ⚠️ Current Limitations
+## Current Limitations
 
 1. No vision support (yet)
 2. Limited to specific models
@@ -384,7 +384,7 @@ await voiceAgent.startConversation();
 4. WebSocket complexity
 5. No audio file inputs (streaming only)
 
-## 🔮 Future Enhancements
+## Future Enhancements
 
 1. **Vision Support**: When OpenAI adds it
 2. **Custom Voices**: Voice cloning API

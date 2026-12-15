@@ -1,6 +1,6 @@
 # =====================================================================
 # .env.selfhost additions / changes for PUBLIC exposure via the bundled
-# Caddy proxy (PATH B in SELF_HOST.md).
+# Caddy proxy (https://docs.bike4mind.com/self-host/security#path-b-public-domain-with-the-bundled-caddy-proxy).
 #
 # Keep comments on their own lines.
 # =====================================================================

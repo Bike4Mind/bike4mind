@@ -376,6 +376,20 @@ describe('UserApiKeysTab - callback signing secret', () => {
     expect(screen.getByDisplayValue('whsec_fresh123')).toBeInTheDocument();
   });
 
+  it('lets the key created dialog scroll so its actions stay reachable on a short window', () => {
+    h.createResult = { key: 'b4m_live_newkey123', callbackSigningSecret: 'whsec_fresh123' };
+    h.keys = [activeKey];
+    renderTab();
+
+    fireEvent.click(screen.getByText('Create API Key'));
+    fireEvent.change(screen.getByTestId('api-key-name-input').querySelector('input')!, {
+      target: { value: 'New key' },
+    });
+    fireEvent.click(screen.getByTestId('api-key-create-btn'));
+
+    expect(screen.getByTestId('api-key-created-dialog')).toHaveStyle({ overflowY: 'auto' });
+  });
+
   it('shows a test snippet for an endpoint the new key can call, at this origin, without repeating the key', () => {
     h.createResult = { key: 'b4m_live_newkey123', scopes: [ApiKeyScope.READ_FILES, ApiKeyScope.ME_READ] };
     h.keys = [activeKey];
@@ -444,6 +458,15 @@ describe('UserApiKeysTab - callback signing secret', () => {
 
     fireEvent.click(screen.getByTestId('project-api-keys-signing-secret-visibility-btn'));
     expect(screen.getByDisplayValue('whsec_rotated999')).toBeInTheDocument();
+  });
+
+  it('lets the signing secret dialog scroll so its Done button stays reachable on a short window', () => {
+    h.keys = [activeKey];
+    renderTab();
+
+    fireEvent.click(screen.getByTestId('api-key-signing-secret-action-key-1'));
+
+    expect(screen.getByTestId('api-key-signing-secret-dialog')).toHaveStyle({ overflowY: 'auto' });
   });
 
   it('requires confirmation before rotating an existing signing secret', () => {

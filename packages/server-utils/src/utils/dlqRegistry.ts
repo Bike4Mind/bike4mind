@@ -495,17 +495,6 @@ const DLQ_REGISTRY = [
     describe: entityAt('Agent execution', 'childExecutionId', 'executionId'),
   },
   {
-    label: 'optihashi-run-completion',
-    displayName: 'OptiHashi Run Completion',
-    application: 'OptiHashiIntegration',
-    sourceQueue: 'optihashiRunCompletionQueue',
-    description: 'Processes queued OptiHashi Run Completion messages.',
-    replay: 'unsafe',
-    replayNote: 'Handled by a premium module; confirm with the owner before replaying.',
-    owner: 'Premium integrations',
-    describe: entityAt('Run', 'runId'),
-  },
-  {
     label: 'bob-run',
     displayName: 'Bob Panel Run',
     application: 'BobIntegration',

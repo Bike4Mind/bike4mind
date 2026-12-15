@@ -93,6 +93,22 @@ describe('useCloseTemporaryChat', () => {
     expect(fetchSpy).not.toHaveBeenCalled();
   });
 
+  // Same, but the leftover is a temporary chat: only the route-match check keeps it from being recorded.
+  it('does not record a stale temporary session as the open chat', () => {
+    h.pathname = '/notebooks/s0';
+    h.currentSession = { id: 's0' };
+    const { rerender } = render(ui());
+
+    open(rerender, '/notebooks/t2', { id: 'stale-temp', retentionMode: 'temporary' });
+    open(rerender, '/notebooks/s3', { id: 's3' });
+    expect(fetchSpy).not.toHaveBeenCalled();
+
+    act(() => {
+      window.dispatchEvent(new Event('pagehide'));
+    });
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
   it('never deletes the optimistic id when the first send swaps in the real one', () => {
     const optimistic: FakeSession = { id: 'optimistic-session-1', retentionMode: 'temporary' };
     h.pathname = '/notebooks/optimistic-session-1';

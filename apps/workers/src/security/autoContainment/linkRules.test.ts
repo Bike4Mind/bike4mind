@@ -67,9 +67,17 @@ describe('evaluateLinkRules', () => {
       });
     });
 
-    it('does not fire without spend since signup, or with the device unknown', () => {
-      expect(deciding(quiet({ bannedSameDevice: 3, creditsSpent: 0 }))).toBeNull();
+    it('holds the signup grant of an account with no spend yet on a banned account device', () => {
+      expect(deciding(quiet({ bannedSameDevice: 3, creditsSpent: 0 }))).toEqual({
+        rule: 'bannedSameDevice',
+        tier: 'holdGrant',
+        why: 'same device as 3 banned account(s), no spend yet',
+      });
+    });
+
+    it('does not fire with the device unknown or unlinked', () => {
       expect(deciding(quiet({ bannedSameDevice: null, creditsSpent: 5 }))).toBeNull();
+      expect(deciding(quiet({ bannedSameDevice: 0, creditsSpent: 5 }))).toBeNull();
     });
   });
 
@@ -104,10 +112,14 @@ describe('evaluateLinkRules', () => {
     });
     // Unspent: both are holdGrant, so precedence order decides.
     expect(deciding({ ...all, creditsSpent: 0 })).toMatchObject({
+      rule: 'bannedSameDevice',
+      tier: 'holdGrant',
+    });
+    expect(deciding({ ...all, creditsSpent: 0, bannedSameDevice: 0 })).toMatchObject({
       rule: 'sharedOwnedDomain',
       tier: 'holdGrant',
     });
-    expect(deciding({ ...all, creditsSpent: 0, ownedDomainCluster: null })).toMatchObject({
+    expect(deciding({ ...all, creditsSpent: 0, bannedSameDevice: 0, ownedDomainCluster: null })).toMatchObject({
       rule: 'heldSignupDomain',
     });
   });

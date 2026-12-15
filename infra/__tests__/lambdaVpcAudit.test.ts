@@ -112,7 +112,7 @@ describe('docs/architecture/lambda-vpc-audit.md', () => {
   // prose; they are still held to the VPC by the pinned list above.
   it('lists every traceable handler with its current attachment', () => {
     const traceable = [...handlers].filter(([handler]) => !handler.includes('/premium-generated/'));
-    expect(traceable.length).toBe(handlers.size - 4);
+    expect(traceable.length).toBe(handlers.size - 3);
     expect([...rows].sort()).toEqual(traceable.sort());
   });
 });

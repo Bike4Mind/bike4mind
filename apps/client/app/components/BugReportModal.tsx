@@ -150,86 +150,105 @@ const BugReportModal: React.FC<BugReportModalProps> = ({
           <Typography level="h1">Submit Bug & Feedback Report</Typography>
         </Stack>
         <Typography level="h4">Bad AI output?, broken feature, UI issue, or maybe good feedback?</Typography>
-        <Stack direction="row" justifyContent="start" spacing={5}>
-          <Tooltip title="Good AI output">
-            <ThumbUpIcon
-              data-testid="bug-report-modal-thumbs-up"
-              sx={getIconStyle(FeedbackType.THUMBS_UP)}
-              onClick={() => handleFeedbackTypeChange(FeedbackType.THUMBS_UP)}
-            />
-          </Tooltip>
-          <Tooltip title="Bad AI output">
-            <ThumbDownIcon
-              data-testid="bug-report-modal-thumbs-down"
-              sx={getIconStyle(FeedbackType.THUMBS_DOWN)}
-              onClick={() => handleFeedbackTypeChange(FeedbackType.THUMBS_DOWN)}
-            />
-          </Tooltip>
-          <Tooltip title="Bug">
-            <BugReportIcon
-              data-testid="bug-report-modal-bug"
-              sx={getIconStyle(FeedbackType.BUG)}
-              onClick={() => handleFeedbackTypeChange(FeedbackType.BUG)}
-            />
-          </Tooltip>
-          <Tooltip title="Feedback">
-            <FeedbackIcon
-              data-testid="bug-report-modal-feedback"
-              sx={getIconStyle(FeedbackType.FEEDBACK)}
-              onClick={() => handleFeedbackTypeChange(FeedbackType.FEEDBACK)}
-            />
-          </Tooltip>
-        </Stack>
-        {isBug && (
-          <Stack
-            role="radiogroup"
-            aria-label="What went wrong?"
-            direction="row"
-            flexWrap="wrap"
-            useFlexGap
-            gap={1}
-            sx={{ mt: 2 }}
-            data-testid="bug-report-modal-reasons"
-          >
-            {FEEDBACK_BUG_REASONS.map(reason => (
-              <Chip
-                key={reason}
-                role="radio"
-                aria-checked={bugReason === reason}
-                variant={bugReason === reason ? 'solid' : 'outlined'}
-                color={bugReason === reason ? 'primary' : 'neutral'}
-                onClick={() => setBugReason(bugReason === reason ? undefined : reason)}
-                slotProps={{ action: { 'data-testid': `bug-report-modal-reason-${reason}` } }}
-              >
-                {FEEDBACK_BUG_REASON_LABELS[reason]}
-              </Chip>
-            ))}
+        {/* The dialog is capped to the viewport, so on a short screen only this region scrolls and the
+            title above and the actions below stay put (min-height: 0 lets a flex child shrink). */}
+        <Box
+          data-testid="bug-report-modal-scroll-region"
+          sx={{
+            flex: '1 1 auto',
+            minHeight: 0,
+            overflowY: 'auto',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 'inherit',
+            // Room for the chips' focus outline, which overflow clipping would otherwise cut off.
+            px: 0.5,
+            mx: -0.5,
+          }}
+        >
+          <Stack direction="row" justifyContent="start" spacing={5}>
+            <Tooltip title="Good AI output">
+              <ThumbUpIcon
+                data-testid="bug-report-modal-thumbs-up"
+                sx={getIconStyle(FeedbackType.THUMBS_UP)}
+                onClick={() => handleFeedbackTypeChange(FeedbackType.THUMBS_UP)}
+              />
+            </Tooltip>
+            <Tooltip title="Bad AI output">
+              <ThumbDownIcon
+                data-testid="bug-report-modal-thumbs-down"
+                sx={getIconStyle(FeedbackType.THUMBS_DOWN)}
+                onClick={() => handleFeedbackTypeChange(FeedbackType.THUMBS_DOWN)}
+              />
+            </Tooltip>
+            <Tooltip title="Bug">
+              <BugReportIcon
+                data-testid="bug-report-modal-bug"
+                sx={getIconStyle(FeedbackType.BUG)}
+                onClick={() => handleFeedbackTypeChange(FeedbackType.BUG)}
+              />
+            </Tooltip>
+            <Tooltip title="Feedback">
+              <FeedbackIcon
+                data-testid="bug-report-modal-feedback"
+                sx={getIconStyle(FeedbackType.FEEDBACK)}
+                onClick={() => handleFeedbackTypeChange(FeedbackType.FEEDBACK)}
+              />
+            </Tooltip>
           </Stack>
-        )}
-        <Box sx={{ mt: 2 }}>
-          <Typography level="h3">Please give us as much information as possible to improve your experience.</Typography>
-          <Textarea
-            slotProps={{ textarea: { 'data-testid': 'bug-report-modal-content-textarea' } }}
-            minRows={10}
-            value={bugReport || ''}
-            onChange={e => setBugReport(e.target.value)}
-            sx={{ width: '100%', mt: 2, backgroundColor: 'grey' }}
-          />
+          {isBug && (
+            <Stack
+              role="radiogroup"
+              aria-label="What went wrong?"
+              direction="row"
+              flexWrap="wrap"
+              useFlexGap
+              gap={1}
+              sx={{ mt: 2 }}
+              data-testid="bug-report-modal-reasons"
+            >
+              {FEEDBACK_BUG_REASONS.map(reason => (
+                <Chip
+                  key={reason}
+                  role="radio"
+                  aria-checked={bugReason === reason}
+                  variant={bugReason === reason ? 'solid' : 'outlined'}
+                  color={bugReason === reason ? 'primary' : 'neutral'}
+                  onClick={() => setBugReason(bugReason === reason ? undefined : reason)}
+                  slotProps={{ action: { 'data-testid': `bug-report-modal-reason-${reason}` } }}
+                >
+                  {FEEDBACK_BUG_REASON_LABELS[reason]}
+                </Chip>
+              ))}
+            </Stack>
+          )}
+          <Box sx={{ mt: 2 }}>
+            <Typography level="h3">
+              Please give us as much information as possible to improve your experience.
+            </Typography>
+            <Textarea
+              slotProps={{ textarea: { 'data-testid': 'bug-report-modal-content-textarea' } }}
+              minRows={10}
+              value={bugReport || ''}
+              onChange={e => setBugReport(e.target.value)}
+              sx={{ width: '100%', mt: 2, backgroundColor: 'grey' }}
+            />
+          </Box>
+          <Chip color="success">
+            <Typography level="body-md">
+              Notebook, ai model, prompt, message and all other relevant information attached:
+            </Typography>
+          </Chip>
+          <Typography level="body-sm" data-testid="bug-report-modal-diagnostics-note">
+            Diagnostic details are attached.
+          </Typography>
+          {needsDetail && (
+            <Typography level="body-sm" color="danger" data-testid="bug-report-modal-detail-hint">
+              Pick a reason or describe what happened.
+            </Typography>
+          )}
         </Box>
-        <Chip color="success">
-          <Typography level="body-md">
-            Notebook, ai model, prompt, message and all other relevant information attached:
-          </Typography>
-        </Chip>
-        <Typography level="body-sm" data-testid="bug-report-modal-diagnostics-note">
-          Diagnostic details are attached.
-        </Typography>
-        {needsDetail && (
-          <Typography level="body-sm" color="danger" data-testid="bug-report-modal-detail-hint">
-            Pick a reason or describe what happened.
-          </Typography>
-        )}
-        <Box sx={{ display: 'flex', gap: 1, justifyContent: 'flex-end', mt: 2 }}>
+        <Box sx={{ display: 'flex', gap: 1, justifyContent: 'flex-end', mt: 2, flex: 'none' }}>
           <Button
             data-testid="bug-report-modal-cancel-btn"
             onClick={onClose}

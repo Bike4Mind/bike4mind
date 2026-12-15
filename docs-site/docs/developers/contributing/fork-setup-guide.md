@@ -98,5 +98,5 @@ Use the System Health Dashboard to verify which features are properly configured
 
 ## Related Documentation
 
-- [Secrets Reference](../deployment/secrets-reference.md) - Complete list of all secrets
-- [Deployment Prerequisites](../deployment/prerequisites.md) - AWS and infrastructure setup
+- [Secrets Reference](../../deployment/secrets-reference.md) - Complete list of all secrets
+- [Deployment Prerequisites](../../deployment/prerequisites.md) - AWS and infrastructure setup

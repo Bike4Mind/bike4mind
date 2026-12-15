@@ -3,9 +3,9 @@
 
 Online and logical: `mongodump --oplog` (point-in-time consistent) then `mc mirror`
 per bucket. Also hosts the guarded MongoDB major upgrade: `upgrade-preflight` before the
-image swap and `set-fcv` after burn-in (SELF_HOST.md#upgrading-mongodb). Mongo is dumped first, so an object may exist without a database row
+image swap and `set-fcv` after burn-in (https://docs.bike4mind.com/self-host/operations#upgrading-mongodb). Mongo is dumped first, so an object may exist without a database row
 (harmless); the reverse is rare and needs an object deleted or expired during the
-backup window. Python stdlib only; see SELF_HOST.md#backup-and-restore.
+backup window. Python stdlib only; see https://docs.bike4mind.com/self-host/operations#backup-and-restore.
 """
 
 import argparse

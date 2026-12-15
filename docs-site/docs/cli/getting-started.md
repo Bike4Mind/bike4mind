@@ -16,6 +16,12 @@ Install B4M CLI globally to use the `b4m` command anywhere:
 npm install -g @bike4mind/cli
 ```
 
+Or run it without installing:
+
+```bash
+npx @bike4mind/cli
+```
+
 **Verify installation:**
 ```bash
 b4m --version
@@ -42,50 +48,32 @@ node --version
 b4m
 ```
 
-On first run, you'll see the welcome screen:
+What happens next depends on whether you are signed in:
 
-```
-██████╗ ██╗  ██╗███╗   ███╗
-██╔══██╗██║  ██║████╗ ████║
-██████╔╝███████║██╔████╔██║
-██╔══██╗╚════██║██║╚██╔╝██║
-██████╔╝     ██║██║ ╚═╝ ██║
-╚═════╝      ╚═╝╚═╝     ╚═╝
+- **Signed out, local model available.** The CLI starts a local session on a model from Ollama or a model server saved in Desktop, and prints `Signed out: chatting with local models only. Run /login to use Bike4Mind cloud models.` See [Self-hosted Ollama](./local-models.md).
+- **Signed out, no local model.** The CLI starts sign-in for you and prints `Welcome to B4M CLI! Sign in to use Bike4Mind cloud models.`
+- **First run of a package with a built-in default server.** Before sign-in, the CLI asks `Where should b4m connect?`. See [Choose a backend](./configuration.md#choose-a-backend).
 
-  v0.2.10 - AI-Powered CLI
-  /help for more information
-
-📝 Loaded 1 custom command
-
-⚠️  Not authenticated.
-💡 Run /login to authenticate with your B4M account.
-📖 You can still browse help and documentation without authentication.
-
-ℹ️  AI features disabled. Available commands: /login, /help, /config
-
-> Type your message, /help for commands, @file to reference, or ! for bash
-```
-
-**Note:** The CLI doesn't automatically prompt for authentication. You need to manually run `/login`.
+The startup banner shows which server the CLI uses, as `API Environment: <name> (<url>)`.
 
 ### 2. Authenticate
 
-To use AI features, authenticate with your Bike4Mind account:
+You sign in with the `/login` command inside a `b4m` session. There is no `b4m login` subcommand.
 
 ```bash
 > /login
 ```
 
-The CLI will display the device authorization screen and **automatically open your browser**:
+Sign-in uses the OAuth device flow. The CLI shows a `Device Authorization` box like this:
 
 ```text
 Device Authorization
 
 Opening browser automatically... If it doesn't open, visit this link:
 
-  https://app.bike4mind.com/activate?code=L2JQ-CRZ9
+  https://app.example.com/activate?code=L2JQ-CRZ9
 
-Or open https://app.bike4mind.com/activate and enter this code:
+Or open https://app.example.com/activate and enter this code:
 
   L2JQ-CRZ9
 
@@ -94,25 +82,18 @@ Press c to copy the link
 Waiting for user authorization...
 
 Expires in 10 minutes
+
+Press Esc to cancel.
 ```
 
-**What happens:**
-1. **Browser opens automatically** with the sign-in link
-2. **Code is prepopulated** in the browser (you don't need to type it)
-3. **Verify the code** matches what's shown in the CLI
-4. **Click "Approve"** to authorize the CLI. Opening the link never approves on its own.
-5. The CLI automatically detects the authorization and continues
+1. When the link is on the server you configured (https, or http on localhost), the CLI opens your browser on it.
+2. If the browser does not open, press `c` to copy the link and paste it into a browser on any device, or open the address after `Or open` and type the code.
+3. In the browser, check that the page shows the same code and click **Approve Device**. Opening the link never approves on its own.
+4. The CLI prints `Successfully authenticated!` and `Logged in as <account> on <host>`.
 
-**Success:**
-```
-✓ Authentication successful!
-Logged in as: john@example.com
-```
+The copy uses your terminal's clipboard support (OSC 52, which also works over SSH) and the system clipboard tool when one is available (`pbcopy`, `clip`, `wl-copy`, `xclip` or `xsel`). If the CLI reports `Copy failed`, select the link with your mouse instead.
 
-**If browser doesn't open:**
-- Press `c` to copy the sign-in link, then paste it into a browser on any device. The code is already filled in; verify it and approve.
-- The copy uses your terminal's clipboard support (OSC 52, which also works over SSH) and the system clipboard tool when one is available (`pbcopy`, `clip`, `wl-copy`, `xclip` or `xsel`). If the CLI reports that the copy failed, select the link with your mouse instead.
-- Or open the activation URL yourself and type the code shown below it.
+Press Esc to cancel. You cannot run `/login` while a reply is running; the CLI prints `Finish or stop the current reply (Esc) before running /login.` The CLI saves your tokens in `~/.bike4mind/config.json` with mode `0600`. See [Authentication](./configuration.md#authentication).
 
 ### 3. Start Chatting
 

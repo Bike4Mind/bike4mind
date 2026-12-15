@@ -34,7 +34,7 @@ export function normalizedLakePrefix(lake: DataLakeConfig): { prefix: string; is
  * (e.g. `queryDataLakeArticles`'s already-projected metadata) can share this one computation. That
  * sharing is the point: a prefix-granted read has no tag to reverse, so an attribution site using
  * a SEPARATE, looser computation than the gate risks over-attributing to every accessible lake
- * instead of the one that actually granted it. (#836)
+ * instead of the one that actually granted it.
  */
 export function grantingLakes(lakes: DataLakeConfig[], fileTagNames: string[]): DataLakeConfig[] {
   return lakes.filter(lake => {

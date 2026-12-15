@@ -1,164 +1,46 @@
 ---
-title: Getting Started with Bike4Mind
-description: Quick start guide to begin using Bike4Mind AI infrastructure platform
+title: Quickstart
+description: Sign in to the Bike4Mind web app, start a chat, pick a model, and attach a file
 sidebar_position: 1
-content_type: ["procedural"]
-audience: ["developers", "administrators"]
-feature_status: stable
-visibility: public
-maturity: approved
+sidebar_label: Quickstart
 tags:
   - getting-started
-  - setup
-  - installation
-last_reviewed: 2026-01-19
+  - quickstart
 ---
 
-# Getting Started with Bike4Mind
+# Quickstart
 
-Welcome to Bike4Mind! This guide will help you get up and running with our AI infrastructure platform.
+This page takes you from nothing to your first chat in the Bike4Mind web app. You need an email address and a browser.
 
-## What You'll Learn
+## 1. Sign in or create an account
 
-- How to set up your Bike4Mind development environment
-- Basic concepts and terminology
-- Your first AI agent interaction
-- Key features overview
+1. Open [app.bike4mind.com](https://app.bike4mind.com).
+2. Enter your email address and select **Continue**. Sign-in is passwordless: Bike4Mind emails you a one-time code. You can also continue with **Google**, **GitHub**, or **Okta**.
+3. On the **Check your email** screen, enter the code and select **Verify Code**.
+4. If this email has no account yet, you see **Finish creating your account**. Choose a username, check both boxes (the Terms of Service and Acceptable Use Policy, and that you are 18 or older), and select **Create account**. If sign-ups are closed, you see "Sign-ups are invite-only right now. Join the waitlist to request an invite." with a **Join the waitlist** action instead.
 
-## Prerequisites
+If no code arrives, check your spam folder or select **Resend code**.
 
-Before you begin, make sure you have:
+## 2. Start a chat
 
-| Requirement | Version | How to Check |
-|-------------|---------|--------------|
-| Node.js | 20.x | `node -v` |
-| pnpm | 9.x+ | `pnpm -v` |
-| AWS CLI | 2.x | `aws --version` |
-| Git | Any | `git --version` |
+After you sign in, you land on a new chat. If you were active in the last hour, Bike4Mind reopens your most recent chat instead. To start a new one at any time, select **New Chat** in the sidebar.
 
-**Install pnpm** if not already installed:
+Type in the message box (**Type your message here...**), then select the send button (tooltip **Send Message**).
 
-```bash
-npm install -g pnpm
-```
+## 3. Pick a model
 
-**For Fork Customers**: You'll also need:
-- AWS account with proper IAM permissions
-- AWS SSO configured for your organization
-- See [Deployment Prerequisites](/deployment/prerequisites) for full requirements
+Select the **AI Settings** button. It shows the name of the model the chat uses; in a compact layout, hover over it to see the name in its tooltip. In the window that opens, search or browse the models and select one.
 
-## Quick Start (Fork Customers)
+## 4. Attach a file
 
-### 1. Clone the Repository
+Select the **+** button (**Add files and more**), then **Upload from Computer**. You can also drag files onto the chat and drop them when you see **Drop files here to upload**, or paste an image into the message box.
 
-```bash
-git clone git@github.com:bike4mind/bike4mind.git
-cd bike4mind
+## Next steps
 
-```
+- **[Bike4Mind Desktop](../desktop/index.md)** - Chat with AI, run coding agents, and generate images and video from your desktop. Use cloud models, models on your computer, or inference servers you manage.
+- **[CLI](../cli/index.md)** - Use Bike4Mind from your terminal.
+- **[API](../api/index.md)** - Call Bike4Mind from your own code. The interactive API reference is at [app.bike4mind.com/api/v1/docs](https://app.bike4mind.com/api/v1/docs).
+- **[Self-Hosting](../self-host/index.md)** - Run the open core on your own hardware.
+- **[Features](../features/overview.md)** - Everything else you can do in the web app.
 
-### 2. Install Dependencies
-
-```bash
-pnpm install
-```
-
-### 3. Build Core Packages
-
-```bash
-pnpm core:build
-```
-
-### 4. Configure AWS
-
-Add your AWS SSO configuration to `~/.aws/config`:
-
-```ini
-[sso-session your-org]
-sso_start_url = https://your-org.awsapps.com/start
-sso_region = us-east-1
-
-[profile your-dev-profile]
-sso_session = your-org
-sso_account_id = YOUR_ACCOUNT_ID
-sso_role_name = AdministratorAccess
-region = us-east-1
-```
-
-Then authenticate:
-
-```bash
-aws sso login --profile your-dev-profile
-```
-
-### 5. Set Required Secrets
-
-```bash
-# Set your AWS profile
-export AWS_PROFILE=your-dev-profile
-
-# Set MongoDB connection
-pnpm sst secret set MONGODB_URI "mongodb+srv://..." --stage dev
-
-# Set authentication secrets
-pnpm sst secret set SESSION_SECRET "$(openssl rand -base64 48)" --stage dev
-pnpm sst secret set JWT_SECRET "$(openssl rand -base64 48)" --stage dev
-pnpm sst secret set SECRET_ENCRYPTION_KEY "$(openssl rand -hex 32)" --stage dev
-```
-
-See [Secrets Reference](/deployment/secrets-reference) for all available secrets.
-
-### 6. Start the Development Server
-
-```bash
-export AWS_PROFILE=your-dev-profile
-pnpm sst dev --stage dev
-```
-
-Once all services are running, open [http://localhost:3000](http://localhost:3000) in your browser.
-
-## Verify Your Setup
-
-Double-check your local tooling before starting: `node -v` (20.x), `pnpm -v` (9.x+), `aws --version` (2.x), and `aws sts get-caller-identity` to confirm your AWS profile works.
-
-## Core Concepts
-
-### AI Agents
-Autonomous AI entities that can perform complex tasks by breaking them down into manageable steps.
-
-### Quest System
-Advanced task planning system that helps agents understand and execute multi-step workflows.
-
-### Knowledge Engine
-RAG-powered system that allows AI agents to access and reason about your documents and data.
-
-### Artifacts
-Reusable components, code snippets, documents, and visualizations created by AI agents.
-
-## Your First Agent
-
-Once you have Bike4Mind running:
-
-1. **Navigate to the Agents section**
-2. **Click "Create New Agent"**
-3. **Choose a template** (e.g., "Research Assistant")
-4. **Configure the agent's capabilities**
-5. **Start your first conversation**
-
-## Next Steps
-
-Now that you have Bike4Mind running, explore these areas:
-
-- **[Features Overview](/features/overview)** - Discover all capabilities
-- **[Agent Documentation](/agents)** - Deep dive into AI agents
-- **[Deployment Guide](/deployment)** - Full deployment documentation
-
-## Need Help?
-
-- **Documentation**: You're already here!
-- **[Troubleshooting](/deployment/troubleshooting)** - Common issues and solutions
-- **GitHub Issues**: Report bugs on the repository
-
----
-
-**Ready to enhance your productivity with AI?** Explore the [Features Overview](/features/overview) to see what's possible!
+Contributing to the open core, or running it from source? See [Run Bike4Mind from Source](../developers/contributing/from-source.md) and [Development Setup](../developers/contributing/development.md).

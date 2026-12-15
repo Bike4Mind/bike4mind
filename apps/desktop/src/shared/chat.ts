@@ -1556,7 +1556,7 @@ export type ChatApprovalWhyBy = 'floor' | 'ask-rule' | 'loop' | 'escape' | 'iden
  */
 export type ChatApprovalMode = 'ask' | 'auto' | 'full';
 
-/** The Settings switch for running shell commands in the macOS sandbox; `available` is false off macOS. */
+/** The Settings switch for running shell commands in the sandbox; `available` is false where neither Seatbelt (macOS) nor bubblewrap (Linux) works. */
 export interface ShellSandboxSetting {
   enabled: boolean;
   /** False until the user chooses; then Approve for me turns the sandbox on and other modes leave it off. */

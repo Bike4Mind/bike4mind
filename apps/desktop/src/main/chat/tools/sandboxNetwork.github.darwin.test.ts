@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { commandEnv, launchCommand } from './commandLaunch';
 import { GitHubTokenCache, type GitHubCredentials } from './githubToken';
-import { sandboxAvailable } from './sandbox';
+import { seatbeltAvailable } from './sandbox';
 import { stopDenialStream } from './sandboxDenials';
 import { SandboxNetworkGateway, type SandboxNetworkReport } from './sandboxNetwork';
 import { startSandboxProxy, type SandboxProxyOptions } from './sandboxProxy';
@@ -24,7 +24,7 @@ vi.mock('./userPath', async importOriginal => ({
  * reaches github.com: `B4M_DARWIN_GITHUB=1 pnpm --filter @bike4mind/desktop exec vitest run <this file>`.
  */
 async function realLogin(): Promise<GitHubCredentials | null> {
-  if (process.env.B4M_DARWIN_GITHUB !== '1' || !sandboxAvailable()) return null;
+  if (process.env.B4M_DARWIN_GITHUB !== '1' || !seatbeltAvailable()) return null;
   const gh = execFileSync('/bin/bash', ['-lc', 'command -v gh'], { encoding: 'utf8' }).trim();
   const token = await new Promise<string>(resolve =>
     execFile(
@@ -70,7 +70,7 @@ async function approveAndRun(
   return { result, sandboxRoute: prompt.sandboxRoute, proxyDeferred: prompt.proxyDeferred };
 }
 
-describe.skipIf(!sandboxAvailable())('GitHub login for calls through the sandbox proxy', () => {
+describe.skipIf(!seatbeltAvailable())('GitHub login for calls through the sandbox proxy', () => {
   beforeAll(async () => {
     root = await realpath(await mkdtemp(join(tmpdir(), 'b4m-proxy-github-')));
     dataDirectory = await mkdtemp(join(tmpdir(), 'b4m-proxy-github-data-'));
