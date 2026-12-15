@@ -221,6 +221,8 @@ describe('shellFloorReasons', () => {
     "jq -rn 'env | keys'",
     "jq --arg k v -n 'env'",
     "jq -n $'env'",
+    'jq -c env',
+    'jq -nc env',
     "gh api user --jq $'env'",
   ])('holds a jq filter that reads the environment: %s', words => {
     expect(codes(facts({ words: [words] })), words).toEqual(['environment-dump']);
@@ -236,6 +238,11 @@ describe('shellFloorReasons', () => {
     "gh api repos/o/r --jq '.environment'",
     'gh api user',
     'jq . env.json',
+    'jq -c . env.json',
+    'jq -rc . env.json',
+    "jq -c --arg env prod '.[$env]' f.json",
+    'jq -Lmods . env.json',
+    'jq -V',
     'jq . config/env.json',
     'jq . prod-env.json',
     'jq .version env/package.json',

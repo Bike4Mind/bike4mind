@@ -505,9 +505,9 @@ function jqFilterWords(args: readonly string[]): string[] {
     if (word === '--from-file' || word === '-f') return [];
     if (JQ_TWO_VALUES.has(word)) index += 2;
     else if (JQ_ONE_VALUE.has(word)) index += 1;
-    else if (JQ_FLAGS.has(word)) continue;
-    else if (/^-[nrRsCSMejabh]+$/.test(word)) continue;
-    else if (/^-[nrRsCSMejabh]*f$/.test(word)) return [];
+    else if (JQ_FLAGS.has(word) || /^-L./.test(word)) continue;
+    else if (/^-[nrRsCSMejabchV]+$/.test(word)) continue;
+    else if (/^-[nrRsCSMejabchV]*f$/.test(word)) return [];
     else if (word.startsWith('-') && word !== '-') return [...args];
     else return [word];
   }
