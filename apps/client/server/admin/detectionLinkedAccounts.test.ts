@@ -47,6 +47,7 @@ function deps(overrides: Partial<DetectionLinkDeps> = {}): DetectionLinkDeps {
   return {
     listDetections: vi.fn().mockResolvedValue({ data: [], truncated: false }),
     findBurstPeers: vi.fn().mockResolvedValue([]),
+    findSameMailboxPeers: vi.fn().mockResolvedValue([]),
     findLinkStates: vi.fn(async (ids: string[]) => ids.map(id => state(id))),
     aiSpendSince: vi.fn().mockResolvedValue({}),
     countActiveApiKeys: vi.fn().mockResolvedValue({}),
@@ -56,6 +57,35 @@ function deps(overrides: Partial<DetectionLinkDeps> = {}): DetectionLinkDeps {
 }
 
 describe('findDetectionLinkedAccounts', () => {
+  it('lists an account on the same mailbox with no detection, without its email', async () => {
+    const result = await findDetectionLinkedAccounts(
+      SUBJECT,
+      deps({ findSameMailboxPeers: vi.fn().mockResolvedValue([LINKED_ONE]) })
+    );
+
+    expect(result.detections).toEqual([]);
+    expect(result.accounts).toEqual([
+      expect.objectContaining({ id: LINKED_ONE, sameMailbox: true, detectionIds: [], email: null }),
+    ]);
+  });
+
+  it('marks a detection-linked account that also shares the mailbox, and keeps the others unmarked', async () => {
+    const campaign = detection({ id: 'campaign', userIds: [SUBJECT, LINKED_ONE, LINKED_TWO] });
+    const result = await findDetectionLinkedAccounts(
+      SUBJECT,
+      deps({
+        listDetections: vi.fn().mockResolvedValue({ data: [campaign], truncated: false }),
+        findSameMailboxPeers: vi.fn().mockResolvedValue([LINKED_TWO]),
+      })
+    );
+
+    const byId = new Map(result.accounts.map(account => [account.id, account]));
+    expect(byId.get(LINKED_ONE)).toEqual(expect.objectContaining({ sameMailbox: false, detectionIds: ['campaign'] }));
+    expect(byId.get(LINKED_TWO)).toEqual(
+      expect.objectContaining({ sameMailbox: true, detectionIds: ['campaign'], email: 'c@example.com' })
+    );
+  });
+
   it('lists the account a signup network burst names by IP and window, which the detection does not store', async () => {
     const burst = detection({
       id: 'burst',

@@ -1109,6 +1109,40 @@ describe('ShadowDetectionsTab', () => {
       );
     });
 
+    it('says by count only when a named account shares its mailbox, in the row and the dialog', async () => {
+      m.useShadowDetections.mockReturnValue(
+        queryResult(
+          list({
+            data: [burst],
+            accounts: [
+              {
+                userId: ACTOR,
+                status: 'active',
+                signupMethod: 'otc',
+                currentCredits: 0,
+                activeApiKeys: 0,
+                sameMailboxAccounts: 1,
+              },
+            ],
+          })
+        )
+      );
+      renderTab();
+      const chip = screen.getByTestId(`shadow-detection-same-mailbox-${DETECTION_ID}`);
+      expect(chip.textContent).toBe('Same mailbox as 1 account');
+      expect(chip.closest('[tabindex="0"]')?.getAttribute('aria-label')).toBe('Same mailbox as 1 account');
+
+      const dialog = await openDialog();
+      expect(within(dialog).getByTestId('shadow-detection-dialog-same-mailbox').textContent).toBe(
+        'Same mailbox as 1 account'
+      );
+    });
+
+    it('shows no mailbox chip when no named account shares its mailbox', () => {
+      renderTab();
+      expect(screen.queryByTestId(`shadow-detection-same-mailbox-${DETECTION_ID}`)).toBeNull();
+    });
+
     it("lists a burst's other signups in the row and the dialog", async () => {
       renderTab();
       const peers = screen.getByTestId(`shadow-detection-burst-peers-${DETECTION_ID}`);

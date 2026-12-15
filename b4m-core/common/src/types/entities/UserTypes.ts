@@ -572,6 +572,11 @@ export interface IUser extends ICreditHolder {
    */
   freeCreditClaimEmail?: string | null;
   /**
+   * SHA-256 of the inbox the email delivers to (linkMailboxOf), kept in step with `email` by the
+   * user model. Links accounts on aliases of one mailbox by index; never returned to any client.
+   */
+  mailboxKey?: string | null;
+  /**
    * The opaque id LLM providers receive for this account (toProviderEndUserId of `_id`). Stored only so
    * an admin can resolve a provider safety notice to the account; `select: false` on the model.
    */

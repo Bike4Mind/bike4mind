@@ -73,6 +73,7 @@ import {
   type DataTableRowShortcut,
   type DataTableSort,
 } from './shared';
+import { SameMailboxChip, sameMailboxCount } from './SameMailboxChip';
 import { ADMIN_REGION_GAP } from './shared/adminStyles';
 import {
   ALL_VERDICTS_FILTER,
@@ -455,6 +456,7 @@ const Actor: React.FC<{ row: ShadowDetectionRow; context: DetectionContext }> = 
   const hidden = row.userIds.slice(VISIBLE_USER_IDS);
   const related = context.related.get(row.id) ?? EMPTY_RELATED;
   const peers = context.burstPeers.get(row.id);
+  const sameMailbox = sameMailboxCount(row.userIds, context.accounts);
   return (
     <Stack gap={0.25} sx={{ minWidth: 0 }}>
       {row.userIds.slice(0, VISIBLE_USER_IDS).map(userId => (
@@ -480,6 +482,11 @@ const Actor: React.FC<{ row: ShadowDetectionRow; context: DetectionContext }> = 
             label={countOf(related.length + (row.verdict ? 0 : 1), 'open detection')}
             data-testid={`shadow-detection-related-${row.id}`}
           />
+        </Box>
+      )}
+      {sameMailbox > 0 && (
+        <Box>
+          <SameMailboxChip count={sameMailbox} testId={`shadow-detection-same-mailbox-${row.id}`} />
         </Box>
       )}
       {hasBurstPeers(peers) && <BurstPeersSummary rowId={row.id} peers={peers} />}
@@ -876,6 +883,7 @@ const DialogActors: React.FC<{ row: ShadowDetectionRow; now: number; context: De
 }) => {
   if (row.group) return <CampaignGroupEvidence group={row.group} now={now} accounts={context.accounts} />;
   const peers = context.burstPeers.get(row.id);
+  const sameMailbox = sameMailboxCount(row.userIds, context.accounts);
   return (
     <Stack gap={0.25} data-testid="shadow-detection-dialog-actors" sx={{ minWidth: 0 }}>
       <Typography level="body-xs" sx={muted}>
@@ -893,6 +901,11 @@ const DialogActors: React.FC<{ row: ShadowDetectionRow; now: number; context: De
             testId={`shadow-detection-dialog-account-${userId}`}
           />
         ))
+      )}
+      {sameMailbox > 0 && (
+        <Box>
+          <SameMailboxChip count={sameMailbox} testId="shadow-detection-dialog-same-mailbox" />
+        </Box>
       )}
       {row.network && (
         <Typography level="body-xs" sx={{ ...muted, overflowWrap: 'anywhere' }}>

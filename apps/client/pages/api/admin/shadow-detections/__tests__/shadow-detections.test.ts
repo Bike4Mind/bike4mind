@@ -169,7 +169,14 @@ describe('GET /api/admin/shadow-detections', () => {
 
   it('returns the accounts, burst peers and reviewers of the listed detections', async () => {
     const accounts = [
-      { userId: 'u1', status: 'suspended', signupMethod: 'google', currentCredits: 0, activeApiKeys: 2 },
+      {
+        userId: 'u1',
+        status: 'suspended',
+        signupMethod: 'google',
+        currentCredits: 0,
+        activeApiKeys: 2,
+        sameMailboxAccounts: 0,
+      },
     ];
     const burstPeers = [{ detectionId: DETECTION_ID, userIds: ['u2'], truncated: false }];
     const reviewers = [{ userId: 'u3', name: 'Test Admin' }];
@@ -185,8 +192,22 @@ describe('GET /api/admin/shadow-detections', () => {
 
   it('builds the case briefs once for the whole page from the listed detections and their context', async () => {
     const accounts = [
-      { userId: 'u1', status: 'active', signupMethod: 'otc', currentCredits: 0, activeApiKeys: 0 },
-      { userId: 'u2', status: 'active', signupMethod: 'otc', currentCredits: 0, activeApiKeys: 0 },
+      {
+        userId: 'u1',
+        status: 'active',
+        signupMethod: 'otc',
+        currentCredits: 0,
+        activeApiKeys: 0,
+        sameMailboxAccounts: 0,
+      },
+      {
+        userId: 'u2',
+        status: 'active',
+        signupMethod: 'otc',
+        currentCredits: 0,
+        activeApiKeys: 0,
+        sameMailboxAccounts: 0,
+      },
     ];
     const burstPeers = [{ detectionId: DETECTION_ID, userIds: ['u2'], truncated: false }];
     const caseAccount = {

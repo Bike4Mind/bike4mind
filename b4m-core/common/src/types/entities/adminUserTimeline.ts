@@ -224,8 +224,9 @@ export type CohortShadowDetector = (typeof COHORT_SHADOW_DETECTORS)[number];
 export const DETECTION_LINK_SPEND_DAYS = 30;
 
 /**
- * Accounts that cohort shadow detections name together with a user, with what an admin needs to act on
- * them as one group. Built by apps/client/server/admin/detectionLinkedAccounts.ts.
+ * Accounts that cohort shadow detections name together with a user, or whose email reaches the same
+ * inbox, with what an admin needs to act on them as one group. Built by
+ * apps/client/server/admin/detectionLinkedAccounts.ts.
  */
 export type UserDetectionLinks = {
   detections: Array<{
@@ -249,8 +250,10 @@ export type UserDetectionLinks = {
     /** AI spend in credits over the last DETECTION_LINK_SPEND_DAYS days. */
     spent: number;
     activeApiKeys: number;
-    /** The detection ids naming this account, newest first. */
+    /** The detection ids naming this account, newest first; empty when only the mailbox links it. */
     detectionIds: string[];
+    /** Its email reaches the same inbox as the user's. The address itself is never returned. */
+    sameMailbox: boolean;
   }>;
   /** True when more detections or accounts matched than were returned. */
   truncated: boolean;
