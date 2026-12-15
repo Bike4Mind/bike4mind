@@ -73,21 +73,37 @@ export function findExecutable(name: string, directories: readonly string[]): st
 let probed: { path: string | null } | undefined;
 
 /**
- * bwrap, when it is installed and can make the namespaces the sandbox needs. A kernel or policy that refuses
- * unprivileged user namespaces installs the program all the same, so the probe runs the real flags once.
+ * The flags a call runs with and a command that needs what any shell command does: a readable and a writable device. A
+ * kernel or policy that refuses unprivileged user namespaces installs the program all the same, and one that
+ * refuses to hand out device nodes starts it but fails ordinary commands (`head -c 5 /dev/zero`), so the probe
+ * runs both rather than just starting it.
  */
+const PROBE_ARGS = [
+  '--die-with-parent',
+  '--ro-bind',
+  '/',
+  '/',
+  '--unshare-pid',
+  '--unshare-ipc',
+  '--unshare-uts',
+  '--unshare-cgroup-try',
+  '--unshare-net',
+  '--dev',
+  '/dev',
+  '--proc',
+  '/proc',
+  '--tmpfs',
+  '/tmp',
+  'bash',
+  '-c',
+  'head -c 1 /dev/zero >/dev/null && head -c 1 /dev/urandom >/dev/null && : >/dev/null',
+];
+
+/** bwrap, when it is installed and a call under it can run an ordinary command (see `PROBE_ARGS`). */
 export function bubblewrapPath(): string | null {
   if (probed) return probed.path;
   const path = findExecutable('bwrap', SYSTEM_DIRECTORIES);
-  let usable = false;
-  if (path) {
-    const result = spawnSync(
-      path,
-      ['--unshare-pid', '--unshare-net', '--ro-bind', '/', '/', '--dev', '/dev', '--proc', '/proc', 'true'],
-      { stdio: 'ignore', timeout: 5_000 }
-    );
-    usable = result.status === 0;
-  }
+  const usable = path !== null && spawnSync(path, PROBE_ARGS, { stdio: 'ignore', timeout: 5_000 }).status === 0;
   probed = { path: usable ? path : null };
   return probed.path;
 }
