@@ -236,7 +236,19 @@ async function serve(
       answer = await transport.handleRequest(request, { parsedBody: req.body });
     } else {
       // Mid-call notifications are dropped, as with enableJsonResponse on the 2025 leg.
-      const modern = createMcpHandler(() => build('modern'), { legacy: 'reject', responseMode: 'json' });
+      const modern = createMcpHandler(() => build('modern'), {
+        legacy: 'reject',
+        responseMode: 'json',
+        onerror: error => req.logger.warn('MCP 2026-07-28 handler error', { error }),
+        logger: {
+          debug: (...args: unknown[]) => req.logger.debug('MCP SDK', { args }),
+          // The json-mode notice is logged on every handler construction, so it is expected noise.
+          warn: (...args: unknown[]) =>
+            String(args[0]).startsWith("responseMode: 'json'")
+              ? undefined
+              : req.logger.warn('MCP SDK warning', { args }),
+        },
+      });
       try {
         answer = await modern.fetch(request, { parsedBody: req.body });
       } finally {

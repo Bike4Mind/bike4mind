@@ -215,12 +215,23 @@ vi.mock('@server/mcp/hosted/operationHandlers', async orig => {
       }),
     };
   };
+  // tasks/get on an image job dispatches getImageJob: the stub reports it still running.
+  const getImageJob = async () => {
+    const { baseApi } = await import('@server/middlewares/baseApi');
+    return {
+      default: baseApi({ requiredScopes: ['ai:generate'] as never }).get(async (req, res) => {
+        await innerRoute(req);
+        res.status(200).json({ id: '65a0000000000000000000aa', state: 'running' });
+      }),
+    };
+  };
   return {
     ...actual,
     OPERATION_HANDLERS: {
       ...actual.OPERATION_HANDLERS,
       listWhatsNew,
       createImageJob,
+      getImageJob,
       listSessions: notebook,
       getSessionById: notebook,
       listSessionQuests: notebook,
@@ -793,7 +804,11 @@ describe('protocol 2026-07-28', () => {
   const IMAGE_JOB = 'image_job:65a0000000000000000000aa';
 
   it('answers server/discover with server info and the Tasks extension, uncharged', async () => {
+    const warn = vi.spyOn(console, 'warn');
     const res = await modern('server/discover');
+    // The SDK's json-mode notice goes to the request logger's filter, not console, on every request.
+    expect(warn).not.toHaveBeenCalled();
+    warn.mockRestore();
     expect(res.status, JSON.stringify(res.json)).toBe(200);
     expect(res.json.result).toMatchObject({
       supportedVersions: [MODERN],
@@ -807,6 +822,7 @@ describe('protocol 2026-07-28', () => {
   it('answers server/discover without a key', async () => {
     const res = await modern('server/discover', {}, { headers: { authorization: undefined } });
     expect(res.status, JSON.stringify(res.json)).toBe(200);
+    expect(res.json.result.supportedVersions).toEqual([MODERN]);
     expect(mockValidate).not.toHaveBeenCalled();
   }, 60_000);
 
@@ -818,6 +834,7 @@ describe('protocol 2026-07-28', () => {
       const legacy = await post(rpc('tools/list'), { headers: { 'mcp-protocol-version': version } });
       const current = await modern('tools/list');
       expect(current.status).toBe(200);
+      expect(toolNames(current)).toContain('about_bike4mind');
       expect(toolNames(current)).toEqual(toolNames(legacy));
     },
     60_000
@@ -861,6 +878,25 @@ describe('protocol 2026-07-28', () => {
     },
     60_000
   );
+
+  it("polls a task under the caller's key and holds the slot until the dispatch ends", async () => {
+    const order: string[] = [];
+    innerRoute.mockImplementationOnce(async () => {
+      order.push('dispatch start');
+      await new Promise(resolve => setTimeout(resolve, 20));
+      order.push('dispatch end');
+    });
+    mockRelease.mockImplementationOnce(async () => {
+      order.push('release');
+    });
+    const res = await modern('tasks/get', { taskId: IMAGE_JOB }, { name: IMAGE_JOB });
+    expect(res.status, JSON.stringify(res.json)).toBe(200);
+    expect(res.json.result).toMatchObject({ resultType: 'complete', taskId: IMAGE_JOB, status: 'working' });
+    expect(innerRoute).toHaveBeenCalledTimes(1);
+    expect(innerRoute.mock.calls[0][0].headers.authorization).toBe(KEY);
+    expect(mockAcquire).toHaveBeenCalledTimes(1);
+    expect(order).toEqual(['dispatch start', 'dispatch end', 'release']);
+  }, 60_000);
 
   it('refuses tasks/get when the key has every slot busy', async () => {
     mockAcquire.mockResolvedValue(false);
