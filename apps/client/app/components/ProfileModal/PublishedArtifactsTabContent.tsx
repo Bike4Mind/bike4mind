@@ -61,6 +61,7 @@ import {
 import { PublishedArtifactCard } from './PublishedArtifactCard';
 import { PublishedArtifactSettings } from './PublishedArtifactSettings';
 import { formatViews, shortDate, sourceKindLabel } from './publishedArtifactFormat';
+import { FacetGroup } from '@client/app/components/common/FacetGroup';
 import { usePublishedArtifactsView } from './usePublishedArtifactsView';
 
 /** Page size. Small enough that the tab opens instantly on a large library, large enough that most
@@ -156,27 +157,6 @@ const numericCell = (area: string) =>
     minWidth: 0,
     [WIDE]: { gridArea: area, justifyContent: 'flex-end' },
   }) as const;
-
-/** A labelled cluster of facet chips; the muted label lets one run of chips read as separate questions. */
-function FacetGroup({ id, label, children }: { id: string; label: string; children: React.ReactNode }) {
-  return (
-    <Box
-      role="group"
-      aria-label={label}
-      data-testid={`published-artifacts-facet-group-${id}`}
-      sx={{ display: 'flex', gap: 0.5, flexWrap: 'wrap', alignItems: 'center' }}
-    >
-      <Typography
-        level="body-xs"
-        sx={{ textTransform: 'uppercase', letterSpacing: '0.06em', fontSize: 10, fontWeight: 600, mr: 0.25 }}
-        textColor="text.tertiary"
-      >
-        {label}
-      </Typography>
-      {children}
-    </Box>
-  );
-}
 
 /** Public path for an artifact: bundles use the scope path, snapshots the short id. */
 function sharePath(a: ManagedArtifact): string {
@@ -701,7 +681,7 @@ export default function PublishedArtifactsTabContent() {
               filtered page, so a chip still tells you how many there are after you have clicked it. */}
           <Box sx={{ display: 'flex', columnGap: 2, rowGap: 0.75, flexWrap: 'wrap', alignItems: 'center' }}>
             {tagFacets.length > 0 && (
-              <FacetGroup id="tags" label="Tags">
+              <FacetGroup label="Tags" data-testid="published-artifacts-facet-group-tags">
                 {tagFacets.map(([tag, n]) => (
                   <Chip
                     key={`tag-${tag}`}
@@ -719,7 +699,7 @@ export default function PublishedArtifactsTabContent() {
               </FacetGroup>
             )}
             {kindFacets.length > 0 && (
-              <FacetGroup id="type" label="Type">
+              <FacetGroup label="Type" data-testid="published-artifacts-facet-group-type">
                 {kindFacets.map(([kind, n]) => (
                   <Chip
                     key={kind}
@@ -737,7 +717,7 @@ export default function PublishedArtifactsTabContent() {
             {/* Visibility and gate are separate filters on the server but one question to the
                 reader - who can open it - so they share a group and the badge's icons. */}
             {(visibilityFacets.length > 0 || gateFacets.length > 0) && (
-              <FacetGroup id="access" label="Access">
+              <FacetGroup label="Access" data-testid="published-artifacts-facet-group-access">
                 {visibilityFacets.map(([vis, n]) => {
                   const meta = isPublishAccess(vis) ? PUBLISH_ACCESS_META[vis] : undefined;
                   return (
@@ -781,7 +761,7 @@ export default function PublishedArtifactsTabContent() {
               </FacetGroup>
             )}
             {facets.comments > 0 && (
-              <FacetGroup id="comments" label="Comments">
+              <FacetGroup label="Comments" data-testid="published-artifacts-facet-group-comments">
                 <Chip
                   size="sm"
                   variant={filters.comments === 'on' ? 'solid' : 'outlined'}

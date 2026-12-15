@@ -50,12 +50,12 @@ describe('buildArtifactLibraryParams', () => {
       sortBy: 'title',
       sortOrder: 'asc',
       liveStatus: 'live',
-      access: 'passphrase',
-      type: 'html',
+      access: ['passphrase'],
+      type: ['html'],
       projectId: 'p1',
       sessionId: 's1',
       facets: true,
-    } as const;
+    } satisfies Parameters<typeof buildArtifactLibraryParams>[0];
 
     expect(Object.fromEntries(buildArtifactLibraryParams(query, 0))).toEqual({
       limit: '20',
@@ -70,5 +70,15 @@ describe('buildArtifactLibraryParams', () => {
       facets: 'true',
     });
     expect(buildArtifactLibraryParams(query, 20).has('facets')).toBe(false);
+  });
+
+  it('repeats a multi-value filter once per value', () => {
+    const params = buildArtifactLibraryParams(
+      { search: '', access: ['public', 'organization'], type: ['code', 'python'] },
+      0
+    );
+
+    expect(params.getAll('access')).toEqual(['public', 'organization']);
+    expect(params.getAll('type')).toEqual(['code', 'python']);
   });
 });

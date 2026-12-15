@@ -236,6 +236,14 @@ export async function deletePublishedArtifact(publicId: string): Promise<void> {
   await api.delete(`/api/publish/artifacts/${publicId}`);
 }
 
+/** Take down every live page the caller published from one library artifact; the server enumerates them all. */
+export async function unpublishArtifactSource(sourceArtifactId: string): Promise<number> {
+  const { data } = await api.delete<{ unpublished: number }>(
+    `/api/publish/artifacts?sourceArtifactId=${encodeURIComponent(sourceArtifactId)}`
+  );
+  return data.unpublished;
+}
+
 /**
  * Explicit share actions default to `public` - the user clicked "Share", so the
  * link should open for the recipient. The share dialog lets them dial it back.

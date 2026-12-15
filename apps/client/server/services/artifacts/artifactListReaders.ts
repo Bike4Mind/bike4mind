@@ -121,31 +121,75 @@ export const artifactLiveStateReader: ArtifactLiveStateReader = {
   },
 };
 
-type IdRow = { _id: unknown };
+type SourceMember = { userId?: unknown; permissions?: string[] };
+type SourceRow = { _id: unknown; name?: string; userId?: unknown; users?: SourceMember[] };
 
-async function existingIds(
+const anyProjectMember = () => true;
+// The direct-share arm of readAccessArms (SharableDocumentModel.ts); group shares are not checked here.
+const canReadSharedNotebook = (member: SourceMember) =>
+  (member.permissions ?? []).some(permission => permission === 'read' || permission === 'write');
+
+/** The owner, or a member `canReadAsMember` admits. Anyone else learns only that the source exists. */
+function canOpenSource(row: SourceRow, userId: string, canReadAsMember: (member: SourceMember) => boolean): boolean {
+  if (String(row.userId) === userId) return true;
+  return (row.users ?? []).some(member => String(member.userId) === userId && canReadAsMember(member));
+}
+
+async function existingNames(
+  userId: string,
   ids: string[],
   label: string,
-  findByIds: (objectIds: string[]) => Promise<IdRow[]>
-): Promise<Set<string>> {
+  findByIds: (objectIds: string[]) => Promise<SourceRow[]>,
+  canReadAsMember: (member: SourceMember) => boolean
+): Promise<Map<string, string | null>> {
   const objectIds = usableObjectIds(ids, label);
-  if (objectIds.length === 0) return new Set();
+  if (objectIds.length === 0) return new Map();
   const rows = await findByIds(objectIds);
-  return new Set(rows.map(row => String(row._id)));
+  return new Map(
+    rows.map(row => [String(row._id), canOpenSource(row, userId, canReadAsMember) ? (row.name ?? '') : null])
+  );
+}
+
+/**
+ * One artifact's source for its detail page, by the list's rule (a notebook wins over a project):
+ * `exists` null for a standalone artifact, `name` null unless the source still exists.
+ */
+export async function resolveArtifactSource(
+  userId: string,
+  artifact: { sessionId?: string | null; projectId?: string | null }
+): Promise<{ exists: boolean | null; name: string | null }> {
+  const [id, find] = artifact.sessionId
+    ? [artifact.sessionId, artifactSourceReader.findSessionNames]
+    : artifact.projectId
+      ? [artifact.projectId, artifactSourceReader.findProjectNames]
+      : [null, null];
+  if (!id || !find) return { exists: null, name: null };
+  const names = await find(userId, [id]);
+  return { exists: names.has(id), name: names.get(id) ?? null };
 }
 
 // Both models carry softDeletePlugin, whose find hook already leaves deleted rows out.
 export const artifactSourceReader: ArtifactSourceReader = {
-  findExistingSessionIds: ids =>
-    existingIds(ids, 'artifact source sessionId', objectIds =>
-      Session.find({ _id: { $in: objectIds } })
-        .select('_id')
-        .lean<IdRow[]>()
+  findSessionNames: (userId, ids) =>
+    existingNames(
+      userId,
+      ids,
+      'artifact source sessionId',
+      objectIds =>
+        Session.find({ _id: { $in: objectIds } })
+          .select('_id name userId users.userId users.permissions')
+          .lean<SourceRow[]>(),
+      canReadSharedNotebook
     ),
-  findExistingProjectIds: ids =>
-    existingIds(ids, 'artifact source projectId', objectIds =>
-      Project.find({ _id: { $in: objectIds } })
-        .select('_id')
-        .lean<IdRow[]>()
+  findProjectNames: (userId, ids) =>
+    existingNames(
+      userId,
+      ids,
+      'artifact source projectId',
+      objectIds =>
+        Project.find({ _id: { $in: objectIds } })
+          .select('_id name userId users.userId')
+          .lean<SourceRow[]>(),
+      anyProjectMember
     ),
 };
