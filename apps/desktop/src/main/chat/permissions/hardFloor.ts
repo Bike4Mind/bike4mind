@@ -490,41 +490,28 @@ function readsEnvironment(filter: string): boolean {
 }
 
 /**
- * A filter with the text of its string literals blanked, so `.name == "the env file"` is a comparison and not a
- * read of the environment. The code inside `\( ... )` interpolations is kept, since it runs. The filter is read
- * as the shell passes it on (quote-aware words) or as written, where one pair of shell single quotes may still
- * wrap it; either way a string that is never closed is blanked to its end, and the other reading still sees the
- * code.
+ * A filter with the text of its simple string literals blanked, so `.name == "the env file"` is a comparison and
+ * not a read of the environment. Only a string with no backslash is blanked. A filter with a backslash in any
+ * string (escapes and `\( ... )` interpolations hold code), a `#` outside a string (a comment may hide a quote),
+ * or a string never closed is returned as written, which can only hold more. The filter is read as the shell
+ * passes it on or as written with one wrapping pair of single quotes; the other reading is matched separately.
  */
 function withoutJqStrings(filter: string): string {
   const code = filter.length > 1 && filter.startsWith("'") && filter.endsWith("'") ? filter.slice(1, -1) : filter;
   let result = '';
-  let inString = false;
-  let interpolation = 0;
-  for (let index = 0; index < code.length; index += 1) {
+  let index = 0;
+  while (index < code.length) {
     const char = code[index] as string;
-    if (interpolation > 0) {
+    if (char === '#') return filter;
+    if (char !== '"') {
       result += char;
-      if (char === '(') interpolation += 1;
-      else if (char === ')') interpolation -= 1;
-      else if (char === '"') inString = !inString;
-      continue;
-    }
-    if (!inString) {
-      result += char;
-      if (char === '"') inString = true;
-      continue;
-    }
-    if (char === '\\') {
-      if (code[index + 1] === '(') {
-        interpolation = 1;
-        result += ' (';
-      }
       index += 1;
-    } else if (char === '"') {
-      inString = false;
-      result += char;
+      continue;
     }
+    const end = code.indexOf('"', index + 1);
+    if (end === -1 || code.slice(index, end).includes('\\')) return filter;
+    result += '""';
+    index = end + 1;
   }
   return result;
 }
