@@ -264,6 +264,8 @@ When the PR adds or changes a security control (a rate limit, WAF rule, bot chal
 - Names of surfaces that are still unprotected, including "X still holds" or "Y is left for a follow-up" notes.
 - Quoted text or titles from private issues, and teammate names in commit messages or trailers. Thank reviewers in the PR conversation instead.
 
+The same list applies to every file you commit, including design docs, READMEs and code comments. Document how a control works and how to configure it. Operations runbooks, incident notes and rollout status lists for a control belong in the private repo, not here.
+
 ### Scope hygiene
 
 - No drive-by reformatting or mass renames mixed into functional changes.
