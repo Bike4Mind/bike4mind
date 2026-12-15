@@ -1284,7 +1284,7 @@ function escapeKey(key: string): string {
 function sandboxEscapeSentence(input: Record<string, unknown>): string {
   const given = input[UNSANDBOXED_REASON_INPUT];
   const why = typeof given === 'string' ? given.trim() : '';
-  return `Asks to run outside the macOS sandbox, with network access and writes anywhere you can write${why ? `: ${why}` : '.'}`;
+  return `Asks to run outside the sandbox, with network access and writes anywhere you can write${why ? `: ${why}` : '.'}`;
 }
 
 function shellReason(
