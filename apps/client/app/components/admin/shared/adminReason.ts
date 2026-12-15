@@ -176,6 +176,13 @@ export const ADMIN_REASON_PRESETS = {
     'Successor corrected by hand',
     "Gone from the provider's model list",
   ],
+  modelLifecycleEdit: [
+    'Confirmed on the vendor page',
+    'Provider announced the deprecation',
+    'Successor added or corrected',
+    'Date added or corrected',
+    'Deprecation withdrawn',
+  ],
   modelLifecycleDismiss: [
     'Provider signal is wrong',
     'Model is still supported',
