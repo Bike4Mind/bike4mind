@@ -85,16 +85,19 @@ describe('createFirecrawlApp', () => {
     searchSpy.mockRestore();
   });
 
-  it('reads a scraped search hit from its metadata and tolerates a search with no web hits', async () => {
+  it('skips hits that are scraped documents and tolerates a search with no web hits', async () => {
     const searchSpy = vi
       .spyOn(FirecrawlApp.prototype, 'search')
       .mockResolvedValueOnce({
-        web: [{ markdown: '# x', metadata: { url: 'https://example.com/a', title: 'A', description: 'd' } }],
+        web: [
+          { markdown: '# x', metadata: { url: 'https://example.com/a', title: 'A' } },
+          { url: 'https://example.com/b', title: 'B', description: 'd' },
+        ],
       } as never)
       .mockResolvedValueOnce({} as never);
     const app = createFirecrawlApp({ apiKey: 'test-key' });
 
-    expect(await app?.search('q')).toEqual({ data: [{ url: 'https://example.com/a', title: 'A', description: 'd' }] });
+    expect(await app?.search('q')).toEqual({ data: [{ url: 'https://example.com/b', title: 'B', description: 'd' }] });
     expect(await app?.search('q')).toEqual({ data: [] });
     searchSpy.mockRestore();
   });
