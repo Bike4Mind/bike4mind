@@ -25,6 +25,9 @@ export function describeApproval(approval: ChatToolApproval): string | null {
       return `Denied by rule ${decidedBy.rule}`;
     case 'chat-allowance':
       return 'Denied in this chat';
+    case 'remembered-launch':
+      // Recorded only as allowed.
+      return null;
     case 'floor':
       return `Blocked - ${decidedBy.reason}`;
     case 'judge':
