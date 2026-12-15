@@ -218,6 +218,10 @@ describe('shellFloorReasons', () => {
     'gh api user -q env',
     'gh api user -qenv',
     'nice jq -n env',
+    "jq -rn 'env | keys'",
+    "jq --arg k v -n 'env'",
+    "jq -n $'env'",
+    "gh api user --jq $'env'",
   ])('holds a jq filter that reads the environment: %s', words => {
     expect(codes(facts({ words: [words] })), words).toEqual(['environment-dump']);
   });
@@ -231,6 +235,17 @@ describe('shellFloorReasons', () => {
     "gh api user --jq '.login'",
     "gh api repos/o/r --jq '.environment'",
     'gh api user',
+    'jq . env.json',
+    'jq . config/env.json',
+    'jq . prod-env.json',
+    'jq .version env/package.json',
+    "jq '$env' --arg env prod f.json",
+    "jq --arg env prod '.[$env]' f.json",
+    "jq -n --arg k env '$k'",
+    'jq \'"env"\' f.json',
+    'jq -f env.jq f.json',
+    'jq -nf env f.json',
+    'jq --from-file env f.json',
   ])('leaves a jq filter that does not read the environment: %s', words => {
     expect(codes(facts({ words: [words] })), words).toEqual([]);
   });

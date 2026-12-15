@@ -176,7 +176,7 @@ export function shellFloorReasons(facts: ShellFloorFacts, depth = 0): CodedReaso
       typeof command.words === 'string'
         ? [commandWords(command.words), commandWords(shellWords(command.words))]
         : [commandWords(command.words)];
-    for (const { words, wrapped } of readings) {
+    for (const { words, wrapped, invoked, literal } of readings) {
       if (isGitClean(words)) add('git-clean', 'Runs git clean, which deletes untracked files for good.');
       if (publishes(words)) add('publish', 'Publishes a package or a release, which others can install at once.');
       if (deletesRemotely(words))
@@ -184,7 +184,8 @@ export function shellFloorReasons(facts: ShellFloorFacts, depth = 0): CodedReaso
       if (forcesSharedBranch(command.push, words)) {
         add('force-push', 'Force-pushes to a default or unnamed branch, which can overwrite work others share.');
       }
-      if (dumpsEnvironment(words, wrapped)) add('environment-dump', 'Prints the whole environment, secrets included.');
+      if (dumpsEnvironment(words, wrapped, invoked[0] === words[0] ? literal.slice(1) : words.slice(1)))
+        add('environment-dump', 'Prints the whole environment, secrets included.');
       if (mergesPullRequest(words)) add('pr-merge', 'Merges a pull request into a branch others share.');
       if (deletesContainerData(words)) {
         add('volume-delete', 'Deletes container volumes, whose data cannot be brought back.');
@@ -461,23 +462,56 @@ function forcesSharedBranch(
  * name to narrow it, or a jq filter (also gh's `--jq`) that reads the whole environment. `wrapped` is the words before wrappers were stepped past, since a bare `env`
  * (or `nice env`) is itself the wrapper.
  */
-function dumpsEnvironment(words: readonly string[], wrapped: readonly string[]): boolean {
+function dumpsEnvironment(
+  words: readonly string[],
+  wrapped: readonly string[],
+  literalArgs: readonly string[]
+): boolean {
   if (words.length === 0) return wrapped.some(word => basename(word) === 'env');
   const [program, ...args] = words;
   const optionsOnly = args.every(word => word.startsWith('-'));
   if (program === 'env' || program === 'printenv') return optionsOnly;
   if (program === 'export' || program === 'declare' || program === 'typeset') return optionsOnly;
   if (program === 'set') return args.length === 0;
-  if (program === 'jq') return args.some(readsEnvironment);
-  if (program === 'gh') return ghJqFilters(args).some(readsEnvironment);
+  if (program === 'jq') return jqFilterWords(literalArgs).some(readsEnvironment);
+  if (program === 'gh') return ghJqFilters(literalArgs).some(readsEnvironment);
   return false;
 }
 
 /** jq's `env` builtin or `$ENV`, as a filter word; a `.env` field, a quoted string or an object key is not one. */
 const JQ_ENVIRONMENT = /(?<![\w.$"'])(?:\$ENV|env)(?![\w:"'(])/;
 
+/** A filter written as an ANSI-C string (`$'env'`) is decoded by the shell, so any such filter is held. */
 function readsEnvironment(filter: string): boolean {
-  return JQ_ENVIRONMENT.test(filter);
+  return JQ_ENVIRONMENT.test(filter) || /^\$['"]/.test(filter);
+}
+
+const JQ_FLAGS = new Set(
+  '--null-input --raw-input --slurp --compact-output --raw-output --raw-output0 --join-output --ascii-output --sort-keys --color-output --monochrome-output --tab --unbuffered --stream --stream-errors --seq --exit-status --binary --args --jsonargs'.split(
+    ' '
+  )
+);
+const JQ_TWO_VALUES = new Set(['--arg', '--argjson', '--slurpfile', '--rawfile']);
+const JQ_ONE_VALUE = new Set(['-L', '--indent']);
+
+/**
+ * The words of a jq call that are its filter: the first word that is not an option or an option value. With
+ * `-f` the filter is in a file and there is none to read. An option this table does not know makes every word
+ * a candidate, so a new option never hides a filter.
+ */
+function jqFilterWords(args: readonly string[]): string[] {
+  for (let index = 0; index < args.length; index += 1) {
+    const word = args[index] as string;
+    if (word === '--from-file' || word === '-f') return [];
+    if (JQ_TWO_VALUES.has(word)) index += 2;
+    else if (JQ_ONE_VALUE.has(word)) index += 1;
+    else if (JQ_FLAGS.has(word)) continue;
+    else if (/^-[nrRsCSMejabh]+$/.test(word)) continue;
+    else if (/^-[nrRsCSMejabh]*f$/.test(word)) return [];
+    else if (word.startsWith('-') && word !== '-') return [...args];
+    else return [word];
+  }
+  return [];
 }
 
 /** The values of gh's embedded jq option (`--jq f`, `--jq=f`, `-q f`, `-qf`). */
