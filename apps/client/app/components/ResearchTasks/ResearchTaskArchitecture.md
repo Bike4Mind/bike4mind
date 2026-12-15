@@ -157,11 +157,11 @@ await sendToQueue(Queue.processResearchTaskQueue.queueUrl, {
 ```typescript
 // Your scraper adapter in processResearchTask.ts
 const app = new FirecrawlApp({ apiKey: adminSettings.FirecrawlApiKey });
-const result = await app.scrapeUrl(url, {
+const result = await app.scrape(url, {
   formats: ['markdown', 'html'],
   actions: [
     { type: 'wait', milliseconds: 1000 },
-    { type: 'scroll', direction: 'down', pixels: randomPixels },
+    { type: 'scroll', direction: 'down' },
     { type: 'wait', milliseconds: 2000 }
   ]
 });
