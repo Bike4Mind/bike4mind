@@ -1,4 +1,5 @@
 import { ApiKeyScope } from '@bike4mind/common';
+import { assertApiKeyScope } from '@bike4mind/server-utils/middlewares/apiKeyScopeGate';
 import { baseApi } from '@server/middlewares/baseApi';
 import { listPublishedPages } from '@server/services/publish/listPublishedPages';
 import { publicationCredential } from '@server/publish/publicationCredential';
@@ -40,6 +41,8 @@ import { publicationCredential } from '@server/publish/publicationCredential';
  * approval until it answers 200.
  */
 
+const PUBLISH_REQUIRED = 'Taking down live pages needs an API key with artifacts:publish';
+
 const optionalInt = (value: unknown): number | undefined => {
   const parsed = parseInt(String(value ?? ''), 10);
   return Number.isNaN(parsed) ? undefined : parsed;
@@ -80,6 +83,8 @@ const handler = baseApi({
     });
   })
   .delete(async (req, res) => {
+    // Route-level grandfathering would let a legacy key through; this verb never had a legacy caller.
+    assertApiKeyScope(req, [ApiKeyScope.ARTIFACTS_PUBLISH, ApiKeyScope.ADMIN], PUBLISH_REQUIRED);
     if (!req.user) {
       return res.status(401).json({ error: 'Authentication required' });
     }

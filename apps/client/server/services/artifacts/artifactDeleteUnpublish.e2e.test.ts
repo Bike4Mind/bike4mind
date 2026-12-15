@@ -195,4 +195,74 @@ describe('unpublishing an artifact without deleting it', () => {
     freeze.mockRestore();
     vi.unstubAllEnvs();
   });
+
+  describe('when pages change under the call', () => {
+    const SNAPSHOT_SIZE = 4;
+    const seedPages = async () => {
+      const pages = [];
+      for (let i = 0; i < SNAPSHOT_SIZE; i += 1) pages.push(await publish(ARTIFACT_ID));
+      return pages;
+    };
+
+    it('skips a page a concurrent request already took down and does not count it', async () => {
+      const pages = await seedPages();
+      const find = PublishedArtifact.find.bind(PublishedArtifact);
+      // The listing is the snapshot: one page goes down right after it is read.
+      const spy = vi.spyOn(PublishedArtifact, 'find').mockImplementationOnce(((...args: Parameters<typeof find>) => {
+        const query = find(...args);
+        const lean = query.lean.bind(query);
+        query.lean = ((...leanArgs: unknown[]) =>
+          (lean as (...a: unknown[]) => Promise<unknown>)(...leanArgs).then(async rows => {
+            await PublishedArtifact.updateOne({ publicId: pages[1].publicId }, { deletedAt: new Date() });
+            return rows;
+          })) as never;
+        return query;
+      }) as never);
+
+      const unpublished = await unpublishArtifactPages({
+        user: { id: OWNER } as never,
+        logger,
+        artifactId: ARTIFACT_ID,
+      });
+      spy.mockRestore();
+
+      expect(unpublished).toBe(SNAPSHOT_SIZE - 1);
+      expect(await PublishedArtifact.countDocuments({ 'source.artifactId': ARTIFACT_ID, deletedAt: null })).toBe(0);
+    });
+
+    it('rethrows another failure, leaves the rest of the batch down and the artifact in place', async () => {
+      await seedArtifact();
+      const pages = await seedPages();
+      const original = PublishedArtifact.findOne.bind(PublishedArtifact);
+      const spy = vi.spyOn(PublishedArtifact, 'findOne').mockImplementation(((filter: { publicId?: string }) => {
+        if (filter?.publicId === pages[2].publicId) throw new Error('database unavailable');
+        return original(filter as never);
+      }) as never);
+      const warn = vi.fn();
+      const warnLogger = { ...logger, warn };
+
+      await expect(
+        artifactService.delete(
+          OWNER,
+          { id: ARTIFACT_ID, hardDelete: false },
+          {
+            db: { artifacts: artifactRepository },
+            installedApps: noInstalls,
+            livePages: {
+              unpublish: (artifactId: string) =>
+                unpublishArtifactPages({ user: { id: OWNER } as never, logger: warnLogger, artifactId }),
+            },
+          }
+        )
+      ).rejects.toThrow('database unavailable');
+      spy.mockRestore();
+
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('3 of 4'));
+      expect(await resolvesOnViewer(pages[0])).toBe(false);
+      expect(await resolvesOnViewer(pages[1])).toBe(false);
+      expect(await resolvesOnViewer(pages[3])).toBe(false);
+      expect(await resolvesOnViewer(pages[2])).toBe(true);
+      expect(await Artifact.countDocuments({ id: ARTIFACT_ID, deletedAt: null })).toBe(1);
+    });
+  });
 });
