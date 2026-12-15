@@ -34,7 +34,7 @@ const buildScrapeParams = (options?: ScrapeOptions) => ({
   formats: options?.formats ?? (['markdown', 'html'] as const),
   actions: options?.actions ?? [
     { type: 'wait' as const, milliseconds: 1000 },
-    { type: 'scroll' as const, direction: 'down' as const, pixels: Math.floor(Math.random() * 200 + 11) },
+    { type: 'scroll' as const, direction: 'down' as const },
     { type: 'wait' as const, milliseconds: 2000 },
   ],
 });
@@ -95,7 +95,7 @@ export const scrapeWithRetry = async (
     }
   }
 
-  if (!result || result.error || !result.html) {
+  if (!result || !result.html) {
     throw new Error('Failed to scrape URL');
   }
 
