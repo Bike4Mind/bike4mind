@@ -1,10 +1,26 @@
 import FirecrawlDefault from '@mendable/firecrawl-js';
 import { refuseFetch, resolveAndVetUrl } from './ssrfGuard';
 
-type FirecrawlAppCtor = new (config: FirecrawlAppConfig) => FirecrawlClient;
+// The slice of the firecrawl-js v2 client this wrapper calls, declared locally so the published .d.ts
+// never imports @mendable/firecrawl-js (its types drag in DOM-only event listener types).
+interface FirecrawlV2Client {
+  scrape: (url: string, options?: FirecrawlScrapeParams) => Promise<FirecrawlScrapeResult>;
+  search: (query: string) => Promise<{ web?: FirecrawlV2SearchHit[] }>;
+}
+
+// A plain search yields url/title/description; a search that also scrapes yields Documents, which
+// carry the same fields under `metadata`.
+interface FirecrawlV2SearchHit {
+  url?: string;
+  title?: string;
+  description?: string;
+  metadata?: { url?: string; title?: string; description?: string };
+}
+
+type FirecrawlAppCtor = new (config: FirecrawlAppConfig) => FirecrawlV2Client;
 
 /**
- * Resolves the FirecrawlApp constructor regardless of module-interop regime.
+ * Resolves the Firecrawl constructor regardless of module-interop regime.
  *
  * firecrawl-js ships an `__esModule` CJS build that exports the class via
  * `exports.default`. Rolldown's CJS output (the built @bike4mind/services dist)
@@ -20,7 +36,7 @@ export function resolveFirecrawlApp(moduleBinding: unknown): FirecrawlAppCtor {
   return namespace.default ?? (moduleBinding as FirecrawlAppCtor);
 }
 
-// satisfies: fails the build if a firecrawl-js upgrade stops fitting FirecrawlClient.
+// satisfies: fails the build if a firecrawl-js upgrade stops fitting FirecrawlV2Client.
 export const FirecrawlApp = resolveFirecrawlApp(FirecrawlDefault satisfies FirecrawlAppCtor);
 
 export interface FirecrawlAppConfig {
@@ -28,6 +44,7 @@ export interface FirecrawlAppConfig {
   apiUrl?: string;
 }
 
+/** Scrape options in firecrawl-js v2 form; passed through to the client unchanged. */
 export interface FirecrawlScrapeParams {
   formats?: ('markdown' | 'html' | 'screenshot')[];
   timeout?: number;
@@ -36,20 +53,21 @@ export interface FirecrawlScrapeParams {
   /** Render as a phone (affects the screenshot's viewport). */
   mobile?: boolean;
   storeInCache?: boolean;
-  actions?: ({ type: 'wait'; milliseconds: number } | { type: 'scroll'; direction: 'up' | 'down'; pixels: number })[];
+  /** Milliseconds to let client-side rendering settle before the page is captured. */
+  waitFor?: number;
+  actions?: ({ type: 'wait'; milliseconds: number } | { type: 'scroll'; direction: 'up' | 'down' })[];
 }
 
 export interface FirecrawlScrapeResult {
-  error?: string;
   markdown?: string;
   html?: string;
   /** Hosted URL of the first-screen (viewport) screenshot; present only when 'screenshot' was requested. */
   screenshot?: string;
-  metadata?: { title?: string; [key: string]: unknown };
+  /** `statusCode` is the HTTP status the TARGET page answered with; Firecrawl's own failures are thrown, never reported here. */
+  metadata?: { title?: string; statusCode?: number; [key: string]: unknown };
 }
 
-// The slice of the firecrawl-js client services calls, declared locally so the published .d.ts
-// never imports @mendable/firecrawl-js (its types drag in DOM-only event listener types).
+// The slice of the Firecrawl client services call (the guarded wrapper createFirecrawlApp returns).
 export interface FirecrawlClient {
   scrapeUrl: (url: string, params?: FirecrawlScrapeParams) => Promise<FirecrawlScrapeResult>;
   search: (query: string) => Promise<{ data: { url?: string; title?: string; description?: string }[] }>;
@@ -76,8 +94,17 @@ export function createFirecrawlApp(config: FirecrawlAppConfig): FirecrawlClient 
       // A private or protocol-refused target is permanent (no retry); a DNS hiccup is not, so it
       // keeps the caller's normal retry path (see refuseFetch).
       if (!vetted.safe) throw refuseFetch(url, vetted);
-      return app.scrapeUrl(url, params);
+      return app.scrape(url, params);
     },
-    search: query => app.search(query),
+    search: async query => {
+      const { web = [] } = await app.search(query);
+      return {
+        data: web.map(hit => ({
+          url: hit.url ?? hit.metadata?.url,
+          title: hit.title ?? hit.metadata?.title,
+          description: hit.description ?? hit.metadata?.description,
+        })),
+      };
+    },
   };
 }
