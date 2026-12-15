@@ -1122,13 +1122,13 @@ export function sandboxFailureNote(
   const blocking = denials.filter(denial => !isHarmlessDenial(denial, home));
   if (blocking.length === 0) {
     return [
-      'The macOS sandbox denied only writes to tool state or cache files, which do not stop a command:',
+      'The sandbox denied only writes to tool state or cache files, which do not stop a command:',
       listDenials(harmless),
       'The failure has another cause; running outside the sandbox will not fix it.',
     ].join('\n');
   }
   return [
-    'The macOS sandbox denied this command:',
+    'The sandbox denied this command:',
     listDenials(blocking),
     'If the task needs one of these, call again with `unsandboxed: true` and an `unsandboxed_reason` naming it; ' +
       'the user is asked first. If none of them is what failed, the failure has another cause.',
