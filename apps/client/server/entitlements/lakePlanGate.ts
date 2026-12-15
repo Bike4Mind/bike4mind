@@ -6,7 +6,8 @@ import {
   getRequestActiveSubscriptions,
   type ActiveSubscriptionsRequest,
 } from '@bike4mind/server-utils/entitlements/activeSubscriptions';
-import { holdsPaidStanding } from '@bike4mind/server-utils/entitlements/paidStanding';
+import { getRequestEntitlements } from '@bike4mind/server-utils/entitlements/index';
+import { holdsPaidStanding, SUBSCRIBER_ENTITLEMENT_KEYS } from '@bike4mind/server-utils/entitlements/paidStanding';
 import { isPayingOrganization } from '@server/entitlements/orgPaidStanding';
 
 const SETTING_KEY = 'dataLakeRequirePaidPlan';
@@ -50,7 +51,7 @@ async function isGateOn(): Promise<boolean> {
  * Whether the caller may create a data lake or connect a lake connector. With the
  * `dataLakeRequirePaidPlan` admin setting off (the default) everyone may. On, it admits admins,
  * developers, paid standing (paidStanding.ts: a credit purchase or an active paid subscription,
- * org seats included), and - for an org lake - an organization that itself holds paid standing.
+ * org seats included), a granted subscriber entitlement (an admin grant with no subscription), and - for an org lake - an organization that itself holds paid standing.
  * `organizationId` must already be authorized for the caller. Read failures propagate (fail closed).
  */
 export async function isLakePlanAllowed(req: ActiveSubscriptionsRequest, organizationId?: string): Promise<boolean> {
@@ -61,6 +62,8 @@ export async function isLakePlanAllowed(req: ActiveSubscriptionsRequest, organiz
 
   const subscriptions = await getRequestActiveSubscriptions(req, { strict: true });
   if (holdsPaidStanding(user, subscriptions)) return true;
+  const entitlements = await getRequestEntitlements(req);
+  if (SUBSCRIBER_ENTITLEMENT_KEYS.some(key => entitlements.includes(key))) return true;
   return organizationId ? isPayingOrganization(organizationId) : false;
 }
 

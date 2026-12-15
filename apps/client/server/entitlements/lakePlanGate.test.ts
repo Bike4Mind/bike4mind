@@ -9,6 +9,7 @@ const h = vi.hoisted(() => ({
   getRequestActiveSubscriptions: vi.fn(),
   isPayingOrganization: vi.fn(),
   holdsPaidStanding: vi.fn(),
+  getRequestEntitlements: vi.fn(),
 }));
 
 vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', async importOriginal => {
@@ -35,7 +36,11 @@ vi.mock('@bike4mind/server-utils/entitlements/activeSubscriptions', () => ({
   getRequestActiveSubscriptions: h.getRequestActiveSubscriptions,
 }));
 vi.mock('@server/entitlements/orgPaidStanding', () => ({ isPayingOrganization: h.isPayingOrganization }));
-vi.mock('@bike4mind/server-utils/entitlements/paidStanding', () => ({ holdsPaidStanding: h.holdsPaidStanding }));
+vi.mock('@bike4mind/server-utils/entitlements/index', () => ({ getRequestEntitlements: h.getRequestEntitlements }));
+vi.mock('@bike4mind/server-utils/entitlements/paidStanding', () => ({
+  holdsPaidStanding: h.holdsPaidStanding,
+  SUBSCRIBER_ENTITLEMENT_KEYS: ['questmaster:pro'],
+}));
 
 import { assertLakePlanAllowed, clearLakePlanGateCache, isLakePlanAllowed } from './lakePlanGate';
 
@@ -49,6 +54,7 @@ beforeEach(() => {
   h.getSettingsMap.mockResolvedValue({});
   h.getRequestActiveSubscriptions.mockResolvedValue([]);
   h.holdsPaidStanding.mockReturnValue(false);
+  h.getRequestEntitlements.mockResolvedValue([]);
   h.isPayingOrganization.mockResolvedValue(false);
 });
 
@@ -76,6 +82,23 @@ describe('lake plan gate', () => {
     const request = req();
     await expect(isLakePlanAllowed(request)).resolves.toBe(true);
     expect(h.holdsPaidStanding).toHaveBeenCalledWith(request.user, subscriptions);
+  });
+
+  it('admits a granted subscriber entitlement with no subscription once on', async () => {
+    h.settingValue = true;
+    h.getRequestEntitlements.mockResolvedValue(['questmaster:pro']);
+    await expect(isLakePlanAllowed(req())).resolves.toBe(true);
+  });
+
+  it('still refuses a caller holding only unrelated entitlements', async () => {
+    h.settingValue = true;
+    h.getRequestEntitlements.mockResolvedValue(['plan:other']);
+    await expect(isLakePlanAllowed(req())).resolves.toBe(false);
+  });
+
+  it('does not read entitlements while the setting is off', async () => {
+    await isLakePlanAllowed(req());
+    expect(h.getRequestEntitlements).not.toHaveBeenCalled();
   });
 
   it('fails closed: a failed settings or subscription read rejects instead of admitting', async () => {
