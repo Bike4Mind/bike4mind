@@ -3,6 +3,7 @@ import {
   commitUrl,
   formatDelta,
   formatDuration,
+  formatRunDuration,
   formatTestDuration,
   formatTime,
   stateLabel,
@@ -14,6 +15,10 @@ describe('format', () => {
     expect(formatDuration(252_000)).toBe('4m12s');
     expect(formatDuration(45_000)).toBe('45s');
     expect(formatDuration(3_720_000)).toBe('1h02m');
+  });
+  it('formats a run duration, with "-" for an unknown (0) one', () => {
+    expect(formatRunDuration(252_000)).toBe('4m12s');
+    expect(formatRunDuration(0)).toBe('-');
   });
   it('shows only the time for today and adds the date otherwise', () => {
     const now = new Date(2026, 8, 28, 12, 0);

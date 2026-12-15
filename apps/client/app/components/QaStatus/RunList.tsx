@@ -4,7 +4,7 @@ import ErrorRoundedIcon from '@mui/icons-material/ErrorRounded';
 import KeyboardArrowDownIcon from '@mui/icons-material/KeyboardArrowDown';
 import KeyboardArrowRightIcon from '@mui/icons-material/KeyboardArrowRight';
 import type { QaRunSummary } from '@client/app/hooks/data/qaStatus';
-import { formatDuration, formatTime, triggerLabel } from './format';
+import { formatRunDuration, formatTime, triggerLabel } from './format';
 import { dayLabel, groupRuns, isFailingRun, localDayKey } from './runGroups';
 
 interface Props {
@@ -100,8 +100,12 @@ const RunRow: FC<{ run: QaRunSummary } & Pick<Props, 'onOpenRun' | 'renderExpand
             from Slack
           </Chip>
         )}
-        <Typography level="body-sm" sx={{ ml: 'auto', fontVariantNumeric: 'tabular-nums' }}>
-          {formatDuration(run.durationMs)}
+        <Typography
+          level="body-sm"
+          data-testid="qa-run-duration"
+          sx={{ ml: 'auto', fontVariantNumeric: 'tabular-nums' }}
+        >
+          {formatRunDuration(run.durationMs)}
         </Typography>
         <Button size="sm" variant="plain" data-testid="qa-run-open-btn" onClick={() => onOpenRun(run.id)}>
           Open
