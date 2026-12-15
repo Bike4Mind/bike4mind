@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { Client } from '@modelcontextprotocol/sdk/client/index.js';
-import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
+import { Client } from '@modelcontextprotocol/client';
+import { InMemoryTransport } from '@modelcontextprotocol/server';
 import type { LocalRuntime } from '@bike4mind/local-models';
 import { B4mApiClient } from './b4mApiClient';
 import { MODEL_TOOL_NAMES, type ModelToolsDeps } from './modelTools';

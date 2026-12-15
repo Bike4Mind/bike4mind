@@ -2054,6 +2054,9 @@ importers:
       '@modelcontextprotocol/sdk':
         specifier: 1.32.1
         version: 1.32.1(zod@4.6.6)
+      '@modelcontextprotocol/server':
+        specifier: 2.5.0
+        version: 2.5.0
       axios:
         specifier: 1.20.0
         version: 1.20.0
@@ -2214,6 +2217,9 @@ importers:
       '@bike4mind/utils':
         specifier: workspace:*
         version: link:../../b4m-core/utils
+      '@modelcontextprotocol/client':
+        specifier: 2.5.0
+        version: 2.5.0
       '@types/better-sqlite3':
         specifier: ^7.6.13
         version: 7.6.13

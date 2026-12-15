@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import type { McpServer } from '@modelcontextprotocol/server';
 import { mapApiError, type B4mApiClient } from './b4mApiClient.js';
 import { errorResult, toResult } from './tools.js';
 import { logger } from '../utils/Logger.js';

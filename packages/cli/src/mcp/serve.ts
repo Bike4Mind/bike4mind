@@ -22,9 +22,8 @@
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { Writable } from 'node:stream';
-import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
-import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
-import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
+import { StdioServerTransport } from '@modelcontextprotocol/server/stdio';
+import { WebStandardStreamableHTTPServerTransport, type McpServer } from '@modelcontextprotocol/server';
 import { ConfigStore } from '../storage/ConfigStore.js';
 import { parseApiUrl, requireApiUrl } from '../utils/apiUrl.js';
 import { MODEL_TOOL_NAMES } from './modelTools.js';
@@ -171,7 +170,7 @@ async function handleHttpRequest(
   // never observe each other's in-flight request state. DNS-rebinding protection
   // rejects requests whose Host header is not our loopback origin.
   const server = buildMcpServer(buildOptions, surface);
-  const transport = new StreamableHTTPServerTransport({
+  const transport = new WebStandardStreamableHTTPServerTransport({
     sessionIdGenerator: undefined,
     enableJsonResponse: true,
     enableDnsRebindingProtection: true,
@@ -180,23 +179,32 @@ async function handleHttpRequest(
     // depth per the MCP streamable-HTTP guidance, since we bind loopback only.
     allowedOrigins: [`http://127.0.0.1:${port}`, `http://localhost:${port}`],
   });
-
-  // Release the per-request server/transport once the response is done. 'finish'
-  // fires after a successful send - which under keep-alive 'close' may not do until
-  // the socket is later torn down - while 'close' still covers a premature client
-  // disconnect. The guard makes whichever fires first the only one to run.
-  let released = false;
-  const release = () => {
-    if (released) return;
-    released = true;
+  try {
+    await server.connect(transport);
+    const answer = await transport.handleRequest(await toWebRequest(req, port));
+    res.writeHead(answer.status, Object.fromEntries(answer.headers));
+    res.end(Buffer.from(await answer.arrayBuffer()));
+  } finally {
     void transport.close();
     void server.close();
-  };
-  res.on('finish', release);
-  res.on('close', release);
+  }
+}
 
-  await server.connect(transport);
-  await transport.handleRequest(req, res);
+/** The Node request as a fetch Request; JSON responses mean the whole body is read up front. */
+async function toWebRequest(req: IncomingMessage, port: number): Promise<Request> {
+  const chunks: Buffer[] = [];
+  for await (const chunk of req) chunks.push(chunk as Buffer);
+  const headers = new Headers();
+  for (const [name, value] of Object.entries(req.headers)) {
+    if (value === undefined) continue;
+    for (const v of Array.isArray(value) ? value : [value]) headers.append(name, v);
+  }
+  const hasBody = req.method !== 'GET' && req.method !== 'HEAD';
+  return new Request(new URL(req.url ?? '/', `http://127.0.0.1:${port}`), {
+    method: req.method,
+    headers,
+    body: hasBody ? Buffer.concat(chunks) : undefined,
+  });
 }
 
 export function createHttpHandler(

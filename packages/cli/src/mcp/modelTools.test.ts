@@ -13,10 +13,8 @@ import {
   type InstalledModel,
   type LocalRuntime,
 } from '@bike4mind/local-models';
-import { Client } from '@modelcontextprotocol/sdk/client/index.js';
-import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
-import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
-import { ElicitRequestSchema, type ElicitRequest, type ElicitResult } from '@modelcontextprotocol/sdk/types.js';
+import { Client } from '@modelcontextprotocol/client';
+import { InMemoryTransport, McpServer, type ElicitRequest, type ElicitResult } from '@modelcontextprotocol/server';
 import type { OllamaManifestInfo } from '../commands/ollamaRegistry';
 import type { HubClient, RuntimeTarget } from '../models/localModels';
 import type { SshFetchFor } from '../models/modelServers';
@@ -172,7 +170,7 @@ async function setup(
   const prompts: ElicitRequest[] = [];
   if (options.elicit) {
     const answer = options.elicit;
-    client.setRequestHandler(ElicitRequestSchema, async request => {
+    client.setRequestHandler('elicitation/create', async request => {
       prompts.push(request);
       return answer(request);
     });
@@ -422,11 +420,9 @@ describe('model tools', () => {
       const stub = {
         registerTool: (name: string, _config: unknown, handler: (...args: unknown[]) => never) =>
           handlers.set(name, handler),
-        server: {
-          getClientCapabilities: () => ({ elicitation: { form: {} } }),
-          elicitInput: async () => ({ action: 'accept', content: { download: true, acceptLicense: true } }),
-        },
+        server: { getClientCapabilities: () => ({ elicitation: { form: {} } }) },
       } as unknown as McpServer;
+      const elicitInput = async () => ({ action: 'accept', content: { download: true, acceptLicense: true } });
       const runtime = fakeRuntime();
       const controller = new AbortController();
       vi.mocked(runtime.inspect).mockImplementation(async () => {
@@ -442,7 +438,10 @@ describe('model tools', () => {
         machine: async () => ({ hardware: CPU_64 }),
         curated: () => curated,
       });
-      const result = await handlers.get('models_pull')?.({ ref }, { signal: controller.signal, requestId: 1 });
+      const result = await handlers.get('models_pull')?.(
+        { ref },
+        { mcpReq: { signal: controller.signal, id: 1, elicitInput } }
+      );
       const text = (result?.content as Array<{ text: string }>)[0].text;
       expect(result?.isError).toBe(true);
       expect(text).toContain('still installed');
@@ -836,7 +835,7 @@ describe('model tools', () => {
           sshFetchFor,
         },
       });
-      const result = handlers.get('models_list')?.({ server: 'gpu' }, { signal: cancel.signal, requestId: 1 });
+      const result = handlers.get('models_list')?.({ server: 'gpu' }, { mcpReq: { signal: cancel.signal, id: 1 } });
       await vi.waitFor(() => expect(requests.length).toBeGreaterThan(0));
       cancel.abort(new DOMException('Cancelled', 'AbortError'));
       expect((await result)?.isError).toBe(true);
@@ -977,7 +976,6 @@ describe('model tools', () => {
       const messages: string[] = [];
       const result = await client.callTool(
         { name: 'models_pull', arguments: { server: 'locked', ref: 'smollm2:135m' } },
-        undefined,
         { onprogress: progress => messages.push(String(progress.message ?? '')) }
       );
       expect(ollama.requests.some(request => request.path === '/api/pull')).toBe(true);
