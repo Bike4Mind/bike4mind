@@ -116,6 +116,20 @@ describe('registry resolution with contributed rows', () => {
     expect([...registry.entitlementsForEmail('a@acme.example.com', true)]).toEqual(['acme:pro']);
   });
 
+  it('keeps a contributed implication into the curated lake key alongside a built-in one', async () => {
+    const registry = await loadRegistry({
+      tagGrants: [{ tag: 'example', entitlements: ['example:pro'] }],
+      internalStaffEntitlements: ['example:pro'],
+      impliedEntitlements: [{ ifHeld: 'example:pro', alsoGrant: ['questmaster:pro', 'opti-knowledge:read'] }],
+    });
+
+    expect(registry.__registryRows.rejectedContributions).toEqual([]);
+    expect(registry.applyImpliedEntitlements(['example:pro'])).toEqual(
+      expect.arrayContaining(['example:pro', 'questmaster:pro', 'opti-knowledge:read'])
+    );
+    expect(registry.applyImpliedEntitlements(['questmaster:pro'])).not.toContain('opti-knowledge:read');
+  });
+
   it('does not add contributed staff keys to an external-only domain', async () => {
     vi.stubEnv('NEXT_PUBLIC_INTERNAL_STAFF_DOMAINS', 'staff.example.com');
     vi.stubEnv(
