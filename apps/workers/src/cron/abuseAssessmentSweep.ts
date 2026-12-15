@@ -41,6 +41,7 @@ export async function handler(_event: never, context: Context) {
       afterAssessment: async item => containment.add(await applyAutoContainment(item, liveAutoContainmentDeps(logger))),
     },
   });
-  logger.info('Abuse assessment sweep finished', { ...result, containment: containment.counts });
-  return result;
+  const summary = { ...result, containment: containment.counts };
+  logger.info('Abuse assessment sweep finished', summary);
+  return summary;
 }
