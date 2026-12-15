@@ -454,6 +454,68 @@ describe('firecrawlFetch page no engine could reach', () => {
   });
 });
 
+describe('firecrawlFetch scrape failure reported by Firecrawl with a SCRAPE_* code', () => {
+  // v2 answers HTTP 200 with success:false and a code; firecrawl-js throws it as an SdkError with status 200.
+  const dnsFailure = () =>
+    new SdkError('DNS resolution failed for hostname "nope.example.org".', 200, 'SCRAPE_DNS_RESOLUTION_ERROR');
+
+  it('rethrows it as a 422 UnreachableScrapeTargetError carrying the original', async () => {
+    const failure = dnsFailure();
+    scrapeUrl.mockRejectedValueOnce(failure);
+
+    const error = await firecrawlFetch(adapters, 'https://example.com/page').catch((e: unknown) => e);
+
+    expect(error).toBeInstanceOf(UnreachableScrapeTargetError);
+    expect(error).toMatchObject({ statusCode: 422, cause: failure });
+  });
+
+  it('matches on the code, not the message text', async () => {
+    scrapeUrl.mockRejectedValueOnce(new SdkError('something unrelated', 200, 'SCRAPE_TIMEOUT'));
+
+    const error = await firecrawlFetch(adapters, 'https://example.com/page').catch((e: unknown) => e);
+
+    expect(error).toBeInstanceOf(UnreachableScrapeTargetError);
+  });
+
+  it('leaves a Firecrawl error with any other code unchanged', async () => {
+    const failure = new SdkError('Insufficient credits', 200, 'INSUFFICIENT_CREDITS');
+    scrapeUrl.mockRejectedValueOnce(failure);
+
+    const error = await firecrawlFetch(adapters, 'https://example.com/page').catch((e: unknown) => e);
+
+    expect(error).toBe(failure);
+  });
+
+  it('gives the web_fetch tool the unreachable hint and logs once at warn, not error', async () => {
+    scrapeUrl.mockRejectedValueOnce(dnsFailure());
+    const context = makeContext(vi.fn(async () => {}));
+
+    const result = (await webFetchTool
+      .implementation(context, {})
+      .toolFn({ url: 'https://example.com/page' })) as string;
+
+    expect(result).toContain('The page could not be reached');
+    expect(context.logger.warn).toHaveBeenCalledTimes(1);
+    expect(context.logger.error).not.toHaveBeenCalled();
+  });
+});
+
+describe('web_fetch Firecrawl 400', () => {
+  it('says the URL was rejected instead of blaming the site for needing browser features', async () => {
+    scrapeUrl.mockRejectedValueOnce(
+      new SdkError('URL must have a valid top-level domain or be an IP address', 400, 'BAD_REQUEST')
+    );
+    const context = makeContext(vi.fn(async () => {}));
+
+    const result = (await webFetchTool
+      .implementation(context, {})
+      .toolFn({ url: 'https://example.com/page' })) as string;
+
+    expect(result).toContain('rejected it as invalid or unsupported');
+    expect(result).not.toContain('advanced browser');
+  });
+});
+
 describe('firecrawlFetch provider that gave no response', () => {
   // A request that got no response at all: firecrawl-js sets no HTTP status, only the axios error code.
   const noResponse = () =>
