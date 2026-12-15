@@ -39,7 +39,7 @@ const HELP: Record<ChatArtifactAccessLevel, string> = {
 /** The live-link bar's one line: who can open it, then the view count. */
 export function liveHelpLine(live: Pick<ChatArtifactLive, 'access' | 'viewCount'>): string {
   const views = `${live.viewCount} ${live.viewCount === 1 ? 'view' : 'views'}`;
-  return `${HELP[live.access]} · ${views}`;
+  return `${HELP[live.access]} \u00b7 ${views}`;
 }
 
 /** Who can open the live page, or "Not published". Same labels as the web library's status badge. */

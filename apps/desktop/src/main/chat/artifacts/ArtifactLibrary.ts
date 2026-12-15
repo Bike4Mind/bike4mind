@@ -163,7 +163,8 @@ export class ArtifactLibrary {
   async rename(rawId: unknown, rawTitle: unknown): Promise<ChatArtifactActionResult> {
     const id = idSchema.safeParse(rawId);
     const title = titleSchema.safeParse(rawTitle);
-    if (!id.success || !title.success) return { ok: false, error: 'Give the artifact a title.' };
+    if (!id.success) return { ok: false, error: 'That artifact could not be found.' };
+    if (!title.success) return { ok: false, error: 'Give the artifact a title.' };
     const api = this.getApiClient();
     if (!api) return { ok: false, error: SIGNED_OUT };
 
@@ -322,12 +323,18 @@ function originFilterParams(origin: ChatArtifactCountsQuery['origin']): Record<s
 
 /** `Q3 launch plan` of type `html` is `Q3 launch plan.html`; characters a file name cannot hold become `-`. */
 export function downloadFileName(title: string, type: string): string {
-  const stem =
-    title
-      // eslint-disable-next-line no-control-regex -- control characters are exactly what is being removed
-      .replace(/[\\/:*?"<>|\u0000-\u001f]+/g, '-')
-      .replace(/^[-.\s]+|[-.\s]+$/g, '')
-      .slice(0, 100) || 'artifact';
+  const cleaned =
+    Array.from(
+      title
+        // eslint-disable-next-line no-control-regex -- control characters are exactly what is being removed
+        .replace(/[\\/:*?"<>|\u0000-\u001f\u202a-\u202e\u2066-\u2069]+/g, '-')
+        .replace(/^[-.\s]+|[-.\s]+$/g, '')
+    )
+      .slice(0, 100)
+      .join('')
+      .replace(/[-.\s]+$/, '') || 'artifact';
+  // Windows refuses a file named for a device, whatever its extension.
+  const stem = /^(con|prn|aux|nul|com\d|lpt\d)$/i.test(cleaned) ? `${cleaned}_` : cleaned;
   return `${stem}.${TYPE_EXTENSION[type] ?? 'txt'}`;
 }
 

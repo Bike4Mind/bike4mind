@@ -464,4 +464,11 @@ describe('downloadFileName', () => {
     expect(downloadFileName('a/b\\c:d', 'html')).toBe('a-b-c-d.html');
     expect(downloadFileName('...', 'html')).toBe('artifact.html');
   });
+
+  it('avoids Windows device names, trailing spaces and bidi controls', () => {
+    expect(downloadFileName('CON', 'html')).toBe('CON_.html');
+    expect(downloadFileName('com1', 'html')).toBe('com1_.html');
+    expect(downloadFileName(`${'a'.repeat(99)} b`, 'html')).toBe(`${'a'.repeat(99)}.html`);
+    expect(downloadFileName('a\u202eb', 'html')).toBe('a-b.html');
+  });
 });

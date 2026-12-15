@@ -492,6 +492,9 @@ describe('live status in the place', () => {
     expect(api.listArtifacts).toHaveBeenLastCalledWith(
       expect.objectContaining({ liveStatus: 'live', access: 'public', facets: true, offset: 0 })
     );
+
+    await act(async () => byTestId('artifacts-place-load-more-btn')?.click());
+    expect(api.listArtifacts.mock.calls[1][0]).not.toHaveProperty('facets');
   });
 
   it("reports the list's facets up to the sidebar", async () => {
