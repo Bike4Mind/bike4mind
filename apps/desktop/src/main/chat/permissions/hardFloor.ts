@@ -458,7 +458,7 @@ function forcesSharedBranch(
 
 /**
  * A command that prints every variable: `env`, `printenv`, `export`, `set` or `declare -x` with no
- * name to narrow it. `wrapped` is the words before wrappers were stepped past, since a bare `env`
+ * name to narrow it, or a jq filter (also gh's `--jq`) that reads the whole environment. `wrapped` is the words before wrappers were stepped past, since a bare `env`
  * (or `nice env`) is itself the wrapper.
  */
 function dumpsEnvironment(words: readonly string[], wrapped: readonly string[]): boolean {
@@ -468,5 +468,24 @@ function dumpsEnvironment(words: readonly string[], wrapped: readonly string[]):
   if (program === 'env' || program === 'printenv') return optionsOnly;
   if (program === 'export' || program === 'declare' || program === 'typeset') return optionsOnly;
   if (program === 'set') return args.length === 0;
+  if (program === 'jq') return args.some(readsEnvironment);
+  if (program === 'gh') return ghJqFilters(args).some(readsEnvironment);
   return false;
+}
+
+/** jq's `env` builtin or `$ENV`, as a filter word; a `.env` field, a quoted string or an object key is not one. */
+const JQ_ENVIRONMENT = /(?<![\w.$"'])(?:\$ENV|env)(?![\w:"'(])/;
+
+function readsEnvironment(filter: string): boolean {
+  return JQ_ENVIRONMENT.test(filter);
+}
+
+/** The values of gh's embedded jq option (`--jq f`, `--jq=f`, `-q f`, `-qf`). */
+function ghJqFilters(args: readonly string[]): string[] {
+  return args.flatMap((word, index) => {
+    if (word === '--jq' || word === '-q') return args.slice(index + 1, index + 2);
+    if (word.startsWith('--jq=')) return [word.slice('--jq='.length)];
+    if (/^-[A-Za-z]*q./.test(word) && !word.startsWith('--')) return [word.slice(word.indexOf('q') + 1)];
+    return [];
+  });
 }

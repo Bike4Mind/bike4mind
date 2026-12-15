@@ -207,6 +207,35 @@ describe('shellFloorReasons', () => {
   });
 
   it.each([
+    'jq -n env',
+    "jq -n '$ENV'",
+    "jq -n '$ENV.HOME'",
+    "jq -n 'env | keys'",
+    "jq -n '{a: 1} | env'",
+    'gh api user --jq env',
+    "gh api user --jq '$ENV'",
+    "gh api user --jq='env'",
+    'gh api user -q env',
+    'gh api user -qenv',
+    'nice jq -n env',
+  ])('holds a jq filter that reads the environment: %s', words => {
+    expect(codes(facts({ words: [words] })), words).toEqual(['environment-dump']);
+  });
+
+  it.each([
+    "jq '.env' package.json",
+    "jq '.a.env' package.json",
+    "jq '{env: 1}' package.json",
+    'jq \'.[] | select(.name == "env")\' a.json',
+    'jq -n environment',
+    "gh api user --jq '.login'",
+    "gh api repos/o/r --jq '.environment'",
+    'gh api user',
+  ])('leaves a jq filter that does not read the environment: %s', words => {
+    expect(codes(facts({ words: [words] })), words).toEqual([]);
+  });
+
+  it.each([
     ['nice npm publish', 'publish'],
     ['timeout 60 npm publish', 'publish'],
     ['nohup npm publish', 'publish'],
