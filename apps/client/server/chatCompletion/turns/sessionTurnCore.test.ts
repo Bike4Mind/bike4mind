@@ -164,7 +164,12 @@ describe('runSessionTurnGates', () => {
 });
 
 const BODY = { message: 'hi', historyCount: 5, fabFileIds: [], params: { model: 'm' } };
-const LOOKUP = { fabFileIds: ['f1'], messageFileIds: ['m1'], origin: { channel: 'api' } } as never;
+const LOOKUP = {
+  fabFileIds: ['f1'],
+  messageFileIds: ['m1'],
+  messageOnlyFileIds: ['m1'],
+  origin: { channel: 'api' },
+} as never;
 const invokedBody = () => (m.invoke.mock.calls[0][0] as { body: Record<string, unknown> }).body;
 
 describe('createSessionTurn', () => {
@@ -210,6 +215,21 @@ describe('createSessionTurn', () => {
     const args = m.getOrCreateSession.mock.calls[0][0];
     expect(args.fabFileIds).toEqual([]);
     expect(args).not.toHaveProperty('messageFileIds');
+    expect(args).not.toHaveProperty('messageOnlyFileIds');
+  });
+
+  it('passes the message-only file ids to the session lookup for a signed-in caller', async () => {
+    await createSessionTurn({
+      caller: jwtCaller,
+      billingOrganizationId: null,
+      body: BODY,
+      sessionId: SESSION_ID,
+      lookupSession: LOOKUP,
+    });
+    expect(m.getOrCreateSession.mock.calls[0][0]).toMatchObject({
+      messageFileIds: ['m1'],
+      messageOnlyFileIds: ['m1'],
+    });
   });
 
   it('leaves the access check to invoke without lookupSession', async () => {
@@ -232,6 +252,19 @@ describe('createSessionTurn', () => {
     it('injects the base identity for a session without an authored prompt', async () => {
       await run(true);
       expect(invokedBody().extraContextMessages).toEqual(IDENTITY);
+    });
+
+    it("puts the base identity ahead of the caller's own context messages instead of replacing them", async () => {
+      const viewContext = { role: 'system' as const, content: 'viewing /notebooks', perTurn: true };
+      await run(true, { ...BODY, extraContextMessages: [viewContext] });
+      expect(invokedBody().extraContextMessages).toEqual([...IDENTITY, viewContext]);
+    });
+
+    it("keeps the caller's context messages when the session authors its own prompt", async () => {
+      m.sessionWillInjectAuthoredPrompt.mockResolvedValue(true);
+      const viewContext = { role: 'system' as const, content: 'viewing /notebooks', perTurn: true };
+      await run(true, { ...BODY, extraContextMessages: [viewContext] });
+      expect(invokedBody().extraContextMessages).toEqual([viewContext]);
     });
 
     it('keeps an authored prompt session free of the base identity', async () => {
