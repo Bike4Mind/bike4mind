@@ -15,7 +15,7 @@ import { scanNotFullyRead, wordValue, type ShellScan } from './shellScan';
 import type { ToolContext } from './types';
 
 /**
- * Which shell commands run under the macOS sandbox (sandbox.ts), decided once at approval and carried to the run.
+ * Which shell commands run under the sandbox (sandbox.ts), decided once at approval and carried to the run.
  *
  * The sandbox has no network beyond this computer, so a command that plainly needs it runs outside, through the
  * approval gate as before. Everything else runs inside: a program this table does not know is contained rather
@@ -789,7 +789,7 @@ export function gitUnread(scan: ShellScan): boolean {
   );
 }
 
-/** Whether the macOS profile machinery can wrap a command started in `cwd`: this machine has it and the folder is not WSL. */
+/** Whether the sandbox machinery (Seatbelt on macOS, bubblewrap on Linux) can wrap a command started in `cwd`: this machine has it and the folder is not WSL. */
 export function guardOffered(cwd: string): boolean {
   return sandboxAvailable() && wslLocation(cwd) === null;
 }
@@ -906,8 +906,8 @@ export const UNSANDBOXED_PROPERTIES = {
 
 export const SANDBOX_DESCRIPTION =
   'When the user has turned on the sandbox, a command that does not plainly need the network runs in a ' +
-  'macOS sandbox: it can write only inside the shared folders, their git folders and the temp folder, ' +
-  'reach nothing beyond this computer, read no credential folders, and not open apps. Such a command ' +
+  'sandbox: it can write only inside the shared folders, their git folders and the temp folder, ' +
+  'reach nothing beyond this computer (on Linux, not even servers on this computer), read no credential folders, and not open apps. Such a command ' +
   'is approved more readily. When a sandboxed command fails, its result lists what the sandbox denied, if ' +
   'anything. Only if one of those denials, or a blocked write to a protected location, is something the task ' +
   'needs, call again with `unsandboxed: true` and an `unsandboxed_reason`; the user is asked first. A failure ' +
@@ -922,7 +922,7 @@ export const RAN_SANDBOXED_FIRST_NOTE =
 
 /** The note a failed sandboxed run carries when Desktop could not observe the sandbox's denials for it. */
 export const UNKNOWN_DENIALS_NOTE =
-  'Desktop could not observe whether the macOS sandbox denied anything in this run, so the sandbox may or may not ' +
+  'Desktop could not observe whether the sandbox denied anything in this run, so the sandbox may or may not ' +
   'be why it failed. If it is, you may call again with `unsandboxed: true`; the user is asked first.';
 
 /** What the note adds by how the sandboxed run ended; nothing after exit 0. */
@@ -1097,8 +1097,9 @@ export function looksLikeSandboxFailure(outcome: { stdout: string; stderr: strin
 function guessedNote(outcome: { stdout: string; stderr: string }): string | null {
   if (!looksLikeSandboxFailure(outcome)) return null;
   return [
-    'This command ran in the macOS sandbox, which may be what stopped it: it can write only inside the',
-    'shared folders, their git folders and the temp folder, has no network beyond this computer, and',
+    'This command ran in the sandbox, which may be what stopped it: it can write only inside the',
+    'shared folders, their git folders and the temp folder, has no network beyond this computer (on Linux,',
+    'not even servers on this computer), and',
     'cannot read credential folders. If that is the cause, run it again with `unsandboxed: true` and an',
     '`unsandboxed_reason` saying what it needs; the user is asked first.',
   ].join(' ');
