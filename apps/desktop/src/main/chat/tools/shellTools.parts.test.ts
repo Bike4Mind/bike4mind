@@ -14,6 +14,7 @@ import type { ApprovalPrompt, ToolContext } from './types';
 vi.mock('./sandbox', async importOriginal => ({
   ...(await importOriginal<typeof import('./sandbox')>()),
   sandboxAvailable: () => true,
+  protectedPlacesCreatable: () => false,
 }));
 vi.mock('./userPath', async importOriginal => ({
   ...(await importOriginal<typeof import('./userPath')>()),
