@@ -55,6 +55,27 @@ describe('authorizeLakeConnectorAccess', () => {
   });
 });
 
+describe('authorizeLakeConnectorAccess - platform lakes', () => {
+  const platformLake = { organizationId: null, createdByUserId: 'u1', ownerKind: 'platform' as const };
+
+  it('refuses everyone as a 404 - the creator and a platform admin included', async () => {
+    await expect(authorizeLakeConnectorAccess(member, platformLake)).rejects.toBeInstanceOf(NotFoundError);
+    await expect(authorizeLakeConnectorAccess({ id: 'admin', isAdmin: true }, platformLake)).rejects.toBeInstanceOf(
+      NotFoundError
+    );
+    expect(h.verifyOrgPermission).not.toHaveBeenCalled();
+  });
+
+  it('leaves a personal lake unchanged', async () => {
+    const owner = await authorizeLakeConnectorAccess(member, { organizationId: null, createdByUserId: 'u1' });
+    expect(owner).toEqual({ kind: 'user', userId: 'u1' });
+  });
+
+  it('tells a sync worker the connecting user can no longer manage it', async () => {
+    expect(await connectingUserCanStillManage(member, platformLake)).toBe(false);
+  });
+});
+
 describe('authorizeLakeConnectorRead', () => {
   it('gates an org lake on the read tier, never the write tier, and reports whether the caller can manage', async () => {
     h.verifyOrgAdminRead.mockResolvedValue({ org: {}, canManage: false });
