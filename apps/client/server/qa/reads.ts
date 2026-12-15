@@ -111,6 +111,8 @@ export interface QaDayTotal extends QaGroupTotal {
 export interface QaRunPage {
   runs: QaRunSummary[];
   nextBefore?: string;
+  /** ObjectId tie-breaker when more runs share nextBefore's timestamp. */
+  nextBeforeId?: string;
   /** First page only (no `before`), so the day headers can show whole-day counts. Newest day first. */
   dayTotals?: QaDayTotal[];
 }
@@ -386,30 +388,60 @@ export async function getQaSummary(f: QaSummaryFilters): Promise<QaSummary> {
   };
 }
 
-/**
- * Runs in the filter's date range, newest first. Cursor is `startedAt`; runs sharing the boundary
- * timestamp can be skipped, which is acceptable here.
- */
-export async function listQaRuns(
-  f: QaFilters,
-  opts: { before?: Date; limit?: number; timeZone?: string } = {}
-): Promise<QaRunPage> {
+type QaRunPageOptions = { before?: Date; beforeId?: string; limit?: number; timeZone?: string };
+
+async function getQaRunPage(f: QaFilters, opts: QaRunPageOptions): Promise<QaRunPage> {
   const limit = Math.min(opts.limit ?? QA_RUNS_PAGE_SIZE, QA_RUNS_PAGE_SIZE);
-  const end = opts.before && opts.before < f.to ? opts.before : f.to;
-  const [runs, dayTotals] = await Promise.all([
-    QaRun.find({ ...runMatch(f), startedAt: { $gte: f.from, $lt: end } })
-      .sort({ startedAt: -1 })
-      .limit(limit + 1)
-      .lean<LeanRun[]>(),
+  const { before, beforeId } = opts;
+  const match = runMatch(f);
+  const end = before && before < f.to ? before : f.to;
+  const runsAt = (startedAt: Date, count: number, belowId?: string) =>
+    QaRun.find({ ...match, startedAt, ...(belowId ? { _id: { $lt: belowId } } : {}) })
+      .sort({ _id: -1 })
+      .limit(count)
+      .lean<LeanRun[]>();
+
+  // A paired cursor still has rows at its exact timestamp. The ordinary range scan uses the
+  // product/startedAt index and only reads older timestamps.
+  const cursorRows =
+    before && beforeId && before >= f.from && before < f.to ? await runsAt(before, limit + 1, beforeId) : [];
+  const earlierRows =
+    cursorRows.length > limit
+      ? []
+      : await QaRun.find({ ...match, startedAt: { $gte: f.from, $lt: end } })
+          .sort({ startedAt: -1 })
+          .limit(limit + 1 - cursorRows.length)
+          .lean<LeanRun[]>();
+  const rows = [...cursorRows, ...earlierRows];
+  const page = rows.slice(0, limit);
+  const last = page.at(-1);
+  if (rows.length <= limit || !last) return { runs: page.map(toSummary) };
+
+  const nextBefore = last.startedAt.toISOString();
+  const boundary = last.startedAt.getTime();
+  if (rows[limit].startedAt.getTime() !== boundary) return { runs: page.map(toSummary), nextBefore };
+  if (cursorRows.length > limit) return { runs: page.map(toSummary), nextBefore, nextBeforeId: String(last._id) };
+
+  // Only sort the exact boundary timestamp by id when the lookahead row shares it.
+  const boundaryStart = page.findIndex(run => run.startedAt.getTime() === boundary);
+  const boundarySlots = limit - boundaryStart;
+  const tied = await runsAt(last.startedAt, boundarySlots + 1);
+  const ordered = [...page.slice(0, boundaryStart), ...tied.slice(0, boundarySlots)];
+  return {
+    runs: ordered.map(toSummary),
+    // Keep the timestamp cursor usable even if some tied rows disappeared during the two reads.
+    nextBefore,
+    ...(tied.length > boundarySlots ? { nextBeforeId: String(tied[boundarySlots - 1]._id) } : {}),
+  };
+}
+
+/** Runs in the filter's date range, newest first, plus whole-range totals on the first page. */
+export async function listQaRuns(f: QaFilters, opts: QaRunPageOptions = {}): Promise<QaRunPage> {
+  const [page, dayTotals] = await Promise.all([
+    getQaRunPage(f, opts),
     opts.before ? undefined : getQaDayTotals(f, opts.timeZone ?? 'UTC'),
   ]);
-  const page = runs.slice(0, limit);
-  const last = page[page.length - 1];
-  return {
-    runs: page.map(toSummary),
-    ...(runs.length > limit && last ? { nextBefore: last.startedAt.toISOString() } : {}),
-    ...(dayTotals ? { dayTotals } : {}),
-  };
+  return { ...page, ...(dayTotals ? { dayTotals } : {}) };
 }
 
 /** Run and failing-run counts per day and suite over the whole filter range, grouped in `timeZone` (IANA). */

@@ -131,6 +131,21 @@ describe('admin QA read routes', () => {
     expect((await call(runs, { product: 'product-a', before: 'yesterday' })).status).toBe(400);
   });
 
+  it('accepts a paired run cursor and validates its tie-breaker', async () => {
+    const before = '2026-09-28T09:00:00.000Z';
+    const beforeId = 'a'.repeat(24);
+    const params = { product: 'product-a', before, beforeId };
+    expect((await call(runs, params)).status).toBe(200);
+    expect(reads.listQaRuns).toHaveBeenLastCalledWith(expect.objectContaining({ product: 'product-a' }), {
+      before: new Date(before),
+      beforeId,
+    });
+    reads.listQaRuns.mockClear();
+    expect((await call(runs, { ...params, beforeId: 'not-an-id' })).status).toBe(400);
+    expect((await call(runs, { product: 'product-a', beforeId })).status).toBe(400);
+    expect(reads.listQaRuns).not.toHaveBeenCalled();
+  });
+
   it('passes the viewer timezone for day totals on the first page, UTC when unknown', async () => {
     await call(runs, { product: 'product-a', tz: 'Asia/Manila' });
     expect(reads.listQaRuns).toHaveBeenLastCalledWith(expect.objectContaining({ product: 'product-a' }), {

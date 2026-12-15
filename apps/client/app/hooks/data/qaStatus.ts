@@ -120,21 +120,21 @@ export function useQaSummary(search: QaStatusSearch) {
 
 export function useQaRuns(search: QaStatusSearch) {
   const params = filterParams(search);
+  const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
   return useInfiniteQuery({
-    queryKey: ['qa-runs', params],
+    queryKey: ['qa-runs', params, timeZone],
     enabled: Boolean(search.product),
-    initialPageParam: undefined as string | undefined,
+    initialPageParam: undefined as { before: string; beforeId?: string } | undefined,
     queryFn: async ({ pageParam }) =>
       (
         await api.get<QaRunPage>('/api/admin/qa/runs', {
-          // Day totals are grouped in the viewer's zone, like the list's day headers.
-          params: {
-            ...params,
-            ...(pageParam ? { before: pageParam } : { tz: Intl.DateTimeFormat().resolvedOptions().timeZone }),
-          },
+          params: { ...params, ...(pageParam ?? { tz: timeZone }) },
         })
       ).data,
-    getNextPageParam: last => last.nextBefore,
+    getNextPageParam: last =>
+      last.nextBefore
+        ? { before: last.nextBefore, ...(last.nextBeforeId ? { beforeId: last.nextBeforeId } : {}) }
+        : undefined,
   });
 }
 

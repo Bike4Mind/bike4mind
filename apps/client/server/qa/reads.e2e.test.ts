@@ -280,9 +280,53 @@ describe('listQaRuns', () => {
     const first = await listQaRuns(FILTERS, { limit: 2 });
     expect(first.runs.map(r => r.startedAt)).toEqual([hoursAgo(1), hoursAgo(2)]);
     expect(first.nextBefore).toBe(hoursAgo(2));
+    expect(first.nextBeforeId).toBeUndefined();
     const second = await listQaRuns(FILTERS, { limit: 2, before: new Date(first.nextBefore as string) });
     expect(second.runs.map(r => r.startedAt)).toEqual([hoursAgo(3)]);
     expect(second.nextBefore).toBeUndefined();
+  });
+
+  it('pages through tied timestamps and then continues to older runs without repeats', async () => {
+    const { runId: newest } = await seed({ hours: 1 });
+    const tied = [];
+    for (let i = 0; i < 4; i++) tied.push((await seed({ hours: 2 })).runId);
+    tied.sort().reverse();
+    const { runId: older } = await seed({ hours: 3 });
+    const { runId: oldest } = await seed({ hours: 4 });
+
+    const first = await listQaRuns(FILTERS, { limit: 2 });
+    expect(first.runs.map(r => r.id)).toEqual([newest, tied[0]]);
+    expect(first.dayTotals?.[0]?.runs).toBe(7);
+    expect(first.nextBefore).toBe(hoursAgo(2));
+    expect(first.nextBeforeId).toBe(tied[0]);
+
+    const second = await listQaRuns(FILTERS, { limit: 2, before: new Date(hoursAgo(2)), beforeId: first.nextBeforeId });
+    expect(second.runs.map(r => r.id)).toEqual(tied.slice(1, 3));
+    expect(second.nextBefore).toBe(hoursAgo(2));
+    expect(second.nextBeforeId).toBe(tied[2]);
+    expect(second.dayTotals).toBeUndefined();
+
+    const third = await listQaRuns(FILTERS, { limit: 2, before: new Date(hoursAgo(2)), beforeId: second.nextBeforeId });
+    expect(third.runs.map(r => r.id)).toEqual([tied[3], older]);
+    expect(third.nextBefore).toBe(hoursAgo(3));
+    expect(third.nextBeforeId).toBeUndefined();
+
+    const last = await listQaRuns(FILTERS, { limit: 2, before: new Date(hoursAgo(3)) });
+    expect(last.runs.map(r => r.id)).toEqual([oldest]);
+    expect(last.nextBefore).toBeUndefined();
+  });
+
+  it('keeps a paired cursor outside the requested range from including out-of-range runs', async () => {
+    const { runId: boundary } = await seed({ hours: 1 });
+    const { runId: within } = await seed({ hours: 2 });
+    const { runId: outside } = await seed({ hours: 3 });
+    const filters = { ...FILTERS, from: new Date(hoursAgo(2)), to: new Date(hoursAgo(1)) };
+
+    const atEnd = await listQaRuns(filters, { before: filters.to, beforeId: boundary });
+    expect(atEnd.runs.map(r => r.id)).toEqual([within]);
+    expect(atEnd.dayTotals).toBeUndefined();
+    const beforeStart = await listQaRuns(filters, { before: new Date(hoursAgo(3)), beforeId: outside });
+    expect(beforeStart.runs).toEqual([]);
   });
 
   it('lists only runs inside the date range', async () => {
