@@ -1,5 +1,16 @@
 # @bike4mind/utils
 
+## 13.4.5
+
+### Patch Changes
+
+- [#10355](https://github.com/Bike4Mind/bike4mind/pull/10355) [`f1648d3`](https://github.com/Bike4Mind/bike4mind/commit/f1648d337f853b511286573d2b228b413a70b9ce) Thanks [@biletskiy6](https://github.com/biletskiy6)! - keep another in-flight turn out of a turn's history
+
+- Updated dependencies [[`f1648d3`](https://github.com/Bike4Mind/bike4mind/commit/f1648d337f853b511286573d2b228b413a70b9ce)]:
+  - @bike4mind/common@35.6.1
+  - @bike4mind/fab-pipeline@4.0.12
+  - @bike4mind/llm-adapters@2.14.9
+
 ## 13.4.4
 
 ### Patch Changes

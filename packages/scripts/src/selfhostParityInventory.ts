@@ -115,6 +115,7 @@ export const NOT_COVERED: readonly { shape: string; reason: string }[] = [
   { shape: 'sst.aws.Nextjs', reason: 'Web app and Pages-API surface.' },
   { shape: 'sst.aws.Router', reason: 'CDN routing to the web surface; .route() adds no background work.' },
   { shape: 'aws.cloudfront.OriginRequestPolicy', reason: 'CDN request-header forwarding, no background work.' },
+  { shape: 'aws.cloudfront.ResponseHeadersPolicy', reason: 'CDN response-header rewrite, no background work.' },
   {
     shape: 'aws.cloudfront.Function',
     reason: 'Viewer-response edge function on the status site CDN, no background work.',
