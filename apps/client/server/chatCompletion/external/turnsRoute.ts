@@ -4,7 +4,9 @@ import {
   REQUEST_ID_HEADER,
   SSE_DONE_SIGNAL,
   SSE_KEEPALIVE,
+  SessionTurnComposerOptionsSchema,
   SessionTurnRequestSchema,
+  ForbiddenError,
   HTTPError,
   UnauthorizedError,
   UnprocessableEntityError,
@@ -16,6 +18,7 @@ import {
   resolveRequestClient,
   serializeSessionTurnEvent,
   type IUserDocument,
+  type SessionTurnComposerOptions,
   type SessionTurnRequest,
   type SessionTurnStreamEvent,
 } from '@bike4mind/common';
@@ -35,6 +38,7 @@ import { serializeError } from '@bike4mind/server-utils/utils/serializeError';
 import { resolveUserRateLimitPerMin } from '@bike4mind/server-utils/utils/userRateTier';
 import { NO_COMPLETION_QUOTA, type CompletionQuotaGrant } from '@bike4mind/server-utils/utils/untrustedCompletionQuota';
 import { resolveRequestBillingOrgId } from '@server/billing/apiKeyBillingOrg';
+import { recordRequestFeatureAttempt } from '@server/analytics/featureOperationAttempt';
 import { resolveSessionOrigin } from '@server/managers/sessionOrigin';
 import { getStaticOptions, processQuest } from '@server/queueHandlers/questProcessor';
 import express, { type Express, type NextFunction, type Request, type Response } from 'express';
@@ -90,13 +94,23 @@ function applyUserTierRateLimit(req: Request, res: Response, user: IUserDocument
 }
 
 /** The invoke body for a validated request: snake_case wire fields onto the composer's camelCase params. */
-function toInvokeBody(body: SessionTurnRequest) {
+function toInvokeBody(body: SessionTurnRequest, composer?: SessionTurnComposerOptions) {
+  const {
+    params: composerParams,
+    historyCount,
+    fabFileIds,
+    messageFileIds,
+    messageOnlyFileIds: _pinned,
+    ...composerInvokeParams
+  } = composer ?? {};
   return {
+    ...composerInvokeParams,
     message: body.message,
-    historyCount: body.history_count ?? DEFAULT_SESSION_TURN_HISTORY_COUNT,
-    fabFileIds: body.fab_file_ids ?? [],
-    messageFileIds: body.message_file_ids ?? [],
+    historyCount: historyCount ?? body.history_count ?? DEFAULT_SESSION_TURN_HISTORY_COUNT,
+    fabFileIds: fabFileIds ?? body.fab_file_ids ?? [],
+    messageFileIds: messageFileIds ?? body.message_file_ids ?? [],
     params: {
+      ...composerParams,
       model: body.model,
       ...(body.temperature !== undefined ? { temperature: body.temperature } : {}),
       ...(body.top_p !== undefined ? { top_p: body.top_p } : {}),
@@ -171,6 +185,14 @@ export function registerTurnsRoutes(app: Express, track: (p: Promise<void>) => v
       if (!parsed.success) throw new UnprocessableEntityError(formatZodError(parsed.error));
       const body = parsed.data;
 
+      let composer: SessionTurnComposerOptions | undefined;
+      const rawComposer: unknown = req.body?.composer;
+      if (rawComposer !== undefined) {
+        const parsedComposer = SessionTurnComposerOptionsSchema.safeParse(rawComposer);
+        if (!parsedComposer.success) throw new UnprocessableEntityError(formatZodError(parsedComposer.error));
+        composer = parsedComposer.data;
+      }
+
       let authResult;
       try {
         authResult = await resolveContractAuth(headers, createSessionTurnContract);
@@ -205,6 +227,8 @@ export function registerTurnsRoutes(app: Express, track: (p: Promise<void>) => v
         caller = { user: authResult.user.user, logger };
       }
       const { user, apiKeyInfo } = caller;
+      if (composer && apiKeyInfo)
+        throw new ForbiddenError('composer options are only available to signed-in sessions.');
       logger.updateMetadata({ userId: user.id, model: body.model, apiKeyId: apiKeyInfo?.keyId });
       await applyUserTierRateLimit(req, res, user);
 
@@ -225,11 +249,12 @@ export function registerTurnsRoutes(app: Express, track: (p: Promise<void>) => v
       const { quest, questStartParams, sessionId, asyncPromises } = await createSessionTurn({
         caller,
         billingOrganizationId,
-        body: toInvokeBody(body),
+        body: toInvokeBody(body, composer),
         sessionId: body.session_id,
         lookupSession: {
-          fabFileIds: body.fab_file_ids,
-          messageFileIds: body.message_file_ids,
+          fabFileIds: composer?.fabFileIds ?? body.fab_file_ids,
+          messageFileIds: composer?.messageFileIds ?? body.message_file_ids,
+          messageOnlyFileIds: composer?.messageOnlyFileIds,
           origin: resolveSessionOrigin({ apiKeyInfo, headers: req.headers }),
         },
         injectBaseIdentity: true,
@@ -238,6 +263,12 @@ export function registerTurnsRoutes(app: Express, track: (p: Promise<void>) => v
       });
       const questId = quest.id;
       logger.updateMetadata({ questId, sessionId });
+      if (composer) {
+        await recordRequestFeatureAttempt(
+          { user, headers: req.headers, logger, apiKeyInfo },
+          { feature: 'chat', operationId: questId, outcomeSource: 'quest' }
+        );
+      }
 
       track(
         Promise.all(asyncPromises).then(
