@@ -206,8 +206,8 @@ describe('canViewInvite', () => {
     expect(view).toMatchObject({ allowedDomains: ['example.com'], revokedAt });
   });
 
-  it('refuses an exhausted link invite', async () => {
-    await expect(canViewInvite(user, linkInvite({ remaining: 0 }))).resolves.toBe('denied');
+  it('reports an exhausted link invite as exhausted', async () => {
+    await expect(canViewInvite(user, linkInvite({ remaining: 0 }))).resolves.toBe('exhausted');
   });
 
   it('reports an expired link invite with redemptions left as expired', async () => {

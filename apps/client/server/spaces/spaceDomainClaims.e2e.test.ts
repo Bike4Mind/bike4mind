@@ -274,13 +274,15 @@ describe('domain join rules', () => {
     const space = await makeSpace(owner.id, { parentOrganizationId: org.id });
     const dee = await makeUser(`dee@${DOMAIN}`);
 
-    expect(await joinableSpaceIdsForEmail(`dee@${DOMAIN}`)).toEqual([space.id]);
+    expect(await joinableSpaceIdsForEmail(`dee@${DOMAIN}`, dee.id)).toEqual([]);
+    await Organization.updateOne({ _id: org.id }, { $push: { users: { userId: dee.id, permissions: ['read'] } } });
+    expect(await joinableSpaceIdsForEmail(`dee@${DOMAIN}`, dee.id)).toEqual([space.id]);
     await join(dee.id, space.id);
     expect(await membersOf(space.id)).toEqual([dee.id]);
 
     const other = await makeUser(`other@${DOMAIN}`);
     await Space.updateOne({ _id: space.id }, { ownerUserId: 'someone-who-left' });
-    expect(await joinableSpaceIdsForEmail(`other@${DOMAIN}`)).toEqual([]);
+    expect(await joinableSpaceIdsForEmail(`other@${DOMAIN}`, other.id)).toEqual([]);
     await expect(join(other.id, space.id)).rejects.toMatchObject({ statusCode: 403 });
   });
 

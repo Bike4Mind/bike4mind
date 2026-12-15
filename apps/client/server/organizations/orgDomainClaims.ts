@@ -536,6 +536,19 @@ async function ownerAdministersParent(space: ISpaceDocument, organizationId: str
 }
 
 /**
+ * Name of the parent org whose domain join also reaches this Space, or null. Mirrors the inheritance
+ * rule in isDomainJoinable. Returns only the name, never the org's domains.
+ */
+export async function inheritedDomainJoinOrganizationName(space: ISpaceDocument): Promise<string | null> {
+  const organizationId = space.parentOrganizationId;
+  if (!organizationId || !(await ownerAdministersParent(space, organizationId))) return null;
+  const claims = await orgDomainClaimRepository.listByOrganization(organizationId);
+  if (!claims.some(claim => claim.status === 'verified' && claim.policy !== 'off')) return null;
+  const organization = await organizationRepository.findById(organizationId);
+  return organization?.name ?? null;
+}
+
+/**
  * A Space's joinable domains are its own verified `suggest` claim and its parent org's verified,
  * joinable claim. Inheritance holds only while the Space's current owner administers that parent,
  * re-checked here at read time.
@@ -551,8 +564,12 @@ export async function isDomainJoinable(space: ISpaceDocument, email: string): Pr
   return ownerAdministersParent(space, space.parentOrganizationId);
 }
 
-/** Ids of the Spaces the address may join: its own `suggest` claim, plus child Spaces of a joinable org claim. */
-export async function joinableSpaceIdsForEmail(email: string): Promise<string[]> {
+/**
+ * Ids of the Spaces the address may join: its own `suggest` claim, plus child Spaces of a joinable
+ * org claim. Inherited children are listed only for members of that org, so the Space offer does
+ * not stack on the org's own join offer.
+ */
+export async function joinableSpaceIdsForEmail(email: string, userId: string): Promise<string[]> {
   const domain = emailDomain(email);
   if (!domain) return [];
   const ids = new Set<string>();
@@ -560,7 +577,8 @@ export async function joinableSpaceIdsForEmail(email: string): Promise<string[]>
   if (own?.spaceId) ids.add(own.spaceId);
 
   const inherited = await joinableClaimForEmail(email);
-  if (inherited) {
+  const parentOrg = inherited ? await organizationRepository.findById(inherited.organizationId) : null;
+  if (inherited && parentOrg && isCurrentOrgMember(parentOrg, userId)) {
     const children = await spaceRepository.listLiveByParentOrganization(inherited.organizationId);
     for (const space of children) {
       if (await ownerAdministersParent(space, inherited.organizationId)) ids.add(space.id);

@@ -51,6 +51,7 @@ import {
   addDomainClaim,
   addSpaceDomainClaim,
   getTxtResolver,
+  inheritedDomainJoinOrganizationName,
   isDomainJoinable,
   joinableSpaceIdsForEmail,
   verifySpaceDomainClaim,
@@ -400,6 +401,37 @@ describe('org verify releases Space claims', () => {
   });
 });
 
+describe('inheritedDomainJoinOrganizationName', () => {
+  const childSpace = { id: SPACE, ownerUserId: 'owner1', parentOrganizationId: ORG } as never;
+  const verified = (policy: string) => ({ id: 'c1', organizationId: ORG, status: 'verified', policy });
+
+  beforeEach(() => {
+    claims.listByOrganization = vi.fn().mockResolvedValue([verified('suggest')]);
+    users.findById.mockResolvedValue({ id: 'owner1' });
+    orgs.findById.mockResolvedValue({ id: ORG, name: 'Acme Org', userId: 'owner1', adminUserIds: [] });
+  });
+
+  it('is null for a Space with no parent org', async () => {
+    await expect(
+      inheritedDomainJoinOrganizationName({ id: SPACE, parentOrganizationId: null } as never)
+    ).resolves.toBeNull();
+  });
+
+  it('is null once the owner no longer administers the parent', async () => {
+    orgs.findById.mockResolvedValue({ id: ORG, name: 'Acme Org', userId: 'someone-else', adminUserIds: [] });
+    await expect(inheritedDomainJoinOrganizationName(childSpace)).resolves.toBeNull();
+  });
+
+  it('is null when every parent claim is off or unverified', async () => {
+    claims.listByOrganization.mockResolvedValue([verified('off'), { ...verified('suggest'), status: 'pending' }]);
+    await expect(inheritedDomainJoinOrganizationName(childSpace)).resolves.toBeNull();
+  });
+
+  it('returns the org name when a verified claim is joinable', async () => {
+    await expect(inheritedDomainJoinOrganizationName(childSpace)).resolves.toBe('Acme Org');
+  });
+});
+
 describe('isDomainJoinable and joinableSpaceIdsForEmail', () => {
   const childSpace = { id: SPACE, ownerUserId: 'owner1', parentOrganizationId: ORG } as never;
   const orgClaim = { id: 'c1', organizationId: ORG, domain: 'acme.com', status: 'verified', policy: 'suggest' };
@@ -463,8 +495,16 @@ describe('isDomainJoinable and joinableSpaceIdsForEmail', () => {
     claims.findVerifiedSpaceClaimByDomain.mockResolvedValue({ spaceId: OTHER_SPACE });
     claims.findVerifiedJoinableByDomain.mockResolvedValue(orgClaim);
     spaces.listLiveByParentOrganization.mockResolvedValue([childSpace]);
-    await expect(joinableSpaceIdsForEmail('a@acme.com')).resolves.toEqual([OTHER_SPACE, SPACE]);
-    await expect(joinableSpaceIdsForEmail('nonsense')).resolves.toEqual([]);
+    orgs.findById.mockResolvedValue({ id: ORG, userId: 'owner1', adminUserIds: [], users: [{ userId: 'member1' }] });
+    await expect(joinableSpaceIdsForEmail('a@acme.com', 'member1')).resolves.toEqual([OTHER_SPACE, SPACE]);
+    await expect(joinableSpaceIdsForEmail('nonsense', 'member1')).resolves.toEqual([]);
+  });
+
+  it('holds back inherited children while the user is not in the parent org, keeping the own-claim Space', async () => {
+    claims.findVerifiedSpaceClaimByDomain.mockResolvedValue({ spaceId: OTHER_SPACE });
+    claims.findVerifiedJoinableByDomain.mockResolvedValue(orgClaim);
+    spaces.listLiveByParentOrganization.mockResolvedValue([childSpace]);
+    await expect(joinableSpaceIdsForEmail('a@acme.com', 'outsider')).resolves.toEqual([OTHER_SPACE]);
   });
 });
 
