@@ -20,6 +20,19 @@ import { toTarget } from './useArtifactActions';
 const TABLE_COLUMNS = 'minmax(0, 1fr) 140px 76px 70px 84px 96px';
 // Beside the 420px pane there is no room for the detail columns; the pane shows them instead.
 const TABLE_COLUMNS_COMPACT = 'minmax(0, 1fr) 120px 96px';
+/** The list squeezed by the pane in a small window: only the name and the menu keep their columns. */
+const NARROW_TABLE = '@container artifacts-table (max-width: 440px)';
+export const tableContainerSx = { containerType: 'inline-size', containerName: 'artifacts-table' } as const;
+const hiddenWhenNarrow = { [NARROW_TABLE]: { display: 'none' } } as const;
+const shownWhenNarrow = { display: 'none', [NARROW_TABLE]: { display: 'block' } } as const;
+const rowGridSx = (compact: boolean) => ({
+  display: 'grid',
+  gridTemplateColumns: compact ? TABLE_COLUMNS_COMPACT : TABLE_COLUMNS,
+  columnGap: 1.5,
+  alignItems: 'center',
+  px: 1.5,
+  ...(compact ? { [NARROW_TABLE]: { gridTemplateColumns: 'minmax(0, 1fr) auto' } } : {}),
+});
 const CELL_END = { justifySelf: 'end', textAlign: 'right' } as const;
 const ROW_SELECTOR = '[data-testid="artifacts-place-card"]';
 
@@ -35,11 +48,7 @@ export function TableHeader({ compact }: { compact: boolean }) {
     <Box
       role="row"
       sx={{
-        display: 'grid',
-        gridTemplateColumns: compact ? TABLE_COLUMNS_COMPACT : TABLE_COLUMNS,
-        columnGap: 1.5,
-        alignItems: 'center',
-        px: 1.5,
+        ...rowGridSx(compact),
         py: 1,
         borderBottom: '1px solid',
         borderColor: 'divider',
@@ -47,7 +56,7 @@ export function TableHeader({ compact }: { compact: boolean }) {
       data-testid="artifacts-place-table-head"
     >
       {heading('Name')}
-      {heading('Status')}
+      <Box sx={compact ? hiddenWhenNarrow : undefined}>{heading('Status')}</Box>
       {!compact && (
         <>
           {heading('Type')}
@@ -156,11 +165,7 @@ export const ArtifactRow = memo(function ArtifactRow({
       data-testid="artifacts-place-card"
       data-artifact-id={summary.id}
       sx={theme => ({
-        display: 'grid',
-        gridTemplateColumns: compact ? TABLE_COLUMNS_COMPACT : TABLE_COLUMNS,
-        columnGap: 1.5,
-        alignItems: 'center',
-        px: 1.5,
+        ...rowGridSx(compact),
         py: 0.75,
         minWidth: 0,
         cursor: 'pointer',
@@ -204,12 +209,23 @@ export const ArtifactRow = memo(function ArtifactRow({
           <Typography level="title-sm" noWrap title={summary.title} data-testid="artifacts-place-card-title">
             {summary.title}
           </Typography>
-          <Typography level="body-xs" textColor="text.tertiary" noWrap data-testid="artifacts-place-card-source">
+          <Typography
+            level="body-xs"
+            textColor="text.tertiary"
+            noWrap
+            sx={compact ? hiddenWhenNarrow : undefined}
+            data-testid="artifacts-place-card-source"
+          >
             {sourceLine(summary.source)}
           </Typography>
+          {compact && (
+            <Box sx={shownWhenNarrow}>
+              <AccessStatus live={summary.live} testId="artifacts-place-card-status-narrow" dense />
+            </Box>
+          )}
         </Box>
       </Stack>
-      <Box sx={{ minWidth: 0 }}>
+      <Box sx={{ minWidth: 0, ...(compact ? hiddenWhenNarrow : {}) }}>
         <AccessStatus live={summary.live} testId="artifacts-place-card-status" />
       </Box>
       {!compact && (
@@ -238,7 +254,12 @@ export const ArtifactRow = memo(function ArtifactRow({
           direction="row"
           spacing={0.25}
           className="artifacts-place-row-quick"
-          sx={{ opacity: selected || menuOpen ? 1 : 0, transition: 'opacity 120ms', '&:focus-within': { opacity: 1 } }}
+          sx={{
+            opacity: selected || menuOpen ? 1 : 0,
+            transition: 'opacity 120ms',
+            '&:focus-within': { opacity: 1 },
+            ...(compact ? hiddenWhenNarrow : {}),
+          }}
         >
           {live ? (
             <>
@@ -299,11 +320,7 @@ export function ListSkeletonRow({ compact }: { compact: boolean }) {
     <Box
       role="row"
       sx={{
-        display: 'grid',
-        gridTemplateColumns: compact ? TABLE_COLUMNS_COMPACT : TABLE_COLUMNS,
-        columnGap: 1.5,
-        alignItems: 'center',
-        px: 1.5,
+        ...rowGridSx(compact),
         py: 0.75,
         borderBottom: '1px solid',
         borderColor: 'divider',
@@ -317,7 +334,7 @@ export function ListSkeletonRow({ compact }: { compact: boolean }) {
           <Skeleton variant="text" level="body-xs" width="35%" />
         </Box>
       </Stack>
-      <Skeleton variant="text" level="body-sm" width="70%" />
+      <Skeleton variant="text" level="body-sm" width="70%" sx={compact ? hiddenWhenNarrow : undefined} />
       {!compact && (
         <>
           <Skeleton variant="text" level="body-sm" width="60%" />

@@ -22,6 +22,7 @@ import type {
   ChatArtifactView,
 } from '@shared/chat';
 import { ArtifactCard } from '../ArtifactCard';
+import { PAGE_WIDTH } from '../ArtifactThumbnail';
 import { ArtifactPublishControl, type ManageAccess } from '../ArtifactPublishControl';
 import { formatArtifactDate, sourceLine, typeLabel } from '../artifactLibrary';
 import {
@@ -40,6 +41,7 @@ import {
   UsersIcon,
 } from '../icons';
 import { thinScrollbarSx } from '../layout';
+import { useElementWidth } from '../sessionPanelState';
 import { AccessStatus, accessHelp, StatusDot } from './artifactLive';
 import { relativeAge, shortLiveUrl, viewsLabel } from './artifactFormat';
 import { toTarget, type ArtifactActions, type ArtifactTarget } from './useArtifactActions';
@@ -505,6 +507,7 @@ export function ArtifactDetailPane({
   const [manageForm, setManageForm] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [previewWidth, setPreviewWidth] = useState<PreviewWidth>('desktop');
+  const [previewRef, previewBoxWidth] = useElementWidth<HTMLDivElement>();
   const [showSource, setShowSource] = useState(false);
   const moreButton = useRef<HTMLButtonElement>(null);
   const moreMenuList = useRef<HTMLDivElement>(null);
@@ -778,8 +781,14 @@ export function ArtifactDetailPane({
     );
   }
 
+  // The side pane is phone-sized, so `Desktop` lays a page out at a desktop width and scales it down.
+  const pageScale =
+    !expanded && previewWidth === 'desktop' && !showSource && shown?.type === 'html' && previewBoxWidth
+      ? Math.min(1, previewBoxWidth / PAGE_WIDTH)
+      : 1;
   const preview = (
     <Box
+      ref={previewRef}
       sx={{
         position: 'relative',
         flex: 1,
@@ -798,13 +807,26 @@ export function ArtifactDetailPane({
     >
       <Box
         sx={{
-          width: previewWidth === 'mobile' ? MOBILE_PREVIEW_WIDTH : '100%',
-          maxWidth: '100%',
           minHeight: 0,
           display: 'flex',
           flexDirection: 'column',
-          transition: 'width 200ms ease',
+          ...(pageScale < 1
+            ? {
+                position: 'absolute',
+                top: 0,
+                left: 0,
+                width: PAGE_WIDTH,
+                height: `${100 / pageScale}%`,
+                transform: `scale(${pageScale})`,
+                transformOrigin: 'top left',
+              }
+            : {
+                width: previewWidth === 'mobile' ? MOBILE_PREVIEW_WIDTH : '100%',
+                maxWidth: '100%',
+                transition: 'width 200ms ease',
+              }),
         }}
+        data-testid="artifacts-place-detail-preview-page"
       >
         {previewBody}
       </Box>
@@ -857,7 +879,9 @@ export function ArtifactDetailPane({
           <Typography level="title-lg" noWrap title={summary.title} data-testid="artifacts-place-detail-title">
             {summary.title}
           </Typography>
-          <AccessStatus live={live} testId="artifacts-place-detail-status" />
+          <Box sx={{ flexShrink: 0 }}>
+            <AccessStatus live={live} testId="artifacts-place-detail-status" />
+          </Box>
         </Stack>
         {headerButtons}
       </Stack>

@@ -7,7 +7,7 @@ import { HtmlArtifactFrame } from './HtmlArtifactFrame';
 import { renderMermaidDiagram } from './mermaidDiagram';
 
 /** The page size an HTML thumbnail is laid out at before it is scaled down to the card. */
-const PAGE_WIDTH = 1280;
+export const PAGE_WIDTH = 1280;
 const PAGE_HEIGHT = 800;
 const SNIPPET_LINES = 14;
 

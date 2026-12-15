@@ -25,7 +25,7 @@ import { isMac } from '../platform';
 import { ArtifactDetailPane } from './ArtifactDetailPane';
 import { ArtifactGalleryCard, GALLERY_COLUMNS, GallerySkeletonCard } from './ArtifactGalleryCard';
 import type { ArtifactItemProps } from './artifactItem';
-import { ArtifactRow, GroupHeading, ListSkeletonRow, TableHeader } from './ArtifactListRow';
+import { ArtifactRow, GroupHeading, ListSkeletonRow, TableHeader, tableContainerSx } from './ArtifactListRow';
 import { ArtifactThumbnailContext, isDrawable, useThumbnailLoader } from './ArtifactPreview';
 import { DEFAULT_ARTIFACTS_FILTER, isFiltered, originOf, type ArtifactsFilter } from './artifactsFilter';
 import { FilterPopover } from './FilterPopover';
@@ -100,7 +100,7 @@ function TableFrame({ children, testId }: { children: ReactNode; testId: string 
       role="table"
       aria-label="Artifacts"
       data-testid={testId}
-      sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 'lg', overflow: 'hidden' }}
+      sx={{ ...tableContainerSx, border: '1px solid', borderColor: 'divider', borderRadius: 'lg', overflow: 'hidden' }}
     >
       {children}
     </Box>
@@ -643,12 +643,11 @@ export function ArtifactsMain({
         >
           <Stack
             direction="row"
-            spacing={2}
             alignItems="flex-start"
-            sx={{ px: 2, pt: 2, pb: 1 }}
+            sx={{ px: 2, pt: 2, pb: 1, columnGap: 2, rowGap: 1, flexWrap: 'wrap' }}
             data-testid="artifacts-place-header"
           >
-            <Box sx={{ flex: 1, minWidth: 0 }}>
+            <Box sx={{ flex: '1 1 240px', minWidth: 0 }}>
               <Typography level="h3" data-testid="artifacts-place-title">
                 Artifacts
               </Typography>
@@ -688,7 +687,7 @@ export function ArtifactsMain({
                   'aria-keyshortcuts': '/',
                 },
               }}
-              sx={{ width: 280, maxWidth: '45%', flexShrink: 1, mt: 0.5 }}
+              sx={{ width: 280, maxWidth: '100%', mt: 0.5 }}
             />
           </Stack>
           <Stack
