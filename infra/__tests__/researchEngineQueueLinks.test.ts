@@ -3,7 +3,8 @@
  *
  * infra/ is an SST program and does not load outside `sst`, so the link lists are text-matched.
  * researchTaskJobs enqueues through the directly linked `researchEngineQueue` resource, so every function
- * that runs it must link that resource. The `sourceQueueUrls` registry is linked on the web function only.
+ * that enqueues to it (researchTaskJobs callers and the scheduler cron) must link that resource. The
+ * `sourceQueueUrls` registry is linked on the web function only.
  */
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'fs';
