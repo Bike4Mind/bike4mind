@@ -1177,7 +1177,7 @@ export function ChatShell({
   }, [introPhase, introEntry]);
   const orchestratorLayout = introPhase === 'off' ? orchestratorPrefs.layout : INTRO_LAYOUT;
   const orchestratorView = orchestratorLayout.panes[0].view;
-  const ambientTalkLabel = useSceneStageCopy(orchestratorView).talk;
+  const stageCopy = useSceneStageCopy(orchestratorView);
   // The ambient settle and the in-scene conversation are a single scene's; a split stage has neither.
   const orchestratorSplit = orchestratorLayout.panes.length > 1;
   // A scene that answers in place asks its agents' questions in its own dialogue box (OrchestratorStage
@@ -1317,6 +1317,17 @@ export function ChatShell({
   // Reported by the thread; true where it cannot tell, so the pill never asks for nothing.
   const [compactRowInView, setCompactRowInView] = useState(true);
   const [latestRequest, setLatestRequest] = useState(0);
+  const sendError = conversation.sendError;
+  useEffect(() => {
+    if (!sendError || screen !== 'conversation') return;
+    if (orchestrating) {
+      wakeAmbient();
+      fillWindow.setOn(false);
+      setDockOpen(true);
+      setConversationRequest(request => request + 1);
+    }
+    setLatestRequest(request => request + 1);
+  }, [sendError, screen, orchestrating, wakeAmbient, fillWindow.setOn, setDockOpen]);
   useEffect(() => {
     if (!persistedId || screen !== 'conversation' || (orchestrating && !dockVisible)) return;
     const acknowledge = () => markSessionViewed(persistedId);
@@ -1462,6 +1473,14 @@ export function ChatShell({
     !opening && !settingUp && conversation.session?.mode === 'code' ? conversation.session.project : undefined;
   const panelAvailable = !!panelProject || (!opening && !!loop);
   const orchestratorShown = orchestrating && activeId !== null;
+  const composerPlaceholder =
+    orchestratorShown && orchestrateCapable && !hasAgents && !hasArchivedAgents
+      ? !orchestratorSplit && ORCHESTRATOR_VIEW_INFO[orchestratorView].scene?.host
+        ? stageCopy.empty
+        : 'No agents yet. Describe the work and it will be split across agents.'
+      : conversation.session?.mode === 'code'
+        ? 'Describe a task or ask a question'
+        : 'Send a message...';
   const panelLayout = sessionPanelLayout(threadRegionWidth, { centeredColumn: !orchestratorShown });
   const panelDocked = panelLayout !== 'overlay';
   const panelShown = panelAvailable && (panelDocked ? panelPrefs.open : panelPopoverOpen);
@@ -1489,7 +1508,6 @@ export function ChatShell({
     heldRelays.held.length > 0 ||
     decisionsFor(persistedId, composerRegionDecisions).length > 0 ||
     (!presentingStage && spawnSuggestions.suggestions.some(suggestion => suggestion.status === 'pending')) ||
-    !!conversation.sendError ||
     !!openError ||
     !!conversation.notice ||
     !!conversation.commandProgress ||
@@ -2233,6 +2251,7 @@ export function ChatShell({
                         />
                       ) : undefined
                     }
+                    sendError={sendError}
                     // turnOpen, not `streaming`: a turn this window never saw start - after a reload, or
                     // one parked at the approval gate - is still running, and Continue must not be
                     // offered on top of it.
@@ -2987,7 +3006,7 @@ export function ChatShell({
                     }}
                     data-testid="orchestrator-ambient-talk-btn"
                   >
-                    {ambientTalkLabel}
+                    {stageCopy.talk}
                   </Button>
                   {ambientHint && (
                     <Typography level="body-xs" textColor="text.tertiary" data-testid="orchestrator-ambient-hint">
@@ -3019,19 +3038,11 @@ export function ChatShell({
 
               {/* A /compact or /clear is a round trip the user is waiting on, with nothing streaming into the
               thread to show for it; an automatic compaction has its row in the thread (MessageThread's
-              CompactingRow). Above the error slot, because a refusal replaces it. */}
+              CompactingRow). */}
               {conversation.commandProgress && (
                 <Box sx={contentColumnSx}>
                   <Alert size="sm" color="neutral" variant="soft" data-testid="chat-command-progress">
                     {conversation.commandProgress}
-                  </Alert>
-                </Box>
-              )}
-
-              {conversation.sendError && (
-                <Box sx={contentColumnSx}>
-                  <Alert size="sm" color="danger" variant="soft" data-testid="chat-send-error">
-                    {conversation.sendError}
                   </Alert>
                 </Box>
               )}
@@ -3228,9 +3239,7 @@ export function ChatShell({
                     usage={composerUsage}
                   />
                 }
-                placeholder={
-                  conversation.session?.mode === 'code' ? 'Describe a task or ask a question' : 'Send a message...'
-                }
+                placeholder={composerPlaceholder}
                 onSend={text => void onSend(text)}
                 onStop={conversation.stop}
                 {...(offeredCommands.size > 0 && {

@@ -77,9 +77,7 @@ afterEach(() => {
 describe('OrchestratorStage', () => {
   it('shows an empty state instead of a view while there are no agents', async () => {
     await renderStage([]);
-    expect(el('orchestrator-empty-state').textContent).toContain(
-      'No agents yet. Describe the work and it will be split across agents.'
-    );
+    expect(el('orchestrator-empty-state').textContent).toBe('');
     expect(query('orchestrator-table')).toBeNull();
     expect(el('orchestrator-summary-strip').textContent, 'no "0 agents" beside the empty state').toBe('');
 
@@ -113,9 +111,6 @@ describe('OrchestratorStage', () => {
       const empty = el('orchestrator-empty-state');
       expect(empty.querySelector('[data-testid="orchestrator-tavern"]')).not.toBeNull();
       expect(el('orchestrator-tavern-host').getAttribute('data-pose')).toBe('idle');
-      expect(empty.textContent).toContain(
-        'No quests yet. Describe the work and the Innkeeper will split it across agents.'
-      );
     });
 
     it('keeps the Tavern once every agent is archived, with a way back to each one', async () => {
@@ -161,12 +156,10 @@ describe('OrchestratorStage', () => {
       expect(el('orchestrator-archived-agents').textContent).toContain('1 archived agent');
     });
 
-    it("renders the Office scene with zero agents and the Office's empty line", async () => {
+    it('renders the Office scene with zero agents and no prompt below it', async () => {
       await renderEmpty('office');
       expect(el('orchestrator-empty-state').contains(el('fake-office'))).toBe(true);
-      expect(el('orchestrator-empty-state').textContent).toContain(
-        'No tasks yet. Describe the work and the Manager will split it across the team.'
-      );
+      expect(el('orchestrator-empty-state').textContent).toBe('');
     });
   });
 
