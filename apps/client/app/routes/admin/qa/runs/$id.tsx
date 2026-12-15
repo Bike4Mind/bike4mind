@@ -11,13 +11,20 @@ import RunDetail from '@client/app/components/QaStatus/RunDetail';
 const QaRunPage: FC = () => {
   useDocumentTitle('QA Run');
   const { id } = qaRunRoute.useParams();
+  const search = qaRunRoute.useSearch();
   const navigate = useNavigate();
   const { data, isLoading, isError } = useQaRunDetail(id);
   return (
     <Box>
       <Stack spacing={2}>
         <StatusHeader>
-          <Link component={RouterLink} to="/admin/qa" level="body-sm">
+          <Link
+            component={RouterLink}
+            to="/admin/qa"
+            search={search}
+            level="body-sm"
+            data-testid="qa-back-to-status-link"
+          >
             Back to status
           </Link>
         </StatusHeader>
@@ -26,8 +33,8 @@ const QaRunPage: FC = () => {
         {data && (
           <RunDetail
             detail={data}
-            onOpenTest={testKey => navigate({ to: '/admin/qa/tests/$testKey', params: { testKey } })}
-            onOpenRun={runId => navigate({ to: '/admin/qa/runs/$id', params: { id: runId } })}
+            onOpenTest={testKey => navigate({ to: '/admin/qa/tests/$testKey', params: { testKey }, search })}
+            onOpenRun={runId => navigate({ to: '/admin/qa/runs/$id', params: { id: runId }, search })}
           />
         )}
       </Stack>

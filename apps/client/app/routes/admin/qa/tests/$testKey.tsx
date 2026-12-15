@@ -12,20 +12,30 @@ const QaTestPage: FC = () => {
   useDocumentTitle('QA Test');
   // The router decodes the segment; the hook re-sends the key as ?testKey=, never as a path.
   const { testKey } = qaTestRoute.useParams();
+  const search = qaTestRoute.useSearch();
   const navigate = useNavigate();
   const { data, isLoading, isError } = useQaTestHistory(testKey);
   return (
     <Box>
       <Stack spacing={2}>
         <StatusHeader>
-          <Link component={RouterLink} to="/admin/qa" level="body-sm">
+          <Link
+            component={RouterLink}
+            to="/admin/qa"
+            search={search}
+            level="body-sm"
+            data-testid="qa-back-to-status-link"
+          >
             Back to status
           </Link>
         </StatusHeader>
         {isLoading && <CircularProgress />}
         {isError && <Alert color="danger">No results for this test.</Alert>}
         {data && (
-          <TestHistory history={data} onOpenRun={id => navigate({ to: '/admin/qa/runs/$id', params: { id } })} />
+          <TestHistory
+            history={data}
+            onOpenRun={id => navigate({ to: '/admin/qa/runs/$id', params: { id }, search })}
+          />
         )}
       </Stack>
     </Box>

@@ -1,0 +1,57 @@
+import { forwardRef, type ReactNode } from 'react';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { render, screen } from '@testing-library/react';
+import { QaTestWrapper } from '@client/app/components/QaStatus/testTheme';
+import type { QaStatusSearch } from '@client/app/hooks/data/qaStatus';
+
+let search: QaStatusSearch = {};
+vi.mock('@client/app/router', () => ({
+  qaRunRoute: { useParams: () => ({ id: 'run-1' }), useSearch: () => search },
+}));
+vi.mock('@client/app/hooks/useDocumentTitle', () => ({ useDocumentTitle: vi.fn() }));
+// Renders the router Link as a plain anchor whose href shows the search it was given.
+vi.mock('@tanstack/react-router', () => ({
+  useNavigate: () => vi.fn(),
+  Link: forwardRef<HTMLAnchorElement, { to: string; search?: Record<string, string>; children: ReactNode }>(
+    ({ to, search: linkSearch, children, ...rest }, ref) => {
+      const query = new URLSearchParams(linkSearch).toString();
+      return (
+        <a ref={ref} href={query ? `${to}?${query}` : to} {...rest}>
+          {children}
+        </a>
+      );
+    }
+  ),
+}));
+vi.mock('@client/app/hooks/data/qaStatus', async importOriginal => ({
+  ...(await importOriginal<typeof import('@client/app/hooks/data/qaStatus')>()),
+  useQaRunDetail: () => ({ data: undefined, isLoading: false, isError: true }),
+}));
+
+import QaRunPage from './$id';
+
+beforeEach(() => {
+  search = {};
+});
+
+describe('QaRunPage', () => {
+  it('links back to the status page with the filters it was opened from', () => {
+    search = {
+      product: 'product-a',
+      env: 'staging',
+      trigger: 'Run via Schedule',
+      from: '2026-12-10',
+      to: '2026-12-13',
+    };
+    render(<QaRunPage />, { wrapper: QaTestWrapper });
+    const href = screen.getByTestId('qa-back-to-status-link').getAttribute('href') ?? '';
+    const [path, query] = href.split('?');
+    expect(path).toBe('/admin/qa');
+    expect(Object.fromEntries(new URLSearchParams(query))).toEqual(search);
+  });
+
+  it('links back to the default status page on a direct visit', () => {
+    render(<QaRunPage />, { wrapper: QaTestWrapper });
+    expect(screen.getByTestId('qa-back-to-status-link')).toHaveAttribute('href', '/admin/qa');
+  });
+});
