@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useId, useState } from 'react';
 
 import { useUserSettings } from '@client/app/contexts/UserSettingsContext';
 import { toast } from 'sonner';
@@ -49,6 +49,9 @@ export const HelpModal: React.FC = () => {
   const { currentSessionId } = useSessions();
   const queryClient = useQueryClient();
   const [feedbackContent, setFeedbackContent] = useState<string>('');
+  const [feedbackError, setFeedbackError] = useState(false);
+  const feedbackLabelId = useId();
+  const feedbackErrorId = useId();
   const [isSubmitting, setIsSubmitting] = useState(false);
   const theme = useTheme();
   const [productType] = useState<ProductType>(ProductType.Bike4Mind);
@@ -103,7 +106,7 @@ export const HelpModal: React.FC = () => {
   const handleSubmitFeedback = async () => {
     if (isSubmitting) return;
     if (!feedbackContent.trim()) {
-      console.error('Feedback content is empty');
+      setFeedbackError(true);
       return;
     }
     setIsSubmitting(true);
@@ -254,7 +257,7 @@ export const HelpModal: React.FC = () => {
           {renderContent()}
         </DialogContent>
 
-        <Typography level="body-sm" mt="20px">
+        <Typography id={feedbackLabelId} level="body-sm" mt="20px">
           Bug Reports, Questions and Feedback:
         </Typography>
 
@@ -263,9 +266,31 @@ export const HelpModal: React.FC = () => {
             data-testid="help-modal-feedback-textarea"
             minRows={8}
             value={feedbackContent}
-            onChange={e => setFeedbackContent(e.target.value)}
+            onChange={e => {
+              setFeedbackContent(e.target.value);
+              setFeedbackError(false);
+            }}
+            error={feedbackError}
+            slotProps={{
+              textarea: {
+                'aria-labelledby': feedbackLabelId,
+                ...(feedbackError ? { 'aria-invalid': true, 'aria-describedby': feedbackErrorId } : {}),
+              },
+            }}
             sx={theme => ({ width: '100%', mt: 1, color: theme.palette.feedback.border })}
           />
+          {feedbackError && (
+            <Typography
+              id={feedbackErrorId}
+              data-testid="help-modal-feedback-error"
+              role="alert"
+              level="body-sm"
+              color="danger"
+              sx={{ alignSelf: 'flex-start', mt: 0.5 }}
+            >
+              Please describe your feedback before sending.
+            </Typography>
+          )}
           <Button
             data-testid="help-modal-feedback-submit-btn"
             sx={{

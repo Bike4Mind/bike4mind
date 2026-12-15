@@ -352,6 +352,48 @@ describe('HelpModal', () => {
     expect(toast.warning).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ['empty', ''],
+    ['whitespace-only', '   '],
+  ])('explains why nothing was sent for %s content', (_label, content) => {
+    renderModal();
+
+    submitFeedback(content);
+
+    const alert = screen.getByTestId('help-modal-feedback-error');
+    expect(alert).toHaveAttribute('role', 'alert');
+    expect(alert).toHaveTextContent('Please describe your feedback before sending.');
+    const textarea = screen.getByRole('textbox');
+    expect(textarea).toHaveAttribute('aria-invalid', 'true');
+    expect(textarea.getAttribute('aria-describedby')).toBe(alert.id);
+    expect(h.createFeedbackOnServer).not.toHaveBeenCalled();
+    expect(screen.getByTestId('help-modal-feedback-submit-btn')).toBeEnabled();
+  });
+
+  it('shows no error before a submit attempt', () => {
+    renderModal();
+
+    expect(screen.queryByTestId('help-modal-feedback-error')).toBeNull();
+    expect(screen.getByRole('textbox')).not.toHaveAttribute('aria-invalid');
+  });
+
+  it('clears the empty-message error as soon as the reporter types', () => {
+    renderModal();
+    submitFeedback('  ');
+    expect(screen.getByTestId('help-modal-feedback-error')).toBeInTheDocument();
+
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'a' } });
+
+    expect(screen.queryByTestId('help-modal-feedback-error')).toBeNull();
+    expect(screen.getByRole('textbox')).not.toHaveAttribute('aria-invalid');
+  });
+
+  it('names the feedback box with its visible label', () => {
+    renderModal();
+
+    expect(screen.getByRole('textbox', { name: /Bug Reports, Questions and Feedback/ })).toBeInTheDocument();
+  });
+
   it('gives the header icon buttons accessible names', () => {
     renderModal();
 
