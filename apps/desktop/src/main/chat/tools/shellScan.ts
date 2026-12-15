@@ -29,7 +29,7 @@ import {
   type SignatureFormat,
 } from './gitTable';
 import { own } from '@shared/ownKeys';
-import { ghReadFiles, repositoryWrite, type RepositoryWrite } from './ownRepository';
+import { ghFileOperands, repositoryWrite, type RepositoryWrite } from './ownRepository';
 import {
   PathAccessDenied,
   guardForm,
@@ -10120,7 +10120,12 @@ export async function scanShell(
           if (distro === undefined || inUngrantedDistro(root, allowed)) ungranted.add(root);
         }
       }
-      for (const file of ghReadFiles(tokens.map(unquote))) await check(file, state.cwd);
+      const ghFiles = ghFileOperands(tokens.map(unquote));
+      for (const file of ghFiles.reads) await check(file, state.cwd);
+      for (const file of ghFiles.writes) {
+        noteWrite(file);
+        await check(file, state.cwd);
+      }
       if (
         reason ||
         assigns ||
@@ -11200,7 +11205,11 @@ export async function scanShell(
           node.type === 'variable_assignment'
             ? [node]
             : node.namedChildren.filter(child => child?.type === 'variable_assignment');
-        if (statementAssignments.some(child => unplacedPathAssignment(unquote(child?.text ?? ''), !state.lost && !rebound))) {
+        if (
+          statementAssignments.some(child =>
+            unplacedPathAssignment(unquote(child?.text ?? ''), !state.lost && !rebound)
+          )
+        ) {
           programPathUnplaced = true;
         }
         // A name derivedNames binds is lowercase with no underscore, which is no variable a listed program reads,

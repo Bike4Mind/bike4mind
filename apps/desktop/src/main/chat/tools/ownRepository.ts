@@ -195,14 +195,58 @@ export function repositoryWrite(tokens: readonly string[], cwd: string): Reposit
   return null;
 }
 
+/** gh options that take the next word as a value, so it is not mistaken for a file operand. */
+const GH_VALUED_OPTIONS = new Set([
+  '-R',
+  '--repo',
+  '-d',
+  '--desc',
+  '-f',
+  '--filename',
+  '-t',
+  '--title',
+  '-n',
+  '--notes',
+  '-F',
+  '--notes-file',
+  '--target',
+  '--discussion-category',
+  '--notes-start-tag',
+  '-D',
+  '--dir',
+  '-O',
+  '--output',
+  '-p',
+  '--pattern',
+  '-A',
+  '--archive',
+  '-n',
+  '--name',
+]);
+
+/** The words after `gh <sub> <action>` that are not options or option values. */
+function ghPositionals(args: readonly string[]): string[] {
+  const words: string[] = [];
+  for (let i = 0; i < args.length; i++) {
+    const word = args[i] as string;
+    if (word === '-') continue;
+    if (!word.startsWith('-')) words.push(word);
+    else if (GH_VALUED_OPTIONS.has(word)) i++;
+  }
+  return words;
+}
+
 /**
- * Files a gh call reads and sends: a `--body-file`, an API `--input`, or an `@file` field. The
- * scan checks them like any path argument, so a body read from outside the project still asks.
+ * The files a gh call reads and sends (a `--body-file`, an API `--input`, an `@file` field, a gist's files, a
+ * release's assets or notes file) and the folders and files it writes (a download's `--dir` or `--output`). The
+ * scan checks both like any path argument, so a body read from outside the project, or a download landing
+ * outside it, still asks.
  */
-export function ghReadFiles(tokens: readonly string[]): string[] {
-  const [program, sub, ...args] = tokens;
-  if (program !== 'gh') return [];
-  const files =
+export function ghFileOperands(tokens: readonly string[]): { reads: string[]; writes: string[] } {
+  const [program, sub, action, ...rest] = tokens;
+  if (program !== 'gh') return { reads: [], writes: [] };
+  const args = sub === 'api' ? [action, ...rest].filter((word): word is string => word !== undefined) : rest;
+  const reads: string[] =
     sub === 'api'
       ? [
           ...optionValues(args, ['--input']),
@@ -211,8 +255,31 @@ export function ghReadFiles(tokens: readonly string[]): string[] {
             .filter(value => value.startsWith('@'))
             .map(value => value.slice(1)),
         ]
-      : optionValues(args, ['-F', '--body-file']);
-  return files.filter(file => file && file !== '-');
+      : optionValues(args, ['-F', '--body-file', '--notes-file']);
+  if (sub === 'gist' && action === 'create') reads.push(...ghPositionals(args));
+  // A release asset may carry a display label after `#`: `dist.zip#Build`.
+  if (sub === 'release' && action === 'upload') {
+    reads.push(
+      ...ghPositionals(args)
+        .slice(1)
+        .map(file => file.replace(/#.*$/, ''))
+    );
+  }
+  if (sub === 'release' && action === 'create') {
+    reads.push(
+      ...ghPositionals(args)
+        .slice(1)
+        .map(file => file.replace(/#.*$/, ''))
+    );
+  }
+  const downloads = (sub === 'release' || sub === 'run') && action === 'download';
+  const writes = downloads ? optionValues(args, ['-D', '--dir', '-O', '--output']) : [];
+  return { reads: reads.filter(file => file && file !== '-'), writes: writes.filter(file => file && file !== '-') };
+}
+
+/** Files a gh call reads and sends; see {@link ghFileOperands}. */
+export function ghReadFiles(tokens: readonly string[]): string[] {
+  return ghFileOperands(tokens).reads;
 }
 
 const runGit: GitReader = async (cwd, args) => {

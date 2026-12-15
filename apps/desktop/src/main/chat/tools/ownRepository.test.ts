@@ -1,5 +1,12 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ghReadFiles, impliedPushBranch, repositoryWrite, writesOwnRepository, type GitReader } from './ownRepository';
+import {
+  ghFileOperands,
+  ghReadFiles,
+  impliedPushBranch,
+  repositoryWrite,
+  writesOwnRepository,
+  type GitReader,
+} from './ownRepository';
 
 const cwd = '/work/proj';
 const words = (command: string) => command.split(' ');
@@ -269,5 +276,32 @@ describe('impliedPushBranch', () => {
         `${command} ${JSON.stringify(answers)}`
       ).toBeNull();
     }
+  });
+});
+
+describe('ghFileOperands', () => {
+  it('names the files a gist or release sends', () => {
+    expect(ghFileOperands(words('gh gist create -d note a.txt /tmp/b.txt')).reads).toEqual(['a.txt', '/tmp/b.txt']);
+    expect(ghFileOperands(words('gh gist create -f name.txt -')).reads).toEqual([]);
+    expect(ghFileOperands(words('gh release upload v1 dist.zip#Build /tmp/x.tgz --clobber')).reads).toEqual([
+      'dist.zip',
+      '/tmp/x.tgz',
+    ]);
+    expect(ghFileOperands(words('gh release create v1 /tmp/a.zip -F /tmp/notes.md -t Title')).reads).toEqual([
+      '/tmp/notes.md',
+      '/tmp/a.zip',
+    ]);
+    expect(ghFileOperands(words('gh release create v1 --notes-file n.md')).reads).toEqual(['n.md']);
+  });
+
+  it('names where a download writes', () => {
+    expect(ghFileOperands(words('gh release download v1 -D /tmp/out')).writes).toEqual(['/tmp/out']);
+    expect(ghFileOperands(words('gh release download v1 --dir=/tmp/out -O /tmp/f.zip')).writes).toEqual([
+      '/tmp/out',
+      '/tmp/f.zip',
+    ]);
+    expect(ghFileOperands(words('gh run download 12 -D /tmp/out')).writes).toEqual(['/tmp/out']);
+    expect(ghFileOperands(words('gh release download v1 -O -')).writes).toEqual([]);
+    expect(ghFileOperands(words('gh release list -D /tmp/out')).writes).toEqual([]);
   });
 });
