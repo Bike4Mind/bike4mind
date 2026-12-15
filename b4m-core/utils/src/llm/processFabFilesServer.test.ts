@@ -11,6 +11,7 @@ import { BadRequestError } from '../errors';
 const mockGetFileContent = vi.fn();
 vi.mock('../fabfile', () => ({ getFileContent: (...a: unknown[]) => mockGetFileContent(...a) }));
 
+import { TiktokenTokenizer } from '../tokenCounting';
 import { processFabFilesServer, ATTACHMENT_END_DELIMITER } from './utils';
 
 const CHARS_PER_TOKEN = 3.5;
@@ -692,5 +693,120 @@ describe('processFabFilesServer file notices', () => {
 
     expect(fileNotices).toEqual([]);
     expect(fullyDeliveredFileIds).toEqual(expect.arrayContaining(['a', 'b']));
+  });
+});
+
+/**
+ * The character cap alone assumes 3.5 chars per token. Embedded base64, CJK and minified code run
+ * near 1, so a single such file used to fill the whole input window.
+ */
+describe('processFabFilesServer dense content', () => {
+  const tokenizer = new TiktokenTokenizer({ logger: logger as never });
+  const base64 = (bytes: number) => {
+    // Deterministic, non-repeating bytes: repeated text compresses to few tokens and proves nothing.
+    let state = 42;
+    const next = () => (state = (state * 1103515245 + 12345) % 2147483648) >>> 16;
+    return Buffer.from(Array.from({ length: bytes }, () => next() & 0xff)).toString('base64');
+  };
+  const htmlFile = (id: string): IFabFileDocument => ({
+    ...textFile(id),
+    fileName: `${id}.html`,
+    mimeType: 'text/html',
+  });
+  const run = (files: IFabFileDocument[], budget: number, model = modelInfo, d = deps()) =>
+    processFabFilesServer(embeddingFactory, files, 'prompt', budget, model, async () => {}, d);
+  const text = (messages: Array<{ content: unknown }>) => messages.map(m => String(m.content)).join('\n');
+  const FRAMING_TOKENS = 150;
+
+  beforeEach(() => vi.clearAllMocks());
+
+  it('holds a dense file to the token budget, not just the character budget', async () => {
+    const content = base64(9000);
+    const budget = 4000;
+    expect(content.length).toBeLessThan(budget * CHARS_PER_TOKEN);
+    mockGetFileContent.mockResolvedValue(content);
+
+    const { userMessages, fileNotices, fullyDeliveredFileIds } = await run([textFile('dense')], budget);
+
+    const tokens = await tokenizer.countTokens(text(userMessages));
+    expect(tokens).toBeLessThanOrEqual(budget + FRAMING_TOKENS);
+    expect(tokens).toBeGreaterThan(budget * 0.9);
+    expect(fullyDeliveredFileIds).toEqual([]);
+    expect(fileNotices).toEqual([expect.objectContaining({ fabFileId: 'dense', band: 'truncated', delivered: true })]);
+  });
+
+  it.each(['m', 'claude-opus-5-5'])('does not shorten prose that fits the character budget on %s', async id => {
+    // Just inside the character budget, so a cap scaled up for the model's tokenizer would cut it.
+    const sentence = 'The quick brown fox jumps over the lazy dog near the river bank. ';
+    const prose = sentence.repeat(Math.floor((4000 * CHARS_PER_TOKEN) / sentence.length));
+    mockGetFileContent.mockResolvedValue(prose);
+
+    const { userMessages, fileNotices } = await run([textFile('prose')], 4000, { ...modelInfo, id } as ModelInfo);
+
+    expect(text(userMessages)).toContain(prose);
+    expect(fileNotices).toEqual([]);
+  });
+
+  it('never cuts a surrogate pair in half', async () => {
+    mockGetFileContent.mockResolvedValue('\u{1F600}'.repeat(3000));
+
+    const { userMessages } = await run([textFile('emoji')], 2000);
+
+    expect(text(userMessages)).not.toMatch(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/);
+  });
+
+  it('holds dense vectorized excerpts to the token budget', async () => {
+    const d = deps();
+    const chunk = (n: number) => ({
+      id: `c${n}`,
+      fabFileId: 'v',
+      text: base64(3000),
+      vector: [0.1, 0.2],
+      embeddingModel: 'text-embedding-3-small',
+    });
+    d.db.fabfilechunks.findVectorsByFabFileIds
+      .mockResolvedValueOnce([chunk(1), chunk(2), chunk(3)])
+      .mockResolvedValue([]);
+    d.db.fabfilechunks.countByFabFileId.mockResolvedValue(3);
+
+    const { userMessages } = await run([vectorizedTextFile('v', 'text-embedding-3-small')], 4000, modelInfo, d);
+
+    expect(mockGetFileContent).not.toHaveBeenCalled();
+    expect(await tokenizer.countTokens(text(userMessages))).toBeLessThanOrEqual(4000 + FRAMING_TOKENS);
+  });
+
+  it('leaves large embedded data out of HTML so the page text after it arrives', async () => {
+    mockGetFileContent.mockResolvedValue(
+      `<h1>Top</h1><img src="data:image/png;base64,${base64(60_000)}"><p>After the image</p>`
+    );
+
+    const { userMessages, fileNotices, fullyDeliveredFileIds } = await run([htmlFile('page')], 4000);
+
+    expect(text(userMessages)).toContain('<img src="[image/png data omitted]"><p>After the image</p>');
+    expect(fullyDeliveredFileIds).toEqual([]);
+    expect(fileNotices).toEqual([expect.objectContaining({ fabFileId: 'page', band: 'truncated', delivered: true })]);
+    expect(fileNotices[0].message).toContain('embedded');
+  });
+
+  it('reports both the cut and the omission when an HTML file needs each', async () => {
+    mockGetFileContent.mockResolvedValue(
+      `<img src="data:image/png;base64,${base64(3000)}">${'<p>Some page text.</p>'.repeat(5000)}`
+    );
+
+    const { fileNotices } = await run([htmlFile('long')], 1000);
+
+    expect(fileNotices).toHaveLength(1);
+    expect(fileNotices[0].message).toContain('too large to send whole');
+    expect(fileNotices[0].message).toContain('embedded');
+  });
+
+  it('keeps small embedded icons in HTML', async () => {
+    const page = `<img src="data:image/png;base64,${base64(300)}"><p>Body</p>`;
+    mockGetFileContent.mockResolvedValue(page);
+
+    const { userMessages, fileNotices } = await run([htmlFile('icon')], 4000);
+
+    expect(text(userMessages)).toContain(page);
+    expect(fileNotices).toEqual([]);
   });
 });

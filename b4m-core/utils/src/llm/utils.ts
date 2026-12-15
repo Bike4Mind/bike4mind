@@ -6,6 +6,7 @@ import {
 } from '../embeddingProviders/runtime';
 import { stripToolOutputMarker } from '../artifactParser';
 import { assemblyTokenBuffer, MIN_ATTACHED_CONTENT_TOKEN_ALLOCATION } from './contextBudget';
+import { attachmentTokenCounter, CHARS_PER_TOKEN, headWithinBudget, omitEmbeddedData } from './attachmentTokenBudget';
 import {
   type AttachmentLakeAccess,
   type SessionQuestCursor,
@@ -41,6 +42,7 @@ import {
   isPasswordProtectedPdfError,
   PASSWORD_PROTECTED_PDF_MESSAGE,
   QUEST_TIMEOUT_THRESHOLD_MS,
+  SupportedFabFileMimeTypes,
 } from '@bike4mind/common';
 import { BaseStorage, detectURLs, fetchAndParseURL, hasURLs } from '@bike4mind/fab-pipeline';
 import { getSettingsValue } from '../settings';
@@ -63,8 +65,6 @@ const RECENT_IMAGE_PROMPT_PREVIEW_CHARS = 120;
  * Keep in sync with GENERATED_IMAGE_KEY_RE (@bike4mind/common), what edit_image actually accepts.
  */
 const EDITABLE_IMAGE_KEY_RE = /\.(jpe?g|png|webp|gif)$/i;
-const PREVIEW_CHUNK = 700;
-const CHARS_PER_TOKEN = 3.5;
 /**
  * Chunks per attached file that cosine retrieval feeds to the model. Three starved small embedders: a
  * chunk is the embedding model's context window less a 20% buffer (see SmartChunker), so three chunks
@@ -1812,6 +1812,8 @@ export async function processFabFilesServer(
   // files is unbounded. A caller that genuinely has no room should send no files.
   const maxTokens = Math.max(1, Math.floor(attachedContentTokenBudget / textFileCount));
 
+  const countTokens = attachmentTokenCounter(modelInfo.id, logger);
+
   const fileContentCache = new Map<string, string>();
 
   const processFileInParallel = async (file: IFabFileDocument): Promise<void> => {
@@ -2144,25 +2146,28 @@ export async function processFabFilesServer(
           const maxChars = maxTokens > 0 ? maxTokens * CHARS_PER_TOKEN : MAX_FILE_SIZE;
           const truncatedResults: Array<{ chunkId: string; content: string; score: number }> = [];
           let totalChars = 0;
+          let totalTokens = 0;
           let anyChunkCut = false;
 
           for (const result of searchResults) {
-            const contentLength = result.content?.length ?? 0;
-            if (totalChars + contentLength > maxChars && truncatedResults.length > 0) {
-              break;
-            }
-            if (contentLength > maxChars - totalChars) {
-              const content = result.content.substring(0, maxChars - totalChars);
-              truncatedResults.push({ ...result, content });
-              totalChars = maxChars;
+            const chunkContent = result.content ?? '';
+            const { head, tokens } = await headWithinBudget(
+              chunkContent,
+              { maxChars: maxChars - totalChars, maxTokens: maxTokens - totalTokens },
+              countTokens
+            );
+            if (head.length < chunkContent.length) {
+              if (truncatedResults.length > 0) break;
+              truncatedResults.push({ ...result, content: head });
               anyChunkCut = true;
               logger.warn(
-                `[processFabFilesServer] Truncated vectorized chunk for "${file.fileName}" to fit token budget (${maxChars}) from ${result.content.length} to ${content.length}`
+                `[processFabFilesServer] Truncated vectorized chunk for "${file.fileName}" to fit token budget (${maxTokens}) from ${chunkContent.length} to ${head.length} characters`
               );
               break;
             }
             truncatedResults.push(result);
-            totalChars += contentLength;
+            totalTokens += tokens;
+            totalChars += chunkContent.length;
           }
 
           if (truncatedResults.length > 0) {
@@ -2233,22 +2238,32 @@ export async function processFabFilesServer(
 
             logger.log(`[processFabFilesServer] Final max file size: ${finalMaxFileSize}`);
 
+            let omittedCount = 0;
+            if (file.mimeType === SupportedFabFileMimeTypes.HTML) {
+              ({ content: fabContent, omittedCount } = omitEmbeddedData(fabContent));
+            }
+            const omissionMessage =
+              omittedCount > 0
+                ? `${omittedCount} embedded image(s) or other data in "${noticeFileName(file.fileName)}" were left out; attach them separately if they matter.`
+                : '';
+            const { head } = await headWithinBudget(fabContent, { maxChars: finalMaxFileSize, maxTokens }, countTokens);
+            const isTruncated = head.length < fabContent.length;
+
             sendStatusUpdate('Adding file content to prompt...');
-            // Captured before the truncation branch below mutates fabContent to the sliced head.
-            fullyDelivered = fabContent.length <= finalMaxFileSize;
-            if (fabContent.length > finalMaxFileSize) {
+            fullyDelivered = !isTruncated && omittedCount === 0;
+            if (isTruncated) {
               await sendStatusUpdate('File is too large, truncating...');
               const originalFileSize = fabContent.length;
               // In band, at the site that knows: assembly cannot tell a head-sliced file from a whole one,
               // so without this the model presents the slice as the complete file and names a mid-file
               // row as the last.
-              fabContent = fabContent.substring(0, finalMaxFileSize ?? PREVIEW_CHUNK) + CONTENT_TRUNCATION_NOTICE;
+              fabContent = head + CONTENT_TRUNCATION_NOTICE;
               // "Vectorize your large file" is false advice for a file that IS vectorized and only
               // reached this path because nothing in it was searchable this turn. The shared prefix is
               // deliberate: it is what the cosine branch above clears, so whichever message we set here
               // goes away by itself once cosine selection works again.
               errorMsg =
-                `Knowledge in the workbench with the fileName ${file.fileName} is ${originalFileSize} long which exceeds ${finalMaxFileSize}. ` +
+                `Knowledge in the workbench with the fileName ${file.fileName} is ${originalFileSize} long which exceeds the ${head.length} characters that fit. ` +
                 (canCosineSearch
                   ? "None of its vectorized chunks could be searched with this turn's embedding model, so it was sent as raw text and truncated. Re-vectorize it under the current embedding model, or select a model with a higher context window."
                   : 'Vectorize your large file or select a model with higher context window.');
@@ -2261,15 +2276,22 @@ export async function processFabFilesServer(
                 band: 'truncated',
                 message:
                   `"${noticeFileName(file.fileName)}" was too large to send whole; only the first ` +
-                  // Floored: the budget is tokens * CHARS_PER_TOKEN, so it is routinely fractional, and
-                  // `substring` truncates toward the integer anyway. A user-facing "106949.5 characters"
-                  // reads as a bug; the persisted fabfiles.error string above keeps its exact wording.
-                  `${Math.floor(finalMaxFileSize)} characters of ${originalFileSize} reached this conversation.`,
+                  `${head.length} characters of ${originalFileSize} reached this conversation.` +
+                  (omissionMessage && ` ${omissionMessage}`),
                 delivered: true,
               });
             } else {
               // clear error message if the file fits
               errorMsg = null;
+              if (omissionMessage) {
+                fileNotices.push({
+                  fabFileId: file.id,
+                  fileName: file.fileName,
+                  band: 'truncated',
+                  message: omissionMessage,
+                  delivered: true,
+                });
+              }
             }
 
             delivered = true;

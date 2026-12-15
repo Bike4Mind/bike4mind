@@ -124,8 +124,8 @@ export const MIN_ATTACHED_CONTENT_TOKEN_ALLOCATION = 0.35;
 
 /**
  * Share of the usable input window attached-file content may be EXTRACTED into, once a reserve for
- * system instructions is set aside. Held below the assembly floor on purpose: extraction estimates at
- * CHARS_PER_TOKEN while assembly re-counts with the real tokenizer, so the headroom keeps anything
+ * system instructions is set aside. Held below the assembly floor on purpose: extraction counts raw
+ * tiktoken units while assembly scales them to the model's tokenizer, so the headroom keeps anything
  * extracted from being dropped again downstream.
  */
 export const ATTACHED_CONTENT_EXTRACTION_SHARE = 0.35;
