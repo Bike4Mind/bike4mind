@@ -82,7 +82,7 @@ Clients that support MCP sign-in need no key. Add `https://app.bike4mind.com/mcp
 
 The approval page names the client, lists what it is asking for, and lets you pick its [exposure ceiling](#exposure-ceiling-and-confirmation). Scopes that spend credits and ceilings above private need a paid plan. To disconnect a client, open **Profile**, then **Connected apps**.
 
-These clients register themselves with Bike4Mind the first time they connect. A client is verified when every address it asks Bike4Mind to send you back to is one of ChatGPT's, Cursor's, VS Code's or your own computer's. Any other client can still connect, but the approval page marks it as not verified, and it cannot use scopes that spend credits or publish beyond private, whatever your plan. A registration that never completes a sign-in is removed after 24 hours.
+These clients register themselves with Bike4Mind the first time they connect. A client is verified when every address it asks Bike4Mind to send you back to is one of ChatGPT's, Cursor's, VS Code's or your own computer's. A client with an `https` address outside that list can still connect, but the approval page marks it as not verified and shows where it sends you back to. It is not given scopes that spend credits, even if it asks for them, and cannot publish beyond private, whatever your plan. Any other address, such as another app's own link scheme or `http` to another computer, is refused. A registration that never completes a sign-in is removed after 24 hours.
 
 ### Self-hosted deployments
 
@@ -108,8 +108,8 @@ Tools are listed in alphabetical order. A key sees only the tools its scopes all
 | Tool | Toolset | Scope | What it does |
 | --- | --- | --- | --- |
 | `about_bike4mind`                 | `about`          | none                | Explains what Bike4Mind is, how to get an MCP key and how to connect.                           |
-| `generate_image`                  | `generate`       | `ai:generate`       | Generates one image from a prompt and saves it to your Files. Spends credits.                   |
 | `fetch`                           | `search_fetch`   | `notebooks:read`    | Reads one `search` result by its id: a notebook's latest turns or an artifact's content.        |
+| `generate_image`                  | `generate`       | `ai:generate`       | Generates one image from a prompt and saves it to your Files. Spends credits.                   |
 | `get_artifact`                    | `notebooks`      | `notebooks:read`    | Reads one artifact and its content, the current version or one you name.                        |
 | `get_live_artifact` | `live_artifacts` | `artifacts:publish` | Reads one of your pages: settings, open comment count, versions, files and share-link view counts. |
 | `get_skill`                       | `skills`         | `skills:write`      | Returns one of your skills as the text of its SKILL.md, ready to edit.                                   |
@@ -123,8 +123,8 @@ Tools are listed in alphabetical order. A key sees only the tools its scopes all
 | `publish_live_artifact`           | `live_artifacts` | `artifacts:publish` | Publishes a page, private by default, then reads it back and checks the served bytes.           |
 | `read_notebook`                   | `notebooks`      | `notebooks:read`    | Reads the turns of a notebook, newest first.                                                    |
 | `reply_to_live_artifact_comment` | `live_artifacts` | `artifacts:publish` | Replies to a comment on your page, resolves it or reopens it. |
-| `search_lakes`                    | `lakes`          | `datalake:query`    | Searches up to two data lakes for matching passages. Spends credits.                            |
 | `search`                          | `search_fetch`   | `notebooks:read`    | Searches your notebooks and artifacts for `fetch`. The notebook part spends credits.            |
+| `search_lakes`                    | `lakes`          | `datalake:query`    | Searches up to two data lakes for matching passages. Spends credits.                            |
 | `search_notebooks`                | `notebooks`      | `notebooks:read`    | Lists your notebooks, or ranks them against a query. A query spends credits.                    |
 | `send_message`                    | `chat`           | `ai:chat`           | Sends a message to an AI model and returns its reply. Spends credits.                           |
 | `stage_live_artifact_upload`      | `live_artifacts` | `artifacts:publish` | Starts a publish for a bundle too large to send inline and returns an upload URL for each file. |
@@ -169,7 +169,7 @@ The client also gets the `triage-comments` prompt, which walks through the comme
 
 The client also gets the `b4m://notebook/{id}` resource, the most recent turns of a notebook as Markdown, and the `continue-notebook` prompt, which picks a notebook up where it left off. Both need `notebooks:read`.
 
-`search` and `fetch` are the pair ChatGPT calls for connectors and deep research. `search` returns `{ "results": [{ "id", "title", "url" }] }` across your notebooks and artifacts, and `fetch` takes one of those ids and returns `{ "id", "title", "text", "url", "metadata" }`. The notebook part of `search` spends credits; without a paid plan, `search` returns artifacts only. Data lakes are not included.
+`search` and `fetch` are the pair ChatGPT calls for connectors and deep research. `search` returns `{ "results": [{ "id", "title", "url" }] }` across your notebooks and artifacts, and `fetch` takes one of those ids and returns `{ "id", "title", "text", "url", "metadata" }`. The notebook part of `search` spends credits; without a paid plan, or from a client that is not verified, `search` returns artifacts only. If the notebook search fails for another reason, such as too few credits or too many requests, `search` reports that instead of answering. A long notebook is cut to its newest text. Data lakes are not included.
 
 `list_lakes` lists the data lakes your key can reach. `search_lakes` searches one or two of them by id or slug and returns the best passages from each. Each lake searched spends credits and counts toward a limit of 10 lake searches a minute, shared with the app. An id and a slug of the same lake are searched, and billed, twice, so name each lake once.
 
