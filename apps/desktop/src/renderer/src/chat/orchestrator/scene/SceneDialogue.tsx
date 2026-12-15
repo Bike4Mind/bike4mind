@@ -1,9 +1,10 @@
 import { useEffect, useLayoutEffect, useRef, useState, type MutableRefObject } from 'react';
 import Box from '@mui/joy/Box';
 import type { ChatApprovalAnswer } from '@shared/chat';
-import type { PendingDecision } from '@shared/pendingDecisions';
+import { spawnPathOf, type PendingDecision } from '@shared/pendingDecisions';
 import { hostChat } from '../../../host/hostChat';
 import { DecisionBody } from '../DecisionCard';
+import { viaLine } from '../decisionTree';
 import type { AgentView } from '../roster';
 import { useTreeDecisions } from '../useTreeDecisions';
 import {
@@ -121,6 +122,8 @@ export function SceneDialogue({
 
   const colors = look;
   const name = nameOf(front.sessionId);
+  // From depth 2 down, whose agent this is: a direct child reads as it always has.
+  const via = viaLine(spawnPathOf(agents, front.sessionId).map(agent => nameOf(agent.id)));
   const move = (step: number) => {
     if (queue.length < 2) return;
     onFrontChange(decisionKey(queue[(index + step + queue.length) % queue.length]));
@@ -227,6 +230,11 @@ export function SceneDialogue({
             />
           )}
         </Box>
+        {via && (
+          <Box data-testid="scene-dialogue-via" sx={{ fontSize: '0.85em', color: colors.muted, mt: '1px' }}>
+            {via}
+          </Box>
+        )}
         {/* Keyed on the request so expansion and any error never carry to the next one. */}
         <FrontBody
           key={decisionKey(front)}

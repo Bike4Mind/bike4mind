@@ -96,6 +96,51 @@ describe('SceneDialogue', () => {
     expect(getComputedStyle(el('scene-dialogue-name')).color).toBe('rgb(255, 217, 138)');
   });
 
+  describe('via line', () => {
+    const tree = [
+      agentFixture('a', 'working'),
+      agentFixture('b', 'working', { parentId: 'a', depth: 2 }),
+      agentFixture('c', 'working', { parentId: 'b', depth: 3 }),
+      agentFixture('d', 'needs-you', { parentId: 'c', depth: 4 }),
+    ];
+    const renderTree = () =>
+      themed.render(
+        <SceneDialogue
+          agents={tree}
+          nameOf={id => `Agent ${id}`}
+          portraitOf={() => ({ src: 'data:image/png;base64,' })}
+          frontKey={undefined}
+          onFrontChange={onFrontChange}
+          onOpenDetails={onOpenDetails}
+          look={resolveDialogue(TAVERN_SCENE, 'dark')}
+        />
+      );
+    const failedFor = (sessionId: string): PendingDecision => ({
+      kind: 'error',
+      sessionId,
+      decisionId: `error:r-${sessionId}`,
+      messageId: `r-${sessionId}`,
+      error: 'boom',
+    });
+
+    it('names the agents between the root and a deep asker', async () => {
+      decisions.byId = new Map([['d', [failedFor('d')]]]);
+      await renderTree();
+      expect(el('scene-dialogue-name').textContent).toBe('Agent d');
+      expect(el('scene-dialogue-via').textContent).toBe('via Agent a > Agent b > Agent c');
+    });
+
+    it('says only the spawner for a grandchild, and nothing for a direct child', async () => {
+      decisions.byId = new Map([['b', [failedFor('b')]]]);
+      await renderTree();
+      expect(el('scene-dialogue-via').textContent).toBe('via Agent a');
+
+      decisions.byId = new Map([['a', [failedFor('a')]]]);
+      await renderTree();
+      expect(query('scene-dialogue-via')).toBeNull();
+    });
+  });
+
   it('shows the front request with its full command and the queue position', async () => {
     await render();
     expect(el('scene-dialogue-name').textContent).toContain('Agent a');

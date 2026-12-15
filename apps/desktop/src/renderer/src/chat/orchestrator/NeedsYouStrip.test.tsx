@@ -63,13 +63,26 @@ beforeEach(() => {
 afterEach(() => themed.unmount());
 
 describe('NeedsYouStrip', () => {
+  it('offers Continue for an agent paused on its turn budget', async () => {
+    chat.getSession.mockResolvedValue({
+      messages: [
+        { id: 'p', role: 'user', content: 'go', createdAt: '2026-10-01' },
+        { id: 'r', role: 'assistant', content: '', stopReason: 'tool_turn_limit', createdAt: '2026-10-01' },
+      ],
+    });
+    await render([agentFixture('t', 'paused', { title: 'Paused one', parentId: 'c', depth: 2 }), child]);
+    await flush();
+    expect(el('decision-card').dataset.kind).toBe('stopped');
+  });
+
   it('lists every descendant decision flat, each with the path to who asked', async () => {
     await render([child, grandchild, failed]);
     await flush();
     const cards = [...document.querySelectorAll<HTMLElement>('[data-testid="decision-card"]')];
-    expect(cards.map(card => `${card.dataset.sessionId}:${card.dataset.kind}`)).toEqual(['g:held-relay', 'f:error']);
+    // Shallowest first: the failed direct child before the grandchild, whatever the roster order.
+    expect(cards.map(card => `${card.dataset.sessionId}:${card.dataset.kind}`)).toEqual(['f:error', 'g:held-relay']);
     expect(el('orchestrator-needs-you-strip-title').textContent).toBe('Needs you (2)');
-    expect(cards[0].querySelector('[data-testid="decision-card-path"]')?.textContent).toBe(
+    expect(cards[1].querySelector('[data-testid="decision-card-path"]')?.textContent).toBe(
       'Quest > Child > Grandchild'
     );
     // A working agent's transcript is never read.
@@ -119,6 +132,80 @@ describe('NeedsYouStrip', () => {
     await render([{ ...grandchild, state: 'working' }]);
     await flush();
     expect(query('orchestrator-needs-you-strip')).toBeNull();
+  });
+
+  it('puts the longest waiting first among agents at the same depth', async () => {
+    const older = agentFixture('o', 'needs-you', { title: 'Older', updatedAt: '2026-10-01T00:00:00.000Z' });
+    const newer = agentFixture('n', 'needs-you', { title: 'Newer', updatedAt: '2026-10-03T00:00:00.000Z' });
+    chat.getHeldRelays.mockImplementation(async (id: string) => [heldFor(id, `h-${id}`)]);
+    await render([newer, older]);
+    await flush();
+    const cards = [...document.querySelectorAll<HTMLElement>('[data-testid="decision-card"]')];
+    expect(cards.map(card => card.dataset.sessionId)).toEqual(['o', 'n']);
+  });
+
+  describe('answered elsewhere', () => {
+    afterEach(() => vi.useRealTimers());
+
+    it('keeps a decision answered elsewhere up for 4 seconds, saying so, then drops it', async () => {
+      await render([child, grandchild, failed]);
+      await flush();
+      vi.useFakeTimers();
+      // Retried from the agent's own chat: it is working again, and its card goes from the refetched set.
+      await render([child, grandchild, { ...failed, state: 'working' }]);
+      const ghost = document.querySelector<HTMLElement>('[data-session-id="f"]');
+      expect(ghost?.querySelector('[data-testid="decision-card-answered-elsewhere"]')?.textContent).toBe(
+        '\u2713Answered elsewhere'
+      );
+      expect(el('orchestrator-needs-you-strip-title').textContent).toBe('Needs you (1)');
+
+      await act(async () => vi.advanceTimersByTime(3999));
+      expect(document.querySelector('[data-session-id="f"]')).not.toBeNull();
+      await act(async () => vi.advanceTimersByTime(1));
+      expect(document.querySelector('[data-session-id="f"]')).toBeNull();
+    });
+
+    it('drops the count from the title while only an answered-elsewhere card is left', async () => {
+      await render([failed]);
+      await flush();
+      vi.useFakeTimers();
+      await render([{ ...failed, state: 'working' }]);
+      expect(el('decision-card-answered-elsewhere')).toBeTruthy();
+      expect(el('orchestrator-needs-you-strip-title').textContent).toBe('Needs you');
+    });
+
+    it('closes the card at once on an answer given here', async () => {
+      chat.regenerateReply.mockResolvedValue({ ok: true, messageId: 'm' });
+      await render([failed]);
+      await flush();
+      await act(async () => el('decision-card-retry-btn').click());
+      await render([{ ...failed, state: 'working' }]);
+      await flush();
+      expect(query('decision-card-answered-elsewhere')).toBeNull();
+      expect(query('orchestrator-needs-you-strip')).toBeNull();
+    });
+
+    it('says so when a Retry finds the turn already running', async () => {
+      chat.regenerateReply.mockResolvedValue({ ok: false, busy: true, error: 'This conversation is still replying.' });
+      await render([failed]);
+      await flush();
+      vi.useFakeTimers();
+      await act(async () => el('decision-card-retry-btn').click());
+      expect(el('decision-card-answered-elsewhere')).toBeTruthy();
+      await render([{ ...failed, state: 'working' }]);
+      expect(el('decision-card-answered-elsewhere')).toBeTruthy();
+      await act(async () => vi.advanceTimersByTime(4000));
+      expect(query('orchestrator-needs-you-strip')).toBeNull();
+    });
+
+    it('does not mistake a decision still being re-read for one answered elsewhere', async () => {
+      await render([grandchild]);
+      await flush();
+      chat.getHeldRelays.mockReturnValue(new Promise<ChatHeldRelay[]>(() => undefined));
+      await render([{ ...grandchild, updatedAt: '2026-10-02T00:00:00.000Z' }]);
+      await flush();
+      expect(query('decision-card-answered-elsewhere')).toBeNull();
+    });
   });
 
   it('uses the persona name the stage gives an agent', async () => {

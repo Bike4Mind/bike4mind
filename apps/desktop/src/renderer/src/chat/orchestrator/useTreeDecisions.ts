@@ -7,7 +7,7 @@ import { refreshKeyOf } from './AgentPeekDrawer';
 import type { AgentState, AgentView } from './roster';
 
 /** The states a decision can sit behind; the transcript of any other agent is never read. */
-const WAITING_STATES: ReadonlySet<AgentState> = new Set(['needs-you', 'failed', 'stopped']);
+const WAITING_STATES: ReadonlySet<AgentState> = new Set(['needs-you', 'failed', 'stopped', 'paused']);
 
 /** One agent's transcript and held list, with the refreshKeyOf it was read under. */
 type LoadedSource = { key: string; messages: readonly ChatMessage[]; held: readonly ChatHeldRelay[] };
@@ -17,6 +17,11 @@ export interface TreeDecisions {
   /** Each agent with something open, in roster order. */
   byId: ReadonlyMap<string, PendingDecision[]>;
   loadError: string | null;
+  /**
+   * Waiting agents whose transcript is still being read under their current state, so a decision missing
+   * from `byId` for one of them may only be unread yet, not resolved (see useAnsweredElsewhere).
+   */
+  loading: ReadonlySet<string>;
   /** Read again now, after a resolve that may have left nothing to refetch on. */
   refresh(): void;
 }
@@ -127,8 +132,15 @@ export function useTreeDecisions(agents: readonly AgentView[], enabled = true): 
     return tree;
   }, [enabled, agents, loaded]);
 
+  const loading = useMemo(
+    () =>
+      new Set(
+        enabled ? waiting.filter(([id, key]) => loaded.get(id)?.key !== key && !errors.has(id)).map(([id]) => id) : []
+      ),
+    [enabled, waiting, loaded, errors]
+  );
   const loadError = waiting.map(([id]) => errors.get(id)).find(error => error !== undefined) ?? null;
-  return { byId, loadError, refresh };
+  return { byId, loadError, loading, refresh };
 }
 
 function withoutKey<T>(map: ReadonlyMap<string, T>, key: string): ReadonlyMap<string, T> {

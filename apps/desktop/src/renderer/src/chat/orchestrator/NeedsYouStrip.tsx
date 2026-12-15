@@ -1,10 +1,14 @@
+import { useMemo } from 'react';
 import Box from '@mui/joy/Box';
 import Stack from '@mui/joy/Stack';
 import Typography from '@mui/joy/Typography';
 import type { AgentPersona } from '@shared/agentPersona';
 import { spawnPathOf } from '@shared/pendingDecisions';
 import { DecisionCard, type DecisionAsker } from './DecisionCard';
+import { byUrgency, rosterRankOf } from './decisionTree';
 import type { AgentView } from './roster';
+import { decisionKey } from './scene/dialogue';
+import { useAnsweredElsewhere, type ShownDecision } from './useAnsweredElsewhere';
 import { useTreeDecisions } from './useTreeDecisions';
 
 /** The orchestrating conversation's name at the head of each path, when it has none of its own. */
@@ -24,6 +28,20 @@ export function askerOf(
 }
 
 /**
+ * The tree's open decisions most urgent first (decisionTree.byUrgency), each one answered elsewhere kept up
+ * a moment and flagged (useAnsweredElsewhere).
+ */
+function useShownTreeDecisions(agents: readonly AgentView[]) {
+  const { byId, loadError, loading, refresh } = useTreeDecisions(agents);
+  const decisions = useMemo(() => [...byId.values()].flat(), [byId]);
+  const present = useMemo(() => new Set(agents.map(agent => agent.id)), [agents]);
+  const { shown, markActed, markStale } = useAnsweredElsewhere(decisions, loading, present);
+  const rankOf = rosterRankOf(agents);
+  const ordered = byUrgency(shown, (item: ShownDecision) => rankOf(item.decision.sessionId));
+  return { shown: ordered, loadError, refresh, markActed, markStale };
+}
+
+/**
  * Everything the agents under an Orchestrate parent are waiting on, flat, so a run can be minded
  * from the parent without opening any agent. Hidden when nothing is open.
  */
@@ -38,9 +56,9 @@ export function NeedsYouStrip({
   rootTitle?: string;
   onOpenDetails(sessionId: string): void;
 }) {
-  const { byId, loadError, refresh } = useTreeDecisions(agents);
-  const decisions = [...byId.values()].flat();
-  if (decisions.length === 0 && !loadError) return null;
+  const { shown, loadError, refresh, markActed, markStale } = useShownTreeDecisions(agents);
+  if (shown.length === 0 && !loadError) return null;
+  const openCount = shown.filter(item => !item.answeredElsewhere).length;
   const root = rootTitle?.trim() || ROOT_FALLBACK;
 
   return (
@@ -62,7 +80,7 @@ export function NeedsYouStrip({
       }}
     >
       <Typography level="title-sm" color="warning" sx={{ py: 0.75 }} data-testid="orchestrator-needs-you-strip-title">
-        Needs you ({decisions.length})
+        {openCount > 0 ? `Needs you (${openCount})` : 'Needs you'}
       </Typography>
       {loadError && (
         <Typography level="body-xs" color="danger" data-testid="orchestrator-needs-you-strip-error">
@@ -70,13 +88,16 @@ export function NeedsYouStrip({
         </Typography>
       )}
       <Stack spacing={1.5}>
-        {decisions.map(decision => (
+        {shown.map(({ decision, answeredElsewhere }) => (
           <DecisionCard
-            key={`${decision.sessionId}:${decision.decisionId}`}
+            key={decisionKey(decision)}
             decision={decision}
             asker={askerOf(agents, personas, decision.sessionId, root)}
+            answeredElsewhere={answeredElsewhere}
             onOpenDetails={onOpenDetails}
             onSettled={refresh}
+            onActed={() => markActed(decision)}
+            onStale={() => markStale(decision)}
           />
         ))}
       </Stack>
