@@ -133,6 +133,15 @@ describe('ChatService remembered app launches', () => {
     }
   );
 
+  it('saves nothing when an answer asks to remember a launch on a card that never offered it', async () => {
+    await service.setApprovalMode(sessionId, 'ask');
+
+    const { outcome } = await askAndAnswer(DEV, { decision: 'once', rememberLaunch: true });
+
+    expect(rememberLaunch).not.toHaveBeenCalled();
+    expect(outcome.approval?.decidedBy).toEqual({ kind: 'user', answer: 'once' });
+  });
+
   it('remembers the launch the user allowed for the project, and says so on the record', async () => {
     const { outcome } = await askAndAnswer(DEV, { decision: 'once', rememberLaunch: true });
 
