@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { CREDITS_PER_USD_COST, formatUsdPerCredit, MIN_PRICE_PER_CREDIT_USD } from '../pricing';
+import { formatUsdPerCredit, MIN_PRICE_PER_CREDIT_USD } from '../pricing';
 import { CustomMcpPrivateCidrSchema, McpHostPatternListSchema } from './customMcpHosts';
 // The leaf module, not the api-contract barrel, which pulls in every contract.
 import { MinimumClientVersionsSchema } from '../api-contract/clientVersion';
@@ -797,19 +797,6 @@ export const SettingKeySchema = z.enum([
   // B4M PI SETTINGS
   'EnableBmPi',
   'EnableBmPiJira',
-
-  // OPTIHASHI SETTINGS
-  'EnableOptiHashi',
-  'EnableComputeSubmission',
-  'EnableFamilyCompute',
-  'EnableHybridCompute',
-  'EnableHardwareCompute',
-  'HardwareComputeCreditsPerUsd',
-  'HardwareComputeMaxUsdPerRun',
-  'HardwareComputeMaxConcurrentRunsPerUser',
-  'HardwareComputeMaxUsdPerUserPerDay',
-  'SimulatorComputeCreditsPerRound',
-  'optiMaxToolCalls',
 
   // LIBREONCOLOGY SETTINGS
   'EnableLibreOncology',
@@ -2820,18 +2807,7 @@ export const API_SERVICE_GROUPS = {
       { key: 'EnableOllama', order: 70 },
       { key: 'EnableOllamaDefault', order: 71 },
       { key: 'ollamaBackend', order: 72 },
-      { key: 'EnableOptiHashi', order: 80 },
-      { key: 'EnableComputeSubmission', order: 82 },
-      { key: 'EnableFamilyCompute', order: 83 },
-      { key: 'optiMaxToolCalls', order: 84 },
       { key: 'EnableLibreOncology', order: 85 },
-      { key: 'EnableHybridCompute', order: 86 },
-      { key: 'EnableHardwareCompute', order: 87 },
-      { key: 'HardwareComputeCreditsPerUsd', order: 88 },
-      { key: 'HardwareComputeMaxUsdPerRun', order: 89 },
-      { key: 'HardwareComputeMaxConcurrentRunsPerUser', order: 90 },
-      { key: 'HardwareComputeMaxUsdPerUserPerDay', order: 91 },
-      { key: 'SimulatorComputeCreditsPerRound', order: 91.5 },
       { key: 'QuestMasterLegacyShutdownDate', order: 93.5 },
       { key: 'EnableHearth', order: 94 },
       { key: 'EnableHearthDefault', order: 95 },
@@ -3290,7 +3266,7 @@ export const settingsMap = {
     // so it works out-of-the-box on every environment (previews, fresh deploys) with no
     // Anthropic API key in admin settings - unlike the Anthropic-hosted `claude-sonnet-5`,
     // which 401s where no key is configured. A reliable, tool-calling default also fixes the
-    // tool-driven surfaces (OptiHashi et al.) that silently break on GPT-5 (internal tracking).
+    // tool-driven surfaces that silently break on GPT-5 (internal tracking).
     // Opus/Fable remain an explicit opt-in.
     // Self-host inverts the reasoning: there is no AWS IAM there (Bedrock works only with the
     // opt-in BEDROCK_AWS_* pair), while ANTHROPIC_API_KEY from .env.selfhost powers the
@@ -8912,22 +8888,12 @@ export const settingsMap = {
     order: 32,
     dependsOn: 'EnableBmPi',
   }),
-  // OptiHashi Settings
-  EnableOptiHashi: makeBooleanSetting({
-    key: 'EnableOptiHashi',
-    name: 'Enable OptiHashi',
-    defaultValue: false,
-    description: 'Enable OptiHashi, the optimization module for AI-driven optimization across a range of solvers.',
-    category: 'Experimental',
-    group: API_SERVICE_GROUPS.EXPERIMENTAL.id,
-    order: 80,
-  }),
   // [DELETION-FOOTPRINT] LibreOncology launch gate (removed when the product is
   // extracted). When off, the LibreOncology upgrade page shows "coming soon" and
   // the public subscribe endpoint refuses checkout (via the generic
   // plan.availabilityFlag path), so no one can buy into the product before its
   // lake + course maps are provisioned. Flipped ON per-environment at launch.
-  // Admin comp-grants are unaffected (different route). Mirrors EnableOptiHashi.
+  // Admin comp-grants are unaffected (different route).
   EnableLibreOncology: makeBooleanSetting({
     key: 'EnableLibreOncology',
     name: 'Enable LibreOncology',
@@ -8937,163 +8903,6 @@ export const settingsMap = {
     category: 'Experimental',
     group: API_SERVICE_GROUPS.EXPERIMENTAL.id,
     order: 85,
-  }),
-  EnableComputeSubmission: makeBooleanSetting({
-    key: 'EnableComputeSubmission',
-    name: 'Enable Compute Submission',
-    defaultValue: false,
-    description:
-      'Enable submitting scheduler runs to the compute service for cloud-based optimization. Requires "Enable OptiHashi" to be on.',
-    category: 'Experimental',
-    group: API_SERVICE_GROUPS.EXPERIMENTAL.id,
-    order: 82,
-    dependsOn: 'EnableOptiHashi',
-  }),
-  EnableFamilyCompute: makeBooleanSetting({
-    key: 'EnableFamilyCompute',
-    name: 'Enable Family Compute Submission',
-    defaultValue: false,
-    description:
-      'Enable submitting non-scheduling family (routing, packing, assignment, etc.) problems to the compute service. Can be disabled independently to dark-kill a worker bug without affecting scheduling runs; requires EnableComputeSubmission ON to function.',
-    category: 'Experimental',
-    group: API_SERVICE_GROUPS.EXPERIMENTAL.id,
-    order: 83,
-    dependsOn: 'EnableComputeSubmission',
-  }),
-  EnableHybridCompute: makeBooleanSetting({
-    key: 'EnableHybridCompute',
-    name: 'Enable Hybrid Backend Compute',
-    defaultValue: false,
-    description:
-      'Enable submitting eligible family problems to the hybrid compute backend (local optimization plus an external gateway step). Independent dark-ship flag; requires EnableComputeSubmission ON to function.',
-    category: 'Experimental',
-    group: API_SERVICE_GROUPS.EXPERIMENTAL.id,
-    order: 84,
-    dependsOn: 'EnableComputeSubmission',
-  }),
-  EnableHardwareCompute: makeBooleanSetting({
-    key: 'EnableHardwareCompute',
-    name: 'Enable Hardware Backend Compute',
-    defaultValue: false,
-    description:
-      'Billing kill-switch for running eligible hybrid compute jobs on real external compute hardware (as opposed to the simulator-only path). Independent dark-ship flag; requires EnableComputeSubmission ON to function.',
-    category: 'Experimental',
-    group: API_SERVICE_GROUPS.EXPERIMENTAL.id,
-    order: 85,
-    dependsOn: 'EnableComputeSubmission',
-  }),
-  HardwareComputeCreditsPerUsd: makeNumberSetting({
-    key: 'HardwareComputeCreditsPerUsd',
-    changesCustomerPrice: true,
-    name: 'Hardware Compute: Credits per USD',
-    defaultValue: CREDITS_PER_USD_COST,
-    min: 1,
-    // Must stay >= any realistic CREDITS_PER_USD_COST: the default above is that value,
-    // and a number setting's prefault default is itself validated against max, so a max
-    // below the seeded default would make this setting fail to parse when unset.
-    max: 100_000,
-    description:
-      'Credits charged per $1 of real external compute hardware cost, for reservation and settlement of ' +
-      'eligible hybrid compute jobs run on hardware (see EnableHardwareCompute). Seeded from the ' +
-      'platform-wide USD-to-credits rate so hardware inherits the same markup by default; raise it here ' +
-      'without a deploy if provider hardware pricing changes.',
-    category: 'Experimental',
-    group: API_SERVICE_GROUPS.EXPERIMENTAL.id,
-    order: 86,
-    dependsOn: 'EnableComputeSubmission',
-  }),
-  HardwareComputeMaxUsdPerRun: makeNumberSetting({
-    key: 'HardwareComputeMaxUsdPerRun',
-    name: 'Hardware Compute: Max USD per run',
-    defaultValue: 300,
-    min: 1,
-    // Kept in USD so it survives a HardwareComputeCreditsPerUsd change. The ceiling matches
-    // HardwareComputeMaxUsdPerUserPerDay so one large run can be admitted by raising both.
-    max: 100_000,
-    description:
-      'Runaway brake on a single eligible hybrid compute job run on real external compute hardware ' +
-      '(see EnableHardwareCompute): a run whose reserved worst-case cost exceeds this is rejected before ' +
-      'submission, independent of the live device roster. It exists to stop a looping run or a client ' +
-      'retry bug, not to set a spending budget. The default suits a deployment that pays for hardware ' +
-      'out of its own funds; where hardware spend is funded and metered separately, size it so the ' +
-      'largest planned run fits under it (up to $100k, no deploy needed). A run above the per-user daily ' +
-      'cap is still rejected, so raise HardwareComputeMaxUsdPerUserPerDay alongside this.',
-    category: 'Experimental',
-    group: API_SERVICE_GROUPS.EXPERIMENTAL.id,
-    order: 87,
-    dependsOn: 'EnableComputeSubmission',
-  }),
-  HardwareComputeMaxConcurrentRunsPerUser: makeNumberSetting({
-    key: 'HardwareComputeMaxConcurrentRunsPerUser',
-    name: 'Hardware Compute: Max concurrent runs per user',
-    defaultValue: 2,
-    min: 1,
-    max: 50,
-    description:
-      'Per-user cap on simultaneously in-flight (submitting/running) eligible hybrid compute jobs on real ' +
-      'external compute hardware (see EnableHardwareCompute). A brake against one user (or a client retry ' +
-      'bug) draining shared credits by firing many concurrent hardware runs faster than any single-run ' +
-      'ceiling or reconciliation pass can react. Raise it here without a deploy as real usage patterns emerge.',
-    category: 'Experimental',
-    group: API_SERVICE_GROUPS.EXPERIMENTAL.id,
-    order: 88,
-    dependsOn: 'EnableComputeSubmission',
-  }),
-  HardwareComputeMaxUsdPerUserPerDay: makeNumberSetting({
-    key: 'HardwareComputeMaxUsdPerUserPerDay',
-    name: 'Hardware Compute: Max USD per user per day',
-    defaultValue: 600,
-    min: 1,
-    max: 100_000,
-    description:
-      "Rolling 24h per-user ceiling (in USD, measured against each run's reserved worst-case cost, " +
-      'not the flat per-run credit reservation) for eligible hybrid compute jobs on real external compute ' +
-      'hardware (see EnableHardwareCompute). A cumulative runaway brake alongside the per-run cost ceiling ' +
-      'and the concurrent-run cap, not a spending budget. The default suits a deployment that pays for ' +
-      'hardware out of its own funds; where hardware spend is funded and metered separately, size it to a ' +
-      'heavy day of planned runs. Raise it here without a deploy.',
-    category: 'Experimental',
-    group: API_SERVICE_GROUPS.EXPERIMENTAL.id,
-    order: 89,
-    dependsOn: 'EnableComputeSubmission',
-  }),
-  SimulatorComputeCreditsPerRound: makeNumberSetting({
-    key: 'SimulatorComputeCreditsPerRound',
-    changesCustomerPrice: true,
-    name: 'Simulator Compute: Credits per round',
-    defaultValue: 50,
-    min: 0,
-    max: 10_000,
-    // Credits are whole numbers; reject a fractional price at the write boundary rather than
-    // leaving the reservation (price x round count) to be rounded by whichever reader bills it.
-    int: true,
-    description:
-      'Credits charged per round of a multi-round hybrid compute job on the simulator. Each round is a ' +
-      'separate container run: the whole run is reserved up front at this price times its round count, and ' +
-      'rounds that never run are refunded. The price is fixed per run when it is submitted, so a change here ' +
-      'only affects later submissions. Set to 0 to make simulator rounds free.',
-    category: 'Experimental',
-    group: API_SERVICE_GROUPS.EXPERIMENTAL.id,
-    // 89.5, not 90: the admin tab sorts by this field, and 90 ties EnableDataLakeSlackAdd, which
-    // would render this row after it instead of beside the Hardware Compute settings.
-    order: 89.5,
-    dependsOn: 'EnableComputeSubmission',
-  }),
-  optiMaxToolCalls: makeNumberSetting({
-    key: 'optiMaxToolCalls',
-    name: 'OptiHashi: Max tool-call rounds',
-    defaultValue: 10,
-    min: 1,
-    max: 25,
-    description:
-      'Per-turn ceiling on tool-call rounds for OptiHashi (/opti) completions — a loop-breaker backstop, ' +
-      'not the primary throttle (the per-tool caps MAX_SEARCHES=3 / MAX_RETRIEVES=2 govern expensive KB calls). ' +
-      "Sized for the sales-briefing protocol's legitimate ~9-call flow; raising it gives headroom so the " +
-      'backstop does not trip during legitimate work (the #9462 hang). Runtime-tunable so it never needs a redeploy.',
-    category: 'Experimental',
-    group: API_SERVICE_GROUPS.EXPERIMENTAL.id,
-    order: 83,
-    dependsOn: 'EnableOptiHashi',
   }),
   // Context Telemetry Settings
   // Note: These settings are managed in the Context Inspector tab (Admin UI)

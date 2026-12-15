@@ -40,7 +40,6 @@ export const DEFAULT_HIGH_RISK_TOOLS = [
   'create_data_lake',
   'save_content_to_data_lake',
   'delegate_to_agent',
-  'optihashi_edit_problem',
 ] as const;
 
 // CLI/local tools that are not in b4mLLMTools but act on the user's machine. A declared one is
