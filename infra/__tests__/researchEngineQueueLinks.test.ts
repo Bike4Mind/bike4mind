@@ -41,7 +41,12 @@ describe('research task enqueue dependencies', () => {
   });
 
   it('links researchEngineQueue on the web function', () => {
-    // web.ts has a larger link list with comments (and brackets) in it, so match on the entry itself.
-    expect(read('web.ts')).toMatch(/^\s+researchEngineQueue,\s*\n\s+\],/m);
+    // web.ts's link list has comments with brackets in them, so cut it at its own closing line instead of
+    // the first `]`. The entry may sit anywhere in the list; a commented-out one does not count.
+    const source = read('web.ts');
+    const start = source.indexOf('\n    link: [');
+    expect(start, 'web link list not found').toBeGreaterThanOrEqual(0);
+    const list = source.slice(start, source.indexOf('\n    ],', start));
+    expect(list).toMatch(/^\s+researchEngineQueue,\s*$/m);
   });
 });
