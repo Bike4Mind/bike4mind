@@ -163,6 +163,25 @@ describe('NeedsYouStrip', () => {
       expect(el('decision-card-retry-btn')).toBeTruthy();
     });
 
+    it('hides the older read while the re-read after a failed one is in flight', async () => {
+      await render([failed]);
+      await flush();
+      chat.getSession.mockRejectedValueOnce(new Error('read failed'));
+      const keyB = { ...failed, updatedAt: '2026-10-02T00:00:00.000Z' };
+      await render([keyB]);
+      await flush();
+      expect(el('decision-card-retry-btn')).toBeTruthy();
+
+      let finish: (value: unknown) => void = () => undefined;
+      chat.getSession.mockReturnValueOnce(new Promise(resolve => (finish = resolve)));
+      await render([{ ...keyB, updatedAt: '2026-10-03T00:00:00.000Z' }]);
+      await flush();
+      expect(query('decision-card')).toBeNull();
+
+      await act(async () => finish({ messages: [] }));
+      expect(el('decision-card-answered-elsewhere')).toBeTruthy();
+    });
+
     it('opens a decision flagged as answered elsewhere again when it comes back', async () => {
       await render([failed]);
       await flush();
