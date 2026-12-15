@@ -65,6 +65,8 @@ export interface FunctionToolCallInput {
 export interface FunctionMcpToolDeps {
   /** The caller's enabled, connected connections; never a platform connector or another user's. */
   listOwnConnections: (userId: string) => Promise<IMcpConnectionDocument[]>;
+  /** The hosts of every connection the caller owns, in any state. */
+  listOwnConnectionHosts: (userId: string) => Promise<string[]>;
   /** The platform connectors to `host` the caller may reach, by the rule chat lists them under. */
   listPlatformConnections: (userId: string, host: string) => Promise<IMcpConnectionDocument[]>;
   callTool: (request: InvokeRemoteMcpCallTool, options?: InvokeRemoteMcpOptions) => Promise<RemoteMcpCallToolResult>;
@@ -144,13 +146,13 @@ async function storedSecrets(connectionId: string, owner: McpConnectionOwner): P
 }
 
 /**
- * Chat offers a platform connector once the person switches it on; a function's declaration of the host stands in
- * for that switch, and every other condition is the one chat applies.
+ * Chat lists a platform connector only on a composer turn that names it, and gives API-key turns and agent
+ * runs none (`pages/api/ai/llm.ts`, `apps/workers/src/utils/loadAgentMcpTools.ts`). Here the function's
+ * declaration of the host stands in for that switch on every surface; the settings, policy, state and slug
+ * conditions are chat's (`listReachableMcpConnections`).
  */
 async function reachablePlatformConnections(userId: string, host: string): Promise<IMcpConnectionDocument[]> {
-  const ids = (await mcpConnectionRepository.listPlatform())
-    .filter(connection => connection.urlHost === host)
-    .map(connection => connection.id);
+  const ids = (await mcpConnectionRepository.listPlatformByHost(host)).map(connection => connection.id);
   if (ids.length === 0) return [];
   const { connections } = await listReachableMcpConnections(userId, ids);
   return connections.filter(connection => connection.ownerType === 'platform');
@@ -158,6 +160,8 @@ async function reachablePlatformConnections(userId: string, host: string): Promi
 
 const defaultDeps: FunctionMcpToolDeps = {
   listOwnConnections: userId => mcpConnectionRepository.listForUser(userId),
+  listOwnConnectionHosts: async userId =>
+    (await mcpConnectionRepository.listAllForUser(userId)).map(connection => connection.urlHost),
   listPlatformConnections: reachablePlatformConnections,
   callTool: (request, options) => invokeRemoteMcp(request, options),
   connectionSecrets: storedSecrets,
@@ -204,10 +208,8 @@ export async function callFunctionMcpTool(
   input: FunctionToolCallInput,
   deps: Partial<FunctionMcpToolDeps> = {}
 ): Promise<FunctionToolAnswer> {
-  const { listOwnConnections, listPlatformConnections, callTool, connectionSecrets, decrypt } = {
-    ...defaultDeps,
-    ...deps,
-  };
+  const { listOwnConnections, listOwnConnectionHosts, listPlatformConnections, callTool, connectionSecrets, decrypt } =
+    { ...defaultDeps, ...deps };
   const { callerUserId, functionId, contract, request } = input;
   let connection: IMcpConnectionDocument | undefined;
   const log = (outcome: string, extra: Record<string, unknown> = {}) =>
@@ -233,6 +235,11 @@ export async function callFunctionMcpTool(
       candidate =>
         candidate.ownerType === 'user' && candidate.ownerKey === callerUserId && candidate.urlHost === request.server
     );
+    // A caller with a connection of their own to the host, in any state, never falls back to a platform connector.
+    if (own.length === 0 && (await listOwnConnectionHosts(callerUserId)).includes(request.server)) {
+      log('connection_not_ready');
+      return refuse('connection_not_ready');
+    }
     const matches =
       own.length > 0
         ? own
