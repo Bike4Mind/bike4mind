@@ -1,8 +1,11 @@
 import {
+  ARTIFACT_VIEW_TREND_DAYS,
   SCOPE_URL_PREFIX,
   toArtifactAccessLevel,
+  viewsForLastDays,
   type ArtifactAccessGateKind,
   type ArtifactLiveState,
+  type DailyViewBucket,
   type PublishScopeTier,
   type PublishVisibility,
 } from '@bike4mind/common';
@@ -37,6 +40,8 @@ type LiveStateRow = LivePublicationRow & {
   scopeId: string;
   slug: string;
   viewCount?: number;
+  dailyViews?: DailyViewBucket[];
+  lastViewedAt?: Date | null;
   publishedAt?: Date | null;
   thumbnail?: { key?: string } | null;
 };
@@ -61,6 +66,8 @@ export type LivePageFields = {
   visibility: PublishVisibility;
   gateKind: ArtifactAccessGateKind | null;
   viewCount?: number;
+  dailyViews?: DailyViewBucket[];
+  lastViewedAt?: Date | null;
   publishedAt?: Date | null;
 };
 
@@ -68,7 +75,12 @@ export type LivePageFields = {
  * The library's live state for a page. `thumbnailUrl` is already signed: the caller is the page's
  * owner (the list is scoped to userId = ownerId), which is what signOwnerThumbnailUrl requires.
  */
-export function toLiveState(page: LivePageFields, liveCount: number, thumbnailUrl: string | null): ArtifactLiveState {
+export function toLiveState(
+  page: LivePageFields,
+  liveCount: number,
+  thumbnailUrl: string | null,
+  now: Date = new Date()
+): ArtifactLiveState {
   return {
     publicId: page.publicId,
     url: `${SCOPE_URL_PREFIX[page.tier]}/${page.scopeId}/${page.slug}`,
@@ -76,6 +88,8 @@ export function toLiveState(page: LivePageFields, liveCount: number, thumbnailUr
     gateKind: page.gateKind,
     access: toArtifactAccessLevel(page.visibility, page.gateKind),
     viewCount: page.viewCount ?? 0,
+    viewsLast7Days: viewsForLastDays(page.dailyViews, now, ARTIFACT_VIEW_TREND_DAYS),
+    lastViewedAt: page.lastViewedAt ? page.lastViewedAt.toISOString() : null,
     thumbnailUrl,
     publishedAt: page.publishedAt ? page.publishedAt.toISOString() : null,
     liveCount,
@@ -113,6 +127,8 @@ export const artifactLiveStateReader: ArtifactLiveStateReader = {
         visibility: 1,
         'accessGate.kind': 1,
         viewCount: 1,
+        dailyViews: 1,
+        lastViewedAt: 1,
         publishedAt: 1,
         'thumbnail.key': 1,
         'source.artifactId': 1,

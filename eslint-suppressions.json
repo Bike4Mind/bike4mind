@@ -42,7 +42,6 @@
   "apps/client/server/services/publish/restorePublishedVersion.ts": { "b4m/require-update-validators": { "count": 3 } },
   "apps/client/server/services/publish/shareLinks.ts": { "b4m/require-update-validators": { "count": 2 } },
   "apps/client/pages/api/publish/artifacts/[id]/report.ts": { "b4m/require-update-validators": { "count": 1 } },
-  "apps/client/pages/api/publish/serve/[...path].ts": { "b4m/require-update-validators": { "count": 2 } },
   "apps/client/pages/api/publish/view.ts": { "b4m/require-update-validators": { "count": 1 } },
   "apps/client/pages/api/skills/market/[id]/moderate.ts": { "b4m/require-update-validators": { "count": 6 } },
   "apps/client/pages/api/skills/market/[id]/rating.ts": { "b4m/require-update-validators": { "count": 2 } },

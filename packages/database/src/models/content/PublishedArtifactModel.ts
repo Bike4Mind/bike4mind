@@ -136,6 +136,15 @@ const ShareTokenSubSchema = new Schema({
   lastViewedAt: { type: Date, default: null },
 });
 
+const DailyViewSubSchema = new Schema(
+  {
+    /** `YYYY-MM-DD`, UTC. */
+    day: { type: String, required: true },
+    count: { type: Number, default: 0, min: 0 },
+  },
+  { _id: false }
+);
+
 /** See `agentUpdatePermission` on PublishedArtifactSchema in @bike4mind/common. */
 const AgentUpdatePermissionSubSchema = new Schema(
   {
@@ -262,6 +271,10 @@ const PublishedArtifactSchema = new Schema(
     /** See PublishedArtifactThumbnail. Absent until the first render lands. */
     thumbnail: { type: ThumbnailSubSchema, default: undefined },
     viewCount: { type: Number, default: 0, min: 0 },
+    /** When a counted view last landed; written with `dailyViews` (recordPublishedArtifactView.ts). */
+    lastViewedAt: { type: Date, default: null },
+    /** Counted views per UTC day, oldest first, the last DAILY_VIEWS_KEPT days only. */
+    dailyViews: { type: [DailyViewSubSchema], default: [] },
     /** Authenticated non-owner views for analytics. */
     externalViewCount: { type: Number, default: 0, min: 0 },
     /** Verified non-owner views recorded after page admission; used for gear rewards. */

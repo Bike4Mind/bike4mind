@@ -6,7 +6,7 @@ import {
   createMongoServer,
   MONGO_TEST_TIMEOUT_MS,
 } from '../../../../../packages/database/src/__test__/createMongoServer';
-import { PUBLISHED_SEARCH_TERMS_CAP } from '@bike4mind/common';
+import { PUBLISHED_SEARCH_TERMS_CAP, utcDayKey } from '@bike4mind/common';
 import { PublishedArtifact } from '@bike4mind/database/models/content/PublishedArtifactModel';
 import { recordArtifactEvent, recordPageView } from './recordArtifactEvent';
 
@@ -118,5 +118,16 @@ describe('recordArtifactEvent (real database)', () => {
     expect(doc?.viewCount).toBe(2);
     expect(doc?.saveImageCount ?? 0).toBe(0);
     expect(doc?.searchCount ?? 0).toBe(0);
+  });
+
+  it("stamps lastViewedAt and today's dailyViews bucket on a page view", async () => {
+    await publish();
+    await recordPageView('pub-1');
+    await recordPageView('pub-1');
+    const doc = await PublishedArtifact.findOne({ publicId: 'pub-1' })
+      .select('lastViewedAt dailyViews')
+      .lean<{ lastViewedAt?: Date; dailyViews?: { day: string; count: number }[] }>();
+    expect(doc?.lastViewedAt).toBeInstanceOf(Date);
+    expect(doc?.dailyViews).toEqual([{ day: utcDayKey(new Date()), count: 2 }]);
   });
 });

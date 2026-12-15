@@ -561,6 +561,39 @@ export function normalizePublishTags(raw: readonly string[]): string[] {
 const RAW_TAG_SLACK = 20;
 export const PublishTagsSchema = z.array(z.string().max(PUBLISH_TAG_MAX_LENGTH + RAW_TAG_SLACK)).max(PUBLISH_TAGS_MAX);
 
+/** How many UTC days of `dailyViews` a published page keeps. */
+export const DAILY_VIEWS_KEPT = 30;
+
+export const DailyViewBucketSchema = z.object({
+  /** `YYYY-MM-DD`, UTC. */
+  day: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  count: z.int().nonnegative(),
+});
+export type DailyViewBucket = z.infer<typeof DailyViewBucketSchema>;
+
+/** The `dailyViews` key of the UTC day `date` falls on. */
+export function utcDayKey(date: Date): string {
+  return date.toISOString().slice(0, 10);
+}
+
+/**
+ * Views per day for the `days` UTC days ending today, oldest first, zero where no bucket exists.
+ * Buckets outside the window are ignored.
+ */
+export function viewsForLastDays(
+  buckets: readonly DailyViewBucket[] | null | undefined,
+  now: Date,
+  days: number
+): number[] {
+  const byDay = new Map((buckets ?? []).map(bucket => [bucket.day, bucket.count]));
+  const series: number[] = [];
+  for (let offset = days - 1; offset >= 0; offset -= 1) {
+    const day = new Date(now.getTime() - offset * 86_400_000);
+    series.push(byDay.get(utcDayKey(day)) ?? 0);
+  }
+  return series;
+}
+
 export const PublishedArtifactSchema = z.object({
   /** Short opaque id for short URLs (`/p/r/{publicId}`, `/p/f/{publicId}`) and lookups. */
   publicId: z.string(),
@@ -646,6 +679,10 @@ export const PublishedArtifactSchema = z.object({
    *  `{storageKeyPrefix}versions/{sha256Index}.html`. */
   versions: z.array(ArtifactVersionMetaSchema).prefault([]),
   viewCount: z.int().nonnegative().prefault(0),
+  /** When a counted view last landed. Null until the first one. */
+  lastViewedAt: z.date().nullish(),
+  /** Counted views per UTC day (`YYYY-MM-DD`), oldest first, the last DAILY_VIEWS_KEPT days only. */
+  dailyViews: z.array(DailyViewBucketSchema).optional(),
   /** Visitor events an artifact reports through the wrapper (see /api/publish/event). Owner and crawlers excluded. */
   saveImageCount: z.int().nonnegative().optional(),
   searchCount: z.int().nonnegative().optional(),
