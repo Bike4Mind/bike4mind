@@ -208,7 +208,7 @@ describe('artifact list - live state', () => {
     await publish('published', { dailyViews, lastViewedAt });
     await publish('', { title: 'reply', source: { kind: 'reply', sessionId: 's1', messageId: 'm1' }, dailyViews });
 
-    for (const params of [{}, { liveStatus: 'live' }]) {
+    for (const params of [{}, { includePages: true }, { includePages: true, liveStatus: 'live' }]) {
       const result = await list(params);
       const byTitle = Object.fromEntries(result.artifacts.map(row => [row.title, row]));
 
@@ -216,7 +216,9 @@ describe('artifact list - live state', () => {
         viewsLast7Days: [2, 0, 0, 0, 0, 4, 1],
         lastViewedAt: lastViewedAt.toISOString(),
       });
-      expect(byTitle.reply.live).toMatchObject({ viewsLast7Days: [2, 0, 0, 0, 0, 4, 1], lastViewedAt: null });
+      if (params.includePages) {
+        expect(byTitle.reply.live).toMatchObject({ viewsLast7Days: [2, 0, 0, 0, 0, 4, 1], lastViewedAt: null });
+      }
       expect(JSON.stringify(result)).not.toContain('dailyViews');
     }
   });
