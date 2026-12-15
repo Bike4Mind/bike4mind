@@ -5,6 +5,7 @@
 import { statusPathTarget } from '@bike4mind/common/status';
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import type {
+  QaDayTotal,
   QaDiffTest,
   QaE2eStats,
   QaFacets,
@@ -27,6 +28,7 @@ import { api } from '@client/app/contexts/ApiContext';
 import { rangeInstants, resolveRange } from '@client/app/components/QaStatus/dateRange';
 
 export type {
+  QaDayTotal,
   QaDiffTest,
   QaE2eStats,
   QaFacets,
@@ -125,7 +127,11 @@ export function useQaRuns(search: QaStatusSearch) {
     queryFn: async ({ pageParam }) =>
       (
         await api.get<QaRunPage>('/api/admin/qa/runs', {
-          params: { ...params, ...(pageParam ? { before: pageParam } : {}) },
+          // Day totals are grouped in the viewer's zone, like the list's day headers.
+          params: {
+            ...params,
+            ...(pageParam ? { before: pageParam } : { tz: Intl.DateTimeFormat().resolvedOptions().timeZone }),
+          },
         })
       ).data,
     getNextPageParam: last => last.nextBefore,

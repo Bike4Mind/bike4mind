@@ -3,7 +3,7 @@ import { Box, Button, Card, Chip, IconButton, Stack, Typography } from '@mui/joy
 import ErrorRoundedIcon from '@mui/icons-material/ErrorRounded';
 import KeyboardArrowDownIcon from '@mui/icons-material/KeyboardArrowDown';
 import KeyboardArrowRightIcon from '@mui/icons-material/KeyboardArrowRight';
-import type { QaRunSummary } from '@client/app/hooks/data/qaStatus';
+import type { QaDayTotal, QaRunSummary } from '@client/app/hooks/data/qaStatus';
 import { formatDuration, formatTime, triggerLabel } from './format';
 import { dayLabel, groupRuns, isFailingRun, localDayKey } from './runGroups';
 
@@ -14,6 +14,8 @@ interface Props {
   renderExpanded: (run: QaRunSummary) => ReactNode;
   hasMore: boolean;
   onLoadMore: () => void;
+  /** Whole-range counts per day and suite from the first page; headers fall back to loaded runs without them. */
+  dayTotals?: QaDayTotal[];
 }
 
 const col = (width: number) => ({ width: { xs: 'auto', sm: width }, flexShrink: 0 });
@@ -121,12 +123,14 @@ interface GroupHeaderProps {
   label: string;
   runCount: number;
   failed: number;
+  /** More runs of this group may be on later pages, so the counts are a floor. */
+  partial?: boolean;
   open: boolean;
   onToggle: () => void;
 }
 
 // Failed chip stays visible while collapsed, so failures are never hidden by grouping.
-const GroupHeader: FC<GroupHeaderProps> = ({ kind, label, runCount, failed, open, onToggle }) => (
+const GroupHeader: FC<GroupHeaderProps> = ({ kind, label, runCount, failed, partial, open, onToggle }) => (
   <Button
     size="sm"
     variant="plain"
@@ -140,8 +144,9 @@ const GroupHeader: FC<GroupHeaderProps> = ({ kind, label, runCount, failed, open
     <Typography component="span" level={kind === 'day' ? 'title-sm' : 'body-sm'} fontWeight="lg">
       {label}
     </Typography>
-    <Typography component="span" level="body-xs" sx={{ ml: 1 }}>
-      {runCount} {runCount === 1 ? 'run' : 'runs'}
+    <Typography component="span" level="body-xs" data-testid={`qa-${kind}-run-count`} sx={{ ml: 1 }}>
+      {runCount}
+      {partial ? '+' : ''} {runCount === 1 && !partial ? 'run' : 'runs'}
     </Typography>
     {failed > 0 && (
       <Chip
@@ -152,13 +157,14 @@ const GroupHeader: FC<GroupHeaderProps> = ({ kind, label, runCount, failed, open
         data-testid={`qa-${kind}-failed-chip`}
         sx={{ ml: 1 }}
       >
-        {failed} failed
+        {failed}
+        {partial ? '+' : ''} failed
       </Chip>
     )}
   </Button>
 );
 
-const RunList: FC<Props> = ({ runs, onOpenRun, renderExpanded, hasMore, onLoadMore }) => {
+const RunList: FC<Props> = ({ runs, onOpenRun, renderExpanded, hasMore, onLoadMore, dayTotals }) => {
   // User toggles only; anything untouched falls back to its default, so it follows the loaded runs.
   const [toggled, setToggled] = useState<Record<string, boolean>>({});
   const days = groupRuns(runs);
@@ -167,6 +173,8 @@ const RunList: FC<Props> = ({ runs, onOpenRun, renderExpanded, hasMore, onLoadMo
   const defaultDayKey = days.some(d => d.key === todayKey) ? todayKey : days[0]?.key;
   const isOpen = (id: string, fallback: boolean) => toggled[id] ?? fallback;
   const toggle = (id: string, fallback: boolean) => setToggled(t => ({ ...t, [id]: !(t[id] ?? fallback) }));
+  const totalsByDay = new Map(dayTotals?.map(d => [d.day, d]));
+  const lastDayKey = days[days.length - 1]?.key;
 
   return (
     <Card variant="outlined">
@@ -176,13 +184,18 @@ const RunList: FC<Props> = ({ runs, onOpenRun, renderExpanded, hasMore, onLoadMo
         const dayId = `day:${day.key}`;
         const dayDefault = day.key === defaultDayKey;
         const dayOpen = isOpen(dayId, dayDefault);
+        const total = totalsByDay.get(day.key);
+        // Without totals, only the oldest loaded day can continue on the next page.
+        const partial = !total && hasMore && day.key === lastDayKey;
+        // max() keeps a run ingested after the first page was read from making a header undercount.
         return (
           <Box key={day.key} data-testid="qa-day-group">
             <GroupHeader
               kind="day"
               label={dayLabel(day.date, now)}
-              runCount={day.runCount}
-              failed={day.failed}
+              runCount={Math.max(total?.runs ?? 0, day.runCount)}
+              failed={Math.max(total?.failed ?? 0, day.failed)}
+              partial={partial}
               open={dayOpen}
               onToggle={() => toggle(dayId, dayDefault)}
             />
@@ -190,13 +203,15 @@ const RunList: FC<Props> = ({ runs, onOpenRun, renderExpanded, hasMore, onLoadMo
               day.suites.map(group => {
                 const suiteId = `suite:${day.key}:${group.suite}`;
                 const suiteOpen = isOpen(suiteId, true);
+                const suiteTotal = total?.suites.find(t => t.suite === group.suite);
                 return (
                   <Box key={group.suite} data-testid="qa-suite-group" sx={{ pl: 2 }}>
                     <GroupHeader
                       kind="suite"
                       label={group.suite}
-                      runCount={group.runs.length}
-                      failed={group.failed}
+                      runCount={Math.max(suiteTotal?.runs ?? 0, group.runs.length)}
+                      failed={Math.max(suiteTotal?.failed ?? 0, group.failed)}
+                      partial={partial}
                       open={suiteOpen}
                       onToggle={() => toggle(suiteId, true)}
                     />

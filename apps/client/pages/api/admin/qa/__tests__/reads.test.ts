@@ -131,6 +131,15 @@ describe('admin QA read routes', () => {
     expect((await call(runs, { product: 'product-a', before: 'yesterday' })).status).toBe(400);
   });
 
+  it('passes the viewer timezone for day totals on the first page, UTC when unknown', async () => {
+    await call(runs, { product: 'product-a', tz: 'Asia/Manila' });
+    expect(reads.listQaRuns).toHaveBeenLastCalledWith(expect.objectContaining({ product: 'product-a' }), {
+      timeZone: 'Asia/Manila',
+    });
+    await call(runs, { product: 'product-a', tz: 'Not/AZone' });
+    expect(reads.listQaRuns).toHaveBeenLastCalledWith(expect.anything(), { timeZone: 'UTC' });
+  });
+
   it('404s a malformed run id without querying, and an unknown run', async () => {
     expect((await call(runDetail, { id: 'not-an-id' })).status).toBe(404);
     expect(reads.getQaRunDetail).not.toHaveBeenCalled();

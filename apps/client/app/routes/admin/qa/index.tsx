@@ -82,6 +82,7 @@ const QaStatusPage: FC = () => {
             renderExpanded={run => <RunExpanded runId={run.id} onOpenTest={openTest} />}
             hasMore={Boolean(runs.hasNextPage)}
             onLoadMore={() => runs.fetchNextPage()}
+            dayTotals={runs.data?.pages[0]?.dayTotals}
           />
         )}
       </Stack>

@@ -95,9 +95,24 @@ export interface QaRunSummary {
   sha: string;
 }
 
+export interface QaGroupTotal {
+  runs: number;
+  /** Runs isFailingRun (app/components/QaStatus/runGroups.ts) counts as failing. */
+  failed: number;
+}
+
+/** Every run in the filters for one calendar day of the viewer's timezone, not just the loaded pages. */
+export interface QaDayTotal extends QaGroupTotal {
+  /** `YYYY-MM-DD`, matching localDayKey in app/components/QaStatus/runGroups.ts. */
+  day: string;
+  suites: (QaGroupTotal & { suite: string })[];
+}
+
 export interface QaRunPage {
   runs: QaRunSummary[];
   nextBefore?: string;
+  /** First page only (no `before`), so the day headers can show whole-day counts. Newest day first. */
+  dayTotals?: QaDayTotal[];
 }
 
 export interface QaTile {
@@ -375,19 +390,59 @@ export async function getQaSummary(f: QaSummaryFilters): Promise<QaSummary> {
  * Runs in the filter's date range, newest first. Cursor is `startedAt`; runs sharing the boundary
  * timestamp can be skipped, which is acceptable here.
  */
-export async function listQaRuns(f: QaFilters, opts: { before?: Date; limit?: number } = {}): Promise<QaRunPage> {
+export async function listQaRuns(
+  f: QaFilters,
+  opts: { before?: Date; limit?: number; timeZone?: string } = {}
+): Promise<QaRunPage> {
   const limit = Math.min(opts.limit ?? QA_RUNS_PAGE_SIZE, QA_RUNS_PAGE_SIZE);
   const end = opts.before && opts.before < f.to ? opts.before : f.to;
-  const runs = await QaRun.find({ ...runMatch(f), startedAt: { $gte: f.from, $lt: end } })
-    .sort({ startedAt: -1 })
-    .limit(limit + 1)
-    .lean<LeanRun[]>();
+  const [runs, dayTotals] = await Promise.all([
+    QaRun.find({ ...runMatch(f), startedAt: { $gte: f.from, $lt: end } })
+      .sort({ startedAt: -1 })
+      .limit(limit + 1)
+      .lean<LeanRun[]>(),
+    opts.before ? undefined : getQaDayTotals(f, opts.timeZone ?? 'UTC'),
+  ]);
   const page = runs.slice(0, limit);
   const last = page[page.length - 1];
   return {
     runs: page.map(toSummary),
     ...(runs.length > limit && last ? { nextBefore: last.startedAt.toISOString() } : {}),
+    ...(dayTotals ? { dayTotals } : {}),
   };
+}
+
+/** Run and failing-run counts per day and suite over the whole filter range, grouped in `timeZone` (IANA). */
+export async function getQaDayTotals(f: QaFilters, timeZone: string): Promise<QaDayTotal[]> {
+  const grouped = await QaRun.aggregate<{ _id: { day: string; suite: string }; runs: number; failed: number }>([
+    { $match: { ...runMatch(f), startedAt: { $gte: f.from, $lt: f.to } } },
+    {
+      $group: {
+        _id: {
+          day: { $dateToString: { format: '%Y-%m-%d', date: '$startedAt', timezone: timeZone } },
+          suite: '$suite',
+        },
+        runs: { $sum: 1 },
+        // Same rule as isFailingRun in app/components/QaStatus/runGroups.ts; keep the two in sync.
+        failed: {
+          $sum: { $cond: [{ $or: [{ $gt: ['$counts.failed', 0] }, { $eq: ['$status', 'failed'] }] }, 1, 0] },
+        },
+      },
+    },
+  ]);
+  const days = new Map<string, QaDayTotal>();
+  for (const g of grouped) {
+    let day = days.get(g._id.day);
+    if (!day) {
+      day = { day: g._id.day, runs: 0, failed: 0, suites: [] };
+      days.set(g._id.day, day);
+    }
+    day.runs += g.runs;
+    day.failed += g.failed;
+    day.suites.push({ suite: g._id.suite, runs: g.runs, failed: g.failed });
+  }
+  for (const day of days.values()) day.suites.sort((a, b) => a.suite.localeCompare(b.suite));
+  return [...days.values()].sort((a, b) => b.day.localeCompare(a.day));
 }
 
 async function mediaView(

@@ -86,3 +86,16 @@ export function parseQaFilters(query: Record<string, unknown>, now: Date = new D
   if (q.trigger) filters.trigger = q.trigger;
   return filters;
 }
+
+/**
+ * IANA zone the run list groups days in (the viewer's), else UTC. Validated here because Mongo's
+ * $dateToString fails the whole aggregation on an unknown zone.
+ */
+export function parseQaTimeZone(value: unknown): string {
+  if (typeof value !== 'string' || !value || value.length > 64) return 'UTC';
+  try {
+    return new Intl.DateTimeFormat('en-US', { timeZone: value }).resolvedOptions().timeZone;
+  } catch {
+    return 'UTC';
+  }
+}

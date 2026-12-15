@@ -7,6 +7,7 @@ import { QaRun, QaTestResult } from '@bike4mind/database';
 import type { QaRunInput } from '@bike4mind/common';
 import { ingestRun } from './ingestRun';
 import {
+  getQaDayTotals,
   getQaFacets,
   getQaOverview,
   getQaRunDetail,
@@ -297,6 +298,53 @@ describe('listQaRuns', () => {
     await seed({ hours: 2, trigger: 'Run via Schedule' });
     const { runs } = await listQaRuns({ ...FILTERS, trigger: 'Run via Schedule' });
     expect(runs.map(r => [r.startedAt, r.trigger])).toEqual([[hoursAgo(2), 'Run via Schedule']]);
+  });
+
+  it('carries whole-range day totals on the first page only', async () => {
+    await seed({ hours: 3, failing: [TEST_A] });
+    await seed({ hours: 2 });
+    await seed({ hours: 1 });
+    const first = await listQaRuns(FILTERS, { limit: 1, timeZone: 'UTC' });
+    expect(first.runs).toHaveLength(1);
+    expect(first.dayTotals).toEqual([
+      { day: '2026-09-28', runs: 3, failed: 1, suites: [{ suite: 'Core', runs: 3, failed: 1 }] },
+    ]);
+    const second = await listQaRuns(FILTERS, { limit: 1, before: new Date(first.nextBefore as string) });
+    expect(second.dayTotals).toBeUndefined();
+  });
+});
+
+describe('getQaDayTotals', () => {
+  it('groups by day in the given zone, per suite, under the list filters', async () => {
+    // NOW is 12:00 UTC on Sep 28, so 13h ago is 23:00 UTC on Sep 27 but 19:00 on Sep 27 in New York,
+    // and 11h ago is 01:00 UTC Sep 28 but 21:00 Sep 27 in New York.
+    await seed({ hours: 13, suite: 'Core' });
+    await seed({ hours: 11, suite: 'Core', failing: [TEST_B] });
+    await seed({ hours: 1, suite: 'Smoke' });
+    // A failed status with no failed tests still counts, as in isFailingRun.
+    const { runId } = await seed({ hours: 1, suite: 'Smoke' });
+    await QaRun.updateOne({ _id: runId }, { $set: { status: 'failed' } });
+    await seed({ hours: 1, suite: 'Smoke', trigger: 'Run via Dispatch' });
+    await seed({ hours: 1, suite: 'Smoke', env: 'production' });
+    await seed({ hours: 24 * 8, suite: 'Core' });
+
+    const filters = { ...FILTERS, env: 'staging', trigger: 'Run via Deployer' };
+    expect(await getQaDayTotals(filters, 'UTC')).toEqual([
+      {
+        day: '2026-09-28',
+        runs: 3,
+        failed: 2,
+        suites: [
+          { suite: 'Core', runs: 1, failed: 1 },
+          { suite: 'Smoke', runs: 2, failed: 1 },
+        ],
+      },
+      { day: '2026-09-27', runs: 1, failed: 0, suites: [{ suite: 'Core', runs: 1, failed: 0 }] },
+    ]);
+    expect(await getQaDayTotals(filters, 'America/New_York')).toEqual([
+      { day: '2026-09-28', runs: 2, failed: 1, suites: [{ suite: 'Smoke', runs: 2, failed: 1 }] },
+      { day: '2026-09-27', runs: 2, failed: 1, suites: [{ suite: 'Core', runs: 2, failed: 1 }] },
+    ]);
   });
 });
 
