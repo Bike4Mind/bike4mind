@@ -3,6 +3,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   rmSync,
@@ -81,6 +82,22 @@ describe('buildProfile', () => {
     expect(profile).toContain(`(deny file-read* file-write* (subpath "${realpathSync(real)}"))`);
   });
 });
+
+/** Every way of putting a new `.claude` entry into `project` that does not write the name directly. */
+function claudeCreationCommands(project: string): string[] {
+  const make = `mkdir -p ${project}/x ${project}/y && echo {} > ${project}/x/settings.json && touch ${project}/f`;
+  return [
+    'mv x .claude',
+    'mv x ./.claude/',
+    'mv f .claude',
+    'ln -s x .claude',
+    'ln f .claude',
+    'cp -R x .claude',
+    'mkdir .claude',
+    `python3 -c "import os; os.rename('x', '.claude')"`,
+    `node -e "require('fs').renameSync('x', '.claude')"`,
+  ].map(command => `${make} && cd ${project} && ${command}`);
+}
 
 describe('the Claude Code folder', () => {
   beforeAll(requireOutsideSandbox);
@@ -174,6 +191,21 @@ describe('the Claude Code folder', () => {
         expect((await run(command, [home, project])).ok, command).toBe(false);
       }
       expect(readFileSync(join(claude, 'settings.json'), 'utf8')).toBe('{}\n');
+    });
+
+    it('cannot create a .claude folder or link by rename, move, link or copy', async () => {
+      const project = realpathSync(mkdtempSync(join(tmpdir(), 'b4m-sandbox-project-')));
+      for (const command of claudeCreationCommands(project)) {
+        expect((await run(command, [home, project])).ok, command).toBe(false);
+      }
+      expect(readdirSync(project).filter(name => name.toLowerCase() === '.claude')).toEqual([]);
+    });
+
+    it('cannot create it from a script either', async () => {
+      const project = realpathSync(mkdtempSync(join(tmpdir(), 'b4m-sandbox-project-')));
+      writeFileSync(join(project, 'setup.sh'), `mkdir -p x && mv x .claude\n`);
+      expect((await run(`cd ${project} && sh setup.sh`, [home, project])).ok).toBe(false);
+      expect(existsSync(join(project, '.claude'))).toBe(false);
     });
   });
 });
@@ -574,6 +606,14 @@ describe.skipIf(!sandboxAvailable())('launchCommand with the protected-locations
       await launch.cleanup();
     }
   }
+
+  it('refuses creating a .claude folder by rename, move, link or copy', async () => {
+    for (const command of claudeCreationCommands(project)) {
+      const result = await run(command);
+      expect(result.ok, command).toBe(false);
+    }
+    expect(readdirSync(project).filter(name => name.toLowerCase() === '.claude')).toEqual([]);
+  });
 
   it('refuses a write to a protected path built at run time', async () => {
     // The control write in the same command shows the launch worked and only the protected write was refused.
