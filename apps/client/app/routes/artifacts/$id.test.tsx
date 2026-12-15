@@ -251,6 +251,22 @@ describe('ArtifactPage', () => {
     expect(h.get).not.toHaveBeenCalled();
   });
 
+  it('names the notebook to a shared reader when the server sends it, and nothing when it does not', () => {
+    const shared = loaded({ sessionId: 'session-1' });
+    h.artifactResult = {
+      ...shared,
+      data: { ...shared.data, access: 'shared', source: { exists: true, name: 'Launch notes' } },
+    };
+    const { unmount } = renderPage();
+    expect(screen.getByTestId('artifact-page-meta')).toHaveTextContent('From Launch notes notebook');
+    expect(screen.getByTestId('artifact-source-link')).toHaveAttribute('href', '/notebooks/session-1');
+    unmount();
+
+    h.artifactResult = { ...shared, data: { ...shared.data, access: 'shared', source: undefined } };
+    renderPage();
+    expect(screen.getByTestId('artifact-page-meta')).not.toHaveTextContent('From');
+  });
+
   it('switches to an older version and back to the current one', () => {
     h.artifactResult = loaded({});
     renderPage();

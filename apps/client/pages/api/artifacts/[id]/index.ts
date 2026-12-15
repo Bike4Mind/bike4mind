@@ -107,10 +107,13 @@ const handler = baseApi({ requiredScopes: [ApiKeyScope.READ_NOTEBOOKS, ApiKeySco
         )
       );
 
-      // The owner's detail page names the notebook or project, as the library list does.
-      if (includeSourceParam === 'true' && result.access === 'owner') {
+      // The detail page names the notebook or project, as the library list does. The resolver names a
+      // source only for a caller who can read it. A shared reader gets it only when it is named: "exists,
+      // no name" would point them at a notebook they cannot open. A public reader's view carries no source.
+      if (includeSourceParam === 'true' && result.access !== 'public') {
         const { resolveArtifactSource } = await import('@server/services/artifacts/artifactListReaders');
-        return res.json({ ...result, source: await resolveArtifactSource(userId, result.artifact) });
+        const source = await resolveArtifactSource(userId, result.artifact);
+        if (result.access === 'owner' || source.name !== null) return res.json({ ...result, source });
       }
 
       return res.json(result);

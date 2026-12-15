@@ -122,7 +122,9 @@ const ArtifactPage: React.FC = () => {
 
   const content = isViewingOlderVersion ? olderVersion?.content : data?.content?.content;
   const ownerArtifact = isOwner && data ? data.artifact : null;
-  const source = isOwner && data ? data.source : undefined;
+  // A public reader's view has no session or project; the server sends a shared reader the source only when they can open it.
+  const filedArtifact = data && data.access !== 'public' ? data.artifact : null;
+  const source = data && data.access !== 'public' ? data.source : undefined;
   const livePath = livePage ? toArtifactSharePath(livePage.tier, livePage.scopeId, livePage.slug) : null;
 
   // No actions until the live state is known: a Delete before then could not offer to take the live page down.
@@ -239,7 +241,20 @@ const ArtifactPage: React.FC = () => {
             {ownerArtifact ? (
               <ArtifactMeta artifact={ownerArtifact} source={source} livePage={livePage} />
             ) : (
-              <Typography level="body-sm" textColor="text.tertiary">
+              <Typography level="body-sm" textColor="text.tertiary" data-testid="artifact-page-meta">
+                {filedArtifact && source && (
+                  <>
+                    <ArtifactSourceLine
+                      artifact={{
+                        sessionId: filedArtifact.sessionId,
+                        projectId: filedArtifact.projectId,
+                        sourceExists: source.exists,
+                        sourceName: source.name,
+                      }}
+                    />
+                    {SEPARATOR}
+                  </>
+                )}
                 Updated {formatArtifactDate(artifact.updatedAt)}
               </Typography>
             )}

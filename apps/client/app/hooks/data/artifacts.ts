@@ -158,7 +158,7 @@ type ArtifactDetailContent = { content: string; version: number };
  * read, or it is public; a public-only reader gets the trimmed viewer view (no owner, session,
  * project or permission fields).
  */
-/** The owner's view of where the artifact was filed, present only when asked for with `includeSource`. */
+/** Where the artifact was filed, when asked for with `includeSource`: always for the owner, for a shared reader only when they can open it. */
 export type ArtifactDetailSource = { exists: boolean | null; name: string | null };
 
 export type ArtifactDetailResponse =
