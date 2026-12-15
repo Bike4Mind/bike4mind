@@ -1,5 +1,11 @@
 import type { NextApiRequest, NextApiResponse } from 'next';
-import { EMBED_CHAT_PATH } from '@client/app/utils/embedSnippet';
+import {
+  EMBED_CHAT_PATH,
+  EMBED_PAGE_CONTEXT_MAX_CHARS,
+  EMBED_PAGE_CONTEXT_MESSAGE_TYPE,
+  EMBED_PAGE_CONTEXT_TITLE_MAX,
+  EMBED_PAGE_CONTEXT_URL_MAX,
+} from '@client/app/utils/embedSnippet';
 
 /**
  * GET /api/embed/widget - the embeddable-chat loader script, referenced by the
@@ -19,6 +25,12 @@ import { EMBED_CHAT_PATH } from '@client/app/utils/embedSnippet';
  * the launcher per key; the launcher mounts with safe defaults first and only
  * re-themes if that resolves, so branding is purely additive and never blocks
  * or regresses the default bubble.
+ *
+ * Page context: window.B4MChat.setContext/open/close lets the host tell the chat
+ * what the reader is on. Without setContext, the loader reads a NewsArticle or
+ * Article JSON-LD block (else just URL + title). It is posted to the frame with
+ * the app origin as targetOrigin, never '*'; the widget page re-checks sender
+ * and origin, and the chat route re-checks the URL against the key's origins.
  */
 
 const WIDGET_JS = String.raw`(function () {
@@ -72,24 +84,86 @@ const WIDGET_JS = String.raw`(function () {
   launch.setAttribute('aria-haspopup', 'dialog');
   launch.setAttribute('aria-expanded', 'false');
 
-  launch.addEventListener('click', function () {
-    var open = panel.className.indexOf('b4m-open') !== -1;
-    if (open) {
-      panel.className = '';
-      launch.setAttribute('aria-expanded', 'false');
-      return;
+  var hostContext = null;
+
+  function readJsonLd() {
+    var tags = document.querySelectorAll('script[type="application/ld+json"]');
+    for (var i = 0; i < tags.length; i++) {
+      var data;
+      try {
+        data = JSON.parse(tags[i].textContent || '');
+      } catch (e) {
+        continue;
+      }
+      var items = [].concat(data);
+      for (var j = 0; j < items.length; j++) {
+        var it = items[j];
+        if (it && Array.isArray(it['@graph'])) items = items.concat(it['@graph']);
+        if (!it || typeof it !== 'object') continue;
+        var types = [].concat(it['@type']);
+        if (types.indexOf('NewsArticle') === -1 && types.indexOf('Article') === -1) continue;
+        return { title: it.headline, text: it.articleBody || it.description };
+      }
     }
-    if (!frame) {
-      frame = document.createElement('iframe');
-      frame.id = 'b4m-embed-frame';
-      frame.src = iframeSrc;
-      frame.title = brandedTitle || 'Chat';
-      frame.loading = 'lazy';
-      panel.appendChild(frame);
-    }
+    return null;
+  }
+
+  function cap(v, max) {
+    return typeof v === 'string' && v ? v.slice(0, max) : undefined;
+  }
+
+  // Read at send time, so a client-side page change is picked up on the next send.
+  function buildContext() {
+    var c = hostContext || readJsonLd() || {};
+    return {
+      url: cap(c.url, ${EMBED_PAGE_CONTEXT_URL_MAX}) || location.href.slice(0, ${EMBED_PAGE_CONTEXT_URL_MAX}),
+      title: cap(c.title, ${EMBED_PAGE_CONTEXT_TITLE_MAX}) || cap(document.title, ${EMBED_PAGE_CONTEXT_TITLE_MAX}),
+      text: cap(c.text, ${EMBED_PAGE_CONTEXT_MAX_CHARS})
+    };
+  }
+
+  function sendContext() {
+    if (!frame || !frame.contentWindow) return;
+    frame.contentWindow.postMessage({ type: '${EMBED_PAGE_CONTEXT_MESSAGE_TYPE}', context: buildContext() }, origin);
+  }
+
+  function ensureFrame() {
+    if (frame) return;
+    frame = document.createElement('iframe');
+    frame.id = 'b4m-embed-frame';
+    frame.src = iframeSrc;
+    frame.title = brandedTitle || 'Chat';
+    frame.loading = 'lazy';
+    // The widget page registers its message listener in an inline script, so it
+    // is ready by load (keep it inline; an async script would miss this send).
+    frame.addEventListener('load', sendContext);
+    panel.appendChild(frame);
+  }
+
+  function openPanel() {
+    ensureFrame();
     panel.className = 'b4m-open';
     launch.setAttribute('aria-expanded', 'true');
+  }
+
+  function closePanel() {
+    panel.className = '';
+    launch.setAttribute('aria-expanded', 'false');
+  }
+
+  launch.addEventListener('click', function () {
+    if (panel.className.indexOf('b4m-open') !== -1) closePanel();
+    else openPanel();
   });
+
+  window.B4MChat = {
+    setContext: function (c) {
+      hostContext = c && typeof c === 'object' ? c : null;
+      sendContext();
+    },
+    open: openPanel,
+    close: closePanel
+  };
 
   root.appendChild(panel);
   root.appendChild(launch);

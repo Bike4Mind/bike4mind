@@ -9,6 +9,13 @@
  * (`bottom-right` default | `bottom-left`); keep any new option in lockstep with
  * both `buildScriptSnippet` here and the loader's attribute reads.
  * Iframe variant: `<iframe src="<host>/embed/chat?k=<key>">` at a fixed size.
+ *
+ * Page context: the loader exposes `window.B4MChat = { setContext, open, close }`
+ * and posts `{ type: EMBED_PAGE_CONTEXT_MESSAGE_TYPE, context: { url, title?, text? } }`
+ * to the widget frame (targeted at the app origin, never '*'). A host using the
+ * iframe variant posts the same message itself. The caps below are shared by the
+ * loader, the widget page (server/embed/embedWidgetPage.ts) and the chat route's
+ * request schema (server/chatCompletion/external/embedRoute.ts).
  */
 
 import { escapeAttr } from './htmlEscape';
@@ -20,6 +27,13 @@ export const EMBED_WIDGET_PATH = '/api/embed/widget';
 /** Raw keys are shown once at mint time and are not recoverable afterwards;
  *  the generator emits this placeholder unless the user pastes their key. */
 export const EMBED_KEY_PLACEHOLDER = 'YOUR_EMBED_KEY';
+
+/** postMessage `type` for host page context sent into the widget frame. */
+export const EMBED_PAGE_CONTEXT_MESSAGE_TYPE = 'b4m:page-context';
+/** Max chars of page text; clients trim to it, the route rejects anything longer. */
+export const EMBED_PAGE_CONTEXT_MAX_CHARS = 20_000;
+export const EMBED_PAGE_CONTEXT_TITLE_MAX = 300;
+export const EMBED_PAGE_CONTEXT_URL_MAX = 2048;
 
 export type EmbedPosition = 'bottom-right' | 'bottom-left';
 

@@ -105,3 +105,115 @@ describe('embed loader (executed in jsdom) - launcher theming', () => {
     expect(document.getElementById('b4m-embed-launch')?.getAttribute('aria-label')).toBe('Acme');
   });
 });
+
+describe('embed loader (executed in jsdom) - page context', () => {
+  const loader = servedLoaderJs();
+  type B4MChat = { setContext: (c: unknown) => void; open: () => void; close: () => void };
+  const api = () => (window as unknown as { B4MChat: B4MChat }).B4MChat;
+
+  beforeEach(() => {
+    // @ts-expect-error test-only reset of the loader's dedupe flag
+    delete window.__b4mEmbedMounted;
+    document.head.innerHTML = '';
+    document.body.innerHTML = '';
+    document.title = 'Doc Title';
+    const script = document.createElement('script');
+    script.setAttribute('data-key', 'b4m_live_x');
+    script.setAttribute('src', ORIGIN + '/api/embed/widget');
+    document.head.appendChild(script);
+    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('offline')));
+    new Function(loader)();
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  function addJsonLd(raw: string): void {
+    const s = document.createElement('script');
+    s.type = 'application/ld+json';
+    s.textContent = raw;
+    document.head.appendChild(s);
+  }
+
+  /** Open the panel, spy on the frame's postMessage and fire its load event. */
+  function openAndLoad() {
+    api().open();
+    const frame = document.getElementById('b4m-embed-frame') as HTMLIFrameElement;
+    const spy = vi.spyOn(frame.contentWindow as Window, 'postMessage').mockImplementation(() => {});
+    frame.dispatchEvent(new Event('load'));
+    return spy;
+  }
+
+  it('open() and close() toggle the panel and aria-expanded without a click', () => {
+    const panel = document.getElementById('b4m-embed-panel')!;
+    const launch = document.getElementById('b4m-embed-launch')!;
+    api().open();
+    expect(panel.className).toBe('b4m-open');
+    expect(launch.getAttribute('aria-expanded')).toBe('true');
+    expect(document.getElementById('b4m-embed-frame')).not.toBeNull();
+    api().close();
+    expect(panel.className).toBe('');
+    expect(launch.getAttribute('aria-expanded')).toBe('false');
+  });
+
+  it('sends URL + title only when the page has no JSON-LD, to the exact app origin', () => {
+    const spy = openAndLoad();
+    expect(spy).toHaveBeenCalledTimes(1);
+    expect(spy).toHaveBeenCalledWith(
+      { type: 'b4m:page-context', context: { url: location.href, title: 'Doc Title', text: undefined } },
+      ORIGIN
+    );
+    expect(spy.mock.calls.every(c => c[1] !== '*')).toBe(true);
+  });
+
+  it.each([
+    ['a plain object', { '@type': 'NewsArticle', headline: 'H1', articleBody: 'Body one' }],
+    ['an array', [{ '@type': 'WebSite' }, { '@type': 'Article', headline: 'H1', articleBody: 'Body one' }]],
+    ['a @graph', { '@graph': [{ '@type': ['Thing', 'NewsArticle'], headline: 'H1', articleBody: 'Body one' }] }],
+  ])('reads article JSON-LD from %s', (_label, ld) => {
+    addJsonLd('{not json');
+    addJsonLd(JSON.stringify(ld));
+    const spy = openAndLoad();
+    expect(spy.mock.calls[0][0]).toEqual({
+      type: 'b4m:page-context',
+      context: { url: location.href, title: 'H1', text: 'Body one' },
+    });
+  });
+
+  it('falls back to description when articleBody is absent', () => {
+    addJsonLd(JSON.stringify({ '@type': 'NewsArticle', description: 'Short summary' }));
+    const spy = openAndLoad();
+    expect(spy.mock.calls[0][0].context).toEqual({ url: location.href, title: 'Doc Title', text: 'Short summary' });
+  });
+
+  it('setContext before open is sent on load; after open it is sent right away; null returns to the auto read', () => {
+    addJsonLd(JSON.stringify({ '@type': 'NewsArticle', headline: 'Auto', articleBody: 'Auto body' }));
+    api().setContext({ title: 'Host title', text: 'Host text' });
+    const spy = openAndLoad();
+    expect(spy.mock.calls[0][0].context).toEqual({ url: location.href, title: 'Host title', text: 'Host text' });
+
+    api().setContext({ url: 'https://news.example.com/b', title: 'B', text: 'Second' });
+    expect(spy).toHaveBeenCalledTimes(2);
+    expect(spy.mock.calls[1][0].context).toEqual({ url: 'https://news.example.com/b', title: 'B', text: 'Second' });
+
+    api().setContext(null);
+    expect(spy.mock.calls[2][0].context).toEqual({ url: location.href, title: 'Auto', text: 'Auto body' });
+  });
+
+  it('trims text, title and url to the caps and drops non-string fields', () => {
+    api().setContext({
+      url: 'https://x.example/' + 'u'.repeat(5000),
+      title: 't'.repeat(1000),
+      text: 'x'.repeat(30_000),
+    });
+    const spy = openAndLoad();
+    const ctx = spy.mock.calls[0][0].context;
+    expect(ctx.text).toHaveLength(20_000);
+    expect(ctx.title).toHaveLength(300);
+    expect(ctx.url).toHaveLength(2048);
+
+    api().setContext({ title: 42, text: { evil: true } });
+    expect(spy.mock.calls[1][0].context).toEqual({ url: location.href, title: 'Doc Title', text: undefined });
+  });
+});
