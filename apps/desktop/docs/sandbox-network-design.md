@@ -586,18 +586,23 @@ back, or ask instead, is a later decision on that data, as for the rest of 4.9.
     at the proxy's own port and forwards to it, so the proxy variables of 4.2 are the same. On the host
     the socket is a private-folder bridge to the proxy's loopback port, so the per-call login, the
     allowlist and the log are unchanged.
-  - Offered only where `bwrap` runs with those namespaces (probed once). A proxied route also needs
+  - Offered only where `bwrap` runs with those namespaces (probed once, and the answer is kept for the life of
+    the process, so installing `bwrap` takes effect after a restart). A proxied route also needs
     `socat`; without it the proxy is reported unavailable and network calls route outside, as when the
     proxy fails to start.
   - Differences from macOS: the host's loopback is out of reach (a dev server or database on this
     computer, not one the command starts itself); there is no denial log, so a failed proxied run is
     judged from its output (`looksLikeSandboxFailure`); a background process does not outlive the
-    command; Nix daemon access is not granted.
+    command; Nix daemon access is not granted; setuid helpers such as `sudo`, `su` and `pkexec` do not work
+    inside the sandbox (`bwrap` sets no_new_privs), including under the protected-paths profile.
   - Protected places are mounted by path, so each Claude config folder is mounted whole (its
     `orchestrations` and `todos` folders stay writable), a project's `.claude` folders are mounted read-only
-    whole, and each `.git` is bound onto itself so it cannot be moved aside.
+    whole, and each `.git` is bound onto itself so it cannot be moved aside. `bwrap` mounts only paths that
+    exist when the command starts, so on Linux a call that may write through code the shell check did not read
+    asks first (`containsUnreadWrites`), as it did before the sandbox was offered there.
   - The protected-paths profile that runs when the sandbox setting is off (`guard`) uses `bwrap` on Linux too:
-    the host's file system and network, with the protected places mounted read-only.
+    the host's file system (writable, with device nodes usable through `--dev-bind`) and network, with the
+    protected places mounted read-only.
 - **Windows:** no sandbox today. Setting proxy variables alone enforces nothing, so Windows keeps
   today's behaviour until it has a sandbox.
 
