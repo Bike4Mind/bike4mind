@@ -155,6 +155,12 @@ describe('admin QA read routes', () => {
     expect(reads.listQaRuns).toHaveBeenLastCalledWith(expect.anything(), { timeZone: 'UTC' });
   });
 
+  it('ignores tz on a paged request', async () => {
+    const before = '2026-09-28T09:00:00.000Z';
+    await call(runs, { product: 'product-a', before, tz: 'Asia/Manila' });
+    expect(reads.listQaRuns).toHaveBeenLastCalledWith(expect.anything(), { before: new Date(before) });
+  });
+
   it('404s a malformed run id without querying, and an unknown run', async () => {
     expect((await call(runDetail, { id: 'not-an-id' })).status).toBe(404);
     expect(reads.getQaRunDetail).not.toHaveBeenCalled();
