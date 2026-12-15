@@ -197,7 +197,7 @@ describe('the Linux protected-locations route', () => {
 
     const config = join(home, '.claude');
     expect(launch.executable).toBe('/usr/bin/bwrap');
-    expect(launch.args.slice(0, 4)).toEqual(['--die-with-parent', '--bind', '/', '/']);
+    expect(launch.args.slice(0, 4)).toEqual(['--die-with-parent', '--dev-bind', '/', '/']);
     expect(launch.args).not.toContain('--unshare-net');
     expect(at(launch.args, '--ro-bind', config, config)).toBeGreaterThan(-1);
   });
