@@ -42,7 +42,13 @@ vi.mock('../mcpConnections/customMcpAccess', async importOriginal => ({
 }));
 
 import { CustomMcpApprovalRequiredError, CustomMcpPolicyBlockedError } from '../mcpConnections/invokeRemoteMcp';
-import { callFunctionMcpTool, connectionUrlSecrets, redactSecrets, type FunctionMcpToolDeps } from './functionMcpTools';
+import {
+  callFunctionMcpTool,
+  connectionUrlSecrets,
+  reachablePlatformConnections,
+  redactSecrets,
+  type FunctionMcpToolDeps,
+} from './functionMcpTools';
 import { parseToolRequest } from './runtimeParent';
 
 const CALLER = 'person-1';
@@ -590,6 +596,14 @@ describe('platform connector availability', () => {
     }
   );
 
+  // Control: the caller-side filter in `callFunctionMcpTool` hides this one, so it is read at the source.
+  it('keeps only platform connectors from the shared listing, dropping a connection the caller owns', async () => {
+    listForUser.mockImplementation(async (_userId: string, options?: { platformIds?: readonly string[] }) =>
+      options?.platformIds ? [connection(), platform()] : []
+    );
+    expect((await reachablePlatformConnections(CALLER, SERVER)).map(row => row.id)).toEqual(['platform-1']);
+  });
+
   // Control: each case is a condition under which chat would not offer the connector to this caller.
   it.each([
     ['custom connectors are off for the caller', () => resolveCustomMcpContext.mockResolvedValue({ enabled: false })],
@@ -599,13 +613,6 @@ describe('platform connector availability', () => {
       () => listForUser.mockResolvedValue([]),
     ],
     ['no platform connector is to the host', () => listPlatformByHost.mockResolvedValue([])],
-    [
-      'the listing returns a connection the caller owns, not a platform connector',
-      () =>
-        listForUser.mockImplementation(async (_userId: string, options?: { platformIds?: readonly string[] }) =>
-          options?.platformIds ? [connection()] : []
-        ),
-    ],
   ])('answers no_connection when %s', async (_label, arrange) => {
     arrange();
     const { answer, callTool } = await callDefault();

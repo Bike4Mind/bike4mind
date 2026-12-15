@@ -151,7 +151,7 @@ async function storedSecrets(connectionId: string, owner: McpConnectionOwner): P
  * declaration of the host stands in for that switch on every surface; the settings, policy, state and slug
  * conditions are chat's (`listReachableMcpConnections`).
  */
-async function reachablePlatformConnections(userId: string, host: string): Promise<IMcpConnectionDocument[]> {
+export async function reachablePlatformConnections(userId: string, host: string): Promise<IMcpConnectionDocument[]> {
   const ids = (await mcpConnectionRepository.listPlatformByHost(host)).map(connection => connection.id);
   if (ids.length === 0) return [];
   const { connections } = await listReachableMcpConnections(userId, ids);
