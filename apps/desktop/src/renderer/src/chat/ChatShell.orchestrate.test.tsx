@@ -1344,6 +1344,36 @@ describe('orchestrate mode in the chat shell', () => {
     expect(el('chat-composer-input').getAttribute('placeholder')).toBe('Describe a task or ask a question');
   });
 
+  it('opens scene history to show a send error after the latest message', async () => {
+    window.localStorage.setItem(INTRO_SEEN_KEY, '1');
+    window.localStorage.setItem(`b4m.orchestrator.surface.${CODE.id}`, 'orchestrate');
+    window.localStorage.setItem(`b4m.orchestrator.view.${CODE.id}`, 'office');
+    listed = [...SESSIONS, { ...CODE, orchestrate: true } as ChatSessionSummary];
+    codeMessages = [{ id: 'm1', role: 'assistant', content: 'Earlier reply', createdAt: '2026-10-01T00:00:00.000Z' }];
+    const error = 'This conversation is still replying.';
+    const sendMessage = vi.fn().mockResolvedValue({ ok: false, error });
+    Object.assign(window.b4m.chat, { sendMessage });
+    await openParent(CODE.title, 'code');
+    if (query('orchestrator-dock')) await act(async () => el('orchestrator-office-host').click());
+    expect(query('orchestrator-dock')).toBeNull();
+
+    const input = el('chat-composer-input') as HTMLTextAreaElement;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set?.call(input, 'New prompt');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await act(async () => el('chat-send-btn').click());
+
+    const alert = el('chat-send-error');
+    expect(alert.getAttribute('role')).toBe('alert');
+    expect(alert.textContent).toBe(error);
+    expect(el('orchestrator-dock').contains(alert)).toBe(true);
+    const thread = el('chat-thread');
+    expect(thread.contains(alert)).toBe(true);
+    expect(thread.textContent?.indexOf('Earlier reply')).toBeLessThan(thread.textContent?.indexOf(error) ?? -1);
+    expect(el('chat-composer-region').contains(alert)).toBe(false);
+  });
+
   it('offers orchestrate controls below the spawn depth cap, but not at it or on a model with no tools, even with the flag on', async () => {
     window.localStorage.setItem(INTRO_SEEN_KEY, '1');
     const shallow = {

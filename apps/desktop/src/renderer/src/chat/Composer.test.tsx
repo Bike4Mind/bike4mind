@@ -241,21 +241,6 @@ function highlighted(): string | null {
   return row?.getAttribute('data-command-name') ?? null;
 }
 
-it('announces a send error directly above the composer input and clears it with the prop', () => {
-  mount();
-  const sendAlert = () => host?.querySelector('[data-testid="chat-send-error"]');
-  expect(sendAlert()).toBeNull();
-
-  rerender({ sendError: 'Could not send the message' });
-  const error = sendAlert();
-  expect(error?.getAttribute('role')).toBe('alert');
-  expect(error?.textContent).toBe('Could not send the message');
-  expect(error?.nextElementSibling?.contains(input())).toBe(true);
-
-  rerender({ sendError: null });
-  expect(sendAlert()).toBeNull();
-});
-
 describe('the composer command menu', () => {
   it('fills /loop from the keyboard and dispatches its nested skill unchanged', () => {
     const run = vi.fn();

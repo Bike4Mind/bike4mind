@@ -1317,6 +1317,17 @@ export function ChatShell({
   // Reported by the thread; true where it cannot tell, so the pill never asks for nothing.
   const [compactRowInView, setCompactRowInView] = useState(true);
   const [latestRequest, setLatestRequest] = useState(0);
+  const sendError = conversation.sendError;
+  useEffect(() => {
+    if (!sendError || screen !== 'conversation') return;
+    if (orchestrating) {
+      wakeAmbient();
+      fillWindow.setOn(false);
+      setDockOpen(true);
+      setConversationRequest(request => request + 1);
+    }
+    setLatestRequest(request => request + 1);
+  }, [sendError, screen, orchestrating, wakeAmbient, fillWindow.setOn, setDockOpen]);
   useEffect(() => {
     if (!persistedId || screen !== 'conversation' || (orchestrating && !dockVisible)) return;
     const acknowledge = () => markSessionViewed(persistedId);
@@ -1497,7 +1508,6 @@ export function ChatShell({
     heldRelays.held.length > 0 ||
     decisionsFor(persistedId, composerRegionDecisions).length > 0 ||
     (!presentingStage && spawnSuggestions.suggestions.some(suggestion => suggestion.status === 'pending')) ||
-    !!conversation.sendError ||
     !!openError ||
     !!conversation.notice ||
     !!conversation.commandProgress ||
@@ -2241,6 +2251,7 @@ export function ChatShell({
                         />
                       ) : undefined
                     }
+                    sendError={sendError}
                     // turnOpen, not `streaming`: a turn this window never saw start - after a reload, or
                     // one parked at the approval gate - is still running, and Continue must not be
                     // offered on top of it.
@@ -3027,7 +3038,7 @@ export function ChatShell({
 
               {/* A /compact or /clear is a round trip the user is waiting on, with nothing streaming into the
               thread to show for it; an automatic compaction has its row in the thread (MessageThread's
-              CompactingRow). Above the error slot, because a refusal replaces it. */}
+              CompactingRow). */}
               {conversation.commandProgress && (
                 <Box sx={contentColumnSx}>
                   <Alert size="sm" color="neutral" variant="soft" data-testid="chat-command-progress">
@@ -3201,7 +3212,6 @@ export function ChatShell({
                 streaming={turnOpen}
                 attachments={draft}
                 canAttach={capabilities.attachments}
-                sendError={conversation.sendError}
                 blockedReason={blockedReason}
                 blockedAction={blockedAction}
                 blockedNotice={blockedNotice}
