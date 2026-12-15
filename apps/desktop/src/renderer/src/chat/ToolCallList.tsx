@@ -560,7 +560,8 @@ function ApprovalPrompt({
               sx={{ mt: 0.5 }}
               data-testid="chat-tool-approve-launch-hint"
             >
-              Remembers this exact command for this project only. A different command or project asks again.
+              Remembers this exact command for this project only. A different command or project asks again. The agent
+              can still change the project's code that this command starts.
             </Typography>
           )}
         </>
