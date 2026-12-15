@@ -45,6 +45,22 @@ describe('search_fetch toolset', () => {
     });
   });
 
+  it.each([
+    [json(422, { errorCode: 'insufficient_credits' }), /Not enough credits for a notebook search/],
+    [json(429, {}), /Too many requests/],
+    [json(503, {}), /HTTP 503/],
+  ])('search reports a notebook failure other than 403 instead of dropping notebooks', async (notebooks, message) => {
+    const res = await call(routed({ ...searchRoutes, searchSessions: notebooks }), 'search', { query: 'trip' });
+    expect(res.isError).toBe(true);
+    expect(resultText(res)).toMatch(message);
+    expect(resultText(res)).not.toMatch(/omit query/);
+  });
+
+  it('search reports the notebook rate limit when both sources fail', async () => {
+    const res = await call(routed({ searchSessions: json(429, {}) }), 'search', { query: 'trip' });
+    expect(resultText(res)).toMatch(/Too many requests/);
+  });
+
   it('search fails when neither source answers', async () => {
     const res = await call(routed({}), 'search', { query: 'trip' });
     expect(res.isError).toBe(true);
@@ -75,6 +91,34 @@ describe('search_fetch toolset', () => {
     expect(Object.keys(JSON.parse(resultText(res))).sort()).toEqual(['id', 'metadata', 'text', 'title', 'url']);
   });
 
+  it('fetch keeps the newest turns of a long notebook', async () => {
+    const long = 'x'.repeat(15000);
+    const transport = routed({
+      getSessionById: json(200, { id: NB, name: 'Long' }),
+      listSessionQuests: json(200, {
+        data: [
+          { prompt: 'newest', reply: long },
+          { prompt: 'oldest', reply: long },
+        ],
+      }),
+    });
+    const res = await call(transport, 'fetch', { id: `notebook:${NB}` });
+    const body = res.structuredContent as { text: string; metadata: { truncated: boolean } };
+    expect(body.text).toHaveLength(20000);
+    expect(body.text).toContain('User: newest');
+    expect(body.text).not.toContain('User: oldest');
+    expect(body.text.endsWith(long)).toBe(true);
+    expect(body.metadata.truncated).toBe(true);
+  });
+
+  it.each([
+    ['notebook', { getSessionById: json(403, {}), listSessionQuests: json(403, {}) }, `notebook:${NB}`],
+    ['artifact', { getArtifact: json(403, {}) }, 'artifact:art1'],
+  ])('fetch reports a %s this user cannot read as not found', async (_kind, routes, id) => {
+    const res = await call(routed(routes), 'fetch', { id });
+    expect(resultText(res)).toMatch(/Nothing with that id/);
+  });
+
   it('fetch reads an artifact id that search returned', async () => {
     const transport = routed({
       ...searchRoutes,
@@ -91,10 +135,13 @@ describe('search_fetch toolset', () => {
     });
   });
 
-  it.each(['lake:x:y', 'notebook:not-an-id', 'artifact:search', 'artifact:', NB])('fetch refuses id %s', async id => {
-    const transport = routed(searchRoutes);
-    const res = await call(transport, 'fetch', { id });
-    expect(res.isError).toBe(true);
-    expect(transport.call).not.toHaveBeenCalled();
-  });
+  it.each(['lake:x:y', 'notebook:not-an-id', 'artifact:search', 'artifact:', `artifact:${'a'.repeat(201)}`, NB])(
+    'fetch refuses id %s',
+    async id => {
+      const transport = routed(searchRoutes);
+      const res = await call(transport, 'fetch', { id });
+      expect(res.isError).toBe(true);
+      expect(transport.call).not.toHaveBeenCalled();
+    }
+  );
 });
