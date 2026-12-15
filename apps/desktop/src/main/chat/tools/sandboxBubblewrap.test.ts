@@ -2,7 +2,13 @@ import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { bubblewrapArgs, findExecutable, PROXY_SOCKET_IN_SANDBOX, type BubblewrapPlan } from './sandboxBubblewrap';
+import {
+  bubblewrapArgs,
+  escapeSocketPlaces,
+  findExecutable,
+  PROXY_SOCKET_IN_SANDBOX,
+  type BubblewrapPlan,
+} from './sandboxBubblewrap';
 
 let base: string;
 
@@ -228,5 +234,63 @@ describe('findExecutable', () => {
     await writeFile(join(bin, 'plain'), 'x', { mode: 0o644 });
 
     expect(findExecutable('plain', [bin])).toBeNull();
+  });
+});
+
+describe('the folders above a protected place', () => {
+  it('are bound onto themselves inside a writable folder, so renaming one fails and the place stays put', async () => {
+    const root = await folder('work');
+    const place = await folder('work', 'a', 'b', 'protected');
+    const a = join(root, 'a');
+    const b = join(a, 'b');
+
+    const args = bubblewrapArgs(plan({ writable: [root], readOnly: [place] }));
+
+    expect(at(args, '--bind', a, a)).toBeGreaterThan(at(args, '--bind', root, root));
+    expect(at(args, '--bind', b, b)).toBeGreaterThan(at(args, '--bind', a, a));
+    expect(at(args, '--ro-bind', place, place)).toBeGreaterThan(at(args, '--bind', b, b));
+    expect(args.filter(arg => arg === root)).toHaveLength(2);
+  });
+
+  it('cover a hidden place and a pinned one the same way', async () => {
+    const root = await folder('work');
+    const hiddenPlace = await folder('work', 'h', 'secret');
+    const pinnedPlace = await folder('work', 'p', 'repo', '.git');
+
+    const args = bubblewrapArgs(plan({ writable: [root], hidden: [hiddenPlace], pinned: [pinnedPlace] }));
+
+    for (const parent of [join(root, 'h'), join(root, 'p'), join(root, 'p', 'repo')]) {
+      expect(at(args, '--bind', parent, parent), parent).toBeGreaterThan(-1);
+    }
+  });
+
+  it('leave alone the writable folder itself and everything above it on a read-only base', async () => {
+    const root = await folder('outer', 'work');
+    const place = await folder('outer', 'work', 'x', 'protected');
+
+    const args = bubblewrapArgs(plan({ writable: [root], readOnly: [place] }));
+
+    expect(args.filter(arg => arg === join(base, 'outer'))).toHaveLength(0);
+    expect(at(args, '--bind', join(base, 'outer'), join(base, 'outer'))).toBe(-1);
+    expect(args.filter(arg => arg === root)).toHaveLength(2);
+  });
+
+  it('are bound on a writable base too, up to a folder this process cannot rename', async () => {
+    const place = await folder('h', 'g', 'protected');
+
+    const args = bubblewrapArgs(plan({ base: 'writable', isolated: false, readOnly: [place] }));
+
+    for (const parent of [join(base, 'h', 'g'), join(base, 'h'), base]) {
+      expect(at(args, '--bind', parent, parent), parent).toBeGreaterThan(-1);
+    }
+    expect(at(args, '--bind', '/', '/')).toBe(-1);
+  });
+});
+
+describe('the sockets hidden by name', () => {
+  it('include a terminal multiplexer and the LXD and Incus sockets', () => {
+    expect(escapeSocketPlaces()).toEqual(
+      expect.arrayContaining(['/run/screen', '/var/snap/lxd', '/var/lib/lxd', '/var/lib/incus'])
+    );
   });
 });
