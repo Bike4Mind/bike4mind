@@ -268,8 +268,8 @@ export type ShadowDetectionAccount = z.infer<typeof shadowDetectionAccountSchema
 /**
  * Activity of an account a listed detection names that the case brief's account facts do not carry:
  * the latest use of any of its API keys (null when none was ever used), and whether its staged signup
- * grant paid anything (null for an account without a staged grant, which predates them). Its 30-day
- * spend is DetectionCaseAccount.spent30d.
+ * grant paid anything (null for an account without a staged grant, which predates them, or whose
+ * grant is still pending email verification). Its 30-day spend is DetectionCaseAccount.spent30d.
  */
 export const shadowDetectionAccountActivitySchema = z.object({
   userId: z.string(),

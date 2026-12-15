@@ -20,8 +20,8 @@ afterEach(async () => {
   await User.deleteMany({});
 });
 
-const grant = (creditsReleased: number) => ({
-  stage: 'signup',
+const grant = (creditsReleased: number, stage = 'signup') => ({
+  stage,
   signupCredits: 100,
   unlockCredits: 900,
   creditsReleased,
@@ -42,6 +42,13 @@ describe('UserRepository.signupGrantReceivedByIds', () => {
       [paid]: true,
       [unpaid]: false,
     });
+  });
+
+  it('leaves out a grant still pending email verification', async () => {
+    const pending = await makeUser({ signupGrant: grant(0, 'pending_email') });
+    const unpaid = await makeUser({ signupGrant: grant(0) });
+
+    expect(await userRepository.signupGrantReceivedByIds([pending, unpaid])).toEqual({ [unpaid]: false });
   });
 
   it('leaves out users without a staged grant and ids that are not users', async () => {
