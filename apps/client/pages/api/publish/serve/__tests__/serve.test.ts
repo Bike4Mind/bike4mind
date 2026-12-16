@@ -9,6 +9,7 @@ const {
   mockProjectFindOne,
   mockDownload,
   mockUpdateOne,
+  mockRecordView,
   mockUserFindById,
   mockUserExists,
   mockUserFind,
@@ -22,6 +23,7 @@ const {
   mockProjectFindOne: vi.fn(),
   mockDownload: vi.fn(),
   mockUpdateOne: vi.fn(() => Promise.resolve()),
+  mockRecordView: vi.fn(() => Promise.resolve()),
   // Domain access gates look the viewer's verified email up through User (checkVisibility).
   mockUserFindById: vi.fn(),
   mockUserExists: vi.fn().mockResolvedValue(null),
@@ -103,6 +105,9 @@ vi.mock('@bike4mind/database', () => ({
   User: {
     findById: (...a: unknown[]) => ({ select: () => ({ lean: () => Promise.resolve(mockUserFindById(...a)) }) }),
   },
+}));
+vi.mock('@bike4mind/database/models/content/recordPublishedArtifactView', () => ({
+  recordPublishedArtifactView: (...a: unknown[]) => mockRecordView(...a),
 }));
 vi.mock('@bike4mind/database/models/content/PublishedArtifactViewAuditModel', () => ({
   publishedArtifactViewAuditRepository: { createLog: vi.fn() },
@@ -202,6 +207,7 @@ beforeEach(() => {
   mockProjectFindOne.mockReset().mockResolvedValue(null);
   mockDownload.mockReset();
   mockUpdateOne.mockReset().mockResolvedValue(undefined);
+  mockRecordView.mockReset().mockResolvedValue(undefined);
   // Every artifact's owner exists by default; the owner-check tests override this per id.
   mockUserFindById.mockReset().mockResolvedValue({});
   mockQualifies.mockReset().mockResolvedValue(true);
@@ -2173,10 +2179,10 @@ describe('GET /api/publish/serve - /a/<shareToken> no-sign-in links', () => {
       const { res, promise } = run(['a', 'tok123']);
       await promise;
       expect(res._getStatusCode()).toBe(200);
-      expect(mockUpdateOne).toHaveBeenCalledWith(
+      expect(mockRecordView).toHaveBeenCalledWith(
         expect.anything(),
-        expect.anything(),
-        expect.objectContaining({ arrayFilters: [{ 'entry._id': entryId }] })
+        expect.objectContaining({ arrayFilters: [{ 'entry._id': entryId }] }),
+        expect.any(Date)
       );
     });
   });
@@ -2582,7 +2588,11 @@ describe('GET /api/publish/serve - external view counting (Published gear feed)'
     const { promise } = run(['r', 'pub1'], { user: { id: 'someone-else' } });
     await promise;
     await vi.waitFor(() =>
-      expect(mockUpdateOne).toHaveBeenCalledWith({ publicId: 'pub1' }, { $inc: { viewCount: 1, externalViewCount: 1 } })
+      expect(mockRecordView).toHaveBeenCalledWith(
+        { publicId: 'pub1' },
+        { inc: { viewCount: 1, externalViewCount: 1 } },
+        expect.any(Date)
+      )
     );
     expect(mockQualifies).toHaveBeenCalledWith('owner1', ['someone-else']);
   });
@@ -2593,7 +2603,7 @@ describe('GET /api/publish/serve - external view counting (Published gear feed)'
     const { promise } = run(['r', 'pub1'], { user: { id: 'alt' } });
     await promise;
     await vi.waitFor(() =>
-      expect(mockUpdateOne).toHaveBeenCalledWith({ publicId: 'pub1' }, { $inc: { viewCount: 1 } })
+      expect(mockRecordView).toHaveBeenCalledWith({ publicId: 'pub1' }, { inc: { viewCount: 1 } }, expect.any(Date))
     );
   });
 
@@ -2647,10 +2657,11 @@ describe('GET /api/publish/serve - external view counting (Published gear feed)'
       const { promise } = run(['r', 'pub1'], { user: { id: VIEWER } });
       await promise;
       await vi.waitFor(() =>
-        expect(mockUpdateOne).toHaveBeenCalledWith({ publicId: 'pub1' }, { $inc: { viewCount: 1 } })
+        expect(mockRecordView).toHaveBeenCalledWith({ publicId: 'pub1' }, { inc: { viewCount: 1 } }, expect.any(Date))
       );
       expect(mockUserFind).toHaveBeenCalledTimes(1);
-      expect(mockUpdateOne).toHaveBeenCalledTimes(1);
+      expect(mockRecordView).toHaveBeenCalledTimes(1);
+      expect(mockUpdateOne).not.toHaveBeenCalled();
     });
   });
 
@@ -2660,7 +2671,7 @@ describe('GET /api/publish/serve - external view counting (Published gear feed)'
     const { promise } = run(['r', 'pub1'], { user: { id: 'someone-else' } });
     await promise;
     await vi.waitFor(() =>
-      expect(mockUpdateOne).toHaveBeenCalledWith({ publicId: 'pub1' }, { $inc: { viewCount: 1 } })
+      expect(mockRecordView).toHaveBeenCalledWith({ publicId: 'pub1' }, { inc: { viewCount: 1 } }, expect.any(Date))
     );
   });
 
@@ -2668,7 +2679,17 @@ describe('GET /api/publish/serve - external view counting (Published gear feed)'
     mockArtifactFindOne.mockReturnValue(renderedReply());
     const { promise } = run(['r', 'pub1'], { userAgent: 'Mozilla/5.0 (Macintosh) Safari/605.1' });
     await promise;
-    expect(mockUpdateOne).toHaveBeenCalledWith({ publicId: 'pub1' }, { $inc: { viewCount: 1 } });
+    expect(mockRecordView).toHaveBeenCalledWith({ publicId: 'pub1' }, { inc: { viewCount: 1 } }, expect.any(Date));
+  });
+
+  it('still serves the page when recording the view fails', async () => {
+    mockArtifactFindOne.mockReturnValue(renderedReply());
+    mockRecordView.mockRejectedValue(new Error('write failed'));
+    const { promise, res } = run(['r', 'pub1'], { userAgent: 'Mozilla/5.0 (Macintosh) Safari/605.1' });
+    await promise;
+    await vi.waitFor(() => expect(mockRecordView).toHaveBeenCalled());
+    expect(res._getStatusCode()).toBe(200);
+    expect(res._getData()).not.toBe('');
   });
 
   it('a link-preview crawler does NOT count as a view at all', async () => {
@@ -2679,6 +2700,7 @@ describe('GET /api/publish/serve - external view counting (Published gear feed)'
     });
     await promise;
     await new Promise(r => setTimeout(r, 0));
+    expect(mockRecordView).not.toHaveBeenCalled();
     expect(mockUpdateOne).not.toHaveBeenCalled();
     expect(mockQualifies).not.toHaveBeenCalled();
   });
@@ -2688,6 +2710,7 @@ describe('GET /api/publish/serve - external view counting (Published gear feed)'
     const { promise } = run(['r', 'pub1'], { user: { id: 'owner1' } });
     await promise;
     await new Promise(r => setTimeout(r, 0));
+    expect(mockRecordView).not.toHaveBeenCalled();
     expect(mockUpdateOne).not.toHaveBeenCalled();
   });
 
@@ -2735,8 +2758,7 @@ describe('GET /api/publish/serve - external view counting (Published gear feed)'
   describe('page-reported views', () => {
     const bundleHtml = Buffer.from('<html><head></head><body><h1>Hi</h1></body></html>');
     const WIDGET_TAG = /<script src="\/api\/publish\/widget"([^>]*) defer><\/script>/;
-    const viewIncs = () =>
-      mockUpdateOne.mock.calls.filter(c => 'viewCount' in ((c[1] as { $inc?: object }).$inc ?? {}));
+    const viewIncs = () => mockRecordView.mock.calls;
     const settle = () => new Promise(r => setTimeout(r, 0));
 
     it('marks the cacheable open-public wrapper and does not count it server-side', async () => {
@@ -3874,7 +3896,7 @@ describe('GET /api/publish/serve - per-entry share-link view counts (#3255)', ()
     });
   // The per-link write is the updateOne carrying arrayFilters; the artifact-level bump has none.
   const perLinkCall = () =>
-    mockUpdateOne.mock.calls.find(call => !!(call[2] as { arrayFilters?: unknown })?.arrayFilters);
+    mockRecordView.mock.calls.find(call => !!(call[1] as { arrayFilters?: unknown })?.arrayFilters);
 
   it('resolves through the shared shareTokenFilter, not a hand-rolled query', async () => {
     mockArtifactFindOne.mockReturnValue(withEntry());
@@ -3897,9 +3919,16 @@ describe('GET /api/publish/serve - per-entry share-link view counts (#3255)', ()
 
     const call = perLinkCall();
     expect(call).toBeDefined();
-    expect((call![1] as { $inc: Record<string, number> }).$inc['shareTokens.$[entry].viewCount']).toBe(1);
-    expect((call![1] as { $set: Record<string, Date> }).$set['shareTokens.$[entry].lastViewedAt']).toBeInstanceOf(Date);
-    expect(call![2]).toEqual({ arrayFilters: [{ 'entry._id': 'entry1' }] });
+    const bump = call![1] as {
+      inc: Record<string, number>;
+      set: Record<string, Date>;
+      arrayFilters: unknown[];
+    };
+    expect(call![0]).toEqual({ publicId: 'pub1' });
+    expect(bump.inc['shareTokens.$[entry].viewCount']).toBe(1);
+    expect(bump.inc.viewCount).toBe(1);
+    expect(bump.set['shareTokens.$[entry].lastViewedAt']).toBeInstanceOf(Date);
+    expect(bump.arrayFilters).toEqual([{ 'entry._id': 'entry1' }]);
   });
 
   it('does not count the owner or a crawler', async () => {
@@ -3909,11 +3938,13 @@ describe('GET /api/publish/serve - per-entry share-link view counts (#3255)', ()
     const owner = run(['a', 'tok123'], { user: { id: 'owner1' } });
     await owner.promise;
     expect(perLinkCall()).toBeUndefined();
+    expect(mockRecordView).not.toHaveBeenCalled();
 
-    mockUpdateOne.mockClear();
+    mockRecordView.mockClear();
     const crawler = run(['a', 'tok123'], { userAgent: 'Slackbot-LinkExpanding 1.0' });
     await crawler.promise;
     expect(perLinkCall()).toBeUndefined();
+    expect(mockRecordView).not.toHaveBeenCalled();
   });
 
   it('still serves a pre-backfill row (scalar only) without a per-link count', async () => {
@@ -3926,7 +3957,7 @@ describe('GET /api/publish/serve - per-entry share-link view counts (#3255)', ()
     expect(res._getStatusCode()).toBe(200);
     expect(perLinkCall()).toBeUndefined();
     // The artifact-level counters still bump.
-    expect(mockUpdateOne).toHaveBeenCalled();
+    expect(mockRecordView).toHaveBeenCalledWith({ publicId: 'pub1' }, { inc: { viewCount: 1 } }, expect.any(Date));
   });
 
   it('does not count a /p/* view', async () => {
@@ -3964,7 +3995,7 @@ describe('GET /api/publish/serve - per-entry share-link view counts (#3255)', ()
     await page.promise;
     expect(perLinkCall()).toBeDefined(); // the page itself counts, exactly once
 
-    mockUpdateOne.mockClear();
+    mockRecordView.mockClear();
     const sub = run(['a', 'tokshare'], { a: '0' });
     await sub.promise;
     expect(sub.res._getStatusCode()).toBe(200);

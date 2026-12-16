@@ -44,7 +44,6 @@ import type { ArtifactLibrarySearch } from './artifactLibrarySearch';
 
 const appTheme = extendTheme({ ...getThemeConfig() });
 const MIDDLE_DOT = '\u00b7';
-const EN_DASH = '\u2013';
 
 const live = (publicId: string, extra: Record<string, unknown> = {}) => ({
   publicId,
@@ -53,6 +52,8 @@ const live = (publicId: string, extra: Record<string, unknown> = {}) => ({
   gateKind: 'passphrase',
   access: 'passphrase',
   viewCount: 42,
+  viewsLast7Days: [0, 1, 0, 3, 0, 0, 2],
+  lastViewedAt: '2026-11-03T12:00:00.000Z',
   thumbnailUrl: null,
   publishedAt: '2026-11-01T00:00:00.000Z',
   liveCount: 1,
@@ -150,10 +151,21 @@ const listCalls = () => h.get.mock.calls.filter(([url]) => String(url).startsWit
 const requestedParams = (callIndex: number) =>
   new URLSearchParams(String(listCalls()[callIndex][0]).split('?')[1] ?? '');
 
+/** Each item's label, without its shortcut hint. */
 const menuLabels = (menu: HTMLElement) =>
   within(menu)
     .getAllByRole('menuitem')
-    .map(item => item.textContent);
+    .map(item => {
+      const copy = item.cloneNode(true) as HTMLElement;
+      copy.querySelectorAll('[data-shortcut]').forEach(node => node.remove());
+      return copy.textContent;
+    });
+
+const openFilters = () => {
+  if (!screen.queryByTestId('artifact-library-filter-popover'))
+    fireEvent.click(screen.getByTestId('artifact-library-filter-btn'));
+  return screen.getByTestId('artifact-library-filter-popover');
+};
 
 describe('ArtifactLibrary with live pages merged in', () => {
   beforeEach(() => {
@@ -324,7 +336,7 @@ describe('ArtifactLibrary with live pages merged in', () => {
       expect(screen.getByTestId('artifact-library-row-page-direct-1')).toHaveTextContent('Uploaded directly');
     });
 
-    it('opens the live page from the title and shows an en dash for versions', async () => {
+    it('opens the live page from the title and shows its views', async () => {
       h.get.mockResolvedValue(page(rows(), { ...FACETS, live: 5, all: 5 }));
       renderLibrary({ show: 'live' });
 
@@ -335,8 +347,8 @@ describe('ArtifactLibrary with live pages merged in', () => {
       expect(title).toHaveTextContent('A file');
 
       const cells = Array.from(row.querySelectorAll('td')).map(cell => cell.textContent);
-      expect(cells[3]).toBe(EN_DASH);
-      expect(cells[4]).toBe('42');
+      expect(cells[2]).toBe('File');
+      expect(cells[3]).toBe('42');
     });
 
     it('offers the page menu in order, without Rename, Download or Delete', async () => {
@@ -346,9 +358,9 @@ describe('ArtifactLibrary with live pages merged in', () => {
       fireEvent.click(await screen.findByTestId('artifact-row-menu-reply-ok'));
       const menu = await screen.findByTestId('artifact-row-menu-reply-ok-list');
       expect(menuLabels(menu)).toEqual([
-        'Open live page',
-        'Copy live link',
-        'Manage access...',
+        'Open',
+        'Copy link',
+        'Share...',
         'Page settings...',
         'Open source notebook',
         'Export...',
@@ -373,9 +385,9 @@ describe('ArtifactLibrary with live pages merged in', () => {
       fireEvent.click(screen.getByTestId('artifact-row-menu-file-1'));
       const fileMenu = await screen.findByTestId('artifact-row-menu-file-1-list');
       expect(menuLabels(fileMenu)).toEqual([
-        'Open live page',
-        'Copy live link',
-        'Manage access...',
+        'Open',
+        'Copy link',
+        'Share...',
         'Page settings...',
         'Export...',
         'Unpublish',
@@ -426,6 +438,55 @@ describe('ArtifactLibrary with live pages merged in', () => {
     });
   });
 
+  describe('gallery', () => {
+    it('shows a live card with its badge, short URL, views and last view, and a draft with its source', async () => {
+      useArtifactLibraryView.setState({ view: 'grid' });
+      h.get.mockResolvedValue(
+        page(
+          [artifactRow(1, { live: live('pub-1') }), artifactRow(2, { updatedAt: '2026-11-01T12:00:00.000Z' })],
+          FACETS
+        )
+      );
+      renderLibrary({ show: 'all' });
+
+      const card = await screen.findByTestId('artifact-library-row-artifact_html_item-1_1700000000000_1');
+      expect(within(card).getByTestId('artifact-library-badge-artifact_html_item-1_1700000000000_1')).toHaveTextContent(
+        'Live'
+      );
+      expect(
+        within(card).getByTestId('artifact-library-card-subtitle-artifact_html_item-1_1700000000000_1')
+      ).toHaveTextContent(`${window.location.host}/p/u/\u2026/pub-1`);
+      expect(card).toHaveTextContent('42');
+      expect(card).toHaveTextContent('Viewed Nov 3');
+      expect(within(card).getByLabelText('Copy live link for Artifact 1')).toBeInTheDocument();
+
+      const draft = screen.getByTestId('artifact-library-row-artifact_html_item-2_1700000000000_2');
+      expect(
+        within(draft).getByTestId('artifact-library-badge-artifact_html_item-2_1700000000000_2')
+      ).toHaveTextContent('Not published');
+      expect(draft).toHaveTextContent('From API');
+      expect(draft).toHaveTextContent('Updated Nov 1');
+      expect(within(draft).getByLabelText('Publish Artifact 2')).toBeInTheDocument();
+    });
+
+    it('opens on the gallery the first time', async () => {
+      localStorage.removeItem('artifact-library-view');
+      useArtifactLibraryView.setState(useArtifactLibraryView.getInitialState());
+      h.get.mockResolvedValue(page([artifactRow(1)], FACETS));
+      renderLibrary({ show: 'all' });
+
+      expect(await screen.findByTestId('artifact-library-grid')).toBeInTheDocument();
+    });
+
+    it('shows skeleton cards while the first page loads', () => {
+      useArtifactLibraryView.setState({ view: 'grid' });
+      h.get.mockReturnValue(new Promise(() => {}));
+      renderLibrary({ show: 'all' });
+
+      expect(screen.getByTestId('artifact-library-loading').querySelectorAll('li')).toHaveLength(6);
+    });
+  });
+
   describe('status badge', () => {
     it('counts further live pages as +N', async () => {
       h.get.mockResolvedValue(page([artifactRow(1, { live: live('pub-1', { liveCount: 3 }) })]));
@@ -460,12 +521,16 @@ describe('ArtifactLibrary with live pages merged in', () => {
     });
   });
 
-  describe('Reply and File type chips', () => {
-    it('appear only when the facet counts them', async () => {
-      h.get.mockResolvedValue(page([pageRow('page-1')], { ...FACETS, byType: { reply: 2, file: 0 } }));
+  describe('Reply and File type filters', () => {
+    it('appear only when the facet counts them, with their counts', async () => {
+      h.get.mockResolvedValue(page([pageRow('page-1')], { ...FACETS, byType: { reply: 2, file: 0, html: 4 } }));
       renderLibrary({ show: 'all' });
+      await screen.findByTestId('artifact-library-table');
+      const types = within(openFilters()).getByRole('group', { name: 'Type' });
 
-      expect(await screen.findByTestId('artifact-filter-type-reply')).toBeInTheDocument();
+      expect(screen.getByTestId('artifact-filter-type-reply')).toBeInTheDocument();
+      expect(types).toHaveTextContent('Reply2');
+      expect(types).toHaveTextContent('HTML4');
       expect(screen.queryByTestId('artifact-filter-type-file')).toBeNull();
       expect(screen.getByTestId('artifact-filter-type-html')).toBeInTheDocument();
     });
@@ -474,7 +539,8 @@ describe('ArtifactLibrary with live pages merged in', () => {
       h.get.mockResolvedValue(page([artifactRow(1)], { ...FACETS, byType: { html: 1 } }));
       renderLibrary({ show: 'all' });
 
-      await screen.findByTestId('artifact-filter-type-html');
+      await screen.findByTestId('artifact-library-table');
+      within(openFilters()).getByTestId('artifact-filter-type-html');
       expect(screen.queryByTestId('artifact-filter-type-reply')).toBeNull();
       expect(screen.queryByTestId('artifact-filter-type-file')).toBeNull();
     });
@@ -483,7 +549,8 @@ describe('ArtifactLibrary with live pages merged in', () => {
       h.get.mockResolvedValue(page([artifactRow(1)], { ...FACETS, byType: { reply: 2, file: 1 } }));
       renderLibrary({ show: 'notPublished' });
 
-      await screen.findByTestId('artifact-filter-type-html');
+      await screen.findByTestId('artifact-library-table');
+      within(openFilters()).getByTestId('artifact-filter-type-html');
       expect(screen.queryByTestId('artifact-filter-type-reply')).toBeNull();
       expect(screen.queryByTestId('artifact-filter-type-file')).toBeNull();
     });
@@ -492,12 +559,13 @@ describe('ArtifactLibrary with live pages merged in', () => {
       h.get.mockResolvedValue(page([pageRow('page-1')], { ...FACETS, byType: { reply: 1, file: 1 } }));
       renderLibrary({ show: 'all' });
 
-      fireEvent.click(await screen.findByTestId('artifact-filter-type-reply'));
+      await screen.findByTestId('artifact-library-table');
+      fireEvent.click(within(openFilters()).getByTestId('artifact-filter-type-reply'));
       fireEvent.click(screen.getByTestId('artifact-filter-type-file'));
 
       await waitFor(() => expect(requestedParams(listCalls().length - 1).getAll('type')).toEqual(['reply', 'file']));
       expect(latestSearch.type).toEqual(['reply', 'file']);
-      expect(screen.getByTestId('artifact-filter-type-reply')).toHaveAttribute('aria-pressed', 'true');
+      expect(screen.getByTestId('artifact-filter-type-reply')).toBeChecked();
     });
   });
 });

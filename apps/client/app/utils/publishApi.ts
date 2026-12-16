@@ -56,6 +56,10 @@ export interface ManagedArtifact {
   thumbnailUrl?: string;
   /** Owner's standing permission for agent updates; honored only while its visibility matches the page's. */
   agentUpdatePermission?: { visibility: string } | null;
+  /** Owner-scoped listings only: views on each of the last 7 UTC days, oldest first. */
+  viewsLast7Days?: number[];
+  /** Owner-scoped listings only: ISO time of the last counted view. */
+  lastViewedAt?: string | null;
 }
 
 /** How a re-publish of an already-published artifact should land. */

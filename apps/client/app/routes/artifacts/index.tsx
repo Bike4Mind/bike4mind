@@ -34,13 +34,18 @@ const ArtifactsPage: React.FC = () => {
       }}
       data-testid="artifacts-page"
     >
-      <Box>
-        <Typography level="h2">Artifacts</Typography>
-        <Typography level="body-sm" textColor="text.tertiary">
-          Everything you&apos;ve made and published: artifacts, published replies and files. Live pages come first.
-        </Typography>
-      </Box>
-      <ArtifactLibrary search={search} onSearchChange={onSearchChange} />
+      <ArtifactLibrary
+        search={search}
+        onSearchChange={onSearchChange}
+        heading={
+          <>
+            <Typography level="h2">Artifacts</Typography>
+            <Typography level="body-sm" textColor="text.tertiary">
+              Everything you&apos;ve made and published: artifacts, published replies and files. Live pages come first.
+            </Typography>
+          </>
+        }
+      />
     </Box>
   );
 };
