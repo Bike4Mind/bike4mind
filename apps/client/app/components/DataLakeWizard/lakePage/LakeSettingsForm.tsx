@@ -31,6 +31,7 @@ import {
 } from '@bike4mind/common';
 import type { DataLakeGroundingMode, DataLakeOrigin } from '@bike4mind/common';
 import { TestLakeScopeDialog } from '../TestLakeScopeDialog';
+import { PlatformLakeSection } from './PlatformLakeSection';
 import type { LakeSettingsFormState } from './useLakeSettingsForm';
 
 /** Human-facing labels + helper copy for the grounding-mode picker, keyed by the shared enum. */
@@ -352,6 +353,7 @@ export function LakeSettingsForm({ form }: { form: LakeSettingsFormState }) {
           {ownerOnlyMsg}
         </FormHelperText>
       )}
+      {lake && <PlatformLakeSection lakeId={lake.id} />}
     </Stack>
   );
 }
