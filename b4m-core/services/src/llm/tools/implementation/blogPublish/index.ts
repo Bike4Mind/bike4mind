@@ -8,7 +8,6 @@ interface BlogPublishParams {
   content: string;
   summary?: string;
   tags?: string[];
-  status?: 'draft' | 'published';
 }
 
 interface BlogPublishResponse {
@@ -39,7 +38,8 @@ async function publishToBlog(user: IUserDocument, params: BlogPublishParams): Pr
     content: params.content,
     summary: params.summary,
     tags: params.tags || defaultTags || [],
-    status: params.status || 'published',
+    // Chat can only save drafts; the user publishes from the preview or their blog.
+    status: 'draft',
     author: defaultAuthor || user.name || 'Unknown',
   };
 
@@ -55,16 +55,14 @@ async function publishToBlog(user: IUserDocument, params: BlogPublishParams): Pr
 
   if (!response.ok) {
     const errorText = await response.text();
-    throw new Error(`Failed to publish blog post: ${response.status} ${response.statusText}. ${errorText}`);
+    throw new Error(`Failed to save blog draft: ${response.status} ${response.statusText}. ${errorText}`);
   }
 
   const data: BlogPublishResponse = await response.json();
 
-  // Return success message with published URL
-  const publishedUrl = `${baseUrl}/blog/post/${data.post.postId}`;
-  const statusText = params.status === 'draft' ? 'saved as draft' : 'published';
+  const draftUrl = `${baseUrl}/blog/post/${data.post.postId}`;
 
-  return `✅ Blog post "${params.title}" ${statusText} successfully!\n\n🔗 URL: ${publishedUrl}\n\n📝 Post ID: ${data.post.postId}`;
+  return `Blog post "${params.title}" saved as a draft. It is not published yet: the user can publish it from their blog.\n\nURL: ${draftUrl}\n\nPost ID: ${data.post.postId}`;
 }
 
 export const blogPublishTool: ToolDefinition = {
@@ -77,7 +75,7 @@ export const blogPublishTool: ToolDefinition = {
     toolSchema: {
       name: 'blog_publish',
       description:
-        "⚠️ ADVANCED USE ONLY: DO NOT use this for normal blogging requests! This tool bypasses the preview step. ONLY use when: (1) User provides exact pre-formatted title, content, summary, and tags, OR (2) User explicitly says 'publish without preview'. For normal requests like 'publish to my blog' or 'blog this conversation', use blog_draft tool instead. That tool creates a preview for user review first.",
+        "Saves exact, pre-formatted text to the user's blog as a DRAFT. It never publishes; the user publishes the draft from their blog. ONLY use when the user provides the exact title and content to save. For normal requests like 'publish to my blog' or 'blog this conversation', use the blog_draft tool instead, which shows a preview the user can publish with one click.",
       parameters: {
         type: 'object',
         properties: {
@@ -97,11 +95,6 @@ export const blogPublishTool: ToolDefinition = {
             type: 'array',
             items: { type: 'string' },
             description: 'Optional array of tags/categories for the post',
-          },
-          status: {
-            type: 'string',
-            description: 'Publication status: "draft" to save as draft, "published" to publish immediately',
-            enum: ['draft', 'published'],
           },
         },
         required: ['title', 'content'],

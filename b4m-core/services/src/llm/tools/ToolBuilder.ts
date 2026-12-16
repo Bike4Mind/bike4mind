@@ -1352,14 +1352,14 @@ When user wants to blog about conversation/content:
 - User can edit/review
 
 ## Step 3: User Publishes (Not Your Job)
-- User clicks button in preview modal
-- That triggers blog_publish
-- You don't call blog_publish yourself
+- User clicks Publish in the preview modal
+- That publishes the post directly; no tool is involved
+- You never publish a post yourself
 
 ## EXCEPTION
 ONLY call blog_publish directly if:
 - User provides exact title, content, tags already formatted
-- User explicitly says "publish this exact text"
+- blog_publish saves it as a DRAFT only; tell the user to publish it from their blog
 
 Otherwise: USE blog_draft TOOL FIRST!`);
     }

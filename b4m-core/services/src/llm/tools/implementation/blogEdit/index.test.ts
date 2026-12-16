@@ -107,3 +107,22 @@ describe('blog_edit stored API key', () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 });
+
+describe('blog_edit cannot publish', () => {
+  const tool = () => blogEditTool.implementation({ user: user('https://blog.example.com') } as never, undefined);
+
+  it('rejects status published before any request', async () => {
+    await expect(tool().toolFn({ postId: 'p1', status: 'published' })).rejects.toThrow(/cannot publish/);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('still sends status draft to unpublish', async () => {
+    await tool().toolFn({ postId: 'p1', status: 'draft' });
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body).status).toBe('draft');
+  });
+
+  it('only offers draft in the schema', () => {
+    const props = tool().toolSchema.parameters.properties as Record<string, { enum?: string[] }>;
+    expect(props.status.enum).toEqual(['draft']);
+  });
+});

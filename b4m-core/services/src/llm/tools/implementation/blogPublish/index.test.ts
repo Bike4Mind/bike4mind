@@ -68,9 +68,9 @@ describe('blog_publish SSRF guard', () => {
     );
   });
 
-  it('publishes successfully to a normal https blog', async () => {
+  it('saves a draft successfully to a normal https blog', async () => {
     const result = await publish('https://blog.example.com');
-    expect(result).toContain('published');
+    expect(result).toContain('saved as a draft');
     expect(result).toContain('abc123');
     expect(fetchMock).toHaveBeenCalledWith(
       'https://blog.example.com/api/posts',
@@ -105,5 +105,22 @@ describe('blog_publish stored API key', () => {
     expect((err as Error).message).toMatch(/could not be read/);
     expect((err as Error).message).not.toContain(stored);
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+});
+
+describe('blog_publish saves drafts only', () => {
+  it('sends status draft even when asked to publish', async () => {
+    await blogPublishTool
+      .implementation({ user: user('https://blog.example.com') } as never, undefined)
+      .toolFn({ title: 'Hello', content: 'World', status: 'published' });
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body).status).toBe('draft');
+  });
+
+  it('does not offer a status input', () => {
+    const { toolSchema } = blogPublishTool.implementation(
+      { user: user('https://blog.example.com') } as never,
+      undefined
+    );
+    expect(toolSchema.parameters.properties).not.toHaveProperty('status');
   });
 });

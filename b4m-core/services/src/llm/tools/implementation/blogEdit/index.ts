@@ -9,7 +9,7 @@ interface BlogEditParams {
   content?: string;
   summary?: string;
   tags?: string[];
-  status?: 'draft' | 'published';
+  status?: 'draft';
   publishedAt?: number; // Unix timestamp in milliseconds
 }
 
@@ -20,6 +20,11 @@ async function editBlogPost(user: IUserDocument, params: BlogEditParams): Promis
     throw new Error(
       'Blog integration not configured. Please add your blog API key in Settings → Integrations → Blog Publishing.'
     );
+  }
+
+  // Publishing stays a user action; chat can only unpublish.
+  if ((params.status as string | undefined) === 'published') {
+    throw new Error('blog_edit cannot publish a post. Ask the user to publish it from their blog.');
   }
 
   const { baseUrl } = user.blogIntegration;
@@ -82,7 +87,7 @@ export const blogEditTool: ToolDefinition = {
     toolSchema: {
       name: 'blog_edit',
       description:
-        "EDITING STEP: Edits an existing blog post on the user's configured blog. Use this when the user asks to edit, update, or change a post, mark it as draft/published, or modify any post fields. Only provide the fields that need to be edited.",
+        "EDITING STEP: Edits an existing blog post on the user's configured blog. Use this when the user asks to edit, update, or change a post, unpublish it (mark it as draft), or modify any post fields. Only provide the fields that need to be edited.",
       parameters: {
         type: 'object',
         properties: {
@@ -110,8 +115,8 @@ export const blogEditTool: ToolDefinition = {
           status: {
             type: 'string',
             description:
-              'Optional status update: "draft" to unpublish/hide, "published" to make live. Use "draft" when user says "mark as draft", "unpublish", or "hide". Use "published" when user says "publish", "make live", or "mark as published".',
-            enum: ['draft', 'published'],
+              'Optional: set to "draft" to unpublish or hide a post. Publishing is not possible from chat; the user publishes from their blog.',
+            enum: ['draft'],
           },
           publishedAt: {
             type: 'number',
