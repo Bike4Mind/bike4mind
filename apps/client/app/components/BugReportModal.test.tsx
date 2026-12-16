@@ -402,4 +402,19 @@ describe('BugReportModal', () => {
     expect(region).not.toContainElement(screen.getByTestId('bug-report-modal-cancel-btn'));
     expect(region).not.toContainElement(screen.getByText('Submit Bug & Feedback Report'));
   });
+
+  it('lets the attached-information chip wrap instead of truncating its label on narrow screens', () => {
+    renderModal();
+
+    const chip = screen.getByTestId('bug-report-modal-attached-chip');
+    const chipStyle = window.getComputedStyle(chip);
+    expect(chipStyle.whiteSpace).toBe('normal');
+    expect(chipStyle.height).toBe('auto');
+
+    const label = chip.querySelector('[class*="MuiChip-label"]');
+    if (!label) throw new Error('Expected the chip label element');
+    const labelStyle = window.getComputedStyle(label);
+    expect(labelStyle.whiteSpace).toBe('normal');
+    expect(labelStyle.overflow).toBe('visible');
+  });
 });
