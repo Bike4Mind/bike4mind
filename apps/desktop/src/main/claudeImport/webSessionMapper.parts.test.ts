@@ -55,6 +55,19 @@ describe('mapQuests web parts', () => {
     ]);
   });
 
+  it('maps a live step the server marks as running to a running row', () => {
+    const message = reply({
+      reply: 'Answer',
+      promptMeta: {
+        functionCalls: [
+          { id: 't1', name: 'web_search', parameters: { query: 'lakes' }, success: true, status: 'done' },
+          { id: 't2', name: 'image_generation', parameters: {}, status: 'running' },
+        ],
+      },
+    });
+    expect(message.toolCalls?.map(call => call.status)).toEqual(['done', 'running']);
+  });
+
   it('keeps attached file ids on the prompt and media keys on the reply', () => {
     const { messages } = mapQuests(
       [

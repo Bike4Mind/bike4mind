@@ -273,6 +273,7 @@ import {
 import { ToolDefinition } from './tools/base/types';
 import { ServerAgentStore } from './agents/ServerAgentStore';
 import { createStreamingStatusSender } from './streamingStatusSender';
+import { LiveToolSteps } from './liveToolSteps';
 import {
   AutoNameSessionFeature,
   ChatCompletionFeature,
@@ -2821,6 +2822,9 @@ export class ChatCompletionProcess {
         DISABLE_SERVER_THROTTLING
       );
       cancelPendingStreamingSend = () => throttledSend.cancel();
+
+      const liveToolSteps = new LiveToolSteps();
+      this.statusManager?.setLiveToolSteps(() => liveToolSteps.toFrame());
 
       // Streaming heartbeat: persist quest state to MongoDB every 10s during streaming.
       // Without this, quest.replies and quest.updatedAt stay stale until completion, so a mid-stream
@@ -5512,6 +5516,7 @@ export class ChatCompletionProcess {
         quest.promptMeta!.performance!.firstTokenTime = undefined;
         webSearchBudget.reset();
         toolFailureGuard.reset();
+        liveToolSteps.reset();
       };
 
       logger.info(`⏱️ [${Date.now() - processStartTime}ms] === LLM STREAMING PHASE START ===`);
@@ -6168,6 +6173,9 @@ export class ChatCompletionProcess {
                   return;
                 }
 
+                // A step that starts or finishes sends a frame itself: no reply text may come with it.
+                if (liveToolSteps.observe(completionInfo)) throttledSend();
+
                 // Handle rapid reply transition when main quest starts
                 // Check if rapid reply content exists (regardless of active state since rapid reply finishes first)
                 if (
@@ -6438,6 +6446,7 @@ export class ChatCompletionProcess {
                   `🔄 [Overload Retry] ${currentModel.id} overloaded, retrying in ${totalDelay}ms (attempt ${overloadRetryCount}/${MAX_OVERLOAD_RETRIES})`
                 );
 
+                liveToolSteps.reset();
                 this.sendStatusUpdate(
                   quest,
                   `AI service is busy, retrying... (attempt ${overloadRetryCount}/${MAX_OVERLOAD_RETRIES})`,
@@ -6468,6 +6477,7 @@ export class ChatCompletionProcess {
                 `🔄 [Timeout Retry] ${currentModel.id} request timeout, retrying once in ${TIMEOUT_RETRY_DELAY_MS + jitter}ms`
               );
 
+              liveToolSteps.reset();
               this.sendStatusUpdate(quest, 'AI service is slow, retrying...', { statusAt: new Date() });
 
               turnTiming.recordRetry(lastError, TIMEOUT_RETRY_DELAY_MS + jitter, this.ledgerModel(currentModel).id);
@@ -6498,6 +6508,7 @@ export class ChatCompletionProcess {
                 `🔄 [Stream Idle Retry] ${currentModel.id} stream stalled mid-response, retrying once in ${STREAM_IDLE_RETRY_DELAY_MS + jitter}ms`
               );
 
+              liveToolSteps.reset();
               this.sendStatusUpdate(quest, 'AI service is slow, retrying...', { statusAt: new Date() });
 
               turnTiming.recordRetry(lastError, STREAM_IDLE_RETRY_DELAY_MS + jitter, this.ledgerModel(currentModel).id);
@@ -6520,6 +6531,7 @@ export class ChatCompletionProcess {
                 `[Empty Stream Retry] ${currentModel.id} stream ended without a finish reason, retrying once in ${EMPTY_STREAM_RETRY_DELAY_MS + jitter}ms`
               );
 
+              liveToolSteps.reset();
               this.sendStatusUpdate(quest, 'AI service is slow, retrying...', { statusAt: new Date() });
 
               turnTiming.recordRetry(lastError, EMPTY_STREAM_RETRY_DELAY_MS + jitter, currentModel.id);
@@ -6542,6 +6554,7 @@ export class ChatCompletionProcess {
                 `[Hidden Reasoning Retry] ${currentModel.id} returned only hidden reasoning, retrying once in ${HIDDEN_REASONING_RETRY_DELAY_MS + jitter}ms`
               );
 
+              liveToolSteps.reset();
               this.sendStatusUpdate(quest, 'The model returned no answer, retrying...', { statusAt: new Date() });
 
               turnTiming.recordRetry(
@@ -6694,6 +6707,7 @@ export class ChatCompletionProcess {
                 `📤 [Fallback] Added fallback info to quest data for consistent streaming: ${fallbackInfo.primaryModel} → ${fallbackInfo.fallbackModel}`
               );
 
+              liveToolSteps.reset();
               this.sendStatusUpdate(quest, `Trying alternative model: ${currentModel.id}...`, { statusAt: new Date() });
 
               // Clear previous replies for retry
