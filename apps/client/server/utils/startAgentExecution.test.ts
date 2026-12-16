@@ -929,6 +929,32 @@ describe('startAgentExecution', () => {
     expect(mockCreateExecution).toHaveBeenCalledWith(expect.objectContaining({ deniedTools: [] }));
   });
 
+  it("persists an MCP-key run's denied tools and isolation on a headless start", async () => {
+    mockFindRememberedApprovals.mockResolvedValue({ approvedTools: [], deniedTools: ['image_generation'] });
+
+    await startAgentExecution(
+      input({ userId: 'mcp-key-run', deniedTools: ['web_search', 'web_fetch'], disableUserIntegrations: true }),
+      logger
+    );
+
+    const doc = mockCreateExecution.mock.calls[0][0];
+    expect(doc.deniedTools).toEqual(['web_search', 'web_fetch']);
+    expect(doc.disableUserIntegrations).toBe(true);
+  });
+
+  it('keeps the input denials alongside the remembered ones on an interactive start', async () => {
+    mockFindRememberedApprovals.mockResolvedValue({ approvedTools: [], deniedTools: ['image_generation'] });
+
+    await startAgentExecution(
+      input({ userId: 'mcp-key-interactive', connectionId: 'real-ws-conn', deniedTools: ['web_fetch'] }),
+      logger
+    );
+
+    const doc = mockCreateExecution.mock.calls[0][0];
+    expect(doc.deniedTools).toEqual(['web_fetch', 'image_generation']);
+    expect(doc).not.toHaveProperty('disableUserIntegrations');
+  });
+
   it('refuses before creating anything when the executor is not linked to this deployment', async () => {
     // The frontend server links the executor's NAME, not the function, so a
     // hard-coded `Resource.AgentExecutor` resolves in the WebSocket Lambda and throws
