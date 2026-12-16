@@ -107,7 +107,7 @@ By default the chat is anonymous: anyone on your page can chat, and every reply 
 
 ### Set up your app and key
 
-1. Register your site as a Bike4Mind app with the `ai:generate` scope and a `federatedIdp` trust config. See [Register a client](./building-on-b4m.md#4-register-a-client).
+1. Register your site as a Bike4Mind app with the `ai:generate` scope and a `federatedIdp` trust config. See "Register a client" in [Building an app on Bike4Mind](./building-on-b4m.md).
 2. Allow that app on the embed key, and (optional) turn anonymous chat off:
 
 ```bash
