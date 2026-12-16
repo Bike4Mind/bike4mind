@@ -1150,6 +1150,8 @@ describe('Manage access', () => {
     expect((group?.querySelector('input[value="organization"]') as HTMLInputElement).checked).toBe(true);
     expect(byTestId('artifact-publish-confirm-btn')?.textContent).toBe('Save');
     expect(byTestId('artifact-publish-gate-note')).toBeNull();
+    // Option text lives in a <label>, where block elements collapse the label and detail onto one line.
+    expect(group?.querySelectorAll('label div, label p').length).toBe(0);
 
     await act(async () => (group?.querySelector('input[value="public"]') as HTMLInputElement).click());
     await act(async () => byTestId('artifact-publish-confirm-btn')?.click());
