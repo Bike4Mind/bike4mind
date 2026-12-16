@@ -174,7 +174,7 @@ class DataLakeResearchRunRepository
     const doc = await this.runModel.findOneAndUpdate(
       { _id: id, status: 'queued' },
       { $set: { status: 'running', startedAt } },
-      { new: true }
+      { returnDocument: 'after' }
     );
     return (doc?.toJSON() as IDataLakeResearchRunDocument) ?? null;
   }
@@ -287,7 +287,7 @@ class DataLakeResearchRunRepository
     return run?.trigger ?? null;
   }
 
-  private activeFilter(dataLakeId: string) {
+  private activeFilter(dataLakeId: string): mongoose.QueryFilter<IDataLakeResearchRunDocument> {
     const activeSince = new Date(Date.now() - RESEARCH_RUN_STALE_AFTER_MS);
     return {
       dataLakeId,

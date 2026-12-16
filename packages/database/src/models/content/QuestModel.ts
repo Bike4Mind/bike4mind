@@ -968,7 +968,7 @@ function staleCallbackDispatchFilter({
   dispatchedBefore,
   dispatchedAfter,
   maxRedispatches,
-}: StaleCallbackDispatchCriteria) {
+}: StaleCallbackDispatchCriteria): mongoose.QueryFilter<IChatHistoryItemDocument> {
   return {
     'callback.state': 'dispatched',
     'callback.dispatchedAt': { $lt: dispatchedBefore, $gte: dispatchedAfter },
@@ -1244,7 +1244,7 @@ class QuestRepository extends BaseRepository<IChatHistoryItemDocument> implement
     return this.model.findOneAndUpdate(
       { sessionId, conversationItemId, 'promptMeta.session.userId': ownerUserId },
       { $set: data, $setOnInsert: { 'promptMeta.session.id': sessionId } },
-      { upsert: true, new: true }
+      { upsert: true, returnDocument: 'after' }
     );
   }
 
@@ -1274,7 +1274,7 @@ class QuestRepository extends BaseRepository<IChatHistoryItemDocument> implement
             },
             $setOnInsert: { timestamp: new Date(), 'promptMeta.session.id': sessionId },
           },
-          { upsert: true, new: true, runValidators: true }
+          { upsert: true, returnDocument: 'after', runValidators: true }
         );
       } catch (err) {
         if (attempt > 1 || (err as { code?: number }).code !== 11000) throw err;
@@ -1376,14 +1376,18 @@ class QuestRepository extends BaseRepository<IChatHistoryItemDocument> implement
     const filter = { _id: id, status: { $nin: TERMINAL_QUEST_STATUSES } };
     const { finishReason, ...fields } = patch;
     const result = finishReason
-      ? await this.model.updateOne(filter, [
-          {
-            $set: {
-              ...Object.fromEntries(Object.entries(fields).map(([key, value]) => [key, { $literal: value }])),
-              promptMeta: { $mergeObjects: ['$promptMeta', { finishReason: { $literal: finishReason } }] },
+      ? await this.model.updateOne(
+          filter,
+          [
+            {
+              $set: {
+                ...Object.fromEntries(Object.entries(fields).map(([key, value]) => [key, { $literal: value }])),
+                promptMeta: { $mergeObjects: ['$promptMeta', { finishReason: { $literal: finishReason } }] },
+              },
             },
-          },
-        ])
+          ],
+          { updatePipeline: true }
+        )
       : await this.model.updateOne(filter, { $set: fields });
     return result.matchedCount > 0;
   }

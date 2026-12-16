@@ -6,6 +6,7 @@ import {
   parsePublicFile,
   STATUS_SCHEMA_VERSION,
   type PublicFileKind,
+  type StatusIncidentDoc,
 } from '@bike4mind/common/status';
 import {
   StatusBreakGlassQuarantine,
@@ -250,7 +251,7 @@ const storedFile = async (key: string) => {
 };
 const runState = () => StatusRunState.findById(STATUS_RUN_STATE_ID).lean();
 
-const incident = (overrides: Record<string, unknown> = {}) => ({
+const incident = (overrides: Record<string, unknown> = {}): Partial<StatusIncidentDoc> => ({
   publicId: 'abcdefghij',
   kind: 'incident',
   published: true,

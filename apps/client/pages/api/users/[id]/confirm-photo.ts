@@ -75,7 +75,7 @@ const handler = baseApi({ auth: 'jwtOnly' }).post(
       const previous = await User.findOneAndUpdate(
         { _id: userId },
         { photoUrl: candidate.path },
-        { new: false, session }
+        { returnDocument: 'before', session }
       );
       if (!previous) throw new NotFoundError('User not found');
       const previousPath = previous.photoUrl;

@@ -52,7 +52,7 @@
     "mailparser": "^3.12.4",
     "mime-types": "^3.0.2",
     "mongodb": "^7.8.0",
-    "mongoose": "^8.24.10",
+    "mongoose": "^9.13.6",
     "playwright-core": "1.64.0",
     "pyodide": "0.25.1",
     "sharp": "^0.35.5",

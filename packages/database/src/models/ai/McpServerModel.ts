@@ -98,7 +98,7 @@ class McpServerRepository extends BaseRepository<IMcpServerDocument & IMongoDocu
     return this.model.findByIdAndUpdate(
       id,
       { $set: { 'metadata.webhooks.github.lastDeliveryAt': new Date().toISOString() } },
-      { new: true }
+      { returnDocument: 'after' }
     );
   }
 }

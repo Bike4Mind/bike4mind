@@ -60,7 +60,7 @@ export async function attachOrgStripeCustomer(
   const won = await Organization.findOneAndUpdate(
     { _id: organization.id, stripeCustomerId: null, deletedAt: null },
     { $set: { stripeCustomerId: customer.id } },
-    { new: true }
+    { returnDocument: 'after' }
   );
 
   if (won) {

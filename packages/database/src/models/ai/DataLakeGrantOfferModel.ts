@@ -97,7 +97,7 @@ class DataLakeGrantOfferRepository
     const doc = await this.offerModel.findOneAndUpdate(
       { _id: id, status: 'pending' },
       { $set: { status: toStatus, resolvedAt: new Date() } },
-      { new: true, runValidators: true }
+      { returnDocument: 'after', runValidators: true }
     );
     return (doc?.toJSON() as IDataLakeGrantOfferDocument) ?? null;
   }

@@ -1,7 +1,8 @@
 import { z } from 'zod';
+import { MementoTier, MementoType } from '@bike4mind/common';
 
-export const MementoTypeEnum = z.enum(['prompt', 'reply', 'insight', 'context']);
-export const MementoTierEnum = z.enum(['hot', 'warm', 'cold']);
+export const MementoTypeEnum = z.enum(MementoType);
+export const MementoTierEnum = z.enum(MementoTier);
 
 export const CreateMementoSchema = z.object({
   type: MementoTypeEnum,

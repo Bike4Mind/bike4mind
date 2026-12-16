@@ -4,7 +4,7 @@ export const effectiveUsageDate = {
   $cond: [platformUsageExpression, '$usageOccurredAt', '$createdAt'],
 };
 
-export const attributedUsageMatch = { 'attribution.kind': { $ne: 'platform_operation' } };
+export const attributedUsageMatch = { 'attribution.kind': { $ne: 'platform_operation' as const } };
 
 export function usageTimeMatch(from?: Date, to?: Date): Record<string, unknown> {
   const bounds = { ...(from ? { $gte: from } : {}), ...(to ? { $lt: to } : {}) };

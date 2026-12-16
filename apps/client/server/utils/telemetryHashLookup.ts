@@ -48,10 +48,7 @@ export function deriveTelemetrySalts(): { salt: string; dateKey: string }[] {
  */
 export async function getUserOrgId(userId: string): Promise<string> {
   const user = await User.findById(userId).select('organizationId').lean();
-  return (
-    (user as Record<string, unknown> & { organizationId?: { toString(): string } })?.organizationId?.toString() ??
-    'default'
-  );
+  return user?.organizationId?.toString() ?? 'default';
 }
 
 /**

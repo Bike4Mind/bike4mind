@@ -12,16 +12,24 @@ vi.mock('../../../host/hostChat', () => ({
 const running = vi.hoisted(() => ({ inFlight: false }));
 vi.mock('../../../host/sessionCapabilities', () => ({ useHostSessionCapabilities: () => ({ attachments: false }) }));
 vi.mock('../../../host/sessionHost', () => ({ useSessionHost: () => 'local' }));
+vi.mock('../../../host/hostRegistry', () => ({ useHostEntries: () => [], servingHostIds: () => ['local'] }));
+const useSkillsMock = vi.hoisted(() => vi.fn());
+vi.mock('../../useSkills', () => ({
+  useSkills: useSkillsMock,
+  skillsSourceFor: () => ({ kind: 'local' }),
+}));
 vi.mock('../../MessageThread', () => ({ MessageThread: () => <div data-testid="fake-thread" /> }));
 vi.mock('../../orchestrator/AgentPeekDrawer', () => ({
   ReplyBox: ({
     actionButton,
     stopTurn,
+    skills,
   }: {
     actionButton: React.ReactNode;
     stopTurn: { streaming: boolean; stop(): void };
+    skills?: unknown;
   }) => (
-    <div data-testid="fake-reply">
+    <div data-testid="fake-reply" data-has-skills={String(!!skills)}>
       {actionButton}
       <button data-testid="fake-esc" data-streaming={String(stopTurn.streaming)} onClick={stopTurn.stop} />
     </div>
@@ -53,6 +61,28 @@ afterEach(() => {
 });
 
 describe('DirectPanel', () => {
+  it('hands the reply box the session skills so the / picker opts in', async () => {
+    const controller = { skills: [], projectDirectory: null, untrustedProject: null, unavailable: false };
+    useSkillsMock.mockReturnValue(controller);
+    host = document.createElement('div');
+    document.body.appendChild(host);
+    root = createRoot(host);
+    await act(async () =>
+      root?.render(
+        <CssVarsProvider>
+          <DirectPanel
+            sessionId="s1"
+            onRunningChange={() => undefined}
+            onProductionChanged={() => undefined}
+            onClose={() => undefined}
+          />
+        </CssVarsProvider>
+      )
+    );
+    expect(useSkillsMock).toHaveBeenCalledWith({ sessionId: 's1' }, { kind: 'local' });
+    expect(document.querySelector('[data-testid="fake-reply"]')?.getAttribute('data-has-skills')).toBe('true');
+  });
+
   it('is wider than before, keeps the editor room, and shows the director icon', async () => {
     host = document.createElement('div');
     document.body.appendChild(host);

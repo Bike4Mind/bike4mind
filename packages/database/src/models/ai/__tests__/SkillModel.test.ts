@@ -33,10 +33,10 @@ describe('SkillRepository', () => {
         const created = await Skill.create(makeUserSkillInput({ argumentHint: '<previous>' }));
         const id = created._id.toString();
 
-        await skillRepository[method]({ id, description: 'Updated description' }, { new: true });
+        await skillRepository[method]({ id, description: 'Updated description' }, { returnDocument: 'after' });
         expect((await skillRepository.findById(id))?.argumentHint).toBe('<previous>');
 
-        await skillRepository[method]({ id, argumentHint: '' }, { new: true });
+        await skillRepository[method]({ id, argumentHint: '' }, { returnDocument: 'after' });
         expect((await skillRepository.findById(id))?.argumentHint).toBe('');
       }
     );

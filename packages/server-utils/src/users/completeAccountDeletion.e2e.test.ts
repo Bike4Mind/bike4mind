@@ -16,7 +16,7 @@ import {
   userApiKeyRepository,
 } from '@bike4mind/database';
 import { organizationRepository } from '@bike4mind/database/infra';
-import { InviteType, ApiKeyScope, CreditHolderType } from '@bike4mind/common';
+import { InviteType, ApiKeyScope, CreditHolderType, Permission } from '@bike4mind/common';
 import { SubscriptionOwnerType, SubscriptionSource } from '../lib/subscriptions/types';
 import { Subscription } from '../models/Subscription';
 import { organizationService, userApiKeyService, authSessionService } from '@bike4mind/services';
@@ -272,7 +272,7 @@ describe('account deletion purge claims with Mongo', () => {
       name: 'Shared',
       userId,
       personal: false,
-      users: [{ userId: new mongoose.Types.ObjectId().toString(), permissions: ['read'] }],
+      users: [{ userId: new mongoose.Types.ObjectId().toString(), permissions: [Permission.read] }],
     });
     await expect(complete(userId)).rejects.toThrow('still owns an organization with other members');
     expect(await Organization.exists({ _id: org.id })).not.toBeNull();
