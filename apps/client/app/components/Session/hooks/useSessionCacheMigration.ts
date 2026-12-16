@@ -82,6 +82,11 @@ export function useSessionCacheMigration(): UseSessionCacheMigrationReturn {
             }
           : tmpQuestsData;
         queryClient.setQueryData(['quests', 'session', realId], merged);
+        // The tmp copy of a finished quest comes from the quest read, which omits creditsUsed, and a
+        // finished quest gets no further frame, so the chip would wait for a reload. Refetch the list.
+        if (merged.pages.some(page => page.data.some(isSettledQuest))) {
+          void queryClient.invalidateQueries({ queryKey: ['quests', 'session', realId], exact: true });
+        }
         if (!options?.keepTmp) queryClient.removeQueries({ queryKey: ['quests', 'session', tmpId] });
       }
     },
