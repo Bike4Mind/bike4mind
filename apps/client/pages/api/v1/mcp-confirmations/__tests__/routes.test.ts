@@ -61,10 +61,10 @@ describe('/api/v1/mcp-confirmations/[id]', () => {
     }
   });
 
-  it('approve and deny are JWT-only with no scopes; poll and withdraw take a key with artifacts:publish', () => {
+  it('keeps approval and denial JWT-only and admits the candidate scopes for poll and withdrawal', () => {
     expect(contracts.map(c => [c.operationId, c.auth, c.scopes])).toEqual([
-      ['getMcpConfirmation', 'apiKeyOrJwt', ['artifacts:publish']],
-      ['withdrawMcpConfirmation', 'apiKeyOrJwt', ['artifacts:publish']],
+      ['getMcpConfirmation', 'apiKeyOrJwt', ['artifacts:publish', 'ai:chat', 'ai:generate']],
+      ['withdrawMcpConfirmation', 'apiKeyOrJwt', ['artifacts:publish', 'ai:chat', 'ai:generate']],
       ['approveMcpConfirmation', 'jwtOnly', undefined],
       ['denyMcpConfirmation', 'jwtOnly', undefined],
     ]);
@@ -86,14 +86,14 @@ describe('/api/v1/mcp-confirmations/[id]', () => {
     expect(svc.denyMcpConfirmation).toHaveBeenCalledWith(ID, 'user-1');
   });
 
-  it('a key polls and withdraws only by its own key id', async () => {
-    const apiKeyInfo = { keyId: 'key-1' };
+  it('passes the authenticated key and its scopes to poll and withdrawal', async () => {
+    const apiKeyInfo = { keyId: 'key-1', scopes: ['ai:chat'] };
 
     await call(index, 'GET', { apiKeyInfo });
     await call(index, 'DELETE', { apiKeyInfo });
 
-    expect(svc.loadMcpConfirmation).toHaveBeenCalledWith(ID, { credentialKeyId: 'key-1' });
-    expect(svc.withdrawMcpConfirmation).toHaveBeenCalledWith(ID, { credentialKeyId: 'key-1' });
+    expect(svc.loadMcpConfirmation).toHaveBeenCalledWith(ID, { apiKeyInfo });
+    expect(svc.withdrawMcpConfirmation).toHaveBeenCalledWith(ID, { apiKeyInfo });
   });
 
   it('a session polls and withdraws by its user', async () => {

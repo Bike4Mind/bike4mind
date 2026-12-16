@@ -3,6 +3,7 @@ import {
   type McpConfirmationResource,
   PENDING_ACTION_ALREADY_RESOLVED_ERROR_CODE,
   PENDING_ACTION_EXPIRED_ERROR_CODE,
+  startAgentExecutionContract,
 } from '@bike4mind/common';
 import { User, mcpConfirmationRepository, type McpConfirmation } from '@bike4mind/database';
 import { userApiKeyRepository } from '@bike4mind/database/auth';
@@ -13,6 +14,7 @@ import { apiKeyGrantsAdmin, withholdAdminRole } from '@bike4mind/server-utils/au
 import { assertAiAccessAllowed } from '@bike4mind/server-utils/auth/assertAiAccessAllowed';
 import { assertAccountStateUsable } from '@bike4mind/server-utils/auth/assertAccountStateUsable';
 import { resolveRoleAdminPermissions } from '@bike4mind/server-utils/auth/adminRoles';
+import { assertApiKeyScope, type ScopedRequest } from '@bike4mind/server-utils/middlewares/apiKeyScopeGate';
 import { resolveApiKeyAccessTier } from '@bike4mind/server-utils/utils/apiKeyAccessGate';
 import { narrowKeyToNonSpending } from '@bike4mind/server-utils/utils/apiKeyNonSpendingScopes';
 import { resolveUntrustedKeyLimits } from '@bike4mind/server-utils/utils/apiKeyTrust';
@@ -49,6 +51,8 @@ import { absoluteShareLinkUrl, createShareLink } from './shareLinks';
 export const CREDENTIAL_REVOKED_ERROR_CODE = 'credential_revoked';
 
 type Params = Record<string, unknown>;
+type McpConfirmationAccess =
+  { userId: string } | { apiKeyInfo: NonNullable<ScopedRequest['apiKeyInfo']> & { keyId: string } };
 
 /** The poll view of an action, shared by the key's poll and the owner's answer. */
 export function toMcpConfirmationResource(doc: McpConfirmation): McpConfirmationResource {
@@ -105,14 +109,18 @@ async function retireUnpublishedDraft(doc: McpConfirmation): Promise<boolean> {
  * `outcome_unknown` and is not refunded, since its replay may have published. Anyone else's action is a
  * 404, exactly like a missing one.
  */
-export async function loadMcpConfirmation(
-  id: string,
-  access: { userId: string } | { credentialKeyId: string }
-): Promise<McpConfirmation> {
+export async function loadMcpConfirmation(id: string, access: McpConfirmationAccess): Promise<McpConfirmation> {
   const doc = await mcpConfirmationRepository.findById(id);
   const visible =
-    doc && ('userId' in access ? doc.userId === access.userId : doc.credentialKeyId === access.credentialKeyId);
+    doc && ('userId' in access ? doc.userId === access.userId : doc.credentialKeyId === access.apiKeyInfo.keyId);
   if (!doc || !visible) throw new NotFoundError('Confirmation not found');
+  if ('apiKeyInfo' in access) {
+    const scopes =
+      doc.operation === 'startAgentExecution'
+        ? [...startAgentExecutionContract.scopes]
+        : [ApiKeyScope.ARTIFACTS_PUBLISH];
+    assertApiKeyScope(access, scopes, `This confirmation requires ${scopes.join(' or ')}.`);
+  }
   if (doc.status === 'pending' && doc.expiresAt <= new Date()) {
     const expired = await mcpConfirmationRepository.expireIfDue(id);
     if (expired) await refundAllowance(expired);
@@ -139,12 +147,12 @@ function notAnswerable(doc: McpConfirmation): never {
 }
 
 /** Withdraws a pending action: by the key that asked for it, or by its owner. */
-export async function withdrawMcpConfirmation(
-  id: string,
-  by: { userId: string } | { credentialKeyId: string }
-): Promise<McpConfirmation> {
+export async function withdrawMcpConfirmation(id: string, by: McpConfirmationAccess): Promise<McpConfirmation> {
   const doc = await loadMcpConfirmation(id, by);
-  const withdrawn = await mcpConfirmationRepository.withdraw(id, by);
+  const withdrawn = await mcpConfirmationRepository.withdraw(
+    id,
+    'apiKeyInfo' in by ? { credentialKeyId: by.apiKeyInfo.keyId } : by
+  );
   if (!withdrawn) notAnswerable((await mcpConfirmationRepository.findById(id)) ?? doc);
   await refundAllowance(withdrawn);
   return withdrawn;
@@ -161,7 +169,7 @@ export async function denyMcpConfirmation(id: string, approverId: string): Promi
 /** The scopes the key must still hold one of for its action to replay: those its original route required. */
 const requiredScopes = (doc: McpConfirmation): readonly string[] => {
   if (doc.operation === 'deleteSession') return [ApiKeyScope.WRITE_NOTEBOOKS];
-  if (doc.operation === 'startAgentExecution') return [ApiKeyScope.AI_CHAT, ApiKeyScope.AI_GENERATE];
+  if (doc.operation === 'startAgentExecution') return startAgentExecutionContract.scopes;
   return [ApiKeyScope.ARTIFACTS_PUBLISH];
 };
 
@@ -241,6 +249,7 @@ async function replay(doc: McpConfirmation, logger: Logger): Promise<Record<stri
   }
   if (doc.operation === 'startAgentExecution') {
     assertAiAccessAllowed(user);
+    await assertOutboundActionAllowed(user);
     const { replayAgentRunConfirmation } = await import('./agentRunConfirmation');
     return replayAgentRunConfirmation(String(user.id), (doc.frozen as { params?: unknown }).params, apiKeyInfo, logger);
   }

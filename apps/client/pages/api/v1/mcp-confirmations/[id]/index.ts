@@ -1,5 +1,5 @@
 /**
- * GET    /api/v1/mcp-confirmations/{id} - poll a publish action waiting for its owner.
+ * GET    /api/v1/mcp-confirmations/{id} - poll an action waiting for its owner.
  * DELETE /api/v1/mcp-confirmations/{id} - withdraw it before anyone answers.
  *
  * An API key sees only the actions it asked for; a signed-in session sees all of its user's.
@@ -16,7 +16,7 @@ import {
 } from '@server/services/publish/executeMcpConfirmation';
 
 function access(req: Express.Request) {
-  return req.apiKeyInfo ? { credentialKeyId: req.apiKeyInfo.keyId } : { userId: String(req.user.id) };
+  return req.apiKeyInfo ? { apiKeyInfo: req.apiKeyInfo } : { userId: String(req.user.id) };
 }
 
 const getRoute = nextRouteForContract(getMcpConfirmationContract, {
