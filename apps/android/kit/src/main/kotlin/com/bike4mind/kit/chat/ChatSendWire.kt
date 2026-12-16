@@ -12,8 +12,10 @@ import io.ktor.client.request.setBody
 import io.ktor.client.statement.bodyAsChannel
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
+import io.ktor.http.content.OutgoingContent
 import io.ktor.http.contentType
 import io.ktor.http.isSuccess
+import io.ktor.utils.io.ByteReadChannel
 import io.ktor.utils.io.readUTF8Line
 import java.time.Instant
 import java.time.ZoneOffset
@@ -112,10 +114,19 @@ class ChatSendWire(
                 },
             )
         }
+        val json = B4MClientJson.encodeToString(JsonObject.serializer(), body).toByteArray()
         return http.preparePost(environment.baseUrl + "/api/v1/turns") {
-            contentType(ContentType.Application.Json)
             accept(ContentType.Text.EventStream)
-            setBody(B4MClientJson.encodeToString(JsonObject.serializer(), body))
+            // A one-shot body: OkHttp replays a plain String body when a reused connection drops, and a turn must not
+            // be posted twice. Each write makes a fresh channel, so the transport's 401 retry can still resend it.
+            setBody(
+                object : OutgoingContent.ReadChannelContent() {
+                    override val contentType = ContentType.Application.Json
+                    override val contentLength = json.size.toLong()
+
+                    override fun readFrom(): ByteReadChannel = ByteReadChannel(json)
+                },
+            )
         }.execute { response ->
             if (!response.status.isSuccess()) throw ApiException(response.status.value)
             val channel = response.bodyAsChannel()
