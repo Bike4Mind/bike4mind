@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest';
 import {
   ACCESS_REVIEW_COUNT_LABELS,
   ACCESS_REVIEW_GRACE_DAYS,
-  ACCESS_REVIEW_RUNBOOK,
   accessReviewOverdueSince,
   isAccessReviewOverdue,
   isDormant,
@@ -101,7 +100,7 @@ describe('formatAccessReviewMarkdown', () => {
     expect(markdown).toContain('## Active support access (0)\n\nNone.');
     expect(markdown).toContain('## Active impersonation sessions (0)\n\nNone.');
     expect(markdown).toContain('## Revocations');
-    expect(markdown).toContain(`Runbook: ${ACCESS_REVIEW_RUNBOOK}`);
+    expect(markdown).toContain('Runbook: quarterly access review runbook (internal docs)');
   });
 
   it('lists admins, keys and delegations, escaping cells and dashing blanks', () => {
@@ -312,7 +311,7 @@ describe('formatAccessReviewSlackMessage', () => {
     expect(message).toContain('- Full admin accounts: 2');
     expect(message).toContain('- Active API keys: 5');
     expect(message.split('\n')).toHaveLength(Object.keys(ACCESS_REVIEW_COUNT_LABELS).length + 3);
-    expect(message).toContain(`Runbook: ${ACCESS_REVIEW_RUNBOOK}`);
+    expect(message).toContain('Runbook: quarterly access review runbook (internal docs)');
   });
 });
 
