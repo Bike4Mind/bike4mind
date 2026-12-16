@@ -620,6 +620,19 @@ describe('SessionStore.putWebParts', () => {
     expect(session.updatedAt).toBe(at);
   });
 
+  it('keeps an item a live write added while the resolve ran', async () => {
+    const store = await storeWithReply();
+    const later = { key: 'b.png', kind: 'image' as const, mimeType: 'image/png' };
+    const stored = (await store.get('bw-nb1'))!.messages.find(message => message.id === 'bw-q1-r')!;
+    await store.putLinkedMessage('bw-nb1', { ...stored, web: { questId: 'q1', media: [...media, later] } });
+    const local = { ...media[0], mediaUrl: 'b4m-media://media/bw-nb1/x.png' };
+    expect(await store.putWebParts('bw-nb1', 'bw-q1-r', { questId: 'q1', media: [local] })).not.toBeNull();
+    expect((await store.get('bw-nb1'))!.messages.find(message => message.id === 'bw-q1-r')?.web).toEqual({
+      questId: 'q1',
+      media: [local, later],
+    });
+  });
+
   it('refuses parts of another quest, a message with no web parts and an unknown chat', async () => {
     const store = await storeWithReply();
     expect(await store.putWebParts('bw-nb1', 'bw-q1-r', { questId: 'q2', media })).toBeNull();
