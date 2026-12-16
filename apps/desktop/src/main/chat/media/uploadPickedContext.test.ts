@@ -38,6 +38,13 @@ describe('sniffContextMime', () => {
     expect(sniffContextMime(Buffer.from('MZ\0\0'), 'a.exe')).toBeNull();
     expect(sniffContextMime(Buffer.from('a\0b'), 'a.txt')).toBeNull();
   });
+
+  it('reads only video brands of the ftyp box as video', () => {
+    expect(sniffContextMime(Buffer.from('\0\0\0\x14ftypqt  '), 'a.mov')).toBe('video/quicktime');
+    for (const brand of ['heic', 'avif', 'mif1', 'M4A ']) {
+      expect(sniffContextMime(Buffer.from(`\0\0\0\x18ftyp${brand}`), 'IMG_0001.HEIC')).toBeNull();
+    }
+  });
 });
 
 describe('addContextPaths', () => {

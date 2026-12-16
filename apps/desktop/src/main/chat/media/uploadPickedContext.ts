@@ -14,13 +14,18 @@ const TEXT_TYPES: Record<string, string> = {
   '.csv': 'text/csv',
   '.json': 'application/json',
 };
+// ISO-BMFF major brands that are video. HEIC, AVIF and M4A share the `ftyp` box but are not.
+const VIDEO_BRANDS = new Set(['isom', 'iso2', 'iso4', 'iso5', 'iso6', 'mp41', 'mp42', 'avc1', 'M4V ', 'qt  ']);
 
 /** The type a file's own bytes show (images, PDF, MP4/MOV, WebM, plain text); null for anything else. */
 export function sniffContextMime(bytes: Buffer, name: string): string | null {
   const image = sniffImageMime(bytes);
   if (image) return image;
   if (bytes.subarray(0, 4).toString() === '%PDF') return 'application/pdf';
-  if (bytes.subarray(4, 8).toString() === 'ftyp') return extname(name).toLowerCase() === '.mov' ? 'video/quicktime' : 'video/mp4';
+  if (bytes.subarray(4, 8).toString() === 'ftyp') {
+    if (!VIDEO_BRANDS.has(bytes.subarray(8, 12).toString('latin1'))) return null;
+    return extname(name).toLowerCase() === '.mov' ? 'video/quicktime' : 'video/mp4';
+  }
   if (bytes[0] === 0x1a && bytes[1] === 0x45 && bytes[2] === 0xdf && bytes[3] === 0xa3) return 'video/webm';
   const text = TEXT_TYPES[extname(name).toLowerCase()];
   if (text && !bytes.subarray(0, 4096).includes(0)) return text;
