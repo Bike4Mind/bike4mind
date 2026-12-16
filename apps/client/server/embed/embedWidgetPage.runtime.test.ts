@@ -367,6 +367,8 @@ describe('embed widget runtime - signed-in session from the host page', () => {
     await vi.waitFor(() => expect(chatTokens(fetchMock)).toHaveLength(1));
     await vi.advanceTimersByTimeAsync(10_000);
     await vi.waitFor(() => expect(gateText()).toBe('Your session ended. Sign in again to keep chatting.'));
+    // The reader's conversation is taken off the screen (shared computers); only the gate is left.
+    expect(document.getElementById('b4m-transcript')!.children).toHaveLength(1);
     expect(inputDisabled()).toBe(true);
     expect(mints(fetchMock)).toBe(0);
   });
@@ -526,5 +528,21 @@ describe('embed widget runtime - signed-in session from the host page', () => {
     await idle();
     expect(lastBubble()).toBe('This chat is not available here.');
     expect(gateText()).toBeUndefined();
+  });
+
+  it.each([
+    ['a signed-in reader', true, 'You are out of Bike4Mind credits. Add credits in Bike4Mind to keep chatting.'],
+    ['a guest', false, 'The assistant is temporarily unavailable.'],
+  ])('on insufficient_credits, tells %s the right thing', async (_label, signedIn, text) => {
+    setup(() => ({
+      ok: false,
+      status: 422,
+      headers: { get: () => 'application/json' },
+      json: async () => ({ error: 'insufficient_credits' }),
+    }));
+    if (signedIn) session('host-tok');
+    type('q');
+    await idle();
+    expect(lastBubble()).toBe(text);
   });
 });

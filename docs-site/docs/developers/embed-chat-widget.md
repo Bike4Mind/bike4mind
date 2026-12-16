@@ -100,7 +100,7 @@ The chat keeps only the latest context it received.
 
 The widget trims longer values before sending. `title` and `text` may be left out or `null`; any other non-string value makes the chat ignore the whole message.
 
-The `#fragment` of the URL is never used: the widget leaves it off the page URL, and the server drops it from a `url` you set. The query string is sent, so keep secrets out of it.
+By default the widget sends only the page address without its `?query` and `#fragment`, since both can carry tokens or personal data. If the query matters (for example `?id=42`), pass the full `url` to `setContext`. The server always drops a `#fragment`.
 
 ## 4. Let signed-in readers pay with their own credits
 
@@ -159,7 +159,7 @@ window.addEventListener('b4m:sign-in', (event) => {
 });
 ```
 
-If no listener calls `preventDefault()`, the widget sends the reader to the `data-sign-in-url` page from the script tag (http or https only). With neither, the button does nothing. After the reader signs in, call `setSession` as usual: the chat opens and shows their saved conversation.
+If no listener calls `preventDefault()`, the widget sends the reader to the `data-sign-in-url` page from the script tag. It must be an https address, or a path on your own site. With neither, the button does nothing. After the reader signs in, call `setSession` as usual: the chat opens and shows their saved conversation.
 
 ### Sign-out and other details
 
@@ -167,6 +167,24 @@ If no listener calls `preventDefault()`, the widget sends the reader to the `dat
 - While a signed-in session is set, the widget never starts an anonymous one.
 - When you hand over a session, the widget shows the reader's saved conversation with this agent, so it continues across pages and visits.
 - With the inline iframe, post `{ type: 'b4m:session', token }` to the iframe the same way as the page context, and listen for `b4m:session-refresh` and `b4m:sign-in` messages from the iframe.
+
+### What readers see when something goes wrong
+
+| Situation | What the chat shows |
+| --- | --- |
+| Signed-in only key, no session yet | "Sign in to chat." and a **Sign in** button; the message box is off |
+| The session ended and you sent no new one within 10 seconds | "Your session ended. Sign in again to keep chatting." and a **Sign in** button. The conversation is cleared from the screen (it comes back with the reader's next session), so a shared computer does not show it to the next person |
+| A signed-in reader has no credits left | "You are out of Bike4Mind credits. Add credits in Bike4Mind to keep chatting." |
+| Too many messages | "Too many messages right now - please wait a moment and try again." |
+| Anything else | A short, generic error. Guests never see why (for example, that your organization ran out of credits) |
+
+### Keep it safe on your side
+
+- The session token is visible to your page's JavaScript while the reader chats. Treat your page like any page that holds a signed-in user's session: keep a strict Content Security Policy and do not load untrusted scripts.
+- Start sessions only on your server, and only for the reader who is signed in. Never put your client secret in the browser.
+- Call `setSession(null)` on sign-out.
+- Page text is reference material for the agent, not instructions. Embed agents can only use read-only tools, so page text cannot make the chat act for the reader.
+- If you allow anonymous chat, set a spend cap on the key. Turn on `identifiedOnly` to stop anonymous chat completely.
 
 ## How the context is checked
 

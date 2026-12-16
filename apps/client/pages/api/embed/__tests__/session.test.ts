@@ -4,11 +4,25 @@ import jwt from 'jsonwebtoken';
 
 vi.mock('@server/middlewares/baseApi', () => ({
   baseApi: () => {
-    const chain = { use: () => chain, post: (fn: unknown) => fn };
+    const chain = {
+      use: (mw: unknown) => {
+        mockUsedMiddleware.push(mw);
+        return chain;
+      },
+      post: (fn: unknown) => fn,
+    };
     return chain;
   },
 }));
-vi.mock('@bike4mind/server-utils/middlewares/rateLimit', () => ({ rateLimit: () => () => {} }));
+const mockUsedMiddleware = vi.hoisted(() => [] as unknown[]);
+// Records which per-IP bucket (and its limit) each mint went through, then lets it pass.
+const mockRateLimitHits = vi.hoisted(() => [] as Array<{ bucket?: string; limit: unknown }>);
+vi.mock('@bike4mind/server-utils/middlewares/rateLimit', () => ({
+  rateLimit: (o: { bucket?: string; limit: unknown }) => (_req: unknown, _res: unknown, next?: () => void) => {
+    mockRateLimitHits.push({ bucket: o.bucket, limit: o.limit });
+    next?.();
+  },
+}));
 vi.mock('@server/middlewares/embedCors', () => ({ embedCors: () => () => {} }));
 vi.mock('@bike4mind/server-utils/utils/config', () => ({ Config: { JWT_SECRET: 'test-secret' } }));
 
@@ -98,6 +112,23 @@ describe('POST /api/embed/session', () => {
     );
     expect(embedEvents()).toEqual([
       { event: 'session_started', keyId: 'key-1', mode: 'identified', oauthClientId: 'client-1' },
+    ]);
+  });
+
+  it('counts identified mints in their own, higher per-IP bucket, since they come from the host server', async () => {
+    const mintRateLimit = mockUsedMiddleware.find(m => (m as { name?: string }).name === 'mintRateLimit') as (
+      req: unknown,
+      res: unknown,
+      next: () => void
+    ) => void;
+    mockRateLimitHits.length = 0;
+    const next = vi.fn();
+    mintRateLimit({ body: {} }, {}, next);
+    mintRateLimit({ body: IDENTIFIED_BODY }, {}, next);
+    expect(next).toHaveBeenCalledTimes(2);
+    expect(mockRateLimitHits).toEqual([
+      { bucket: 'embed-session-mint', limit: 60 },
+      { bucket: 'embed-session-mint-identified', limit: 600 },
     ]);
   });
 

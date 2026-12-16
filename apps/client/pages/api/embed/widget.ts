@@ -62,12 +62,13 @@ const WIDGET_JS = String.raw`(function () {
   var position = script.getAttribute('data-position') === 'bottom-left' ? 'left' : 'right';
   var signInUrl = httpUrl(script.getAttribute('data-sign-in-url'));
 
-  // http(s) only, so a data-sign-in-url can never become a javascript: navigation.
+  // https, or the host page's own origin (a relative path on an http dev page), so a
+  // data-sign-in-url can never become a javascript: navigation or a downgrade to plain http.
   function httpUrl(raw) {
     if (!raw) return null;
     try {
       var u = new URL(raw, location.href);
-      return u.protocol === 'https:' || u.protocol === 'http:' ? u.href : null;
+      return u.protocol === 'https:' || (u.protocol === 'http:' && u.origin === location.origin) ? u.href : null;
     } catch (e) {
       return null;
     }
@@ -137,8 +138,9 @@ const WIDGET_JS = String.raw`(function () {
   function buildContext() {
     var c = hostContext || readJsonLd() || {};
     return {
-      // The fragment never leaves the page: it can carry tokens (for example #access_token=).
-      url: cap(c.url, ${EMBED_PAGE_CONTEXT_URL_MAX}) || location.href.split('#')[0].slice(0, ${EMBED_PAGE_CONTEXT_URL_MAX}),
+      // Neither the query nor the fragment leaves the page by default: both can carry tokens or
+      // personal data (?token=, #access_token=). A host that wants them passes url to setContext.
+      url: cap(c.url, ${EMBED_PAGE_CONTEXT_URL_MAX}) || (location.origin + location.pathname).slice(0, ${EMBED_PAGE_CONTEXT_URL_MAX}),
       title: cap(c.title, ${EMBED_PAGE_CONTEXT_TITLE_MAX}) || cap(document.title, ${EMBED_PAGE_CONTEXT_TITLE_MAX}),
       text: cap(c.text, ${EMBED_PAGE_CONTEXT_MAX_CHARS})
     };

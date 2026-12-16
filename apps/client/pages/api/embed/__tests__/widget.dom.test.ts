@@ -213,14 +213,14 @@ describe('embed loader (executed in jsdom) - page context', () => {
     expect(spy.mock.calls[2][0].context).toEqual({ url: location.href, title: 'Auto', text: 'Auto body' });
   });
 
-  it('never sends the URL fragment', () => {
-    location.hash = 'access_token=secret';
+  it('never sends the query string or the URL fragment by default', () => {
+    history.replaceState(null, '', location.pathname + '?token=q-secret#access_token=h-secret');
     try {
       const spy = openAndLoad();
-      expect(spy.mock.calls[0][0].context.url).toBe(location.href.split('#')[0]);
-      expect(spy.mock.calls[0][0].context.url).not.toContain('secret');
+      expect(spy.mock.calls[0][0].context.url).toBe(location.origin + location.pathname);
+      expect(spy.mock.calls[0][0].context.url).not.toMatch(/secret/);
     } finally {
-      history.replaceState(null, '', location.pathname + location.search);
+      history.replaceState(null, '', location.pathname);
     }
   });
 
@@ -326,7 +326,10 @@ describe('embed loader (executed in jsdom) - page context', () => {
     const originalLocation = window.location;
     const assign = vi.fn();
     // jsdom's location.assign is non-configurable, so spyOn cannot wrap it (same as ClientOutdatedBanner.test.tsx).
-    Object.defineProperty(window, 'location', { configurable: true, value: { href: originalLocation.href, assign } });
+    Object.defineProperty(window, 'location', {
+      configurable: true,
+      value: { href: originalLocation.href, origin: originalLocation.origin, assign },
+    });
     try {
       let fromFrame = remountWithSignInUrl('/login?next=chat');
       const handled = (e: Event) => e.preventDefault();
@@ -338,7 +341,12 @@ describe('embed loader (executed in jsdom) - page context', () => {
       fromFrame({ type: 'b4m:sign-in' });
       expect(assign).toHaveBeenCalledWith(new URL('/login?next=chat', originalLocation.href).href);
 
-      for (const bad of ['javascript:alert(1)', 'data:text/html,hi', 'ftp://news.example.com/login']) {
+      for (const bad of [
+        'javascript:alert(1)',
+        'data:text/html,hi',
+        'ftp://news.example.com/login',
+        'http://other.example/login',
+      ]) {
         assign.mockClear();
         fromFrame = remountWithSignInUrl(bad);
         fromFrame({ type: 'b4m:sign-in' });

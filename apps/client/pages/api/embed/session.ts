@@ -38,14 +38,38 @@ import { UserApiKeyAuditLog } from '@bike4mind/database/auth';
 
 /** Per-IP flood backstop on this unauth mint surface. */
 const MINT_RATE_LIMIT = 60;
+/**
+ * Identified mints come from the host's own servers, so one IP carries every signed-in reader of
+ * that site (one mint per reader every few minutes while they chat). Its own, higher per-IP bucket;
+ * the per-client budget below is the real cap, checked once the client is authenticated.
+ */
+const IDENTIFIED_MINT_RATE_LIMIT_PER_IP = 600;
 const RATE_WINDOW_MS = 60_000;
 /** Per-client identified-mint budget; same ceiling as the AI-token exchange. */
 const PER_CLIENT_IDENTIFIED_RATE_LIMIT = 300;
 
+const anonymousMintLimit = rateLimit({
+  limit: MINT_RATE_LIMIT,
+  windowMs: RATE_WINDOW_MS,
+  bucket: 'embed-session-mint',
+});
+const identifiedMintLimit = rateLimit({
+  limit: IDENTIFIED_MINT_RATE_LIMIT_PER_IP,
+  windowMs: RATE_WINDOW_MS,
+  bucket: 'embed-session-mint-identified',
+});
+
+/** Same test as the handler's `wantsIdentified`: an id_token in the body selects identified mode. */
+function isIdentifiedMintBody(body: unknown): boolean {
+  return !!body && typeof body === 'object' && 'id_token' in body;
+}
+
 const handler = baseApi({ auth: false })
   .use(embedCors())
   .use(checkBlockedIP({ surface: 'app', writesOnly: true }))
-  .use(rateLimit({ limit: MINT_RATE_LIMIT, windowMs: RATE_WINDOW_MS, bucket: 'embed-session-mint' }))
+  .use(function mintRateLimit(req, res, next) {
+    return (isIdentifiedMintBody(req.body) ? identifiedMintLimit : anonymousMintLimit)(req, res, next);
+  })
   .post(async (req, res) => {
     const headers = flattenHeaders(req.headers);
 
@@ -72,7 +96,7 @@ const handler = baseApi({ auth: false })
     // Only the presence of id_token selects identified mode; a partial identified body
     // is a client error, never a silent fallback to an anonymous (org-billed) session.
     const body: unknown = req.body;
-    const wantsIdentified = !!body && typeof body === 'object' && 'id_token' in body;
+    const wantsIdentified = isIdentifiedMintBody(body);
     let endUserId: string | undefined;
     let oauthClientId: string | undefined;
     if (!wantsIdentified && info.identifiedOnly) {

@@ -380,6 +380,11 @@ export const EMBED_WIDGET_JS = `(function () {
             setSignInGate(true);
             return;
           }
+          // Only a signed-in reader pays from their own balance; a guest never learns the owner ran out.
+          if (b && b.error === 'insufficient_credits' && hostOrigin) {
+            addBubble('b4m-msg-error', 'You are out of Bike4Mind credits. Add credits in Bike4Mind to keep chatting.');
+            return;
+          }
           addBubble('b4m-msg-error', errorTextFor(res.status));
         });
       }
@@ -392,6 +397,14 @@ export const EMBED_WIDGET_JS = `(function () {
     }).catch(function (err) {
       var code = err && err.code;
       if (code === 'sign_in_required' || code === 'session_expired') {
+        if (code === 'session_expired') {
+          // The host did not renew: maybe the reader signed out on a shared computer. Take their
+          // conversation off the screen; it comes back from saved history with their next session.
+          history.length = 0;
+          transcriptEl.textContent = '';
+          gateNote = null;
+          historyLoaded = false;
+        }
         setSignInGate(true, code === 'session_expired' ? 'Your session ended. Sign in again to keep chatting.' : null);
         return;
       }
