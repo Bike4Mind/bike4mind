@@ -10,6 +10,12 @@ export interface ShareAcceptScreen {
   body: string;
 }
 
+export const USED_UP_SCREEN: ShareAcceptScreen = {
+  kind: 'used',
+  title: 'This invite has been used up',
+  body: 'Ask the person who shared it for a new link.',
+};
+
 // Keyed on the messages sharingService.acceptInvite throws (b4m-core/services/src/sharingService/accept.ts);
 // any other failure keeps the hook's toast and the page's go-home behaviour.
 export function describeAcceptFailure(error: unknown): ShareAcceptScreen | null {
@@ -66,11 +72,7 @@ export function describeAcceptFailure(error: unknown): ShareAcceptScreen | null 
     return { kind: 'member', title: "You're already a member", body: 'You already belong to this organization.' };
   }
   if (message === 'Invite has no remaining users') {
-    return {
-      kind: 'used',
-      title: 'This invite has been used up',
-      body: 'Ask the person who shared it for a new link.',
-    };
+    return USED_UP_SCREEN;
   }
   return null;
 }

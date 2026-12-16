@@ -3,6 +3,7 @@ import { fetchInvite } from '@client/app/utils/invitesAPICalls';
 import {
   describeAcceptFailure,
   acceptOutcomeScreen,
+  USED_UP_SCREEN,
   type ShareAcceptScreen,
 } from '@client/app/utils/shareAcceptErrors';
 import LinkRoundedIcon from '@mui/icons-material/LinkRounded';
@@ -122,7 +123,12 @@ const SharePage = () => {
       const isPastExpiry = (inv: { expiresAt?: Date | string | null }) =>
         !!inv.expiresAt && new Date(inv.expiresAt).getTime() <= Date.now();
       const items = results.flatMap((r, i) =>
-        r.status === 'fulfilled' && r.value && r.value !== 'expired' && r.value !== 'revoked' && !isPastExpiry(r.value)
+        r.status === 'fulfilled' &&
+        r.value &&
+        r.value !== 'expired' &&
+        r.value !== 'revoked' &&
+        r.value !== 'used' &&
+        !isPastExpiry(r.value)
           ? [{ id: inviteIds[i], invite: r.value }]
           : []
       );
@@ -131,15 +137,17 @@ const SharePage = () => {
           r.status === 'fulfilled' &&
           r.value &&
           r.value !== 'revoked' &&
+          r.value !== 'used' &&
           (r.value === 'expired' || isPastExpiry(r.value))
       );
       const revoked = results.some(r => r.status === 'fulfilled' && r.value === 'revoked');
+      const used = results.some(r => r.status === 'fulfilled' && r.value === 'used');
       const failed = results.find((r): r is PromiseRejectedResult => r.status === 'rejected');
-      if (!items.length && !expired && !revoked && failed) {
+      if (!items.length && !expired && !revoked && !used && failed) {
         console.error('Failed to load invite', failed.reason);
         throw failed.reason;
       }
-      return { items, expired, revoked };
+      return { items, expired, revoked, used };
     },
     enabled: inviteIds.length > 0,
   });
@@ -255,6 +263,19 @@ const SharePage = () => {
         actionTestId="share-error-retry-btn"
         actionLabel="Retry"
         onAction={() => query.refetch()}
+        onClose={goHome}
+      />
+    );
+  }
+  if (invites.length === 0 && query.data?.used && !query.data.expired && !query.data.revoked) {
+    return (
+      <StatusModal
+        testId="share-accept-used-modal"
+        title={USED_UP_SCREEN.title}
+        body={USED_UP_SCREEN.body}
+        actionTestId="share-accept-used-btn"
+        actionLabel="Go home"
+        onAction={goHome}
         onClose={goHome}
       />
     );

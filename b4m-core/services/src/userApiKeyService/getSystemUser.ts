@@ -81,7 +81,7 @@ export const getOrCreatePlatformLakesSystemUser = async (
     throw new PlatformLakesPrincipalMissingError();
   }
 
-  return db.users.findOrCreateByEmail(PLATFORM_LAKES_SYSTEM_USER_EMAIL, {
+  const created = await db.users.findOrCreateByEmail(PLATFORM_LAKES_SYSTEM_USER_EMAIL, {
     _id: PLATFORM_LAKES_SYSTEM_USER_ID,
     name: 'Platform Lakes System',
     username: 'platform-lakes-system',
@@ -89,4 +89,10 @@ export const getOrCreatePlatformLakesSystemUser = async (
     isAdmin: false,
     email: PLATFORM_LAKES_SYSTEM_USER_EMAIL,
   } as Partial<IUserDocument>);
+  // The upsert matches on email: a pre-existing account under that address would come back with another id.
+  if (String(created.id) !== PLATFORM_LAKES_SYSTEM_USER_ID) {
+    logger?.error('The platform lakes system email is held by an account with a different id');
+    throw new Error('The platform lakes system user did not resolve to its fixed id');
+  }
+  return created;
 };

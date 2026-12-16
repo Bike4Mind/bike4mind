@@ -110,11 +110,11 @@ export async function isDisabledSpaceInviteKey(key: string): Promise<boolean> {
   return invite?.type === InviteType.Space;
 }
 
-export type InviteViewAccess = 'allowed' | 'expired' | 'revoked' | 'denied';
+export type InviteViewAccess = 'allowed' | 'expired' | 'revoked' | 'exhausted' | 'denied';
 
 /**
  * 'allowed' | 'expired' (caller could view it but it lapsed) | 'revoked' (a share link its sharer
- * revoked) | 'denied'. Share-authorized callers still see expired invites.
+ * revoked) | 'exhausted' (a share link with no uses left) | 'denied'. Share-authorized callers still see expired invites.
  */
 export async function canViewInvite(user: IUserDocument, invite: IInviteDocument): Promise<InviteViewAccess> {
   // Space routes sit behind EnableSpaces, so this read path must not reveal a Space invite with it off.
@@ -128,12 +128,12 @@ export async function canViewInvite(user: IUserDocument, invite: IInviteDocument
   // A link invite names nobody, so the recipient arm can never match and the share arm never will
   // either - the person following the link is the one being granted access, not someone who
   // already holds it. Gating it out would 404 the /share/$id landing page and leave acceptInvite's
-  // link path unreachable. Redeemability is the gate here: exhaustion denies, expiry yields 'expired'.
+  // link path unreachable. Redeemability is the gate here: exhaustion yields 'exhausted', expiry yields 'expired'.
   if (isLinkOnlyInvite(invite)) {
     // Ahead of the exhaustion check: revoking also zeroes `remaining`, and the holder of the link
     // should be told it was revoked rather than shown a generic not-found.
     if (invite.revokedAt) return 'revoked';
-    if (invite.remaining <= 0) return 'denied';
+    if (invite.remaining <= 0) return invite.isLinkOnly === true ? 'exhausted' : 'denied';
     return expired ? 'expired' : 'allowed';
   }
 

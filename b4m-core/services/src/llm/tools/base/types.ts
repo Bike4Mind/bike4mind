@@ -374,6 +374,12 @@ export interface ToolContext {
    */
   sessionIncludeLibraryFiles?: boolean;
   /**
+   * Per-session overrides of the knowledge-base tools' per-completion call caps (the session's
+   * `kbMaxSearches` / `kbMaxRetrieves`). Unset or out of bounds falls back to the tool default.
+   */
+  sessionKbMaxSearches?: number;
+  sessionKbMaxRetrieves?: number;
+  /**
    * Every file the user attached to this turn or session (session knowledge, session files,
    * message files), inlined or not. With the library off it is the only way a non-lake file is
    * still retrievable by id - see knowledgeBaseRetrieve.

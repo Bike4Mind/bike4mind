@@ -257,7 +257,7 @@ describe('resolveLakeManageRung', () => {
   // The two functions must agree in BOTH directions, or a new rung added to canManageLake without
   // one here would silently record every write under an older rung.
   it('agrees with canManageLake on every actor/grant combination', () => {
-    const lakes = [lake('creator'), lake('creator', 'org-1'), lake('')];
+    const lakes = [lake('creator'), lake('creator', 'org-1'), lake(''), platformLake()];
     const actors: ManageActor[] = [
       actor({ userId: 'creator' }),
       actor({ userId: 'stranger' }),
@@ -265,6 +265,7 @@ describe('resolveLakeManageRung', () => {
       actor({ userId: '' }),
       actor({ userId: 'orgAdmin', administeredOrgIds: ['org-1'] }),
       actor({ userId: 'orgAdmin', administeredOrgIds: ['org-2'] }),
+      actor({ userId: PLATFORM_LAKES_SYSTEM_USER_ID }),
     ];
     const grantSets: LakeGrant[][] = [
       [],
@@ -273,6 +274,7 @@ describe('resolveLakeManageRung', () => {
       [grant('user', 'stranger', 'reader')],
       [grant('organization', 'org-2', 'owner')],
       [grant('organization', 'org-2', 'reader')],
+      [grant('user', PLATFORM_LAKES_SYSTEM_USER_ID, 'owner')],
     ];
 
     for (const l of lakes) {
@@ -350,6 +352,12 @@ describe('canShredLakeMemory', () => {
 });
 
 describe('platform-owned lakes', () => {
+  it('does not name a human owner grant as the owner rung, matching canManageLake', () => {
+    const grants = [grant('user', 'someone', 'owner')];
+    expect(canManageLake(platformLake(), actor({ userId: 'someone' }), grants)).toBe(false);
+    expect(resolveLakeManageRung(platformLake(), actor({ userId: 'someone' }), grants)).toBeNull();
+  });
+
   it('resolves the system principal only when it holds an owner grant', () => {
     const grants = [grant('user', PLATFORM_LAKES_SYSTEM_USER_ID, 'owner')];
     expect(resolveEffectiveOwnerIds(platformLake(), grants)).toEqual([PLATFORM_LAKES_SYSTEM_USER_ID]);

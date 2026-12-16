@@ -298,7 +298,11 @@ export function resolveLakeManageRung(
   // Split where isEffectiveOwner does not: an `owner` USER grant supersedes the creator, so the two
   // arms answer different questions after a transfer (who it was moved to vs. the original author
   // acting on a lake that has never been transferred).
-  if (grants.some(g => g.principalType === 'user' && g.principalId === actor.userId && g.role === 'owner')) {
+  // A person's owner grant never makes them the owner of a platform lake (see resolveEffectiveOwnerIds).
+  if (
+    lake.ownerKind !== 'platform' &&
+    grants.some(g => g.principalType === 'user' && g.principalId === actor.userId && g.role === 'owner')
+  ) {
     return 'grant-owner';
   }
   if (isEffectiveOwner(lake, actor, grants)) return 'creator';

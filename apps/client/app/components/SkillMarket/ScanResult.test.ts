@@ -51,6 +51,19 @@ describe('versionOutcome: approved version', () => {
   });
 });
 
+describe('versionOutcome: listing no longer open', () => {
+  it.each(['auto_approved', 'approved'] as const)('shows an %s version as was live', reviewStatus => {
+    const v = { scanStatus: 'passed', reviewStatus } as ISkillListingVersion;
+    expect(versionOutcome(v, 'public', undefined, false)).toMatchObject({ color: 'neutral', title: 'Was live' });
+    expect(versionOutcome(v, 'public', undefined, true).title).not.toBe('Was live');
+  });
+
+  it('leaves a rejected version alone', () => {
+    const v = { scanStatus: 'passed', reviewStatus: 'rejected' } as ISkillListingVersion;
+    expect(versionOutcome(v, 'public', undefined, false).title).toBe('Not approved');
+  });
+});
+
 describe('versionOutcome: held versions name their cause', () => {
   const held = (riskTier: 'review' | 'high', scanFindings: { severity: string; message: string }[]) =>
     versionOutcome(
