@@ -901,11 +901,11 @@ describe('the approval split button', () => {
           expect(onRespond).not.toHaveBeenCalled();
           const menu = get('chat-tool-approval-options-menu');
           expect(menu.getAttribute('data-agent-approval')).toBe('bash_execute: printf ok');
-          const separateRules = rules?.approvalRules?.length === 2;
+          const separateRules = call.approvalRules?.length === 2;
           expect(menu.querySelectorAll('[role="menuitem"]')).toHaveLength(
-            (rules && !rules.approvalOnceOnly) || separateRules ? 2 : 1
+            (rules && !call.approvalOnceOnly) || separateRules ? 2 : 1
           );
-          if (rules?.approvalOnceOnly) {
+          if (call.approvalOnceOnly) {
             expect(get('chat-tool-approve-once').textContent).toBe('Allow once');
             expect(get(`chat-tool-approve-${action}`).textContent).toBe(
               separateRules ? 'Always allow sending data' : 'Always allow'
