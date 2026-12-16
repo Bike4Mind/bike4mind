@@ -70,6 +70,24 @@ describe('Direct main half', () => {
     });
   });
 
+  it('names the local key-frame backend, and none when its lookup fails', async () => {
+    const base = {
+      getProduction: async () => composition,
+      listSessions: async () => [],
+      createDirectedSession: vi.fn(),
+      ...extras(),
+    };
+    const named = await createDirect({ ...base, localImageBackend: async () => 'your local image server' }).state({
+      id: ID,
+    });
+    expect(named.ok && named.value.localImageBackend).toBe('your local image server');
+    const failed = await createDirect({
+      ...base,
+      localImageBackend: async () => Promise.reject(new Error('probe')),
+    }).state({ id: ID });
+    expect(failed.ok && failed.value.localImageBackend).toBeNull();
+  });
+
   it('saves changed steps before the run and names a picked product photo', async () => {
     const deps = {
       getProduction: async () => composition,

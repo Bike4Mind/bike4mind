@@ -24,6 +24,8 @@ export interface DirectDeps {
   /** Saves the step choices; the production tools read them from the production on every call. */
   saveSteps(id: string, steps: Required<NonNullable<StudioCompositionResponse['directorSteps']>>): Promise<unknown>;
   pricing(): Promise<DirectPricing>;
+  /** The key-frame backend local mode would use now, named for the dialog; null when none is usable. */
+  localImageBackend?(): Promise<string | null>;
 }
 
 async function settle<T>(work: () => Promise<T>): Promise<ProductionsResult<T>> {
@@ -48,10 +50,11 @@ export function createDirect(deps: DirectDeps) {
   return {
     state: (ref: ProductionRef): Promise<ProductionsResult<ProductionDirectState>> =>
       settle(async () => {
-        const [composition, sessions, pricing] = await Promise.all([
+        const [composition, sessions, pricing, localImageBackend] = await Promise.all([
           deps.getProduction(ref.id),
           deps.listSessions(),
           deps.pricing(),
+          deps.localImageBackend ? deps.localImageBackend().catch(() => null) : Promise.resolve(undefined),
         ]);
         const existing = directedSessionFor(sessions, ref.id);
         return {
@@ -61,6 +64,7 @@ export function createDirect(deps: DirectDeps) {
           durationMs: composition.timeline.durationMs,
           steps: composition.directorSteps ?? {},
           pricing,
+          ...(localImageBackend !== undefined && { localImageBackend }),
         };
       }),
     start: (request: ProductionDirectRequest): Promise<ProductionsResult<ProductionDirectStart>> =>

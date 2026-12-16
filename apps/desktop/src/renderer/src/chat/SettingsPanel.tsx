@@ -28,6 +28,11 @@ import type { ClaudeImportKind, ClaudeImportState } from '@shared/claudeImport';
 import { ClaudeImportSettings, claudeImportSummary, useClaudeImport } from './ClaudeImportSettings';
 import type { LocalContextFit, LocalContextSetting } from '@shared/localContextSetting';
 import { LocalContextSettings, localContextSummary, useLocalContextSetting } from './LocalContextSettings';
+import {
+  LocalImageEndpointSettings,
+  localImageEndpointSummary,
+  useLocalImageEndpoint,
+} from './LocalImageEndpointSettings';
 import { LocalHistorySettings } from './LocalHistorySettings';
 import type { ModelServerView } from '@shared/modelServers';
 import { ConnectionsSettings, connectionsAttention, connectionsSummary } from './ConnectionsSettings';
@@ -566,6 +571,22 @@ function localContextEntry(
   };
 }
 
+function localImageEndpointEntry(
+  endpoint: string | null | undefined,
+  onSave: (endpoint: string) => void,
+  error: string | null
+): ConfigEntry {
+  return {
+    id: 'local-image-endpoint',
+    icon: <SlidersIcon />,
+    label: 'Local image server',
+    summary: localImageEndpointSummary(endpoint),
+    description:
+      'An SD.Next or other AUTOMATIC1111-compatible server Direct uses for key frames when images run locally. Leave it empty to render key frames with HyperFrames instead.',
+    control: <LocalImageEndpointSettings endpoint={endpoint} onSave={onSave} error={error} />,
+  };
+}
+
 function curatedListEntry(
   settings: CuratedListSettingsState | null,
   onEnabled: (enabled: boolean) => void,
@@ -910,6 +931,7 @@ function useSettingsEntries(
   const [notifyScope, setNotifyScope] = useNotifyScope();
   const [spawnLocation, setSpawnLocation] = useSpawnLocation();
   const [localContext, setLocalContext, localContextError, localContextFit] = useLocalContextSetting();
+  const [localImageEndpoint, setLocalImageEndpoint, localImageEndpointError] = useLocalImageEndpoint();
   const [modelServers, setModelServers, modelServersError] = useModelServers();
   const curatedList = useCuratedListSettings();
   const hosts = useHostEntries();
@@ -954,6 +976,7 @@ function useSettingsEntries(
     },
     replyStatsEntry(replyStatsPrefs),
     localContextEntry(localContext, next => void setLocalContext(next), localContextError, localContextFit),
+    localImageEndpointEntry(localImageEndpoint, next => void setLocalImageEndpoint(next), localImageEndpointError),
     curatedListEntry(
       curatedList.settings,
       enabled => void curatedList.setEnabled(enabled),

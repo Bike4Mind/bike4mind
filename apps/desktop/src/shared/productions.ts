@@ -229,6 +229,8 @@ export interface ProductionDirectState {
   /** The saved step choices; an unset step is on. */
   steps: DirectorSteps;
   pricing: DirectPricing;
+  /** How the dialog names the key-frame backend local mode would use; null or absent when none is usable. */
+  localImageBackend?: string | null;
 }
 
 export interface ProductionDirectStart {
