@@ -2,6 +2,22 @@ import { setOrganizationGroupTypes } from './setOrganizationGroupTypes';
 import { BadRequestError, NotFoundError } from '@bike4mind/utils';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
+// Besides the self-serve team type the real catalog holds one type, so these tests use a generic
+// two-type catalog to exercise priority ordering and multi-type diffs.
+vi.mock('@bike4mind/common', async importOriginal => {
+  const actual = await importOriginal<typeof import('@bike4mind/common')>();
+  const TEST_CATALOG: Record<string, { key: string; label: string; description: string; priority: number }> = {
+    sales: { key: 'sales', label: 'Sales', description: '', priority: 10 },
+    support: { key: 'support', label: 'Support', description: '', priority: 20 },
+  };
+  return {
+    ...actual,
+    getGroupType: (key: string) => TEST_CATALOG[key],
+    isKnownGroupType: (key: string) => key in TEST_CATALOG,
+    unknownGroupTypeKeys: (keys: readonly string[]) => keys.filter(k => !(k in TEST_CATALOG)),
+  };
+});
+
 describe('setOrganizationGroupTypes', () => {
   let db: any;
   let logger: any;
@@ -48,14 +64,14 @@ describe('setOrganizationGroupTypes', () => {
   });
 
   it('provisions a group instance for each newly-allowed type', async () => {
-    const result = await run(['sales', 'research']);
+    const result = await run(['sales', 'support']);
 
     expect(db.groups.createIfMissing).toHaveBeenCalledTimes(2);
     expect(db.groups.createIfMissing).toHaveBeenCalledWith(
       expect.objectContaining({ type: 'sales', name: 'Sales', organizationId: 'org-1' })
     );
-    expect(db.organizations.update).toHaveBeenCalledWith({ id: 'org-1', allowedGroupTypes: ['sales', 'research'] });
-    expect(result.added).toEqual(['sales', 'research']);
+    expect(db.organizations.update).toHaveBeenCalledWith({ id: 'org-1', allowedGroupTypes: ['sales', 'support'] });
+    expect(result.added).toEqual(['sales', 'support']);
     expect(result.removed).toEqual([]);
   });
 
@@ -63,27 +79,27 @@ describe('setOrganizationGroupTypes', () => {
     db.organizations.findById.mockResolvedValue(org({ allowedGroupTypes: ['sales'] }));
     db.groups.findByOrganization.mockResolvedValue([{ id: 'g-sales', type: 'sales' }]);
 
-    await run(['sales', 'research']);
+    await run(['sales', 'support']);
 
-    // only the genuinely-new 'research' type is provisioned
+    // only the genuinely-new 'support' type is provisioned
     expect(db.groups.createIfMissing).toHaveBeenCalledTimes(1);
-    expect(db.groups.createIfMissing).toHaveBeenCalledWith(expect.objectContaining({ type: 'research' }));
+    expect(db.groups.createIfMissing).toHaveBeenCalledWith(expect.objectContaining({ type: 'support' }));
   });
 
   it('revokes a removed type: soft-deletes its instances AND purges member group ids', async () => {
-    db.organizations.findById.mockResolvedValue(org({ allowedGroupTypes: ['sales', 'research'] }));
+    db.organizations.findById.mockResolvedValue(org({ allowedGroupTypes: ['sales', 'support'] }));
     db.groups.findByOrganization.mockResolvedValue([
       { id: 'g-sales', type: 'sales' },
-      { id: 'g-research', type: 'research' },
+      { id: 'g-support', type: 'support' },
     ]);
 
-    const result = await run(['sales']); // research removed
+    const result = await run(['sales']); // support removed
 
-    expect(db.groups.delete).toHaveBeenCalledWith('g-research');
-    expect(db.users.removeGroupsFromAllUsers).toHaveBeenCalledWith(['g-research']);
+    expect(db.groups.delete).toHaveBeenCalledWith('g-support');
+    expect(db.users.removeGroupsFromAllUsers).toHaveBeenCalledWith(['g-support']);
     expect(db.groups.createIfMissing).not.toHaveBeenCalled();
-    expect(result.removed).toEqual(['research']);
-    expect(result.revokedGroupIds).toEqual(['g-research']);
+    expect(result.removed).toEqual(['support']);
+    expect(result.revokedGroupIds).toEqual(['g-support']);
     expect(db.organizations.update).toHaveBeenCalledWith({ id: 'org-1', allowedGroupTypes: ['sales'] });
   });
 
@@ -93,10 +109,10 @@ describe('setOrganizationGroupTypes', () => {
   // identically inside a transaction, which is exactly why only an explicit assertion stops a
   // refactor from silently reverting to the fail-open order.
   it('purges member group ids BEFORE soft-deleting the revoked groups', async () => {
-    db.organizations.findById.mockResolvedValue(org({ allowedGroupTypes: ['sales', 'research'] }));
+    db.organizations.findById.mockResolvedValue(org({ allowedGroupTypes: ['sales', 'support'] }));
     db.groups.findByOrganization.mockResolvedValue([
       { id: 'g-sales', type: 'sales' },
-      { id: 'g-research', type: 'research' },
+      { id: 'g-support', type: 'support' },
     ]);
 
     const callOrder: string[] = [];
@@ -107,7 +123,7 @@ describe('setOrganizationGroupTypes', () => {
       callOrder.push('delete');
     });
 
-    await run(['sales']); // research removed
+    await run(['sales']); // support removed
 
     expect(callOrder).toEqual(['removeGroupsFromAllUsers', 'delete']);
   });
