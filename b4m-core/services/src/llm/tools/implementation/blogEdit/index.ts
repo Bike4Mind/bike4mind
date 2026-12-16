@@ -23,8 +23,10 @@ async function editBlogPost(user: IUserDocument, params: BlogEditParams): Promis
   }
 
   // Publishing stays a user action; chat can only unpublish.
-  if ((params.status as string | undefined) === 'published') {
-    throw new Error('blog_edit cannot publish a post. Ask the user to publish it from their blog.');
+  if (params.status !== undefined && params.status !== 'draft') {
+    throw new Error(
+      'blog_edit cannot publish a post. It can only set status to "draft"; ask the user to publish it from their blog.'
+    );
   }
 
   const { baseUrl } = user.blogIntegration;

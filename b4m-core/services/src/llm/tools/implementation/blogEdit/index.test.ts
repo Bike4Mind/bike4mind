@@ -116,6 +116,11 @@ describe('blog_edit cannot publish', () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
+  it.each(['Published', 'PUBLISHED', 'live'])('rejects non-draft status %s before any request', async status => {
+    await expect(tool().toolFn({ postId: 'p1', status })).rejects.toThrow(/cannot publish/);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   it('still sends status draft to unpublish', async () => {
     await tool().toolFn({ postId: 'p1', status: 'draft' });
     expect(JSON.parse(fetchMock.mock.calls[0][1].body).status).toBe('draft');

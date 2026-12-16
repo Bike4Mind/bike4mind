@@ -1359,7 +1359,8 @@ When user wants to blog about conversation/content:
 ## EXCEPTION
 ONLY call blog_publish directly if:
 - User provides exact title, content, tags already formatted
-- blog_publish saves it as a DRAFT only; tell the user to publish it from their blog
+
+Note: blog_publish only saves a DRAFT; tell the user to publish it from their blog.
 
 Otherwise: USE blog_draft TOOL FIRST!`);
     }

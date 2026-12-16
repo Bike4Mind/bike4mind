@@ -60,9 +60,7 @@ async function publishToBlog(user: IUserDocument, params: BlogPublishParams): Pr
 
   const data: BlogPublishResponse = await response.json();
 
-  const draftUrl = `${baseUrl}/blog/post/${data.post.postId}`;
-
-  return `Blog post "${params.title}" saved as a draft. It is not published yet: the user can publish it from their blog.\n\nURL: ${draftUrl}\n\nPost ID: ${data.post.postId}`;
+  return `Blog post "${params.title}" saved as a draft. It is not published yet: the user can publish it from their blog.\n\nPost ID: ${data.post.postId}`;
 }
 
 export const blogPublishTool: ToolDefinition = {
