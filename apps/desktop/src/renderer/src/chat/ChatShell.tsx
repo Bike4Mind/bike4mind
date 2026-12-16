@@ -2396,6 +2396,7 @@ export function ChatShell({
           nested={deleteNested}
           inspectWorktrees={deleteCapabilities.desktopChat}
           defaultRemoveWorktree={!deleteRequest?.keepWorktree}
+          webChat={deleteTarget?.importOrigin?.kind === 'b4m-web'}
           onDelete={onDelete}
           onClose={() => setDeleteRequest(null)}
         />
