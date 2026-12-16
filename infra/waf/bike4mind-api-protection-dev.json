@@ -543,21 +543,6 @@
                   "Statements": [
                     {
                       "ByteMatchStatement": {
-                        "SearchString": "/api/ai/llm",
-                        "FieldToMatch": {
-                          "UriPath": {}
-                        },
-                        "TextTransformations": [
-                          {
-                            "Priority": 0,
-                            "Type": "NONE"
-                          }
-                        ],
-                        "PositionalConstraint": "STARTS_WITH"
-                      }
-                    },
-                    {
-                      "ByteMatchStatement": {
                         "SearchString": "/api/v1/turns",
                         "FieldToMatch": {
                           "UriPath": {}
