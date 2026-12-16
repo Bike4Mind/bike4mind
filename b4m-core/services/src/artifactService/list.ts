@@ -145,9 +145,11 @@ export const list = async (
   const direction = sortOrder === 'asc' ? 1 : -1;
   // `_id` breaks ties so offset paging never repeats or skips rows that share a sort value.
   const sort = { [sortBy]: direction, _id: direction };
+  // Strength 2 ignores case, so lowercase titles interleave with uppercase ones as in the merged listing.
+  const collation = sortBy === 'title' ? { locale: 'en', strength: 2 } : undefined;
 
   const [artifacts, total, facetCounts] = await Promise.all([
-    db.artifacts.find(filter, { sort, skip: offset, limit }),
+    db.artifacts.find(filter, { sort, skip: offset, limit, ...(collation ? { collation } : {}) }),
     db.artifacts.count(filter),
     facets
       ? countFacets(db.artifacts, library, baseFilter, withoutType(baseFilter), livePublications)
