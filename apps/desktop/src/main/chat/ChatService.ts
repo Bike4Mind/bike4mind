@@ -10405,12 +10405,9 @@ export class ChatService {
     // The tool's own effect asked at the mode step (a run outside the sandbox, a signed-in site), or it cannot be undone.
     const toolStopped =
       prompt.irreversible === true || decision.parts.some(part => part.verdict === 'ask' && part.step === 'mode');
-    const outboundNeedsApproval =
-      !floorHeld && decision.parts.some(part => part.verdict === 'ask' && part.effect === 'remote-write');
     let approvalDetail = asked.prompt.detail;
     const visibleToolReasons = (asked.prompt.reasons ?? []).filter((reason, index) => {
       const code = asked.prompt.reasonCodes?.[index];
-      if (outboundNeedsApproval && (code === 'outbound' || code === 'outbound-write')) return true;
       if (mode !== 'auto' || (code !== 'outbound' && code !== 'outbound-write' && code !== 'unfollowable')) return true;
       const paragraph = `\n\n${reason}`;
       const at = approvalDetail.lastIndexOf(paragraph);

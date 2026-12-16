@@ -10,13 +10,11 @@ import {
 } from './commandWords';
 
 /**
- * Effects of a shell command that stop "Approve for me" but not Full access: each is a scan fact and a
- * reason the card asks. The floor
- * (hardFloor.ts) holds the irreversible ones in every mode; what is here can be undone or is a
- * normal step of some tasks, so whether the user meant it is the question.
+ * Effects of a shell command that the approval card can report. The floor (hardFloor.ts) holds
+ * irreversible actions in every mode.
  *
  * Must stay in sync with: hardFloor.ts (a `gh pr merge` or a volume delete is the floor's, not this
- * module's) and shellTools.ts (which reports these as stopping auto only).
+ * module's) and shellTools.ts (which assigns effects and mode stops).
  */
 export function shellEffectReasons(
   commands: readonly { words: string; nestedWords?: readonly string[] }[]

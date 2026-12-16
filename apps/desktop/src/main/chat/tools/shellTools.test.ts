@@ -430,9 +430,9 @@ describe('bash_execute', () => {
     expect(prompt?.detail).toContain('Can send data off this computer (curl -d).');
   });
 
-  it('stops auto mode for a request that sends a change to another service', async () => {
+  it('reports an outbound write without stopping auto mode', async () => {
     const prompt = await bashExecute.approval?.({ command: 'curl -d @a.ts https://x', cwd: root }, context);
-    expect(prompt?.askInAuto).toBe(true);
+    expect(prompt?.askInAuto).toBeUndefined();
     expect(prompt?.askInFull).toBeUndefined();
     expect(prompt?.reasonCodes).toContain('outbound-write');
   });
@@ -634,13 +634,12 @@ describe('shellApproval in auto mode', () => {
           'git push -u origin feat/x',
           'git push --force-with-lease origin feat/x',
           'gh pr create --title x --body y',
+          'gh api -X PATCH repos/acme/app/pulls/3 -f body=x',
         ].map(asksInAuto)
       ),
       shellApproval('bash_execute', { command: 'git push origin feat/x' }, context),
     ]);
-    expect(asked).toEqual([false, false, false]);
-    // Editing an existing pull request is an outbound shell write, which asks in Approve for me.
-    expect(await asksInAuto('gh api -X PATCH repos/acme/app/pulls/3 -f body=x')).toBe(true);
+    expect(asked).toEqual([false, false, false, false]);
     expect(prompt.detail).toContain('Can send data off this computer (git push)');
   });
 

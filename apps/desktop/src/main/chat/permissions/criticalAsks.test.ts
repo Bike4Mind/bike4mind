@@ -13,15 +13,18 @@ describe('the critical table', () => {
     expect(critical.sort()).toEqual(APPROVAL_REASON_CODES.filter(isFloorCode).sort());
   });
 
-  it.each(['unfollowable', 'git-signing', 'git-unlisted', 'discards-changes'] as const)('lets %s run', code => {
-    expect(CRITICALITY[code]).toBe('runs');
-  });
+  it.each(['unfollowable', 'git-signing', 'git-unlisted', 'outbound-write', 'discards-changes'] as const)(
+    'lets %s run',
+    code => {
+      expect(CRITICALITY[code]).toBe('runs');
+    }
+  );
 
   it('refuses a refused command', () => {
     expect(CRITICALITY.refused).toBe('refuses');
   });
 
-  it.each(['ask-rule', 'loop', 'sandbox-escape', 'outbound-write', 'interactive'] as const)('asks for %s', code => {
+  it.each(['ask-rule', 'loop', 'sandbox-escape', 'interactive'] as const)('asks for %s', code => {
     expect(CRITICALITY[code]).toBe('asks');
   });
 });

@@ -124,8 +124,7 @@ export function decideCall(call: CallToDecide): CallDecision {
         )
       : undefined;
   const sandboxEscapeRule = isOutsideSandboxShell(call.name, prompt) ? desktopAllow(SANDBOX_ESCAPE_RULE) : undefined;
-  const shellOutboundWrite = isShellOutboundWrite(call.name, prompt);
-  const outboundWriteRule = shellOutboundWrite ? desktopAllow(OUTBOUND_WRITE_RULE) : undefined;
+  const outboundWriteRule = isShellOutboundWrite(call.name, prompt) ? desktopAllow(OUTBOUND_WRITE_RULE) : undefined;
   // As on the card: the waiver applies only where the signed-in site is the prompt's one reason to ask.
   const namedSite =
     Boolean(prompt?.namedSite) && prompt?.reasonCodes?.length === 1 && prompt.reasonCodes[0] === 'signed-in-site';
@@ -135,7 +134,6 @@ export function decideCall(call: CallToDecide): CallDecision {
     looping: stuck,
     namedSite,
     sandboxEscapeRule: sandboxEscapeRule?.text,
-    shellOutboundWrite,
     outboundWriteRule: outboundWriteRule?.text,
   });
   return {

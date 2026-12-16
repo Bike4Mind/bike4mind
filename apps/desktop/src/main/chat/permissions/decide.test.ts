@@ -57,12 +57,12 @@ describe('the mode table', () => {
 });
 
 describe('the decider order', () => {
-  it('requires approval for outbound shell writes until the user saves the rule', () => {
+  it('lets a saved outbound rule cover only the outbound effect', () => {
     const outbound = part(['remote-write']);
+    expect(run([outbound], { mode: 'ask' }).verdict).toBe('ask');
     expect(run([outbound]).verdict).toBe('allow');
-    expect(run([outbound], { shellOutboundWrite: true }).verdict).toBe('ask');
-    expect(run([outbound], { shellOutboundWrite: true, mode: 'full' }).verdict).toBe('allow');
-    const permission = { shellOutboundWrite: true, outboundWriteRule: OUTBOUND_WRITE_RULE };
+    expect(run([outbound], { mode: 'full' }).verdict).toBe('allow');
+    const permission = { mode: 'ask' as const, outboundWriteRule: OUTBOUND_WRITE_RULE };
     expect(run([outbound], permission).verdict).toBe('allow');
     expect(run([outbound, part(['escape'])], permission).verdict).toBe('ask');
     expect(run([outbound, part(['protected'])], permission).verdict).toBe('ask');

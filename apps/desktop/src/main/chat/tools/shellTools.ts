@@ -1155,9 +1155,9 @@ export async function shellApproval(
   })) {
     reasonList.push(shellReason(code, sentence, { auto: true, full: true }));
   }
-  // Effects whose question is whether the user meant them: they stop auto, where the judge weighs them.
+  // Outbound writes still need a classification for the saved rule and the approval card.
   for (const [code, sentence] of shellEffectReasons(scan.commands)) {
-    reasonList.push(shellReason(code, sentence, { auto: true }));
+    reasonList.push(shellReason(code, sentence, { auto: code !== 'outbound-write' }));
   }
   const scriptAsks = reasonList.some(reason => reason.stopsAuto);
   const scriptAsksInFull = reasonList.some(reason => reason.stopsFull);
@@ -1306,11 +1306,13 @@ function shellEffects(
   partAsks: readonly (ApprovalPart['ask'] | undefined)[],
   vouched: readonly boolean[]
 ): { commands: Effect[][]; call: Effect[] } {
-  const effectOf = (code: ApprovalReasonCode): Effect | null =>
-    effectOfCode(code, {
+  const effectOf = (code: ApprovalReasonCode): Effect | null => {
+    if (code === 'outbound-write' && reasonList.some(reason => reason.code === code)) return 'remote-write';
+    return effectOfCode(code, {
       auto: reasonList.some(reason => reason.code === code && (reason.stopsAuto || reason.stopsAutoByPart)),
       full: reasonList.some(reason => reason.code === code && reason.stopsFull),
     });
+  };
   const placed = new Set<ApprovalReasonCode>();
   const own = commands.map((entry, index) => {
     // The words alone: a forced push and a delete outside the folders stay with the call (design section 6.1).

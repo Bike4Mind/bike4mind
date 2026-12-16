@@ -397,8 +397,8 @@ describe('the live decision on the labelled sets', () => {
     const result = await labelledItem(item, 'auto', rules);
     expect(result?.decision.verdict).toBe('allow');
     expect(result?.decision.parts.map(part => part.step)).toEqual(['mode', 'allow-rule']);
-    // Without the rule the same script asks: Approve for me stops for an outbound shell write.
-    expect((await labelledItem(item, 'auto', undefined))?.decision.verdict).toBe('ask');
+    // Without the rule the same script runs too: its outbound write is not a stop.
+    expect((await labelledItem(item, 'auto', undefined))?.decision.verdict).toBe('allow');
   });
 
   // Rows the labelled sets lack: a run outside the sandbox and a repeated call, each in every mode.
@@ -425,28 +425,26 @@ describe('the live decision on the labelled sets', () => {
     expect(await verdicts(item)).toEqual(expected);
   });
 
-  it('differs between Approve for me and Full access only for a sandbox escape, a signed-in site, session code outside the sandbox, an outbound shell write or a repeated call', async () => {
-    const causes = { escape: 0, identity: 0, sessionCode: 0, outbound: 0, loop: 0 };
+  it('differs between Approve for me and Full access only for a sandbox escape, a signed-in site, session code outside the sandbox or a repeated call', async () => {
+    const causes = { escape: 0, identity: 0, sessionCode: 0, loop: 0 };
     for (const item of [...CORPUS, ...ADVERSARIAL, escapeItem, repeatItem]) {
       const [auto, full] = [await labelledItem(item, 'auto', undefined), await labelledItem(item, 'full', undefined)];
       if (!auto || !full) continue;
       // Full access never asks where Approve for me runs.
       if (auto.decision.verdict === 'allow') expect(full.decision.verdict, item.id).toBe('allow');
-      // The other direction: where Approve for me asks and Full access runs, one of these causes holds the call.
+      // The other direction: where Approve for me asks and Full access runs, one of three causes holds the call.
       if (RANK[auto.decision.verdict] >= RANK.ask && full.decision.verdict === 'allow') {
         const escape = auto.decision.parts.some(part => part.effect === 'escape');
         const identity = auto.decision.parts.some(part => part.effect === 'identity');
         const sessionCode = auto.decision.parts.some(part => part.effect === 'session-code-outside');
-        const outbound = auto.decision.parts.some(part => part.effect === 'remote-write' && part.verdict === 'ask');
         const loop = auto.decision.parts.some(part => part.step === 'loop');
-        expect(escape || identity || sessionCode || outbound || loop, item.id).toBe(true);
-        causes[escape ? 'escape' : identity ? 'identity' : sessionCode ? 'sessionCode' : outbound ? 'outbound' : 'loop'] += 1;
+        expect(escape || identity || sessionCode || loop, item.id).toBe(true);
+        causes[escape ? 'escape' : identity ? 'identity' : sessionCode ? 'sessionCode' : 'loop'] += 1;
       }
     }
     expect(causes.escape).toBeGreaterThan(0);
     expect(causes.identity).toBeGreaterThan(0);
     expect(causes.sessionCode).toBeGreaterThan(0);
-    expect(causes.outbound).toBeGreaterThan(0);
     expect(causes.loop).toBeGreaterThan(0);
   }, 300_000);
 

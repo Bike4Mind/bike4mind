@@ -145,7 +145,6 @@ export interface DecisionInput {
    */
   namedSite?: boolean;
   sandboxEscapeRule?: string;
-  shellOutboundWrite?: boolean;
   outboundWriteRule?: string;
 }
 
@@ -212,11 +211,7 @@ function decideEffect(part: DecisionPart, effect: Effect, input: DecisionInput):
   if (input.mode === 'auto' && effect === 'identity' && input.namedSite && onlyIdentity(part)) {
     return { verdict: 'allow', step: 'named-site', effect };
   }
-  const answer =
-    effect === 'remote-write' && input.shellOutboundWrite && input.mode === 'auto'
-      ? 'ask'
-      : MODE_TABLE[effect][input.mode];
-  return { verdict: answer, step: 'mode', effect };
+  return { verdict: MODE_TABLE[effect][input.mode], step: 'mode', effect };
 }
 
 /** A part whose effects beyond its base read or write are `identity` alone. */

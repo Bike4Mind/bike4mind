@@ -17,7 +17,7 @@ Pick a mode from the mode pill in the composer:
 | Mode | What it does |
 | --- | --- |
 | **Ask for approval** | Always ask before running a command or changing a file. |
-| **Approve for me** | Runs commands and edits with prompts for the always-ask list, repeated calls, outbound shell writes or leaving the sandbox without a standing allow, a signed-in site (once per site), and what your ask rules name. |
+| **Approve for me** | Runs commands and edits with prompts for the always-ask list, repeated calls, leaving the sandbox without a standing allow, a signed-in site (once per site), and what your ask rules name. |
 | **Full access** | Runs commands and edits without asking, except deletes that cannot be undone and the other actions that always ask, such as changes to protected settings. Commands can read any file on this computer and reach the internet. |
 
 Things to know about the modes:
@@ -40,7 +40,7 @@ When a call needs your approval, a card shows what the agent wants to do.
   - **Always allow** saves the rule shown on the card to **Settings > Permissions** for use in any session.
 - For a site you are signed in to, **Always allow** reads **Always allow this site** and saves a `BrowserSite(domain:<host>)` rule for that one site.
 - A shell command that needs approval to run outside the sandbox offers **Always allow**. This saves the `SandboxEscape` rule for every chat and project. Remove it from **Settings > Permissions > Desktop rules** to restore sandbox approval prompts.
-- A shell command that needs approval to send a change to another service offers **Always allow**. This saves the `OutboundWrite` rule for outbound shell writes to any host or service, in every chat and project. Remove it from **Settings > Permissions > Desktop rules** to restore prompts for outbound shell writes.
+- When an approval card shows an outbound shell write, **Always allow** can save `OutboundWrite` for outbound shell writes to any host or service, in every chat and project. **Approve for me** already allows routine outbound shell writes. Manage the saved rule in **Settings > Permissions > Desktop rules**.
 - Each saved shell rule covers only its own effect. Other effects in the same command still follow the chat's approval mode and may require approval.
 - An irreversible action can only be allowed once.
 

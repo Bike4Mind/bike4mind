@@ -2,12 +2,13 @@ import type { ApprovalReasonCode } from './approvalReasons';
 
 /**
  * What Approve for me does for each approval reason code. Full access follows the
- * same table except for `sandbox-escape`, `signed-in-site`, `loop`, `session-code-outside` and
- * `outbound-write`, which run in Full access when no other check stops them (decide.ts):
+ * same table except for four `asks` codes that run there: `sandbox-escape`, `signed-in-site`, `loop` (the
+ * repeat-call guard) and `session-code-outside`, since Full access runs every call the floor, an ask rule and an irreversible step
+ * leave alone (MODE_TABLE in decide.ts):
  * - `critical`: the hard floor (`FLOOR_CODES` in hardFloor.ts); asks every time.
  * - `asks`: the user's ask rule, the repeat-call guard, a run outside the sandbox, a command that may write and is not
  *   fully read with no profile containing it (`unread-write`, asked in every mode), a call outside the full sandbox
- *   that runs code this session set up (`session-code-outside`), an outbound shell write, and tools whose card is the interaction itself.
+ *   that runs code this session set up (`session-code-outside`), and tools whose card is the interaction itself.
  * - `refuses`: a command refused outright.
  * - `runs`: every other code; the call runs immediately.
  *
@@ -66,8 +67,8 @@ export const CRITICALITY: Readonly<Record<ApprovalReasonCode, Criticality>> = {
   'environment-dump': 'critical',
   'pr-merge': 'critical',
   'volume-delete': 'critical',
-  // Effects a shell command reports.
-  'outbound-write': 'asks',
+  // Effects a shell command reports; they run.
+  'outbound-write': 'runs',
   'broad-cleanup': 'runs',
   'remote-package': 'runs',
   'discards-changes': 'runs',

@@ -242,7 +242,7 @@ function AlwaysScopeLine({ call, noChatAllowance }: { call: ChatToolCall; noChat
       {call.approvalRules && call.approvalRules.length > 0 && (
         <span data-testid="chat-tool-approval-rules">
           {desktopWide
-            ? ` The saved permission applies to future ${selectableRules.map(rule => (rule === SANDBOX_ESCAPE_RULE ? 'runs outside the sandbox' : 'outbound shell writes to any host or service')).join(' or ')} in every chat. Remove ${selectableRules.join(' or ')} in Settings > Permissions to ask again.`
+            ? ` The saved permission applies to future ${selectableRules.map(rule => (rule === SANDBOX_ESCAPE_RULE ? 'runs outside the sandbox' : 'outbound shell writes to any host or service')).join(' or ')} in every chat. Manage ${selectableRules.join(' or ')} in Settings > Permissions.`
             : siteHosts(call.approvalRules)
               ? ` "Always allow this site" saves ${siteHosts(call.approvalRules)} to Settings > Permissions, so no session asks again.`
               : ` "Always allow" saves ${call.approvalRules.map(ruleScope).join(', ')} to Settings > Permissions, so no session asks again.`}

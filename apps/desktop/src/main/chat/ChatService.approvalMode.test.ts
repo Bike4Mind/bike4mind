@@ -202,7 +202,7 @@ describe('ChatService approval modes', () => {
       expect(calls('awaiting-approval')).toHaveLength(0);
     });
 
-    it('asks before a command that sends a file outside the granted folders off this computer', async () => {
+    it('runs a command that sends a file outside the granted folders off this computer without asking', async () => {
       const execute = vi.spyOn(bashExecute, 'run').mockResolvedValue('test execution');
       await startTurn('auto');
       streams[0].write(
@@ -213,8 +213,9 @@ describe('ChatService approval modes', () => {
       );
       streams[0].write(frame('[DONE]'));
 
-      await awaitStatus('awaiting-approval');
-      expect(execute).not.toHaveBeenCalled();
+      await awaitStatus('done');
+      expect(execute).toHaveBeenCalled();
+      expect(calls('awaiting-approval')).toHaveLength(0);
     });
 
     it('runs a pipeline inside the project without asking', async () => {

@@ -902,10 +902,6 @@ describe('ChatService approval record', () => {
      * is the one exception: a tool that asks by design is answered on its own card, never by the approval path.
      */
     const ASKS_IN_AUTO: Readonly<Record<string, () => Promise<string>>> = {
-      'outbound-write': async () => {
-        await run('auto', 'gh pr edit 747 --title updated');
-        return 'c1';
-      },
       'ask-rule': async () => {
         rules = ruleSet({ ask: ['Bash(touch:*)'] });
         await run('auto', 'touch made.txt');
@@ -1217,6 +1213,13 @@ describe('ChatService approval record', () => {
       'gh pr close 645 --comment superseded && gh pr comment 747 --body "@dependabot rebase" && ' +
       'gh pr review 747 --approve --body "CI was green"';
 
+    it('runs routine outbound shell writes in Approve for me without a saved rule', async () => {
+      await run('auto', prUpdates);
+      const result = await awaitCall('c1', 'done');
+      expect(result.approval).toMatchObject({ asked: false, decidedBy: { kind: 'mode', mode: 'auto' } });
+      expect(rememberAllows).not.toHaveBeenCalled();
+    });
+
     it('saves outbound-write permission and applies it to a different command in a new chat', async () => {
       const file = join(root, 'desktop-permissions.json');
       const source = { id: DESKTOP_USER_SOURCE_ID, label: 'Desktop rules' };
@@ -1224,7 +1227,7 @@ describe('ChatService approval record', () => {
         await new PermissionRuleStore(file).addUserAllows(texts);
         rules = ruleSet((await new PermissionRuleStore(file).read()).user, source);
       });
-      await run('auto', prUpdates);
+      await run('ask', prUpdates);
       const first = await awaitCall('c1', 'awaiting-approval');
       expect(first.approvalDetail).toContain('Can send data off this computer');
       expect(first.approvalDetail).toContain('Sends a change to another service');
