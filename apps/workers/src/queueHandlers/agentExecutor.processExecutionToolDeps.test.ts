@@ -1444,6 +1444,26 @@ describe('processExecution tool deps', () => {
       });
     });
 
+    it('isolates a run whose execution, not its session, disables user integrations', async () => {
+      const { adminSettingsRepository, agentExecutionRepository } = await import('@bike4mind/database');
+      vi.mocked(agentExecutionRepository.findById).mockResolvedValueOnce({
+        ...execDoc,
+        disableUserIntegrations: true,
+      } as never);
+      const deps = await runWithSession({ ...baseSession, disableUserIntegrations: false });
+
+      expect(deps.agentStore).toBeUndefined();
+      expect(adminSettingsRepository.getSettingsValue).not.toHaveBeenCalledWith('EnableMCPServer');
+    });
+
+    it('loads user integrations when neither the execution nor the session disables them', async () => {
+      const { adminSettingsRepository } = await import('@bike4mind/database');
+      const deps = await runWithSession({ ...baseSession, disableUserIntegrations: false });
+
+      expect(deps.agentStore).toBeDefined();
+      expect(adminSettingsRepository.getSettingsValue).toHaveBeenCalledWith('EnableMCPServer');
+    });
+
     it('keeps the stored flag on a session outside any contributed workspace', async () => {
       const deps = await runWithSession(baseSession);
 

@@ -32,7 +32,6 @@ export const MCP_CONNECTOR_ACCESS_TOKEN_TTL_SECONDS = 3600;
  */
 export const MCP_CONNECTOR_REQUESTABLE_SCOPES: readonly ApiKeyScope[] = [
   ...MCP_API_KEY_SCOPES,
-  ApiKeyScope.READ_AGENTS,
   ApiKeyScope.BOB_READ,
   ApiKeyScope.BOB_RUN,
 ];

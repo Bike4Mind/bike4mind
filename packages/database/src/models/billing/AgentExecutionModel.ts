@@ -399,6 +399,11 @@ export interface IAgentExecution {
    */
   scopeDeniedTools?: string[];
   /**
+   * No user MCP servers, connectors or agent delegation on this run, whatever its notebook says: the run-level twin
+   * of `ISession.disableUserIntegrations`, set for an MCP-key run and inherited by its children.
+   */
+  disableUserIntegrations?: boolean;
+  /**
    * The `b4m_live_` key that started the run, when one did. Server-derived (`req.apiKeyInfo`);
    * forwarded to ToolContext.apiKeyId so a tool-driven lake write is audited under the key.
    */
@@ -848,6 +853,7 @@ const AgentExecutionSchema = new mongoose.Schema(
     },
     resolvedEnabledTools: { type: [String], default: undefined },
     scopeDeniedTools: { type: [String], default: undefined },
+    disableUserIntegrations: { type: Boolean },
     apiKeyId: { type: String },
     oauthClientId: { type: String },
     authOrigin: { type: String, enum: AuthOriginSchema.options },

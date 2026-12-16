@@ -62,6 +62,7 @@ The opt-in toolsets (`OPT_IN_TOOLSETS`) are enabled only when named in `?toolset
 | `projects`        | `list_projects`, `get_project`, `create_project`                                                                                                                                                                                                                                            | `projects:read`, `projects:write` (create)                                                       |
 | `functions`       | `list_functions`, `get_function`, `call_function`                                                                                                                                                                                                                                           | `functions:invoke`                                                                               |
 | `research`        | `list_research_configs`, `create_research_config`, `update_research_config`, `move_research_site`, `delete_research_config`, `run_research`, `get_research_run`, `list_research_runs`, `list_research_proposals`, `decide_research_proposal`, `get_lake_config_history`, `undo_lake_change` | reads: `datalake:read`, `datalake:write` or `datalake:query`; changes and runs: `datalake:write` |
+| `agents`          | `list_agents`, `run_agent` | `agents:read` to list; `ai:chat` (or `ai:generate`) to run |
 
 `upload_file` and `get_file` hand back presigned URLs for the client to PUT to or fetch itself. `read_file` is the one
 files tool that moves bytes: for a text-like type it fetches the first 256 KB through the BlobClient and returns them as
@@ -111,6 +112,7 @@ by the transport's wait budget) and returns the job only if it has not settled.
 | `chat_reply:<questId>`          | `send_message`                                                                              | `GET /api/v1/quests/{id}`                            | `POST /api/v1/quests/{id}/stop`                                                                                                              |
 | `function_call:<callId>`        | `call_function` (always invoked async)                                                      | `GET /api/v1/functions/calls/{id}`                   | `POST .../cancel`                                                                                                                            |
 | `research_run:<lakeId>.<runId>` | `run_research`                                                                              | `GET /api/v1/data-lakes/{id}/research/runs/{run_id}` | cannot be stopped; the run ends at its own limits                                                                                            |
+| `agent_run:<executionId>` | `run_agent` | `GET /api/v1/agent-executions/{id}` | `POST .../cancel`; a run mid-iteration stops at the end of it |
 
 `poll` returns `failed` only for a definitive answer and throws on a transient one (408, 425, 429, 5xx), so the job
 stays pending.
@@ -120,6 +122,11 @@ scopes an MCP key gets only when its minter opts in. On either transport, a `sen
 notebook the key's owner owns, and runs without web, research, blog, delegation, auto-offered or user-connected
 tools, and without the media-generation tools unless the key also holds `ai:generate` (the MCP-key guard in
 `apps/client/pages/api/chat.ts`).
+
+`run_agent` follows the same rule through `apps/client/server/services/publish/agentRunConfirmation.ts`: an MCP-key
+run is denied the outbound tools and runs without user integrations. Naming outbound tools in `allowed_tools` holds the
+run as a `startAgentExecution` confirmation; once the owner approves, the run starts with only those tools allowed and
+the confirmation result names it as `next_job`. A run that calls a denied tool fails, naming the tool.
 
 ## Prompts and resources
 
