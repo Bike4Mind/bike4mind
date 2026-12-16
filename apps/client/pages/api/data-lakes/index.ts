@@ -5,7 +5,7 @@ import {
   assertDataLakeWriteScope,
 } from '@bike4mind/server-utils/dataLakes/dataLakeScopes';
 import { requireFeatureEnabled } from '@bike4mind/server-utils/middlewares/featureFlag';
-import { withTransaction } from '@bike4mind/database';
+import { withTransaction } from '@bike4mind/db-core';
 import { createDataLake } from '@bike4mind/services/dataLakeService/createDataLake';
 import { listAllDataLakes, listDataLakes } from '@bike4mind/services/dataLakeService/listDataLakes';
 import { dataLakeRepository } from '@bike4mind/database/models/ai/DataLakeModel';
