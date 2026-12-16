@@ -4,12 +4,19 @@ import { OVERWATCH_UNKNOWN_SESSION_ID } from '@bike4mind/common';
 import { Logger } from '@bike4mind/observability';
 import { ANALYTICS_EVENTS } from '@bike4mind/server-utils/types/analytics/index';
 
-const { mockEmitProductEvent, mockActiveSubscriptions, originalStaffDomains } = vi.hoisted(() => {
-  // The registry reads the staff domains once, when it loads, so they are set before any import.
-  const originalStaffDomains = process.env.NEXT_PUBLIC_INTERNAL_STAFF_DOMAINS;
-  process.env.NEXT_PUBLIC_INTERNAL_STAFF_DOMAINS = 'staff.example';
-  return { mockEmitProductEvent: vi.fn(), mockActiveSubscriptions: vi.fn(), originalStaffDomains };
-});
+const { mockEmitProductEvent, mockActiveSubscriptions, mockPartnerEntitlements, originalStaffDomains } = vi.hoisted(
+  () => {
+    // The registry reads the staff domains once, when it loads, so they are set before any import.
+    const originalStaffDomains = process.env.NEXT_PUBLIC_INTERNAL_STAFF_DOMAINS;
+    process.env.NEXT_PUBLIC_INTERNAL_STAFF_DOMAINS = 'staff.example';
+    return {
+      mockEmitProductEvent: vi.fn(),
+      mockActiveSubscriptions: vi.fn(),
+      mockPartnerEntitlements: vi.fn(),
+      originalStaffDomains,
+    };
+  }
+);
 vi.mock('@bike4mind/server-utils/analytics/emitActiveEvent', async importOriginal => ({
   ...(await importOriginal<typeof import('@bike4mind/server-utils/analytics/emitActiveEvent')>()),
   emitProductEvent: mockEmitProductEvent,
@@ -28,7 +35,7 @@ vi.mock('@bike4mind/server-utils/entitlements/activeSubscriptions', () => ({
   getActiveSubscriptionsForOrganization: vi.fn(async () => []),
 }));
 vi.mock('@bike4mind/server-utils/entitlements/partnerRules', () => ({
-  partnerEntitlementsForEmail: vi.fn(async () => new Set()),
+  partnerEntitlementsForEmail: mockPartnerEntitlements,
 }));
 afterAll(() => {
   if (originalStaffDomains === undefined) delete process.env.NEXT_PUBLIC_INTERNAL_STAFF_DOMAINS;
@@ -65,6 +72,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   mockEmitProductEvent.mockResolvedValue(undefined);
   mockActiveSubscriptions.mockResolvedValue([]);
+  mockPartnerEntitlements.mockResolvedValue(new Set());
   __resetQuestFeatureThrottle();
 });
 afterEach(() => vi.restoreAllMocks());
@@ -165,6 +173,58 @@ describe('hasRoundsAccess', () => {
 
     await hasRoundsAccess(request(staff));
     expect(mockActiveSubscriptions).toHaveBeenCalledTimes(1);
+  });
+
+  describe('asks the resolver only of a user who could hold the staff grant', () => {
+    it('reads nothing for a user with nothing, another domain or overwatch:pro', async () => {
+      expect(await hasRoundsAccess(request({ id: 'u3' }))).toBe(false);
+      expect(await hasRoundsAccess(request({ id: 'u2', isAdmin: false, tags: ['overwatch'] }))).toBe(false);
+      expect(await hasRoundsAccess(request({ ...staff, email: 'pat@other.example' }))).toBe(false);
+      expect(
+        await hasRoundsAccess(
+          request({ id: 'ow-1', tags: ['overwatch:pro'], email: 'sam@other.example', emailVerified: true })
+        )
+      ).toBe(false);
+
+      expect(mockActiveSubscriptions).not.toHaveBeenCalled();
+      expect(mockPartnerEntitlements).not.toHaveBeenCalled();
+    });
+
+    it('refuses a staff email that is not verified, and reads nothing for it', async () => {
+      expect(await hasRoundsAccess(request({ ...staff, emailVerified: false }))).toBe(false);
+      expect(await hasRoundsAccess(request({ ...staff, emailVerified: null }))).toBe(false);
+      expect(await hasRoundsAccess(request({ ...staff, emailVerified: undefined }))).toBe(false);
+
+      expect(mockActiveSubscriptions).not.toHaveBeenCalled();
+    });
+
+    it('asks it for a verified staff email', async () => {
+      expect(await hasRoundsAccess(request({ ...staff, email: 'Pat@STAFF.example' }))).toBe(true);
+      expect(mockActiveSubscriptions).toHaveBeenCalledTimes(1);
+    });
+
+    it('asks it for a rounds:play tag, compared as the passthrough compares it', async () => {
+      expect(await hasRoundsAccess(request({ id: 'u10', tags: ['rounds:play'] }))).toBe(true);
+      expect(await hasRoundsAccess(request({ id: 'u11', tags: [' Rounds:Play '] }))).toBe(true);
+      expect(mockActiveSubscriptions).toHaveBeenCalledTimes(2);
+
+      expect(await hasRoundsAccess(request({ id: 'u12', tags: ['rounds:player'] }))).toBe(false);
+      expect(mockActiveSubscriptions).toHaveBeenCalledTimes(2);
+    });
+
+    it('leaves the answer to the resolver, which still refuses when its read fails', async () => {
+      mockActiveSubscriptions.mockRejectedValueOnce(new Error('database down'));
+      await expect(hasRoundsAccess(request(staff))).rejects.toThrow('database down');
+    });
+
+    it('fails closed: a key conferred any other way, such as a partner rule, is never asked about', async () => {
+      // Were the resolver asked, this partner rule would let the user in.
+      mockPartnerEntitlements.mockResolvedValue(new Set(['rounds:play']));
+      const partner = { id: 'p1', tags: [], email: 'lee@other.example', emailVerified: true };
+
+      expect(await hasRoundsAccess(request(partner))).toBe(false);
+      expect(mockActiveSubscriptions).not.toHaveBeenCalled();
+    });
   });
 });
 

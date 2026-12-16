@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach, afterAll } from 'vitest';
 import { createMocks } from 'node-mocks-http';
 import {
   AiEvents,
@@ -21,20 +21,30 @@ vi.mock('@bike4mind/server-utils/utils/analyticsLog', () => ({
   logEvent: (...args: unknown[]) => mockLogEvent(...args),
 }));
 
-const { mockEmitProductEvent, mockRequestHasEntitlement } = vi.hoisted(() => ({
-  mockEmitProductEvent: vi.fn(),
-  mockRequestHasEntitlement: vi.fn(),
-}));
+const { mockEmitProductEvent, mockRequestHasEntitlement, originalStaffDomains } = vi.hoisted(() => {
+  // The registry reads the staff domains once, when it loads, so they are set before any import.
+  const originalStaffDomains = process.env.NEXT_PUBLIC_INTERNAL_STAFF_DOMAINS;
+  process.env.NEXT_PUBLIC_INTERNAL_STAFF_DOMAINS = 'staff.example';
+  return { mockEmitProductEvent: vi.fn(), mockRequestHasEntitlement: vi.fn(), originalStaffDomains };
+});
 vi.mock('@bike4mind/server-utils/analytics/emitActiveEvent', async importOriginal => ({
   ...(await importOriginal<typeof import('@bike4mind/server-utils/analytics/emitActiveEvent')>()),
   emitProductEvent: mockEmitProductEvent,
 }));
-// The Rounds gate asks the resolver for the staff grant; its rules are tested through the real
-// resolver in questFeature.test.ts, so here it only answers.
+// The Rounds gate asks the resolver for the staff grant only of a user the registry would give it to
+// (a verified staff email, here on the made-up domain above). The resolver's rules are tested through
+// the real resolver in questFeature.test.ts, so here it only answers.
+vi.mock('@bike4mind/server-utils/premium-generated/premiumEntitlementGrants.generated', () => ({
+  premiumEntitlementGrants: { internalStaffEntitlements: ['rounds:play'] },
+}));
 vi.mock('@bike4mind/server-utils/entitlements/index', async importOriginal => ({
   ...(await importOriginal<typeof import('@bike4mind/server-utils/entitlements/index')>()),
   requestHasEntitlement: mockRequestHasEntitlement,
 }));
+afterAll(() => {
+  if (originalStaffDomains === undefined) delete process.env.NEXT_PUBLIC_INTERNAL_STAFF_DOMAINS;
+  else process.env.NEXT_PUBLIC_INTERNAL_STAFF_DOMAINS = originalStaffDomains;
+});
 
 import handler from '../log-event';
 import { __resetQuestFeatureThrottle } from '@server/analytics/questFeature';
@@ -170,12 +180,12 @@ describe('POST /api/analytics/log-event', () => {
       expect(res.statusCode).toBe(204);
     });
 
-    it('forwards nothing for a user without Rounds access', async () => {
+    it('forwards nothing for a user without Rounds access, and asks the resolver nothing for them', async () => {
       const { res, run } = call({ type: AiEvents.AI_GENERATE_IMAGE, metadata: {} });
 
       await run();
 
-      expect(mockRequestHasEntitlement).toHaveBeenCalledWith(expect.anything(), 'rounds:play');
+      expect(mockRequestHasEntitlement).not.toHaveBeenCalled();
       expect(mockLogEvent).toHaveBeenCalledTimes(1);
       expect(mockEmitProductEvent).not.toHaveBeenCalled();
       expect(res.statusCode).toBe(204);

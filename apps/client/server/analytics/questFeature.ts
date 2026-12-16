@@ -5,6 +5,7 @@ import { Logger } from '@bike4mind/observability';
 import { emitProductEvent, HOST_PRODUCT_ID } from '@bike4mind/server-utils/analytics/emitActiveEvent';
 import { INTERNAL_MARK, laneMetadata } from '@bike4mind/server-utils/analytics/lane';
 import { requestHasEntitlement, type EntitlementRequest } from '@bike4mind/server-utils/entitlements/index';
+import { entitlementsForEmail, entitlementsForTags } from '@bike4mind/server-utils/lib/entitlements/registry';
 import { readVisitId } from './visitSession';
 
 // The log-event route's bridge to Overwatch's Rounds, a quest game for the team: a quest card names
@@ -81,6 +82,9 @@ function claimThrottleSlot(key: string, now: number): boolean {
  * the user's subscriptions. It asks for that key alone, so `overwatch:pro` doesn't open Rounds, and
  * a staff email that isn't verified holds nothing from the staff grant (the resolver's rule).
  *
+ * The resolver is asked only for a user who could hold the grant (mayHoldRoundsGrant), so the
+ * log-event route, which every user's every UI action posts to, reads nothing for anyone else.
+ *
  * Every caller must `await` it: a Promise left in an `if` is always truthy, and tsc does not flag
  * the negated form (`!hasRoundsAccess(req)`), which would forward every user's actions.
  */
@@ -92,7 +96,24 @@ export async function hasRoundsAccess(req: EntitlementRequest & { apiKeyInfo?: u
     !!user.isAdmin ||
     hasDeveloperUserTag(user.tags) ||
     (user.tags ?? []).some(tag => tag.toLowerCase() === ROUNDS_USER_TAG) ||
-    (await requestHasEntitlement(req, ROUNDS_ENTITLEMENT))
+    (mayHoldRoundsGrant(user) && (await requestHasEntitlement(req, ROUNDS_ENTITLEMENT)))
+  );
+}
+
+/**
+ * Whether the user could hold the staff grant, read from the user alone: by the registry's own rules
+ * for the two ways it is given out, a verified email on a staff domain (`entitlementsForEmail`, the
+ * domain grant the staff domains feed) or a `rounds:play` tag (`entitlementsForTags`, the tag
+ * passthrough, which compares trimmed and lowercased). No domain is read or written here.
+ *
+ * It fails closed: were a subscription, a partner rule or an implied entitlement ever to confer the
+ * key, those users would send nothing until this learns that way too. A missed card event costs less
+ * than a read on every UI action of every user.
+ */
+function mayHoldRoundsGrant(user: NonNullable<EntitlementRequest['user']>): boolean {
+  return (
+    entitlementsForEmail(user.email, user.emailVerified).has(ROUNDS_ENTITLEMENT) ||
+    entitlementsForTags(user.tags ?? []).has(ROUNDS_ENTITLEMENT)
   );
 }
 
