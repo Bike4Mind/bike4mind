@@ -258,6 +258,36 @@ test('fetchWeb stops at maxPages and reports the floor day it reached', async ()
   assert.equal(result.floorDate, '2026-12-10');
 });
 
+test('fetchWeb follows the cursor past an empty page, because the feed hides notes after paging', async () => {
+  const visible = note('v2', '2026-12-10T00:00:00Z', 'H', [{ category: 'new', text: 'a', importance: 1 }]);
+  const pages = { '': { data: [], next_cursor: 'c1' }, c1: { data: [visible], next_cursor: null } };
+  const calls = [];
+  const fetchImpl = async (url) => {
+    calls.push(url);
+    return jsonResponse(pages[new URL(url).searchParams.get('cursor') ?? '']);
+  };
+  const result = await fetchWeb({ fetchImpl, now: NOW });
+  assert.equal(calls.length, 2);
+  assert.deepEqual(
+    result.entries.map((entry) => entry.date),
+    ['2026-12-10']
+  );
+  assert.equal(result.floorDate, null);
+});
+
+test('fetchWeb with only empty pages and a cursor left reports today as the floor, so the snapshot is kept', async () => {
+  const fetchImpl = async () => jsonResponse({ data: [], next_cursor: 'more' });
+  const result = await fetchWeb({ fetchImpl, now: NOW, maxPages: 2 });
+  assert.equal(result.floorDate, '2026-12-16');
+  assert.deepEqual(result.entries, []);
+});
+
+test('fetchWeb result is authoritative: an empty feed replaces the snapshot with nothing', async () => {
+  const result = await fetchWeb({ fetchImpl: async () => jsonResponse({ data: [], next_cursor: null }), now: NOW });
+  const snapshot = [{ date: '2026-12-10', headline: 'withdrawn', items: [], links: [] }];
+  assert.deepEqual(mergeRefresh(snapshot, result), []);
+});
+
 test('fetchWeb rejects on an HTTP error or an unexpected shape', async () => {
   await assert.rejects(fetchWeb({ fetchImpl: async () => jsonResponse({}, false, 503), now: NOW }), /503/);
   await assert.rejects(fetchWeb({ fetchImpl: async () => jsonResponse({ nope: 1 }), now: NOW }), /unexpected shape/);
@@ -301,6 +331,84 @@ test('fetchCli downloads the npm record only for versions with no known date', a
 
   await fetchCli({ fetchImpl, now: NOW, publishTimes: { '5.7.0': known['5.7.0'] } });
   assert.equal(requested.filter((url) => url.includes('registry.npmjs.org')).length, 1);
+});
+
+const TAG_BASE = 'https://api.github.com/repos/Bike4Mind/bike4mind/git';
+
+function cliFetch({ tags, requested }) {
+  return async (url) => {
+    requested.push(url);
+    if (url.endsWith('CHANGELOG.md')) return jsonResponse(CHANGELOG);
+    const ref = url.match(/git\/ref\/tags\/@bike4mind\/cli@(.+)$/);
+    if (ref) {
+      return tags[ref[1]]
+        ? jsonResponse({ object: { type: 'tag', url: `${TAG_BASE}/tags/sha-${ref[1]}` } })
+        : jsonResponse({}, false, 404);
+    }
+    const object = url.match(/git\/tags\/sha-(.+)$/);
+    return jsonResponse({ tagger: { date: tags[object[1]] } });
+  };
+}
+
+test('fetchCli remembers a version npm skipped, so it no longer triggers the npm download or a tag lookup', async () => {
+  const requested = [];
+  const fetchImpl = async (url) => {
+    requested.push(url);
+    if (url.endsWith('CHANGELOG.md')) return jsonResponse(CHANGELOG);
+    return jsonResponse({ time: { created: '2020-01-01T00:00:00Z', '5.6.0': '2026-12-14T10:00:00.000Z', '5.7.1': '2026-12-15T00:00:00.000Z' } });
+  };
+  const first = await fetchCli({ fetchImpl, now: NOW, publishTimes: {}, fetchMissingTimes: true });
+  assert.deepEqual(first.unpublished, ['5.7.0']);
+  assert.deepEqual(Object.keys(first.dates), ['5.6.0']);
+
+  requested.length = 0;
+  const second = await fetchCli({
+    fetchImpl,
+    now: NOW,
+    publishTimes: first.dates,
+    unpublished: first.unpublished,
+    fetchMissingTimes: true,
+    resolveMissingFromTags: true,
+  });
+  assert.deepEqual(requested, [requested[0]]);
+  assert.ok(requested[0].endsWith('CHANGELOG.md'));
+  assert.deepEqual(second.unpublished, ['5.7.0']);
+});
+
+test('fetchCli resolves dates for releases newer than the snapshot from their git tags, not from npm', async () => {
+  const requested = [];
+  const fetchImpl = cliFetch({ tags: { '5.7.0': '2026-12-15T10:00:00Z' }, requested });
+  const result = await fetchCli({
+    fetchImpl,
+    now: NOW,
+    publishTimes: { '5.6.0': '2026-12-14T10:00:00.000Z' },
+    resolveMissingFromTags: true,
+  });
+  assert.deepEqual(
+    result.entries.map((entry) => [entry.date, entry.headline]),
+    [
+      ['2026-12-15', 'CLI 5.7.0'],
+      ['2026-12-14', 'CLI 5.6.0'],
+    ]
+  );
+  assert.equal(result.dates['5.7.0'], '2026-12-15T10:00:00.000Z');
+  assert.equal(requested.filter((url) => url.includes('registry.npmjs.org')).length, 0);
+});
+
+test('fetchCli only looks up versions above the newest dated one and skips a tag that is not there yet', async () => {
+  const requested = [];
+  const fetchImpl = cliFetch({ tags: {}, requested });
+  const result = await fetchCli({
+    fetchImpl,
+    now: NOW,
+    publishTimes: { '5.6.0': '2026-12-14T10:00:00.000Z' },
+    resolveMissingFromTags: true,
+  });
+  assert.equal(result.entries.length, 1);
+  assert.equal(result.entries[0].headline, 'CLI 5.6.0');
+  const refLookups = requested.filter((url) => url.includes('/git/ref/tags/'));
+  assert.equal(refLookups.length, 1);
+  assert.ok(refLookups[0].endsWith('@bike4mind/cli@5.7.0'));
 });
 
 test('mergeRefresh keeps the snapshot from the floor day down and the refresh above it', () => {
