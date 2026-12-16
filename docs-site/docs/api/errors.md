@@ -82,7 +82,7 @@ Suspension also disables the account's keys. They can stay disabled after the ac
 
 ## Rate limits
 
-An API key has a per-minute and a per-day request limit, 60 and 1000 unless you set others when you create it. **MCP** keys start at 240 and 5000. Some accounts have a lower limit; the `X-RateLimit-Limit-*` headers show the one in force. Going over returns `429` with `Retry-After`, the number of seconds to wait:
+An API key has a per-minute and a per-day request limit, 60 and 1000 unless you set others when you create the key or change them later on the **API Keys** tab. **MCP** keys start at 240 and 5000. Some accounts have a lower limit; the `X-RateLimit-Limit-*` headers show the one in force. Going over returns `429` with `Retry-After`, the number of seconds to wait:
 
 - `errorCode: "api_key_rate_limit_exceeded"` is the per-minute limit, so the wait is at most a minute.
 - `errorCode: "api_key_daily_limit_exceeded"` is the per-day limit, so the wait can be hours. Stop or reschedule the work instead of sleeping.

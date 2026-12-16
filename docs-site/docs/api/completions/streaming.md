@@ -188,9 +188,11 @@ def stream_completion(messages, on_event):
         headers={"Authorization": f"Bearer {os.environ['B4M_API_KEY']}"},
         json={"model": "claude-sonnet-5", "messages": messages},
         stream=True,
+        timeout=(10, 60),  # connect, then max silence between chunks; keep-alives arrive every 10 s
     ) as response:
         # A failure before the stream opens has a real HTTP status and a JSON body
-        response.raise_for_status()
+        if not response.ok:
+            raise StreamError(response.text, response.status_code)
 
         stop_reason = None
         request_id = None
