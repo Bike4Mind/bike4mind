@@ -50,6 +50,9 @@ const SITES: Record<string, Classification> = {
   'apps/client/server/services/publish/executeMcpConfirmation.ts': {
     reason: 'replays a confirmed notebook delete by id; reads no session content',
   },
+  'apps/client/server/services/publish/agentRunConfirmation.ts': {
+    reason: 'checks the owner holds the notebook an agent run is held for; moves no content',
+  },
   'apps/client/server/services/publish/sessionDeleteConfirmation.ts': {
     reason: "freezes a notebook delete by id; stores only its title, in the owner's own confirmation",
   },
