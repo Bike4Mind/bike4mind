@@ -118,6 +118,16 @@ describe('SessionOverflowMenu with useSessionCopy', () => {
     expect(copied).toContain('Model: gpt-5.5 (selected: claude-opus-5-5)');
   });
 
+  it('takes the engine from the provider of the model that ran, not the selected one', async () => {
+    await mount({ id: '6751c0ffee1234567890abcd', model: 'gpt-4o', lastModel: 'claude-opus-5-5' });
+    await click('chat-header-menu-btn');
+    await click('chat-header-copy-session-debug-btn');
+
+    const copied = String(writeText.mock.calls[0]?.[0]);
+    expect(copied).toContain('Engine: anthropic');
+    expect(copied).toContain('Model: claude-opus-5-5 (selected: gpt-4o)');
+  });
+
   it('still copies the debug block when main cannot be asked', async () => {
     Object.assign(window, { b4m: { getAppInfo: vi.fn(async () => Promise.reject(new Error('gone'))) } });
     await mount();
