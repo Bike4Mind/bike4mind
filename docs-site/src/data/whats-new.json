@@ -1,6 +1,6 @@
 {
   "web": {
-    "fetchedAt": "2026-12-16T01:50:38.977Z",
+    "fetchedAt": "2026-12-16T02:59:53.992Z",
     "entries": [
       {
         "date": "2026-12-16",
@@ -3501,7 +3501,7 @@
     ]
   },
   "desktop": {
-    "fetchedAt": "2026-12-16T01:50:38.977Z",
+    "fetchedAt": "2026-12-16T02:59:53.992Z",
     "entries": [
       {
         "date": "2026-12-15",
@@ -3694,7 +3694,7 @@
     ]
   },
   "cli": {
-    "fetchedAt": "2026-12-16T01:50:38.977Z",
+    "fetchedAt": "2026-12-16T02:59:53.992Z",
     "entries": [
       {
         "date": "2026-12-14",
@@ -3702,7 +3702,7 @@
         "items": [
           {
             "category": "new",
-            "text": "B4m mcp serve now runs on @bike4mind/mcp-server, the package behind the hosted /api/mcp endpoint, so stdio and the hosted server offer the same core tools."
+            "text": "b4m mcp serve now runs on @bike4mind/mcp-server, the package behind the hosted /api/mcp endpoint, so stdio and the hosted server offer the same core tools."
           },
           {
             "category": "new",
@@ -3774,7 +3774,7 @@
           },
           {
             "category": "new",
-            "text": "Public_lakes option keeps API callers on every public lake"
+            "text": "public_lakes option keeps API callers on every public lake"
           }
         ],
         "links": [
@@ -3882,7 +3882,7 @@
           },
           {
             "category": "new",
-            "text": "Write_todos on the shared plan schema with an Ink plan block"
+            "text": "write_todos on the shared plan schema with an Ink plan block"
           },
           {
             "category": "new",
