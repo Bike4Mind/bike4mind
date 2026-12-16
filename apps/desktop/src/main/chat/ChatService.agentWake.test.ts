@@ -573,6 +573,85 @@ describe('ChatService waking an Orchestrate parent', () => {
       expect(await archivedNotes(parent.id)).toHaveLength(1);
     });
 
+    it('wakes the parent once for an agent whose task waited on a decision when its aborted turn ended before its archive was written', async () => {
+      const activity = new SessionActivity(() => {});
+      service.dispose();
+      service = build({ activity });
+      const create = store.create.bind(store);
+      vi.spyOn(store, 'create').mockImplementation((model, init) =>
+        create(
+          model,
+          init?.origin
+            ? {
+                ...init,
+                workerTask: {
+                  version: 1,
+                  contract: {
+                    version: 1,
+                    outcome: 'Bounded task',
+                    rationale: 'Focused scope',
+                    role: 'implementation',
+                    paths: [],
+                    contextReferences: [],
+                    ownedChanges: [],
+                    coordinationConstraints: [],
+                    nonGoals: [],
+                    acceptanceCriteria: ['Observed result'],
+                    verification: [],
+                    assumptions: [],
+                    escalationConditions: [],
+                  },
+                  automaticUpgrades: 0,
+                  resolvedDecisions: [],
+                  attempts: [{ id: 'attempt', model: 'test-model', startedAt: '2026-11-30', trigger: 'initial' }],
+                  state: { status: 'queued' },
+                },
+              }
+            : init
+        )
+      );
+      const parent = await idleParentWithAgents(1);
+      const agentId = await childId('a-0');
+      const agentStream = await nthStreamOf('task a-0', 1);
+      agentStream.write(frame({ type: 'content', text: 'about to run a command' }));
+      activity.approvalRequested(agentId);
+      await store.updateWorkerTask(agentId, task => ({
+        ...task,
+        state: {
+          status: 'blocked',
+          reason: 'Needs a call',
+          evidence: ['Two ways to go'],
+          decision: {
+            id: 'd1',
+            askedAt: '2026-12-01',
+            question: {
+              question: 'Which way?',
+              header: 'Way',
+              options: [
+                { label: 'Left', description: 'Go left.' },
+                { label: 'Right', description: 'Go right.' },
+              ],
+            },
+          },
+        },
+      }));
+      // Hold the archive's write until the aborted turn has reported and woken the parent.
+      const setArchived = store.setArchived.bind(store);
+      vi.spyOn(store, 'setArchived').mockImplementation(async (...args) => {
+        await vi.waitUntil(async () => (await wakes(parent.id)).length === 1, WAIT);
+        return setArchived(...args);
+      });
+
+      await service.setSessionArchived(agentId, true);
+
+      const [wake] = await wakes(parent.id);
+      expect(wake.content).toContain('archived by the user');
+      reply(await nthStreamOf('go', 3), 'Noted.');
+      await idle(parent.id);
+      await settleTime();
+      expect(await wakes(parent.id)).toHaveLength(1);
+    });
+
     it('wakes the parent for a user-typed agent turn that ended after its archive was reported', async () => {
       const activity = new SessionActivity(() => {});
       service.dispose();
