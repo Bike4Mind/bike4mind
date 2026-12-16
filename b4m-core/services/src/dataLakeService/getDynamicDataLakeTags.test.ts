@@ -568,7 +568,7 @@ describe('getDynamicDataLakeAccess - the #3055 gate-excluded-lake count', () => 
         dataLakes: {
           findActiveByUserTagsAndEntitlements: vi.fn().mockResolvedValue([]),
           countGateExcludedLakes,
-          findIdsCreatedBy: vi.fn().mockResolvedValue(['lake-transferred']),
+          findIdsCreatedBy: vi.fn().mockResolvedValue([{ id: 'lake-transferred', ownerKind: undefined }]),
         } as never,
         organizations: { findMembershipOrgIds: vi.fn().mockResolvedValue([]) },
         dataLakeAccessGrants: {

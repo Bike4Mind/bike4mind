@@ -25,6 +25,7 @@ import {
   ACCOUNT_DELETION_GRACE_DAYS,
   ACCOUNT_DELETION_ORG_OWNER_CODE,
   ApiKeyStatus,
+  PLATFORM_LAKES_SYSTEM_USER_ID,
   PLATFORM_MCP_OWNER,
 } from '@bike4mind/common';
 
@@ -609,6 +610,38 @@ describe('support-scheduled deletion', () => {
       statusCode: 409,
       message: 'Transfer ownership of the organizations this user shares with other people before scheduling deletion.',
     });
+  });
+
+  it('refuses an admin erasure of the platform lakes system user, in any id spelling, and stamps nothing', async () => {
+    h.cancelSubscriptions.mockClear();
+    await User.updateOne(
+      { _id: PLATFORM_LAKES_SYSTEM_USER_ID },
+      {
+        $setOnInsert: {
+          name: 'Platform Lakes System',
+          username: 'platform-lakes-system',
+          email: 'platform-lakes@example.test',
+          isSystem: true,
+        },
+      },
+      { upsert: true }
+    );
+    for (const id of [PLATFORM_LAKES_SYSTEM_USER_ID, PLATFORM_LAKES_SYSTEM_USER_ID.toUpperCase()]) {
+      await expect(requestAdminErasure(requestFor('admin-1'), id)).rejects.toMatchObject({ statusCode: 403 });
+    }
+    const principal = await User.findById(PLATFORM_LAKES_SYSTEM_USER_ID).lean<{ deletion?: unknown }>();
+    expect(principal!.deletion ?? null).toBeNull();
+    expect(h.cancelSubscriptions).not.toHaveBeenCalled();
+  });
+
+  it('refuses to schedule the platform lakes system user, even for support', async () => {
+    await expect(
+      scheduleAccountDeletion(requestFor('admin-1'), {
+        userId: PLATFORM_LAKES_SYSTEM_USER_ID,
+        source: 'support',
+        requestedAt: received,
+      })
+    ).rejects.toMatchObject({ statusCode: 403 });
   });
 
   it('stamps nothing when the in-transaction admin audit write fails', async () => {

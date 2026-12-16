@@ -120,6 +120,9 @@ const DataLakeSchema = new mongoose.Schema(
     // ever read from a lake already in hand, same rationale as the fields below).
     lastUpdatedByUserId: { type: String },
     organizationId: { type: String },
+    ownerKind: { type: String, enum: ['platform'] },
+    releasedAt: { type: Date },
+    researchBudgetMonthlyUsd: { type: Number, min: 0 },
     // Public opt-in (see IDataLake.isPublic): a true value makes the lake readable app-wide,
     // bypassing the org prerequisite + Private-by-default. No dedicated index (tiny collection,
     // same rationale as requiredEntitlement); the public arm in the access filters keys off it.
@@ -938,16 +941,16 @@ class DataLakeRepository extends BaseRepository<IDataLakeDocument> implements ID
    * immutable, so this is a stable, cheap anchor; it deliberately answers nothing about ownership by
    * itself, which is why it returns ids rather than lakes.
    *
-   * Ids only, via an explicit projection: the caller joins them against the grant collection and
-   * never reads a field off them, and the inherited `find` override would otherwise hand back whole
+   * Ids plus `ownerKind`, via an explicit projection: the caller joins them against the grant collection and
+   * reads nothing else off them, and the inherited `find` override would otherwise hand back whole
    * documents on a query that runs on every lake list. Served by the { createdByUserId: 1 } index.
    */
-  async findIdsCreatedBy(userId: string): Promise<string[]> {
+  async findIdsCreatedBy(userId: string): Promise<Array<{ id: string; ownerKind?: 'platform' }>> {
     // A blank id is not a caller, and `{ createdByUserId: '' }` is a real query that would return
     // every lake stored with a blank creator - none of which belong to whoever asked.
     if (!userId) return [];
-    const docs = await this.dataLakeModel.find({ createdByUserId: userId }).select('_id');
-    return docs.map(d => String(d._id));
+    const docs = await this.dataLakeModel.find({ createdByUserId: userId }).select('_id ownerKind');
+    return docs.map(d => ({ id: String(d._id), ...(d.ownerKind ? { ownerKind: d.ownerKind } : {}) }));
   }
 
   /**

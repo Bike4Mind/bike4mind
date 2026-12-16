@@ -1000,6 +1000,23 @@ export class UserRepository extends BaseRepository<IUserDocument> implements IUs
     return docs.map(d => ({ id: String(d._id), email: String(d.email) }));
   }
 
+  async findActiveAdminEmails(limit: number): Promise<Array<{ id: string; email: string }>> {
+    const docs = await this.model
+      .find({
+        isAdmin: true,
+        isSystem: { $ne: true },
+        isBanned: { $ne: true },
+        deletedAt: { $exists: false },
+        deletion: null,
+        email: { $nin: [null, ''] },
+      })
+      .sort({ _id: 1 })
+      .limit(limit)
+      .select('email')
+      .lean({ virtuals: true });
+    return docs.map(d => ({ id: String(d._id), email: String(d.email) }));
+  }
+
   async findDigestRecipientsByIds(ids: string[]): Promise<LakeDigestRecipient[]> {
     if (ids.length === 0) return [];
     const docs = await this.model

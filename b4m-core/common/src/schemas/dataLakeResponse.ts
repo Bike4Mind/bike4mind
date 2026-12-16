@@ -62,6 +62,9 @@ const DATA_LAKE_RESPONSE_FIELDS = {
   origin: true,
   pendingConnector: true,
   modelInconsistencyRunAt: true,
+  ownerKind: true,
+  releasedAt: true,
+  researchBudgetMonthlyUsd: true,
 } as const satisfies Record<keyof IDataLakeDocument, true>;
 
 /** A lake document as returned by the SPA data-lake routes (editor document or reader projection). */

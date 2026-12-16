@@ -12,6 +12,7 @@ import {
   FeedbackNoteModel,
   type IErasureRecord,
 } from '@bike4mind/database';
+import { ForbiddenError, PLATFORM_LAKES_SYSTEM_USER_ID } from '@bike4mind/common';
 import type { Logger } from '@bike4mind/observability';
 import { purgeDeletedUserData } from '@bike4mind/server-utils/services/purgeDeletedUserData';
 import { purgeAccountContent } from '@bike4mind/server-utils/users/purgeAccountContent';
@@ -49,6 +50,13 @@ export async function reapplyErasure(
   userId: string,
   { record, logger }: { record: IErasureRecord; logger: ReapplyLogger }
 ): Promise<{ ownedOrganizationIds: string[] }> {
+  const principal = await User.findById(userId, { _id: 1 }).lean<{ _id: unknown }>();
+  if (
+    userId === PLATFORM_LAKES_SYSTEM_USER_ID ||
+    (principal && String(principal._id) === PLATFORM_LAKES_SYSTEM_USER_ID)
+  ) {
+    throw new ForbiddenError('The platform lakes system user cannot be erased.');
+  }
   const owned = await Organization.find({ userId, deletedAt: null, personal: { $ne: true } }, { _id: 1 }).lean();
   const writeRecord = () => erasureRecordRepository.record(record);
   const restored = await User.findById(userId, { email: 1, previousEmails: 1, deletion: 1 }).lean<{

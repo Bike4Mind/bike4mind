@@ -42,7 +42,7 @@ export interface ListLakeFeedOptions {
 
 export type FeedLake = Pick<
   IDataLakeDocument,
-  'id' | 'datalakeTag' | 'fileTagPrefix' | 'createdByUserId' | 'organizationId'
+  'id' | 'datalakeTag' | 'fileTagPrefix' | 'createdByUserId' | 'ownerKind' | 'organizationId'
 >;
 
 export interface LakeFeedViewer {

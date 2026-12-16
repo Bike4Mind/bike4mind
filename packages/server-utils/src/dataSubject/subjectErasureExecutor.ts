@@ -1,4 +1,4 @@
-import type { AdminErasureCollection } from '@bike4mind/common';
+import { PLATFORM_LAKES_SYSTEM_USER_ID, type AdminErasureCollection } from '@bike4mind/common';
 import { FabFile, mongoose, withTransaction } from '@bike4mind/database';
 import { findPersonalOrganizationIds, personalFilter, purgePersonalLakeById } from '../users/purgeAccountContent';
 import { findOrganizationFileIds } from '../users/purgeAccountFiles';
@@ -105,6 +105,9 @@ export class SubjectErasureExecutor {
 
   /** Erases what the registry decides and returns those decisions, counted per collection. */
   async run(): Promise<AdminErasureCollection[]> {
+    if (this.subject.userId === PLATFORM_LAKES_SYSTEM_USER_ID) {
+      throw new Error('The platform lakes system user cannot be erased');
+    }
     this.deferred.clear();
     const plan = new SubjectErasurePlan(this.subject, this.registry, this.session);
     const collections = await plan.collections(this.assertLease, (model, entries) => this.write(model, entries));

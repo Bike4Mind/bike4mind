@@ -59,6 +59,9 @@ export type ReaderDataLake = Pick<IDataLakeDocument, (typeof READER_LAKE_FIELDS)
  * and the teeth here are the compile error plus the test pinning the two together.
  */
 export const LAKE_FIELD_VISIBILITY: Record<keyof IDataLake, 'reader' | 'withheld'> = {
+  ownerKind: 'withheld',
+  releasedAt: 'withheld',
+  researchBudgetMonthlyUsd: 'withheld',
   name: 'reader',
   slug: 'reader',
   description: 'reader',

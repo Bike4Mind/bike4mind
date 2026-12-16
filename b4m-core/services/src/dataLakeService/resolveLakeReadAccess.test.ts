@@ -685,7 +685,9 @@ describe('supersededOwnLakeIdsFor - creator provenance vs effective ownership', 
   });
 
   const repos = (createdLakeIds: string[], rows: ReturnType<typeof grantRow>[]) => ({
-    dataLakes: { findIdsCreatedBy: vi.fn().mockResolvedValue(createdLakeIds) },
+    dataLakes: {
+      findIdsCreatedBy: vi.fn().mockResolvedValue(createdLakeIds.map(id => ({ id, ownerKind: undefined }))),
+    },
     grants: { listActiveByLakes: vi.fn().mockResolvedValue(rows) },
   });
 
@@ -754,5 +756,15 @@ describe('supersededOwnLakeIdsFor - creator provenance vs effective ownership', 
       )
     ).toEqual([]);
     expect(dataLakes.findIdsCreatedBy).not.toHaveBeenCalled();
+  });
+});
+
+describe('supersededOwnLakeIdsFor - platform lakes', () => {
+  it('always supersedes the creator of a platform lake, since no person owns it', async () => {
+    const dataLakes = { findIdsCreatedBy: vi.fn().mockResolvedValue([{ id: 'p1', ownerKind: 'platform' }]) };
+    const grants = { listActiveByLakes: vi.fn().mockResolvedValue([]) };
+    expect(
+      await supersededOwnLakeIdsFor({ userId: 'ME', isAdmin: false }, dataLakes as never, grants as never)
+    ).toEqual(['p1']);
   });
 });
