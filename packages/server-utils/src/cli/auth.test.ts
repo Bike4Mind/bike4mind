@@ -1150,26 +1150,31 @@ describe('verifyJwtToken paid-only switch for CLI sessions', () => {
     expect(mockFindBySid).not.toHaveBeenCalled();
   });
 
-  it('uses browser policy only for a verified browser login on an opted-in endpoint', async () => {
-    const session = liveSession({ createdVia: 'otc' });
-    mockFindBySid.mockResolvedValueOnce(session);
+  it.each([{ createdVia: 'otc' }, { createdVia: 'persona-mint', personaBrowser: true }])(
+    'uses browser policy for a verified browser $createdVia session on an opted-in endpoint',
+    async origin => {
+      const session = liveSession(origin);
+      mockFindBySid.mockResolvedValueOnce(session);
 
-    const result = await verifyJwtToken(jwt.sign({ id: 'u1', sid: 'sid-1' }, 'test-secret'), {
-      requireApiAccess: true,
-      allowBrowserSession: true,
-    });
+      const result = await verifyJwtToken(jwt.sign({ id: 'u1', sid: 'sid-1' }, 'test-secret'), {
+        requireApiAccess: true,
+        allowBrowserSession: true,
+      });
 
-    expect(result.browserSession).toBe(true);
-    expect(assertCliSessionAllowedMock).toHaveBeenCalledWith(expect.objectContaining({ id: 'u1' }), session, {
-      requireApiAccess: false,
-    });
-    expect(mockFindBySid).toHaveBeenCalledTimes(1);
-  });
+      expect(result.browserSession).toBe(true);
+      expect(assertCliSessionAllowedMock).toHaveBeenCalledWith(expect.objectContaining({ id: 'u1' }), session, {
+        requireApiAccess: false,
+      });
+      expect(mockFindBySid).toHaveBeenCalledTimes(1);
+    }
+  );
 
   it.each([
     { createdVia: 'device', clientId: null },
     { createdVia: 'oauth-token', clientId: 'client-1' },
     { createdVia: 'legacy-migration', clientId: 'client-1' },
+    { createdVia: 'persona-mint', clientId: null },
+    { createdVia: 'persona-mint', clientId: 'client-1', personaBrowser: true },
   ])('keeps API policy for a $createdVia session', async sessionOrigin => {
     const session = liveSession(sessionOrigin);
     mockFindBySid.mockResolvedValueOnce(session);
@@ -1185,6 +1190,20 @@ describe('verifyJwtToken paid-only switch for CLI sessions', () => {
       session,
       expect.objectContaining({ requireApiAccess: true })
     );
+  });
+
+  it('keeps API policy for a browser persona when the endpoint has not opted into browser policy', async () => {
+    const session = liveSession({ createdVia: 'persona-mint', personaBrowser: true });
+    mockFindBySid.mockResolvedValueOnce(session);
+
+    const result = await verifyJwtToken(jwt.sign({ id: 'u1', sid: 'sid-1' }, 'test-secret'), {
+      requireApiAccess: true,
+    });
+
+    expect(result.browserSession).toBeUndefined();
+    expect(assertCliSessionAllowedMock).toHaveBeenCalledWith(expect.objectContaining({ id: 'u1' }), session, {
+      requireApiAccess: true,
+    });
   });
 
   it('keeps API policy for a sid-less JWT even when the endpoint allows browser sessions', async () => {

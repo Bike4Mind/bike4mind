@@ -71,4 +71,18 @@ describe('issueSession', () => {
     expect(created.expiresAt.getTime()).toBeGreaterThan(created.lastUsedAt.getTime());
     expect(created.expiresAt.getTime() - created.lastUsedAt.getTime()).toBe(1000);
   });
+
+  it('stores the browser persona marker only on the session row', async () => {
+    const { authSessions, signAccessToken, db } = setup();
+    const browser = await issueSession(
+      'user-1',
+      { createdVia: 'persona-mint', tokenVersion: 0, personaBrowser: true },
+      { db, signAccessToken }
+    );
+    await issueSession('user-1', { createdVia: 'persona-mint', tokenVersion: 0 }, { db, signAccessToken });
+
+    expect(authSessions.create.mock.calls[0][0]).toMatchObject({ personaBrowser: true });
+    expect(authSessions.create.mock.calls[1][0]).not.toHaveProperty('personaBrowser');
+    expect(signAccessToken).toHaveBeenNthCalledWith(1, 'user-1', 0, { sid: browser.sid });
+  });
 });

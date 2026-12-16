@@ -148,7 +148,21 @@ describe('issueSessionForRequest', () => {
     it('issues a persona-mint session for a live persona', async () => {
       userDoc.value = { isPersona: true, personaExpiresAt: future() };
       await issueSessionForRequest(req, 'u1', { createdVia: 'persona-mint', tokenVersion: 0 });
-      expect(issueSession).toHaveBeenCalled();
+      expect(issueSession.mock.calls[0][1].personaBrowser).toBeUndefined();
+    });
+
+    it('marks a persona-mint session issued through the browser cookie path', async () => {
+      userDoc.value = { isPersona: true, personaExpiresAt: future() };
+      const res = {} as never;
+
+      await issueBrowserSession(req, res, 'u1', { createdVia: 'persona-mint', tokenVersion: 0 });
+
+      expect(issueSession).toHaveBeenCalledWith(
+        'u1',
+        expect.objectContaining({ createdVia: 'persona-mint', personaBrowser: true }),
+        expect.anything()
+      );
+      expect(setRefreshCookie).toHaveBeenCalledWith(res, 'r');
     });
 
     it('refuses a persona-mint session for an expired persona', async () => {

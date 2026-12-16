@@ -209,7 +209,11 @@ export async function verifyJwtToken(
 
     // A caller can opt into web policy only for a JWT backed by a verified browser session.
     const browserSession =
-      options.allowBrowserSession && session && !session.clientId && BROWSER_SESSION_ORIGINS.has(session.createdVia);
+      options.allowBrowserSession &&
+      session &&
+      !session.clientId &&
+      (BROWSER_SESSION_ORIGINS.has(session.createdVia) ||
+        (session.createdVia === 'persona-mint' && session.personaBrowser === true));
     try {
       await assertCliSessionAllowed(user, session, browserSession ? { requireApiAccess: false } : options);
     } catch (error) {

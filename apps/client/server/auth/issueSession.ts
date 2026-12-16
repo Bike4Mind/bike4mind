@@ -65,7 +65,8 @@ export async function issueSessionForRequest(
     clientId?: string | null;
     device?: IAuthSessionDevice;
     refreshTtlMs?: number;
-  }
+  },
+  { personaBrowser }: { personaBrowser?: true } = {}
 ): Promise<{ accessToken: string; refreshToken: string; sid: string }> {
   await assertPersonaSessionAllowed(userId, params.createdVia);
   const session = await withAccountNotPurging(userId, () =>
@@ -77,6 +78,7 @@ export async function issueSessionForRequest(
         impersonatedBy: params.impersonatedBy,
         impersonationExpiresAt: params.impersonationExpiresAt,
         clientId: params.clientId,
+        personaBrowser,
         device: params.device ?? buildSessionDevice(req),
         refreshTtlMs: params.refreshTtlMs,
       },
@@ -108,7 +110,12 @@ export async function issueBrowserSession(
   userId: string,
   params: Parameters<typeof issueSessionForRequest>[2]
 ): Promise<{ accessToken: string; sid: string }> {
-  const { accessToken, refreshToken, sid } = await issueSessionForRequest(req, userId, params);
+  const { accessToken, refreshToken, sid } = await issueSessionForRequest(
+    req,
+    userId,
+    params,
+    params.createdVia === 'persona-mint' ? { personaBrowser: true } : undefined
+  );
   setRefreshCookie(res, refreshToken);
   return { accessToken, sid };
 }

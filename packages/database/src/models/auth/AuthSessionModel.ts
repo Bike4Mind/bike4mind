@@ -37,6 +37,7 @@ const AuthSessionSchema = new Schema<IAuthSessionDocument>(
     recoveries: { type: Number, default: 0 },
     device: { type: AuthSessionDeviceSchema, default: undefined },
     createdVia: { type: String, required: true },
+    personaBrowser: { type: Boolean },
     impersonatedBy: { type: String, default: null },
     impersonationExpiresAt: { type: Date, default: null },
     impersonationWriteEnabled: { type: Boolean, default: false },
