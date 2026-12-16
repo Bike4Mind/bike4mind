@@ -309,8 +309,8 @@ What happens when you transfer:
   open offer at a time.
 - Once they accept, they become the owner, and the lake's owner grant moves to them.
 - **You stay on as a curator.** You keep managing the lake - adding files, editing settings,
-  reprocessing - but you can no longer transfer it, and only the owner can widen its visibility to
-  **Organization** or **Public**.
+  reprocessing - but you can no longer transfer it unless you are an admin of its organization or a
+  platform admin, and only the owner can widen its visibility to **Organization** or **Public**.
 - The lake's creator never changes. Ownership rides on the grant, so the audit trail of who
   originally created the lake stays intact.
 - **If the lake is gated** on an access tag or a required entitlement, the dialog says so. A new
@@ -327,6 +327,11 @@ owner. An organization admin acting only in that capacity cannot name **themselv
 a platform admin, you must also still belong to that organization yourself: the transfer check looks
 at your current membership (an admin of the organization counts as a member), not only at your grant
 on the lake.
+
+**When someone leaves an organization.** When a member leaves an organization or is removed from it,
+their own grants on that organization's lakes (owner, curator or reader) expire. A lake they created
+that nobody else owns passes to the organization's billing owner. Their grants on lakes of other
+organizations are not changed.
 
 **A personal lake has no transfer.** With no organization behind it there is no member list to choose
 from, so its owner does not get the **Transfer ownership** button. Move the lake into an

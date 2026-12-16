@@ -91,7 +91,7 @@ After an upload, the tool appends the file to the page body: images as an image,
 CQL (Confluence Query Language) is used with `confluence_search`.
 
 :::info How confluence_search reads a query
-The tool treats a query as CQL only when it contains one of the lowercase words `type`, `space`, `text`, `title`, `created` or `modified` followed directly by `=` or `~`. Any other query, such as `label = "architecture"` or `lastModified >= startOfMonth()` on its own, is searched as a page title. A CQL query without a `type =` clause gets `type=page` added, and `spaceKey` adds `space=<key>` when the query has no space clause. Start a query with `type = page AND` to use the other fields below.
+The tool treats a query as CQL only when it contains one of the lowercase words `type`, `space`, `text`, `title`, `created` or `modified` followed by `=` or `~`, with or without spaces in between. Any other query, such as `label = "architecture"` or `lastModified >= startOfMonth()` on its own, is searched as a page title. A CQL query without a `type =` clause gets `type=page` added, and `spaceKey` adds `space=<key>` when the query has no space clause. Start a query with `type = page AND` to use the other fields below.
 :::
 
 ### Basic Syntax

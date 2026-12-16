@@ -70,6 +70,7 @@ Every published page is served with `noindex, nofollow` (as both an `X-Robots-Ta
 What the opt-out does _not_ affect:
 
 - **Link previews still work** for an ungated public page. The page keeps its Open Graph title and description tags whether or not the search listing is on.
+- **A gated page's link preview does not show its description.** A page behind **Passphrase required** or **Specific email domains** does not carry its description in its link-preview tags.
 - **The link still works.** Anyone you send it to can open it. Not being indexed is not access control.
 
 Changing the switch purges the CDN copy of the page. Note that removing a page from a search index that already crawled it is up to the search engine - use the gates below if the content is actually sensitive.

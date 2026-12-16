@@ -32,7 +32,7 @@ Turn on **Temporary chat** with the button in the header of a new notebook (the 
 - Cannot be shared, copied, added to a project or moved to another workspace
 - Cannot have its artifacts published or be turned into an agent
 - Is not used for memory extraction
-- Is erased after you close it, once a one-hour grace period has passed (the cleanup runs every hour). A chat that was never closed is erased after 24 hours without activity
+- Is erased after you close it, once a one-hour grace period has passed (the cleanup runs every hour). A chat that was never closed is erased after 24 hours without activity. A temporary chat under a legal hold, or with a message or file under one, is not erased while the hold is in place
 
 ---
 

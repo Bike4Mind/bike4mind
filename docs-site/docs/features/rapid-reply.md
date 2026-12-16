@@ -31,7 +31,7 @@ When Rapid Reply is requested:
 2. The acknowledgment appears in the chat above the response
 3. Your **full response** from the selected model streams in below it. When the full response completes, the acknowledgment is removed
 
-The fast model comes from a mapping that your administrator manages in **Admin > AI > Rapid reply**. If no enabled mapping exists for your selected model, no acknowledgment is generated. Some specialized sessions handle Rapid Reply differently: they request an acknowledgment for every message and use a default fast model when no mapping exists.
+The fast model comes from a mapping that your administrator manages in **Admin > AI > Rapid reply**. If no enabled mapping exists for your selected model, no acknowledgment is generated.
 
 ## Where to Find It
 

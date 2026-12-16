@@ -62,7 +62,7 @@ Choose **Advanced settings** to change the details.
 The **Which sites to use** group sits under **What to look for**. It holds three lists. Type or paste a site and press Enter; a pasted link becomes its site. A site entry includes its subdomains.
 
 - **Always use** (green check): list only sites whose content you control or vouch for. Never list a host where anyone can publish, such as a blogging platform, a code-hosting site or a shared file host.
-- **Add trusted results automatically**: a switch below the three lists. It stays off until the list has a site. When on, a first-time result from an **Always use** site joins the lake without your approval. While it is on, an entry that is a bare public suffix, such as `com` or `github.io`, is rejected. The error says the entry covers every site under it and asks for a specific site. Anything you declined before, and every other site, still waits for review. **Added automatically per run** caps how many a run adds, and the proposal limit applies as well.
+- **Add trusted results automatically**: a switch below the three lists. It stays off until the list has a site. When on, a first-time result from an **Always use** site joins the lake without your approval. While it is on, an entry that is a bare public suffix, such as `com` or `github.io`, is rejected. The error says the entry covers every site under it and asks for a specific site. Anything you declined before, and every other site, still waits for review. Turn on automatic adding only for sites whose content you trust. **Added automatically per run** caps how many a run adds, and the proposal limit applies as well.
 - **Ask me first** (amber eye): results from these sites go to the review queue.
 - **Never use** (red block): results from these sites are dropped. This list wins over every other setting.
 - **Sites not on any list**: one sentence under the lists sets what happens to a result from any other site. Choose **Ask me first** or **Skip**. If you choose **Skip**, put at least one site on **Always use** or **Ask me first**, or the form refuses to save.
@@ -103,12 +103,12 @@ A lake runs one research run at a time. **Run now** is disabled while a run is a
 
 ## Cost
 
-Each run spends credits on relevance judgments. The **Cost ceiling** field says: "Judgement spend for one run, paid from the lake owner's credits (their organization's pool if they belong to one)." The run stops when it would exceed the ceiling.
+Each run spends credits on relevance judgments. The **Cost ceiling** field says: "Judgement spend for one run, paid from the lake owner's credits (their organization's pool if they belong to one)." The run stops when it would exceed the ceiling. The credits come from the account of the person who created the lake, or from their organization's pool when their account belongs to an organization. This stays the same after ownership of the lake is transferred, because the creator never changes. A lake run by the platform itself is paid by the platform within a monthly budget, and nobody's credits are used.
 
 - The ceiling must be above $0 and can be up to $5.00. **Quick** uses $0.05, **Standard** $0.25 and **Deep** $1.00.
 - With a schedule that runs more than once a day, the form shows "Up to $X a run, up to $Y a day for this schedule." The daily figure is the ceiling times the runs per day: 24 for hourly, 6 for every 4 hours, 4 for every 6 hours and 3 for every 8 hours. It covers one configuration. Each configuration has its own schedule, so a lake with several scheduled configurations can spend more. A feed run that finds no items to check (nothing new and nothing waiting for a retry) spends nothing on judging.
 - With a schedule on, the form shows "Roughly up to $X a month at this schedule." It multiplies the ceiling by 744 runs for hourly, 186 for every 4 hours, 124 for every 6 hours, 93 for every 8 hours, 31 for daily, 5 for weekly and 1 for monthly. It is an upper bound.
-- When your deployment meters credits, a run is refused when the lake owner's credits cannot cover its ceiling.
+- When your deployment meters credits, a run is refused when the credits it would be paid from (the creator's, or their organization's pool) cannot cover its ceiling.
 
 Each run card shows what that run spent.
 
