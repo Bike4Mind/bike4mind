@@ -111,7 +111,7 @@ export class SubjectErasureExecutor {
     }
     this.deferred.clear();
     // Before the first batch: the DataLake batch clears the creator these lakes are matched by.
-    this.createdLakes = await this.matcher.createdLakes();
+    if (this.registry.FabFile) this.createdLakes = await this.matcher.createdLakes();
     const plan = new SubjectErasurePlan(this.subject, this.registry, this.session);
     const collections = await plan.collections(this.assertLease, (model, entries) => this.write(model, entries));
     for (const model of orderParentsFirst(this.registry).reverse()) {
