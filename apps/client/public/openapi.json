@@ -10025,7 +10025,7 @@
           },
           "operation": {
             "type": "string",
-            "description": "The action that waits, e.g. `updateSettings`, `finalize`, `unpublish`, `deleteSession` (a notebook), or `startAgentExecution` (an agent run that names outbound tools; its `result` carries `execution_id`)."
+            "description": "The action that waits, e.g. `updateSettings`, `finalize`, `unpublish`, `deleteSession` (a notebook), `startAgentExecution` (an agent run that names outbound tools; its `result` carries `execution_id`), `deleteFunction` (a function), or `addDataLakeFile` (a file added to a shared data lake; its `result` carries `lake_id`, `file_id`, `file_count` and `total_size_bytes`)."
           },
           "public_id": {
             "type": [
@@ -10049,7 +10049,7 @@
             "required": [
               "to"
             ],
-            "description": "The page (or notebook) and the audience the action opens it to; `private` for a delete."
+            "description": "The page (or notebook, function or data lake) and the audience the action opens it to; `private` for a delete."
           },
           "expires_at": {
             "type": "string"
@@ -10109,7 +10109,7 @@
           },
           "operation": {
             "type": "string",
-            "description": "The action that waits, e.g. `updateSettings`, `finalize`, `unpublish`, `deleteSession` (a notebook), or `startAgentExecution` (an agent run that names outbound tools; its `result` carries `execution_id`)."
+            "description": "The action that waits, e.g. `updateSettings`, `finalize`, `unpublish`, `deleteSession` (a notebook), `startAgentExecution` (an agent run that names outbound tools; its `result` carries `execution_id`), `deleteFunction` (a function), or `addDataLakeFile` (a file added to a shared data lake; its `result` carries `lake_id`, `file_id`, `file_count` and `total_size_bytes`)."
           },
           "public_id": {
             "type": [
@@ -10133,7 +10133,7 @@
             "required": [
               "to"
             ],
-            "description": "The page (or notebook) and the audience the action opens it to; `private` for a delete."
+            "description": "The page (or notebook, function or data lake) and the audience the action opens it to; `private` for a delete."
           },
           "expires_at": {
             "type": "string"
@@ -10215,7 +10215,7 @@
           },
           "operation": {
             "type": "string",
-            "description": "The action that waits, e.g. `updateSettings`, `finalize`, `unpublish`, `deleteSession` (a notebook), or `startAgentExecution` (an agent run that names outbound tools; its `result` carries `execution_id`)."
+            "description": "The action that waits, e.g. `updateSettings`, `finalize`, `unpublish`, `deleteSession` (a notebook), `startAgentExecution` (an agent run that names outbound tools; its `result` carries `execution_id`), `deleteFunction` (a function), or `addDataLakeFile` (a file added to a shared data lake; its `result` carries `lake_id`, `file_id`, `file_count` and `total_size_bytes`)."
           },
           "public_id": {
             "type": [
@@ -10239,7 +10239,7 @@
             "required": [
               "to"
             ],
-            "description": "The page (or notebook) and the audience the action opens it to; `private` for a delete."
+            "description": "The page (or notebook, function or data lake) and the audience the action opens it to; `private` for a delete."
           },
           "expires_at": {
             "type": "string"
@@ -10321,7 +10321,7 @@
           },
           "operation": {
             "type": "string",
-            "description": "The action that waits, e.g. `updateSettings`, `finalize`, `unpublish`, `deleteSession` (a notebook), or `startAgentExecution` (an agent run that names outbound tools; its `result` carries `execution_id`)."
+            "description": "The action that waits, e.g. `updateSettings`, `finalize`, `unpublish`, `deleteSession` (a notebook), `startAgentExecution` (an agent run that names outbound tools; its `result` carries `execution_id`), `deleteFunction` (a function), or `addDataLakeFile` (a file added to a shared data lake; its `result` carries `lake_id`, `file_id`, `file_count` and `total_size_bytes`)."
           },
           "public_id": {
             "type": [
@@ -10345,7 +10345,7 @@
             "required": [
               "to"
             ],
-            "description": "The page (or notebook) and the audience the action opens it to; `private` for a delete."
+            "description": "The page (or notebook, function or data lake) and the audience the action opens it to; `private` for a delete."
           },
           "expires_at": {
             "type": "string"
@@ -24844,6 +24844,35 @@
           "file_id",
           "file_count",
           "total_size_bytes"
+        ]
+      },
+      "addDataLakeFileResponse202": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "needs_confirmation"
+            ]
+          },
+          "confirmation_id": {
+            "type": "string",
+            "description": "Poll it at `GET /api/v1/mcp-confirmations/{id}`."
+          },
+          "confirm_url": {
+            "type": "string",
+            "description": "Where the key owner approves or denies the action, signed in."
+          },
+          "expires_at": {
+            "type": "string",
+            "description": "When the action lapses unanswered (ISO 8601)."
+          }
+        },
+        "required": [
+          "status",
+          "confirmation_id",
+          "confirm_url",
+          "expires_at"
         ]
       },
       "removeDataLakeFileResponse200": {
@@ -50438,6 +50467,35 @@
           "enabled": false
         }
       },
+      "deleteFunctionResponse202": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "needs_confirmation"
+            ]
+          },
+          "confirmation_id": {
+            "type": "string",
+            "description": "Poll it at `GET /api/v1/mcp-confirmations/{id}`."
+          },
+          "confirm_url": {
+            "type": "string",
+            "description": "Where the key owner approves or denies the action, signed in."
+          },
+          "expires_at": {
+            "type": "string",
+            "description": "When the action lapses unanswered (ISO 8601)."
+          }
+        },
+        "required": [
+          "status",
+          "confirmation_id",
+          "confirm_url",
+          "expires_at"
+        ]
+      },
       "setFunctionExamplesResponse200": {
         "type": "object",
         "properties": {
@@ -65784,7 +65842,7 @@
             }
           },
           "403": {
-            "description": "The key needs `ai:chat` or `ai:generate` for an agent run, or `artifacts:publish` for other actions.",
+            "description": "The key needs `ai:chat` or `ai:generate` for an agent run, `functions:author` for a function delete, `datalake:write` for a data lake file, or `artifacts:publish` for other actions.",
             "content": {
               "application/json": {
                 "schema": {
@@ -65901,7 +65959,9 @@
         "x-required-scopes": [
           "artifacts:publish",
           "ai:chat",
-          "ai:generate"
+          "ai:generate",
+          "functions:author",
+          "datalake:write"
         ],
         "x-codeSamples": [
           {
@@ -65985,7 +66045,7 @@
             }
           },
           "403": {
-            "description": "The key needs `ai:chat` or `ai:generate` for an agent run, or `artifacts:publish` for other actions.",
+            "description": "The key needs `ai:chat` or `ai:generate` for an agent run, `functions:author` for a function delete, `datalake:write` for a data lake file, or `artifacts:publish` for other actions.",
             "content": {
               "application/json": {
                 "schema": {
@@ -66120,7 +66180,9 @@
         "x-required-scopes": [
           "artifacts:publish",
           "ai:chat",
-          "ai:generate"
+          "ai:generate",
+          "functions:author",
+          "datalake:write"
         ],
         "x-codeSamples": [
           {
@@ -93208,6 +93270,60 @@
               }
             }
           },
+          "202": {
+            "description": "An MCP key or connector asked to add to a lake others can read (public, organization, gated or granted): nothing was added yet. The add waits for the owner to approve it at `confirm_url`; poll `GET /api/v1/mcp-confirmations/{id}` for the outcome. A connector gets a 403 instead.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/addDataLakeFileResponse202"
+                }
+              }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "description": "Correlation id for this request; safe to log and quote in support requests.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-RateLimit-Limit-Minute": {
+                "description": "Request quota per minute.",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining-Minute": {
+                "description": "Requests remaining in the current minute.",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset-Minute": {
+                "description": "Unix epoch (seconds) when the minute window resets.",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Limit-Day": {
+                "description": "Request quota per day.",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining-Day": {
+                "description": "Requests remaining in the current day.",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset-Day": {
+                "description": "Unix epoch (seconds) when the day window resets.",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            }
+          },
           "400": {
             "description": "The file does not meet the lake's admission policy (for example, its passages were chunked to a size the lake does not accept). Reprocess the file to the required size, then add it again.",
             "content": {
@@ -93281,7 +93397,7 @@
             }
           },
           "403": {
-            "description": "The API key lacks `datalake:write`, the caller can read this lake but may not change its membership (including every built-in lake, which is read-only), or Data Lakes are disabled on this deployment.",
+            "description": "The API key lacks `datalake:write`, the caller can read this lake but may not change its membership (including every built-in lake, which is read-only), or Data Lakes are disabled on this deployment. An MCP key or connector also gets this for a lake its owner does not own.",
             "content": {
               "application/json": {
                 "schema": {
@@ -148285,6 +148401,60 @@
           }
         ],
         "responses": {
+          "202": {
+            "description": "An MCP key or connector asked: nothing was deleted yet. The delete waits for the owner to approve it at `confirm_url`; poll `GET /api/v1/mcp-confirmations/{id}` for the outcome. A connector gets a 403 instead.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/deleteFunctionResponse202"
+                }
+              }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "description": "Correlation id for this request; safe to log and quote in support requests.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-RateLimit-Limit-Minute": {
+                "description": "Request quota per minute.",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining-Minute": {
+                "description": "Requests remaining in the current minute.",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset-Minute": {
+                "description": "Unix epoch (seconds) when the minute window resets.",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Limit-Day": {
+                "description": "Request quota per day.",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining-Day": {
+                "description": "Requests remaining in the current day.",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset-Day": {
+                "description": "Unix epoch (seconds) when the day window resets.",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            }
+          },
           "204": {
             "description": "Deleted.",
             "content": {

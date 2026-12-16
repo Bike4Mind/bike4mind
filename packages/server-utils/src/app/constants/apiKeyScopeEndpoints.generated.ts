@@ -439,6 +439,7 @@ export const DERIVED_API_KEY_SCOPE_ENDPOINTS: Readonly<Partial<Record<ApiKeyScop
     'POST /api/v1/data-lakes/:id/research/configs/:config_id/sites',
     'GET|POST /api/v1/data-lakes/:id/research/runs',
     'GET /api/v1/data-lakes/:id/research/runs/:run_id',
+    'GET|DELETE /api/v1/mcp-confirmations/:id',
     'GET /api/v1/public-data-lakes',
   ],
   [ApiKeyScope.DATALAKE_SHARE]: [
@@ -594,5 +595,6 @@ export const DERIVED_API_KEY_SCOPE_ENDPOINTS: Readonly<Partial<Record<ApiKeyScop
     'PUT /api/v1/functions/:id/sources',
     'POST /api/v1/functions/:id/test-runs',
     'GET /api/v1/functions/mine',
+    'GET|DELETE /api/v1/mcp-confirmations/:id',
   ],
 };

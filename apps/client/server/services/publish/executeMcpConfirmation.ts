@@ -103,6 +103,14 @@ async function retireUnpublishedDraft(doc: McpConfirmation): Promise<boolean> {
   }
 }
 
+/** The scopes a key must hold one of to poll or withdraw its action. */
+const pollScopes = (doc: McpConfirmation): readonly string[] => {
+  if (doc.operation === 'startAgentExecution') return startAgentExecutionContract.scopes;
+  if (doc.operation === 'deleteFunction') return [ApiKeyScope.FUNCTIONS_AUTHOR];
+  if (doc.operation === 'addDataLakeFile') return [ApiKeyScope.DATALAKE_WRITE];
+  return [ApiKeyScope.ARTIFACTS_PUBLISH];
+};
+
 /**
  * Loads an action for `access`, expiring it on the way if it lapsed (refunding once, for whichever caller
  * wins the update). An action left `executing` by a request that died is settled `failed` with
@@ -115,11 +123,8 @@ export async function loadMcpConfirmation(id: string, access: McpConfirmationAcc
     doc && ('userId' in access ? doc.userId === access.userId : doc.credentialKeyId === access.apiKeyInfo.keyId);
   if (!doc || !visible) throw new NotFoundError('Confirmation not found');
   if ('apiKeyInfo' in access) {
-    const scopes =
-      doc.operation === 'startAgentExecution'
-        ? [...startAgentExecutionContract.scopes]
-        : [ApiKeyScope.ARTIFACTS_PUBLISH];
-    assertApiKeyScope(access, scopes, `This confirmation requires ${scopes.join(' or ')}.`);
+    const scopes = pollScopes(doc);
+    assertApiKeyScope(access, [...scopes], `This confirmation requires ${scopes.join(' or ')}.`);
   }
   if (doc.status === 'pending' && doc.expiresAt <= new Date()) {
     const expired = await mcpConfirmationRepository.expireIfDue(id);
@@ -169,8 +174,7 @@ export async function denyMcpConfirmation(id: string, approverId: string): Promi
 /** The scopes the key must still hold one of for its action to replay: those its original route required. */
 const requiredScopes = (doc: McpConfirmation): readonly string[] => {
   if (doc.operation === 'deleteSession') return [ApiKeyScope.WRITE_NOTEBOOKS];
-  if (doc.operation === 'startAgentExecution') return startAgentExecutionContract.scopes;
-  return [ApiKeyScope.ARTIFACTS_PUBLISH];
+  return pollScopes(doc);
 };
 
 const credentialRevoked = () =>
@@ -252,6 +256,20 @@ async function replay(doc: McpConfirmation, logger: Logger): Promise<Record<stri
     await assertOutboundActionAllowed(user);
     const { replayAgentRunConfirmation } = await import('./agentRunConfirmation');
     return replayAgentRunConfirmation(String(user.id), (doc.frozen as { params?: unknown }).params, apiKeyInfo, logger);
+  }
+  if (doc.operation === 'deleteFunction') {
+    const [{ assertFunctionsEnabled }, { deleteCallableFunction }] = await Promise.all([
+      import('@server/callableFunctions/publicFunctions'),
+      import('@bike4mind/server-utils/callableFunctions/registry'),
+    ]);
+    const functionId = String((doc.frozen.params as Params | undefined)?.functionId);
+    await assertFunctionsEnabled(user);
+    await deleteCallableFunction(user, functionId);
+    return { function_id: functionId };
+  }
+  if (doc.operation === 'addDataLakeFile') {
+    const { replayLakeFileConfirmation } = await import('./lakeFileConfirmation');
+    return replayLakeFileConfirmation(user, doc.frozen.params as Params | undefined, apiKeyInfo, logger);
   }
   await assertOutboundActionAllowed(user);
   const params = (doc.frozen.params ?? {}) as Params;

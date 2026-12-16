@@ -155,6 +155,39 @@ describe('ConfirmAgentActionPage', () => {
     expect(screen.getByText(/Deleting a notebook always needs your approval, and it cannot be undone/)).toBeTruthy();
   });
 
+  it('explains a function delete as irreversible, naming the function', () => {
+    m.query = {
+      isPending: false,
+      isError: false,
+      data: action({ operation: 'deleteFunction', public_id: null, summary: { title: 'span', to: 'private' } }),
+    };
+    renderPage();
+    expect(screen.getByTestId('confirm-agent-action-title').textContent).toBe('span');
+    expect(screen.getByText('Function')).toBeTruthy();
+    expect(screen.getByTestId('confirm-agent-action-operation').textContent).toBe(
+      'Delete the function, with its pinned code, data files and shares'
+    );
+    expect(screen.queryByTestId('confirm-agent-action-audience')).toBeNull();
+    expect(screen.getByText(/Deleting a function always needs your approval, and it cannot be undone/)).toBeTruthy();
+  });
+
+  it('shows who reads the lake a file would be added to', () => {
+    m.query = {
+      isPending: false,
+      isError: false,
+      data: action({
+        operation: 'addDataLakeFile',
+        public_id: null,
+        summary: { title: 'Research', to: 'organization' },
+      }),
+    };
+    renderPage();
+    expect(screen.getByTestId('confirm-agent-action-title').textContent).toBe('Research');
+    expect(screen.getByText('Data lake')).toBeTruthy();
+    expect(screen.getByTestId('confirm-agent-action-audience').textContent).toBe('Your organization');
+    expect(screen.getByText(/add a file to a data lake other people can read/)).toBeTruthy();
+  });
+
   it('labels an agent run by its outbound tools, without an audience', () => {
     m.query = {
       isPending: false,

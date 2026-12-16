@@ -9,6 +9,14 @@ export const CONNECTOR_DELETE_REFUSED =
   'A connector cannot delete notebooks. Delete it in the app, or with an MCP API key, whose delete the owner approves.';
 
 /**
+ * True when `credentialKeyId` names a UserApiKey, the only credential loadKeyActor can replay. A connector's keyId is
+ * a grant id, so every MCP confirmation request refuses it up front.
+ */
+export async function isReplayableKey(credentialKeyId: string): Promise<boolean> {
+  return isValidObjectId(credentialKeyId) && !!(await UserApiKey.exists({ _id: credentialKeyId }));
+}
+
+/**
  * Freezes a key's notebook delete for its owner to approve and throws the 202 needs_confirmation, as every
  * unpublish does (exposureCeiling.ts). A notebook the user does not own is the same 404 the delete would give,
  * so a key cannot park a confirmation on someone else's id. executeMcpConfirmation.ts replays an approved one.
@@ -20,9 +28,7 @@ export async function requestSessionDeleteConfirmation(input: {
   sessionId: string;
   credentialKeyId: string;
 }): Promise<never> {
-  if (!isValidObjectId(input.credentialKeyId) || !(await UserApiKey.exists({ _id: input.credentialKeyId }))) {
-    throw new ForbiddenError(CONNECTOR_DELETE_REFUSED);
-  }
+  if (!(await isReplayableKey(input.credentialKeyId))) throw new ForbiddenError(CONNECTOR_DELETE_REFUSED);
   const session = await sessionRepository.findByIdAndUserId(input.sessionId, input.userId);
   if (!session) throw new NotFoundError('Session not found');
   const pending = await mcpConfirmationRepository.create({

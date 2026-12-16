@@ -29,6 +29,10 @@ export const MCP_CONFIRMATION_OPERATIONS = [
   'deleteSession',
   // An MCP key's agent run that names outbound tools, which the owner approves (agentRunConfirmation.ts).
   'startAgentExecution',
+  // An MCP key's function delete, which always asks (functionDeleteConfirmation.ts).
+  'deleteFunction',
+  // An MCP key's add of a file to a lake it owns that others can read (lakeFileConfirmation.ts).
+  'addDataLakeFile',
 ] as const;
 export type McpConfirmationOperation = (typeof MCP_CONFIRMATION_OPERATIONS)[number];
 
