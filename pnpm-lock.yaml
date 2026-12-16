@@ -840,6 +840,9 @@ importers:
       '@bike4mind/local-models':
         specifier: workspace:*
         version: link:../../b4m-core/local-models
+      '@bike4mind/server-utils':
+        specifier: workspace:*
+        version: link:../../packages/server-utils
       '@bike4mind/tsgo':
         specifier: workspace:*
         version: link:../../packages/tsgo

@@ -137,7 +137,35 @@
     "@bike4mind/desktop#build": {
       "dependsOn": ["^build"],
       "outputs": ["out/**"],
-      "inputs": ["src/**", "electron.vite.config.ts", "buildShared.ts", "tsconfig*.json", "package.json"]
+      // server-utils is source-only, so ^build never hashes the React bundler main compiles in. The
+      // libraries that bundler's output loads are copied from the web app and from vendor/.
+      "inputs": [
+        "src/**",
+        "vendor/**",
+        "electron.vite.config.ts",
+        "buildShared.ts",
+        "tsconfig*.json",
+        "package.json",
+        "$TURBO_ROOT$/packages/server-utils/src/**",
+        "$TURBO_ROOT$/apps/client/public/static/lib/**"
+      ]
+    },
+    "@bike4mind/desktop#typecheck:tsc": {
+      "dependsOn": ["codegen", "^build"],
+      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/packages/server-utils/src/**"]
+    },
+    "@bike4mind/desktop#typecheck": {
+      "dependsOn": ["codegen", "^build"],
+      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/packages/server-utils/src/**"]
+    },
+    "@bike4mind/desktop#test": {
+      "dependsOn": ["^build"],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        ".turbo/test-context",
+        "$TURBO_ROOT$/packages/server-utils/src/**",
+        "$TURBO_ROOT$/apps/client/public/static/lib/**"
+      ]
     },
     // local-models bundles the Curated models list from catalog/model-hub, and its tests validate that file.
     // Desktop and the CLI get it only through this build, so ^build carries a manifest change to them.

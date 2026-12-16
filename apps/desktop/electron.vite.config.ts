@@ -1,9 +1,10 @@
 import { copyFileSync, mkdirSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import react from '@vitejs/plugin-react';
 import { defineConfig, externalizeDepsPlugin } from 'electron-vite';
 import type { Plugin } from 'vite';
+import { ARTIFACT_LIB_DIR, SHARED_LIB_PATHS, TAILWIND_SCRIPT_PATH } from './src/main/chat/artifacts/artifactLibs';
 import { baked, bakedBuildChannel, copyTreeSitterWasm, devVersionInfo, PRODUCTION_API_URL } from './buildShared';
 
 const sharedDir = resolve(__dirname, 'src/shared');
@@ -29,6 +30,26 @@ function copyManifoldEngine(): Plugin {
       const target = join(options.dir ?? resolve(__dirname, 'out/main'), 'model3d');
       mkdirSync(target, { recursive: true });
       for (const file of files) copyFileSync(join(packageDir, file), join(target, file));
+    },
+  };
+}
+
+/**
+ * Puts the libraries a compiled React or chart artifact loads beside the main bundle, each with its
+ * licence. The b4m-artifact: protocol (src/main/chat/artifacts/sandboxProtocol.ts) serves them by
+ * path. All but Tailwind are the web app's own copies, so a published artifact runs the same code.
+ */
+function copyArtifactLibs(): Plugin {
+  const sources = [
+    ...SHARED_LIB_PATHS.map(path => join(resolve(__dirname, '../client/public'), path)),
+    join(__dirname, 'vendor/artifact-libs', basename(TAILWIND_SCRIPT_PATH)),
+  ].flatMap(file => [file, `${file}.LICENSE.txt`]);
+  return {
+    name: 'copy-artifact-libs',
+    writeBundle(options) {
+      const target = join(options.dir ?? resolve(__dirname, 'out/main'), ARTIFACT_LIB_DIR);
+      mkdirSync(target, { recursive: true });
+      for (const source of sources) copyFileSync(source, join(target, basename(source)));
     },
   };
 }
@@ -75,6 +96,9 @@ export default defineConfig(({ mode }) => {
         'process.env.B4M_CURATED_MANIFEST_URL': JSON.stringify(curatedUrl),
         // Which release line this build is; see src/main/buildChannel.ts.
         'process.env.B4M_BUILD_CHANNEL': JSON.stringify(bakedBuildChannel()),
+        // Read by the shared React bundler, whose script paths turn absolute when it is set. Here they
+        // must stay relative to the artifact frame, whatever the building shell exports.
+        'process.env.SERVER_DOMAIN': '""',
         __B4M_CURATED_DEV_KEYS__: JSON.stringify(curatedDevKeys),
         __B4M_DEV_VERSION__: JSON.stringify(devVersion.version),
         __B4M_DEV_VERSION_BASIS__: JSON.stringify(devVersion.basis),
@@ -87,10 +111,16 @@ export default defineConfig(({ mode }) => {
       // this app never calls, because the packaged tree is computed from package.json, not
       // from what the bundle reaches. `@bike4mind/observability` has no dependencies of its
       // own and is bundled with it so the emitted chunk has no undeclared external left.
+      // `@bike4mind/server-utils` is bundled for the same reason, and because it is raw TypeScript
+      // with no build: main uses its React bundler and chart parser, in the artifact compile worker
+      // alone (src/main/chat/artifacts/compile.ts).
       plugins: [
-        externalizeDepsPlugin({ exclude: ['@bike4mind/utils', '@bike4mind/observability'] }),
+        externalizeDepsPlugin({
+          exclude: ['@bike4mind/utils', '@bike4mind/observability', '@bike4mind/server-utils', '@babel/standalone'],
+        }),
         copyTreeSitterWasm(),
         copyManifoldEngine(),
+        copyArtifactLibs(),
         curatedBuildInfo({ devKeys: curatedDevKeys, manifestUrl: curatedUrl }),
       ],
     },
