@@ -1073,6 +1073,9 @@ function mergeConfigs(global: CliConfig, project: ProjectConfig | null, local: P
   return merged;
 }
 
+/** Which trusted-tools lists `untrustTool` removed the tool from. */
+export type UntrustToolResult = { global: boolean; projectLocal: boolean };
+
 /**
  * Manages CLI configuration stored as JSON
  */
@@ -2196,20 +2199,66 @@ export class ConfigStore {
   }
 
   /**
-   * Remove a tool from trusted tools list
+   * Remove a tool from every trusted-tools list this store can write: the global
+   * config and the project's `.bike4mind/local.json`. Reports which lists held it.
    */
-  async untrustTool(toolName: string): Promise<void> {
+  async untrustTool(toolName: string): Promise<UntrustToolResult> {
     await this.load();
+    const global = await this.untrustToolGlobally(toolName);
+    const projectLocal = await this.untrustToolInProjectLocal(toolName);
+    return { global, projectLocal };
+  }
+
+  private async untrustToolGlobally(toolName: string): Promise<boolean> {
     const g = this.globalConfig!;
-    if (g.trustedTools) {
-      const untrust = (config: CliConfig) => {
-        config.trustedTools = (config.trustedTools || []).filter(t => t !== toolName);
-      };
-      untrust(g);
-      const revoke = (raw: Record<string, unknown>) => removeRawListItems(raw, 'trustedTools', t => t === toolName);
-      if (await this.patchInFallback(untrust, revoke)) return;
-      await this.save();
+    if (!g.trustedTools) return false;
+    const wasTrusted = g.trustedTools.includes(toolName);
+    const untrust = (config: CliConfig) => {
+      config.trustedTools = (config.trustedTools || []).filter(t => t !== toolName);
+    };
+    untrust(g);
+    const revoke = (raw: Record<string, unknown>) => removeRawListItems(raw, 'trustedTools', t => t === toolName);
+    if (!(await this.patchInFallback(untrust, revoke))) await this.save();
+    return wasTrusted;
+  }
+
+  /**
+   * Edits local.json as raw JSON so its other fields survive untouched. Runs
+   * whether or not the folder is trusted: an untrusted root ignores the file
+   * today, but would honor the trust again once the folder is trusted.
+   */
+  private async untrustToolInProjectLocal(toolName: string): Promise<boolean> {
+    if (!this.projectConfigDir) return false;
+    const configPath = path.join(this.projectConfigDir, '.bike4mind', 'local.json');
+
+    let text: string;
+    try {
+      text = await fs.readFile(configPath, 'utf-8');
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
+      throw error;
     }
+
+    let raw: unknown;
+    try {
+      raw = JSON.parse(text);
+    } catch {
+      throw new Error(`Could not update ${configPath}: it is not valid JSON. Remove '${toolName}' from it by hand.`);
+    }
+    if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+      throw new Error(`Could not update ${configPath}: it is not a JSON object. Remove '${toolName}' from it by hand.`);
+    }
+
+    const record = raw as Record<string, unknown>;
+    if (!removeRawListItems(record, 'trustedTools', t => t === toolName)) return false;
+    await fs.writeFile(configPath, JSON.stringify(record, null, 2), 'utf-8');
+    await fs.chmod(configPath, 0o600);
+
+    if (this.rawProjectLocalConfig?.trustedTools) {
+      this.rawProjectLocalConfig.trustedTools = this.rawProjectLocalConfig.trustedTools.filter(t => t !== toolName);
+      await this.refreshMerged();
+    }
+    return true;
   }
 
   /**
