@@ -1,5 +1,6 @@
 import { AdminSettings } from '@bike4mind/database';
 import { type MigrationFile } from './index';
+import { settingNameFilter } from '../settingNameFilter';
 
 /**
  * Migration: grant the reserved `base` entitlement to base (default-seed) LLM model
@@ -61,7 +62,7 @@ const migration: MigrationFile = {
   name: 'base-entitlement-on-default-models',
 
   up: async () => {
-    const setting = await AdminSettings.findOne({ settingName: 'llmModelConfigurations' });
+    const setting = await AdminSettings.findOne(settingNameFilter('llmModelConfigurations'));
     if (!setting) {
       console.log('[base-entitlement-on-default-models] no llmModelConfigurations doc - nothing to do');
       return;
@@ -92,7 +93,7 @@ const migration: MigrationFile = {
   },
 
   down: async () => {
-    const setting = await AdminSettings.findOne({ settingName: 'llmModelConfigurations' });
+    const setting = await AdminSettings.findOne(settingNameFilter('llmModelConfigurations'));
     if (!setting || !Array.isArray(setting.settingValue)) return;
 
     const configs = setting.settingValue;

@@ -119,7 +119,7 @@ ECR_CACHE_REPO: 123456789012.dkr.ecr.us-east-2.amazonaws.com/cache
 CACHE_POLICY_ID: 12345678-1234-1234-1234-123456789012
 
 # Staging overrides
-STAGING_SERVER_DOMAIN: staging.bike4mind.com
+STAGING_SERVER_DOMAIN: staging.<your-domain>
 STAGING_VPC_ID: vpc-87654321
 STAGING_CACHE_POLICY_ID: 87654321-4321-4321-4321-876543210987
 
@@ -134,9 +134,9 @@ Set all variables per environment for complete separation:
 
 ```yaml
 # Staging
-STAGING_SERVER_DOMAIN: staging.bike4mind.com
+STAGING_SERVER_DOMAIN: staging.<your-domain>
 STAGING_VPC_ID: vpc-87654321
-STAGING_HOSTED_ZONE: bike4mind.com
+STAGING_HOSTED_ZONE: <your-domain>
 STAGING_ECR_CACHE_REPO: 123456789012.dkr.ecr.us-east-2.amazonaws.com/staging-cache
 
 # Production
@@ -153,14 +153,14 @@ PROD_ECR_CACHE_REPO: 987654321098.dkr.ecr.us-east-2.amazonaws.com/prod-cache
 | `SEED_APP_NAME` | `bike4mind` | Application name for SST |
 | `FUNCTION_VPC` | `vpc-12345678` | VPC for Lambda functions (optional) |
 | `SERVER_DOMAIN` | `bike4mind.com` | Common domain (fallback) |
-| `STAGING_SERVER_DOMAIN` | `staging.bike4mind.com` | Staging-specific domain |
+| `STAGING_SERVER_DOMAIN` | `staging.<your-domain>` | Staging-specific domain |
 | `PROD_SERVER_DOMAIN` | `bike4mind.com` | Production-specific domain |
 | `PREVIEW_SERVER_DOMAIN` | `preview.bike4mind.com` | Preview environment base domain |
 | `VPC_ID` | `vpc-12345678` | Common VPC ID (fallback) |
 | `STAGING_VPC_ID` | `vpc-87654321` | Staging-specific VPC ID |
 | `PROD_VPC_ID` | `vpc-11223344` | Production-specific VPC ID |
 | `HOSTED_ZONE` | `bike4mind.com` | Common hosted zone (fallback) |
-| `STAGING_HOSTED_ZONE` | `bike4mind.com` | Staging-specific hosted zone |
+| `STAGING_HOSTED_ZONE` | `<your-domain>` | Staging-specific hosted zone |
 | `PROD_HOSTED_ZONE` | `bike4mind.com` | Production-specific hosted zone |
 | `ECR_CACHE_REPO` | `123456789012.dkr.ecr.us-east-2.amazonaws.com/cache` | Common ECR repo (fallback) |
 | `STAGING_ECR_CACHE_REPO` | `123456789012.dkr.ecr.us-east-2.amazonaws.com/staging-cache` | Staging-specific ECR repo |
@@ -241,9 +241,9 @@ Preview environments (PR deployments) use staging infrastructure:
 
 This ensures preview environments are isolated from production but share staging infrastructure for cost efficiency.
 
-### Preview deploys (internal)
+### Preview deploys
 
-Preview deploys do not run from this repository. Maintainers create previews on demand through an internal deployer that pins the PR's head SHA and deploys `pr<N>` stages into the dedicated previews AWS account; a bot comment on the PR carries the preview URL, and stale previews are swept nightly. No tier deploys from this repository anymore (staging and production are both handled by the internal deployer); this repo's `ci.yml` runs build/typecheck/lint/test only and gates merges.
+Preview deploys do not run from this repository. Maintainers create previews on demand, and a bot comment on the PR carries the preview URL. This repo's `ci.yml` runs build/typecheck/lint/test only and gates merges.
 
 ## Preview Domain Calculation
 

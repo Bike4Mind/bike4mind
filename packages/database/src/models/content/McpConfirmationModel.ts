@@ -27,6 +27,8 @@ export const MCP_CONFIRMATION_OPERATIONS = [
   'updateComment',
   // Not a publish action: an MCP key's notebook delete, which always asks (sessionDeleteConfirmation.ts).
   'deleteSession',
+  // An MCP key's agent run that names outbound tools, which the owner approves (agentRunConfirmation.ts).
+  'startAgentExecution',
 ] as const;
 export type McpConfirmationOperation = (typeof MCP_CONFIRMATION_OPERATIONS)[number];
 
@@ -117,7 +119,7 @@ export type NewMcpConfirmation = Pick<
 /** Who may withdraw: the key that asked, or the owner's session. */
 export type McpConfirmationWithdrawer = { credentialKeyId: string } | { userId: string };
 
-const live = (now: Date) => ({ status: 'pending', expiresAt: { $gt: now } });
+const live = (now: Date) => ({ status: 'pending' as const, expiresAt: { $gt: now } });
 
 export const mcpConfirmationRepository = {
   async create(input: NewMcpConfirmation, now: Date = new Date()): Promise<McpConfirmation> {
@@ -153,7 +155,7 @@ export const mcpConfirmationRepository = {
     return McpConfirmationModel.findOneAndUpdate(
       { _id: id, userId, ...live(now) },
       { $set: { status: 'executing', decidedAt: now } },
-      { new: true, runValidators: true }
+      { returnDocument: 'after', runValidators: true }
     ).lean<McpConfirmation>();
   },
 
@@ -171,7 +173,7 @@ export const mcpConfirmationRepository = {
     return McpConfirmationModel.findOneAndUpdate(
       { _id: id, userId, ...live(now) },
       { $set: { status: 'declined', decidedAt: now } },
-      { new: true, runValidators: true }
+      { returnDocument: 'after', runValidators: true }
     ).lean<McpConfirmation>();
   },
 
@@ -179,7 +181,7 @@ export const mcpConfirmationRepository = {
     return McpConfirmationModel.findOneAndUpdate(
       { _id: id, ...by, ...live(now) },
       { $set: { status: 'withdrawn', decidedAt: now } },
-      { new: true, runValidators: true }
+      { returnDocument: 'after', runValidators: true }
     ).lean<McpConfirmation>();
   },
 
@@ -201,7 +203,7 @@ export const mcpConfirmationRepository = {
           error: 'The action was interrupted; it may or may not have run',
         },
       },
-      { new: true, runValidators: true }
+      { returnDocument: 'after', runValidators: true }
     ).lean<McpConfirmation>();
   },
 
@@ -230,7 +232,7 @@ export const mcpConfirmationRepository = {
     return McpConfirmationModel.findOneAndUpdate(
       { _id: id, status: 'pending', expiresAt: { $lte: now } },
       { $set: { status: 'expired' } },
-      { new: true, runValidators: true }
+      { returnDocument: 'after', runValidators: true }
     ).lean<McpConfirmation>();
   },
 };

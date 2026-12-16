@@ -371,7 +371,9 @@ export function createStatusEnvironment(options: { appUrl?: string } = {}): Stat
         oidcDiscoveryUrl: oidcDiscoveryUrl(selfHost, options.appUrl),
         providerKeys: providerKeyTarget(),
         async latestIntegrationHealth(name) {
-          const row = await IntegrationHealthCheck.findOne({ integration: name }).sort({ checkedAt: -1 }).lean();
+          const integration = INTEGRATION_HEALTH_INTEGRATIONS.find(known => known === name);
+          if (!integration) return null;
+          const row = await IntegrationHealthCheck.findOne({ integration }).sort({ checkedAt: -1 }).lean();
           return row
             ? {
                 id: String(row._id),

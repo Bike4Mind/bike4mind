@@ -28,6 +28,7 @@ vi.mock('@client/app/contexts/SessionsContext', () => ({
 const mutation = () => ({ mutate: vi.fn(), mutateAsync: vi.fn(), isPending: false });
 vi.mock('@client/app/hooks/data/sessions', () => ({
   useAutoRenameSession: () => mutation(),
+  useSessionHasOnlyLowSignalPrompts: () => false,
   useCloneSession: () => h.clone,
   useCopySessionAsMarkdown: () => mutation(),
   useDeleteSession: () => mutation(),

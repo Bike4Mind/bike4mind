@@ -5,6 +5,7 @@ import {
   type LakeSourceShredDb,
 } from './lakeMembership';
 import { resolveLakeMembershipScope } from './lakeMembershipScope';
+import { lakeMemoryOwnerId } from './lakeMemoryOwnerId';
 import { recordLakeMembershipChange, type LakeMembershipAuditAdapters } from './recordLakeMembershipChange';
 import type { LakeMembershipChangeOrigin } from '@bike4mind/common';
 
@@ -70,7 +71,7 @@ export const recordMembershipTransitions = async (
       const after = satisfiesMembershipScope(scope, asFile(file.afterTagNames));
       if (before === after) continue;
       if (!after && lake.createdByUserId && lake.datalakeTag) {
-        await db.memoryLedger.markSourceShredded('lake', lake.datalakeTag, lake.createdByUserId, file.fabFileId);
+        await db.memoryLedger.markSourceShredded('lake', lake.datalakeTag, lakeMemoryOwnerId(lake), file.fabFileId);
       }
       await recordLakeMembershipChange(
         { actor, lake, fabFileId: file.fabFileId, action: after ? 'added' : 'removed', origin },

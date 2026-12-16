@@ -9,9 +9,8 @@ import type {
   ClaudeImportResult,
   ClaudeImportState,
   ClaudeRemoveResult,
-  WebSyncSettings,
 } from '@shared/claudeImport';
-import { isImportKind, isSyncHintId, webQuestMessageId } from '@shared/claudeImport';
+import { isImportKind, isSyncHintId, webQuestMessageId, webSyncSettings } from '@shared/claudeImport';
 import { isLinkedWebSession, type NewWebChatRequest } from '@shared/webLinkedChat';
 import { IPC_CHANNELS } from '@shared/ipc';
 import type { AttachmentStore } from '../chat/AttachmentStore';
@@ -526,13 +525,17 @@ export class ClaudeImportService {
     return this.state();
   }
 
-  /** Accepts only the enable toggle from the renderer. */
+  /**
+   * Accepts only the enable toggle from the renderer, and records it as the user's choice: the one
+   * writer of `web.choice` besides removing the web imports.
+   */
   setWebSettings(patch: unknown): Promise<ClaudeImportState> {
     return this.serializeSettings(async () => {
       const current = await this.states.readSettings();
-      const input = (patch && typeof patch === 'object' ? patch : {}) as Partial<WebSyncSettings>;
-      const enabled = typeof input.enabled === 'boolean' ? input.enabled : current.web.enabled;
-      await this.states.writeSettings({ ...current, web: { enabled } });
+      const input = (patch && typeof patch === 'object' ? patch : {}) as { enabled?: unknown };
+      if (typeof input.enabled !== 'boolean') return this.state();
+      const enabled = input.enabled;
+      await this.states.writeSettings({ ...current, web: webSyncSettings(enabled ? 'on' : 'off') });
       if (!enabled) this.live?.suspend();
       if (enabled && !current.web.enabled) {
         void this.syncWeb();
@@ -1111,7 +1114,7 @@ export class ClaudeImportService {
     if (kind === 'b4m-web') {
       await this.serializeSettings(async () => {
         const settings = await this.states.readSettings();
-        await this.states.writeSettings({ ...settings, web: { enabled: false } });
+        await this.states.writeSettings({ ...settings, web: webSyncSettings('off') });
       });
       await this.webRun;
     }

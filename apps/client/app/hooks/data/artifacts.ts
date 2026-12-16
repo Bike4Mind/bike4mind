@@ -301,6 +301,8 @@ export type ArtifactLibraryQuery = {
   sessionId?: string;
   /** Ask for filter-chip counts. Only the first page (offset 0) requests them, so later pages have no `facets`. */
   facets?: boolean;
+  /** Merge in live pages that are not artifacts (replies, files, orphaned pages) and list live rows first. */
+  includePages?: boolean;
 };
 
 export function buildArtifactLibraryParams(query: ArtifactLibraryQuery, offset: number): URLSearchParams {
@@ -314,6 +316,7 @@ export function buildArtifactLibraryParams(query: ArtifactLibraryQuery, offset: 
     projectId,
     sessionId,
     facets,
+    includePages,
   } = query;
   const params = new URLSearchParams({
     limit: String(ARTIFACT_LIBRARY_PAGE_SIZE),
@@ -329,6 +332,7 @@ export function buildArtifactLibraryParams(query: ArtifactLibraryQuery, offset: 
   if (sessionId) params.append('sessionId', sessionId);
   // Only the first page pays for the counts.
   if (facets && offset === 0) params.append('facets', 'true');
+  if (includePages) params.append('includePages', 'true');
   return params;
 }
 
@@ -338,12 +342,12 @@ export function buildArtifactLibraryParams(query: ArtifactLibraryQuery, offset: 
  * another user's artifacts.
  */
 export function useArtifactLibrary(query: ArtifactLibraryQuery) {
-  const { search, sortBy, sortOrder, liveStatus, access, type, projectId, sessionId, facets } = query;
+  const { search, sortBy, sortOrder, liveStatus, access, type, projectId, sessionId, facets, includePages } = query;
   return useInfiniteQuery({
     queryKey: [
       'artifact-library',
       search,
-      { sortBy, sortOrder, liveStatus, access, type, projectId, sessionId, facets },
+      { sortBy, sortOrder, liveStatus, access, type, projectId, sessionId, facets, includePages },
     ],
     initialPageParam: 0,
     queryFn: async ({ pageParam }) => {

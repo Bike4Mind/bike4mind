@@ -18,9 +18,18 @@ export const ENTITY_BASE = 'IMongoDocument';
 const SENDING_METHODS = new Set(['json', 'send']);
 // Aliases whose result carries the same fields as their first type argument.
 const FULL_SHAPE_WRAPPERS = new Set(['Partial', 'Required', 'Readonly', 'Require_id', 'Default__v']);
-// mongoose's `.lean()` result type. Its argument is the schema-inferred raw shape, not the entity
-// interface, so it is matched by name; mongoose types do not narrow it for `.select()`.
+// mongoose's lean result type when Maps are flattened. Its argument is the schema-inferred raw shape,
+// not the entity interface, so it is matched by name.
 const LEAN_DOCUMENT_ALIAS = 'FlattenMaps';
+
+/**
+ * A `.lean()`, `toJSON()` or `toObject()` result, which mongoose types as `Raw & { _id } & { __v }`
+ * and does not narrow for `.select()`. `Raw` need not extend the entity base, so the added keys mark
+ * it. A projection (`Pick<>`, `Omit<>`) of one is a mapped type, so it stays an explicit shape.
+ */
+function isMongooseRawResult(type) {
+  return type.isIntersection() && Boolean(type.getProperty('_id') && type.getProperty('__v'));
+}
 
 function isMongooseDocumentClass(symbol) {
   return (
@@ -34,6 +43,7 @@ function isMongooseDocumentClass(symbol) {
 function extendsEntityBase(checker, type, seen) {
   if (seen.has(type)) return false;
   seen.add(type);
+  if (isMongooseRawResult(type)) return true;
   if (type.isUnionOrIntersection()) return type.types.some(member => extendsEntityBase(checker, member, seen));
   const aliasName = type.aliasSymbol?.getName();
   if (aliasName === LEAN_DOCUMENT_ALIAS) return true;

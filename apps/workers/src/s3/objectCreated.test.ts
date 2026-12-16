@@ -367,7 +367,7 @@ describe('objectCreated - moderation claim identity', () => {
     expect(h.findOneAndUpdate).toHaveBeenCalledWith(
       { _id: 'ff1', moderationStatus: { $in: ['pending', null] } },
       { $set: { moderationStatus: 'scanning', moderationClaimedAt: expect.any(Date) } },
-      { new: true }
+      { returnDocument: 'after' }
     );
   });
 
@@ -590,7 +590,7 @@ describe('objectCreated - storage charge', () => {
         $or: [{ storageChargedAt: null }, { storageChargedAt: { $lt: eventTime } }],
       },
       { $set: { storageChargedAt: eventTime, fileSize: 10 } },
-      expect.objectContaining({ new: false })
+      expect.objectContaining({ returnDocument: 'before' })
     );
     expect(h.changeStorageSize).toHaveBeenCalledWith(expect.objectContaining({ id: 'u1' }), 10);
   });

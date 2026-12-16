@@ -25,6 +25,7 @@ import type {
   ChatSessionOrigin,
   ChatSessionSummary,
   ChatSpawnSuggestion,
+  ChatWebParts,
   OrchestratorLabel,
   ReasoningEffortSetting,
 } from '@shared/chat';
@@ -396,6 +397,13 @@ function changeModel(session: ChatSession, model: string): boolean {
   if (session.model === model) return false;
   session.model = model;
   session.updatedAt = new Date().toISOString();
+  return true;
+}
+
+function changeEngine(session: ChatSession, engine: string | undefined): boolean {
+  if (session.engine === engine) return false;
+  if (engine) session.engine = engine;
+  else delete session.engine;
   return true;
 }
 
@@ -1329,6 +1337,11 @@ export class SessionStore implements SessionWritesStore, ChatAllowanceStore, App
     return this.mutate(id, session => changeModel(session, model));
   }
 
+  /** Records the engine the session's turn runs on; undefined clears it. Leaves `updatedAt` alone. */
+  async setEngine(id: string, engine: string | undefined): Promise<ChatSessionSummary | null> {
+    return this.mutate(id, session => changeEngine(session, engine));
+  }
+
   async setHistoryEnabled(
     id: string,
     enabled: boolean,
@@ -1946,6 +1959,23 @@ export class SessionStore implements SessionWritesStore, ChatAllowanceStore, App
   }
 
   /**
+   * Record what viewing a mirrored web message resolved (main/claudeImport/webParts.ts). Leaves
+   * `updatedAt` alone: opening an old chat is not a change to it and must not reorder the list.
+   */
+  async putWebParts(id: string, messageId: string, web: ChatWebParts): Promise<ChatSession | null> {
+    return this.serialize(id, async () => {
+      const directory = await this.directoryFor(false);
+      if (!directory) return null;
+      const session = await this.read(directory, id);
+      const target = session?.messages.find(message => message.id === messageId);
+      if (!session || !target?.web || target.web.questId !== web.questId) return null;
+      target.web = web;
+      await this.write(directory, session);
+      return session;
+    });
+  }
+
+  /**
    * Set the running mark of a synced web chat with no message to write: a send stopped before the
    * server named its turn, which may still exist and run there. See putLinkedMessage.
    */
@@ -2168,6 +2198,7 @@ export class SessionStore implements SessionWritesStore, ChatAllowanceStore, App
       ...(parsed.titleLocked && (parsed.titleSource === 'user' || parsed.titleSource === 'agent')
         ? { titleSource: parsed.titleSource }
         : {}),
+      ...(typeof parsed.engine === 'string' && parsed.engine ? { engine: parsed.engine } : {}),
       ...(parsed.pinned ? { pinned: true } : {}),
       ...(parsed.orchestrate === true ? { orchestrate: true } : {}),
       // A file from before `orchestrator` existed still says it was orchestrating when it was last written.

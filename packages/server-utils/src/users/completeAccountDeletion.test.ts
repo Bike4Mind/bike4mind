@@ -62,6 +62,7 @@ vi.mock('../utils/adminAudit', () => ({
   systemAuditActor: (name: string) => ({ kind: 'system', scope: 'platform', name, wasAdmin: false }),
 }));
 
+import { PLATFORM_LAKES_SYSTEM_USER_ID } from '@bike4mind/common';
 import { completeAccountDeletion, type ErasureRegistry } from './completeAccountDeletion';
 
 const USER_ID = '665f1c2e8b3a4d0000000001';
@@ -164,6 +165,18 @@ describe('completeAccountDeletion', () => {
     expect(h.hardDeleteUser).not.toHaveBeenCalled();
   });
 
+  it('refuses the platform lakes system user before reading, claiming or purging anything, stamped or not', async () => {
+    await expect(
+      completeAccountDeletion(PLATFORM_LAKES_SYSTEM_USER_ID, { logger: logger as never, now: NOW, erasureRegistry })
+    ).rejects.toThrow('never purged');
+    expect(h.exists).not.toHaveBeenCalled();
+    expect(h.claimUser).not.toHaveBeenCalled();
+    expect(h.purgeFiles).not.toHaveBeenCalled();
+    expect(h.purgeContent).not.toHaveBeenCalled();
+    expect(h.deleteSoleOwned).not.toHaveBeenCalled();
+    expect(h.hardDeleteUser).not.toHaveBeenCalled();
+  });
+
   it('skips a missing user', async () => {
     h.exists.mockResolvedValue(null);
     await expect(complete()).resolves.toEqual({ deleted: false, reason: 'not_found' });
@@ -189,7 +202,7 @@ describe('completeAccountDeletion', () => {
         },
       },
       {
-        new: true,
+        returnDocument: 'after',
         projection: {
           email: 1,
           previousEmails: 1,

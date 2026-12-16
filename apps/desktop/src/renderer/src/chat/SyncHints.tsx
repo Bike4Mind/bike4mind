@@ -1,8 +1,9 @@
-import { useId, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import Button from '@mui/joy/Button';
 import IconButton from '@mui/joy/IconButton';
 import Link from '@mui/joy/Link';
 import Sheet from '@mui/joy/Sheet';
+import Skeleton from '@mui/joy/Skeleton';
 import Stack from '@mui/joy/Stack';
 import Typography from '@mui/joy/Typography';
 import {
@@ -13,6 +14,7 @@ import {
 } from '@shared/claudeImport';
 import { useClaudeImport } from './ClaudeImportSettings';
 import { ArrowRightIcon, CloseIcon } from './icons';
+import { useOnline } from './useOnline';
 import { WebSyncStatus } from './WebSyncStatus';
 import claudeIcon from '../assets/claude.svg';
 import bike4mindIcon from '../../favicon.png';
@@ -36,6 +38,74 @@ export function pickSyncHint(state: ClaudeImportState | null, empty: boolean): S
   const web = !state.web.settings.enabled && (webNotebooks ?? 0) > 0;
   if (empty && open('sidebar-empty')) return { kind: 'sidebar-empty', options: { code, chat: true, web } };
   return null;
+}
+
+/**
+ * The one-time notice that web sync came on by default: after the first completed sync that found
+ * web chats, for a user who never chose, until this account closes it.
+ */
+export function showWebOnNotice(state: ClaudeImportState | null): boolean {
+  if (!state?.signedIn) return false;
+  const { web, hints } = state;
+  return (
+    web.settings.choice === null &&
+    web.settings.enabled &&
+    web.lastSyncAt !== null &&
+    web.counts.found > 0 &&
+    !hints.dismissed.includes('web-on')
+  );
+}
+
+/** The first web sync is still running, so an empty list may only be empty for now. */
+export function firstWebSyncRunning(state: ClaudeImportState | null): boolean {
+  return !!state?.signedIn && state.web.settings.enabled && state.web.running && state.web.lastSyncAt === null;
+}
+
+const SKELETON_ROW_WIDTHS = ['78%', '62%', '70%'] as const;
+
+function SessionListSkeleton() {
+  return (
+    <Stack spacing={1.25} sx={{ px: 1, py: 1 }} aria-hidden data-testid="sidebar-web-sync-skeleton">
+      {SKELETON_ROW_WIDTHS.map(width => (
+        <Skeleton key={width} variant="text" level="body-sm" sx={{ width }} />
+      ))}
+    </Stack>
+  );
+}
+
+export function WebOnNotice({ onGotIt, onTurnOff }: { onGotIt: () => void; onTurnOff: () => void }) {
+  return (
+    <HintCard
+      testId="sidebar-web-on-notice"
+      heading="Your Bike4Mind web chats are here"
+      onClose={onGotIt}
+      closeLabel="Hide this notice"
+    >
+      <Typography level="body-xs" textColor="text.secondary">
+        Chats from Bike4Mind web now show in this list, marked Web. Messages you send in them sync both ways.
+      </Typography>
+      <Stack direction="row" spacing={1.5} sx={{ alignItems: 'center' }}>
+        <Button
+          size="sm"
+          variant="soft"
+          color="primary"
+          onClick={onGotIt}
+          data-testid="sidebar-web-on-notice-got-it-btn"
+        >
+          Got it
+        </Button>
+        <Link
+          level="body-xs"
+          component="button"
+          color="neutral"
+          onClick={onTurnOff}
+          data-testid="sidebar-web-on-notice-turn-off-btn"
+        >
+          Turn off sync
+        </Link>
+      </Stack>
+    </HintCard>
+  );
 }
 
 function HintCard({
@@ -168,7 +238,7 @@ export function SyncHintsView({
       </Stack>
       <Stack spacing={0.5} sx={{ pt: 1, borderTop: '1px solid', borderColor: 'divider' }}>
         <Typography level="body-xs" textColor="text.tertiary">
-          Imported chats stay on this device.
+          Claude imports stay on this device.
         </Typography>
         {options.chat && (
           <Link
@@ -203,18 +273,73 @@ export function SidebarSyncHints({
   onOpenSettings: (focus: ClaudeImportKind) => void;
 }) {
   const [state, setState] = useClaudeImport();
+  const online = useOnline();
+  // Session-only: set by the notice's Turn off sync, cleared when the Chat sidebar next mounts.
+  const [offNow, setOffNow] = useState(false);
+  const turnOnRef = useRef<HTMLButtonElement>(null);
   const api = typeof window === 'undefined' ? undefined : window.b4m?.claudeImport;
   const choice = pickSyncHint(state, empty);
-  const turnOnWeb = () => void api?.setWebSettings({ enabled: true }).then(setState, () => {});
+
+  const webEnabled = !!state?.signedIn && state.web.settings.enabled;
+  useEffect(() => {
+    // Turned back on anywhere (here or in Settings): a later "off" is the plain persistent line.
+    if (!showWebSync || webEnabled) setOffNow(false);
+  }, [showWebSync, webEnabled]);
+  useEffect(() => {
+    if (offNow) turnOnRef.current?.focus();
+  }, [offNow]);
+
+  const turnOnWeb = () => {
+    setOffNow(false);
+    void api?.setWebSettings({ enabled: true }).then(setState, () => {});
+  };
+  const dismissNotice = () => {
+    void api?.dismissHint('web-on').then(setState, () => {});
+    document
+      .querySelector<HTMLElement>('[data-testid="sidebar-session-scroll"] [data-testid="chat-session-item"]')
+      ?.focus();
+  };
+  const turnOffFromNotice = () => {
+    if (!api) return;
+    void api
+      .setWebSettings({ enabled: false })
+      .then(next => {
+        setState(next);
+        setOffNow(true);
+        return api.dismissHint('web-on');
+      })
+      .then(setState, () => {});
+  };
+
   // The empty-sidebar card already offers web sync; a second "not synced" line would repeat it.
   const webStatus =
     api && showWebSync && !(choice?.options.web && state && !state.web.settings.enabled) ? (
-      <WebSyncStatus state={state} onSyncNow={() => void api.syncWeb().then(setState, () => {})} onTurnOn={turnOnWeb} />
+      <WebSyncStatus
+        state={state}
+        online={online}
+        offNow={offNow}
+        onSyncNow={() => void api.syncWeb().then(setState, () => {})}
+        onTurnOn={turnOnWeb}
+        turnOnRef={turnOnRef}
+      />
     ) : null;
+  const notice =
+    api && showWebSync && showWebOnNotice(state) ? (
+      <WebOnNotice onGotIt={dismissNotice} onTurnOff={turnOffFromNotice} />
+    ) : null;
+  if (api && showWebSync && empty && firstWebSyncRunning(state)) {
+    return (
+      <>
+        {webStatus}
+        <SessionListSkeleton />
+      </>
+    );
+  }
   if (!api || !choice) {
     return (
       <>
         {webStatus}
+        {notice}
         {fallback}
       </>
     );
@@ -223,6 +348,7 @@ export function SidebarSyncHints({
   return (
     <>
       {webStatus}
+      {notice}
       <SyncHintsView
         choice={choice}
         onDismiss={id => void api.dismissHint(id).then(setState, () => {})}

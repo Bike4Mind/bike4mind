@@ -15,6 +15,7 @@ import { EventEmitter } from 'events';
 import { existsSync, readdirSync } from 'fs';
 import path from 'path';
 import { createMocks } from 'node-mocks-http';
+import { OPERATION_HANDLERS, OPTIONAL_ROUTE, resolveRouteLoader } from '../mcp/hosted/operationHandlers';
 
 const { mockValidate, mockFindUser } = vi.hoisted(() => ({ mockValidate: vi.fn(), mockFindUser: vi.fn() }));
 
@@ -71,7 +72,7 @@ vi.mock('@bike4mind/database', async orig => {
 
 import { ApiKeyScope, CONTRACTS, MCP_API_KEY_SCOPES, type ApiKeyScopeValue } from '@bike4mind/common';
 import { OPERATIONS } from '@bike4mind/mcp-server';
-import { MCP_KEY_REFUSED, PENDING_ROUTES, PUBLIC_OPERATIONS } from './mcpOperationScopeGateLedger';
+import { MCP_KEY_REFUSED, OPTIONAL_ROUTES, PENDING_ROUTES, PUBLIC_OPERATIONS } from './mcpOperationScopeGateLedger';
 
 const PAGES_API = path.resolve(__dirname, '../../pages');
 const USER_ID = '65a000000000000000000001';
@@ -125,10 +126,12 @@ async function fire(op: Operation) {
     /\{(\w+)\}/g,
     (_, name: string) => (params[name] = `5b1f6a0e00000000000000a${Object.keys(params).length}`)
   );
-  const handler = (await import(/* @vite-ignore */ routeFile(op.path)!)).default as (
-    req: unknown,
-    res: unknown
-  ) => Promise<void>;
+  const route = OPERATION_HANDLERS[op.name as keyof typeof OPERATION_HANDLERS];
+  const handler = (
+    op.name === 'sendChatMessage' && typeof route === 'function'
+      ? (await route()).default
+      : (await import(/* @vite-ignore */ routeFile(op.path)!)).default
+  ) as (req: unknown, res: unknown) => Promise<void>;
   const { req, res } = createMocks(
     {
       method: op.method,
@@ -143,7 +146,7 @@ async function fire(op: Operation) {
   return res;
 }
 
-const reachable = operations.filter(op => !(op.name in PENDING_ROUTES));
+const reachable = operations.filter(op => !(op.name in PENDING_ROUTES) && !(op.name in OPTIONAL_ROUTES));
 const keyed = reachable.filter(op => !(op.name in PUBLIC_OPERATIONS));
 
 beforeEach(() => {
@@ -170,7 +173,7 @@ describe('MCP operation map: static', () => {
   });
 
   it('ledgers are sorted, reasoned, name a real operation and are not stale', () => {
-    for (const ledger of [PENDING_ROUTES, PUBLIC_OPERATIONS, MCP_KEY_REFUSED]) {
+    for (const ledger of [PENDING_ROUTES, PUBLIC_OPERATIONS, MCP_KEY_REFUSED, OPTIONAL_ROUTES]) {
       const names = Object.keys(ledger);
       expect(names).toEqual([...names].sort());
       for (const name of names) {
@@ -189,6 +192,19 @@ describe('MCP operation map: static', () => {
         landed.map(c => c.path),
         stale
       ).toEqual([]);
+    }
+    for (const name of Object.keys(OPTIONAL_ROUTES)) {
+      expect(OPERATION_HANDLERS[name as keyof typeof OPERATION_HANDLERS], name).toBe(OPTIONAL_ROUTE);
+      expect(name in PENDING_ROUTES, `${name} is both optional and pending`).toBe(false);
+      const op = operations.find(o => o.name === name)!;
+      const file = routeFile(op.path);
+      // generate-premium-glue.mjs writes add-on stubs only under pages/api/premium-*/: a linked add-on, whose
+      // generated loader map must then serve this op's path.
+      if (file && path.relative(path.join(PAGES_API, 'api'), file).startsWith('premium-')) {
+        expect(typeof resolveRouteLoader(name as keyof typeof OPERATION_HANDLERS), name).toBe('function');
+      } else {
+        expect(file, `${name} has a route in this tree now: remove it from OPTIONAL_ROUTES`).toBeUndefined();
+      }
     }
     for (const name of Object.keys(MCP_KEY_REFUSED)) {
       const scopes = contractFor(operations.find(o => o.name === name)!)?.scopes ?? [];

@@ -637,9 +637,9 @@ export const SessionsProvider: FC<SessionsProviderProps> = ({ children }) => {
       // entry up to 30 min stale (ensureQueryData staleTime in app/hooks/data/sessions.ts).
       queryClient.invalidateQueries({ queryKey: ['sessions', sessionId] });
 
-      // Fire-and-forget on purpose: lastNotebookId feeds API chat routing (getSessionId in
-      // pages/api/chat.ts), session resumption, and Slack notebook resolution (notebook-manager
-      // in b4m-core/slack, which only ever reads it - a lost write is repaired by the next
+      // Fire-and-forget on purpose: lastNotebookId feeds API chat routing (resolveChatSessionId in
+      // server/chatCompletion/turns/chatTurnRoute.ts), session resumption, and Slack notebook resolution
+      // (notebook-manager in b4m-core/slack, which only ever reads it - a lost write is repaired by the next
       // web-app message, never by a Slack one). Awaiting would hold up the switch, and a toast
       // would interrupt a path the user is actively navigating.
       if (currentUserLastNotebookId !== sessionId) {

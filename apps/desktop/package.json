@@ -1,6 +1,6 @@
 {
   "name": "@bike4mind/desktop",
-  "version": "0.2.26",
+  "version": "0.2.27",
   "private": true,
   "description": "Bike4Mind Electron desktop client",
   "author": "Bike4Mind",
@@ -41,6 +41,7 @@
     "axios": "1.20.0",
     "electron-updater": "^6.8.9",
     "eventsource-parser": "^3.1.0",
+    "graphql": "^17.1.0",
     "node-pty": "1.2.0-beta.15",
     "unpdf": "^1.6.2",
     "zod": "^4.6.6"
@@ -50,6 +51,7 @@
     "@bike4mind/cli": "workspace:*",
     "@bike4mind/design-tokens": "workspace:*",
     "@bike4mind/local-models": "workspace:*",
+    "@bike4mind/server-utils": "workspace:*",
     "@bike4mind/tsgo": "workspace:*",
     "@bike4mind/typescript-config": "workspace:*",
     "@bike4mind/utils": "workspace:*",

@@ -136,6 +136,7 @@ describe('function_call job', () => {
     expect(await functionCallJob.poll(CALL, ctx, signal)).toEqual({
       state: 'failed',
       error: 'Function call not found; results are kept 24 hours.',
+      missing: true,
     });
     expect(transport.call).toHaveBeenCalledWith('getFunctionCall', { params: { call_id: CALL }, signal });
     expect(await functionCallJob.poll(CALL, ctxAnswering(403).ctx, signal)).toEqual({

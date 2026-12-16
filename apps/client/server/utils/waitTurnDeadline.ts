@@ -1,6 +1,6 @@
 /**
- * Budget for an inline `wait: true` turn (pages/api/chat.ts), counted from handler entry - auth
- * and rate-limit middleware time is not counted, so the true ceiling is the Lambda timeout minus
+ * Budget for an inline `wait: true` turn (server/chatCompletion/turns/chatTurnRoute.ts), counted from handler
+ * entry - auth and rate-limit middleware time is not counted, so the true ceiling is the Lambda timeout minus
  * that pre-handler time. Must stay below the server Lambda timeout (infra/web.ts, 60s) with room
  * left for WAIT_TURN_WIND_DOWN_MS and the settle + 504 that follow, or the Lambda dies first and
  * the quest is left `running` for questTimeoutSweep. chatContract's description quotes it as

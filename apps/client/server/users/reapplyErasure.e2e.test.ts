@@ -25,6 +25,7 @@ import {
   oauthClientRoleAssignmentRepository,
   realtimeConnectionRepository,
 } from '@bike4mind/database';
+import { PLATFORM_LAKES_SYSTEM_USER_ID } from '@bike4mind/common';
 import { erasureIdHash } from '@bike4mind/server-utils/privacy/erasureHash';
 import { legacyOrganizationExportKey } from '@bike4mind/server-utils/utils/organizationDataExport';
 import {
@@ -420,6 +421,35 @@ describe('reapplyErasure after a simulated restore', () => {
 
     expect(await raw(User).countDocuments({ _id: new mongoose.Types.ObjectId(id) })).toBe(1);
     expect(await raw(Session).countDocuments({ userId: id })).toBeGreaterThan(0);
+  });
+
+  it('refuses the platform lakes principal before purging or deleting anything', async () => {
+    const { id } = await seedAccount();
+    await hardDeleteUser(id, { deletedBy: id, initiatedBy: 'self', logger }, users => users.delete(id));
+    const record = (await ErasureRecordModel.findOne({ idHash: erasureIdHash(id) }).lean())!;
+    await ErasureRecordModel.deleteMany({});
+    await raw(User).insertOne({
+      _id: PLATFORM_LAKES_SYSTEM_USER_ID as never,
+      username: 'platform-lakes',
+      email: 'platform-lakes@example.test',
+    });
+    await raw(Session).insertOne({ userId: PLATFORM_LAKES_SYSTEM_USER_ID } as never);
+    effects.purge.mockClear();
+    const endConnections = vi.spyOn(realtimeConnectionRepository, 'endConnections');
+
+    try {
+      await expect(reapplyErasure(PLATFORM_LAKES_SYSTEM_USER_ID, { record, logger })).rejects.toThrow(
+        'cannot be erased'
+      );
+
+      expect(await raw(User).countDocuments({ _id: PLATFORM_LAKES_SYSTEM_USER_ID as never })).toBe(1);
+      expect(await raw(Session).countDocuments({ userId: PLATFORM_LAKES_SYSTEM_USER_ID })).toBe(1);
+      expect(effects.purge).not.toHaveBeenCalled();
+      expect(endConnections).not.toHaveBeenCalled();
+      expect(await ErasureRecordModel.countDocuments({})).toBe(0);
+    } finally {
+      endConnections.mockRestore();
+    }
   });
 
   it('repeats an admin erasure in full when the restored row shows a scheduled admin deletion', async () => {

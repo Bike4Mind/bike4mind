@@ -7,14 +7,7 @@ import {
   ollamaLibraryLayers,
   type PullOptions,
 } from '@bike4mind/local-models';
-import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
-import type { RequestHandlerExtra } from '@modelcontextprotocol/sdk/shared/protocol.js';
-import type {
-  CallToolResult,
-  ElicitRequestFormParams,
-  ServerNotification,
-  ServerRequest,
-} from '@modelcontextprotocol/sdk/types.js';
+import type { CallToolResult, ElicitRequestFormParams, McpServer, ServerContext } from '@modelcontextprotocol/server';
 import { readOllamaManifest } from '../commands/ollamaRegistry.js';
 import { createCliCuratedList } from '../models/curatedList.js';
 import {
@@ -67,7 +60,7 @@ import {
 import type { ConfigStore } from '../storage/ConfigStore.js';
 import { errorResult, toResult } from './tools.js';
 
-type Extra = RequestHandlerExtra<ServerRequest, ServerNotification>;
+type Extra = ServerContext;
 
 export interface ModelToolsDeps extends Omit<ModelSourceDeps, 'signal'> {
   defaultModel: () => Promise<string | undefined>;
@@ -251,7 +244,7 @@ function pullRef(plan: PullPlan): string {
 }
 
 function pullProgress(extra: Extra, redact?: (text: string) => string): PullOptions['onProgress'] {
-  const progressToken = extra._meta?.progressToken;
+  const progressToken = extra.mcpReq._meta?.progressToken;
   if (progressToken === undefined) return undefined;
   let sent = 0;
   let lastStatus = '';
@@ -263,8 +256,8 @@ function pullProgress(extra: Extra, redact?: (text: string) => string): PullOpti
     lastSent = now;
     // The spec wants progress to rise; Ollama's sum can dip when it announces a new layer.
     sent = Math.max(sent, completedBytes);
-    extra
-      .sendNotification({
+    extra.mcpReq
+      .notify({
         method: 'notifications/progress',
         params: {
           progressToken,
@@ -333,11 +326,7 @@ export function registerModelTools(server: McpServer, deps: ModelToolsDeps): voi
   };
 
   const ask = (params: ElicitRequestFormParams, extra: Extra) =>
-    server.server.elicitInput(params, {
-      signal: extra.signal,
-      timeout: ELICITATION_TIMEOUT_MS,
-      relatedRequestId: extra.requestId,
-    });
+    extra.mcpReq.elicitInput(params, { signal: extra.mcpReq.signal, timeout: ELICITATION_TIMEOUT_MS });
 
   server.registerTool(
     'models_list',
@@ -350,9 +339,13 @@ export function registerModelTools(server: McpServer, deps: ModelToolsDeps): voi
     },
     (args, extra) =>
       run(async () => {
-        const from = await scoped(args.server, false, extra.signal);
-        const target = await abortable(from.resolveRuntime(), extra.signal);
-        const models = await listInstalled(target.runtime, defaultOn(target, await deps.defaultModel()), extra.signal);
+        const from = await scoped(args.server, false, extra.mcpReq.signal);
+        const target = await abortable(from.resolveRuntime(), extra.mcpReq.signal);
+        const models = await listInstalled(
+          target.runtime,
+          defaultOn(target, await deps.defaultModel()),
+          extra.mcpReq.signal
+        );
         const { kind, baseUrl } = target.runtime;
         return toResult({
           runtime: { kind, baseUrl, source: target.source, ...(target.server && { server: target.server.name }) },
@@ -372,7 +365,7 @@ export function registerModelTools(server: McpServer, deps: ModelToolsDeps): voi
     },
     (args, extra) =>
       run(async () => {
-        const page = await deps.hub().search({ query: args.query, limit: args.limit, signal: extra.signal });
+        const page = await deps.hub().search({ query: args.query, limit: args.limit, signal: extra.mcpReq.signal });
         const { hits, hidden } = rankSearchHits(page.models, Boolean(args.includeAbliterated));
         return toResult({
           query: args.query,
@@ -403,9 +396,9 @@ export function registerModelTools(server: McpServer, deps: ModelToolsDeps): voi
     },
     (args, extra) =>
       run(async () => {
-        const from = await scoped(args.server, true, extra.signal);
-        const plan = await planPull(args.ref, sources(extra.signal, from), 'models_pull ref');
-        const fit = await abortable(fitForPlan(plan, deps.machine), extra.signal);
+        const from = await scoped(args.server, true, extra.mcpReq.signal);
+        const plan = await planPull(args.ref, sources(extra.mcpReq.signal, from), 'models_pull ref');
+        const fit = await abortable(fitForPlan(plan, deps.machine), extra.mcpReq.signal);
         const summary = pullSummary(plan, fit);
         const tooLarge = fit.verdict === 'too-large';
         if (tooLarge && !args.force) {
@@ -449,16 +442,16 @@ export function registerModelTools(server: McpServer, deps: ModelToolsDeps): voi
         }
 
         if (plan.kind === 'ollama') {
-          await requireUnchangedManifest(plan.name, plan.manifest, sources(extra.signal, from));
+          await requireUnchangedManifest(plan.name, plan.manifest, sources(extra.mcpReq.signal, from));
         } else {
-          await requireUnchangedLicenses(plan.hub, plan.detail, plan.license, extra.signal);
+          await requireUnchangedLicenses(plan.hub, plan.detail, plan.license, extra.mcpReq.signal);
         }
         const ref =
           plan.kind === 'ollama'
             ? plan.name
             : await abortable(
-                plan.hub.verifyOllamaRef(plan.detail, plan.build, { signal: extra.signal }),
-                extra.signal
+                plan.hub.verifyOllamaRef(plan.detail, plan.build, { signal: extra.mcpReq.signal }),
+                extra.mcpReq.signal
               );
         if (!ref) {
           return errorResult(
@@ -467,17 +460,17 @@ export function registerModelTools(server: McpServer, deps: ModelToolsDeps): voi
         }
         let hadTag: boolean | null = null;
         if (plan.curated) {
-          await requireReviewedLayers(plan.curated, ref, sources(extra.signal, from));
-          hadTag = await hadTagBefore(plan.target, ref, extra.signal);
+          await requireReviewedLayers(plan.curated, ref, sources(extra.mcpReq.signal, from));
+          hadTag = await hadTagBefore(plan.target, ref, extra.mcpReq.signal);
         }
         try {
           await plan.target.runtime.pull(ref, {
             runner: plan.curated ? curatedRunner(plan.curated.build) : undefined,
-            signal: extra.signal,
+            signal: extra.mcpReq.signal,
             onProgress: pullProgress(extra, plan.target.redact),
           });
         } catch (error) {
-          if (extra.signal.aborted) {
+          if (extra.mcpReq.signal.aborted) {
             return errorResult(
               'Pull cancelled. Nothing was installed; Ollama keeps the partial download, so pulling again resumes it.'
             );
@@ -486,9 +479,9 @@ export function registerModelTools(server: McpServer, deps: ModelToolsDeps): voi
         }
         if (plan.curated) {
           try {
-            await requireInstalledReviewed(plan.target, plan.curated, ref, hadTag, extra.signal);
+            await requireInstalledReviewed(plan.target, plan.curated, ref, hadTag, extra.mcpReq.signal);
           } catch (error) {
-            if (extra.signal.aborted) return errorResult(installedUncheckedMessage(ref));
+            if (extra.mcpReq.signal.aborted) return errorResult(installedUncheckedMessage(ref));
             throw error;
           }
         }
@@ -507,10 +500,10 @@ export function registerModelTools(server: McpServer, deps: ModelToolsDeps): voi
     },
     (args, extra) =>
       run(async () => {
-        const from = await scoped(args.server, true, extra.signal);
-        const target: RuntimeTarget = await abortable(from.resolveRuntime(), extra.signal);
+        const from = await scoped(args.server, true, extra.mcpReq.signal);
+        const target: RuntimeTarget = await abortable(from.resolveRuntime(), extra.mcpReq.signal);
         requireRemovable(target);
-        const model = findInstalledModel(await abortable(target.runtime.list(), extra.signal), args.name);
+        const model = findInstalledModel(await abortable(target.runtime.list(), extra.mcpReq.signal), args.name);
         if (!model)
           return errorResult(`No model named ${clean(args.name)} on ${runtimeLabel(target)}. See models_list.`);
         const summary = {
@@ -551,7 +544,7 @@ export function registerModelTools(server: McpServer, deps: ModelToolsDeps): voi
           });
         }
 
-        await removeInstalled(target, model.name, extra.signal);
+        await removeInstalled(target, model.name, extra.mcpReq.signal);
         const defaultModel = await deps.defaultModel();
         const current = defaultOn(target, defaultModel);
         const wasDefault = !!current && sameModelName(current, model.name);

@@ -42,6 +42,12 @@ export interface IPendingAction {
   customConnector?: CustomConnectorPendingRef;
 }
 
+/**
+ * Built-in blog tools whose pending action the confirm route runs (runBlogPendingAction in
+ * @bike4mind/services/llm). Shared by the route and the chat card.
+ */
+export const BLOG_CONFIRMABLE_TOOLS: ReadonlySet<string> = new Set(['blog_publish', 'blog_edit']);
+
 export interface CustomConnectorPendingRef {
   connectionId: string;
   slug: string;
@@ -992,6 +998,9 @@ export interface ISession {
    * Neutral default (unset) = the engine's normal unbounded tool loop.
    */
   maxToolCalls?: number;
+  /** Per-session overrides of the knowledge-base tools' per-completion caps, integers 1-10; unset keeps the defaults (3 and 2). */
+  kbMaxSearches?: number;
+  kbMaxRetrieves?: number;
   /**
    * Fields the user set explicitly that a contributed workspace may own. On that workspace its resolver
    * still decides them; moving or copying off it keeps them (see `WorkspaceSessionSettingsTable` in

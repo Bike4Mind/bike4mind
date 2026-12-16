@@ -126,7 +126,7 @@ export class WorkItemRepository extends BaseRepository<IWorkItem> implements IWo
         ...(Object.keys(set).length > 0 && { $set: set }),
         ...(Object.keys(unset).length > 0 && { $unset: unset }),
       },
-      { new: true, runValidators: true }
+      { returnDocument: 'after', runValidators: true }
     );
     return result?.toJSON() ?? null;
   }

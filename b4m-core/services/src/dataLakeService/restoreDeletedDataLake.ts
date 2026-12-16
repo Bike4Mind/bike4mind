@@ -9,6 +9,7 @@ import type {
 import { BadRequestError, NotFoundError } from '@bike4mind/utils';
 import { canManageLake, type ManageActor } from './manageRule';
 import { loadActiveLakeGrants } from './authorizeLakeManage';
+import { isPlatformLake } from './assertLakeAccess';
 import { lakeConfigWriteStamp } from './lakeConfigWriteStamp';
 import { diffLakeConfig } from './diffLakeConfig';
 import { recordLakeConfigChange, type LakeConfigAuditAdapters } from './recordLakeConfigChange';
@@ -90,7 +91,7 @@ export const restoreDeletedDataLake = async (
   // Loaded once and reused for the audit event's manage rung: the gate and the recorded rung must
   // agree on one grant set, not two reads that could disagree.
   const grants = await loadActiveLakeGrants(existing, { db });
-  if (!canManageLake(existing, actor, grants)) {
+  if (!canManageLake(existing, actor, grants) || (isPlatformLake(existing) && !actor.isAdmin)) {
     throw new BadRequestError('You do not have permission to restore this data lake');
   }
   // 'purging' gets its own refusal, ahead of the general status check, because the generic message

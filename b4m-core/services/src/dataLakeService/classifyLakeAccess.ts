@@ -1,5 +1,5 @@
 import type { AccessContext, IDataLakeDocument } from '@bike4mind/common';
-import { lakeMatchesAccess, normalizeEntitlementKey } from '@bike4mind/common';
+import { isUnreleasedPlatformLake, lakeMatchesAccess, normalizeEntitlementKey } from '@bike4mind/common';
 import { normalizeId } from '@bike4mind/utils/normalizeId';
 import { canManageLake, type LakeGrant } from './manageRule';
 
@@ -12,6 +12,7 @@ import { canManageLake, type LakeGrant } from './manageRule';
 export type LakeAccessArm =
   | 'owner-admin' // canManageLake bypass: platform admin, effective owner, curator, or org rung.
   | 'public' // isPublic lake - requirement still applies as defense in depth.
+  | 'platform-private' // Platform lake not yet released: manage arm and explicit reader grants only.
   | 'private-deny' // Private-by-default: no org, no gate -> owner/admin only, deny everyone else.
   | 'org-prereq' // Org-scoped lake, caller not a member of its org -> deny before the any-of.
   | 'requirement'; // Tag/entitlement any-of (the ephemeral membership arm).
@@ -37,12 +38,22 @@ export interface LakeAccessClassification {
 export function classifyLakeAccess(
   lake: Pick<
     IDataLakeDocument,
-    'createdByUserId' | 'organizationId' | 'requiredUserTag' | 'requiredEntitlement' | 'isPublic'
+    | 'createdByUserId'
+    | 'ownerKind'
+    | 'releasedAt'
+    | 'organizationId'
+    | 'requiredUserTag'
+    | 'requiredEntitlement'
+    | 'isPublic'
   >,
   ctx: AccessContext,
   grants: readonly LakeGrant[] = []
 ): LakeAccessClassification {
   if (canManageLake(lake, ctx, grants)) return { allowed: true, arm: 'owner-admin' };
+
+  // Before release a platform lake reaches no one through isPublic, a gate or an org. Explicit reader
+  // grants are composed on top of this verdict by resolveLakeReadAccess.
+  if (isUnreleasedPlatformLake(lake)) return { allowed: false, arm: 'platform-private' };
 
   const normalizedTags = ctx.userTags.map(t => t.toLowerCase());
   const normalizedKeys = (ctx.entitlementKeys ?? []).map(normalizeEntitlementKey);

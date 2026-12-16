@@ -6,11 +6,13 @@ import Tooltip from '@mui/joy/Tooltip';
 import Typography from '@mui/joy/Typography';
 import type { ChatMessage } from '@shared/chat';
 import { hostChat } from '../../../host/hostChat';
+import { servingHostIds, useHostEntries } from '../../../host/hostRegistry';
 import { useHostSessionCapabilities } from '../../../host/sessionCapabilities';
 import { useSessionHost } from '../../../host/sessionHost';
 import { ArrowRightIcon, ClapperIcon, CloseIcon, PlusIcon } from '../../icons';
 import { MessageThread } from '../../MessageThread';
 import { ReplyBox, useSessionMessages } from '../../orchestrator/AgentPeekDrawer';
+import { skillsSourceFor, useSkills } from '../../useSkills';
 import { studioColor, studioPanelSx } from '../design/studioTokens';
 
 /** Wide enough for the cut player and its Export controls; the editor keeps the rest of a large window. */
@@ -46,6 +48,11 @@ export function DirectPanel({
 }) {
   const hostId = useSessionHost(sessionId);
   const capabilities = useHostSessionCapabilities(hostId);
+  const hostEntries = useHostEntries();
+  const skills = useSkills(
+    { sessionId },
+    skillsSourceFor(hostId, capabilities, servingHostIds(hostEntries).includes(hostId))
+  );
   const { messages, loadError, inFlight } = useSessionMessages(sessionId, '', true);
   const changes = finishedProductionCalls(messages);
 
@@ -178,6 +185,7 @@ export function DirectPanel({
         agentId={sessionId}
         hostId={hostId}
         canAttach={capabilities.attachments}
+        skills={skills}
         onSent={() => undefined}
         actionButton={null}
       />

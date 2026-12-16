@@ -56,8 +56,10 @@ describe('softDeletePlugin update hook', () => {
   it('findOneAndUpdate / findByIdAndUpdate / updateOne on a tombstone are no-ops', async () => {
     const { id } = await seedTombstone();
 
-    expect(await SoftModel.findOneAndUpdate({ _id: id }, { $set: { name: 'x' } }, { new: true })).toBeNull();
-    expect(await SoftModel.findByIdAndUpdate(id, { $set: { name: 'x' } }, { new: true })).toBeNull();
+    expect(
+      await SoftModel.findOneAndUpdate({ _id: id }, { $set: { name: 'x' } }, { returnDocument: 'after' })
+    ).toBeNull();
+    expect(await SoftModel.findByIdAndUpdate(id, { $set: { name: 'x' } }, { returnDocument: 'after' })).toBeNull();
     expect((await SoftModel.updateOne({ _id: id }, { $set: { name: 'x' } })).matchedCount).toBe(0);
     expect((await rawDoc(id))?.name).toBe('before');
   });

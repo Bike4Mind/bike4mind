@@ -2308,7 +2308,7 @@ export class ChatCompletionProcess {
      * Caller-side cancellation (e.g. the wait=true request deadline). Aborts the turn the same
      * way the cancel watcher does: process() releases or reconciles its own credit reservation,
      * but writes no further quest state, so the caller must settle the quest (see the wait path
-     * in apps/client/pages/api/chat.ts).
+     * in apps/client/server/chatCompletion/turns/chatTurnRoute.ts).
      */
     abortSignal?: AbortSignal;
   }) {
@@ -3864,6 +3864,8 @@ export class ChatCompletionProcess {
         sessionReaderConsentDatalakeTags: vetReaderConsentDatalakeTags(session, this.user.id),
         sessionLakeScopeExplicit: session.lakeScopeExplicit,
         sessionIncludeLibraryFiles: libraryFlagForScope(session),
+        sessionKbMaxSearches: session.kbMaxSearches,
+        sessionKbMaxRetrieves: session.kbMaxRetrieves,
         sessionPreauthorizedLakeIds: vetPreauthorizedLakeIds(session, this.user.id),
         followedLakeIds: await this.resolveFollowedLakeIds(),
         logger: this.logger,

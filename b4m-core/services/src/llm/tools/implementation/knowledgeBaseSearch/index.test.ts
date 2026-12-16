@@ -4375,3 +4375,31 @@ describe('search_knowledge_base shared citation numbering', () => {
     expect(keywordOut).not.toContain(RULE_FRAGMENT);
   });
 });
+
+describe('search_knowledge_base per-completion cap', () => {
+  async function callsUntilStopped(overrides: Partial<ToolContext>) {
+    const tool = knowledgeBaseSearchTool.implementation(makeContext(overrides), undefined);
+    for (let calls = 1; calls <= 12; calls++) {
+      const out = (await tool.toolFn({ query: 'retired notes' })) as string;
+      if (out.includes('STOP searching')) return { calls, out };
+    }
+    throw new Error('never capped');
+  }
+
+  it('keeps the default of 3 searches', async () => {
+    const { calls, out } = await callsUntilStopped({});
+    expect(calls).toBe(4);
+    expect(out).toContain('already run 3 knowledge-base searches');
+  });
+
+  it('honours the session override and reports it in the stop reply', async () => {
+    const { calls, out } = await callsUntilStopped({ sessionKbMaxSearches: 5 });
+    expect(calls).toBe(6);
+    expect(out).toContain('already run 5 knowledge-base searches');
+  });
+
+  it('falls back to the default for an out-of-bounds override', async () => {
+    expect((await callsUntilStopped({ sessionKbMaxSearches: 99 })).calls).toBe(4);
+    expect((await callsUntilStopped({ sessionKbMaxSearches: 0 })).calls).toBe(4);
+  });
+});

@@ -297,17 +297,12 @@ export default $config({
     };
     contributeTavernInfra(tavernInfraContext);
 
-    // OptiHashi premium infra: compute alarm topics, MetricAlarms, run-poller cron.
-    // Handler path uses generated stub (server/premium-generated/qworkRunPoller.ts) so
-    // the Lambda URN is stable even as the source moves between core and the package.
+    // Compute premium infra: alarm topics, MetricAlarms, run-poller cron.
+    // Handler path uses a generated stub so the Lambda URN is stable even as the source
+    // moves between core and the package. The cluster wiring is always threaded; the
+    // package decides whether it needs it.
     const { contributeInfra: contributeOptiInfra } =
       await import('./infra/premium-generated/optihashi-infra.generated');
-    // Stand the external instance-service up ONLY when its image has been published (ops
-    // sets the OPTIHASHI_INSTANCE_SERVICE_IMAGE repo var). Until then, thread none of the
-    // optional wiring so contributeOptiInfra skips the service and the Deploy graph stays
-    // valid on every stage. Activation is pure config (set the image var + the package's secrets),
-    // no code change. Same external-image model as SUBSCRIBER_FANOUT_IMAGE.
-    const instanceServiceWired = !!process.env.OPTIHASHI_INSTANCE_SERVICE_IMAGE;
     const optiInfraContext = {
       lambdaVpc,
       allSecrets,
@@ -316,13 +311,9 @@ export default $config({
       websocketApi,
       contributedQueues,
       registerDlqConsumer,
-      ...(instanceServiceWired
-        ? {
-            cluster,
-            resolvedVpcId,
-            isProductionScaleStage: PRODUCTION_STAGES.includes($app.stage),
-          }
-        : {}),
+      cluster,
+      resolvedVpcId,
+      isProductionScaleStage: PRODUCTION_STAGES.includes($app.stage),
     };
     contributeOptiInfra(optiInfraContext);
 

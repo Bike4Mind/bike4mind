@@ -13,9 +13,13 @@ import type {
 } from '@bike4mind/server-utils/app/utils/adminUsersBulk';
 
 const apiPost = vi.hoisted(() => vi.fn());
+const user = vi.hoisted(() => ({
+  current: { isAdmin: true } as { isAdmin: boolean; adminPermissions?: string[] },
+}));
 const toastMock = vi.hoisted(() => ({ error: vi.fn(), success: vi.fn(), warning: vi.fn(), info: vi.fn() }));
 vi.mock('@client/app/contexts/ApiContext', () => ({ api: { post: apiPost } }));
 vi.mock('sonner', () => ({ toast: toastMock }));
+vi.mock('@client/app/contexts/UserContext', () => ({ useUser: () => ({ currentUser: user.current }) }));
 
 import { UndoToastProvider } from '../../shared/UndoToast';
 import { UsersBulkActionDialog } from './UsersBulkActionDialog';
@@ -77,7 +81,7 @@ type DialogProps = Parameters<typeof UsersBulkActionDialog>[0];
 
 const renderDialog = (
   type: DialogProps['type'],
-  extra: Pick<DialogProps, 'initialBlockDomains' | 'initialReason' | 'detectionGrade'> = {}
+  extra: Pick<DialogProps, 'initialBlockDomains' | 'initialReason' | 'initialSetCreditsToZero' | 'detectionGrade'> = {}
 ) => {
   const onClose = vi.fn();
   const onDone = vi.fn();
@@ -98,6 +102,7 @@ const renderDialog = (
 const callsTo = (path: string) => apiPost.mock.calls.filter(([url]) => url === path);
 
 beforeEach(() => {
+  user.current = { isAdmin: true };
   apiPost.mockReset();
   Object.values(toastMock).forEach(fn => fn.mockReset());
 });
@@ -186,6 +191,83 @@ describe('UsersBulkActionDialog', () => {
         )
       );
       expect(onDone).toHaveBeenCalledWith({ reason: 'Spam or bot account', pending: true });
+    });
+  });
+
+  describe('with the credits-to-zero option', () => {
+    const answer = () =>
+      apiPost.mockImplementation(async (url: string) => {
+        if (url.endsWith('/preview')) return { data: preview() };
+        return { data: executeResult() };
+      });
+    const lastPreviewAction = () => {
+      const calls = callsTo('/api/admin/users/bulk/preview');
+      return calls[calls.length - 1][1].action;
+    };
+
+    it('offers nothing on a plain suspend', async () => {
+      answer();
+      renderDialog('suspend');
+
+      await screen.findByTestId('admin-users-bulk-dry-run');
+      expect(screen.queryByTestId('admin-users-bulk-zero-credits-checkbox')).toBeNull();
+      expect(lastPreviewAction()).toEqual({ type: 'suspend' });
+    });
+
+    it('opens ticked, counts the credits removed and commits as a suspend that zeroes the balance', async () => {
+      answer();
+      const { onDone } = renderDialog('suspend', {
+        initialSetCreditsToZero: true,
+        initialReason: { preset: null, note: 'Multiple accounts to obtain free credits' },
+      });
+
+      expect(await screen.findByTestId('admin-users-bulk-dry-run')).toHaveTextContent('900 credits removed');
+      expect(screen.getByTestId('admin-users-bulk-zero-credits-checkbox')).toBeChecked();
+      expect(lastPreviewAction()).toEqual({ type: 'contain' });
+      expect(screen.getByTestId('admin-users-bulk-suspend-confirm-btn')).toHaveTextContent('Suspend 2 users');
+      expect(screen.getByText(/A positive credit balance is set to 0\./)).toBeTruthy();
+      expect(screen.queryByText(/Credits are kept\./)).toBeNull();
+
+      fireEvent.click(screen.getByTestId('admin-users-bulk-suspend-confirm-btn'));
+
+      await waitFor(() => expect(onDone).toHaveBeenCalled());
+      expect(callsTo('/api/admin/users/bulk/execute')[0][1]).toMatchObject({
+        action: { type: 'contain' },
+        reason: 'Multiple accounts to obtain free credits',
+      });
+    });
+
+    it('keeps credits when the admin unticks it', async () => {
+      answer();
+      renderDialog('suspend', { initialSetCreditsToZero: true });
+      await screen.findByTestId('admin-users-bulk-dry-run');
+
+      fireEvent.click(screen.getByTestId('admin-users-bulk-zero-credits-checkbox'));
+
+      await waitFor(() => expect(lastPreviewAction()).toEqual({ type: 'suspend' }));
+      expect(screen.getByTestId('admin-users-bulk-zero-credits-checkbox')).not.toBeChecked();
+      expect(screen.getByText(/Credits are kept\./)).toBeTruthy();
+    });
+
+    it('opens unticked when asked to', async () => {
+      answer();
+      renderDialog('suspend', { initialSetCreditsToZero: false });
+
+      await screen.findByTestId('admin-users-bulk-dry-run');
+      expect(screen.getByTestId('admin-users-bulk-zero-credits-checkbox')).not.toBeChecked();
+      expect(lastPreviewAction()).toEqual({ type: 'suspend' });
+    });
+
+    it('is disabled and leaves credits alone without the credit permission', async () => {
+      user.current = { isAdmin: false, adminPermissions: ['users:moderate'] };
+      answer();
+      renderDialog('suspend', { initialSetCreditsToZero: true });
+
+      await screen.findByTestId('admin-users-bulk-dry-run');
+      const checkbox = screen.getByTestId('admin-users-bulk-zero-credits-checkbox');
+      expect(checkbox).toBeDisabled();
+      expect(checkbox).not.toBeChecked();
+      expect(lastPreviewAction()).toEqual({ type: 'suspend' });
     });
   });
 

@@ -42,7 +42,7 @@ function firstUnfinishedStep(progress: TopicCreateProgress, goLive: boolean, res
 export async function runTopicCreate(
   options: { onLakeId?: (lakeId: string) => void } = {}
 ): Promise<{ lakeId: string; name: string }> {
-  const { config, topic, topicProgress } = useDataLakeWizardStore.getState();
+  const { config, topic, topicProgress, createSource } = useDataLakeWizardStore.getState();
   const template = getLakeTopicTemplate(topic.templateId);
   if (!template) throw new Error('Pick what this lake should keep up with first.');
 
@@ -63,7 +63,7 @@ export async function runTopicCreate(
 
     let { lakeId, lakeStatus } = topicProgress;
     if (!lakeId) {
-      const created = await createWizardLake(config, submittedTagPrefix(config.tagPrefix));
+      const created = await createWizardLake(config, submittedTagPrefix(config.tagPrefix), createSource);
       lakeId = created.id;
       lakeStatus = created.status;
       options.onLakeId?.(lakeId);

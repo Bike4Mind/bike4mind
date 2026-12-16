@@ -95,7 +95,7 @@ export const writeAdminUserNote = async (req: Request) => {
               },
               $inc: { version: 1 },
             },
-            { new: true, runValidators: true }
+            { returnDocument: 'after', runValidators: true }
           )
         : await AdminUserNoteModel.create({
             userId,

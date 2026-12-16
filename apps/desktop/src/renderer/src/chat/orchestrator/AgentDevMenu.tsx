@@ -28,7 +28,7 @@ import type { AgentView } from './roster';
 export interface AgentDevTools {
   /** Puts the text on the clipboard and shows the shared toast; never throws. */
   copyText(text: string | (() => Promise<string>), copiedText: string): Promise<void>;
-  /** The model's provider from the catalog, for the debug block's Engine line. */
+  /** The provider of the model that ran, from the catalog, for the debug block's Engine line when the session names no engine. */
   engineOf(model: string): string | undefined;
   /** Shows a danger toast with this text. */
   notifyFailure(text: string): void;
@@ -75,7 +75,8 @@ export function agentDevActions({
           formatSessionDebugInfo({
             sessionId: agent.id,
             model: agent.model,
-            engine: tools.engineOf(agent.model),
+            ranModel: agent.debug?.ranModel,
+            engine: agent.debug?.engine ?? tools.engineOf(agent.debug?.ranModel || agent.model),
             appInfo: await readAppInfo(),
             subSession: agentDebugFacts(agent, agents, { presenting }),
           }),

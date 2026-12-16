@@ -6,7 +6,7 @@
  *
  * DLQ-specific alarms are defined separately in dlqAlarms.ts.
  *
- * Stage-gated: Only deployed to `dev` and `production` stages.
+ * Stage-gated: Only deployed to the `production` stage.
  * Set ENABLE_MONITORING=true to opt in for other stages (e.g., PR previews
  * that touch alarm/dashboard code).
  */
@@ -52,7 +52,7 @@ import {
   VOICE_METRICS,
 } from '@bike4mind/infra';
 
-const MONITORED_STAGES = ['dev', 'production'] as const;
+const MONITORED_STAGES = ['production'] as const;
 const isMonitoredStage = _isMonitoredStage($app.stage, MONITORED_STAGES, process.env.ENABLE_MONITORING);
 
 // Retained: this topic was already orphaned before this PR -- no alarm ever pointed at it.

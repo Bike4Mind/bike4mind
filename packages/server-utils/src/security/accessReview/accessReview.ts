@@ -3,10 +3,10 @@ import { z } from 'zod';
 
 /**
  * Quarterly access review: the snapshot shape, the report and reminder text, and the cadence. The
- * reads live in ./accessReviewData.ts; the runbook is docs/security/quarterly-access-review.md.
+ * reads live in ./accessReviewData.ts; the runbook is in the internal docs.
  */
 
-export const ACCESS_REVIEW_RUNBOOK = 'docs/security/quarterly-access-review.md';
+export const ACCESS_REVIEW_RUNBOOK = 'quarterly access review runbook (internal docs)';
 export const STALE_API_KEY_DAYS = 90;
 
 /** Canonical role identities for review reads; malformed stored references remain visible unchanged. */
@@ -380,6 +380,6 @@ export function formatAccessReviewSlackMessage(snapshot: Pick<AccessReviewSnapsh
     `:clipboard: *Quarterly access review due: ${snapshot.quarter}*`,
     'Privileged access in the app database right now:',
     ...entries.map(([key, label]) => `- ${label}: ${snapshot.counts[key]}`),
-    `Enumerate, decide keep or revoke for each grant, revoke, then re-run for the after counts and file the report. Runbook: \`${ACCESS_REVIEW_RUNBOOK}\``,
+    `Enumerate, decide keep or revoke for each grant, revoke, then re-run for the after counts and file the report. Runbook: ${ACCESS_REVIEW_RUNBOOK}`,
   ].join('\n');
 }

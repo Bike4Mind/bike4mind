@@ -32,7 +32,14 @@ describe('read-only wiring', () => {
     const source = read('SessionContainer.tsx');
     // The one SessionBottom sits behind !readOnly; every composer slot renders that choice.
     expect(source.match(/<SessionBottom\b/g) ?? []).toHaveLength(1);
-    expect(source).toMatch(/const composer = !readOnly \? \(\s*<SessionBottom\b/);
+    expect(source).toMatch(
+      /const composer = !readOnly \? \(\s*<>\s*<AboveComposerSlot\b[^>]*>[\s\S]*?<SessionBottom\b/
+    );
+    // The slot sits inside the !readOnly arm, so it never renders read-only or view-only.
+    const composerArm = source.match(/const composer = !readOnly \? \(([\s\S]*?)\) : showViewOnlyComposer/)?.[1] ?? '';
+    expect(composerArm).toMatch(/<AboveComposerSlot\b/);
+    expect(composerArm).toMatch(/<SessionBottom\b/);
+    expect(source.match(/<AboveComposerSlot\b/g) ?? []).toHaveLength(1);
     expect((source.match(/\{composer\}/g) ?? []).length).toBeGreaterThan(0);
 
     expect(source).not.toMatch(/onDrop=\{handleDrop\}/);

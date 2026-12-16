@@ -243,6 +243,10 @@ export const LAKE_CONFIG_FIELD_AUDIT = {
   modelInconsistencyRunAt: 'excluded',
   // Connect-flow bookkeeping the server sets and clears, never an operator edit.
   pendingConnector: 'excluded',
+  // Platform-owner bookkeeping, set when a platform lake is created or released; no editor writes it yet.
+  ownerKind: 'excluded',
+  releasedAt: 'excluded',
+  researchBudgetMonthlyUsd: 'excluded',
 } as const satisfies Record<keyof IDataLake, 'audited' | 'excluded'>;
 
 /** The audited keys as a precise literal union, derived from the map so the two cannot drift. */

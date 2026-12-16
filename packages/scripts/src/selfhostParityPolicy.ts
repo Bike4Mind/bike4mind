@@ -97,7 +97,7 @@ export const selfhostParityPolicy: readonly ParityPolicyEntry[] = [
   ),
   hostedOnly(
     'eventRule:infra/accountCreationAlarms.ts:AccountCreationMetricsSchedule',
-    '9d2ddf0c3ceef7f68d02ed9c94f45f49696138113f004bb2afe4755abba28db4',
+    'ea6fb99b0c8183c296bbf2c83f841ff48bd2098b68cbe93aa2a47bed11925cb3',
     'Hosted CloudWatch account census on monitored stages; no local notification destination is configured.',
     ['cloudwatch:PutMetricData', 'cloudwatch:namespace', 'import:@aws-sdk/client-cloudwatch']
   ),
@@ -111,7 +111,7 @@ export const selfhostParityPolicy: readonly ParityPolicyEntry[] = [
   ),
   broker(
     'queue:infra/accountCreationAlarms.ts:AccountCreationMetricsDlq',
-    'b7da52e4fed0858908b1856568bbe08fb05174dc9897d3b55e4ddd2e5ee877ff'
+    'bc65a3cdca1fd5fb8e5feaa092be1ba4656ea515eb2d8ebcb7f934e8d86512c4'
   ),
   hostedOnly(
     'eventRule:infra/analyticsRollup.ts:AnalyticsRollupSchedule',
@@ -350,19 +350,19 @@ export const selfhostParityPolicy: readonly ParityPolicyEntry[] = [
   ),
   hostedOnly(
     'eventRule:infra/providerSpend.ts:ProviderAdminKeyChangeRule',
-    '4ad2a9c06c430743b7ea5dfd109510fd24fa948cfce64597f74096b5127e62cd',
+    '1b17cab0a6a5e409dd326026ecab80393a3ff6848949d797f4ad3662abc4e5d9',
     'Records access to the provider admin key store, which exists only on hosted stages that run scheduled jobs; self-host reads the keys from its own configuration.',
     ['cloudwatch:PutMetricData']
   ),
   hostedOnly(
     'eventRule:infra/providerSpend.ts:ProviderAdminKeyKmsChangeRule',
-    'ea7836c85a2e65eaef391a4ff35cde8708bcc7ba1edff3f35077801fba7f36ca',
+    '3ca58d130aa612bad80a4ebb894f17970fdf02b76f4072a32f93d367e5e12269',
     'Records access to the provider admin key store, which exists only on hosted stages that run scheduled jobs; self-host reads the keys from its own configuration.',
     ['cloudwatch:PutMetricData']
   ),
   hostedOnly(
     'eventRule:infra/providerSpend.ts:ProviderAdminKeyReadRule',
-    'a8d4ca3aacaa82b9fc18b4b0b1c246a6d09000acc10144e1a7031c5880fd9043',
+    '4eb603e47dd402a32439efc3ebdf9f5fc52b2bc23847b37c33ec4d27988a22ce',
     'Records access to the provider admin key store, which exists only on hosted stages that run scheduled jobs; self-host reads the keys from its own configuration.',
     ['cloudwatch:PutMetricData']
   ),
@@ -448,7 +448,7 @@ export const selfhostParityPolicy: readonly ParityPolicyEntry[] = [
   ),
   broker(
     'queue:infra/dlqAlarmHandlerDeadLetter.ts:DlqAlarmHandlerDlq',
-    '1f154dd82d798f8212508c571b43a3326554ae0b9c1946887a067df54d053c17'
+    '3397a53261194d2b7cff2456a4c95d4b09005e7163dc8954f396211a52d63b4f'
   ),
   gapBecause(
     'queue:infra/emailIngestion.ts:emailAnalysisQueue',
@@ -1305,7 +1305,7 @@ export const selfhostParityPolicy: readonly ParityPolicyEntry[] = [
   ),
   hostedOnly(
     'schedule:infra/apiProbeDetector.ts:apiProbeDetector',
-    '7e275720d1718ef44e76432f872e98c64355da2442d7da38104f27218bd5bc44',
+    'b507cd2a3af7f1f28e3dd38b3b4d45d599b37a1797eae35537e7f8e9422f0089',
     'Queries the hosted server function CloudWatch log group; a portable deployment has none.'
   ),
   hostedOnly(
@@ -1428,7 +1428,7 @@ export const selfhostParityPolicy: readonly ParityPolicyEntry[] = [
   ),
   gap(
     'snsSubscription:infra/dlqAlarms.ts:DlqAlarmTopic',
-    '5e2b51e155fca8780f1b5a2b76d04559750bb1aca7bbe0a8b14384fe97bf8ce3',
+    '49b3ed0ad40c1ed6c5207c65be19903caf550b866872648be5459a20208a41c3',
     [
       'cloudwatch:DescribeAlarms',
       'cloudwatch:GetInsightRuleReport',
@@ -1438,7 +1438,7 @@ export const selfhostParityPolicy: readonly ParityPolicyEntry[] = [
   ),
   gap(
     'snsSubscription:infra/dlqAlarms.ts:OobAlarmTopicEmailSubscription',
-    '1acaca42bf00dd95fb6f71e1640ca6a077019a5c1c0fcc145c19fa30a8152e8f'
+    '9467fb80c5b18112224f4fb1b7838f2f8797c62ac5ad15d4fac8bf5852d83753'
   ),
   gap(
     'snsSubscription:infra/serviceHealthAlarms.ts:ServiceHealthAlarmTopic',

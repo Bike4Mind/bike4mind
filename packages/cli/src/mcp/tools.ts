@@ -3,8 +3,7 @@ import { constants } from 'node:fs';
 import { open, realpath } from 'node:fs/promises';
 import { basename, resolve, sep } from 'node:path';
 import { z } from 'zod';
-import type { McpServer, RegisteredTool } from '@modelcontextprotocol/sdk/server/mcp.js';
-import type { CallToolResult, ServerNotification } from '@modelcontextprotocol/sdk/types.js';
+import type { CallToolResult, McpServer, RegisteredTool, ServerContext } from '@modelcontextprotocol/server';
 import {
   ApiKeyScope,
   CreateArtifactRequestSchema,
@@ -751,10 +750,7 @@ export async function textToSpeech(client: B4mApiClient, args: Omit<TTSRequest, 
 }
 
 /** The slice of a tool call's request context a progress reporter needs. */
-interface ProgressContext {
-  _meta?: { progressToken?: string | number };
-  sendNotification: (notification: ServerNotification) => Promise<void>;
-}
+type ProgressContext = Pick<ServerContext['mcpReq'], '_meta' | 'notify'>;
 
 /**
  * Turn a poll's progress callback into MCP `notifications/progress`, or nothing when the client
@@ -762,13 +758,13 @@ interface ProgressContext {
  * client that resets its request timeout on progress wait out slow work.
  */
 function progressReporter<T>(
-  { _meta, sendNotification }: ProgressContext,
+  { _meta, notify }: ProgressContext,
   describe: (latest?: T) => string
 ): PollOptions<T>['onProgress'] {
   const progressToken = _meta?.progressToken;
   if (progressToken === undefined) return undefined;
   return (elapsedMs, latest) =>
-    sendNotification({
+    notify({
       method: 'notifications/progress',
       params: { progressToken, progress: Math.floor(elapsedMs / 1000), message: describe(latest) },
     });
@@ -1156,8 +1152,8 @@ export function registerTools(mcpServer: McpServer, client: B4mApiClient): void 
     (args, extra) =>
       runBob('bob:run', () =>
         bobReadSite(client, args, {
-          signal: extra.signal,
-          onProgress: progressReporter(extra, (run?: BobAgentRun) =>
+          signal: extra.mcpReq.signal,
+          onProgress: progressReporter(extra.mcpReq, (run?: BobAgentRun) =>
             bobProgressMessage(`reading ${args.url}`, run?.progress)
           ),
         })
@@ -1174,8 +1170,8 @@ export function registerTools(mcpServer: McpServer, client: B4mApiClient): void 
     (args, extra) =>
       runBob('bob:run', () =>
         bobCompareSites(client, args, {
-          signal: extra.signal,
-          onProgress: progressReporter(extra, (comparison?: BobAgentComparison) =>
+          signal: extra.mcpReq.signal,
+          onProgress: progressReporter(extra.mcpReq, (comparison?: BobAgentComparison) =>
             bobProgressMessage('reading both sites', comparison && bobComparisonCount(comparison))
           ),
         })

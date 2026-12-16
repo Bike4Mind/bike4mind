@@ -211,6 +211,25 @@ describe('signup code send alarm wiring', () => {
     expect(matchesMessageFilterPattern(pattern, prefix + oldLine)).toBe(false);
   });
 
+  it('alarms on any signup network cap check that failed open', async () => {
+    await loadAlarms();
+    expect(resources.alarm).toHaveBeenCalledWith('signupLimitFailOpen', {
+      name: 'test-app-production-signup-limit-fail-open',
+      alarmDescription: expect.any(String),
+      comparisonOperator: 'GreaterThanOrEqualToThreshold',
+      evaluationPeriods: 1,
+      metricName: 'SignupLimitFailOpen',
+      namespace: 'test-app/production/Signup',
+      period: 300,
+      statistic: 'Sum',
+      threshold: 1,
+      treatMissingData: 'notBreaching',
+      alarmActions: ['alarm-topic'],
+      okActions: ['alarm-topic'],
+      tags: { Application: 'Signup', Severity: 'High' },
+    });
+  });
+
   it('alarms on the hourly sum and routes ALARM and OK to Slack and email', async () => {
     await loadAlarms();
     expect(resources.alarm).toHaveBeenCalledWith('signupCodeSendRate', {
@@ -317,7 +336,11 @@ describe('signup code send alarm wiring', () => {
     vi.stubEnv('SIGNUP_CODE_SEND_ALARM_PER_HOUR', threshold);
     await loadAlarms();
     expect(callFor(resources.filter, 'signupCodeSendsFilter')).toBeDefined();
-    expect(resources.alarm.mock.calls.map(([name]) => name)).toEqual(['signupCodeSendBurst', 'apiKeyCreateBurst']);
+    expect(resources.alarm.mock.calls.map(([name]) => name)).toEqual([
+      'signupLimitFailOpen',
+      'signupCodeSendBurst',
+      'apiKeyCreateBurst',
+    ]);
   });
   it('creates no resources on an unmonitored stage', async () => {
     await loadAlarms('preview');

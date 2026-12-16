@@ -255,6 +255,7 @@ describe('resolveRetrievalLakeScope', () => {
         db: {
           dataLakes: dataLakeRepository,
           organizations: expect.objectContaining({ findMembershipOrgIds: expect.any(Function) }),
+          spaceMembership: expect.anything(),
           // The grant rung. Both adapters are optional on the resolver, so an unthreaded one is not
           // a type error - it just silently drops a grant-reached lake out of retrieval, which is
           // exactly the divergence this deep-equality assertion exists to catch.
@@ -331,6 +332,7 @@ describe('resolveRetrievalLakeScope', () => {
         db: {
           dataLakes: dataLakeRepository,
           organizations: expect.objectContaining({ findMembershipOrgIds: expect.any(Function) }),
+          spaceMembership: expect.anything(),
           dataLakeAccessGrants: dataLakeAccessGrantRepository,
           adminSettings: adminSettingsRepository,
         },
@@ -355,6 +357,7 @@ describe('resolveRetrievalLakeScope', () => {
         db: {
           dataLakes: dataLakeRepository,
           organizations: expect.objectContaining({ findMembershipOrgIds: expect.any(Function) }),
+          spaceMembership: expect.anything(),
           dataLakeAccessGrants: dataLakeAccessGrantRepository,
           adminSettings: adminSettingsRepository,
         },

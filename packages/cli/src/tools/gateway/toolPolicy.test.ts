@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import {
   canTrustTool,
   commandTextOf,
+  isAutoAcceptable,
   isReadOnlyTool,
   sandboxedCommandArg,
   toolCategory,
@@ -116,5 +117,33 @@ describe('sandboxedCommandArg', () => {
     ['builtin-module', { kind: 'builtin-module', module: 'm' }],
   ] as const)('strips the declaration from a %s source', (_label, source) => {
     expect(sandboxedCommandArg(descriptor({ ...sandboxed, source }))).toBeUndefined();
+  });
+});
+
+describe('isAutoAcceptable', () => {
+  const fileEdit = { effect: 'write' as const, approval: 'prompt_always' as const, writePathArg: 'path' };
+
+  it('covers prompt_default tools and an unresolved tool', () => {
+    expect(isAutoAcceptable(descriptor())).toBe(true);
+    expect(isAutoAcceptable(undefined)).toBe(true);
+  });
+
+  it('covers a core file edit that declares writePathArg', () => {
+    expect(isAutoAcceptable(descriptor(fileEdit))).toBe(true);
+  });
+
+  it('excludes prompt_always tools that are not checkpointed file edits', () => {
+    expect(isAutoAcceptable(descriptor({ effect: 'execute', approval: 'prompt_always' }))).toBe(false);
+    expect(isAutoAcceptable(descriptor({ effect: 'write', approval: 'prompt_always' }))).toBe(false);
+    expect(isAutoAcceptable(descriptor({ effect: 'execute', approval: 'prompt_always', writePathArg: 'p' }))).toBe(
+      false
+    );
+  });
+
+  it('never believes a writePathArg claimed by a builtin-module, MCP, hook or plugin tool', () => {
+    expect(isAutoAcceptable(descriptor({ ...fileEdit, source: { kind: 'builtin-module', module: 'm' } }))).toBe(false);
+    expect(isAutoAcceptable(descriptor({ ...fileEdit, source: { kind: 'mcp', server: 's' } }))).toBe(false);
+    expect(isAutoAcceptable(descriptor({ ...fileEdit, source: { kind: 'hook' } }))).toBe(false);
+    expect(isAutoAcceptable(descriptor({ ...fileEdit, source: { kind: 'plugin', packageName: 'p' } }))).toBe(false);
   });
 });

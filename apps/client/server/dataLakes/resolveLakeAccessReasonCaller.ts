@@ -20,7 +20,13 @@ export async function resolveLakeAccessReasonCaller(
 ): Promise<{ caller: LakeAccessReasonCaller; followedLakeIds: string[] | undefined }> {
   const includeReaders = (await resolveEnforceReadGrantsResult(adminSettingsRepository, logger)).enforced;
   const [reach, followedLakeIds] = await Promise.all([
-    grantedLakeReachFor(ctx.userId, ctx.organizationIds ?? [], dataLakeAccessGrantRepository, includeReaders),
+    grantedLakeReachFor(
+      ctx.userId,
+      ctx.organizationIds ?? [],
+      dataLakeAccessGrantRepository,
+      includeReaders,
+      ctx.spaceIds
+    ),
     resolveCallerFollowedLakeIds(ctx.userId, logger),
   ]);
   return {

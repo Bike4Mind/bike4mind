@@ -25,7 +25,7 @@ const LOG = '[activate-draft-datalakes-with-files]';
 // `null` matches an absent field as well as an explicit null. `status` carries a schema default,
 // so only rows written before the field existed lack one - the oldest lakes in the database, and
 // just as invisible to the catalog as a draft. The same filter the live transition uses.
-const DRAFT_STATUSES = { $in: ['draft', null] };
+const DRAFT_STATUSES = { $in: ['draft', null] } as const;
 
 const migration: MigrationFile = {
   id: 20260805000001,

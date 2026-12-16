@@ -4579,10 +4579,10 @@ function CliApp() {
         // NOTE: collapses 'allow-once' / 'allow-session' / 'allow-always'
         // into a single `allow: true`. If the schema gains a `scope` field,
         // pass `response` through here.
-        // `resolvedBy: 'user'` is correct for this code path: auto-accept
-        // and trusted-tool short-circuits in toolsAdapter never invoke
-        // `promptFn`, so any prompt that reaches this handler was answered
-        // by a human at the keyboard.
+        // `resolvedBy: 'user'` is correct for this code path: the gateway's
+        // auto-accept and trusted-tool short-circuits (stages/permissionDecision)
+        // never invoke `promptFn`, so any prompt that reaches this handler was
+        // answered by a human at the keyboard.
         void bridgePresence.emitEvent({
           type: 'permission_resolved',
           requestId: promptId,
