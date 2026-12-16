@@ -242,4 +242,68 @@ describe('reading shell text as bash does', () => {
       expect(run('cat <<-\\EOF\n\t$(echo ran)\n\tEOF')).toBe('$(echo ran)\n');
     });
   });
+
+  describe("a here-doc the parse closes elsewhere than bash's first matching line", () => {
+    it.each([
+      // A: a whitespace-only line after an expansion; the parse closes at a later matching line
+      'cat <<EOF\n$HOME\n\t\nEOF\ngit push --force\nEOF',
+      'cat <<EOF\n${HOME}\n \nEOF\ngit push --force\nEOF',
+      'cat <<EOF\n$(echo a)\n\t\nEOF\ngit push --force\nEOF',
+      // B: an operator glued to the delimiter, with a substitution in the body
+      'cat <<EOF>out\n$(echo a)\nEOF\ngit push --force\nEOF',
+      'cat <<EOF;\n$(echo a)\nEOF\ngit push --force\nEOF',
+      'cat <<EOF|cat\n$(echo a)\nEOF\ngit push --force\nEOF',
+      'cat <<EOF&&cat\n$(echo a)\nEOF\ngit push --force\nEOF',
+      // C: delimiter quoting the parse reads differently
+      'cat <<E"O"F\n$(echo a)\nEOF\ngit push --force\nEOF',
+      "cat <<E'O'F\n$(echo a)\nEOF\ngit push --force\nEOF",
+      "cat <<'E\\OF'\n$(echo a)\nE\\OF\ngit push --force\nE\\OF",
+      "cat <<$'EOF'\n$(echo a)\nEOF\ngit push --force\nEOF",
+      // D: a substitution whose text spans the closing line
+      'cat <<EOF\n$(echo a\nEOF\n)\ngit push --force\nEOF',
+      'cat <<EOF\n$(echo a\nEOF\n); git push --force\nEOF',
+      // B and C with only a newline after the closing line: the parse reads the last command as body text
+      'cat <<EOF|k\n$(x)\nEOF\n',
+      'cat <<EOF;k\n$(x)\nEOF\n',
+      'cat <<EOF&&k\n$(x)\nEOF\n',
+      'cat <<EOF|k\n$HOME\nEOF\n',
+      "cat <<$'EOF'\n\nEOF\necho $(k)",
+      'cat <<$"EOF"\nx\nEOF\necho $(k)',
+      // no closing line
+      'cat <<EOF\nbody\ngit push --force',
+    ])('is read as unreadable, and Bash(cat:*) does not cover %j', async command => {
+      await unreadable(command);
+      expect(await decision(ruleSet([['Bash(cat:*)', 'allow']]), command)).not.toBe('allow');
+    });
+
+    it.each([
+      'cat <<EOF\nplain\nEOF',
+      'cat <<EOF\nplain\nEOF\ngit status',
+      'cat <<EOF\n$HOME\nEOF\ngit status',
+      'cat <<-EOF\n\tplain\n\tEOF\ngit status',
+      'cat <<-EOF\n\t\tplain\n\t\t\tEOF\ngit status',
+      "cat <<'EOF'\n$(git push --force)\nEOF\ngit status",
+      'cat <<"EOF"\nplain\nEOF\ngit status',
+      'cat <<\\EOF\nplain\nEOF\ngit status',
+      'cat <<"E O F"\nplain\nE O F\ngit status',
+      'cat <<EOF > out.txt\nplain\nEOF\ngit status',
+      'cat <<EOF | grep x\nplain\nEOF',
+      'cat <<EOF\nbody\ngit push --force\nEOF',
+      'cat <<EOF\n\nEOF\ngit status',
+      'cat <<EOF\n  indented EOF\nEOF\ngit status',
+    ])('keeps reading an ordinary here-doc: %j', async command => {
+      expect(await scan(command)).not.toBeNull();
+      const prompt = await shellApproval('bash_execute', { command }, context);
+      expect(prompt.reasonCodes ?? []).not.toContain('unreadable');
+    });
+
+    it('matches bash: it closes at the first line equal to the delimiter and runs what follows', () => {
+      const run = (script: string) => execFileSync('bash', ['-c', script], { encoding: 'utf8' });
+      expect(run('cat <<EOF\n$HOME\n\t\nEOF\necho after').split('\n').at(-2)).toBe('after');
+      expect(run('cat <<E"O"F\nbody\nEOF\necho after')).toBe('body\nafter\n');
+      expect(run('cat <<-EOF\n\tbody\n\tEOF\necho after')).toBe('body\nafter\n');
+      expect(run('cat <<EOF\n  indented EOF\nEOF\necho after')).toBe('  indented EOF\nafter\n');
+      expect(run('cat <<A <<B\none\nA\ntwo\nB\necho after')).toBe('two\nafter\n');
+    });
+  });
 });
