@@ -82,7 +82,7 @@ const handler = adminApi({
       { $set: { ...fields, updatedBy: String(req.user.id) } },
       { upsert: true, new: true, setDefaultsOnInsert: true }
     ).lean();
-    const previousFields: Record<string, unknown> = previous ?? {};
+    const previousFields: Record<string, unknown> = { ...previous };
     await recordAdminActionFromRequest(req, {
       action: 'settings.gear_override.updated',
       target: { kind: 'settings', id: key, displayName: `${key} gear override` },

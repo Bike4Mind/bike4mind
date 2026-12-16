@@ -262,7 +262,7 @@ async function writePage(
       title: artifact.title,
       ownerId: user.id,
       lastPublishedBy: user.id,
-      source: { kind: 'bundle', artifactId: artifact.id, artifactType: artifact.type },
+      source: { kind: 'bundle' as const, artifactId: artifact.id, artifactType: artifact.type },
       storageKeyPrefix: canonicalPrefix,
       indexObjectPath,
       size: { totalBytes: page.buffer.length, fileCount: 1 },
@@ -282,7 +282,7 @@ async function writePage(
       ...(settings
         ? {
             visibility: settings.visibility,
-            commentPolicy: 'none',
+            commentPolicy: 'none' as const,
             ...(settings.accessGate ? { accessGate: settings.accessGate } : {}),
           }
         : {}),

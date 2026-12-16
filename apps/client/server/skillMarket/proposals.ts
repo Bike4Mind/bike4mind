@@ -292,7 +292,12 @@ export async function decideProposal(
 
 /** Put a claimed proposal back to open after its submit failed; closed if the proposer opened a new one meanwhile. */
 async function releaseClaim(proposalId: string, userId: string, logger: Logger) {
-  const claim = { _id: proposalId, status: 'accepted', decidedByUserId: userId, resultVersionId: { $exists: false } };
+  const claim = {
+    _id: proposalId,
+    status: 'accepted' as const,
+    decidedByUserId: userId,
+    resultVersionId: { $exists: false },
+  };
   const reopen = { $set: { status: 'open' }, $unset: { decidedByUserId: 1, decidedAt: 1, decisionNote: 1 } };
   try {
     await SkillListingProposal.updateOne(claim, reopen, { runValidators: true });
@@ -308,11 +313,11 @@ async function releaseClaim(proposalId: string, userId: string, logger: Logger) 
 /** Hosted, live listings whose proposals the caller can decide: ones they wrote, plus those of orgs and Spaces they administer. */
 const decidableListingsFilter = (user: MarketActor, adminAudience: MarketAudience) => ({
   deletedAt: null,
-  status: { $nin: ['withdrawn', 'delisted'] },
+  status: { $nin: ['withdrawn', 'delisted'] as const },
   $or: [
-    { visibility: { $in: ['organization', 'space'] }, authorUserId: user.id },
-    { visibility: 'organization', organizationId: { $in: adminAudience.orgIds } },
-    { visibility: 'space', spaceId: { $in: adminAudience.spaceIds } },
+    { visibility: { $in: ['organization', 'space'] as const }, authorUserId: user.id },
+    { visibility: 'organization' as const, organizationId: { $in: adminAudience.orgIds } },
+    { visibility: 'space' as const, spaceId: { $in: adminAudience.spaceIds } },
   ],
 });
 

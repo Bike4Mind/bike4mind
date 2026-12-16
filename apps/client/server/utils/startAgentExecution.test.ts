@@ -64,7 +64,13 @@ vi.mock('@bike4mind/database', () => ({
     create: mockCreateExecution,
     persistLinkedQuestId: mockPersistLinkedQuestId,
   },
-  Quest: { create: mockQuestCreate, deleteOne: mockQuestDeleteOne },
+  // The constructor's save() reports through mockQuestCreate too, so both insert paths are asserted alike.
+  Quest: Object.assign(
+    function Quest(doc: unknown) {
+      return { save: () => mockQuestCreate(doc) };
+    },
+    { create: mockQuestCreate, deleteOne: mockQuestDeleteOne }
+  ),
   sessionToolApprovalRepository: { findByUserAndSession: mockFindRememberedApprovals },
   userRepository: { findById: mockUserFindById },
 }));

@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import type { Types } from 'mongoose';
 import { PublishedArtifact, liveShareTokens, type PublishedArtifactShareToken } from '@bike4mind/database';
 import type { CitableSource, PublishScopeTier, PublishVisibility } from '@bike4mind/common';
 import { checkPublishQuota } from './checkPublishQuota';
@@ -58,7 +59,7 @@ export async function settlePublication(input: SettlePublicationInput) {
   })
     .sort({ publishedAt: -1 })
     .lean<{
-      _id: unknown;
+      _id: Types.ObjectId;
       publicId: string;
       slug: string;
       tier: PublishScopeTier;

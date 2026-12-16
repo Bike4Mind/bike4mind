@@ -109,7 +109,8 @@ const handler = adminApi({ auth: 'jwtOnly', adminPermissions: { PUT: 'settings:m
         [...after, ...nextRoles.flatMap(role => role.permissions)]
       );
       // Compare the cleaned set the editor showed; the write below replaces the raw stored array.
-      const stored: readonly string[] = user.adminPermissions ?? [];
+      const storedRaw = user.adminPermissions ?? [];
+      const stored: readonly string[] = storedRaw;
       const rolesStale = rolesRequested && !sameSet(beforeRoleIds, storedRoleIds);
       if (!sameSet(before, sortAdminPermissions(stored)) || rolesStale) {
         throw new ConflictError('Admin permissions changed. Reload the profile before trying again.');
@@ -137,7 +138,7 @@ const handler = adminApi({ auth: 'jwtOnly', adminPermissions: { PUT: 'settings:m
       const update = await User.updateOne(
         {
           _id: userId,
-          adminPermissions: stored.length ? stored : { $in: [null, []] },
+          adminPermissions: storedRaw.length ? storedRaw : { $in: [null, []] },
           ...(rolesRequested && { adminRoleIds: storedRoleIdsRaw.length ? storedRoleIdsRaw : { $in: [null, []] } }),
         },
         {

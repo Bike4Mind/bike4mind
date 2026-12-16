@@ -120,7 +120,7 @@ export async function publishListing(
     );
   }
 
-  const live = { authorUserId: user.id, status: { $nin: ['withdrawn', 'delisted'] }, deletedAt: null };
+  const live = { authorUserId: user.id, status: { $nin: ['withdrawn', 'delisted'] as const }, deletedAt: null };
   if (await SkillListing.exists({ ...live, sourceSkillId: skill.id })) {
     throw new ConflictError(ALREADY_LISTED);
   }

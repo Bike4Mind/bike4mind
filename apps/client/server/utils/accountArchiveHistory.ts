@@ -9,6 +9,10 @@ import {
   UserAuthAuditLogModel,
 } from '@bike4mind/database';
 import { accountArchiveHistoryService } from '@bike4mind/services';
+import { CreditHolderType } from '@bike4mind/common';
+
+// The projections are built at runtime, so each read declares its rows as plain records.
+type HistoryRow = Record<string, unknown>;
 
 const projection = (owner: string, names: readonly string[]) =>
   Object.fromEntries([['_id', 0], [owner, 1], ...names.map(name => [name, 1])]);
@@ -20,7 +24,7 @@ export async function collectAccountHistoryFromDatabase(userId: string) {
       ToolExecutionLog.find({ userId: id })
         .select(projection('userId', ['toolName', 'timestamp', 'success', 'executionTimeMs']))
         .sort({ timestamp: -1 })
-        .lean(),
+        .lean<HistoryRow[]>(),
     agentExecutions: async id => {
       const rows = await agentExecutionRepository.find(
         { userId: id },
@@ -35,9 +39,9 @@ export async function collectAccountHistoryFromDatabase(userId: string) {
       CodeAgentEvent.find({ userId: id })
         .select(projection('userId', ['type', 'status', 'role', 'occurredAt', 'isError', 'allow', 'resolvedBy']))
         .sort({ occurredAt: -1 })
-        .lean(),
+        .lean<HistoryRow[]>(),
     creditTransactions: async id =>
-      CreditTransaction.find({ ownerId: id, ownerType: 'User' })
+      CreditTransaction.find({ ownerId: id, ownerType: CreditHolderType.User })
         .select(
           projection('ownerId', [
             'ownerType',
@@ -53,9 +57,9 @@ export async function collectAccountHistoryFromDatabase(userId: string) {
           ])
         )
         .sort({ createdAt: -1 })
-        .lean(),
+        .lean<HistoryRow[]>(),
     creditLots: async id =>
-      CreditLot.find({ ownerId: id, ownerType: 'User' })
+      CreditLot.find({ ownerId: id, ownerType: CreditHolderType.User })
         .select(
           projection('ownerId', [
             'ownerType',
@@ -68,9 +72,9 @@ export async function collectAccountHistoryFromDatabase(userId: string) {
           ])
         )
         .sort({ createdAt: -1 })
-        .lean(),
+        .lean<HistoryRow[]>(),
     usageEvents: async id =>
-      UsageEvent.find({ ownerId: id, ownerType: 'User', userId: id })
+      UsageEvent.find({ ownerId: id, ownerType: CreditHolderType.User, userId: id })
         .select(
           projection('ownerId', [
             'ownerType',
@@ -87,16 +91,16 @@ export async function collectAccountHistoryFromDatabase(userId: string) {
           ])
         )
         .sort({ createdAt: -1 })
-        .lean(),
+        .lean<HistoryRow[]>(),
     authAudit: async id =>
       UserAuthAuditLogModel.find({ userId: id })
         .select(projection('userId', ['event', 'strategy', 'createdAt']))
         .sort({ createdAt: -1 })
-        .lean(),
+        .lean<HistoryRow[]>(),
     apiKeyAudit: async id =>
       UserApiKeyAuditLog.find({ actorUserId: id })
         .select(projection('actorUserId', ['action', 'createdAt']))
         .sort({ createdAt: -1 })
-        .lean(),
+        .lean<HistoryRow[]>(),
   });
 }
