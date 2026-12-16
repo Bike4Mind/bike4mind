@@ -193,6 +193,16 @@ describe('setPlatformLakeRelease', () => {
     expect(events.map(e => e.action)).toEqual(['release']);
   });
 
+  it('promotes a released lake that was demoted to draft, leaving releasedAt in place', async () => {
+    const releasedAt = new Date('2026-01-01');
+    const { db, state, events } = makeDb(lake({ status: 'draft', releasedAt }));
+    const out = await setPlatformLakeRelease(admin, 'lake1', true, { db } as never);
+    expect(db.dataLakes.activateIfDraft).toHaveBeenCalled();
+    expect(state.row.status).toBe('active');
+    expect(out.releasedAt).toBe(releasedAt);
+    expect(events.map(e => e.action)).toEqual(['promote']);
+  });
+
   it('treats a lost race as success when another call already released it', async () => {
     const { db, state, events } = makeDb(lake());
     db.dataLakes.setPlatformRelease.mockImplementationOnce(async () => {

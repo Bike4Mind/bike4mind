@@ -1,5 +1,4 @@
 import { baseApi } from '@server/middlewares/baseApi';
-import { DATA_LAKE_WRITE_SCOPES } from '@bike4mind/server-utils/dataLakes/dataLakeScopes';
 import { requireFeatureEnabled } from '@bike4mind/server-utils/middlewares/featureFlag';
 import { dataLakeService } from '@bike4mind/services';
 import { withTransaction, dataLakeRepository, dataLakeAccessGrantRepository } from '@bike4mind/database';
@@ -23,7 +22,7 @@ const Input = z
  * Platform admin only, platform lakes only. Sets who may read the lake; the settings take effect once
  * the lake is released. A lake with a gate cannot be public.
  */
-const handler = baseApi({ requiredScopes: DATA_LAKE_WRITE_SCOPES })
+const handler = baseApi({ auth: 'jwtOnly' })
   .use(requireFeatureEnabled('EnableDataLakes'))
   .post(async (req: Request, res) => {
     const { id } = req.query as { id: string };

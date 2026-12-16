@@ -335,12 +335,9 @@ apps/client/pages/api/data-lakes/[id]/lake-memory.ts
 apps/client/pages/api/data-lakes/[id]/lifecycle.ts
 apps/client/pages/api/data-lakes/[id]/membership-decisions.ts
 apps/client/pages/api/data-lakes/[id]/membership-duplicates.ts
-apps/client/pages/api/data-lakes/[id]/platform-access.ts
-apps/client/pages/api/data-lakes/[id]/platform-budget.ts
 apps/client/pages/api/data-lakes/[id]/proposals/[proposalId].ts
 apps/client/pages/api/data-lakes/[id]/proposals/index.ts
 apps/client/pages/api/data-lakes/[id]/rechunk.ts
-apps/client/pages/api/data-lakes/[id]/release.ts
 apps/client/pages/api/data-lakes/[id]/research/configs/[configId].ts
 apps/client/pages/api/data-lakes/[id]/research/configs/index.ts
 apps/client/pages/api/data-lakes/[id]/research/runs/index.ts
