@@ -74,6 +74,6 @@ Launch settings apply the next time Desktop starts the server. After you save a 
 - **In use by another program:** stop the program that holds the address, then select **Check now**.
 - **Desktop could not find Ollama on this computer:** install it from ollama.com, then check again. For llama-server, enter its full path if it is not on your PATH.
 - **If Desktop was running it before it closed unexpectedly:** on Windows, end `ollama.exe` or `llama-server.exe` in Task Manager, then start it in Desktop again.
-- **A saved SSH server shows Refused and says "Remove this server and add it again.":** its saved SSH destination or SSH port is not usable, and Desktop does not connect to it. Add it again with a destination such as `user@gpu.example.com` and an SSH port from 1 to 65535.
+- **A saved SSH server shows Refused and says "Remove this server and add it again.":** its saved SSH destination or port is not usable, and Desktop does not connect to it. Add it again with a destination such as `user@gpu.example.com` and, if you set one, the port the model server listens on, on that machine (1 to 65535). A server with no saved port uses Ollama's 11434.
 
 To add a server on another machine, see [Model servers](./model-servers.md).
