@@ -26,4 +26,19 @@ describe('viewsForLastDays', () => {
     expect(viewsForLastDays(undefined, now, 7)).toEqual([0, 0, 0, 0, 0, 0, 0]);
     expect(viewsForLastDays([], now, 3)).toEqual([0, 0, 0]);
   });
+
+  it('treats null buckets as none, and a zero-day window as empty', () => {
+    expect(viewsForLastDays(null, now, 3)).toEqual([0, 0, 0]);
+    expect(viewsForLastDays([{ day: '2026-12-15', count: 4 }], now, 0)).toEqual([]);
+  });
+
+  it('crosses the UTC day boundary by the instant, not the local date', () => {
+    const buckets = [
+      { day: '2026-12-14', count: 2 },
+      { day: '2026-12-15', count: 7 },
+    ];
+
+    expect(viewsForLastDays(buckets, new Date('2026-12-15T23:59:59Z'), 2)).toEqual([2, 7]);
+    expect(viewsForLastDays(buckets, new Date('2026-12-16T00:00:00Z'), 2)).toEqual([7, 0]);
+  });
 });
