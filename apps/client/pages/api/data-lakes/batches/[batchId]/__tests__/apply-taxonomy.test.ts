@@ -105,7 +105,12 @@ describe('POST /api/data-lakes/batches/[batchId]/apply-taxonomy', () => {
 
     const keyReq = Object.assign(req('b1', { tags: [] }), { apiKeyInfo: { keyId: 'k1' } });
     await (handler as (req: unknown, res: unknown) => Promise<void>)(keyReq, makeRes().res);
-    expect(h.applyTaxonomySuggestions).toHaveBeenCalled();
+    expect(h.applyTaxonomySuggestions).toHaveBeenCalledWith(
+      { userId: 'u1', isAdmin: false },
+      'b1',
+      [],
+      expect.objectContaining({ serializeClaim: h.serializeLakeClaim })
+    );
   });
 
   it('passes the caller identity through for the service to authorize', async () => {

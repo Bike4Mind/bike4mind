@@ -17,6 +17,7 @@ import {
 import type { AccessContext, LakeConfigUndoResult } from '@bike4mind/common';
 import type { Request } from 'express';
 import { assertLakeResearchManage } from '@server/dataLakes/assertLakeResearchManage';
+import { refuseMcpKeyAutoAdmitWidening } from '@server/dataLakes/research/researchConfigHandlers';
 import { lakeConfigAuditDb } from '@bike4mind/server-utils/dataLakes/lakeConfigAuditDb';
 import { lakeMembershipAuditDb } from '@bike4mind/server-utils/dataLakes/lakeMembershipAuditDb';
 import { storageOwnerTransferDb } from '@bike4mind/server-utils/files/storageOwnerTransferDb';
@@ -78,12 +79,25 @@ export async function undoLakeConfigChangeHandler(
         fabFiles: fabFileRepository,
       },
       actions: {
-        updateResearchConfig: (configId, input, audit) =>
-          dataLakeResearchService.updateResearchConfig(configId, lake, actor, grants, input, research(audit)),
-        setSchedulePaused: (configId, paused, audit) =>
-          dataLakeResearchService.setResearchSchedulePaused(configId, lake, paused, actor, grants, research(audit)),
-        createResearchConfig: (input, audit) =>
-          dataLakeResearchService.createResearchConfig(lake, actor, grants, input, research(audit)),
+        updateResearchConfig: async (configId, input, audit) => {
+          await refuseMcpKeyAutoAdmitWidening(req, lake.id, configId, input);
+          return dataLakeResearchService.updateResearchConfig(configId, lake, actor, grants, input, research(audit));
+        },
+        setSchedulePaused: async (configId, paused, audit) => {
+          await refuseMcpKeyAutoAdmitWidening(req, lake.id, configId, { schedulePaused: paused });
+          return dataLakeResearchService.setResearchSchedulePaused(
+            configId,
+            lake,
+            paused,
+            actor,
+            grants,
+            research(audit)
+          );
+        },
+        createResearchConfig: async (input, audit) => {
+          await refuseMcpKeyAutoAdmitWidening(req, lake.id, null, input);
+          return dataLakeResearchService.createResearchConfig(lake, actor, grants, input, research(audit));
+        },
         deleteResearchConfig: (configId, audit) =>
           dataLakeResearchService.deleteResearchConfig(configId, lake, actor, grants, research(audit)),
         declineProposal: (proposalId, audit) =>

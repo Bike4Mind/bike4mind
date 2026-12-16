@@ -5,9 +5,8 @@ import { defineTool } from '../../tool';
 import { httpFailure, nextCursor } from '../http';
 
 const SCOPE = ApiKeyScope.ME_READ;
-/** Pages of 100 rows read per call: 2,000 transactions. A busier window comes back `truncated`. */
 const CANCELLED_NOTE = 'The read was cancelled before every page was counted.';
-
+/** Pages of 100 rows read per call: 2,000 transactions. A busier window comes back `truncated`. */
 export const USAGE_MAX_PAGES = 20;
 const SOURCES = [...COMPLETION_SOURCES, 'unknown'] as const;
 type Source = (typeof SOURCES)[number];

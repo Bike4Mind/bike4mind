@@ -136,7 +136,7 @@ export const moveResearchSite = defineTool({
   description:
     "Puts one site on a config's trusted (Always use), review (Ask me) or blocked (Never use) list, or on none; it " +
     'leaves whichever list held it. Refused when the list is full, a blocked entry already covers the site, or the ' +
-    'site would go on the trusted list of a config that auto-admits. ' +
+    'config auto-admits and the move is to any list but blocked. ' +
     `${HISTORY_NOTE} ${ON_USER_REQUEST} ${UNTRUSTED_NOTE}`,
   toolset: 'research',
   scope: WRITE,
@@ -357,8 +357,7 @@ export const undoLakeChange = defineTool({
   description:
     'Undoes one History row (event_id from get_lake_config_history, undoable true): a setting change, a config ' +
     'create or delete, a proposal decision, or a file add or remove. Refused when a later change touched the same ' +
-    'item. An MCP key cannot undo a file removal (it adds the file back outside add_to_lake). An undo can turn a ' +
-    'wider trust setting back on. The undo is itself recorded. ' +
+    'item. An MCP key cannot undo a file removal, nor widen a config that auto-admits. The undo is recorded. ' +
     `${ON_USER_REQUEST} ${UNTRUSTED_NOTE}`,
   toolset: 'research',
   scope: WRITE,

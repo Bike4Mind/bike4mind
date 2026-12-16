@@ -66,8 +66,8 @@ export const leverInput = {
     .boolean()
     .optional()
     .describe(
-      'Admit trusted-site results with no reviewer. This key cannot turn it on, nor change the trusted sites or ' +
-        'max_auto_admits of a config that has it on; the owner does that in the app.'
+      'Admit trusted-site results with no reviewer. This key cannot turn it on, and on a config that has it on ' +
+        'may only rename, pause or turn it off; the owner does the rest in the app.'
     ),
   max_auto_admits: z.number().int().min(1).max(RESEARCH_MAX_AUTO_ADMITS_LIMIT).optional(),
   min_relevance: z.number().min(0).max(1).optional().describe('A fraction from 0 to 1, not a percent: 0.6, never 60.'),

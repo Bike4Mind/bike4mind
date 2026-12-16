@@ -32,6 +32,7 @@ import {
 } from '@bike4mind/common';
 import { decideScopeGate } from '@bike4mind/server-utils/middlewares/apiKeyScopeGate';
 import { MCP_KEY_LAKE_JOIN_REFUSED } from '@server/dataLakes/mcpKeyLakeJoin';
+import { updateLakeResearchConfig } from '@server/dataLakes/research/researchConfigHandlers';
 
 const h = vi.hoisted(() => ({
   rateLimitOptions: [] as Array<{ bucket?: string }>,
@@ -634,35 +635,69 @@ describe('an MCP key and auto-admit', () => {
     h.moveSite.mockResolvedValue(configDoc(CFG));
   });
 
+  const expectRefused = (res: { status: number; body: Record<string, unknown> }) => {
+    expect(res.status).toBe(403);
+    expect(res.body.error).toBe(MCP_KEY_LAKE_JOIN_REFUSED);
+  };
+
   it('refuses turning auto-admit on, on create and update, before any write', async () => {
     h.store.configs.push(configDoc(CFG));
-    const create = await call(configsIndex, {
-      method: 'POST',
-      body: { name: 'n', query: 'q', auto_admit_trusted: true },
-      ...mcp,
-    });
-    expect(create.status).toBe(403);
-    expect(create.body.error).toBe(MCP_KEY_LAKE_JOIN_REFUSED);
-    expect((await patch({ auto_admit_trusted: true })).status).toBe(403);
+    expectRefused(
+      await call(configsIndex, { method: 'POST', body: { name: 'n', query: 'q', auto_admit_trusted: true }, ...mcp })
+    );
+    expectRefused(await patch({ auto_admit_trusted: true }));
     expect(h.createConfig).not.toHaveBeenCalled();
     expect(h.updateConfig).not.toHaveBeenCalled();
   });
 
-  it('refuses widening the trusted sites or the cap of a config that auto-admits', async () => {
-    h.store.configs.push(configDoc(CFG, { autoAdmitTrusted: true }));
-    expect((await patch({ trusted_domains: ['example.com'] })).status).toBe(403);
-    expect((await patch({ max_auto_admits: 5 })).status).toBe(403);
-    expect((await move('trusted')).status).toBe(403);
+  it.each([
+    ['widening the trusted sites', { trusted_domains: ['example.com'] }],
+    ['raising the cap', { max_auto_admits: 5 }],
+    ['removing a blocked site', { blocked_domains: [] }],
+    ['removing a review site', { review_domains: [] }],
+    ['lowering min_relevance', { min_relevance: 0.1 }],
+    ['dropping item rules', { item_rules: [] }],
+    ['changing the query', { query: 'anything' }],
+    ['resuming the schedule', { schedule_paused: false }],
+  ])('refuses %s on a config that auto-admits, before any write', async (_label, body) => {
+    h.store.configs.push(configDoc(CFG, { autoAdmitTrusted: true, blockedDomains: ['forum.example.com'] }));
+    expectRefused(await patch(body));
     expect(h.updateConfig).not.toHaveBeenCalled();
-    expect(h.moveSite).not.toHaveBeenCalled();
-
-    expect((await move('blocked')).status).toBe(200);
-    expect((await patch({ auto_admit_trusted: false })).status).toBe(200);
+    expect(h.setPaused).not.toHaveBeenCalled();
   });
 
-  it('still lets it edit trust on a config that does not auto-admit, and a plain key turn auto-admit on', async () => {
+  it('refuses the legacy allowed sites, which only the SPA route accepts, in the shared handler', async () => {
+    h.store.configs.push(configDoc(CFG, { autoAdmitTrusted: true }));
+    const { req } = createMocks({ method: 'PATCH' });
+    Object.assign(req, { user: { id: 'u1' }, logger, apiKeyInfo: { keyId: 'k1', exposureCeiling: 'private' } });
+    const ctx = { userId: 'u1', isAdmin: false, userTags: [], organizationIds: [] };
+    await expect(
+      updateLakeResearchConfig(req as never, LAKE_ID, CFG, ctx as never, () => ({ allowedDomains: ['example.com'] }))
+    ).rejects.toMatchObject({ statusCode: 403, message: MCP_KEY_LAKE_JOIN_REFUSED });
+    expect(h.updateConfig).not.toHaveBeenCalled();
+  });
+
+  it.each(['trusted', 'review', 'none'])('refuses moving a site to %s on a config that auto-admits', async list => {
+    h.store.configs.push(configDoc(CFG, { autoAdmitTrusted: true, blockedDomains: ['example.com'] }));
+    expectRefused(await move(list));
+    expect(h.moveSite).not.toHaveBeenCalled();
+  });
+
+  it('lets it narrow or stop an auto-admitting config', async () => {
+    h.store.configs.push(configDoc(CFG, { autoAdmitTrusted: true }));
+    h.setPaused.mockResolvedValue(configDoc(CFG));
+    expect((await move('blocked')).status).toBe(200);
+    expect((await patch({ schedule_paused: true })).status).toBe(200);
+    expect((await patch({ auto_admit_trusted: true, name: 'renamed' })).status).toBe(200);
+    expect((await patch({ auto_admit_trusted: false })).status).toBe(200);
+    expect((await patch({ auto_admit_trusted: false, trusted_domains: ['example.com'] })).status).toBe(200);
+  });
+
+  it('still lets it edit a config that does not auto-admit, and a plain key turn auto-admit on', async () => {
     h.store.configs.push(configDoc(CFG, { autoAdmitTrusted: false }));
-    expect((await patch({ trusted_domains: ['example.com'] })).status).toBe(200);
+    expect((await patch({ trusted_domains: ['example.com'], min_relevance: 0.1, blocked_domains: [] })).status).toBe(
+      200
+    );
     expect((await move('trusted')).status).toBe(200);
     expect((await patch({ auto_admit_trusted: true }, { apiKey: true })).status).toBe(200);
   });
