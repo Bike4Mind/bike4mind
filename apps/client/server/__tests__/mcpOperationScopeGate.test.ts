@@ -15,7 +15,7 @@ import { EventEmitter } from 'events';
 import { existsSync, readdirSync } from 'fs';
 import path from 'path';
 import { createMocks } from 'node-mocks-http';
-import { OPERATION_HANDLERS, OPTIONAL_ROUTE } from '../mcp/hosted/operationHandlers';
+import { OPERATION_HANDLERS, OPTIONAL_ROUTE, resolveRouteLoader } from '../mcp/hosted/operationHandlers';
 
 const { mockValidate, mockFindUser } = vi.hoisted(() => ({ mockValidate: vi.fn(), mockFindUser: vi.fn() }));
 
@@ -197,10 +197,14 @@ describe('MCP operation map: static', () => {
       expect(OPERATION_HANDLERS[name as keyof typeof OPERATION_HANDLERS], name).toBe(OPTIONAL_ROUTE);
       expect(name in PENDING_ROUTES, `${name} is both optional and pending`).toBe(false);
       const op = operations.find(o => o.name === name)!;
-      expect(
-        routeFile(op.path),
-        `${name} has a route in this tree now: remove it from OPTIONAL_ROUTES`
-      ).toBeUndefined();
+      const file = routeFile(op.path);
+      // generate-premium-glue.mjs writes add-on stubs only under pages/api/premium-*/: a linked add-on, whose
+      // generated loader map must then serve this op's path.
+      if (file && path.relative(path.join(PAGES_API, 'api'), file).startsWith('premium-')) {
+        expect(typeof resolveRouteLoader(name as keyof typeof OPERATION_HANDLERS), name).toBe('function');
+      } else {
+        expect(file, `${name} has a route in this tree now: remove it from OPTIONAL_ROUTES`).toBeUndefined();
+      }
     }
     for (const name of Object.keys(MCP_KEY_REFUSED)) {
       const scopes = contractFor(operations.find(o => o.name === name)!)?.scopes ?? [];
