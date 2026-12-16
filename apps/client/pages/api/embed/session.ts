@@ -74,6 +74,12 @@ const handler = baseApi({ auth: false })
     const wantsIdentified = !!body && typeof body === 'object' && 'id_token' in body;
     let endUserId: string | undefined;
     let oauthClientId: string | undefined;
+    if (!wantsIdentified && info.identifiedOnly) {
+      return res.status(403).json({
+        error: 'sign_in_required',
+        error_description: 'This embed key only accepts signed-in (identified) sessions',
+      });
+    }
     if (wantsIdentified) {
       if (headers.origin) {
         return res.status(400).json({

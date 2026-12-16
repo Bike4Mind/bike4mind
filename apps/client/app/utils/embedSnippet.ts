@@ -10,7 +10,13 @@
  * both `buildScriptSnippet` here and the loader's attribute reads.
  * Iframe variant: `<iframe src="<host>/embed/chat?k=<key>">` at a fixed size.
  *
- * Page context: the loader exposes `window.B4MChat = { setContext, open, close }`
+ * Signed-in session: `B4MChat.setSession(token)` posts `{ type: EMBED_SESSION_MESSAGE_TYPE, token }`
+ * (token: a session the host's backend minted in identified mode at /api/embed/session, or
+ * null to go back to anonymous). When it expires the frame posts EMBED_SESSION_EXPIRED_MESSAGE_TYPE
+ * to the host and the loader fires a `b4m:session-expired` window event; the host answers with
+ * a fresh setSession. The widget page never mints an anonymous session while a host session is set.
+ *
+ * Page context: the loader exposes `window.B4MChat = { setContext, setSession, open, close }`
  * and posts `{ type: EMBED_PAGE_CONTEXT_MESSAGE_TYPE, context: { url, title?, text? } }`
  * to the widget frame (targeted at the app origin, never '*'). A host using the
  * iframe variant posts the same message itself. The caps below are shared by the
@@ -34,6 +40,13 @@ export const EMBED_PAGE_CONTEXT_MESSAGE_TYPE = 'b4m:page-context';
 export const EMBED_PAGE_CONTEXT_MAX_CHARS = 20_000;
 export const EMBED_PAGE_CONTEXT_TITLE_MAX = 300;
 export const EMBED_PAGE_CONTEXT_URL_MAX = 2048;
+
+/** postMessage `type` for a host-minted (identified) session token sent into the widget frame. */
+export const EMBED_SESSION_MESSAGE_TYPE = 'b4m:session';
+/** postMessage `type` the widget frame sends to its host when that session expires. */
+export const EMBED_SESSION_EXPIRED_MESSAGE_TYPE = 'b4m:session-expired';
+/** A session token is a compact JWT; anything longer is not one of ours. */
+export const EMBED_SESSION_TOKEN_MAX = 4096;
 
 export type EmbedPosition = 'bottom-right' | 'bottom-left';
 

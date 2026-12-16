@@ -93,6 +93,18 @@ describe('POST /api/embed/session', () => {
     );
   });
 
+  it('refuses an anonymous mint on a signed-in only key, but still mints an identified one', async () => {
+    mockVerifyEmbedApiKey.mockResolvedValue({ ...KEY_INFO, identifiedOnly: true });
+    const anon = await mint({});
+    expect(anon.status).toBe(403);
+    expect(anon.json.error).toBe('sign_in_required');
+    expect(anon.json.session_token).toBeUndefined();
+
+    const identified = await mint(IDENTIFIED_BODY);
+    expect(identified.status).toBe(200);
+    expect(identified.json.mode).toBe('identified');
+  });
+
   it('answers 503 with Retry-After and no driver text when the database is unreachable', async () => {
     mockVerifyEmbedApiKey.mockRejectedValue(
       toApiKeyAuthError(Object.assign(new Error('connect ECONNREFUSED 10.0.0.1:27017'), { name: 'MongoNetworkError' }))

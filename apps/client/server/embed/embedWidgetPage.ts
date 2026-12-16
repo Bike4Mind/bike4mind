@@ -4,6 +4,9 @@ import {
   EMBED_PAGE_CONTEXT_MESSAGE_TYPE,
   EMBED_PAGE_CONTEXT_TITLE_MAX,
   EMBED_PAGE_CONTEXT_URL_MAX,
+  EMBED_SESSION_EXPIRED_MESSAGE_TYPE,
+  EMBED_SESSION_MESSAGE_TYPE,
+  EMBED_SESSION_TOKEN_MAX,
 } from '@client/app/utils/embedSnippet';
 import { EMBED_SSE_PARSER_SRC } from './embedSseParser';
 
@@ -103,6 +106,12 @@ export const EMBED_WIDGET_JS = `(function () {
   var cfg = window.__B4M_EMBED__ || {};
   var history = [];
   var sessionToken = null;
+  // Set once the host hands over an identified session: from then on this page never mints an
+  // anonymous (owner-paid) one; an expired session is replaced by asking the host for a new one.
+  var hostOrigin = null;
+  var sessionWaiters = [];
+  // ms the widget waits for the host to answer a session-expired request.
+  var HOST_SESSION_WAIT_MS = 10000;
   var busy = false;
   var pageContext = null;
 
@@ -171,13 +180,43 @@ export const EMBED_WIDGET_JS = `(function () {
       credentials: 'omit'
     }).then(function (res) {
       if (!res.ok) {
-        var err = new Error('mint failed');
-        err.status = res.status;
-        throw err;
+        return res.json().catch(function () { return {}; }).then(function (b) {
+          var err = new Error('mint failed');
+          err.status = res.status;
+          err.code = b && b.error;
+          throw err;
+        });
       }
       return res.json();
     }).then(function (data) {
       sessionToken = data.session_token;
+    });
+  }
+
+  function waitForHostSession() {
+    return new Promise(function (resolve) {
+      var timer = setTimeout(function () { done(false); }, HOST_SESSION_WAIT_MS);
+      function done(ok) {
+        clearTimeout(timer);
+        var i = sessionWaiters.indexOf(done);
+        if (i !== -1) sessionWaiters.splice(i, 1);
+        resolve(ok);
+      }
+      sessionWaiters.push(done);
+    });
+  }
+
+  function ensureSession() {
+    if (sessionToken) return Promise.resolve();
+    if (!hostOrigin) return mintSession();
+    // Wait first: a host may answer synchronously.
+    var wait = waitForHostSession();
+    window.parent.postMessage({ type: '${EMBED_SESSION_EXPIRED_MESSAGE_TYPE}' }, hostOrigin);
+    return wait.then(function (ok) {
+      if (ok) return;
+      var err = new Error('session expired');
+      err.code = 'session_expired';
+      throw err;
     });
   }
 
@@ -211,7 +250,9 @@ export const EMBED_WIDGET_JS = `(function () {
     if (history.length && history[0].role === 'assistant') history.shift();
   }
 
-  function errorTextFor(status) {
+  function errorTextFor(status, code) {
+    if (code === 'sign_in_required') return 'Sign in to chat.';
+    if (code === 'session_expired') return 'Your session ended. Sign in again to keep chatting.';
     if (status === 403) return 'This chat is not available here.';
     if (status === 422) return 'The assistant is temporarily unavailable.';
     if (status === 429) return 'Too many messages right now - please wait a moment and try again.';
@@ -219,8 +260,7 @@ export const EMBED_WIDGET_JS = `(function () {
   }
 
   function streamChat(retried) {
-    var ensure = sessionToken ? Promise.resolve() : mintSession();
-    return ensure.then(function () {
+    return ensureSession().then(function () {
       var body = { messages: history };
       if (cfg.agentId) body.agentId = cfg.agentId;
       if (pageContext) body.pageContext = pageContext;
@@ -250,7 +290,7 @@ export const EMBED_WIDGET_JS = `(function () {
       }
       return readStream(res);
     }).catch(function (err) {
-      addBubble('b4m-msg-error', errorTextFor(err && err.status ? err.status : 0));
+      addBubble('b4m-msg-error', errorTextFor(err && err.status ? err.status : 0, err && err.code));
     });
   }
 
@@ -340,7 +380,24 @@ export const EMBED_WIDGET_JS = `(function () {
     if (window.parent === window || e.source !== window.parent) return;
     if (!Array.isArray(cfg.allowedOrigins) || cfg.allowedOrigins.indexOf(e.origin) === -1) return;
     var d = e.data;
-    if (!d || typeof d !== 'object' || d.type !== '${EMBED_PAGE_CONTEXT_MESSAGE_TYPE}') return;
+    if (!d || typeof d !== 'object') return;
+    if (d.type === '${EMBED_SESSION_MESSAGE_TYPE}') {
+      if (d.token === null) {
+        // Back to anonymous (e.g. the host signed the reader out): drop their session and transcript.
+        if (!hostOrigin) return;
+        hostOrigin = null;
+        sessionToken = null;
+        history.length = 0;
+        transcriptEl.textContent = '';
+        return;
+      }
+      if (typeof d.token !== 'string' || !d.token || d.token.length > ${EMBED_SESSION_TOKEN_MAX}) return;
+      hostOrigin = e.origin;
+      sessionToken = d.token;
+      sessionWaiters.slice().forEach(function (done) { done(true); });
+      return;
+    }
+    if (d.type !== '${EMBED_PAGE_CONTEXT_MESSAGE_TYPE}') return;
     var c = d.context;
     if (!c || typeof c !== 'object' || typeof c.url !== 'string' || !c.url) return;
     if (c.title != null && typeof c.title !== 'string') return;

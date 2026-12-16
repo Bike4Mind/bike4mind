@@ -214,6 +214,8 @@ interface EmbedContext {
   oauthClientId?: string;
   /** The key's opt-in list of clients allowed to run identified sessions. */
   identifiedClientIds?: string[];
+  /** Signed-in only key: an anonymous turn is refused (see session.ts, which refuses the mint). */
+  identifiedOnly?: boolean;
   /** The key lacks the admin scope, so its owner acts without their admin role. */
   adminRoleWithheld: boolean;
 }
@@ -236,6 +238,7 @@ function toContext(
     spendCap: info.spendCap,
     currentSpend: info.currentSpend,
     identifiedClientIds: info.identifiedClientIds,
+    identifiedOnly: info.identifiedOnly,
     adminRoleWithheld: adminRoleWithheldFor(info),
     ...(session && { sessionId: session.sessionId }),
     ...(session?.endUserId && { endUserId: session.endUserId, oauthClientId: session.oauthClientId }),
@@ -573,6 +576,13 @@ export function registerEmbedRoutes(app: Express, track: (p: Promise<void>) => v
 
       // Identified mode: re-authorize client, grant and user on every turn, so a revocation
       // lands mid-session rather than at token expiry.
+      // Also catches the raw-key path and an anonymous token minted before the key was switched.
+      if (ctx.identifiedOnly && !ctx.endUserId) {
+        return res.status(403).json({
+          error: 'sign_in_required',
+          error_description: 'This embed key only accepts signed-in (identified) sessions',
+        });
+      }
       let endUser: Awaited<ReturnType<typeof userRepository.findById>> = null;
       if (ctx.endUserId) {
         const loaded = await reauthorizeIdentifiedSession({

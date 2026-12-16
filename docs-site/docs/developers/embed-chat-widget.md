@@ -2,7 +2,7 @@
 title: Embed the chat widget
 description: Add a Bike4Mind agent chat to your site and tell it which page the reader is on.
 sidebar_position: 3
-last_reviewed: 2026-12-15
+last_reviewed: 2026-12-16
 tags: [developers, embed, chat]
 ---
 
@@ -69,6 +69,7 @@ window.B4MChat.setContext({
 - On a single-page site, call it again after each page change, so the chat follows the reader.
 - `window.B4MChat.setContext(null)` clears your context and goes back to the JSON-LD read.
 - `window.B4MChat.open()` and `window.B4MChat.close()` open and close the panel without a click.
+- `window.B4MChat.setSession(token)` hands the chat a signed-in reader's session. See section 4.
 
 `window.B4MChat` exists only after the widget script has loaded. The snippet loads it with `async`, so a call made while your page starts up can run too early and do nothing. Make the first call from the script's `onload` (or after the window `load` event), and use optional chaining for later calls: `window.B4MChat?.setContext(...)`.
 
@@ -99,6 +100,54 @@ The chat keeps only the latest context it received.
 The widget trims longer values before sending. `title` and `text` may be left out or `null`; any other non-string value makes the chat ignore the whole message.
 
 The `#fragment` of the URL is never used: the widget leaves it off the page URL, and the server drops it from a `url` you set. The query string is sent, so keep secrets out of it.
+
+## 4. Let signed-in readers pay with their own credits
+
+By default the chat is anonymous: anyone on your page can chat, and every reply is paid by the embed key's organization. If your readers sign in to your site with Bike4Mind, you can hand the chat their session instead, so each reply is paid from the reader's own Bike4Mind credits.
+
+### Set up your app and key
+
+1. Register your site as a Bike4Mind app with the `ai:generate` scope and a `federatedIdp` trust config. See [Register a client](./building-on-b4m.md#4-register-a-client).
+2. Allow that app on the embed key, and (optional) turn anonymous chat off:
+
+```bash
+curl -X PATCH https://app.example.com/api/user-api-keys/<embed-key-id> \
+  -H "X-API-Key: <api-key-with-api-keys:manage-scope>" \
+  -H "Content-Type: application/json" \
+  -d '{ "identifiedClientIds": ["<your-client-id>"], "identifiedOnly": true }'
+```
+
+- `identifiedClientIds`: the apps allowed to start signed-in sessions on this key.
+- `identifiedOnly: true`: the key refuses anonymous chats. A reader who is not signed in sees "Sign in to chat." and nothing is charged to your organization. Leave it off to let signed-out readers chat anonymously on your organization's credits.
+
+### Start a signed-in session on your server
+
+Your server (never the browser: the request carries your client secret) asks for a session with the reader's ID token:
+
+```bash
+curl -X POST https://app.example.com/api/embed/session \
+  -H "X-API-Key: <your-embed-key>" \
+  -H "Content-Type: application/json" \
+  -d '{ "client_id": "<your-client-id>", "client_secret": "<your-client-secret>", "id_token": "<reader-id-token>" }'
+```
+
+The answer has `session_token` (valid for 5 minutes) and `mode: "identified"`. Send the token to your page, for example from an endpoint only the signed-in reader can call.
+
+### Hand the session to the widget
+
+```js
+window.B4MChat.setSession(sessionToken);
+
+// The session lasts 5 minutes. When it ends, the widget asks for a new one
+// and waits up to 10 seconds before it tells the reader to sign in again.
+window.addEventListener('b4m:session-expired', async () => {
+  window.B4MChat.setSession(await fetchNewSessionFromYourServer());
+});
+```
+
+- Call `window.B4MChat.setSession(null)` when the reader signs out. The widget drops their session and clears the conversation on screen.
+- While a signed-in session is set, the widget never starts an anonymous one.
+- With the inline iframe, post `{ type: 'b4m:session', token }` to the iframe the same way as the page context, and listen for a `b4m:session-expired` message from the iframe.
 
 ## How the context is checked
 

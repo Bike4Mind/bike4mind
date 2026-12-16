@@ -263,3 +263,118 @@ describe('embed widget runtime - page context from the host page', () => {
     expect(new TextEncoder().encode(JSON.stringify(body.messages)).length).toBeLessThan(100_000);
   });
 });
+
+describe('embed widget runtime - signed-in session from the host page', () => {
+  const HOST = 'https://news.example.com';
+  let hostWindow: Window;
+
+  /** `chat` answers each /api/embed/chat call from the bearer token it carries. */
+  function setup(
+    chat: (token: string) => unknown,
+    mint: () => unknown = () => ({ ok: true, status: 200, json: async () => ({ session_token: 'anon' }) })
+  ) {
+    const fetchMock = vi.fn(async (url: string, init?: { headers?: Record<string, string> }) => {
+      if (url === '/api/embed/session') return mint();
+      return chat((init?.headers?.Authorization ?? '').replace('Bearer ', ''));
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const hostFrame = document.createElement('iframe');
+    document.documentElement.appendChild(hostFrame);
+    hostWindow = hostFrame.contentWindow as Window;
+    Object.defineProperty(window, 'parent', { value: hostWindow, configurable: true });
+    mountWidget({ ...CONFIG, allowedOrigins: [HOST] });
+    return fetchMock;
+  }
+
+  const mints = (f: ReturnType<typeof vi.fn>) => f.mock.calls.filter(c => c[0] === '/api/embed/session').length;
+  const chatTokens = (f: ReturnType<typeof vi.fn>) =>
+    f.mock.calls
+      .filter(c => c[0] === '/api/embed/chat')
+      .map(c => (c[1] as { headers: Record<string, string> }).headers.Authorization);
+  const session = (token: unknown, origin = HOST, source: Window = hostWindow) =>
+    window.dispatchEvent(new MessageEvent('message', { data: { type: 'b4m:session', token }, origin, source }));
+  const lastBubble = () => document.querySelector('#b4m-transcript > :last-child')?.textContent;
+  const idle = () =>
+    vi.waitFor(() => expect((document.getElementById('b4m-input') as HTMLTextAreaElement).disabled).toBe(false));
+  const unauthorized = { ok: false, status: 401, headers: { get: () => '' } };
+
+  afterEach(() => {
+    vi.useRealTimers();
+    delete (window as unknown as { parent?: Window }).parent;
+    document.querySelectorAll('html > iframe').forEach(f => f.remove());
+  });
+
+  it('chats with the host session and never mints an anonymous one', async () => {
+    const fetchMock = setup(() => sseResponse('hi'));
+    session('host-tok');
+    type('q');
+    await idle();
+    expect(chatTokens(fetchMock)).toEqual(['Bearer host-tok']);
+    expect(mints(fetchMock)).toBe(0);
+  });
+
+  it.each([
+    ['a wrong origin', () => session('host-tok', 'https://evil.example')],
+    ['a window that is not the parent', () => session('host-tok', HOST, window)],
+    ['an over-long token', () => session('x'.repeat(5000))],
+    ['a non-string token', () => session(42)],
+  ])('ignores a session from %s', async (_label, send) => {
+    const fetchMock = setup(() => sseResponse('hi'));
+    send();
+    type('q');
+    await idle();
+    expect(chatTokens(fetchMock)).toEqual(['Bearer anon']);
+  });
+
+  it('on expiry asks the host for a new session and retries with it, without minting', async () => {
+    const fetchMock = setup(token => (token === 'old' ? unauthorized : sseResponse('hi')));
+    const ask = vi.spyOn(hostWindow, 'postMessage').mockImplementation(() => session('new'));
+    session('old');
+    type('q');
+    await idle();
+    expect(ask).toHaveBeenCalledWith({ type: 'b4m:session-expired' }, HOST);
+    expect(chatTokens(fetchMock)).toEqual(['Bearer old', 'Bearer new']);
+    expect(mints(fetchMock)).toBe(0);
+    expect(lastBubble()).toBe('hi');
+  });
+
+  it('tells the reader to sign in again when the host does not answer, still without minting', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const fetchMock = setup(() => unauthorized);
+    vi.spyOn(hostWindow, 'postMessage').mockImplementation(() => {});
+    session('old');
+    type('q');
+    await vi.waitFor(() => expect(chatTokens(fetchMock)).toHaveLength(1));
+    await vi.advanceTimersByTimeAsync(10_000);
+    await idle();
+    expect(lastBubble()).toBe('Your session ended. Sign in again to keep chatting.');
+    expect(mints(fetchMock)).toBe(0);
+  });
+
+  it('null after a host session clears it and the transcript; null without one changes nothing', async () => {
+    const fetchMock = setup(() => sseResponse('hi'));
+    type('guest q');
+    await idle();
+    session(null);
+    expect(document.getElementById('b4m-transcript')!.childElementCount).toBeGreaterThan(0);
+
+    session('host-tok');
+    session(null);
+    expect(document.getElementById('b4m-transcript')!.childElementCount).toBe(0);
+    type('q2');
+    await idle();
+    expect(chatTokens(fetchMock)).toEqual(['Bearer anon', 'Bearer anon']);
+    const lastBody = JSON.parse((fetchMock.mock.calls.at(-1)![1] as { body: string }).body);
+    expect(lastBody.messages).toEqual([{ role: 'user', content: 'q2' }]);
+  });
+
+  it('shows "Sign in to chat." when the key refuses an anonymous session', async () => {
+    setup(
+      () => sseResponse('hi'),
+      () => ({ ok: false, status: 403, json: async () => ({ error: 'sign_in_required' }) })
+    );
+    type('q');
+    await idle();
+    expect(lastBubble()).toBe('Sign in to chat.');
+  });
+});

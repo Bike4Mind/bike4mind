@@ -5,6 +5,8 @@ import {
   EMBED_PAGE_CONTEXT_MESSAGE_TYPE,
   EMBED_PAGE_CONTEXT_TITLE_MAX,
   EMBED_PAGE_CONTEXT_URL_MAX,
+  EMBED_SESSION_EXPIRED_MESSAGE_TYPE,
+  EMBED_SESSION_MESSAGE_TYPE,
 } from '@client/app/utils/embedSnippet';
 
 /**
@@ -85,6 +87,8 @@ const WIDGET_JS = String.raw`(function () {
   launch.setAttribute('aria-expanded', 'false');
 
   var hostContext = null;
+  // undefined until the host calls setSession; then a token string, or null for anonymous.
+  var hostSession;
 
   // Only a page with exactly one article counts: a front page listing several is
   // not "the page", so it falls back to URL + title.
@@ -127,6 +131,18 @@ const WIDGET_JS = String.raw`(function () {
     };
   }
 
+  function sendSession() {
+    if (hostSession === undefined || !frame || !frame.contentWindow) return;
+    frame.contentWindow.postMessage({ type: '${EMBED_SESSION_MESSAGE_TYPE}', token: hostSession }, origin);
+  }
+
+  // The frame asks for a fresh session when its one expires; the host listens for this event.
+  window.addEventListener('message', function (e) {
+    if (!frame || e.source !== frame.contentWindow || e.origin !== origin) return;
+    if (!e.data || e.data.type !== '${EMBED_SESSION_EXPIRED_MESSAGE_TYPE}') return;
+    window.dispatchEvent(new CustomEvent('${EMBED_SESSION_EXPIRED_MESSAGE_TYPE}'));
+  });
+
   function sendContext() {
     if (!frame || !frame.contentWindow) return;
     frame.contentWindow.postMessage({ type: '${EMBED_PAGE_CONTEXT_MESSAGE_TYPE}', context: buildContext() }, origin);
@@ -141,7 +157,10 @@ const WIDGET_JS = String.raw`(function () {
     frame.loading = 'lazy';
     // The widget page registers its message listener in an inline script, so it
     // is ready by load (keep it inline; an async script would miss this send).
-    frame.addEventListener('load', sendContext);
+    frame.addEventListener('load', function () {
+      sendSession();
+      sendContext();
+    });
     panel.appendChild(frame);
   }
 
@@ -166,6 +185,11 @@ const WIDGET_JS = String.raw`(function () {
       // Copied, so a later change to the host's object is not sent without a call.
       hostContext = c && typeof c === 'object' ? { url: c.url, title: c.title, text: c.text } : null;
       sendContext();
+    },
+    // A host-minted identified session (the reader pays); null goes back to anonymous, e.g. on sign-out.
+    setSession: function (t) {
+      hostSession = typeof t === 'string' && t ? t : null;
+      sendSession();
     },
     open: openPanel,
     close: closePanel

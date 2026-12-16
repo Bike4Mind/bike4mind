@@ -681,6 +681,11 @@ export interface IUserApiKey {
    */
   identifiedClientIds?: string[];
   /**
+   * Signed-in only: refuse anonymous (owner-paid) embed sessions and chats, so every turn is
+   * an identified one paid by the signed-in user. Absent or false = anonymous allowed.
+   */
+  identifiedOnly?: boolean;
+  /**
    * Lake ids this key is bound to for the manage-but-not-member session admission (see
    * `preauthorizedLakeIds` on the session, and its containment check at
    * pages/api/v1/sessions/index.ts). Admin-minted only; a key's presence in this list is not itself

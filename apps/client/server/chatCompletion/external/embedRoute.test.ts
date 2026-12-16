@@ -1218,6 +1218,31 @@ describe('POST /api/embed/chat - identified mode', () => {
     expect(mockGetEffectiveLLMApiKeys.mock.calls[0][0]).toBe(END_USER.id);
   });
 
+  it('on a signed-in only key, runs an identified turn and refuses anonymous ones before any model call', async () => {
+    const info = { ...VALID_INFO, identifiedClientIds: ['client-1'], identifiedOnly: true };
+    mockVerifyEmbedKeyById.mockResolvedValue(info);
+    mockVerifyEmbedApiKey.mockResolvedValue(info);
+    const ok = await postIdentified(CHAT);
+    expect(ok.status).toBe(200);
+    await ok.text();
+    expect(mockExecuteCompletion).toHaveBeenCalledTimes(1);
+
+    // Raw key, and an anonymous session token minted before the key was switched.
+    const rawKey = await post(CHAT);
+    mockVerifyEmbedSessionToken.mockReturnValue({
+      keyId: 'key-1',
+      agentId: 'agent-1',
+      organizationId: 'org-1',
+      sessionId: 's2',
+    });
+    const anonToken = await postIdentified(CHAT);
+    for (const res of [rawKey, anonToken]) {
+      expect(res.status).toBe(403);
+      expect((await res.json()).error).toBe('sign_in_required');
+    }
+    expect(mockExecuteCompletion).toHaveBeenCalledTimes(1);
+  });
+
   it("carries the embed org's model policy onto the personally billed turn", async () => {
     const modelPolicy = { allowedModels: ['other-model'] };
     mockOrgFindById.mockResolvedValue({ ...ORG, modelPolicy });
