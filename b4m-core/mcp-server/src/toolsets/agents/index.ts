@@ -100,7 +100,7 @@ export const runAgent = defineTool({
       sessionId = str(s.id) || str(s._id);
       if (!isObjectId(sessionId)) {
         return fail(
-          'The server did not return the new notebook’s id. Check your notebooks before starting another run.'
+          'The server did not return an ID for the new notebook. Check your notebooks before starting another run.'
         );
       }
     }
