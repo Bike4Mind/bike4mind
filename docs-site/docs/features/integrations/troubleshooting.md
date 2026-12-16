@@ -20,13 +20,13 @@ This guide covers common issues and solutions across all Bike4Mind integrations.
 | Slack says your account "isn't linked yet" | Slack account not linked | [Slack Issues](#slack) |
 | Webhook not delivering events | Signature, URL, or circuit breaker | [Webhook Issues](#webhooks) |
 | 429 error | Too many API calls | [Rate Limit Issues](#rate-limit-issues) |
-| 403 error | Insufficient access on external service | [Permission Issues](#permission-issues) |
-| Slack bot doesn't respond | Bot not in channel, or account not linked | [Slack Issues](#slack) |
+| 403 error | Insufficient access on the external service, or a GitHub rate limit | [Permission Issues](#permission-issues), [GitHub Rate Limits](#github-rate-limits) |
+| Slack bot doesn't respond | Bot not in the channel | [Slack Issues](#slack) |
 | Tool returns unexpected error | API or configuration problem | [Per-Integration Sections](#github) |
 
 ## Authentication Issues
 
-Authentication problems are the most common integration issue. Connected accounts use OAuth tokens that can expire or be revoked.
+Connected accounts use OAuth tokens that can expire or be revoked.
 
 ### Token Expired
 
@@ -39,7 +39,7 @@ Authentication problems are the most common integration issue. Connected account
 4. Re-authorize on the external service
 
 :::info Automatic Token Refresh
-Atlassian tokens (Jira/Confluence) are refreshed automatically when a request uses one that is within 5 minutes of expiring. If Atlassian rejects the refresh token, the connection is marked as needing reconnection and you see "Connection expired. Reconnect to keep using this integration, or unlink it."
+Atlassian tokens (Jira/Confluence) are refreshed automatically when a request uses one that is within 5 minutes of expiring. If Atlassian rejects the refresh token as invalid or expired, the connection is marked as needing reconnection and you see "Connection expired. Reconnect to keep using this integration, or unlink it."
 :::
 
 ### Token Revoked
@@ -53,10 +53,8 @@ Atlassian tokens (Jira/Confluence) are refreshed automatically when a request us
 **Symptoms:** An error toast during connection, such as "Invalid or expired authorization" (GitHub)
 
 **Resolution:**
-1. Clear browser cookies for Bike4Mind
-2. Ensure you're logged in to the correct Bike4Mind account
-3. Try connecting again
-4. If the issue persists, the Atlassian and Slack connection links are valid for 10 minutes, so restart the flow
+1. Ensure you're logged in to the correct Bike4Mind account
+2. Start the connection again from the **Integrations** tab. The Atlassian and Slack connection links are valid for 10 minutes, and the Slack link only works in the browser where you started it
 
 ## Connection Issues
 
@@ -78,10 +76,9 @@ Atlassian tokens (Jira/Confluence) are refreshed automatically when a request us
 
 | Cause | Check | Fix |
 |---|---|---|
-| Wrong URL | Verify URL in GitHub/Jira webhook settings | Copy URL from Bike4Mind webhook config |
-| Webhook disabled | Check status in external service | Re-enable the webhook |
-| Events not selected | Check subscribed events in external service | Add missing events |
-| Jira deliveries show `filtered` for one subscriber | The issue does not match the subscription's filters, or the subscriber's Atlassian connection is missing, expired, on another site, or cannot see the issue | Check the subscription's filters; the subscriber reconnects Atlassian to the same site and checks their Jira access to the project |
+| Wrong URL | Verify the URL in the GitHub or Jira webhook settings | Copy the **Webhook URL** from Bike4Mind: the organization's GitHub webhook settings, or the Jira notification settings |
+| Webhook disabled | Check the webhook's status in GitHub (**Active**) or Jira | Turn the webhook back on |
+| Events not selected | Check which events the webhook sends in GitHub or Jira | Add the missing events |
 
 ### Invalid Signature
 
@@ -93,19 +90,19 @@ Atlassian tokens (Jira/Confluence) are refreshed automatically when a request us
 3. If the secret was lost, rotate it in Bike4Mind and update the external service
 
 :::warning Secret Mismatch
-If the secret in the external service doesn't match Bike4Mind, **all** webhook deliveries will fail. This is the most common webhook issue.
+If the secret in the external service doesn't match Bike4Mind, every webhook delivery signed with it is rejected with `401`.
 :::
 
 ### Subscription Auto-Disabled
 
-**Symptoms:** No notifications received, subscription shows "Auto-disabled"
+**Symptoms:** No notifications received
 
-**Cause:** Circuit breaker triggered after 10 consecutive delivery failures.
+**Cause:** A GitHub webhook subscription is turned off after 10 consecutive failed deliveries, and shows "Auto-disabled" in the **GitHub Webhook Subscriptions** section of your profile's **Integrations** tab. A Jira notification subscription is also turned off after 10 consecutive failed Slack deliveries.
 
 **Resolution:**
-1. For GitHub subscriptions, check the failure reason in the delivery history
+1. For GitHub subscriptions, open the subscription's **Delivery History** and expand a failed delivery to see its error
 2. Fix the underlying issue. For Jira notifications sent to a channel, add the Slack bot to that channel, and make sure you are a member of it (otherwise saving the notification fails with "You must be a member of the notification channel"). The app does not request the `chat:write.public` scope, and Slack's `chat.postMessage` documentation says the app must be a member of the conversation it posts to ([Slack: chat.postMessage](https://docs.slack.dev/reference/methods/chat.postMessage)).
-3. For GitHub webhook subscriptions, click **Re-enable** in the **GitHub Webhook Subscriptions** section of your profile's **Integrations** tab
+3. For GitHub webhook subscriptions, click **Re-enable** on the subscription
 
 ### Delivery Retry
 
@@ -120,11 +117,11 @@ To retry a failed webhook delivery:
 
 **Symptoms:** `429 Too Many Requests` on webhook endpoint
 
-**Jira webhooks:** Limited to 120 requests/minute per webhook config (60-second sliding window), counted in memory by each server instance.
+**Jira webhooks:** Limited to 120 requests/minute per webhook config (60-second sliding window).
 
-**Resolution:** If Jira webhooks are being rate limited, consider:
-- Reducing the number of events your Jira webhook sends
-- Filtering to specific projects rather than all projects
+**Resolution:** If Jira webhooks are being rate limited, consider these options in the Jira webhook settings ([Atlassian: webhooks](https://developer.atlassian.com/cloud/jira/platform/webhooks/)):
+- Register the webhook for a specific set of events instead of all events
+- Add a JQL query so that only matching issues, such as those in specific projects, send events
 
 ## Rate Limit Issues
 
@@ -133,18 +130,16 @@ To retry a failed webhook delivery:
 | Limit | Value | How to Check |
 |---|---|---|
 | REST API | 5,000 requests/hour per user | GitHub returns `403` or `429` |
-| Search API | 30 requests/minute per user; code search is 10 requests/minute | GitHub returns `403` or `429` |
-| GraphQL | 5,000 points/hour per user, separate from the REST limit | GitHub returns `403` or `429` |
+| Search API | 30 requests/minute for authenticated requests; code search is 10 requests/minute | GitHub returns `403` or `429` |
+| GraphQL | 5,000 points/hour per user, separate from the REST limit | The response carries an error and the `x-ratelimit-remaining` header is `0` |
 
 These are GitHub's documented limits for a personal account: see [REST API rate limits](https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api), [search rate limits](https://docs.github.com/en/rest/search/search#rate-limit) and [GraphQL rate limits](https://docs.github.com/en/graphql/overview/rate-limits-and-query-limits-for-the-graphql-api). Higher limits apply to some GitHub Enterprise Cloud apps.
 
-**Resolution:** Wait for the limit to reset. Reduce request frequency by:
-- Batching related queries
-- Using specific filters instead of listing everything
+**Resolution:** Wait until the time in the `x-ratelimit-reset` header before retrying.
 
 ### Atlassian (Jira/Confluence) Rate Limits
 
-Jira Cloud applies an hourly points quota and per-second burst limits, and returns `429` with a `Retry-After` header when one is exceeded ([Atlassian: rate limiting](https://developer.atlassian.com/cloud/jira/platform/rate-limiting/)).
+Jira Cloud applies an hourly points quota and per-second burst limits, and returns `429` with a `Retry-After` header when one is exceeded ([Atlassian: Jira rate limiting](https://developer.atlassian.com/cloud/jira/platform/rate-limiting/)). Confluence also returns `429` with a `Retry-After` header ([Atlassian: Confluence rate limiting](https://developer.atlassian.com/cloud/confluence/rate-limiting/)), and Bike4Mind retries a rate-limited Confluence request once before returning the error.
 
 **Resolution:** Wait for the `Retry-After` period before retrying.
 
@@ -173,8 +168,8 @@ Access to repositories, projects, issues and spaces comes from your own account 
 | Problem | Solution |
 |---|---|
 | Agent can't find repository | Verify the repository name (`owner/repo` format) and that you have access to it. If the tool says the repository is not in the repositories selected for the GitHub connection, add it under **Select Repositories for Integration** in the GitHub Integration section of **Profile > Integrations** (with none selected, all repositories are available) |
-| PR diff too large | GitHub limits a diff to 20,000 lines, 300 files or 1 MB; use `get_pull_request_files` instead of `get_pull_request_diff` |
-| Draft PR conversion fails | Draft conversion uses GitHub's GraphQL API, which has its own rate limit |
+| PR diff too large | When GitHub refuses a diff as too large (`406`), `get_pull_request_diff` suggests `get_pull_request_files`, which lists the changes file by file |
+| Draft PR conversion fails | Draft conversion uses GitHub's GraphQL API, which has its own rate limit, separate from the REST limit |
 
 ### Slack {#slack}
 
@@ -182,8 +177,6 @@ Access to repositories, projects, issues and spaces comes from your own account 
 |---|---|
 | Bot doesn't respond | Add the bot to the channel |
 | Slack says your account "isn't linked yet" | In the **Integrations** tab of your profile, open the Slack section and click **Connect with Slack** |
-| Bot doesn't see messages | Ensure the bot has the `channels:history` scope (the app manifest requests it for public channels) |
-
 ### Jira {#jira}
 
 | Problem | Solution |
@@ -201,7 +194,7 @@ Access to repositories, projects, issues and spaces comes from your own account 
 
 | HTTP Status | Meaning | Where it appears |
 |---|---|---|
-| `400` | Bad Request | Jira rejects an invalid search request, such as invalid JQL |
+| `400` | Bad Request | Jira: the search request is invalid |
 | `401` | Unauthorized | Jira: credentials are incorrect or missing. Bike4Mind webhook endpoints: the signature or routing token is not valid |
 | `403` | Forbidden | GitHub: primary or secondary rate limit exceeded |
 | `404` | Not Found | Jira: the issue is not found or you cannot view it |
@@ -220,7 +213,7 @@ If an integration is completely unresponsive, check the external service status:
 
 If your issue isn't covered here:
 
-1. Check the integration-specific documentation (linked from each section above)
+1. Check the integration-specific documentation (see Related Documentation below)
 2. Contact your organization admin for access and permission issues
 3. For persistent issues, reach out to Bike4Mind support with:
    - The integration affected

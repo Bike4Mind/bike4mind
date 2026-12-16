@@ -12,7 +12,7 @@ tags: [financial-modeling, spreadsheet, lattice, beta]
 
 Lattice lets you create and manipulate financial pro-forma models through natural language conversation. Build spreadsheet-like models by describing what you need; the AI structures the entities, attributes, and calculation rules for you.
 
-> **Availability:** An administrator turns this feature on. If you do not see the **Lattice** toggle, ask your organization admin to enable it. Administrators see the toggle even when it is off, disabled with the note "Disabled by administrator".
+> **Availability:** An administrator turns this feature on. If you do not see the **Lattice** toggle, ask your administrator to enable it. Administrators see the toggle even when it is off, disabled with the note "Disabled by administrator".
 
 ---
 
@@ -27,11 +27,11 @@ Once enabled, Lattice models can be created and viewed within your notebook conv
 
 ## How It Works
 
-Lattice models appear as interactive artifacts within your chat. When the AI creates a financial model, it shows three view tabs, **Table**, **Formulas** and **Chart**:
+Lattice models appear as artifact cards in your chat. The card shows the model's entity and rule counts and its currency. Click the card to open the model in the viewer, which has three tabs, **Table**, **Formulas** and **Chart**:
 
 ### Table View
 
-A spreadsheet-like interface showing entities as rows (labeled **Line Item**) and periods or attributes as columns, with their values. You can edit values, and computed values update as the model changes. The recompute button recalculates all values.
+A spreadsheet-like interface showing entities as rows (labeled **Line Item**) and each attribute key, such as a period, as a column. You can edit values that are not computed. To recalculate the computed values, click the recompute button (tooltip "Recompute all values").
 
 ### Formulas View
 
@@ -58,7 +58,7 @@ Continue the conversation to adjust the model:
 - "Increase the growth rate to 20%"
 - "Add a new line item for headcount"
 
-The AI changes the model with its tools, and you can also edit values in the **Table** view.
+The AI changes the model with its tools, and you can also edit values that are not computed in the **Table** view.
 
 ---
 

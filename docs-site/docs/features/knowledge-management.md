@@ -14,11 +14,14 @@ You upload documents to Bike4Mind, which splits them into chunks, embeds them fo
 
 A file with one of these filename extensions is accepted:
 
-- **Documents** - PDF, DOCX, PPTX, TXT, Markdown (`.md`, `.mdx`)
-- **Data files** - CSV, XLS, XLSX, JSON, XML
-- **Code and configuration** - JavaScript and TypeScript (`.js`, `.mjs`, `.cjs`, `.jsx`, `.ts`, `.tsx`), Python, Java, C and C++ (`.c`, `.h`, `.cpp`), C#, PHP, Ruby, Go, Swift, Kotlin, Rust, CSS, Less, Sass, SCSS, shell scripts (`.sh`, `.bash`), YAML, TOML, and files with an `.ini`, `.conf`, `.env`, `.log` or `.sql` extension
-- **Web content** - HTML, and import from a URL
-- **Images** - JPEG, PNG, GIF, WebP, SVG
+- **Documents and text** - PDF (`.pdf`), Word (`.docx`), PowerPoint (`.pptx`), plain text (`.txt`, `.text`), Markdown (`.md`, `.mdx`), Mermaid diagram source (`.mmd`)
+- **Data files** - `.csv`, `.xls`, `.xlsx`, `.json`, `.xml`, `.yaml`, `.yml`, `.toml`
+- **Code and configuration** - JavaScript and TypeScript (`.js`, `.mjs`, `.cjs`, `.jsx`, `.ts`, `.tsx`), Python (`.py`), Java (`.java`), C and C++ (`.c`, `.h`, `.cpp`), C# (`.cs`), PHP (`.php`), Ruby (`.rb`), Go (`.go`), Swift (`.swift`), Kotlin (`.kt`), Rust (`.rs`), CSS (`.css`), Less (`.less`), Sass (`.sass`, `.scss`), shell scripts (`.sh`, `.bash`), and `.ini`, `.conf`, `.env`, `.log` and `.sql` files (read as plain text)
+- **Web content** - HTML (`.html`, `.htm`, `.shtml`), and import from a URL
+- **Images** - JPEG (`.jpg`, `.jpeg`, `.jfif`, `.jpe`), PNG (`.png`), GIF (`.gif`), WebP (`.webp`), SVG (`.svg`)
+- **Audio** - `.mp3`, `.wav`, `.opus`, `.aac`, `.flac`, `.pcm`, `.ogg`, `.webm`. Audio files are stored and can be browsed, but they are never split into chunks, indexed for search or attached to a model.
+
+A file with no extension at all (for example `LICENSE`) is accepted as plain text when the upload reports no file type for it. The folder upload in the data lake wizard only sends files whose type can be indexed, so it skips audio files.
 
 Legacy `.doc`, `.rtf` and `.ipynb` files are not in the supported list, so an upload with one of those extensions is refused.
 
@@ -37,16 +40,17 @@ When you upload, a file's type is determined by its filename extension, not by t
 The passage target - how large each chunk is, in tokens - is a configurable lever, not a fixed
 constant:
 
-- **Resolved at the file owner's altitude** - the effective target is the owner's `Default Chunk Size`
-  setting, falling back to the platform default (512 tokens unless an administrator changes it). An
-  administrator can set an override for an individual owner or an organization. The target is always
+- **Resolved at the file owner's altitude** - the effective target is the `Default Chunk Size`
+  setting resolved for the file's owner: the platform default (512 tokens unless an administrator
+  changes it), or an override an administrator sets for that owner. The target is always
   capped to the embedding model's context window, so a value larger than the model can embed is
   reduced automatically rather than failing vectorization.
 - **A data lake is a constraint, not an override** - chunks are shared by every consumer of a file,
   so a lake never changes a file's chunk size by itself. A lake may declare a _required_ passage
   target; a file whose chunks do not meet it (including a file in two lakes whose requirements
-  disagree) is recorded on the file as a chunk-policy conflict (the `chunkPolicyConflict` field in the
-  API, not a label in the app) instead of being silently re-chunked. Re-chunking to a lake's target
+  disagree) is recorded on the file as a chunk-policy conflict (stored in the file's
+  `chunkPolicyConflict` field; the app does not show it as a label) instead of being silently
+  re-chunked. Re-chunking to a lake's target
   happens only when you run **Converge to policy**, described next.
 
 ### Converging a lake to its chunk policy
@@ -63,7 +67,8 @@ What it deliberately refuses to do:
   other lake, but nothing is re-chunked until an owner adopts an explicit passage target - so
   changing a default does not make convergence re-embed a lake that declared nothing.
 - **A file that another lake requires a different passage target for is excluded**, and counted in
-  the plan (the lake shows a "blocked by another lake" chip with the count). Chunks are shared by
+  the plan. When every remaining off-policy file is excluded this way, the lake shows an "N blocked by
+  another lake" chip instead of the action. Chunks are shared by
   every consumer of a file, so repairing it for one lake would break it for the other, and the two
   lakes would take turns rewriting it forever. Align the two lakes' required targets, or remove the
   file from one of them.
@@ -164,8 +169,9 @@ so health is _computed_ from four checkable rules, and shown on the lake in the 
   actually deliver to the model. This is the number to watch - it accounts for content that was
   stored but is clipped at serve time or was never embedded.
 - **A badge** whose label leads with that share ("Reachable 97%") and whose color reads healthy,
-  degraded or unhealthy. Below 50% reachable is unhealthy; below 95%, or any failing file-level rule
-  (rules 1 to 3 below), is degraded; a failing rule 4 is unhealthy. A lake that is not live shows
+  degraded or unhealthy. Below 50% reachable is unhealthy; below 95%, any failing file-level rule
+  (rules 1 to 3 below), or any file that failed processing, is degraded; a failing rule 4 is
+  unhealthy. A lake that is not live shows
   that status instead, since chats and search skip it.
 - **A drill-down** (hover the badge) naming which files are affected and why.
 
@@ -186,11 +192,12 @@ The four rules, per file:
 Health is **advisory** - it never blocks a search. A degraded lake still answers queries.
 
 :::note Not yet measured
-A lake with nothing measured yet, and no failing rule, shows **"Health: not measured"** until the
+A lake with nothing measured yet, no failing rule and no failed file shows **"Health: not measured"** until the
 one-time character-length backfill has run for its content - the reachable-content figure needs a
 per-chunk character measurement that older content predates. This is not the same as unhealthy: it
-means the measurement, not the content, is missing. If a lake has failing rules but no share yet,
-the badge reads **"Health: needs attention"** instead. New and re-ingested content is measured
+means the measurement, not the content, is missing. If a lake has failing file-level rules or failed
+files but no share yet, the badge reads **"Health: needs attention"** instead (or **"Serve cap below
+policy"** when rule 4 fails). New and re-ingested content is measured
 automatically. If a lake stays unmeasured, reprocess its files (or ask an administrator to run the
 backfill) to populate it.
 
@@ -218,7 +225,7 @@ rest stay in reporting mode.
 One exception to that per-lake independence: a single action that adds a file to _several_ lakes at
 once is refused as a whole if **any** of those lakes is enforcing and would reject it. The file joins
 none of them, so a retry after fixing the passage sizes leaves nothing half-applied. The error names
-only the lake that caused the refusal.
+only the enforcing lakes that caused the refusal.
 
 Turning it on is not instantaneous. The settings cache is per-instance, so the change applies at once
 on the instance that served it and within about five minutes everywhere else. An upload that still
@@ -245,9 +252,9 @@ Lakes: Enforce the admission contract** for it.
 ## Data lake access and membership view
 
 If you can manage a data lake, its **More** menu in the manager panel has an **Access** item that
-opens an "Access and members" dialog answering the two questions a lake owner is asked first:
+opens an **Access and members** dialog answering the two questions a lake owner is asked first:
 
-- **Who can see this?**
+- Who can see this lake?
   - **Members and grants** - every explicit grant on the lake (owner / curator / reader, to a user
     or an organization), who granted it and when, and its expiry. A grant past its expiry is shown
     as **expired**, resolved live at the moment you open the view - never as if it were still live.
@@ -255,7 +262,7 @@ opens an "Access and members" dialog answering the two questions a lake owner is
     required entitlement, an organization (shown with the number of its members that can actually
     reach the lake), or public. These are resolved live on every request, so they are shown as
     channels rather than as member rows.
-- **Who actually has?**
+- Who has actually read it?
   - **Access history** - who has read the lake, how many times, how many of their searches of it
     came back empty ("Empty searches"), when they last read it, and through which surfaces,
     aggregated from the access-audit trail. Read this as a **lower bound**: an entry exists only for
@@ -265,13 +272,14 @@ opens an "Access and members" dialog answering the two questions a lake owner is
     that every search found something. Under a reader's name, **Platform admin access** counts the
     subset of their recorded reads and empty searches that a platform admin could make only through
     the admin bypass, not as a member of this lake; an admin's ordinary member access is not
-    included. Older unmarked events do not prove that no bypass occurred. The CSV export carries the
+    included. The CSV export carries the
     same count (as `adminBypassReadCount`) and the same history window.
 
     On the instrumented lake-backed article and file read paths, an admin's ordinary-member
     access must be resolved completely before content is returned. If bypass is needed, the
     audit write must also succeed. A failed access lookup or required audit write returns an
-    error, instead of serving content with a missing or guessed bypass record.
+    error, instead of serving content with a missing or guessed bypass record. Older unmarked events do not prove that no
+    bypass occurred.
 
   - **Candidate-cap pressure** - how many chat turns that searched this lake ran against a
     truncated candidate list, because more documents matched than the forced-retrieval candidate
@@ -302,7 +310,8 @@ What happens when you transfer:
   open offer at a time.
 - Once they accept, they become the owner, and the lake's owner grant moves to them.
 - **You stay on as a curator.** You keep managing the lake - adding files, editing settings,
-  reprocessing - but only the new owner can transfer it again or change how it is shared.
+  reprocessing - but you can no longer transfer it unless you are an admin of its organization or a
+  platform admin, and only the owner can widen its visibility to **Organization** or **Public**.
 - The lake's creator never changes. Ownership rides on the grant, so the audit trail of who
   originally created the lake stays intact.
 - **If the lake is gated** on an access tag or a required entitlement, the dialog says so. A new
@@ -315,14 +324,20 @@ What happens when you transfer:
 
 Who you can choose is resolved by the server from the membership of the organization that owns the
 lake - the billing owner, appointed admins, and everyone on the member list - minus the current
-owner. An organization admin acting only in that capacity cannot name **themselves**. You must also
-still belong to that organization yourself: leaving an organization does not strip the grants you
-held on its lakes, so the transfer check looks at current membership rather than trusting the grant
-alone.
+owner. An organization admin acting only in that capacity cannot name **themselves**. Unless you are
+a platform admin, you must also still belong to that organization yourself: the transfer check looks
+at your current membership (an admin of the organization counts as a member), not only at your grant
+on the lake.
+
+**When someone leaves an organization.** When a member leaves an organization or is removed from it,
+their own grants on that organization's lakes (owner, curator or reader) expire. A lake they created
+that nobody else owns passes to the organization's billing owner. Their grants on lakes of other
+organizations are not changed.
 
 **A personal lake has no transfer.** With no organization behind it there is no member list to choose
 from, so its owner does not get the **Transfer ownership** button. Move the lake into an
-organization first: switch to your team account using the profile card at the bottom left, then open
+organization first: switch to your team account from the profile menu at the bottom of the side
+navigation, then open
 the lake's **Settings > Visibility** and choose **Organization**. After that the transfer picker
 lists your teammates.
 

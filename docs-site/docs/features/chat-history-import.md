@@ -29,11 +29,11 @@ Bring your existing conversations from ChatGPT or Claude into Bike4Mind. Your co
 ### Import Process
 1. **Select source**: Use the switch to choose **OpenAI** or **Claude**. For OpenAI, the dialog also shows a "Large File Warning" with an optimization script for exports that include voice conversations.
 2. **Provide the export**, either:
-   - **File upload**: Drag and drop your `.zip` file, or click **Choose or drag OpenAI History File**.
-   - **URL**: Paste the link from the export email. The dialog accepts only OpenAI export links and Claude email links; any other URL shows "Invalid import URL format". Your browser downloads the file and then uploads it.
+   - **File upload**: Drag and drop your `.zip` file, or click **Choose or drag OpenAI History File** (**Choose or drag Claude History File** when Claude is selected).
+   - **URL**: Paste the link from the export email. The dialog accepts only OpenAI export links and Claude email links, and picks the source from the link; any other URL shows "Invalid import URL format". Your browser downloads the file and then uploads it.
 3. Click **Upload**. The upload is limited to 1 GB.
 4. The file is processed in the background. You get an inbox message when the import succeeds ("LLM historical data import Succeeded") or fails ("LLM history import Failed").
-5. To follow progress, click **View Import History** in the dialog. The list shows each import and lets you retry an import that failed in a way that can be retried, with **Retry import**.
+5. To follow progress, click **View Import History** in the dialog. The list shows each import and lets you retry an import that failed in a way that can be retried, with the retry button (its tooltip reads **Retry import**).
 
 You can run one import at a time. If you start another while one is active, the upload is discarded and you get an "Import Already in Progress" inbox message.
 
@@ -41,7 +41,8 @@ You can run one import at a time. If you start another while one is active, the 
 
 - The `.zip` is stored in a dedicated import bucket, `conversations.json` is read from it, and the conversations are imported in batches of 50.
 - Each conversation becomes a session in your history. Re-importing a conversation updates the existing one (matched by its source conversation ID, within your account) instead of creating a duplicate.
-- A conversation that does not match the expected export format is skipped.
+- A conversation that does not match the expected export format is skipped, and the rest of the import continues.
+- An OpenAI conversation that does match the format but is missing a message node it refers to (its root, a reply or a child message) stops the import with an error. The batch of 50 that contains it is rolled back and later batches are not imported; batches before it stay imported.
 
 ### OpenAI Format
 - Conversations are matched by `openaiConversationId`.
