@@ -2,6 +2,7 @@
 title: Flags and Subcommands
 description: Launch flags, subcommands and headless mode for the b4m command.
 sidebar_position: 19
+last_reviewed: 2026-12-16
 ---
 
 # Flags and Subcommands
@@ -24,16 +25,16 @@ Run `b4m --help` for the live list of flags.
 
 ## Backend flags
 
-These flags choose which Bike4Mind server the CLI talks to. See [Choose a backend](./configuration.md#choose-a-backend) for details.
+These flags choose which Bike4Mind server the CLI talks to. `--dev` and `--prod` keep a separate sign-in for each backend, so switching back reuses the earlier sign-in. See [Choose a backend](./configuration.md#choose-a-backend) for details.
 
 | Flag | Effect |
 |------|--------|
 | `--dev` | Point the CLI at the local dev server (`http://localhost:3000`) and remember it. `-dev`, `--local` and `-local` do the same. |
 | `--prod` | Point the CLI at the default service built into the package and remember it. `-prod`, `--production` and `-production` do the same. |
-| `--api-url <url>` | Set a custom server URL, clear the current sign-in, then exit. |
+| `--api-url <url>` | Set a custom server URL, clear the current sign-in, then exit. Only `http://` and `https://` URLs are accepted. |
 | `--reset-api` | Clear the custom server URL and the current sign-in, then exit. |
 
-After `b4m mcp serve`, `--local` is that command's own flag instead of the `--dev` alias. See [Serve Bike4Mind as an MCP server](./mcp-server.md).
+After `b4m mcp serve`, `--local` is that command's own flag instead of the `--dev` alias. With any `b4m mcp` command, `--api-url` and `--reset-api` do not change your saved config or exit; `b4m mcp serve --api-url <url>` points only that server at a backend. See [Serve Bike4Mind as an MCP server](./mcp-server.md).
 
 ## Session flags
 
@@ -42,7 +43,7 @@ After `b4m mcp serve`, `--local` is that command's own flag instead of the `--de
 | `--verbose`, `-v` | Show debug logs in the console. |
 | `--debug-stream` | Log every streamed server event. Turns on `--verbose`. |
 | `--fullscreen` | Use the terminal's alternate screen (TTY only). Ctrl+O browses completed messages. |
-| `--no-project-config` | Skip project configuration in `.bike4mind/`. |
+| `--no-project-config` | Skip the project's `.bike4mind/` configuration and its `.mcp.json`. |
 | `--add-dir <dir>` | Give the agent access to another directory. You can repeat it. |
 | `--ollama-host <url>` | Add the models of an Ollama server to the model picker, for example `http://localhost:11434`. |
 | `--no-remote-skills` | Skip fetching your Bike4Mind web skills for this run and use local files only. |
@@ -68,7 +69,7 @@ The flags a host app passes when it launches `b4m` (`--mcp-config`, `--strict-mc
 | `b4m plugin list`, `add`, `remove` | Manage plugins. See [Plugins](./plugins.md). |
 | `b4m skills push <path>` | Create or update a Bike4Mind skill from a local folder, `SKILL.md` or `commands/*.md` file. See [Commands](./commands.md). |
 | `b4m models ...` | Find, download and use local models. See [Local Model Commands](./model-commands.md). |
-| `b4m mirror <dir>` | Mirror your notebooks into a local bundle and keep it current. |
+| `b4m mirror <dir>` | Mirror your notebooks into a local bundle. One run syncs once and exits; `--watch <seconds>` keeps syncing, pausing that long between passes. |
 | `b4m acp` | Run as an Agent Client Protocol (ACP) stdio server for editors such as Zed. |
 | `b4m host <command>` | Run b4m-host, which reports this machine's hardware and Ollama to Bike4Mind. It must be the first argument. |
 | `b4m update` | Check for and install CLI updates. |
@@ -78,7 +79,7 @@ The flags a host app passes when it launches `b4m` (`--mcp-config`, `--strict-mc
 
 ## Headless mode
 
-Run one prompt without the interactive UI, for scripts and CI:
+Run one prompt without the interactive UI, for scripts and CI. Text piped to standard input is added to the prompt:
 
 ```bash
 b4m -p "Summarize CHANGELOG.md"
@@ -89,19 +90,27 @@ b4m -p "Fix the failing test" --output-format stream-json
 | Flag | Effect |
 |------|--------|
 | `-p`, `--prompt <query>` | Run a single query and exit. |
-| `--output-format <format>` | `text` (default), `json` or `stream-json`. |
+| `--output-format <format>` | `text` (default), `json` or `stream-json`. `json` also applies to [`b4m models`](./model-commands.md). |
 | `--dangerously-skip-permissions` | Allow every tool permission prompt. Use with care. |
 | `--permission-policy <file>` | Decide permission prompts from a JSON policy file. |
 
 The output formats:
 
 - `text` prints the final answer.
-- `json` prints one JSON object with the answer (`result`), the agent's `steps`, `tokenUsage`, `iterations` and `toolCalls`.
-- `stream-json` prints one JSON line per event as it happens (`thought`, `action`, `observation`), then a `result` line. A failure prints an `error` line. Every tool call that needs permission prints a `permission_request` line (`toolName`, `risk`, `kind`), then a `permission_decision` line (`toolName`, `action`, `reason`, `risk`, `kind`) with the decision headless mode made.
+- `json` prints one JSON object with the answer (`result`), the agent's `steps`, `tokenUsage`, `iterations` and `toolCalls`, plus `schemaVersion` and `runId`. When the run fails, it prints one object with `schemaVersion`, `runId` and `error` (the message) instead, and exits with code 1.
+- `stream-json` prints one JSON line per event as it happens (`thought`, `action`, `observation`), then a `result` line. A failure prints an `error` line. Every tool call that needs permission prints a `permission_request` line (`toolName`, `risk`, `kind`), then a `permission_decision` line (`toolName`, `action`, `reason`, `risk`, `kind`) with the decision headless mode made. Every line also carries `schemaVersion` and a `runId` shared by the whole run.
+
+With `text` or `json`, a denied permission prints a warning on standard error instead.
+
+A headless run differs from an interactive session in a few ways:
+
+- Signed out, it uses local models only.
+- It never trusts a folder for you. In a folder you have not trusted, the project's configuration, skills, agents and context file are not loaded.
+- If the agent asks you a question, it gets an empty answer.
 
 ### Permissions in headless mode
 
-Nobody is there to answer a permission prompt, so the CLI decides:
+Tools that never ask for permission, tools you trusted earlier, and sandboxed commands in the sandbox's auto-allow mode run without a permission prompt. For every other prompt nobody is there to answer, so the CLI decides:
 
 1. With `--dangerously-skip-permissions`, every prompt is allowed.
 2. Otherwise, a request to run outside the sandbox or to access another directory is denied.

@@ -6,12 +6,6 @@
 apps/client/next.config.mjs
 apps/client/scripts/copy-highs-wasm.mjs
 apps/client/scripts/resolve-highs-wasm.mjs
-b4m-core/common/src/navigation/viewRegistry.test.ts
-b4m-core/common/src/navigation/viewRegistry.ts
 infra/__tests__/ecsSecretsWiring.test.ts
 infra/toolRuntimeAssets.ts
-packages/cli/src/mcp/b4mApiClient.test.ts
-packages/cli/src/mcp/b4mApiClient.ts
-packages/cli/src/mcp/solverTools.test.ts
-packages/cli/src/mcp/solverTools.ts
 sst.config.ts

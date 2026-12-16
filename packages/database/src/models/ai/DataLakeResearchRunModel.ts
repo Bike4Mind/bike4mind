@@ -1,6 +1,7 @@
 import '../../registerMongoosePlugins';
 import mongoose, { Model, Schema } from 'mongoose';
 import type {
+  ResearchBudgetLedgerRow,
   ResearchKeysetPage,
   LakeEventPageBefore,
   IDataLakeResearchRun,
@@ -231,6 +232,28 @@ class DataLakeResearchRunRepository
       { _id: id },
       { $set: { spentMicroUsd, totals, ...(judgeModel !== undefined ? { judgeModel } : {}) } }
     );
+  }
+
+  async listBudgetLedgerRows(
+    dataLakeId: string,
+    since: Date,
+    excludeRunId?: string
+  ): Promise<ResearchBudgetLedgerRow[]> {
+    const docs = await this.runModel
+      .find({
+        dataLakeId,
+        createdAt: { $gte: since },
+        ...(excludeRunId && mongoose.isValidObjectId(excludeRunId) ? { _id: { $ne: excludeRunId } } : {}),
+      })
+      .select('status startedAt createdAt spentMicroUsd levers.costCeilingMicroUsd')
+      .lean();
+    return docs.map(d => ({
+      status: d.status,
+      startedAt: d.startedAt,
+      createdAt: d.createdAt,
+      spentMicroUsd: d.spentMicroUsd ?? 0,
+      costCeilingMicroUsd: d.levers?.costCeilingMicroUsd ?? 0,
+    }));
   }
 
   async countStartedSince(dataLakeId: string, since: Date, triggers?: readonly ResearchRunTrigger[]): Promise<number> {

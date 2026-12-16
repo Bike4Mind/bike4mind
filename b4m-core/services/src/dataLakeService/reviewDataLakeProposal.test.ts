@@ -94,6 +94,16 @@ const adapters = (
 };
 
 describe('approveDataLakeProposal', () => {
+  it('flags the admission as a platform lake write only for a platform lake', async () => {
+    const platform = adapters({ lake: lake({ ownerKind: 'platform' }) } as never);
+    await approveDataLakeProposal('prop-1', ctx({ isAdmin: true }), platform.deps);
+    expect(platform.admitSource.mock.calls[0][1].platformLake).toBe(true);
+
+    const ordinary = adapters();
+    await approveDataLakeProposal('prop-1', ctx(), ordinary.deps);
+    expect(ordinary.admitSource.mock.calls[0][1].platformLake).toBeUndefined();
+  });
+
   it('admits the source through the ordinary ingestion door and records the file', async () => {
     const { deps, admitSource, recordAdmission, claimForReview } = adapters();
 

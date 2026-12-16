@@ -19,11 +19,10 @@ vi.mock('@client/app/components/Files/Browser', () => ({
   useFileBrowser: (selector: (s: unknown) => unknown) => selector({ setOpen: vi.fn() }),
 }));
 vi.mock('@client/app/premium-generated/premiumRoutes.generated', () => ({ premiumRoutes: [{ path: '/opti' }] }));
-// The contributed workspace takes the surface id the view registry files the suggested action under.
+// The contributed workspace takes the surface id the suggested family action carries.
 vi.mock('@bike4mind/server-utils/premium-generated/premiumWorkspaceSurfaces.generated', async () => {
-  const { VIEW_REGISTRY, buildWorkspaceSurfaces } = await import('@bike4mind/common');
+  const { OPTI_SURFACE: id, buildWorkspaceSurfaces } = await import('@bike4mind/common');
   const { fixtureWorkspaceRow } = await import('@client/__tests__/fixtures/workspaceSurfaces');
-  const id = VIEW_REGISTRY.find(view => view.navigationType === 'action' && view.target === 'scheduling')!.surface!;
   return { premiumWorkspaceSurfaces: buildWorkspaceSurfaces([fixtureWorkspaceRow({ id, routePrefix: `/${id}` })]) };
 });
 
@@ -35,7 +34,14 @@ const TestWrapper = ({ children }: { children: React.ReactNode }) => (
 );
 
 const intents = [
-  { viewId: 'opti-family', label: 'Open solver', reason: 'r', navigationType: 'action', target: 'scheduling' },
+  {
+    viewId: 'opti-family',
+    label: 'Open solver',
+    reason: 'r',
+    navigationType: 'action',
+    target: 'scheduling',
+    surface: 'opti',
+  },
   { viewId: 'notebooks', label: 'Notebooks', reason: 'r', navigationType: 'route', target: '/notebooks' },
 ] as NavigationIntent[];
 

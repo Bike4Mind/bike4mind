@@ -1338,6 +1338,8 @@ export interface IUserRepository
   >;
   /** Active (non-soft-deleted), emailed users among `ids` - for a notification addressee resolver. */
   findActiveEmailsByIds: (ids: string[]) => Promise<Array<{ id: string; email: string }>>;
+  /** Platform admins with a deliverable address, system users excluded. */
+  findActiveAdminEmails?: (limit: number) => Promise<Array<{ id: string; email: string }>>;
   /**
    * Users among `ids` a digest email may go to: not soft-deleted, no pending account deletion, a
    * verified address. Carries the fields the entitlement and lake-access reads need, so the caller

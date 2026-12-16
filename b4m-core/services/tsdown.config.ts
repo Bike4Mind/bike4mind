@@ -119,6 +119,8 @@ export default defineConfig({
     'src/fabFileService/listBySession.ts',
     'src/dataLakeService/assertLakeAccess.ts',
     'src/dataLakeService/authorizeLakeManage.ts',
+    'src/dataLakeService/classifyLakeAccess.ts',
+    'src/dataLakeService/lakeMemoryOwnerId.ts',
     'src/dataLakeService/recordLakeAccessEvent.ts',
     'src/dataLakeService/listDataLakes.ts',
     'src/dataLakeService/lakeMembershipScope.ts',

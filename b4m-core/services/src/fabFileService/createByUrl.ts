@@ -125,6 +125,8 @@ type CreateFabFileByUrlAdapters = {
    * request keys and a caller-supplied value would defeat the check.
    */
   assertFinalUrl?: (finalUrl: string) => { trustedDomain: string };
+  /** Forwarded verbatim to `createFabFile`: skips the owner's storage quota and stamps the row exempt. */
+  storageExempt?: boolean;
 };
 
 export const createFabFileByUrl = async (
@@ -140,6 +142,7 @@ export const createFabFileByUrl = async (
     checkDuplicate,
     nameFile,
     assertFinalUrl,
+    storageExempt,
   }: CreateFabFileByUrlAdapters
 ) => {
   const logger = new Logger();
@@ -221,6 +224,7 @@ export const createFabFileByUrl = async (
       // change widening fetchAndParseURL's mimeType set must keep that invariant in mind.
       mimeTypePrecedence: 'claim-first',
       serverUpload: true,
+      ...(storageExempt && { storageExempt }),
     }
   );
 

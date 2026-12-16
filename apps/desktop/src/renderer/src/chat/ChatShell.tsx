@@ -55,8 +55,7 @@ import type { ModelSettings } from '@shared/modelSettings';
 import { alertableSessions, needsYouBadgeCount, rootSessionOf } from '@shared/needsYou';
 import { activeTodos } from '@shared/todos';
 import { artifactAttachment } from './artifactLibrary';
-import { ArtifactsMain, ArtifactsSidebar, type ArtifactsFilter } from './rail/ArtifactsPlace';
-import { useArtifactCounts } from './rail/useArtifactsFeed';
+import { ArtifactsMain } from './rail/ArtifactsPlace';
 import { MissionControl } from './missionControl/MissionControl';
 import { useMissionControlActions } from './missionControl/useMissionControlActions';
 import { BlankChat, BlankChatGreeting } from './BlankChat';
@@ -615,8 +614,7 @@ export function ChatShell({
   const inLibrary = place === 'library';
   const [libraryFilter, setLibraryFilter] = useState<LibraryFilter>('all');
   const inArtifacts = place === 'artifacts';
-  const [artifactsFilter, setArtifactsFilter] = useState<ArtifactsFilter>({ origin: 'all', type: null });
-  // Bumped by the place's refresh button: the grid and the sidebar counts re-read together.
+  // Bumped by the place's refresh button: the list and the filter counts re-read together.
   const [artifactsReload, setArtifactsReload] = useState(0);
   const [studioRegion, studioWidth] = useElementWidth();
   const studioContainer = useRef<HTMLDivElement | null>(null);
@@ -628,12 +626,6 @@ export function ChatShell({
     [studioRegion]
   );
   const studioAccountKey = `${auth?.environment.url ?? ''}:${auth?.user?.id ?? ''}:${auth?.status ?? ''}`;
-  const artifactCounts = useArtifactCounts(
-    studioAccountKey,
-    artifactsReload,
-    inArtifacts && auth?.status === 'signed-in',
-    window.b4m.chat
-  );
   // The Studio place saves into its own session; the pane beside a conversation saves into that one.
   const studioSession = useStudioSession({
     active: inStudio,
@@ -2494,21 +2486,8 @@ export function ChatShell({
           })}
         />
 
-        {/* Studio, like web's, carries its own areas and medium rail in the main pane: it has no sidebar. */}
-        {inStudio ? null : inArtifacts ? (
-          !collapsed && (
-            <ArtifactsSidebar
-              width={readSidebarWidth()}
-              filter={artifactsFilter}
-              counts={artifactCounts}
-              onChange={filter => {
-                setScreen('conversation');
-                setArtifactsFilter(filter);
-              }}
-              onToggleCollapsed={() => setCollapsed(current => !current)}
-            />
-          )
-        ) : inLibrary ? (
+        {/* Studio and Artifacts, like web's, carry their own header and filters in the main pane: no sidebar. */}
+        {inStudio || inArtifacts ? null : inLibrary ? (
           !collapsed && (
             <LibrarySidebar
               width={readSidebarWidth()}
@@ -2635,7 +2614,6 @@ export function ChatShell({
       ) : inArtifacts ? (
         <ArtifactsMain
           auth={auth}
-          filter={artifactsFilter}
           accountKey={studioAccountKey}
           reload={artifactsReload}
           onRefresh={() => setArtifactsReload(current => current + 1)}

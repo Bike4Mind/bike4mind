@@ -2,6 +2,7 @@
 title: Self-Host Troubleshooting
 description: Check container status and logs, fix common self-host problems, and see what the open core includes.
 sidebar_position: 5
+last_reviewed: 2026-12-16
 ---
 
 # Self-Host Troubleshooting
@@ -21,10 +22,10 @@ Add your usual override files and profiles to these commands.
 
 | Symptom | Check |
 | --- | --- |
-| Port already in use | Set the matching `*_HOST_PORT` from the env template. If the app or WebSocket port changes, update `APP_URL` or `WEBSOCKET_URL` too. Use an origin with scheme, host, and optional port for `APP_URL`. |
-| Secret validation fails | Make sure `SECRET_ENCRYPTION_KEY` is 64 hex characters, and `SECRET_ENCRYPTION_KEY_PREVIOUS` is empty, `not-configured`, or 64 hex characters. The validation script ships inside the app image, so a missing script means the checkout and app image are out of sync. |
+| Port already in use | Set the matching `*_HOST_PORT` variable. The env template lists most of them as commented examples; `WS_HOST_PORT`, for the WebSocket port, is named only in the comment above `WEBSOCKET_URL`. If the app or WebSocket port changes, update `APP_URL` or `WEBSOCKET_URL` too. Use an origin with scheme, host, and optional port for `APP_URL`. |
+| Secret validation fails | Make sure `SECRET_ENCRYPTION_KEY` is 64 hex characters (or, on a throwaway evaluation install with `B4M_ALLOW_PLAINTEXT_SECRETS=true`, still the non-empty template value), and `SECRET_ENCRYPTION_KEY_PREVIOUS` is empty, `not-configured`, or 64 hex characters. The validation script ships inside the app image, so a missing script means the checkout and app image are out of sync. |
 | Writes return 403 | Set `APP_URL` to the exact origin in your browser. With a proxy, use its HTTPS origin. |
-| No sign-in email | Check Mailpit, or check your SMTP configuration and provider logs. Use the email-code flow for initial admin setup. |
+| No sign-in email | With the template's default mail settings, sign-in codes go to the bundled Mailpit: open `http://localhost:8025` on the Docker host (or the port you set in `MAIL_UI_HOST_PORT`). With your own SMTP settings, check them and your provider's logs. Use the email-code flow for initial admin setup. |
 | No models or no reply | Check provider credentials or `ollama list`. Select an available model explicitly. Check the `chatcompletion` logs and `curl -fsS http://localhost:8788/health` for the default direct setup. |
 | Replies appear only after refreshing | Check `WEBSOCKET_URL`, the proxy's `/ws` route, and the `ws` and `subscriber-fanout` logs. Rebuild `ws` with the app when you update. |
 | Upload or import stalls | Check `createbuckets`, the MinIO logs, and the app and worker logs. Both the FabFile and history-import buckets need the put-event webhook. After correcting the buckets, rerun the initializer with `docker compose -f compose.selfhost.yaml --env-file .env.selfhost run --rm createbuckets`. The worker's periodic scan recovers FabFile uploads whose notification was missed. For history and notebook imports, verify the job completes and the imported content appears. |

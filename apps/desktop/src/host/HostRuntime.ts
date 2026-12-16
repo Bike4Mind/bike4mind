@@ -74,7 +74,7 @@ import type {
   HostProtection,
 } from './ports';
 
-/** Diagnosis only; see apps/desktop/docs/model-wait-findings.md. */
+/** Diagnosis only. */
 const TURN_TIMING = process.env.B4M_DESKTOP_TURN_TIMING === '1';
 
 /**

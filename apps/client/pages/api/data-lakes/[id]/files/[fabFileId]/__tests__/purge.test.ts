@@ -62,6 +62,7 @@ vi.mock('@bike4mind/services', () => ({
     openSearchRetrievalIndex: h.openSearchRetrievalIndex,
     extractDataLakeMetaTags: h.extractDataLakeMetaTags,
     findMemberLakesForFile: h.findMemberLakesForFile,
+    lakeMemoryOwnerId: (lake: { createdByUserId: string }) => lake.createdByUserId,
   },
 }));
 vi.mock('@bike4mind/database', () => ({
@@ -551,7 +552,12 @@ describe('POST /api/data-lakes/[id]/files/[fabFileId]/purge', () => {
       tagNames: ['datalake:sales'],
       fabFileId: FILE_ID,
       ownerUserId: 'file-owner-1',
-      purgingLake: { id: 'lake-oid-1', datalakeTag: 'datalake:sales', createdByUserId: 'owner-1' },
+      purgingLake: {
+        id: 'lake-oid-1',
+        datalakeTag: 'datalake:sales',
+        createdByUserId: 'owner-1',
+        ownerKind: undefined,
+      },
     });
 
     expect(h.shredMemoryFromSource).toHaveBeenCalledTimes(1);
@@ -579,7 +585,12 @@ describe('POST /api/data-lakes/[id]/files/[fabFileId]/purge', () => {
       tagNames: ['datalake:sales', 'datalake:marketing'],
       fabFileId: FILE_ID,
       ownerUserId: 'file-owner-1',
-      purgingLake: { id: 'lake-oid-1', datalakeTag: 'datalake:sales', createdByUserId: 'owner-1' },
+      purgingLake: {
+        id: 'lake-oid-1',
+        datalakeTag: 'datalake:sales',
+        createdByUserId: 'owner-1',
+        ownerKind: undefined,
+      },
     });
 
     expect(h.shredMemoryFromSource).toHaveBeenCalledWith(

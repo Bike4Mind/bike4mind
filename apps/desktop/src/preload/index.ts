@@ -8,6 +8,7 @@ import type { AccountPage, AuthState, EnvironmentSelection } from '@shared/auth'
 import type { InstalledAppsSnapshot } from '@shared/installedApps';
 import type {
   ChatArtifactPublishProgress,
+  ChatArtifactCountsQuery,
   ChatArtifactListQuery,
   ChatArtifactPublishRequest,
   ChatAttachmentInput,
@@ -438,15 +439,24 @@ const api: DesktopApi = {
     filePathAction: (sessionId: string, path: string, action: ChatFilePathAction) =>
       ipcRenderer.invoke(IPC_CHANNELS.chatFilePathAction, sessionId, path, action),
     listArtifacts: (query?: ChatArtifactListQuery) => ipcRenderer.invoke(IPC_CHANNELS.chatListArtifacts, query),
-    artifactCounts: () => ipcRenderer.invoke(IPC_CHANNELS.chatArtifactCounts),
+    artifactCounts: (query?: ChatArtifactCountsQuery) => ipcRenderer.invoke(IPC_CHANNELS.chatArtifactCounts, query),
     readArtifact: (artifactId: string) => ipcRenderer.invoke(IPC_CHANNELS.chatReadArtifact, artifactId),
     listArtifactVersions: (artifactId: string) => ipcRenderer.invoke(IPC_CHANNELS.chatListArtifactVersions, artifactId),
     readArtifactVersion: (artifactId: string, version: number) =>
       ipcRenderer.invoke(IPC_CHANNELS.chatReadArtifactVersion, artifactId, version),
+    readArtifactThumbnail: (artifactId: string) =>
+      ipcRenderer.invoke(IPC_CHANNELS.chatReadArtifactThumbnail, artifactId),
     publishArtifact: (request: ChatArtifactPublishRequest) =>
       ipcRenderer.invoke(IPC_CHANNELS.chatPublishArtifact, request),
     readArtifactPublishState: (artifactId: string) =>
       ipcRenderer.invoke(IPC_CHANNELS.chatReadArtifactPublishState, artifactId),
+    renameArtifact: (artifactId: string, title: string) =>
+      ipcRenderer.invoke(IPC_CHANNELS.chatRenameArtifact, artifactId, title),
+    setArtifactAccess: change => ipcRenderer.invoke(IPC_CHANNELS.chatSetArtifactAccess, change),
+    deleteArtifact: (artifactId: string, unpublish: boolean) =>
+      ipcRenderer.invoke(IPC_CHANNELS.chatDeleteArtifact, artifactId, unpublish),
+    unpublishArtifact: (artifactId: string) => ipcRenderer.invoke(IPC_CHANNELS.chatUnpublishArtifact, artifactId),
+    downloadArtifact: (artifactId: string) => ipcRenderer.invoke(IPC_CHANNELS.chatDownloadArtifact, artifactId),
     onArtifactPublishProgress: listener => {
       const handler = (_event: unknown, progress: ChatArtifactPublishProgress) => listener(progress);
       ipcRenderer.on(IPC_CHANNELS.chatArtifactPublishProgress, handler);

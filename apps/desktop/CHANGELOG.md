@@ -1,5 +1,13 @@
 # @bike4mind/desktop
 
+## 0.2.26
+
+### Patch Changes
+
+- Updated dependencies [[`a84a287`](https://github.com/Bike4Mind/bike4mind/commit/a84a28734b15c1f820f1fcc930bcaa5de049d801)]:
+  - @bike4mind/common@35.8.1
+  - @bike4mind/mcp@2.3.15
+
 ## 0.2.25
 
 ### Patch Changes

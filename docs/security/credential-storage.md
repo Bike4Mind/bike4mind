@@ -92,10 +92,10 @@ default run and `--verify` under `sst shell --stage <stage>`. Skipping the redep
 unable to open rewrapped keys. Otherwise accept that those keys, and every fact stored under them (including facts appended after the swap),
 become unreadable on every stage that still reads the fallback, taking effect at that stage's next deploy. Long-lived personal stages are the ones most likely to need the rewrap.
 
-The cloud deploy check applies to every stage, including PR previews and personal stages. Before this
-change reaches `main`, set an account-wide default in each AWS account those stages deploy to
-(`sst secret set MEMORY_KEY_SECRET <hex> --fallback`), or every preview and personal-stage deploy is
-refused. Do not replace the fallback once stages have used it, except as described above.
+The cloud deploy check applies to every stage, including PR previews and personal stages. Set an
+account-wide default in each AWS account those stages deploy to
+(`sst secret set MEMORY_KEY_SECRET <hex> --fallback`) before deploying, or every preview and personal-stage
+deploy is refused. Do not replace the fallback once stages have used it, except as described above.
 
 The token/API-key maintenance commands understand both ciphertext versions. Their rotation operations
 must receive the owning context; copying a bound blob to another record or variable is rejected.

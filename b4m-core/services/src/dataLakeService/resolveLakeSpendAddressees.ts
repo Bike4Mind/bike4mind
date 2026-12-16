@@ -1,4 +1,4 @@
-import { orgMemberHasPermission } from '@bike4mind/common';
+import { orgMemberHasPermission, PLATFORM_LAKES_SYSTEM_USER_ID } from '@bike4mind/common';
 import type {
   IDataLakeAccessGrantRepository,
   IDataLakeDocument,
@@ -18,7 +18,11 @@ export interface LakeSpendAddresseeDb {
   dataLakes: Pick<IDataLakeRepository, 'findById'>;
   dataLakeAccessGrants: Pick<IDataLakeAccessGrantRepository, 'listByLake'>;
   organizations: Pick<IOrganizationRepository, 'findById'>;
-  users: { findActiveEmailsByIds(ids: string[]): Promise<Array<{ id: string; email: string }>> };
+  users: {
+    findActiveEmailsByIds(ids: string[]): Promise<Array<{ id: string; email: string }>>;
+    /** Platform admins with a deliverable address, system users excluded. */
+    findActiveAdminEmails?(limit: number): Promise<Array<{ id: string; email: string }>>;
+  };
 }
 
 /**
@@ -113,7 +117,15 @@ export async function resolveLakeSpendAddressees(
     // the thing that drops the one party who can actually act on the alert. Dedupe with a Set,
     // which preserves first-seen insertion order - no `.sort()`, which would re-scramble that
     // order back to arbitrary (id-string) priority.
-    const candidateIds = [...resolveEffectiveOwnerIds(lake, activeGrants), ...orgAdminIds];
+    // The platform principal has no inbox: a platform lake's notices go to platform admins instead.
+    const candidateIds = [
+      ...resolveEffectiveOwnerIds(lake, activeGrants).filter(id => id !== PLATFORM_LAKES_SYSTEM_USER_ID),
+      ...orgAdminIds,
+    ];
+    if (candidateIds.length === 0 && lake.ownerKind === 'platform') {
+      const admins = (await db.users.findActiveAdminEmails?.(MAX_LAKE_SPEND_ADDRESSEES)) ?? [];
+      return dedupeAddressees(admins);
+    }
 
     const dedupedIds = Array.from(new Set(candidateIds));
     const boundedIds = dedupedIds.slice(0, MAX_LAKE_SPEND_ADDRESSEES);
@@ -124,20 +136,23 @@ export async function resolveLakeSpendAddressees(
     }
     if (boundedIds.length === 0) return [];
 
-    const rows = await db.users.findActiveEmailsByIds(boundedIds);
-    const seenEmails = new Set<string>();
-    const addressees: LakeSpendAddressee[] = [];
-    for (const row of rows) {
-      const email = row.email.trim();
-      if (!email) continue;
-      const key = email.toLowerCase();
-      if (seenEmails.has(key)) continue;
-      seenEmails.add(key);
-      addressees.push({ userId: row.id, email });
-    }
-    return addressees;
+    return dedupeAddressees(await db.users.findActiveEmailsByIds(boundedIds));
   } catch (err) {
     logger?.warn?.(`[resolveLakeSpendAddressees] failed for lake ${dataLakeId}: ${err}`);
     return null;
   }
+}
+
+function dedupeAddressees(rows: Array<{ id: string; email: string }>): LakeSpendAddressee[] {
+  const seenEmails = new Set<string>();
+  const addressees: LakeSpendAddressee[] = [];
+  for (const row of rows) {
+    const email = row.email.trim();
+    if (!email) continue;
+    const key = email.toLowerCase();
+    if (seenEmails.has(key)) continue;
+    seenEmails.add(key);
+    addressees.push({ userId: row.id, email });
+  }
+  return addressees;
 }

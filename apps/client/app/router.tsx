@@ -51,6 +51,7 @@ import { legacyUserLinkRedirect, parseUserProfileSearch } from './components/adm
 import { parseSubscriptionDetailSearch } from './components/admin/Subscriptions/Detail/subscriptionDetailSearch';
 import { parseModelDetailSearch } from './components/admin/Models/modelDetailSearch';
 import { parseLakePageSearch } from './components/DataLakeWizard/lakePage/lakePageSearch';
+import { validateArtifactLibrarySearch } from './components/artifacts/library/artifactLibrarySearch';
 import { optionalStringSearchValue } from './utils/optionalStringSearchValue';
 import { parseOAuthAuthorizeSearch } from './routes/oauth/authorizeSearch';
 import {
@@ -1154,6 +1155,7 @@ const artifactsRoute = createRoute({
       <ArtifactsPage />
     </Suspense>
   ),
+  validateSearch: validateArtifactLibrarySearch,
 });
 
 const artifactRoute = createRoute({

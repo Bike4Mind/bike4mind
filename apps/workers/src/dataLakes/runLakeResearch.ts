@@ -25,7 +25,12 @@ import { getAvailableModels, type ApiKeyTable } from '@bike4mind/llm-adapters';
 import { fetchAndParseURL, ssrfSafeDownload } from '@bike4mind/fab-pipeline';
 import { getSettingsByNames } from '@bike4mind/utils';
 import type { Logger } from '@bike4mind/observability';
-import { isSpendFrozenError, RESEARCH_FEED_MAX_BYTES, researchFeedFingerprint } from '@bike4mind/common';
+import {
+  isSpendFrozenError,
+  PLATFORM_LAKES_SYSTEM_USER_ID,
+  RESEARCH_FEED_MAX_BYTES,
+  researchFeedFingerprint,
+} from '@bike4mind/common';
 import type {
   IDataLakeResearchConfigDocument,
   ResearchFeedCursor,
@@ -229,11 +234,36 @@ export async function runLakeResearch(
     return { claimed: true };
   }
 
+  // A platform lake is paid by the platform, so no person's account is read: the monthly budget is
+  // re-checked instead, without this run's own row (the pre-flight already counted it as its ceiling).
+  const platform = dataLakeService.isPlatformLake(lake);
+  if (platform) {
+    try {
+      await dataLakeResearchService.assertPlatformResearchBudget(
+        lake,
+        claimed.levers.costCeilingMicroUsd,
+        { db: { dataLakeResearchRuns: dataLakeResearchRunRepository, adminSettings: adminSettingsRepository } },
+        runId
+      );
+    } catch (error) {
+      if (!dataLakeResearchService.isPlatformBudgetExhaustedError(error))
+        return failAndRethrow(error, 0, claimed.totals);
+      await settle({
+        status: 'failed',
+        completedAt: new Date(),
+        spentMicroUsd: 0,
+        totals: claimed.totals,
+        error: error instanceof Error ? error.message : 'The monthly research budget is used up',
+      });
+      return { claimed: true };
+    }
+  }
+
   // Re-checked here because a queued or scheduled run outlives the start that admitted it: an owner
   // blocked since then (ban, dispute, suspension) must not have research spent on their behalf.
-  const owner = await userRepository
-    .findById(lake.createdByUserId)
-    .catch(error => failAndRethrow(error, 0, claimed.totals));
+  const owner = platform
+    ? null
+    : await userRepository.findById(lake.createdByUserId).catch(error => failAndRethrow(error, 0, claimed.totals));
   if (owner && aiAccessDeniedMessage(owner)) {
     await settle({
       status: 'failed',
@@ -316,6 +346,26 @@ export async function runLakeResearch(
         dataLakeId: lake.id,
         amountMicroUsd,
       });
+      return;
+    }
+    if (platform) {
+      // Record-only under the platform principal: nothing is debited and no creator is looked up.
+      await recordOperationalUsage(
+        {
+          requestId: runId,
+          user: { id: PLATFORM_LAKES_SYSTEM_USER_ID },
+          organization: null,
+          dataLakeId: lake.id,
+          feature: 'operations',
+          provider: judgeProvider ?? 'unknown',
+          model: judgeModel,
+          ...judgeUsage,
+          costUsd: amountMicroUsd / 1_000_000,
+          source: 'system',
+          bypassCreditBilling: true,
+        },
+        { db: { usageEvents: usageEventRepository, adminSettings: adminSettingsRepository }, logger }
+      ).catch(err => logger.warn(`[lakeResearch] spend record failed: ${err}`));
       return;
     }
     // `recordOperationalUsage` needs a real, billable IUserDocument (its credit-deduction path
@@ -421,10 +471,12 @@ export async function runLakeResearch(
       return { claimed: true };
     }
 
+    // The provider's end-user id: the principal on a platform lake, where no person is behind the spend.
+    const endUserId = platform ? PLATFORM_LAKES_SYSTEM_USER_ID : lake.createdByUserId;
     const apiKeyTable = (await apiKeyService.getEffectiveLLMApiKeys(
       // The lake's OWNER, not the user who pressed Run: the run spends against the lake, and a
-      // scheduled v2 run has no human behind it at all.
-      lake.createdByUserId,
+      // scheduled v2 run has no human behind it at all. A platform lake has no owner keys: platform keys only.
+      platform ? null : lake.createdByUserId,
       keyAdapters,
       { logger }
     )) as ApiKeyTable;
@@ -724,7 +776,7 @@ export async function runLakeResearch(
           title: candidate.title,
           url: candidate.url,
           snippet: candidate.snippet,
-          endUserId: lake.createdByUserId,
+          endUserId,
         });
         judgeUsage.inputTokens += judgment.inputTokens ?? 0;
         judgeUsage.outputTokens += judgment.outputTokens ?? 0;
@@ -741,7 +793,7 @@ export async function runLakeResearch(
                 model,
                 rules,
                 item,
-                endUserId: lake.createdByUserId,
+                endUserId,
               });
               judgeUsage.inputTokens += result.inputTokens;
               judgeUsage.outputTokens += result.outputTokens;

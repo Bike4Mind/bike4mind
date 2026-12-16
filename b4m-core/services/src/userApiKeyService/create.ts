@@ -25,6 +25,7 @@ import {
   OrgApiKeyGrant,
   OrgApiKeyGrantsSchema,
   PAYER_STANDINGS,
+  PLATFORM_LAKES_SYSTEM_USER_ID,
   type PayerStanding,
   secureParameters,
   BadRequestError,
@@ -249,6 +250,9 @@ const mintUserApiKey = async (
   adapters: CreateUserApiKeyAdapters
 ): Promise<CreateUserApiKeyResult> => {
   const { db, systemUserId } = adapters;
+  if (userId === PLATFORM_LAKES_SYSTEM_USER_ID) {
+    throw new ForbiddenError('The platform lakes system user cannot hold an API key');
+  }
   const schema = adapters.isKnownScope
     ? createUserApiKeySchema.extend({ scopes: scopeListSchema(adapters.isKnownScope) })
     : createUserApiKeySchema;

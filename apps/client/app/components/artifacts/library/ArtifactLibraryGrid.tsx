@@ -1,25 +1,16 @@
 import React from 'react';
-import { Link as RouterLink } from '@tanstack/react-router';
 import { Box, Sheet, Skeleton, Typography } from '@mui/joy';
-import type { ArtifactListItem } from '@bike4mind/common';
-import { ArtifactThumbnail } from '@client/app/components/common/ArtifactThumbnail';
-import { ArtifactActionsMenu } from './ArtifactActionsMenu';
-import { ArtifactSourceLine, getArtifactSourceLink } from './ArtifactSourceLine';
-import { ArtifactStatusBadge } from './ArtifactStatusBadge';
-import { ArtifactTypeChip, toActionTarget } from './ArtifactLibraryTable';
-import { formatArtifactDate } from './artifactLibraryFormat';
+import VisibilityOutlinedIcon from '@mui/icons-material/VisibilityOutlined';
+import ChatBubbleOutlineIcon from '@mui/icons-material/ChatBubbleOutline';
+import InsertDriveFileOutlinedIcon from '@mui/icons-material/InsertDriveFileOutlined';
+import type { ArtifactListItem, ArtifactLiveState } from '@bike4mind/common';
+import { RowMenu, RowQuickActions } from './ArtifactRowActions';
+import { RowSourceLine, rowTitleLinkProps } from './ArtifactRowTitle';
+import { ArtifactStatusBadge, PreviewBadge } from './ArtifactStatusBadge';
+import { Sparkline } from './Sparkline';
+import { RowPreview } from './artifactRowPreview';
+import { formatRelativeDate, shortLiveUrl } from './artifactLibraryFormat';
 import { displayTitle, type ArtifactActions } from './useArtifactActions';
-
-/** Same dark backing the Live Artifacts cards give their badge, so it reads on any thumbnail. */
-const BADGE_BACKING_SX = {
-  position: 'absolute',
-  top: 8,
-  left: 8,
-  p: '2px',
-  borderRadius: 'md',
-  bgcolor: '#15181c',
-  border: '1px solid rgba(255, 255, 255, 0.16)',
-} as const;
 
 const gridSx = {
   listStyle: 'none',
@@ -27,84 +18,156 @@ const gridSx = {
   p: 0,
   display: 'grid',
   gap: 2,
-  gridTemplateColumns: 'repeat(auto-fill, minmax(min(240px, 100%), 1fr))',
+  // min() keeps a single column inside a phone narrower than 280px.
+  gridTemplateColumns: 'repeat(auto-fill, minmax(min(280px, 100%), 1fr))',
 } as const;
 
 const aboveCardLink = { position: 'relative', zIndex: 1 } as const;
 
-function ArtifactCard({ artifact, actions }: { artifact: ArtifactListItem; actions: ArtifactActions }) {
+/** A reply's or file's kind, next to the Live badge. */
+function PageKindBadge({ item }: { item: ArtifactListItem }) {
+  if (item.rowKind !== 'page' || item.page.source.kind === 'bundle') return null;
+  const isReply = item.page.source.kind === 'reply';
+  const Icon = isReply ? ChatBubbleOutlineIcon : InsertDriveFileOutlinedIcon;
+  return (
+    <PreviewBadge live>
+      <Icon sx={{ fontSize: 12 }} />
+      {isReply ? 'Reply' : 'File'}
+    </PreviewBadge>
+  );
+}
+
+/** Access, views, the 7-day trend and the last view: the live card's footer. */
+function LiveFooter({ live, updatedAt }: { live: ArtifactLiveState; updatedAt: string | Date }) {
+  return (
+    <>
+      <ArtifactStatusBadge live={live} level="body-xs" />
+      <Typography
+        level="body-xs"
+        textColor="text.secondary"
+        startDecorator={<VisibilityOutlinedIcon sx={{ fontSize: 14 }} />}
+        sx={{ flex: 'none' }}
+      >
+        {live.viewCount.toLocaleString()}
+      </Typography>
+      <Sparkline values={live.viewsLast7Days} width={40} height={16} />
+      <Typography level="body-xs" textColor="text.tertiary" noWrap sx={{ ml: 'auto' }}>
+        {/* Pages viewed before the daily counts existed have no last view yet. */}
+        {live.lastViewedAt
+          ? `Viewed ${formatRelativeDate(live.lastViewedAt)}`
+          : `Updated ${formatRelativeDate(updatedAt)}`}
+      </Typography>
+    </>
+  );
+}
+
+function ArtifactCard({ item, actions }: { item: ArtifactListItem; actions: ArtifactActions }) {
+  const isPage = item.rowKind === 'page';
+  const live = item.live;
   return (
     <Sheet
       component="li"
       variant="outlined"
-      data-testid={`artifact-library-row-${artifact.id}`}
+      data-testid={isPage ? `artifact-library-row-page-${item.page.publicId}` : `artifact-library-row-${item.id}`}
       sx={{
         position: 'relative',
-        borderRadius: 'md',
+        borderRadius: 'lg',
         display: 'flex',
         flexDirection: 'column',
         overflow: 'hidden',
         minWidth: 0,
-        '&:hover, &:focus-within': { bgcolor: 'background.level1' },
+        boxShadow: 'xs',
+        transition: 'transform 150ms, box-shadow 150ms',
+        '&:hover, &:focus-within': { transform: 'translateY(-2px)', boxShadow: 'md' },
+        '@media (prefers-reduced-motion: reduce)': { '&:hover, &:focus-within': { transform: 'none' } },
+        // Card actions show on hover or keyboard focus, and stay while their menu is open.
+        '& .artifact-card-actions': { opacity: 0, transition: 'opacity 120ms' },
+        '&:hover .artifact-card-actions, &:focus-within .artifact-card-actions, & .artifact-card-actions:has([aria-expanded="true"])':
+          { opacity: 1 },
+        '@media (hover: none)': { '& .artifact-card-actions': { opacity: 1 } },
       }}
     >
-      <Box sx={{ position: 'relative', aspectRatio: '16 / 10', width: '100%', overflow: 'hidden' }}>
-        <ArtifactThumbnail
-          publicId={artifact.live?.publicId ?? artifact.id}
-          title={artifact.title}
-          thumbnailUrl={artifact.live?.thumbnailUrl ?? undefined}
-          size="fill"
-        />
-        <Box sx={{ ...BADGE_BACKING_SX, zIndex: 1 }}>
-          <ArtifactStatusBadge live={artifact.live} data-testid={`artifact-library-status-${artifact.id}`} />
+      <Box
+        sx={{
+          position: 'relative',
+          aspectRatio: '16 / 10',
+          width: '100%',
+          overflow: 'hidden',
+          borderBottom: '1px solid',
+          borderColor: 'divider',
+        }}
+      >
+        <RowPreview item={item} size="fill" />
+        <Box sx={{ position: 'absolute', top: 10, left: 10, display: 'flex', gap: 0.75, zIndex: 1 }}>
+          <PreviewBadge live={live !== null} data-testid={`artifact-library-badge-${item.id}`} />
+          <PageKindBadge item={item} />
+        </Box>
+        <Box
+          className="artifact-card-actions"
+          sx={{
+            ...aboveCardLink,
+            position: 'absolute',
+            top: 8,
+            right: 8,
+            display: 'flex',
+            gap: 0.25,
+            p: 0.25,
+            borderRadius: 'md',
+            bgcolor: 'background.surface',
+            boxShadow: 'sm',
+          }}
+        >
+          <RowQuickActions item={item} actions={actions} />
+          <RowMenu item={item} actions={actions} />
         </Box>
       </Box>
-      <Box sx={{ p: 1.25, flex: 1, display: 'flex', flexDirection: 'column', gap: 0.5, minWidth: 0 }}>
+      <Box sx={{ px: 1.5, pt: 1.25, pb: 1.25, flex: 1, display: 'flex', flexDirection: 'column', minWidth: 0 }}>
         <Typography
           level="title-sm"
-          component={RouterLink}
-          to={`/artifacts/${artifact.id}`}
+          {...rowTitleLinkProps(item)}
           data-testid="artifact-library-item-link"
+          noWrap
           sx={{
             color: 'text.primary',
             textDecoration: 'none',
-            display: '-webkit-box',
-            WebkitLineClamp: 2,
-            WebkitBoxOrient: 'vertical',
-            overflow: 'hidden',
-            overflowWrap: 'anywhere',
             '&::after': { content: '""', position: 'absolute', inset: 0 },
             '&:focus-visible': { outline: 'none' },
             '&:focus-visible::after': { outline: '2px solid', outlineColor: 'focusVisible', outlineOffset: '-2px' },
           }}
         >
-          {displayTitle(artifact.title)}
+          {displayTitle(item.title)}
         </Typography>
-        <Box sx={{ mt: 'auto', display: 'flex', alignItems: 'center', gap: 1, minWidth: 0 }}>
-          <Typography level="body-xs" textColor="text.tertiary" noWrap sx={{ flex: 1, minWidth: 0 }}>
+        <Typography
+          level="body-xs"
+          textColor="text.tertiary"
+          noWrap
+          sx={{ mt: 0.25, ...(live ? { fontFamily: 'code' } : {}) }}
+          data-testid={`artifact-library-card-subtitle-${item.id}`}
+        >
+          {live ? (
+            shortLiveUrl(live.url)
+          ) : (
             <Box component="span" sx={aboveCardLink}>
-              <ArtifactSourceLine artifact={artifact} />
+              <RowSourceLine item={item} />
             </Box>
-            {' · '}
-            {formatArtifactDate(artifact.updatedAt)}
-          </Typography>
-          <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5, flex: 'none', ...aboveCardLink }}>
-            <ArtifactTypeChip type={artifact.type} />
-            <ArtifactActionsMenu
-              target={toActionTarget(artifact)}
-              actions={actions}
-              sourceLink={getArtifactSourceLink(artifact)}
-              placement="row"
-              data-testid={`artifact-row-menu-${artifact.id}`}
-            />
-          </Box>
+          )}
+        </Typography>
+        {/* Wraps rather than clipping the access word or the last view on a narrow card. */}
+        <Box sx={{ mt: 1.25, display: 'flex', flexWrap: 'wrap', alignItems: 'center', columnGap: 1, rowGap: 0.5 }}>
+          {live ? (
+            <LiveFooter live={live} updatedAt={item.updatedAt} />
+          ) : (
+            <Typography level="body-xs" textColor="text.tertiary" noWrap>
+              Updated {formatRelativeDate(item.updatedAt)}
+            </Typography>
+          )}
         </Box>
       </Box>
     </Sheet>
   );
 }
 
-/** The grid view: a card per artifact, laid out like the Live Artifacts cards. */
+/** The gallery: a card per artifact or live page with a large preview, in the list's live-first order. */
 export function ArtifactLibraryGrid({
   artifacts,
   actions,
@@ -114,22 +177,24 @@ export function ArtifactLibraryGrid({
 }) {
   return (
     <Box component="ul" sx={gridSx} data-testid="artifact-library-grid">
-      {artifacts.map(artifact => (
-        <ArtifactCard key={artifact.id} artifact={artifact} actions={actions} />
+      {artifacts.map(item => (
+        <ArtifactCard key={`${item.rowKind}:${item.id}`} item={item} actions={actions} />
       ))}
     </Box>
   );
 }
 
+/** Six placeholder cards in the gallery's shape while the first page loads. */
 export function ArtifactLibraryGridSkeleton() {
   return (
     <Box component="ul" sx={gridSx} data-testid="artifact-library-loading">
       {Array.from({ length: 6 }, (_, index) => (
-        <Sheet key={index} component="li" variant="outlined" sx={{ borderRadius: 'md', overflow: 'hidden' }}>
+        <Sheet key={index} component="li" variant="outlined" sx={{ borderRadius: 'lg', overflow: 'hidden' }}>
           <Skeleton variant="rectangular" sx={{ aspectRatio: '16 / 10', width: '100%', height: 'auto' }} />
-          <Box sx={{ p: 1.25 }}>
+          <Box sx={{ px: 1.5, py: 1.25 }}>
             <Skeleton variant="text" level="title-sm" width="70%" />
-            <Skeleton variant="text" level="body-xs" width="45%" />
+            <Skeleton variant="text" level="body-xs" width="55%" />
+            <Skeleton variant="text" level="body-xs" width="85%" sx={{ mt: 1 }} />
           </Box>
         </Sheet>
       ))}

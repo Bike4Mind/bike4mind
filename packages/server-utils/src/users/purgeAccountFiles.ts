@@ -81,12 +81,15 @@ const findLakes = async (filter: Parameters<LakeLookup['find']>[0]): Promise<Mem
   (await DataLakeModel.find(filter).setOptions({ includeDeleted: true })).map(lake => lake.toObject());
 
 /**
- * The ids of the files an organization keeps (`isOrganizationFile`), with the lakes and personal
- * workspaces the whole batch needs read up front instead of up to three queries per file.
+ * The ids of the files an organization or a platform lake keeps (`isOrganizationFile`), with the lakes
+ * and personal workspaces the whole batch needs read up front instead of up to three queries per file.
+ * `creatorLakes` are `userId`'s own lakes as read before an erasure cleared their creator: only the
+ * platform ones count, because the prefix arm anchors on the creator and a cleared one matches nothing.
  */
 export async function findOrganizationFileIds(
   files: readonly IFabFileDocument[],
-  userId: string
+  userId: string,
+  creatorLakes: readonly MemberLake[] = []
 ): Promise<Set<string>> {
   const unowned = files.filter(file => !file.organizationId);
   const rawTags = unowned.flatMap(file => (file.tags ?? []).flatMap(tag => (tag?.name ? [tag.name] : [])));
@@ -99,7 +102,9 @@ export async function findOrganizationFileIds(
   const byTag = new Map<string, MemberLake>();
   for (const lake of tagged) if (lake.datalakeTag && !byTag.has(lake.datalakeTag)) byTag.set(lake.datalakeTag, lake);
   const byCreator = new Map<string, MemberLake[]>();
-  for (const lake of owned) {
+  const seen = new Set(owned.map(lake => lake.id));
+  const prior = creatorLakes.filter(lake => lake.ownerKind === 'platform' && !seen.has(lake.id));
+  for (const lake of [...owned, ...prior]) {
     const creator = String(lake.createdByUserId);
     byCreator.set(creator, [...(byCreator.get(creator) ?? []), lake]);
   }
@@ -122,14 +127,13 @@ export async function findOrganizationFileIds(
   };
 
   const owners = new Map<string, string>();
+  // A platform lake is org-less and its files stay where they are, so membership alone keeps one.
+  const platformFileIds = new Set<string>();
   for (const file of files) {
-    const organizationId =
-      file.organizationId ||
-      fabFilesService.pickOwnerOrganizationId(
-        await dataLakeService.findMemberLakesForFile(file, prefetched),
-        file.sourceLakeId
-      );
+    const lakes = file.organizationId ? [] : await dataLakeService.findMemberLakesForFile(file, prefetched);
+    const organizationId = file.organizationId || fabFilesService.pickOwnerOrganizationId(lakes, file.sourceLakeId);
     if (organizationId) owners.set(file.id, organizationId);
+    if (lakes.some(lake => lake.ownerKind === 'platform')) platformFileIds.add(file.id);
   }
   // An id that is not an ObjectId names no workspace, so it can only be an organization's.
   const workspaceIds = [...new Set(owners.values())].filter(id => mongoose.isObjectIdOrHexString(id));
@@ -142,7 +146,8 @@ export async function findOrganizationFileIds(
           .setOptions({ includeDeleted: true })
           .select('_id');
   const personal = new Set(personalWorkspaces.map(workspace => String(workspace._id)));
-  return new Set([...owners].filter(([, organizationId]) => !personal.has(organizationId)).map(([id]) => id));
+  const kept = [...owners].filter(([, organizationId]) => !personal.has(organizationId)).map(([id]) => id);
+  return new Set([...kept, ...platformFileIds]);
 }
 
 async function purgeFile(

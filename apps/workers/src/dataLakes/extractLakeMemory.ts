@@ -104,7 +104,8 @@ export async function extractLakeMemoryForBatch(
   try {
     const lake = await dataLakeRepository.findById(initial.id);
     if (!lake?.createdByUserId || !lake.datalakeTag) return empty;
-    const ownerUserId = lake.createdByUserId;
+    const ownerUserId = dataLakeService.lakeMemoryOwnerId(lake);
+    const platformLake = dataLakeService.isPlatformLake(lake);
     const datalakeTag = lake.datalakeTag;
     const scopeKey = lakeMemoryScopeKey(lake);
     const sameScope = lake.lakeMemoryCoverageScopeKey === scopeKey;
@@ -203,13 +204,16 @@ export async function extractLakeMemoryForBatch(
         const owner = (await userRepository.findById(ownerUserId)) as IUserDocument | null;
         if (!owner) throw new Error('Lake memory owner is missing');
         const apiKeyTable = await apiKeyService.getEffectiveLLMApiKeys(
-          ownerUserId,
+          platformLake ? null : ownerUserId,
           { db: { apiKeys: apiKeyRepository, adminSettings: adminSettingsRepository }, getSettingsByNames },
           { logger }
         );
         return {
           apiKeyTable,
-          meter: createCompletionMeter(owner, logger, 'data lake memory extraction', { systemModel: true }),
+          meter: createCompletionMeter(owner, logger, 'data lake memory extraction', {
+            systemModel: true,
+            ...(platformLake ? { recordOnly: { dataLakeId: lake.id } } : {}),
+          }),
           embed: createMementoEmbedder(apiKeyTable, logger),
           extractor: new LakeMemoryExtractionService(logger),
         };
@@ -413,7 +417,7 @@ export async function extractLakeMemoryForBatch(
           await lakeMemorySourceCoverageRepository.fail(lake.id, doc.fabFileId, token);
         }
         logger.warn('[lakeMemory] source remains uncovered', { dataLakeId: lake.id, fabFileId: doc.fabFileId });
-        if (isTerminalCreditRefusal(error) || isAiAccessRefusal(error)) {
+        if (isTerminalCreditRefusal(error) || (!platformLake && isAiAccessRefusal(error))) {
           logger.warn('[lakeMemory] lake owner is refused');
           stopped = true;
           break;

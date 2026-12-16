@@ -766,7 +766,14 @@ describe('DataLakeRepository.findIdsCreatedBy', () => {
     );
     await dataLakeRepository.create(baseLake({ slug: 'bobs', createdByUserId: 'bob' }));
 
-    expect((await dataLakeRepository.findIdsCreatedBy('alice')).sort()).toEqual([active.id, archived.id].sort());
+    const platform = await dataLakeRepository.create(
+      baseLake({ slug: 'platform', createdByUserId: 'alice', ownerKind: 'platform' })
+    );
+
+    const found = await dataLakeRepository.findIdsCreatedBy('alice');
+    expect(found.map(l => l.id).sort()).toEqual([active.id, archived.id, platform.id].sort());
+    expect(found.find(l => l.id === platform.id)?.ownerKind).toBe('platform');
+    expect(found.find(l => l.id === active.id)?.ownerKind).toBeUndefined();
     expect(await dataLakeRepository.findIdsCreatedBy('nobody')).toEqual([]);
   });
 
@@ -776,8 +783,8 @@ describe('DataLakeRepository.findIdsCreatedBy', () => {
     const lake = await dataLakeRepository.create(baseLake({ slug: 'mine', createdByUserId: 'alice' }));
     const ids = await dataLakeRepository.findIdsCreatedBy('alice');
 
-    expect(ids).toEqual([lake.id]);
-    expect(typeof ids[0]).toBe('string');
+    expect(ids).toEqual([{ id: lake.id }]);
+    expect(typeof ids[0].id).toBe('string');
   });
 
   it('never treats a blank caller id as a creator', async () => {

@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { DATA_HOLDER_REGISTRY } from './registry/index';
-import { assertErasableWithoutAccount } from './subjectErasureExecutor';
+import { PLATFORM_LAKES_SYSTEM_USER_ID } from '@bike4mind/common';
+import { assertErasableWithoutAccount, SubjectErasureExecutor } from './subjectErasureExecutor';
 import type { DataHolderRegistry } from './types';
 
 vi.mock('sst', () => ({ Resource: new Proxy({}, { get: () => ({ value: 'test', name: 'test' }) }) }));
@@ -34,5 +35,18 @@ describe('assertErasableWithoutAccount', () => {
       },
     };
     expect(() => assertErasableWithoutAccount(accountless, registry)).not.toThrow();
+  });
+});
+
+describe('SubjectErasureExecutor platform principal guard', () => {
+  it('refuses to erase the platform lakes system user before touching anything', async () => {
+    const assertLease = vi.fn();
+    const executor = new SubjectErasureExecutor(
+      { userId: PLATFORM_LAKES_SYSTEM_USER_ID, emails: [] },
+      assertLease,
+      DATA_HOLDER_REGISTRY
+    );
+    await expect(executor.run()).rejects.toThrow('cannot be erased');
+    expect(assertLease).not.toHaveBeenCalled();
   });
 });

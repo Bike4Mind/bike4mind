@@ -1,9 +1,10 @@
 import { lakeConnectionOwnerForLake, type LakeConnectionOwner } from '@bike4mind/common';
+import { isPlatformLake } from '@bike4mind/services/dataLakeService/assertLakeAccess';
 import { verifyOrgPermission, verifyOrgAdminRead } from '../utils/orgAccess';
 import { BadRequestError, NotFoundError } from '../utils/errors';
 
 type LakeConnectorAccessUser = { id: string; isAdmin: boolean };
-type LakeConnectorAccessLake = { organizationId?: string | null; createdByUserId: string };
+type LakeConnectorAccessLake = { organizationId?: string | null; createdByUserId: string; ownerKind?: 'platform' };
 
 /** Only a personal lake's creator passes - a 404 for anyone else, like an org refusal. */
 function assertPersonalLakeCreator(owner: { userId: string }, user: LakeConnectorAccessUser) {
@@ -29,6 +30,10 @@ export async function authorizeLakeConnectorAccess(
   user: LakeConnectorAccessUser,
   lake: LakeConnectorAccessLake
 ): Promise<LakeConnectionOwner> {
+  // Platform lakes are fed by research and admin uploads only; no one, an admin included, connects one.
+  if (isPlatformLake({ ownerKind: lake.ownerKind })) {
+    throw new NotFoundError('Data lake not found');
+  }
   const owner = lakeConnectionOwnerForLake(lake);
   if (owner.kind === 'organization') {
     await verifyOrgPermission(user, owner.organizationId, 'manageContent');

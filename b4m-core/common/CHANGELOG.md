@@ -1,5 +1,11 @@
 # @bike4mind/common
 
+## 35.8.1
+
+### Patch Changes
+
+- [#10424](https://github.com/Bike4Mind/bike4mind/pull/10424) [`a84a287`](https://github.com/Bike4Mind/bike4mind/commit/a84a28734b15c1f820f1fcc930bcaa5de049d801) Thanks [@cleffrem-dev](https://github.com/cleffrem-dev)! - drop static workspace rows from the view registry
+
 ## 35.8.0
 
 ### Minor Changes

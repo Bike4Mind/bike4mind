@@ -31,6 +31,11 @@ describe('lakeDigestLinkRateLimit', () => {
     expect(lakeDigestLinkRateLimitSubject(req(token))).toBe('1.2.3.4:u1');
   });
 
+  it('reads the token from the query when the body has none', () => {
+    const token = signLakeDigestUnsubscribeToken({ userId: 'u1', lakeId: 'all' });
+    expect(lakeDigestLinkRateLimitSubject({ body: '', query: { token } } as unknown as Request)).toBe('1.2.3.4:u1');
+  });
+
   it('keys on IP alone when the token does not verify or is absent', () => {
     expect(lakeDigestLinkRateLimitSubject(req('bad.token'))).toBe('1.2.3.4');
     expect(lakeDigestLinkRateLimitSubject({ body: undefined } as unknown as Request)).toBe('1.2.3.4');

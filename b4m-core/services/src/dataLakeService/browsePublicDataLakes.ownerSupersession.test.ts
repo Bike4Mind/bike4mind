@@ -29,7 +29,10 @@ const publicLake = (overrides: Partial<IDataLakeDocument> = {}): IDataLakeDocume
 const adapters = (ownerOfAtlas: string) => {
   const findPublicLakes = vi.fn().mockResolvedValue({ lakes: [publicLake()], total: 1 });
   const db = {
-    dataLakes: { findPublicLakes, findIdsCreatedBy: vi.fn().mockResolvedValue(['atlas']) },
+    dataLakes: {
+      findPublicLakes,
+      findIdsCreatedBy: vi.fn().mockResolvedValue([{ id: 'atlas', ownerKind: undefined }]),
+    },
     users: { findByIds: vi.fn().mockResolvedValue([]) },
     dataLakeAccessGrants: {
       listByPrincipal: vi.fn().mockResolvedValue([]),

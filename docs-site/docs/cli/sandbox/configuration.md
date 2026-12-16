@@ -1,25 +1,48 @@
 ---
 title: Sandbox Configuration
-description: Configure filesystem isolation, network filtering, and platform settings
+description: Configure the CLI sandbox's filesystem rules, network filtering, excluded commands and container socket access.
 sidebar_position: 3
+last_reviewed: 2026-12-16
 tags: [configuration, reference, sandbox]
 ---
 
 # Sandbox Configuration
 
-The sandbox is configured through JSON config files with a 3-layer merge system. This page documents the full config schema and provides practical examples.
+The sandbox reads its settings from the `sandbox` key of the CLI's JSON config files. This page lists every key and how the config layers combine.
 
-## Config File Locations
+## Config file locations
 
-| Scope | Path | Shared? | Use Case |
-|-------|------|---------|----------|
-| Global | `~/.bike4mind/config.json` | Per-user | Personal defaults |
-| Project | `.bike4mind/config.json` | Git-committed | Team-wide settings |
-| Local | `.bike4mind/local.json` | Gitignored | Personal overrides |
+| Layer | Path | Notes |
+|-------|------|-------|
+| Global | `~/.bike4mind/config.json` | Your own defaults. The `/sandbox` commands that change a setting save here: the saved block holds the settings in effect for the session, including values a project or local layer applied. |
+| Project | `.bike4mind/config.json` at the project root | Read only when you trust the project. |
+| Local | `.bike4mind/local.json` at the project root | Read only when you trust the project. Meant to stay out of version control. |
 
-**Merge order:** Global → Project → Local. Later files override earlier ones via deep merge. Arrays are **replaced**, not concatenated — if the local config defines `allowedDomains`, it fully replaces the project config's list.
+The project root is the nearest parent directory that contains `.git`, or the current directory when there is none.
 
-## Full Schema
+Set `B4M_NO_PROJECT_CONFIG=1` to skip the project and local layers and use only your global config.
+
+### How the layers combine
+
+The project and local layers can only make the sandbox stricter than your global config. The project layer applies first, then the local layer applies to the result. A value that would loosen it is ignored, and the CLI logs "Ignoring repo sandbox override that would loosen posture".
+
+| Key | What a project or local layer can do |
+|-----|--------------------------------------|
+| `enabled` | Turn the sandbox on, not off |
+| `mode` | Raise it to `permissions`; never select `auto-allow` or lower the mode. A layer that sets `mode` without `enabled: true` does not turn on a disabled sandbox. When your global sandbox is disabled, a layer that enables it without a mode gets `permissions` |
+| `filesystem.deniedPaths` | Add paths (the lists are combined) |
+| `filesystem.allowedReadPaths` | Keep only entries that are also in the list so far (for the local layer, the list after the project layer applied) |
+| `filesystem.writeOnlyToWorkingDir` | Set it to `true`, not `false` |
+| `network.enabled` | Turn filtering on, not off |
+| `network.allowedDomains` | Keep only domains that are also in the list so far (for the local layer, the list after the project layer applied) |
+| `excludedCommands` | Keep only commands that are also in the list so far (for the local layer, the list after the project layer applied) |
+| `allowUnsandboxedCommands` | Set it to `false`, not `true` |
+| `allowContainerSockets` | Set it to `false`, not `true` |
+| `platform` | Ignored |
+
+In the global config, `enabled` and `mode` must agree: `enabled: true` needs `auto-allow` or `permissions`, and `mode: "disabled"` needs `enabled: false`.
+
+## Full schema with defaults
 
 ```json
 {
@@ -82,176 +105,153 @@ The sandbox is configured through JSON config files with a 3-layer merge system.
 }
 ```
 
-## Filesystem Configuration
+## Filesystem configuration
 
 ### `writeOnlyToWorkingDir`
 
-**Type:** `boolean` | **Default:** `true`
+**Type:** `boolean` | **Default:** `true` | **Platform:** macOS only
 
-When `true`, the sandbox restricts file writes to:
-- Your current working directory (and subdirectories)
-- `/tmp` and system temp directories
+When `true`, the Seatbelt profile allows writes only to:
 
-All other write paths are denied at the OS level. The working directory's `.git` metadata and `.bike4mind` configuration remain read-only even when `writeOnlyToWorkingDir` is `false`. Run Git operations that update metadata, such as staging and committing, as trusted operations outside the sandbox.
+- the working directory and its subdirectories
+- `/tmp`, `/private/tmp` and your temp directory (`$TMPDIR`)
+- `/dev/null`, `/dev/zero`, `/dev/dtracehelper` and `/dev/fd`
+
+When `false`, writes are allowed everywhere except the denied paths, the protected Git and `.bike4mind` metadata, and, while `allowContainerSockets` is `false`, the container socket locations listed under [`allowContainerSockets`](#allowcontainersockets).
+
+On Linux this key has no effect: writes are always limited to the working directory and the sandbox's own `/tmp` and `/dev`, which are discarded after the command.
+
+On both platforms, `.git` and `.bike4mind` in the working directory and at the repository root stay read-only, as do the Git metadata directories a linked worktree points to.
 
 ### `allowedReadPaths`
 
 **Type:** `string[]` | **Default:** `["$HOME/.gitconfig", "$HOME/.node_modules"]`
 
-Paths the sandbox allows reading. Explicit `deniedPaths` entries take precedence over `allowedReadPaths`, including when an allowed path is nested inside a denied directory.
+- **Linux:** an entry outside your home directory is mounted read-only into the sandbox. Your home directory is always mounted read-only, so entries inside it change nothing.
+- **macOS:** the profile already allows reads everywhere except the denied paths, so this list does not widen access.
+
+An entry that is inside a denied path, or is a denied path, is dropped. Configuring this key replaces the default list, so include every entry you want to keep.
 
 Supports [path variable expansion](#path-variable-expansion).
 
 ### `deniedPaths`
 
-**Type:** `string[]` | **Default:** See the `deniedPaths` list in the [full schema](#full-schema).
+**Type:** `string[]` | **Default:** see the `deniedPaths` list in the [full schema](#full-schema-with-defaults)
 
-Paths blocked for both read and write access. These are enforced at the OS level — even if a command tries to read `~/.ssh/id_rsa`, the sandbox runtime will deny it.
+Paths blocked for reading and writing. The built-in defaults are always enforced: entries you configure are added to them, and removing a default from your config does not remove it. Symlinks are followed, so a denied path is also blocked at its real location.
+
+- **macOS:** reads and writes are rejected.
+- **Linux:** a denied directory is replaced by an empty mount and a denied file by an empty read-only file, so commands see missing or empty content rather than a permission error. A denied path that does not exist when the command starts is skipped.
 
 Supports [path variable expansion](#path-variable-expansion).
 
-:::tip
-On macOS (Seatbelt), access to denied paths is rejected. On Linux (Bubblewrap), denied directories are hidden behind empty `tmpfs` mounts and denied files are replaced by read-only empty files. Linux commands may report missing files or empty content rather than a permission error.
-:::
-
-## Network Configuration
+## Network configuration
 
 ### `enabled`
 
 **Type:** `boolean` | **Default:** `false`
 
-Must be `true` for the network proxy to start. When disabled, sandboxed commands have no network access.
+When `true`, the CLI starts a filtering proxy on `127.0.0.1` with an automatically assigned port when the sandbox is enabled. If the proxy fails to start, network access stays off. `/sandbox:network on|off` changes this key at runtime.
 
-When enabled, the only connection a sandboxed command can open is to the proxy, which it finds through the `HTTP_PROXY`, `HTTPS_PROXY` and `ALL_PROXY` environment variables. Direct connections to other hosts, and to other loopback ports on your machine, are blocked, and hostnames resolve only through the proxy. A tool that ignores the proxy variables fails to connect rather than bypassing the allowlist.
+With network off, IP network access is denied for sandboxed commands, including connections to services on your machine's loopback. On Linux the command can still use loopback inside its own network namespace.
 
-- **macOS:** the Seatbelt profile allows outbound loopback traffic to the proxy port only. Seatbelt cannot tell a host service from a server the sandboxed command started itself, so this also blocks connecting to a local server the command runs, such as a test suite that starts an HTTP server on an ephemeral port, or a dev server checked with `curl`. On Linux those connections work, because loopback inside the sandbox's own network namespace is available.
-- **Linux:** the command runs in its own network namespace with no route to the host network. The proxy is exposed to it through a unix socket, and `socat` inside the sandbox relays the proxy port on the sandbox's loopback to that socket. `socat` must be installed; without it, sandboxed commands fail with an error instead of running with network access.
+With network on, the CLI passes the proxy to commands through `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY` (and lowercase forms), sets `NO_PROXY` to `localhost,127.0.0.1,::1`, and sets `NODE_USE_ENV_PROXY=1`. The only IP connection a command can open is to the proxy, so a tool that ignores the proxy variables fails to connect.
 
-Node's built-in `fetch` honors the proxy only on recent Node releases (24.3 and newer are known to work); on older versions it connects directly and fails inside the sandbox.
+- **macOS:** the profile allows outbound loopback connections only to the proxy port. This also blocks a command from connecting to a server it started itself on another loopback port, such as a test server. The DNS resolver socket is always denied, so host names resolve only through the proxy.
+- **Linux:** the command runs in its own network namespace with only loopback. The proxy is mounted into it as a unix socket, and `socat` inside the sandbox relays the proxy port on the sandbox's loopback to that socket. `socat` must be installed; without it, sandboxed commands fail with "Sandbox network on Linux requires socat; install it or turn sandbox network off". Connections to a server the command starts on loopback inside the sandbox work.
+
+Node.js documents `NODE_USE_ENV_PROXY` as added in v24.0.0 and v22.21.0 ([Node.js CLI docs](https://nodejs.org/api/cli.html#node_use_env_proxy1)).
 
 ### `allowedDomains`
 
-**Type:** `string[]` | **Default:** (see full schema above)
+**Type:** `string[]` | **Default:** see the [full schema](#full-schema-with-defaults)
 
-Domains that the proxy allows connections to. Two matching modes:
+Domains the proxy forwards to. It handles `CONNECT` requests (HTTPS) and plain HTTP requests, and answers a blocked request with `403`.
 
-- **Exact match:** `github.com` — matches only `github.com`
-- **Wildcard:** `*.github.com` — matches `api.github.com`, `raw.github.com`, etc. but **not** the bare `github.com`
+- **Exact match:** `github.com` matches only `github.com`.
+- **Wildcard:** `*.github.com` matches `api.github.com`, but not `github.com` itself.
+- Matching ignores case, a port and a trailing dot.
 
-**Matching rules:**
-- Case-insensitive (`GitHub.com` matches `github.com`)
-- Port-stripped (`github.com:443` matches `github.com`)
-- Trailing dots are normalized
+Configuring this key replaces the default list. `/sandbox:trust-domain` adds to it.
 
-**Default allowlist** covers common package registries and code hosting:
-- **npm:** `registry.npmjs.org`, `*.npmjs.org`
-- **PyPI:** `pypi.org`, `*.pypi.org`, `files.pythonhosted.org`
-- **Cargo:** `crates.io`, `*.crates.io`
-- **RubyGems:** `rubygems.org`
-- **GitHub:** `github.com`, `*.github.com`, `*.githubusercontent.com`
-- **GitLab:** `gitlab.com`, `*.gitlab.com`
-- **Bitbucket:** `bitbucket.org`, `*.bitbucket.org`
-- **CDN:** `*.cloudflare.com`
-
-## Excluded Commands
+## Excluded commands
 
 ### `excludedCommands`
 
 **Type:** `string[]` | **Default:** `["docker", "watchman", "podman"]`
 
-Commands that bypass sandbox wrapping. These commands are incompatible with Seatbelt/Bubblewrap because they manage their own namespaces or filesystem mounts.
-
-The sandbox extracts the base command name — `docker compose up` checks against `docker`, and `/usr/bin/docker` checks against `docker`.
+Commands that run outside the sandbox. The CLI compares the first word of the command, after any leading `NAME=value` assignments and with any directory path removed, against this list exactly. `docker compose up` and `/usr/bin/docker ps` both match `docker`.
 
 ### `allowUnsandboxedCommands`
 
 **Type:** `boolean` | **Default:** `true`
 
-Controls what happens when an excluded command is executed:
-
-- **`true`** — Excluded commands run unsandboxed (with normal permission prompts)
-- **`false`** — Excluded commands are **blocked entirely** and recorded as violations
-
-Set to `false` for maximum security when you want to prevent any unsandboxed execution.
+- **`true`:** excluded commands run unsandboxed with the normal permission prompt. When the sandbox denies a command that is not running in the background, the CLI asks before retrying it outside the sandbox.
+- **`false`:** excluded commands are blocked and recorded as violations, and the retry outside the sandbox is not offered.
 
 ### `allowContainerSockets`
 
 **Type:** `boolean` | **Default:** `false`
 
-Sandboxed commands cannot connect to container engine API sockets. The blocked locations are:
+With `false`, sandboxed commands cannot connect to container engine API sockets at these locations:
 
-- `/var/run/docker.sock` and `/run/docker.sock` (plus whatever file they link to)
+- `/var/run/docker.sock` and `/run/docker.sock`
 - `/run/podman` and `$TMPDIR/podman`
-- `~/.docker` (including Docker Desktop's `~/.docker/run` and `~/.docker/desktop`) and `~/Library/Containers/com.docker.docker/Data`
+- `~/.docker` and `~/Library/Containers/com.docker.docker/Data`
 - `~/.colima`, `~/.lima`, `~/.rd`, `~/.orbstack` and `~/.local/share/containers`
 - `$XDG_CONFIG_HOME/colima` (default `~/.config/colima`), `$COLIMA_HOME` and `$LIMA_HOME`
 - `docker.sock` and `podman` under `$XDG_RUNTIME_DIR`
 - the `unix://` socket named by `$DOCKER_HOST` or `$CONTAINER_HOST`
 
-On macOS the Seatbelt profile denies connecting to them; on Linux Bubblewrap hides the ones that exist behind an empty mount. An engine that listens on a loopback TCP port is not reachable either, since sandboxed commands can connect only to the network proxy.
+- **macOS:** the profile denies connecting to these sockets, also at the target of a symlink. It also denies writes inside the listed locations and to each of their parent directory entries, so a socket cannot be renamed out from under the rule. These write denies apply even with `writeOnlyToWorkingDir: false`.
+- **Linux:** the sandbox never mounts `/run` or `/var/run`. Of the other locations, a directory that exists is hidden behind an empty mount and a file that exists, such as a socket, is replaced by `/dev/null`. A location that contains the working directory is not hidden.
 
-On macOS the profile also denies writes inside the listed directories, even with `writeOnlyToWorkingDir: false`, so sandboxed tools cannot write `~/.docker/config.json` or Podman and buildah storage under `~/.local/share/containers`. It also denies renaming, chmod-ing or changing the timestamps of each parent directory of a listed path (such as `$HOME` or `$TMPDIR`), which stops a socket from being moved out from under the deny. Creating and deleting files inside those parent directories still works.
+A repo layer can set this to `false` but never `true`. The `docker` and `podman` commands themselves are in `excludedCommands`, so they run outside the sandbox and are not affected.
 
-Set to `true` only if a sandboxed tool genuinely needs to talk to the container engine directly. A repo config can turn this off but never on. The `docker` and `podman` commands themselves are in `excludedCommands` and are not affected.
+## Platform configuration
 
-## Platform Configuration
+The CLI picks the runtime from the operating system at startup: Seatbelt on macOS, Bubblewrap on Linux.
 
-### `platform.macos`
+- `platform.macos.runtime` accepts only `"seatbelt"`, and `platform.linux.runtime` only `"bubblewrap"`.
+- `platform.macos.profileTemplate` defaults to `"default"`. The runtime does not read it; the profile is generated from the settings above.
+- `platform.linux.seccompProfile` is optional, has no default and applies only on Linux. When set, the CLI passes its value to Bubblewrap's `--seccomp` option when it wraps a command. A project or local layer cannot set `platform`.
 
-- `runtime`: `"seatbelt"` — Uses macOS `sandbox-exec` with generated Seatbelt profiles
-- `profileTemplate`: `"default"` — Profile template to use
+On Windows and other platforms there is no runtime, so `platform` has no effect. If the sandbox is enabled but the runtime binary is not on your `PATH`, the CLI prints a warning at startup.
 
-### `platform.linux`
+## Path variable expansion
 
-- `runtime`: `"bubblewrap"` - Uses `bwrap` with namespace isolation; network filtering also needs `socat`
+These are expanded in `allowedReadPaths` and `deniedPaths`:
 
-Platform config is rarely changed. The sandbox auto-detects your platform and uses the appropriate runtime.
+| Variable | Expands to |
+|----------|-----------|
+| `$HOME` | Your home directory |
+| `$USER` | Your user name |
+| `~/` | Your home directory followed by `/` |
 
-## Path Variable Expansion
+## Example configurations
 
-The following variables are expanded in `allowedReadPaths` and `deniedPaths`:
+### Global: sandbox on, network off
 
-| Variable | Expands to | Example |
-|----------|-----------|---------|
-| `$HOME` | User home directory | `/Users/alice` |
-| `$USER` | Username | `alice` |
-| `~/` | User home directory (prefix only) | `/Users/alice/` |
-
-## Example Configurations
-
-These examples inherit the default read allowlist and denied paths. If you configure `allowedReadPaths`, include every entry you want to retain: the array replaces the defaults. Configured `deniedPaths` extend the built-in denies, which remain enforced.
-
-### Development (Recommended)
-
-Sandbox enabled, network filtering off. Good for everyday development where you want filesystem protection without network restrictions.
+In `~/.bike4mind/config.json`:
 
 ```json
 {
   "sandbox": {
     "enabled": true,
-    "mode": "auto-allow",
-    "filesystem": {
-      "writeOnlyToWorkingDir": true
-    },
-    "network": {
-      "enabled": false
-    }
+    "mode": "auto-allow"
   }
 }
 ```
 
-### Strict Security
+### Global: strict
 
-Full sandbox with network filtering. Permissions mode requires approval for each command. Excluded commands are blocked entirely.
+Sandboxed commands go through the normal permission prompt, network goes through a short allowlist, and excluded commands are blocked:
 
 ```json
 {
   "sandbox": {
     "enabled": true,
     "mode": "permissions",
-    "filesystem": {
-      "writeOnlyToWorkingDir": true
-    },
     "network": {
       "enabled": true,
       "allowedDomains": [
@@ -260,59 +260,36 @@ Full sandbox with network filtering. Permissions mode requires approval for each
         "*.github.com"
       ]
     },
-    "excludedCommands": ["docker", "watchman", "podman"],
     "allowUnsandboxedCommands": false
   }
 }
 ```
 
-### Team Project Config
+### Project: require the sandbox for everyone
 
-Shared `.bike4mind/config.json` committed to the repo. Sets baseline sandbox settings that all team members inherit.
+In `.bike4mind/config.json`, committed to the repository. For anyone who trusts the project, this turns the sandbox on (in `permissions` mode when their global config has it disabled) with network filtering, using only the domains on this list that are also on their global allowlist:
 
 ```json
 {
   "sandbox": {
     "enabled": true,
-    "mode": "auto-allow",
-    "filesystem": {
-      "writeOnlyToWorkingDir": true
-    },
     "network": {
       "enabled": true,
       "allowedDomains": [
         "registry.npmjs.org",
         "*.npmjs.org",
         "github.com",
-        "*.github.com",
-        "api.internal-service.company.com"
+        "*.github.com"
       ]
     }
   }
 }
 ```
 
-Individual developers can override in `.bike4mind/local.json` (gitignored):
+A project or local layer cannot add a domain that is not in your global list. To allow an extra domain, add it to your global config or run `/sandbox:trust-domain`.
 
-```json
-{
-  "sandbox": {
-    "network": {
-      "allowedDomains": [
-        "registry.npmjs.org",
-        "*.npmjs.org",
-        "github.com",
-        "*.github.com",
-        "api.internal-service.company.com",
-        "*.openai.com"
-      ]
-    }
-  }
-}
-```
+## Next steps
 
-## See Also
-
-- [Sandbox Overview](./index.md) — What the sandbox does and how it works
-- [Commands Reference](./commands.md) — All sandbox slash commands
-- [Troubleshooting](./troubleshooting.md) — Common issues and solutions
+- [Sandbox overview](./index.md) - what the sandbox restricts on each platform
+- [Commands](./commands.md) - the sandbox slash commands
+- [Troubleshooting](./troubleshooting.md) - common issues and solutions

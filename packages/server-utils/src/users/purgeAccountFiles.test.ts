@@ -520,6 +520,74 @@ describe('findOrganizationFileIds', () => {
     expect(h.lakeFindOne).toHaveBeenCalledExactlyOnceWith({ datalakeTag: 'datalake:derived' });
   });
 
+  describe('platform lakes', () => {
+    const platform = (fields: Record<string, unknown>) => ({ ...fields, ownerKind: 'platform' });
+
+    it('keeps a file in a platform lake by its meta tag, a lake with no organization', async () => {
+      h.lakeFind.mockResolvedValue([lake(platform({ id: 'p1', datalakeTag: 'datalake:kb', createdByUserId: 'c1' }))]);
+
+      const ids = await findOrganizationFileIds(
+        asFiles([
+          { id: 'member', userId: 'u1', tags: [{ name: 'datalake:kb' }] },
+          { id: 'other', userId: 'u1', tags: [{ name: 'datalake:elsewhere' }] },
+        ]),
+        'u1'
+      );
+
+      expect([...ids]).toEqual(['member']);
+    });
+
+    it('keeps a creator prefix member whose lake the creator made', async () => {
+      h.lakeFind.mockResolvedValue([lake(platform({ id: 'p1', createdByUserId: 'c1', fileTagPrefix: 'kb:' }))]);
+
+      const ids = await findOrganizationFileIds(
+        asFiles([{ id: 'prefixed', userId: 'c1', tags: [{ name: 'kb:topic' }] }]),
+        'c1'
+      );
+
+      expect([...ids]).toEqual(['prefixed']);
+    });
+
+    it('keeps a prefix member after erasure cleared the creator, from the lakes read before it', async () => {
+      h.lakeFind.mockResolvedValue([]);
+      h.findLakes.mockImplementation(
+        async (file: { userId: string }, lakes: { find: (f: unknown) => Promise<unknown[]> }) =>
+          lakes.find({ createdByUserId: file.userId })
+      );
+      const before = [platform({ id: 'p1', createdByUserId: 'c1' }), { id: 'o1', createdByUserId: 'c1' }];
+
+      const withLakes = await findOrganizationFileIds(
+        asFiles([{ id: 'prefixed', userId: 'c1', tags: [{ name: 'kb:topic' }] }]),
+        'c1',
+        before as never
+      );
+      h.pickOwner.mockReset();
+      const without = await findOrganizationFileIds(
+        asFiles([{ id: 'prefixed', userId: 'c1', tags: [{ name: 'kb:topic' }] }]),
+        'c1'
+      );
+
+      expect([...withLakes]).toEqual(['prefixed']);
+      expect(without.size).toBe(0);
+    });
+
+    it('does not keep a file for a prior lake that is not a platform lake', async () => {
+      h.lakeFind.mockResolvedValue([]);
+      h.findLakes.mockImplementation(
+        async (file: { userId: string }, lakes: { find: (f: unknown) => Promise<unknown[]> }) =>
+          lakes.find({ createdByUserId: file.userId })
+      );
+
+      const ids = await findOrganizationFileIds(
+        asFiles([{ id: 'prefixed', userId: 'c1', tags: [{ name: 'kb:topic' }] }]),
+        'c1',
+        [{ id: 'p1', createdByUserId: 'c1' }] as never
+      );
+
+      expect(ids.size).toBe(0);
+    });
+  });
+
   it('queries nothing when no file has an owning organization', async () => {
     const ids = await findOrganizationFileIds(asFiles([{ id: 'f', userId: 'u1' }]), 'u1');
 

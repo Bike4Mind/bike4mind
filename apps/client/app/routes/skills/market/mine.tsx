@@ -53,7 +53,8 @@ const VersionRow: FC<{ version: MyListing['versions'][number]; listing: MyListin
   const { currentUser } = useUser();
   const canRescan =
     (version.submittedByUserId ?? listing.authorUserId) === currentUser?.id || listing.authorUserId === currentUser?.id;
-  const outcome = versionOutcome(version, listing.visibility, listing.authorUserId);
+  const listingOpen = listing.status !== 'withdrawn' && listing.status !== 'delisted';
+  const outcome = versionOutcome(version, listing.visibility, listing.authorUserId, listingOpen);
   return (
     <Accordion>
       <AccordionSummary>
@@ -89,6 +90,7 @@ const VersionRow: FC<{ version: MyListing['versions'][number]; listing: MyListin
           version={version}
           visibility={listing.visibility}
           authorUserId={listing.authorUserId}
+          listingOpen={listingOpen}
           rescanning={rescan.isPending}
           onRescan={
             canRescan
@@ -170,7 +172,7 @@ const ListingRow: FC<{ listing: MyListing; maintained?: boolean }> = ({ listing,
               {status.label}
             </Chip>
             <VisibilityChip visibility={listing.visibility} spaceId={listing.spaceId} />
-            {listing.currentVersion ? (
+            {open && listing.currentVersion ? (
               <Chip size="sm" variant="outlined">
                 live: v{listing.currentVersion}
               </Chip>

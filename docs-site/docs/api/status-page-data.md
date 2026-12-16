@@ -2,9 +2,12 @@
 title: Status page data format
 description: The public JSON files behind the Bike4Mind status page, their fields, how to tell fresh data from stale data, and how to read them from a script or monitor.
 sidebar_position: 11
+last_reviewed: 2026-12-16
 ---
 
 # Status page data format
+
+These files are not part of the Bike4Mind API. They are not in the [API reference](https://app.bike4mind.com/api/v1/docs), they need no API key, and the API's [shared conventions](./reference.md) do not apply to them.
 
 The status page is rendered from a small set of public, read-only JSON files. You can read the same files from a script, a monitor or a dashboard. Files are served from `/api/status/<file>` on the app. The examples use `https://app.example.com` as the base URL; use your deployment's base URL.
 
@@ -16,10 +19,10 @@ Every JSON file except `status.json` carries `schemaVersion`, currently `1`. Par
 | ----------------------- | -------------------------------------------------------------------------------- |
 | `summary.json`          | Overall state, every component, active incidents and upcoming maintenance.       |
 | `status.json`           | A short indicator document for tools that only need one overall value.           |
-| `incidents.json`        | The incident index: open incidents and any that ended inside the last 90 days.   |
+| `incidents.json`        | The incident index: open entries and any that ended inside the last 90 days.     |
 | `incident-<id>.json`   | One incident with every update and its postmortem.                               |
-| `archive-<year>.json`   | Incidents that ended in an earlier year, as index rows.                          |
-| `uptime.json`           | Per-day state and uptime for each component over the last 90 days.               |
+| `archive-<year>.json`   | Incidents and maintenance that started in that year, as index rows.              |
+| `uptime.json`           | Per-day state and uptime for each probed component over the last 90 days.        |
 | `feed.atom`, `feed.rss` | Atom and RSS feeds of incident updates, see [Feeds](#feeds).                     |
 
 The files are public and need no sign-in. They accept `GET` and `HEAD` only; any other method answers `405`. Responses carry an `ETag`, so send `If-None-Match` to get a `304` when nothing changed.
@@ -118,7 +121,7 @@ When the overall state is unknown, `indicator` is `minor` and `description` is `
 | `overall`               | object             | `state`, and `notice`, which is `offline` or `null`.                                    |
 | `groups`                | array              | `slug`, `name` and `order` for each component group.                                    |
 | `components`            | array              | Every component, see below.                                                             |
-| `activeIncidents`       | array              | Open incidents, with their latest updates.                                            |
+| `activeIncidents`       | array              | Open incidents and maintenance in progress, with their latest updates.                |
 | `upcomingMaintenance`   | array              | Scheduled maintenance that starts within the next 7 days.                               |
 | `moreActiveIncidents`   | integer            | How many open incidents are not listed in `activeIncidents`.                            |
 
@@ -133,7 +136,7 @@ When the overall state is unknown, `indicator` is `minor` and `description` is `
 | `state`               | string           | The state shown on the page.                                                             |
 | `baseState`           | string           | The state before incidents and maintenance are applied.                                  |
 | `monitoring`          | string           | `probed`, `manual` or `vendor`.                                                          |
-| `autoDetected`        | boolean          | The state came from health checks.                                                       |
+| `autoDetected`        | boolean          | `true` for a probed component whose partial or major outage came straight from health checks, with no incident changing it. |
 | `externallyMonitored` | boolean          | An outside check also watches this component.                                            |
 | `maintenance`         | object or `null` | `incidentId` and `endsAt` while the component is in maintenance.                         |
 | `vendor`              | object or `null` | For a component that depends on a third-party service: its `statusPageUrl` and the last `upstream` reading (`indicator` and `checkedAt`). |
@@ -151,7 +154,7 @@ Measure the age of the health observations using your own clock and `probesAsOf`
 
 For example, a summary built now with `probesAsOf` one hour ago is hard-stale when `hardStaleAfterSeconds` is `900`, even though its publication time is recent. The status page allows up to 60 seconds of future clock skew; observations farther in the future are not current.
 
-`overall.notice` is `offline` when the application behind the page is not reporting. Never infer "all clear" from a stale file.
+`overall.notice` is `offline` while the deployment's server status is set to offline, which shows non-admins its coming-soon page. Never infer "all clear" from a stale file.
 
 ## Incidents
 
@@ -218,7 +221,7 @@ Each update has `id` (`u_` followed by letters, digits, `_` or `-`), `at`, `stat
 
 ### Incident index and archive
 
-`incidents.json` lists open incidents and any that ended inside the last 90 days:
+`incidents.json` lists open entries and any that ended inside the last 90 days:
 
 ```json
 {
@@ -230,7 +233,7 @@ Each update has `id` (`u_` followed by letters, digits, `_` or `-`), `at`, `stat
 }
 ```
 
-`archive-<year>.json` has `schemaVersion`, `year` and an `incidents` array of the same rows.
+`archive-<year>.json` has `schemaVersion`, `year` and an `incidents` array of the same rows, for the entries that started in that year.
 
 ## Uptime
 
@@ -246,7 +249,7 @@ Each update has `id` (`u_` followed by letters, digits, `_` or `-`), `at`, `stat
     {
       "slug": "web-app",
       "uptime": 0.99987,
-      "days": [["o", 10000, 0, 0], ["d", 9930, 10, 1]]
+      "days": [["o", 10000, 0, 0], ["m", 9930, 10, 1]]
     }
   ]
 }
@@ -260,7 +263,7 @@ Each entry in `days` is a four-item array, oldest day first:
 | -------- | -------------------------------------------------------------------- |
 | 0        | Day code, see below.                                                 |
 | 1        | Uptime for the day in basis points (0 to 10000), or `null` for no data. |
-| 2        | Downtime in minutes.                                                 |
+| 2        | Downtime in minutes. Major outage time counts in full, partial outage time at 30%, degraded time not at all. |
 | 3        | Number of incidents that touched the day.                            |
 
 | Code | Meaning              |
@@ -291,8 +294,8 @@ curl https://app.example.com/api/status/feed.rss
 - Each entry is one published update, or one postmortem. An entry's title has the incident title, the status and the time in UTC, prefixed with the impact (for example `[minor]`) when the impact is not `none`.
 - Entries are newest first. A feed holds at most 50 entries, built from the 20 most recently updated incidents.
 - Each entry has a stable id: the incident permalink followed by `#` and the update id, or `#postmortem`. Readers can rely on it to avoid showing an entry twice.
-- Entry bodies are HTML rendered from the update text. Links are limited to the hosts listed in `page.linkHosts` in the summary.
-- The feed's own timestamp is the time of its newest entry, so an unchanged feed returns identical bytes.
+- Entry bodies are HTML rendered from the update text. Links are limited to the hosts listed in `page.linkHosts` in the summary, and a `mailto:` link to `page.supportEmail`.
+- The feed's own timestamp is the time of its newest entry, so an unchanged feed returns identical bytes. An empty feed uses the time the incident index was built.
 - Feeds are served as `application/atom+xml` and `application/rss+xml`, and may be cached for up to a minute.
 
 ## Next steps

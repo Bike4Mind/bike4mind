@@ -35,6 +35,10 @@ vi.mock('@bike4mind/server-utils/entitlements/index', () => ({
   getRequestEntitlements: mocks.entitlements,
   getCompleteRequestEntitlements: mocks.completeEntitlements,
 }));
+vi.mock('@bike4mind/server-utils/dataLakes/lakeSpaceMembership', () => ({
+  lakeSpaceMembership: { liveSpaceIdsForUser: async () => [] },
+  liveSpaceIdsForUser: async () => [],
+}));
 vi.mock('@bike4mind/server-utils/utils/storage/index', () => ({ getFilesStorage: () => ({ getSignedUrl: vi.fn() }) }));
 import { adminBypassLakeIds } from '@bike4mind/server-utils/dataLakes/index';
 
