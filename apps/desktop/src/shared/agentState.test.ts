@@ -211,6 +211,18 @@ describe('agentOutcome', () => {
       expect(summarizeSession(session(messages)).lastModel).toBe('gpt-5.5');
     });
 
+    it('is the last round model when a reply was continued on another model', () => {
+      const continued = assistant({
+        content: 'a',
+        model: 'claude-opus-5-5',
+        rounds: [
+          { text: 'start', toolCallIds: [], model: 'claude-opus-5-5' },
+          { text: 'continued', toolCallIds: [], model: 'claude-sonnet-5-5' },
+        ],
+      });
+      expect(summarizeSession(session([continued])).lastModel).toBe('claude-sonnet-5-5');
+    });
+
     it('is absent when no assistant reply names a model', () => {
       expect(summarizeSession(session([assistant({ content: 'a' })])).lastModel).toBeUndefined();
       expect(summarizeSession(session([])).lastModel).toBeUndefined();

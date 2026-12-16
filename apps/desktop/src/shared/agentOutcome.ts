@@ -64,10 +64,14 @@ export function snippetOf(text: string, max: number = SNIPPET_MAX): string {
   return `${collapsed.slice(0, Math.max(0, max - 3))}...`;
 }
 
-/** The model the last assistant reply ran on, which can differ from the session's selected model. */
+/**
+ * The model the last assistant reply ran on, which can differ from the session's selected model.
+ * A continued reply keeps its start model in `model`, so its last round's model wins.
+ */
 export function lastRanModelOf(messages: readonly ChatMessage[]): string | undefined {
   for (let index = messages.length - 1; index >= 0; index -= 1) {
-    if (messages[index].role === 'assistant') return messages[index].model || undefined;
+    const message = messages[index];
+    if (message.role === 'assistant') return message.rounds?.at(-1)?.model || message.model || undefined;
   }
   return undefined;
 }
