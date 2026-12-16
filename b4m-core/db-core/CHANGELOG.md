@@ -1,5 +1,16 @@
 # @bike4mind/db-core
 
+## 1.1.15
+
+### Patch Changes
+
+- [#10505](https://github.com/Bike4Mind/bike4mind/pull/10505) [`49dc379`](https://github.com/Bike4Mind/bike4mind/commit/49dc379cab1739202e636a4ffa6683adc2e81a8c) Thanks [@cleffrem-dev](https://github.com/cleffrem-dev)! - sort Title A-Z case-insensitively in the library list
+
+- [#10571](https://github.com/Bike4Mind/bike4mind/pull/10571) [`6fd1179`](https://github.com/Bike4Mind/bike4mind/commit/6fd11794a2f93f45d2c6bed7a5fb438848333cbb) Thanks [@maconard](https://github.com/maconard)! - upgrade mongoose to 9.13 and the mongodb driver to 7.9
+
+- Updated dependencies [[`dcd757b`](https://github.com/Bike4Mind/bike4mind/commit/dcd757b2b19172f618243b8282fd865c746bf992), [`4d52865`](https://github.com/Bike4Mind/bike4mind/commit/4d528657b2d7487e949a32408eb6f0149ae87db1), [`4024522`](https://github.com/Bike4Mind/bike4mind/commit/4024522842401ae073c771c9956689fe6b66d464), [`1f64c74`](https://github.com/Bike4Mind/bike4mind/commit/1f64c74a219d5b0812f522a0d8242ed0116d4ca2), [`2fe0d21`](https://github.com/Bike4Mind/bike4mind/commit/2fe0d2152da067acb8ad5dd6e2b288cb9cae2d97), [`49dc379`](https://github.com/Bike4Mind/bike4mind/commit/49dc379cab1739202e636a4ffa6683adc2e81a8c), [`1348083`](https://github.com/Bike4Mind/bike4mind/commit/1348083958dc52be3a8b0e0382f8830875d014b7), [`959aaeb`](https://github.com/Bike4Mind/bike4mind/commit/959aaebbd835eed2b78711c1e5e153f952d4ea7e), [`53930d5`](https://github.com/Bike4Mind/bike4mind/commit/53930d5c6c3b84ce659d806aa3db708b15dee83f), [`5b46f27`](https://github.com/Bike4Mind/bike4mind/commit/5b46f27f5bade7c990022856576cee053842139c), [`0cad697`](https://github.com/Bike4Mind/bike4mind/commit/0cad697ba0706a6a517485ceb46266eb23f88cc4), [`f88229b`](https://github.com/Bike4Mind/bike4mind/commit/f88229b306a893ec710b9d5c102e6de34f3c9f2b), [`6cba8a8`](https://github.com/Bike4Mind/bike4mind/commit/6cba8a8248320aab126647afc7425f8ea0fb21ad), [`24d5ea7`](https://github.com/Bike4Mind/bike4mind/commit/24d5ea796d3e1fb24409a5230bb56b649f489bde), [`6fd1179`](https://github.com/Bike4Mind/bike4mind/commit/6fd11794a2f93f45d2c6bed7a5fb438848333cbb), [`37ebe79`](https://github.com/Bike4Mind/bike4mind/commit/37ebe79daed19e908203905299d5409414b30a6d), [`b8fbb11`](https://github.com/Bike4Mind/bike4mind/commit/b8fbb118a2a565723d712c92e5706334aac9b478)]:
+  - @bike4mind/common@35.10.0
+
 ## 1.1.14
 
 ### Patch Changes
