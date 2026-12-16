@@ -2,137 +2,132 @@
 title: Slack AI Model Configuration
 description: How to configure AI model defaults per organization, channel, and agent
 sidebar_position: 12
+last_reviewed: 2026-12-16
 tags: [slack, ai-models, configuration, organization]
 ---
 
 # Slack AI Model Configuration
 
-Bike4Mind lets you control which AI model is used when responding in Slack at three levels: organization-wide defaults, per-agent preferences, and per-channel overrides. Org and channel settings are managed from the Slack App Home tab. Agent model preferences are configured in the web app.
+Bike4Mind lets you control which AI model is used when responding in Slack at these levels: channel overrides, a custom agent for `@agent`, organization defaults, and system defaults. Org and channel settings are managed from the Slack App Home tab. The custom agent's model preferences are configured in the web app.
 
 ## Who Can Configure Models?
 
-Only **Slack workspace admins and owners** see the AI Model Settings section on the App Home tab. Regular users are not shown configuration controls.
+Only **Slack workspace admins and owners** see the **AI Model Settings** section on the App Home tab. Regular users are not shown configuration controls.
 
-You must also have your Slack account **linked** to a Bike4Mind account with an organization.
+The **Edit** button for organization defaults appears only when your Slack account is linked to a Bike4Mind account that belongs to an organization.
 
 ## Organization Defaults
 
-Organization defaults apply to every channel in the workspace unless a channel-specific override exists.
+Organization defaults apply to every channel unless a channel override or custom agent setting takes precedence.
 
 ### Setting Org Defaults
 
-1. Open the **App Home** tab in Slack (click the bot in the sidebar)
-2. Scroll to **AI Model Settings** at the bottom
-3. Under **Default Settings**, click **Edit**
+1. Open the **App Home** tab of the bot in Slack.
+2. Scroll to **AI Model Settings** at the bottom.
+3. Under **Default Settings**, click **Edit**. The **Org Model Defaults** dialog opens.
 4. Configure any combination of:
-   - **AI Model** -- select from a dropdown of all enabled models, grouped by provider (OpenAI, Anthropic, Bedrock, Gemini, xAI, Moonshot (Kimi), DeepSeek, Ollama, AWS)
-   - **Temperature** -- controls response randomness (0.0 = deterministic, 2.0 = creative)
-   - **Max Tokens** -- limits response length (1 to 200,000)
-5. Click **Save**
+   - **AI Model** - select from a dropdown of enabled text models, grouped by provider
+   - **Temperature (0-2)** - controls response randomness
+   - **Max Tokens** - limits response length (1 to 128000)
+5. Click **Save**.
 
-Leave any field empty to inherit the system default (GPT-4.1 Mini, temperature 0.9, 4000 tokens).
+Leave a field empty to inherit the system default: Claude Sonnet 5.5, temperature 0.9, 4000 tokens. Claude Sonnet 5.5 does not accept a temperature setting, so the temperature is ignored while that model is in use.
 
 ### Clearing Org Defaults
 
-To reset back to system defaults, open the Edit modal and clear all fields, then save. The display will update to show "Using system defaults."
+To reset to system defaults, open the **Edit** dialog, clear all fields, and save. **Default Settings** then reads "Using system defaults", followed by the system model, temperature and max tokens in parentheses.
 
 ## Channel Overrides
 
-Channel overrides let you assign a different model to specific channels. A `#research` channel might use a more capable model while `#general` stays on the default.
+Channel overrides assign a different model to specific channels. A `#research` channel might use a more capable model while `#general` stays on the default.
 
 ### Adding a Channel Override
 
-1. In **AI Model Settings**, click **Configure Channel**
-2. Select the target channel from the dropdown
-3. Set the model, temperature, and/or max tokens
-4. Click **Save**
+1. In **AI Model Settings**, click **Configure Channel**.
+2. Select the target channel.
+3. Set the model, temperature, and/or max tokens.
+4. Click **Save**.
 
-The channel now appears in the overrides list with its configuration.
+The channel then appears under **Channel Overrides** with its configuration.
 
 ### Editing a Channel Override
 
-Click **Edit** next to the channel override you want to change. The modal opens pre-filled with the current settings.
+Click **Edit** next to the channel override you want to change. The dialog opens pre-filled with the current settings.
 
 ### Removing a Channel Override
 
-Click **Remove** next to the channel override. The channel immediately reverts to organization defaults (or system defaults if no org defaults are set).
+Click **Remove** next to the channel override. The channel reverts to the other configuration layers.
 
 ### Default GitHub Repository per Channel
 
-The channel config modal also accepts a **Default GitHub Owner** and **Default GitHub Repository**. When set, GitHub issues created from that channel without an explicitly named repository (for example, `@dev create an issue for the login bug`) are routed to `owner/repo` automatically.
+The channel dialog also accepts a **Default GitHub Owner** and **Default GitHub Repository**. When both are set and a message in that channel does not name a repository, the agent uses `owner/repo` as the repository.
 
-- Enter the owner (user or organization) and the repo name separately -- e.g. owner `my-org`, repository `my-app`.
-- Both fields must be set together; a value in only one of them is rejected on save.
-- An explicitly named repository in the user's message always overrides the channel default.
-- Clear both fields and save to remove the default; issue creation then falls back to asking the user or inferring from context, as before.
+- Enter the owner (user or organization) and the repo name separately, for example owner `my-org`, repository `my-app`.
+- Both fields must be set together. Otherwise saving fails with "Please provide both a GitHub owner and repository, or leave both empty."
+- A repository named explicitly in the user's message always overrides the channel default.
+- Clear both fields and save to remove the default.
 
-Configured defaults are shown in the channel overrides list on the App Home tab (e.g. ``Repo: `my-org/my-app` ``).
+Configured defaults are shown in the channel overrides list (for example ``Repo: `my-org/my-app` ``).
 
 ## Agent Model Configuration
 
-**Custom agents** you create in the web app can have their own model preferences. This is useful when a specific agent should always use a particular model regardless of org settings.
+The built-in agents (`@dev`, `@pm`, `@analyst`, `@researcher`, `@agent`) have no model preferences of their own. They use the organization or system defaults.
 
-The built-in agents (`@dev`, `@pm`, `@analyst`, `@researcher`, `@agent`) do not have model preferences set by default -- they inherit from the organization or system defaults. To give a built-in persona its own model, create a custom agent with the desired settings.
+You can give `@agent` its own model with a **custom agent**:
 
-### Setting Custom Agent Model Preferences
+1. In the web app, create a custom agent. Its **Model Configuration** card has **Model**, **Temperature** and **Max Tokens** fields; leave **Model** on **System Default** to inherit.
+2. Open **Profile**, go to the **Integrations** tab, and find **Slack Integration**.
+3. Under **Custom Agent for @agent Command (Optional)**, choose your agent.
 
-1. Go to **Agents** in the web app sidebar
-2. Create a new agent (or edit an existing custom agent)
-3. Expand the **Model Configuration** section
-4. Set any combination of model, temperature, and max tokens
-5. Save the agent
-
-When that custom agent is invoked in Slack, its model preferences are used unless the channel has an override.
-
-Leave fields empty to inherit from the organization or system defaults.
+Only `@agent` uses the custom agent (it replaces the default general-purpose agent for you). `@dev`, `@pm`, `@analyst` and `@researcher` always use the built-in agents.
 
 ## How Model Resolution Works
 
-When a user mentions an agent (for example, `@dev` or `@pm`) in a channel, the system determines which model to use by checking each configuration layer in order:
+When someone messages an agent, the model is chosen by checking each layer in order:
 
-1. **Channel override** -- if the channel has a specific config, use it
-2. **Agent config** -- if the invoked agent has model preferences (set in the web app), use them
-3. **Organization defaults** -- if the workspace org has defaults, use them
-4. **System defaults** -- GPT-4.1 Mini, temperature 0.9, 4000 tokens
+1. **Channel override** - if the channel has a configuration, use it
+2. **Agent config** - the custom agent's preferences, when `@agent` is used with a custom agent
+3. **Organization defaults** - the defaults of the user's organization
+4. **System defaults** - Claude Sonnet 5.5, temperature 0.9, 4000 tokens
 
-Each field (model, temperature, max tokens) resolves **independently**. A channel override could set only the model while inheriting temperature from the agent config and max tokens from the system default.
+Each field (model, temperature, max tokens) resolves **independently**. A channel override could set only the model while temperature comes from the custom agent and max tokens from the system default.
 
 ### Example
 
-Suppose your org default is GPT-4.1 Mini, you have a custom agent `@codebot` configured with Claude Sonnet 4, and `#engineering` has a channel override for GPT-4.1:
+Suppose your org default is Model A, your custom agent for `@agent` is set to Model B, and `#engineering` has a channel override for Model C:
 
-- Mentioning `@codebot` in `#general` uses **Claude Sonnet 4** (custom agent config wins, no channel override)
-- Mentioning `@codebot` in `#engineering` uses **GPT-4.1** (channel override wins over agent config)
-- Mentioning `@dev` (built-in, no model set) in `#general` uses **GPT-4.1 Mini** (falls through to org default)
-- Mentioning `@dev` in `#engineering` uses **GPT-4.1** (channel override applies)
+- `@agent` in `#general` uses **Model B** (custom agent, no channel override)
+- `@agent` in `#engineering` uses **Model C** (channel override wins)
+- `@dev` in `#general` uses **Model A** (no model of its own, so the org default)
+- `@dev` in `#engineering` uses **Model C** (channel override applies)
 
 ## Dynamic Model List
 
-The model dropdown in configuration modals shows the same models available in the web app:
+The model dropdown in the dialogs lists text models only:
 
-- Models are fetched from all configured backends (OpenAI, Anthropic, AWS Bedrock, Gemini, xAI, Moonshot (Kimi), DeepSeek, Ollama)
-- Models an admin turned off in **Admin > Models** are excluded
-- Deprecated models are automatically filtered out
-- Models are grouped by provider for easier navigation
+- Models come from the configured providers: OpenAI, Anthropic, Bedrock, Gemini, xAI, Moonshot (Kimi), DeepSeek, Ollama, a local model server, and AWS
+- Models an admin disabled in the model configuration (**Admin > AI > Models**) are excluded
+- Deprecated models are filtered out
+- When credits are enforced, text models with no price are not offered
+- Models are grouped by provider
 
-If your admin turns a model on or off in **Admin > Models** in the web app, the Slack dropdown updates the next time the modal opens.
+The list is built each time a dialog opens.
 
 ## Troubleshooting
 
 ### I don't see the AI Model Settings section
 
-- Verify you are a Slack workspace **admin or owner** (check Slack workspace settings)
+- Verify you are a Slack workspace **admin or owner**
 - Make sure your Slack account is linked to a Bike4Mind account with an organization
 
 ### The model dropdown is empty
 
-- Your system admin may not have configured any LLM API keys
-- Check **Admin > Models** in the web app to verify the models are turned on
+The dialog then shows "No AI models are currently available. Check your LLM API keys and model configurations." Ask an administrator to check the configured API keys and the models in **Admin > AI > Models**.
 
 ### Changes don't seem to take effect
 
-- Model resolution is logged server-side. Ask your admin to check CloudWatch logs for `modelSource` entries to verify which layer is being used
-- Channel overrides always win over org defaults -- check if the channel has an override set
+- The server logs a "Model config resolved" entry with `modelSource` set to `channel`, `agent`, `org` or `system`, which shows which layer was used. Ask your administrator to check it.
+- A channel override wins over the other layers for each field it sets.
 
 ---
 

@@ -2,6 +2,7 @@
 title: Data Lakes
 description: Curated knowledge collections for AI-powered retrieval
 sidebar_position: 17
+last_reviewed: 2026-12-16
 ---
 
 # Data Lakes
@@ -14,31 +15,30 @@ A Data Lake groups files under a common tag prefix and makes them available to A
 
 - **Name and slug** -- a human-readable identifier
 - **File tag prefix** -- scopes which uploaded files belong to the lake
-- **Access controls** -- user tags and entitlement gates determine who can query the lake
+- **Access controls** -- an optional required user tag and required entitlement key, plus the lake's visibility, determine who can query the lake
 - **Organization scoping** -- lakes can be scoped to a specific organization
 
 ## Access Control
 
-Data Lakes support two layers of access control:
+A lake can declare a required user tag, a required entitlement key, or both. The two are independent: a user who satisfies either requirement is granted access. A lake that is scoped to an organization also requires the user to belong to that organization, so a tag holder outside the organization is refused. A lake that declares neither a requirement nor an organization is private to its owner unless it is public. A public lake still honors any requirement it declares.
 
-1. **User tags** -- users with the required tag can access the lake's content
-2. **Entitlements** -- subscription-level or role-based entitlement keys provide an additional gate
-
-When an AI tool performs a knowledge base search, it automatically resolves which Data Lakes the current user can access based on their tags and entitlements.
+When an AI tool performs a knowledge base search, it automatically resolves which Data Lakes the current user can access.
 
 ## Lifecycle
 
-Data Lakes follow a lifecycle with these statuses:
+Data Lakes follow a lifecycle with these statuses. The product shows **Live** for the `active` status:
 
 | Status | Description |
 |--------|-------------|
-| Draft | Being configured, not yet active |
-| Active | Available for AI retrieval |
-| Archiving | Being moved to cold storage |
-| Archived | In cold storage, not searchable |
+| Draft | Not yet live, excluded from AI retrieval |
+| Live | Available for AI retrieval (stored as `active`) |
+| Archiving | Being archived |
+| Archived | Archived, not searchable |
 | Unarchiving | Being brought back from archive |
 | Restoring | Being recovered from a delete |
 | Deleting | Removal in progress |
+| Deleted | Deleted, can be restored |
+| Purging | Being permanently erased, cannot be recovered |
 
 Archiving and deleting are two separate reversal paths, and each has its own in-progress status --
 `Unarchiving` comes back from `Archived`, `Restoring` comes back from `Deleted`. Only one lifecycle
@@ -56,20 +56,21 @@ This holds for a lake the assistant creates from chat with the **Save to Data La
 
 Each lake has its own page at `/lakes/<lake-id>`. You open it with **Open page** on a lake's details in the Data Lakes manager, in the lake settings dialog, or on a lake card in Discover. A followed or public lake in the manager's list also opens its page directly.
 
-The header shows the lake's name, description, status and visibility. **Start chat** starts a conversation grounded on the lake. You see **Follow** on a public lake you do not manage. You see **Settings** on a lake you manage, and it opens the same settings dialog as the manager.
+The header shows the lake's name, description, status and visibility. **Start chat** starts a conversation grounded on the lake. You see **Follow** on a public lake you do not manage, when lake following is enabled. You see **Settings** on a lake you manage, and it opens the lake settings in a side sheet.
 
-The page has two tabs:
+The page has up to three tabs:
 
-- **Needs a decision** lists the sources proposed for the lake, for you to add or decline. Only people who manage the lake see this tab. When proposals are waiting, the page opens on it.
+- **Needs a decision** lists the sources proposed for the lake, for you to add (**Add to lake**) or decline (**Skip**). Only people who manage the lake see this tab, and it shows the number of waiting proposals. When proposals are waiting, the page opens on it.
+- **What is new** lists the files that recently joined the lake. Built-in lakes do not have this tab.
 - **What the lake knows** lists the files in the lake.
 
-You can link to a tab with `?tab=decisions` or `?tab=knows`. If you cannot read a lake, its page shows "not found".
+You can link to a tab with `?tab=decisions`, `?tab=new` or `?tab=knows`. If you cannot read a lake, its page shows "Page not found".
 
 ### Daily digest
 
 The daily digest is one email that lists the new files added to the lakes you subscribed to. It has a section for each lake with new files. On a day when none of your lakes has anything new, you get no email.
 
-To turn it on, open the lake's page, open the **More** menu in the header and choose **Email me a daily digest**. You can subscribe to any lake you can read. Choose the item again to turn it off. You can also remove a lake under **Lake digests** on the Settings tab of your profile (see [Profile & Settings](./profile-settings.md#lake-digests)), or use the links in the email. They open a page that lists your lake digests, where you can stop one lake or all of them without signing in. The page only turns digests off. Its **Turn back on** link opens the lake and asks before switching the digest on.
+To turn it on, open the lake's page, open the **More** menu in the header and choose **Email me a daily digest**. You can subscribe to any live lake you can read, except a built-in lake, and only while the digest feature is turned on for your deployment. Choose the item again to turn it off. You can also remove a lake under **Lake digests** on the Settings tab of your profile (see [Profile & Settings](./profile-settings.md#lake-digests)), or use the links in the email. They open a page that lists your lake digests, where you can stop one lake or all of them without signing in. The page only turns digests off. Its **Turn back on** link opens the lake and asks before switching the digest on.
 
 Subscribing is separate from following. Unfollowing a lake does not turn its digest off. If you lose access to a lake, its section stops appearing, and you can still remove the subscription.
 
@@ -82,13 +83,13 @@ Subscribing is separate from following. Unfollowing a lake does not turn its dig
 ## FAQ
 
 **How do I create a Data Lake?**
-Data Lakes are created and managed by administrators. Contact your admin to set up a new lake with the appropriate tag prefix and access controls.
+You create one in the Data Lake wizard. Its final button reads **Create lake**, **Create and sync** or **Start Upload**. Your deployment can require a paid plan to create a lake: the message is "Data lakes need a paid plan: creating a lake and connecting Google Drive or GitHub to one are available with an active paid subscription, a seat in an organization on a paid plan, or a credit purchase. Upgrade or buy credits, then try again."
 
 **Can I query multiple Data Lakes at once?**
-Yes. The AI retrieval tools automatically search across all Data Lakes you have access to based on your user tags and entitlements.
+Yes. The AI retrieval tools search across the Data Lakes you have access to. A draft lake is excluded.
 
 **How are files added to a Data Lake?**
-Files are tagged with the lake's file tag prefix when uploaded. The lake tracks file count and total size automatically.
+Choose **Add files** on the lake to upload them, or **Add existing files** in its **More** menu to add files you already have. Files carry the lake's file tag prefix, and the lake tracks its file count and total size.
 
 **Can an API key ground a session on a lake its owner is not a member of?**
 Only if the key was *bound* to that lake when it was minted. Creating a session can name
@@ -100,11 +101,11 @@ stops a leaked key from reaching every lake its owner manages. A caller whose ke
 gets `403 This API key is not bound to data lake <id>`; the fix is a newly minted key, not a
 permission change.
 
-**Why does a reply say "Only part of your library was searched"?**
+**Why does a reply say "Searched part of your library, so this answer may be incomplete."?**
 Grounded answers scan the library under per-turn bounds -- a candidate-document cap and a chunk
 budget -- and they skip documents whose embeddings came from a different model than the one running
-the query. When any of that applies, the reply carries a warning banner, and expanding it lists the
-specific reasons. The important consequence is what the answer does *not* prove: a "nothing found"
+the query, and documents that are still being indexed. When any of that applies, the reply carries a
+note, and **Details** lists the specific reasons. The important consequence is what the answer does *not* prove: a "nothing found"
 on a partial scan is not evidence that the library holds nothing relevant. Narrow the question, or
 wait if the banner says documents are still being indexed.
 
@@ -178,12 +179,11 @@ Google Drive access for the connection was revoked or has expired, so syncing ha
 
 **Why is a file from my Drive folder or GitHub repository missing from the Data Lake?**
 Sync skips files it cannot ingest, for example a file over the size limit, a file type that cannot
-be imported (such as a Google Form), or a GitHub file that is not text. When files were skipped,
+be imported, or a GitHub file that is not text. When files were skipped,
 the Data Lake manager shows a chip such as **3 files not ingested** to anyone who can manage the
 lake. Click it to see each file by name with the reason it was skipped. A file leaves the list once
 it ingests or is removed from the folder or repository. Files skipped because they could not be
-downloaded, or because the lake owner's storage was full, are retried on a later sync (for Drive,
-at the latest on its daily full re-sync).
+downloaded, or because the lake owner's storage was full, are retried on a later sync.
 
 ## Related
 

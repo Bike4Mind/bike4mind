@@ -2,6 +2,7 @@
 title: Bike4Mind Desktop
 description: What Bike4Mind Desktop is, its places, and how it differs from the web app and the CLI
 sidebar_position: 1
+last_reviewed: 2026-12-16
 tags: [desktop, overview]
 ---
 
@@ -20,7 +21,7 @@ The rail on the left switches between six places. Press Cmd (macOS) or Ctrl (Win
 | Chat | Cmd/Ctrl+1 | Your conversations. |
 | Code | Cmd/Ctrl+2 | Sessions grounded in a project folder. See [Chat and Code](./chat-and-code.md). |
 | Studio | Cmd/Ctrl+3 | Create, Productions and Library, for generating media. Your conversation stays open underneath. |
-| Artifacts | Cmd/Ctrl+4 | A searchable grid of your account's artifacts. |
+| Artifacts | Cmd/Ctrl+4 | A searchable list or grid of your account's artifacts, with status and access filters. |
 | Agents | Cmd/Ctrl+5 | A board of every session waiting on you, whatever place it lives in. |
 | Library | Cmd/Ctrl+6 | Your account's generated media. |
 

@@ -2,6 +2,7 @@
 title: Approvals and the Sandbox
 description: Choose how much a Bike4Mind Desktop agent can do on its own, set standing permission rules, and run commands in the macOS sandbox
 sidebar_position: 5
+last_reviewed: 2026-12-16
 tags: [desktop, permissions, security]
 ---
 
@@ -24,27 +25,27 @@ Things to know about the modes:
 - **Approve for me** always asks before actions such as deleting outside your folders, `git clean`, publishing a package, a force-push, deleting a branch or tag on the remote, sending credentials off this computer, writing a `.env` file, printing the whole environment, merging a pull request, and deleting container volumes. It also asks about the same call made three times in a row, a command that needs to run outside the sandbox, and the first time a chat opens a site you are signed in to. The mode pill lists all of these.
 - Commands run as you and are not confined to the folders you have shared; file edits are.
 - Your own permission rules apply in every mode: deny rules block and ask rules ask.
-- Deleting a conversation always asks, in every mode, because it cannot be undone.
+- When an agent deletes conversations, it always asks, in every mode, because that cannot be undone. No **Always allow** answer covers it.
 - **Full access** lasts until you quit: a conversation left on it reopens on **Ask for approval**. A new conversation starts in the mode you picked last, except Full access, which is never carried over.
-- A session an agent starts on its own never runs at Full access; it inherits at most Approve for me.
+- A conversation an agent starts through its session tools begins in the same mode as the conversation that started it, never a wider one.
 
 ## Answering an approval card
 
 When a call needs your approval, a card shows what the agent wants to do.
 
-- **Allow once** runs this call. **Don't run** refuses it.
+- **Allow once** runs this call. **Don't run** refuses it. On some cards the pair reads differently: **Apply this change** and **Don't change it** for a file edit, **Generate it** and **Don't generate**, or **Delete it** and **Keep it** (**Keep them** for several) for a delete that cannot be undone.
 - The menu beside **Allow once** has more choices:
-  - **Allow in this chat** covers the same kind of call for the rest of this conversation. It is kept with the conversation when you restart Desktop.
-  - **Allow in this project** saves the rule for this project, when the project has its own rules.
+  - **Allow in this chat** covers the same kind of call for the rest of this conversation. It is kept with the conversation when you restart Desktop. On a card held by the always-ask list it reads **Allow this exact command in this chat** (or **Allow this exact call in this chat**) and covers only that call.
+  - **Allow in this project** saves the rule for every session in this project. It appears only on calls that can be saved that way.
   - **Always allow** saves the rule shown on the card to **Settings > Permissions**, so no session asks again.
-- For a site you are signed in to, the second choice is **Always allow this site**, which saves a `BrowserSite(domain:<host>)` rule for that one site.
-- An action that cannot be undone cannot be saved as a standing allow.
+- For a site you are signed in to, **Always allow** reads **Always allow this site** and saves a `BrowserSite(domain:<host>)` rule for that one site.
+- An action that cannot be undone has no menu: it can only be allowed once.
 
 To keep a record, choose **Help > Export approval log...**.
 
 ## Standing permission rules
 
-Open **Settings > Permissions** to add **Allow**, **Ask**, and **Deny** rules. Choose **Every project** or one project from the list. Rules use Claude Code syntax, for example:
+Open **Settings > Permissions > Desktop rules** to add **Allow**, **Ask**, and **Deny** rules. Choose **Every project** or one project from the list. Rules use Claude Code syntax, for example:
 
 ```text
 Bash(git status:*)
@@ -58,21 +59,21 @@ mcp__server__tool
 
 ### Rules from Claude Code
 
-Desktop also reads your Claude Code permission settings and shows them under **Claude Code rules**, read-only. Turn off **Use them here** to stop using them. A project you have not trusted can add ask and deny rules, but not allow rules.
+Desktop also reads your Claude Code permission settings and shows them under **Settings > Permissions > Claude Code**, read-only. Turn off **Use them here** to stop using them. A project you have not trusted can add ask and deny rules, but not allow rules.
 
-If Desktop cannot read a permission file, it refuses to run tools rather than ignore that file's restrictions. The error names the file: fix it, then retry.
+While **Use them here** is on, Desktop refuses to run tools if it cannot read one of those files, rather than ignore that file's restrictions. The error names the file: fix it, then retry.
 
 ### Capability ledger
 
-**Settings > Permissions > Capability ledger** lists your local grants for files, tools, browser origins, imported identity, credit-spending actions, and model downloads, followed by recent audit events. Select **Revoke** to remove a grant.
+**Settings > Permissions > Activity** shows a **Capability ledger** that lists your local grants for files, tools, browser origins, imported identity, credit-spending actions, and model downloads, followed by recent audit events. Select **Revoke** to remove a grant.
 
-## The macOS sandbox
+## The sandbox
 
-On macOS, **Settings > Permissions > Run commands in a sandbox** has three choices:
+**Settings > Permissions > Run commands in a sandbox** has three choices:
 
 - **Default (on in Approve for me):** on in Approve for me, off in the other modes.
 - **On** or **Off:** applies in every mode.
 
-Agent shell commands that do not need the network run in a macOS sandbox: they write only inside your shared folders and temp, cannot reach other computers directly or read credential folders, and Approve for me runs them without asking. Servers on this computer, such as a dev server or a local proxy, stay reachable. A command that needs more asks you first.
+Agent shell commands that do not need the network run in a sandbox (Seatbelt on macOS, bubblewrap on Linux): they write only inside your shared folders and temp, cannot reach other computers directly or read credential folders, and on macOS Approve for me runs them without asking. On Linux, a command whose writes Desktop cannot read still asks first. On macOS, servers on this computer, such as a dev server or a local proxy, stay reachable; on Linux the sandbox has a network of its own, so they do not. A command that needs more asks you first.
 
-The sandbox is available on macOS only for now.
+The choice is disabled on a computer where Desktop cannot sandbox commands, such as Windows or a Linux computer without bubblewrap.

@@ -2,6 +2,7 @@
 title: Local Models
 description: Find, download, run, and tune local models in Bike4Mind Desktop with Ollama, Hugging Face, and llama-server
 sidebar_position: 6
+last_reviewed: 2026-12-16
 tags: [desktop, models, ollama, llama-server, hugging-face]
 ---
 
@@ -13,13 +14,13 @@ Desktop chats with models that run on your computer through [Ollama](https://oll
 
 Desktop talks to Ollama at `127.0.0.1:11434`. Install Ollama, download a chat model, then pick it in the model picker. Models that an Ollama daemon proxies to the cloud are left out of the local list.
 
-If Ollama is not running, Desktop says "Ollama is not running on this computer" and offers **Start Ollama**. The **Models** screen also offers **Install Ollama**.
+If Ollama is not running, Desktop says "Ollama is not running on this computer" and offers **Start Ollama** when Desktop can start it. When Desktop cannot find Ollama, the **Models** screen offers **Install Ollama**, which opens the download page.
 
 ## Find and download models
 
 Open **Models** from the account menu. It has three tabs:
 
-- **Curated:** models picked for your hardware. A badge shows whether each one **Fits**, is **Tight**, or **Will not fit**, and its details estimate how fast it replies on your computer.
+- **Curated:** models picked for your hardware. A badge shows whether each one **Fits**, is **Tight**, or **Will not fit**, and its details can estimate how fast it replies when Desktop knows your computer's memory bandwidth.
 - **Installed:** the models you have, with a **Settings** button on each chat model (see [Per-model settings](#per-model-settings)).
 - **Explore:** search Hugging Face for GGUF builds. Only GGUF repos are listed, and the search runs from your computer. Pick a build and select **Download**: Ollama downloads it.
 
@@ -49,7 +50,7 @@ Ollama downloads the files with its own SSH key, not with your token. For a gate
 
 ## Memory for local models
 
-**Settings > Models > Memory for local models** sets how much context local models get. **Auto (fits this computer)** picks a size from your computer's memory: up to the model's trained length, at most 32K tokens without a GPU, and 16K tokens when Desktop cannot measure the model. You can also choose a fixed size.
+**Settings > Models > Memory for local models** sets how much context local models get. **Auto (fits this computer)** starts each model at 16K tokens, or at the largest size that fits your GPU (up to 32K tokens when there is no GPU), and gives a conversation that outgrows it more room before summarising it. When Desktop cannot measure the GPU, every model starts at 16K. No model goes past the context it was trained on. You can also choose a fixed size.
 
 ## Per-model settings
 
@@ -57,11 +58,11 @@ In **Models > Installed**, select **Settings** on a chat model to tune it where 
 
 - **Context:** follow Settings, choose **Auto** where Desktop can measure the model, or set a size for this model. The **Runs at** note shows the resulting size.
 - **Draft tokens:** for models that support drafting. Leave it blank for the model's default, enter `0` to turn drafting off, or enter a whole number up to 16. A change reloads the model.
-- **Keep loaded:** how long Ollama keeps the model loaded after its last request: **5 minutes**, **30 minutes**, **1 hour**, **4 hours**, or **Until Ollama stops**.
+- **Keep loaded:** how long Ollama keeps the model loaded after its last request: **Server default**, **5 minutes**, **30 minutes**, **1 hour**, **4 hours**, or **Until Ollama stops**.
 
 ## Start local model servers from Desktop
 
-**Settings > Models > Model servers** lists **This computer** first. For This computer and other servers on your computer, Desktop can **Start**, **Stop**, and **Restart** the server, and you can change its **Launch settings**:
+**Settings > Models > Model servers** lists **This computer** first. For This computer and other servers on your computer, Desktop can **Start** a server that is not running, **Stop** and **Restart** one it started, and you can change its **Launch settings**. They include **Flash attention** and, for Ollama, **KV cache type**. The rest depends on the server:
 
 - For Ollama, Desktop runs `ollama serve`.
 - For an OpenAI-compatible address, Desktop runs a llama-server router. Enter the **Models folder** that holds your GGUF models and, if llama-server is not on your PATH, the full path in **llama-server program**. The router needs a llama-server build that accepts `--models-dir`.
@@ -72,7 +73,7 @@ Launch settings apply the next time Desktop starts the server. After you save a 
 
 - **In use by another program:** stop the program that holds the address, then select **Check now**.
 - **Desktop could not find Ollama on this computer:** install it from ollama.com, then check again. For llama-server, enter its full path if it is not on your PATH.
-- **Desktop closed unexpectedly while a server was running:** on Windows, end `ollama.exe` or `llama-server.exe` in Task Manager, then start it in Desktop again.
+- **If Desktop was running it before it closed unexpectedly:** on Windows, end `ollama.exe` or `llama-server.exe` in Task Manager, then start it in Desktop again.
 - **A saved SSH server shows Refused:** its saved destination or port is not usable, and Desktop does not connect to it. Remove the server and add it again with a destination such as `user@gpu.example.com` and a port from 1 to 65535. A server with no saved port uses Ollama's 11434.
 
 To add a server on another machine, see [Model servers](./model-servers.md).

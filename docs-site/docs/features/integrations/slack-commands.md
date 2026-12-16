@@ -1,177 +1,108 @@
 ---
 title: Slack Commands Reference
-description: Complete reference for Bike4Mind slash commands and agent @mention patterns in Slack
+description: Reference for Bike4Mind slash commands and agent mention patterns in Slack
 sidebar_position: 3
+last_reviewed: 2026-12-16
 tags: [slack, commands, agents, reference]
 ---
 
 # Slack Commands Reference
 
-This reference covers all slash commands and agent @mention patterns available in the Bike4Mind Slack integration.
+This reference covers the slash commands and agent mention patterns in the Bike4Mind Slack integration.
 
 ## Slash Commands
 
+The Slack app manifest registers four slash commands: `/notebook`, `/b4m`, `/channel` and `/paint`. Slack does not let slash commands be invoked in message threads ([Slack: implementing slash commands](https://docs.slack.dev/interactivity/implementing-slash-commands)).
+
 ### `/b4m`
 
-The primary slash command for Bike4Mind actions.
-
-| Command | Description | Example |
-|---|---|---|
-| `/b4m help` | Show available commands and agents | `/b4m help` |
-| `/b4m status` | Check your connection status (Slack, GitHub, Atlassian) | `/b4m status` |
+| Command | Description |
+|---|---|
+| `/b4m help` | Show the `/b4m` commands |
+| `/b4m search <query>` | Search your Slack messages (query up to 500 characters; you need to have authorized the app to search your messages, otherwise the bot tells you so) |
+| `/b4m schedule` | Open the scheduler dialog |
+| `/b4m schedule "message" tomorrow at 9am` | Schedule a message inline |
+| `/b4m schedule list` | List the scheduled messages in this channel |
+| `/b4m schedule cancel <id>` | Cancel a scheduled message |
+| `/b4m remind check report tomorrow` | Set a Slack reminder (view and manage reminders in Slack's "Later" tab). If you have not authorized reminders, the bot asks you to re-link your Slack account |
+| `/b4m config` | Send you a direct message with the current AI model, temperature, max tokens and the system prompt as an attached file |
 
 ### `/notebook`
 
-Create and manage notebooks directly from Slack.
+| Command | Description |
+|---|---|
+| `/notebook help` | Show the notebook commands |
+| `/notebook status` | Show your default notebook, auto-create setting, name prefix and linked Slack user |
+| `/notebook list` | List your 10 most recent notebooks |
+| `/notebook create [name]` | Create a notebook and set it as your default for Slack messages |
+| `/notebook set <id>` | Set your default notebook by ID |
+| `/notebook auto on` or `/notebook auto off` | Turn automatic notebook creation on or off (with no argument it toggles the setting) |
+| `/notebook config` | Show the configuration commands |
 
-| Command | Description | Example |
-|---|---|---|
-| `/notebook create [title]` | Create a new notebook | `/notebook create Sprint Retrospective` |
-| `/notebook list` | List your recent notebooks | `/notebook list` |
+### `/channel`
 
-## Agent @Mentions
+Only Bike4Mind admins can use `/channel`; other users see "You do not have permission to manage channels."
 
-@mention an agent to interact with it. Agents read the full thread context when mentioned in a thread.
+| Command | Description |
+|---|---|
+| `/channel create <name> [private]` | Create a channel; append `private` for a private channel |
+| `/channel archive <channel_id>` | Archive a channel |
+| `/channel rename <channel_id> <new_name>` | Rename a channel |
+| `/channel topic <channel_id> <topic>` | Set a channel topic |
+| `/channel purpose <channel_id> <purpose>` | Set a channel purpose |
 
-### `@agent` — General Assistant
+### `/paint`
 
-The general-purpose AI agent for questions, explanations, and help.
+`/paint <prompt>` generates an image. Without a model in the prompt you pick a model from a picker. To skip the picker, write `with` or `using` followed by a model name, such as `/paint a cat with flux-pro`; the recognized names are `flux-ultra`, `flux-pro`, `flux`, `gpt-image` and `openai`. The models listed by `/paint` with no prompt are GPT-Image, Flux Pro and Flux Ultra.
 
-| Pattern | Description | Example |
-|---|---|---|
-| `@agent [question]` | Ask any question | `@agent What's the difference between REST and GraphQL?` |
-| `@agent help` | Show all available agents and commands | `@agent help` |
-| `@agent summarize` | Summarize the current thread | `@agent summarize this discussion` |
+## Agent Mentions
 
-### `@dev` — Developer Agent
+Start a message with an agent name, or mention the bot and then the agent name, to talk to an agent. In a channel, a message that starts with `@agent`, `@pm`, `@dev`, `@analyst` or `@researcher` is processed; in a direct message every message is processed. In a thread the agent reads the thread; outside a thread it reads the 20 most recent channel messages.
 
-Specialized for GitHub operations and technical tasks.
+| Agent | Focus |
+|---|---|
+| `@agent` | General-purpose assistant |
+| `@dev` | Technical assistant for development tasks, such as GitHub issues and technical discussions |
+| `@pm` | Project management tasks, such as Jira tickets and epics and Confluence documentation |
+| `@analyst` | Business and data analysis: reporting, insights and patterns in conversations |
+| `@researcher` | Information gathering: searching documentation and compiling answers |
 
-| Pattern | Description | Example |
-|---|---|---|
-| `@dev create issue [description]` | Create a GitHub issue from conversation context | `@dev create issue for the login timeout bug` |
-| `@dev search [query]` | Search code across repositories | `@dev search for useAuth hook` |
-| `@dev list issues [filters]` | List GitHub issues | `@dev list open bugs in the frontend repo` |
-| `@dev create pr [description]` | Create a pull request | `@dev create a PR for the feature branch` |
-| `@dev show workflow [repo]` | Show recent CI/CD workflow runs | `@dev show failing workflows on main` |
+Agents take natural language, not fixed syntax. Examples:
 
-:::tip Thread Context
-When you @mention `@dev` in a thread, it analyzes the entire conversation to create well-formed issues with proper titles, descriptions, and labels extracted from the discussion.
-:::
-
-### `@pm` — Project Manager Agent
-
-Specialized for Jira operations and project planning.
-
-| Pattern | Description | Example |
-|---|---|---|
-| `@pm create ticket [description]` | Create a Jira ticket | `@pm create ticket for the feature request` |
-| `@pm create epic [description]` | Create an epic from conversation | `@pm create epic from this planning discussion` |
-| `@pm search [JQL or natural language]` | Search Jira issues | `@pm find open bugs in the mobile project` |
-| `@pm update [issue-key]` | Update a Jira issue | `@pm move PROJ-123 to In Progress` |
-| `@pm sprint status` | Show current sprint status | `@pm what's the sprint burndown?` |
-
-### `@analyst` — Data Analyst Agent
-
-Specialized for data analysis and insights.
-
-| Pattern | Description | Example |
-|---|---|---|
-| `@analyst summarize [topic]` | Analyze and summarize data | `@analyst summarize our sprint metrics` |
-| `@analyst compare [items]` | Compare metrics or approaches | `@analyst compare Q3 and Q4 velocity` |
-| `@analyst insights [data]` | Extract insights from shared data | `@analyst what patterns do you see in these error rates?` |
-
-### `@researcher` — Research Agent
-
-Specialized for documentation and knowledge management.
-
-| Pattern | Description | Example |
-|---|---|---|
-| `@researcher find [topic]` | Search documentation and knowledge bases | `@researcher find our API auth docs` |
-| `@researcher create page [title]` | Create a Confluence page | `@researcher create a Confluence page from this meeting` |
-| `@researcher summarize [doc]` | Summarize a document or set of results | `@researcher summarize our deployment runbook` |
-
-## Natural Language Support
-
-All agents support natural language variations. You don't need to use exact command syntax:
-
-```
-@dev create an issue for the timeout bug we discussed
-@dev Can you make a GitHub issue about the login problem?
-@dev I need a bug report for the API rate limiting issue
+```text
+@agent please summarize this thread
+@pm please create a Jira epic from this conversation
+@dev please create a GitHub issue for the bug discussed
+@analyst analyze this week's discussions
+@researcher find all conversations about [topic]
+@agent list files
+@agent share latest file
+@agent generate an image of a sunset
 ```
 
-All three produce similar results — a GitHub issue with context from the conversation.
+Tips the bot's own help text gives: mention timeframes such as "last hour" or "yesterday", add a priority with P0 to P3, assign people by name, and say "with images" to include screenshots.
 
-## Agent Response Patterns
+If you choose a **Custom Agent for @agent Command (Optional)** in the Slack Integration section of **Profile > Integrations**, `@agent` uses that agent. See [Slack AI Model Configuration](../slack-model-config.md).
 
-### Single Response
+## Confirmation Before Action
 
-For simple queries, agents respond with a single message:
-
-```
-You: @agent What is a webhook?
-Agent: A webhook is an HTTP callback that sends real-time data...
-```
-
-### Threaded Response
-
-For complex operations, agents respond in a thread to keep the channel clean:
-
-```
-You: @dev create issue for the login timeout bug
-Agent: (in thread) Created GitHub issue #456: "Login timeout on slow connections"
-       - Repository: org/frontend
-       - Labels: bug, authentication
-       - Link: https://github.com/org/frontend/issues/456
-```
-
-### Confirmation Before Action
-
-For destructive or significant actions, agents ask for confirmation:
-
-```
-You: @pm delete PROJ-123
-Agent: Are you sure you want to delete PROJ-123 "Update login flow"?
-       This action cannot be undone. React with ✅ to confirm.
-```
-
-## Tips and Best Practices
-
-- **Be specific** — "create an issue about the login bug" is better than "create an issue"
-- **Use threads** — @mention agents in threads to give them conversation context
-- **One action per message** — agents handle one request at a time
-- **Check connections** — use `/b4m status` to verify your integrations are connected
-- **Right agent for the job** — use `@dev` for GitHub, `@pm` for Jira, `@researcher` for Confluence
-
-:::warning Channel Requirement
-The Bike4Mind bot must be invited to a channel before agents can respond there. Use `/invite @Bike4Mind Bot` to add it.
-:::
+For Jira, Confluence and GitHub write actions such as creating, updating or deleting an item, the agent posts a preview with **Confirm** and **Cancel** buttons. The action runs only after the person who made the request clicks **Confirm**.
 
 ## Permissions
 
 | Action | Requires |
 |---|---|
-| @mention any agent | Bike4Mind account + Slack linked |
-| Create GitHub issues | GitHub connected |
-| Create Jira tickets | Atlassian connected |
-| Create Confluence pages | Atlassian connected |
-| Use slash commands | Bot invited to channel |
+| Use any agent | A Bike4Mind account with your Slack account linked; otherwise the bot replies with linking instructions |
+| GitHub actions | GitHub connected in Bike4Mind |
+| Jira and Confluence actions | Atlassian connected in Bike4Mind |
+| `/channel` | Bike4Mind admin |
 
 ## Rate Limits
 
-Slack rate limits apply to agent responses:
-
-| Scenario | Limit |
-|---|---|
-| Messages per channel | 1 message/second |
-| File uploads | 20 per minute |
-| API calls (general) | Varies by method |
-
-Agents automatically handle rate limiting with retries. You may notice brief delays during peak usage.
+Slack allows about one message per second per channel through `chat.postMessage`, with short bursts allowed. When Slack answers with HTTP 429, its `Retry-After` header says how many seconds to wait. Bike4Mind's Slack client is configured to retry a failed Slack call up to 2 times.
 
 ## Related Documentation
 
-- [Slack Integration Guide](./slack-integration.md) — Overview and getting started
-- [Slack Admin Guide](./slack-admin-guide.md) — App setup and workspace management
-- [External Integrations Overview](./index.md) — All integrations at a glance
+- [Slack Integration Guide](./slack-integration.md) - Overview and getting started
+- [Slack Admin Guide](./slack-admin-guide.md) - App setup and workspace management
+- [External Integrations Overview](./index.md) - All integrations at a glance
