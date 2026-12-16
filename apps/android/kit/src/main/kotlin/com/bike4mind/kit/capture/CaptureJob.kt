@@ -48,11 +48,11 @@ data class CaptureJob(
     /** The latest problem, whether the job waits to retry or has failed. */
     val lastFailure: CaptureFailure? = null,
     /**
-     * Set just before `POST /api/chat` goes out. The route is not idempotent, so a job found with this set may
-     * already have its turn on the server and is reconciled before it is sent again.
+     * Set just before the turn is posted, together with [sessionId]. The route is not idempotent, so a job found
+     * with this set may already have its turn on the server and is reconciled in that session before it is sent again.
      */
     val sendAttemptedAtMs: Long? = null,
-    /** The chat the turn landed in, once sent. */
+    /** The chat the turn goes to or landed in: recorded with [sendAttemptedAtMs] and kept once the job is done. */
     val sessionId: String? = null,
 )
 

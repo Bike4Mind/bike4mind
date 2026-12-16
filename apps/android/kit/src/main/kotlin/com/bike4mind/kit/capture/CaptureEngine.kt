@@ -20,9 +20,9 @@ import kotlinx.coroutines.withContext
 /** A file handed over by another app, read once while this process still holds the grant to it. */
 class IncomingFile(val name: String, val mimeType: String, val open: () -> InputStream)
 
-/** Sends a chat turn; `ChatSendWire.send` in the app. */
+/** Sends a chat turn; `ChatSendWire.send` in the app. [onTurnRequest] runs just before the turn is posted. */
 fun interface TurnSender {
-    suspend fun send(message: String, sessionId: String?, fileIds: List<String>): ChatReceipt
+    suspend fun send(message: String, sessionId: String?, fileIds: List<String>, onTurnRequest: suspend (sessionId: String) -> Unit): ChatReceipt
 }
 
 /**
@@ -190,27 +190,44 @@ class CaptureEngine(
 
     private suspend fun sendTurn(initial: CaptureJob): CaptureJob {
         var job = initial
-        val sessionId = (job.destination as? CaptureDestination.Session)?.id
+        // A new chat's session exists once the first send created it; later attempts go into it.
+        val target = (job.destination as? CaptureDestination.Session)?.id ?: job.sessionId
         if (job.sendAttemptedAtMs != null) {
-            // An earlier attempt went out and its answer was lost. A new chat cannot be looked up.
-            if (sessionId == null) throw PermanentFailure(CaptureFailure.DeliveryUnknown)
-            when (api.findSentTurn(sessionId, job.message)) {
-                is SentTurnLookup.Found -> return save(job.copy(stage = CaptureStage.DONE, lastFailure = null, sessionId = sessionId))
+            // An earlier attempt went out and its answer was lost. Jobs saved before a new chat's session was
+            // recorded have nowhere to look.
+            if (target == null) throw PermanentFailure(CaptureFailure.DeliveryUnknown)
+            when (api.findSentTurn(target, job.message)) {
+                is SentTurnLookup.Found -> return save(job.copy(stage = CaptureStage.DONE, lastFailure = null, sessionId = target))
                 SentTurnLookup.Inconclusive -> throw PermanentFailure(CaptureFailure.DeliveryUnknown)
                 SentTurnLookup.NotFound -> Unit
             }
         }
-        job = save(job.copy(sendAttemptedAtMs = now()))
-        return when (val receipt = sender.send(job.message, sessionId, job.files.mapNotNull { it.fileId })) {
+        var requested = false
+        val receipt = try {
+            sender.send(job.message, target, job.files.mapNotNull { it.fileId }) { sessionId ->
+                requested = true
+                job = save(job.copy(sendAttemptedAtMs = now(), sessionId = sessionId))
+            }
+        } catch (error: ApiException) {
+            // The server refused the turn, so nothing was posted. The recorded session is dropped too: it may be
+            // gone (404), and keeping it would fail every retry the same way.
+            if (requested && job.destination is CaptureDestination.NewChat && error.status in 400..499) {
+                throw SendRefused(error)
+            }
+            throw error
+        }
+        return when (receipt) {
             is ChatReceipt.Accepted -> save(
-                job.copy(stage = CaptureStage.DONE, lastFailure = null, sessionId = receipt.sessionId ?: sessionId),
+                job.copy(stage = CaptureStage.DONE, lastFailure = null, sessionId = receipt.sessionId ?: target),
             )
             // Refused up front, so nothing was posted: the next attempt need not reconcile.
             is ChatReceipt.Refused -> throw PermanentFailure(CaptureFailure.Rejected(receipt.message), clearSend = true)
         }
     }
 
-    private suspend fun fail(stale: CaptureJob, error: Exception) = stored {
+    private suspend fun fail(stale: CaptureJob, thrown: Exception) = stored {
+        val refused = thrown as? SendRefused
+        val error = refused?.original ?: thrown
         // The saved record, not the caller's copy: a send recorded just before the error must not be forgotten.
         // No record means the job was discarded meanwhile, and it stays gone.
         val job = store.load(stale.id) ?: return@stored
@@ -223,7 +240,8 @@ class CaptureEngine(
                 stage = stage,
                 failures = failures,
                 lastFailure = failure,
-                sendAttemptedAtMs = if (permanent?.clearSend == true) null else job.sendAttemptedAtMs,
+                sendAttemptedAtMs = if (permanent?.clearSend == true || refused != null) null else job.sendAttemptedAtMs,
+                sessionId = if (refused != null) null else job.sessionId,
                 updatedAtMs = now(),
             ),
         )
@@ -255,6 +273,9 @@ class CaptureEngine(
         copy(files = files.toMutableList().also { it[index] = file })
 
     private class DiscardedException : Exception("The job was discarded during the run")
+
+    /** A 4xx from the turn itself: [original] is classified as usual, and the send and session it recorded are forgotten. */
+    private class SendRefused(val original: ApiException) : Exception(original.message)
 
     private class PermanentFailure(val failure: CaptureFailure, val clearSend: Boolean = false) : Exception(failure.toString())
 

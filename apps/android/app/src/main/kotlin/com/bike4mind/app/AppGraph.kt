@@ -65,6 +65,7 @@ import com.bike4mind.kit.capture.TurnSender
 import com.bike4mind.kit.capture.VoiceDictation
 import com.bike4mind.kit.chat.ChatController
 import com.bike4mind.kit.chat.ChatSendWire
+import com.bike4mind.kit.chat.DefaultChatModel
 import com.bike4mind.kit.chat.LiveChatBackend
 import com.bike4mind.kit.credits.CreditsController
 import com.bike4mind.kit.environment.ServerEnvironment
@@ -176,7 +177,8 @@ class AppGraph(context: Context, val environment: ServerEnvironment) {
     )
     private val account = AccountWire(environment, http) { session.accessToken()?.let(AccountProfile::userId) }
     private val stepUp = StepUpWire(environment, http)
-    private val chatSend = ChatSendWire(environment, http)
+    private val defaultChatModel = DefaultChatModel(::clientConfig, { session.accessToken()?.let(AccountProfile::userId) })
+    private val chatSend = ChatSendWire(environment, http, defaultChatModel)
     private val pendingActions = PendingActionWire(environment, http)
     private val chatBackend = LiveChatBackend(
         sessions,
@@ -250,7 +252,7 @@ class AppGraph(context: Context, val environment: ServerEnvironment) {
     val capture = CaptureEngine(
         CaptureJobStore(File(context.filesDir, "capture/" + environment.host)),
         captureWire,
-        TurnSender { message, sessionId, fileIds -> chatSend.send(message, sessionId, fileIds) },
+        TurnSender { message, sessionId, fileIds, onTurnRequest -> chatSend.send(message, sessionId, fileIds, onTurnRequest) },
     )
 
     /** Registers this install's FCM token with the server while signed in and notifications are allowed. */
@@ -369,6 +371,7 @@ class AppGraph(context: Context, val environment: ServerEnvironment) {
         capture.discardAll()
         mediaFirstPages.invalidate()
         studioModels.invalidate()
+        defaultChatModel.invalidate()
         voiceCatalog.reset()
         generationReset.await()
         mediaImages.clear()
